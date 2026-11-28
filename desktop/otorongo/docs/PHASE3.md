@@ -105,7 +105,14 @@ and `NSTextView` are Phase 5.
 is a name service with credential-carrying look-up, two name spaces and the
 runtime-directory fallback (P3.0a); the owner runs the action-path probe on a
 Mac at the start of the phase and the sample at the end (P3.0b; the probe is
-`samples/action-probe`, waiting for the owner's report); no on-screen menus in
+`samples/action-probe`). **First Mac run (2026-11-28, macOS 27.2, Swift 6.4):**
+it built (only the expected `#selector` warnings), then aborted on the probe's
+own wrong assumption: `sendAction(_:to:from:)` with an **explicit** target
+sends unchecked, so an unknown selector raises `NSInvalidArgumentException`;
+only a **nil** target searches the responder chain and returns false. The
+probe now checks `responds(to:)` and a nil-target send instead, and AppKit
+follows Cocoa here (selector-decision note point 5 corrected); a re-run is
+pending. no on-screen menus in
 Phase 3 (P3.0c).
 
 | # | Item | Owner | Why |

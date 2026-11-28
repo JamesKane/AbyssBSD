@@ -3,7 +3,7 @@
 // The two-SDK action shim on a plain NSObject controller (PHASE3 P3.0b):
 // `@IBAction` declares, `Selector("…")` names, `@Responder` marks the class.
 // Only Jaguar-era API: NSButton(frame:), title, target, action,
-// performClick(_:), NSApplication.sendAction(_:to:from:).
+// performClick(_:), NSApplication.sendAction(_:to:from:), respondsToSelector:.
 
 import AppKit
 import OtorongoActions
@@ -26,16 +26,20 @@ final class Converter: NSObject {
     button.performClick(nil)
     let viaClick = controller.calls.count == 1
 
+    print("performClick reached convert:        \(viaClick)")
     let viaApp = NSApp.sendAction(Selector("convert:"), to: controller, from: button)
+    print("sendAction convert:                  \(viaApp)")
     let labelled = NSApp.sendAction(Selector("revertWithSender:"), to: controller, from: button)
-    let unknown = NSApp.sendAction(Selector("nothing:"), to: controller, from: button)
-
-    print("performClick reached convert:     \(viaClick)")
-    print("sendAction convert:               \(viaApp)")
-    print("sendAction revertWithSender:      \(labelled)")
-    print("sendAction nothing: returns false \(!unknown)")
+    print("sendAction revertWithSender:         \(labelled)")
+    // An explicit target is sent the message unchecked (an unknown selector
+    // raises), so the negative cases ask first, or go to the responder chain
+    // with a nil target, where AppKit returns false when nothing handles it.
+    let answers = controller.responds(to: Selector("convert:")) && !controller.responds(to: Selector(("nothing:")))
+    print("responds(to:) convert: yes, nothing: no \(answers)")
+    let unhandled = !NSApp.sendAction(Selector(("nothing:")), to: nil, from: button)
+    print("nil-target nothing: returns false    \(unhandled)")
     print("calls: \(controller.calls)")
-    let ok = viaClick && viaApp && labelled && !unknown && controller.calls.count == 3
+    let ok = viaClick && viaApp && labelled && answers && unhandled && controller.calls.count == 3
     print(ok ? "PROBE OK" : "PROBE FAILED")
     return ok ? 0 : 1
 }
