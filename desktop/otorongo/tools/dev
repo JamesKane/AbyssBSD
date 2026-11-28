@@ -60,7 +60,8 @@ freebsd() {
     dest=/jails/$jail/home/$user/otorongo
     rsync -a --delete --exclude .build --exclude .git --exclude /import/ "$ROOT/" "$host:$dest/"
     # shellcheck disable=SC2029
-    ssh "$host" "doas jexec -U $user $jail sh -lc 'cd ~/otorongo && $*'"
+    # Not a login shell: the jail's .profile prints a fortune.
+    ssh "$host" "doas jexec -U $user $jail env HOME=/home/$user PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/bin:/bin sh -c 'cd ~/otorongo && $*'"
 }
 
 case "${1:-}" in

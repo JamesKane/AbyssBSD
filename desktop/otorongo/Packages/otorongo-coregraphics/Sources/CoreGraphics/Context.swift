@@ -73,6 +73,11 @@ public final class CGContext {
         var mask: Mask?
     }
 
+    #if OTO_LAYOUT_PROBE
+    // Only for tools/check-library-evolution.sh: changes CGContext's stored
+    // layout so the check can show an old client survives it.
+    private var _layoutProbe: (Int, Int, Int, Int) = (1, 2, 3, 4)
+    #endif
     private var gs = GState()
     private var stack: [GState] = []
     private var layers: [GState] = []

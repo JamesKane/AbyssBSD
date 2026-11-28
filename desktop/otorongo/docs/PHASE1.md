@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **In progress.** P1.0, P1.1 and P1.2 done (2026-11-27).
+- Status: **In progress.** P1.0–P1.7 done (2026-11-27).
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -268,6 +268,24 @@ Everything else is absent (FRAMEWORKS §1: absent, not stubbed).
 
 ### P1.6 Semantic tests
 
+**P1.4–P1.6 done 2026-11-27.** The API listed in P1.4 is implemented in
+`Packages/otorongo-coregraphics` over a private cairo backend: an internal
+`CCairo` system library, and a `CGBackend` C target for the shadow blur.
+- Paths are kept in base space, as Quartz transforms points when they are
+  added.
+- Every paint goes through one compositing pipeline (global alpha, shadow,
+  soft mask, blend mode). Transparency layers reuse it.
+- Contexts over caller memory in non-native layouts (RGBA, ARGB bytes,
+  gray) are mirrored after each operation.
+- Unsupported cases (`plusDarker`, one-sided radial extension) log once.
+
+There are 30 semantic and render tests, which run in milliseconds. Found:
+swift-testing declares a cross-import overlay `_Testing_CoreGraphics` that
+exists only on Apple platforms, so a test target importing both `Testing`
+and a module named `CoreGraphics` must pass
+`-Xfrontend -disable-cross-import-overlays`. Every kit test target with an
+Apple module name will need the same.
+
 - **Unit tests**: the state stack, CTM composition, clip intersection, path
   bounding boxes, dash phase, even-odd vs winding, alpha compositing values
   at known pixels.
@@ -287,6 +305,21 @@ Everything else is absent (FRAMEWORKS §1: absent, not stubbed).
   struct's private layout does not force rebuilding the consumer. If (2)
   fails on FreeBSD, record why, and decide (with the owner) between fixing it
   upstream and dropping the ABI-stability promise from ADR-0007.
+- **Done 2026-11-27: it works on both systems.** `tools/check-library-evolution.sh`
+  builds `CoreGraphics` as a shared library with only a `.swiftinterface`,
+  builds a client against the interface alone, then rebuilds just the
+  library with a different private stored layout for `CGContext`. The old
+  client binary still runs. That holds on Linux (Swift 6.3.1) and FreeBSD
+  (Swift 6.4.0). It is a check script, not a unit test, because the compiles
+  take seconds. Findings:
+  - The toolchain's **Foundation is not built with library evolution**, so
+    `CoreGraphics`' binary compatibility rests on Foundation's geometry types
+    (`CGFloat`, `CGPoint`, `CGSize`, `CGRect`) keeping their layout. They are
+    `@frozen` by nature (as on Apple platforms), so this is accepted. The
+    compiler's warning is expected.
+  - Swift 6.4 needs an explicit `-swift-version` to emit an interface.
+  - Kits use `internal import` for their private C modules (`CCairo`,
+    `CGBackend`), which keeps them out of the interface.
 
 ## 6. Workstream C: `otorongo-text`
 
