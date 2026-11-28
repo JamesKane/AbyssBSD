@@ -50,7 +50,10 @@ public struct ResponderMacro: MemberMacro, ExtensionMacro {
         }
         let table = entries.isEmpty ? "[:]" : "[\n" + entries.joined(separator: ",\n") + "\n]"
         let isRoot = protocols.contains { $0.trimmedDescription.hasSuffix("ActionTarget") }
-        let access = cls.modifiers.contains { ["public", "open"].contains($0.name.text) } ? "public " : ""
+        // An open class's table must be open, so an app's subclass can add
+        // to it; a public one's public.
+        let names = Set(cls.modifiers.map { $0.name.text })
+        let access = names.contains("open") ? "open " : names.contains("public") ? "public " : ""
         if isRoot {
             return ["""
             @MainActor \(raw: access)class var _otoActions: [Selector: ActionMethod] {

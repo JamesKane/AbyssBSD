@@ -1,6 +1,56 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// AppKit (PHASE3.md).
+// AppKit (PHASE3.md): Jaguar's Cocoa, in the modern SDK's Swift spellings.
+// The API shape comes from Apple's public documentation only (PHASE3 §3,
+// clean room). Classes later than 10.2 are marked where they appear.
+//
+// Every public class carries, for the Objective-C face of Phase 8:
+//
+//     #if OTO_OBJC
+//     @objc(Name) @objcMembers
+//     #endif
+//
+// Nothing builds with OTO_OBJC yet.
 
-import Foundation
+@_exported import Foundation
+@_exported import CoreGraphics
 @_exported import OtoRuntime
+@_exported import CAppKit
+
+// The modern SDK's nested names for the C enums and option sets
+// (CAppKit.h).
+
+extension NSEvent {
+    public typealias EventType = NSEventType
+    public typealias EventTypeMask = NSEventMask
+    public typealias ModifierFlags = NSEventModifierFlags
+}
+
+extension NSWindow {
+    public typealias StyleMask = NSWindowStyleMask
+    public typealias BackingStoreType = NSBackingStoreType
+    public typealias OrderingMode = NSWindowOrderingMode
+}
+
+extension NSView {
+    public typealias AutoresizingMask = NSAutoresizingMaskOptions
+}
+
+extension NSApplication {
+    public typealias TerminateReply = NSApplicationTerminateReply
+}
+
+extension NSEventMask {
+    /// The mask matching events of `type` (10.12 spelling).
+    public init(type: NSEventType) { self.init(rawValue: 1 << UInt64(type.rawValue)) }
+}
+
+extension NSWindowStyleMask {
+    /// No title bar and no frame (`NSBorderlessWindowMask`).
+    public static var borderless: NSWindowStyleMask { [] }
+}
+
+extension NSAutoresizingMaskOptions {
+    /// `NSViewNotSizable`.
+    public static var none: NSAutoresizingMaskOptions { [] }
+}

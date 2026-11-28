@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The seam under NSWindow (PHASE3 P3.4): what a window needs from the
+// system it is shown on. There are two: Wayland (an xdg_toplevel per
+// window, WaylandClient, P3.1) and the offscreen one here, which draws into
+// a bitmap and lets tests post events, so most of AppKit is tested with no
+// compositor.
+//
+// The backend owns what a window cannot decide for itself on Wayland: its
+// position, whether it is minimised or zoomed, and its size once the
+// compositor has said. A window asks; the backend answers through the
+// `_backend…` calls on NSWindow (at once offscreen; on a configure event
+// under Wayland).
+
+/// Makes window backends and answers questions about the screens.
+@_spi(Otorongo)
+@MainActor
+public protocol WindowBackendProvider: AnyObject {
+    var screens: [NSScreen] { get }
+    func makeBackend(for window: NSWindow) -> any WindowBackend
+    /// The pointer image for the whole app (cursor-shape names).
+    func setCursor(_ shapeName: String)
+    func beep()
+}
+
+/// One window's surface on the system.
+@_spi(Otorongo)
+@MainActor
+public protocol WindowBackend: AnyObject {
+    /// Device pixels per point for this window's buffer.
+    var scale: CGFloat { get }
+    /// Draw a frame `size` points large with `body`, given a context whose
+    /// user space is the window's base coordinates (bottom-left origin,
+    /// points), and show it.
+    func present(size: NSSize, _ body: (CGContext) -> Void)
+    func setTitle(_ title: String)
+    func orderFront()
+    func orderOut()
+    /// The window is gone for good.
+    func close()
+    /// Ask to be minimised; the backend calls `_backendMiniaturized`.
+    func miniaturize()
+    /// Ask for `frame` (zoomed or back); the backend calls
+    /// `_backendConfigured` with what it got.
+    func requestFrame(_ frame: NSRect, zoomed: Bool)
+    /// The pointer went down in the title bar: the system moves the window.
+    func beginMove()
+    /// The pointer went down in the grow box: the system resizes it.
+    func beginResize()
+    /// Where the window wants to be. A Wayland client cannot place itself;
+    /// this is a hint (PHASE3 P3.4, "Window position is a deviation").
+    func setPlacementHint(_ origin: NSPoint)
+}
+
+// MARK: - Offscreen
+
+/// Windows drawn into bitmaps, for tests and headless rendering.
+@_spi(Otorongo)
+@MainActor
+public final class OffscreenBackendProvider: WindowBackendProvider {
+    public var screens: [NSScreen]
+    public private(set) var cursor = "default"
+    public private(set) var beeps = 0
+    public private(set) var backends: [OffscreenWindowBackend] = []
+
+    public init(screenSize: NSSize = NSSize(width: 1024, height: 768), scale: CGFloat = 1) {
+        let frame = NSRect(origin: .zero, size: screenSize)
+        var visible = frame
+        visible.size.height -= NSScreen.menuBarHeight
+        screens = [NSScreen(frame: frame, visibleFrame: visible, backingScaleFactor: scale)]
+    }
+
+    public func makeBackend(for window: NSWindow) -> any WindowBackend {
+        let b = OffscreenWindowBackend(window: window, scale: screens.first?.backingScaleFactor ?? 1)
+        backends.append(b)
+        return b
+    }
+    public func setCursor(_ shapeName: String) { cursor = shapeName }
+    public func beep() { beeps += 1 }
+}
+
+@_spi(Otorongo)
+@MainActor
+public final class OffscreenWindowBackend: WindowBackend {
+    public private(set) weak var window: NSWindow?
+    public let scale: CGFloat
+    /// The last frame drawn.
+    public private(set) var image: CGImage?
+    public private(set) var presented = 0
+    public private(set) var title = ""
+    public private(set) var isShown = false
+    public private(set) var isClosed = false
+    public private(set) var moves = 0
+    public private(set) var resizes = 0
+    public private(set) var placementHint: NSPoint?
+
+    init(window: NSWindow, scale: CGFloat) { self.window = window; self.scale = scale }
+
+    public func present(size: NSSize, _ body: (CGContext) -> Void) {
+        let w = max(1, Int((size.width * scale).rounded(.up))), h = max(1, Int((size.height * scale).rounded(.up)))
+        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        c.scaleBy(x: scale, y: scale)
+        body(c)
+        image = c.makeImage()
+        presented += 1
+    }
+    public func setTitle(_ title: String) { self.title = title }
+    public func orderFront() { isShown = true }
+    public func orderOut() { isShown = false }
+    public func close() { isShown = false; isClosed = true }
+    public func miniaturize() { isShown = false; window?._backendMiniaturized(true) }
+    public func requestFrame(_ frame: NSRect, zoomed: Bool) { window?._backendConfigured(frame, zoomed: zoomed) }
+    public func beginMove() { moves += 1 }
+    public func beginResize() { resizes += 1 }
+    public func setPlacementHint(_ origin: NSPoint) { placementHint = origin }
+}

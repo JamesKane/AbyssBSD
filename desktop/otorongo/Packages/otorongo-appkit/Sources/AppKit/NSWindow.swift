@@ -1,0 +1,652 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSWindow and NSPanel (PHASE3 P3.4).
+//
+// The frame (title bar, traffic lights, title, grow box) is drawn here,
+// client-side, through Appearance's FrameArt: the same code the WindowServer
+// draws foreign windows' frames with, so both look and behave alike
+// (ADR-0004: correct under any compositor). The window's style mask decides
+// which lights are live and whether the grow box is drawn.
+//
+// Coordinates: a window's frame is in screen coordinates, bottom-left
+// origin; its base coordinates have their origin at the frame's bottom-left
+// corner and include the title bar, which sits above the content.
+//
+// **Position is a deviation.** A Wayland client can neither read nor set its
+// global origin. `frame.origin` reports where the window was asked to be
+// (centred on the screen at first), `setFrameOrigin(_:)` and `center()`
+// remember the request and pass it to the backend as a placement hint, and
+// nothing reads it back from the system.
+
+@_spi(Otorongo) internal import Appearance
+
+/// The window's delegate (default implementations natively; `@objc
+/// optional` under Objective-C interop).
+@MainActor
+public protocol NSWindowDelegate: AnyObject {
+    func windowShouldClose(_ sender: NSWindow) -> Bool
+    func windowWillClose(_ notification: Notification)
+    func windowDidBecomeKey(_ notification: Notification)
+    func windowDidResignKey(_ notification: Notification)
+    func windowDidBecomeMain(_ notification: Notification)
+    func windowDidResignMain(_ notification: Notification)
+    func windowDidResize(_ notification: Notification)
+    func windowWillMiniaturize(_ notification: Notification)
+    func windowDidMiniaturize(_ notification: Notification)
+    func windowDidDeminiaturize(_ notification: Notification)
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
+}
+
+extension NSWindowDelegate {
+    public func windowShouldClose(_ sender: NSWindow) -> Bool { true }
+    public func windowWillClose(_ notification: Notification) {}
+    public func windowDidBecomeKey(_ notification: Notification) {}
+    public func windowDidResignKey(_ notification: Notification) {}
+    public func windowDidBecomeMain(_ notification: Notification) {}
+    public func windowDidResignMain(_ notification: Notification) {}
+    public func windowDidResize(_ notification: Notification) {}
+    public func windowWillMiniaturize(_ notification: Notification) {}
+    public func windowDidMiniaturize(_ notification: Notification) {}
+    public func windowDidDeminiaturize(_ notification: Notification) {}
+    public func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool { true }
+}
+
+#if OTO_OBJC
+@objc(NSWindow) @objcMembers
+#endif
+@Responder
+@MainActor
+open class NSWindow: NSResponder {
+    public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
+    public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
+    public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
+    public static let didResignMainNotification = Notification.Name("NSWindowDidResignMainNotification")
+    public static let willCloseNotification = Notification.Name("NSWindowWillCloseNotification")
+    public static let didResizeNotification = Notification.Name("NSWindowDidResizeNotification")
+    public static let willMiniaturizeNotification = Notification.Name("NSWindowWillMiniaturizeNotification")
+    public static let didMiniaturizeNotification = Notification.Name("NSWindowDidMiniaturizeNotification")
+    public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
+
+    public private(set) var frame: NSRect
+    open var styleMask: StyleMask { didSet { _frameChanged() } }
+    open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
+    public weak var delegate: (any NSWindowDelegate)?
+    public private(set) var windowNumber = 0
+    public private(set) var isVisible = false
+    public private(set) var isKeyWindow = false
+    public private(set) var isMainWindow = false
+    public private(set) var isMiniaturized = false
+    public private(set) var isZoomed = false
+    public private(set) weak var firstResponder: NSResponder?
+    public weak var initialFirstResponder: NSView?
+    /// The content's background; nil draws Aqua's window pinstripe.
+    open var backgroundColor: NSColor?
+    /// Whether the document shown is modified (Jaguar puts a dot in the
+    /// close light; not drawn yet: the lights have no dot state).
+    open var isDocumentEdited = false
+    open var acceptsMouseMovedEvents = false
+    open var isReleasedWhenClosed = true
+
+    private var _contentView: NSView?
+    private var backend: (any WindowBackend)?
+    private var userFrame: NSRect?
+    private var lights: FrameArt.Lights = .normal
+    private var pressedLight: FrameArt.Button?
+    private weak var mouseDownView: NSView?
+    private var displayScheduled = false
+    private var needsDisplayFlag = true
+
+    // MARK: Making a window
+
+    public init(contentRect: NSRect, styleMask style: StyleMask, backing backingStoreType: BackingStoreType,
+                defer flag: Bool) {
+        styleMask = style
+        frame = Self.frameRect(forContentRect: contentRect, styleMask: style)
+        super.init()
+        firstResponder = self
+        windowNumber = NSApplication.shared._register(self)
+        backend = NSApplication.shared._backend.makeBackend(for: self)
+        contentView = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+    }
+
+    /// The frame around a content rectangle for a style.
+    public class func frameRect(forContentRect cRect: NSRect, styleMask style: StyleMask) -> NSRect {
+        guard style.contains(.titled) else { return cRect }
+        var r = cRect
+        r.size.height += FrameMetrics.titleBarHeight
+        return r
+    }
+
+    public class func contentRect(forFrameRect fRect: NSRect, styleMask style: StyleMask) -> NSRect {
+        guard style.contains(.titled) else { return fRect }
+        var r = fRect
+        r.size.height = max(0, r.size.height - FrameMetrics.titleBarHeight)
+        return r
+    }
+
+    open func frameRect(forContentRect contentRect: NSRect) -> NSRect {
+        Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+    }
+
+    open func contentRect(forFrameRect frameRect: NSRect) -> NSRect {
+        Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+    }
+
+    /// The content area, in base coordinates.
+    var contentLayoutRect: NSRect {
+        NSRect(origin: .zero, size: contentRect(forFrameRect: frame).size)
+    }
+
+    /// The window's view; always the size of the content area.
+    open var contentView: NSView? {
+        get { _contentView }
+        set {
+            if let old = _contentView {
+                old._setWindow(nil)
+                old.nextResponder = nil
+            }
+            _contentView = newValue
+            guard let v = newValue else { return }
+            v.removeFromSuperview()
+            v.frame = contentLayoutRect
+            v.nextResponder = self
+            v._setWindow(self)
+            _frameChanged()
+        }
+    }
+
+    open var screen: NSScreen? { NSScreen.screens.first }
+
+    // MARK: Frame and position
+
+    /// Set the window's frame. On Wayland the size is a request the
+    /// compositor may answer differently; the origin is a hint (see the
+    /// file comment).
+    open func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        let oldSize = frame.size
+        frame = frameRect
+        backend?.setPlacementHint(frameRect.origin)
+        if oldSize != frameRect.size {
+            _contentView?.frame = contentLayoutRect
+            post(Self.didResizeNotification) { $0.windowDidResize($1) }
+        }
+        _frameChanged()
+        if flag { display() }
+    }
+
+    open func setFrameOrigin(_ point: NSPoint) {
+        frame.origin = point
+        backend?.setPlacementHint(point)
+    }
+
+    open func setContentSize(_ size: NSSize) {
+        var f = frame
+        let fs = frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
+        f.origin.y += f.size.height - fs.height      // keep the top edge where it is
+        f.size = fs
+        setFrame(f, display: isVisible)
+    }
+
+    /// Centre the window on its screen, a little above the middle, as Cocoa
+    /// does. A hint on Wayland.
+    open func center() {
+        guard let s = screen?.visibleFrame else { return }
+        let x = s.minX + ((s.width - frame.width) / 2).rounded()
+        let y = s.minY + ((s.height - frame.height) * 2 / 3).rounded()
+        setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    // MARK: Ordering, key and main
+
+    @IBAction open func makeKeyAndOrderFront(_ sender: Any?) {
+        orderFront(sender)
+        makeKey()
+        if canBecomeMain { makeMain() }
+    }
+
+    @IBAction open func orderFront(_ sender: Any?) {
+        guard !isVisible else { return }
+        isVisible = true
+        backend?.orderFront()
+        display()
+    }
+
+    @IBAction open func orderOut(_ sender: Any?) {
+        guard isVisible else { return }
+        isVisible = false
+        backend?.orderOut()
+        if isKeyWindow { resignKeyWindow() }
+        if isMainWindow { resignMainWindow() }
+    }
+
+    /// A window with a title bar or a grow box can be key (Cocoa's rule).
+    open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
+    open var canBecomeMain: Bool { canBecomeKey }
+
+    open func makeKey() {
+        guard canBecomeKey, !isKeyWindow else { return }
+        NSApplication.shared.keyWindow?.resignKeyWindow()
+        NSApplication.shared._setKey(self)
+        becomeKeyWindow()
+    }
+
+    open func makeMain() {
+        guard canBecomeMain, !isMainWindow else { return }
+        NSApplication.shared.mainWindow?.resignMainWindow()
+        NSApplication.shared._setMain(self)
+        becomeMainWindow()
+    }
+
+    open func becomeKeyWindow() {
+        isKeyWindow = true
+        if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
+        _frameChanged()
+        post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
+    }
+
+    open func resignKeyWindow() {
+        isKeyWindow = false
+        if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
+        _frameChanged()
+        post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
+    }
+
+    open func becomeMainWindow() {
+        isMainWindow = true
+        _frameChanged()
+        post(Self.didBecomeMainNotification) { $0.windowDidBecomeMain($1) }
+    }
+
+    open func resignMainWindow() {
+        isMainWindow = false
+        if NSApplication.shared.mainWindow === self { NSApplication.shared._setMain(nil) }
+        _frameChanged()
+        post(Self.didResignMainNotification) { $0.windowDidResignMain($1) }
+    }
+
+    // MARK: Closing, minimising, zooming
+
+    /// The close light: ask the delegate, then close.
+    @IBAction open func performClose(_ sender: Any?) {
+        guard styleMask.contains(.closable) else { NSApplication.shared._beep(); return }
+        if delegate?.windowShouldClose(self) == false { return }
+        close()
+    }
+
+    open func close() {
+        post(Self.willCloseNotification) { $0.windowWillClose($1) }
+        orderOut(nil)
+        backend?.close()
+        NSApplication.shared._unregister(self)
+    }
+
+    @IBAction open func performMiniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else { NSApplication.shared._beep(); return }
+        miniaturize(sender)
+    }
+
+    @IBAction open func miniaturize(_ sender: Any?) {
+        guard !isMiniaturized else { return }
+        post(Self.willMiniaturizeNotification) { $0.windowWillMiniaturize($1) }
+        backend?.miniaturize()
+    }
+
+    open func deminiaturize(_ sender: Any?) {
+        guard isMiniaturized else { return }
+        isMiniaturized = false
+        isVisible = false
+        orderFront(sender)
+        post(Self.didDeminiaturizeNotification) { $0.windowDidDeminiaturize($1) }
+    }
+
+    @IBAction open func performZoom(_ sender: Any?) {
+        guard styleMask.contains(.resizable) else { NSApplication.shared._beep(); return }
+        zoom(sender)
+    }
+
+    /// Toggle between the frame the user chose and the screen's visible
+    /// frame (Cocoa's standard frame).
+    @IBAction open func zoom(_ sender: Any?) {
+        if isZoomed, let back = userFrame {
+            backend?.requestFrame(back, zoomed: false)
+            return
+        }
+        guard let standard = screen?.visibleFrame else { return }
+        if delegate?.windowShouldZoom(self, toFrame: standard) == false { return }
+        userFrame = frame
+        backend?.requestFrame(standard, zoomed: true)
+    }
+
+    // MARK: Backend reports (SPI)
+
+    /// The system gave the window `frame` (zoomed or not).
+    @_spi(Otorongo) public func _backendConfigured(_ newFrame: NSRect, zoomed: Bool) {
+        isZoomed = zoomed
+        if !zoomed { userFrame = nil }
+        setFrame(newFrame, display: isVisible)
+    }
+
+    @_spi(Otorongo) public func _backendMiniaturized(_ minimised: Bool) {
+        if minimised {
+            isMiniaturized = true
+            isVisible = false
+            post(Self.didMiniaturizeNotification) { $0.windowDidMiniaturize($1) }
+        } else {
+            deminiaturize(nil)
+        }
+    }
+
+    /// The system activated or deactivated the window.
+    @_spi(Otorongo) public func _backendActivated(_ active: Bool) {
+        if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKeyWindow() }
+    }
+
+    @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
+
+    // MARK: First responder and the key-view loop
+
+    /// Make `responder` the first responder (nil: the window itself). False
+    /// if the current one won't resign or the new one won't accept.
+    open func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if responder === firstResponder { return true }
+        if let current = firstResponder, current !== self, !current.resignFirstResponder() { return false }
+        let target = responder ?? self
+        if target !== self, !target.acceptsFirstResponder || !target.becomeFirstResponder() {
+            firstResponder = self
+            return false
+        }
+        firstResponder = target
+        return true
+    }
+
+    @IBAction open func selectNextKeyView(_ sender: Any?) {
+        let start = firstResponder as? NSView
+        if start?.nextKeyView == nil || start == nil { recalculateKeyViewLoopIfUnset() }
+        let next: NSView?
+        if let s = start { next = s.nextValidKeyView } else {
+            next = (initialFirstResponder?.canBecomeKeyView == true ? initialFirstResponder : nil) ?? keyViewOrder().first
+        }
+        if let n = next { _ = makeFirstResponder(n) }
+    }
+
+    @IBAction open func selectPreviousKeyView(_ sender: Any?) {
+        let start = firstResponder as? NSView
+        if start?.previousKeyView == nil || start == nil { recalculateKeyViewLoopIfUnset() }
+        let prev: NSView? = start.map { $0.previousValidKeyView } ?? keyViewOrder().last
+        if let p = prev { _ = makeFirstResponder(p) }
+    }
+
+    /// Link every view that can take focus into one loop: top to bottom,
+    /// then left to right, as they appear in the window.
+    open func recalculateKeyViewLoop() {
+        let order = keyViewOrder()
+        guard !order.isEmpty else { return }
+        for (i, v) in order.enumerated() { v.nextKeyView = order[(i + 1) % order.count] }
+    }
+
+    private var keyLoopSet = false
+
+    private func recalculateKeyViewLoopIfUnset() {
+        guard !keyLoopSet else { return }
+        // The app linked no loop itself: make one (Cocoa 10.4's
+        // autorecalculatesKeyViewLoop, which Jaguar's nibs did at load).
+        if !allViews().contains(where: { $0.nextKeyView != nil }) { recalculateKeyViewLoop() }
+        keyLoopSet = true
+    }
+
+    private func allViews() -> [NSView] {
+        var out: [NSView] = []
+        func walk(_ v: NSView) { out.append(v); v.subviews.forEach(walk) }
+        if let c = _contentView { walk(c) }
+        return out
+    }
+
+    private func keyViewOrder() -> [NSView] {
+        allViews().filter { $0.canBecomeKeyView }.sorted { a, b in
+            let fa = a.convert(a.bounds, to: nil), fb = b.convert(b.bounds, to: nil)
+            if fa.maxY != fb.maxY { return fa.maxY > fb.maxY }
+            return fa.minX < fb.minX
+        }
+    }
+
+    // MARK: Events
+
+    /// The window's own key handling, at the end of the responder chain:
+    /// key equivalents without ⌘ (Return for the default button, Escape for
+    /// the cancel button), Tab and Shift-Tab through the key-view loop,
+    /// Escape as cancelOperation.
+    open override func keyDown(with event: NSEvent) {
+        if performKeyEquivalent(with: event) { return }
+        let chars = event.charactersIgnoringModifiers ?? ""
+        switch chars {
+        case "\t":
+            if event.modifierFlags.contains(.shift) { selectPreviousKeyView(nil) } else { selectNextKeyView(nil) }
+        case "\u{19}":                       // back-tab
+            selectPreviousKeyView(nil)
+        case "\u{1b}":
+            (firstResponder ?? self).cancelOperation(nil)
+        default:
+            noResponder(for: "keyDown:")
+        }
+    }
+
+    open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        _contentView?.performKeyEquivalent(with: event) ?? false
+    }
+
+    /// Deliver an event that belongs to this window.
+    open func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown:
+            (firstResponder ?? self).keyDown(with: event)
+        case .keyUp:
+            (firstResponder ?? self).keyUp(with: event)
+        case .flagsChanged:
+            (firstResponder ?? self).flagsChanged(with: event)
+        case .leftMouseDown:
+            mouseDownInWindow(event)
+        case .leftMouseDragged:
+            if let b = pressedLight {
+                let over = region(at: event.locationInWindow) == light(b)
+                setLights(over ? .pressed(b) : .hover)
+            } else {
+                mouseDownView?.mouseDragged(with: event)
+            }
+        case .leftMouseUp:
+            if let b = pressedLight {
+                pressedLight = nil
+                let over = region(at: event.locationInWindow) == light(b)
+                setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
+                if over { perform(b) }
+            } else {
+                mouseDownView?.mouseUp(with: event)
+                mouseDownView = nil
+            }
+        case .mouseMoved:
+            if pressedLight == nil, styleMask.contains(.titled) {
+                setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
+            }
+            if acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
+        case .mouseExited:
+            if pressedLight == nil { setLights(.normal) }
+        case .rightMouseDown:
+            contentHit(event)?.rightMouseDown(with: event)
+        case .rightMouseUp:
+            contentHit(event)?.rightMouseUp(with: event)
+        case .scrollWheel:
+            contentHit(event)?.scrollWheel(with: event)
+        default:
+            break
+        }
+    }
+
+    private func mouseDownInWindow(_ event: NSEvent) {
+        let p = event.locationInWindow
+        let wasKey = isKeyWindow
+        if !wasKey, canBecomeKey { makeKeyAndOrderFront(nil) }
+        switch region(at: p) {
+        case .close, .minimize, .zoom:
+            let b = button(region(at: p))!
+            guard isEnabled(b) else { return }
+            pressedLight = b
+            setLights(.pressed(b))
+        case .titleBar:
+            backend?.beginMove()
+        case .growBox where styleMask.contains(.resizable):
+            backend?.beginResize()
+        case .outside:
+            return
+        default:
+            guard let v = contentHit(event) else { return }
+            // The click that activates a window goes no further unless the
+            // view takes first clicks (Jaguar).
+            if !wasKey, !v.acceptsFirstMouse(for: event) { return }
+            if v.acceptsFirstResponder { _ = makeFirstResponder(v) }
+            mouseDownView = v
+            v.mouseDown(with: event)
+        }
+    }
+
+    private func contentHit(_ event: NSEvent) -> NSView? {
+        guard let c = _contentView else { return nil }
+        return c.hitTest(event.locationInWindow)
+    }
+
+    // MARK: The frame
+
+    private func topLeft(_ p: NSPoint) -> CGPoint { CGPoint(x: p.x, y: frame.height - p.y) }
+
+    private func region(at p: NSPoint) -> FrameMetrics.Region {
+        guard styleMask.contains(.titled) else {
+            return NSRect(origin: .zero, size: frame.size).contains(p) ? .content : .outside
+        }
+        let r = FrameMetrics.region(at: topLeft(p), frameSize: frame.size)
+        if r == .growBox, !styleMask.contains(.resizable) { return .content }
+        return r
+    }
+
+    private func button(_ r: FrameMetrics.Region) -> FrameArt.Button? {
+        switch r {
+        case .close: .close
+        case .minimize: .minimize
+        case .zoom: .zoom
+        default: nil
+        }
+    }
+
+    private func light(_ b: FrameArt.Button) -> FrameMetrics.Region {
+        switch b {
+        case .close: .close
+        case .minimize: .minimize
+        case .zoom: .zoom
+        }
+    }
+
+    /// Lights the style mask leaves live: close needs `.closable`,
+    /// minimise `.miniaturizable`, zoom `.resizable` (Jaguar greys zoom on a
+    /// window that cannot be resized).
+    func isEnabled(_ b: FrameArt.Button) -> Bool {
+        switch b {
+        case .close: styleMask.contains(.closable)
+        case .minimize: styleMask.contains(.miniaturizable)
+        case .zoom: styleMask.contains(.resizable)
+        }
+    }
+
+    private func perform(_ b: FrameArt.Button) {
+        switch b {
+        case .close: performClose(nil)
+        case .minimize: performMiniaturize(nil)
+        case .zoom: performZoom(nil)
+        }
+    }
+
+    private func setLights(_ l: FrameArt.Lights) {
+        guard l != lights else { return }
+        lights = l
+        _frameChanged()
+    }
+
+    /// The frame's art for the current state.
+    var _frameKey: FrameArt.Key {
+        FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
+                     scale: backend?.scale ?? 1,
+                     disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }))
+    }
+
+    // MARK: Drawing
+
+    func _frameChanged() { _scheduleDisplay() }
+
+    /// Draw at the end of this turn of the run loop.
+    func _scheduleDisplay() {
+        needsDisplayFlag = true
+        guard isVisible, !displayScheduled else { return }
+        displayScheduled = true
+        _onNextLoopTurn { [weak self] in
+            self?.displayScheduled = false
+            self?.displayIfNeeded()
+        }
+    }
+
+    open var viewsNeedDisplay: Bool { needsDisplayFlag }
+
+    open func displayIfNeeded() {
+        if needsDisplayFlag { display() }
+    }
+
+    /// Draw the whole window now: the frame, the content's background, the
+    /// view tree and the grow box.
+    open func display() {
+        needsDisplayFlag = false
+        guard isVisible, let backend else { return }
+        let size = frame.size
+        let content = contentLayoutRect
+        backend.present(size: size) { c in
+            c.clear(CGRect(origin: .zero, size: size))
+            if styleMask.contains(.titled) {
+                try? Appearance.drawPart("window", in: CGRect(origin: .zero, size: size), context: c)
+            }
+            if let bg = backgroundColor {
+                c.setFillColor(bg.cgColor)
+                c.fill(content)
+            }
+            if styleMask.contains(.titled) {
+                c.saveGState()
+                c.translateBy(x: 0, y: content.height)
+                try? FrameArt.drawTitleBar(_frameKey, width: size.width, in: c)
+                c.restoreGState()
+            }
+            _contentView?._draw(in: c)
+            if styleMask.contains(.titled), styleMask.contains(.resizable) {
+                let g = FrameMetrics.gripSize
+                try? Appearance.drawPart("window.grip",
+                                         in: CGRect(x: size.width - g.width, y: 0, width: g.width, height: g.height),
+                                         context: c)
+            }
+        }
+    }
+
+    // MARK: Notifications
+
+    private func post(_ name: Notification.Name, _ tell: (any NSWindowDelegate, Notification) -> Void) {
+        let n = Notification(name: name, object: self)
+        if let d = delegate { tell(d, n) }
+        NotificationCenter.default.post(n)
+    }
+}
+
+/// A panel: an auxiliary window (inspectors, About panels). Panels hide when
+/// their app is inactive (`hidesOnDeactivate`) and may become key only when
+/// needed.
+#if OTO_OBJC
+@objc(NSPanel) @objcMembers
+#endif
+@Responder
+@MainActor
+open class NSPanel: NSWindow {
+    open var becomesKeyOnlyIfNeeded = false
+    open var isFloatingPanel = false
+    open var worksWhenModal = false
+    open var hidesOnDeactivate = true
+}

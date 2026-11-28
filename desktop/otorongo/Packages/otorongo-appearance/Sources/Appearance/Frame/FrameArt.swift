@@ -77,9 +77,10 @@ public enum FrameArt {
     }
 
     /// Draw the title bar's parts onto `c`, whose user space is `h` = 23
-    /// points tall with the title bar at its top. Exposed for the tests, which
-    /// compare against the same parts drawn by hand.
-    static func drawTitleBar(_ key: Key, width w: CGFloat, in c: CGContext) throws(UnknownPart) {
+    /// points tall with the title bar at its top. AppKit draws its windows'
+    /// title bars with this, straight into the window's context; the tests
+    /// compare it against the same parts drawn by hand.
+    public static func drawTitleBar(_ key: Key, width w: CGFloat, in c: CGContext) throws(UnknownPart) {
         let h = FrameMetrics.titleBarHeight
         let bar: DrawState = key.active ? [] : .inactive
         try Appearance.drawPart("window.titlebar", state: PartState(bar),

@@ -203,6 +203,25 @@ the WindowServer as a process, as `loginwindow` does.
 - `#if OTO_OBJC @objc(Name) @objcMembers #endif` on every public class
   from the start; enums and option sets that cross an `@objcMembers` class
   go in C headers (ADR-0003 Phase 0 amendment).
+- **Done 2026-11-28** (Linux). `OtoRuntime` holds `Selector`,
+  `ActionTarget` and the `Actions` lookup (cached per class);
+  `AppKitMacros` holds `@Responder`, from spike B. **Plain `NSObject`
+  targets**: a class can't override a table its superclass doesn't
+  declare, and Foundation's `NSObject` can't be given an overridable
+  member. So `@Responder` has two roles and the compiler tells both which
+  conformances are missing (`conformingTo`). Where `ActionTarget` is
+  missing (a plain `NSObject` subclass, or a class with no superclass), the
+  extension role adds it and the table is a root `class var`; otherwise the
+  table overrides and merges the superclass's. `open` classes get `open`
+  tables, so apps can subclass AppKit's. **Unknown actions match Cocoa**,
+  corrected by the owner's Mac run of `samples/action-probe` (macOS 27.2):
+  an explicit target without the action traps with "unrecognized selector
+  … sent to …" (`Actions.send`), as Cocoa raises; only a nil target
+  searches the responder chain and may return false. `Actions.deliver`
+  reports either outcome without trapping (selector-decision point 5 is
+  corrected). Six tests: spelling, a plain `NSObject` target, a class with
+  no superclass, inherited and replaced actions, typed senders, unknown
+  actions.
 
 ### P3.3 Application, run loop, events
 
@@ -215,6 +234,29 @@ the WindowServer as a process, as `loginwindow` does.
   isARepeat), scroll wheel, app-defined; `sendEvent:` → window → view or
   first responder.
 - `NSScreen`, `NSCursor` (set via cursor-shape).
+- **Done 2026-11-28** (Linux). `NSApplication` (shared, delegate with
+  default implementations natively, `run`/`stop`/`terminate` with the
+  delegate's reply, `postEvent` and `nextEvent(matching:until:inMode:dequeue:)`,
+  `sendEvent`, `sendAction`/`target(forAction:to:from:)` searching the key
+  window's chain, its delegate, the main window's, the app and its
+  delegate), `NSEvent` (Cocoa's factories and fields; characters asked of
+  a non-key event trap as Cocoa raises), `NSScreen`, `NSCursor` (records
+  the cursor-shape name for the backend), `NSGraphicsContext`, a small
+  `NSColor`. **The enums and option sets are C** (`CAppKit.h`, Apple's
+  documented values) with the modern SDK's nested names as typealiases
+  (`NSEvent.EventType`, `NSWindow.StyleMask`, …). **Run loop finding:** the
+  main actor's thread is not always `RunLoop.main`'s. Once `dispatchMain()`
+  has run (an async main, swift-testing), the main queue runs on another
+  thread, `RunLoop.main` can't be run from it and its timers never fire.
+  AppKit therefore runs `RunLoop.current` from main-actor code, and
+  schedules its own work (event drains, deferred display, `stop`) as
+  zero-delay timers, which wake a sleeping loop and make
+  `run(mode:before:)` return; run-loop blocks do neither. With interface
+  verification on, AppKit's interface failed to find its own C module, so
+  only verification is off (`-no-verify-emitted-module-interface`); a client
+  gets the module map with the interface. `tools/check-library-evolution.sh`
+  still covers CoreGraphics only: AppKit's macros and C module make a
+  hand-built copy expensive.
 
 ### P3.4 Windows and views
 
@@ -248,6 +290,36 @@ the WindowServer as a process, as `loginwindow` does.
   (a `CGBitmapContext` per window plus an event-injection seam), so most of
   AppKit's tests run in-process with no WindowServer. Only `WaylandClient`
   and end-to-end tests need the WindowServer (the integration package).
+- **Done 2026-11-28** (Linux, offscreen). `FrameArt`, `FrameMetrics`,
+  `ArtBitmap` and the `Art` canvas helpers moved from the WindowServer into
+  `Appearance` (SPI), and `FrameArt.Key` gained per-light `disabled` state;
+  the WindowServer's 96 tests and Appearance's 39 pass after the move.
+  `NSWindow` draws the `window` part (pinstripe under a rounded top), then
+  `FrameArt.drawTitleBar` straight into its context, the content views, and
+  the grip when resizable; a test checks the title bar equals FrameArt's
+  bitmap to one level wherever the art is opaque. Style mask: close needs
+  `.closable`, minimise `.miniaturizable`, zoom `.resizable`; disabled
+  lights are grey and inert, and About This Mac's `[.titled, .closable]`
+  gives grey minimise and zoom and no grow box. Lights track presses (a
+  light acts only on release over it) and hover lights all three. The title
+  bar starts a move and the grow box a resize, both through the backend.
+  `NSView`: settable `frame` and `bounds` (bounds origin only), flipped
+  coordinates in conversion, hit-testing and drawing, `mouse(_:in:)` with
+  Cocoa's edge rule, springs and struts sharing a change among flexible
+  parts in proportion to their sizes (min-y is the margin at the smaller
+  y, flipped or not), the key-view loop (explicit `nextKeyView`, or
+  `recalculateKeyViewLoop()`'s top-to-bottom, left-to-right order when the
+  app linked none), Return and Escape through `performKeyEquivalent` and
+  `cancelOperation(_:)`, the first click on an inactive window stopping
+  unless the view accepts first mouse. `WindowBackend` /
+  `WindowBackendProvider` (SPI) is the seam; `OffscreenBackendProvider`
+  implements it. 33 tests in 0.17 s.
+  **Not done here:** the default-button cell (P3.5 owns buttons; Return
+  reaches any view whose key equivalent is Return); the document-edited dot
+  (the lights have no dot state yet); hover over an inactive window's
+  lights (FrameArt draws an inactive window's lights grey whatever the
+  pointer does); bounds scaling; tracking areas; focus rings (P3.5); the
+  Wayland backend (P3.1's WaylandClient).
 
 ### P3.5 Controls and cells
 
