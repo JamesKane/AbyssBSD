@@ -354,6 +354,20 @@ extension Wlroots {
         #expect(tc_keys(c) == 3, "the client saw ⌥ and ⌘, not the Esc")
     }
 
+    /// A keyboard plugged in after the client connected: its very first
+    /// keys, sent at once, reach the focused window (the client bound its
+    /// wl_keyboard when it connected, because the seat always offers one).
+    @Test func aKeyboardPluggedInLateGetsItsFirstKeysThrough() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (w, _) = try h.window(c)
+        #expect(tc_keys(c) == 0)
+        _ = h.keyboard          // plugged in now
+        h.tap(30)               // A, before the client has had a turn
+        #expect(h.spin { tc_keys(c) == 1 && tc_last_key(c) == 30 })
+        #expect(tc_keyboard_focus_is(c, w))
+    }
+
     @Test func aWindowReopensWhereItWasLeft() throws {
         let h = try Harness()
         let c = try h.connect()

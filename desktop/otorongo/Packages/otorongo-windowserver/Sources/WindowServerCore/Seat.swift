@@ -92,6 +92,13 @@ package final class Seat {
         guard let s = wlr_seat_create(display, "seat0") else { throw .noGlobal("wl_seat") }
         seat = s
         compositor.seat = self
+        // A Jaguar machine always has a keyboard and a mouse: offer both from
+        // the start, so every client binds wl_pointer and wl_keyboard as it
+        // connects. Were the capabilities offered only when a device first
+        // appears, the first keys of a keyboard plugged in later (a virtual
+        // one, a USB one) would reach a client that has not yet asked for its
+        // wl_keyboard, and be lost (PHASE3 P3.9: the jail's sample tests).
+        addCapability(UInt32(WL_SEAT_CAPABILITY_POINTER.rawValue) | UInt32(WL_SEAT_CAPABILITY_KEYBOARD.rawValue))
 
         let me = Unmanaged.passUnretained(self).toOpaque()
         listeners.append(tw_listen(&compositor.session.backend.pointee.events.new_input, { ctx, data in
