@@ -43,7 +43,8 @@ jail, as in Phase 1.
 2. **Firefox** and a **GTK 3 app without a header bar** (geany) run under
    the WindowServer **on FreeBSD hardware** (abyss-build: amd64, AMD RX
    6700, DRM through seatd), with Aqua frames drawn by the server. The
-   session sets `GTK_CSD=0` for foreign apps (§3, P2.0c). A GTK 4
+   session sets `GTK_CSD=0` for foreign apps (§3, P2.0c); Firefox also
+   needs `browser.tabs.inTitlebar` 0, shipped as a default pref (P2.5). A GTK 4
    header-bar app (gtk4-widget-factory) runs with its own frame, as
    FOREIGN-APPS §1 says. aarch64 hardware is deferred with the aarch64
    build (2026-11-27); the roadmap row is amended to match.
@@ -122,9 +123,17 @@ compositor):
   `GTK_CSD=0` included (ADE PHASE9 P9.6), so ADE tested frames with its
   own client.
 - By default Firefox asks for client-side frames (`request_mode(1)`)
-  because its tabs sit in the title bar. With `GTK_CSD=0`, or with
-  `browser.tabs.inTitlebar` set to 0, it asks for server-side frames
-  (`request_mode(2)`).
+  because its tabs sit in the title bar. With `browser.tabs.inTitlebar`
+  set to 0 it asks for server-side frames (`request_mode(2)`).
+  **Corrected 2026-11-28 (P2.13 fork):** `GTK_CSD=0` alone does *not* do
+  it. The sway run that seemed to show it named a profile directory that
+  was never created, so Firefox fell back to the profile of the run before,
+  which had `inTitlebar` 0. Re-run with truly fresh profiles, Firefox asks
+  for client-side frames with `GTK_CSD=0` under both sway and the
+  WindowServer, maximized or not, on a first or second launch; with
+  `inTitlebar` 0 and no `GTK_CSD` it asks for server-side frames under the
+  WindowServer. `GTK_CSD=0` is still right for plain GTK 3 apps; Firefox
+  needs its own default (P2.5).
 - wlroots implements the protocol itself: `wlr_server_decoration.h` needs no
   generated code, so the KDE XML (LGPL) never enters the tree. It is a
   widely used protocol, not an Otorongo one (ADR-0004); WINDOWSERVER-AND-SHELL
@@ -407,6 +416,23 @@ with the event loop serviced in the metronome's wait. Plan from the code.
     (here: a fresh profile, opened zoomed), and the WindowServer honours
     that; with `browser.tabs.inTitlebar` 0 it asks for, and gets, an Aqua
     frame.
+  - **Firefox, settled (P2.13 fork, 2026-11-28):** this is Firefox's
+    choice, not the WindowServer's. With truly fresh profiles, Firefox asks
+    for client-side frames (`request_mode(1)`) under headless sway exactly
+    as under the WindowServer, `GTK_CSD=0` or not, maximized or not, at
+    1024 × 768 or 1920 × 1080, on a first or second launch: its tabs are in
+    its title bar, and it draws that bar itself. The P2.0c sway run that
+    seemed to show otherwise fell back to an older profile with
+    `inTitlebar` 0 (§3). With `browser.tabs.inTitlebar` 0 and no `GTK_CSD`
+    it asks for server-side frames (`request_mode(2)`), maximized
+    included. The WindowServer offers server mode and honours a re-request
+    for client mode; insisting would leave Firefox's own tab bar under an
+    Aqua title bar. **So Firefox gets Aqua frames by default through a
+    default pref, not through the compositor:** Otorongo's foreign-app
+    integration ships `browser.tabs.inTitlebar = 0` as a default
+    (`distribution/policies.json`, `Preferences` with `Status: default`, in
+    Firefox's install directory), packaged with the session (FOREIGN-APPS,
+    Phase 7). Until then, exit criterion 2 runs Firefox with that pref.
   - **Deferred:** grouping by `xdg_activation` token (P2.8, with the
     shell's app list); minimise to the Dock (Phase 4); surface outputs for
     popups; a scene for an output whose name is new mirrors everything,
@@ -546,12 +572,12 @@ did, cut to the frames needed to prove the claim.
   cursor-shape name (`default`, `text`, `pointer`, `wait`, `progress`,
   `move`, `crosshair`, `not-allowed` and the four resize arrows) from the
   theme's `cursor.*` lists, 24 points square at the output scale, with
-  hotspots in device pixels. **Gap:** Appearance parses each list's
-  hotspot but doesn't expose it to other packages, so `PointerArt` carries
-  a table, and a test checks it against `icons/cursors.dl`. An
-  `Appearance.hotspot(of:size:)` SPI would remove the copy. **Waits for
-  the compositor:** `cursor-shape`, client cursors and the `wlr_cursor`
-  image.
+  hotspots in device pixels. **Waits for the compositor:** `cursor-shape`,
+  client cursors and the `wlr_cursor` image.
+- **Hotspots from the theme, 2026-11-28:** `PointerArt` reads each hotspot
+  through `Appearance.hotspot(of:size:)` (the theme's own `hotspot`
+  expressions) and floors it at the output scale; the copied table is gone,
+  and a test checks every shape against the SPI at scales 1 and 2.
 
 ### P2.12 Capture and live reference checks
 
@@ -617,6 +643,45 @@ did, cut to the frames needed to prove the claim.
     the `COtoTestProtocols` target by `tools/gen-protocols.sh`, which now
     also writes client code. A test checks that each answers `--help`
     (0.07 s).
+- **C2 passes, and the serving path is allocation-free, 2026-11-28**
+  (Linux; FreeBSD with the next jail run):
+  - The lane now **builds and runs release binaries**: the frame contract
+    is about the code that ships, and a debug build's wake-to-commit time
+    eats the latch margin.
+  - The serving WindowServer (`headless --socket … --warmup N --frames M`)
+    reports what C2 reads, over the measured frames only (after the
+    warm-up, while the margin learns the display and clients connect):
+    `missed flips`, `client commits` and `display period` (a headless
+    output's presentation feedback says refresh 0). Commits are counted on
+    every client surface, roles or not: the flooders commit bare surfaces.
+  - **C2**: 120 warm-up frames, then 600 measured at 240 Hz with six
+    flooders, a hard flooder, a zombie, a deaf spinner and churn: 0 missed
+    in each of eight runs, about 2 million client commits arriving, and the
+    healthy `oto-present` saw all 480 frames at a median of 4.167 ms against
+    a 4.167 ms period. A misbehaving client is drawn late, alone; the
+    compositor needed no change for that.
+  - **`bench-alloc --socket`** measures the whole serving frame path
+    (dispatch, commits, latch, composite, submit, frame callbacks,
+    presentation feedback, the stage) with a healthy client and a
+    server-framed window attached. The probe now attributes each
+    allocation to the object that called the allocator (`dladdr`), so the
+    gate is **the WindowServer's own code** (the executable, the Swift
+    runtime, Foundation, Dispatch; an unplaceable caller counts as ours):
+    **0**. libwayland (16 a frame: a closure per marshalled event), pixman
+    (12: the headless software renderer's pass) and wlroots (5) allocate
+    on every frame by design; they are reported, not gated.
+  - That measurement found **7 Swift allocations a frame on every commit
+    of a framed window**: the shadow layout's arrays (now `InlineArray`),
+    the surface-outputs list (now a scratch array kept on the window), two
+    job objects per surface walk (now stack values) and a `String` per
+    output looked up by name (now `strcmp`). All gone.
+  - C1 has margin on Linux in release (0 of 600 in every quiet run; 2–3 of
+    600 right after a release build, while the machine was still busy).
+    The pacing path already carries ADE's FreeBSD fixes (timeout rounded
+    down with a sixteenth for slop, a precise `clock_nanosleep` finish, the
+    `vblankHigh` margin term, never the same vblank twice); the FreeBSD
+    jail's 3 of 600 on the debug headless bench should be re-measured on
+    the release lane.
 
 ## 9. Workstream E: `loginwindow`
 
