@@ -16,6 +16,7 @@ Every dependency is listed here **before** it is added.
 | libwayland, wayland-protocols | MIT | `otorongo-windowserver`; later AppKit | dynamic link; protocol XML copied into `Protocols/upstream` |
 | wlroots 0.20 | MIT | `otorongo-windowserver` | dynamic link |
 | wlr-protocols XML (layer shell, output management, screencopy, foreign toplevel) | MIT / HPND (each file's header) | `otorongo-windowserver` | source, `Protocols/wlr`, headers kept |
+| Test-client protocol XML: xdg-shell, presentation-time, xdg-decoration, ext-session-lock (wayland-protocols 1.50); wlr virtual pointer and virtual keyboard (from wlroots' tree) | MIT (each file's header) | `otorongo-windowserver` test clients (`oto-*`) | source, `Protocols/clients`, headers kept |
 | libinput, libseat (seatd), libdrm, Mesa | MIT | `otorongo-windowserver`, through wlroots | dynamic link (wlroots's dependencies) |
 | ADE (AbyssBSD desktop) Swift code, `e329b0c2^` | relicensed BSD-2-Clause by its owner (2026-11-27) | imports listed in [SALVAGE.md](docs/SALVAGE.md) | source |
 | ADE protocol XML (`abyss-*-v1.xml`) | MIT | later: WindowServer, AppKit | source, MIT header kept |

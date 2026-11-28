@@ -10,8 +10,13 @@
 # itself Otorongo's own (MIT). All of it is permissively licensed
 # (LICENSES.md). The output is committed, so builds need no wayland-scanner.
 #
-# For every XML file: a server header in CWlroots/include. wlroots' headers
-# include these by name, and the WindowServer's own protocols need them.
+# For every XML file in Protocols/{upstream,wlr,.}: a server header in
+# CWlroots/include. wlroots' headers include these by name, and the
+# WindowServer's own protocols need them.
+#
+# For every XML file in Protocols/clients/ (copied from wayland-protocols
+# 1.50 and wlroots' tree; MIT): a client header and private code in the
+# COtoTestProtocols target, for the test clients (oto-present and friends).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -23,4 +28,14 @@ for xml in "$ROOT"/Protocols/upstream/*.xml "$ROOT"/Protocols/wlr/*.xml "$ROOT"/
     name=$(basename "$xml" .xml)
     wayland-scanner server-header "$xml" "$OUT/$name-protocol.h"
     echo "gen-protocols: $name"
+done
+
+COUT=$ROOT/Packages/otorongo-windowserver/Sources/COtoTestProtocols
+mkdir -p "$COUT/include"
+for xml in "$ROOT"/Protocols/clients/*.xml; do
+    [ -f "$xml" ] || continue
+    name=$(basename "$xml" .xml)
+    wayland-scanner client-header "$xml" "$COUT/include/$name-client-protocol.h"
+    wayland-scanner private-code "$xml" "$COUT/$name-protocol.c"
+    echo "gen-protocols: $name (client)"
 done
