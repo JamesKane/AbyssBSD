@@ -3,7 +3,7 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `appearance-1`
-- Render: git `ff52b4e+dirty`
+- Render: git `cbf6c61+dirty`
 - Size: 623×504
 - Differing pixels: 0.08 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -15,7 +15,7 @@
 - geometry: row 225: edges moved (249→250, 263→264)
 - geometry: row 225: edges missing in the render at [250, 264]
 - geometry: row 246: edges moved (248→249, 249→250, 250→251, 264→261)
-- geometry: row 345: extra edges in the render at [251]
+- geometry: row 420: edges missing in the render at [252]
 - geometry: row 420: extra edges in the render at [484]
 - geometry: column 30: edges moved (6→7, 7→8)
 - geometry: column 30: edges missing in the render at [8]
@@ -36,8 +36,8 @@
 | row 105 | 14→14 248→248 249→249 250→250 364→364 365→365 384→384 385→385 386→386 | [] | [] |
 | row 225 | 14→14 248→248 249→250 262→262 263→264 | [250, 264] | [] |
 | row 246 | 14→14 248→249 249→250 250→251 254→254 255→255 257→257 258→258 262→262 263→263 264→261 | [] | [] |
-| row 345 | 14→14 250→250 252→252 318→318 319→319 338→338 339→339 340→340 | [] | [251] |
-| row 420 | 14→14 250→250 252→252 465→465 466→466 485→485 486→486 487→487 | [] | [484] |
+| row 345 | 14→14 250→250 252→252 318→318 319→319 338→338 339→339 340→340 | [] | [] |
+| row 420 | 14→14 250→250 465→465 466→466 485→485 486→486 487→487 | [252] | [484] |
 | column 30 | 1→1 4→4 5→5 6→7 7→8 16→16 17→17 18→18 19→19 20→20 22→22 23→23 78→78 79→79 200→200 201→201 319→319 320→320 396→396 397→397 | [8] | [3] |
 | column 256 | 1→1 22→22 23→23 78→78 79→79 95→95 96→96 115→115 116→116 117→117 151→151 152→152 171→171 172→172 173→173 200→200 201→201 217→217 218→218 231→231 232→232 233→233 238→238 239→239 243→243 244→244 247→247 248→248 249→249 252→252 253→253 254→254 271→271 272→272 276→276 277→277 280→280 281→281 282→282 285→285 286→286 287→287 292→292 293→293 306→306 307→307 308→308 319→319 320→320 334→334 335→335 354→354 355→355 356→356 362→362 363→363 382→382 383→383 384→384 396→396 397→397 411→411 412→412 431→431 432→432 433→433 | [] | [242, 275] |
 | column 300 | 1→1 22→22 23→23 78→78 79→79 95→95 96→96 115→115 116→116 117→117 151→151 152→152 171→171 172→172 173→173 200→200 201→201 319→319 320→320 334→334 335→335 354→354 355→355 356→356 362→362 363→363 382→382 383→383 384→384 396→396 397→397 411→411 412→412 431→431 432→432 433→433 | [] | [] |
@@ -79,4 +79,4 @@
 - traffic lights (row 11, column 30, regions 23-56,5-17): procedural gel shading; outline exact (gadget.close-active.md, gadget.minimize-active.md, gadget.zoom-disabled.md)
 - pill caps x580/x600: curvature within 1 px (gadget.pill.md)
 - radios (rows 225, 246; column 256; colour (256,246)): rim and dot antialiasing (radio-on@appearance-1.md, radio-off@appearance-1.md)
-- OPEN: pop-up left rim (rows 345, 420 at x250-251) and arrow-cap right end (x484) within 1-10 levels; no pop-up record covers cap antialiasing (popup@appearance-1.md)
+- pop-up caps (openfile column 150 y45-62, row 52 x151/x376; appearance-1 rows 345/420): Jaguar's cap rim is ~1.5-2 px thick around the curves; ours is a 1-px stroke (side-rim shading now measured from openfile column 150). Thickening it at the corners improved cap pixels ~9 % but broke popup@appearance-1's edge check, so it was not kept (popup@appearance-1.md)

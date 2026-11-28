@@ -292,12 +292,29 @@ list slider
   rect max($limit,4) 4 w-4-max($limit,4) 6
   fill vertical stops 0.083 fade(#ffffff/0, $graduated) 0.25 fade(#ffffff/0, $graduated) 0.417 fade(#ffffff/0.23, $graduated) 0.583 fade(#ffffff/0.38, $graduated) 0.75 fade(#ffffff/0.48, $graduated) 0.917 fade(#ffffff/0.06, $graduated)
   pop
+  # Ticks by spacing ($tickSpacing; power-1): a stripes paint.
   push
   move 8 0
-  rect 0 20 w-16 5*$ticks
+  rect 0 20 w-16 5*$ticks*(1-min($tickCount,1))
   clip
-  fill stripes 0 1 ctl.tick $tickSpacing+(w-17)/max($tickCount-1,1)*min($tickCount,1)-1 #000000/0
+  fill stripes 0 1 ctl.tick $tickSpacing-1 #000000/0
   pop
+  # Ticks by count ($tickCount N, up to 12; keyboard-1): each floored to a
+  # whole pixel, as Jaguar places them (8 30 52 75 97 119 142 at width 151).
+  # A tick past the count has zero width.
+  rect floor(8+0*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-0,0),1) 5*$ticks
+  and rect floor(8+1*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-1,0),1) 5*$ticks
+  and rect floor(8+2*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-2,0),1) 5*$ticks
+  and rect floor(8+3*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-3,0),1) 5*$ticks
+  and rect floor(8+4*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-4,0),1) 5*$ticks
+  and rect floor(8+5*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-5,0),1) 5*$ticks
+  and rect floor(8+6*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-6,0),1) 5*$ticks
+  and rect floor(8+7*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-7,0),1) 5*$ticks
+  and rect floor(8+8*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-8,0),1) 5*$ticks
+  and rect floor(8+9*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-9,0),1) 5*$ticks
+  and rect floor(8+10*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-10,0),1) 5*$ticks
+  and rect floor(8+11*(w-17)/max($tickCount-1,1)) 20 min(max($tickCount-11,0),1) 5*$ticks
+  fill ctl.tick
   push
   move 8.5+$value*(w-17) 0
   path -7.5 1.5 -7.5 12.3 0 20.7 7.5 12.3 7.5 1.5 close
@@ -346,7 +363,7 @@ list popup
   rect 0 0 w-22 21
   clip
   rect 1.5 0.5 w-3 20 4.5
-  unless disabled stroke vertical stops 0 #8b8b8b 0.2 #a0a0a0 0.5 #bdbdbd 0.8 #b0b0b0 0.93 #909090 1 #4e4e4e 1
+  unless disabled stroke vertical stops 0 #8b8b8b 0.25 #a7a7a7 0.4 #b8b8b8 0.5 #bdbdbd 0.6 #c3c3c3 0.7 #cbcbcb 0.8 #bbbbbb 0.93 #909090 1 #4e4e4e 1
   pop
   push
   rect w-22 0 22 21

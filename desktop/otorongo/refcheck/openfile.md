@@ -3,13 +3,14 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `openfile`
-- Render: git `ff52b4e+dirty`
+- Render: git `cbf6c61+dirty`
 - Size: 478×396
 - Differing pixels: 0.10 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
 ## Failures
 
+- geometry: row 52: edges missing in the render at [151]
 - geometry: row 52: extra edges in the render at [376]
 - geometry: row 106: edges moved (218→216)
 - geometry: row 270: edges moved (48→49)
@@ -31,7 +32,7 @@
 
 | Line | Paired (ref→render) | Missing | Extra |
 |---|---|---|---|
-| row 52 | 14→14 149→149 150→150 151→151 357→357 358→358 377→377 378→378 379→379 | [] | [376] |
+| row 52 | 14→14 149→149 150→150 357→357 358→358 377→377 378→378 379→379 | [151] | [376] |
 | row 106 | 14→14 40→40 211→211 212→212 218→216 422→422 437→437 438→438 | [] | [] |
 | row 270 | 14→14 40→40 42→42 47→47 48→49 255→255 256→256 390→390 394→394 395→395 400→400 405→405 406→406 411→411 416→416 417→417 421→421 422→422 437→437 438→438 | [49] | [389] |
 | row 308 | 14→14 99→99 103→103 427→427 431→431 | [] | [] |
@@ -77,4 +78,4 @@
 - browser arrow (row 106, colour (215,106) ΔE 2.92): Jaguar's arrow is 9 rows with a shaded diagonal, ours 7 (parts-containers.md browser.arrow; browser.md)
 - horizontal scroller (row 270, column 370 y266, regions 257,265 and 384,265): far socket 1 px, thumb caps (scroller-h.md)
 - push buttons (row 344, column 150 y356, column 370 y335-351): cap rim antialiasing and the disabled cap rim (button-regular@shutdownwindow-1.md, button-disabled@openfile.md)
-- OPEN: pop-up end caps (column 150 y45-62, row 52 x376): Jaguar's rounded left cap has a dark rim one column in from the edge; ours is flatter there; no pop-up record covers it (popup@appearance-1.md)
+- pop-up caps (openfile column 150 y45-62, row 52 x151/x376; appearance-1 rows 345/420): Jaguar's cap rim is ~1.5-2 px thick around the curves; ours is a 1-px stroke (side-rim shading now measured from openfile column 150). Thickening it at the corners improved cap pixels ~9 % but broke popup@appearance-1's edge check, so it was not kept (popup@appearance-1.md)

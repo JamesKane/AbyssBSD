@@ -5,7 +5,7 @@
 - Reference: `display-1`, crop 369,182,181,23
 - Part: `popup`, state `disabled`, size regular
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 365 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `4bb81de+dirty`
+- Render: git `cbf6c61+dirty`
 - Size: 181×23
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

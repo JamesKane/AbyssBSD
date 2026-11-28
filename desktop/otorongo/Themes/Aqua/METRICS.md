@@ -242,6 +242,8 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 | Square bezel (time field) | 80×22; top 2 rows and left 2 cols #555555; #aaaaaa row h-2 and col w-2; white col w-1, row h-1 | timedate-1 x382–461, y155–176 |
 | Text selection | #bfd8fa, flat | keyboard-1 x229–390, y248–264 |
 | Focus ring, openfile | outer rows α 0.36, 0.59, 0.82; rim 0.89; inner row untinted | openfile col x200, y295–298 and y319–322 |
+| Pop-up side rim shading | top to bottom #8b8b8b, #a7a7a7 (¼), #b8b8b8, #bdbdbd (½), #c3c3c3, #cbcbcb, then the bottom curve to #4e4e4e | openfile column 150, y45–62 |
+| Pop-up cap rim thickness | ≈1.5–2 px around the curves (corners x151 y44–45, x152 y43–44 dark) | openfile |
 
 ## Containers and Finder
 

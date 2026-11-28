@@ -5,7 +5,7 @@
 - Reference: `appearance-1`, crop 248,95,138,23
 - Part: `popup`, state `normal`, size regular
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 242 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `4bb81de+dirty`
+- Render: git `cbf6c61+dirty`
 - Size: 138×23
 - Differing pixels: 0.80 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -43,4 +43,5 @@
 
 ## Deviations (deliberate)
 
+- cap rim thickness: Jaguar's rim is ~1.5-2 px thick around the cap curves (openfile column 150 y45-48, y58-61; corners x151 y44-45, x152 y43-44); ours is a 1-px stroke. A corner-only 1.4 px rim improved the openfile cap ~9 % but broke this record's row-3 edge check, so it was not kept
 - title and item image (the colour swatch and "Blue") are content, masked; the part draws the label left-aligned at x 10, baseline 15

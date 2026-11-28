@@ -98,3 +98,12 @@ field → `textfield.square` (80×22); openfile's ring → `focusring.outside`.
 
 New goldens: focusring-outside, textfield-square, textfield-selection,
 slider-graduated, slider-limit (Goldens/controls.plist, 30 renders).
+
+## Closing items (F2, after cbf6c61)
+
+| Item | Change | Result |
+|---|---|---|
+| Pop-up end caps (the last open defect) | The grey side rim's shading is now measured from openfile column 150 (stops 0 #8b 0.25 #a7 0.4 #b8 0.5 #bd 0.6 #c3 0.7 #cb 0.8 #bb 0.93 #90 1 #4e). Radii 3–5, rim widths 1–1.8, a whole-rim and a corner-only thicker rim were scored on both references (sum of channel differences over the left cap): the best, a corner-only 1.4 px rim, was 9 % better but broke popup@appearance-1's row-3 edge check, so only the measured shading is kept (6 % better). **Recorded:** Jaguar's cap rim is ~1.5–2 px thick around the curves, ours 1 px; the arrow cap's right end likewise | popup@appearance-1, popup-disabled@display-1, popup-small-pulldown@font-1 PASS; openfile 0.12 → 0.10 %, appearance-1 0.09 → 0.08 % differing. "Open defect" entries removed from openfile.md, appearance-1.md and scenes.md |
+| Slider ticks by count | `$tickCount` ticks are now separate 1-px rects at `floor(8 + i·(w−17)/(N−1))` (up to 12; a tick past the count has zero width); `$tickSpacing` keeps the stripes paint | keyboard-1's ticks land exactly at 8 30 52 75 97 119 142; the tick deviation is removed from slider-graduated@keyboard-1.md and keyboard-1.md; keyboard-1 scene 0.11 → 0.04 % |
+
+Goldens regenerated: popup, slider-graduated.

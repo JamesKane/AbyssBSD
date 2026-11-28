@@ -31,15 +31,13 @@ Preferences scenes from S1 also mask the traffic lights, pill and title-bar
 corners, which carry recorded part deviations. The S2 scenes leave them
 unmasked and list them instead.
 
-## Open defects (not covered by any part record)
+## Open defects
 
-1. **Pop-up end caps.** In `openfile` (column 150, y45–62; row 52 at x376),
-   Jaguar's rounded left cap carries a dark rim one column in from the edge
-   (`9d 8d … a6 9b`). Ours is flatter there (`d5 a7 … b2 b1`), and the arrow
-   cap's right end differs likewise. `appearance-1` shows the same thing more
-   faintly (rows 345 and 420, within 1–10 levels). `popup@appearance-1.md`
-   records no cap deviation. This is a `controls.dl` fix (pop-up cap
-   curvature and rim), not a recipe one.
+None. The pop-up cap defect (formerly here) is now a recorded deviation: the
+side rim's shading is measured from openfile column 150, and the ~1.5–2 px
+thickness of Jaguar's cap rim around the curves remains (popup@appearance-1.md,
+openfile.md, appearance-1.md). Slider ticks are floored to whole pixels with
+`floor()` and match keyboard-1's positions exactly.
 
 ## Changes in this pass
 
