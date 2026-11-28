@@ -429,6 +429,10 @@ public final class CGContext {
                 if image.isMask || image.planeIsA8 {
                     setSource(gs.fill)
                     cairo_mask_surface(cr, s, 0, 0)
+                } else if shapeOnly {
+                    cairo_set_source_rgba(cr, 1, 1, 1, 1)
+                    cairo_rectangle(cr, 0, 0, Double(image.width), Double(image.height))
+                    cairo_fill(cr)
                 } else {
                     cairo_set_source_surface(cr, s, 0, 0)
                     let pat = cairo_get_source(cr)
@@ -456,7 +460,7 @@ public final class CGContext {
             defer { cairo_restore(cr); cairo_identity_matrix(cr) }
             guard setMatrix(gs.ctm.concatenating(flip)) else { return }
             if before != after { clipHalfPlane(start: start, end: end, keepBeforeStart: before) }
-            cairo_set_source(cr, p)
+            setSource(pattern: p)
             cairo_paint(cr)
         }
     }
@@ -476,7 +480,7 @@ public final class CGContext {
         render {
             defer { cairo_identity_matrix(cr) }
             guard setMatrix(gs.ctm.concatenating(flip)) else { return }
-            cairo_set_source(cr, p)
+            setSource(pattern: p)
             cairo_paint(cr)
             cairo_set_source_rgba(cr, 0, 0, 0, 0)
         }
@@ -548,13 +552,16 @@ public final class CGContext {
         let d = offset.applying(gs.ctm.concatenating(flip))
         let a8 = blurred.surface.raw, x = Double(blurred.x) + Double(d.width), y = Double(blurred.y) + Double(d.height)
         render {
-            let c = color.srgba
-            cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+            setSource(color)
             cairo_mask_surface(cr, a8, x, y)
         }
     }
 
     // MARK: - Internals
+
+    /// True while `renderBounded` draws a shape's coverage: every source
+    /// is opaque white.
+    private var shapeOnly = false
 
     private var filter: cairo_filter_t {
         switch gs.interpolation {
@@ -593,8 +600,29 @@ public final class CGContext {
     }
 
     private func setSource(_ c: CGColor) {
+        if shapeOnly { cairo_set_source_rgba(cr, 1, 1, 1, 1); return }
         let v = c.srgba
         cairo_set_source_rgba(cr, v.r, v.g, v.b, v.a)
+    }
+
+    /// Set `pattern` as the source, or, when drawing coverage, an opaque
+    /// pattern of the same geometry and extend.
+    private func setSource(pattern p: OpaquePointer) {
+        guard shapeOnly else { cairo_set_source(cr, p); return }
+        var x0 = 0.0, y0 = 0.0, r0 = 0.0, x1 = 0.0, y1 = 0.0, r1 = 0.0
+        let white: CairoPattern?
+        if cairo_pattern_get_type(p) == CAIRO_PATTERN_TYPE_RADIAL {
+            cairo_pattern_get_radial_circles(p, &x0, &y0, &r0, &x1, &y1, &r1)
+            white = CairoPattern(cairo_pattern_create_radial(x0, y0, r0, x1, y1, r1))
+        } else {
+            cairo_pattern_get_linear_points(p, &x0, &y0, &x1, &y1)
+            white = CairoPattern(cairo_pattern_create_linear(x0, y0, x1, y1))
+        }
+        guard let white else { return }
+        cairo_pattern_add_color_stop_rgba(white.raw, 0, 1, 1, 1, 1)
+        cairo_pattern_add_color_stop_rgba(white.raw, 1, 1, 1, 1, 1)
+        cairo_pattern_set_extend(white.raw, cairo_pattern_get_extend(p))
+        cairo_set_source(cr, white.raw)
     }
 
     private func applyStroke() {
@@ -718,6 +746,7 @@ public final class CGContext {
     /// Draw with `body`, honouring the whole state.
     private func render(_ body: () -> Void) {
         cairo_set_antialias(cr, antialias())
+        if Self.clearsOutside(gs.blend) { renderBounded(body); syncMirror(); return }
         let simple = gs.shadow == nil && gs.mask == nil && gs.alpha >= 1
         if simple {
             cairo_set_operator(cr, Self.cairoOperator(gs.blend))
@@ -734,14 +763,13 @@ public final class CGContext {
 
     /// Lay a group down with `state`'s alpha, shadow, mask and blend mode.
     ///
-    /// Blend modes act where the group has ink, as they do on the direct
-    /// path, where cairo bounds them by the shape. Copy and clear would
+    /// Blend modes act only where the group has ink, as in Quartz. cairo
+    /// bounds most operators by the shape already. Copy and clear would
     /// replace the whole clip if the group were painted, so they replace
-    /// through the group's coverage instead. (sourceIn, sourceOut,
-    /// destinationIn and destinationAtop clear what lies outside the shape,
-    /// on both paths: they are cairo's unbounded operators. Quartz leaves
-    /// those pixels; the Aqua draw lists recolour layers with sourceIn and
-    /// their goldens were frozen with cairo's behaviour.)
+    /// through the group's coverage. (A transparency layer is laid down as
+    /// an image is: its shape is the whole clip, so sourceIn and the other
+    /// unbounded modes act over all of it, in Quartz as here. Drawing
+    /// primitives with those modes goes through `renderBounded`.)
     private func composite(_ group: borrowing CairoPattern, with state: GState) {
         cairo_identity_matrix(cr)
         let op = Self.cairoOperator(state.blend)
@@ -772,6 +800,59 @@ public final class CGContext {
             cairo_set_operator(cr, op)
             cairo_mask_surface(cr, mask.surface.raw, 0, 0)
         }
+        cairo_set_source_rgba(cr, 0, 0, 0, 0)
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+    }
+
+    /// The Porter-Duff modes cairo applies outside the source's shape.
+    static func clearsOutside(_ mode: CGBlendMode) -> Bool {
+        switch mode {
+        case .sourceIn, .sourceOut, .destinationIn, .destinationAtop: true
+        default: false
+        }
+    }
+
+    /// Draw `body` with sourceIn, sourceOut, destinationIn or
+    /// destinationAtop as Quartz does: `colour op destination` only within
+    /// the shape `body` draws. cairo's operators of those names act over
+    /// the whole clip, so the result is worked out over the clip and laid
+    /// down through the shape's coverage, which `body` draws a second time
+    /// with opaque sources. Alpha and the shadow tint the colour; the soft
+    /// mask limits the coverage.
+    private func renderBounded(_ body: () -> Void) {
+        let op = Self.cairoOperator(gs.blend)
+        cairo_push_group(cr)
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        body()
+        guard let colour = CairoPattern(cairo_pop_group(cr)) else { return }
+        cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA)
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        shapeOnly = true
+        body()
+        shapeOnly = false
+        if let mask = gs.mask {
+            cairo_set_source_surface(cr, mask.surface.raw, 0, 0)
+            cairo_set_operator(cr, CAIRO_OPERATOR_IN)
+            cairo_paint(cr)
+        }
+        guard let shape = CairoPattern(cairo_pop_group(cr)) else { return }
+        var plain = gs
+        plain.blend = .normal; plain.mask = nil
+        cairo_push_group(cr)
+        composite(colour, with: plain)
+        guard let drawn = CairoPattern(cairo_pop_group(cr)), let target = cairo_get_group_target(cr) else { return }
+        cairo_identity_matrix(cr)
+        cairo_push_group(cr)
+        cairo_set_source_surface(cr, target, 0, 0)
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        cairo_paint(cr)
+        cairo_set_source(cr, drawn.raw)
+        cairo_set_operator(cr, op)
+        cairo_paint(cr)
+        guard let result = CairoPattern(cairo_pop_group(cr)) else { return }
+        cairo_set_source(cr, result.raw)
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        cairo_mask(cr, shape.raw)
         cairo_set_source_rgba(cr, 0, 0, 0, 0)
         cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
     }

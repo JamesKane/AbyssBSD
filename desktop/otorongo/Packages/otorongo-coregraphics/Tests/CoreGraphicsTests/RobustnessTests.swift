@@ -150,6 +150,37 @@ private func stillDraws(_ poison: (CGContext) -> Void) -> Bool {
         #expect(direct.r == grouped.r && direct.a == grouped.a, "\(mode)")
     }
 
+    /// As in Quartz, the Porter-Duff modes leave what lies outside the
+    /// shape alone; inside it they do what Porter and Duff say.
+    @Test(arguments: [CGBlendMode.sourceIn, .sourceOut, .destinationIn, .destinationAtop])
+    func porterDuffModesLeaveTheOutsideAlone(_ mode: CGBlendMode) {
+        let c = redCanvas()
+        c.setBlendMode(mode)
+        c.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        c.fill(CGRect(x: 4, y: 4, width: 4, height: 4))
+        #expect(isRed(px(c, 12, 12)), "\(mode)")
+        let inside = px(c, 5, 5)
+        switch mode {
+        case .sourceIn: #expect(isBlue(inside))            // S·Da
+        case .sourceOut: #expect(inside.a == 0)            // S·(1−Da)
+        case .destinationIn, .destinationAtop: #expect(isRed(inside))
+        default: break
+        }
+    }
+
+    /// A translucent source in sourceIn gives a translucent result (S·Da)
+    /// across the whole shape: the shape bounds the mode, the colour's
+    /// alpha does not.
+    @Test func aTranslucentSourceInReplacesItsWholeShape() {
+        let c = redCanvas()
+        c.setBlendMode(.sourceIn)
+        c.setFillColor(red: 0, green: 0, blue: 1, alpha: 0.5)
+        c.fill(CGRect(x: 4, y: 4, width: 4, height: 4))
+        let inside = px(c, 5, 5)
+        #expect(inside.r == 0 && (126...129).contains(Int(inside.a)), "\(inside)")
+        #expect(isRed(px(c, 12, 12)))
+    }
+
     @Test func sourceInInsideALayerRecoloursTheSilhouette() {
         let c = context()
         c.beginTransparencyLayer()
