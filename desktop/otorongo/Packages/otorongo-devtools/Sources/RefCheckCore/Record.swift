@@ -4,25 +4,25 @@
 
 import Foundation
 
-public struct RecordInfo: Sendable {
-    public var name: String
-    public var reference: String
-    public var crop: PixelRect?
-    public var date: String
-    public var gitHash: String
+package struct RecordInfo: Sendable {
+    package var name: String
+    package var reference: String
+    package var crop: PixelRect?
+    package var date: String
+    package var gitHash: String
     /// The theme directory rendered from, when it was not the bundled one
     /// (`OTO_THEME_DIR`): a private copy is not what the git hash names.
-    public var themeDirectory: String?
-    public var deviations: [String]
+    package var themeDirectory: String?
+    package var deviations: [String]
     /// An earlier record's deviations section, kept when no new ones are given.
-    public var keptDeviations: String?
-    public init(name: String, reference: String, crop: PixelRect? = nil, date: String = RecordInfo.today(),
+    package var keptDeviations: String?
+    package init(name: String, reference: String, crop: PixelRect? = nil, date: String = RecordInfo.today(),
                 gitHash: String = "", themeDirectory: String? = nil, deviations: [String] = []) {
         self.name = name; self.reference = reference; self.crop = crop; self.date = date
         self.gitHash = gitHash; self.themeDirectory = themeDirectory; self.deviations = deviations
     }
 
-    public static func today() -> String {
+    package static func today() -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "UTC")
@@ -31,8 +31,8 @@ public struct RecordInfo: Sendable {
     }
 }
 
-public enum Record {
-    public static func markdown(_ info: RecordInfo, _ r: CompareResult, tolerances t: Tolerances = Tolerances()) -> String {
+package enum Record {
+    package static func markdown(_ info: RecordInfo, _ r: CompareResult, tolerances t: Tolerances = Tolerances()) -> String {
         var s = "# refcheck: \(info.name)\n\n"
         s += "- Verdict: **\(r.exact ? "PASS" : r.passed ? "PASS with accepted deviations" : "FAIL")**\n"
         s += "- Date: \(info.date)\n"
@@ -81,7 +81,7 @@ public enum Record {
     /// as written (to its end, or the next `## ` heading). A re-record with no
     /// `--deviation` keeps it, so re-running a check never erases what was
     /// decided about it.
-    public static func deviationsSection(of markdown: String) -> String? {
+    package static func deviationsSection(of markdown: String) -> String? {
         guard let r = markdown.range(of: "\n## Deviations (deliberate)\n") else { return nil }
         var body = markdown[r.upperBound...]
         if let next = body.range(of: "\n## ") { body = body[..<next.lowerBound] }

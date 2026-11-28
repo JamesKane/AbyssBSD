@@ -14,16 +14,16 @@ import Foundation
 
 // MARK: - OKLab
 
-public struct OKLab: Equatable, Sendable {
-    public var L: Double, a: Double, b: Double
+package struct OKLab: Equatable, Sendable {
+    package var L: Double, a: Double, b: Double
 
-    public init(_ c: RGB) {
+    package init(_ c: RGB) {
         (L, a, b) = ColorMath.oklab(r: Double(c.r) / 255, g: Double(c.g) / 255, b: Double(c.b) / 255)
     }
 
     /// Euclidean distance in OKLab, ×100 (so 1.0 is about a just-noticeable
     /// difference, the scale TOLERANCES.md uses).
-    public static func deltaE(_ x: RGB, _ y: RGB) -> Double {
+    package static func deltaE(_ x: RGB, _ y: RGB) -> Double {
         let p = OKLab(x), q = OKLab(y)
         return 100 * ((p.L - q.L) * (p.L - q.L) + (p.a - q.a) * (p.a - q.a) + (p.b - q.b) * (p.b - q.b)).squareRoot()
     }
@@ -31,112 +31,112 @@ public struct OKLab: Equatable, Sendable {
 
 // MARK: - Request and result
 
-public struct Tolerances: Equatable, Sendable {
+package struct Tolerances: Equatable, Sendable {
     /// ΔE (OKLab ×100) allowed at a flat-fill sample.
-    public var fillDeltaE = 2.0
+    package var fillDeltaE = 2.0
     /// ΔE allowed at a sample on a gradient.
-    public var gradientDeltaE = 3.0
+    package var gradientDeltaE = 3.0
     /// Geometry must match exactly at 1×.
-    public var geometryPixels = 0
+    package var geometryPixels = 0
     /// A luma step at least this large (0…255) between neighbours is an edge.
-    public var edgeStep = 24.0
+    package var edgeStep = 24.0
     /// Two edges pair up when they are at most this far apart.
-    public var edgePairing = 3
+    package var edgePairing = 3
     /// A pixel differs when any channel differs by more than this (0…255).
-    public var regionThreshold = 48
+    package var regionThreshold = 48
     /// A region this many pixels or larger is extra or missing content.
-    public var regionMinArea = 4
-    public init() {}
+    package var regionMinArea = 4
+    package init() {}
 }
 
-public enum Axis: String, Sendable { case row, column }
+package enum Axis: String, Sendable { case row, column }
 
 /// A sample point and whether it lies on a gradient.
-public struct Sample: Equatable, Sendable {
-    public var x: Int, y: Int
-    public var gradient: Bool
-    public init(x: Int, y: Int, gradient: Bool = false) { self.x = x; self.y = y; self.gradient = gradient }
+package struct Sample: Equatable, Sendable {
+    package var x: Int, y: Int
+    package var gradient: Bool
+    package init(x: Int, y: Int, gradient: Bool = false) { self.x = x; self.y = y; self.gradient = gradient }
 }
 
-public struct ScanLine: Equatable, Sendable {
-    public var axis: Axis
-    public var index: Int
-    public init(_ axis: Axis, _ index: Int) { self.axis = axis; self.index = index }
+package struct ScanLine: Equatable, Sendable {
+    package var axis: Axis
+    package var index: Int
+    package init(_ axis: Axis, _ index: Int) { self.axis = axis; self.index = index }
 }
 
 /// A region where differences have been reviewed and accepted as a recorded
 /// deviation (REFERENCE-SCREENS §2 step 4–5): `record` names the refcheck
 /// record whose Deviations section accepts it, `because` says what it is.
 /// A difference counts as accepted only if it lies wholly inside the rect.
-public struct Acceptance: Equatable, Sendable {
-    public var rect: PixelRect
-    public var record: String
-    public var because: String
-    public init(rect: PixelRect, record: String, because: String) {
+package struct Acceptance: Equatable, Sendable {
+    package var rect: PixelRect
+    package var record: String
+    package var because: String
+    package init(rect: PixelRect, record: String, because: String) {
         self.rect = rect; self.record = record; self.because = because
     }
 }
 
-public struct CompareRequest: Equatable, Sendable {
-    public var scanLines: [ScanLine] = []
-    public var samples: [Sample] = []
-    public var masks: [PixelRect] = []
-    public var accepted: [Acceptance] = []
-    public var tolerances = Tolerances()
-    public init(scanLines: [ScanLine] = [], samples: [Sample] = [], masks: [PixelRect] = [],
+package struct CompareRequest: Equatable, Sendable {
+    package var scanLines: [ScanLine] = []
+    package var samples: [Sample] = []
+    package var masks: [PixelRect] = []
+    package var accepted: [Acceptance] = []
+    package var tolerances = Tolerances()
+    package init(scanLines: [ScanLine] = [], samples: [Sample] = [], masks: [PixelRect] = [],
                 tolerances: Tolerances = Tolerances()) {
         self.scanLines = scanLines; self.samples = samples; self.masks = masks; self.tolerances = tolerances
     }
 }
 
-public struct EdgeReport: Equatable, Sendable {
-    public var line: ScanLine
+package struct EdgeReport: Equatable, Sendable {
+    package var line: ScanLine
     /// Paired edges: (position in the reference, position in the render).
-    public var pairs: [(Int, Int)]
+    package var pairs: [(Int, Int)]
     /// Edges in the reference with no partner in the render, and vice versa.
-    public var missing: [Int]
-    public var extra: [Int]
-    public var maxDelta: Int { pairs.map { abs($0.0 - $0.1) }.max() ?? 0 }
+    package var missing: [Int]
+    package var extra: [Int]
+    package var maxDelta: Int { pairs.map { abs($0.0 - $0.1) }.max() ?? 0 }
 
-    public static func == (l: EdgeReport, r: EdgeReport) -> Bool {
+    package static func == (l: EdgeReport, r: EdgeReport) -> Bool {
         l.line == r.line && l.missing == r.missing && l.extra == r.extra
             && l.pairs.map { [$0.0, $0.1] } == r.pairs.map { [$0.0, $0.1] }
     }
 }
 
-public struct SampleReport: Equatable, Sendable {
-    public var sample: Sample
-    public var reference: RGB
-    public var render: RGB
-    public var deltaE: Double
+package struct SampleReport: Equatable, Sendable {
+    package var sample: Sample
+    package var reference: RGB
+    package var render: RGB
+    package var deltaE: Double
 }
 
-public struct Region: Equatable, Sendable {
-    public var bounds: PixelRect
-    public var area: Int
+package struct Region: Equatable, Sendable {
+    package var bounds: PixelRect
+    package var area: Int
 }
 
-public struct CompareResult: Sendable {
-    public var width: Int, height: Int
-    public var edges: [EdgeReport]
-    public var samples: [SampleReport]
-    public var regions: [Region]
+package struct CompareResult: Sendable {
+    package var width: Int, height: Int
+    package var edges: [EdgeReport]
+    package var samples: [SampleReport]
+    package var regions: [Region]
     /// Fraction of unmasked pixels that differ beyond the region threshold.
-    public var differingFraction: Double
+    package var differingFraction: Double
     /// Differences that fail the bar.
-    public var reasons: [String]
+    package var reasons: [String]
     /// Differences inside an accepted region, each with the record that accepts it.
-    public var acceptedReasons: [String] = []
+    package var acceptedReasons: [String] = []
     /// No unaccepted difference remains.
-    public var passed: Bool { reasons.isEmpty }
+    package var passed: Bool { reasons.isEmpty }
     /// Passed, and nothing needed accepting.
-    public var exact: Bool { reasons.isEmpty && acceptedReasons.isEmpty }
+    package var exact: Bool { reasons.isEmpty && acceptedReasons.isEmpty }
 }
 
 // MARK: - Comparing
 
-public enum Compare {
-    public static func run(reference: Raster, render: Raster, _ req: CompareRequest) throws -> CompareResult {
+package enum Compare {
+    package static func run(reference: Raster, render: Raster, _ req: CompareRequest) throws -> CompareResult {
         guard reference.width == render.width, reference.height == render.height else {
             throw RefCheckError.sizeMismatch("\(reference.width)×\(reference.height) vs \(render.width)×\(render.height)")
         }
@@ -221,7 +221,7 @@ public enum Compare {
     }
 
     /// Positions i where the luma steps by at least `step` between i-1 and i.
-    public static func edges(_ r: Raster, _ line: ScanLine, step: Double) -> [Int] {
+    package static func edges(_ r: Raster, _ line: ScanLine, step: Double) -> [Int] {
         let n = line.axis == .row ? r.width : r.height
         guard (line.axis == .row ? r.height : r.width) > line.index, line.index >= 0, n > 1 else { return [] }
         func at(_ i: Int) -> Double { line.axis == .row ? r[i, line.index].luma : r[line.index, i].luma }
@@ -273,7 +273,7 @@ public enum Compare {
     // MARK: - Pictures for people
 
     /// Black where equal, through red to yellow as the difference grows.
-    public static func heatMap(_ a: Raster, _ b: Raster) -> Raster {
+    package static func heatMap(_ a: Raster, _ b: Raster) -> Raster {
         var out = Raster(width: a.width, height: a.height, fill: .black)
         for y in 0..<min(a.height, b.height) {
             for x in 0..<min(a.width, b.width) {
@@ -287,7 +287,7 @@ public enum Compare {
     }
 
     /// Reference, render and heat map side by side, 4 px apart on grey.
-    public static func sideBySide(_ a: Raster, _ b: Raster) -> Raster {
+    package static func sideBySide(_ a: Raster, _ b: Raster) -> Raster {
         let gap = 4, h = max(a.height, b.height)
         let heat = heatMap(a, b)
         var out = Raster(width: a.width + b.width + heat.width + 2 * gap, height: h, fill: RGB(128, 128, 128))
@@ -298,7 +298,7 @@ public enum Compare {
     }
 
     /// Half reference, half render.
-    public static func overlay(_ a: Raster, _ b: Raster) -> Raster {
+    package static func overlay(_ a: Raster, _ b: Raster) -> Raster {
         var out = a
         for y in 0..<min(a.height, b.height) {
             for x in 0..<min(a.width, b.width) {

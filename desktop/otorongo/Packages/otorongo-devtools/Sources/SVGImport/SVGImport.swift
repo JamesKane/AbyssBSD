@@ -46,33 +46,33 @@
 import Foundation
 @_spi(Otorongo) import CoreGraphics
 
-public struct SVGImportError: Error, Equatable, CustomStringConvertible {
-    public let message: String
-    public var description: String { message }
+package struct SVGImportError: Error, Equatable, CustomStringConvertible {
+    package let message: String
+    package var description: String { message }
 }
 
-public enum SVGImport {
-    public enum Filters: Sendable { case refuse, skip }
+package enum SVGImport {
+    package enum Filters: Sendable { case refuse, skip }
 
-    public struct Options: Sendable {
-        public var filters: Filters
-        public var aqua: Bool
-        public var aquaPass: AquaPass
+    package struct Options: Sendable {
+        package var filters: Filters
+        package var aqua: Bool
+        package var aquaPass: AquaPass
         /// Write coordinates as integers on a grid×grid square, under
         /// `scale w/grid h/grid` (0: fractions of w and h, the old form).
-        public var grid: Int
-        public init(filters: Filters = .refuse, aqua: Bool = false, aquaPass: AquaPass = AquaPass(), grid: Int = 0) {
+        package var grid: Int
+        package init(filters: Filters = .refuse, aqua: Bool = false, aquaPass: AquaPass = AquaPass(), grid: Int = 0) {
             self.filters = filters; self.aqua = aqua; self.aquaPass = aquaPass; self.grid = grid
         }
     }
 
-    public struct Result: Sendable {
-        public var list: String
-        public var warnings: [String]
+    package struct Result: Sendable {
+        package var list: String
+        package var warnings: [String]
     }
 
     /// Convert the SVG document `svg` (its bytes) into a draw list called `name`.
-    public static func convert(named name: String, svg: [UInt8], options: Options = Options()) throws(SVGImportError) -> Result {
+    package static func convert(named name: String, svg: [UInt8], options: Options = Options()) throws(SVGImportError) -> Result {
         var p = XMLReader(svg)
         let root = try p.document()
         guard root.name == "svg" else { throw SVGImportError(message: "the document is <\(root.name)>, not <svg>") }
@@ -89,7 +89,7 @@ public enum SVGImport {
                       warnings: c.warnings)
     }
 
-    public static func convert(named name: String, svg: String, options: Options = Options()) throws(SVGImportError) -> Result {
+    package static func convert(named name: String, svg: String, options: Options = Options()) throws(SVGImportError) -> Result {
         try convert(named: name, svg: Array(svg.utf8), options: options)
     }
 }
@@ -97,19 +97,19 @@ public enum SVGImport {
 /// The Aqua pass over an imported icon (the owner's brief: "specular
 /// top-half white gradient, caustic bottom glow, and 45-degree drop
 /// shadow"). All in fractions of the icon's rect, so it scales with it.
-public struct AquaPass: Sendable {
+package struct AquaPass: Sendable {
     /// The drop shadow: down and right by the same amount (45°).
-    public var shadowOffset = 0.035
-    public var shadowBlur = 0.07
-    public var shadowAlpha = 0.4
+    package var shadowOffset = 0.035
+    package var shadowBlur = 0.07
+    package var shadowAlpha = 0.4
     /// The gloss: white from `glossAlpha` at the top to clear at `glossEnd`.
-    public var glossAlpha = 0.55
-    public var glossEnd = 0.5
+    package var glossAlpha = 0.55
+    package var glossEnd = 0.5
     /// The caustic: a soft light low in the icon.
-    public var causticAlpha = 0.3
-    public var causticCentre = 0.86
-    public var causticRadius = 0.42
-    public init() {}
+    package var causticAlpha = 0.3
+    package var causticCentre = 0.86
+    package var causticRadius = 0.42
+    package init() {}
 
     func f(_ v: Double) -> String { String(format: "%.4f", v) }
 

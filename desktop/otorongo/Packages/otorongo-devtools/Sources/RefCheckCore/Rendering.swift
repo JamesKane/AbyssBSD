@@ -15,18 +15,18 @@ import Foundation
 /// A part's state as a recipe or the command line writes it: state names
 /// (`default`, `pressed`), plus `label=Text` and `name=number` parameters
 /// (`r=7`, `value=0.4`).
-public struct PartSpec: Equatable, Sendable {
-    public var states: Set<String>
-    public var label: String
-    public var parameters: [String: Double]
+package struct PartSpec: Equatable, Sendable {
+    package var states: Set<String>
+    package var label: String
+    package var parameters: [String: Double]
 
-    public init(states: Set<String> = [], label: String = "", parameters: [String: Double] = [:]) {
+    package init(states: Set<String> = [], label: String = "", parameters: [String: Double] = [:]) {
         self.states = states; self.label = label; self.parameters = parameters
     }
 
     /// From words as written. A `name=value` whose value is not a finite
     /// number is refused, not taken for a state.
-    public init(_ words: some Sequence<String>) throws(RefCheckError) {
+    package init(_ words: some Sequence<String>) throws(RefCheckError) {
         self.init()
         for w in words {
             if w.hasPrefix("label=") { label = String(w.dropFirst(6)); continue }
@@ -41,20 +41,20 @@ public struct PartSpec: Equatable, Sendable {
 }
 
 /// Draws one Aqua part. `rect` is in the context's (y-up) user space.
-public protocol PartRendering {
+package protocol PartRendering {
     func draw(part: String, spec: PartSpec, size: String, in rect: CGRect, context: CGContext) throws
     func partNames() -> [String]
 }
 
 /// Draws one line of text with its baseline starting at `baseline` (y-up
 /// user space), in `color`, in the font the theme gives `role`.
-public protocol TextRendering {
+package protocol TextRendering {
     func draw(text: String, role: String, size: CGFloat, baseline: CGPoint, color: CGColor, context: CGContext) throws
 }
 
-public enum Render {
+package enum Render {
     /// A y-up bitmap context of `w`×`h`, cleared to `background` (nil: transparent).
-    public static func context(width w: Int, height h: Int, background: Raster? = nil) -> CGContext? {
+    package static func context(width w: Int, height h: Int, background: Raster? = nil) -> CGContext? {
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -67,13 +67,13 @@ public enum Render {
     }
 
     /// An image-space rect (top-left origin) as a CG rect in a canvas `height` tall.
-    public static func cgRect(_ r: PixelRect, canvasHeight h: Int) -> CGRect {
+    package static func cgRect(_ r: PixelRect, canvasHeight h: Int) -> CGRect {
         CGRect(x: r.x, y: h - r.y - r.h, width: r.w, height: r.h)
     }
 
     /// Render `part` at the size of `crop`, over `background` (normally the
     /// reference crop itself, so that only the part's own pixels are judged).
-    public static func part(_ name: String, spec: PartSpec, size: String, width: Int, height: Int,
+    package static func part(_ name: String, spec: PartSpec, size: String, width: Int, height: Int,
                             background: Raster?, renderer: PartRendering) throws -> Raster {
         guard let c = context(width: width, height: height, background: background) else {
             throw RefCheckError.badImage("context \(width)×\(height)")
@@ -105,21 +105,21 @@ public enum Render {
 ///     accepted    Array    optional { rect: [x, y, w, h], record: String, because: String }
 ///
 /// A key of the wrong type is refused, never read as absent.
-public struct SceneRecipe: Equatable, Sendable {
-    public enum Background: Equatable, Sendable { case white, clear, color(RGB), reference }
-    public enum Item: Equatable, Sendable {
+package struct SceneRecipe: Equatable, Sendable {
+    package enum Background: Equatable, Sendable { case white, clear, color(RGB), reference }
+    package enum Item: Equatable, Sendable {
         case part(name: String, state: PartSpec, size: String, rect: PixelRect)
         case text(String, role: String, size: Double, baselineX: Int, baselineY: Int, color: RGB)
     }
 
-    public var reference: String
-    public var width: Int?
-    public var height: Int?
-    public var background: Background
-    public var items: [Item]
-    public var request: CompareRequest
+    package var reference: String
+    package var width: Int?
+    package var height: Int?
+    package var background: Background
+    package var items: [Item]
+    package var request: CompareRequest
 
-    public init(plist data: Data) throws(RefCheckError) {
+    package init(plist data: Data) throws(RefCheckError) {
         func fail(_ m: String) -> RefCheckError { .recipe(m) }
         guard let d = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
             throw fail("not a dictionary")
@@ -220,7 +220,7 @@ public struct SceneRecipe: Equatable, Sendable {
 
     /// Draw the recipe onto a canvas `w`×`h`; `reference` is used when the
     /// background is "reference".
-    public func render(width w: Int, height h: Int, reference: Raster?, parts: PartRendering,
+    package func render(width w: Int, height h: Int, reference: Raster?, parts: PartRendering,
                        text: TextRendering) throws -> Raster {
         let bg: Raster? = switch background {
         case .white: Raster(width: w, height: h, fill: .white)
