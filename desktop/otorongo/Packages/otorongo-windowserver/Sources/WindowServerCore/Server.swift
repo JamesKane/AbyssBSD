@@ -32,7 +32,13 @@ package final class Server {
     /// is rebuilt after it.
     private var rebuildPending = false
     private var serving = false
-    private var stopRequested = false
+    /// Set by `stop()` or a SIGTERM/SIGINT/SIGHUP. Heap-allocated, so the
+    /// signal sources can point at it before the server is fully made.
+    private let stopFlag: UnsafeMutablePointer<Bool>
+    private var stopRequested: Bool {
+        get { stopFlag.pointee }
+        set { stopFlag.pointee = newValue }
+    }
     private var signalSources: [OpaquePointer?] = []
     package private(set) var framesServed = 0
 
@@ -44,6 +50,18 @@ package final class Server {
                  places: PlaceStore = MemoryPlaces(), keyboardDefaults: UserDefaults? = nil,
                  verbose: Bool = false) throws {
         session = try WlrootsSession(kind, verbose: verbose)
+        // Signals first, before any socket exists: once loginwindow can
+        // connect, it can also send SIGTERM, and that must end the loop
+        // cleanly, never kill the process with its sockets left behind.
+        let flag = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
+        flag.initialize(to: false)
+        stopFlag = flag
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signalSources.append(wl_event_loop_add_signal(session.eventLoop, sig, { _, data in
+                data?.assumingMemoryBound(to: Bool.self).pointee = true
+                return 0
+            }, flag))
+        }
         // The outputs side by side, the first the main display.
         var displays: [DisplayBox] = []
         var x: Int32 = 0
@@ -68,6 +86,7 @@ package final class Server {
 
     deinit {
         for s in signalSources { if let s { wl_event_source_remove(s) } }
+        stopFlag.deallocate()
     }
 
     private func addOutput(_ o: UnsafeMutablePointer<wlr_output>, display d: DisplayBox) {
@@ -132,19 +151,21 @@ package final class Server {
 
     /// Frames until `stop()` or a SIGTERM/SIGINT/SIGHUP.
     package func run() {
-        let loop = session.eventLoop
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        for sig in [SIGTERM, SIGINT, SIGHUP] {
-            signalSources.append(wl_event_loop_add_signal(loop, sig, { _, data in
-                guard let data else { return 0 }
-                Unmanaged<Server>.fromOpaque(data).takeUnretainedValue().stopRequested = true
-                return 0
-            }, me))
-        }
         while !stopRequested { frame() }
     }
 
     package func stop() { stopRequested = true }
+
+    /// Before the server is released: disconnect every client while the
+    /// compositor's objects still exist (wlroots expects clients gone before
+    /// its globals), and stop listening for signals. Releasing the server
+    /// then destroys the privileged socket and the display, which removes
+    /// the sockets and the lock file.
+    package func shutdown() {
+        for s in signalSources { if let s { wl_event_source_remove(s) } }
+        signalSources = []
+        wl_display_destroy_clients(session.display)
+    }
 
     private var measureFrom: [UInt64] = []
     private var commitsFrom = 0

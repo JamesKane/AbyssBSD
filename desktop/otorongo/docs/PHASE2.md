@@ -809,6 +809,31 @@ did, cut to the frames needed to prove the claim.
     `vblankHigh` margin term, never the same vblank twice); the FreeBSD
     jail's 3 of 600 on the debug headless bench should be re-measured on
     the release lane.
+  - **FreeBSD's headless misses, found and fixed (damage-limited
+    drawing).** In release, the jail still missed 1–9 of 600 at 240 Hz
+    (Linux: 0). A miss trace showed our own stages on time (woken 5–17 µs
+    after the deadline, composite done about 3.1 ms before the target) but
+    the commit landing 0.7–2.6 ms *after* the target. Timing `submit` by
+    stage put all of it in recording the render pass, which pixman executes
+    as it goes: 2.0 ms at the median on FreeBSD (0.6 ms on Linux) for a
+    full 1024 × 768 redraw, with spikes to 4–6 ms that outran the 3.1 ms
+    margin. The cause was ours: every frame redrew the whole output.
+    Now the scene compares each latched entry with the last frame's (place,
+    texture, commit count, a node's content generation, crop, transform,
+    alpha, fill) and damages old and new rectangles; the output feeds that
+    to wlroots' damage ring, draws into the swapchain buffer it acquires
+    itself, clipped to what that buffer lacks (buffer age), and sets the
+    commit's damage. The latch keeps damage as a fixed list of 64 boxes, so
+    it still allocates nothing; more means the whole output. Result: 0 of
+    600 in 10 consecutive release runs on each host. `DamageTests` checks a
+    clipped redraw over the previous frame equals a whole redraw (and fails
+    without the old rectangles). On metal the GPU redraws fast, but the
+    same damage saves power and bandwidth there too.
+  - **SIGTERM** (P2.14's Log Out) now ends a serving WindowServer through
+    its loop: the signal sources are registered before any socket exists,
+    the signals are blocked before any thread starts, and the server is
+    released before `exit`, after disconnecting its clients, so both
+    sockets and the lock file go. `ShutdownTests` (0.1 s).
 
 ## 9. Workstream E: `loginwindow`
 

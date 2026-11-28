@@ -60,8 +60,15 @@ let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces"
                           "assert-missed-permille", "assert-cost-p99-us"]
 for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown option --\(k)"); usage() }
 
-/// A session: serve clients until told to stop (or for `--frames` frames).
+/// A session: serve clients until told to stop (or for `--frames` frames),
+/// then exit. The server is released before the process exits, so its
+/// sockets and lock file go with it (loginwindow's SIGTERM ends here too).
 @MainActor func session(_ kind: WlrootsSession.Kind) -> Never {
+    let status = serve(kind)
+    exit(status)
+}
+
+@MainActor func serve(_ kind: WlrootsSession.Kind) -> Int32 {
     let server: Server
     do {
         server = try Server(kind, socket: paths["socket"], privilegedSocket: paths["privileged-socket"],
@@ -69,8 +76,9 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
                             keyboardDefaults: UserDefaults(suiteName: "org.otorongo.WindowServer"))
     } catch {
         say(2, "WindowServer: \(error)")
-        exit(1)
+        return 1
     }
+    defer { server.shutdown() }
     if case .auto = kind { Server.requestRealtime() }
     let outs = server.outputs.map { "\($0.name) (\($0.backendName))" }.joined(separator: ", ")
     let privileged = server.compositor.privilegedSocketPath.map { " and \($0)" } ?? ""
@@ -87,17 +95,26 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
     }
     // `--capture FILE`: the main display as it last was, a binary PPM.
     if let file = paths["capture"] {
-        guard let cap = server.outputs.first?.captureRGB() else { say(2, "WindowServer: no capture"); exit(1) }
+        guard let cap = server.outputs.first?.captureRGB() else { say(2, "WindowServer: no capture"); return 1 }
         var data = Array("P6\n\(cap.width) \(cap.height)\n255\n".utf8)
         data += cap.rgb
         guard FileManager.default.createFile(atPath: file, contents: Data(data)) else {
             say(2, "WindowServer: could not write \(file)")
-            exit(1)
+            return 1
         }
     }
-    exit(0)
+    return 0
 }
 
+// A serving WindowServer ends on SIGTERM, SIGINT or SIGHUP through its event
+// loop (Server). Block them here, before any thread exists, so every thread
+// inherits the mask and none takes the default action instead.
+if mode == "run" || (mode == "headless" && paths["socket"] != nil) {
+    var set = sigset_t()
+    sigemptyset(&set)
+    for sig in [SIGTERM, SIGINT, SIGHUP] { sigaddset(&set, sig) }
+    pthread_sigmask(SIG_BLOCK, &set, nil)
+}
 if mode == "run" { session(.auto) }
 if mode == "headless", paths["socket"] != nil {
     let hz = Int32(max(options["hz"] ?? 60, 1))
