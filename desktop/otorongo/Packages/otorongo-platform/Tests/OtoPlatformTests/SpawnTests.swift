@@ -14,8 +14,6 @@ import Foundation
 
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 final class SpawnTests: XCTestCase {
