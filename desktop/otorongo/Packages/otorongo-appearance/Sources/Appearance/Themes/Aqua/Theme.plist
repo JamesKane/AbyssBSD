@@ -1,244 +1,98 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Aqua: Mac OS X 10.2 Jaguar. The theme's shared tokens.
+     Every value here is measured from the Guidebook Gallery 10.2 references
+     (refcheck/metrics-*.md). Part-specific tokens live in tokens/*.plist, one
+     file per group of parts; most parts cite measured literals in their lists.
+     The colours below are the text/surface pairs the legibility floor checks:
+     each surface is the darkest (or, under white text, lightest) measured row. -->
 <plist version="1.0">
 <dict>
+	<key>name</key>
+	<string>Aqua</string>
 	<key>colors</key>
 	<dict>
-		<key>alert</key>
-		<string>#d6453b</string>
-		<key>attentionBackground</key>
-		<string>#fdf4f1</string>
-		<key>attentionText</key>
-		<string>#9a3b2e</string>
-		<key>bevelLight</key>
-		<string>#ffffff/0.6</string>
-		<key>bevelShade</key>
-		<string>#000000/0.35</string>
+		<!-- labels and body text are black in every reference (menu-1, power-1) -->
 		<key>bodyText</key>
-		<string>#202020</string>
-		<key>buttonBlueBorder</key>
-		<string>#1b4f9e</string>
-		<key>buttonBlueBottom</key>
-		<string>#2061c9</string>
-		<key>buttonBlueMid</key>
-		<string>#4e8df0</string>
-		<key>buttonBlueTop</key>
-		<string>#9fc3f6</string>
-		<key>buttonGloss</key>
-		<string>1 1 1 0.55</string>
-		<key>buttonTextOnBlue</key>
 		<string>#000000</string>
-		<key>buttonTextOnWhite</key>
-		<string>#202020</string>
-		<key>buttonWhiteBorder</key>
-		<string>#9a9a9a</string>
-		<key>buttonWhiteBottom</key>
-		<string>#d7d7d7</string>
-		<key>buttonWhiteTop</key>
+		<!-- darkest row of the window body pinstripe ff ee e6 ee (metrics-chrome) -->
+		<key>windowBackground</key>
+		<string>#e6e6e6</string>
+		<!-- title text, menu-1 (SURVEY-NOTES 2.2) -->
+		<key>titleText</key>
+		<string>#000000</string>
+		<!-- title bar profile, lightest row (menu-1 x=200) -->
+		<key>titleBarTop</key>
 		<string>#ffffff</string>
-		<key>close</key>
-		<string>#ff5f52</string>
-		<key>contentBackground</key>
-		<string>#ececec</string>
-		<key>controlBorder</key>
-		<string>#8b8b8b</string>
+		<!-- title bar profile, darkest row (menu-1 x=200 y21) -->
+		<key>titleBarBottom</key>
+		<string>#d9d9d9</string>
+		<!-- menu items, full -->
+		<key>menuText</key>
+		<string>#000000</string>
+		<!-- darkest row of the menu pinstripe over the desktop (full x=240) -->
+		<key>menuBackground</key>
+		<string>#dfe0e3</string>
+		<!-- highlighted item text, full -->
+		<key>menuTextOnHighlight</key>
+		<string>#ffffff</string>
+		<!-- lightest row of the highlighted item (full y45-63) -->
+		<key>menuHighlight</key>
+		<string>#3973c1</string>
+		<!-- menu titles, empty -->
+		<key>menuBarText</key>
+		<string>#000000</string>
+		<!-- darkest row of the menu bar band pinstripe (empty x=500) -->
+		<key>menuBarBackground</key>
+		<string>#e9e9e9</string>
+		<!-- text field text, tasks-1 -->
+		<key>fieldText</key>
+		<string>#000000</string>
+		<!-- text field interior, tasks-1 -->
+		<key>fieldBackground</key>
+		<string>#ffffff</string>
+		<!-- Used by parts with no gallery reference (refcheck/parts-*.md): values
+		     from ADE, not yet verified; REFERENCE-SCREENS §5 applies. -->
+		<key>dockLabelBackground</key>
+		<string>0.12 0.12 0.14 0.9</string>
+		<key>fieldCaret</key>
+		<string>#2061c9</string>
+		<key>fieldBorder</key>
+		<string>#9a9a9a</string>
+		<key>fieldFocusRing</key>
+		<string>#74a6ee/0.85</string>
 		<key>controlGlyph</key>
 		<string>#ffffff</string>
-		<key>controlInsetShadow</key>
-		<string>0 0 0 0.13</string>
+		<key>segmentGlyph</key>
+		<string>#4a4a4a</string>
+		<key>contentBackground</key>
+		<string>#ececec</string>
 		<key>controlLabel</key>
 		<string>#1a1a1a</string>
-		<key>controlPressedBottom</key>
-		<string>#e4e4e4</string>
-		<key>controlPressedTop</key>
-		<string>#c8c8c8</string>
-		<key>controlWhiteBottom</key>
-		<string>#e3e3e3</string>
-		<key>controlWhiteTop</key>
-		<string>#ffffff</string>
+		<key>groupBoxBorder</key>
+		<string>0 0 0 0.16</string>
+		<key>listStripe</key>
+		<string>#edf0f7</string>
+		<key>sheetDim</key>
+		<string>0 0 0 0.30</string>
+		<key>statusGlyphCutout</key>
+		<string>1 1 1 0.9</string>
 		<key>desktopBottom</key>
 		<string>0.11 0.21 0.42</string>
 		<key>desktopGlow</key>
 		<string>0.68 0.80 0.96 0.55</string>
-		<key>desktopLabelShadow</key>
-		<string>0 0 0 0.55</string>
-		<key>desktopLabelText</key>
-		<string>1 1 1</string>
 		<key>desktopMiddle</key>
 		<string>0.20 0.34 0.58</string>
 		<key>desktopTop</key>
 		<string>0.36 0.52 0.75</string>
-		<key>disabledVeil</key>
-		<string>0.93 0.93 0.93 0.62</string>
-		<key>dockBadgeText</key>
-		<string>1 1 1 1</string>
-		<key>dockBadgeWaiting</key>
-		<string>0.85 0.1 0.08 1</string>
-		<key>dockBadgeWorking</key>
-		<string>0.45 0.47 0.5 1</string>
-		<key>dockLabelBackground</key>
-		<string>0.12 0.12 0.14 0.9</string>
-		<key>dockLabelText</key>
-		<string>1 1 1</string>
-		<key>dockRunningMark</key>
-		<string>0.1 0.1 0.1 0.85</string>
-		<key>dockSeparator</key>
-		<string>0 0 0 0.22</string>
-		<key>dockShelfBorder</key>
-		<string>0 0 0 0.28</string>
-		<key>dockShelfBottom</key>
-		<string>0.86 0.88 0.92 0.5</string>
-		<key>dockShelfTop</key>
-		<string>1 1 1 0.55</string>
-		<key>fieldBackground</key>
-		<string>#ffffff</string>
-		<key>fieldBorder</key>
-		<string>#9a9a9a</string>
-		<key>fieldCaret</key>
-		<string>#2061c9</string>
-		<key>fieldFocusRing</key>
-		<string>#74a6ee/0.85</string>
-		<key>fieldInsetShadow</key>
-		<string>0 0 0 0.14</string>
-		<key>fieldPlaceholder</key>
-		<string>#949494</string>
-		<key>fieldText</key>
-		<string>#141414</string>
-		<key>glowFocus</key>
-		<string>#74a6ee</string>
-		<key>glowSelect</key>
-		<string>#3f6fdf</string>
-		<key>groupBoxBorder</key>
-		<string>0 0 0 0.16</string>
-		<key>iconLabelText</key>
-		<string>#202020</string>
-		<key>inactiveFrameWash</key>
-		<string>1 1 1 0.35</string>
-		<key>ledOn</key>
-		<string>#3cc43c</string>
-		<key>ledWarn</key>
-		<string>#e8a33a</string>
-		<key>listBackground</key>
-		<string>#ffffff</string>
-		<key>listHeaderBottom</key>
-		<string>#dedede</string>
-		<key>listHeaderTop</key>
-		<string>#f6f6f6</string>
-		<key>listStripe</key>
-		<string>#edf0f7</string>
-		<key>menuBackground</key>
-		<string>#ffffff</string>
-		<key>menuBarBorder</key>
-		<string>#a6a6a6</string>
-		<key>menuBarBottom</key>
-		<string>#ebebeb</string>
-		<key>menuBarText</key>
-		<string>#161616</string>
-		<key>menuBarTop</key>
-		<string>#fcfcfc</string>
-		<key>menuBorder</key>
-		<string>#8b8b8b</string>
-		<key>menuHighlight</key>
-		<string>#3f6fdf</string>
-		<key>menuSeparator</key>
-		<string>#d9d9d9</string>
-		<key>menuText</key>
-		<string>#1a1a1a</string>
-		<key>menuTextDisabled</key>
-		<string>#949494</string>
-		<key>menuTextOnHighlight</key>
-		<string>#ffffff</string>
-		<key>minimize</key>
-		<string>#ffbd2e</string>
-		<key>pinstripe</key>
-		<string>#eef2f7/0.6</string>
-		<key>prefsToolbarBottom</key>
-		<string>#d8d8d8</string>
-		<key>prefsToolbarTop</key>
-		<string>#ededed</string>
-		<key>progressTrack</key>
-		<string>#d6d6d6</string>
-		<key>readoutBackground</key>
-		<string>#2b2b2b</string>
-		<key>readoutText</key>
-		<string>#9ee06b</string>
-		<key>rowBackground</key>
-		<string>#fbfbfb</string>
-		<key>secondaryText</key>
-		<string>#6b6b6b</string>
-		<key>sectionTitleText</key>
-		<string>#1a1a1a</string>
-		<key>segmentGlyph</key>
-		<string>#4a4a4a</string>
-		<key>separator</key>
-		<string>0 0 0 0.12</string>
-		<key>sheetBackground</key>
-		<string>#ededed</string>
-		<key>sheetDim</key>
-		<string>0 0 0 0.30</string>
-		<key>sheetShadow</key>
-		<string>0 0 0 0.18</string>
-		<key>sliderTrack</key>
-		<string>#cccccc</string>
-		<key>sliderTrackEdge</key>
-		<string>0 0 0 0.30</string>
-		<key>statusBarBottom</key>
-		<string>#d8d8d8</string>
-		<key>statusBarTop</key>
-		<string>#eaeaea</string>
-		<key>statusGlyphCutout</key>
-		<string>1 1 1 0.9</string>
-		<key>systemMark</key>
-		<string>#4a6fa5</string>
-		<key>tabBorder</key>
-		<string>#8b8b8b</string>
-		<key>tabPaneBackground</key>
-		<string>#f0f0f0</string>
-		<key>tabSelectedBottom</key>
-		<string>#f0f0f0</string>
-		<key>tabSelectedTop</key>
-		<string>#ffffff</string>
-		<key>tabText</key>
-		<string>#1f1f1f</string>
-		<key>tabUnselectedBottom</key>
-		<string>#c4c4c4</string>
-		<key>tabUnselectedTop</key>
-		<string>#dadada</string>
-		<key>titleBarBottom</key>
-		<string>#cfcfcf</string>
-		<key>titleBarHighlight</key>
-		<string>#fdfdfd</string>
-		<key>titleBarInactiveBottom</key>
-		<string>#e2e2e2</string>
-		<key>titleBarInactiveTop</key>
-		<string>#f6f6f6</string>
-		<key>titleBarPinstripe</key>
-		<string>0 0 0 0.035</string>
-		<key>titleBarTop</key>
-		<string>#f4f4f4</string>
-		<key>titleText</key>
-		<string>#303030</string>
-		<key>toolbarBottom</key>
-		<string>#dcdcdc</string>
-		<key>toolbarGlyph</key>
-		<string>#3a3a3a</string>
-		<key>toolbarLabelText</key>
-		<string>#303030</string>
-		<key>toolbarSeparator</key>
-		<string>0 0 0 0.25</string>
-		<key>toolbarTop</key>
-		<string>#f0f0f0</string>
-		<key>trafficInactive</key>
-		<string>#cacaca</string>
-		<key>trafficRim</key>
-		<string>0 0 0 0.22</string>
-		<key>windowBorder</key>
-		<string>#6f6f6f</string>
-		<key>zoom</key>
-		<string>#29c440</string>
 	</dict>
-	<key>fontSize</key>
-	<real>13.0</real>
+	<key>metrics</key>
+	<dict>
+		<key>chrome.titleSize</key>
+		<real>13.0</real>
+		<key>fontSize</key>
+		<real>13.0</real>
+	</dict>
 	<key>fonts</key>
 	<dict>
 		<key>chrome</key>
@@ -250,110 +104,7 @@
 		<key>readout</key>
 		<string>Noto Sans</string>
 	</dict>
-	<key>metrics</key>
-	<dict>
-		<key>chrome.border</key>
-		<real>1.0</real>
-		<key>chrome.pillHeight</key>
-		<real>13.0</real>
-		<key>chrome.pillInset</key>
-		<real>8.0</real>
-		<key>chrome.pillWidth</key>
-		<real>22.0</real>
-		<key>chrome.resizeBand</key>
-		<real>6.0</real>
-		<key>chrome.resizeCorner</key>
-		<real>14.0</real>
-		<key>chrome.titleSize</key>
-		<real>13.0</real>
-		<key>cursor.size</key>
-		<real>24.0</real>
-		<key>desktop.cellH</key>
-		<real>84.0</real>
-		<key>desktop.cellW</key>
-		<real>96.0</real>
-		<key>desktop.iconSize</key>
-		<real>48.0</real>
-		<key>desktop.margin</key>
-		<real>12.0</real>
-		<key>desktop.topInset</key>
-		<real>26.0</real>
-		<key>dock.bottomMargin</key>
-		<real>6.0</real>
-		<key>dock.gap</key>
-		<real>6.0</real>
-		<key>dock.maxScale</key>
-		<real>1.9</real>
-		<key>dock.panelPadH</key>
-		<real>12.0</real>
-		<key>dock.panelPadV</key>
-		<real>6.0</real>
-		<key>finder.cellH</key>
-		<real>76.0</real>
-		<key>finder.cellW</key>
-		<real>88.0</real>
-		<key>finder.gridPad</key>
-		<real>10.0</real>
-		<key>finder.iconSize</key>
-		<real>48.0</real>
-		<key>finder.listIcon</key>
-		<real>14.0</real>
-		<key>finder.rowHeight</key>
-		<real>18.0</real>
-		<key>finder.scrollbarWidth</key>
-		<real>15.0</real>
-		<key>finder.statusHeight</key>
-		<real>18.0</real>
-		<key>finder.toolbarHeight</key>
-		<real>36.0</real>
-		<key>fontSize</key>
-		<real>13.0</real>
-		<key>icon.smallBelow</key>
-		<real>24.0</real>
-		<key>menu.itemHeight</key>
-		<real>20.0</real>
-		<key>menu.keyGap</key>
-		<real>28.0</real>
-		<key>menu.padV</key>
-		<real>4.0</real>
-		<key>menu.rightInset</key>
-		<real>14.0</real>
-		<key>menu.separatorHeight</key>
-		<real>12.0</real>
-		<key>menu.titleX</key>
-		<real>22.0</real>
-		<key>menuBar.clockMarginRight</key>
-		<real>14.0</real>
-		<key>menuBar.fontSize</key>
-		<real>13.0</real>
-		<key>menuBar.height</key>
-		<real>22.0</real>
-		<key>menuBar.leftMargin</key>
-		<real>8.0</real>
-		<key>menuBar.systemSlot</key>
-		<real>26.0</real>
-		<key>menuBar.titlePadX</key>
-		<real>9.0</real>
-		<key>status.batteryWidth</key>
-		<real>46.0</real>
-		<key>status.clockGap</key>
-		<real>10.0</real>
-		<key>status.gap</key>
-		<real>6.0</real>
-		<key>status.volumeWidth</key>
-		<real>22.0</real>
-		<key>titleBarHeight</key>
-		<real>22.0</real>
-		<key>trafficInset</key>
-		<real>10.0</real>
-		<key>trafficRadius</key>
-		<real>6.5</real>
-		<key>trafficSpacing</key>
-		<real>20.0</real>
-		<key>windowCornerRadius</key>
-		<real>7.0</real>
-	</dict>
-	<key>name</key>
-	<string>Aqua</string>
+	<key>fontSize</key>
+	<real>13.0</real>
 </dict>
 </plist>

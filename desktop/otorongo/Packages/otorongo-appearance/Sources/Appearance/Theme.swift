@@ -237,9 +237,7 @@ enum Legibility {
         ("menuText", ["menuBackground"], .body),
         ("menuTextOnHighlight", ["menuHighlight"], .body),
         ("menuBarText", ["menuBarBackground"], .body),
-        ("buttonText", ["buttonFace"], .body),
         ("fieldText", ["fieldBackground"], .body),
-        ("disabledText", ["windowBackground"], .secondary),
     ]
 
     static func luminance(_ c: Color) -> Double {
