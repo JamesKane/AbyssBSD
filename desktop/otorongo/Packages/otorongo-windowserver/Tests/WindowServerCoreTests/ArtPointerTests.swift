@@ -2,37 +2,21 @@
 
 import Testing
 import Foundation
+import CoreGraphics
 @_spi(Otorongo) import Appearance
 @_spi(Otorongo) import WindowServerCore
 
-/// `list cursor.<name> hotspot <x> <y>` headers of the theme's cursors.dl,
-/// read as bytes, with the expressions evaluated for a 24-point square
-/// (`w/2`, `w*N/24`).
-private func themeHotspots() throws -> [String: (Double, Double)] {
-    let dir = try #require(Appearance.bundledTheme())
-    let bytes = [UInt8](try Data(contentsOf: dir.appendingPathComponent("icons/cursors.dl")))
-    func value(_ w: ArraySlice<UInt8>) -> Double? {
-        let s = String(decoding: w, as: UTF8.self)
-        if s == "w/2" || s == "h/2" { return 12 }
-        guard s.hasPrefix("w*"), s.hasSuffix("/24") else { return nil }
-        return Double(s.dropFirst(2).dropLast(3))
-    }
-    var out: [String: (Double, Double)] = [:]
-    for line in bytes.split(separator: 0x0A) {
-        let words = line.split(separator: 0x20)
-        guard words.count == 5, words[0].elementsEqual("list".utf8), words[2].elementsEqual("hotspot".utf8),
-              let x = value(words[3]), let y = value(words[4]) else { continue }
-        out[String(decoding: words[1], as: UTF8.self)] = (x, y)
-    }
-    return out
-}
-
 @Suite struct ArtPointerTests {
-    @Test func everyShapeIsInTheThemeWithTheSameHotspot() throws {
-        let theme = try themeHotspots()
-        for shape in PointerArt.Shape.allCases {
-            let h = try #require(theme[shape.part], "\(shape.part) is not in cursors.dl")
-            #expect(abs(shape.hotspot.x * 24 - h.0) < 1e-9 && abs(shape.hotspot.y * 24 - h.1) < 1e-9, "\(shape)")
+    /// Every shape is in the theme with a hotspot, and the image puts it
+    /// where the theme says, at two scales.
+    @Test(arguments: PointerArt.Shape.allCases)
+    func theHotspotIsTheThemes(_ shape: PointerArt.Shape) throws {
+        let h = try #require(Appearance.hotspot(of: shape.part, size: CGSize(width: 24, height: 24)),
+                             "\(shape.part) has no hotspot in the theme")
+        for scale in [1.0, 2.0] as [CGFloat] {
+            let img = try PointerArt.image(shape, scale: scale)
+            #expect(img.hotspotX == Int((h.x * scale).rounded(.down)), "\(shape) at \(scale)")
+            #expect(img.hotspotY == Int((h.y * scale).rounded(.down)), "\(shape) at \(scale)")
         }
     }
 

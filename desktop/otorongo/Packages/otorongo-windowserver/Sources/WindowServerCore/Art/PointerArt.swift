@@ -8,10 +8,9 @@
 // measure, so every pointer takes the REFERENCE-SCREENS §5 route
 // (Themes/Aqua/PARTS.md, "Icons and cursors").
 //
-// The hotspots are cursors.dl's, as fractions of the square. Appearance
-// parses them (`list cursor.text hotspot w/2 h/2`) but doesn't expose them
-// to other packages yet; `PointerArtTests` checks this table against the
-// theme file, so the two can't drift apart silently.
+// The hotspots are the theme's own (`list cursor.text hotspot w/2 h/2` in
+// cursors.dl), read through `Appearance.hotspot(of:size:)`, so a theme that
+// moves a hotspot moves it here too.
 
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import Appearance
@@ -26,15 +25,6 @@ public enum PointerArt {
         case nwseResize = "nwse-resize", neswResize = "nesw-resize"
 
         public var part: String { "cursor.\(rawValue)" }
-
-        /// The hotspot as a fraction of the square, from cursors.dl.
-        public var hotspot: (x: CGFloat, y: CGFloat) {
-            switch self {
-            case .default, .progress: (5.0 / 24, 3.0 / 24)
-            case .pointer: (9.8 / 24, 2.5 / 24)
-            default: (0.5, 0.5)
-            }
-        }
     }
 
     /// A pointer's side, in points (the theme's lists work in a 24 grid).
@@ -51,8 +41,10 @@ public enum PointerArt {
         let c = Art.canvas(px, px)
         c.scaleBy(x: scale, y: scale)
         try Appearance.drawPart(shape.part, in: CGRect(x: 0, y: 0, width: size, height: size), context: c)
-        let h = shape.hotspot
-        return Image(bitmap: Art.bitmap(of: c), hotspotX: Int((h.x * size * scale).rounded(.down)),
-                     hotspotY: Int((h.y * size * scale).rounded(.down)))
+        // In points, top-left origin; a cursor list without one takes its
+        // top-left corner, as a pointer's tip is by default.
+        let h = Appearance.hotspot(of: shape.part, size: CGSize(width: size, height: size)) ?? .zero
+        return Image(bitmap: Art.bitmap(of: c), hotspotX: Int((h.x * scale).rounded(.down)),
+                     hotspotY: Int((h.y * scale).rounded(.down)))
     }
 }
