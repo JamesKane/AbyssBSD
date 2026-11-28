@@ -111,8 +111,13 @@ own wrong assumption: `sendAction(_:to:from:)` with an **explicit** target
 sends unchecked, so an unknown selector raises `NSInvalidArgumentException`;
 only a **nil** target searches the responder chain and returns false. The
 probe now checks `responds(to:)` and a nil-target send instead, and AppKit
-follows Cocoa here (selector-decision note point 5 corrected); a re-run is
-pending. no on-screen menus in
+follows Cocoa here (selector-decision note point 5 corrected). **Second run:
+PROBE OK** (exit 0): `performClick` reaches `convert:` with an `NSButton`
+sender, explicit `sendAction` reaches `convert:` and `revertWithSender:`,
+`responds(to:)` answers both ways, a nil-target unknown action returns false;
+only the expected `#selector` warnings. The two-SDK action shim
+(`@IBAction` + `Selector("…")` + `@Responder`) is proven on a plain `NSObject`
+controller on Apple's toolchain. no on-screen menus in
 Phase 3 (P3.0c).
 
 | # | Item | Owner | Why |
