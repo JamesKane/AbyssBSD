@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Display: the connection, the registry and the global singletons, input
+// routing, key repeat and the run-loop integration. From ADE's
+// `surface/Display.swift` (381a0bc4), relicensed BSD-2-Clause by the owner.
+//
+// Lessons kept from ADE's HANDOFF: listeners live on the heap for the
+// connection's life (§2.2); every slot of the bound version is filled, or
+// libwayland aborts on the first event with none (§2.3); globals are bound
+// through interface pointers held as values (§2.93); input is routed by the
+// surface the `enter` event names (§2.22); the armed read is resolved before
+// anything else may issue requests (§2.14, §2.18).
+//
+// Changed from ADE:
+// - **One listener per type, not per object.** ADE allocated a listener
+//   for every frame callback and never freed it until the connection
+//   closed, so memory grew every frame. Listener structs here are shared:
+//   the object they serve travels as the listener's `data`.
+// - **No poll loop of its own.** The connection is a source on the main run
+//   loop (`attachToMainRunLoop`), so AppKit runs one loop; `pump(timeoutMs:)`
+//   serves the same events without a run loop, for tests.
+// - **Every surface rescales** when an output's scale changes, not only the
+//   first window.
+// - Dropped: the menu bar's focus, layer shell, foreign toplevels,
+//   screencopy, output management, session lock, idle notification, jails
+//   and islands (later phases, or not at all).
+
+import Foundation
+import CWaylandProtocols
+import CXkb
+
+/// `wl_registry_bind` through an interface pointer held as a value (see
+/// cwaylandprotocols.h).
+@inline(__always)
+func wcBind(_ registry: OpaquePointer, _ name: UInt32, _ interface: UnsafePointer<wl_interface>,
+            _ version: UInt32) -> OpaquePointer? {
+    wl_registry_bind(registry, name, interface, version).map(OpaquePointer.init)
+}
+
+/// A bound `wl_output`. Its properties take effect on `done`.
+final class OutputInfo {
+    let name: UInt32
+    let proxy: OpaquePointer
+    var scale: Int32 = 1
+    var pendingScale: Int32 = 1
+    init(name: UInt32, proxy: OpaquePointer) { self.name = name; self.proxy = proxy }
+}
+
+/// What the client does with the Wayland connection's events. Every surface
+/// (window or popup) conforms, so input routes by surface.
+protocol SurfaceOwner: AnyObject {
+    var surface: OpaquePointer { get }
+    func pointerEntered(x: Double, y: Double)
+    func pointerLeft()
+    func pointerMoved(x: Double, y: Double)
+    func pointerButton(_ button: UInt32, pressed: Bool, time: UInt32)
+    func pointerAxis(_ axis: UInt32, value: Double)
+    func outputsChanged()
+}
+
+private final class WeakOwner {
+    weak var owner: SurfaceOwner?
+    init(_ o: SurfaceOwner) { owner = o }
+}
+
+/// Heap-allocated listener structs, one per listener type, kept for the
+/// connection's life.
+final class Listeners {
+    private var table: [ObjectIdentifier: UnsafeMutableRawPointer] = [:]
+    private var keyed: [String: UnsafeMutableRawPointer] = [:]
+    private(set) var allocations = 0
+
+    /// The one listener of type `L` filed under `key`, made on first use.
+    func shared<L>(_ key: String, _ make: () -> L) -> UnsafeMutableRawPointer {
+        if let p = keyed[key] { return p }
+        let p = UnsafeMutablePointer<L>.allocate(capacity: 1)
+        p.initialize(to: make())
+        let raw = UnsafeMutableRawPointer(p)
+        keyed[key] = raw
+        allocations += 1
+        return raw
+    }
+
+    deinit { for p in keyed.values { p.deallocate() } }
+}
+
+/// Register `listener` on `proxy` with `data`.
+@inline(__always)
+func wcAttach(_ proxy: OpaquePointer, _ listener: UnsafeMutableRawPointer, _ data: UnsafeMutableRawPointer?) {
+    _ = wl_proxy_add_listener(proxy, listener.assumingMemoryBound(to: (@convention(c) () -> Void)?.self), data)
+}
+
+/// The shapes `wp_cursor_shape_v1` offers (the WindowServer draws them in
+/// Aqua). Raw values are the protocol's.
+public struct CursorShape: RawRepresentable, Sendable, Hashable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let arrow = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT.rawValue)
+    public static let contextMenu = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CONTEXT_MENU.rawValue)
+    public static let pointingHand = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER.rawValue)
+    public static let progress = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_PROGRESS.rawValue)
+    public static let wait = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_WAIT.rawValue)
+    public static let crosshair = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_CROSSHAIR.rawValue)
+    public static let iBeam = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT.rawValue)
+    public static let dragCopy = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COPY.rawValue)
+    public static let dragLink = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ALIAS.rawValue)
+    public static let operationNotAllowed = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NOT_ALLOWED.rawValue)
+    public static let openHand = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB.rawValue)
+    public static let closedHand = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRABBING.rawValue)
+    public static let resizeLeftRight = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE.rawValue)
+    public static let resizeUpDown = CursorShape(rawValue: WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE.rawValue)
+}
+
+/// The connection to the compositor. Single-threaded: create and use it on
+/// one thread (AppKit's main thread).
+public final class Display {
+    /// The versions bound, capped to what this client handles (§2.117).
+    public static let versionCaps: [String: UInt32] = [
+        "wl_compositor": 6, "wl_shm": 1, "wl_seat": 5, "wl_output": 4,
+        "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
+        "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1,
+        "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1,
+    ]
+
+    let display: OpaquePointer
+    let registry: OpaquePointer
+    let listeners = Listeners()
+
+    var compositor: OpaquePointer?
+    private(set) var compositorVersion: UInt32 = 0
+    var shm: OpaquePointer?
+    var seat: OpaquePointer?
+    var wmBase: OpaquePointer?
+    var activation: OpaquePointer?
+    var decorationManager: OpaquePointer?
+    var fractionalScaleManager: OpaquePointer?
+    var viewporter: OpaquePointer?
+    var cursorShapeManager: OpaquePointer?
+    private var dataDeviceManager: OpaquePointer?
+    private var pointer: OpaquePointer?
+    private var keyboard: OpaquePointer?
+    private var cursorShapeDevice: OpaquePointer?
+
+    /// Whether surfaces scale fractionally (`wp_fractional_scale_v1` with
+    /// `wp_viewporter`), rather than by an integer buffer scale.
+    public var fractionalScaling: Bool { fractionalScaleManager != nil && viewporter != nil }
+    /// Whether the compositor lets a client ask to draw its own frame.
+    public var offersDecorationChoice: Bool { decorationManager != nil }
+    public var canActivate: Bool { activation != nil }
+
+    private var outputs: [OutputInfo] = []
+    public let keyboardState: KeyboardState?
+
+    /// The clipboard (text), once both `wl_seat` and the data device manager
+    /// exist; nil on a compositor without them.
+    public private(set) var clipboard: Clipboard?
+
+    private var owners: [WeakOwner] = []
+    private weak var pointerOwner: SurfaceOwner?
+    private var pointerSurface: OpaquePointer?
+    private weak var keyboardWindow: Window?
+    private var pointerEnterSerial: UInt32 = 0
+    /// The most recent pointer serial: a popup grab, a move or resize, and a
+    /// drag all need one (the compositor checks them against a press).
+    public internal(set) var lastPointerSerial: UInt32 = 0
+    /// The most recent serial of any input: the clipboard needs one.
+    public internal(set) var lastInputSerial: UInt32 = 0
+
+    /// The open grabbing popups, oldest first.
+    private var popups: [WeakOwner] = []
+    /// The topmost open popup, which keys are given to while it is open
+    /// (a popup grab doesn't move the keyboard; ADE §2.12).
+    var activePopup: Popup? { popups.last(where: { $0.owner != nil })?.owner as? Popup }
+
+    private var keyRepeat = RepeatSchedule()
+    private var repeatEvent: KeyEvent?
+    private var repeatTimer: DispatchSourceTimer?
+
+    private var cursorShape: CursorShape = .arrow
+
+    /// Called once when the connection fails (the compositor went away).
+    public var onDisconnect: (() -> Void)?
+    public private(set) var isConnected = true
+
+    // Run-loop integration.
+    private var readSource: DispatchSourceRead?
+    private var observer: AnyObject?
+    private var flushScheduled = false
+    /// How requests made outside an event handler reach the compositor on
+    /// this Foundation (P3.1's run-loop finding): an observer before the run
+    /// loop sleeps when there is one, otherwise a coalesced main-queue flush.
+    public private(set) var flushMechanism = "none"
+
+    /// Connect to `socket` (a name in `$XDG_RUNTIME_DIR` or an absolute
+    /// path), or to `$WAYLAND_DISPLAY` when nil. Nil when there is no
+    /// compositor, or it lacks `wl_compositor`, `wl_shm` or `xdg_wm_base`.
+    public init?(socket: String? = nil) {
+        let d: OpaquePointer? = socket.map { s in s.withCString { wl_display_connect($0) } } ?? wl_display_connect(nil)
+        guard let d else { return nil }
+        guard let reg = wl_display_get_registry(d) else { wl_display_disconnect(d); return nil }
+        display = d
+        registry = reg
+        keyboardState = KeyboardState()
+
+        let l = listeners.shared("wl_registry") { () -> wl_registry_listener in
+            var rl = wl_registry_listener()
+            rl.global = { data, _, name, iface, version in
+                guard let data, let iface else { return }
+                Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                    .global(name: name, interface: String(cString: iface), version: version)
+            }
+            rl.global_remove = { data, _, name in
+                guard let data else { return }
+                Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().globalRemoved(name)
+            }
+            return rl
+        }
+        wcAttach(reg, l, Unmanaged.passUnretained(self).toOpaque())
+        // Globals, then what binding them provoked (seat capabilities, the
+        // keymap, output properties).
+        wl_display_roundtrip(d)
+        wl_display_roundtrip(d)
+        guard compositor != nil, shm != nil, wmBase != nil else {
+            wl_display_disconnect(d)
+            return nil
+        }
+    }
+
+    deinit {
+        readSource?.cancel()
+        repeatTimer?.cancel()
+        // Objects that destroy proxies go before the connection does: a
+        // request on a disconnected display is a use after free.
+        clipboard = nil
+        if let d = cursorShapeDevice { wp_cursor_shape_device_v1_destroy(d) }
+        wl_display_disconnect(display)
+    }
+
+    // MARK: - Requests and events
+
+    /// Send queued requests now.
+    public func flush() { _ = wl_display_flush(display) }
+
+    /// Send everything and wait until the compositor has answered it.
+    public func roundtrip() {
+        if wl_display_roundtrip(display) < 0 { disconnected() }
+    }
+
+    /// The connection's descriptor, for a caller with its own loop.
+    public var fileDescriptor: Int32 { wl_display_get_fd(display) }
+
+    /// A request was queued outside an event handler: make sure it is sent
+    /// before the loop sleeps.
+    func requestsQueued() {
+        guard readSource != nil, observer == nil, !flushScheduled else { flush(); return }
+        flushScheduled = true
+        nonisolated(unsafe) let me = self
+        DispatchQueue.main.async {
+            me.flushScheduled = false
+            me.dispatchPendingAndFlush()
+        }
+    }
+
+    /// Serve events without a run loop: dispatch what is queued, wait up to
+    /// `timeoutMs` (-1: for ever) for more or for a key repeat, and dispatch
+    /// them. False once the connection is gone.
+    @discardableResult
+    public func pump(timeoutMs: Int32) -> Bool {
+        guard isConnected else { return false }
+        while wl_display_prepare_read(display) != 0 {
+            if wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
+        }
+        flush()
+        var timeout = timeoutMs
+        if let r = keyRepeat.timeoutMs(nowMs: Self.nowMs()) {
+            timeout = timeout < 0 ? Int32(min(r, 1000)) : min(timeout, Int32(min(r, 1000)))
+        }
+        var pfd = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let n = poll(&pfd, 1, timeout)
+        if n > 0, pfd.revents & Int16(POLLIN) != 0 {
+            if wl_display_read_events(display) < 0 { disconnected(); return false }
+        } else {
+            wl_display_cancel_read(display)
+            if n > 0, pfd.revents & Int16(POLLHUP | POLLERR) != 0 { disconnected(); return false }
+        }
+        if wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
+        fireDueRepeats()
+        flush()
+        return isConnected
+    }
+
+    /// Serve the connection from the main run loop: a read source on the
+    /// main queue, a timer for key repeat, and, where this Foundation has
+    /// one, an observer that dispatches queued events and flushes before the
+    /// loop sleeps. Call on the main thread, once.
+    /// `useObserver: false` is for the run-loop probe only, to show what
+    /// happens without the hook.
+    public func attachToMainRunLoop(useObserver: Bool = true) {
+        guard readSource == nil else { return }
+        let src = DispatchSource.makeReadSource(fileDescriptor: fileDescriptor, queue: .main)
+        nonisolated(unsafe) let me = self
+        src.setEventHandler { me.readAvailable() }
+        src.resume()
+        readSource = src
+        observer = useObserver ? Self.makeBeforeWaitingObserver { me.dispatchPendingAndFlush() } : nil
+        flushMechanism = observer != nil ? "run-loop observer (before waiting)" : "main-queue flush after each request"
+        dispatchPendingAndFlush()
+    }
+
+    /// Stop serving from the main run loop.
+    public func detachFromMainRunLoop() {
+        readSource?.cancel(); readSource = nil
+        repeatTimer?.cancel(); repeatTimer = nil
+        if let observer { Self.removeObserver(observer) }
+        observer = nil
+    }
+
+    /// When the connection's read source last fired (monotonic ms), and how
+    /// often: diagnostics for the run-loop probe.
+    private(set) var readWakeups: [Int64] = []
+
+    private func readAvailable() {
+        guard isConnected else { return }
+        if readWakeups.count < 64 { readWakeups.append(Self.nowMs()) }
+        while wl_display_prepare_read(display) != 0 {
+            if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        }
+        flush()
+        if wl_display_read_events(display) < 0 { disconnected(); return }
+        if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        flush()
+    }
+
+    func dispatchPendingAndFlush() {
+        guard isConnected else { return }
+        if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        flush()
+    }
+
+    private func disconnected() {
+        guard isConnected else { return }
+        isConnected = false
+        readSource?.cancel(); readSource = nil
+        repeatTimer?.cancel(); repeatTimer = nil
+        onDisconnect?()
+    }
+
+    // MARK: - Globals
+
+    private func global(name: UInt32, interface: String, version: UInt32) {
+        func cap(_ v: UInt32) -> UInt32 { min(version, Self.versionCaps[interface] ?? 1) }
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        switch interface {
+        case "wl_compositor":
+            compositorVersion = cap(6)
+            compositor = wcBind(registry, name, wc_compositor_iface, compositorVersion)
+        case "wl_shm":
+            shm = wcBind(registry, name, wc_shm_iface, 1)
+        case "wl_data_device_manager":
+            dataDeviceManager = wcBind(registry, name, wc_data_device_manager_iface, cap(3))
+            attachClipboardIfReady()
+        case "wl_seat":
+            guard let s = wcBind(registry, name, wc_seat_iface, cap(5)) else { return }
+            seat = s
+            let l = listeners.shared("wl_seat") { () -> wl_seat_listener in
+                var sl = wl_seat_listener()
+                sl.capabilities = { data, _, caps in
+                    guard let data else { return }
+                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().seatCapabilities(caps)
+                }
+                sl.name = { _, _, _ in }
+                return sl
+            }
+            wcAttach(s, l, me)
+            attachClipboardIfReady()
+        case "xdg_wm_base":
+            guard let b = wcBind(registry, name, wc_xdg_wm_base_iface, cap(6)) else { return }
+            wmBase = b
+            let l = listeners.shared("xdg_wm_base") { () -> xdg_wm_base_listener in
+                var bl = xdg_wm_base_listener()
+                bl.ping = { _, base, serial in if let base { xdg_wm_base_pong(base, serial) } }
+                return bl
+            }
+            wcAttach(b, l, me)
+        case "xdg_activation_v1":
+            activation = wcBind(registry, name, wc_xdg_activation_iface, 1)
+        case "zxdg_decoration_manager_v1":
+            decorationManager = wcBind(registry, name, wc_decoration_manager_iface, 1)
+        case "wp_fractional_scale_manager_v1":
+            fractionalScaleManager = wcBind(registry, name, wc_fractional_scale_manager_iface, 1)
+        case "wp_viewporter":
+            viewporter = wcBind(registry, name, wc_viewporter_iface, 1)
+        case "wp_cursor_shape_manager_v1":
+            cursorShapeManager = wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
+            attachCursorShapeIfReady()
+        case "wl_output":
+            guard let o = wcBind(registry, name, wc_output_iface, cap(4)) else { return }
+            outputs.append(OutputInfo(name: name, proxy: o))
+            let l = listeners.shared("wl_output") { () -> wl_output_listener in
+                var ol = wl_output_listener()
+                ol.geometry = { _, _, _, _, _, _, _, _, _, _ in }
+                ol.mode = { _, _, _, _, _, _ in }
+                ol.done = { data, output in
+                    guard let data, let output else { return }
+                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputDone(output)
+                }
+                ol.scale = { data, output, factor in
+                    guard let data, let output else { return }
+                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputScale(output, factor)
+                }
+                ol.name = { _, _, _ in }
+                ol.description = { _, _, _ in }
+                return ol
+            }
+            wcAttach(o, l, me)
+        default:
+            break
+        }
+    }
+
+    private func globalRemoved(_ name: UInt32) {
+        guard let i = outputs.firstIndex(where: { $0.name == name }) else { return }
+        let proxy = outputs[i].proxy
+        outputs.remove(at: i)
+        if wl_output_get_version(proxy) >= 3 { wl_output_release(proxy) } else { wl_output_destroy(proxy) }
+        everySurface { $0.outputsChanged() }
+    }
+
+    private func outputScale(_ proxy: OpaquePointer, _ factor: Int32) {
+        for o in outputs where o.proxy == proxy { o.pendingScale = max(1, factor) }
+    }
+
+    private func outputDone(_ proxy: OpaquePointer) {
+        var changed = false
+        for o in outputs where o.proxy == proxy && o.scale != o.pendingScale {
+            o.scale = o.pendingScale
+            changed = true
+        }
+        // Every surface, not only the first window (ADE recomputed one).
+        if changed { everySurface { $0.outputsChanged() } }
+    }
+
+    /// The integer scale of a bound output (1 if unknown).
+    func scale(ofOutput proxy: OpaquePointer) -> Int32 {
+        outputs.first { $0.proxy == proxy }?.scale ?? 1
+    }
+
+    public var outputCount: Int { outputs.count }
+
+    // MARK: - Surfaces
+
+    func register(_ owner: SurfaceOwner) {
+        owners.removeAll { $0.owner == nil }
+        owners.append(WeakOwner(owner))
+    }
+
+    func unregister(_ owner: SurfaceOwner) {
+        owners.removeAll { $0.owner == nil || $0.owner === owner }
+        popups.removeAll { $0.owner == nil || $0.owner === owner }
+        if pointerOwner === owner { pointerOwner = nil; pointerSurface = nil }
+        if let w = owner as? Window, keyboardWindow === w { keyboardWindow = nil; stopRepeat() }
+    }
+
+    func popupOpened(_ p: Popup) {
+        popups.removeAll { $0.owner == nil }
+        popups.append(WeakOwner(p))
+    }
+
+    private func owner(of surface: OpaquePointer?) -> SurfaceOwner? {
+        guard let surface else { return nil }
+        return owners.lazy.compactMap { $0.owner }.first { $0.surface == surface }
+    }
+
+    private func everySurface(_ body: (SurfaceOwner) -> Void) {
+        for o in owners { if let owner = o.owner { body(owner) } }
+    }
+
+    /// The window holding keyboard focus.
+    public var keyWindow: Window? { keyboardWindow }
+
+    // MARK: - Seat
+
+    private func attachClipboardIfReady() {
+        guard clipboard == nil, let m = dataDeviceManager, let s = seat else { return }
+        clipboard = Clipboard(display: self, manager: m, seat: s)
+    }
+
+    private func attachCursorShapeIfReady() {
+        guard cursorShapeDevice == nil, let m = cursorShapeManager, let p = pointer else { return }
+        cursorShapeDevice = wp_cursor_shape_manager_v1_get_pointer(m, p)
+    }
+
+    /// The pointer shape over this client's surfaces. The WindowServer draws
+    /// it; nothing happens on a compositor without cursor-shape.
+    public func setCursor(_ shape: CursorShape) {
+        cursorShape = shape
+        guard let d = cursorShapeDevice, pointerSurface != nil else { return }
+        wp_cursor_shape_device_v1_set_shape(d, pointerEnterSerial, shape.rawValue)
+        requestsQueued()
+    }
+
+    private func seatCapabilities(_ caps: UInt32) {
+        guard let seat else { return }
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        if caps & WL_SEAT_CAPABILITY_KEYBOARD.rawValue != 0, keyboard == nil, let k = wl_seat_get_keyboard(seat) {
+            keyboard = k
+            wcAttach(k, listeners.shared("wl_keyboard", Self.keyboardListener), me)
+        }
+        if caps & WL_SEAT_CAPABILITY_POINTER.rawValue != 0, pointer == nil, let p = wl_seat_get_pointer(seat) {
+            pointer = p
+            wcAttach(p, listeners.shared("wl_pointer", Self.pointerListener), me)
+            attachCursorShapeIfReady()
+        }
+    }
+
+    private static func pointerListener() -> wl_pointer_listener {
+        var pl = wl_pointer_listener()
+        pl.enter = { data, _, serial, surface, sx, sy in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                .pointerEnter(serial: serial, surface: surface, x: wl_fixed_to_double(sx), y: wl_fixed_to_double(sy))
+        }
+        pl.leave = { data, _, serial, surface in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().pointerLeave(surface)
+            _ = serial
+        }
+        pl.motion = { data, _, _, sx, sy in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                .pointerOwner?.pointerMoved(x: wl_fixed_to_double(sx), y: wl_fixed_to_double(sy))
+        }
+        pl.button = { data, _, serial, time, button, state in
+            guard let data else { return }
+            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            d.lastPointerSerial = serial
+            d.lastInputSerial = serial
+            d.pointerOwner?.pointerButton(button, pressed: state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue, time: time)
+        }
+        pl.axis = { data, _, _, axis, value in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                .pointerOwner?.pointerAxis(axis, value: wl_fixed_to_double(value))
+        }
+        // Bound at v5: every slot filled (§2.3).
+        pl.frame = { _, _ in }
+        pl.axis_source = { _, _, _ in }
+        pl.axis_stop = { _, _, _, _ in }
+        pl.axis_discrete = { _, _, _, _ in }
+        return pl
+    }
+
+    private func pointerEnter(serial: UInt32, surface: OpaquePointer?, x: Double, y: Double) {
+        pointerEnterSerial = serial
+        lastPointerSerial = serial
+        lastInputSerial = serial
+        pointerSurface = surface
+        pointerOwner = owner(of: surface)
+        if let d = cursorShapeDevice { wp_cursor_shape_device_v1_set_shape(d, serial, cursorShape.rawValue) }
+        pointerOwner?.pointerEntered(x: x, y: y)
+    }
+
+    private func pointerLeave(_ surface: OpaquePointer?) {
+        if let o = pointerOwner, surface == nil || o.surface == surface { o.pointerLeft() }
+        pointerOwner = nil
+        pointerSurface = nil
+    }
+
+    private static func keyboardListener() -> wl_keyboard_listener {
+        var kl = wl_keyboard_listener()
+        kl.keymap = { data, _, format, fd, size in
+            guard let data else { close(fd); return }
+            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            if let ks = d.keyboardState { ks.loadKeymap(fd: fd, size: size, format: format) } else { close(fd) }
+        }
+        kl.enter = { data, _, serial, surface, _ in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardEnter(serial: serial, surface: surface)
+        }
+        kl.leave = { data, _, _, surface in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardLeave(surface)
+        }
+        kl.key = { data, _, serial, _, key, state in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                .key(serial: serial, evdev: key, pressed: state == WL_KEYBOARD_KEY_STATE_PRESSED.rawValue)
+        }
+        kl.modifiers = { data, _, _, dep, lat, lock, group in
+            guard let data else { return }
+            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                .keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
+        }
+        kl.repeat_info = { data, _, rate, delay in
+            guard let data else { return }
+            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            d.keyRepeat.rate = rate
+            d.keyRepeat.delayMs = delay
+        }
+        return kl
+    }
+
+    private func keyboardEnter(serial: UInt32, surface: OpaquePointer?) {
+        lastInputSerial = serial
+        let w = owner(of: surface) as? Window
+        keyboardWindow = w
+        w?.keyboardFocusChanged(true)
+    }
+
+    private func keyboardLeave(_ surface: OpaquePointer?) {
+        stopRepeat()
+        if let w = keyboardWindow, surface == nil || w.surface == surface {
+            keyboardWindow = nil
+            w.keyboardFocusChanged(false)
+        }
+    }
+
+    private func key(serial: UInt32, evdev: UInt32, pressed: Bool) {
+        // The serial a keyboard-driven copy quotes (ADE P9.1).
+        lastInputSerial = serial
+        guard let ks = keyboardState, let ev = ks.event(evdev: evdev, pressed: pressed) else { return }
+        route(ev)
+        if pressed {
+            keyRepeat.press(evdev, repeats: ks.keyRepeats(evdev: evdev), nowMs: Self.nowMs())
+            repeatEvent = keyRepeat.held != nil ? ev.repeated() : nil
+            armRepeatTimer()
+        } else {
+            keyRepeat.release(evdev)
+            if keyRepeat.held == nil { repeatEvent = nil }
+        }
+    }
+
+    /// Keys go to the open menu if there is one, else the focused window.
+    private func route(_ ev: KeyEvent) {
+        if let p = activePopup { p.keyEvent(ev) } else { keyboardWindow?.keyEvent(ev) }
+    }
+
+    private func stopRepeat() {
+        keyRepeat.cancel()
+        repeatEvent = nil
+    }
+
+    private func fireDueRepeats() {
+        guard let ev = repeatEvent else { return }
+        if keyRepeat.due(nowMs: Self.nowMs()) > 0 { route(ev) }
+    }
+
+    private func armRepeatTimer() {
+        guard readSource != nil else { return }      // pump() handles repeat itself
+        repeatTimer?.cancel(); repeatTimer = nil
+        guard let ms = keyRepeat.timeoutMs(nowMs: Self.nowMs()) else { return }
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        nonisolated(unsafe) let me = self
+        t.schedule(deadline: .now() + .milliseconds(Int(ms)), repeating: .milliseconds(Int(me.keyRepeat.intervalMs)))
+        t.setEventHandler {
+            guard me.repeatEvent != nil else { me.repeatTimer?.cancel(); me.repeatTimer = nil; return }
+            me.fireDueRepeats()
+            me.flush()
+        }
+        t.resume()
+        repeatTimer = t
+    }
+
+    static func nowMs() -> Int64 {
+        var ts = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &ts)
+        return Int64(ts.tv_sec) * 1000 + Int64(ts.tv_nsec) / 1_000_000
+    }
+}

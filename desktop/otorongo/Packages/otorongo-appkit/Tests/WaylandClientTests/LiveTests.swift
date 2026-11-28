@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// WaylandClient against a real compositor: a headless WindowServer, run as
+// a process (WindowServerFixture). Skipped when it hasn't been built.
+
+import Foundation
+import Testing
+@testable import WaylandClient
+
+private final class Recorder: WindowDelegate, PopupDelegate {
+    var configures: [ConfigureState.Change] = []
+    var shown = 0
+    var closeAsked = false
+    var popupGone = false
+    func render(_ window: Window, into buffer: PixelBuffer) {
+        buffer.data.initializeMemory(as: UInt8.self, repeating: 0x80, count: Int(buffer.stride) * Int(buffer.height))
+    }
+    func render(_ popup: Popup, into buffer: PixelBuffer) {
+        buffer.data.initializeMemory(as: UInt8.self, repeating: 0xff, count: Int(buffer.stride) * Int(buffer.height))
+    }
+    func windowDidConfigure(_ window: Window, change: ConfigureState.Change) { configures.append(change) }
+    func windowDidRenderFrame(_ window: Window) { shown += 1 }
+    func windowShouldClose(_ window: Window) { closeAsked = true }
+    func popupDismissed(_ popup: Popup) { popupGone = true }
+}
+
+/// Pump `display` until `done()` or `ms` pass.
+@discardableResult
+private func pump(_ display: Display, ms: Int64 = 500, until done: () -> Bool) -> Bool {
+    let end = Display.nowMs() + ms
+    while !done() {
+        guard Display.nowMs() < end, display.pump(timeoutMs: 5) else { return done() }
+    }
+    return true
+}
+
+@Suite(.enabled(if: WindowServerFixture.available, "build otorongo-windowserver first (swift build there)"))
+struct LiveTests {
+    @Test func oneRunLoopServesWaylandASocketAndTimers() throws {
+        let server = try #require(RunningWindowServer())
+        let probe = try #require(WindowServerFixture.ownExecutable("wc-runloop-probe"), "build the probe (swift build)")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: probe)
+        p.arguments = [server.socketPath]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        p.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(p.terminationStatus == 0, "\(text)")
+        #expect(text.contains("flush mechanism: run-loop observer"))
+        #expect(text.contains("timer-driven commit shown: true"))
+        #expect(text.contains("raw request without flush answered after"))
+    }
+
+    @Test func aWindowIsConfiguredShownAndDrawsItsOwnFrame() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        #expect(d.offersDecorationChoice && d.fractionalScaling)
+        let r = Recorder()
+        let w = try #require(Window(display: d, title: "Test", appID: "org.otorongo.test", width: 200, height: 120, delegate: r))
+        #expect(pump(d) { r.shown > 0 })
+        #expect(w.configure.configured && r.configures.first?.first == true)
+        #expect(w.size.width == 200 && w.size.height == 120)
+        // The client asks for client-side frames; Phase 2's WindowServer
+        // answers server-side to every xdg_decoration request
+        // (Compositor.swift), which Phase 3 must change for AppKit windows.
+        withKnownIssue("the WindowServer forces server-side frames (P2.5); AppKit needs client_side honoured") {
+            #expect(w.clientSideDecoration, "AppKit draws the Aqua frame")
+        }
+        #expect(w.scale == 1)
+        withExtendedLifetime(w) {}
+    }
+
+    @Test func framesArePacedAndNoListenerIsAllocatedPerFrame() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        let w = try #require(Window(display: d, title: "Pace", appID: "org.otorongo.test", width: 64, height: 64, delegate: r))
+        #expect(pump(d) { r.shown > 0 && !w.framePending })
+        let listeners = d.listeners.allocations, drawn = w.frameCount
+        for _ in 0..<10 {
+            w.setNeedsDisplay()                 // drawn now
+            w.setNeedsDisplay()                 // while that frame is in flight:
+            w.setNeedsDisplay()                 // one more draw, after its `done`
+            #expect(pump(d) { !w.framePending && !w.needsRedraw })
+        }
+        #expect(w.frameCount == drawn + 20)
+        #expect(d.listeners.allocations == listeners, "ADE allocated a listener per frame callback")
+        withExtendedLifetime(w) {}
+    }
+
+    @Test func aClosedWindowGoesAndAnotherCanFollow() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        let a = try #require(Window(display: d, title: "A", appID: "org.otorongo.test", width: 64, height: 64, delegate: r))
+        #expect(pump(d) { r.shown > 0 })
+        a.close()
+        a.close()                               // idempotent
+        let r2 = Recorder()
+        let b = try #require(Window(display: d, title: "B", appID: "org.otorongo.test", width: 64, height: 64, delegate: r2))
+        #expect(pump(d) { r2.shown > 0 })
+        #expect(d.isConnected)
+        withExtendedLifetime((a, b)) {}
+    }
+
+    @Test func aPopupIsShownOrDismissedAndTornDownCleanly() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        let w = try #require(Window(display: d, title: "Menu", appID: "org.otorongo.test", width: 200, height: 100, delegate: r))
+        #expect(pump(d) { r.shown > 0 })
+        // No press has happened, so the compositor may refuse the grab and
+        // dismiss at once; either way the popup is configured or gone.
+        let p = try #require(w.openPopup(anchor: PopupAnchor(x: 10, y: 10, width: 40, height: 20),
+                                         width: 120, height: 80, delegate: r))
+        #expect(pump(d) { p.placement != nil || r.popupGone })
+        p.close()
+        #expect(d.activePopup == nil)
+        _ = pump(d, ms: 20) { false }
+        #expect(d.isConnected)
+        withExtendedLifetime((w, p)) {}
+    }
+
+    @Test func losingTheCompositorIsReportedOnce() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        var lost = 0
+        d.onDisconnect = { lost += 1 }
+        server.stop()
+        #expect(pump(d) { !d.isConnected })
+        #expect(!d.pump(timeoutMs: 0))
+        #expect(lost == 1)
+    }
+}
