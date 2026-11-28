@@ -463,6 +463,58 @@ the seat).
 Each gets one fast headless test with a test client, as ADE's live tests
 did, cut to the frames needed to prove the claim.
 
+- **Done 2026-11-28.** From ADE's `LayerShell`, `SessionLock`,
+  `PointerConstraints`, `ExplicitSync`, `OutputManagement`, `TextInput` and
+  `DisplaySleep`, adapted (`LayerShell.swift`, `SessionLock.swift`,
+  `StandardProtocols.swift`):
+  - **Layer shell:** ADE's pure `LayerArrange.place`; surfaces are stage
+    nodes in their band (background, bottom, top, overlay). Exclusive
+    surfaces are arranged first, top layers first; what they leave is each
+    display's **usable area**, which placement and zoom now use. Until a
+    layer surface reserves space on the main display, its top 22 points
+    stay free for the menu bar. A click gives an `on_demand` surface the
+    keyboard; an `exclusive` top or overlay surface takes it while mapped.
+    Popups of layer surfaces are placed (the Phase 4 menus need it).
+  - **Session lock:** ADE's rules: one lock, an abandoned lock stays locked
+    until another client takes over, `locked` only after a frame (in
+    `endFrame`), every scene's lock flag set, popups dismissed, moves and
+    resizes ended, focus frozen, hit-testing reaches lock surfaces only,
+    and lock surfaces get the frame clock.
+  - **Pointer constraints and relative pointer:** sway's activation rules
+    (pointer on the surface, surface in the active window, inside the
+    region); every relative motion is sent as a delta first; a lock holds
+    the pointer, a confinement pulls it to the nearest point of the region.
+  - **Explicit sync:** offered only when renderer and backend both take
+    timelines (never under pixman, tested); the stage hands each scene the
+    acquire hook, and release points are armed per new buffer.
+  - **Output management:** test and apply, whole or not at all, checked by
+    `DisplaysConfig.problems`; an applied layout re-aims each scene
+    (`SurfaceScene.show`), re-places layers and windows, and is published
+    again. No displays.ini (preferences domains come with System
+    Preferences).
+  - **Text input v3 ↔ input method v2:** the relay (enter on focus, the
+    enabled input on the focused surface is active, state to the method,
+    commits back). Nothing logs text.
+  - **Idle notify and idle inhibit:** every input is activity; a visible
+    inhibitor (mapped, not minimised or hidden) holds idle off.
+  - **Screencopy, foreign-toplevel lists:** wlroots' screencopy; every
+    mapped window has a wlr-foreign-toplevel handle (activate, close,
+    minimise, zoom act) and an ext-foreign-toplevel-list handle, kept up to
+    date with its title, app id and state.
+  - **xdg-activation:** a window activated with a token another
+    application asked for, naming the window's own app id, joins that
+    application (P2.5's deferral).
+  - Tests: 13 new, all headless with the C test client (`ProtocolTests`),
+    each in milliseconds; the package's 88 tests take 0.7 s. `bench-alloc`
+    still reads 0.
+  - **Deferred:** the input method's keyboard grab and candidate popups
+    (ADE had them; no input method to test with yet); sleeping the
+    displays (no Energy Saver preferences yet; ADE's `IdleClock` waits for
+    them); gesture and tablet *events* (the globals are offered, but the
+    seat routes no swipe, pinch or tablet-tool input yet; needs a device
+    to test on, ADE never had it either); confinement and cursor-hint
+    warps are written but only the lock is tested.
+
 ### P2.8 Privileged socket and `otorongo-shell-v1`
 
 - A standalone privileged socket (mode 0600) and global filter in the shim,
@@ -478,6 +530,40 @@ did, cut to the frames needed to prove the claim.
   (§2.65).
 - Tests: an ordinary client sees none of the privileged globals; a
   privileged one sees all; focus events arrive in order.
+- **Done 2026-11-28.** `privileged.c` (C) and `Shell.swift`:
+  - **The socket** is the WindowServer's own: it probes the path first and
+    takes it only from nobody or a dead server (a live one keeps it:
+    `EADDRINUSE`), binds under a 0177 umask so it is 0600 from the start,
+    and accepts with `accept4(SOCK_CLOEXEC)`, calling `wl_client_create`
+    itself: libwayland does not record which socket a client came
+    through. The **global filter** offers layer shell, screencopy, both
+    foreign-toplevel lists, output management, session lock and
+    `otorongo_shell_v1` only to those clients; the shell protocol's bind
+    also refuses anyone else who names it by number (tested: the
+    connection dies).
+  - **`otorongo-shell-v1`** (`Protocols/otorongo-shell-v1.xml`, MIT, v1):
+    requests `list`, `activate_app`, `hide_app`, `hide_others`, `show_all`,
+    `activate_window`, `force_quit`; events `focused(app, app_id,
+    menu_address)`, `application`, `window`, `done`, `switch_applications`
+    and `force_quit_requested`. An **application** is a number per group of
+    windows: a connection's windows, joined by another connection's when
+    it is activated with a token the first one asked for, carrying the
+    window's app id. Hidden applications (⌘-H) are a state of their own,
+    apart from minimise.
+  - **Keys:** ⌥⌘-Esc sends `force_quit_requested` (with the application in
+    front) to every bound shell; the Force Quit window answers with
+    `force_quit`, which kills the application's processes, never the
+    WindowServer's own. ⌘-Tab sends `switch_applications` when a shell
+    listens, and cycles applications here when none does.
+  - **loginwindow's contract** (Packages/otorongo-shell): `--socket` and
+    `--privileged-socket` both accept; a shell child connects through
+    `WAYLAND_SOCKET`, tested with a descriptor connected the same way.
+  - Tests: who sees which globals, binding by number refused, the socket's
+    mode, focus and list events, hide / hide others / show all / activate,
+    the keys reaching the shell, Force Quit sparing the WindowServer, and
+    token grouping.
+  - **Deferred:** the menu address in `focused` is "" until
+    `otorongo-menu-v1` (Phase 3).
 
 ## 7. Workstream C: Aqua on screen
 

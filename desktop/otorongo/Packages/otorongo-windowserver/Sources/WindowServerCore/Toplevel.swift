@@ -34,6 +34,14 @@ package final class Toplevel {
     package internal(set) var decorated = false
     /// The traffic lights' state, as the pointer leaves them.
     package internal(set) var lights: FrameArt.Lights = .normal
+    /// The application it belongs to (Shell.swift); 0 before it is known.
+    package internal(set) var app: UInt32 = 0
+    /// Its application is hidden (⌘-H).
+    package internal(set) var hidden = false
+    /// Off the screen: minimised, or its application hidden.
+    package var concealed: Bool { minimized || hidden }
+    /// Its entries in the foreign-toplevel lists, once mapped.
+    var foreignHandle: ForeignHandle?
     /// Where it was before a zoom, so zooming again puts it back.
     var restoreBox: Rect?
 
@@ -132,6 +140,12 @@ package final class Toplevel {
             guard let ctx else { return }
             let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.refreshArt(t)
+            t.compositor.updateForeign(t)
+        }
+        on(&xdg.pointee.events.set_app_id) { ctx, _ in
+            guard let ctx else { return }
+            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+            t.compositor.updateForeign(t)
         }
     }
 
@@ -176,5 +190,8 @@ package final class Toplevel {
     }
 
     /// Something to show: mapped, with a buffer, and not put away.
-    package var visible: Bool { mapped && !minimized && wlr_surface_has_buffer(surface) }
+    package var visible: Bool { mapped && !concealed && wlr_surface_has_buffer(surface) }
+
+    /// The compositor, for handlers that only hold the window.
+    var compositorRef: Compositor? { compositor }
 }

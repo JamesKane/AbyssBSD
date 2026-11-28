@@ -63,4 +63,66 @@ bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w);
 double tc_pointer_x(struct tc_client *c);
 double tc_pointer_y(struct tc_client *c);
 
+/* Connect through an already connected socket (loginwindow hands its shell
+ * children such a descriptor as WAYLAND_SOCKET). Takes the descriptor. */
+struct tc_client *tc_connect_fd(int fd);
+/* The numeric name of a global with this interface, 0 if not offered. */
+uint32_t tc_global_name(struct tc_client *c, const char *interface);
+
+/* otorongo_shell_v1, bound by numeric name (so an ordinary client can try
+ * a name it was never offered). */
+bool tc_shell_bind(struct tc_client *c, uint32_t name);
+void tc_shell_list(struct tc_client *c);
+void tc_shell_activate_app(struct tc_client *c, uint32_t app);
+void tc_shell_hide_app(struct tc_client *c, uint32_t app);
+void tc_shell_hide_others(struct tc_client *c, uint32_t app);
+void tc_shell_show_all(struct tc_client *c);
+void tc_shell_activate_window(struct tc_client *c, uint32_t window);
+void tc_shell_force_quit(struct tc_client *c, uint32_t app);
+uint32_t tc_shell_focused(struct tc_client *c);
+int tc_shell_focus_events(struct tc_client *c);
+int tc_shell_applications(struct tc_client *c);
+int tc_shell_windows(struct tc_client *c);
+int tc_shell_dones(struct tc_client *c);
+int tc_shell_switches(struct tc_client *c);
+int tc_shell_force_quit_requests(struct tc_client *c);
+uint32_t tc_shell_force_quit_app(struct tc_client *c);
+bool tc_shell_last_hidden(struct tc_client *c);
+
+/* A layer surface (0 background … 3 overlay; anchor bits top 1, bottom 2,
+ * left 4, right 8; keyboard 0 none, 1 exclusive, 2 on demand). */
+struct tc_window *tc_layer_create(struct tc_client *c, uint32_t layer, uint32_t anchor, int32_t width, int32_t height,
+                                  int32_t exclusive_zone, uint32_t keyboard, uint32_t argb);
+
+bool tc_lock(struct tc_client *c);
+/* A lock surface on the first output, drawn in `argb` once configured. */
+struct tc_window *tc_lock_surface(struct tc_client *c, uint32_t argb);
+void tc_unlock(struct tc_client *c);
+int tc_locked(struct tc_client *c);
+int tc_lock_finished(struct tc_client *c);
+
+bool tc_idle_inhibit(struct tc_window *w);
+
+/* Lock the pointer on `w` (persistent) and listen for relative motion. */
+bool tc_lock_pointer(struct tc_window *w);
+int tc_pointer_locks(struct tc_client *c);
+int tc_relative_motions(struct tc_client *c);
+
+bool tc_request_token(struct tc_window *w, const char *app_id);
+const char *tc_token(struct tc_client *c);
+bool tc_activate(struct tc_window *w, const char *token);
+
+/* A text input that enables itself whenever it is entered. */
+bool tc_text_input(struct tc_client *c);
+int tc_text_enters(struct tc_client *c);
+
+bool tc_output_manager_bind(struct tc_client *c);
+bool tc_output_configure(struct tc_client *c, bool apply, int32_t x, double scale);
+int tc_output_heads(struct tc_client *c);
+int tc_output_succeeded(struct tc_client *c);
+int tc_output_failed(struct tc_client *c);
+
+bool tc_toplevel_list_bind(struct tc_client *c);
+int tc_foreign_toplevels(struct tc_client *c);
+
 #endif

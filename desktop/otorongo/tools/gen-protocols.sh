@@ -12,9 +12,13 @@
 #
 # - Protocols/wlr and Otorongo's own (Protocols/*.xml): a server header in
 #   CWlroots/include. wlroots' headers include these by name, and the
-#   WindowServer's own protocols need them.
-# - Protocols/upstream: client code for the in-process test client the
-#   compositor tests drive (CWaylandTestClient).
+#   WindowServer's own protocols need them. Otorongo's own also get their
+#   interface tables (private code) in CWlroots, which serves them.
+# - Protocols/upstream and Protocols/wlr: client code for the in-process
+#   test client the compositor tests drive (CWaylandTestClient). wlroots
+#   keeps its own copies of these tables hidden, so the client carries its
+#   own. Otorongo's own get a client header there too; their tables are
+#   CWlroots's, linked into the same test.
 # - Protocols/clients (copied from wayland-protocols 1.50 and wlroots' tree;
 #   MIT): client code for the C test clients (COtoTestProtocols:
 #   oto-present and friends).
@@ -32,7 +36,15 @@ for xml in "$ROOT"/Protocols/wlr/*.xml "$ROOT"/Protocols/*.xml; do
     echo "gen-protocols: $name (server)"
 done
 
-for xml in "$ROOT"/Protocols/upstream/*.xml; do
+for xml in "$ROOT"/Protocols/*.xml; do
+    [ -f "$xml" ] || continue
+    name=$(basename "$xml" .xml)
+    wayland-scanner private-code "$xml" "$OUT/../$name-protocol.c"
+    wayland-scanner client-header "$xml" "$CLIENT/include/$name-client-protocol.h"
+    echo "gen-protocols: $name (tables, test client header)"
+done
+
+for xml in "$ROOT"/Protocols/upstream/*.xml "$ROOT"/Protocols/wlr/*.xml; do
     [ -f "$xml" ] || continue
     name=$(basename "$xml" .xml)
     wayland-scanner client-header "$xml" "$CLIENT/include/$name-client-protocol.h"

@@ -13,13 +13,14 @@ Every dependency is listed here **before** it is added.
 | HarfBuzz | MIT ("Old MIT") | `otorongo-text` | dynamic link |
 | fontconfig | MIT-style | `otorongo-text` | dynamic link |
 | libxkbcommon | MIT | `otorongo-windowserver`; later AppKit | dynamic link |
-| libwayland, wayland-protocols | MIT | `otorongo-windowserver`; later AppKit | dynamic link; protocol XML copied into `Protocols/upstream` |
+| libwayland, wayland-protocols | MIT | `otorongo-windowserver`; later AppKit | dynamic link; protocol XML copied into `Protocols/upstream` (xdg-shell, xdg-decoration, xdg-activation, ext-session-lock, ext-foreign-toplevel-list, idle-inhibit, pointer-constraints, relative-pointer, text-input v3; 1.50) for the in-process test client |
 | wlroots 0.20 | MIT | `otorongo-windowserver` | dynamic link |
 | wlr-protocols XML (layer shell, output management, screencopy, foreign toplevel) | MIT / HPND (each file's header) | `otorongo-windowserver` | source, `Protocols/wlr`, headers kept |
 | Test-client protocol XML: xdg-shell, presentation-time, xdg-decoration, ext-session-lock (wayland-protocols 1.50); wlr virtual pointer and virtual keyboard (from wlroots' tree) | MIT (each file's header) | `otorongo-windowserver` test clients (`oto-*`) | source, `Protocols/clients`, headers kept |
 | libinput, libseat (seatd), libdrm, Mesa | MIT | `otorongo-windowserver`, through wlroots | dynamic link (wlroots's dependencies) |
 | ADE (AbyssBSD desktop) Swift code, `e329b0c2^` | relicensed BSD-2-Clause by its owner (2026-11-27) | imports listed in [SALVAGE.md](docs/SALVAGE.md) | source |
 | ADE protocol XML (`abyss-*-v1.xml`) | MIT | later: WindowServer, AppKit | source, MIT header kept |
+| Otorongo's own protocol XML (`Protocols/otorongo-*-v1.xml`) | MIT | `otorongo-windowserver`; later the shell and AppKit | source, MIT header in each file |
 | Noto Sans Regular, Bold 2.015 (system font) | OFL-1.1 | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
 | DejaVu Sans Mono 2.37 (monospace font) | Bitstream Vera + Arev | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
 | DejaVu Sans, Sans Bold 2.37 (fallback for missing glyphs; tests) | Bitstream Vera + Arev | Appearance `Themes/Fallback`, OtoText tests | vendored, licence beside it |

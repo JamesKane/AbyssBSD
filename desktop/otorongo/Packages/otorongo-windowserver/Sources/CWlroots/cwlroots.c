@@ -99,6 +99,14 @@ void tw_stand_in_pointer_move(struct wlr_pointer *p, double x, double y, uint32_
     wl_signal_emit_mutable(&p->events.frame, p);
 }
 
+void tw_stand_in_pointer_move_relative(struct wlr_pointer *p, double dx, double dy, uint32_t time_msec) {
+    struct wlr_pointer_motion_event e = {
+        .pointer = p, .time_msec = time_msec, .delta_x = dx, .delta_y = dy, .unaccel_dx = dx, .unaccel_dy = dy,
+    };
+    wl_signal_emit_mutable(&p->events.motion, &e);
+    wl_signal_emit_mutable(&p->events.frame, p);
+}
+
 void tw_stand_in_pointer_button(struct wlr_pointer *p, uint32_t button, bool pressed, uint32_t time_msec) {
     struct wlr_pointer_button_event e = {
         .pointer = p, .time_msec = time_msec, .button = button,

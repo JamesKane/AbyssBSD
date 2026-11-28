@@ -244,7 +244,7 @@ package final class Seat {
             guard let ctx, let data else { return }
             let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             let e = data.assumingMemoryBound(to: wlr_pointer_motion_event.self)
-            s.moveCursor(to: s.cursorX + e.pointee.delta_x, s.cursorY + e.pointee.delta_y, timeMsec: e.pointee.time_msec)
+            s.relativeMotion(e)
         }, me))
         group.append(tw_listen(&pointer.pointee.events.button, { ctx, data in
             guard let ctx, let data else { return }
@@ -280,6 +280,7 @@ package final class Seat {
             let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             let e = data.assumingMemoryBound(to: wlr_keyboard_key_event.self)
             s.compositor.stage.noteInput(at: Mono.now())
+            s.compositor.idle?.activity(seat: s.seat)
             // The WindowServer hears it first: after this line the focused
             // client has it and the WindowServer never sees it again.
             if let kbd = wlr_seat_get_keyboard(s.seat), s.intercept(e, keyboard: kbd) { return }
@@ -466,7 +467,7 @@ package final class Seat {
 
     // MARK: - Hit-testing
 
-    package enum Owner { case window(Toplevel), popup(PopupSurface) }
+    package enum Owner { case window(Toplevel), popup(PopupSurface), layer(LayerSurface), lock }
 
     package enum PointerTarget {
         /// A client surface (the leaf of its tree under the point), in its
@@ -479,12 +480,18 @@ package final class Seat {
     /// What is under (x, y): popups first, then windows front to back, each
     /// window's frame before anything under it.
     package func target(at x: Double, _ y: Double) -> PointerTarget? {
+        // Locked: lock surfaces and nothing else.
+        if compositor.locked {
+            guard let (s, sx, sy) = compositor.lock?.surface(at: x, y) else { return nil }
+            return .surface(s, sx, sy, .lock)
+        }
         for p in compositor.visiblePopupsFrontToBack {
             guard let o = p.origin else { continue }
             if let leaf = Self.leaf(of: p.surface, x - Double(o.x), y - Double(o.y)) {
                 return .surface(leaf.surface, leaf.x, leaf.y, .popup(p))
             }
         }
+        if let hit = layerTarget(at: x, y, in: [.overlay, .top]) { return hit }
         for t in compositor.visibleToplevelsFrontToBack {
             if t.decorated && !t.fullscreen {
                 let w = t.windowRect
@@ -512,6 +519,15 @@ package final class Seat {
                 return .surface(leaf.surface, leaf.x, leaf.y, .window(t))
             }
         }
+        return layerTarget(at: x, y, in: [.bottom, .background])
+    }
+
+    private func layerTarget(at x: Double, _ y: Double, in bands: [SceneBand]) -> PointerTarget? {
+        for l in compositor.visibleLayers(in: bands) {
+            if let leaf = Self.leaf(of: l.surface, x - Double(l.rect.x), y - Double(l.rect.y)) {
+                return .surface(leaf.surface, leaf.x, leaf.y, .layer(l))
+            }
+        }
         return nil
     }
 
@@ -526,9 +542,31 @@ package final class Seat {
 
     // MARK: - Pointer
 
+    /// A relative device's motion: the delta goes to whoever has the
+    /// pointer (relative-pointer), then a constraint decides where the
+    /// pointer itself goes.
+    private func relativeMotion(_ e: UnsafeMutablePointer<wlr_pointer_motion_event>) {
+        let ev = e.pointee
+        compositor.constraints?.sendRelative(dx: ev.delta_x, dy: ev.delta_y, unaccelDX: ev.unaccel_dx,
+                                             unaccelDY: ev.unaccel_dy, timeMsec: ev.time_msec)
+        let toX = cursorX + ev.delta_x, toY = cursorY + ev.delta_y
+        if compositor.moving == nil, compositor.resizing == nil, let c = compositor.constraints {
+            guard let (x, y) = c.constrain(fromX: cursorX, fromY: cursorY, toX: toX, toY: toY) else {
+                compositor.idle?.activity(seat: seat)
+                wlr_seat_pointer_notify_frame(seat)
+                return
+            }
+            moveCursor(to: x, y, timeMsec: ev.time_msec)
+        } else {
+            moveCursor(to: toX, toY, timeMsec: ev.time_msec)
+        }
+    }
+
     private func moveCursor(to x: Double, _ y: Double, timeMsec: UInt32) {
         (cursorX, cursorY) = compositor.layout.clamp(x, y)
         compositor.stage.noteInput(at: Mono.now())
+        compositor.idle?.activity(seat: seat)
+        defer { compositor.constraints?.refresh() }
         updateCursorNode()
         // A move or resize owns the pointer: no client hears the motion.
         if compositor.moving != nil {
@@ -596,6 +634,7 @@ package final class Seat {
 
     private func button(_ button: UInt32, state: wl_pointer_button_state, timeMsec: UInt32) {
         compositor.stage.noteInput(at: Mono.now())
+        compositor.idle?.activity(seat: seat)
         let pressed = state == WL_POINTER_BUTTON_STATE_PRESSED
         if !pressed, compositor.moving != nil || compositor.resizing != nil {
             compositor.endMove()
@@ -632,7 +671,13 @@ package final class Seat {
             }
         case .surface(_, _, _, let owner)?:
             // Focus first, so the client gets the press already active.
-            if pressed, case .window(let t) = owner { focus(t) }
+            if pressed {
+                switch owner {
+                case .window(let t): focus(t)
+                case .layer(let l) where l.takesKeyboardOnClick: giveKeyboard(to: l)
+                default: break
+                }
+            }
             _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
         case nil:
             _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
@@ -652,8 +697,15 @@ package final class Seat {
     /// Make `t` the active window: raised (that one window, as a click
     /// raises), told it is activated, and given the keyboard.
     package func focus(_ t: Toplevel) {
+        // Under the lock nothing behind it may take the keyboard (§2.106).
+        guard !compositor.locked else { return }
         compositor.raise(t)
-        guard focused !== t else { return }
+        guard focused !== t else {
+            // The active window clicked while an on-demand layer (the menu
+            // bar) had the keyboard: the keyboard comes back to it.
+            if let l = keyboardLayer, !l.wantsExclusiveKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
+            return
+        }
         let old = focused
         focused = t
         if let old {
@@ -662,7 +714,59 @@ package final class Seat {
         }
         _ = wlr_xdg_toplevel_set_activated(t.xdg, true)
         compositor.refreshArt(t)
-        enterKeyboard(t.surface)
+        // An exclusive layer (a lock-like overlay) keeps the keyboard.
+        if !(keyboardLayer?.wantsExclusiveKeyboard ?? false) { keyboardLayer = nil; enterKeyboard(t.surface) }
+        compositor.focusChanged()
+        compositor.constraints?.refresh()
+    }
+
+    // MARK: - Layers, and the lock
+
+    /// The layer surface with the keyboard (a clicked menu bar, an exclusive
+    /// overlay), if one has it.
+    package private(set) weak var keyboardLayer: LayerSurface?
+
+    package func giveKeyboard(to l: LayerSurface) {
+        guard !compositor.locked, keyboardLayer !== l else { return }
+        keyboardLayer = l
+        enterKeyboard(l.surface)
+    }
+
+    /// A layer surface went: the keyboard goes back to the active window.
+    func layerGone(_ l: LayerSurface) {
+        guard keyboardLayer === l else { return }
+        keyboardLayer = nil
+        if compositor.locked { return }
+        if let t = focused { enterKeyboard(t.surface) } else { wlr_seat_keyboard_notify_clear_focus(seat) }
+    }
+
+    /// Locked: nobody behind the lock keeps the pointer or the keys.
+    func sessionLocked() {
+        pressedLight = nil
+        hoveredFrame = nil
+        wlr_seat_pointer_clear_focus(seat)
+        wlr_seat_keyboard_notify_clear_focus(seat)
+        if let s = compositor.lock?.firstMapped { enterKeyboard(s) }
+    }
+
+    /// A lock surface drew: it gets the keyboard if no lock surface has it.
+    func lockSurfaceCommitted(_ s: UnsafeMutablePointer<wlr_surface>) {
+        guard compositor.locked else { return }
+        let has = seat.pointee.keyboard_state.focused_surface
+        if has == nil || has.map({ f in !(compositor.lock?.surfaces.contains { $0.surface == f } ?? false) }) == true {
+            enterKeyboard(s)
+        }
+        if seat.pointee.pointer_state.focused_surface == nil, let (ls, sx, sy) = compositor.lock?.surface(at: cursorX, cursorY) {
+            wlr_seat_pointer_notify_enter(seat, ls, sx, sy)
+        }
+    }
+
+    /// Unlocked: the keyboard goes back where it was.
+    func sessionUnlocked() {
+        wlr_seat_pointer_clear_focus(seat)
+        if let l = keyboardLayer { enterKeyboard(l.surface) } else if let t = focused { enterKeyboard(t.surface) } else {
+            wlr_seat_keyboard_notify_clear_focus(seat)
+        }
     }
 
     private func enterKeyboard(_ s: UnsafeMutablePointer<wlr_surface>) {
@@ -681,7 +785,8 @@ package final class Seat {
                 _ = wlr_xdg_toplevel_set_activated(old.xdg, false)
                 compositor.refreshArt(old)
             }
-            wlr_seat_keyboard_notify_clear_focus(seat)
+            if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
+            compositor.focusChanged()
         }
     }
 

@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Applications, and what the shell may do with them (PHASE2 P2.8,
+// otorongo-shell-v1). Jaguar layers, hides and quits whole applications, so
+// the WindowServer groups windows into applications: the windows of one
+// Wayland connection, joined by those of another connection activated with
+// a token the first one asked for, when the token carries the window's app
+// id (a launcher's child, a browser's second process). Numbers are not
+// reused while the WindowServer runs; 0 is no application.
+//
+// The privileged socket and the shell protocol's wire side are C
+// (privileged.c); the policy is here.
+
+import CWlroots
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+extension Compositor {
+    // MARK: - Applications
+
+    /// The application number for windows of `client`.
+    func applicationNumber(for client: OpaquePointer?) -> UInt32 {
+        guard let client else { return 0 }
+        if let n = appNumbers[client] { return n }
+        lastAppNumber &+= 1
+        appNumbers[client] = lastAppNumber
+        return lastAppNumber
+    }
+
+    /// `client`'s windows join `app` (activation by a token another
+    /// application asked for).
+    func join(client: OpaquePointer?, to app: UInt32) {
+        guard let client, app != 0, appNumbers[client] != app else { return }
+        appNumbers[client] = app
+        for t in toplevels where t.client == client { t.app = app; t.hidden = hiddenApps.contains(app) }
+        applicationsJoined += 1
+    }
+
+    /// Every application with a mapped window, front to back by its
+    /// frontmost window.
+    package var applicationNumbers: [UInt32] {
+        var out: [UInt32] = []
+        for t in toplevels.reversed() where t.mapped && !out.contains(t.app) { out.append(t.app) }
+        return out
+    }
+
+    package func windows(ofApp app: UInt32) -> [Toplevel] { toplevels.filter { $0.app == app } }
+
+    /// The application in front: the active window's.
+    package var frontApplication: UInt32 { seat?.focused?.app ?? 0 }
+
+    /// Bring an application forward: shown if hidden, all its windows up,
+    /// its frontmost focused.
+    package func activate(app: UInt32) {
+        if hiddenApps.contains(app) { setHidden(app: app, false) }
+        guard let front = toplevels.last(where: { $0.app == app && $0.visible })
+                ?? toplevels.last(where: { $0.app == app && $0.mapped }) else { return }
+        for w in toplevels where w.app == app && w.minimized && w.mapped { setMinimized(w, false) }
+        raiseApplication(of: front)
+        seat?.focus(front)
+    }
+
+    /// One window forward, as the Window menu does.
+    package func activate(window t: Toplevel) {
+        if hiddenApps.contains(t.app) { setHidden(app: t.app, false) }
+        if t.minimized { setMinimized(t, false) }
+        raise(t)
+        seat?.focus(t)
+    }
+
+    /// ⌘-H: every window of the application leaves the screen; the next
+    /// application in front gets the keyboard.
+    package func setHidden(app: UInt32, _ on: Bool) {
+        guard app != 0, hiddenApps.contains(app) != on else { return }
+        if on { hiddenApps.insert(app) } else { hiddenApps.remove(app) }
+        for t in toplevels where t.app == app {
+            t.hidden = on
+            if t.mapped { relayout(t) }
+        }
+        if on, seat?.focused?.app == app { seat?.focusTopmost() }
+        idle?.refresh()
+    }
+
+    package func hideOthers(than app: UInt32) {
+        for a in applicationNumbers where a != app { setHidden(app: a, true) }
+    }
+
+    package func showAll() {
+        for a in hiddenApps { setHidden(app: a, false) }
+    }
+
+    /// Force Quit: every process behind the application's windows is
+    /// killed. Only ever asked for by the shell (the person chose).
+    @discardableResult
+    package func forceQuit(app: UInt32) -> Int {
+        var pids: [Int32] = []
+        for t in toplevels where t.app == app {
+            let pid = Int32(tw_client_pid_of(t.xdg.pointee.resource))
+            if pid > 0, pid != getpid(), !pids.contains(pid) { pids.append(pid) }
+        }
+        for pid in pids { kill(pid, SIGKILL) }
+        forceQuits += pids.count
+        ServerLog.say("force quit: application \(app), \(pids.count) process(es)")
+        return pids.count
+    }
+
+    // MARK: - The shell protocol
+
+    /// Create the privileged side: the filter, otorongo_shell_v1, and the
+    /// socket when one is named.
+    func makePrivileged(socket path: String?) throws(CompositorError) {
+        var hooks = tw_shell_hooks()
+        hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
+        hooks.bound = { ctx, shell in
+            guard let ctx, let shell else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            let app = c.frontApplication
+            tw_shell_send_focused(shell, app, c.seat?.focused?.appID ?? "", "")
+        }
+        hooks.list = { ctx, shell in
+            guard let ctx, let shell else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().answerList(shell)
+        }
+        hooks.activate_app = { ctx, app in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
+        }
+        hooks.hide_app = { ctx, app in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().setHidden(app: app, true)
+        }
+        hooks.hide_others = { ctx, app in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().hideOthers(than: app)
+        }
+        hooks.show_all = { ctx in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().showAll()
+        }
+        hooks.activate_window = { ctx, id in
+            guard let ctx else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if let t = c.toplevels.first(where: { $0.id == id && $0.mapped }) { c.activate(window: t) }
+        }
+        hooks.force_quit = { ctx, app in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().forceQuit(app: app)
+        }
+        guard let p = withUnsafePointer(to: &hooks, { tw_privileged_create(session.display, $0) }) else {
+            throw .noGlobal("otorongo_shell_v1")
+        }
+        privileged = p
+        if let path {
+            let r = path.withCString { tw_privileged_socket_add(p, $0) }
+            guard r == 0 else { throw .socket("\(path) (\(String(cString: strerror(-r))))") }
+            privilegedSocketPath = path
+        }
+    }
+
+    /// Offer `global` only on the privileged socket.
+    func privilegedOnly(_ global: OpaquePointer?) {
+        guard let p = privileged, let global else { return }
+        _ = tw_privileged_add_global(p, global)
+    }
+
+    private func answerList(_ shell: UnsafeMutablePointer<wl_resource>) {
+        for app in applicationNumbers {
+            let wins = windows(ofApp: app).filter(\.mapped)
+            guard let first = wins.first else { continue }
+            let pid = Int32(tw_client_pid_of(first.xdg.pointee.resource))
+            tw_shell_send_application(shell, app, first.appID ?? "", pid > 0 ? pid : 0, hiddenApps.contains(app))
+            for t in wins { tw_shell_send_window(shell, app, t.id, t.title ?? "", t.minimized) }
+        }
+        tw_shell_send_done(shell)
+    }
+
+    /// Focus moved: tell the shell when the application in front changed.
+    func focusChanged() {
+        let app = frontApplication
+        if let t = seat?.focused { updateForeign(t) }
+        for t in toplevels where t.foreignHandle != nil && t !== seat?.focused { updateForeign(t) }
+        guard app != lastToldFront, let p = privileged else { return }
+        lastToldFront = app
+        tw_shell_send_focused_all(p, app, seat?.focused?.appID ?? "", "")
+    }
+
+    /// Wire the seat's keys to the shell: ⌥⌘-Esc asks it for the Force Quit
+    /// window; ⌘-Tab asks it for the switcher (or cycles here when no shell
+    /// listens).
+    func wireSeat(_ s: Seat) {
+        s.onForceQuit = { [unowned self] _ in
+            guard let p = privileged, tw_shell_count(p) > 0 else {
+                ServerLog.say("Force Quit asked for; no shell is listening yet")
+                return
+            }
+            tw_shell_send_force_quit_requested_all(p, frontApplication)
+        }
+        s.onApplicationSwitch = { [unowned self] forward in
+            if let p = privileged, tw_shell_count(p) > 0 { tw_shell_send_switch_all(p, forward) } else {
+                cycleApplications(forward: forward)
+            }
+        }
+    }
+
+    // MARK: - The session lock
+
+    func sessionLocked() {
+        for s in stage.scenes { s.locked = true }
+        stage.invalidate()
+        if moving != nil { endMove() }
+        if resizing != nil { endResize() }
+        // Popup grabs end: menus close under the lock (ADE §2.101).
+        for p in popups where p.mapped { wlr_xdg_popup_destroy(p.popup) }
+        seat?.sessionLocked()
+    }
+
+    func sessionUnlocked() {
+        for s in stage.scenes { s.locked = false }
+        stage.invalidate()
+        seat?.sessionUnlocked()
+    }
+
+    package var locked: Bool { lock?.locked ?? false }
+
+    // MARK: - Displays
+
+    /// A new arrangement (output management): every scene shows its
+    /// display's new box, and windows and layers are placed again.
+    package func applyLayout(_ new: DisplayLayout) {
+        for s in stage.scenes { if let d = new.named(s.displayName) { s.show(d) } }
+        outputsChanged(new)
+        arrangeLayers()
+    }
+}

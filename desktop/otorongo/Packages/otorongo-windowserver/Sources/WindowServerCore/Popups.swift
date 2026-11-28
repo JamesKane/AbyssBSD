@@ -82,6 +82,10 @@ package final class PopupSurface {
             let g = p.popup.pointee.base.pointee.current.geometry
             return (o.x, o.y, g.x, g.y)
         }
+        // A layer surface's popup (the menu bar's menus, Phase 4).
+        if let l = compositor.layers.first(where: { $0.surface == parent && $0.mapped }) {
+            return (l.rect.x, l.rect.y, 0, 0)
+        }
         return nil
     }
 
@@ -121,7 +125,7 @@ package final class PopupSurface {
     }
 
     private var originOfRoot: (x: Int32, y: Int32)? {
-        guard let t = rootToplevel else { return nil }
-        return (t.x, t.y)
+        if let t = rootToplevel { return (t.x, t.y) }
+        return parentFrame.map { ($0.x, $0.y) }
     }
 }
