@@ -1,19 +1,12 @@
 # refcheck: appearance-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `appearance-1`
-- Render: git `f05de9e+dirty`
+- Render: git `b940e11+dirty`
 - Size: 623×504
 - Differing pixels: 0.08 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
-
-## Failures
-
-- geometry: row 225: edge moved 249→250
-- geometry: row 225: edge moved 263→264
-- geometry: row 225: edge missing in the render at 250
-- geometry: row 225: edge missing in the render at 264
 
 ## Accepted differences
 
@@ -28,6 +21,10 @@ Each lies inside a region the recipe accepts, citing the record whose deviations
 - geometry: row 11: extra edge in the render at 48 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
 - geometry: row 11: extra edge in the render at 55 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
 - geometry: row 11: extra edge in the render at 56 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- geometry: row 225: edge moved 249→250 — accepted: middle-row rim antialiasing [radio-off@appearance-1]
+- geometry: row 225: edge moved 263→264 — accepted: middle-row rim antialiasing [radio-off@appearance-1]
+- geometry: row 225: edge missing in the render at 250 — accepted: middle-row rim antialiasing [radio-off@appearance-1]
+- geometry: row 225: edge missing in the render at 264 — accepted: middle-row rim antialiasing [radio-off@appearance-1]
 - geometry: row 246: edge moved 248→249 — accepted: rim and dot antialiasing [radio-on@appearance-1]
 - geometry: row 246: edge moved 249→250 — accepted: rim and dot antialiasing [radio-on@appearance-1]
 - geometry: row 246: edge moved 250→251 — accepted: rim and dot antialiasing [radio-on@appearance-1]

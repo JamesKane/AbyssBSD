@@ -18,7 +18,7 @@ reference (REFERENCE-SCREENS §5).
 | `scrolltrack.h` | — | openfile x41-389 y263-277 | deviations | [scroller-h.md](scroller-h.md) |
 | `scrolltrack.disabled` | — | display-1 x248-262; filemanager-7 x204-218 | pass | [list.md](list.md), [browser.md](browser.md) |
 | `scrollthumb` | — | filemanager-2 x614-628 y105-251 | deviations (end caps, wave) | [scroller-v.md](scroller-v.md) |
-| `scrollthumb.h` | — | openfile x255-389 | deviations (end caps) | [scroller-h.md](scroller-h.md) |
+| `scrollthumb.h` | — | openfile x255-389 | deviations (end caps, wave) | [scroller-h.md](scroller-h.md) |
 | `scrollarrow.up` / `.down` | `active` = the end box, `disabled` | filemanager-2 y381-412 | pass within scroller-v (glyph and boxes) | [scroller-v.md](scroller-v.md) |
 | `scrollarrow.left` / `.right` | as above | openfile x390-421 | pass within scroller-h | [scroller-h.md](scroller-h.md) |
 | `progress` | `$fill` (px) | copying-1 (empty), copying-2 (partial) x277-679 y255-273 | pass (over white; emulator reference) | [progress-empty.md](progress-empty.md), [progress-partial.md](progress-partial.md) |
@@ -26,7 +26,7 @@ reference (REFERENCE-SCREENS §5).
 | `segmented.frame` / `.segment` / `.divider` | `selected`; `$x $w $first $last` | filemanager-2 x128-197 y34-56 | deviations (right end, a corner) | [segmented.md](segmented.md) |
 | `segmented.label` | `selected`, `$label` | — (masked: toolbar glyphs, substitute font) | unverified text | — |
 | `segmented.gloss` | — | — | **removed**: the gloss is part of the measured profiles | — |
-| `tabpane` | — | power-1 x29-595 y115-390; timedate-1, display-1, keyboard-1 | pass in the whole-screen checks (F3); 1-7 levels at the bottom corners | [tabs.md](tabs.md), [power-1.md](power-1.md) |
+| `tabpane` | — | power-1 x29-595 y115-390; timedate-1, display-1, keyboard-1 | pass in the whole-screen checks (F3); 1-7 levels at the bottom corners; keyboard-1's lighter bottom line is a reference disagreement (3 against 1) | [tabs.md](tabs.md), [power-1.md](power-1.md) |
 | `tab` | `selected`, `$label` | power-1 x247-375 y92-114; timedate-1 x98-520; display-1 | junctions and corners sampled from the references (F3); pass in the whole-screen checks | [tabs.md](tabs.md) |
 | `tab.merge` | `$pane` | power-1 y115-116 | deviations (ΔE 3.2 at the right end) | [tabs.md](tabs.md) |
 | `listheader` | `selected` (sorted), `$label` | tasks-1 y71-87; filemanager-3 y99-115 | pass | [listheader.md](listheader.md), [listheader-sorted.md](listheader-sorted.md) |
@@ -38,7 +38,7 @@ reference (REFERENCE-SCREENS §5).
 | `listview.selection` | `focused` | display-1 (unfocused grey) | pass unfocused; `focused` blue unverified | [list.md](list.md) |
 | `listview.stripe` | — | none (Jaguar's standard lists have no stripes) | unverified | — |
 | `browser.selection` | `focused` | filemanager-7 (both), filemanager-5, openfile | pass | [browser.md](browser.md) |
-| `browser.arrow` | `selected`, `focused` (on a blue selection) | filemanager-7 x193-199; openfile x211-217 y101-109 | pass; `focused` tint #8fa2bc/#647183 (F3); Jaguar's arrow is 9 rows with a shaded upper diagonal, ours 7 rows: within the bar in openfile | [browser.md](browser.md), [openfile.md](openfile.md) |
+| `browser.arrow` | `selected`, `focused` (on a blue selection) | filemanager-7 x193-199; openfile x211-217 y101-109 | pass; `focused` tint #8fa2bc/#647183 (F3); shape deviation (9 vs 7 rows) recorded in browser.md | [browser.md](browser.md), [openfile.md](openfile.md) |
 | `browser.grip` | — | filemanager-7 x210/213 y402-408 | pass | [browser.md](browser.md) |
 | `groupbox` | `$label` | none (no titled box in the set) | unverified | — |
 | `iconlabel.selected` | — | none | unverified | — |

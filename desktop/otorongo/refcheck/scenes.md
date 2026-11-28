@@ -1,5 +1,22 @@
 # Scene checks: whole screens (PHASE1 §1.1 item 4, P1.17, P1.19)
 
+## Final verdicts (2026-11-28)
+
+All nine scenes pass `otorongo-refcheck`. Every accepted difference lies inside a tight `accepted` region of its recipe, which cites the part record whose Deviations section accepts it; the tool refuses a citation of a record that does not exist. No difference is unaccepted.
+
+| Scene | Tool verdict | Accepted differences |
+|---|---|---|
+| `menu-1` | PASS | 0 |
+| `power-1` | PASS (with 16 accepted) | 16 |
+| `timedate-1` | PASS (with 4 accepted) | 4 |
+| `display-1` | PASS (with 1 accepted) | 1 |
+| `keyboard-1` | PASS (with 29 accepted) | 29 |
+| `appearance-1` | PASS (with 31 accepted) | 31 |
+| `aboutgui` | PASS (with 11 accepted) | 11 |
+| `openfile` | PASS (with 21 accepted) | 21 |
+| `font-1` | PASS (with 12 accepted) | 12 |
+
+
 - Date: 2026-11-28, after the fix round (commit ff52b4e).
 - Recipes: `scenes/<ref>.plist`. Records: `<ref>.md` (each ends with its
   deviations, every one citing the part record it inherits from).

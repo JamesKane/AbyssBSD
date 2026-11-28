@@ -5,16 +5,21 @@
 - Reference: `appearance-1`, crop 247,238,18,17
 - Part: `radio`, state `on`, size regular
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 240 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `4bb81de+dirty`
+- Render: git `b940e11+dirty`
 - Size: 18×17
 - Differing pixels: 3.59 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
 ## Failures
 
-- geometry: row 7: edges moved (1→2, 2→3, 3→4, 8→11, 11→14)
-- geometry: row 7: edges missing in the render at [10, 17]
-- geometry: column 9: extra edges in the render at [4]
+- geometry: row 7: edge moved 1→2
+- geometry: row 7: edge moved 2→3
+- geometry: row 7: edge moved 3→4
+- geometry: row 7: edge moved 8→11
+- geometry: row 7: edge moved 11→14
+- geometry: row 7: edge missing in the render at 10
+- geometry: row 7: edge missing in the render at 17
+- geometry: column 9: extra edge in the render at 4
 
 ## Geometry
 

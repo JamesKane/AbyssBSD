@@ -51,3 +51,7 @@
 
 - thumb end caps approximated as in scroller-v (12 px per cap differ)
 - far-end socket edge sits 1 px right of Jaguar's (x48 vs x49 on row 270)
+- thumb wave: as in scroller-v, the body's wave is modelled as 8 px
+  light / 8 px dark bands at 3.5 % (`scrollthumb.h`, the same `stripes`
+  rotated); Jaguar's is a smooth 16 px wave, so some body edges sit 1-3 px
+  off on scan lines through the thumb

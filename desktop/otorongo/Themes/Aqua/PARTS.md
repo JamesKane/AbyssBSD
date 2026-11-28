@@ -193,6 +193,16 @@ slider-graduated, slider-limit (Goldens/controls.plist, 30 renders).
 
 Goldens regenerated: popup, slider-graduated.
 
+### Follow-up items from the final scene pass (F2, after f05de9e)
+
+| Difference | Change | Result |
+|---|---|---|
+| Focus ring bottom halo (keyboard-1 row 269 x300/x311) | The outermost bottom row is a touch stronger than the top: alpha 0.28 against 0.24. keyboard-1 row 269 (#d1dee9 over #f1f1f1) and tasks-1 row 59 (#c9d6e1 over #e6e6e6) agree, so it is drawn (an extra 0.053 over the straight part of the bottom row) | keyboard-1 row 269 #cfdee9 against #d1dee9, no longer an edge; textfield-focused@tasks-1 PASS |
+| Unselected radio rim, middle row (appearance-1 row 225 x249–250, x263–264) | **Recorded** in radio-off@appearance-1: Jaguar's rim covers frame x2/x15 almost fully (#b0/#ac) with lighter halo columns; ours, a 1-px stroke on an r 7 circle, splits it over two columns (6–11 levels). Same limit as radio-on. A 13×14 ellipse rim (radio-on's) put the rim on the right columns there but broke the crop's row-7 edges (2.61 % against 0.33 %), so the circle stays. appearance-1's unselected radios gain accept regions citing that record | radio-off@appearance-1 PASS (0.33 %); appearance-1 PASS with 31 accepted |
+| Push-button bottom row (openfile column 150 y356) | Jaguar's shadow has a third, faint row (1 level) under the middle of the button, inset 9 px at each end, and its second row is a level darker there too: openfile y355–356 x47–172, power-1 y333–334, shutdownwindow-1 y138 from x257. Added to `button` (not when disabled) and `button.default` | openfile column 150 matches at y355–356; all four button records PASS; openfile PASS with 21 accepted |
+
+Goldens regenerated: focusring, button, button-pressed, button-default (the darker second shadow row falls inside their 23-px canvases; the third row falls below them).
+
 ## Containers and Finder
 
 Owner files: `Themes/Aqua/parts/containers.dl`, `parts/finder.dl` (in
@@ -213,7 +223,7 @@ reference (REFERENCE-SCREENS §5).
 | `scrolltrack.h` | — | openfile x41-389 y263-277 | deviations | [scroller-h.md](../../refcheck/scroller-h.md) |
 | `scrolltrack.disabled` | — | display-1 x248-262; filemanager-7 x204-218 | pass | [list.md](../../refcheck/list.md), [browser.md](../../refcheck/browser.md) |
 | `scrollthumb` | — | filemanager-2 x614-628 y105-251 | deviations (end caps, wave) | [scroller-v.md](../../refcheck/scroller-v.md) |
-| `scrollthumb.h` | — | openfile x255-389 | deviations (end caps) | [scroller-h.md](../../refcheck/scroller-h.md) |
+| `scrollthumb.h` | — | openfile x255-389 | deviations (end caps, wave) | [scroller-h.md](../../refcheck/scroller-h.md) |
 | `scrollarrow.up` / `.down` | `active` = the end box, `disabled` | filemanager-2 y381-412 | pass within scroller-v (glyph and boxes) | [scroller-v.md](../../refcheck/scroller-v.md) |
 | `scrollarrow.left` / `.right` | as above | openfile x390-421 | pass within scroller-h | [scroller-h.md](../../refcheck/scroller-h.md) |
 | `progress` | `$fill` (px) | copying-1 (empty), copying-2 (partial) x277-679 y255-273 | pass (over white; emulator reference) | [progress-empty.md](../../refcheck/progress-empty.md), [progress-partial.md](../../refcheck/progress-partial.md) |
@@ -221,7 +231,7 @@ reference (REFERENCE-SCREENS §5).
 | `segmented.frame` / `.segment` / `.divider` | `selected`; `$x $w $first $last` | filemanager-2 x128-197 y34-56 | deviations (right end, a corner) | [segmented.md](../../refcheck/segmented.md) |
 | `segmented.label` | `selected`, `$label` | — (masked: toolbar glyphs, substitute font) | unverified text | — |
 | `segmented.gloss` | — | — | **removed**: the gloss is part of the measured profiles | — |
-| `tabpane` | — | power-1 x29-595 y115-390; timedate-1, display-1, keyboard-1 | pass in the whole-screen checks (F3); 1-7 levels at the bottom corners | [tabs.md](../../refcheck/tabs.md), [power-1.md](../../refcheck/power-1.md) |
+| `tabpane` | — | power-1 x29-595 y115-390; timedate-1, display-1, keyboard-1 | pass in the whole-screen checks (F3); 1-7 levels at the bottom corners; keyboard-1's lighter bottom line is a reference disagreement (3 against 1) | [tabs.md](../../refcheck/tabs.md), [power-1.md](../../refcheck/power-1.md) |
 | `tab` | `selected`, `$label` | power-1 x247-375 y92-114; timedate-1 x98-520; display-1 | junctions and corners sampled from the references (F3); pass in the whole-screen checks | [tabs.md](../../refcheck/tabs.md) |
 | `tab.merge` | `$pane` | power-1 y115-116 | deviations (ΔE 3.2 at the right end) | [tabs.md](../../refcheck/tabs.md) |
 | `listheader` | `selected` (sorted), `$label` | tasks-1 y71-87; filemanager-3 y99-115 | pass | [listheader.md](../../refcheck/listheader.md), [listheader-sorted.md](../../refcheck/listheader-sorted.md) |
@@ -233,7 +243,7 @@ reference (REFERENCE-SCREENS §5).
 | `listview.selection` | `focused` | display-1 (unfocused grey) | pass unfocused; `focused` blue unverified | [list.md](../../refcheck/list.md) |
 | `listview.stripe` | — | none (Jaguar's standard lists have no stripes) | unverified | — |
 | `browser.selection` | `focused` | filemanager-7 (both), filemanager-5, openfile | pass | [browser.md](../../refcheck/browser.md) |
-| `browser.arrow` | `selected`, `focused` (on a blue selection) | filemanager-7 x193-199; openfile x211-217 y101-109 | pass; `focused` tint #8fa2bc/#647183 (F3); Jaguar's arrow is 9 rows with a shaded upper diagonal, ours 7 rows: within the bar in openfile | [browser.md](../../refcheck/browser.md), [openfile.md](../../refcheck/openfile.md) |
+| `browser.arrow` | `selected`, `focused` (on a blue selection) | filemanager-7 x193-199; openfile x211-217 y101-109 | pass; `focused` tint #8fa2bc/#647183 (F3); shape deviation (9 vs 7 rows) recorded in browser.md | [browser.md](../../refcheck/browser.md), [openfile.md](../../refcheck/openfile.md) |
 | `browser.grip` | — | filemanager-7 x210/213 y402-408 | pass | [browser.md](../../refcheck/browser.md) |
 | `groupbox` | `$label` | none (no titled box in the set) | unverified | — |
 | `iconlabel.selected` | — | none | unverified | — |

@@ -95,6 +95,32 @@
 				<integer>23</integer>
 			</array>
 		</dict>
+		<dict>
+			<key>because</key>
+			<string>middle-row rim antialiasing</string>
+			<key>record</key>
+			<string>radio-off@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>247</integer>
+				<integer>217</integer>
+				<integer>18</integer>
+				<integer>17</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>middle-row rim antialiasing</string>
+			<key>record</key>
+			<string>radio-off@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>247</integer>
+				<integer>292</integer>
+				<integer>18</integer>
+				<integer>17</integer>
+			</array>
+		</dict>
 	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>

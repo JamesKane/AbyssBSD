@@ -65,3 +65,11 @@
   of the band's edge column and the bottom corner ramps stay within 1-7 levels
   (edge detector flags at x32/x592)
 - selected tab's merge into the band: ΔE 3.2 at its right end (x300)
+- pane bottom line, references disagree (measured 2026-11-28 at x=60, 140, 300
+  in each): power-1 y386, timedate-1 y446 and display-1 y392 are `#959595`;
+  keyboard-1 y525 is `#a0a0a0`, and its corner fade (`c3 b2 a8 a4 a1`) and
+  the shadow rows below (`b1 bf d7`) are uniformly lighter too. The side
+  edges are identical in all four (`… d2 b4`), so this is not a scale or
+  gamma difference in the screenshot. `tabpane` keeps `#959595` (three
+  references against one); keyboard-1's rows 525-526 differ by 11 levels
+  and are accepted on this evidence

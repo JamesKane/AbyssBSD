@@ -1,16 +1,12 @@
 # refcheck: openfile
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `openfile`
-- Render: git `f05de9e+dirty`
+- Render: git `b940e11+dirty`
 - Size: 478×396
 - Differing pixels: 0.10 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
-
-## Failures
-
-- geometry: column 150: edge missing in the render at 356
 
 ## Accepted differences
 
@@ -48,7 +44,7 @@ Each lies inside a region the recipe accepts, citing the record whose deviations
 | row 308 | 14→14 99→99 103→103 427→427 431→431 | [] | [] |
 | row 344 | 14→14 38→38 39→39 180→180 181→181 182→182 272→272 273→273 352→352 353→353 354→354 | [40, 274] | [367] |
 | column 30 | 1→1 22→22 23→23 | [] | [] |
-| column 150 | 1→1 22→22 23→23 45→45 62→63 77→77 263→263 299→299 300→300 319→319 323→323 333→333 334→334 353→353 354→354 355→355 | [59, 63, 356] | [46] |
+| column 150 | 1→1 22→22 23→23 45→45 62→63 77→77 263→263 299→299 300→300 319→319 323→323 333→333 334→334 353→353 354→354 355→355 356→356 | [59, 63] | [46] |
 | column 230 | 1→1 22→22 23→23 43→43 44→44 63→63 64→64 65→65 77→77 78→78 263→263 299→299 300→300 319→319 323→323 | [] | [] |
 | column 370 | 1→1 22→22 23→23 43→43 44→44 63→63 64→64 65→65 77→77 263→263 264→264 265→265 266→269 276→276 277→277 278→278 299→299 300→300 319→319 323→323 335→336 350→350 352→352 | [269] | [337, 351] |
 

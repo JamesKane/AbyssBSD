@@ -244,6 +244,9 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 | Focus ring, openfile | outer rows α 0.36, 0.59, 0.82; rim 0.89; inner row untinted | openfile col x200, y295–298 and y319–322 |
 | Pop-up side rim shading | top to bottom #8b8b8b, #a7a7a7 (¼), #b8b8b8, #bdbdbd (½), #c3c3c3, #cbcbcb, then the bottom curve to #4e4e4e | openfile column 150, y45–62 |
 | Pop-up cap rim thickness | ≈1.5–2 px around the curves (corners x151 y44–45, x152 y43–44 dark) | openfile |
+| Focus ring bottom halo row | alpha 0.28 (top 0.24) | keyboard-1 row 269, tasks-1 row 59 |
+| Push-button third shadow row | 1 level (≈0.5 % black), inset 9 px each end; second row a level darker over the same span | openfile y355–356 x47–172; power-1 y333–334; shutdownwindow-1 y138 |
+| Unselected radio middle-row rim | frame x2/x15 #b0/#ac, halo x1/x16 #d1 | appearance-1 row 225 |
 
 ## Containers and Finder
 

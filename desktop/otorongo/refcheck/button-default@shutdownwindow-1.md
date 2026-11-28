@@ -5,7 +5,7 @@
 - Reference: `shutdownwindow-1`, crop 353,115,94,23
 - Part: `button.default`, state `normal`, size regular, label "Shut Down"
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 345 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `4bb81de+dirty`
+- Render: git `b940e11+dirty`
 - Size: 94×23
 - Differing pixels: 1.75 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -29,7 +29,7 @@
 | 43,16 | #86c7ff | #86c7ff | 0.00 |
 | 43,19 | #95dbff | #95dbff | 0.00 |
 | 43,21 | #b8b8b8 | #b5b5b5 | 0.95 |
-| 43,22 | #f4f4f4 | #f4f4f4 | 0.00 |
+| 43,22 | #f4f4f4 | #f3f3f3 | 0.30 |
 | 2,10 (gradient) | #014bbf | #1251ba | 1.89 |
 | 5,10 (gradient) | #257ad2 | #2f71c9 | 2.56 |
 | 8,10 (gradient) | #448fda | #4e91da | 1.07 |

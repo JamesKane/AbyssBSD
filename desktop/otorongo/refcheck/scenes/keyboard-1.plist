@@ -108,6 +108,19 @@
 				<integer>7</integer>
 			</array>
 		</dict>
+		<dict>
+			<key>because</key>
+			<string>tab pane bottom line and shadow: keyboard-1's are uniformly lighter (#a0a0a0) than the other three tabbed references' (#959595); tabpane keeps the majority</string>
+			<key>record</key>
+			<string>tabs</string>
+			<key>rect</key>
+			<array>
+				<integer>29</integer>
+				<integer>524</integer>
+				<integer>568</integer>
+				<integer>6</integer>
+			</array>
+		</dict>
 	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>

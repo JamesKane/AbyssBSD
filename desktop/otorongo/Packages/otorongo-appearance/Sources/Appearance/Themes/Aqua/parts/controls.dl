@@ -28,6 +28,11 @@ list focusring
   stroke ctl.focus/0.52 1
   rect 4.5 4.5 w-9 h-9 0
   stroke ctl.focus/0.27 1
+  # The bottom halo row is a touch stronger than the top (alpha 0.28 against
+  # 0.24): keyboard-1 row 269 (#d1dee9 over #f1f1f1) and tasks-1 row 59
+  # (#c9d6e1 over #e6e6e6) agree. 1-(1-0.24)(1-0.053) = 0.28.
+  rect 4 h-1 w-8 1
+  fill ctl.focus/0.053
 end
 
 # The focus ring as the Open panel draws it (openfile, "Go to:" field,
@@ -51,6 +56,12 @@ end
 # shadow rows below). Measured from power-1 "Screen Effects…" (x444–563,
 # y311–333) and shutdownwindow-1 "Cancel": see refcheck/metrics-controls.md.
 list button
+  # A third, faint shadow row under the middle of the button (1 level):
+  # openfile y356 x47-172 under "Add to Favorites" (x38-181), power-1 y334,
+  # shutdownwindow-1 y138 from x257: inset 9 px at each end. The row above
+  # it is a level darker there too (openfile y355 #e6, power-1 y333 #df).
+  rect 9 22 w-18 2
+  unless disabled fill #000000/0.005
   # The soft side halo: one column outside each side of the frame, darkest
   # (~3.5 %) at mid-height over frame rows 5-16 (aboutgui x106 and x208,
   # power-1 x443, shutdownwindow-1 x352; rows 283-294 / 316-326 / 120-131).
@@ -97,6 +108,12 @@ end
 # The default (blue) push button: one frame of its pulse (shutdownwindow-1
 # "Shut Down", x353–446, y115–137). Same geometry and shadow as `button`.
 list button.default
+  # A third, faint shadow row under the middle of the button (1 level):
+  # openfile y356 x47-172 under "Add to Favorites" (x38-181), power-1 y334,
+  # shutdownwindow-1 y138 from x257: inset 9 px at each end. The row above
+  # it is a level darker there too (openfile y355 #e6, power-1 y333 #df).
+  rect 9 22 w-18 2
+  fill #000000/0.005
   # The soft side halo: one column outside each side of the frame, darkest
   # (~3.5 %) at mid-height over frame rows 5-16 (aboutgui x106 and x208,
   # power-1 x443, shutdownwindow-1 x352; rows 283-294 / 316-326 / 120-131).

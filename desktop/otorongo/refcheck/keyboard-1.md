@@ -1,21 +1,12 @@
 # refcheck: keyboard-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `keyboard-1`
-- Render: git `f05de9e+dirty`
+- Render: git `b940e11+dirty`
 - Size: 623×568
 - Differing pixels: 0.04 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
-
-## Failures
-
-- geometry: column 300: extra edge in the render at 269
-- geometry: column 300: extra edge in the render at 526
-- geometry: column 40: extra edge in the render at 526
-- geometry: column 140: extra edge in the render at 526
-- geometry: column 311: extra edge in the render at 269
-- geometry: column 311: extra edge in the render at 526
 
 ## Accepted differences
 
@@ -40,6 +31,10 @@ Each lies inside a region the recipe accepts, citing the record whose deviations
 - geometry: row 183: edge missing in the render at 447 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
 - geometry: row 183: edge missing in the render at 462 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
 - geometry: row 183: edge missing in the render at 592 — accepted: pane edge column within 1-7 levels (x32/x592 flagged) [tabs]
+- geometry: column 300: extra edge in the render at 526 — accepted: tab pane bottom line and shadow: keyboard-1's are uniformly lighter (#a0a0a0) than the other three tabbed references' (#959595); tabpane keeps the majority [tabs]
+- geometry: column 40: extra edge in the render at 526 — accepted: tab pane bottom line and shadow: keyboard-1's are uniformly lighter (#a0a0a0) than the other three tabbed references' (#959595); tabpane keeps the majority [tabs]
+- geometry: column 140: extra edge in the render at 526 — accepted: tab pane bottom line and shadow: keyboard-1's are uniformly lighter (#a0a0a0) than the other three tabbed references' (#959595); tabpane keeps the majority [tabs]
+- geometry: column 311: extra edge in the render at 526 — accepted: tab pane bottom line and shadow: keyboard-1's are uniformly lighter (#a0a0a0) than the other three tabbed references' (#959595); tabpane keeps the majority [tabs]
 - content: 21 px differ in 235,191,7,7 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
 - content: 18 px differ in 241,180,3,12 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
 - content: 14 px differ in 228,178,4,6 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
@@ -56,11 +51,11 @@ Each lies inside a region the recipe accepts, citing the record whose deviations
 | row 120 | 14→14 33→33 34→34 591→591 592→592 | [] | [] |
 | row 183 | 14→14 33→34 117→117 118→120 227→228 228→230 242→242 243→244 265→266 266→263 311→311 312→312 357→357 358→360 445→446 446→448 460→460 461→462 505→506 506→503 591→591 | [34, 229, 244, 447, 462, 592] | [] |
 | row 300 | 14→14 33→33 34→34 591→591 592→592 | [] | [] |
-| column 300 | 1→1 22→22 23→23 78→78 79→79 91→91 92→92 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 243→243 245→245 246→246 247→247 248→248 266→266 270→270 525→525 528→528 529→529 | [] | [269, 526] |
+| column 300 | 1→1 22→22 23→23 78→78 79→79 91→91 92→92 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 243→243 245→245 246→246 247→247 248→248 266→266 270→270 525→525 528→528 529→529 | [] | [526] |
 | column 590 | 1→1 22→22 23→23 78→78 79→79 114→114 115→115 116→116 117→117 118→118 119→119 120→120 121→121 122→122 525→525 529→529 | [] | [] |
 | column 40 | 1→1 22→22 23→23 78→78 79→79 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 525→525 528→528 529→529 | [] | [526] |
 | column 140 | 1→1 22→22 23→23 78→78 79→79 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 181→181 182→182 183→183 188→188 525→525 528→528 529→529 | [] | [526] |
-| column 311 | 1→1 22→22 23→23 78→78 79→79 91→91 92→92 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 146→146 228→228 243→243 245→245 246→246 247→247 248→248 266→266 270→270 525→525 528→528 529→529 | [] | [269, 526] |
+| column 311 | 1→1 22→22 23→23 78→78 79→79 91→91 92→92 114→114 115→115 117→117 118→118 119→119 120→120 121→121 122→122 146→146 228→228 243→243 245→245 246→246 247→247 248→248 266→266 270→270 525→525 528→528 529→529 | [] | [526] |
 
 ## Colour
 

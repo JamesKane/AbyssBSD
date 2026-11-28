@@ -35,4 +35,8 @@
 
 ## Deviations (deliberate)
 
-None recorded.
+- arrow shape: Jaguar's browser arrow is 9 rows tall with a shaded upper
+  diagonal (openfile x211-218 y101-109; filemanager-7 x193-199); ours is a
+  7-row triangle with a 1 px bar. It sits within the bar's rows in
+  openfile; the `focused` tint (#8fa2bc body, #647183 bar on #bfd8fa) is
+  measured from openfile

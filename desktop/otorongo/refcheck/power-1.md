@@ -3,7 +3,7 @@
 - Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `power-1`
-- Render: git `f05de9e+dirty`
+- Render: git `b940e11+dirty`
 - Size: 623×460
 - Differing pixels: 0.06 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
