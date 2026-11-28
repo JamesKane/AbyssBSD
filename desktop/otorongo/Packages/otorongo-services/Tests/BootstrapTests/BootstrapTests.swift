@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// bootstrapd, run as the real executable with a control connection, as
+// loginwindow runs it (PHASE3 P3.7). Serialized: the runtime directory is an
+// environment variable, the whole process's.
+
+import Foundation
+import Testing
+@_spi(Otorongo) import OtoPlatform
+@_spi(Otorongo) import OtoIPC
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+/// A bootstrapd in a private runtime directory, with our end of its control
+/// connection.
+private final class Harness {
+    let dir: String
+    let control: Int32
+    var daemon: Spawn.Child?
+
+    init() throws {
+        var template = Array("/tmp/oto-bs-XXXXXX".utf8CString)
+        guard let d = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!).map { String(cString: $0) } })
+        else { throw SystemError.last("mkdtemp") }
+        dir = d
+        setenv("OTO_RUNTIME_DIR", dir, 1)
+        unsetenv(Bootstrap.grantVariable)
+        let (ours, theirs) = try IPC.socketPair()
+        control = ours
+        defer { close(theirs) }
+        daemon = try Spawn.supervised([Harness.executable("bootstrapd"), "--socket", Bootstrap.socketPath,
+                                       "--control-fd", "3"], passing: theirs)
+        try waitUntil { Bootstrap.isRunning() }
+    }
+
+    deinit {
+        if let d = daemon.take() { try? d.signal(SIGTERM); _ = try? d.reap() }
+        close(control)
+        if let d = opendir(dir) {
+            while let e = readdir(d) {
+                let name = withUnsafeBytes(of: e.pointee.d_name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+                if name != "." && name != ".." { unlink(dir + "/" + name) }
+            }
+            closedir(d)
+        }
+        rmdir(dir)
+        unsetenv("OTO_RUNTIME_DIR")
+    }
+
+    var daemonPid: Int32 { daemon?.pid ?? -1 }
+    var daemonFD: Int32 { daemon?.descriptor ?? -1 }
+
+    /// Grant `name` to a new connection; returns the end a service would get.
+    func grant(_ name: String) throws -> Int32 {
+        let (forDaemon, forService) = try IPC.socketPair()
+        defer { close(forDaemon) }
+        var m = Msg()
+        m.set("method", "grant")
+        m.set("name", name)
+        m.set("connection", fd: forDaemon)
+        try IPC.send(m, on: control)
+        return forService
+    }
+
+    static func executable(_ name: String) -> String {
+        let me = (try? Platform.selfExecutable()) ?? ""
+        return URL(fileURLWithPath: me).deletingLastPathComponent().appendingPathComponent(name).path
+    }
+}
+
+/// Poll `condition` for up to 0.9 s.
+private func waitUntil(_ condition: () -> Bool) throws {
+    let deadline = now() + 0.9
+    while !condition() {
+        guard now() < deadline else { throw SystemError("waiting", errno: ETIMEDOUT) }
+        var p = pollfd(fd: -1, events: 0, revents: 0)
+        _ = poll(&p, 0, 2)
+    }
+}
+
+private func now() -> Double {
+    var ts = timespec()
+    clock_gettime(CLOCK_MONOTONIC, &ts)
+    return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
+}
+
+/// Whether `fd` becomes readable within `ms`.
+private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
+    var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+    return poll(&p, 1, ms) > 0
+}
+
+@Suite(.serialized) struct BootstrapdTests {
+    @Test func aProcessMayClaimOnlyItsOwnPerProcessName() throws {
+        let h = try Harness()
+        let mine = "menus.test.\(getpid())"
+        let r = try Bootstrap.checkIn(mine)
+        #expect(r.viaBootstrap)
+        #expect(Bootstrap.list(prefix: "menus.") == [mine])
+
+        #expect(throws: IPCError.self) { try Bootstrap.checkIn("menus.test.1") }      // another pid's
+        #expect(throws: IPCError.self) { try Bootstrap.checkIn("com.otorongo.pbs") }  // a system name
+        #expect(throws: IPCError.self) { try Bootstrap.checkIn(mine) }                // taken
+
+        r.invalidate()
+        try waitUntil { Bootstrap.list(prefix: "menus.").isEmpty }
+        withExtendedLifetime(h) {}
+    }
+
+    @Test func aSystemNameNeedsTheConnectionLoginwindowGranted() throws {
+        let h = try Harness()
+        let granted = try h.grant("com.otorongo.test")
+        setenv(Bootstrap.grantVariable, String(granted), 1)
+        let r = try Bootstrap.checkIn("com.otorongo.test")
+        #expect(r.viaBootstrap)
+        #expect(getenv(Bootstrap.grantVariable) == nil, "the grant is not inherited")
+
+        // A grant is for one name only.
+        let other = try h.grant("com.otorongo.other")
+        setenv(Bootstrap.grantVariable, String(other), 1)
+        #expect(throws: IPCError.self) { try Bootstrap.checkIn("com.otorongo.wrong") }
+        #expect(Bootstrap.list(prefix: "com.otorongo.") == ["com.otorongo.test"])
+        withExtendedLifetime((h, r)) {}
+    }
+
+    /// The service learns who its client is from bootstrapd, which read it
+    /// from the client's own connection: the client's pid, not bootstrapd's.
+    @Test func theServiceSeesTheClientsCredentialsNotBootstrapds() throws {
+        let h = try Harness()
+        let name = "menus.test.\(getpid())"
+        let r = try Bootstrap.checkIn(name)
+        let client = try Spawn.supervised([Harness.executable("otomenu"), "describe", name])
+        #expect(readable(r.fd), "a connection arrives")
+        let a = try #require(try r.accept())
+        close(a.fd)   // the client is told nothing and gives up
+        #expect(a.credentials.pid == client.pid)
+        #expect(a.credentials.pid != h.daemonPid)
+        #expect(a.credentials.uid == geteuid())
+        _ = try client.reap()
+        withExtendedLifetime(r) {}
+    }
+
+    @Test func lookingUpANameNobodyHoldsFails() throws {
+        let h = try Harness()
+        #expect(throws: IPCError.self) { _ = try Bootstrap.lookUp("menus.nobody.1") }
+        withExtendedLifetime(h) {}
+    }
+
+    @Test func bootstrapdEndsWithLoginwindow() throws {
+        let h = try Harness()
+        close(h.control)
+        let fd = h.daemonFD
+        #expect(fd >= 0)
+        var p = pollfd(fd: fd, events: Spawn.Child.exitEvents, revents: 0)
+        #expect(poll(&p, 1, 900) > 0, "bootstrapd exits when its control connection closes")
+        var status: Int32 = -1
+        if let d = h.daemon.take() { status = try d.reap() }
+        #expect(status == 0)
+    }
+
+    // MARK: MenuWire end to end through bootstrapd, with `otomenu` as the client
+
+    private final class App: MenuProvider {
+        let menuModel = MenuBarModel(appName: "Converter", menus: [
+            Menu("Edit", [.command(Command("edit.copy", "Copy", key: .cmd("c"), summary: "Copy."))]),
+        ])
+        var copies = 0
+        func menuValidate(_ c: Command) -> Enablement { .enabled }
+        func menuPerform(_ c: Command, arguments: [String: String]) -> CommandResult { copies += 1; return .ok(nil) }
+    }
+
+    @Test func otomenuRunsAVerbFoundThroughBootstrapd() throws {
+        let h = try Harness()
+        let app = App()
+        let service = try MenuService(name: MenuWire.serviceName(app: "com.example.Converter", pid: getpid()),
+                                      provider: app)
+        let out = try IPC.socketPair(transport: .stream)
+        defer { close(out.0) }
+        let client = try Spawn.supervised([Harness.executable("otomenu"), "run", "converter", "edit.copy"],
+                                          output: out.1)
+        close(out.1)
+        // Serve until the client has had its answer.
+        let deadline = now() + 0.9
+        while app.copies == 0 && now() < deadline {
+            if readable(service.fd, within: 20) { service.serviceReadable() }
+        }
+        #expect(app.copies == 1)
+        #expect(try client.reap() == 0)
+        var buf = [UInt8](repeating: 0, count: 64)
+        let n = read(out.0, &buf, buf.count)
+        #expect(String(decoding: buf[0..<max(0, n)], as: UTF8.self) == "ok\n")
+        withExtendedLifetime(h) {}
+    }
+}

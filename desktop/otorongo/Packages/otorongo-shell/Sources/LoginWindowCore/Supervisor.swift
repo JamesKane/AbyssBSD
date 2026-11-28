@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// loginwindow's session leader: start the WindowServer, then the shell
-// processes, then the login items; keep the shell running; end the session
+// loginwindow's session leader: start bootstrapd, then the WindowServer,
+// then the shell processes and services, then the login items; keep the shell running; end the session
 // in order (PHASE2 P2.14, WINDOWSERVER-AND-SHELL §7.4). From ADE's `anchor`
 // (e329b0c2^, Supervisor.swift), relicensed BSD-2-Clause by the owner, and
 // rebuilt on OtoPlatform and OtoIPC. Dropped from ADE: the bus, the portal,
@@ -39,6 +39,7 @@ public final class Supervisor {
         case failed(String)
     }
 
+    private let bootstrapdArgv: [String]?
     private let windowServerArgv: [String]
     private let windowServerEnvironment: [String: String]
     private let layout: SessionLayout
@@ -54,6 +55,10 @@ public final class Supervisor {
     /// found. Until the Force Quit window exists, nil refuses every request.
     public var onForceQuit: ((String) -> Bool)?
 
+    private var bootstrapd: Spawn.Child?
+    private var bootstrapdFD: Int32 = -1
+    /// Our end of bootstrapd's control connection: where grants go.
+    private var bootstrapControl: Int32 = -1
     private var windowServer: Spawn.Child?
     private var windowServerFD: Int32 = -1
     private var control: IPC.Server?
@@ -65,6 +70,9 @@ public final class Supervisor {
     public private(set) var journal: [String] = []
 
     /// - Parameters:
+    ///   - bootstrapd: its full command line (`SessionLayout.bootstrapdArguments`),
+    ///     or nil to run without a name service (services then fall back to
+    ///     sockets in the runtime directory). Started first; stopped last.
     ///   - windowServer: its full command line (`SessionLayout.windowServerArguments`).
     ///   - windowServerEnvironment: over loginwindow's own. The WindowServer
     ///     keeps loginwindow's `WAYLAND_DISPLAY`, if any: that is how it runs
@@ -76,10 +84,11 @@ public final class Supervisor {
     ///     or nil for none.
     ///   - handleSignals: SIGTERM, SIGINT and SIGHUP end the session. Off in
     ///     tests, since the signal pipe is the whole process's.
-    public init(windowServer: [String], windowServerEnvironment: [String: String] = [:],
+    public init(bootstrapd: [String]? = nil, windowServer: [String], windowServerEnvironment: [String: String] = [:],
                 layout: SessionLayout, components: [ComponentSpec], loginItems: [String] = [],
                 policy: RestartPolicy = RestartPolicy(), readinessTimeout: Double = 10,
                 controlPath: String? = nil, handleSignals: Bool = true, echo: Bool = true) {
+        bootstrapdArgv = bootstrapd
         windowServerArgv = windowServer
         self.windowServerEnvironment = windowServerEnvironment
         self.layout = layout
@@ -117,6 +126,7 @@ public final class Supervisor {
 
     /// Nil, or why the session could not start.
     private func bringUp() -> String? {
+        if let argv = bootstrapdArgv, let why = startBootstrapd(argv) { return why }
         do {
             let ws = try Spawn.supervised(windowServerArgv, environment: windowServerEnvironment)
             windowServerFD = ws.descriptor
@@ -164,6 +174,50 @@ public final class Supervisor {
         return nil
     }
 
+    /// bootstrapd first, with its end of a control connection as descriptor
+    /// 3; ready when its socket accepts a connection.
+    private func startBootstrapd(_ argv: [String]) -> String? {
+        let pair: (Int32, Int32)
+        do { pair = try IPC.socketPair() } catch { return "bootstrapd: \(error)" }
+        defer { close(pair.1) }
+        do {
+            let b = try Spawn.supervised(argv, environment: layout.sessionEnvironment, passing: pair.1)
+            bootstrapdFD = b.descriptor
+            bootstrapd = consume b
+        } catch {
+            close(pair.0)
+            return "bootstrapd: \(error)"
+        }
+        bootstrapControl = pair.0
+        log("bootstrapd started (\(argv.first ?? "?"))")
+        let deadline = monotonicSeconds() + readinessTimeout
+        while !socketAccepts(layout.bootstrapSocket, transport: .seqpacket) {
+            var p = pollfd(fd: bootstrapdFD, events: Spawn.Child.exitEvents, revents: 0)
+            if poll(&p, 1, 5) > 0 { return "bootstrapd exited before it accepted a connection" }
+            if monotonicSeconds() >= deadline { return "bootstrapd did not accept a connection within \(readinessTimeout) s" }
+        }
+        log("bootstrapd is accepting connections")
+        return nil
+    }
+
+    /// A connection bootstrapd will let claim `name`: one end goes to
+    /// bootstrapd with the grant, the other is returned for the service.
+    private func grant(_ name: String) throws(StartFailure) -> OwnedFD {
+        guard bootstrapControl >= 0 else { throw .failed("\(name): there is no bootstrapd to grant it") }
+        let pair: (Int32, Int32)
+        do { pair = try IPC.socketPair() } catch { throw .failed("\(name): \(error)") }
+        defer { close(pair.0) }
+        var m = Msg()
+        m.set("method", "grant")
+        m.set("name", name)
+        m.set("connection", fd: pair.0)
+        do { try IPC.send(m, on: bootstrapControl) } catch {
+            close(pair.1)
+            throw .failed("\(name): bootstrapd took no grant: \(error)")
+        }
+        return OwnedFD(pair.1)
+    }
+
     private enum Readiness { case ready, gone, timedOut }
 
     /// Wait until both of the WindowServer's sockets accept a connection.
@@ -189,6 +243,10 @@ public final class Supervisor {
 
     private func start(_ r: Running) throws(StartFailure) {
         var passed: OwnedFD?
+        if r.spec.privileged && r.spec.serviceName != nil {
+            throw .failed("\(r.spec.name): a component can't yet be both a shell process and a service")
+        }
+        if let name = r.spec.serviceName { passed = try grant(name) }
         if r.spec.privileged {
             // Its own connection to the privileged socket, as descriptor 3.
             // The listener is gone or full only when the WindowServer is on
@@ -227,6 +285,7 @@ public final class Supervisor {
             var fds: [pollfd] = []
             var owners: [Int] = []          // an index into `components`, or a negative role
             if windowServerFD >= 0 { fds.append(pollfd(fd: windowServerFD, events: exitEvents, revents: 0)); owners.append(-1) }
+            if bootstrapdFD >= 0 { fds.append(pollfd(fd: bootstrapdFD, events: exitEvents, revents: 0)); owners.append(-4) }
             for (i, r) in components.enumerated() where r.isUp {
                 fds.append(pollfd(fd: r.descriptor, events: exitEvents, revents: 0)); owners.append(i)
             }
@@ -245,6 +304,7 @@ public final class Supervisor {
                 case -1: windowServerEnded()
                 case -2: serveControl()
                 case -3: signalArrived()
+                case -4: bootstrapdEnded()
                 default: componentExited(components[owners[i]])
                 }
             }
@@ -257,6 +317,15 @@ public final class Supervisor {
         // The WindowServer is the session: when it goes, everything goes,
         // and nothing is restarted (ADE HANDOFF §2.97).
         log("the WindowServer exited; ending the session")
+        stopping = true
+    }
+
+    private func bootstrapdEnded() {
+        if let b = bootstrapd.take() { _ = try? b.reap() }
+        bootstrapdFD = -1
+        // Every name went with it; the services can't be found again.
+        log("bootstrapd exited; ending the session")
+        exitCode = 1
         stopping = true
     }
 
@@ -347,6 +416,12 @@ public final class Supervisor {
             stop(&windowServer)
             windowServerFD = -1
         }
+        if bootstrapdFD >= 0 {
+            log("stopping bootstrapd")
+            stop(&bootstrapd)
+            bootstrapdFD = -1
+        }
+        if bootstrapControl >= 0 { close(bootstrapControl); bootstrapControl = -1 }
         control?.shutdownAndUnlink()
         control = nil
         log("session ended")

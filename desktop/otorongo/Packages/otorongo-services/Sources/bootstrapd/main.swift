@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// bootstrapd: the session's name service (PHASE3 P3.7). loginwindow starts it
+// first, with its end of a control connection as descriptor 3:
+//
+//   bootstrapd [--socket PATH] [--control-fd N] [--verbose]
+//
+// The socket defaults to `<runtime dir>/bootstrap.sock`. Without a control
+// connection, only per-process names can be claimed (development and tests).
+
+@_spi(Otorongo) import OtoPlatform
+@_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import BootstrapCore
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+func fail(_ s: String) -> Never {
+    let b = Array("bootstrapd: \(s)\n".utf8)
+    _ = b.withUnsafeBufferPointer { write(2, $0.baseAddress, $0.count) }
+    exit(2)
+}
+
+var socketPath: String?
+var controlFD: Int32?
+var verbose = false
+var args = CommandLine.arguments.dropFirst()[...]
+while let a = args.popFirst() {
+    switch a {
+    case "--socket":
+        guard let p = args.popFirst() else { fail("--socket needs a path") }
+        socketPath = p
+    case "--control-fd":
+        guard let v = args.popFirst(), let n = Int32(v), n >= 3, fcntl(n, F_GETFD) >= 0 else {
+            fail("--control-fd needs an open descriptor of 3 or more")
+        }
+        _ = fcntl(n, F_SETFD, FD_CLOEXEC)
+        controlFD = n
+    case "--verbose": verbose = true
+    default: fail("unknown argument \(a)")
+    }
+}
+
+if socketPath == nil {
+    do { _ = try IPC.runtimeDir() } catch { fail("\(error)") }
+    socketPath = Bootstrap.socketPath
+}
+let stop: Int32
+do { stop = try Platform.signalPipe([SIGTERM, SIGINT, SIGHUP]) } catch { fail("\(error)") }
+let daemon: Bootstrapd
+do { daemon = try Bootstrapd(socketPath: socketPath!, control: controlFD, echo: verbose) } catch { fail("\(error)") }
+daemon.run(stop: stop)
+exit(0)

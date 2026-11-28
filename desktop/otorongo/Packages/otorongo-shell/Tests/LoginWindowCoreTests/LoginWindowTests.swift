@@ -162,6 +162,55 @@ import Testing
         #expect(!sup.journal.contains("dock started"))
     }
 
+    // MARK: bootstrapd (PHASE3 P3.7)
+
+    @Test func bootstrapdStartsFirstAndStopsLast() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "dock", argv: ["sh", "-c", "cat <&3 >/dev/null"], privileged: true)],
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        let starts = sup.journal.filter { $0.hasSuffix("started") || $0.hasPrefix("bootstrapd started") || $0.hasPrefix("WindowServer started") }
+        #expect(starts.first?.hasPrefix("bootstrapd started") == true)
+        #expect(sup.journal.firstIndex(of: "bootstrapd is accepting connections")! <
+                sup.journal.firstIndex { $0.hasPrefix("WindowServer started") }!)
+        let stops = sup.journal.filter { $0.hasPrefix("stopping") }
+        #expect(stops == ["stopping dock", "stopping the WindowServer", "stopping bootstrapd"])
+    }
+
+    @Test func aServiceIsGrantedItsSystemName() throws {
+        let s = try Harness()
+        let report = "printf 'service %s %s\\n' \"$OTO_BOOTSTRAP_FD\" \"$({ : <&3; } 2>/dev/null && echo fd3)\" > \(s.fifo)"
+        let sup = s.supervisor([ComponentSpec(name: "pbs", argv: ["sh", "-c", report + "; exec cat <&3 >/dev/null"],
+                                              serviceName: "com.otorongo.pbs")],
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        let lines = try s.readLines(2).sorted()
+        #expect(lines == ["grant com.otorongo.pbs", "service 3 fd3"])
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+    }
+
+    @Test func aComponentCantYetBeBothShellAndService() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "both", argv: ["true"], privileged: true, serviceName: "com.x")],
+                               bootstrapd: s.bootstrapd())
+        #expect(sup.run() == 1)
+        #expect(sup.journal.contains { $0.contains("both a shell process and a service") })
+    }
+
+    @Test func bootstrapdExitingEndsTheSession() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "pbs", argv: ["sh", "-c", "exec cat <&3 >/dev/null"],
+                                              serviceName: "com.otorongo.pbs")],
+                               bootstrapd: s.bootstrapd(["--exit-after-grants", "1"]))
+        #expect(sup.run() == 1)
+        #expect(sup.journal.contains("bootstrapd exited; ending the session"))
+    }
+
     @Test func forceQuitAsksTheHook() throws {
         let s = try Harness()
         let sup = s.supervisor([])
@@ -239,9 +288,16 @@ final class Harness {
         windowServer = layout.windowServerArguments(executable: fake, headless: true) + windowServerOptions
     }
 
+    /// The fake bootstrapd's command line, reporting grants to the FIFO.
+    func bootstrapd(_ extra: [String] = []) -> [String] {
+        let exe = (try? Platform.selfExecutable()) ?? ""
+        let fake = URL(fileURLWithPath: exe).deletingLastPathComponent().appendingPathComponent("FakeBootstrapd").path
+        return layout.bootstrapdArguments(executable: fake) + ["--report", fifo] + extra
+    }
+
     func supervisor(_ shell: [ComponentSpec], loginItems: [String] = [],
-                    policy: RestartPolicy = RestartPolicy()) -> Supervisor {
-        Supervisor(windowServer: windowServer, layout: layout, components: shell, loginItems: loginItems,
+                    policy: RestartPolicy = RestartPolicy(), bootstrapd: [String]? = nil) -> Supervisor {
+        Supervisor(bootstrapd: bootstrapd, windowServer: windowServer, layout: layout, components: shell, loginItems: loginItems,
                    policy: policy, readinessTimeout: 0.9, controlPath: control, handleSignals: false, echo: false)
     }
 

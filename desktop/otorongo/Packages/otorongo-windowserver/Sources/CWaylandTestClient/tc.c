@@ -16,6 +16,7 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "otorongo-shell-v1-client-protocol.h"
+#include "otorongo-menu-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
@@ -70,6 +71,8 @@ struct tc_client {
     int foreign_toplevels;
     struct otorongo_shell_v1 *shell;
     uint32_t shell_focused;
+    char shell_address[80];
+    struct otorongo_menu_manager_v1 *menus;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
     bool shell_last_hidden;
@@ -526,9 +529,11 @@ uint32_t tc_global_name(struct tc_client *c, const char *interface) {
 /* MARK: - otorongo_shell_v1 */
 
 static void sh_focused(void *data, struct otorongo_shell_v1 *s, uint32_t app, const char *app_id, const char *address) {
-    (void)s; (void)app_id; (void)address;
+    (void)s; (void)app_id;
     struct tc_client *c = data;
     c->shell_focused = app; c->shell_focus_events++;
+    strncpy(c->shell_address, address ? address : "", sizeof(c->shell_address) - 1);
+    c->shell_address[sizeof(c->shell_address) - 1] = '\0';
 }
 static void sh_application(void *data, struct otorongo_shell_v1 *s, uint32_t app, const char *app_id, int32_t pid,
                            uint32_t hidden) {
@@ -571,6 +576,20 @@ void tc_shell_show_all(struct tc_client *c) { if (c->shell) otorongo_shell_v1_sh
 void tc_shell_activate_window(struct tc_client *c, uint32_t w) { if (c->shell) otorongo_shell_v1_activate_window(c->shell, w); }
 void tc_shell_force_quit(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_force_quit(c->shell, app); }
 uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
+const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
+
+/* MARK: - otorongo_menu_manager_v1 */
+
+bool tc_menu_set_address(struct tc_window *w, const char *address) {
+    struct tc_client *c = w->c;
+    if (!c->menus) {
+        uint32_t name = tc_global_name(c, "otorongo_menu_manager_v1");
+        if (name == 0) return false;
+        c->menus = wl_registry_bind(c->registry, name, &otorongo_menu_manager_v1_interface, 1);
+    }
+    otorongo_menu_manager_v1_set_address(c->menus, w->surface, address);
+    return true;
+}
 int tc_shell_focus_events(struct tc_client *c) { return c->shell_focus_events; }
 int tc_shell_applications(struct tc_client *c) { return c->shell_apps; }
 int tc_shell_windows(struct tc_client *c) { return c->shell_windows; }

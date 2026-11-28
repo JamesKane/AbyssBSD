@@ -17,7 +17,7 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Dependency order (ARCHITECTURE §6.1). Keep in sync when packages are added.
-ORDER="otorongo-platform otorongo-ipc otorongo-coregraphics otorongo-text otorongo-appearance otorongo-devtools otorongo-windowserver otorongo-appkit otorongo-shell"
+ORDER="otorongo-platform otorongo-ipc otorongo-services otorongo-coregraphics otorongo-text otorongo-appearance otorongo-devtools otorongo-windowserver otorongo-appkit otorongo-shell"
 SWIFT=${SWIFT:-swift}
 
 pkgs() {

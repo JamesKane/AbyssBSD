@@ -94,6 +94,53 @@ extension Wlroots {
         #expect(tc_shell_applications(shell) == 2 && tc_shell_windows(shell) == 3)
     }
 
+    // MARK: otorongo-menu-v1 (PHASE3 P3.7)
+
+    /// An application says where its menus live; the shell hears the front
+    /// application's address, and only that, and follows it as it changes.
+    @Test func theShellHearsTheFrontApplicationsMenuAddress() throws {
+        let (h, shell, a, b) = try setUp()
+        let (wa, ta) = try h.window(a, title: "A", app: "org.otorongo.a")
+        let (wb, tb) = try h.window(b, title: "B", app: "org.otorongo.b")
+        func told() -> String { String(cString: tc_shell_focused_address(shell)) }
+        #expect(h.spin { tc_shell_focused(shell) == tb.app })
+        #expect(told() == "", "no address set yet")
+
+        #expect(tc_menu_set_address(wb, "menus.org.otorongo.b.2"))
+        #expect(h.spin { told() == "menus.org.otorongo.b.2" })
+        #expect(tc_menu_set_address(wa, "menus.org.otorongo.a.1"))
+        h.spin(frames: 5)
+        #expect(told() == "menus.org.otorongo.b.2", "a window behind does not change what the bar shows")
+
+        h.compositor.activate(app: ta.app)
+        #expect(h.spin { tc_shell_focused(shell) == ta.app && told() == "menus.org.otorongo.a.1" })
+
+        #expect(tc_menu_set_address(wa, ""))
+        #expect(h.spin { told() == "" }, "withdrawn")
+        #expect(h.compositor.menuAddressCount == 1)
+        tc_window_destroy(wb)
+        #expect(h.spin { h.compositor.menuAddressCount == 0 }, "forgotten with its surface")
+    }
+
+    /// Any window of the application may carry the address: menus are the
+    /// application's, as in Jaguar.
+    @Test func anotherWindowOfTheSameApplicationSpeaksForIt() throws {
+        let (h, shell, a, _) = try setUp()
+        let (w1, _) = try h.window(a, title: "One", app: "org.otorongo.a")
+        let (_, t2) = try h.window(a, title: "Two", app: "org.otorongo.a")
+        #expect(h.spin { tc_shell_focused(shell) == t2.app })
+        #expect(tc_menu_set_address(w1, "menus.org.otorongo.a.1"))
+        #expect(h.spin { String(cString: tc_shell_focused_address(shell)) == "menus.org.otorongo.a.1" })
+    }
+
+    @Test func aBadAddressIsAProtocolError() throws {
+        let (h, _, a, _) = try setUp()
+        let (w, _) = try h.window(a, title: "A", app: "org.otorongo.a")
+        #expect(tc_menu_set_address(w, "menus/../etc"))
+        #expect(h.spin { !tc_pump(a) }, "the client is disconnected")
+        #expect(h.compositor.menuAddressCount == 0)
+    }
+
     @Test func hideHideOthersAndShowAll() throws {
         let (h, shell, a, b) = try setUp()
         let (_, ta) = try h.window(a, title: "A", app: "org.otorongo.a")

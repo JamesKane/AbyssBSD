@@ -5,7 +5,11 @@
 // nested in a development session) by the user whose session it is.
 //
 //   loginwindow --autologin [--windowserver PATH] [--headless]
+//               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--login-items PLIST]
+//
+// bootstrapd is looked for on $PATH unless named; without it the session
+// runs, and services fall back to sockets in the runtime directory.
 
 import Foundation
 @_spi(Otorongo) import OtoPlatform
@@ -24,6 +28,7 @@ var args = CommandLine.arguments.dropFirst()[...]
 
 var autologin = false, headless = false
 var windowServer = "WindowServer"
+var bootstrapd: String? = "bootstrapd"
 var shell: [String] = []
 var loginItemsPlist: String?
 while let a = args.popFirst() {
@@ -31,6 +36,8 @@ while let a = args.popFirst() {
     case "--autologin": autologin = true
     case "--headless": headless = true
     case "--windowserver": windowServer = value(for: a)
+    case "--bootstrapd": bootstrapd = value(for: a)
+    case "--no-bootstrapd": bootstrapd = nil
     case "--shell": shell.append(value(for: a))
     case "--login-items": loginItemsPlist = value(for: a)
     default: fail("unknown argument \(a)")
@@ -51,7 +58,17 @@ let home = env["HOME"] ?? NSHomeDirectory()
 let items = LoginItems.paths(fromPlistAt: loginItemsPlist ?? LoginItems.defaultsPath(home: home))
 let components = shell.map { ComponentSpec(name: ($0 as NSString).lastPathComponent, argv: [$0], privileged: true) }
 
+var bootstrapdArgv: [String]?
+if let b = bootstrapd {
+    if let path = Spawn.resolveExecutable(b) {
+        bootstrapdArgv = layout.bootstrapdArguments(executable: path)
+    } else {
+        FileHandle.standardError.write(Data("loginwindow: no bootstrapd at \(b); services use the runtime directory\n".utf8))
+    }
+}
+
 let supervisor = Supervisor(
+    bootstrapd: bootstrapdArgv,
     windowServer: layout.windowServerArguments(executable: wsPath, headless: headless),
     windowServerEnvironment: ["XDG_RUNTIME_DIR": layout.runtimeDir],
     layout: layout, components: components, loginItems: items,
