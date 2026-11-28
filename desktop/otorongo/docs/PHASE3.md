@@ -298,6 +298,53 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
 - `otorongo-menu-v1.xml` (MIT): `set_address(surface, address)`; the
   WindowServer remembers it per surface and reports it in
   `otorongo-shell-v1.focused` (which carries an empty address today).
+- **Done 2026-11-28** (Linux; FreeBSD with the merge).
+  - **`bootstrapd`** (`otorongo-services`: `BootstrapCore` and the
+    executable) and its client in `OtoIPC` (`Bootstrap.swift`), as
+    SERVICES §2 now describes. One poll loop; every connection
+    non-blocking, so no client or service can stall it; the only state is
+    the table of names. A look-up hands the service a fresh socket pair end
+    with the client's uid, gid and pid read from the client's own
+    connection. Names are checked as bytes: 1–64 of [A-Za-z0-9._-]; a name
+    ending in `.<decimal>` is per-process and only that pid may claim it;
+    any other is a system name, claimable only through a connection
+    `loginwindow` granted for exactly that name.
+  - **Granting system names.** `loginwindow` starts `bootstrapd` first, with
+    its end of a control socket pair as descriptor 3. For a component with
+    a service name it makes a socket pair, sends one end to `bootstrapd`
+    over the control connection (`grant {name, connection}`), and hands the
+    other to the child as descriptor 3 with `OTO_BOOTSTRAP_FD=3`; the
+    child's `Bootstrap.checkIn` uses it, then unsets the variable and makes
+    the descriptor close-on-exec. No pid races, no tokens: holding the
+    connection is the right. `bootstrapd` exits when the control connection
+    closes; `loginwindow` ends the session if `bootstrapd` exits, and stops
+    it last. **Deferred:** a child is handed one descriptor, so a component
+    can't yet be both a privileged shell process and a service (refused
+    with a message); Phase 4's SystemUIServer needs both.
+  - **Without `bootstrapd`** (`--no-bootstrapd`, or none on `$PATH`):
+    services listen on `<runtime dir>/<name>.sock`, clients connect there,
+    credentials come from the socket.
+  - **MenuWire** in `OtoIPC` (`MenuWire`, `MenuService`, `MenuClient`) from
+    ADE, with names through `bootstrapd`, no D-Bus `target`, key names and
+    slugs read as bytes, typed throws, and the stalled-subscriber fix:
+    subscriber connections are non-blocking and a full one is skipped (a
+    `changed` is already waiting in it). `otomenu` in `otorongo-services`.
+    Service names are `menus.<bundle id or name>.<pid>`; `otomenu` resolves
+    `converter` to `menus.com.example.converter.<pid>` by the bundle id's
+    last part.
+  - **`otorongo-menu-v1`**: `set_address` only (the menu bar's half lives in
+    `otorongo-shell-v1`); errors `foreign_surface` and `bad_address`; C in
+    `menu.c`, one record per surface, forgotten with the surface. The
+    shell's `focused` now carries the front application's address: its
+    focused window's, else any of its windows', and is re-sent when it
+    changes.
+  - Tests: 14 MenuWire and fallback tests in `OtoIPC` (0.3 s), 6
+    `bootstrapd` tests against the real executable with `otomenu` as a
+    second process (0.02 s: the service sees the client's pid, not
+    `bootstrapd`'s), 4 new `loginwindow` tests (start order, a grant reaching
+    its service, both-kinds refused, `bootstrapd` exiting ends the session),
+    3 new WindowServer tests (the address followed through focus and
+    activation, any window of the application, a bad address disconnects).
 
 ### P3.8 `otorongo-bundle` (in `otorongo-devtools`)
 

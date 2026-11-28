@@ -27,19 +27,54 @@ later be reached through Mach ports without a redesign:
 
 ## 2. `bootstrapd`
 
-- One per session, started first by `loginwindow`. Its socket is
-  `$XDG_RUNTIME_DIR/otorongo/bootstrap` (mode 0600; mind the 104-byte
-  `sun_path`).
-- **Register**: a service started by `loginwindow` is given its registration
-  as an inherited, pre-bound listening socket (launchd-style on-demand). A
-  later registration must come from a process `loginwindow` started with
-  that name in its plan; names cannot be claimed by just anyone.
-- **Lookup**: `bootstrapd` connects to the service on the client's behalf and
-  passes the client fd to the service along with the client's credentials.
-  It holds no message traffic afterwards.
-- **On demand**: services declared in a plist (`/usr/local/Otorongo/System/Library/LaunchAgents/*.plist`,
-  `launchd.plist(5)`-shaped keys: `Label`, `ProgramArguments`, `MachServices`,
-  `KeepAlive`) are started on first lookup.
+Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
+`otorongo-services`' `bootstrapd`, the client is `OtoIPC`'s `Bootstrap`.
+
+- One per session, started first by `loginwindow`, before the
+  WindowServer. Its socket is `$XDG_RUNTIME_DIR/otorongo/bootstrap.sock`
+  (mode 0600; mind the 104-byte `sun_path`). Readiness is a connection
+  that succeeds.
+- **A name service only.** `bootstrapd` never relays a message and keeps no
+  state but the table of names. Every connection is non-blocking, so no
+  client or service can stall it.
+- **Names** are bytes: 1–64 of `[A-Za-z0-9._-]`, no empty dot-separated
+  part. There are two name spaces:
+  - **per-process names** end in `.<pid>` (`menus.com.example.converter.4242`);
+    only the process with that pid may claim one (the peer credentials of
+    the claiming connection);
+  - **system names** are every other name (`com.otorongo.pbs`); only a
+    process `loginwindow` started for that name may claim it.
+- **Check-in**: a service sends `check-in {name}` on a connection it keeps;
+  the name is released when that connection closes (the dead-name
+  notification of §1). A system name is claimed through a **granted
+  connection**: `loginwindow` holds the other end of a control socket pair
+  `bootstrapd` got as descriptor 3. For each service it starts, it makes a
+  socket pair, sends one end to `bootstrapd` with `grant {name}`, and hands
+  the other to the child as descriptor 3 with `OTO_BOOTSTRAP_FD=3`. That
+  connection may claim exactly that name and nothing else; holding it is
+  the right, so there is no pid to race and no token to steal. The client
+  library unsets the variable and makes the descriptor close-on-exec, so
+  nothing the service starts inherits the grant. `bootstrapd` exits when
+  the control connection closes; `loginwindow` ends the session if
+  `bootstrapd` exits.
+- **Look-up**: a client sends `look-up {name}`. `bootstrapd` makes a socket
+  pair, sends one end to the service down its check-in connection as
+  `connect {uid, gid, pid, connection}`, with the credentials read from
+  **the client's own connection to `bootstrapd`** (the only place they are
+  true: a descriptor passed on carries the credentials of whoever made it),
+  and returns the other end to the client. A service that isn't reading is
+  reported as busy, never waited for.
+- **List**: `list {prefix}` returns the names held (for `otomenu list` and,
+  later, the menu bar).
+- **Without `bootstrapd`** (nested development, tests, another compositor):
+  `Bootstrap.checkIn` listens on `$XDG_RUNTIME_DIR/otorongo/<name>.sock`
+  and `Bootstrap.lookUp` connects there; the service takes credentials from
+  the socket. The client library picks the path by whether `bootstrapd`
+  answers a connection.
+- **On demand** (Phase 4): services declared in a plist
+  (`/usr/local/Otorongo/System/Library/LaunchAgents/*.plist`,
+  `launchd.plist(5)`-shaped keys: `Label`, `ProgramArguments`,
+  `MachServices`, `KeepAlive`) are started on first look-up.
 - **Not a bus**: there are no broadcasts, no name-owner-changed signals, no
   monitoring, and no routing. Distributed notifications are a *service*
   (`notifyd`) that clients subscribe to, with per-name filtering on the
@@ -67,7 +102,7 @@ later be reached through Mach ports without a redesign:
 | Pasteboard | `com.otorongo.pbs` | `NSPasteboard`: general, find, font, ruler, drag; type lists; **lazy promises** (the owner provides data on demand via a callback right) | Bridges to Wayland `wl_data_device` and `primary_selection` for foreign apps: the WindowServer talks to `pbs` on their behalf. |
 | Distributed notifications | `com.otorongo.notifyd` | `NSDistributedNotificationCenter` and `notify(3)`-style tokens | Subscribers filter by name; posting is rate-limited per sender. |
 | Launch Services | `com.otorongo.lsd` | Index of every `.app` (native and synthesized), `CFBundleDocumentTypes`, URL schemes, `NSServices`; "open this URL / file with the default app"; `open(1)` | Watches the application folders with kqueue. Bridges `xdg-open` and `mimeapps.list` so both worlds agree on defaults. |
-| Menus | per-app vocabulary service, plus `com.otorongo.menubar` | MenuWire: describe, validate, activate, subscribe. Typed verbs, so menus are also the scripting surface (`otomenu` CLI) | ADE's MenuWire, unchanged in shape. Fix: a stalled subscriber must not block the service. |
+| Menus | per-app vocabulary service, plus `com.otorongo.menubar` | MenuWire: describe, validate, activate, subscribe. Typed verbs, so menus are also the scripting surface (`otomenu` CLI) | ADE's MenuWire, unchanged in shape, under per-process names `menus.<bundle id>.<pid>` (Phase 3, P3.7). Fixed: a stalled subscriber no longer blocks the service. |
 | Fonts | in-process (fontconfig) | no font server | Jaguar's ATSServer is not reproduced. |
 | Preferences | files, no daemon | `UserDefaults` domains as `~/Library/Preferences/<domain>.plist`, atomic rename, kqueue watch | `defaults(1)` tool with Jaguar syntax. A daemon (`cfprefsd`) arrived after Jaguar and is not needed. |
 | Portal | `com.otorongo.portal` | file chooser returning a **descriptor** (for sandboxed apps), screenshot, open URI | Also served to foreign apps through `dbus-bridge`. |

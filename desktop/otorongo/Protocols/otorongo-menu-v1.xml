@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="otorongo_menu_v1">
+  <copyright>
+    Copyright © 2026 the Otorongo authors
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="where an application's menus live">
+    An Otorongo application publishes its menus as a MenuWire service, a
+    name in the session's name service (bootstrapd), such as
+    menus.com.example.converter.4242. This protocol tells the WindowServer
+    that name, per surface; the WindowServer passes the name of the
+    application in front to the menu bar (otorongo_shell_v1.focused), and to
+    nobody else. The menu bar then asks the application itself, over
+    MenuWire, what its menus are.
+
+    It is an optional enhancement (ADR-0004): every client works without it.
+    From ADE's abyss_menu_manager_v1 (MIT), with the menu bar's half moved to
+    otorongo_shell_v1.
+  </description>
+
+  <interface name="otorongo_menu_manager_v1" version="1">
+    <description summary="tell the WindowServer where a surface's menus live"/>
+
+    <enum name="error">
+      <entry name="foreign_surface" value="0" summary="the surface belongs to another client"/>
+      <entry name="bad_address" value="1" summary="the address is not a service name"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop using the manager">
+        Addresses already set stay set.
+      </description>
+    </request>
+
+    <request name="set_address">
+      <description summary="the menus of this surface live at address">
+        `address` is a service name (at most 64 bytes of [A-Za-z0-9._-]), or
+        "" to withdraw it. A surface has one address; setting another
+        replaces it, and it is forgotten when the surface is destroyed. The
+        surface must belong to the client that sends this
+        (foreign_surface).
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="address" type="string"/>
+    </request>
+  </interface>
+</protocol>

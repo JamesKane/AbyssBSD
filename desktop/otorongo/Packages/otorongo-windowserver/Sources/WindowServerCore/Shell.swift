@@ -117,7 +117,7 @@ extension Compositor {
             guard let ctx, let shell else { return }
             let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             let app = c.frontApplication
-            tw_shell_send_focused(shell, app, c.seat?.focused?.appID ?? "", "")
+            tw_shell_send_focused(shell, app, c.seat?.focused?.appID ?? "", c.frontMenuAddress)
         }
         hooks.list = { ctx, shell in
             guard let ctx, let shell else { return }
@@ -181,10 +181,47 @@ extension Compositor {
         let app = frontApplication
         if let t = seat?.focused { updateForeign(t) }
         for t in toplevels where t.foreignHandle != nil && t !== seat?.focused { updateForeign(t) }
-        guard app != lastToldFront, let p = privileged else { return }
+        let address = frontMenuAddress
+        guard app != lastToldFront || address != lastToldAddress, let p = privileged else { return }
         lastToldFront = app
-        tw_shell_send_focused_all(p, app, seat?.focused?.appID ?? "", "")
+        lastToldAddress = address
+        tw_shell_send_focused_all(p, app, seat?.focused?.appID ?? "", address)
     }
+
+    // MARK: - Menu addresses (otorongo-menu-v1, PHASE3 P3.7)
+
+    /// Offer otorongo_menu_manager_v1 to every client. When an address
+    /// changes, the shell hears it if it is the front application's.
+    func makeMenus() {
+        menus = tw_menus_create(session.display, Unmanaged.passUnretained(self).toOpaque()) { ctx, _ in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().focusChanged()
+        }
+        if menus == nil { ServerLog.say("otorongo_menu_manager_v1: could not create the global") }
+    }
+
+    /// The menu address of `surface`, or "".
+    package func menuAddress(of surface: UnsafeMutablePointer<wlr_surface>) -> String {
+        guard let menus, let a = tw_menu_address(menus, surface) else { return "" }
+        return String(cString: a)
+    }
+
+    /// Where the front application's menus live: its focused window's
+    /// address, else that of its frontmost window that has one. Menus are
+    /// the application's (Jaguar), so any of its windows may say.
+    package var frontMenuAddress: String {
+        guard let focused = seat?.focused else { return "" }
+        let own = menuAddress(of: focused.surface)
+        if !own.isEmpty { return own }
+        for t in toplevels.reversed() where t.app == focused.app && t.mapped {
+            let a = menuAddress(of: t.surface)
+            if !a.isEmpty { return a }
+        }
+        return ""
+    }
+
+    /// Surfaces that have a menu address now (a witness for the tests).
+    package var menuAddressCount: Int { menus.map { Int(tw_menu_record_count($0)) } ?? 0 }
 
     /// Wire the seat's keys to the shell: ⌥⌘-Esc asks it for the Force Quit
     /// window; ⌘-Tab asks it for the switcher (or cycles here when no shell

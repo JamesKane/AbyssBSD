@@ -95,6 +95,8 @@ package final class Compositor {
     package private(set) var screencopyOffered = false
     /// The privileged socket and shell protocol (C, privileged.c).
     var privileged: OpaquePointer?
+    /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
+    var menus: OpaquePointer?
 
     // MARK: Applications (Shell.swift)
 
@@ -102,6 +104,7 @@ package final class Compositor {
     var lastAppNumber: UInt32 = 0
     package internal(set) var hiddenApps: Set<UInt32> = []
     var lastToldFront: UInt32 = 0
+    var lastToldAddress = ""
     package internal(set) var applicationsJoined = 0
     package internal(set) var forceQuits = 0
 
@@ -273,6 +276,7 @@ package final class Compositor {
         // The privileged side (P2.8): the filter and otorongo_shell_v1 first,
         // then the globals only the shell may bind.
         try makePrivileged(socket: privilegedSocket)
+        makeMenus()
         if let ls = wlr_layer_shell_v1_create(display, 4) {
             layerShellGlobal = ls.pointee.global
             privilegedOnly(ls.pointee.global)
@@ -313,6 +317,7 @@ package final class Compositor {
         xdgDecorations = []
         kdeDecorations = []
         for l in layers { l.teardown() }
+        tw_menus_destroy(menus)
         tw_privileged_destroy(privileged)
     }
 

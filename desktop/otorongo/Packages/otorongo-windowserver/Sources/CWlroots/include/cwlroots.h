@@ -198,6 +198,21 @@ void tw_shell_send_switch_all(struct tw_privileged *p, bool forward);
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
 int tw_shell_count(struct tw_privileged *p);
 
+/*
+ * otorongo_menu_manager_v1 (PHASE3 P3.7, menu.c): which MenuWire service a
+ * surface's menus live at. Offered to every client. `changed` is called
+ * whenever a surface's address is set, withdrawn, or forgotten because the
+ * surface went.
+ */
+struct tw_menus;
+typedef void (*tw_menu_changed_fn)(void *ctx, struct wlr_surface *surface);
+struct tw_menus *tw_menus_create(struct wl_display *display, void *ctx, tw_menu_changed_fn changed);
+void tw_menus_destroy(struct tw_menus *m);
+/* The surface's address, or "" when it has none. */
+const char *tw_menu_address(struct tw_menus *m, struct wlr_surface *surface);
+/* Surfaces with an address now. */
+int tw_menu_record_count(struct tw_menus *m);
+
 void tw_log_silence(void);
 void tw_log_verbose(void);
 

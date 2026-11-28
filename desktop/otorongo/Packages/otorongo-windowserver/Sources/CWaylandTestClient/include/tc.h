@@ -86,6 +86,11 @@ void tc_shell_show_all(struct tc_client *c);
 void tc_shell_activate_window(struct tc_client *c, uint32_t window);
 void tc_shell_force_quit(struct tc_client *c, uint32_t app);
 uint32_t tc_shell_focused(struct tc_client *c);
+/* The menu address the last `focused` carried. */
+const char *tc_shell_focused_address(struct tc_client *c);
+/* otorongo_menu_manager_v1.set_address for this window's surface (bound on
+ * first use). False if the server offers no menu manager. */
+bool tc_menu_set_address(struct tc_window *w, const char *address);
 int tc_shell_focus_events(struct tc_client *c);
 int tc_shell_applications(struct tc_client *c);
 int tc_shell_windows(struct tc_client *c);
