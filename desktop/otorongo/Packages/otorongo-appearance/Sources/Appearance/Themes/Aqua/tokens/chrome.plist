@@ -24,6 +24,8 @@
 		<string>#000000/0.35</string>
 		<key>chrome.close.rim</key>
 		<string>#000000/0.8</string>
+		<key>chrome.close.symbol</key>
+		<string>#4c0000/0.8</string>
 		<key>chrome.close.top</key>
 		<string>#a52a22</string>
 		<key>chrome.dock.body</key>
@@ -42,6 +44,8 @@
 		<string>#ffffff</string>
 		<key>chrome.extra.wave</key>
 		<string>#252525</string>
+		<key>chrome.light.pressed</key>
+		<string>#000000/0.22</string>
 		<key>chrome.lightOff.base</key>
 		<string>#e4e4e4</string>
 		<key>chrome.lightOff.bottom</key>
@@ -78,6 +82,8 @@
 		<string>#000000/0.35</string>
 		<key>chrome.minimize.rim</key>
 		<string>#000000/0.8</string>
+		<key>chrome.minimize.symbol</key>
+		<string>#7d4b00/0.8</string>
 		<key>chrome.minimize.top</key>
 		<string>#b36a1d</string>
 		<key>chrome.pill.dark</key>
@@ -156,6 +162,8 @@
 		<string>#000000/0.35</string>
 		<key>chrome.zoom.rim</key>
 		<string>#000000/0.8</string>
+		<key>chrome.zoom.symbol</key>
+		<string>#0b4200/0.8</string>
 		<key>chrome.zoom.top</key>
 		<string>#2c6a24</string>
 	</dict>
