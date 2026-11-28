@@ -1,23 +1,33 @@
 # refcheck: power-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `power-1`
-- Render: git `cbf6c61+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×460
 - Differing pixels: 0.06 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
-## Failures
+## Accepted differences
 
-- geometry: row 174: edges moved (213→214, 230→229, 492→493)
-- geometry: row 174: edges missing in the render at [149, 493]
-- geometry: row 252: edges moved (191→193, 206→205, 492→493, 493→490)
-- geometry: row 252: edges missing in the render at [149, 193, 208]
-- geometry: column 590: extra edges in the render at [389]
-- content: 16 px differ in 191,249,3,12 (extra or missing)
-- content: 14 px differ in 194,261,5,6 (extra or missing)
-- content: 6 px differ in 205,248,2,4 (extra or missing)
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 174: edge moved 213→214 — accepted: knob shadow ΔE 3.3 and soft tip (first slider knob) [slider@power-1]
+- geometry: row 174: edge moved 230→229 — accepted: knob shadow ΔE 3.3 and soft tip (first slider knob) [slider@power-1]
+- geometry: row 174: edge moved 492→493 — accepted: track end cap without inner highlight (right) [slider@power-1]
+- geometry: row 174: edge missing in the render at 149 — accepted: track end cap without inner highlight (left) [slider@power-1]
+- geometry: row 174: edge missing in the render at 493 — accepted: track end cap without inner highlight (right) [slider@power-1]
+- geometry: row 252: edge moved 191→193 — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- geometry: row 252: edge moved 206→205 — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- geometry: row 252: edge moved 492→493 — accepted: track end cap (right) [slider-limit@power-1]
+- geometry: row 252: edge moved 493→490 — accepted: track end cap (right) [slider-limit@power-1]
+- geometry: row 252: edge missing in the render at 149 — accepted: track end cap (left) [slider-limit@power-1]
+- geometry: row 252: edge missing in the render at 193 — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- geometry: row 252: edge missing in the render at 208 — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- geometry: column 590: extra edge in the render at 389 — accepted: tab pane bottom-right corner ramp within 1-7 levels [tabs]
+- content: 16 px differ in 191,249,3,12 (extra or missing) — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- content: 14 px differ in 194,261,5,6 (extra or missing) — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
+- content: 6 px differ in 205,248,2,4 (extra or missing) — accepted: knob shadow and tip (second slider knob) [slider-limit@power-1]
 
 ## Geometry
 

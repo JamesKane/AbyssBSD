@@ -3,30 +3,40 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `openfile`
-- Render: git `cbf6c61+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 478×396
 - Differing pixels: 0.10 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
 ## Failures
 
-- geometry: row 52: edges missing in the render at [151]
-- geometry: row 52: extra edges in the render at [376]
-- geometry: row 106: edges moved (218→216)
-- geometry: row 270: edges moved (48→49)
-- geometry: row 270: edges missing in the render at [49]
-- geometry: row 270: extra edges in the render at [389]
-- geometry: row 344: edges missing in the render at [40, 274]
-- geometry: row 344: extra edges in the render at [367]
-- geometry: column 150: edges moved (62→63)
-- geometry: column 150: edges missing in the render at [59, 63, 356]
-- geometry: column 150: extra edges in the render at [46]
-- geometry: column 370: edges moved (266→269, 335→336)
-- geometry: column 370: edges missing in the render at [269]
-- geometry: column 370: extra edges in the render at [337, 351]
-- colour: (215,106) #95a8c3 vs #909fb5, ΔE 2.92 > 2.0
-- content: 12 px differ in 257,265,4,4 (extra or missing)
-- content: 12 px differ in 384,265,6,4 (extra or missing)
+- geometry: column 150: edge missing in the render at 356
+
+## Accepted differences
+
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 52: edge missing in the render at 151 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: row 52: extra edge in the render at 376 — accepted: cap rim thickness (arrow cap right end) [popup@appearance-1]
+- geometry: row 106: edge moved 218→216 — accepted: browser.arrow: Jaguar 9 rows, ours 7 (focused tint) [parts-containers]
+- geometry: row 270: edge moved 48→49 — accepted: far-end socket 1 px [scroller-h]
+- geometry: row 270: edge missing in the render at 49 — accepted: far-end socket 1 px [scroller-h]
+- geometry: row 270: extra edge in the render at 389 — accepted: thumb cap (right) [scroller-h]
+- geometry: row 344: edge missing in the render at 40 — accepted: cap rim antialiasing (Add to Favorites, left cap) [button-regular@shutdownwindow-1]
+- geometry: row 344: edge missing in the render at 274 — accepted: cap rim antialiasing (Cancel, left cap) [button-regular@shutdownwindow-1]
+- geometry: row 344: extra edge in the render at 367 — accepted: disabled cap rim (Open, left cap) [button-disabled@openfile]
+- geometry: column 150: edge moved 62→63 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: column 150: edge missing in the render at 59 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: column 150: edge missing in the render at 63 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: column 150: extra edge in the render at 46 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: column 370: edge moved 266→269 — accepted: thumb wave: body edges 1-3 px off (horizontal thumb, as in scroller-h) [scroller-v]
+- geometry: column 370: edge moved 335→336 — accepted: disabled cap rim (Open, left cap) [button-disabled@openfile]
+- geometry: column 370: edge missing in the render at 269 — accepted: thumb wave: body edges 1-3 px off (horizontal thumb, as in scroller-h) [scroller-v]
+- geometry: column 370: extra edge in the render at 337 — accepted: disabled cap rim (Open, left cap) [button-disabled@openfile]
+- geometry: column 370: extra edge in the render at 351 — accepted: disabled cap rim (Open, left cap) [button-disabled@openfile]
+- colour: (215,106) #95a8c3 vs #909fb5, ΔE 2.92 > 2.0 — accepted: browser.arrow: Jaguar 9 rows, ours 7 (focused tint) [parts-containers]
+- content: 12 px differ in 257,265,4,4 (extra or missing) — accepted: thumb cap (left) [scroller-h]
+- content: 12 px differ in 384,265,6,4 (extra or missing) — accepted: thumb cap (right) [scroller-h]
 
 ## Geometry
 

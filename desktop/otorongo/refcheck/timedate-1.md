@@ -1,18 +1,21 @@
 # refcheck: timedate-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `timedate-1`
-- Render: git `ff52b4e+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×530
 - Differing pixels: 0.02 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
-## Failures
+## Accepted differences
 
-- geometry: column 300: edges moved (348→349, 349→350)
-- geometry: column 300: edges missing in the render at [350]
-- geometry: column 300: extra edges in the render at [360]
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: column 300: edge moved 348→349 — accepted: Revert button right cap rim antialiasing [button-regular@shutdownwindow-1]
+- geometry: column 300: edge moved 349→350 — accepted: Revert button right cap rim antialiasing [button-regular@shutdownwindow-1]
+- geometry: column 300: edge missing in the render at 350 — accepted: Revert button right cap rim antialiasing [button-regular@shutdownwindow-1]
+- geometry: column 300: extra edge in the render at 360 — accepted: Revert button right cap rim antialiasing [button-regular@shutdownwindow-1]
 
 ## Geometry
 

@@ -2,6 +2,74 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>pull-down arrow: hinted bitmap vs vector</string>
+			<key>record</key>
+			<string>popup-small-pulldown@font-1</string>
+			<key>rect</key>
+			<array>
+				<integer>205</integer>
+				<integer>200</integer>
+				<integer>16</integer>
+				<integer>8</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (top)</string>
+			<key>record</key>
+			<string>scroller-v</string>
+			<key>rect</key>
+			<array>
+				<integer>289</integer>
+				<integer>80</integer>
+				<integer>15</integer>
+				<integer>6</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (bottom)</string>
+			<key>record</key>
+			<string>scroller-v</string>
+			<key>rect</key>
+			<array>
+				<integer>289</integer>
+				<integer>102</integer>
+				<integer>15</integer>
+				<integer>7</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (top)</string>
+			<key>record</key>
+			<string>scroller-v</string>
+			<key>rect</key>
+			<array>
+				<integer>116</integer>
+				<integer>84</integer>
+				<integer>15</integer>
+				<integer>6</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (bottom)</string>
+			<key>record</key>
+			<string>scroller-v</string>
+			<key>rect</key>
+			<array>
+				<integer>116</integer>
+				<integer>99</integer>
+				<integer>15</integer>
+				<integer>7</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#c0c0c0</string>
 	<key>columns</key>

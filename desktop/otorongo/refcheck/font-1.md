@@ -1,21 +1,29 @@
 # refcheck: font-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `font-1`
-- Render: git `ff52b4e+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 312×232
 - Differing pixels: 0.16 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
-## Failures
+## Accepted differences
 
-- geometry: row 203: edges moved (207→208, 208→209, 216→217, 217→218, 218→219)
-- geometry: row 203: edges missing in the render at [209, 210, 219]
-- content: 13 px differ in 291,81,4,5 (extra or missing)
-- content: 12 px differ in 118,86,4,4 (extra or missing)
-- content: 10 px differ in 118,100,4,4 (extra or missing)
-- content: 7 px differ in 291,103,3,4 (extra or missing)
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 203: edge moved 207→208 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge moved 208→209 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge moved 216→217 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge moved 217→218 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge moved 218→219 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge missing in the render at 209 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge missing in the render at 210 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- geometry: row 203: edge missing in the render at 219 — accepted: pull-down arrow: hinted bitmap vs vector [popup-small-pulldown@font-1]
+- content: 13 px differ in 291,81,4,5 (extra or missing) — accepted: thumb cap (top) [scroller-v]
+- content: 12 px differ in 118,86,4,4 (extra or missing) — accepted: thumb cap (top) [scroller-v]
+- content: 10 px differ in 118,100,4,4 (extra or missing) — accepted: thumb cap (bottom) [scroller-v]
+- content: 7 px differ in 291,103,3,4 (extra or missing) — accepted: thumb cap (bottom) [scroller-v]
 
 ## Geometry
 

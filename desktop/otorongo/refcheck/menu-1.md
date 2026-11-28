@@ -3,7 +3,7 @@
 - Verdict: **PASS**
 - Date: 2026-11-28
 - Reference: `menu-1`
-- Render: git `ff52b4e+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×496
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

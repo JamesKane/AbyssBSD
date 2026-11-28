@@ -2,6 +2,139 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>cap rim thickness (left cap)</string>
+			<key>record</key>
+			<string>popup@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>149</integer>
+				<integer>43</integer>
+				<integer>6</integer>
+				<integer>23</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap rim thickness (arrow cap right end)</string>
+			<key>record</key>
+			<string>popup@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>372</integer>
+				<integer>43</integer>
+				<integer>7</integer>
+				<integer>23</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>browser.arrow: Jaguar 9 rows, ours 7 (focused tint)</string>
+			<key>record</key>
+			<string>parts-containers</string>
+			<key>rect</key>
+			<array>
+				<integer>211</integer>
+				<integer>100</integer>
+				<integer>8</integer>
+				<integer>10</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>far-end socket 1 px</string>
+			<key>record</key>
+			<string>scroller-h</string>
+			<key>rect</key>
+			<array>
+				<integer>41</integer>
+				<integer>263</integer>
+				<integer>10</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (left)</string>
+			<key>record</key>
+			<string>scroller-h</string>
+			<key>rect</key>
+			<array>
+				<integer>255</integer>
+				<integer>263</integer>
+				<integer>8</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb cap (right)</string>
+			<key>record</key>
+			<string>scroller-h</string>
+			<key>rect</key>
+			<array>
+				<integer>382</integer>
+				<integer>263</integer>
+				<integer>9</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>thumb wave: body edges 1-3 px off (horizontal thumb, as in scroller-h)</string>
+			<key>record</key>
+			<string>scroller-v</string>
+			<key>rect</key>
+			<array>
+				<integer>366</integer>
+				<integer>264</integer>
+				<integer>8</integer>
+				<integer>8</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap rim antialiasing (Add to Favorites, left cap)</string>
+			<key>record</key>
+			<string>button-regular@shutdownwindow-1</string>
+			<key>rect</key>
+			<array>
+				<integer>38</integer>
+				<integer>336</integer>
+				<integer>6</integer>
+				<integer>18</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap rim antialiasing (Cancel, left cap)</string>
+			<key>record</key>
+			<string>button-regular@shutdownwindow-1</string>
+			<key>rect</key>
+			<array>
+				<integer>272</integer>
+				<integer>336</integer>
+				<integer>6</integer>
+				<integer>18</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>disabled cap rim (Open, left cap)</string>
+			<key>record</key>
+			<string>button-disabled@openfile</string>
+			<key>rect</key>
+			<array>
+				<integer>366</integer>
+				<integer>333</integer>
+				<integer>7</integer>
+				<integer>22</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#a0a0a0</string>
 	<key>columns</key>

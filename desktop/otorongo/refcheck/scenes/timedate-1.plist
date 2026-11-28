@@ -2,6 +2,22 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>Revert button right cap rim antialiasing</string>
+			<key>record</key>
+			<string>button-regular@shutdownwindow-1</string>
+			<key>rect</key>
+			<array>
+				<integer>295</integer>
+				<integer>346</integer>
+				<integer>7</integer>
+				<integer>16</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>
 	<key>columns</key>

@@ -3,26 +3,49 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `keyboard-1`
-- Render: git `cbf6c61+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×568
 - Differing pixels: 0.04 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
 ## Failures
 
-- geometry: row 183: edges moved (33→34, 118→120, 227→228, 228→230, 243→244, 265→266, 266→263, 358→360, 445→446, 446→448, 461→462, 505→506, 506→503)
-- geometry: row 183: edges missing in the render at [34, 229, 244, 447, 462, 592]
-- geometry: column 300: extra edges in the render at [269, 526]
-- geometry: column 40: extra edges in the render at [526]
-- geometry: column 140: extra edges in the render at [526]
-- geometry: column 311: extra edges in the render at [269, 526]
-- content: 21 px differ in 235,191,7,7 (extra or missing)
-- content: 18 px differ in 241,180,3,12 (extra or missing)
-- content: 14 px differ in 228,178,4,6 (extra or missing)
-- content: 8 px differ in 454,193,4,4 (extra or missing)
-- content: 5 px differ in 246,110,5,1 (extra or missing)
-- content: 4 px differ in 446,179,2,3 (extra or missing)
-- content: 4 px differ in 459,189,3,2 (extra or missing)
+- geometry: column 300: extra edge in the render at 269
+- geometry: column 300: extra edge in the render at 526
+- geometry: column 40: extra edge in the render at 526
+- geometry: column 140: extra edge in the render at 526
+- geometry: column 311: extra edge in the render at 269
+- geometry: column 311: extra edge in the render at 526
+
+## Accepted differences
+
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 183: edge moved 33→34 — accepted: pane edge column within 1-7 levels (x32/x592 flagged) [tabs]
+- geometry: row 183: edge moved 118→120 — accepted: graduated track end cap ramp (left, first) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 227→228 — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 228→230 — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 243→244 — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 265→266 — accepted: graduated track end cap ramp (right, first) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 266→263 — accepted: graduated track end cap ramp (right, first) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 358→360 — accepted: graduated track end cap ramp (left, second) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 445→446 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 446→448 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 461→462 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 505→506 — accepted: graduated track end cap ramp (right, second) [slider-graduated@keyboard-1]
+- geometry: row 183: edge moved 506→503 — accepted: graduated track end cap ramp (right, second) [slider-graduated@keyboard-1]
+- geometry: row 183: edge missing in the render at 34 — accepted: pane edge column within 1-7 levels (x32/x592 flagged) [tabs]
+- geometry: row 183: edge missing in the render at 229 — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge missing in the render at 244 — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge missing in the render at 447 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge missing in the render at 462 — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- geometry: row 183: edge missing in the render at 592 — accepted: pane edge column within 1-7 levels (x32/x592 flagged) [tabs]
+- content: 21 px differ in 235,191,7,7 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- content: 18 px differ in 241,180,3,12 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- content: 14 px differ in 228,178,4,6 (extra or missing) — accepted: knob shadow and tip (first slider) [slider-graduated@keyboard-1]
+- content: 8 px differ in 454,193,4,4 (extra or missing) — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- content: 4 px differ in 446,179,2,3 (extra or missing) — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
+- content: 4 px differ in 459,189,3,2 (extra or missing) — accepted: knob shadow and tip (second slider) [slider-graduated@keyboard-1]
 
 ## Geometry
 
@@ -58,7 +81,6 @@
 - 241,180,3,12: 18 px
 - 228,178,4,6: 14 px
 - 454,193,4,4: 8 px
-- 246,110,5,1: 5 px
 - 446,179,2,3: 4 px
 - 459,189,3,2: 4 px
 

@@ -1,16 +1,18 @@
 # refcheck: display-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `display-1`
-- Render: git `ff52b4e+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×434
 - Differing pixels: 0.01 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
-## Failures
+## Accepted differences
 
-- geometry: column 40: extra edges in the render at [397]
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: column 40: extra edge in the render at 397 — accepted: tab pane bottom-left corner ramp within 1-7 levels [tabs]
 
 ## Geometry
 

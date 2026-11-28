@@ -3,30 +3,49 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `appearance-1`
-- Render: git `cbf6c61+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 623×504
 - Differing pixels: 0.08 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
 ## Failures
 
-- geometry: row 11: edges moved (579→580, 601→600)
-- geometry: row 11: extra edges in the render at [25, 26, 33, 47, 48, 55, 56]
-- geometry: row 225: edges moved (249→250, 263→264)
-- geometry: row 225: edges missing in the render at [250, 264]
-- geometry: row 246: edges moved (248→249, 249→250, 250→251, 264→261)
-- geometry: row 420: edges missing in the render at [252]
-- geometry: row 420: extra edges in the render at [484]
-- geometry: column 30: edges moved (6→7, 7→8)
-- geometry: column 30: edges missing in the render at [8]
-- geometry: column 30: extra edges in the render at [3]
-- geometry: column 256: extra edges in the render at [242, 275]
-- colour: (256,246) #001023 vs #010102, ΔE 10.90 > 2.0
-- content: 24 px differ in 54,5,4,11 (extra or missing)
-- content: 23 px differ in 45,5,4,11 (extra or missing)
-- content: 14 px differ in 23,6,3,10 (extra or missing)
-- content: 13 px differ in 33,6,3,10 (extra or missing)
-- content: 5 px differ in 49,17,5,1 (extra or missing)
+- geometry: row 225: edge moved 249→250
+- geometry: row 225: edge moved 263→264
+- geometry: row 225: edge missing in the render at 250
+- geometry: row 225: edge missing in the render at 264
+
+## Accepted differences
+
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 11: edge moved 579→580 — accepted: cap curvature within 1 px [gadget.pill]
+- geometry: row 11: edge moved 601→600 — accepted: cap curvature within 1 px [gadget.pill]
+- geometry: row 11: extra edge in the render at 25 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 11: extra edge in the render at 26 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 11: extra edge in the render at 33 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 11: extra edge in the render at 47 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- geometry: row 11: extra edge in the render at 48 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- geometry: row 11: extra edge in the render at 55 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- geometry: row 11: extra edge in the render at 56 — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- geometry: row 246: edge moved 248→249 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- geometry: row 246: edge moved 249→250 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- geometry: row 246: edge moved 250→251 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- geometry: row 246: edge moved 264→261 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- geometry: row 420: edge missing in the render at 252 — accepted: cap rim thickness (left cap) [popup@appearance-1]
+- geometry: row 420: extra edge in the render at 484 — accepted: cap rim thickness (arrow cap right end) [popup@appearance-1]
+- geometry: column 30: edge moved 6→7 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: edge moved 7→8 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: edge missing in the render at 8 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: extra edge in the render at 3 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 256: extra edge in the render at 242 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- geometry: column 256: extra edge in the render at 275 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- colour: (256,246) #001023 vs #010102, ΔE 10.90 > 2.0 — accepted: rim and dot antialiasing [radio-on@appearance-1]
+- content: 24 px differ in 54,5,4,11 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- content: 23 px differ in 45,5,4,11 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.minimize-active]
+- content: 14 px differ in 23,6,3,10 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.close-active]
+- content: 13 px differ in 33,6,3,10 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.close-active]
+- content: 5 px differ in 49,17,5,1 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.minimize-active]
 
 ## Geometry
 

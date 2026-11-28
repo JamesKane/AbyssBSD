@@ -8,36 +8,60 @@
 
 ## Verdicts
 
-The tool says PASS only with zero failures. A scene whose every remaining
-failure is a recorded part deviation counts as done under REFERENCE-SCREENS §2
-step 5 ("fixed, or written down as deliberate"). That is the second column.
+Recorded part deviations are now **machine-checked acceptances**. Each scene
+recipe has an `accepted` list of tight rectangles, each around one element (a
+knob, a cap, a corner), citing the part record whose deviations accept it. The
+tool accepts a failure only when it lies wholly inside one of them, and says
+PASS, "PASS (with N accepted)", or FAIL for anything unaccepted.
 
-| Scene | Tool | Status | Differing | Masks (beyond window shadow, text, icons) | Deviations (part records) |
+| Scene | Tool verdict | Accepted | Unaccepted | Differing | Acceptances cite |
 |---|---|---|---|---|---|
-| `menu-1` | PASS | **verified** | 0.00 % | traffic lights, pill, title corners | none beyond masks |
-| `power-1` | FAIL | **verified with deviations** | 0.06 % | traffic lights, pill, title corners | slider knobs and end caps (`slider@power-1`, `slider-limit@power-1`); tab pane corner (`tabs`) |
-| `timedate-1` | FAIL | **verified with deviations** | 0.02 % | lights, pill, corners; calendar, clock face, month/year arrows (no part: AppKit views, Phase 5) | Revert button cap rim (`button-regular@shutdownwindow-1`) |
-| `display-1` | FAIL | **verified with deviations** | 0.01 % | lights, pill, corners | tab pane bottom shadow within 2–7 levels (`tabs`) |
-| `keyboard-1` | FAIL | **verified with deviations** | 0.05 % | lights, pill, corners | graduated sliders' knobs, end caps and ticks (`slider-graduated@keyboard-1`, `slider@power-1`); tab pane bottom and corner (`tabs`); focus ring within 3 levels (`textfield-focused@tasks-1`) |
-| `appearance-1` | FAIL | **verified with deviations + 1 open** | 0.08 % | — | lights' gel shading (`gadget.*-active`, `gadget.zoom-disabled`); pill caps (`gadget.pill`); radios (`radio-on@appearance-1`, `radio-off@appearance-1`); **open**: pop-up rim and arrow-cap end within 1–10 levels |
-| `aboutgui` | FAIL | **verified with deviations** | 0.09 % | the Mac OS X logo and wordmark (Apple artwork; Otorongo shows its own mark) | lights' gel shading (`gadget.close-active`, `gadget.zoom-disabled`); More Info cap rim (`button-regular@shutdownwindow-1`) |
-| `openfile` | FAIL | **verified with deviations + 1 open** | 0.10 % | browser column contents (text and icons) | browser arrow 7 vs 9 rows (`browser`, parts-containers); horizontal scroller socket and thumb caps (`scroller-h`); button cap rims, disabled cap (`button-regular@shutdownwindow-1`, `button-disabled@openfile`); **open**: pop-up end caps |
-| `font-1` | FAIL | **verified with deviations** | 0.16 % | list contents | pull-down arrow (`popup-small-pulldown@font-1`); scroller thumb caps (`scroller-v`); utility lights' outer antialiasing (`part-utility-lights`) |
+| `menu-1` | **PASS** | 0 | 0 | 0.00 % | — |
+| `power-1` | **PASS (with 16 accepted)** | 16 | 0 | 0.06 % | `slider@power-1`, `slider-limit@power-1`, `tabs` |
+| `timedate-1` | **PASS (with 4 accepted)** | 4 | 0 | 0.02 % | `button-regular@shutdownwindow-1` |
+| `display-1` | **PASS (with 1 accepted)** | 1 | 0 | 0.01 % | `tabs` |
+| `keyboard-1` | **FAIL** | 25 | 6 | 0.04 % | `slider-graduated@keyboard-1`, `tabs` |
+| `appearance-1` | **FAIL** | 27 | 4 | 0.08 % | `gadget.close-active`, `gadget.minimize-active`, `gadget.pill`, `radio-on@appearance-1`, `popup@appearance-1` |
+| `aboutgui` | **PASS (with 11 accepted)** | 11 | 0 | 0.09 % | `gadget.close-active`, `button-regular@shutdownwindow-1` |
+| `openfile` | **FAIL** | 21 | 1 | 0.10 % | `popup@appearance-1`, `parts-containers` (browser.arrow), `scroller-h`, `scroller-v`, `button-regular@shutdownwindow-1`, `button-disabled@openfile` |
+| `font-1` | **PASS (with 12 accepted)** | 12 | 0 | 0.16 % | `popup-small-pulldown@font-1`, `scroller-v` |
 
 Masked everywhere: the window shadow (the WindowServer draws it, Phase 2),
-text runs (Noto Sans for Lucida Grande; baselines placed from the reference
-and checked on the overlay), and icons and the padlock (own artwork). The
-Preferences scenes from S1 also mask the traffic lights, pill and title-bar
-corners, which carry recorded part deviations. The S2 scenes leave them
-unmasked and list them instead.
+text runs (Noto Sans for Lucida Grande), and icons and the padlock (own
+artwork). Also masked: the Mac OS X logo and wordmark (`aboutgui`); the
+calendar, clock face and month/year arrows (`timedate-1`, no part yet); and,
+in the S1 Preferences scenes, the traffic lights, pill and title corners.
 
-## Open defects
+## Unaccepted: not covered by any part record
 
-None. The pop-up cap defect (formerly here) is now a recorded deviation: the
-side rim's shading is measured from openfile column 150, and the ~1.5–2 px
-thickness of Jaguar's cap rim around the curves remains (popup@appearance-1.md,
-openfile.md, appearance-1.md). Slider ticks are floored to whole pixels with
-`floor()` and match keyboard-1's positions exactly.
+These stay failing on purpose. Each needs a part fix, or a deviation added to
+its part record, before it can be accepted.
+
+1. **`tabpane` bottom line (`keyboard-1`, row y525–526 at x40, 140, 300,
+   311).** Ours is `#959595`, Jaguar's `#a0a0a0` (11 levels). `tabs.md` only
+   accepts the corner ramps and the band edge column, so this is a part fix:
+   the bottom line in `containers.dl`. It shows only on keyboard-1's tall
+   pane.
+2. **Focus ring bottom halo (`keyboard-1`, y269 at x300, 311).** Within 3
+   levels (`d1dee9` vs `d4e0ea`), but `textfield-focused@tasks-1` records no
+   deviation. Either a part fix or a recorded deviation in `controls.dl` /
+   that record.
+3. **Radio, off, mid-row rim (`appearance-1`, row 225 at x249–250 and
+   263–264).** The rim's antialiasing (`d1 b0` vs `c6 b6`). The off record
+   accepts only rows 1 and 13 next to the rim, and the on record's rim
+   deviation is for the selected state.
+4. **Push-button bottom halo (`openfile`, column 150, y356).** One level
+   (`fefefe` vs `ffffff`) under the middle of "Add to Favorites". The button
+   records accept cap rims, not the bottom row.
+
+## Recipe fixes in this pass
+
+- `keyboard-1`: the selected tab's label mask grew one row (y94–110), because
+  the substitute font's descender reached row 110. It is text, not a part
+  difference.
+- The open pop-up cap defect from the previous pass is now covered:
+  `popup@appearance-1.md` records the cap rim thickness (controls fix round),
+  and the caps are accepted in `openfile` and `appearance-1`.
 
 ## Changes in this pass
 

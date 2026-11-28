@@ -2,6 +2,35 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>procedural gel shading; outline exact</string>
+			<key>record</key>
+			<string>gadget.close-active</string>
+			<key>rect</key>
+			<array>
+				<integer>22</integer>
+				<integer>3</integer>
+				<integer>15</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>More Info left cap rim antialiasing</string>
+			<key>record</key>
+			<string>button-regular@shutdownwindow-1</string>
+			<key>rect</key>
+			<array>
+				<integer>107</integer>
+				<integer>280</integer>
+				<integer>6</integer>
+				<integer>20</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#a0a0a0</string>
 	<key>columns</key>

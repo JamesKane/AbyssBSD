@@ -2,6 +2,100 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>knob shadow ΔE 3.3 and soft tip (first slider knob)</string>
+			<key>record</key>
+			<string>slider@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>211</integer>
+				<integer>168</integer>
+				<integer>22</integer>
+				<integer>25</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>track end cap without inner highlight (left)</string>
+			<key>record</key>
+			<string>slider@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>147</integer>
+				<integer>170</integer>
+				<integer>6</integer>
+				<integer>10</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>track end cap without inner highlight (right)</string>
+			<key>record</key>
+			<string>slider@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>488</integer>
+				<integer>170</integer>
+				<integer>7</integer>
+				<integer>10</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>knob shadow and tip (second slider knob)</string>
+			<key>record</key>
+			<string>slider-limit@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>189</integer>
+				<integer>246</integer>
+				<integer>21</integer>
+				<integer>25</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>track end cap (left)</string>
+			<key>record</key>
+			<string>slider-limit@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>147</integer>
+				<integer>248</integer>
+				<integer>6</integer>
+				<integer>10</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>track end cap (right)</string>
+			<key>record</key>
+			<string>slider-limit@power-1</string>
+			<key>rect</key>
+			<array>
+				<integer>488</integer>
+				<integer>248</integer>
+				<integer>7</integer>
+				<integer>10</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>tab pane bottom-right corner ramp within 1-7 levels</string>
+			<key>record</key>
+			<string>tabs</string>
+			<key>rect</key>
+			<array>
+				<integer>586</integer>
+				<integer>384</integer>
+				<integer>8</integer>
+				<integer>8</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>
 	<key>columns</key>

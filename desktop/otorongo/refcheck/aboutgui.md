@@ -1,23 +1,28 @@
 # refcheck: aboutgui
 
-- Verdict: **FAIL**
+- Verdict: **PASS with accepted deviations**
 - Date: 2026-11-28
 - Reference: `aboutgui`
-- Render: git `ff52b4e+dirty`
+- Render: git `f05de9e+dirty`
 - Size: 315×360
 - Differing pixels: 0.09 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
 
-## Failures
+## Accepted differences
 
-- geometry: row 11: extra edges in the render at [25, 26, 33]
-- geometry: row 289: edges missing in the render at [109]
-- geometry: column 30: edges moved (6→7, 7→8)
-- geometry: column 30: edges missing in the render at [8]
-- geometry: column 30: extra edges in the render at [3]
-- colour: (110,289) #d3d3d3 vs #cccccc, ΔE 2.16 > 2.0
-- content: 14 px differ in 23,6,3,10 (extra or missing)
-- content: 13 px differ in 33,6,3,10 (extra or missing)
+Each lies inside a region the recipe accepts, citing the record whose deviations accept it.
+
+- geometry: row 11: extra edge in the render at 25 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 11: extra edge in the render at 26 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 11: extra edge in the render at 33 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: row 289: edge missing in the render at 109 — accepted: More Info left cap rim antialiasing [button-regular@shutdownwindow-1]
+- geometry: column 30: edge moved 6→7 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: edge moved 7→8 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: edge missing in the render at 8 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- geometry: column 30: extra edge in the render at 3 — accepted: procedural gel shading; outline exact [gadget.close-active]
+- colour: (110,289) #d3d3d3 vs #cccccc, ΔE 2.16 > 2.0 — accepted: More Info left cap rim antialiasing [button-regular@shutdownwindow-1]
+- content: 14 px differ in 23,6,3,10 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.close-active]
+- content: 13 px differ in 33,6,3,10 (extra or missing) — accepted: procedural gel shading; outline exact [gadget.close-active]
 
 ## Geometry
 

@@ -2,6 +2,100 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>procedural gel shading; outline exact</string>
+			<key>record</key>
+			<string>gadget.close-active</string>
+			<key>rect</key>
+			<array>
+				<integer>22</integer>
+				<integer>3</integer>
+				<integer>15</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>procedural gel shading; outline exact</string>
+			<key>record</key>
+			<string>gadget.minimize-active</string>
+			<key>rect</key>
+			<array>
+				<integer>44</integer>
+				<integer>3</integer>
+				<integer>15</integer>
+				<integer>15</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap curvature within 1 px</string>
+			<key>record</key>
+			<string>gadget.pill</string>
+			<key>rect</key>
+			<array>
+				<integer>579</integer>
+				<integer>5</integer>
+				<integer>23</integer>
+				<integer>12</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>rim and dot antialiasing</string>
+			<key>record</key>
+			<string>radio-on@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>247</integer>
+				<integer>238</integer>
+				<integer>18</integer>
+				<integer>17</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>rim and dot antialiasing</string>
+			<key>record</key>
+			<string>radio-on@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>247</integer>
+				<integer>271</integer>
+				<integer>18</integer>
+				<integer>17</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap rim thickness (left cap)</string>
+			<key>record</key>
+			<string>popup@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>250</integer>
+				<integer>411</integer>
+				<integer>6</integer>
+				<integer>23</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>cap rim thickness (arrow cap right end)</string>
+			<key>record</key>
+			<string>popup@appearance-1</string>
+			<key>rect</key>
+			<array>
+				<integer>480</integer>
+				<integer>411</integer>
+				<integer>7</integer>
+				<integer>23</integer>
+			</array>
+		</dict>
+	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>
 	<key>columns</key>
