@@ -10,6 +10,7 @@ let package = Package(
     name: "otorongo-integration",
     dependencies: [
         .package(path: "../otorongo-appkit"),
+        .package(path: "../otorongo-ipc"),
     ],
     targets: [
         // An AppKit app the tests run: one window with a view that reports
@@ -18,6 +19,9 @@ let package = Package(
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
-        .testTarget(name: "IntegrationTests", dependencies: ["IntegrationApp"]),
+        // OtoIPC: the tests' stand-in menu bar talks MenuWire to the apps.
+        .testTarget(name: "IntegrationTests", dependencies: [
+            "IntegrationApp", .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
     ]
 )

@@ -149,7 +149,7 @@ public protocol NSTextFieldDelegate: NSControlTextEditingDelegate {}
 #endif
 @Responder
 @MainActor
-open class NSTextField: NSControl {
+open class NSTextField: NSControl, NSMenuItemValidation {
     open override class var cellClass: AnyClass? { NSTextFieldCell.self }
 
     var textCell: NSTextFieldCell? { cell as? NSTextFieldCell }
@@ -427,6 +427,23 @@ open class NSTextField: NSControl {
         guard let e = editor, isEditable, !e.model.selection.isEmpty else { return }
         e.model.insert("", kind: .deleting)
         edited()
+    }
+
+    /// The Edit menu's items, as Cocoa's field editor enables them: Cut and
+    /// Copy only with a selection (and never in a secure field), Delete with
+    /// a selection in an editable field, Paste with text on the clipboard,
+    /// Select All with any text.
+    open func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        let selected = editor.map { !$0.model.selection.isEmpty } ?? false
+        let secure = self is NSSecureTextField
+        switch menuItem.action?.name {
+        case "copy:": return selected && !secure
+        case "cut:": return selected && isEditable && !secure
+        case "delete:": return selected && isEditable
+        case "paste:": return isEditable && editor != nil && _TextClipboard.string != nil
+        case "selectAll:": return !stringValue.isEmpty
+        default: return true
+        }
     }
 
     // MARK: Mouse

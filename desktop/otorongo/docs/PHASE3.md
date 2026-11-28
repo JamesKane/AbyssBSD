@@ -735,6 +735,50 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
 - Built only against `import AppKit`'s public API, with no `@_spi`.
 - The two-SDK checklist (`samples/TWO-SDK.md`): build on a Mac with the
   documented shim, the steps to run, and what must match.
+- **Done 2026-11-28 (Otorongo half; the Mac half waits for the owner).**
+  `Packages/otorongo-samples` holds `CurrencyConverter`: `main.swift`,
+  `AppDelegate.swift` (the window and menus in code, no nib) and
+  `Converter.swift`, all `import AppKit` only. The window is titled,
+  closable and miniaturizable but **not resizable** (the form has one
+  sensible size), so its zoom light is grey. The result is also written to
+  standard output (`converted 230.00`), which is how the integration tests
+  read it; on a Mac it goes to the console.
+  - **The Mac build:** the manifest is the only place that differs. On
+    macOS it depends on `samples/otorongo-actions` (the no-op `@Responder`
+    macro, moved there from `action-probe`, which now uses it too);
+    elsewhere on Otorongo's AppKit. Sources with actions say
+    `#if canImport(OtorongoActions) import OtorongoActions #endif`.
+    `samples/make-mac-app.sh` wraps the Mac build in `CurrencyConverter.app`,
+    because macOS gives an unbundled executable no menu bar.
+  - **The API list** in `samples/TWO-SDK.md` names each class and method
+    with its Jaguar Objective-C spelling; the owner confirms availability
+    in Xcode's Quick Help on the Mac run. One later spelling is flagged:
+    `NSApplicationDelegate` is a formal protocol only since 10.6 (an
+    informal one in Jaguar).
+  - **AppKit additions** the sample needed: `NSApplication.hide(_:)`,
+    `unhide(_:)`, `isHidden` (windows ordered out and back, since a
+    Wayland client can't hide an app; the Dock's unhide is Phase 4),
+    `orderFrontStandardAboutPanel(_:)` (name, version and copyright from
+    Info.plist; unverified, REFERENCE-SCREENS §5), and `NSTextField`'s
+    `validateMenuItem(_:)` (Cut and Copy need a selection, never in a
+    secure field; Paste needs clipboard text; Select All needs text).
+    `SampleSupportTests` cover them.
+  - **Tests:** `CurrencyConverterTests` (the arithmetic and the menus, no
+    window) and `otorongo-integration`'s `SampleTests`, each 0.46–0.56 s:
+    typing and Return convert (exit criterion 2); ⌘A ⌘C, Tab, ⌘V, Return
+    in the fields; and exit criterion 6: `oto-shellwatch` (a new
+    WindowServer test client, a stand-in for the menu bar) binds
+    `otorongo_shell_v1` on a privileged connection the test makes and hands
+    it as standard input, and reads the app's MenuWire address from
+    `focused`; the test then describes the menus, sees Copy and Select All
+    disabled in an empty field, Select All enabled after typing, Copy
+    enabled after activating Select All over MenuWire, and ends the app
+    with Quit. The session's MenuWire runs on the runtime-directory
+    fallback (no `bootstrapd` in the test session).
+  - **Seen:** a capture of the sample after `0.92` × `250`: the Aqua frame
+    with a grey zoom light, the pinstriped content, the three fields with
+    `230.00`, the separator and the blue default Convert button, and the
+    rate field selected again with its focus ring.
 
 ### P3.10 Live reference checks of AppKit windows
 

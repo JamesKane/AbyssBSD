@@ -22,3 +22,6 @@ Package.resolved.bak
 
 # Python bytecode from tools
 __pycache__/
+
+# Mac app bundles made by samples/make-mac-app.sh
+/build/

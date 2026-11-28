@@ -56,6 +56,8 @@ let package = Package(
         .executableTarget(name: "oto-vpointer", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
         .executableTarget(name: "oto-vkeyboard", dependencies: ["COtoTestProtocols", "CWaylandClient", "CXkb"]),
         .executableTarget(name: "oto-lockclient", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
+        // A stand-in for the menu bar: prints otorongo_shell_v1 `focused` events (PHASE3 exit 6).
+        .executableTarget(name: "oto-shellwatch", dependencies: ["CWaylandTestClient", "CWlroots"]),
         // A screen made by the real WindowServer, for refcheck's live scenes
         // (P2.12): the server and the test client in one process.
         .executableTarget(name: "oto-livescene", dependencies: [
