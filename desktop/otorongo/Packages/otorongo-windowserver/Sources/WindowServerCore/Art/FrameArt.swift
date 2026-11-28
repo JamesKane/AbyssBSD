@@ -13,6 +13,7 @@
 
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import Appearance
+@_spi(Otorongo) import OtoText
 
 @_spi(Otorongo)
 public enum FrameArt {
@@ -81,13 +82,47 @@ public enum FrameArt {
             try Appearance.drawPart(b.part, state: PartState(lightState(b, key)),
                                     in: Art.flipped(b.box, height: h), context: c)
         }
-        try Appearance.drawPart("window.title", state: PartState(label: key.title, parameters: ["x": Double(w / 2)]),
+        let title = titleLayout(key.title, width: w)
+        guard !title.text.isEmpty else { return }
+        try Appearance.drawPart("window.title", state: PartState(label: title.text, parameters: ["x": Double(title.centerX)]),
                                 in: Art.flipped(FrameMetrics.titleBar(width: w), height: h), context: c)
     }
 
-    /// The state a light is drawn in. Note: the Aqua theme's gadget lists
-    /// don't draw `hover` or `pressed` yet (no gallery reference shows the
-    /// symbols); the states are passed so the art follows when they do.
+    /// Where the title goes, as Jaguar placed it: centred on the title bar,
+    /// unless that would run into the lights, then moved right of them; if it
+    /// still doesn't fit before the right margin, cut with an ellipsis.
+    package static func titleLayout(_ title: String, width w: CGFloat) -> (text: String, centerX: CGFloat) {
+        let left = Button.zoom.box.maxX + titleGap, right = w - titleGap
+        guard right > left else { return ("", w / 2) }
+        let room = right - left
+        var text = title
+        var width = titleWidth(text)
+        if width > room {
+            // Drop characters from the end until the rest and "…" fit.
+            var chars = Array(title)
+            repeat {
+                chars.removeLast()
+                text = String(chars).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+                width = titleWidth(text)
+            } while width > room && !chars.isEmpty
+            if width > room { return ("", w / 2) }
+        }
+        let centred = w / 2
+        let x = centred - width / 2 >= left ? centred : left + width / 2
+        return (text, x)
+    }
+
+    /// The space Jaguar keeps between the lights and the title, and at the
+    /// right end of the bar.
+    static let titleGap: CGFloat = 8
+
+    static func titleWidth(_ s: String) -> CGFloat {
+        let size = CGFloat(Appearance.theme.metric("chrome.titleSize") ?? 13)
+        return Shaper.shape(s, size: size, fonts: Appearance.fonts(.chrome)).width
+    }
+
+    /// The state a light is drawn in (the gadget lists draw `hover` and
+    /// `pressed` with Jaguar's symbols; refcheck/gadget-lights-hover.md).
     static func lightState(_ b: Button, _ key: Key) -> DrawState {
         guard key.active else { return .inactive }
         switch key.lights {

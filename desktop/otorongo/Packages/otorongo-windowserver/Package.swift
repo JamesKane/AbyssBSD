@@ -15,6 +15,7 @@ let package = Package(
         .package(path: "../otorongo-platform"),
         .package(path: "../otorongo-ipc"),
         .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-text"),
         .package(path: "../otorongo-appearance"),
     ],
     targets: [
@@ -35,6 +36,7 @@ let package = Package(
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
         ]),
         .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"]),

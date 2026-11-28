@@ -687,8 +687,10 @@ did, cut to the frames needed to prove the claim.
     the active and inactive lights.
   - **Found:** a narrow window's centred title runs over the lights
     (`FrameArt` centres it on the whole bar). Jaguar moves it right of
-    the lights and truncates it; that needs a text measure in `FrameArt`,
-    left for P2.9's follow-up.
+    the lights and truncates it. **Fixed:** `FrameArt.titleLayout`
+    measures the title with the shaper, keeps it centred when it clears
+    the lights, otherwise moves it right of them (8 pt gap), and cuts it
+    with an ellipsis before the right margin; `TitleLayoutTests`.
   - The running session's capture (screencopy on the privileged socket)
     waits for P2.8.
 

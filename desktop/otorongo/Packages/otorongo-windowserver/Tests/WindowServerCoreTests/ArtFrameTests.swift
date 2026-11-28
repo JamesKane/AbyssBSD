@@ -19,7 +19,8 @@ private func byHand(width w: CGFloat, title: String, active: Bool, light: DrawSt
         try Appearance.drawPart(part, state: PartState(active ? light : .inactive),
                                 in: CGRect(x: x, y: 23 - 3 - 15, width: 15, height: 15), context: c)
     }
-    try Appearance.drawPart("window.title", state: PartState(label: title, parameters: ["x": Double(w / 2)]),
+    let placed = FrameArt.titleLayout(title, width: w)
+    try Appearance.drawPart("window.title", state: PartState(label: placed.text, parameters: ["x": Double(placed.centerX)]),
                             in: CGRect(x: 0, y: 0, width: w, height: 23), context: c)
     let img = c.makeImage()!
     return ArtBitmap(width: img.width, height: img.height, stride: img.bytesPerRow, bytes: [UInt8](img.dataProvider!.data!))
@@ -108,5 +109,34 @@ private func byHand(width w: CGFloat, title: String, active: Bool, light: DrawSt
             _ = cache.get(K(kind: .menu, scale: 1)) { ShadowArt.slices($0.kind, scale: $0.scale) }
         }
         #expect(cache.renders == 2)
+    }
+}
+
+/// Jaguar's title placement: centred, moved right of the lights when it
+/// would run into them, cut with an ellipsis when it can't fit at all.
+@Suite struct TitleLayoutTests {
+    let lightsEnd: CGFloat = 67 + 8
+
+    @Test func aShortTitleInAWideWindowIsCentred() {
+        let t = FrameArt.titleLayout("Untitled", width: 600)
+        #expect(t.text == "Untitled" && t.centerX == 300)
+    }
+
+    @Test func aTitleThatWouldMeetTheLightsMovesRightOfThem() {
+        let t = FrameArt.titleLayout("A Rather Long Document Name", width: 300)
+        #expect(t.text == "A Rather Long Document Name")
+                let half = t.centerX - lightsEnd
+        #expect(t.centerX > 150 && half > 0 && t.centerX + half <= 300 - 8 + 0.5)
+    }
+
+    @Test func aTitleThatCannotFitIsCutWithAnEllipsis() {
+        let t = FrameArt.titleLayout("A Very Long Title That Will Never Fit In Here", width: 160)
+        #expect(t.text.hasSuffix("\u{2026}"))
+        #expect(t.text.count < 46)
+        #expect(t.centerX - lightsEnd >= 0)
+    }
+
+    @Test func noRoomMeansNoTitle() {
+        #expect(FrameArt.titleLayout("Anything", width: 80).text.isEmpty)
     }
 }
