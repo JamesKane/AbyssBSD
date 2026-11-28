@@ -8,6 +8,14 @@
 //
 //   oto-livescene --width W --height H --out FILE.png [--desktop #rrggbb]
 //                 [--window x,y,w,h,#rrggbb,title ...] [--active N]
+//                 [--app PATH [--scene NAME]]
+//
+// With `--app`, the windows are an AppKit app's own (PHASE3 P3.10): the app
+// at PATH is started against this WindowServer with `--scene NAME`, and each
+// `--window` names one of its windows by title (the colour is ignored). The
+// app draws its own Aqua frame; this places it through remembered places
+// (its app id is the executable's name), makes one active, waits until the
+// app stops drawing, and captures.
 //
 // A window is its frame in the canvas: (x, y) is the title bar's top left,
 // w × h the frame with the title bar. `--active` is a window's index (the
@@ -27,8 +35,13 @@ import Glibc
 @_spi(Otorongo) import Appearance
 #endif
 
+/// The AppKit app's pid once started (`--app`): `exit` runs no `defer`, so a
+/// failure ends the app here rather than leave it behind.
+nonisolated(unsafe) var appPID: pid_t = 0
+
 func fail(_ s: String) -> Never {
     FileHandle.standardError.write(Data("oto-livescene: \(s)\n".utf8))
+    if appPID > 0 { kill(appPID, SIGKILL) }
     exit(2)
 }
 
@@ -36,6 +49,7 @@ func usage() -> Never {
     print("""
         usage: oto-livescene --width W --height H --out FILE.png [--desktop #rrggbb]
                              [--window x,y,w,h,#rrggbb,title ...] [--active N]
+                             [--app PATH [--scene NAME]]
         """)
     exit(0)
 }
@@ -49,7 +63,7 @@ func rgb(_ s: Substring) -> (UInt8, UInt8, UInt8)? {
     return (UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF))
 }
 
-var width: Int32 = 0, height: Int32 = 0, out: String?, active: Int?
+var width: Int32 = 0, height: Int32 = 0, out: String?, active: Int?, appPath: String?, scene: String?
 var desktop: (UInt8, UInt8, UInt8) = (255, 255, 255)
 var windows: [Window] = []
 var argv = CommandLine.arguments.dropFirst()
@@ -61,6 +75,8 @@ while let flag = argv.popFirst() {
     case "--height": height = Int32(v) ?? 0
     case "--out": out = v
     case "--active": guard let n = Int(v), n >= 0 else { fail("bad --active \(v)") }; active = n
+    case "--app": appPath = v
+    case "--scene": scene = v
     case "--desktop": guard let c = rgb(Substring(v)) else { fail("bad --desktop \(v)") }; desktop = c
     case "--window":
         // The title is last and may hold commas.
@@ -79,7 +95,9 @@ let top = Compositor.menuBarHeight
 let app = "org.otorongo.livescene"
 let places = MemoryPlaces()
 for (i, w) in windows.enumerated() {
-    guard let key = WindowPlaces.key(appID: "\(app).\(i)", title: w.title) else { fail("window \(i) has no key") }
+    // An AppKit app's windows all carry its id (the executable's name).
+    let id = appPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "\(app).\(i)"
+    guard let key = WindowPlaces.key(appID: id, title: w.title) else { fail("window \(i) has no key") }
     places.remember(WindowPlace(x: w.x, y: w.y + top), forKey: key)
 }
 
@@ -90,7 +108,10 @@ defer { unlink(dir + "/w"); unlink(dir + "/w.lock"); rmdir(dir) }
 
 let server: Server
 do {
-    server = try Server(.headless(sizes: [.init(width, height + top)], refreshMilliHz: 1_000_000),
+    // A margin below the canvas, cropped away like the menu bar: the
+    // WindowServer fits a window so its shadow stays on screen, and some
+    // references cut the shadow off (font-1 shows 10 of its 23 rows).
+    server = try Server(.headless(sizes: [.init(width, height + top + 32)], refreshMilliHz: 1_000_000),
                         socket: dir + "/w", places: places)
 } catch {
     fail("\(error)")
@@ -100,23 +121,64 @@ for o in server.outputs {
 }
 server.seat.setCursor(.hidden)
 
-guard let client = tc_connect(dir + "/w") else { fail("cannot connect to the WindowServer") }
-defer { tc_disconnect(client) }
+// The test client, or an AppKit app started against this server.
+let client: OpaquePointer? = appPath == nil ? tc_connect(dir + "/w") : nil
+if appPath == nil && client == nil { fail("cannot connect to the WindowServer") }
+defer { if let client { tc_disconnect(client) } }
+var appProcess: Process?
+defer { if let p = appProcess, p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() } }
 
 /// Client and server in turn, until `done` or `frames` frames.
 @MainActor @discardableResult
 func spin(_ frames: Int = 200, until done: () -> Bool = { false }) -> Bool {
     for _ in 0..<frames {
-        _ = tc_pump(client)
+        if let client { _ = tc_pump(client) }
         server.frame()
-        _ = tc_pump(client)
+        if let client { _ = tc_pump(client) }
         if done() { return true }
     }
     return false
 }
 
-guard spin(until: { tc_has_global(client, "xdg_wm_base") }) else { fail("no xdg_wm_base") }
+/// Frames until the app has committed nothing new for `quiet` frames in a
+/// row (it has finished drawing), at most `limit`.
+@MainActor func settle(quiet: Int = 40, limit: Int = 4000) {
+    var last = server.compositor.clientCommits, still = 0
+    for _ in 0..<limit {
+        server.frame()
+        let now = server.compositor.clientCommits
+        still = now == last ? still + 1 : 0
+        last = now
+        if still >= quiet { return }
+    }
+}
+
 var toplevels: [Toplevel] = []
+if let appPath {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: appPath)
+    p.arguments = scene.map { ["--scene", $0] } ?? []
+    var env = ProcessInfo.processInfo.environment
+    env["WAYLAND_DISPLAY"] = dir + "/w"
+    env["XDG_RUNTIME_DIR"] = dir
+    env["OTO_RUNTIME_DIR"] = dir
+    env["OTO_APPKIT_BACKEND"] = "wayland"
+    p.environment = env
+    do { try p.run() } catch { fail("cannot start \(appPath): \(error)") }
+    appProcess = p
+    appPID = p.processIdentifier
+    for (i, w) in windows.enumerated() {
+        var found: Toplevel?
+        guard spin(4000, until: {
+            found = server.compositor.toplevels.first { $0.mapped && $0.title == w.title }
+            return found != nil
+        }), let t = found else { fail("the app's window \"\(w.title)\" (\(i)) never mapped") }
+        toplevels.append(t)
+    }
+    if let a = active ?? (toplevels.isEmpty ? nil : toplevels.count - 1) { server.seat.focus(toplevels[a]) }
+    settle()
+} else {
+guard spin(until: { tc_has_global(client, "xdg_wm_base") }) else { fail("no xdg_wm_base") }
 for (i, w) in windows.enumerated() {
     let content = w.h - Int32(FrameMetrics.titleBarHeight)
     guard tc_window_create(client, w.w, content, w.title, "\(app).\(i)", TC_DECORATION_SERVER, w.argb) != nil else {
@@ -132,6 +194,7 @@ for (i, w) in windows.enumerated() {
 }
 if let a = active ?? (toplevels.isEmpty ? nil : toplevels.count - 1) { server.seat.focus(toplevels[a]) }
 spin(8)
+}
 
 for (i, t) in toplevels.enumerated() {
     let r = t.windowRect, w = windows[i]

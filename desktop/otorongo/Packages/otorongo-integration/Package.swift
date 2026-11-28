@@ -10,6 +10,8 @@ let package = Package(
     name: "otorongo-integration",
     dependencies: [
         .package(path: "../otorongo-appkit"),
+        .package(path: "../otorongo-appearance"),
+        .package(path: "../otorongo-coregraphics"),
     ],
     targets: [
         // An AppKit app the tests run: one window with a view that reports
@@ -18,6 +20,16 @@ let package = Package(
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
-        .testTarget(name: "IntegrationTests", dependencies: ["IntegrationApp"]),
+        // Real AppKit windows for the live reference checks (PHASE3 P3.10),
+        // placed and captured by the WindowServer's `oto-livescene --app`.
+        .executableTarget(name: "RefCheckApp", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "IntegrationTests", dependencies: [
+            "IntegrationApp", "RefCheckApp",
+            // To read `oto-livescene`'s PNG captures.
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )
