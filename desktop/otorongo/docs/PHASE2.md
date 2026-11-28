@@ -441,6 +441,10 @@ with the event loop serviced in the metronome's wait. Plan from the code.
     (`distribution/policies.json`, `Preferences` with `Status: default`, in
     Firefox's install directory), packaged with the session (FOREIGN-APPS,
     Phase 7). Until then, exit criterion 2 runs Firefox with that pref.
+  - **Focus on map (checked in Phase 3):** a newly mapped window is
+    focused, raised and given the keyboard at once, as Jaguar made a new
+    window key; one mapped hidden or under the session lock is not.
+    `aNewWindowHasTheKeyboardAtOnceExceptUnderTheLock` pins it.
   - **Deferred:** grouping by `xdg_activation` token (P2.8, with the
     shell's app list); minimise to the Dock (Phase 4); surface outputs for
     popups; a scene for an output whose name is new mirrors everything,
@@ -680,6 +684,13 @@ did, cut to the frames needed to prove the claim.
   live scenes pass unmasked (P2.12). The inactive and menu shadows take the
   REFERENCE-SCREENS §5 route (`refcheck/window-shadow-inactive.md`): no
   reference shows an inactive window over a plain background.
+- **Menu shadow, 2026-11-28 (Phase 3):** every `xdg_popup` now has the
+  menu shadow under it: nine nodes in the popups band, added before the
+  popup's surface so they lie beneath it, laid out around the popup's window
+  geometry on each commit (allocation-free, `ShadowLayout`). The shadow
+  takes no clicks. `aPopupPaintsAboveItsWindow` checks it in the
+  WindowServer's tests, and `anOpenMenuHasTheMenuShadow` on an AppKit menu
+  in the integration package.
 
 ### P2.11 Pointer
 

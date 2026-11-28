@@ -238,6 +238,25 @@ extension Wlroots {
 }
 
 @Suite struct SessionLockTests {
+    /// Jaguar made a new window key at once: it has the keyboard with no
+    /// click. Under the lock a new window takes nothing.
+    @Test func aNewWindowHasTheKeyboardAtOnceExceptUnderTheLock() throws {
+        let h = try Harness(privileged: true)
+        let c = try h.connect()
+        _ = h.keyboard
+        let (w, t) = try h.window(c, title: "New")
+        #expect(h.seat.focused === t)
+        #expect(h.spin { tc_keyboard_focus_is(c, w) && tc_window_activated(w) })
+
+        let locker = try h.connectPrivileged()
+        #expect(tc_lock(locker))
+        let surface = try #require(tc_lock_surface(locker, grey))
+        #expect(h.spin { tc_locked(locker) == 1 })
+        let (_, late) = try h.window(c, title: "Under the lock")
+        #expect(h.seat.focused === t && h.seat.focused !== late)
+        #expect(h.spin { tc_keyboard_focus_is(locker, surface) })
+    }
+
     @Test func theLockHidesEverythingAndHoldsTheKeyboard() throws {
         let h = try Harness(privileged: true)
         let locker = try h.connectPrivileged()

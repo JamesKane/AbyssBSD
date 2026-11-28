@@ -72,9 +72,7 @@ import Foundation
     @Test func typedKeysReachTheFirstResponder() throws {
         guard let s = try session() else { return }
         _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
-        // A click gives the window the keyboard (the WindowServer focuses on
-        // click, PHASE2 P2.5).
-        try s.pointer(["m \(ox + 150) \(oy + 120)", "p", "r"])
+        // A new window has the keyboard at once, as in Jaguar: no click.
         try s.type("abc")
         _ = s.line("key c")
         #expect(s.appLines.filter { $0.hasPrefix("key ") } == ["key a", "key b", "key c"], "app said: \(s.appLines)")
@@ -100,6 +98,44 @@ import Foundation
         let beta = m.y + 4 + 19 + 9
         try s.pointer(["m \(m.x + 40) \(beta)", "m \(m.x + 41) \(beta)", "p", "r"])
         #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
+    /// An NSPopUpButton opens its menu as a popup on a press, and a click
+    /// on a row selects it and sends the button's action.
+    @Test func aPopUpButtonChoosesByClick() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        // The button: 160…280 across, 27…50 down from the content's top-left,
+        // which is 23 points (the title bar) below the window's.
+        try s.pointer(["m \(ox + 200) \(oy + 23 + 38)", "p", "r"])
+        let l = try #require(s.line("popup menu at "), "no menu: \(s.appLines)")
+        let p = l.split(separator: " ").compactMap { Int($0) }
+        try #require(p.count == 2)
+        // Yen is the third row: padding 4, rows 19 points high.
+        let yen = oy + p[1] + 4 + 2 * 19 + 9
+        try s.pointer(["m \(ox + p[0] + 40) \(yen)", "m \(ox + p[0] + 41) \(yen)", "p", "r"])
+        #expect(s.line("popup Y") == "popup Yen", "app said: \(s.appLines)")
+    }
+
+    /// An open menu lies over Jaguar's menu shadow, drawn by the
+    /// WindowServer (PHASE2 P2.10): just below its last row the window's
+    /// white is darkened, well below it is not.
+    @Test func anOpenMenuHasTheMenuShadow() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        let m = try #require(try openMenu(s), "no menu: \(s.appLines)")
+        let cap = try s.capture()
+        // OTO_MENU_CAPTURE=<file.ppm> keeps the capture, to look at.
+        if let out = ProcessInfo.processInfo.environment["OTO_MENU_CAPTURE"] {
+            var ppm = Array("P6\n\(cap.width) \(cap.height)\n255\n".utf8)
+            ppm += cap.rgb
+            FileManager.default.createFile(atPath: out, contents: Data(ppm))
+        }
+        // Three rows of 19 points and 4 of padding above and below.
+        let bottom = m.y + 4 + 3 * 19 + 4
+        let under = cap.pixel(m.x + 40, bottom + 2), clear = cap.pixel(m.x + 40, bottom + 20)
+        #expect(clear.r > 0xF0 && clear.g > 0xF0, "the window's white well below: \(clear)")
+        #expect(under.r < clear.r - 8, "the shadow just below the menu: \(under) against \(clear)")
     }
 
     @Test func theKeyboardChoosesInAMenu() throws {

@@ -838,15 +838,36 @@ package final class Compositor {
     func place(_ p: PopupSurface) {
         guard p.mapped, let n = p.node, let o = p.origin else { return }
         stage.move(n, x: o.x, y: o.y)
+        // Jaguar's menu shadow, laid out around the popup's window (P2.10).
+        let pieces = art.shadow(.menu, scale: scale)
+        let at = ArtTextures.shadowLayout(.menu, window: p.windowRect(origin: o))
+        for (i, sn) in p.shadowNodes.enumerated() {
+            if i < 9, let r = at?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
+                stage.frame(sn, x: r.x, y: r.y, width: r.width, height: r.height)
+                stage.setVisible(sn, true)
+            } else {
+                stage.setVisible(sn, false)
+            }
+        }
     }
 
     func popupMapped(_ p: PopupSurface) {
         popupsMapped += 1
         guard p.node == nil, let o = p.origin else { return }
+        // The shadow first, so it lies under the popup in its band.
+        let pieces = art.shadow(.menu, scale: scale)
+        p.shadowNodes = pieces.textures.map { tex in
+            let n = stage.add(tex.map { .texture($0) } ?? .fill(wlr_render_color()), band: .popups, x: 0, y: 0)
+            stage.setVisible(n, false)
+            return n
+        }
         p.node = stage.add(.surface(p.surface), band: .popups, x: o.x, y: o.y)
+        place(p)
     }
 
     func popupUnmapped(_ p: PopupSurface) {
+        for n in p.shadowNodes { stage.remove(n) }
+        p.shadowNodes = []
         if let n = p.node { stage.remove(n) }
         p.node = nil
     }

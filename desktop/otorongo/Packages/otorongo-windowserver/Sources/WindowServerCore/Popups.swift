@@ -27,6 +27,8 @@ package final class PopupSurface {
     package let surface: UnsafeMutablePointer<wlr_surface>
     package internal(set) var mapped = false
     var node: StageNode?
+    /// The nine pieces of its menu shadow, below the popup in the band.
+    var shadowNodes: [StageNode] = []
     private unowned let compositor: Compositor
     private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
 
@@ -69,6 +71,14 @@ package final class PopupSurface {
     }
 
     deinit { teardown() }
+
+    /// The popup's window (its geometry, or the whole surface) in layout
+    /// points, given its surface origin.
+    func windowRect(origin o: (x: Int32, y: Int32)) -> Rect {
+        let g = popup.pointee.base.pointee.current.geometry
+        if g.width > 0 && g.height > 0 { return Rect(x: o.x + g.x, y: o.y + g.y, width: g.width, height: g.height) }
+        return Rect(x: o.x, y: o.y, width: surface.pointee.current.width, height: surface.pointee.current.height)
+    }
 
     /// The parent's surface origin and window-geometry offset, whoever the
     /// parent is: a toplevel or another popup.

@@ -297,6 +297,15 @@ extension Wlroots {
         if case .surface(_, _, _, .popup)? = h.seat.target(at: Double(o.x + 10), Double(o.y + 10)) {} else {
             Issue.record("the popup is not the pointer's target")
         }
+        // Jaguar's menu shadow lies under the popup: just below it the window
+        // is darkened; well away it is not; the shadow takes no clicks.
+        let below = px(o.x + 30, o.y + 40 + 2)
+        #expect(below.0 < 250 && below.1 == 0 && below.2 == 0, "\(below)")
+        #expect(px(o.x + 30, o.y + 40 + 30) == (255, 0, 0))
+        #expect(p.shadowNodes.count == 9)
+        if case .surface(_, _, _, .popup)? = h.seat.target(at: Double(o.x + 30), Double(o.y + 40 + 2)) {
+            Issue.record("the shadow took the pointer")
+        }
     }
 
     @Test func frameCallbacksKeepAClientDrawing() throws {
