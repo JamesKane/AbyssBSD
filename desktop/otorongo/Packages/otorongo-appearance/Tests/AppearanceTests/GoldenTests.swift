@@ -35,29 +35,41 @@ struct Golden: Decodable, Sendable, CustomStringConvertible {
 
 private let goldensDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Goldens")
 
+private func goldenFiles() -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: goldensDir.path)) ?? []).filter { $0.hasSuffix(".plist") }.sorted()
+}
+
+private func goldens(in f: String) throws -> [Golden] {
+    let data = try Data(contentsOf: goldensDir.appendingPathComponent(f))
+    var list = try PropertyListDecoder().decode([Golden].self, from: data)
+    for i in list.indices { list[i].group = String(f.dropLast(6)) }
+    return list
+}
+
+/// The goldens of every group that decodes. A group that does not is
+/// reported by `everyGoldenListDecodes`, so it cannot pass by running nothing.
 private func allGoldens() -> [Golden] {
-    let files = (try? FileManager.default.contentsOfDirectory(atPath: goldensDir.path))?.filter { $0.hasSuffix(".plist") }.sorted() ?? []
-    var out: [Golden] = []
-    for f in files {
-        guard let data = try? Data(contentsOf: goldensDir.appendingPathComponent(f)),
-              var list = try? PropertyListDecoder().decode([Golden].self, from: data) else { continue }
-        for i in list.indices { list[i].group = String(f.dropLast(6)) }
-        out += list
-    }
-    return out
+    goldenFiles().flatMap { (try? goldens(in: $0)) ?? [] }
 }
 
 func render(_ g: Golden) throws -> CGImage {
-    let c = CGContext(data: nil, width: g.width, height: g.height, bitsPerComponent: 8, bytesPerRow: 0,
-                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-    try Appearance.drawPart(g.part, state: PartState(Set(g.state ?? []), size: ControlSize(rawValue: g.size ?? "regular") ?? .regular,
+    let c = bitmapContext(g.width, g.height)
+    let size = try #require(ControlSize(rawValue: g.size ?? "regular"), "\(g): size \(g.size ?? "")")
+    try Appearance.drawPart(g.part, state: PartState(try DrawState(names: g.state ?? []), size: size,
                                                      label: g.label ?? "", parameters: g.parameters ?? [:]),
                             in: CGRect(x: 0, y: 0, width: g.width, height: g.height), context: c)
     return c.makeImage()!
 }
 
 @Suite struct GoldenTests {
+    @Test func everyGoldenListDecodes() throws {
+        let files = goldenFiles()
+        #expect(!files.isEmpty, "no golden lists in \(goldensDir.path)")
+        for f in files {
+            #expect(try !goldens(in: f).isEmpty, "\(f) lists no goldens")
+        }
+    }
+
     @Test(arguments: allGoldens())
     func partMatchesItsGolden(_ g: Golden) throws {
         let img = try render(g)

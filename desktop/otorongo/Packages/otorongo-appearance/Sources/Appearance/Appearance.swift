@@ -23,7 +23,7 @@ public enum ControlSize: String, Sendable, CaseIterable {
 /// `on`, …), its size, its label, and any parameters the list reads.
 @_spi(Otorongo)
 public struct PartState: Sendable {
-    public var flags: Set<String>
+    public var state: DrawState
     public var size: ControlSize
     public var label: String
     public var placeholder: String
@@ -32,9 +32,9 @@ public struct PartState: Sendable {
     /// Colours a list reads as `$name` (a traffic light's base).
     public var colors: [String: CGColor]
 
-    public init(_ flags: Set<String> = [], size: ControlSize = .regular, label: String = "",
+    public init(_ state: DrawState = [], size: ControlSize = .regular, label: String = "",
                 placeholder: String = "", parameters: [String: Double] = [:], colors: [String: CGColor] = [:]) {
-        self.flags = flags; self.size = size; self.label = label
+        self.state = state; self.size = size; self.label = label
         self.placeholder = placeholder; self.parameters = parameters; self.colors = colors
     }
 }
@@ -47,25 +47,31 @@ public struct UnknownPart: Error, CustomStringConvertible {
 
 @_spi(Otorongo)
 public enum Appearance {
-    private struct Loaded: @unchecked Sendable { let theme: Theme; let fonts: FontSet }
+    private struct Loaded: Sendable { let theme: Theme; let fonts: FontSet }
     private static let state = Mutex<Loaded?>(nil)
 
-    /// The directory of a theme bundled with Otorongo. `OTO_THEME_DIR`, when
-    /// set, names the theme directory to use instead: theme authors edit the
-    /// source tree and see the result without rebuilding.
+    /// The directory of a theme bundled with Otorongo.
     public static func bundledTheme(_ name: String = "Aqua") -> URL? {
+        Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Themes")
+    }
+
+    /// The directory of the theme used until another is chosen: the bundled
+    /// Aqua, or the directory `OTO_THEME_DIR` names, so theme authors edit
+    /// the source tree and see the result without rebuilding.
+    public static func defaultThemeDirectory() -> URL? {
         if let dir = ProcessInfo.processInfo.environment["OTO_THEME_DIR"], !dir.isEmpty {
             return URL(fileURLWithPath: dir)
         }
-        return Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Themes")
+        return bundledTheme()
     }
 
-    /// The theme in use (the bundled Aqua until another is chosen).
+    /// The theme in use (the default theme until another is chosen).
     public static var theme: Theme { loaded().theme }
 
     /// Use `theme` from now on.
     public static func use(_ theme: Theme) {
-        state.withLock { $0 = Loaded(theme: theme, fonts: fontSet(for: theme)) }
+        let l = Loaded(theme: theme, fonts: fontSet(for: theme))
+        state.withLock { $0 = l }
     }
 
     /// The parts the theme can draw.
@@ -74,17 +80,14 @@ public enum Appearance {
     /// Draw part `name` in `rect` (user space, y up). A size other than
     /// regular uses `name.small` / `name.mini` when the theme has it.
     public static func drawPart(_ name: String, state partState: PartState = PartState(), in rect: CGRect,
-                                context: CGContext) throws {
+                                context: CGContext) throws(UnknownPart) {
         let l = loaded()
         let sized = partState.size == .regular ? name : "\(name).\(partState.size.rawValue)"
         guard let list = l.theme.lists[sized] ?? l.theme.lists[name] else { throw UnknownPart(name: name) }
-        let ctx = DrawContext(rect: rect, state: DrawState(names: partState.flags), label: partState.label,
+        // Colours by their space (a gray or linear CGColor is not sRGB-encoded).
+        let ctx = DrawContext(rect: rect, state: partState.state, label: partState.label,
                               placeholder: partState.placeholder, parameters: partState.parameters,
-                              colors: partState.colors.mapValues { c in
-                                  let v = c.components ?? [0, 0, 0, 1]
-                                  return v.count >= 4 ? Color(Double(v[0]), Double(v[1]), Double(v[2]), Double(v[3]))
-                                                      : Color(Double(v[0]), Double(v[0]), Double(v[0]), Double(v.last ?? 1))
-                              })
+                              colors: partState.colors.mapValues { Color($0) })
         Painter(theme: l.theme, fonts: l.fonts, cg: context, ctx: ctx).run(list)
     }
 
@@ -95,25 +98,40 @@ public enum Appearance {
 
     // MARK: -
 
+    /// The theme in use, loading the default one on first use. The load runs
+    /// under the lock, so it happens once however many threads ask.
     private static func loaded() -> Loaded {
-        if let l = state.withLock({ $0 }) { return l }
-        let t: Theme
-        do {
-            guard let dir = bundledTheme() else { fatalError("Appearance: the bundled Aqua theme is missing") }
-            t = try Theme.load(from: dir)
-        } catch {
-            fatalError("Appearance: the bundled Aqua theme is invalid: \(error)")
+        state.withLock { current in
+            if let l = current { return l }
+            let l = loadDefault()
+            current = l
+            return l
         }
-        let l = Loaded(theme: t, fonts: fontSet(for: t))
-        state.withLock { if $0 == nil { $0 = l } }
-        return state.withLock { $0! }
+    }
+
+    private static func loadDefault() -> Loaded {
+        guard let bundled = bundledTheme() else { fatalError("Appearance: the bundled Aqua theme is missing") }
+        if let dir = defaultThemeDirectory(), dir != bundled {
+            do throws(ThemeError) {
+                let t = try Theme.load(from: dir)
+                return Loaded(theme: t, fonts: fontSet(for: t))
+            } catch {
+                // A theme author's mistake should not take the desktop down.
+                FileHandle.standardError.write(Data("Appearance: OTO_THEME_DIR=\(dir.path): \(error); using the bundled Aqua\n".utf8))
+            }
+        }
+        do throws(ThemeError) {
+            let t = try Theme.load(from: bundled)
+            return Loaded(theme: t, fonts: fontSet(for: t))
+        } catch {
+            fatalError("Appearance: the bundled Aqua theme (\(bundled.path)) is invalid: \(error)")
+        }
     }
 
     private static func fontSet(for t: Theme) -> FontSet {
         for d in t.fontDirectories { FontLibrary.addDirectory(d) }
         var fallback: [Font] = []
-        if let dir = Bundle.module.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes")
-            ?? bundledTheme().map({ $0.deletingLastPathComponent().appendingPathComponent("Fallback") }) {
+        if let dir = Bundle.module.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes") {
             for f in ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf"] {
                 if let font = Font(path: dir.appendingPathComponent(f).path) { fallback.append(font) }
             }
