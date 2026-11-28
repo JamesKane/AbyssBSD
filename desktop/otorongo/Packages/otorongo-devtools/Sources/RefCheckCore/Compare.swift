@@ -235,10 +235,18 @@ package enum Compare {
         return out
     }
 
-    /// Pair each reference edge with the nearest unused render edge within `within`.
+    /// Pair each reference edge with a render edge within `within`: edges at
+    /// the same position first, then the nearest unused one. Pairing nearest
+    /// in reference order alone let one missing edge in a dense run shift
+    /// every later pairing by a pixel, reporting a cascade of "moved" edges
+    /// for what is one missing edge.
     static func pair(_ a: [Int], _ b: [Int], within: Int, line: ScanLine) -> EdgeReport {
-        var used = Set<Int>(), pairs: [(Int, Int)] = [], missing: [Int] = []
+        var used = Set<Int>(), matched: [Int: Int] = [:]
+        let exact = Dictionary(b.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        for e in a { if let i = exact[e] { used.insert(i); matched[e] = e } }
+        var pairs: [(Int, Int)] = [], missing: [Int] = []
         for e in a {
+            if let m = matched[e] { pairs.append((e, m)); continue }
             let best = b.enumerated().filter { !used.contains($0.offset) && abs($0.element - e) <= within }
                 .min { abs($0.element - e) < abs($1.element - e) }
             if let best { used.insert(best.offset); pairs.append((e, best.element)) } else { missing.append(e) }

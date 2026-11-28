@@ -21,6 +21,15 @@ private func bar(at x0: Int = 5, width: Int = 4, color: RGB = .black) -> Raster 
         #expect(r.differingFraction == 0)
     }
 
+    /// One edge missing from a dense run is one missing edge, not a cascade
+    /// of "moved" edges: same positions pair first (PHASE3 §12 review).
+    @Test func aMissingEdgeInADenseRunIsReportedAlone() {
+        let r = Compare.pair([1, 2, 3, 6, 7, 17], [2, 3, 6, 7], within: 1, line: ScanLine(.row, 9))
+        #expect(r.missing == [1, 17])
+        #expect(r.pairs.allSatisfy { $0.0 == $0.1 })
+        #expect(r.extra.isEmpty)
+    }
+
     @Test func aOnePixelShiftIsAGeometryDelta() throws {
         let r = try Compare.run(reference: bar(at: 5), render: bar(at: 6), CompareRequest(scanLines: [ScanLine(.row, 5)]))
         #expect(!r.passed)

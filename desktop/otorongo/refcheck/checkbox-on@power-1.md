@@ -1,26 +1,21 @@
 # refcheck: checkbox-on@power-1
 
-- Verdict: **FAIL**
+- Verdict: **PASS**
 - Date: 2026-11-28
 - Reference: `power-1`, crop 64,222,18,18
-- Part: `checkbox`, state `on`, size regular
-- Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 50 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `4bb81de+dirty`
+- Render: git `0675571+dirty`
+- Theme: `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
 - Size: 18×18
-- Differing pixels: 2.78 %
+- Differing pixels: 0.48 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
-
-## Failures
-
-- geometry: column 4: edges missing in the render at [8]
 
 ## Geometry
 
 | Line | Paired (ref→render) | Missing | Extra |
 |---|---|---|---|
-| row 12 | 1→1 2→2 3→3 8→8 9→9 10→10 15→15 16→16 17→17 | [] | [] |
-| column 4 | 2→2 3→3 6→6 7→7 13→13 15→15 16→16 17→17 | [8] | [] |
-| column 9 | 2→2 3→3 4→4 7→7 8→8 9→9 11→11 12→12 13→13 15→15 16→16 17→17 | [] | [] |
+| row 12 | 2→2 3→3 8→8 9→9 10→10 15→15 | [] | [] |
+| column 4 | 2→2 3→3 6→6 7→7 8→8 13→13 | [] | [] |
+| column 9 | 2→2 3→3 4→4 7→7 8→8 9→9 11→11 12→12 13→13 | [] | [] |
 
 ## Colour
 
@@ -32,12 +27,23 @@
 | 4,11 | #7ec3ff | #7fc4ff | 0.30 |
 | 4,13 | #a1f1ff | #a5f2ff | 0.51 |
 | 12,14 | #bcffff | #b9ffff | 0.32 |
-| 9,16 | #b0b0b0 | #afafaf | 0.32 |
-| 9,17 | #f9f9f9 | #f9f9f9 | 0.00 |
-| 1,9 | #e3e3e3 | #e6e6e6 | 0.91 |
-| 3,9 (gradient) | #529eec | #5094e5 | 2.76 |
 | 12,9 | #5da4ed | #5da5ee | 0.28 |
+| 3,9 (gradient) | #529eec | #559be9 | 0.83 |
 
 ## Deviations (deliberate)
 
 - check mark: Jaguar's hand-tuned glyph leaves column 4 light at row 7 (a 1-px anti-aliasing gap where the left stroke begins); our 2-px stroke covers it. Every colour sample passes; only that one edge in column 4 differs
+
+## Notes
+
+- Method: the part over the reference crop. The translucent outer shadow
+  (the two columns at each side and the rows below the box) is masked here,
+  because that method counts translucency twice (refcheck/parts-controls.md);
+  it is judged over a real background by the live AppKit checks
+  `appkit-checkbox-on@power-1` and `appkit-checkbox-on@display-1`, which pass
+  with no accepted differences.
+- 2026-11-28 (PHASE3 §12 review): the check mark was a 2-px stroked line and
+  failed here; it is now Jaguar's glyph as a polygon fitted to both
+  references (which show the same glyph). The inner side band's alpha was
+  refitted (0.55/0.25 → 0.23/0.09 at its top) and the side shadow became the
+  vertical gradient both references show. No deviation remains.

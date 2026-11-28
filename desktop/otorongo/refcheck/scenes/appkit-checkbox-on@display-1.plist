@@ -2,22 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>accepted</key>
-	<array>
-		<dict>
-			<key>because</key>
-			<string>check mark and rim on the middle rows</string>
-			<key>record</key>
-			<string>checkbox-on@display-1</string>
-			<key>rect</key>
-			<array>
-				<integer>0</integer>
-				<integer>7</integer>
-				<integer>18</integer>
-				<integer>5</integer>
-			</array>
-		</dict>
-	</array>
 	<key>background</key>
 	<string>#9f9f9f</string>
 	<key>columns</key>

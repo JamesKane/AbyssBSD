@@ -52,7 +52,7 @@ and `scenes/appkit-*.plist`; a `crop` judges one control.
 | `appkit-button@openfile` (Cancel) | **PASS (with 3 accepted)** | 3, in the caps | `button-regular@shutdownwindow-1` |
 | `appkit-button-disabled@openfile` (Open) | **PASS (with 1 accepted)** | 1, in a cap | `button-disabled@openfile` |
 | `appkit-checkbox-on@power-1` | **PASS** | 0 | — |
-| `appkit-checkbox-on@display-1` | **PASS (with 6 accepted)** | 6, the check mark's row | `checkbox-on@display-1` (new: the glyph's anti-aliasing, placement exact) |
+| `appkit-checkbox-on@display-1` | **PASS** | 0 | — (the check mark refitted to Jaguar's glyph, 2026-11-28; the acceptance is gone) |
 | `appkit-checkbox-off@display-1` | **PASS** | 0 | — |
 | `appkit-radio-off@appearance-1` | **PASS (with 4 accepted)** | 4, the middle row's rim | `radio-off@appearance-1` |
 | `appkit-radio-on@appearance-1` | **PASS (with 6 accepted)** | 6, rim and dot | `radio-on@appearance-1` |

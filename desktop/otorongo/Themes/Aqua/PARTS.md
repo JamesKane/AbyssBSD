@@ -126,7 +126,7 @@ sits, not by its glyphs.
 | `button` | pressed | none | no reference: a blue gel placeholder (`#9fb8d8` to `#dfe9f6`) | — |
 | `button.default` | default (one frame of the pulse) | shutdownwindow-1 353,115,94,23 ("Shut Down") | pass | [button-default@shutdownwindow-1.md](../../refcheck/button-default@shutdownwindow-1.md) |
 | `checkbox` | off | display-1 276,301,18,18 | pass | [checkbox-off@display-1.md](../../refcheck/checkbox-off@display-1.md) |
-| `checkbox` | on | power-1 64,222,18,18 | deviations: one 1-px anti-aliasing gap in the check mark | [checkbox-on@power-1.md](../../refcheck/checkbox-on@power-1.md) |
+| `checkbox` | on | power-1 64,222,18,18; display-1 276,238,18,18 | pass (the check mark refitted as Jaguar's glyph, 2026-11-28) | [checkbox-on@power-1.md](../../refcheck/checkbox-on@power-1.md), [checkbox-on@display-1.md](../../refcheck/checkbox-on@display-1.md) |
 | `checkbox` | mixed, disabled | none | no reference (mixed draws the blue box with an 8×2 bar; disabled adds a 50 % white veil) | — |
 | `radio` | off | appearance-1 247,217,18,17 | pass | [radio-off@appearance-1.md](../../refcheck/radio-off@appearance-1.md) |
 | `radio` | on | appearance-1 247,238,18,17 | deviations: the rim and dot anti-aliasing pair 1–3 px off on the mid row; every colour sample passes | [radio-on@appearance-1.md](../../refcheck/radio-on@appearance-1.md) |

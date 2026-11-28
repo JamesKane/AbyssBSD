@@ -3,7 +3,7 @@
 - Verdict: **PASS**
 - Date: 2026-11-28
 - Reference: `display-1`, crop 276,301,18,18
-- Render: git `4c3a77b+dirty`
+- Render: git `0675571+dirty`
 - Size: 18×18
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
