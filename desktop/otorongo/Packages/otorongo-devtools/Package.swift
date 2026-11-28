@@ -26,7 +26,9 @@ let package = Package(
             .product(name: "OtoText", package: "otorongo-text"),
         ]),
         // SVG artwork into draw lists, at build time (icons).
-        .target(name: "SVGImport"),
+        .target(name: "SVGImport", dependencies: [
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ]),
         .executableTarget(name: "svg2dl", dependencies: ["SVGImport"]),
         .testTarget(name: "SVGImportTests", dependencies: ["SVGImport"]),
         .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"],
