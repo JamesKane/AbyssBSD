@@ -88,10 +88,18 @@ list scrolltrack
   rect 0 0 w 16
   clip
   fill linear 0 0 w 0 stops 0.03333 #bbbbbb 0.1 #d2d2d2 0.1667 #f3f3f3 0.2333 #f8f8f8 0.3 #f9f9f9 0.3667 #fafafa 0.4333 #f6f6f6 0.5 #e1e1e1 0.5667 #e8e8e8 0.6333 #ededed 0.7 #f4f4f4 0.7667 #fcfcfc 0.8333 #fefefe 0.9 #fafafa 0.9667 #efefef
-  circle w/2 15.5 8.5
+  circle w/2 14.5 8.5
   fill linear 0 0 w 0 stops 0.03333 #b8b8b8 0.1 #c0c0c0 0.1667 #c8c8c8 0.2333 #d3d3d3 0.3 #dbdbdb 0.3667 #e4e4e4 0.4333 #ebebeb 0.5 #f1f1f1 0.5667 #f6f6f6 0.6333 #fafafa 0.7 #fbfbfb 0.7667 #fcfcfc 0.8333 #f9f9f9 0.9 #f4f4f4 0.9667 #efefef
-  circle w/2 15.5 8.5
-  stroke #8c8c8c 1.25
+  pop
+  # The ends' inner shading: a ramp from the dark rim into the track over 13
+  # rows (font-1 x=123: rim #898989, then a8 c3 ce d6 ...), clipped to the
+  # cap's curve. Read in font-1, the same in openfile and filemanager-2.
+  push
+  circle w/2 14.5 8.5
+  and rect 0 14.5 w h-29
+  clip
+  rect 0 6 w 13
+  fill vertical stops 0.0385 #000000/0.43 0.1154 #000000/0.30 0.1923 #000000/0.19 0.2692 #000000/0.145 0.3462 #000000/0.11 0.4231 #000000/0.095 0.5 #000000/0.07 0.5769 #000000/0.054 0.6538 #000000/0.033 0.7308 #000000/0.02 0.8077 #000000/0.012 0.8846 #000000/0.008 0.9615 #000000/0
   pop
   rect 0 0 w 1
   fill linear 0 0 w 0 stops 0.03333 #afafaf 0.1 #aaaaaa 0.1667 #bcbcbc 0.2333 #b3b3b3 0.3 #aeaeae 0.3667 #afafaf 0.4333 #b7b7b7 0.5 #bdbdbd 0.5667 #c2c2c2 0.6333 #c8c8c8 0.7 #cecece 0.7667 #d3d3d3 0.8333 #d6d6d6 0.9 #d3d3d3 0.9667 #cacaca
@@ -100,10 +108,16 @@ list scrolltrack
   clip
   rect 0 h-9 w 9
   fill linear 0 0 w 0 stops 0.1 #d1d1d1 0.3 #f2f2f2 0.9 #fafafa
-  circle w/2 h-7.75 7.25
+  circle w/2 h-7.5 7.5
   fill linear 0 0 w 0 stops 0.03333 #b8b8b8 0.1 #c0c0c0 0.1667 #c8c8c8 0.2333 #d3d3d3 0.3 #dbdbdb 0.3667 #e4e4e4 0.4333 #ebebeb 0.5 #f1f1f1 0.5667 #f6f6f6 0.6333 #fafafa 0.7 #fbfbfb 0.7667 #fcfcfc 0.8333 #f9f9f9 0.9 #f4f4f4 0.9667 #efefef
-  circle w/2 h-7.75 7.25
-  fill radial w/2 h-7.75 2.5 w/2 h-7.75 7.25 stops 0 #000000/0 0.7 #000000/0.12 1 #000000/0.36
+  circle w/2 h-7.5 7.5
+  pop
+  push
+  circle w/2 h-7.5 7.5
+  and rect 0 14.5 w h-22.25
+  clip
+  rect 0 h-13 w 13
+  fill vertical stops 0.0385 #000000/0 0.1154 #000000/0.008 0.1923 #000000/0.012 0.2692 #000000/0.02 0.3462 #000000/0.033 0.4231 #000000/0.054 0.5000 #000000/0.07 0.5769 #000000/0.095 0.6538 #000000/0.11 0.7308 #000000/0.145 0.8077 #000000/0.19 0.8846 #000000/0.30 0.9615 #000000/0.43
   pop
 end
 
@@ -270,26 +284,65 @@ end
 list tabpane
   rect 4 0 w-9 h-4
   shadow #000000/0.30 0 1 4
-  rect 4 0 w-9 h-4
+  # The interior. Through the band rows (0-7) the edge columns are left
+  # open, so the window behind shows through the translucent edge line
+  # there, as in every reference (power-1, timedate-1, display-1, keyboard-1).
+  rect 5 0 w-11 8
+  and rect 4 8 w-9 h-12
   fill #f1f1f1
+  rect 4 8 w-9 h-12
   rules across 0.5 4 #ffffff 1
   rules across 2.5 4 #eaeaea 1
   rect 4 8 w-9 2
   fill vertical stops 0 #000000/0.06 1 #000000/0
-  rect 4 0 1 h-4
+  rect 4 8 1 h-14
   fill #000000/0.25
-  rect w-6 0 1 h-4
+  rect w-6 8 1 h-14
   fill #000000/0.25
-  rect 4 h-5 w-9 1
+  # Through the band rows the edge line is fainter (over the pane's shadow).
+  rect 4 0 1 8
+  and rect w-6 0 1 8
+  fill #000000/0.07
+  # The bottom line fades into each corner over six pixels, and the edge
+  # columns' last two rows are lighter (power-1 rows 385-386, x33-38).
+  rect 10 h-5 w-21 1
   fill #959595
-  rect 4 0 w-9 8
+  rect 4 h-5 6 1
+  fill linear 4 0 10 0 stops 0.083 #c9c9c9 0.25 #b6b6b6 0.417 #a6a6a6 0.583 #9c9c9c 0.75 #999999 0.917 #969696
+  rect w-11 h-5 6 1
+  fill linear w-11 0 w-5 0 stops 0.083 #969696 0.25 #999999 0.417 #9c9c9c 0.583 #a6a6a6 0.75 #b6b6b6 0.917 #c9c9c9
+  rect 4 h-6 1 1
+  and rect w-6 h-6 1 1
+  fill #cbcbcb
+  # Bottom shadow: steeper than the sides (power-1 x=300 y387-390: extra
+  # alpha over the general shadow 0.10, 0.06, 0.03, 0.02).
+  rect 7 h-4 w-15 4
+  fill vertical stops 0.125 #000000/0.10 0.375 #000000/0.06 0.625 #000000/0.03 0.875 #000000/0.02
+  rect 5 h-4 2 4
+  and rect w-8 h-4 2 4
+  fill vertical stops 0.125 #000000/0.05 0.375 #000000/0.03 0.625 #000000/0.015 0.875 #000000/0.01
+  # The blue band spans only between the edge lines (power-1 x34-589);
+  # the edge columns stay grey through it, the band's end columns are darker.
+  rect 5 0 w-11 8
   fill vertical stops 0.0625 #0f56af 0.1875 #a3c2e4 0.3125 #b8d3ef 0.4375 #77aeeb 0.5625 #97ccff 0.6875 #bcf1ff 0.8125 #6c6c6c 0.9375 #b6b6b6
+  rect 5 0 1 8
+  and rect w-7 0 1 8
+  fill vertical stops 0.0625 #0f56b1 0.1875 #3072c0 0.3125 #5792d5 0.4375 #7bb1ec 0.5625 #9bceff 0.6875 #b8ecff 0.8125 #6c6c6c 0.9375 #b6b6b6
 end
 
 # A tab, 23 px tall, sitting on the pane's band; the rect is its border box
 # (power-1: selected x247-302, unselected x303-375, y92-114). Profiles are
 # columns 255 (selected) and 368 (unselected); 3 px corners.
 list tab
+  # Everything but the two 6x3 top-corner blocks, which are drawn pixel by
+  # pixel below from the references (selected: display-1 x248, unselected:
+  # timedate-1 x288): Jaguar's corner is not a plain arc, and its border
+  # turns violet-grey there.
+  push
+  rect -2 0 w+4 h
+  and rect 0 0 6 3
+  and rect w-6 0 6 3
+  clip evenodd
   rect 0 0 w h 3 top
   when selected fill vertical stops 0.02174 #0024b2 0.06522 #e2ecf9 0.1087 #cbdff4 0.1522 #b8d3f0 0.1957 #accded 0.2391 #a3c7ec 0.2826 #9ec5ec 0.3261 #9ac1eb 0.3696 #94bfeb 0.413 #91beea 0.4565 #8fbdeb 0.5 #69a8e8 0.5435 #71adeb 0.587 #76b1ee 0.6304 #7fb8f4 0.6739 #85bef9 0.7174 #8cc6ff 0.7609 #93caff 0.8043 #98d0ff 0.8478 #a0d8ff 0.8913 #a7deff 0.9348 #abe2ff 0.9783 #b2eaff
   unless selected fill vertical stops 0.02174 #7e7e7e 0.06522 #fcfcfc 0.1087 #f6f6f6 0.1522 #f2f2f2 0.1957 #ededed 0.2391 #ebebeb 0.2826 #e9e9e9 0.3261 #e8e8e8 0.3696 #e6e6e6 0.413 #e6e6e6 0.4565 #e6e6e6 0.5 #dbdbdb 0.5435 #dfdfdf 0.587 #e2e2e2 0.6304 #e5e5e5 0.6739 #eaeaea 0.7174 #efefef 0.7609 #f3f3f3 0.8043 #f7f7f7 0.8478 #fbfbfb 0.8913 #fefefe 0.9348 #ffffff 0.9783 #ffffff
@@ -306,6 +359,175 @@ list tab
   path 0.5 h arc 3 3 2.5 pi pi*1.5 arc w-3 3 2.5 pi*1.5 pi*2 w-0.5 h
   when selected stroke #0026b2 1
   unless selected stroke #7c7c7c 1
+  # Edge columns below the 3 px corner, sampled from the references:
+  # unselected from timedate-1 (x288-290, the free end x519-521), selected
+  # from power-1 (x245-249, x300-302). The outside columns are shadow alpha.
+  unless selected rect 0 3 1 h-3
+  unless selected fill vertical stops 0.0250 #b1b1b1 0.0750 #838383 0.1250 #6b6b6b 0.1750 #6a6a6a 0.2250 #6e6e6e 0.2750 #666666 0.3250 #636363 0.3750 #666666 0.4250 #6e6e6e 0.4750 #666666 0.5250 #636363 0.5750 #666666 0.6250 #6e6e6e 0.6750 #666666 0.7250 #636363 0.7750 #666666 0.8250 #6e6e6e 0.8750 #666666 0.9250 #616161 0.9750 #616161
+  unless selected rect 1 3 1 h-3
+  unless selected fill vertical stops 0.0250 #676767 0.0750 #787878 0.1250 #7b7b7b 0.1750 #797979 0.2250 #7e7e7e 0.2750 #7e7e7e 0.3250 #838383 0.3750 #8d8d8d 0.4250 #8e8e8e 0.4750 #939393 0.5250 #959595 0.5750 #999999 0.6250 #999999 0.6750 #9d9d9d 0.7250 #a3a3a3 0.7750 #a5a5a5 0.8250 #ababab 0.8750 #afafaf 0.9250 #b1b1b1 0.9750 #b4b4b4
+  unless selected rect 2 3 1 h-3
+  unless selected fill vertical stops 0.0250 #c0c0c0 0.0750 #cacaca 0.1250 #cdcdcd 0.1750 #cdcdcd 0.2250 #cccccc 0.2750 #cccccc 0.3250 #cacaca 0.3750 #c8c8c8 0.4250 #c4c4c4 0.4750 #c9c9c9 0.5250 #c7c7c7 0.5750 #cccccc 0.6250 #d0d0d0 0.6750 #d4d4d4 0.7250 #d9d9d9 0.7750 #dbdbdb 0.8250 #e0e0e0 0.8750 #e2e2e2 0.9250 #e5e5e5 0.9750 #e8e8e8
+  unless selected rect w-2 3 1 h-3
+  unless selected fill vertical stops 0.0250 #cacaca 0.0750 #cecece 0.1250 #cfcfcf 0.1750 #cecece 0.2250 #cdcdcd 0.2750 #cccccc 0.3250 #cacaca 0.3750 #c5c5c5 0.4250 #c2c2c2 0.4750 #c7c7c7 0.5250 #c6c6c6 0.5750 #c7c7c7 0.6250 #cbcbcb 0.6750 #cfcfcf 0.7250 #d3d3d3 0.7750 #d4d4d4 0.8250 #d5d5d5 0.8750 #d7d7d7 0.9250 #dcdcdc 0.9750 #dddddd
+  unless selected rect w-1 3 1 h-3
+  unless selected fill vertical stops 0.0250 #6c6c6c 0.0750 #757575 0.1250 #7a7a7a 0.1750 #797979 0.2250 #7b7b7b 0.2750 #838383 0.3250 #8a8a8a 0.3750 #8c8c8c 0.4250 #919191 0.4750 #959595 0.5250 #959595 0.5750 #9f9f9f 0.6250 #9f9f9f 0.6750 #a3a3a3 0.7250 #a2a2a2 0.7750 #a9a9a9 0.8250 #aaaaaa 0.8750 #a9a9a9 0.9250 #adadad 0.9750 #b3b3b3
+  unless selected rect w 3 1 h-3
+  unless selected fill vertical stops 0.0250 #000000/0.165 0.0750 #000000/0.256 0.1250 #000000/0.317 0.1750 #000000/0.332 0.2250 #000000/0.341 0.2750 #000000/0.345 0.3250 #000000/0.343 0.3750 #000000/0.345 0.4250 #000000/0.341 0.4750 #000000/0.345 0.5250 #000000/0.343 0.5750 #000000/0.345 0.6250 #000000/0.341 0.6750 #000000/0.345 0.7250 #000000/0.343 0.7750 #000000/0.345 0.8250 #000000/0.341 0.8750 #000000/0.343 0.9250 #000000/0.342 0.9750 #000000/0.345
+  when selected rect 0 3 1 h-3
+  when selected fill vertical stops 0.0250 #091ea0 0.0750 #0022b1 0.1250 #0028b3 0.1750 #0026b3 0.2250 #0031b7 0.2750 #0031bb 0.3250 #003abe 0.3750 #0043c1 0.4250 #0046c5 0.4750 #004fca 0.5250 #0056ce 0.5750 #005fd5 0.6250 #0063d5 0.6750 #0068e0 0.7250 #0676e5 0.7750 #0e7aea 0.8250 #0f80f0 0.8750 #1d89f7 0.9250 #2192ff 0.9750 #1f8dff
+  when selected rect 1 3 1 h-3
+  when selected fill vertical stops 0.0250 #4a7ad1 0.0750 #5488d5 0.1250 #508cd8 0.1750 #4a8cd8 0.2250 #418cd8 0.2750 #448ed9 0.3250 #3d89d9 0.3750 #3184d9 0.4250 #2d82d7 0.4750 #3589e0 0.5250 #398ce1 0.5750 #4393e7 0.6250 #4d9ced 0.6750 #509ff0 0.7250 #5eaafa 0.7750 #63aeff 0.8250 #67b7ff 0.8750 #6ebbff 0.9250 #75c3ff 0.9750 #79c8ff
+  when selected rect 2 3 1 h-3
+  when selected fill vertical stops 0.0250 #a8c8ec 0.0750 #98c1ea 0.1250 #94bde9 0.1750 #8bb9e8 0.2250 #84b5e6 0.2750 #81b3e7 0.3250 #7cafe6 0.3750 #6ca8e5 0.4250 #5299e6 0.4750 #559de7 0.5250 #5ca3ea 0.5750 #66a9ee 0.6250 #6baef4 0.6750 #70b4f7 0.7250 #75b5fb 0.7750 #83c2ff 0.8250 #87c7ff 0.8750 #88c9ff 0.9250 #96d6ff 0.9750 #99d8ff
+  when selected rect w-3 3 1 h-3
+  when selected fill vertical stops 0.0250 #aac7ec 0.0750 #9bc0e8 0.1250 #8fbae8 0.1750 #88b7e7 0.2250 #83b3e5 0.2750 #81b3e6 0.3250 #7bafe6 0.3750 #6fa8e3 0.4250 #4691df 0.4750 #5099e5 0.5250 #569ee9 0.5750 #5ea4ec 0.6250 #69acf3 0.6750 #6fb1f8 0.7250 #75b7fb 0.7750 #7bbfff 0.8250 #81c3ff 0.8750 #85c9ff 0.9250 #8ed0ff 0.9750 #93d5ff
+  when selected rect w-2 3 1 h-3
+  when selected fill vertical stops 0.0250 #5d83d2 0.0750 #5c89d6 0.1250 #588bd8 0.1750 #508bd7 0.2250 #468ed8 0.2750 #448ed9 0.3250 #3989d9 0.3750 #2e81d7 0.4250 #267dd9 0.4750 #3086df 0.5250 #3588df 0.5750 #3e91e3 0.6250 #4697eb 0.6750 #4d9ff3 0.7250 #55a7fb 0.7750 #5babfd 0.8250 #61afff 0.8750 #64b6ff 0.9250 #6cc0ff 0.9750 #72c2ff
+  when selected rect w-1 3 1 h-3
+  when selected fill vertical stops 0.0250 #080898 0.0750 #0008a9 0.1250 #001baf 0.1750 #001bb3 0.2250 #0023b4 0.2750 #002cba 0.3250 #0038bd 0.3750 #003dbf 0.4250 #0046c4 0.4750 #004eca 0.5250 #0055ca 0.5750 #005fd5 0.6250 #0066da 0.6750 #006ae0 0.7250 #006de4 0.7750 #0675eb 0.8250 #0c7ef1 0.8750 #0980f4 0.9250 #1889fc 0.9750 #1c8eff
+  when selected rect -1 3 1 h-3
+  when selected fill vertical stops 0.0250 #000000/0.165 0.0750 #000000/0.256 0.1250 #000000/0.314 0.1750 #000000/0.332 0.2250 #000000/0.343 0.2750 #000000/0.345 0.3250 #000000/0.341 0.3750 #000000/0.345 0.4250 #000000/0.343 0.4750 #000000/0.345 0.5250 #000000/0.341 0.5750 #000000/0.345 0.6250 #000000/0.343 0.6750 #000000/0.345 0.7250 #000000/0.341 0.7750 #000000/0.345 0.8250 #000000/0.343 0.8750 #000000/0.343 0.9250 #000000/0.344 0.9750 #000000/0.345
+
+  pop
+  when selected rect 1 0 1 1
+  when selected fill #0014ac/0.345
+  when selected rect 2 0 1 1
+  when selected fill #0014ac/0.739
+  when selected rect 3 0 1 1
+  when selected fill #1515a6
+  when selected rect 4 0 1 1
+  when selected fill #0014ac
+  when selected rect 5 0 1 1
+  when selected fill #0020b1
+  when selected rect w-6 0 1 1
+  when selected fill #001eb0
+  when selected rect w-5 0 1 1
+  when selected fill #0018ae
+  when selected rect w-4 0 1 1
+  when selected fill #0018ae/0.950
+  when selected rect w-3 0 1 1
+  when selected fill #0018ae/0.738
+  when selected rect w-2 0 1 1
+  when selected fill #0018ae/0.343
+  when selected rect 0 1 1 1
+  when selected fill #1d1d9f/0.412
+  when selected rect 1 1 1 1
+  when selected fill #1d1d9f
+  when selected rect 2 1 1 1
+  when selected fill #4064ca
+  when selected rect 3 1 1 1
+  when selected fill #abc2ea
+  when selected rect 4 1 1 1
+  when selected fill #d7e3f6
+  when selected rect 5 1 1 1
+  when selected fill #e2ebf8
+  when selected rect w-6 1 1 1
+  when selected fill #e0ebf8
+  when selected rect w-5 1 1 1
+  when selected fill #cedef3
+  when selected rect w-4 1 1 1
+  when selected fill #a2bae7
+  when selected rect w-3 1 1 1
+  when selected fill #4e71cd
+  when selected rect w-2 1 1 1
+  when selected fill #1f25a4
+  when selected rect w-1 1 1 1
+  when selected fill #1f25a4/0.426
+  when selected rect 0 2 1 1
+  when selected fill #3a3a9a
+  when selected rect 1 2 1 1
+  when selected fill #3a3a9a/0.939
+  when selected rect 2 2 1 1
+  when selected fill #a6c1ea
+  when selected rect 3 2 1 1
+  when selected fill #c3daf2
+  when selected rect 4 2 1 1
+  when selected fill #cbdff4
+  when selected rect 5 2 1 1
+  when selected fill #cce0f4
+  when selected rect w-6 2 1 1
+  when selected fill #cadef4
+  when selected rect w-5 2 1 1
+  when selected fill #c7ddf3
+  when selected rect w-4 2 1 1
+  when selected fill #c1d7f1
+  when selected rect w-3 2 1 1
+  when selected fill #a1bae7
+  when selected rect w-2 2 1 1
+  when selected fill #3a3a96/0.862
+  when selected rect w-1 2 1 1
+  when selected fill #3a3a96
+  unless selected rect 1 0 1 1
+  unless selected fill #747474/0.033
+  unless selected rect 2 0 1 1
+  unless selected fill #747474/0.582
+  unless selected rect 3 0 1 1
+  unless selected fill #747474/0.877
+  unless selected rect 4 0 1 1
+  unless selected fill #787878
+  unless selected rect 5 0 1 1
+  unless selected fill #747474
+  unless selected rect w-6 0 1 1
+  unless selected fill #7a7a7a/0.879
+  unless selected rect w-5 0 1 1
+  unless selected fill #7a7a7a/0.922
+  unless selected rect w-4 0 1 1
+  unless selected fill #7a7a7a
+  unless selected rect w-3 0 1 1
+  unless selected fill #7a7a7a/0.897
+  unless selected rect w-2 0 1 1
+  unless selected fill #7a7a7a/0.578
+  unless selected rect w-1 0 1 1
+  unless selected fill #7a7a7a/0.034
+  unless selected rect 0 1 1 1
+  unless selected fill #737373/0.070
+  unless selected rect 1 1 1 1
+  unless selected fill #737373/0.661
+  unless selected rect 2 1 1 1
+  unless selected fill #737373
+  unless selected rect 3 1 1 1
+  unless selected fill #b2b2b2
+  unless selected rect 4 1 1 1
+  unless selected fill #e6e6e6
+  unless selected rect 5 1 1 1
+  unless selected fill #f8f8f8
+  unless selected rect w-6 1 1 1
+  unless selected fill #fbfbfb
+  unless selected rect w-5 1 1 1
+  unless selected fill #f7f7f7
+  unless selected rect w-4 1 1 1
+  unless selected fill #e9e9e9
+  unless selected rect w-3 1 1 1
+  unless selected fill #c6c6c6
+  unless selected rect w-2 1 1 1
+  unless selected fill #7e7e7e
+  unless selected rect w-1 1 1 1
+  unless selected fill #7e7e7e/0.731
+  unless selected rect 0 2 1 1
+  unless selected fill #6d6d6d/0.225
+  unless selected rect 1 2 1 1
+  unless selected fill #6d6d6d
+  unless selected rect 2 2 1 1
+  unless selected fill #a3a3a3
+  unless selected rect 3 2 1 1
+  unless selected fill #e6e6e6
+  unless selected rect 4 2 1 1
+  unless selected fill #f4f4f4
+  unless selected rect 5 2 1 1
+  unless selected fill #f6f6f6
+  unless selected rect w-6 2 1 1
+  unless selected fill #f6f6f6
+  unless selected rect w-5 2 1 1
+  unless selected fill #f6f6f6
+  unless selected rect w-4 2 1 1
+  unless selected fill #f4f4f4
+  unless selected rect w-3 2 1 1
+  unless selected fill #e7e7e7
+  unless selected rect w-2 2 1 1
+  unless selected fill #6d6d6d/0.473
+  unless selected rect w-1 2 1 1
+  unless selected fill #6d6d6d
   text $label w/2 h/2+0.5 center color=#000000
 end
 
@@ -361,6 +583,22 @@ list listview.frame
   fill #dddddd
 end
 
+# A list frame open on the right, where the list meets the window body: the
+# Font panel's sizes list (font-1, frame x259-304, y73-185). The top and
+# bottom lines run to the last column, which ends them a shade darker.
+list listview.frame.openright
+  rect 0 0 w-1 1
+  fill #7c7c7c
+  rect w-1 0 1 1
+  fill #777777
+  rect 0 1 1 h-2
+  fill #c3c3c3
+  rect 0 h-1 w-1 1
+  fill #dddddd
+  rect w-1 h-1 1 1
+  fill #cfcfcf
+end
+
 # A selected row. In a list that is not first responder Jaguar draws it grey
 # (#d4d4d4, display-1 y175-192); `focused` is the active blue, for which the
 # gallery has no reference (#3875d7, Aqua's documented selection blue).
@@ -388,9 +626,13 @@ list browser.arrow
   path 0 0 6.5 3.5 0 7 close
   when selected fill #737373
   unless selected fill #c0c0c0
+  # On a focused (blue) selection the arrow is tinted (openfile x212-217,
+  # y102-108: body #8fa2bc, bar #647183 on #bfd8fa).
+  when focused fill #8fa2bc
   rect 0 0 1 7
   when selected fill #4f4f4f
   unless selected fill #868686
+  when focused fill #647183
 end
 
 # Between browser columns Jaguar draws a disabled scroller channel

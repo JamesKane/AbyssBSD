@@ -116,8 +116,8 @@
 			<array>
 				<integer>34</integer>
 				<integer>109</integer>
-				<integer>552</integer>
-				<integer>340</integer>
+				<integer>553</integer>
+				<integer>342</integer>
 			</array>
 		</dict>
 		<dict>
@@ -198,13 +198,13 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>textfield</string>
+			<string>textfield.square</string>
 			<key>rect</key>
 			<array>
 				<integer>382</integer>
 				<integer>155</integer>
 				<integer>80</integer>
-				<integer>23</integer>
+				<integer>22</integer>
 			</array>
 			<key>state</key>
 			<array>

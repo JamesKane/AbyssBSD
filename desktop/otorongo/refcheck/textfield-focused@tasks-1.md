@@ -5,7 +5,7 @@
 - Reference: `tasks-1`, crop 70,32,181,28
 - Parts: `textfield` (focused) at 73,35,175,22, then `focusring` over the crop
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 258 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `5ae40a2+dirty`
+- Render: git `4bb81de+dirty`
 - Size: 181×28
 - Differing pixels: 0.04 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

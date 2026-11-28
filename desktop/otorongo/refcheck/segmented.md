@@ -3,7 +3,7 @@
 - Verdict: **FAIL**
 - Date: 2026-11-28
 - Reference: `filemanager-2`
-- Render: git `2c37412+dirty`
+- Render: git `4bb81de+dirty`
 - Size: 643×451
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

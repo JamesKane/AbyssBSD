@@ -5,7 +5,7 @@
 - Reference: `filemanager-2`, crop 487,34,120,20
 - Part: `searchfield`, state `normal`, size regular
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 470 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `5ae40a2+dirty`
+- Render: git `4bb81de+dirty`
 - Size: 120×20
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

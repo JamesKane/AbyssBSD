@@ -11,6 +11,8 @@ public struct RecordInfo: Sendable {
     public var date: String
     public var gitHash: String
     public var deviations: [String]
+    /// An earlier record's deviations section, kept when no new ones are given.
+    public var keptDeviations: String?
     public init(name: String, reference: String, crop: PixelRect? = nil, date: String = RecordInfo.today(),
                 gitHash: String = "", deviations: [String] = []) {
         self.name = name; self.reference = reference; self.crop = crop; self.date = date
@@ -57,7 +59,25 @@ public enum Record {
             s += "\n## Regions that differ\n\n" + r.regions.map { "- \($0.bounds): \($0.area) px" }.joined(separator: "\n") + "\n"
         }
         s += "\n## Deviations (deliberate)\n\n"
-        s += info.deviations.isEmpty ? "None recorded.\n" : info.deviations.map { "- \($0)" }.joined(separator: "\n") + "\n"
+        if !info.deviations.isEmpty {
+            s += info.deviations.map { "- \($0)" }.joined(separator: "\n") + "\n"
+        } else if let kept = info.keptDeviations, !kept.isEmpty {
+            s += kept.hasSuffix("\n") ? kept : kept + "\n"
+        } else {
+            s += "None recorded.\n"
+        }
         return s
+    }
+
+    /// The body of an existing record's "Deviations (deliberate)" section,
+    /// as written (to its end, or the next `## ` heading). A re-record with no
+    /// `--deviation` keeps it, so re-running a check never erases what was
+    /// decided about it.
+    public static func deviationsSection(of markdown: String) -> String? {
+        guard let r = markdown.range(of: "\n## Deviations (deliberate)\n") else { return nil }
+        var body = markdown[r.upperBound...]
+        if let next = body.range(of: "\n## ") { body = body[..<next.lowerBound] }
+        let t = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty || t == "None recorded." ? nil : t
     }
 }

@@ -7,7 +7,7 @@
 		<key>ctl.buttonText</key>
 		<string>#000000</string>
 		<key>ctl.buttonTextDisabled</key>
-		<string>#000000/0.5</string>
+		<string>#7f7f7f</string>
 		<key>ctl.disabledVeil</key>
 		<string>#ffffff/0.5</string>
 		<key>ctl.fieldBackground</key>
@@ -30,6 +30,14 @@
 		<string>#7cadd7</string>
 		<key>ctl.popupArrow</key>
 		<string>#000000</string>
+		<key>ctl.popupTextDisabled</key>
+		<string>#999999</string>
+		<key>ctl.squareDark</key>
+		<string>#555555</string>
+		<key>ctl.squareLight</key>
+		<string>#aaaaaa</string>
+		<key>ctl.textSelection</key>
+		<string>#bfd8fa</string>
 		<key>ctl.tick</key>
 		<string>#808080</string>
 	</dict>

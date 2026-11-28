@@ -237,7 +237,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>listview.frame</string>
+			<string>listview.frame.openright</string>
 			<key>rect</key>
 			<array>
 				<integer>259</integer>

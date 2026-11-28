@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>background</key>
+	<string>white</string>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>part</key>
+			<string>pinstripe</string>
+			<key>rect</key>
+			<array>
+				<integer>0</integer>
+				<integer>208</integer>
+				<integer>306</integer>
+				<integer>14</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>part</key>
+			<string>window.grip</string>
+			<key>rect</key>
+			<array>
+				<integer>294</integer>
+				<integer>210</integer>
+				<integer>12</integer>
+				<integer>12</integer>
+			</array>
+		</dict>
+	</array>
+	<key>masks</key>
+	<array>
+		<array>
+			<integer>0</integer>
+			<integer>0</integer>
+			<integer>312</integer>
+			<integer>210</integer>
+		</array>
+		<array>
+			<integer>0</integer>
+			<integer>222</integer>
+			<integer>312</integer>
+			<integer>10</integer>
+		</array>
+		<array>
+			<integer>0</integer>
+			<integer>210</integer>
+			<integer>294</integer>
+			<integer>12</integer>
+		</array>
+		<array>
+			<integer>306</integer>
+			<integer>210</integer>
+			<integer>6</integer>
+			<integer>12</integer>
+		</array>
+	</array>
+	<key>reference</key>
+	<string>font-1</string>
+	<key>samples</key>
+	<array/>
+</dict>
+</plist>

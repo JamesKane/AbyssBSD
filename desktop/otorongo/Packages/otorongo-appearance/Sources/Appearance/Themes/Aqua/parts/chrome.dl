@@ -117,23 +117,24 @@ end
 # 13 px across, a dark rim, a body that brightens towards the bottom, a white
 # gloss at the top, and a soft shadow under it.
 list gadget.close
-  circle w/2 h/2 6.5
-  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  ellipse w/2-6.5 h/2-6.5 13 14
+  unless disabled,inactive shadow #000000/0.55 0 1.5 2
   when disabled,inactive shadow #000000/0.25 0 2 2.5
   push
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   clip
   unless disabled,inactive fill vertical stops 0 chrome.close.top 0.35 chrome.close.mid 0.6 chrome.close.low 0.85 chrome.close.bottom 1 chrome.close.base
-  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
-  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.close.edge
+  # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
+  when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
+  unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.close.edge
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
-  circle w/2 h/2 6
+  ellipse w/2-6 h/2-6 12 13
   unless disabled,inactive stroke chrome.close.rim 1
   when disabled,inactive stroke chrome.lightOff.rim 1
   pop
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   unless disabled,inactive stroke chrome.close.outer 0.6
 end
 
@@ -143,23 +144,24 @@ end
 # 13 px across, a dark rim, a body that brightens towards the bottom, a white
 # gloss at the top, and a soft shadow under it.
 list gadget.minimize
-  circle w/2 h/2 6.5
-  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  ellipse w/2-6.5 h/2-6.5 13 14
+  unless disabled,inactive shadow #000000/0.55 0 1.5 2
   when disabled,inactive shadow #000000/0.25 0 2 2.5
   push
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   clip
   unless disabled,inactive fill vertical stops 0 chrome.minimize.top 0.35 chrome.minimize.mid 0.6 chrome.minimize.low 0.85 chrome.minimize.bottom 1 chrome.minimize.base
-  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
-  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.minimize.edge
+  # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
+  when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
+  unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.minimize.edge
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
-  circle w/2 h/2 6
+  ellipse w/2-6 h/2-6 12 13
   unless disabled,inactive stroke chrome.minimize.rim 1
   when disabled,inactive stroke chrome.lightOff.rim 1
   pop
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   unless disabled,inactive stroke chrome.minimize.outer 0.6
 end
 
@@ -169,23 +171,24 @@ end
 # 13 px across, a dark rim, a body that brightens towards the bottom, a white
 # gloss at the top, and a soft shadow under it.
 list gadget.zoom
-  circle w/2 h/2 6.5
-  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  ellipse w/2-6.5 h/2-6.5 13 14
+  unless disabled,inactive shadow #000000/0.55 0 1.5 2
   when disabled,inactive shadow #000000/0.25 0 2 2.5
   push
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   clip
   unless disabled,inactive fill vertical stops 0 chrome.zoom.top 0.35 chrome.zoom.mid 0.6 chrome.zoom.low 0.85 chrome.zoom.bottom 1 chrome.zoom.base
-  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
-  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.zoom.edge
+  # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
+  when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
+  unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.zoom.edge
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
-  circle w/2 h/2 6
+  ellipse w/2-6 h/2-6 12 13
   unless disabled,inactive stroke chrome.zoom.rim 1
   when disabled,inactive stroke chrome.lightOff.rim 1
   pop
-  circle w/2 h/2 6.5
+  ellipse w/2-6.5 h/2-6.5 13 14
   unless disabled,inactive stroke chrome.zoom.outer 0.6
 end
 
@@ -316,4 +319,229 @@ end
 list rule
   rect 0 0 w 1
   fill chrome.rule
+end
+
+# A separator (NSBox separator) inside a pane: black at 42 %, so it reads
+# right over every pinstripe. Measured: over the pane stripe ff f1 ea f1 it
+# is 94 8b 87 8b (keyboard-1 x311), over the window stripe ee e6 it is
+# 8a 85 (appearance-1 y200, y319), over white #949494 (display-1 y221): a
+# constant factor of 0.58 of what lies beneath. The Show All grid's `rule`
+# above is lighter (about 22 %, menu-1).
+list rule.separator
+  rect 0 0 w 1
+  fill #000000/0.42
+end
+
+# The same separator, vertical (keyboard-1 x311, y146-227).
+list rule.separator.vertical
+  rect 0 0 1 h
+  fill #000000/0.42
+end
+
+# Utility-window (panel) light: an 11 x 11 drop, centres 18 px apart at
+# window x18, 36, 54, y8 (font-1). Inactive and disabled are hollow rings,
+# measured down font-1 columns x18 (close, zoom) and x36 (disabled):
+# interior f9 da bd d0 e8 fc ff ff over a 2-row bottom rim. The active
+# (key panel) look has no gallery reference: it is the large light's
+# verified colours, scaled (REFERENCE-SCREENS §5).
+list gadget.utility.close
+  ellipse 0 0 w h
+  unless active,disabled shadow #000000/0.2 0 1 1
+  when disabled shadow #000000/0.05 0 1 1
+  push
+  ellipse 0 0 w h
+  clip
+  when active fill vertical stops 0 chrome.close.top 0.35 chrome.close.mid 0.6 chrome.close.low 0.85 chrome.close.bottom 1 chrome.close.base
+  unless active,disabled fill vertical stops 0 #f9f9f9 0.14 #f9f9f9 0.23 #dadada 0.32 #bdbdbd 0.41 #d0d0d0 0.5 #e8e8e8 0.59 #fcfcfc 0.68 #ffffff 0.8 #ffffff 0.86 #999999 1 #8a8a8a
+  when disabled fill vertical stops 0 #ededed 0.14 #ededed 0.23 #e5e5e5 0.32 #e4e4e4 0.41 #e1e1e1 0.5 #e6e6e6 0.59 #f2f2f2 0.68 #ffffff 0.8 #f4f4f4 0.86 #c7c7c7 1 #bdbdbd
+  # The lens falloff toward the sides (font-1 row y8): black at 0.33, 0.11,
+  # 0.06, 0.02 moving in from the rim; weaker on a disabled ring.
+  unless active,disabled fill linear 0 0 w 0 stops 0.045 #000000/0.45 0.136 #000000/0.33 0.227 #000000/0.11 0.318 #000000/0.06 0.41 #000000/0.02 0.5 #000000/0 0.59 #000000/0.02 0.682 #000000/0.06 0.773 #000000/0.11 0.864 #000000/0.33 0.955 #000000/0.45
+  when disabled fill linear 0 0 w 0 stops 0.045 #000000/0.17 0.136 #000000/0.13 0.227 #000000/0.04 0.318 #000000/0.03 0.41 #000000/0.005 0.5 #000000/0 0.59 #000000/0.005 0.682 #000000/0.03 0.773 #000000/0.04 0.864 #000000/0.13 0.955 #000000/0.17
+  pop
+  ellipse 0.5 0.5 w-1 h-1
+  unless active,disabled stroke vertical stops 0 #575757 0.5 #858585 1 #636363 1
+  when disabled stroke vertical stops 0 #b1b1b1 0.5 #bebebe 1 #b6b6b6 1
+  when active stroke chrome.close.rim 1
+end
+
+# Utility-window (panel) light: an 11 x 11 drop, centres 18 px apart at
+# window x18, 36, 54, y8 (font-1). Inactive and disabled are hollow rings,
+# measured down font-1 columns x18 (close, zoom) and x36 (disabled):
+# interior f9 da bd d0 e8 fc ff ff over a 2-row bottom rim. The active
+# (key panel) look has no gallery reference: it is the large light's
+# verified colours, scaled (REFERENCE-SCREENS §5).
+list gadget.utility.minimize
+  ellipse 0 0 w h
+  unless active,disabled shadow #000000/0.2 0 1 1
+  when disabled shadow #000000/0.05 0 1 1
+  push
+  ellipse 0 0 w h
+  clip
+  when active fill vertical stops 0 chrome.minimize.top 0.35 chrome.minimize.mid 0.6 chrome.minimize.low 0.85 chrome.minimize.bottom 1 chrome.minimize.base
+  unless active,disabled fill vertical stops 0 #f9f9f9 0.14 #f9f9f9 0.23 #dadada 0.32 #bdbdbd 0.41 #d0d0d0 0.5 #e8e8e8 0.59 #fcfcfc 0.68 #ffffff 0.8 #ffffff 0.86 #999999 1 #8a8a8a
+  when disabled fill vertical stops 0 #ededed 0.14 #ededed 0.23 #e5e5e5 0.32 #e4e4e4 0.41 #e1e1e1 0.5 #e6e6e6 0.59 #f2f2f2 0.68 #ffffff 0.8 #f4f4f4 0.86 #c7c7c7 1 #bdbdbd
+  # The lens falloff toward the sides (font-1 row y8): black at 0.33, 0.11,
+  # 0.06, 0.02 moving in from the rim; weaker on a disabled ring.
+  unless active,disabled fill linear 0 0 w 0 stops 0.045 #000000/0.45 0.136 #000000/0.33 0.227 #000000/0.11 0.318 #000000/0.06 0.41 #000000/0.02 0.5 #000000/0 0.59 #000000/0.02 0.682 #000000/0.06 0.773 #000000/0.11 0.864 #000000/0.33 0.955 #000000/0.45
+  when disabled fill linear 0 0 w 0 stops 0.045 #000000/0.17 0.136 #000000/0.13 0.227 #000000/0.04 0.318 #000000/0.03 0.41 #000000/0.005 0.5 #000000/0 0.59 #000000/0.005 0.682 #000000/0.03 0.773 #000000/0.04 0.864 #000000/0.13 0.955 #000000/0.17
+  pop
+  ellipse 0.5 0.5 w-1 h-1
+  unless active,disabled stroke vertical stops 0 #575757 0.5 #858585 1 #636363 1
+  when disabled stroke vertical stops 0 #b1b1b1 0.5 #bebebe 1 #b6b6b6 1
+  when active stroke chrome.minimize.rim 1
+end
+
+# Utility-window (panel) light: an 11 x 11 drop, centres 18 px apart at
+# window x18, 36, 54, y8 (font-1). Inactive and disabled are hollow rings,
+# measured down font-1 columns x18 (close, zoom) and x36 (disabled):
+# interior f9 da bd d0 e8 fc ff ff over a 2-row bottom rim. The active
+# (key panel) look has no gallery reference: it is the large light's
+# verified colours, scaled (REFERENCE-SCREENS §5).
+list gadget.utility.zoom
+  ellipse 0 0 w h
+  unless active,disabled shadow #000000/0.2 0 1 1
+  when disabled shadow #000000/0.05 0 1 1
+  push
+  ellipse 0 0 w h
+  clip
+  when active fill vertical stops 0 chrome.zoom.top 0.35 chrome.zoom.mid 0.6 chrome.zoom.low 0.85 chrome.zoom.bottom 1 chrome.zoom.base
+  unless active,disabled fill vertical stops 0 #f9f9f9 0.14 #f9f9f9 0.23 #dadada 0.32 #bdbdbd 0.41 #d0d0d0 0.5 #e8e8e8 0.59 #fcfcfc 0.68 #ffffff 0.8 #ffffff 0.86 #999999 1 #8a8a8a
+  when disabled fill vertical stops 0 #ededed 0.14 #ededed 0.23 #e5e5e5 0.32 #e4e4e4 0.41 #e1e1e1 0.5 #e6e6e6 0.59 #f2f2f2 0.68 #ffffff 0.8 #f4f4f4 0.86 #c7c7c7 1 #bdbdbd
+  # The lens falloff toward the sides (font-1 row y8): black at 0.33, 0.11,
+  # 0.06, 0.02 moving in from the rim; weaker on a disabled ring.
+  unless active,disabled fill linear 0 0 w 0 stops 0.045 #000000/0.45 0.136 #000000/0.33 0.227 #000000/0.11 0.318 #000000/0.06 0.41 #000000/0.02 0.5 #000000/0 0.59 #000000/0.02 0.682 #000000/0.06 0.773 #000000/0.11 0.864 #000000/0.33 0.955 #000000/0.45
+  when disabled fill linear 0 0 w 0 stops 0.045 #000000/0.17 0.136 #000000/0.13 0.227 #000000/0.04 0.318 #000000/0.03 0.41 #000000/0.005 0.5 #000000/0 0.59 #000000/0.005 0.682 #000000/0.03 0.773 #000000/0.04 0.864 #000000/0.13 0.955 #000000/0.17
+  pop
+  ellipse 0.5 0.5 w-1 h-1
+  unless active,disabled stroke vertical stops 0 #575757 0.5 #858585 1 #636363 1
+  when disabled stroke vertical stops 0 #b1b1b1 0.5 #bebebe 1 #b6b6b6 1
+  when active stroke chrome.zoom.rim 1
+end
+
+# The window resize grip: three antialiased 45-degree lines of 10, 6 and 2
+# dots in the window body's bottom-right corner, one pixel inside it
+# (font-1 x293-305 y210-221; openfile the same). Each dot is black at 47 %
+# (#7f on ee, #87 on ff, #7b on e6), with 14 % on its left and 6 % on its
+# right. Draw it in the 12 x 12 box whose bottom-right pixel is the body's.
+list window.grip
+  rect 1 10 1 1
+  fill #000000/0.47
+  rect 0 10 1 1
+  fill #000000/0.14
+  rect 2 10 1 1
+  fill #000000/0.06
+  rect 2 9 1 1
+  fill #000000/0.47
+  rect 1 9 1 1
+  fill #000000/0.14
+  rect 3 9 1 1
+  fill #000000/0.06
+  rect 3 8 1 1
+  fill #000000/0.47
+  rect 2 8 1 1
+  fill #000000/0.14
+  rect 4 8 1 1
+  fill #000000/0.06
+  rect 4 7 1 1
+  fill #000000/0.47
+  rect 3 7 1 1
+  fill #000000/0.14
+  rect 5 7 1 1
+  fill #000000/0.06
+  rect 5 6 1 1
+  fill #000000/0.47
+  rect 4 6 1 1
+  fill #000000/0.14
+  rect 6 6 1 1
+  fill #000000/0.06
+  rect 6 5 1 1
+  fill #000000/0.47
+  rect 5 5 1 1
+  fill #000000/0.14
+  rect 7 5 1 1
+  fill #000000/0.06
+  rect 7 4 1 1
+  fill #000000/0.47
+  rect 6 4 1 1
+  fill #000000/0.14
+  rect 8 4 1 1
+  fill #000000/0.06
+  rect 8 3 1 1
+  fill #000000/0.47
+  rect 7 3 1 1
+  fill #000000/0.14
+  rect 9 3 1 1
+  fill #000000/0.06
+  rect 9 2 1 1
+  fill #000000/0.47
+  rect 8 2 1 1
+  fill #000000/0.14
+  rect 10 2 1 1
+  fill #000000/0.06
+  rect 10 1 1 1
+  fill #000000/0.47
+  rect 9 1 1 1
+  fill #000000/0.14
+  rect 11 1 1 1
+  fill #000000/0.06
+  rect 5 10 1 1
+  fill #000000/0.47
+  rect 4 10 1 1
+  fill #000000/0.14
+  rect 6 10 1 1
+  fill #000000/0.06
+  rect 6 9 1 1
+  fill #000000/0.47
+  rect 5 9 1 1
+  fill #000000/0.14
+  rect 7 9 1 1
+  fill #000000/0.06
+  rect 7 8 1 1
+  fill #000000/0.47
+  rect 6 8 1 1
+  fill #000000/0.14
+  rect 8 8 1 1
+  fill #000000/0.06
+  rect 8 7 1 1
+  fill #000000/0.47
+  rect 7 7 1 1
+  fill #000000/0.14
+  rect 9 7 1 1
+  fill #000000/0.06
+  rect 9 6 1 1
+  fill #000000/0.47
+  rect 8 6 1 1
+  fill #000000/0.14
+  rect 10 6 1 1
+  fill #000000/0.06
+  rect 10 5 1 1
+  fill #000000/0.47
+  rect 9 5 1 1
+  fill #000000/0.14
+  rect 11 5 1 1
+  fill #000000/0.06
+  rect 9 10 1 1
+  fill #000000/0.47
+  rect 8 10 1 1
+  fill #000000/0.14
+  rect 10 10 1 1
+  fill #000000/0.06
+  rect 10 9 1 1
+  fill #000000/0.47
+  rect 9 9 1 1
+  fill #000000/0.14
+  rect 11 9 1 1
+  fill #000000/0.06
+end
+
+# A dialog or panel body (NSPanel sheets, the Open/Save panel): the lighter
+# pane pinstripe ff f1 ea f1, as in a tab pane (openfile; checked with the
+# grip region, part-grip-openfile). AppKit asks for this name for panels and
+# `pinstripe` for document and utility windows.
+list pinstripe.panel
+  rect 0 0 w h
+  fill chrome.tabStripe.base
+  rules across 1.5 4 chrome.tabStripe.light 1
+  rules across 3.5 4 chrome.tabStripe.dark 1
 end

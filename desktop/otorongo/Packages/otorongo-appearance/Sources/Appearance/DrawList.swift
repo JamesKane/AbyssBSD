@@ -137,6 +137,7 @@ enum Operand: Equatable, Sendable {
     indirect case binary(Operand, Character, Operand)
     indirect case minimum(Operand, Operand)
     indirect case maximum(Operand, Operand)
+    indirect case floor(Operand)      // floor(x): whole pixels (Jaguar's slider ticks)
 }
 
 /// A colour, resolved when the list runs so a theme reload reaches it.
@@ -487,10 +488,15 @@ enum DrawListParser {
             case "w": return .width
             case "h": return .height
             case "pi": return .number(Double.pi)
-            case "min", "max", "textw":
+            case "min", "max", "textw", "floor":
                 guard peek == "(" else { throw fail("\(name) wants (…)") }
                 i += 1
                 let a = try expression()
+                if name == "floor" {
+                    guard peek == ")" else { throw fail("want floor(x)") }
+                    i += 1
+                    return .floor(a)
+                }
                 if name == "textw" {
                     // textw(size) or textw(size, role): measured as it is drawn.
                     var role = TextRole.interface
@@ -514,8 +520,8 @@ enum DrawListParser {
                 guard peek == ")" else { throw fail("\(name) wants two operands") }
                 i += 1
                 return name == "min" ? .minimum(a, b) : .maximum(a, b)
-            case "": throw fail("\(c) is not an operand (a number, w, h, @metric, $parameter, textw, min or max)")
-            default: throw fail("\(name) is not an operand (a number, w, h, @metric, $parameter, textw, min or max)")
+            case "": throw fail("\(c) is not an operand (a number, w, h, @metric, $parameter, textw, min, max or floor)")
+            default: throw fail("\(name) is not an operand (a number, w, h, @metric, $parameter, textw, min, max or floor)")
             }
         }
         mutating func identifier(dotted: Bool = false) -> String {

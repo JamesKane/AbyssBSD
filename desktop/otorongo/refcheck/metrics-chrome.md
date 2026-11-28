@@ -27,15 +27,30 @@
 
 | Figure | Value | Read at |
 |---|---|---|
-| Drop | 13 px across (x23–35), with 1 px of antialiasing each side; rows 4–16; centre (29.5, 10.5) | `filemanager-2` |
+| Drop | **13 px across, 14 px tall**: rim x23–35 and y4–17 (the bottom rim row y17 is `#424242`); an ellipse centred (29.5, 11). Identical, pixel for pixel, down column x29 and along row y11 in `menu-1`, `aboutgui`, `appearance-1`, `power-1`, `display-1`, `filemanager-2`, `keyboard-1` and `timedate-1` (F1, 2026-11-28). The earlier "13 vs 14" disagreement compared the width in one reference with the height in another | all window references, column x29, row y11 |
 | Box | 15 × 15 from window x 8, y 3 | `menu-1`, `filemanager-2` |
 | Spacing | centres 22 px apart (x29, x51, x73 in image space) | `menu-1` row 11 |
 | Rim | near black at the top (`#090909`), dark and tinted at the sides (close `#6b0707`) | `filemanager-2` column 29 |
 | Body, centre column | close: `c4554a d0574b e47264 f8877c fe9b8e ffa89c ffb8ab fdbcaf` (rows 8–15); minimise: `e1a034 … fdfd95`; zoom: `6fae3a … d8fd9b` | `filemanager-2` x29, x51, x73 |
 | Gloss | rows 5–7, near white (`f3e6e6` on close) | same |
-| Shadow | a soft dark arc under the drop, rows 16–20 (`#424242` on row 17) | same |
-| Disabled (grey) | a `#929292` rim, a pale body | `menu-1` x=73 |
+| Shadow | rows 18–21 under the drop: `777777 aeaeae cdcdcd dddddd` (black 0.55, offset 1.5, blur 2 reproduces it within 1–7 levels) | same |
+| Disabled (grey) | a `#929292` rim; body `e5 f9 e6 d6 de ec ea ec f3 fa f0 e4` down the centre (a dip under the gloss, a caustic near the bottom), bottom rim `#a4a4a3` | `menu-1` x=73 y4–17 |
 | Toolbar pill | 20 × 10 (x580–599, y6–15); rim `#555555` on top, `#8d8d8d` at the sides, `#3c3c3c` below; body rows `f7 f4 d9 cb df f9 ff ff`; 1 px shadow under | `menu-1` |
+
+## Separators
+
+| Figure | Value | Read at |
+|---|---|---|
+| Pane separator (horizontal) | 1 px, **black at 42 %** over whatever lies beneath: `94` over white, `8a` over `ee`, `85` over `e6` (a constant 0.58 factor) | `display-1` y221, `appearance-1` y200 and y319 |
+| Pane separator (vertical) | the same, 1 px wide: `94 8b 87 8b` over the pane stripe `ff f1 ea f1` | `keyboard-1` x311, y146–227 |
+| Show All grid rule | lighter, about 22 % (`#b3b3b3` over `e6`) | `menu-1` y175 |
+
+## Resize grip
+
+| Figure | Value | Read at |
+|---|---|---|
+| Grip | three 45° antialiased lines of 10, 6 and 2 dots, on the diagonals dx + dy = 11, 7, 3 from the window body's last pixel (dx, dy ≥ 1) | `font-1` x293–305 y210–221; `openfile` (body corner x463, y372) |
+| Dot | black at 47 % (`#7f` on `ee`, `#87` on `ff`, `#7b` on `e6`); 14 % on its left, 6 % on its right | same |
 
 ## Utility window (panel)
 
@@ -43,7 +58,8 @@
 |---|---|---|
 | Title bar | 16 px of the body pinstripe (white on rows 2, 6, 10, 14), a `#c0c0c0` top edge, a `#737373` line at row 16 | `font-1` x=100 |
 | Frame | square corners; a `#c0c0c0` 1 px line outside the body at the sides (x5, x306); a lighter, 5 px shadow | `font-1` rows 8 and 30 |
-| Lights | about 11 px across, 18 px apart | `font-1` row 8 (SURVEY-NOTES) |
+| Lights | 11 × 11 rings at x13–23, 31–41, 49–59 (centres 18 px apart), y3–13; inactive: dark rim (`#575757` top, `#858585` sides, `#636363` bottom), interior `f9 da bd d0 e8 fc ff ff` over a `#999999` row, a horizontal lens falloff (`9c ce d9 e4 e8` toward the centre); disabled (minimise): rim `#b1b1b1`–`#bebebe`, interior `ed e5 e4 e1 e6 f2 ff f4` over `#c7c7c7` | `font-1` row 8, columns 18, 36, 54 |
+| Panel body | the pane pinstripe `ff f1 ea f1` | `openfile` (dialog body) |
 
 ## Toolbar (System Preferences)
 

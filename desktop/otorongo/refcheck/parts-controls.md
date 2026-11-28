@@ -71,3 +71,30 @@ Totals: 17 records, with 14 passing and 3 recorded with deviations. 12 states ha
 - **Disabled states.** Draw lists have no group alpha. Disabled controls therefore halve each paint's alpha (Jaguar's disabled bitmaps measure 0.49–0.52 of the enabled ones) and clip the shadow to outside the body. The other route is a white veil, which is only used where there is no reference.
 - **Slider ticks.** There are no loops, so the tick row is a `stripes` paint clipped to a rect whose height is `5*$ticks`. A state such as `when ticks` is not allowed: an unknown state name makes the whole theme fail to load.
 - **Translucent parts.** Check them with the clean-background method above, not with plain `refcheck part`.
+
+## Fix round after the scene checks (F2, 2026-11-28)
+
+The whole-screen scenes (scenes-S1.md, scenes-S2.md) found these defects; each
+is fixed or recorded. Records: the `refcheck/<name>.md` files named below.
+
+| Defect | Change | Evidence |
+|---|---|---|
+| `popup` disabled label drawn black | Black label only `unless disabled`; disabled label `ctl.popupTextDisabled` #999999 (display-1 "85 Hertz": darkest ink exactly #999999) | display-1 scene 0.76 % → 0.07 % differing |
+| Disabled `button` label | `ctl.buttonTextDisabled` opaque #7f7f7f (openfile "Open": darkest ink #7f7f7f) | button-disabled@openfile PASS |
+| Disabled `button` ends lighter than openfile's | **Recorded.** Jaguar dims the whole button by 0.49–0.52, as we do; the residual is the enabled cap rim's curvature (the recorded CAP deviation). Rim radius 9 and 9.5 were tried: both fit openfile's top curve better but fail power-1's bottom curve ((4,17) ΔE 12.7 / 4.8), so radius 10 stays | button-*@* all PASS at r 10 |
+| Push button side halo missing | A soft vertical band one column outside each side of the frame, peak 3.6 % at mid-height over frame rows 5–16, on `button` (half when disabled) and `button.default` (aboutgui x106/x208, power-1 x443, shutdownwindow-1 x352) | aboutgui x106 now within 1–2 levels |
+| `slider`: no graduated track | `$graduated 1` + `$limit` (frame px) lighten the track row by row (53 73 93 a8 b6 c3 ca) from `$limit` to the end, end caps (4 px) plain | slider-graduated@keyboard-1, slider-limit@power-1 (FAIL with the recorded knob/end-cap deviations); keyboard-1 scene 0.80 % → 0.11 %, power-1 0.41 % → 0.12 % |
+| `slider`: ticks by spacing only | `$tickCount N` spreads N ticks over the knob's travel (`$tickSpacing` still works). **Recorded:** Jaguar floors each tick to a whole pixel (keyboard-1: 8 30 52 75 97 119 142); a stripes paint at a fractional period antialiases them. Needs a tick op or `floor()` in draw lists (engine) | slider-graduated@keyboard-1 |
+| `textfield`: no square bezel | New `textfield.square`: 2 px #555555 top/left, #aaaaaa inside right/bottom, white outside (timedate-1 time field, 80×22) | textfield-square@timedate-1 PASS; timedate-1 scene 0.89 % → 0.10 % |
+| No text selection highlight | New `textfield.selection`, flat #bfd8fa (keyboard-1, 162×17 at 229,248) | textfield-selection@keyboard-1 PASS |
+| `focusring` differs in openfile | New `focusring.outside`: three outer rows + the rim, stronger (alpha 0.36/0.59/0.82, rim 0.89), inner row untinted (openfile y295–298, y319–322). `focusring` (tasks-1, keyboard-1: inner row tinted) unchanged | openfile ring rows within 1–2 levels |
+
+Recipe edits (refcheck/scenes): keyboard-1 sliders → width 151 (the track
+runs to frame x149), `tickCount=7, graduated=1, limit=0` instead of
+`tickSpacing`; its field → `textfield` (no label) + `textfield.selection` +
+the label as a text item, mask narrowed to the glyph rows (228,250,167,15);
+power-1's second slider → `graduated=1, limit=74.5`; timedate-1's time
+field → `textfield.square` (80×22); openfile's ring → `focusring.outside`.
+
+New goldens: focusring-outside, textfield-square, textfield-selection,
+slider-graduated, slider-limit (Goldens/controls.plist, 30 renders).

@@ -5,7 +5,7 @@
 - Reference: `power-1`, crop 444,311,120,23
 - Part: `button`, state `normal`, size regular, label "Screen Effects…"
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 436 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `5ae40a2+dirty`
+- Render: git `4bb81de+dirty`
 - Size: 120×23
 - Differing pixels: 1.11 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48

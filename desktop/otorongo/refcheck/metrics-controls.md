@@ -115,3 +115,18 @@
 | Size | 120×20 capsule; no magnifier, no outer shadow | filemanager-2 x487–606 y34–53 |
 | Rim | `#6d6d6d` top, `#aaaaaa` at mid-height, `#e3e3e3` bottom; about 2 px thick on the upper curves | filemanager-2 x550, x487 |
 | Inner shadow | black α 0.25 one row inside the top, fading to 0 by mid-height | filemanager-2 x550 y35–37 |
+
+## Added in the fix round (F2, 2026-11-28)
+
+| Figure | Value | Reference, how read |
+|---|---|---|
+| Disabled pop-up label | #999999 (darkest ink) | display-1 "85 Hertz", region 376–470 × 185–202 |
+| Disabled push-button label | #7f7f7f (darkest ink) | openfile "Open", region 385–422 × 337–350 |
+| Disabled button dimming | 0.49–0.52 of the enabled button at every rim point | openfile, columns 278/372 and 300/400 (Cancel vs Open) |
+| Push-button side halo | one column outside the frame, rows 5–16, peak ≈3.5 % black at rows 10–11 | aboutgui x106 y283–294; power-1 x443 y316–326; shutdownwindow-1 x352 y120–131 |
+| Graduated slider track | rows 4–10: #535353 #737373 #939393 #a8a8a8 #b6b6b6, shadow #c3c3c3 #cacaca | keyboard-1 col x150; power-1 col x300 (second slider) |
+| Graduated section start | frame x74.5 (x221 half-covered) | power-1 row y253 |
+| Keyboard slider ticks | 7, at frame x 8 30 52 75 97 119 142 (floored) | keyboard-1 row y199 |
+| Square bezel (time field) | 80×22; top 2 rows and left 2 cols #555555; #aaaaaa row h-2 and col w-2; white col w-1, row h-1 | timedate-1 x382–461, y155–176 |
+| Text selection | #bfd8fa, flat | keyboard-1 x229–390, y248–264 |
+| Focus ring, openfile | outer rows α 0.36, 0.59, 0.82; rim 0.89; inner row untinted | openfile col x200, y295–298 and y319–322 |

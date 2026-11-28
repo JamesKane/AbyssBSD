@@ -473,5 +473,30 @@
 		<key>width</key>
 		<integer>23</integer>
 	</dict>
+	<dict>
+		<key>height</key>
+		<integer>40</integer>
+		<key>name</key>
+		<string>listview-frame-openright</string>
+		<key>part</key>
+		<string>listview.frame.openright</string>
+		<key>width</key>
+		<integer>46</integer>
+	</dict>
+	<dict>
+		<key>height</key>
+		<integer>7</integer>
+		<key>name</key>
+		<string>browser-arrow-focused</string>
+		<key>part</key>
+		<string>browser.arrow</string>
+		<key>state</key>
+		<array>
+			<string>selected</string>
+			<string>focused</string>
+		</array>
+		<key>width</key>
+		<integer>7</integer>
+	</dict>
 </array>
 </plist>

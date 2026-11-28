@@ -212,6 +212,8 @@
 				<string>value=0.1318</string>
 				<string>ticks=1</string>
 				<string>tickSpacing=22</string>
+				<string>graduated=1</string>
+				<string>limit=74.5</string>
 			</array>
 		</dict>
 		<dict>

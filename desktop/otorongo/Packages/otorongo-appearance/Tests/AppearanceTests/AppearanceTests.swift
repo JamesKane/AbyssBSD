@@ -3,7 +3,7 @@
 import Testing
 import Foundation
 @_spi(Otorongo) import CoreGraphics
-@_spi(Otorongo) import Appearance
+@_spi(Otorongo) @testable import Appearance
 
 private func context(_ w: Int, _ h: Int) -> CGContext {
     CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -54,6 +54,19 @@ private func ink(_ c: CGContext) -> Int {
         let bad = plist.replacingOccurrences(of: "<key>name</key>", with: "<key>script</key><string>x</string><key>name</key>")
         let d = try themeDir(plist: bad, part: "list p\n  rect 0 0 w h\n  fill ink\nend\n")
         #expect(throws: ThemeError.self) { try Theme.load(from: d) }
+    }
+
+    @Test func floorRoundsDownInAList() throws {
+        // A 1-px rect at floor(w/3) = 3 in a 10-px-wide part: column 3 inked, 4 not.
+        let d = try themeDir(plist: plist, part: "list p\n  rect floor(w/3) 0 1 h\n  fill ink\nend\n")
+        let t = try Theme.load(from: d)
+        let c = context(10, 2)
+        // The painter directly: no global theme swap that parallel tests could see.
+        Painter(theme: t, fonts: FontSet(families: [:], fallback: []), cg: c,
+                ctx: DrawContext(rect: CGRect(x: 0, y: 0, width: 10, height: 2), state: [], label: "",
+                                 placeholder: "", parameters: [:], colors: [:])).run(t.lists["p"]!)
+        let img = c.makeImage()!
+        #expect(img.pixel(x: 3, y: 0).a == 255 && img.pixel(x: 4, y: 0).a == 0)
     }
 
     @Test func aGoodThemeLoadsWithMixedColours() throws {

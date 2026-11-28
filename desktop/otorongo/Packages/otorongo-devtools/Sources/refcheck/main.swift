@@ -177,7 +177,11 @@ func main() -> Int32 {
         try Compare.heatMap(ref, ren).writePNG(to: out.appendingPathComponent("difference.png"))
         try Compare.sideBySide(ref, ren).writePNG(to: out.appendingPathComponent("side-by-side.png"))
         try Compare.overlay(ref, ren).writePNG(to: out.appendingPathComponent("overlay.png"))
-        let info = RecordInfo(name: name, reference: id, crop: crop, gitHash: gitHash(root), deviations: o.all("deviation"))
+        var info = RecordInfo(name: name, reference: id, crop: crop, gitHash: gitHash(root), deviations: o.all("deviation"))
+        let recordFile = root.appendingPathComponent("refcheck/\(name).md")
+        if recordName != nil, info.deviations.isEmpty, let old = try? String(contentsOf: recordFile, encoding: .utf8) {
+            info.keptDeviations = Record.deviationsSection(of: old)
+        }
         let md = Record.markdown(info, result)
         try md.write(to: out.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
         if recordName != nil {

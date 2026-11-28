@@ -40,10 +40,14 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `window.frame` | — | drawn inside `window.titlebar`'s check (the top edge) | ✅ (via titlebar) | `window.titlebar-active.md` |
 | `window.shape` | — | the clip of the title bar check | ✅ (via titlebar) | — |
 | `window.inactive` | — | no-op: inactive is a `window.titlebar` state | — | — |
-| `gadget.close` | active | `filemanager-2` 22,3,15,15 | ⚠️ procedural gel: geometry exact, rim ≤ 4 ΔE, body 3–9 ΔE | `gadget.close-active.md` |
+| `gadget.close` | active | `filemanager-2` 22,3,15,15 | ⚠️ procedural gel: outline exact (13 × 14 drop, re-measured in all eight window references, F1 2026-11-28), shadow within 1–7 levels, body ≤ 2 ΔE down the centre, rim and side falloff 4–8 ΔE | `gadget.close-active.md` |
 | `gadget.minimize` | active | `filemanager-2` 44,3,15,15 | ⚠️ as close | `gadget.minimize-active.md` |
 | `gadget.zoom` | active | `filemanager-2` 66,3,15,15 | ⚠️ as close | `gadget.zoom-active.md` |
-| `gadget.zoom` | disabled | `menu-1` 66,3,15,15 | ⚠️ pale body about 6 ΔE | `gadget.zoom-disabled.md` |
+| `gadget.zoom` | disabled | `menu-1` 66,3,15,15 | ⚠️ geometry exact; measured body gradient, one sample 2.45 ΔE after two passes | `gadget.zoom-disabled.md` |
+| `gadget.utility.{close,minimize,zoom}` | inactive, disabled | region `part-utility-lights` (`font-1` y0–16) | ⚠️ interior within a few levels; faint 1 px outer antialiasing not drawn | `part-utility-lights.md` |
+| `gadget.utility.*` | active | no reference (the key panel's colours) | ◻️ the large lights' verified colours, scaled | — |
+| `window.grip` | — | regions `part-grip-font` (`font-1`), `part-grip-openfile` (`openfile`) | ✅ | `part-grip-font.md`, `part-grip-openfile.md` |
+| `pinstripe.panel` | — | region `part-grip-openfile` (the Open panel's body) | ✅ | `part-grip-openfile.md` |
 | `gadget.*` | inactive | no clean reference (`full`'s inactive windows are behind the menu) | ◻️ composed as the disabled (grey) drop | — |
 | `gadget.pill` | — | `menu-1` 580,6,20,10 | ⚠️ cap curvature within 1 px; side rim 4.7 ΔE | `gadget.pill.md` |
 | `pinstripe` (window body) | — | `menu-1` 16,180,8,80 | ✅ | `pinstripe-window.md` |
@@ -52,6 +56,8 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `prefs.toolbar` | — | `menu-1` 142,23,8,56 | ✅ | `prefs.toolbar.md` |
 | `prefs.toolbar.divider` | $x | scene `part-toolbar-divider` (`menu-1` x85) | ✅ | `prefs.toolbar.divider.md` |
 | `rule` | — | scene `part-rule` (`menu-1` y175) | ✅ | `rule.md` |
+| `rule.separator` | — | regions `part-rule-separator-tab` (`display-1` y221), `part-rule-separator-window` (`appearance-1` y200, y319) | ✅ | `part-rule-separator-tab.md`, `part-rule-separator-window.md` |
+| `rule.separator.vertical` | — | region `part-rule-separator-vertical` (`keyboard-1` x311) | ✅ | `part-rule-separator-vertical.md` |
 | `sheet`, `sheet.dim` | $progress | none in the gallery | ◻️ composed from the body pinstripe and a #9b9b9b edge | — |
 | `menubar` | — | `empty` 0,0,1024,22 (titles and extras masked) | ⚠️ the 4 px black screen corners' antialiasing within 1 px | `menubar.md` |
 | `menubar.highlight` | — | `full` 45,0,118,22 | ✅ | `menubar.highlight.md` |
@@ -151,6 +157,33 @@ Totals: 17 records, with 14 passing and 3 recorded with deviations. 12 states ha
 - **Slider ticks.** There are no loops, so the tick row is a `stripes` paint clipped to a rect whose height is `5*$ticks`. A state such as `when ticks` is not allowed: an unknown state name makes the whole theme fail to load.
 - **Translucent parts.** Check them with the clean-background method above, not with plain `refcheck part`.
 
+### Fix round after the scene checks (F2, 2026-11-28)
+
+The whole-screen scenes (scenes-S1.md, scenes-S2.md) found these defects; each
+is fixed or recorded. Records: the `refcheck/<name>.md` files named below.
+
+| Defect | Change | Evidence |
+|---|---|---|
+| `popup` disabled label drawn black | Black label only `unless disabled`; disabled label `ctl.popupTextDisabled` #999999 (display-1 "85 Hertz": darkest ink exactly #999999) | display-1 scene 0.76 % → 0.07 % differing |
+| Disabled `button` label | `ctl.buttonTextDisabled` opaque #7f7f7f (openfile "Open": darkest ink #7f7f7f) | button-disabled@openfile PASS |
+| Disabled `button` ends lighter than openfile's | **Recorded.** Jaguar dims the whole button by 0.49–0.52, as we do; the residual is the enabled cap rim's curvature (the recorded CAP deviation). Rim radius 9 and 9.5 were tried: both fit openfile's top curve better but fail power-1's bottom curve ((4,17) ΔE 12.7 / 4.8), so radius 10 stays | button-*@* all PASS at r 10 |
+| Push button side halo missing | A soft vertical band one column outside each side of the frame, peak 3.6 % at mid-height over frame rows 5–16, on `button` (half when disabled) and `button.default` (aboutgui x106/x208, power-1 x443, shutdownwindow-1 x352) | aboutgui x106 now within 1–2 levels |
+| `slider`: no graduated track | `$graduated 1` + `$limit` (frame px) lighten the track row by row (53 73 93 a8 b6 c3 ca) from `$limit` to the end, end caps (4 px) plain | slider-graduated@keyboard-1, slider-limit@power-1 (FAIL with the recorded knob/end-cap deviations); keyboard-1 scene 0.80 % → 0.11 %, power-1 0.41 % → 0.12 % |
+| `slider`: ticks by spacing only | `$tickCount N` spreads N ticks over the knob's travel (`$tickSpacing` still works). **Recorded:** Jaguar floors each tick to a whole pixel (keyboard-1: 8 30 52 75 97 119 142); a stripes paint at a fractional period antialiases them. Needs a tick op or `floor()` in draw lists (engine) | slider-graduated@keyboard-1 |
+| `textfield`: no square bezel | New `textfield.square`: 2 px #555555 top/left, #aaaaaa inside right/bottom, white outside (timedate-1 time field, 80×22) | textfield-square@timedate-1 PASS; timedate-1 scene 0.89 % → 0.10 % |
+| No text selection highlight | New `textfield.selection`, flat #bfd8fa (keyboard-1, 162×17 at 229,248) | textfield-selection@keyboard-1 PASS |
+| `focusring` differs in openfile | New `focusring.outside`: three outer rows + the rim, stronger (alpha 0.36/0.59/0.82, rim 0.89), inner row untinted (openfile y295–298, y319–322). `focusring` (tasks-1, keyboard-1: inner row tinted) unchanged | openfile ring rows within 1–2 levels |
+
+Recipe edits (refcheck/scenes): keyboard-1 sliders → width 151 (the track
+runs to frame x149), `tickCount=7, graduated=1, limit=0` instead of
+`tickSpacing`; its field → `textfield` (no label) + `textfield.selection` +
+the label as a text item, mask narrowed to the glyph rows (228,250,167,15);
+power-1's second slider → `graduated=1, limit=74.5`; timedate-1's time
+field → `textfield.square` (80×22); openfile's ring → `focusring.outside`.
+
+New goldens: focusring-outside, textfield-square, textfield-selection,
+slider-graduated, slider-limit (Goldens/controls.plist, 30 renders).
+
 ## Containers and Finder
 
 Owner files: `Themes/Aqua/parts/containers.dl`, `parts/finder.dl` (in
@@ -167,7 +200,7 @@ reference (REFERENCE-SCREENS §5).
 
 | Part | States / params | Reference (region) | Status | Record |
 |---|---|---|---|---|
-| `scrolltrack` | — | filemanager-2 x614-628 y99-380 | deviations (with the thumb) | [scroller-v.md](../../refcheck/scroller-v.md) |
+| `scrolltrack` | — | filemanager-2 x614-628 y99-380; end ramps font-1 x116-130 y49-152 | deviations (with the thumb); end ramps fixed in F3 | [scroller-v.md](../../refcheck/scroller-v.md), [font-1.md](../../refcheck/font-1.md) |
 | `scrolltrack.h` | — | openfile x41-389 y263-277 | deviations | [scroller-h.md](../../refcheck/scroller-h.md) |
 | `scrolltrack.disabled` | — | display-1 x248-262; filemanager-7 x204-218 | pass | [list.md](../../refcheck/list.md), [browser.md](../../refcheck/browser.md) |
 | `scrollthumb` | — | filemanager-2 x614-628 y105-251 | deviations (end caps, wave) | [scroller-v.md](../../refcheck/scroller-v.md) |
@@ -179,18 +212,19 @@ reference (REFERENCE-SCREENS §5).
 | `segmented.frame` / `.segment` / `.divider` | `selected`; `$x $w $first $last` | filemanager-2 x128-197 y34-56 | deviations (right end, a corner) | [segmented.md](../../refcheck/segmented.md) |
 | `segmented.label` | `selected`, `$label` | — (masked: toolbar glyphs, substitute font) | unverified text | — |
 | `segmented.gloss` | — | — | **removed**: the gloss is part of the measured profiles | — |
-| `tabpane` | — | power-1 x29-595 y115-390 | deviations (rim shadow 1 px strong) | [tabs.md](../../refcheck/tabs.md) |
-| `tab` | `selected`, `$label` | power-1 x247-375 y92-114 | deviations (tab junction, corners) | [tabs.md](../../refcheck/tabs.md) |
+| `tabpane` | — | power-1 x29-595 y115-390; timedate-1, display-1, keyboard-1 | pass in the whole-screen checks (F3); 1-7 levels at the bottom corners | [tabs.md](../../refcheck/tabs.md), [power-1.md](../../refcheck/power-1.md) |
+| `tab` | `selected`, `$label` | power-1 x247-375 y92-114; timedate-1 x98-520; display-1 | junctions and corners sampled from the references (F3); pass in the whole-screen checks | [tabs.md](../../refcheck/tabs.md) |
 | `tab.merge` | `$pane` | power-1 y115-116 | deviations (ΔE 3.2 at the right end) | [tabs.md](../../refcheck/tabs.md) |
 | `listheader` | `selected` (sorted), `$label` | tasks-1 y71-87; filemanager-3 y99-115 | pass | [listheader.md](../../refcheck/listheader.md), [listheader-sorted.md](../../refcheck/listheader-sorted.md) |
 | `listheader.divider` | — | tasks-1 x177; filemanager-3 x524 | pass | as above |
 | `listheader.corner` | — | tasks-1 x503-518 | pass (glyph masked) | [listheader.md](../../refcheck/listheader.md) |
 | `listview` | — | display-1 | pass | [list.md](../../refcheck/list.md) |
 | `listview.frame` | — | display-1 x68-263 y174-357 | pass | [list.md](../../refcheck/list.md) |
+| `listview.frame.openright` | — | font-1 x259-304 y73-185 (the sizes list, open on the right) | pass in font-1 (F3) | [font-1.md](../../refcheck/font-1.md) |
 | `listview.selection` | `focused` | display-1 (unfocused grey) | pass unfocused; `focused` blue unverified | [list.md](../../refcheck/list.md) |
 | `listview.stripe` | — | none (Jaguar's standard lists have no stripes) | unverified | — |
 | `browser.selection` | `focused` | filemanager-7 (both), filemanager-5, openfile | pass | [browser.md](../../refcheck/browser.md) |
-| `browser.arrow` | `selected` | filemanager-7 x193-199 | pass | [browser.md](../../refcheck/browser.md) |
+| `browser.arrow` | `selected`, `focused` (on a blue selection) | filemanager-7 x193-199; openfile x211-217 y101-109 | pass; `focused` tint #8fa2bc/#647183 (F3); Jaguar's arrow is 9 rows with a shaded upper diagonal, ours 7 rows: within the bar in openfile | [browser.md](../../refcheck/browser.md), [openfile.md](../../refcheck/openfile.md) |
 | `browser.grip` | — | filemanager-7 x210/213 y402-408 | pass | [browser.md](../../refcheck/browser.md) |
 | `groupbox` | `$label` | none (no titled box in the set) | unverified | — |
 | `iconlabel.selected` | — | none | unverified | — |
@@ -209,6 +243,32 @@ reference: 9 (`progress.indeterminate`, `listview.stripe`, `groupbox`,
 `iconlabel.selected`, `finder.selection`, `finder.namefield`,
 `finder.namefield.caret`, `segmented.label` text, `listview.selection`'s
 focused blue). Not compared: `finder.viewswitch` (artwork).
+
+### Fix round F3 (2026-11-28)
+
+Defects found by the whole-screen checks (scenes-S1.md, scenes-S2.md) and what
+was done:
+
+- **`tabpane`**: the band runs only between the edge lines (x+5..x+w-7), with
+  darker end columns; the edge columns are left open through the band rows so
+  the window shows through the faint edge line; the bottom line fades into each
+  corner over six pixels; a steeper bottom shadow is added. The "1 px inside"
+  and "1 px high" findings were a recipe convention mismatch, not a drawing
+  error: the part's rect puts the edge lines at x+4 and x+w-6 and the bottom
+  line at y+h-5 (power-1's measurement). timedate-1, display-1 and keyboard-1's
+  recipes had measured the pane one column narrower and two rows shorter; their
+  `tabpane` rects are corrected to the convention.
+- **`tab`**: edge columns sampled from the references (below the 3 px corner),
+  the selected tab's left shadow column, and pixel-exact top corners (the
+  corner is not a plain arc in Jaguar).
+- **`scrolltrack`**: measured end ramps (dark rim, 13-row shading) at both ends;
+  the top cap 1 px higher.
+- **`listview.frame.openright`**: new.
+- **`browser.arrow`**: a `focused` tint.
+
+Recipe edits: `tabpane` rects in scenes/timedate-1, display-1, keyboard-1;
+font-1's sizes-list frame → `listview.frame.openright`; openfile's selected-row
+arrow gets `selected, focused`.
 
 ## Icons and cursors
 

@@ -24,10 +24,14 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `window.frame` | — | drawn inside `window.titlebar`'s check (the top edge) | ✅ (via titlebar) | `window.titlebar-active.md` |
 | `window.shape` | — | the clip of the title bar check | ✅ (via titlebar) | — |
 | `window.inactive` | — | no-op: inactive is a `window.titlebar` state | — | — |
-| `gadget.close` | active | `filemanager-2` 22,3,15,15 | ⚠️ procedural gel: geometry exact, rim ≤ 4 ΔE, body 3–9 ΔE | `gadget.close-active.md` |
+| `gadget.close` | active | `filemanager-2` 22,3,15,15 | ⚠️ procedural gel: outline exact (13 × 14 drop, re-measured in all eight window references, F1 2026-11-28), shadow within 1–7 levels, body ≤ 2 ΔE down the centre, rim and side falloff 4–8 ΔE | `gadget.close-active.md` |
 | `gadget.minimize` | active | `filemanager-2` 44,3,15,15 | ⚠️ as close | `gadget.minimize-active.md` |
 | `gadget.zoom` | active | `filemanager-2` 66,3,15,15 | ⚠️ as close | `gadget.zoom-active.md` |
-| `gadget.zoom` | disabled | `menu-1` 66,3,15,15 | ⚠️ pale body about 6 ΔE | `gadget.zoom-disabled.md` |
+| `gadget.zoom` | disabled | `menu-1` 66,3,15,15 | ⚠️ geometry exact; measured body gradient, one sample 2.45 ΔE after two passes | `gadget.zoom-disabled.md` |
+| `gadget.utility.{close,minimize,zoom}` | inactive, disabled | region `part-utility-lights` (`font-1` y0–16) | ⚠️ interior within a few levels; faint 1 px outer antialiasing not drawn | `part-utility-lights.md` |
+| `gadget.utility.*` | active | no reference (the key panel's colours) | ◻️ the large lights' verified colours, scaled | — |
+| `window.grip` | — | regions `part-grip-font` (`font-1`), `part-grip-openfile` (`openfile`) | ✅ | `part-grip-font.md`, `part-grip-openfile.md` |
+| `pinstripe.panel` | — | region `part-grip-openfile` (the Open panel's body) | ✅ | `part-grip-openfile.md` |
 | `gadget.*` | inactive | no clean reference (`full`'s inactive windows are behind the menu) | ◻️ composed as the disabled (grey) drop | — |
 | `gadget.pill` | — | `menu-1` 580,6,20,10 | ⚠️ cap curvature within 1 px; side rim 4.7 ΔE | `gadget.pill.md` |
 | `pinstripe` (window body) | — | `menu-1` 16,180,8,80 | ✅ | `pinstripe-window.md` |
@@ -36,6 +40,8 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `prefs.toolbar` | — | `menu-1` 142,23,8,56 | ✅ | `prefs.toolbar.md` |
 | `prefs.toolbar.divider` | $x | scene `part-toolbar-divider` (`menu-1` x85) | ✅ | `prefs.toolbar.divider.md` |
 | `rule` | — | scene `part-rule` (`menu-1` y175) | ✅ | `rule.md` |
+| `rule.separator` | — | regions `part-rule-separator-tab` (`display-1` y221), `part-rule-separator-window` (`appearance-1` y200, y319) | ✅ | `part-rule-separator-tab.md`, `part-rule-separator-window.md` |
+| `rule.separator.vertical` | — | region `part-rule-separator-vertical` (`keyboard-1` x311) | ✅ | `part-rule-separator-vertical.md` |
 | `sheet`, `sheet.dim` | $progress | none in the gallery | ◻️ composed from the body pinstripe and a #9b9b9b edge | — |
 | `menubar` | — | `empty` 0,0,1024,22 (titles and extras masked) | ⚠️ the 4 px black screen corners' antialiasing within 1 px | `menubar.md` |
 | `menubar.highlight` | — | `full` 45,0,118,22 | ✅ | `menubar.highlight.md` |

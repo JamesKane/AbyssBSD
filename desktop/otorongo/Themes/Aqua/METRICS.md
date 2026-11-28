@@ -36,15 +36,30 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 
 | Figure | Value | Read at |
 |---|---|---|
-| Drop | 13 px across (x23–35), with 1 px of antialiasing each side; rows 4–16; centre (29.5, 10.5) | `filemanager-2` |
+| Drop | **13 px across, 14 px tall**: rim x23–35 and y4–17 (the bottom rim row y17 is `#424242`); an ellipse centred (29.5, 11). Identical, pixel for pixel, down column x29 and along row y11 in `menu-1`, `aboutgui`, `appearance-1`, `power-1`, `display-1`, `filemanager-2`, `keyboard-1` and `timedate-1` (F1, 2026-11-28). The earlier "13 vs 14" disagreement compared the width in one reference with the height in another | all window references, column x29, row y11 |
 | Box | 15 × 15 from window x 8, y 3 | `menu-1`, `filemanager-2` |
 | Spacing | centres 22 px apart (x29, x51, x73 in image space) | `menu-1` row 11 |
 | Rim | near black at the top (`#090909`), dark and tinted at the sides (close `#6b0707`) | `filemanager-2` column 29 |
 | Body, centre column | close: `c4554a d0574b e47264 f8877c fe9b8e ffa89c ffb8ab fdbcaf` (rows 8–15); minimise: `e1a034 … fdfd95`; zoom: `6fae3a … d8fd9b` | `filemanager-2` x29, x51, x73 |
 | Gloss | rows 5–7, near white (`f3e6e6` on close) | same |
-| Shadow | a soft dark arc under the drop, rows 16–20 (`#424242` on row 17) | same |
-| Disabled (grey) | a `#929292` rim, a pale body | `menu-1` x=73 |
+| Shadow | rows 18–21 under the drop: `777777 aeaeae cdcdcd dddddd` (black 0.55, offset 1.5, blur 2 reproduces it within 1–7 levels) | same |
+| Disabled (grey) | a `#929292` rim; body `e5 f9 e6 d6 de ec ea ec f3 fa f0 e4` down the centre (a dip under the gloss, a caustic near the bottom), bottom rim `#a4a4a3` | `menu-1` x=73 y4–17 |
 | Toolbar pill | 20 × 10 (x580–599, y6–15); rim `#555555` on top, `#8d8d8d` at the sides, `#3c3c3c` below; body rows `f7 f4 d9 cb df f9 ff ff`; 1 px shadow under | `menu-1` |
+
+### Separators
+
+| Figure | Value | Read at |
+|---|---|---|
+| Pane separator (horizontal) | 1 px, **black at 42 %** over whatever lies beneath: `94` over white, `8a` over `ee`, `85` over `e6` (a constant 0.58 factor) | `display-1` y221, `appearance-1` y200 and y319 |
+| Pane separator (vertical) | the same, 1 px wide: `94 8b 87 8b` over the pane stripe `ff f1 ea f1` | `keyboard-1` x311, y146–227 |
+| Show All grid rule | lighter, about 22 % (`#b3b3b3` over `e6`) | `menu-1` y175 |
+
+### Resize grip
+
+| Figure | Value | Read at |
+|---|---|---|
+| Grip | three 45° antialiased lines of 10, 6 and 2 dots, on the diagonals dx + dy = 11, 7, 3 from the window body's last pixel (dx, dy ≥ 1) | `font-1` x293–305 y210–221; `openfile` (body corner x463, y372) |
+| Dot | black at 47 % (`#7f` on `ee`, `#87` on `ff`, `#7b` on `e6`); 14 % on its left, 6 % on its right | same |
 
 ### Utility window (panel)
 
@@ -52,7 +67,8 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 |---|---|---|
 | Title bar | 16 px of the body pinstripe (white on rows 2, 6, 10, 14), a `#c0c0c0` top edge, a `#737373` line at row 16 | `font-1` x=100 |
 | Frame | square corners; a `#c0c0c0` 1 px line outside the body at the sides (x5, x306); a lighter, 5 px shadow | `font-1` rows 8 and 30 |
-| Lights | about 11 px across, 18 px apart | `font-1` row 8 (SURVEY-NOTES) |
+| Lights | 11 × 11 rings at x13–23, 31–41, 49–59 (centres 18 px apart), y3–13; inactive: dark rim (`#575757` top, `#858585` sides, `#636363` bottom), interior `f9 da bd d0 e8 fc ff ff` over a `#999999` row, a horizontal lens falloff (`9c ce d9 e4 e8` toward the centre); disabled (minimise): rim `#b1b1b1`–`#bebebe`, interior `ed e5 e4 e1 e6 f2 ff f4` over `#c7c7c7` | `font-1` row 8, columns 18, 36, 54 |
+| Panel body | the pane pinstripe `ff f1 ea f1` | `openfile` (dialog body) |
 
 ### Toolbar (System Preferences)
 
@@ -212,6 +228,21 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 | Rim | `#6d6d6d` top, `#aaaaaa` at mid-height, `#e3e3e3` bottom; about 2 px thick on the upper curves | filemanager-2 x550, x487 |
 | Inner shadow | black α 0.25 one row inside the top, fading to 0 by mid-height | filemanager-2 x550 y35–37 |
 
+### Added in the fix round (F2, 2026-11-28)
+
+| Figure | Value | Reference, how read |
+|---|---|---|
+| Disabled pop-up label | #999999 (darkest ink) | display-1 "85 Hertz", region 376–470 × 185–202 |
+| Disabled push-button label | #7f7f7f (darkest ink) | openfile "Open", region 385–422 × 337–350 |
+| Disabled button dimming | 0.49–0.52 of the enabled button at every rim point | openfile, columns 278/372 and 300/400 (Cancel vs Open) |
+| Push-button side halo | one column outside the frame, rows 5–16, peak ≈3.5 % black at rows 10–11 | aboutgui x106 y283–294; power-1 x443 y316–326; shutdownwindow-1 x352 y120–131 |
+| Graduated slider track | rows 4–10: #535353 #737373 #939393 #a8a8a8 #b6b6b6, shadow #c3c3c3 #cacaca | keyboard-1 col x150; power-1 col x300 (second slider) |
+| Graduated section start | frame x74.5 (x221 half-covered) | power-1 row y253 |
+| Keyboard slider ticks | 7, at frame x 8 30 52 75 97 119 142 (floored) | keyboard-1 row y199 |
+| Square bezel (time field) | 80×22; top 2 rows and left 2 cols #555555; #aaaaaa row h-2 and col w-2; white col w-1, row h-1 | timedate-1 x382–461, y155–176 |
+| Text selection | #bfd8fa, flat | keyboard-1 x229–390, y248–264 |
+| Focus ring, openfile | outer rows α 0.36, 0.59, 0.82; rim 0.89; inner row untinted | openfile col x200, y295–298 and y319–322 |
+
 ## Containers and Finder
 
 Read with `tools/survey/refpx.py` and the scratch helpers (pixel rows and
@@ -293,6 +324,20 @@ along the line given; the draw lists put a gradient stop at each pixel centre.
 | Segmented control | x128-197, y34-54 (21 px) + 2 shadow rows (`bd`, `f0`); segments 23/22/23 px, dividers x151, x174 | row 36, columns 147/178/151 |
 | Segment profiles | selected `9ebfe0 b9d0ea b3cee9 a1c1e4 82b0de 75a8df 75a8df 7aaee4 85b8f0 8cbff6 95c8fd 9cd0fb a2d5fa a7dbfa aee1fb b4e9fd b9f0fe bff9ff bcf5ff`; unselected `de e9 ea e7 df d6 d2 d7 db dd e0 e1 e4 e8 ed f7 fd ff ff` | x147, x178, y35-53 |
 | Segment borders | top #a3a3a3 (#1256a8 over the selected), bottom #6c6c6c, divider top #747474 | rows 34, 54 |
+
+### Fix round F3 additions (2026-11-28)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Tab pane rect convention | edge lines at x+4 and x+w−6, band top at y, bottom line at y+h−5 | power-1 (x33/x590, y115, y386) |
+| Tab pane edges | symmetric: `#b4b4b4` line, outer ramp `d2 e1 e9 ec` on both sides | power-1 row 250; timedate-1 row 300 |
+| Tab pane band | spans x+5..x+w−7; end columns `0f56b1 3072c0 5792d5 7bb1ec 9bceff b8ecff 6c6c6c b6b6b6` | power-1 x34/x589 y115-122 |
+| Band edge columns | translucent over the window (they vary by reference: `ce ca d0 bc …` power-1, `e5 ca bb bc …` timedate-1/display-1) | four tabbed panes |
+| Pane bottom line | `#959595`, fading into the corners over 6 px (`c9 b6 a6 9c 99 96`) | power-1 y386 x33-38 |
+| Pane bottom shadow | alpha 0.26, 0.17, 0.09, 0.05, 0.02 in the rows below the line | power-1 x300 y387-391 |
+| Tab edge columns | unselected: `#666666`-ish border at the left, two shaded columns at each side, a 1 px shadow column outside a free right end; selected: blue gradient border `0022b1 → 2192ff`, a left outside shadow up to 0.34 | timedate-1 x288-290, x519-521; power-1 x245-249, x300-302 |
+| Scroll track ends | rim `#898989` at the centre, then a 13-row ramp (alpha 0.43, 0.30, 0.19, 0.145, 0.11, 0.095, 0.07, 0.054, 0.033, 0.02, 0.012, 0.008) | font-1 x123 y55-66, y141-152 |
+| Browser arrow, focused selection | body `#8fa2bc`, bar `#647183` on `#bfd8fa` | openfile x211-217 y101-109 |
 
 ## Survey notes
 

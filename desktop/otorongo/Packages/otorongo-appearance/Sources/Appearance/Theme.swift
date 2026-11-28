@@ -162,7 +162,7 @@ extension DrawList {
         func op(_ o: Operand) {
             switch o {
             case .metric(let n): out.insert(.metric(n))
-            case .textWidth(let a, _), .negate(let a): op(a)
+            case .textWidth(let a, _), .negate(let a), .floor(let a): op(a)
             case .binary(let a, _, let b), .minimum(let a, let b), .maximum(let a, let b): op(a); op(b)
             default: break
             }

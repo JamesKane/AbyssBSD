@@ -117,8 +117,8 @@
 			<array>
 				<integer>29</integer>
 				<integer>114</integer>
-				<integer>567</integer>
-				<integer>414</integer>
+				<integer>568</integer>
+				<integer>416</integer>
 			</array>
 		</dict>
 		<dict>
@@ -174,14 +174,16 @@
 			<array>
 				<integer>116</integer>
 				<integer>177</integer>
-				<integer>150</integer>
+				<integer>151</integer>
 				<integer>25</integer>
 			</array>
 			<key>state</key>
 			<array>
 				<string>value=0.8333</string>
 				<string>ticks=1</string>
-				<string>tickSpacing=22.1667</string>
+				<string>tickCount=7</string>
+				<string>graduated=1</string>
+				<string>limit=0</string>
 			</array>
 		</dict>
 		<dict>
@@ -191,14 +193,16 @@
 			<array>
 				<integer>356</integer>
 				<integer>177</integer>
-				<integer>150</integer>
+				<integer>151</integer>
 				<integer>25</integer>
 			</array>
 			<key>state</key>
 			<array>
 				<string>value=0.6667</string>
 				<string>ticks=1</string>
-				<string>tickSpacing=22.1667</string>
+				<string>tickCount=7</string>
+				<string>graduated=1</string>
+				<string>limit=0</string>
 			</array>
 		</dict>
 		<dict>
@@ -223,10 +227,33 @@
 				<integer>22</integer>
 			</array>
 			<key>state</key>
+			<array/>
+		</dict>
+		<dict>
+			<key>part</key>
+			<string>textfield.selection</string>
+			<key>rect</key>
 			<array>
-				<string>focused</string>
-				<string>label=Type here to test settings</string>
+				<integer>229</integer>
+				<integer>248</integer>
+				<integer>162</integer>
+				<integer>17</integer>
 			</array>
+		</dict>
+		<dict>
+			<key>baseline</key>
+			<array>
+				<integer>229</integer>
+				<integer>261</integer>
+			</array>
+			<key>color</key>
+			<string>#000000</string>
+			<key>role</key>
+			<string>interface</string>
+			<key>size</key>
+			<integer>13</integer>
+			<key>text</key>
+			<string>Type here to test settings</string>
 		</dict>
 		<dict>
 			<key>part</key>
@@ -460,9 +487,9 @@
 		</array>
 		<array>
 			<integer>228</integer>
-			<integer>247</integer>
+			<integer>250</integer>
 			<integer>167</integer>
-			<integer>19</integer>
+			<integer>15</integer>
 		</array>
 	</array>
 	<key>reference</key>

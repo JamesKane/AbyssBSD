@@ -159,3 +159,9 @@ private struct NoText: TextRendering {
         #expect(md.contains("| row 5 | 5→6 9→10 |") && md.contains("- font: substitute"))
     }
 }
+
+@Test func reRecordingKeepsTheDeviations() {
+    let old = "# x\n\n## Verdict\n\nFAIL\n\n## Deviations (deliberate)\n\n- font: substitute\n- corner 1 px\n"
+    #expect(Record.deviationsSection(of: old) == "- font: substitute\n- corner 1 px")
+    #expect(Record.deviationsSection(of: "## Deviations (deliberate)\n\nNone recorded.\n") == nil)
+}

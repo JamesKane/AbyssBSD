@@ -233,6 +233,11 @@
 				<integer>7</integer>
 				<integer>7</integer>
 			</array>
+			<key>state</key>
+			<array>
+				<string>selected</string>
+				<string>focused</string>
+			</array>
 		</dict>
 		<dict>
 			<key>part</key>
@@ -343,7 +348,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>focusring</string>
+			<string>focusring.outside</string>
 			<key>rect</key>
 			<array>
 				<integer>99</integer>

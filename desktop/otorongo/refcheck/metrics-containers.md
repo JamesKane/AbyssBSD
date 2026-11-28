@@ -79,3 +79,17 @@ along the line given; the draw lists put a gradient stop at each pixel centre.
 | Segmented control | x128-197, y34-54 (21 px) + 2 shadow rows (`bd`, `f0`); segments 23/22/23 px, dividers x151, x174 | row 36, columns 147/178/151 |
 | Segment profiles | selected `9ebfe0 b9d0ea b3cee9 a1c1e4 82b0de 75a8df 75a8df 7aaee4 85b8f0 8cbff6 95c8fd 9cd0fb a2d5fa a7dbfa aee1fb b4e9fd b9f0fe bff9ff bcf5ff`; unselected `de e9 ea e7 df d6 d2 d7 db dd e0 e1 e4 e8 ed f7 fd ff ff` | x147, x178, y35-53 |
 | Segment borders | top #a3a3a3 (#1256a8 over the selected), bottom #6c6c6c, divider top #747474 | rows 34, 54 |
+
+## Fix round F3 additions (2026-11-28)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Tab pane rect convention | edge lines at x+4 and x+w−6, band top at y, bottom line at y+h−5 | power-1 (x33/x590, y115, y386) |
+| Tab pane edges | symmetric: `#b4b4b4` line, outer ramp `d2 e1 e9 ec` on both sides | power-1 row 250; timedate-1 row 300 |
+| Tab pane band | spans x+5..x+w−7; end columns `0f56b1 3072c0 5792d5 7bb1ec 9bceff b8ecff 6c6c6c b6b6b6` | power-1 x34/x589 y115-122 |
+| Band edge columns | translucent over the window (they vary by reference: `ce ca d0 bc …` power-1, `e5 ca bb bc …` timedate-1/display-1) | four tabbed panes |
+| Pane bottom line | `#959595`, fading into the corners over 6 px (`c9 b6 a6 9c 99 96`) | power-1 y386 x33-38 |
+| Pane bottom shadow | alpha 0.26, 0.17, 0.09, 0.05, 0.02 in the rows below the line | power-1 x300 y387-391 |
+| Tab edge columns | unselected: `#666666`-ish border at the left, two shaded columns at each side, a 1 px shadow column outside a free right end; selected: blue gradient border `0022b1 → 2192ff`, a left outside shadow up to 0.34 | timedate-1 x288-290, x519-521; power-1 x245-249, x300-302 |
+| Scroll track ends | rim `#898989` at the centre, then a 13-row ramp (alpha 0.43, 0.30, 0.19, 0.145, 0.11, 0.095, 0.07, 0.054, 0.033, 0.02, 0.012, 0.008) | font-1 x123 y55-66, y141-152 |
+| Browser arrow, focused selection | body `#8fa2bc`, bar `#647183` on `#bfd8fa` | openfile x211-217 y101-109 |

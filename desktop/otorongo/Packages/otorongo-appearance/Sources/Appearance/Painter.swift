@@ -145,6 +145,7 @@ struct Painter {
         case .negate(let a): return -eval(a)
         case .minimum(let a, let b): return min(eval(a), eval(b))
         case .maximum(let a, let b): return max(eval(a), eval(b))
+        case .floor(let a): return eval(a).rounded(.down)
         case .binary(let a, let op, let b):
             let l = eval(a), r = eval(b)
             switch op {
