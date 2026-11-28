@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **Plan.** Not started.
+- Status: **In progress.** P1.0 and P1.1 done (2026-11-27).
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -36,10 +36,10 @@ All of these must hold, on Linux and in the FreeBSD 15.1 amd64 jail:
    `CoreGraphics` and has a **passing `refcheck/` record** against its
    reference crop. Parts with no gallery reference follow
    REFERENCE-SCREENS §5 and say so in their record.
-4. The **scene recipes** for the installer screens (`welcome`, `licence-1`,
-   `copying-1`, `complete`) and the System Preferences screens (`menu-1`,
-   `appearance-1`, `display-1`, `keyboard-1`, `timedate-1`, `power-1`) pass
-   whole-screen reference checks (§8.3).
+4. The **scene recipes** for the System Preferences screens (`menu-1`,
+   `appearance-1`, `display-1`, `keyboard-1`, `timedate-1`, `power-1`) and
+   the standard panels (`aboutgui`, `openfile`, `font-1`) pass whole-screen
+   reference checks (§8.3).
 5. A system font is chosen and recorded, with its measurements (§6.3).
 6. Golden images are frozen only from passing renders, and ADE's goldens are
    no longer used for anything.
@@ -77,6 +77,10 @@ All of these must hold, on Linux and in the FreeBSD 15.1 amd64 jail:
 
 ## 3. Before anything is imported
 
+**All three settled by the owner on 2026-11-27:** relicensing is confirmed,
+ADR-0003 and ADR-0007 are accepted, and CI uses a fresh scripted jail
+(`otorongo-ci`).
+
 | # | Item | Owner | Why |
 |---|---|---|---|
 | P1.0a | **Confirm that ADE's Swift code may be relicensed BSD-2-Clause** in Otorongo. ADE has no LICENSE file; its protocol XML says MIT. | owner | SALVAGE §4. Every import depends on it. |
@@ -104,6 +108,10 @@ All of these must hold, on Linux and in the FreeBSD 15.1 amd64 jail:
 - Tests: swift-testing for new code, XCTest kept for imported ADE tests.
 - **Done when** an empty test in each package passes on both hosts through
   `tools/dev test` and `tools/dev freebsd tools/dev test`.
+- **Done 2026-11-27.** Six packages pass on Linux (Swift 6.3.1) and in the
+  `otorongo-ci` jail (FreeBSD 15.1, Swift 6.4.0), with `CoreGraphics`
+  built with library evolution. The jail came from `tools/ci/make-jail.sh`
+  alone. Installed versions are in `tools/ci/packages.lock`.
 
 ### P1.2 `otorongo-platform`
 
@@ -271,7 +279,7 @@ ADE's draw lists include non-Jaguar parts. They are not carried over:
 
 | ADE file | Drop | Keep (to verify) |
 |---|---|---|
-| `installer.dl` | the whole file (Anaconda-style hub, spokes and veil; Jaguar's installer had none of it) | — (rebuilt from the installer references, P1.14) |
+| `installer.dl` | the whole file. An installer is the AbyssBSD distribution's job, not Otorongo's. | — |
 | `shell.dl` | `toast`, `toast.mark` (Jaguar had no toasts) | `menubar*`, `status.volume.*`, `status.battery`, `desktop.selection`, `wallpaper`, `dock.*` |
 | `chrome.dl` | `gadget.depth` unless a Jaguar reference shows it | `window*`, `gadget.close/minimize/zoom`, `gadget.pill` (toolbar toggle) |
 | `aqua.dl` | anything with no 10.2 counterpart found during verification | all controls |
@@ -287,20 +295,21 @@ name, its states, its control sizes (regular and small in Phase 1), the
 reference IDs and crop rectangles it is checked against, and its status
 (`unverified` → `verified <date>`). It starts from ADE's list (about 75
 parts across `aqua`, `chrome`, `shell` and `finder`, plus the four icon
-files) and grows with the installer parts (P1.14).
+files) and grows with the new parts (P1.14).
 
 Phase 1 verifies Blue at 1× and **regular + small** sizes. 2× is rendered
 and frozen for regression testing, but it has no reference.
 
 ### P1.14 New parts from the references
 
-These come from the installer and Preferences references, where ADE had
-nothing or something wrong:
+These come from the Preferences and panel references, where ADE had nothing
+or something wrong:
 
-- the installer window (step list on the left with bullets, title area,
-  main pane, Go Back/Continue);
-- the Licence pane's text view and the agree/disagree sheet;
-- the progress bar (determinate and barber pole) as in `copying-*`;
+- the progress bar, determinate and barber pole. The only gallery views of
+  it are in the installer's `copying-*` shots, which are used as crops of the
+  control only (REFERENCE-SCREENS §4.6);
+- the open panel's browser columns and sidebar (`openfile`), and the font
+  panel (`font-1`);
 - the Preferences toolbar and Show All icon grid with group headers
   (`menu-1`), the tabbed panes, the clock face (`timedate-*`), and the
   sliders with tick marks (`keyboard-1`, `power-1`).
@@ -388,12 +397,10 @@ compare → fix → record → freeze.
 
 1. **Window chrome**: the title bar, traffic lights in all states, the
    frame, and active vs inactive. Every reference shows these.
-2. **The installer set**: `welcome`, `licence-1`, `copying-1` (and the
-   barber pole across `copying-2…6`), `complete`. ADE went most visibly
-   wrong here.
-3. **System Preferences**: `menu-1` (toolbar and grid), then `appearance-1`,
+2. **System Preferences**: `menu-1` (toolbar and grid), then `appearance-1`,
    `display-1`, `keyboard-1`, `timedate-1`, `power-1`, `international-1`,
    `accessibility-1`, `screensaver-1`, `mouse`.
+3. **Standard panels**: `aboutgui`, `aboutapplication`, `openfile`, `font-1`.
 4. **Common controls in isolation**, cropped from wherever they appear best:
    buttons, checkboxes, radios, pop-ups, sliders, text fields, scrollers,
    tabs, group boxes, progress bars, list headers.
@@ -402,7 +409,7 @@ compare → fix → record → freeze.
 6. **No-reference parts** (menus open, sheets, alerts): the REFERENCE-SCREENS
    §5 route, flagged in their records.
 
-The installer and System Preferences scene checks (§1.1 item 4) are the
+The System Preferences and panel scene checks (§1.1 item 4) are the
 headline result of the phase.
 
 ## 9. Dependency order and rough size

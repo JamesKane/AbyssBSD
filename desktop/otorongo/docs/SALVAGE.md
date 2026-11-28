@@ -15,7 +15,7 @@
 
 | Module (`desktop/de/…`) | LOC | Verdict | Becomes | Why |
 |---|---|---|---|---|
-| `aquadraw` (Theme, ThemeLoader, `DrawList`, `JaguarLists`, Cursors, Drawing, Chrome, Legibility) | 5.6 k | **Adapt: the machinery, not the look** | `Appearance` | The theme format, the interpreter and the build step are the best assets in the tree. The draw lists' *values* (geometry, gradients, colours) are **not trusted**: ADE's look is similar to Jaguar but visibly wrong, especially in the installer. Every part is re-verified against the Guidebook Gallery references ([REFERENCE-SCREENS.md](REFERENCE-SCREENS.md)) before it is kept. Retarget from raw cairo to `CoreGraphics` (APPEARANCE §3). |
+| `aquadraw` (Theme, ThemeLoader, `DrawList`, `JaguarLists`, Cursors, Drawing, Chrome, Legibility) | 5.6 k | **Adapt: the machinery, not the look** | `Appearance` | The theme format, the interpreter and the build step are the best assets in the tree. The draw lists' *values* (geometry, gradients, colours) are **not trusted**: ADE's look is similar to Jaguar but visibly wrong. Every part is re-verified against the Guidebook Gallery references ([REFERENCE-SCREENS.md](REFERENCE-SCREENS.md)) before it is kept. Retarget from raw cairo to `CoreGraphics` (APPEARANCE §3). |
 | `aquadraw/Text.swift` + `ctext` (C) | ~1.1 k | **Adapt** | text engine core | HarfBuzz/FreeType/fontconfig shaping, with a narrow C API. Build `NSLayoutManager` on top. |
 | `cdraw` (C) | 87 | As-is (from HEAD) | `Appearance` | Noise and blur. Take HEAD's copy, which has the `c23ca190` fix. |
 | `surface` | 4.1 k | **Adapt** | `WaylandClient` | A tested libwayland client with the listener-lifetime rules built in. Its delegate API is where `NSWindow` attaches. |
@@ -88,8 +88,9 @@ crate at HEAD as the corrected reference.
 
 Import one module at a time, with its tests, into the Otorongo package. The
 commit message names the source commit and path, so provenance is traceable.
-Relicensing to BSD-2-Clause SPDX is the owner's call. ADE has no LICENSE
-file (its protocol XML says MIT), so confirm before importing.
+**Relicensing confirmed by the owner (2026-11-27):** imported ADE code is
+relicensed BSD-2-Clause with SPDX headers. ADE's MIT protocol XML keeps its
+MIT headers.
 
 ```sh
 R=~/Projects/OS/AbyssBSD; DEST=~/Projects/desktop/Otorongo/import

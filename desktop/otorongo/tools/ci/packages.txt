@@ -1,0 +1,18 @@
+# Packages installed in the FreeBSD CI jail (tools/ci/make-jail.sh).
+# One per line; versions actually installed are recorded in packages.lock.
+swift6
+pkgconf
+git
+rsync
+cairo
+pixman
+freetype2
+harfbuzz
+fontconfig
+libxkbcommon
+wayland
+wayland-protocols
+libepoll-shim
+wlroots020
+dejavu
+noto-basic

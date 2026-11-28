@@ -7,7 +7,7 @@
 
 ## 1. Why this exists
 
-ADE's Aqua is "similar but very different". Its installer and shell screens,
+ADE's Aqua is "similar but very different". Its screens,
 put next to real Jaguar, are visibly not Jaguar: the proportions,
 gradients, spacing, type and colour are all off. ADE's 105 golden images
 only proved that ADE kept drawing *the same thing*. They never proved that
@@ -139,17 +139,16 @@ image URLs when the fetch script is written).
 | `keyboardmap` | Key Caps | `pics/gui/applications/accessibility/keyboardmap/macosx102.png` | Key Caps-style keyboard viewer |
 | `browser` | Internet Explorer 5.2 | `pics/gui/applications/internet/browser/macosx102.png` | how a third-party app in Aqua looked: the target for foreign-app styling |
 
-### 4.6 Installer
+### 4.6 Installer: not Otorongo's
 
-| Ref ID | Screen | Image | Otorongo |
-|---|---|---|---|
-| `welcome` | Welcome | `pics/gui/installation/welcome/macosx102.png` | `Installer.app` for `.pkg`/ports packages, and any first-run Setup Assistant |
-| `licence-1…3` | Licence (800×600) | `pics/gui/installation/licence/macosx102-1-1.png` | same |
-| `copying-1…6` | File copying, from an emulator (800×600) | `pics/gui/installation/copying/macosx102-1-1.png` | same |
-| `complete` | Installation complete | `pics/gui/installation/complete/macosx102.png` | same |
+Otorongo is installed as packages on FreeBSD and ships no installer. An
+installer belongs to the AbyssBSD distribution. The gallery's installer
+shots (`welcome`, `licence-1…3`, `copying-1…6`, `complete`) are therefore
+not screens Otorongo verifies.
 
-These references are where ADE's installer went visibly wrong, so they are the
-first verification target for the `Appearance` parts it shares.
+One exception: `copying-1…6` holds the gallery's only views of the
+determinate and barber-pole **progress bar**. They are used as crops of that
+control only.
 
 ## 5. Screens with no gallery reference
 

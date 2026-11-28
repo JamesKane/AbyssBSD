@@ -1,6 +1,6 @@
 # ADR-0007: several packages; the kits are separate, ABI-stable packages
 
-- Status: Proposed
+- Status: **Accepted** 2026-11-27
 - Date: 2026-11-27
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0003: the framework API is class-based and selector-shaped (ObjC-ready)
 
-- Status: Proposed. Spikes (b) and (c) support it, and it is amended below.
+- Status: **Accepted** 2026-11-27, with the Phase 0 amendment below.
 - Date: 2026-11-27
 - See: [PERSONALITY-BRIDGE §3](../PERSONALITY-BRIDGE.md)
 

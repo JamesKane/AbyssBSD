@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Otorongo developer driver.
+#
+#   tools/dev build   [package...]   build packages in dependency order
+#   tools/dev test    [package...]   build and test them
+#   tools/dev clean   [package...]   remove .build directories
+#   tools/dev check                  repository checks (SPDX headers)
+#   tools/dev freebsd <command...>   sync the tree into the FreeBSD CI jail and run <command> there
+#   tools/dev list                   print packages in dependency order
+#
+# Package names may be given with or without the "otorongo-" prefix.
+# FreeBSD settings: OTO_CI_HOST [abyss-build]  OTO_CI_JAIL [otorongo-ci]  OTO_CI_USER [oto]
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# Dependency order (ARCHITECTURE §6.1). Keep in sync when packages are added.
+ORDER="otorongo-platform otorongo-ipc otorongo-coregraphics otorongo-text otorongo-appearance otorongo-devtools"
+SWIFT=${SWIFT:-swift}
+
+pkgs() {
+    if [ $# -eq 0 ]; then echo $ORDER; return; fi
+    out=""
+    for want in "$@"; do
+        case $want in otorongo-*) ;; *) want=otorongo-$want ;; esac
+        [ -d "$ROOT/Packages/$want" ] || { echo "dev: no package $want" >&2; exit 2; }
+        out="$out $want"
+    done
+    # keep dependency order
+    res=""; for p in $ORDER; do case " $out " in *" $p "*) res="$res $p" ;; esac; done
+    echo $res
+}
+
+run_each() {
+    verb=$1; shift
+    for p in $(pkgs "$@"); do
+        echo "==> $verb $p"
+        (cd "$ROOT/Packages/$p" && case $verb in
+            build) $SWIFT build ;;
+            test)  $SWIFT build && $SWIFT test ;;
+            clean) rm -rf .build ;;
+        esac) || { echo "dev: $verb failed in $p" >&2; exit 1; }
+    done
+}
+
+check() {
+    bad=0
+    for f in $(cd "$ROOT" && git ls-files --cached --others --exclude-standard \
+               '*.swift' '*.c' '*.h' '*.sh' 'tools/dev' | grep -v '^spikes/'); do
+        head -3 "$ROOT/$f" | grep -q 'SPDX-License-Identifier:' || { echo "missing SPDX header: $f"; bad=1; }
+    done
+    [ $bad -eq 0 ] && echo "check: ok"
+    return $bad
+}
+
+freebsd() {
+    host=${OTO_CI_HOST:-abyss-build}; jail=${OTO_CI_JAIL:-otorongo-ci}; user=${OTO_CI_USER:-oto}
+    dest=/jails/$jail/home/$user/otorongo
+    rsync -a --delete --exclude .build --exclude .git --exclude /import/ "$ROOT/" "$host:$dest/"
+    # shellcheck disable=SC2029
+    ssh "$host" "doas jexec -U $user $jail sh -lc 'cd ~/otorongo && $*'"
+}
+
+case "${1:-}" in
+    build|test|clean) v=$1; shift; run_each "$v" "$@" ;;
+    check) check ;;
+    list) echo $ORDER | tr ' ' '\n' ;;
+    freebsd) shift; [ $# -gt 0 ] || { echo "usage: tools/dev freebsd <command...>" >&2; exit 2; }; freebsd "$@" ;;
+    *) sed -n '4,15p' "$0"; exit 2 ;;
+esac

@@ -1,0 +1,16 @@
+// swift-tools-version:6.0
+// SPDX-License-Identifier: BSD-2-Clause
+import PackageDescription
+
+let package = Package(
+    name: "otorongo-appearance",
+    products: [.library(name: "Appearance", targets: ["Appearance"])],
+    dependencies: [
+        .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-text"),
+    ],
+    targets: [
+        .target(name: "Appearance", dependencies: [.product(name: "CoreGraphics", package: "otorongo-coregraphics"), .product(name: "OtoText", package: "otorongo-text")]),
+        .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
+    ]
+)
