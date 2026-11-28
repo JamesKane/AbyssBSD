@@ -56,9 +56,16 @@ public struct ComponentSpec: Equatable, Sendable {
     /// A shell process: it gets its own connection to the WindowServer's
     /// privileged socket as descriptor 3, named by `WAYLAND_SOCKET`.
     public let privileged: Bool
+    /// A service: the system name `bootstrapd` lets it claim, through the
+    /// connection loginwindow grants it as descriptor 3, named by
+    /// `OTO_BOOTSTRAP_FD`. A component is a shell process or a service, not
+    /// both, until a child can be handed two descriptors (Phase 4).
+    public let serviceName: String?
 
-    public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false) {
+    public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false,
+                serviceName: String? = nil) {
         self.name = name; self.argv = argv; self.environment = environment; self.privileged = privileged
+        self.serviceName = serviceName
     }
 }
 

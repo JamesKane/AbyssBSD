@@ -24,8 +24,12 @@ let package = Package(
         // A stand-in WindowServer for the tests: it listens where it is told
         // to, as the real one will, and nothing more.
         .executableTarget(name: "FakeWindowServer"),
+        // A stand-in bootstrapd: listens where it is told and reports grants.
+        .executableTarget(name: "FakeBootstrapd", dependencies: [
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
         .testTarget(name: "LoginWindowCoreTests", dependencies: [
-            "LoginWindowCore", "FakeWindowServer",
+            "LoginWindowCore", "FakeWindowServer", "FakeBootstrapd",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),

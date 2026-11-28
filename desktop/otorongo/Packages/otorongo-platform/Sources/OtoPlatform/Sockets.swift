@@ -123,6 +123,10 @@ public enum UnixSocket {
         public var gid: UInt32
         /// nil where the system does not report it.
         public var pid: Int32?
+
+        public init(uid: UInt32, gid: UInt32, pid: Int32?) {
+            self.uid = uid; self.gid = gid; self.pid = pid
+        }
     }
 
     public static func peerCredentials(_ socket: Int32) throws(SystemError) -> PeerCredentials {

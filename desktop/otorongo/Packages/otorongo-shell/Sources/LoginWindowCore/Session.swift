@@ -21,12 +21,16 @@ public struct SessionLayout: Equatable, Sendable {
     /// `loginwindow` connects to it, once for each shell process, and hands
     /// the connection over; its path is never put in anyone's environment.
     public let privilegedSocket: String
+    /// `bootstrapd`'s socket (PHASE3 P3.7): where OtoIPC's `Bootstrap`
+    /// looks for it.
+    public let bootstrapSocket: String
 
     public init(runtimeDir: String) {
         self.runtimeDir = runtimeDir
         let dir = runtimeDir + "/otorongo"
         waylandSocket = dir + "/wayland-0"
         privilegedSocket = dir + "/wayland-privileged"
+        bootstrapSocket = dir + "/bootstrap.sock"
     }
 
     /// The directory the sockets are in (IPC's runtime directory too).
@@ -48,8 +52,15 @@ public struct SessionLayout: Equatable, Sendable {
     public func environment(for spec: ComponentSpec) -> [String: String] {
         var env = sessionEnvironment
         if spec.privileged { env["WAYLAND_SOCKET"] = "3" }
+        if spec.serviceName != nil { env[Bootstrap.grantVariable] = "3" }
         for (k, v) in spec.environment { env[k] = v }
         return env
+    }
+
+    /// `bootstrapd`'s command line: where to listen, and its end of the
+    /// control connection as descriptor 3.
+    public func bootstrapdArguments(executable: String) -> [String] {
+        [executable, "--socket", bootstrapSocket, "--control-fd", "3"]
     }
 
     /// The WindowServer's command line: its mode, then where to listen.
@@ -97,8 +108,8 @@ public struct SessionLayout: Equatable, Sendable {
 /// between gets ECONNREFUSED (ADE HANDOFF §2.42). The connection is dropped
 /// at once; it reaches no protocol.
 @_spi(Otorongo)
-public func socketAccepts(_ path: String) -> Bool {
-    (try? IPC.connect(path: path, transport: .stream)) != nil
+public func socketAccepts(_ path: String, transport: IPC.Transport = .stream) -> Bool {
+    (try? IPC.connect(path: path, transport: transport)) != nil
 }
 
 /// Jaguar's login items: `AutoLaunchedApplicationDictionary` in the
