@@ -23,6 +23,18 @@ LD64=${LD64:-/usr/bin/ld64.lld}                # an lld built with Mach-O/macOS 
 SDK=$HERE/sdk
 SW=$TC/usr/lib/swift/macosx
 
+# Run a compile, hiding only the toolchain's SDKSettings noise. Its own exit
+# status is the result: `cmd | grep -v ... || true` hid every failed compile,
+# which then showed up as a puzzling link error or as stale cached output.
+quiet() {
+  log=$(mktemp)
+  rc=0
+  "$@" >"$log" 2>&1 || rc=$?
+  grep -v SDKSettings "$log" || true
+  rm -f "$log"
+  return $rc
+}
+
 # 1. Fetch and unpack the macOS stdlib (data only; nothing in it is executed).
 if [ ! -f "$SW/libswiftCore.dylib" ]; then
   [ -f "$CACHE/osx.pkg" ] || curl -sSfL -o "$CACHE/osx.pkg" "$PKG_URL"
@@ -46,27 +58,27 @@ for ARCH in x86_64 arm64; do
   T=$ARCH-apple-macosx13.0; O=$OUT/$ARCH; mkdir -p "$O"
   SWFLAGS="-swift-version 6 -target $T -resource-dir $TC/usr/lib/swift -sdk $SDK -I $O -parse-as-library"
   # 3a. our clean-room ObjectiveC overlay
-  "$SWIFTC" $SWFLAGS -module-name ObjectiveC -emit-module -emit-module-path "$O/ObjectiveC.swiftmodule" \
-    -c "$HERE/overlay/ObjectiveC.swift" -o "$O/ObjectiveC.o" 2>&1 | grep -v SDKSettings || true
+  quiet "$SWIFTC" $SWFLAGS -module-name ObjectiveC -emit-module -emit-module-path "$O/ObjectiveC.swiftmodule" \
+    -c "$HERE/overlay/ObjectiveC.swift" -o "$O/ObjectiveC.o"
   # 3b. the slice, same source as native, with -DOTO_OBJC
-  "$SWIFTC" $SWFLAGS -I "$HERE/Sources/AppKitTypes" -D OTO_OBJC \
+  quiet "$SWIFTC" $SWFLAGS -I "$HERE/Sources/AppKitTypes" -D OTO_OBJC \
     -Xfrontend -disable-objc-attr-requires-foundation-module \
     -module-name AppKitSlice -emit-module -emit-module-path "$O/AppKitSlice.swiftmodule" \
     -emit-objc-header-path "$O/AppKitSlice-Swift.h" \
-    -c "$HERE/Sources/AppKitSlice.swift" -o "$O/AppKitSlice.o" 2>&1 | grep -v SDKSettings || true
+    -c "$HERE/Sources/AppKitSlice.swift" -o "$O/AppKitSlice.o"
   "$LD64" -dylib -arch "$ARCH" -platform_version macos 13.0 13.0 -install_name @rpath/libAppKitSlice.dylib \
     -o "$O/libAppKitSlice.dylib" "$O/AppKitSlice.o" "$O/ObjectiveC.o" \
     "$SW/libswiftCore.dylib" "$SW/libswift_Concurrency.dylib" "$SDK/usr/lib/libobjc.tbd" "$SDK/usr/lib/libSystem.tbd"
   # 3c. a Mach-O ObjC client
-  "$CLANG" -target "$T" -isysroot "$SDK" -fobjc-arc -fobjc-runtime=macosx-13.0 -fmodules \
-    -c "$HERE/caller/caller.m" -o "$O/caller.o" 2>&1 | grep -v SDKSettings || true
+  quiet "$CLANG" -target "$T" -isysroot "$SDK" -fobjc-arc -fobjc-runtime=macosx-13.0 -fmodules \
+    -c "$HERE/caller/caller.m" -o "$O/caller.o"
   "$LD64" -execute -arch "$ARCH" -platform_version macos 13.0 13.0 -rpath @executable_path \
     -o "$O/caller" "$O/caller.o" "$O/libAppKitSlice.dylib" "$SDK/usr/lib/libobjc.tbd" "$SDK/usr/lib/libSystem.tbd"
   # 3d. option B: C-ABI facade, no ObjC declarations
-  "$SWIFTC" $SWFLAGS -module-name FacadeB -c "$HERE/optionb/Facade.swift" -o "$O/FacadeB.o" 2>&1 | grep -v SDKSettings || true
+  quiet "$SWIFTC" $SWFLAGS -module-name FacadeB -c "$HERE/optionb/Facade.swift" -o "$O/FacadeB.o"
   "$LD64" -dylib -arch "$ARCH" -platform_version macos 13.0 13.0 -install_name @rpath/libFacadeB.dylib \
     -o "$O/libFacadeB.dylib" "$O/FacadeB.o" "$SW/libswiftCore.dylib" "$SDK/usr/lib/libobjc.tbd" "$SDK/usr/lib/libSystem.tbd"
-  "$CLANG" -target "$T" -isysroot "$SDK" -ffreestanding -c "$HERE/optionb/facade.c" -o "$O/facade.o" 2>&1 | grep -v SDKSettings || true
+  quiet "$CLANG" -target "$T" -isysroot "$SDK" -ffreestanding -c "$HERE/optionb/facade.c" -o "$O/facade.o"
   "$LD64" -execute -arch "$ARCH" -platform_version macos 13.0 13.0 -rpath @executable_path \
     -o "$O/facade" "$O/facade.o" "$O/libFacadeB.dylib" "$SDK/usr/lib/libSystem.tbd"
   echo "== $ARCH"; file "$O/libAppKitSlice.dylib" "$O/caller" "$O/libFacadeB.dylib" "$O/facade" | sed "s|$O/||"

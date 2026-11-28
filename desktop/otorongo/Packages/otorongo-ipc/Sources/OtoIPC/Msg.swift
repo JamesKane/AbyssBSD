@@ -24,10 +24,9 @@
 //
 // Integers are big-endian: a documented format, not a memory dump.
 
+@_spi(Otorongo) import OtoPlatform
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 /// What went wrong. Deliberately small: a caller retries, reports or gives up.
@@ -36,7 +35,13 @@ public enum IPCError: Error, Equatable, Sendable {
     case malformed(String)          // the bytes are not a message we can read
     case tooLarge(Int)              // a frame or record bigger than allowed
     case closed                     // the peer hung up, or mid-message
-    case system(Int32, String)      // a syscall failed (errno, what we tried)
+    case system(SystemError)        // a system call failed
+
+    /// A failed system call on a connection: `EPIPE` (the peer has gone) is
+    /// `.closed`, anything else `.system`.
+    public init(_ e: SystemError) {
+        self = e.errno == EPIPE ? .closed : .system(e)
+    }
 }
 
 /// A typed IPC message: named fields, insertion-ordered so packing is
@@ -62,8 +67,9 @@ public struct Msg: Sendable {
     /// is a method name and a few scalars.
     public static let maxFrame = 1 << 20
 
-    /// At most this many descriptors per message.
-    public static let maxFDs = 16
+    /// At most this many descriptors per message: what one socket message
+    /// carries.
+    public static let maxFDs = UnixSocket.maxDescriptors
 
     static let magic: [UInt8] = Array("OTOM".utf8)
     static let version: UInt8 = 1
@@ -167,30 +173,30 @@ public struct Msg: Sendable {
         out.reserveCapacity(64)
         out += Msg.magic
         out.append(Msg.version)
-        out += be16(UInt16(fields.count))
+        BigEndian.append(UInt16(fields.count), to: &out)
         var fdIndex: UInt8 = 0
         for f in fields {
             let name = Array(f.name.utf8)
             guard name.count <= Int(UInt16.max) else { throw .tooLarge(name.count) }
-            out += be16(UInt16(name.count))
+            BigEndian.append(UInt16(name.count), to: &out)
             out += name
             switch f.value {
             case .string(let s):
                 let b = Array(s.utf8)
                 guard b.count <= Int(UInt32.max) else { throw .tooLarge(b.count) }
                 out.append(Kind.string.rawValue)
-                out += be32(UInt32(b.count))
+                BigEndian.append(UInt32(b.count), to: &out)
                 out += b
             case .uint64(let n):
                 out.append(Kind.uint64.rawValue)
-                out += be64(n)
+                BigEndian.append(n, to: &out)
             case .bool(let b):
                 out.append(Kind.bool.rawValue)
                 out.append(b ? 1 : 0)
             case .bytes(let b):
                 guard b.count <= Int(UInt32.max) else { throw .tooLarge(b.count) }
                 out.append(Kind.bytes.rawValue)
-                out += be32(UInt32(b.count))
+                BigEndian.append(UInt32(b.count), to: &out)
                 out += b
             case .fd:
                 out.append(Kind.fd.rawValue)
@@ -204,7 +210,8 @@ public struct Msg: Sendable {
     /// Parse bytes produced by `pack`. **Takes ownership of `fds`**, the
     /// descriptors that arrived over SCM_RIGHTS: on success the message owns
     /// the ones its fields name and any others are closed; on error all are
-    /// closed. An index with no matching fd is malformed.
+    /// closed. An index with no matching fd, or one named by two fields
+    /// (which would close one descriptor twice), is malformed.
     public static func unpack(_ buf: [UInt8], fds: [Int32] = []) throws(IPCError) -> Msg {
         do {
             let m = try parse(buf, fds: fds)
@@ -212,7 +219,7 @@ public struct Msg: Sendable {
             for f in fds where !kept.contains(f) { close(f) }   // unreferenced, or orphaned by a duplicate name
             return m
         } catch {
-            for f in fds { close(f) }
+            closeAll(fds)
             throw error
         }
     }
@@ -224,6 +231,18 @@ public struct Msg: Sendable {
         guard v == version else { throw .malformed("unsupported version \(v)") }
         let count = try r.u16()
         var m = Msg()
+        // Field positions by name, so a frame of many distinct names costs
+        // linear time, not quadratic (a hostile peer can send 65535).
+        var position: [String: Int] = [:]
+        var fdUsed = [Bool](repeating: false, count: fds.count)
+        func set(_ name: String, _ value: Value) {
+            if let i = position[name] {
+                m.fields[i] = (name, value)
+            } else {
+                position[name] = m.fields.count
+                m.fields.append((name, value))
+            }
+        }
         for _ in 0..<count {
             let nameLen = Int(try r.u16())
             // Lenient: invalid UTF-8 becomes replacement characters. A
@@ -235,20 +254,22 @@ public struct Msg: Sendable {
             switch kind {
             case .string:
                 let n = Int(try r.u32())
-                m.set(name, .string(String(decoding: try r.take(n), as: UTF8.self)))
+                set(name, .string(String(decoding: try r.take(n), as: UTF8.self)))
             case .uint64:
-                m.set(name, .uint64(try r.u64()))
+                set(name, .uint64(try r.u64()))
             case .bool:
-                m.set(name, .bool(try r.u8() != 0))
+                set(name, .bool(try r.u8() != 0))
             case .bytes:
                 let n = Int(try r.u32())
-                m.set(name, .bytes(try r.take(n)))
+                set(name, .bytes(try r.take(n)))
             case .fd:
                 let idx = Int(try r.u8())
                 guard idx < fds.count else {
                     throw .malformed("field '\(name)' names fd #\(idx), only \(fds.count) arrived")
                 }
-                m.set(name, .fd(fds[idx]))
+                guard !fdUsed[idx] else { throw .malformed("field '\(name)' names fd #\(idx) a second time") }
+                fdUsed[idx] = true
+                set(name, .fd(fds[idx]))
             }
         }
         return m
@@ -258,40 +279,47 @@ public struct Msg: Sendable {
         case string = 1, uint64 = 2, bool = 3, bytes = 4, fd = 5
     }
 
-    private func be16(_ v: UInt16) -> [UInt8] { [UInt8(v >> 8), UInt8(v & 0xff)] }
-    private func be32(_ v: UInt32) -> [UInt8] {
-        [UInt8(truncatingIfNeeded: v >> 24), UInt8(truncatingIfNeeded: v >> 16),
-         UInt8(truncatingIfNeeded: v >> 8), UInt8(truncatingIfNeeded: v)]
-    }
-    private func be64(_ v: UInt64) -> [UInt8] {
-        (0..<8).reversed().map { UInt8(truncatingIfNeeded: v >> UInt64($0 * 8)) }
-    }
-
     /// A bounds-checked cursor: every read succeeds or throws, so a truncated
-    /// or hostile frame can't walk off the end of the buffer.
+    /// or hostile frame can't walk off the end of the buffer. Integers are
+    /// read in place; only string and byte payloads are copied out.
     private struct Reader {
         let b: [UInt8]
         var i = 0
         init(_ b: [UInt8]) { self.b = b }
 
-        mutating func take(_ n: Int) throws(IPCError) -> [UInt8] {
+        private mutating func advance(_ n: Int) throws(IPCError) -> Int {
             guard n >= 0, n <= b.count - i else {
                 throw .malformed("truncated: wanted \(n) bytes at \(i) of \(b.count)")
             }
             defer { i += n }
-            return Array(b[i..<(i + n)])
+            return i
         }
-        mutating func u8() throws(IPCError) -> UInt8 { try take(1)[0] }
-        mutating func u16() throws(IPCError) -> UInt16 {
-            let x = try take(2); return UInt16(x[0]) << 8 | UInt16(x[1])
+        mutating func take(_ n: Int) throws(IPCError) -> [UInt8] {
+            let at = try advance(n)
+            return Array(b[at..<(at + n)])
         }
-        mutating func u32() throws(IPCError) -> UInt32 {
-            let x = try take(4)
-            return x.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        mutating func u8() throws(IPCError) -> UInt8 { b[try advance(1)] }
+        mutating func u16() throws(IPCError) -> UInt16 { BigEndian.u16(b, at: try advance(2)) }
+        mutating func u32() throws(IPCError) -> UInt32 { BigEndian.u32(b, at: try advance(4)) }
+        mutating func u64() throws(IPCError) -> UInt64 { BigEndian.u64(b, at: try advance(8)) }
+    }
+}
+
+/// Big-endian integers on the wire, for both framings and the message body.
+enum BigEndian {
+    static func append<T: FixedWidthInteger & UnsignedInteger>(_ v: T, to out: inout [UInt8]) {
+        for shift in stride(from: T.bitWidth - 8, through: 0, by: -8) {
+            out.append(UInt8(truncatingIfNeeded: v >> T(shift)))
         }
-        mutating func u64() throws(IPCError) -> UInt64 {
-            let x = try take(8)
-            return x.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-        }
+    }
+    /// The caller has checked that the bytes are there.
+    static func u16(_ b: [UInt8], at i: Int) -> UInt16 { read(b, at: i) }
+    static func u32(_ b: [UInt8], at i: Int) -> UInt32 { read(b, at: i) }
+    static func u64(_ b: [UInt8], at i: Int) -> UInt64 { read(b, at: i) }
+
+    private static func read<T: FixedWidthInteger & UnsignedInteger>(_ b: [UInt8], at i: Int) -> T {
+        var v: T = 0
+        for k in 0..<(T.bitWidth / 8) { v = v << 8 | T(b[i + k]) }
+        return v
     }
 }

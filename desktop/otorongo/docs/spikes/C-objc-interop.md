@@ -10,6 +10,12 @@
   done with open-source parts only, with no Apple SDK?
 - Code: [`spikes/objc-interop/`](../../spikes/objc-interop/). `build.sh`
   reproduces everything below, and `evidence.sh` prints the evidence.
+- Re-run 2026-11-28 after the Phase 0/1 review. The first `build.sh` piped
+  each compile through `grep … || true`, so a failed compile could not stop
+  it. Now every step's own status counts, and every step passes, so the
+  evidence stands. The re-run also gives a new window a content view, so the
+  caller's `addSubview:` reaches a real view. It also makes
+  `NSButton.performClick` skip a target without the action, as Cocoa does.
 
 ## Verdict
 

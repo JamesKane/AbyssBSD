@@ -9,12 +9,11 @@
 // argued in COtoPlatform/oto_spawn.c rather than tested here.
 
 import XCTest
-@_spi(Otorongo) import OtoPlatform
+import Foundation
+@testable @_spi(Otorongo) import OtoPlatform
 
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 final class SpawnTests: XCTestCase {
@@ -33,8 +32,8 @@ final class SpawnTests: XCTestCase {
     }
 
     private func read(_ path: String, within seconds: Double) -> String? {
-        let deadline = Double(time(nil)) + seconds
-        while Double(time(nil)) <= deadline {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() <= deadline {
             if let f = fopen(path, "r") {
                 var buf = [CChar](repeating: 0, count: 256)
                 let got = fgets(&buf, 256, f) != nil
@@ -44,7 +43,7 @@ final class SpawnTests: XCTestCase {
                     if !s.isEmpty { return s }
                 }
             }
-            usleep(20_000)
+            usleep(5_000)
         }
         return nil
     }
@@ -61,6 +60,17 @@ final class SpawnTests: XCTestCase {
         XCTAssertNil(Spawn.resolveExecutable("/bin/no-such-program-here"))
         XCTAssertNil(Spawn.resolveExecutable(""))
         XCTAssertNil(Spawn.resolveExecutable("sh", path: "/nonexistent"))
+    }
+
+    /// The C spawners take only absolute paths, so a relative command or a
+    /// relative `$PATH` entry is made absolute here.
+    func testARelativeResultIsMadeAbsolute() {
+        let viaRelativeDir = Spawn.resolveExecutable("sh", path: String(repeating: "../", count: 40) + "bin")
+        XCTAssertEqual(viaRelativeDir?.hasPrefix("/"), true, viaRelativeDir ?? "nil")
+        XCTAssertNoThrow(try Spawn.supervised(["sh", "-c", "exit 0"]).reap())
+        let rel = String(repeating: "../", count: 40) + "bin/sh"
+        XCTAssertEqual(Spawn.resolveExecutable(rel)?.hasPrefix("/"), true)
+        XCTAssertNoThrow(try Spawn.supervised([rel, "-c", "exit 0"]).reap(), "a relative path reached the C spawner")
     }
 
     func testOnlyAnExecutableRegularFileCounts() {
@@ -81,8 +91,8 @@ final class SpawnTests: XCTestCase {
         let out = dir + "/out"
         // $$ is the shell's pid; `ps -o sid=` its session. Both base tools on
         // FreeBSD and Linux alike.
-        XCTAssertTrue(Spawn.detached(["sh", "-c", "echo $$ $(ps -o sid= -p $$) > '\(out)'"]))
-        guard let line = read(out, within: 5) else { return XCTFail("the program never ran") }
+        XCTAssertNoThrow(try Spawn.detached(["sh", "-c", "echo $$ $(ps -o sid= -p $$) > '\(out)'"]))
+        guard let line = read(out, within: 0.5) else { return XCTFail("the program never ran") }
         let fields = line.split(separator: " ").compactMap { Int32($0) }
         XCTAssertEqual(fields.count, 2, "unexpected output: \(line)")
         guard fields.count == 2 else { return }
@@ -97,14 +107,16 @@ final class SpawnTests: XCTestCase {
 
     func testTheEnvironmentReachesADetachedProgram() {
         let out = dir + "/out"
-        XCTAssertTrue(Spawn.detached(["sh", "-c", "echo \"$OTO_SPAWN_T\" > '\(out)'"],
-                                     environment: ["OTO_SPAWN_T": "given"]))
-        XCTAssertEqual(read(out, within: 5), "given")
+        XCTAssertNoThrow(try Spawn.detached(["sh", "-c", "echo \"$OTO_SPAWN_T\" > '\(out)'"],
+                                            environment: ["OTO_SPAWN_T": "given"]))
+        XCTAssertEqual(read(out, within: 0.5), "given")
     }
 
     func testAProgramThatCannotBeFoundIsNotForked() {
-        XCTAssertFalse(Spawn.detached(["no-such-program-anywhere-\(getpid())"]))
-        XCTAssertFalse(Spawn.detached([]))
+        XCTAssertThrowsError(try Spawn.detached(["no-such-program-anywhere-\(getpid())"])) {
+            XCTAssertEqual(($0 as? SystemError)?.errno, ENOENT)
+        }
+        XCTAssertThrowsError(try Spawn.detached([]))
         var status: Int32 = 0
         errno = 0
         XCTAssertEqual(waitpid(-1, &status, WNOHANG), -1)
@@ -148,6 +160,64 @@ final class SpawnTests: XCTestCase {
         XCTAssertEqual(r.stdout, input)
     }
 
+    /// **A child that writes before it reads.** It fills stdout while we
+    /// write its stdin. A blocking 16 KiB write after POLLOUT, which promises
+    /// only PIPE_BUF bytes of room, waited for the rest while the child
+    /// waited for us to read: both hung.
+    func testAChildThatWritesBeforeItReadsDoesNotDeadlock() {
+        // It reads one page, so stdin has a page of room (POLLOUT) but not
+        // 16 KiB; then it writes more than its stdout pipe holds.
+        let input = [UInt8](repeating: 7, count: 300_000)
+        let r = Spawn.run(["sh", "-c", "head -c 4096 > /dev/null; head -c 300000 /dev/zero; cat > /dev/null"],
+                          input: input)
+        XCTAssertTrue(r.succeeded)
+        XCTAssertEqual(r.stdout.count, 300_000)
+    }
+
+    /// The child's signals start at their defaults, unblocked, whatever the
+    /// calling thread has blocked (P1.2's finding, for posix_spawn).
+    func testABlockedSignalInTheCallerIsNotInherited() {
+        var block = sigset_t(), old = sigset_t()
+        sigemptyset(&block)
+        sigaddset(&block, SIGTERM)
+        pthread_sigmask(SIG_BLOCK, &block, &old)
+        defer { pthread_sigmask(SIG_SETMASK, &old, nil) }
+        let r = Spawn.run(["sh", "-c", "kill -TERM $$; echo survived"])
+        XCTAssertEqual(r.signal, SIGTERM, "the child inherited a blocked SIGTERM: \(r.stdoutText)")
+    }
+
+    /// A failed waitpid is not a clean exit.
+    func testALostStatusIsAFailureNotASuccess() {
+        // Not our child: waitpid fails with ECHILD.
+        guard case .failure(let e) = Spawn.waitForExit(getpid()) else { return XCTFail("waitpid succeeded") }
+        XCTAssertEqual(e.errno, ECHILD)
+        let r = Spawn.Result(rawStatus: nil, stdout: [], stderr: [], failure: .statusLost(e))
+        XCTAssertFalse(r.succeeded)
+        XCTAssertEqual(r.code, -1)
+    }
+
+    /// A NUL cannot be in a C string: refused, not cut short.
+    func testANulInAnArgumentIsRefused() {
+        let refused = CStringArray(["a\u{0}b"]) == nil
+        XCTAssertTrue(refused)
+        let r = Spawn.run(["echo", "a\u{0}b"])
+        guard case .notStarted(let e)? = r.failure else { return XCTFail("ran: \(r)") }
+        XCTAssertEqual(e.errno, EINVAL)
+    }
+
+    /// The environment is bytes: a variable that is not UTF-8 is passed on
+    /// as it was.
+    func testANonUTF8VariableIsPassedOnUnchanged() {
+        let name = "OTO_RAW_\(getpid())"
+        var value: [CChar] = [CChar(bitPattern: 0xFF), CChar(bitPattern: 0xFE), 0]
+        setenv(name, &value, 1)
+        defer { unsetenv(name) }
+        let block = Spawn.environmentBlock()
+        XCTAssertTrue(block.contains(Array("\(name)=".utf8) + [0xFF, 0xFE]))
+        XCTAssertEqual(Spawn.environmentBlock(adding: [name: "x"]).filter { $0.starts(with: Array("\(name)=".utf8)) },
+                       [Array("\(name)=x".utf8)])
+    }
+
     /// **The fathom bug.** A child that fills stderr before writing stdout,
     /// read by a caller that drains stdout first, waits for ever on both sides.
     func testAFullStderrBeforeStdoutDoesNotDeadlock() {
@@ -189,7 +259,7 @@ final class SpawnTests: XCTestCase {
         let r = Spawn.run(["no-such-program-anywhere-\(getpid())"])
         XCTAssertNil(r.rawStatus)
         XCTAssertEqual(r.code, 127, "the shell's number for not found")
-        XCTAssertTrue(r.failure?.hasSuffix(": not found") ?? false, r.failure ?? "no failure")
+        XCTAssertEqual(r.failure, .notFound("no-such-program-anywhere-\(getpid())"))
         var status: Int32 = 0
         errno = 0
         XCTAssertEqual(waitpid(-1, &status, WNOHANG), -1)

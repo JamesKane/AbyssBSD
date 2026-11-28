@@ -6,6 +6,7 @@
 
 import Testing
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -89,11 +90,62 @@ private func pair(_ t: IPC.Transport) -> (Int32, Int32) {
         let server = try IPC.Server(path: path, mode: 0o600)
         defer { server.shutdownAndUnlink() }
         let client = try IPC.connect(path: path)
-        defer { close(client) }
         var req = Msg(); req.set("method", "Ping")
-        try IPC.send(req, on: client)
+        try IPC.send(req, on: client.raw)
         #expect(try server.serveOne { r in var m = Msg(); m.set("echo", r.string("method") ?? ""); return m })
-        #expect(try IPC.receive(on: client).string("echo") == "Ping")
+        #expect(try IPC.receive(on: client.raw).string("echo") == "Ping")
+    }
+
+    /// A descriptor the handler takes is the handler's: the server must not
+    /// close it afterwards (it used to, closing its own copy of the request).
+    @Test func aDescriptorTheHandlerKeepsStaysOpen() throws {
+        var t = Array("/tmp/oto-ipc-sp-XXXXXX".utf8CString)
+        let dir = t.withUnsafeMutableBufferPointer { String(cString: mkdtemp($0.baseAddress!)) }
+        defer { rmdir(dir) }
+        let path = dir + "/s.sock"
+        let server = try IPC.Server(path: path, mode: 0o600)
+        defer { server.shutdownAndUnlink() }
+        let client = try IPC.connect(path: path)
+        let (r, w) = writeEnd()
+        defer { close(r) }
+        var req = Msg(); req.set("buffer", fd: w)
+        try IPC.send(req, on: client.raw)
+        close(w)
+        var kept: Int32 = -1
+        #expect(try server.serveOne { request in kept = request.takeFD("buffer") ?? -1; return Msg() })
+        #expect(kept >= 0)
+        #expect(!writerClosed(r), "the server closed a descriptor the handler took")
+        close(kept)
+        #expect(writerClosed(r))
+        _ = try IPC.receive(on: client.raw)
+    }
+
+    /// Two fields naming one descriptor would close it twice.
+    @Test func aDescriptorNamedTwiceIsMalformed() throws {
+        var m = Msg()
+        m.set("a", fd: 0)
+        var bytes = try m.pack()
+        // Append a second field "b" naming index 0 too, and bump the count.
+        bytes[5] = 0; bytes[6] = 2
+        bytes += [0, 1, UInt8(ascii: "b"), 5, 0]
+        let (r, w) = writeEnd()
+        defer { close(r) }
+        #expect(throws: IPCError.self) { _ = try Msg.unpack(bytes, fds: [w]) }
+        #expect(writerClosed(r), "unpack owns the descriptor and closes it on error")
+    }
+
+    @Test func manyDistinctNamesParseInLinearTime() throws {
+        // Built by hand: Msg.set is a linear scan, fine for the handful of
+        // fields a sender sets, and not what is under test.
+        let n = 20_000
+        var bytes = Array("OTOM".utf8) + [1, UInt8(n >> 8), UInt8(n & 0xff)]
+        for i in 0..<n {
+            let name = Array("k\(i)".utf8)
+            bytes += [0, UInt8(name.count)] + name + [3, 1]
+        }
+        let parsed = try Msg.unpack(bytes)
+        #expect(parsed.fields.count == 20_000)
+        #expect(parsed.bool("k19999") == true)
     }
 }
 

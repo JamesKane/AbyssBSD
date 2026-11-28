@@ -12,7 +12,9 @@
  *  3. **the code runs between fork and exec**, where only async-signal-safe
  *     calls are allowed. Every fork in Otorongo is in this file's .c files,
  *     and every child calls only async-signal-safe functions. argv and envp
- *     are built by the caller, before the fork.
+ *     are built by the caller, before the fork. Every child closes each
+ *     descriptor above 2 before it execs (close_range(2)), so a descriptor
+ *     another library opened without close-on-exec never leaks into it.
  *
  * Imported from ADE's cplatform/cproc (AbyssBSD e329b0c2^), relicensed
  * BSD-2-Clause by the owner. The changes are recorded in docs/PHASE1.md P1.2.
@@ -21,6 +23,7 @@
 #define OTO_PLATFORM_H
 
 #include <stddef.h>
+#include <spawn.h>
 
 /* ------------------------------------------------------------- process */
 
@@ -36,11 +39,21 @@ int oto_request_realtime(int priority);
 
 /* A self-pipe carrying signal numbers: installs, for each of `count` signals,
  * a handler whose whole body is one write(2) of the signal number, and
- * returns the read end (close-on-exec). One per process; a second call
- * replaces the first. -1 with errno on failure. */
+ * returns the read end (close-on-exec). One pipe per process: the first call
+ * makes it, and a later call adds its signals to the same pipe and returns
+ * the same read end, which belongs to the process and must never be closed.
+ * On failure nothing changes: handlers installed by this call are put back.
+ * -1 with errno. */
 int oto_signal_pipe(const int *sigs, int count);
 
 /* --------------------------------------------------- sockets and fds */
+
+/* pipe(2) with both ends close-on-exec in the same call (pipe2). 0, or -1. */
+int oto_pipe_cloexec(int fds[2]);
+
+/* accept(2) with the new socket close-on-exec in the same call (accept4),
+ * resuming EINTR. The socket, or -1 with errno. */
+int oto_accept_cloexec(int sock);
 
 /* The most descriptors one message carries. A fixed cap keeps the cmsg buffer
  * on the stack and bounds what a peer can make us allocate. */
@@ -123,9 +136,15 @@ int oto_spawn_detached(const char *path, char *const argv[], char *const envp[])
 /* Start `path` on a new pseudo-terminal as its controlling terminal, at
  * `rows`×`cols`, starting in `cwd` when not NULL. All signals are reset to
  * their defaults and unblocked in the child. The master is returned
- * close-on-exec and non-blocking. The child's pid, or -1 with errno. */
+ * close-on-exec and non-blocking; the child is a supervised child (*out),
+ * reaped like any other. 0, or -1 with errno. */
 int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], const char *cwd,
-                  unsigned short rows, unsigned short cols, int *master_out);
+                  unsigned short rows, unsigned short cols, int *master_out, oto_child *out);
+
+/* Have a posix_spawn child close every descriptor from `lowfd` up, after its
+ * dup2s (posix_spawn_file_actions_addclosefrom_np: glibc 2.34+, FreeBSD
+ * 13.1+). 0, or an errno value (ENOSYS where there is no such action). */
+int oto_spawn_file_actions_closefrom(posix_spawn_file_actions_t *fa, int lowfd);
 
 /* TIOCSWINSZ; the kernel sends SIGWINCH to the foreground group. */
 int oto_pty_resize(int master, unsigned short rows, unsigned short cols);

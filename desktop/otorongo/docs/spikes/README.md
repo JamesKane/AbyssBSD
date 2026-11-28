@@ -7,6 +7,9 @@
 | [C](C-objc-interop.md) | Can one Swift source become Apple-ABI ObjC classes? | **Option A works, on static evidence.** Option B is a working fallback. ADR-0003 is amended. |
 | [D](D-ade-rebuild.md) | Does ADE's Swift tree build and pass on FreeBSD? | **amd64: yes.** 957 tests: 937 pass, 16 skipped, 4 environmental failures. aarch64 deferred. |
 
+The [selector decision](selector-decision.md) settles which of the spikes'
+`Selector` types and action tables AppKit adopts.
+
 Environment: FreeBSD 15.1-RELEASE amd64, `swift6-6.4.0`, in the throwaway
 jail `otorongo-spike` on `abyss-build` (`zroot/jails/otorongo-spike`). Linux:
 Swift 6.3.1.

@@ -66,9 +66,11 @@ open class NSButton: NSView {
   open weak var target: AnyObject?
   open var action: Selector?
   open var titleLength: Int = 0
-  /// Sends `action` to `target`, Cocoa-style.
+  /// Sends `action` to `target`, Cocoa-style: a target that does not
+  /// respond is skipped, as sendAction:to:from: returns NO, rather than sent
+  /// a selector it would not recognise.
   @IBAction open func performClick(_ sender: Any?) {
-    guard let action = action, let target = target as? NSObject else { return }
+    guard let action = action, let target = target as? NSObject, target.responds(to: action) else { return }
     _ = target.perform(action, with: self)
   }
 #if !OTO_OBJC
@@ -92,6 +94,8 @@ open class NSWindow: NSResponder {
   public init(contentRect: NSRect, styleMask style: NSWindowStyleMask, backing bufferingType: UInt, defer flag: Bool) {
     engine.frame = contentRect
     super.init()
+    // As Cocoa does: a new window has a content view filling it.
+    contentView = NSView(frame: NSRect(origin: .init(x: 0, y: 0), size: contentRect.size))
   }
 
   open var frame: NSRect { engine.frame }

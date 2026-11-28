@@ -107,7 +107,6 @@ if let ud = UserDefaults(suiteName: suite) {
         home.appendingPathComponent("Library/Preferences/\(suite).plist"),
         home.appendingPathComponent(".config/\(suite).plist"),
         home.appendingPathComponent(".local/share/\(suite).plist"),
-        home.appendingPathComponent("Library/Preferences/\(suite).plist"),
     ]
     let found = candidates.first { FileManager.default.fileExists(atPath: $0.path) }
     if found == nil {

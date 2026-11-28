@@ -34,20 +34,31 @@ This combines spike (c)'s finding with this probe.
   (with a "prefer #selector" warning). Natively it is Otorongo's value type.
 
 The probe's `@Responder` member macro scans a class for `@IBAction` methods
-and generates a `@MainActor static let _otoActions: [Selector: (AnyObject,
-Any?) -> Void]` table. `sendAction(_:to:from:)` dispatches through it
-natively:
+and generates, natively only, a `@MainActor override class var _otoActions:
+[Selector: (AnyObject, Any?) -> Void]` table merged with the superclass's.
+`sendAction(_:to:from:)` dispatches through it natively, and returns false
+for an action the target does not have:
 
 ```swift
 @Responder
-final class Controller: NSObject {
-    @IBAction func convert(_ sender: Any?) { ... }
+class Controller: Responder {        // Responder: the root, as NSResponder will be
+    @IBAction func convert(_ sender: Any?) { ... }       // "convert:"
+    @IBAction func revert(sender: Any?) { ... }          // "revertWithSender:"
 }
 sendAction(Selector("convert:"), to: controller, from: button)   // works natively
 ```
 
-On a Mac the same source compiles with `@Responder` expanding to the unused
-table. That is the two-SDK shim: **`@IBAction` for declarations,
+Amended after the Phase 0/1 review. The first version generated a
+`static let` per class, which a subclass could not redeclare, and spelled
+selectors from the labels alone (`revertsender:`, with a call that did not
+compile). Selectors now follow Swift's Objective-C naming, and a typed sender
+(`_ sender: NSButton`) is cast. The probe checks all of that, and inherited
+actions, on Linux. See [selector-decision.md](selector-decision.md) for the
+one `Selector` and table AppKit should adopt.
+
+On a Mac the same source compiles with `@Responder` expanding to nothing:
+the Objective-C runtime dispatches, and the probe sends through
+`responds(to:)` and `perform(_:with:)`. That is the two-SDK shim: **`@IBAction` for declarations,
 `Selector("…")` for references, and `@Responder` on the class.** This has not
 been compiled on a Mac yet. The Mac half rests on spike (c)'s static evidence
 and on documented Swift behaviour.

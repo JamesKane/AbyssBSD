@@ -49,17 +49,16 @@ private let SEQPACKET = SOCK_SEQPACKET
     @Test func exitIsReadableAndReapGivesTheStatus() throws {
         let child = try Spawn.supervised(["sh", "-c", "exit 7"])
         #expect(child.pid > 0)
-        let ev = waitFor(child.descriptor, events: Int16(POLLIN | POLLHUP), ms: 5000)
+        let ev = waitFor(child.descriptor, events: Int16(POLLIN | POLLHUP), ms: 500)
         #expect(ev & Int16(POLLIN | POLLHUP | POLLERR) != 0, "no exit event")
-        let st = try child.reap()
+        let st = try child.reap()       // consumes the handle: a second reap does not compile
         #expect((st >> 8) & 0xff == 7)
-        #expect(try child.reap() == 0, "a second reap is harmless")
     }
 
     @Test func aSignalEndsTheChild() throws {
         let child = try Spawn.supervised(["sleep", "30"])
         try child.signal(SIGTERM)
-        _ = waitFor(child.descriptor, events: Int16(POLLIN | POLLHUP), ms: 5000)
+        _ = waitFor(child.descriptor, events: Int16(POLLIN | POLLHUP), ms: 500)
         let st = try child.reap()
         #expect(st & 0x7f == SIGTERM)
     }
@@ -69,7 +68,7 @@ private let SEQPACKET = SOCK_SEQPACKET
         #expect(pipe(&p) == 0)
         let child = try Spawn.supervised(["sh", "-c", "echo to-out; echo to-err >&2"], output: p[1])
         close(p[1])
-        let text = readAll(p[0], until: "to-err", ms: 5000)
+        let text = readAll(p[0], until: "to-err", ms: 500)
         close(p[0])
         try child.reap()
         #expect(text.contains("to-out") && text.contains("to-err"))
@@ -93,9 +92,9 @@ private let SEQPACKET = SOCK_SEQPACKET
         errno = 0
         #expect(waitpid(pid, &status, WNOHANG) == -1 && errno == ECHILD)
         // On FreeBSD the kernel's kill-and-reap finishes a moment after the
-        // descriptor closes; allow it up to a second.
+        // descriptor closes; allow it half a second.
         var gone = false
-        for _ in 0..<100 where !gone {
+        for _ in 0..<50 where !gone {
             gone = kill(pid, 0) == -1 && errno == ESRCH
             if !gone { usleep(10_000) }
         }
@@ -103,29 +102,52 @@ private let SEQPACKET = SOCK_SEQPACKET
     }
 
     @Test func anUnknownProgramIsNotForked() {
-        #expect(throws: SystemError.self) { try Spawn.supervised(["no-such-program-\(getpid())"]) }
+        #expect(throws: SystemError.self) { _ = try Spawn.supervised(["no-such-program-\(getpid())"]) }
+    }
+
+    /// A descriptor some library opened without close-on-exec does not reach
+    /// the child: every child closes everything above 2.
+    @Test func aDescriptorWithoutCloseOnExecDoesNotLeak() throws {
+        var p: [Int32] = [-1, -1]
+        #expect(pipe(&p) == 0)          // deliberately not close-on-exec
+        defer { close(p[0]); close(p[1]) }
+        var q: [Int32] = [-1, -1]
+        #expect(pipe(&q) == 0)
+        let child = try Spawn.supervised(["sh", "-c", "[ -e /dev/fd/\(p[1]) ] && echo leaked || echo closed"],
+                                         output: q[1])
+        close(q[1])
+        let text = readAll(q[0], until: "\n", ms: 500)
+        close(q[0])
+        try child.reap()
+        #expect(text == "closed\n")
     }
 }
 
 @Suite(.serialized) struct TerminalTests {
     @Test func aProgramRunsOnItsOwnTerminalAtTheGivenSize() throws {
         let t = try Spawn.onTerminal(["sh", "-c", "stty size; tty -s && echo has-tty"], rows: 33, columns: 101)
-        defer { close(t.master) }
-        let text = readAll(t.master, until: "has-tty", ms: 5000)
+        let text = readAll(t.master.raw, until: "has-tty", ms: 500)
         #expect(text.contains("33 101"), "stty said: \(text)")
         #expect(text.contains("has-tty"))
-        var st: Int32 = 0
-        while waitpid(t.pid, &st, 0) < 0 && errno == EINTR {}
+        let st = try t.reap()     // a supervised child, like any other
+        #expect((st >> 8) & 0xff == 0)
     }
 
     @Test func theDirectoryIsWhereItStarts() throws {
         let t = try Spawn.onTerminal(["sh", "-c", "pwd"], directory: "/tmp")
-        defer { close(t.master) }
-        let text = readAll(t.master, until: "tmp", ms: 5000)
+        let text = readAll(t.master.raw, until: "tmp", ms: 500)
         #expect(text.contains("/tmp"))
-        var st: Int32 = 0
-        while waitpid(t.pid, &st, 0) < 0 && errno == EINTR {}
+        try t.reap()
     }
+}
+
+/// The installed handler as an address, comparable on both systems.
+private func handlerAddress(_ sa: sigaction) -> UInt {
+    #if os(Linux)
+    return unsafeBitCast(sa.__sigaction_handler.sa_handler, to: UInt.self)
+    #else
+    return unsafeBitCast(sa.__sigaction_u.__sa_handler, to: UInt.self)
+    #endif
 }
 
 @Suite struct SocketTests {
@@ -156,6 +178,43 @@ private let SEQPACKET = SOCK_SEQPACKET
         let got = try UnixSocket.receive(b, capacity: 10)
         #expect(got.bytes.count == 10)
         #expect(got.truncated, "a framing layer must be told the record was cut")
+    }
+
+    @Test func onAStreamNothingPastTheCapacityIsTaken() throws {
+        let (a, b) = socketPair(SOCK_STREAM_VALUE)
+        defer { close(a); close(b) }
+        try UnixSocket.sendAll(a, [1, 2, 3, 4, 5, 6])
+        let got = try UnixSocket.receive(b, capacity: 4, detectOversize: false)
+        #expect(got.bytes == [1, 2, 3, 4])
+        #expect(!got.truncated)
+        #expect(try UnixSocket.readExactly(b, 2) == [5, 6])
+    }
+
+    @Test func readExactlyResumesAndReportsAHangUp() throws {
+        let (a, b) = socketPair(SOCK_STREAM_VALUE)
+        try UnixSocket.sendAll(a, [9])
+        close(a)
+        #expect(throws: SystemError("read", errno: EPIPE)) { _ = try UnixSocket.readExactly(b, 2) }
+        close(b)
+    }
+
+    @Test func anAcceptedSocketIsCloseOnExec() throws {
+        let l = socket(AF_UNIX, SOCK_STREAM_VALUE, 0)
+        defer { close(l) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let path = "/tmp/oto-accept-\(getpid()).sock"
+        unlink(path)
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        #expect(withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(l, $0, len) } } == 0)
+        defer { unlink(path) }
+        #expect(listen(l, 1) == 0)
+        let c = socket(AF_UNIX, SOCK_STREAM_VALUE, 0)
+        defer { close(c) }
+        #expect(withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(c, $0, len) } } == 0)
+        let s = try UnixSocket.accept(l)
+        #expect(fcntl(s.raw, F_GETFD) & FD_CLOEXEC != 0)
     }
 
     @Test func extraDescriptorsAreClosedNotLeaked() throws {
@@ -210,10 +269,30 @@ private let SOCK_STREAM_VALUE = SOCK_STREAM
         let fd = try Platform.signalPipe([SIGUSR1])
         // kill, not raise: raise targets this thread, which may block it.
         kill(getpid(), SIGUSR1)
-        #expect(waitFor(fd, events: Int16(POLLIN), ms: 2000) & Int16(POLLIN) != 0)
+        #expect(waitFor(fd, events: Int16(POLLIN), ms: 500) & Int16(POLLIN) != 0)
         var b: UInt8 = 0
         #expect(read(fd, &b, 1) == 1)
         #expect(Int32(b) == SIGUSR1)
+
+        // A second call adds to the same pipe: the first read end must stay
+        // valid (it used to be closed and replaced under its owner).
+        let again = try Platform.signalPipe([SIGUSR2])
+        #expect(again == fd)
+        kill(getpid(), SIGUSR2)
+        #expect(waitFor(fd, events: Int16(POLLIN), ms: 500) & Int16(POLLIN) != 0)
+        #expect(read(fd, &b, 1) == 1)
+        #expect(Int32(b) == SIGUSR2)
+    }
+
+    @Test func aFailedSignalPipeChangesNothing() {
+        // SIGKILL cannot be caught: the call fails, and SIGHUP's handler,
+        // installed by the same call before it, is put back.
+        var before = sigaction()
+        sigaction(SIGHUP, nil, &before)
+        #expect(throws: SystemError.self) { _ = try Platform.signalPipe([SIGHUP, SIGKILL]) }
+        var after = sigaction()
+        sigaction(SIGHUP, nil, &after)
+        #expect(handlerAddress(before) == handlerAddress(after))
     }
 
     @Test func realtimeIsRefusedOrGrantedNeverCrashes() {

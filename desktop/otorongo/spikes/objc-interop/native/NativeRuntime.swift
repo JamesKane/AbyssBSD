@@ -26,7 +26,10 @@ open class NSObject: Hashable {
   @discardableResult @MainActor
   public func perform(_ s: Selector, with object: Any?) -> Any? {
     guard let f = Self.table(for: type(of: self))[s] else {
-      fatalError("unrecognized selector \(s) sent to \(type(of: self))")  // = doesNotRecognizeSelector:
+      // -performSelector: raises doesNotRecognizeSelector: in Cocoa too.
+      // Callers that may send an unknown action ask responds(to:) first,
+      // as sendAction:to:from: does (NSButton.performClick).
+      fatalError("unrecognized selector \(s) sent to \(type(of: self))")
     }
     f(self, object); return nil
   }

@@ -1,4 +1,4 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 
@@ -9,7 +9,8 @@ let package = Package(
         // Thin C for what Swift cannot reach: macros (cmsg), per-OS calls,
         // and everything that runs between fork and exec.
         .target(name: "COtoPlatform"),
-        .target(name: "OtoPlatform", dependencies: ["COtoPlatform"]),
+        .target(name: "OtoPlatform", dependencies: ["COtoPlatform"],
+                swiftSettings: [.strictMemorySafety(), .enableUpcomingFeature("MemberImportVisibility")]),
         .testTarget(name: "OtoPlatformTests", dependencies: ["OtoPlatform"]),
     ]
 )
