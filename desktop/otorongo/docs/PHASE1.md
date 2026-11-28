@@ -169,6 +169,54 @@ commands).
   (libFuzzer via `-sanitize=fuzzer` on Linux).
 - Imported tests: `CurrentIPCTests`, `MenuModelTests`.
 - Not yet: `bootstrapd`, the IDL and generated clients (Phase 3).
+- **Done 2026-11-27.** Module `OtoIPC`: `Msg` (from `Msg.swift`), `IPC`
+  (transport and `Server`, from `Current.swift`) and the menu model (from
+  `Command.swift`), all `@_spi(Otorongo)`. Tests: 23 XCTest (ADE's codec,
+  descriptor and server tests, its menu-model tests, and a regenerated wire
+  corpus of 21 cases in `Tests/OtoIPCTests/Fixtures/wire`, regenerated with
+  `OTO_WIRE_UPDATE=1`) plus 13 swift-testing (SOCK_SEQPACKET, ownership, the
+  two fixes, and a seeded 2,000-mutation decoder pass). They pass on Linux and
+  in the FreeBSD jail. The slowest test takes 0.1 s, and the whole suite about
+  0.3 s.
+
+  Changes from ADE:
+  - The magic is `OTOM`, so ADE's `ABYM` corpus was regenerated, not copied.
+    The runtime directory is `$OTO_RUNTIME_DIR`, else
+    `$XDG_RUNTIME_DIR/otorongo`.
+  - **`SOCK_SEQPACKET` is the default transport**: one message per record,
+    with its descriptors, in one `sendmsg` with `MSG_EOR`, capped at
+    `IPC.maxRecord` (64 KiB) or a smaller per-call `capacity`. A truncated
+    record (detected through `UnixSocket.receive`'s capacity + 1 read) closes
+    its descriptors and shuts the socket down, because FreeBSD would deliver
+    the remainder as the next record. ADE's length-prefixed stream framing is
+    kept as `.stream`.
+  - **`pack()` throws** instead of silently truncating a name over 65,535
+    bytes, a field count, or more than 16 descriptors (ADE, and the Rust
+    port, wrapped the length fields).
+  - **`unpack` owns the descriptors it is given.** It closes those no field
+    names, including one orphaned by a duplicate field name, and all of them on
+    error. ADE leaked both cases.
+  - Fixed: `Command.retitled` dropped `writes`. `GtkMenuAddress(encoded:)`
+    split by `Character`, so a CRLF address was one grapheme per line ending
+    and decoded as a single field; it now splits bytes on LF and drops a
+    trailing CR.
+  - Not imported: the GTK-menu and MenuWire tests (they need the MenuWire
+    service and D-Bus, which come with the menu service). No libFuzzer target
+    yet; the seeded mutation test stands in.
+
+  Found:
+  - **FreeBSD 15.1 seqpacket**: with `SO_SNDBUF` raised to 256 KiB, a
+    blocking `send` of a 65,636-byte record slept indefinitely in
+    `uipc_sosend_stream_or_seqpacket`, with no `EMSGSIZE`. Without the raise,
+    non-blocking sends of up to 70,000 bytes succeeded
+    (`net.local.seqpacket.recvspace` and `maxseqpacket` are both 65,536).
+    Records stay at or under 64 KiB, and nothing should raise the send buffer.
+  - `UnixSocket.receive` cannot read a stream's 4-byte header, because its
+    capacity + 1 read would take a body byte. The `.stream` header read calls
+    `oto_recvmsg_fds` directly. An exact-read option on `UnixSocket.receive`
+    would be cleaner (otorongo-platform, not changed here).
+  - `SHUT_RDWR` imports as `Int32` on Linux and as the enum `shutdown_how` on
+    FreeBSD.
 
 ## 5. Workstream B: `CoreGraphics`
 
