@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Per-thread, so a background thread's allocations can't pollute a reading. */
 static __thread int ap_armed = 0;
@@ -17,9 +18,47 @@ static void *(*real_realloc)(void *, size_t);
 static int (*real_posix_memalign)(void **, size_t, size_t);
 static void *(*real_aligned_alloc)(size_t, size_t);
 
-void ap_alloc_arm(void) { ap_count = 0; ap_armed = 1; }
+/* Who allocated: the object (executable or shared library) holding the
+ * immediate caller of the allocator, by dladdr. A fixed table, so the probe
+ * never allocates itself; the names are the loader's own strings. */
+#define AP_LIBS 24
+static __thread const char *ap_lib_name[AP_LIBS];
+static __thread unsigned long ap_lib_count[AP_LIBS];
+static __thread int ap_lib_used = 0;
+static __thread unsigned long ap_lib_other = 0;
+static __thread int ap_in_note = 0;
+
+static void ap_note(void *caller) {
+    ap_count++;
+    if (ap_in_note) return;
+    ap_in_note = 1;
+    Dl_info info;
+    const char *name = NULL;
+    if (caller && dladdr(caller, &info) && info.dli_fname) name = info.dli_fname;
+    int i = 0;
+    for (; i < ap_lib_used; i++) if (ap_lib_name[i] == name) break;
+    if (i == ap_lib_used) {
+        if (ap_lib_used < AP_LIBS) { ap_lib_name[i] = name; ap_lib_count[i] = 0; ap_lib_used++; }
+        else { ap_lib_other++; ap_in_note = 0; return; }
+    }
+    ap_lib_count[i]++;
+    ap_in_note = 0;
+}
+
+void ap_alloc_arm(void) { ap_count = 0; ap_lib_used = 0; ap_lib_other = 0; ap_armed = 1; }
 void ap_alloc_disarm(void) { ap_armed = 0; }
 unsigned long ap_alloc_count(void) { return ap_count; }
+
+unsigned long ap_alloc_count_in(const char *needle) {
+    unsigned long n = 0;
+    for (int i = 0; i < ap_lib_used; i++)
+        if (ap_lib_name[i] && strstr(ap_lib_name[i], needle)) n += ap_lib_count[i];
+    return n;
+}
+
+int ap_alloc_libraries(void) { return ap_lib_used; }
+const char *ap_alloc_library_name(int i) { return i >= 0 && i < ap_lib_used ? ap_lib_name[i] : NULL; }
+unsigned long ap_alloc_library_count(int i) { return i >= 0 && i < ap_lib_used ? ap_lib_count[i] : ap_lib_other; }
 
 /*
  * calloc needs care: dlsym itself may call calloc on first use, which would
@@ -46,7 +85,7 @@ void *malloc(size_t n) {
         resolving = 0;
         if (!real_malloc) return bootstrap_alloc(n);
     }
-    if (ap_armed) ap_count++;
+    if (ap_armed) ap_note(__builtin_return_address(0));
     return real_malloc(n);
 }
 
@@ -62,13 +101,13 @@ void *calloc(size_t a, size_t b) {
         resolving = 0;
         if (!real_calloc) return NULL;
     }
-    if (ap_armed) ap_count++;
+    if (ap_armed) ap_note(__builtin_return_address(0));
     return real_calloc(a, b);
 }
 
 void *realloc(void *p, size_t n) {
     if (!real_realloc) real_realloc = dlsym(RTLD_NEXT, "realloc");
-    if (ap_armed) ap_count++;
+    if (ap_armed) ap_note(__builtin_return_address(0));
     return real_realloc(p, n);
 }
 
@@ -77,13 +116,13 @@ void *realloc(void *p, size_t n) {
  * and it reports a comfortable, wrong zero. */
 int posix_memalign(void **p, size_t align, size_t n) {
     if (!real_posix_memalign) real_posix_memalign = dlsym(RTLD_NEXT, "posix_memalign");
-    if (ap_armed) ap_count++;
+    if (ap_armed) ap_note(__builtin_return_address(0));
     return real_posix_memalign(p, align, n);
 }
 
 void *aligned_alloc(size_t align, size_t n) {
     if (!real_aligned_alloc) real_aligned_alloc = dlsym(RTLD_NEXT, "aligned_alloc");
-    if (ap_armed) ap_count++;
+    if (ap_armed) ap_note(__builtin_return_address(0));
     return real_aligned_alloc(align, n);
 }
 

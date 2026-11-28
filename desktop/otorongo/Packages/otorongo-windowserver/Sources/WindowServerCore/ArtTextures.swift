@@ -13,9 +13,15 @@
 import CWlroots
 
 /// Where the nine pieces of a shadow go around a window, in layout points:
-/// row-major, top-left first.
+/// row-major, top-left first. Inline, because every commit of a framed
+/// window lays its shadow out again, and that is on the frame path.
 package struct ShadowLayout: Equatable {
-    package var pieces: [Rect]
+    package var pieces: InlineArray<9, Rect>
+
+    package static func == (a: ShadowLayout, b: ShadowLayout) -> Bool {
+        for i in 0..<9 where a.pieces[i] != b.pieces[i] { return false }
+        return true
+    }
 }
 
 package final class ArtTextures {
@@ -98,10 +104,14 @@ package final class ArtTextures {
         let l = Int32(o.left) + k, r = Int32(o.right) + k, t = Int32(o.top) + k, b = Int32(o.bottom) + k
         let sx = w.x - Int32(o.left), sy = w.y - Int32(o.top)
         let sw = w.width + Int32(o.left + o.right), sh = w.height + Int32(o.top + o.bottom)
-        let cols = [(sx, l), (sx + l, sw - l - r), (sx + sw - r, r)]
-        let rows = [(sy, t), (sy + t, sh - t - b), (sy + sh - b, b)]
-        var pieces: [Rect] = []
-        for (y, h) in rows { for (x, wd) in cols { pieces.append(Rect(x: x, y: y, width: wd, height: h)) } }
+        let xs: InlineArray<3, Int32> = [sx, sx + l, sx + sw - r], ws: InlineArray<3, Int32> = [l, sw - l - r, r]
+        let ys: InlineArray<3, Int32> = [sy, sy + t, sy + sh - b], hs: InlineArray<3, Int32> = [t, sh - t - b, b]
+        var pieces = InlineArray<9, Rect>(repeating: Rect(x: 0, y: 0, width: 0, height: 0))
+        for row in 0..<3 {
+            for col in 0..<3 {
+                pieces[row * 3 + col] = Rect(x: xs[col], y: ys[row], width: ws[col], height: hs[row])
+            }
+        }
         return ShadowLayout(pieces: pieces)
     }
 

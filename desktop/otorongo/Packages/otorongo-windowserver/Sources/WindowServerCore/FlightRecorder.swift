@@ -79,6 +79,17 @@ package final class FlightRecorder {
     /// Frames recorded in total (may exceed `capacity`).
     package var count: UInt64 { published.load(ordering: .acquiring) }
 
+    /// Frames recorded since `start` (an earlier `count`) that are still in
+    /// the ring, and how many of them missed.
+    package func since(_ start: UInt64) -> (frames: Int, missed: Int) {
+        let end = count
+        let first = max(start, end > UInt64(capacity) ? end - UInt64(capacity) : 0)
+        guard end > first else { return (0, 0) }
+        var missed = 0
+        for n in first..<end where slots[Int(n % UInt64(capacity))].missed { missed += 1 }
+        return (Int(end - first), missed)
+    }
+
     /// Frames still in the ring.
     package var retained: Int { Int(min(count, UInt64(capacity))) }
 

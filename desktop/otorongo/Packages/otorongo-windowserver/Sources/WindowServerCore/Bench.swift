@@ -16,8 +16,9 @@ package struct BenchReport {
     package var lines: [String] = []
     package var failures: [String] = []
     package var ok: Bool { failures.isEmpty }
-    mutating func say(_ s: String) { lines.append(s) }
-    mutating func fail(_ s: String) { failures.append(s) }
+    package init() {}
+    package mutating func say(_ s: String) { lines.append(s) }
+    package mutating func fail(_ s: String) { failures.append(s) }
 }
 
 /// ns → "1234.56 us".
