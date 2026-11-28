@@ -54,6 +54,8 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/interfaces/wlr_pointer.h>
+#include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
@@ -124,6 +126,23 @@ size_t tw_output_config_heads(struct wlr_output_configuration_v1 *config,
  * Silence wlroots' own logging, or route it at a level. Not a macro problem —
  * a convenience, because wlr_log_init takes a callback we never want to set.
  */
+/* A pointer the WindowServer owns, fed by a test: what libinput hands a
+ * compositor on metal, without a device. Motion is absolute, in 0…1 of the
+ * layout's bounds, as a tablet's or a virtual pointer's. */
+struct wlr_pointer *tw_stand_in_pointer_create(void);
+void tw_stand_in_pointer_move(struct wlr_pointer *p, double x, double y, uint32_t time_msec);
+void tw_stand_in_pointer_button(struct wlr_pointer *p, uint32_t button, bool pressed, uint32_t time_msec);
+void tw_stand_in_pointer_destroy(struct wlr_pointer *p);
+void tw_stand_in_keyboard_destroy(struct wlr_keyboard *k);
+
+/* The pid of the client that owns `resource`, or -1 (Force Quit). */
+int tw_client_pid_of(struct wl_resource *resource);
+
+/* Real-time scheduling for the calling thread at `priority` (1…31): rtprio(2)
+ * on FreeBSD, SCHED_FIFO with reset-on-fork on Linux. 0 on success, else an
+ * errno: refused without the privilege, which is not an error to stop for. */
+int tw_request_realtime(int priority);
+
 void tw_log_silence(void);
 void tw_log_verbose(void);
 

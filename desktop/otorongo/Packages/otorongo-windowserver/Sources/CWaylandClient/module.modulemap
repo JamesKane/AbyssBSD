@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// libwayland-client via pkg-config, for the WindowServer's test client only.
+module CWaylandClient [system] {
+    header "shim.h"
+    link "wayland-client"
+    export *
+}

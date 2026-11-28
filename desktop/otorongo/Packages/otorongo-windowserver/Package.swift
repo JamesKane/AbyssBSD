@@ -38,7 +38,10 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
         ]),
         .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"]),
-        .testTarget(name: "WindowServerCoreTests", dependencies: ["WindowServerCore", "CWlroots"],
+        // A Wayland client the tests drive as an application would (P2.5).
+        .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
+        .target(name: "CWaylandTestClient", dependencies: ["CWaylandClient"]),
+        .testTarget(name: "WindowServerCoreTests", dependencies: ["WindowServerCore", "CWlroots", "CWaylandTestClient"],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )
