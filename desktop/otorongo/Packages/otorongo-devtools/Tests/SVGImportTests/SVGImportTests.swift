@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+import Testing
+@testable import SVGImport
+
+private func svg(_ body: String, defs: String = "") -> String {
+    """
+    <?xml version="1.0"?>
+    <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+         xmlns:sodipodi="x" xmlns:inkscape="y" viewBox="0 0 48 48">
+      <sodipodi:namedview id="base"/><metadata><rdf:RDF/></metadata>
+      <defs>\(defs)</defs>
+      \(body)
+    </svg>
+    """
+}
+
+private func list(_ body: String, defs: String = "", options: SVGImport.Options = .init()) throws -> String {
+    try SVGImport.convert(named: "t", svg: svg(body, defs: defs), options: options).list
+}
+
+@Suite struct SVGImportTests {
+    @Test func editorDataIsSkipped() throws {
+        let l = try list("<rect width=\"48\" height=\"48\" fill=\"#ff0000\"/>")
+        #expect(l.hasPrefix("list t\n  path w*0 h*0 w*1 h*0 w*1 h*1 w*0 h*1 close\n  fill rgba(1, 0, 0, 1)"))
+    }
+
+    @Test func gradientsInheritStopsThroughHref() throws {
+        let defs = """
+        <linearGradient id="base"><stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#ffffff"/></linearGradient>
+        <linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="48" y2="0" gradientUnits="userSpaceOnUse"/>
+        """
+        let l = try list("<rect width=\"48\" height=\"48\" fill=\"url(#g)\"/>", defs: defs)
+        #expect(l.contains("fill linear w*0 h*0 w*1 h*0 stops 0 rgba(0, 0, 0, 1) 1 rgba(1, 1, 1, 1)"))
+    }
+
+    @Test func gradientTransformMovesTheEndPoints() throws {
+        let defs = """
+        <linearGradient id="g" x1="0" y1="0" x2="24" y2="0" gradientUnits="userSpaceOnUse" gradientTransform="translate(24,12)">
+          <stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient>
+        """
+        let l = try list("<rect width=\"48\" height=\"48\" fill=\"url(#g)\"/>", defs: defs)
+        #expect(l.contains("fill linear w*0.5 h*0.25 w*1 h*0.25"))
+    }
+
+    @Test func evenOddFillsAreMarked() throws {
+        let l = try list("<path d=\"M0 0 H48 V48 H0 Z M12 12 H36 V36 H12 Z\" style=\"fill:#000;fill-rule:evenodd\"/>")
+        #expect(l.contains("fill rgba(0, 0, 0, 1) evenodd"))
+    }
+
+    @Test func groupOpacityMultipliesIn() throws {
+        let l = try list("<g opacity=\"0.5\"><rect width=\"48\" height=\"48\" fill=\"#fff\" fill-opacity=\"0.5\"/></g>")
+        #expect(l.contains("fill rgba(1, 1, 1, 0.25)"))
+    }
+
+    @Test func clipMaskAndTextAreRefusedByName() {
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"4\" height=\"4\" clip-path=\"url(#c)\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"4\" height=\"4\" mask=\"url(#m)\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<text>hi</text>") }
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"4\" height=\"4\" fill=\"url(#nope)\"/>") }
+    }
+
+    @Test func filtersAreRefusedUnlessSkipped() throws {
+        let body = "<path d=\"M0 0 H4 V4 Z\" style=\"filter:url(#blur)\"/><rect width=\"4\" height=\"4\"/>"
+        #expect(throws: SVGImportError.self) { try list(body) }
+        let r = try SVGImport.convert(named: "t", svg: svg(body), options: .init(filters: .skip))
+        #expect(r.warnings.count == 1)
+        #expect(r.list.components(separatedBy: "\n  fill").count == 2, "only the rect is left")
+    }
+
+    @Test func roundJoinsAndCapsInheritSeparately() throws {
+        let l = try list("<g stroke-linejoin=\"round\"><path d=\"M0 0 L4 4\" stroke=\"#000\" fill=\"none\" stroke-linejoin=\"miter\"/></g>")
+        #expect(!l.contains("round"))
+        let r = try list("<g stroke-linecap=\"round\"><path d=\"M0 0 L4 4\" stroke=\"#000\" fill=\"none\"/></g>")
+        #expect(r.contains(" round"))
+    }
+
+    @Test func theAquaPassWrapsTheBody() throws {
+        let l = try list("<rect width=\"48\" height=\"48\" fill=\"#00f\"/><circle cx=\"24\" cy=\"24\" r=\"4\" fill=\"#fff\"/>",
+                         options: .init(aqua: true))
+        let lines = l.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines[1].hasPrefix("path ") && lines[2].hasPrefix("and path "), "the silhouette, as one shape")
+        #expect(lines[3].hasPrefix("shadow rgba(0, 0, 0,"))
+        #expect(lines.contains("clip") && lines.contains("push") && lines.contains("pop"))
+        #expect(l.contains("fill radial w*0.5"))
+    }
+}

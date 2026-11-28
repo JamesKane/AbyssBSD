@@ -217,6 +217,8 @@ struct Step: Sendable {
     let when: DrawState?     // any of these
     let unless: DrawState?   // none of these
     let op: Op
+    /// `fill … evenodd` / `clip evenodd`: the even-odd rule instead of nonzero.
+    var evenOdd = false
 }
 
 public struct DrawList: Sendable {
@@ -321,8 +323,14 @@ enum DrawListParser {
                 if w[0] == "when" { when = st } else { unless = st }
                 w.removeFirst(2)
             }
+            // A trailing `evenodd` on fill or clip picks the even-odd rule.
+            var evenOdd = false
+            if (w[0] == "fill" || w[0] == "clip"), w.count >= 2, w.last == "evenodd" {
+                evenOdd = true
+                w.removeLast()
+            }
             let op = try parseOp(w, line: n)
-            current!.steps.append(Step(line: n, when: when, unless: unless, op: op))
+            current!.steps.append(Step(line: n, when: when, unless: unless, op: op, evenOdd: evenOdd))
         }
         if let c = current { throw DrawListError(line: c.line, message: "list \(c.name) has no end") }
         return lists

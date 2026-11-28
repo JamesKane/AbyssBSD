@@ -51,7 +51,7 @@ struct Painter {
             case .andShape(let s): if shape == nil { shape = s } else { more.append(s) }
             case .fill(let p):
                 guard let s = shape else { continue }
-                fill(path([s] + more), p, bounds(s))
+                fill(path([s] + more), p, bounds(s), evenOdd: step.evenOdd)
             case .stroke(let p, let width, let round, let dash):
                 guard let s = shape else { continue }
                 stroke(path([s] + more), p, bounds(s), eval(width), round: round, dash: dash)
@@ -67,12 +67,13 @@ struct Painter {
                 gradient([(0, col), (1, col.with(a: 0))], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.minY + sz))
                 cg.restoreGState()
             case .glow(let c, let radius, let strength):
+                // The shape and its `and` subpaths: a whole icon's silhouette glows as one.
                 guard let s = shape else { continue }
                 let col = resolve(c)
-                blurred(path([s]), col.with(a: min(1, col.a * max(0, min(4, eval(strength))))), eval(radius), .zero)
+                blurred(path([s] + more), col.with(a: min(1, col.a * max(0, min(4, eval(strength))))), eval(radius), .zero)
             case .shadow(let c, let dx, let dy, let blur):
                 guard let s = shape else { continue }
-                blurred(path([s]), resolve(c), eval(blur), CGSize(width: eval(dx), height: eval(dy)))
+                blurred(path([s] + more), resolve(c), eval(blur), CGSize(width: eval(dx), height: eval(dy)))
             case .rules(let kind, let from, let every, let until, let p, let width):
                 guard let s = shape else { continue }
                 rules(kind, bounds(s), eval(from), eval(every), until.map(eval), p, eval(width))
@@ -84,7 +85,7 @@ struct Painter {
             case .pop: if depth > 0 { cg.restoreGState(); depth -= 1 }
             case .clip:
                 guard let s = shape else { continue }
-                cg.addPath(path([s] + more)); cg.clip()
+                cg.addPath(path([s] + more)); cg.clip(using: step.evenOdd ? .evenOdd : .winding)
             }
         }
         while depth > 0 { cg.restoreGState(); depth -= 1 }
@@ -220,15 +221,16 @@ struct Painter {
 
     // MARK: paints
 
-    func fill(_ p: CGPath, _ paint: Paint, _ b: CGRect) {
+    func fill(_ p: CGPath, _ paint: Paint, _ b: CGRect, evenOdd: Bool = false) {
+        let rule: CGPathFillRule = evenOdd ? .evenOdd : .winding
         if case .solid(let c) = paint {
             cg.setFillColor(resolve(c).cg)
             cg.addPath(p)
-            cg.fillPath()
+            cg.fillPath(using: rule)
             return
         }
         cg.saveGState()
-        cg.addPath(p); cg.clip()
+        cg.addPath(p); cg.clip(using: rule)
         cover(paint, b, area: p.boundingBox)
         cg.restoreGState()
     }

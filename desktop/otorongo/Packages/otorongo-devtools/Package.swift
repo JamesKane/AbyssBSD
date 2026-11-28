@@ -9,6 +9,7 @@ let package = Package(
     name: "otorongo-devtools",
     products: [
         .executable(name: "otorongo-refcheck", targets: ["refcheck"]),
+        .executable(name: "svg2dl", targets: ["svg2dl"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -24,6 +25,10 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "OtoText", package: "otorongo-text"),
         ]),
+        // SVG artwork into draw lists, at build time (icons).
+        .target(name: "SVGImport"),
+        .executableTarget(name: "svg2dl", dependencies: ["SVGImport"]),
+        .testTarget(name: "SVGImportTests", dependencies: ["SVGImport"]),
         .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
