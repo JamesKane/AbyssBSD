@@ -7,6 +7,9 @@
 //   menu at <x> <y>   a menu opened ("m" typed), its popup at (x, y) in the
 //                     window's top-left coordinates
 //   chose <title>     the menu's item chosen ("dismissed" if none)
+//   popup menu at <x> <y>   the first menu opened, reported once (meant
+//                     for the pop-up button's), in top-left coordinates
+//   popup <title>     the pop-up button's item chosen
 //   resized <w> <h>   the window was resized
 //   closed            the window closed
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
@@ -75,6 +78,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
         let view = KeyView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         window.contentView = view
+        // A pop-up button at the top right: 160…280 across, 27…50 down from
+        // the content's top-left.
+        let popUp = NSPopUpButton(frame: NSRect(x: 160, y: 150, width: 120, height: 23), pullsDown: false)
+        popUp.addItems(withTitles: ["Dollars", "Euros", "Yen"])
+        popUp.target = self
+        popUp.action = Selector("popUpChose:")
+        view.addSubview(popUp)
+        self.popUp = popUp
+        watchPopUpMenu()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
         watchForFirstFrame()
@@ -83,6 +95,27 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The menu items' action: the item is chosen (reported by the menu's
     /// completion).
     @IBAction func chooseItem(_ sender: Any?) {}
+
+    var popUp: NSPopUpButton?
+
+    /// The pop-up button's action: report what it now shows.
+    @IBAction func popUpChose(_ sender: Any?) {
+        report("popup \((sender as? NSPopUpButton)?.titleOfSelectedItem ?? "?")")
+    }
+
+    /// Report where the pop-up button's menu opened, once it has.
+    func watchPopUpMenu() {
+        let t = Timer(fire: Date().addingTimeInterval(0.005), interval: 0.005, repeats: true) { t in
+            nonisolated(unsafe) let timer = t
+            MainActor.assumeIsolated {
+                guard let s = (NSApp._backend as? WaylandBackendProvider)?.lastMenu,
+                      let p = s.popup?.placement else { return }
+                timer.invalidate()
+                report("popup menu at \(p.x) \(p.y)")
+            }
+        }
+        RunLoop.current.add(t, forMode: .common)
+    }
 
     /// Report the frame once the compositor has shown a frame of it.
     func watchForFirstFrame() {

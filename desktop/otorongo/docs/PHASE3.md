@@ -473,15 +473,18 @@ the WindowServer as a process, as `loginwindow` does.
   sibling packages' builds and skip, saying why, when they are missing;
   `tools/dev` builds the WindowServer before them.
   **Found:**
-  - The WindowServer gives a newly mapped window no keyboard focus; a
-    click does. Jaguar made a new window of the active app key at once
-    (P2.5 follow-up).
+  - ~~The WindowServer gives a newly mapped window no keyboard focus~~:
+    **wrong, checked afterwards.** It does focus a new window on map
+    (`Compositor.mapped`), and a keyboard that arrives later is told about
+    the focused window too. The typing test now types without clicking
+    first and passes, and `aNewWindowHasTheKeyboardAtOnceExceptUnderTheLock`
+    pins it in the WindowServer's tests.
   - Processes the test runner starts can ignore SIGTERM (Foundation's
     `Process` leaves the signal mask the runner had), so the tests end
     their children with SIGKILL.
-  - An open menu has no shadow under it: P2.10 gives popups Jaguar's menu
-    shadow, but none shows on the capture (WindowServer or menus
-    follow-up).
+  - An open menu had no shadow under it. **Fixed:** the WindowServer now
+    draws `ShadowArt`'s menu shadow under every `xdg_popup` (P2.10);
+    `anOpenMenuHasTheMenuShadow` checks the capture.
   - Earlier `WaylandClientTests` runs left headless WindowServers running
     after their test process ended (21 found, all from one worktree's
     runs); the integration tests leave none.
@@ -618,7 +621,18 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
     pull-down shows its first item as the title and hides it in the menu)
     and tracks the menu. `NSPopUpButton`/`NSPopUpButtonCell` subclass
     `NSButton`/`NSButtonCell` (P3.5), so they are thin wrappers forwarding
-    to this model, written with those classes.
+    to this model, written with those classes. **Done afterwards**
+    (`NSPopUpButton.swift`): items (`addItem(withTitle:)`,
+    `addItems(withTitles:)`, `insertItem`, `removeItem`, `removeAllItems`,
+    `itemTitles`, `item(at:)`, `indexOfItem(withTitle:/withTag:)`),
+    selection (`selectItem(at:/withTitle:/withTag:)`, `selectedItem`,
+    `indexOfSelectedItem`, `titleOfSelectedItem`), `pullsDown`, a settable
+    `menu` (its items copied), drawn with the verified `popup` part (equal
+    to it within one level; `popup.small` for small sizes, unverified). A
+    press opens the menu through the menu surface provider; a choice
+    selects the item (a pop-up list) and sends the button's action.
+    `PopUpButtonTests` (offscreen) and `aPopUpButtonChoosesByClick`
+    (integration, a real `xdg_popup`) check it.
   - **Run-loop finding:** a main-queue `DispatchSource` never fires while
     main-actor code is busy turning `RunLoop.current` (any test, and an app
     after `dispatchMain()`). The MenuWire service's source fires on its own
