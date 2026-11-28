@@ -1,0 +1,449 @@
+# Phase 1: Pixels
+
+- Status: **Plan.** Not started.
+- Date: 2026-11-27
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
+- Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
+  [ADR-0007](adr/0007-multiple-packages.md) (packages),
+  [REFERENCE-SCREENS.md](REFERENCE-SCREENS.md) (verification rule),
+  [SALVAGE.md](SALVAGE.md) (what is imported from ADE)
+
+## 1. Goal
+
+At the end of Phase 1, Otorongo can **draw Jaguar correctly, offscreen**:
+
+- `CoreGraphics` is the one drawing API, with a cairo backend.
+- Text is shaped and drawn through it.
+- `Appearance` renders every Aqua part from theme data through it.
+- Every part has passed its check against the Guidebook Gallery Mac OS X
+  10.2 references.
+
+Nothing here opens a window. Windows are Phase 2 (WindowServer) and Phase 3
+(AppKit). Phase 1 makes sure that what those phases put on screen is already
+right.
+
+### 1.1 Exit criteria
+
+All of these must hold, on Linux and in the FreeBSD 15.1 amd64 jail:
+
+1. The packages `otorongo-platform`, `otorongo-ipc`, `otorongo-coregraphics`,
+   `otorongo-text`, `otorongo-appearance` and `otorongo-devtools` build and
+   test with `tools/dev test`.
+2. `CoreGraphics` passes its own semantic tests (§5.4). One of its products is
+   consumed by another package through a `.swiftinterface` with library
+   evolution on, and that build works on FreeBSD (§5.5).
+3. Every Aqua part in the part inventory (§7.2) renders through
+   `CoreGraphics` and has a **passing `refcheck/` record** against its
+   reference crop. Parts with no gallery reference follow
+   REFERENCE-SCREENS §5 and say so in their record.
+4. The **scene recipes** for the installer screens (`welcome`, `licence-1`,
+   `copying-1`, `complete`) and the System Preferences screens (`menu-1`,
+   `appearance-1`, `display-1`, `keyboard-1`, `timedate-1`, `power-1`) pass
+   whole-screen reference checks (§8.3).
+5. A system font is chosen and recorded, with its measurements (§6.3).
+6. Golden images are frozen only from passing renders, and ADE's goldens are
+   no longer used for anything.
+7. `Themes/Aqua/METRICS.md` records every measured figure with its reference
+   ID.
+
+## 2. Scope
+
+**In:**
+
+- the multi-package skeleton, the dev script and CI;
+- the platform shims;
+- IPC framing and the menu model, imported only because they are small,
+  pure and tested;
+- CoreGraphics v1;
+- the text engine and the text-editing model;
+- Appearance (the theme format, the interpreter and the compiled parts);
+- the reference fetch script;
+- `otorongo-refcheck`;
+- the metrics survey;
+- the scene-recipe renderer;
+- the verification of every part;
+- choosing the system font.
+
+**Out** (later phases):
+
+- any Wayland code, the WindowServer, AppKit, services and the shell;
+- a GPU backend for CoreGraphics;
+- PDF contexts and printing;
+- `CoreText`'s public face;
+- the GTK, icon and cursor themes for foreign apps (Phase 6), although the
+  Xcursor generator may come early if it is cheap;
+- Graphite *verification* (Graphite tokens are carried, but only Blue is
+  verified in Phase 1, since every gallery reference is Blue).
+
+## 3. Before anything is imported
+
+| # | Item | Owner | Why |
+|---|---|---|---|
+| P1.0a | **Confirm that ADE's Swift code may be relicensed BSD-2-Clause** in Otorongo. ADE has no LICENSE file; its protocol XML says MIT. | owner | SALVAGE §4. Every import depends on it. |
+| P1.0b | Accept or amend ADR-0007 (packages) and the ADR-0003 amendment | owner | The package layout and API shape are built on them. |
+| P1.0c | Keep the `otorongo-spike` jail as the Phase 1 FreeBSD CI host, or replace it with a fresh `otorongo-ci` jail | owner | Recommended: a fresh jail built from a script, so CI is reproducible. |
+
+## 4. Workstream A: skeleton and plumbing
+
+### P1.1 Package skeleton, dev script, CI
+
+- Create `Packages/{otorongo-platform,otorongo-ipc,otorongo-coregraphics,
+  otorongo-text,otorongo-appearance,otorongo-devtools}/`, each with
+  `Package.swift` (tools 6.0, Swift 6 language mode), `Sources/`, `Tests/`,
+  and a README with one paragraph on what the package is and is not.
+- `tools/dev`, a POSIX `sh` script:
+  - `tools/dev build|test|clean [package…]`, in dependency order, stopping
+    at the first failure;
+  - `tools/dev freebsd <cmd>` rsyncs the tree into the CI jail and runs
+    `<cmd>` there (`PATH=/usr/local/swift6/usr/local/bin:$PATH`).
+- `tools/ci/make-jail.sh`: builds the FreeBSD CI jail from scratch (ZFS
+  dataset, `base.txz`, pinned package list), reproducing what Phase 0 did
+  by hand.
+- `LICENSE` (BSD-2-Clause), `LICENSES.md` (each dependency and its licence,
+  per ADR-0002), and an SPDX header check in `tools/dev check`.
+- Tests: swift-testing for new code, XCTest kept for imported ADE tests.
+- **Done when** an empty test in each package passes on both hosts through
+  `tools/dev test` and `tools/dev freebsd tools/dev test`.
+
+### P1.2 `otorongo-platform`
+
+Import `cplatform`, `cproc` and `spawn` from `e329b0c2^` (SALVAGE §4
+commands).
+
+- Module `OtoPlatform`: the C target with `cplatform` + `cproc`, and the
+  Swift wrappers.
+- **Fix S.2**: no `strdup` (or any allocation) between `fork` and `exec`.
+  Build `argv`/`envp` beforehand. Unify ADE's six fork/exec paths into one
+  `Spawn` API: posix_spawn where it suffices, `pdfork` where a process
+  descriptor is needed.
+- Test: a spawn stress test with a fault-injecting child. Imported:
+  `SpawnTests`.
+- Mark everything `@_spi(Otorongo)` (ARCHITECTURE §6.1).
+
+### P1.3 `otorongo-ipc`: framing and the menu model only
+
+- Import `currentipc` → `OtoIPC.Framing`. Keep the wire format and the
+  cross-language fixtures, and add `SOCK_SEQPACKET` + `MSG_EOR`. Keep the
+  stream mode only if a fixture needs it.
+- Import `menumodel` → `OtoIPC.MenuModel`. **Fix `Command.retitled`
+  dropping `writes`.**
+- Parse bytes, never `String`. Add a fuzz target for the frame decoder
+  (libFuzzer via `-sanitize=fuzzer` on Linux).
+- Imported tests: `CurrentIPCTests`, `MenuModelTests`.
+- Not yet: `bootstrapd`, the IDL and generated clients (Phase 3).
+
+## 5. Workstream B: `CoreGraphics`
+
+### P1.4 API, v1
+
+The Quartz 2D surface needed to draw every Aqua part and every Phase 3
+control, spelled as Apple's Swift overlay spells it:
+
+- **Contexts:** `CGContext(data:width:height:bitsPerComponent:bytesPerRow:
+  space:bitmapInfo:)` (bitmap only), `makeImage()`; the graphics-state stack
+  (`saveGState`/`restoreGState`), CTM (`translateBy`, `scaleBy`, `rotate`,
+  `concatenate`), `interpolationQuality`, `setShouldAntialias`.
+- **Paths:** `CGPath`/`CGMutablePath` (move, line, quad, cubic, arc,
+  `addArc(tangent1End:…)`, rect, rounded rect, ellipse, `closeSubpath`),
+  `boundingBox`, `contains(_:using:)`, and path ops on the context.
+- **Painting:** fill (winding and even-odd), stroke (width, cap, join, miter
+  limit, dash), clip (path and rect, both rules), `clear`, blend modes (the
+  Porter-Duff set and the separable modes cairo has), global alpha.
+- **Colour:** `CGColorSpace` (`sRGB`, `genericRGBLinear`, `genericGrayGamma2_2`,
+  device RGB/gray), `CGColor` with components and alpha.
+- **Gradients and shading:** `CGGradient` (colour stops, locations),
+  `drawLinearGradient`, `drawRadialGradient` with the extend options.
+- **Images:** `CGImage` (from bitmap data, and PNG decode via an internal
+  helper), `draw(_:in:)`, image masks, `clip(to:mask:)`.
+- **Shadows and layers:** `setShadow(offset:blur:color:)`,
+  `beginTransparencyLayer`/`endTransparencyLayer`.
+- **Text hooks:** text matrix and position. Glyph drawing is supplied by
+  `otorongo-text` (§6) through an SPI.
+- **Geometry**: re-export Foundation's `CGFloat`/`CGPoint`/`CGSize`/`CGRect`
+  (spike A), and add `CGAffineTransform` plus the `CGRect` helpers Foundation
+  lacks.
+
+Everything else is absent (FRAMEWORKS §1: absent, not stubbed).
+
+### P1.5 cairo backend
+
+- Private C target `CCairoShim` over cairo + pixman. No `cairo_t` appears in
+  any public signature.
+- **Coordinate system**: CG's origin is bottom-left. The backend flips once,
+  at context creation. `isFlipped` is AppKit's business.
+- **Colour management, v1**: sRGB everywhere, with the transfer handled
+  explicitly so that gradients interpolate as Quartz does. *To verify*: Jaguar
+  gradients may have been interpolated in device space; the metrics survey
+  (P1.9) samples gradient midpoints to settle it.
+- **Pixel format**: premultiplied BGRA32 (cairo's ARGB32), which matches
+  Wayland's `ARGB8888` shm format for Phase 2.
+- **Shadows**: Gaussian blur through ADE's `cdraw` (take HEAD's copy, with fix
+  `c23ca190`).
+
+### P1.6 Semantic tests
+
+- **Unit tests**: the state stack, CTM composition, clip intersection, path
+  bounding boxes, dash phase, even-odd vs winding, alpha compositing values
+  at known pixels.
+- **Render tests**: small scenes with analytically known pixels (a 10×10
+  rect at a half-pixel offset, a gradient's endpoints and midpoint).
+- **Cross-check, optional**: the same test scenes rendered by real Quartz
+  on a Mac, if the owner can run a Mac script. This is not a gate.
+
+### P1.7 Library evolution check
+
+- `otorongo-coregraphics` builds `CoreGraphics` with
+  `-enable-library-evolution` and emits `.swiftinterface`.
+- `otorongo-text` consumes it in two ways: (1) as a path dependency; (2)
+  from an installed `CoreGraphics.framework` layout through its
+  `.swiftinterface` only, built by `otorongo-bundle`'s early stub.
+- **Done when** both work on FreeBSD, and a change to a non-`@frozen`
+  struct's private layout does not force rebuilding the consumer. If (2)
+  fails on FreeBSD, record why, and decide (with the owner) between fixing it
+  upstream and dropping the ABI-stability promise from ADR-0007.
+
+## 6. Workstream C: `otorongo-text`
+
+### P1.8 Engine import
+
+- Import `ctext` (C) and `aquadraw/Text.swift` → module `OtoText`
+  (`@_spi(Otorongo)`).
+- **Two `FT_Face`s per font**, one for HarfBuzz shaping and one for
+  rasterizing (ADE HANDOFF §2.6).
+- API: `Font` (family, size, traits, from fontconfig), `ShapedRun` (glyphs,
+  advances, clusters), `shape(_:font:features:)`, a run cache keyed by
+  string + font + scale, `draw(run:in: CGContext, at:)`, and metrics
+  (ascent, descent, leading, x-height, cap height).
+- **Shape at device pixels** (HiDPI-correct from the start), and match Jaguar's
+  antialiasing and hinting as closely as the references show. How ATS
+  rendered at 10–13 pt is measured in P1.18, not assumed.
+- Bidi and line breaking are not needed for Phase 1's single-line labels.
+  Add UAX #9/#14 stubs that fail loudly (no silent stubs). The real ones come
+  in Phase 5.
+
+### P1.9 Text-editing model
+
+- Import `textmodel` (`TextModel.swift`, `TextLayout.swift`,
+  `gen-graphemes.py`) → module `OtoTextModel`.
+- **Fix the CRLF bug** (lines split on `\r\n`, `\r` and `\n`, as bytes) and
+  **Find Previous at the end of the text** (BACKLOG list).
+- Imported tests: `TextModelTests`, plus a regression test for each fix.
+
+### P1.10 System font choice
+
+- Candidates: the families ADE ships (IBM Plex Sans, Chakra Petch), Noto
+  Sans, DejaVu Sans, Inter, and any metric-compatible free Lucida Grande
+  alternative found in a search. Each needs its licence checked (OFL is
+  fine).
+- Method: from the references, take menu titles, button labels, Preferences
+  labels and Finder names whose text is known. Render them at Jaguar's
+  sizes (13 pt system, 11 pt small, 10 pt mini, 12 pt bold title) and
+  compare width, x-height, cap height and overall colour (darkness) against
+  the reference crops.
+- Output: `docs/decisions/system-font.md` with the measurements and the
+  pick, plus the monospace pick (Monaco's role) using the `commandprompt`
+  reference.
+- The owner approves the pick.
+
+## 7. Workstream D: `otorongo-appearance`
+
+### P1.11 Import and retarget
+
+- Import `aquadraw` (`Theme`, `ThemeLoader`, `DrawList`, `Drawing`,
+  `Chrome`, `Cursors`, `Legibility`), `svgimport`, `cpoolwatch`, the theme
+  data (`themes/aqua`) and the fonts from HEAD.
+- **Retarget the interpreter from cairo to `CoreGraphics`.** `DrawList`
+  emits `CGContext` calls only. The ops `rect`, `fill vertical|radial
+  stops`, `stroke`, `rules`, `text` (through `OtoText`) and `image` each map
+  onto CG.
+- **Theme format**: `theme.ini` → `Theme.plist` (ADR-0006). Keep OKLCH
+  `mix()`. Refuse unknown keys. Keep the contrast floor (`Legibility`).
+- **Compile step**: the `JaguarLists.swift` generator becomes a SwiftPM
+  build-tool plugin, so release builds parse nothing at runtime. The
+  interpreter stays for development, with hot reload through `cpoolwatch`.
+  **Fix CRLF in the loader.**
+- **svg2dl / svgimport**: apply the `abaf5f2f` fixes.
+- `poolconfig`'s INI code is not imported; only `cpoolwatch` is needed.
+
+### P1.12 Prune to Jaguar
+
+ADE's draw lists include non-Jaguar parts. They are not carried over:
+
+| ADE file | Drop | Keep (to verify) |
+|---|---|---|
+| `installer.dl` | the whole file (Anaconda-style hub, spokes and veil; Jaguar's installer had none of it) | — (rebuilt from the installer references, P1.14) |
+| `shell.dl` | `toast`, `toast.mark` (Jaguar had no toasts) | `menubar*`, `status.volume.*`, `status.battery`, `desktop.selection`, `wallpaper`, `dock.*` |
+| `chrome.dl` | `gadget.depth` unless a Jaguar reference shows it | `window*`, `gadget.close/minimize/zoom`, `gadget.pill` (toolbar toggle) |
+| `aqua.dl` | anything with no 10.2 counterpart found during verification | all controls |
+| `finder.dl` | none expected | all, checked against `filemanager-*` |
+
+The plugin refuses any part not listed in the **part inventory**
+(`Themes/Aqua/PARTS.md`), so dead parts cannot creep back.
+
+### P1.13 Part inventory
+
+`Themes/Aqua/PARTS.md` lists every part Otorongo draws. For each: the part
+name, its states, its control sizes (regular and small in Phase 1), the
+reference IDs and crop rectangles it is checked against, and its status
+(`unverified` → `verified <date>`). It starts from ADE's list (about 75
+parts across `aqua`, `chrome`, `shell` and `finder`, plus the four icon
+files) and grows with the installer parts (P1.14).
+
+Phase 1 verifies Blue at 1× and **regular + small** sizes. 2× is rendered
+and frozen for regression testing, but it has no reference.
+
+### P1.14 New parts from the references
+
+These come from the installer and Preferences references, where ADE had
+nothing or something wrong:
+
+- the installer window (step list on the left with bullets, title area,
+  main pane, Go Back/Continue);
+- the Licence pane's text view and the agree/disagree sheet;
+- the progress bar (determinate and barber pole) as in `copying-*`;
+- the Preferences toolbar and Show All icon grid with group headers
+  (`menu-1`), the tabbed panes, the clock face (`timedate-*`), and the
+  sliders with tick marks (`keyboard-1`, `power-1`).
+
+## 8. Workstream E: reference tooling and verification
+
+### P1.15 `tools/fetch-references.sh`
+
+- Downloads the catalogue (REFERENCE-SCREENS §4) into
+  `~/.cache/otorongo/reference/macosx102/`, with a manifest of URL, SHA-256,
+  size and fetch date. It fetches once, then works from the cache. It uses a
+  generic user agent and a delay between requests.
+- It confirms each image URL (REFERENCE-SCREENS notes that the absolute
+  URLs were inferred) and records each image's real dimensions.
+- It never writes inside the repo. `.gitignore` already covers stray copies.
+
+### P1.16 `otorongo-refcheck` (in `otorongo-devtools`)
+
+A CLI built on `CoreGraphics` (PNG I/O through the backend):
+
+- `refcheck part <name> [--state …] [--size …]`: renders the part at the
+  reference crop's size and compares it with the crop listed in `PARTS.md`.
+- `refcheck scene <recipe>`: renders a scene recipe (§8.3) and compares it
+  with the full reference.
+- Outputs to `refcheck/out/<name>/` (git-ignored): the reference,
+  the render, a side-by-side image, a difference heat map, and a
+  50 % overlay/flicker GIF.
+- Measures:
+  - **geometry**: edge detection along chosen scan lines, reporting each
+    edge's position in both images and the delta in pixels;
+  - **colour**: ΔE in OKLab at sampled points (gradient stops, flat fills,
+    pinstripe peaks and troughs);
+  - **extra or missing**: connected regions of large difference above a
+    size threshold.
+- Verdict: PASS, or FAIL with reasons, using the bar in REFERENCE-SCREENS §2
+  step 4. The tolerances live in `refcheck/TOLERANCES.md`: proposed ΔE ≤ 2.0
+  for fills and ≤ 3.0 along gradients, geometry 0 px, with text regions
+  masked when the font differs.
+- `refcheck record <name>`: writes or updates `refcheck/<name>.md` with the
+  date, reference ID, numbers, deviations and the git hash of the render.
+
+### P1.17 Scene recipes
+
+Whole screens can't come from AppKit yet, so Phase 1 composes them from
+parts:
+
+- `refcheck/scenes/<ref-id>.plist` places parts and text in a canvas the size
+  of the reference: window chrome at x,y,w,h; a push button with title
+  "Continue", default, at …; and so on.
+- The renderer is a small part of `refcheck`. In Phase 3, AppKit takes over
+  rendering these same screens, and the recipes become fixtures that
+  AppKit's output must match.
+- Recipes are written by measuring the reference, which is also how the
+  metrics survey gets its numbers.
+
+### P1.18 Metrics survey → `Themes/Aqua/METRICS.md`
+
+Measured from the references and cited by reference ID:
+
+- title bar height and its pinstripe; traffic-light diameter, spacing and
+  inset; the title text baseline;
+- menu bar height, the menu title padding, the menu item height, and the
+  separator;
+- push buttons: height at regular and small, end-cap radius, minimum
+  width, title padding, and the default button's colours (the pulse is
+  Phase 3);
+- checkbox and radio boxes, slider track and knob, pop-up arrows, text
+  field bezels, the focus ring width and colour;
+- scrollers: width, the arrow placement (default and alternate, as offered
+  in the General pane, `appearance-1`), and the thumb's ends;
+- the tab view: tab height and the pane's inset; the group box;
+- list view: row height, alternating stripes (if present in 10.2's
+  references; verify), and header height;
+- the pinstripe: **its period and contrast must be measured, not assumed.**
+  ADE's `pinstripe` part draws a hairline every 4 px; check this against the
+  references first;
+- window shadows: blur and offset, active vs inactive (from `full`);
+- the Dock: shelf, separator, running indicator, icon sizes and label (from
+  `applicationmanager-*`).
+
+### P1.19 Verification order
+
+Each item, in order, gets the full REFERENCE-SCREENS §2 loop: map → render →
+compare → fix → record → freeze.
+
+1. **Window chrome**: the title bar, traffic lights in all states, the
+   frame, and active vs inactive. Every reference shows these.
+2. **The installer set**: `welcome`, `licence-1`, `copying-1` (and the
+   barber pole across `copying-2…6`), `complete`. ADE went most visibly
+   wrong here.
+3. **System Preferences**: `menu-1` (toolbar and grid), then `appearance-1`,
+   `display-1`, `keyboard-1`, `timedate-1`, `power-1`, `international-1`,
+   `accessibility-1`, `screensaver-1`, `mouse`.
+4. **Common controls in isolation**, cropped from wherever they appear best:
+   buttons, checkboxes, radios, pop-ups, sliders, text fields, scrollers,
+   tabs, group boxes, progress bars, list headers.
+5. **Shell parts**: the menu bar (`empty`, `full`), the Dock
+   (`applicationmanager-*`), and Finder parts (`filemanager-*`).
+6. **No-reference parts** (menus open, sheets, alerts): the REFERENCE-SCREENS
+   §5 route, flagged in their records.
+
+The installer and System Preferences scene checks (§1.1 item 4) are the
+headline result of the phase.
+
+## 9. Dependency order and rough size
+
+```
+P1.0 (owner) ─► P1.1 ─┬─► P1.2 ─► P1.3
+                      ├─► P1.4 ─► P1.5 ─► P1.6 ─► P1.7
+                      │              └──► P1.8 ─► P1.9, P1.10
+                      ├─► P1.15 ─► P1.18 (survey, starts early, by eye)
+                      └─► P1.11 (needs P1.5, P1.8) ─► P1.12 ─► P1.13 ─► P1.14
+P1.16 (needs P1.5) ─► P1.17 ─► P1.19 (needs everything above)
+```
+
+| Workstream | Size | Notes |
+|---|---|---|
+| A: skeleton, platform, ipc | small | Mostly import + fixes |
+| B: CoreGraphics | **large** | New code. The biggest single item in the phase. |
+| C: text | medium | Import + API + font study |
+| D: appearance | medium | Import + retarget + prune + new parts |
+| E: refcheck, survey, verification | **large** | Verification is iterative: every part is a fix-and-recheck loop |
+
+The metrics survey (P1.18) can start on day one by hand from the cached
+references. It feeds both the scene recipes and the part fixes, so starting
+it early shortens the critical path.
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| cairo cannot match Quartz's antialiasing or gradient interpolation within tolerance | Measure first (P1.18). If needed, the gradient is rasterized in the backend directly rather than with cairo patterns. The backend is private, so this changes nothing outside it. |
+| Gallery references are small and some come from an emulator without Quartz Extreme | Record the source and limits in each record. Corroborate important metrics across two references. Use the HIG (2002) figures where it gives them. |
+| Font substitution makes text-heavy scenes fail | Mask text regions for geometry checks. Judge text by metrics (P1.10), not pixels. |
+| Library evolution misbehaves on FreeBSD | P1.7 exists to find out early. The fallback is the owner's call (§5.7). |
+| The ADE relicensing question blocks imports | P1.0a comes first. Without it, only data (themes, fonts) and the plan move. |
+| The verification loop never converges for a part | Time-box each part. After two passes, record the remaining deviation as known and move on. A part may ship with a recorded deviation, never with an unrecorded one. |
+
+## 11. What Phase 2 gets from this
+
+- `Appearance` + `CoreGraphics` to draw foreign-window frames in the
+  WindowServer.
+- `OtoPlatform` for the WindowServer's process and fd plumbing.
+- Verified chrome metrics, so frame drawing is right the first time.
+- `refcheck` in place for checking real screenshots of the running session
+  (`otorongo-capture-v1`) against the references.

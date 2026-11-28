@@ -21,4 +21,5 @@ This project is at the design stage; no code exists yet.
 | [docs/REFERENCE-SCREENS.md](docs/REFERENCE-SCREENS.md) | the rule that every screen is verified against real Jaguar, and the reference catalogue |
 | [docs/SALVAGE.md](docs/SALVAGE.md) | what to resurrect from ADE's Swift tree |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | phases, risks, open questions |
+| [docs/PHASE1.md](docs/PHASE1.md) | the detailed Phase 1 plan |
 | [docs/adr/](docs/adr/README.md) | decisions |
