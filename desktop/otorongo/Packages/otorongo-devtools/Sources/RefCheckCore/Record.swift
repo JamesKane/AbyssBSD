@@ -31,7 +31,7 @@ public struct RecordInfo: Sendable {
 public enum Record {
     public static func markdown(_ info: RecordInfo, _ r: CompareResult, tolerances t: Tolerances = Tolerances()) -> String {
         var s = "# refcheck: \(info.name)\n\n"
-        s += "- Verdict: **\(r.passed ? "PASS" : "FAIL")**\n"
+        s += "- Verdict: **\(r.exact ? "PASS" : r.passed ? "PASS with accepted deviations" : "FAIL")**\n"
         s += "- Date: \(info.date)\n"
         s += "- Reference: `\(info.reference)`" + (info.crop.map { ", crop \($0)" } ?? "") + "\n"
         s += "- Render: \(info.gitHash.isEmpty ? "(uncommitted tree)" : "git `\(info.gitHash)`")\n"
@@ -41,6 +41,10 @@ public enum Record {
                     t.fillDeltaE, t.gradientDeltaE, t.geometryPixels, t.regionMinArea, t.regionThreshold)
         if !r.reasons.isEmpty {
             s += "\n## Failures\n\n" + r.reasons.map { "- \($0)" }.joined(separator: "\n") + "\n"
+        }
+        if !r.acceptedReasons.isEmpty {
+            s += "\n## Accepted differences\n\nEach lies inside a region the recipe accepts, citing the record whose deviations accept it.\n\n"
+                + r.acceptedReasons.map { "- \($0)" }.joined(separator: "\n") + "\n"
         }
         if !r.edges.isEmpty {
             s += "\n## Geometry\n\n| Line | Paired (ref→render) | Missing | Extra |\n|---|---|---|---|\n"

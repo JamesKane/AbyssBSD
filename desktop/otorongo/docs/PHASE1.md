@@ -390,7 +390,7 @@ differ. 11 tests run in milliseconds.
   pick, plus the monospace pick (Monaco's role) using the `commandprompt`
   reference.
 - The owner approves the pick.
-- **Done 2026-11-27 (pick proposed; awaiting the owner's approval).**
+- **Done 2026-11-27; approved by the owner 2026-11-28.**
   [decisions/system-font.md](decisions/system-font.md). Reference text was
   read from `empty`, `menu-1` and `commandprompt`; Lucida Grande renders
   with cap ≈ 0.72 em and x ≈ 0.53 em (10/8 rows at 14 px, 9/7 at 13, 8/6 at
@@ -671,7 +671,7 @@ it early shortens the critical path.
 | 2 | CoreGraphics semantic tests; library evolution through a `.swiftinterface` on FreeBSD | **Done.** 30 semantic tests. `tools/check-library-evolution.sh` passes on Linux and FreeBSD (P1.7). |
 | 3 | Every Aqua part renders through CoreGraphics and has a passing `refcheck/` record | **Done**, with each part's status in [Themes/Aqua/PARTS.md](../Themes/Aqua/PARTS.md): verified, verified with recorded deviations, no-reference route (REFERENCE-SCREENS §5), or own artwork (the icons, rebuilt from the public-domain Tango 0.8.90 with an Aqua pass). |
 | 4 | Scene recipes for the six Preferences screens and three panels pass whole-screen checks | **Done** ([refcheck/scenes.md](../refcheck/scenes.md)). `menu-1` passes outright. The other eight pass with recorded deviations (0.01–0.16 % of pixels), each citing the part record that accepts it. No open defects. Text, icons, Apple artwork and window shadows (WindowServer's job in Phase 2) are masked. |
-| 5 | System font chosen and recorded | **Done**, pending your approval: Noto Sans (system) and DejaVu Sans Mono (mono) ([decisions/system-font.md](decisions/system-font.md)). |
+| 5 | System font chosen and recorded | **Done**, approved by the owner on 2026-11-28: Noto Sans (system) and DejaVu Sans Mono (mono) ([decisions/system-font.md](decisions/system-font.md)). |
 | 6 | Goldens frozen only from passing renders; ADE's goldens unused | **Done.** 160 goldens in four groups (`Goldens/<group>.plist`). `OTO_GOLDEN_UPDATE=<group>` rewrites only that group. |
 | 7 | `METRICS.md` records every measured figure with its reference ID | **Done**: [Themes/Aqua/METRICS.md](../Themes/Aqua/METRICS.md), generated from `refcheck/metrics-*.md`. |
 

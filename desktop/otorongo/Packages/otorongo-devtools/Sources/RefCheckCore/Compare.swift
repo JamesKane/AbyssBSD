@@ -73,10 +73,24 @@ public struct ScanLine: Equatable, Sendable {
     public init(_ axis: Axis, _ index: Int) { self.axis = axis; self.index = index }
 }
 
+/// A region where differences have been reviewed and accepted as a recorded
+/// deviation (REFERENCE-SCREENS §2 step 4–5): `record` names the refcheck
+/// record whose Deviations section accepts it, `because` says what it is.
+/// A difference counts as accepted only if it lies wholly inside the rect.
+public struct Acceptance: Equatable, Sendable {
+    public var rect: PixelRect
+    public var record: String
+    public var because: String
+    public init(rect: PixelRect, record: String, because: String) {
+        self.rect = rect; self.record = record; self.because = because
+    }
+}
+
 public struct CompareRequest: Sendable {
     public var scanLines: [ScanLine] = []
     public var samples: [Sample] = []
     public var masks: [PixelRect] = []
+    public var accepted: [Acceptance] = []
     public var tolerances = Tolerances()
     public init(scanLines: [ScanLine] = [], samples: [Sample] = [], masks: [PixelRect] = [],
                 tolerances: Tolerances = Tolerances()) {
@@ -118,8 +132,14 @@ public struct CompareResult: Sendable {
     public var regions: [Region]
     /// Fraction of unmasked pixels that differ beyond the region threshold.
     public var differingFraction: Double
+    /// Differences that fail the bar.
     public var reasons: [String]
+    /// Differences inside an accepted region, each with the record that accepts it.
+    public var acceptedReasons: [String] = []
+    /// No unaccepted difference remains.
     public var passed: Bool { reasons.isEmpty }
+    /// Passed, and nothing needed accepting.
+    public var exact: Bool { reasons.isEmpty && acceptedReasons.isEmpty }
 }
 
 // MARK: - Comparing
@@ -131,7 +151,15 @@ public enum Compare {
         }
         let t = req.tolerances
         func masked(_ x: Int, _ y: Int) -> Bool { req.masks.contains { $0.contains(x, y) } }
-        var reasons: [String] = []
+        var reasons: [String] = [], acceptedReasons: [String] = []
+        /// The acceptance covering every point, if one does.
+        func acceptance(_ pts: [(Int, Int)]) -> Acceptance? {
+            req.accepted.first { a in pts.allSatisfy { a.rect.contains($0.0, $0.1) } }
+        }
+        func judge(_ text: String, _ pts: [(Int, Int)]) {
+            if let a = acceptance(pts) { acceptedReasons.append("\(text) — accepted: \(a.because) [\(a.record)]") }
+            else { reasons.append(text) }
+        }
 
         // Geometry.
         var edges: [EdgeReport] = []
@@ -141,13 +169,12 @@ public enum Compare {
             let r = pair(a, b, within: t.edgePairing, line: line)
             edges.append(r)
             let name = "\(line.axis) \(line.index)"
-            if r.maxDelta > t.geometryPixels {
-                let worst = r.pairs.filter { abs($0.0 - $0.1) > t.geometryPixels }
-                    .map { "\($0.0)→\($0.1)" }.joined(separator: ", ")
-                reasons.append("geometry: \(name): edges moved (\(worst))")
+            func pt(_ pos: Int) -> (Int, Int) { line.axis == .row ? (pos, line.index) : (line.index, pos) }
+            for p in r.pairs where abs(p.0 - p.1) > t.geometryPixels {
+                judge("geometry: \(name): edge moved \(p.0)→\(p.1)", [pt(p.0), pt(p.1)])
             }
-            if !r.missing.isEmpty { reasons.append("geometry: \(name): edges missing in the render at \(r.missing)") }
-            if !r.extra.isEmpty { reasons.append("geometry: \(name): extra edges in the render at \(r.extra)") }
+            for m in r.missing { judge("geometry: \(name): edge missing in the render at \(m)", [pt(m)]) }
+            for e in r.extra { judge("geometry: \(name): extra edge in the render at \(e)", [pt(e)]) }
         }
 
         // Colour.
@@ -159,8 +186,8 @@ public enum Compare {
             if masked(s.x, s.y) { continue }
             let bar = s.gradient ? t.gradientDeltaE : t.fillDeltaE
             if d > bar {
-                reasons.append(String(format: "colour: (%d,%d) %@ vs %@, ΔE %.2f > %.1f%@", s.x, s.y,
-                                      a.hex, b.hex, d, bar, s.gradient ? " (gradient)" : ""))
+                judge(String(format: "colour: (%d,%d) %@ vs %@, ΔE %.2f > %.1f%@", s.x, s.y,
+                             a.hex, b.hex, d, bar, s.gradient ? " (gradient)" : ""), [(s.x, s.y)])
             }
         }
 
@@ -177,11 +204,15 @@ public enum Compare {
         }
         let regions = components(differ, width: reference.width, height: reference.height)
             .filter { $0.area >= t.regionMinArea }
-        for r in regions { reasons.append("content: \(r.area) px differ in \(r.bounds) (extra or missing)") }
+        for r in regions {
+            let b = r.bounds
+            judge("content: \(r.area) px differ in \(b) (extra or missing)",
+                  [(b.x, b.y), (b.x + b.w - 1, b.y + b.h - 1)])
+        }
 
         return CompareResult(width: reference.width, height: reference.height, edges: edges, samples: samples,
                              regions: regions, differingFraction: unmasked == 0 ? 0 : Double(counted) / Double(unmasked),
-                             reasons: reasons)
+                             reasons: reasons, acceptedReasons: acceptedReasons)
     }
 
     static func maskedEdge(_ line: ScanLine, _ pos: Int, _ masked: (Int, Int) -> Bool) -> Bool {

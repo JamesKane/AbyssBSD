@@ -25,7 +25,7 @@ private func bar(at x0: Int = 5, width: Int = 4, color: RGB = .black) -> Raster 
         let r = try Compare.run(reference: bar(at: 5), render: bar(at: 6), CompareRequest(scanLines: [ScanLine(.row, 5)]))
         #expect(!r.passed)
         #expect(r.edges[0].maxDelta == 1)
-        #expect(r.reasons.contains { $0.hasPrefix("geometry: row 5: edges moved") })
+        #expect(r.reasons.contains { $0.hasPrefix("geometry: row 5: edge moved") })
     }
 
     @Test func aColourChangeIsMeasuredInOKLab() throws {
@@ -164,4 +164,21 @@ private struct NoText: TextRendering {
     let old = "# x\n\n## Verdict\n\nFAIL\n\n## Deviations (deliberate)\n\n- font: substitute\n- corner 1 px\n"
     #expect(Record.deviationsSection(of: old) == "- font: substitute\n- corner 1 px")
     #expect(Record.deviationsSection(of: "## Deviations (deliberate)\n\nNone recorded.\n") == nil)
+}
+
+@Test func anAcceptedRegionTurnsItsDifferenceIntoAnAcceptedOneOnly() throws {
+    var ref = Raster(width: 20, height: 10, fill: .white)
+    var ren = Raster(width: 20, height: 10, fill: .white)
+    for y in 2..<6 { for x in 2..<6 { ren[x, y] = RGB(0, 0, 0) } }       // inside the accepted rect
+    for y in 2..<6 { for x in 14..<18 { ren[x, y] = RGB(0, 0, 0) } }     // outside it
+    _ = ref
+    var req = CompareRequest()
+    req.accepted = [Acceptance(rect: PixelRect(x: 0, y: 0, w: 10, h: 10), record: "r", because: "known")]
+    req.tolerances.regionMinArea = 1
+    let r = try Compare.run(reference: ref, render: ren, req)
+    #expect(r.acceptedReasons.count == 1)
+    #expect(r.reasons.count == 1, "the blob outside the region still fails")
+    #expect(!r.passed)
+    ref = ren
+    #expect(try Compare.run(reference: ref, render: ren, req).exact)
 }

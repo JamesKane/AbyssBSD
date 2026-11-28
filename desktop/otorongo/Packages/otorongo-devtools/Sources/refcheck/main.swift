@@ -141,6 +141,14 @@ func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, 
         req.scanLines += recipe.request.scanLines
         req.samples += recipe.request.samples
         req.masks += recipe.request.masks
+        // An acceptance must cite a record that exists.
+        for a in recipe.request.accepted {
+            let f = repoRoot().appendingPathComponent("refcheck/\(a.record).md")
+            guard FileManager.default.fileExists(atPath: f.path) else {
+                throw RefCheckError.recipe("accepted region \(a.rect) cites refcheck/\(a.record).md, which does not exist")
+            }
+        }
+        req.accepted += recipe.request.accepted
         let ren = try recipe.render(width: recipe.width ?? ref.width, height: recipe.height ?? ref.height,
                                     reference: ref, parts: AppearanceRenderer(), text: OtoTextRenderer())
         guard ren.width == ref.width, ren.height == ref.height else {
@@ -187,7 +195,7 @@ func main() -> Int32 {
         if recordName != nil {
             try md.write(to: root.appendingPathComponent("refcheck/\(name).md"), atomically: true, encoding: .utf8)
         }
-        print("\(result.passed ? "PASS" : "FAIL")  \(name)  (\(out.path))")
+        print("\(result.exact ? "PASS" : result.passed ? "PASS (with \(result.acceptedReasons.count) accepted)" : "FAIL")  \(name)  (\(out.path))")
         result.reasons.forEach { print("  - \($0)") }
         return result.passed ? 0 : 1
     } catch {

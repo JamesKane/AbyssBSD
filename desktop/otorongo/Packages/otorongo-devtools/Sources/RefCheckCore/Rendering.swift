@@ -148,6 +148,16 @@ public struct SceneRecipe: Equatable, Sendable {
         req.masks = try (d["masks"] as? [Any] ?? []).enumerated().map { i, m in
             let r = try ints(m, 4, "masks[\(i)]"); return PixelRect(x: r[0], y: r[1], w: r[2], h: r[3])
         }
+        req.accepted = try (d["accepted"] as? [[String: Any]] ?? []).enumerated().map { i, a in
+            let r = try ints(a["rect"], 4, "accepted[\(i)].rect")
+            guard let record = a["record"] as? String, !record.isEmpty else {
+                throw RefCheckError.recipe("accepted[\(i)] names no record (the refcheck record whose deviations accept it)")
+            }
+            guard let because = a["because"] as? String, !because.isEmpty else {
+                throw RefCheckError.recipe("accepted[\(i)] says no because")
+            }
+            return Acceptance(rect: PixelRect(x: r[0], y: r[1], w: r[2], h: r[3]), record: record, because: because)
+        }
         request = req
     }
 

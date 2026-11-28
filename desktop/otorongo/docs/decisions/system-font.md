@@ -1,6 +1,6 @@
 # Decision: the system font and the monospace font
 
-- Status: **Proposed — the owner approves the pick** (PHASE1 P1.10).
+- Status: **Accepted by the owner, 2026-11-28** (PHASE1 P1.10).
 - Date: 2026-11-27
 - Pick: **Noto Sans** (Regular, Bold) in Lucida Grande's role;
   **DejaVu Sans Mono** in Monaco's role.
@@ -115,4 +115,4 @@ fallback if the owner prefers a single family.
 - Lucida Grande's lowercase is more open and its bold is relatively
   narrower; no candidate reproduces its letterforms. This is a metric and
   colour match, not a lookalike.
-- **The owner approves the pick** before it is relied on in Phase 3.
+- **Approved by the owner on 2026-11-28.**
