@@ -229,6 +229,26 @@ with the event loop serviced in the metronome's wait. Plan from the code.
 - Tests (under a second each): a headless session comes up, an output is
   added and removed, a frame reaches the backend, a clockless backend still
   paces (at 1000 Hz, so it takes milliseconds, not ADE's second).
+- **Done 2026-11-28** (Linux; FreeBSD with the merge). `Backend.swift`
+  (`WlrootsSession`, `WlrootsOutput`), `Output.swift`, `Time.swift`,
+  `Displays.swift` imported; `package` access throughout (the package's own
+  executable and tests are the only callers). Changes from ADE: typed
+  throws (`BackendError`); fixed `InlineArray` rings instead of preallocated
+  `Array`s; the seat's cursor is gone from the output (it becomes a scene
+  node in the `cursor` band); the stand-in VT is two methods
+  (`standInVTAway`, `standInVTBack`) instead of a FIFO parsed as `String`;
+  capture returns RGB bytes instead of writing a PPM; displays.ini parsing
+  is not imported (configuration moves to a preferences domain in P2.7).
+  Tests: a session comes up with its outputs, a zero-output backend is an
+  error not an abort, frames reach the backend and feedback returns (1000
+  Hz), a clockless output paces at its nominal rate (500 Hz, 0.12 s), and a
+  **session pause** destroys the output, the `WlrootsOutput` survives
+  detached and draws nothing, and is re-attached to the new `wlr_output` of
+  the same name and draws again (§2.114).
+  **Deferred:** `SurfaceOutputs` (enter/leave and preferred scale) needs
+  toplevels and moves to P2.5; queuing retunes outside the dispatch belongs
+  to the `run` loop (P2.5); the FreeBSD runtime notes (`XDG_RUNTIME_DIR`,
+  `dri_gbm.so`, libinput quirks) wait for the first DRM or socket run.
 
 ### P2.3 Frame clock
 
@@ -244,6 +264,19 @@ with the event loop serviced in the metronome's wait. Plan from the code.
   (xdg `suspended`, §2.72).
 - Tests: the predictor, the margin and the recorder are pure and fast; a
   synthetic output runs at a high nominal rate in tests.
+- **Done 2026-11-28.** `Metronome.swift` (predictor, margin, `Metronome`,
+  `Conductor`), `FlightRecorder.swift`, `Synthetic.swift` imported, plus
+  `InputLatency.swift` (ADE's `SwitchLatency`, generalised): the frame clock
+  follows `FrameStats.inputAt` to the flip that showed it, past refused
+  flips, and records frames-to-display for C6. `FrameRecord` carries
+  `inputAt`. `Conductor.serveNext` found the earliest deadline by sorting,
+  an allocation every pass; it scans now. Every ADE metal fix is kept (late
+  = past `target + period/2`, refused = missed and unlearned, never the same
+  vblank twice, `done` = commit return, round-down waits with the FreeBSD
+  slop). Tests: the pure logic as in ADE, plus the Conductor at 200/500 Hz
+  for 150 ms (ADE ran 0.5 s). **Deferred:** real-time priority (the `run`
+  loop, P2.5; ADE's `CPlatform` call is not imported) and the 1 Hz clock
+  for hidden windows (needs toplevels, P2.5).
 
 ### P2.4 Scene
 
@@ -264,6 +297,27 @@ with the event loop serviced in the metronome's wait. Plan from the code.
 - `wp_presentation` marks every surface that was shown (§2.74).
 - Tests: the cull, the paint order and the damage signature are pure;
   a headless render of a known scene matches a golden.
+- **Done 2026-11-28.** `Scene.swift` is new around ADE's latch, signature
+  and render pass. The compositor feeds it **nodes** (a surface tree, a
+  texture it drew, or a fill) in **bands** (background, bottom, windows,
+  top, overlay, popups, inputPopups, cursor, lock) with `add`, `remove`,
+  `move`, `resize`, `set`, `setVisible`, `setAlpha`, `raise`, `lower` and
+  `place(_:above:)`. Paint order is kept in a preallocated array updated on
+  those calls, never rebuilt per frame; the latch walks it. Shadows, frames
+  and windows share the `windows` band in the order P2.5 stacks them.
+  Locking is a flag: only the `lock` band, over the lock colour. Input
+  events are noted on the scene (`noteInput`) and ride the next frame.
+  Explicit sync is a hook (`acquire`) that P2.7 sets.
+  **Measured:** `WindowServer bench-alloc` runs the real scene (200 nodes,
+  a node moved every frame so each latch does the full signature and cull)
+  behind a synthetic display: **0 allocations in 2000 frames**, with the
+  positive control live. The render pass itself (wlroots, C) is outside the
+  measurement. Tests: band and stacking order, a full scene refuses rather
+  than grows, present on damage, input carried once, the lock band, and a
+  headless capture checked by pixel probes (a texture under a fill over the
+  desktop, then the lock colour alone) rather than a golden image.
+  **Deferred:** the node's transform and clip for the CoreAnimation seam
+  (only alpha exists; nothing needs more in Jaguar scope).
 
 ## 6. Workstream B: protocols and input
 
