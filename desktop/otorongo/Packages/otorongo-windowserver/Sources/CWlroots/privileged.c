@@ -12,6 +12,15 @@
  * client, and otorongo_shell_v1's bind refuses a client that names it
  * anyway. C, because the generated event senders are static inlines around
  * the variadic `wl_resource_post_event`, and the lists are `wl_list`s.
+ *
+ * Mode 0600 keeps other users out, but not the user's own applications,
+ * and any of them could find the socket in XDG_RUNTIME_DIR. So a connection
+ * is kept only if the process that made it is the WindowServer's parent
+ * (loginwindow, which connects on behalf of each shell process and hands
+ * the connection over as WAYLAND_SOCKET) or the WindowServer itself (tests
+ * that run it in process). The peer's credentials are the ones it had at
+ * connect(2), so a connection loginwindow made stays loginwindow's after it
+ * is passed on; an application connecting by path is the application.
  */
 #define _GNU_SOURCE   /* accept4 on glibc */
 #include "cwlroots.h"
@@ -24,6 +33,9 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#if defined(__FreeBSD__)
+#include <sys/ucred.h>
+#endif
 
 struct privileged_client {
     struct wl_client *client;
@@ -43,7 +55,7 @@ struct tw_privileged {
     int fd;
     struct wl_event_source *source;
     char path[108];
-    int accepted;
+    int accepted, refused;
 };
 
 /* MARK: - Who is privileged */
@@ -97,11 +109,42 @@ static bool adopt(struct tw_privileged *p, struct wl_client *client) {
     return true;
 }
 
+/* The pid and uid of the process that connected `fd`; false if the system
+ * won't say. */
+static bool peer_of(int fd, pid_t *pid, uid_t *uid) {
+#if defined(__linux__)
+    struct ucred cr;
+    socklen_t len = sizeof(cr);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &len) != 0) return false;
+    *pid = cr.pid; *uid = cr.uid;
+    return true;
+#elif defined(__FreeBSD__)
+    struct xucred cr;
+    socklen_t len = sizeof(cr);
+    if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cr, &len) != 0 || cr.cr_version != XUCRED_VERSION) return false;
+    *pid = cr.cr_pid; *uid = cr.cr_uid;     /* cr_pid: FreeBSD 13 and later */
+    return true;
+#else
+    (void)fd; (void)pid; (void)uid;
+    return false;
+#endif
+}
+
+/* Whether the process behind `fd` may be a privileged client: this user,
+ * and loginwindow (our parent) or this process. */
+static bool peer_may_connect(int fd) {
+    pid_t pid; uid_t uid;
+    if (!peer_of(fd, &pid, &uid)) return false;
+    if (uid != getuid()) return false;
+    return pid == getppid() || pid == getpid();
+}
+
 static int privileged_accept(int fd, uint32_t mask, void *data) {
     struct tw_privileged *p = data;
     (void)mask;
     int c = accept4(fd, NULL, NULL, SOCK_CLOEXEC);
     if (c < 0) return 0;
+    if (!peer_may_connect(c)) { close(c); p->refused++; return 0; }
     struct wl_client *client = wl_client_create(p->display, c);   /* takes the fd */
     if (!client) { close(c); return 0; }
     if (!adopt(p, client)) wl_client_destroy(client);
@@ -147,6 +190,7 @@ int tw_privileged_socket_add(struct tw_privileged *p, const char *path) {
 }
 
 int tw_privileged_accepted(struct tw_privileged *p) { return p ? p->accepted : 0; }
+int tw_privileged_refused(struct tw_privileged *p) { return p ? p->refused : 0; }
 
 /* MARK: - otorongo_shell_v1 */
 
