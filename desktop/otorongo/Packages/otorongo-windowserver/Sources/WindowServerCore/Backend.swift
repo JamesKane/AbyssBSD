@@ -383,8 +383,17 @@ package final class WlrootsOutput: Output {
     package private(set) var sawHardwareClock = false
     /// Off while the displays sleep: nothing drawn or committed.
     package private(set) var asleep = false
+    /// What each swapchain buffer lacks of the newest frame (buffer age), so
+    /// a frame redraws only what changed since that buffer was last shown.
+    private let damageRing: UnsafeMutablePointer<wlr_damage_ring>
+    /// This frame's region to redraw in the buffer it draws into.
+    private let bufferDamage: UnsafeMutablePointer<pixman_region32_t>
 
     package init(_ output: UnsafeMutablePointer<wlr_output>, session: WlrootsSession) {
+        damageRing = .allocate(capacity: 1)
+        wlr_damage_ring_init(damageRing)
+        bufferDamage = .allocate(capacity: 1)
+        pixman_region32_init(bufferDamage)
         self.output = output
         name = String(cString: output.pointee.name)
         lastWidth = output.pointee.width
@@ -400,6 +409,10 @@ package final class WlrootsOutput: Output {
     deinit {
         tw_listener_free(presentListener)
         tw_listener_free(needsFrameListener)
+        wlr_damage_ring_finish(damageRing)
+        damageRing.deallocate()
+        pixman_region32_fini(bufferDamage)
+        bufferDamage.deallocate()
     }
 
     package func isBound(to o: UnsafeMutablePointer<wlr_output>) -> Bool { output == o }
@@ -496,16 +509,21 @@ package final class WlrootsOutput: Output {
     // MARK: - Output
 
     /// Render and commit a frame, and return: `present` reports back later.
+    ///
+    /// With a scene, only what changed is redrawn: the scene's damage goes
+    /// into the damage ring, and the ring says what the buffer about to be
+    /// drawn into lacks (its age). On a software renderer this is most of a
+    /// frame's cost: a full 1024 × 768 redraw took 2 ms in pixman on FreeBSD,
+    /// and its occasional 4–6 ms spikes made frames miss (P2.13).
     package func submit(target: UInt64, at now: UInt64) {
         guard !asleep, let output else { return }
         var state = wlr_output_state()
         wlr_output_state_init(&state)
         defer { wlr_output_state_finish(&state) }
-        guard let pass = wlr_output_begin_render_pass(output, &state, nil) else { return }
         if let scene {
-            scene.render(into: pass, background: background)
-            scene.markPresented(on: output)
+            guard drawDamaged(scene, on: output, into: &state) else { return }
         } else {
+            guard let pass = wlr_output_begin_render_pass(output, &state, nil) else { return }
             patternColour += 0.013
             if patternColour > 1 { patternColour -= 1 }
             var opts = wlr_render_rect_options()
@@ -513,8 +531,8 @@ package final class WlrootsOutput: Output {
             opts.color = wlr_render_color(r: patternColour, g: 0.25, b: 1 - patternColour, a: 1)
             opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE
             wlr_render_pass_add_rect(pass, &opts)
+            _ = wlr_render_pass_submit(pass)
         }
-        _ = wlr_render_pass_submit(pass)
 
         guard wlr_output_commit_state(output, &state) else {
             // Refused: on DRM most often "a page-flip is already pending". No
@@ -522,6 +540,7 @@ package final class WlrootsOutput: Output {
             // frame draws whether or not anything changed.
             commitsRefused &+= 1
             scene?.invalidate()
+            wlr_damage_ring_add_whole(damageRing)
             if refusedPending < refused.count {
                 refused[(refusedHead &+ refusedPending) % refused.count] = target
                 refusedPending &+= 1
@@ -531,6 +550,33 @@ package final class WlrootsOutput: Output {
         commitsMade &+= 1
         targets[targetSlot] = Pending(seq: output.pointee.commit_seq, target: target, committed: Mono.now())
         targetSlot = (targetSlot &+ 1) % targets.count
+    }
+
+    /// Draw `scene` into the output's next swapchain buffer, clipped to what
+    /// that buffer lacks, and put the buffer in `state`. False if there is
+    /// no buffer to draw into.
+    private func drawDamaged(_ scene: SurfaceScene, on output: UnsafeMutablePointer<wlr_output>,
+                             into state: inout wlr_output_state) -> Bool {
+        let damage = scene.damage
+        if scene.damageWhole { wlr_damage_ring_add_whole(damageRing) } else { wlr_damage_ring_add(damageRing, damage) }
+        guard wlr_output_configure_primary_swapchain(output, &state, &output.pointee.swapchain),
+              let swapchain = output.pointee.swapchain, let buffer = wlr_swapchain_acquire(swapchain) else {
+            wlr_damage_ring_add_whole(damageRing)
+            return false
+        }
+        defer { wlr_buffer_unlock(buffer) }
+        wlr_damage_ring_rotate_buffer(damageRing, buffer, bufferDamage)
+        guard let pass = wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else {
+            wlr_damage_ring_add_whole(damageRing)
+            return false
+        }
+        scene.render(into: pass, background: background, clip: bufferDamage)
+        scene.markPresented(on: output)
+        _ = wlr_render_pass_submit(pass)
+        wlr_output_state_set_buffer(&state, buffer)
+        // No damage set means the whole buffer, which a whole frame is.
+        if !scene.damageWhole { wlr_output_state_set_damage(&state, damage) }
+        return true
     }
 
     /// **No dispatch here.** This runs after the deadline, between waking and

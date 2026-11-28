@@ -66,6 +66,9 @@ package final class SurfaceScene: FrameSink {
     private let nodeTexture: UnsafeMutableBufferPointer<UnsafeMutablePointer<wlr_texture>?>
     private let nodeColour: UnsafeMutableBufferPointer<wlr_render_color>
     private let nodeAlpha: UnsafeMutableBufferPointer<Float>
+    /// Bumped whenever a node's content is set, so a texture freed and
+    /// reallocated at the same address still counts as a change.
+    private let nodeGen: UnsafeMutableBufferPointer<UInt32>
     private let nx, ny, nw, nh: UnsafeMutableBufferPointer<Int32>
     /// Node slots in paint order (band, then stacking), `orderCount` long.
     private let order: UnsafeMutableBufferPointer<Int32>
@@ -96,6 +99,36 @@ package final class SurfaceScene: FrameSink {
     private let alpha: UnsafeMutableBufferPointer<Float>
     private let fillOn: UnsafeMutableBufferPointer<Bool>
     private let fill: UnsafeMutableBufferPointer<wlr_render_color>
+    /// A client surface's commit count, or a compositor node's generation:
+    /// what tells a frame its pixels changed when nothing moved.
+    private let gen: UnsafeMutableBufferPointer<UInt32>
+
+    // MARK: Damage
+
+    /// The previous frame's entries, to compare this frame's with.
+    private let pTexture: UnsafeMutableBufferPointer<UnsafeMutablePointer<wlr_texture>?>
+    private let pSource: UnsafeMutableBufferPointer<UnsafeMutablePointer<wlr_surface>?>
+    private let px, py, pw, ph: UnsafeMutableBufferPointer<Int32>
+    private let pCrop: UnsafeMutableBufferPointer<wlr_fbox>
+    private let pTurn: UnsafeMutableBufferPointer<wl_output_transform>
+    private let pAlpha: UnsafeMutableBufferPointer<Float>
+    private let pFillOn: UnsafeMutableBufferPointer<Bool>
+    private let pFill: UnsafeMutableBufferPointer<wlr_render_color>
+    private let pGen: UnsafeMutableBufferPointer<UInt32>
+    private var pCount = 0
+    private var pExtra: UInt64 = 0
+    /// What changed since the last frame drawn, in this output's buffer
+    /// pixels: every entry that appeared, went, moved or changed, at its old
+    /// and its new place. Kept as a fixed list of boxes, so the latch
+    /// allocates nothing; more than fit means the whole output. Only
+    /// meaningful after a frame that wasn't `unchanged`, and when
+    /// `damageWhole` is false.
+    private let damageBoxes: UnsafeMutableBufferPointer<wlr_box>
+    private var damageCount = 0
+    private let damageRegionStore: UnsafeMutablePointer<pixman_region32_t>
+    /// The whole output must be drawn (a new output, a mode or scale change,
+    /// the lock, a refused commit, a change nothing else captures).
+    package private(set) var damageWhole = true
 
     // MARK: State
 
@@ -149,6 +182,7 @@ package final class SurfaceScene: FrameSink {
         nodeTexture = buffer(nodeCapacity, nil)
         nodeColour = buffer(nodeCapacity, wlr_render_color())
         nodeAlpha = buffer(nodeCapacity, 1)
+        nodeGen = buffer(nodeCapacity, 0)
         nx = buffer(nodeCapacity, 0); ny = buffer(nodeCapacity, 0)
         nw = buffer(nodeCapacity, 0); nh = buffer(nodeCapacity, 0)
         order = buffer(nodeCapacity, 0)
@@ -166,6 +200,15 @@ package final class SurfaceScene: FrameSink {
         alpha = buffer(capacity, 1)
         fillOn = buffer(capacity, false)
         fill = buffer(capacity, wlr_render_color())
+        gen = buffer(capacity, 0)
+        pTexture = buffer(capacity, nil); pSource = buffer(capacity, nil)
+        px = buffer(capacity, 0); py = buffer(capacity, 0); pw = buffer(capacity, 0); ph = buffer(capacity, 0)
+        pCrop = buffer(capacity, wlr_fbox()); pTurn = buffer(capacity, WL_OUTPUT_TRANSFORM_NORMAL)
+        pAlpha = buffer(capacity, 1); pFillOn = buffer(capacity, false); pFill = buffer(capacity, wlr_render_color())
+        pGen = buffer(capacity, 0)
+        damageBoxes = buffer(64, wlr_box())
+        damageRegionStore = .allocate(capacity: 1)
+        pixman_region32_init(damageRegionStore)
     }
 
     deinit {
@@ -176,7 +219,14 @@ package final class SurfaceScene: FrameSink {
         texture.deallocate(); source.deallocate()
         x.deallocate(); y.deallocate(); w.deallocate(); h.deallocate()
         crop.deallocate(); turn.deallocate(); waitTimeline.deallocate(); waitPoint.deallocate()
-        alpha.deallocate(); fillOn.deallocate(); fill.deallocate()
+        alpha.deallocate(); fillOn.deallocate(); fill.deallocate(); gen.deallocate(); nodeGen.deallocate()
+        pTexture.deallocate(); pSource.deallocate()
+        px.deallocate(); py.deallocate(); pw.deallocate(); ph.deallocate()
+        pCrop.deallocate(); pTurn.deallocate(); pAlpha.deallocate(); pFillOn.deallocate(); pFill.deallocate()
+        pGen.deallocate()
+        damageBoxes.deallocate()
+        pixman_region32_fini(damageRegionStore)
+        damageRegionStore.deallocate()
     }
 
     /// The output moved, or changed mode or scale.
@@ -214,7 +264,7 @@ package final class SurfaceScene: FrameSink {
         case .texture(let t): kind[s] = .texture; nodeTexture[s] = t; nodeSurface[s] = nil
         case .fill(let c): kind[s] = .fill; nodeColour[s] = c; nodeSurface[s] = nil; nodeTexture[s] = nil
         }
-        band[s] = b; visible[s] = true; nodeAlpha[s] = a
+        band[s] = b; visible[s] = true; nodeAlpha[s] = a; nodeGen[s] &+= 1
         nx[s] = px; ny[s] = py; nw[s] = pw; nh[s] = ph
         insert(Int32(s), at: topOf(b))
         return SceneNode(slot: Int32(s))
@@ -249,6 +299,7 @@ package final class SurfaceScene: FrameSink {
     package func set(_ n: SceneNode, _ content: SceneContent) {
         guard isLive(n) else { return }
         let s = Int(n.slot)
+        nodeGen[s] &+= 1
         switch content {
         case .surface(let sf): kind[s] = .surface; nodeSurface[s] = sf; nodeTexture[s] = nil
         case .texture(let t): kind[s] = .texture; nodeTexture[s] = t; nodeSurface[s] = nil
@@ -342,13 +393,14 @@ package final class SurfaceScene: FrameSink {
                 guard count < capacity, let t = nodeTexture[s] else { continue }
                 texture[count] = t; source[count] = nil; crop[count] = wlr_fbox()
                 turn[count] = WL_OUTPUT_TRANSFORM_NORMAL; waitTimeline[count] = nil
-                alpha[count] = nodeAlpha[s]; fillOn[count] = false
+                alpha[count] = nodeAlpha[s]; fillOn[count] = false; gen[count] = nodeGen[s]
                 x[count] = nx[s]; y[count] = ny[s]; w[count] = nw[s]; h[count] = nh[s]
                 count += 1
             case .fill:
                 guard count < capacity else { continue }
                 texture[count] = nil; source[count] = nil; waitTimeline[count] = nil
                 fillOn[count] = true; fill[count] = nodeColour[s]; alpha[count] = nodeAlpha[s]
+                gen[count] = nodeGen[s]
                 x[count] = nx[s]; y[count] = ny[s]; w[count] = nw[s]; h[count] = nh[s]
                 count += 1
             case .free:
@@ -363,7 +415,10 @@ package final class SurfaceScene: FrameSink {
     private func finish(inputAt: UInt64) -> FrameStats {
         let sig = signature()
         let unchanged = !forceNext && sig == lastSignature
-        if !unchanged { lastSignature = sig; forceNext = false }
+        if !unchanged {
+            computeDamage(whole: forceNext || extraSignature != pExtra)
+            lastSignature = sig; forceNext = false
+        }
         var painted: Int32 = 0
         var area: Int64 = 0
         for i in 0..<count {
@@ -379,6 +434,69 @@ package final class SurfaceScene: FrameSink {
         }
         return FrameStats(surfaces: painted, damageArea: unchanged ? 0 : area,
                           inputAt: inputAt, unchanged: unchanged)
+    }
+
+    /// Compare this frame's entries with the last drawn frame's, entry by
+    /// entry in paint order: an entry that differs in anything drawn damages
+    /// its old and its new rectangle; extra entries on either side damage
+    /// theirs. Then keep this frame's entries for the next comparison.
+    /// Allocation-free in our code (pixman grows its rectangle list itself).
+    private func computeDamage(whole: Bool) {
+        damageCount = 0
+        damageWhole = whole
+        if !whole {
+            let n = max(count, pCount)
+            for i in 0..<n {
+                if i >= count { damageOld(i); continue }
+                if i >= pCount { damageNew(i); continue }
+                if same(i) { continue }
+                damageOld(i); damageNew(i)
+            }
+        }
+        for i in 0..<count {
+            pTexture[i] = texture[i]; pSource[i] = source[i]
+            px[i] = x[i]; py[i] = y[i]; pw[i] = w[i]; ph[i] = h[i]
+            pCrop[i] = crop[i]; pTurn[i] = turn[i]; pAlpha[i] = alpha[i]
+            pFillOn[i] = fillOn[i]; pFill[i] = fill[i]; pGen[i] = gen[i]
+        }
+        pCount = count
+        pExtra = extraSignature
+    }
+
+    @inline(__always)
+    private func same(_ i: Int) -> Bool {
+        guard texture[i] == pTexture[i], source[i] == pSource[i], gen[i] == pGen[i],
+              x[i] == px[i], y[i] == py[i], w[i] == pw[i], h[i] == ph[i],
+              crop[i].x == pCrop[i].x, crop[i].y == pCrop[i].y,
+              crop[i].width == pCrop[i].width, crop[i].height == pCrop[i].height,
+              turn[i] == pTurn[i], alpha[i] == pAlpha[i], fillOn[i] == pFillOn[i] else { return false }
+        if fillOn[i] {
+            return fill[i].r == pFill[i].r && fill[i].g == pFill[i].g && fill[i].b == pFill[i].b && fill[i].a == pFill[i].a
+        }
+        return true
+    }
+
+    @inline(__always) private func damageNew(_ i: Int) { addDamage(box(x[i], y[i], w[i], h[i])) }
+    @inline(__always) private func damageOld(_ i: Int) { addDamage(box(px[i], py[i], pw[i], ph[i])) }
+
+    @inline(__always)
+    private func addDamage(_ b: wlr_box) {
+        guard b.width > 0, b.height > 0, !damageWhole else { return }
+        guard damageCount < damageBoxes.count else { damageWhole = true; return }
+        damageBoxes[damageCount] = b
+        damageCount += 1
+    }
+
+    /// The damage as a pixman region, for the render path (pixman grows the
+    /// region as it needs; that is the renderer's allocation, not the
+    /// latch's).
+    package var damage: UnsafePointer<pixman_region32_t> {
+        pixman_region32_clear(damageRegionStore)
+        for i in 0..<damageCount {
+            let b = damageBoxes[i]
+            pixman_region32_union_rect(damageRegionStore, damageRegionStore, b.x, b.y, UInt32(b.width), UInt32(b.height))
+        }
+        return UnsafePointer(damageRegionStore)
     }
 
     /// Everything this frame would draw, as one number: each entry's texture,
@@ -428,6 +546,7 @@ package final class SurfaceScene: FrameSink {
         guard count < capacity, let tex = wlr_surface_get_texture(s) else { return }
         texture[count] = tex
         source[count] = s
+        gen[count] = s.pointee.current.seq
         alpha[count] = walkAlpha; fillOn[count] = false
         // The size on screen is the surface's: wlroots has already applied the
         // buffer scale, the transform and a viewport's destination.
@@ -477,8 +596,10 @@ package final class SurfaceScene: FrameSink {
     /// Draw the latched frame into a wlroots render pass (an opaque pointer).
     /// Separate from the latch: the latch is the CPU work C1 constrains, and
     /// one latch can be both presented and captured.
-    package func render(into pass: OpaquePointer, background: wlr_render_color) {
+    package func render(into pass: OpaquePointer, background: wlr_render_color,
+                        clip: UnsafePointer<pixman_region32_t>? = nil) {
         var bg = wlr_render_rect_options()
+        bg.clip = clip
         bg.box = wlr_box(x: 0, y: 0, width: Int32((Double(outputWidth) * scale).rounded()),
                          height: Int32((Double(outputHeight) * scale).rounded()))
         bg.color = locked ? Self.lockedColour : background
@@ -488,6 +609,7 @@ package final class SurfaceScene: FrameSink {
         for i in 0..<count {
             if fillOn[i] {
                 var f = wlr_render_rect_options()
+                f.clip = clip
                 f.box = box(x[i], y[i], w[i], h[i])
                 let a = fill[i].a * alpha[i]
                 f.color = wlr_render_color(r: fill[i].r * a, g: fill[i].g * a, b: fill[i].b * a, a: a)
@@ -497,6 +619,7 @@ package final class SurfaceScene: FrameSink {
             }
             guard let tex = texture[i] else { continue }
             var opts = wlr_render_texture_options()
+            opts.clip = clip
             opts.texture = tex
             opts.dst_box = box(x[i], y[i], w[i], h[i])
             opts.src_box = crop[i]
