@@ -1,0 +1,54 @@
+// swift-tools-version:6.2
+// SPDX-License-Identifier: BSD-2-Clause
+import PackageDescription
+import CompilerPluginSupport
+
+// AppKit (PHASE3.md): Jaguar's Cocoa in the modern SDK's spellings. A kit:
+// it depends only downward (ADR-0007) and never on the WindowServer,
+// services or shell.
+let package = Package(
+    name: "otorongo-appkit",
+    products: [
+        .library(name: "AppKit", targets: ["AppKit"]),
+        .library(name: "OtoRuntime", targets: ["OtoRuntime"]),
+        .library(name: "WaylandClient", targets: ["WaylandClient"]),
+    ],
+    dependencies: [
+        .package(path: "../otorongo-platform"),
+        .package(path: "../otorongo-ipc"),
+        .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-text"),
+        .package(path: "../otorongo-appearance"),
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", "602.0.0"..<"700.0.0"),
+    ],
+    targets: [
+        // `@Responder`: the action table, generated natively from @IBAction
+        // methods; nothing where Objective-C exists (spike B).
+        .macro(name: "AppKitMacros", dependencies: [
+            .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+            .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+        ]),
+        // `Selector` and action tables: the lowest module AppKit's classes see.
+        .target(name: "OtoRuntime", dependencies: ["AppKitMacros"],
+                swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
+        // libwayland-client through pkg-config.
+        .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
+        // ADE's `surface`, adapted (P3.1). Internal: AppKit is its only user.
+        .target(name: "WaylandClient", dependencies: [
+            "CWaylandClient",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        .target(name: "AppKit", dependencies: [
+            "OtoRuntime", "WaylandClient",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+        ], swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
+        .testTarget(name: "OtoRuntimeTests", dependencies: ["OtoRuntime"]),
+        .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient"]),
+        .testTarget(name: "AppKitTests", dependencies: ["AppKit"],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+    ]
+)
