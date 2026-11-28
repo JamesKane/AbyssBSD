@@ -14,127 +14,592 @@
 #
 # Coordinates are the widget's own (0 0 its top-left). See DrawList.swift for
 # the format.
-# The keyboard-focus halo, just outside a control. $radius is the control's.
+# The keyboard-focus halo. Its frame is the focused control's frame grown by
+# 3 px each side: a soft ring, 3 px outside the control's edge and 2 px over
+# it. Measured around tasks-1's search field (x70–250, y32–59).
 list focusring
-  rect -1.5 -1.5 w+3 h+3 $radius+1.5
-  stroke fieldFocusRing 2.5
+  rect 0.5 0.5 w-1 h-1 4
+  stroke ctl.focus/0.24 1
+  rect 1.5 1.5 w-3 h-3 3
+  stroke ctl.focus/0.52 1
+  rect 2.5 2.5 w-5 h-5 2
+  stroke ctl.focus/0.8 1
+  rect 3.5 3.5 w-7 h-7 1
+  stroke ctl.focus/0.52 1
+  rect 4.5 4.5 w-9 h-9 0
+  stroke ctl.focus/0.27 1
 end
 
-# The white gel push button.
+# The white gel push button (regular: 21 px body + 2 px shadow; the frame
+# is the body plus one px each side for the soft side shadow, and the two
+# shadow rows below). Measured from power-1 "Screen Effects…" (x444–563,
+# y311–333) and shutdownwindow-1 "Cancel": see refcheck/metrics-controls.md.
 list button
-  rect 0 0 w h h/2
-  unless pressed fill vertical stops 0 buttonWhiteTop 1 buttonWhiteBottom
-  when pressed fill vertical stops 0 shift(buttonWhiteTop, -0.08) 1 shift(buttonWhiteBottom, -0.08)
-  stroke buttonWhiteBorder 1
-  rect 1.5 1.5 w-3 h*0.45 h*0.45/2
-  fill linear 0 1.5 0 1.5+h*0.45 stops 0 #ffffff/0.75 1 #ffffff/0.05
-  text $label w/2 h/2 center color=buttonTextOnWhite
+  rect 0.5 2 w-1 21 10.5
+  unless disabled fill #000000/0.045
+  rect 0 1 w 21 11
+  unless disabled fill #000000/0.205
+  push
+  rect 0 21 w 2
+  and rect 0 0 1 21
+  and rect w-1 0 1 21
+  when disabled clip
+  rect 0.5 2 w-1 21 10.5
+  when disabled fill #000000/0.0225
+  rect 0 1 w 21 11
+  when disabled fill #000000/0.1025
+  pop
+  rect 1 0 w-2 21 10.5
+  unless pressed,disabled fill vertical stops 0.02 #f5f5f5 0.12 #f2f2f2 0.17 #efefef 0.21 #eaeaea 0.26 #e9e9e9 0.36 #e9e9e9 0.40 #e0e0e0 0.45 #e3e3e3 0.50 #e8e8e8 0.55 #eaeaea 0.60 #efefef 0.64 #f3f3f3 0.69 #f6f6f6 0.74 #fdfdfd 0.79 #ffffff 0.98 #ffffff
+  when pressed fill vertical stops 0 #9fb8d8 1 #dfe9f6
+  when disabled fill vertical stops 0.02 #f5f5f5/0.5 0.12 #f2f2f2/0.5 0.17 #efefef/0.5 0.21 #eaeaea/0.5 0.26 #e9e9e9/0.5 0.36 #e9e9e9/0.5 0.40 #e0e0e0/0.5 0.45 #e3e3e3/0.5 0.50 #e8e8e8/0.5 0.55 #eaeaea/0.5 0.60 #efefef/0.5 0.64 #f3f3f3/0.5 0.69 #f6f6f6/0.5 0.74 #fdfdfd/0.5 0.79 #ffffff/0.5 0.98 #ffffff/0.5
+  push
+  clip
+  rect 1 4 12 11
+  unless disabled fill linear 1 0 13 0 stops 0 #000000/0.20 0.125 #000000/0.16 0.375 #000000/0.07 0.54 #000000/0.035 0.75 #000000/0.01 1 #000000/0
+  when disabled fill linear 1 0 13 0 stops 0 #000000/0.1 0.125 #000000/0.08 0.375 #000000/0.035 0.54 #000000/0.0175 0.75 #000000/0.005 1 #000000/0
+  rect w-13 4 12 11
+  unless disabled fill linear w-1 0 w-13 0 stops 0 #000000/0.20 0.125 #000000/0.16 0.375 #000000/0.07 0.54 #000000/0.035 0.75 #000000/0.01 1 #000000/0
+  when disabled fill linear w-1 0 w-13 0 stops 0 #000000/0.1 0.125 #000000/0.08 0.375 #000000/0.035 0.54 #000000/0.0175 0.75 #000000/0.005 1 #000000/0
+  pop
+  rect 1.5 0.5 w-3 20 10
+  unless disabled stroke vertical stops 0 #6f6f6f 0.15 #6f6f6f 0.3 #8a8a8a 0.5 #a8a8a8 0.8 #9a9a9a 0.93 #8c8c8c 1 #000000/0.64 1
+  when disabled stroke vertical stops 0 #6f6f6f/0.5 0.15 #6f6f6f/0.5 0.3 #8a8a8a/0.45 0.5 #a8a8a8/0.4 0.8 #9a9a9a/0.45 0.93 #8c8c8c/0.5 1 #000000/0.32 1
+  unless disabled text $label w/2 15 center baseline color=ctl.buttonText
+  when disabled text $label w/2 15 center baseline color=ctl.buttonTextDisabled
 end
 
-# The default (blue gel) push button.
+# The default (blue) push button: one frame of its pulse (shutdownwindow-1
+# "Shut Down", x353–446, y115–137). Same geometry and shadow as `button`.
 list button.default
-  rect 0 0 w h h/2
-  unless pressed fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
-  when pressed fill vertical stops 0 shift(buttonBlueTop, -0.08) 0.5 shift(buttonBlueMid, -0.08) 1 shift(buttonBlueBottom, -0.08)
-  stroke buttonBlueBorder 1
-  rect 1.5 1.5 w-3 h*0.45 h*0.45/2
-  fill linear 0 1.5 0 1.5+h*0.45 stops 0 #ffffff/0.75 1 #ffffff/0.05
-  text $label w/2 h/2 center color=buttonTextOnBlue
+  rect 0.5 2 w-1 21 10.5
+  fill #000000/0.045
+  rect 0 1 w 21 11
+  fill #000000/0.205
+  rect 1 0 w-2 21 10.5
+  fill vertical stops 0.024 #d2d3ec 0.071 #d2d3ec 0.119 #bac7ea 0.167 #9dbee5 0.214 #88b4e1 0.262 #81b0e0 0.310 #7bace0 0.357 #77ace0 0.405 #478fd8 0.452 #5096dc 0.500 #5a9de0 0.548 #61a3e6 0.595 #69aaeb 0.643 #70b1f1 0.690 #78b8fa 0.738 #7fbfff 0.786 #86c7ff 0.833 #8dceff 0.881 #93d8ff 0.929 #95dbff
+  push
+  clip
+  rect 1 5 12 10
+  fill linear 1 0 13 0 stops 0.125 #0040b0/0.8 0.208 #0040b0/0.78 0.292 #0040b0/0.67 0.375 #0040b0/0.48 0.458 #0040b0/0.24 0.542 #0040b0/0.17 0.625 #0040b0/0.13 0.708 #0040b0/0.09 0.792 #0040b0/0.05 0.958 #0040b0/0
+  rect w-13 5 12 10
+  fill linear w-1 0 w-13 0 stops 0.125 #0040b0/0.8 0.208 #0040b0/0.78 0.292 #0040b0/0.67 0.375 #0040b0/0.48 0.458 #0040b0/0.24 0.542 #0040b0/0.17 0.625 #0040b0/0.13 0.708 #0040b0/0.09 0.792 #0040b0/0.05 0.958 #0040b0/0
+  rect 1 15 12 2
+  fill linear 1 0 13 0 stops 0.125 #0040b0/0.375 0.208 #0040b0/0.38 0.292 #0040b0/0.335 0.375 #0040b0/0.24 0.458 #0040b0/0.12 0.542 #0040b0/0.085 0.625 #0040b0/0.065 0.708 #0040b0/0.045 0.792 #0040b0/0.025 0.958 #0040b0/0
+  rect w-13 15 12 2
+  fill linear w-1 0 w-13 0 stops 0.125 #0040b0/0.375 0.208 #0040b0/0.38 0.292 #0040b0/0.335 0.375 #0040b0/0.24 0.458 #0040b0/0.12 0.542 #0040b0/0.085 0.625 #0040b0/0.065 0.708 #0040b0/0.045 0.792 #0040b0/0.025 0.958 #0040b0/0
+  rect 0 0 7 8
+  and rect w-7 0 7 8
+  clip
+  rect 2.8 1.8 w-5.6 17.4 8.7
+  stroke #0020a0/0.85 1.6
+  pop
+  rect 1.5 0.5 w-3 20 10
+  stroke vertical stops 0 #00006e 0.15 #12127a 0.35 #0a2a9c 0.5 #051ba3 0.75 #1a3a8a 0.9 #404a60 1 #000000/0.64 1
+  text $label w/2 15 center baseline color=ctl.buttonText
 end
 
-# A text field: the label is its text, the placeholder shows when that is
-# empty, and focused means it has the caret.
+# A text field: the frame is the bezel's outer edge. A dark top line over
+# an inner-shadow row, light sides, a lighter bottom. `focused` adds the
+# caret; the focus halo is the separate `focusring` part, drawn after it.
+# Measured from font-1 (unfocused "12", x259 y48) and tasks-1 (focused).
 list textfield
-  when focused rect -1.5 -1.5 w+3 h+3 4.5
-  when focused stroke fieldFocusRing 2.5
-  rect 0 0 w h 3
-  fill fieldBackground
-  innershadow fieldInsetShadow 4 5
-  stroke fieldBorder 1
+  rect 0 0 w h
+  fill ctl.fieldBackground
+  rect 0 0 w 1
+  fill ctl.fieldTop
+  rect 1 1 w-2 1
+  fill ctl.fieldShadow
+  rect 0 1 1 h-1
+  fill ctl.fieldSide
+  rect w-1 1 1 h-1
+  fill ctl.fieldSide
+  rect 1 2 1 h-3
+  fill ctl.fieldInner
+  rect w-2 2 1 h-3
+  fill ctl.fieldInner
+  rect 1 h-1 w-2 1
+  fill ctl.fieldBottom
   push
-  rect 4 0 w-8 h
+  rect 3 2 w-6 h-4
   clip
-  text $label 6 h/2+@fontSize*0.35 left baseline color=fieldText placeholder=fieldPlaceholder
-  when focused path 6+textw(@fontSize)+1 5 6+textw(@fontSize)+1 h-5
-  when focused stroke fieldCaret 1
+  text $label 4 h-6 left baseline color=ctl.fieldText placeholder=ctl.fieldPlaceholder
+  when focused path 4.5+textw(@fontSize) 3 4.5+textw(@fontSize) h-3
+  when focused stroke ctl.fieldText 1
   pop
 end
 
-# A checkbox; selected is checked.
-#
-# Checked, the gloss gradient fills the WHOLE box, not the 42% capsule it was
-# drawn for: the Swift filled the body with fill_preserve and then added the
-# capsule to the path it had kept, so the gloss filled both — `and`, below. The
-# one-byte difference between "body" and "body and capsule" is why `and` exists.
-# That is how it has always looked, so that is what this draws.
+# A checkbox (regular): a 14×14 box at (2, 2) in an 18×18 frame, with a
+# 1-px side shadow and two shadow rows below; `on` is checked (the check
+# rises two rows above the box), `mixed` shows a dash. Measured from
+# display-1 (unchecked, x276 y300) and power-1 (checked, x64 y222).
 list checkbox
-  rect 0 0 w h 3
-  unless selected fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
-  unless selected innershadow controlInsetShadow 3 4
-  unless selected stroke controlBorder 1
-  when selected fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
-  when selected and rect 1 1 w-2 h*0.42 2
-  when selected fill linear 0 1 0 1+h*0.42 stops 0 #ffffff/0.6 1 #ffffff/0.05
-  when selected rect 0 0 w h 3
-  when selected stroke buttonBlueBorder 1
-  when selected path w*0.24 h*0.52 w*0.43 h*0.72 w*0.78 h*0.28
-  when selected stroke controlGlyph 1.8 round
+  rect 1 3 16 14 2
+  fill #000000/0.10
+  rect 2 3 14 14 2
+  fill #000000/0.18
+  rect 2 4 14 14 2
+  fill #000000/0.025
+  rect 2 2 14 14 2.5
+  unless on,selected,mixed fill vertical stops 0.107 #fcfcfc 0.179 #f4f4f4 0.250 #efefef 0.321 #ececec 0.393 #eaeaea 0.464 #dadada 0.536 #dfdfdf 0.607 #e6e6e6 0.679 #ededed 0.750 #f6f6f6 0.821 #ffffff 0.893 #ffffff
+  when on,selected,mixed fill vertical stops 0.107 #d4e1f4 0.179 #a4c7e9 0.250 #92bbe6 0.321 #8cb9e6 0.393 #80b2e4 0.464 #4e96e2 0.536 #5da5ee 0.607 #6db4fe 0.679 #7fc4ff 0.750 #8dd6ff 0.821 #a5f2ff 0.893 #b9ffff
+  push
+  rect 3 3 1 11
+  and rect 14 3 1 11
+  clip
+  rect 3.5 2.5 11 12
+  when on,selected,mixed stroke vertical stops 0 #0030b0/0.55 0.4 #0030b0/0.25 0.7 #0030b0/0.08 1 #0030b0/0 1
+  pop
+  push
+  rect 4 3 1 4
+  and rect 13 3 1 4
+  clip
+  rect 4.5 2.5 9 12
+  when on,selected,mixed stroke vertical stops 0 #0030b0/0.09 0.3 #0030b0/0 1 #0030b0/0 1
+  pop
+  rect 2.5 2.5 13 13 2
+  unless on,selected,mixed stroke vertical stops 0 #6f6f6f 0.1 #a8a8a8 0.25 #888888 0.5 #a2a2a2 0.8 #b6b6b6 0.93 #9c9c9c 1 #262626 1
+  when on,selected,mixed stroke vertical stops 0 #00006a 0.12 #00179e 0.25 #0040b3 0.4 #015bc2 0.55 #1870cf 0.7 #368ae3 0.8 #3d92ee 0.88 #557fa1 1 #262626 1
+  when on,selected path 5.0 6.0 8.8 11.2 15.4 0.4
+  when on,selected stroke #000000 2
+  when mixed rect 5 8 8 2
+  when mixed fill #000000
+  when disabled rect 1 0 16 18
+  when disabled fill ctl.disabledVeil
 end
 
-# A radio button: the rect is its bounding square, $r its radius.
+# A radio button (regular): a 15-px circle (r 7.5) centred at (w/2, 7.5)
+# in an 18×17 frame (Jaguar's circle is centred between pixel columns), with two shadow rows; `on` is selected. Measured from
+# appearance-1 (off x247 y217, on x247 y238).
 list radio
-  circle $r $r $r
-  unless selected fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
-  when selected fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
-  unless selected stroke controlBorder 1
-  when selected stroke buttonBlueBorder 1
-  circle $r $r-$r*0.35 $r*0.62
-  unless selected fill linear 0 0 0 $r stops 0 #ffffff/0.7 1 #ffffff/0
-  when selected fill linear 0 0 0 $r stops 0 #ffffff/0.5 1 #ffffff/0
-  when selected circle $r $r $r*0.34
-  when selected fill controlGlyph
+  circle w/2 8.5 7.5
+  fill #000000/0.18
+  circle w/2 9.5 7.5
+  fill #000000/0.012
+  circle w/2 7.5 7.5
+  unless on,selected fill vertical stops 0.100 #ffffff 0.167 #ffffff 0.233 #fefefe 0.300 #f5f5f5 0.367 #efefef 0.433 #e6e6e6 0.500 #ececec 0.567 #f0f0f0 0.633 #fafafa 0.700 #fefefe 0.767 #ffffff 0.833 #ffffff 0.900 #f5f5f5
+  ellipse w/2-7 0 14 15
+  when on,selected fill vertical stops 0.100 #d0d0ec 0.167 #c0c0e9 0.233 #99b7e6 0.300 #69a4df 0.367 #559ade 0.433 #5a9fe4 0.500 #6badec 0.567 #7ab9f8 0.633 #8cc9fe 0.700 #9fe3fa 0.767 #b6fefe 0.833 #c8ffff 0.900 #cdeded
+  push
+  clip
+  rect w/2-7 3 3.5 8
+  when on,selected fill linear w/2-7 0 w/2-3.5 0 stops 0 #0040b0/0.6 0.43 #0040b0/0.35 0.71 #0040b0/0.12 1 #0040b0/0
+  rect w/2+3.5 3 3.5 8
+  when on,selected fill linear w/2+7 0 w/2+3.5 0 stops 0 #0040b0/0.6 0.43 #0040b0/0.35 0.71 #0040b0/0.12 1 #0040b0/0
+  pop
+  circle w/2 7.5 7.5
+  push
+  clip
+  rect 1.5 3 6 9
+  unless on,selected fill linear 1.5 0 7.5 0 stops 0 #000000/0.12 0.33 #000000/0.09 0.5 #000000/0.06 0.67 #000000/0.034 0.83 #000000/0.013 1 #000000/0
+  rect w-7.5 3 6 9
+  unless on,selected fill linear w-1.5 0 w-7.5 0 stops 0 #000000/0.12 0.33 #000000/0.09 0.5 #000000/0.06 0.67 #000000/0.034 0.83 #000000/0.013 1 #000000/0
+  pop
+  circle w/2 7.5 7
+  unless on,selected stroke vertical stops 0 #3a3a3a 0.2 #8a8a8a 0.5 #a8a8a8 0.8 #8a8a8a 1 #444444 1
+  ellipse w/2-6.5 0.5 13 14
+  when on,selected stroke vertical stops 0 #0e0e80 0.2 #12129a 0.4 #0050c4 0.55 #0562c4 0.7 #3a6a9f 0.85 #6a7a8a 1 #464646 1
+  circle w/2 7.5 7
+  when on,selected circle w/2 7.2 2
+  when on,selected fill #000000
+  when disabled rect 0 0 w h
+  when disabled fill ctl.disabledVeil
 end
 
-# A horizontal slider; the rect is the whole track, $thumb the thumb's centre.
+# A horizontal slider (regular) with a pointing knob and tick marks below.
+# Frame: the track's full length; 25 px tall (knob top at y 1, track y 4–8,
+# ticks y 20–24). $value (0–1) places the knob; with $ticks 1, ticks are drawn
+# $tickSpacing px apart, the first and last under the knob's two extremes.
+# Measured from power-1 (x147–493, y168–192, value 0.2, ticks every 22 px).
 list slider
-  rect 0 (h-5)/2 w 5 5/2
-  fill sliderTrack
+  rect 1 5 w-2 6 2.5
+  fill #000000/0.16
+  rect 1 5 w-2 5 2.5
+  fill #000000/0.11
+  rect 1 4 w-2 5 2.5
+  fill vertical stops 0.1 #535353 0.3 #737373 1 #737373
+  push
+  move 8 0
+  rect 0 20 w-16 5*$ticks
+  clip
+  fill stripes 0 1 ctl.tick $tickSpacing-1 #000000/0
+  pop
+  push
+  move 8.5+$value*(w-17) 0
+  path -7.5 1.5 -7.5 12.3 0 20.7 7.5 12.3 7.5 1.5 close
+  shadow #000000/0.7 0 0.8 2.4
+  path -7.5 5 curve -7.5 2.5 -6 1 -3.5 1 3.5 1 curve 6 1 7.5 2.5 7.5 5 7.5 12.3 0 20.7 -7.5 12.3 close
+  fill vertical stops 0.075 #cbd5ec 0.125 #97bbe1 0.175 #7ba9da 0.225 #6fa4d7 0.275 #629bd6 0.325 #4288d2 0.375 #5297dd 0.425 #63a7ec 0.475 #75b7fd 0.525 #86c7ff 0.575 #96d7ff 0.625 #a4e4ff 0.675 #b3f3ff 0.725 #bcfdff 0.775 #c6ffff 0.825 #d5ffff 0.875 #dfffff
   push
   clip
-  rect 0 (h-5)/2 w 1.5
-  fill sliderTrackEdge
+  rect -7 1 1.5 11
+  fill linear -7 0 -5 0 stops 0 #0040b0/0.35 1 #0040b0/0
+  rect 5.5 1 1.5 11
+  fill linear 7 0 5 0 stops 0 #0040b0/0.35 1 #0040b0/0
   pop
-  rect 0 (h-5)/2 w 5 5/2
-  stroke controlBorder/0.6 1
-  circle $thumb h/2 8
-  fill vertical stops 0 controlWhiteTop 1 #c8c8c8
-  stroke controlBorder 1
-  circle $thumb h/2-8*0.3 8*0.6
-  fill linear 0 h/2-8 0 h/2 stops 0 #ffffff/0.85 1 #ffffff/0
+  path -7 5 curve -7 3 -5.5 1.5 -3.5 1.5 3.5 1.5 curve 5.5 1.5 7 3 7 5 7 12.5 0 20 -7 12.5 close
+  stroke vertical stops 0 #000066 0.15 #1f2d93 0.3 #0044ac 0.5 #2a77c8 0.62 #6b93bd 0.68 #898989 0.75 #6b6b6b 1 #696969 1
+  pop
+  when disabled rect 0 0 w h
+  when disabled fill ctl.disabledVeil
 end
 
-# A pop-up button: a white well with a blue cap on the right.
-#
-# The cap's gloss, like the checkbox's, fills the whole cap (fill_preserve).
+# A pop-up button (regular): a rounded rect (r 5), 21 px tall with two
+# shadow rows, in a frame one px wider than the body each side; a 21-px blue
+# cap with up/down arrows on the right, the label left. Measured from
+# appearance-1 ("Blue", x248–385, y95–117).
 list popup
-  rect 0 0 w h 4
-  fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
-  innershadow controlInsetShadow 3 4
-  stroke controlBorder 1
+  rect 0 1 w 21 6
+  unless disabled fill #000000/0.15
+  rect 0.5 2 w-1 21 5
+  unless disabled fill #000000/0.012
+  rect 1 0 w-2 21 5
+  unless disabled fill vertical stops 0.071 #fcfcfc 0.119 #f6f6f6 0.167 #f0f0f0 0.214 #eeeeee 0.262 #ededed 0.310 #ededed 0.357 #ececec 0.405 #ececec 0.452 #e1e1e1 0.500 #e6e6e6 0.548 #e9e9e9 0.595 #ececec 0.643 #efefef 0.690 #f3f3f3 0.738 #f6f6f6 0.786 #f8f8f8 0.833 #fcfcfc 0.881 #ffffff 0.929 #ffffff
   push
   clip
-  rect w-h 0 h h
-  fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
-  and rect w-h 1 h h*0.42
-  fill linear 0 1 0 1+h*0.42 stops 0 #ffffff/0.5 1 #ffffff/0.02
+  rect 1 3 6 15
+  unless disabled fill linear 1 0 7 0 stops 0 #000000/0.2 0.25 #000000/0.07 0.5 #000000/0.035 1 #000000/0
+  rect w-22 0 21 21
+  unless disabled fill vertical stops 0.071 #dce0f3 0.119 #bed4ef 0.167 #a6c8eb 0.214 #9ac1ea 0.262 #94bdea 0.310 #8ebbeb 0.357 #8ebdec 0.405 #8bbbee 0.452 #64a8f2 0.500 #6bb0f6 0.548 #73b7fd 0.595 #7cbeff 0.643 #86c9ff 0.690 #93d2ff 0.738 #97daff 0.786 #a0e0ff 0.833 #a9e6ff 0.881 #b1f3ff 0.929 #bbffff
+  rect w-22 0 1 21
+  unless disabled fill vertical stops 0.071 #c3c9e3 0.119 #9bb9df 0.167 #79a6d6 0.214 #669bd4 0.262 #659ad6 0.310 #5594d4 0.357 #5b98dc 0.405 #5498df 0.452 #1677d9 0.500 #2a87e6 0.548 #368eee 0.595 #429ef2 0.643 #4fa6f2 0.690 #5bb0f2 0.738 #62bcf2 0.786 #6ec3f2 0.833 #78cdf2 0.881 #88e0f2 0.929 #93f2f2
+  rect w-6 0 5 21
+  unless disabled fill linear w-6 0 w-1 0 stops 0 #0040b0/0 0.5 #0040b0/0.18 0.8 #0040b0/0.3 1 #0040b0/0.6
+  rect w-3 1 1 10
+  unless disabled fill vertical stops 0 #0020a0/0.8 0.3 #0030b0/0.6 0.6 #0040b0/0.45 1 #0040b0/0.1
   pop
-  path w-h+0.5 1 w-h+0.5 h-1
-  stroke buttonBlueBorder 1
-  path w-h+h/2-3 h/2-2.5 w-h+h/2 h/2-5 w-h+h/2+3 h/2-2.5
-  stroke controlGlyph 1.3 round
-  path w-h+h/2-3 h/2+2.5 w-h+h/2 h/2+5 w-h+h/2+3 h/2+2.5
-  stroke controlGlyph 1.3 round
-  text $label (w-h)/2 h/2 center color=fieldText
-  rect 0 0 w h 4
-  stroke controlBorder 1
+  push
+  rect 0 0 w-22 21
+  clip
+  rect 1.5 0.5 w-3 20 4.5
+  unless disabled stroke vertical stops 0 #8b8b8b 0.2 #a0a0a0 0.5 #bdbdbd 0.8 #b0b0b0 0.93 #909090 1 #4e4e4e 1
+  pop
+  push
+  rect w-22 0 22 21
+  clip
+  rect 1.5 0.5 w-3 20 4.5
+  unless disabled stroke vertical stops 0 #00005c 0.2 #0c1596 0.35 #004db8 0.47 #1467ca 0.6 #2879d1 0.75 #2c7dd4 0.9 #4376af 1 #4e4e4e 1
+  pop
+  path w-12.3 3.5 w-9.8 8 w-14.8 8 close
+  unless disabled fill ctl.popupArrow
+  path w-14.8 12 w-9.8 12 w-12.3 16 close
+  unless disabled fill ctl.popupArrow
+  text $label 10 15 left baseline color=ctl.buttonText
+  push
+  rect 0 21 w 2
+  and rect 0 0 1 21
+  and rect w-1 0 1 21
+  when disabled clip
+  rect 0 1 w 21 6
+  when disabled fill #000000/0.075
+  rect 0.5 2 w-1 21 5
+  when disabled fill #000000/0.006
+  pop
+  rect 1 0 w-2 21 5
+  when disabled fill vertical stops 0.071 #fcfcfc/0.5 0.119 #f6f6f6/0.5 0.167 #f0f0f0/0.5 0.214 #eeeeee/0.5 0.262 #ededed/0.5 0.310 #ededed/0.5 0.357 #ececec/0.5 0.405 #ececec/0.5 0.452 #e1e1e1/0.5 0.500 #e6e6e6/0.5 0.548 #e9e9e9/0.5 0.595 #ececec/0.5 0.643 #efefef/0.5 0.690 #f3f3f3/0.5 0.738 #f6f6f6/0.5 0.786 #f8f8f8/0.5 0.833 #fcfcfc/0.5 0.881 #ffffff/0.5 0.929 #ffffff/0.5
+  push
+  clip
+  rect w-22 0 21 21
+  when disabled fill vertical stops 0.071 #f4f4f4/0.6 0.119 #efefef/0.6 0.167 #ebebeb/0.6 0.214 #e5e5e5/0.6 0.262 #e2e2e2/0.6 0.310 #e4e4e4/0.6 0.357 #e4e4e4/0.6 0.405 #e2e2e2/0.6 0.452 #cfcfcf/0.6 0.500 #d6d6d6/0.6 0.548 #dcdcdc/0.6 0.595 #dfdfdf/0.6 0.643 #e2e2e2/0.6 0.690 #e7e7e7/0.6 0.738 #ebebeb/0.6 0.786 #eeeeee/0.6 0.833 #ededed/0.6 0.881 #f8f8f8/0.6 0.929 #ffffff/0.6
+  rect w-22 0 1 21
+  when disabled fill vertical stops 0.071 #e7e7e7/0.6 0.119 #dfdfdf/0.6 0.167 #d9d9d9/0.6 0.214 #d1d1d1/0.6 0.262 #cfcfcf/0.6 0.310 #cecece/0.6 0.357 #d4d4d4/0.6 0.405 #cecece/0.6 0.452 #b5b5b5/0.6 0.500 #bfbfbf/0.6 0.548 #c5c5c5/0.6 0.595 #c7c7c7/0.6 0.643 #cecece/0.6 0.690 #d5d5d5/0.6 0.738 #dcdcdc/0.6 0.786 #dbdbdb/0.6 0.833 #e0e0e0/0.6 0.881 #eeeeee/0.6 0.929 #f3f3f3/0.6
+  pop
+  rect 1.5 0.5 w-3 20 4.5
+  when disabled stroke vertical stops 0 #8b8b8b/0.5 0.2 #a0a0a0/0.5 0.5 #bdbdbd/0.5 0.8 #b0b0b0/0.5 0.93 #909090/0.5 1 #4e4e4e/0.5 1
+  path w-12.3 3.5 w-9.8 8 w-14.8 8 close
+  when disabled fill #000000/0.5
+  path w-14.8 12 w-9.8 12 w-12.3 16 close
+  when disabled fill #000000/0.5
+  when disabled text $label 10 15 left baseline color=ctl.buttonTextDisabled
+end
+
+# A stepper (regular): a 13-px rounded rect (r 4.5) with up and down arrows, in
+# a 15×24 frame (1-px side shadow, two shadow rows). `pressed` darkens the
+# body. Measured from timedate-1 (x464–478, y154–177).
+list stepper
+  rect 0 1 w 22 5.5
+  fill #000000/0.12
+  rect 0 3 1 17
+  and rect w-1 3 1 17
+  fill #000000/0.06
+  rect 0.5 2 w-1 22 5
+  fill #000000/0.012
+  rect 1 0 w-2 22 4.5
+  fill vertical stops 0.068 #fbfbfb 0.114 #f5f5f5 0.159 #efefef 0.205 #ededed 0.250 #ececec 0.295 #ebebeb 0.341 #ececec 0.386 #ececec 0.432 #ebebeb 0.477 #e0e0e0 0.523 #e5e5e5 0.568 #e9e9e9 0.614 #ececec 0.659 #eeeeee 0.705 #f2f2f2 0.750 #f4f4f4 0.795 #f8f8f8 0.841 #fbfbfb 0.886 #ffffff 0.932 #ffffff
+  push
+  clip
+  rect 1 2 3 18
+  fill linear 1 0 4 0 stops 0 #000000/0.2 0.5 #000000/0.06 1 #000000/0
+  rect w-4 2 3 18
+  fill linear w-1 0 w-4 0 stops 0 #000000/0.2 0.5 #000000/0.06 1 #000000/0
+  when pressed rect 0 0 w 22
+  when pressed fill #000000/0.15
+  pop
+  rect 1.5 0.5 w-3 21 4
+  stroke vertical stops 0 #888888 0.15 #939393 0.45 #b4b4b4 0.7 #c9c9c9 0.85 #9a9a9a 1 #4f4f4f 1
+  path w/2 3 w/2+2.5 7 w/2-2.5 7 close
+  fill ctl.popupArrow
+  path w/2-2.5 14 w/2+2.5 14 w/2 18 close
+  fill ctl.popupArrow
+  when disabled rect 0 0 w h
+  when disabled fill ctl.disabledVeil
+end
+
+# A disclosure triangle in an 11×11 frame. Jaguar's is pixel art, so it is
+# drawn pixel by pixel: closed (pointing right) is a 7×11 glyph at the left
+# edge; `on` (open, pointing down) is the same glyph transposed, 11×7 at the
+# top (no 10.2 reference for that state). Measured from tasks-1 ("More
+# Info", x34 y411).
+list disclosure
+  unless on rect 0 0 1 1
+  unless on fill #000000
+  unless on rect 0 1 1 1
+  unless on fill #000000
+  unless on rect 1 1 1 1
+  unless on fill #000000
+  unless on rect 0 2 1 1
+  unless on fill #000000
+  unless on rect 1 2 1 1
+  unless on fill #ccccff
+  unless on rect 2 2 1 1
+  unless on fill #000000
+  unless on rect 0 3 1 1
+  unless on fill #000000
+  unless on rect 1 3 1 1
+  unless on fill #ccccff
+  unless on rect 2 3 1 1
+  unless on fill #9999ff
+  unless on rect 3 3 1 1
+  unless on fill #000000
+  unless on rect 0 4 1 1
+  unless on fill #000000
+  unless on rect 1 4 1 1
+  unless on fill #ccccff
+  unless on rect 2 4 1 1
+  unless on fill #9999ff
+  unless on rect 3 4 1 1
+  unless on fill #9999ff
+  unless on rect 4 4 1 1
+  unless on fill #000000
+  unless on rect 0 5 1 1
+  unless on fill #000000
+  unless on rect 1 5 1 1
+  unless on fill #ccccff
+  unless on rect 2 5 1 1
+  unless on fill #9999ff
+  unless on rect 3 5 1 1
+  unless on fill #9999ff
+  unless on rect 4 5 1 1
+  unless on fill #6666cc
+  unless on rect 5 5 1 1
+  unless on fill #000000
+  unless on rect 0 6 1 1
+  unless on fill #000000
+  unless on rect 1 6 1 1
+  unless on fill #ccccff
+  unless on rect 2 6 1 1
+  unless on fill #9999ff
+  unless on rect 3 6 1 1
+  unless on fill #6666cc
+  unless on rect 4 6 1 1
+  unless on fill #000000
+  unless on rect 5 6 1 1
+  unless on fill #000000/0.5
+  unless on rect 6 6 1 1
+  unless on fill #000000/0.25
+  unless on rect 0 7 1 1
+  unless on fill #000000
+  unless on rect 1 7 1 1
+  unless on fill #ccccff
+  unless on rect 2 7 1 1
+  unless on fill #6666cc
+  unless on rect 3 7 1 1
+  unless on fill #000000
+  unless on rect 4 7 1 1
+  unless on fill #000000/0.5
+  unless on rect 5 7 1 1
+  unless on fill #000000/0.25
+  unless on rect 0 8 1 1
+  unless on fill #000000
+  unless on rect 1 8 1 1
+  unless on fill #9999ff
+  unless on rect 2 8 1 1
+  unless on fill #000000
+  unless on rect 3 8 1 1
+  unless on fill #000000/0.5
+  unless on rect 4 8 1 1
+  unless on fill #000000/0.25
+  unless on rect 0 9 1 1
+  unless on fill #000000
+  unless on rect 1 9 1 1
+  unless on fill #000000
+  unless on rect 2 9 1 1
+  unless on fill #000000/0.5
+  unless on rect 3 9 1 1
+  unless on fill #000000/0.25
+  unless on rect 0 10 1 1
+  unless on fill #000000
+  unless on rect 1 10 1 1
+  unless on fill #000000/0.5
+  unless on rect 2 10 1 1
+  unless on fill #000000/0.25
+  when on rect 0 0 1 1
+  when on fill #000000
+  when on rect 1 0 1 1
+  when on fill #000000
+  when on rect 1 1 1 1
+  when on fill #000000
+  when on rect 2 0 1 1
+  when on fill #000000
+  when on rect 2 1 1 1
+  when on fill #ccccff
+  when on rect 2 2 1 1
+  when on fill #000000
+  when on rect 3 0 1 1
+  when on fill #000000
+  when on rect 3 1 1 1
+  when on fill #ccccff
+  when on rect 3 2 1 1
+  when on fill #9999ff
+  when on rect 3 3 1 1
+  when on fill #000000
+  when on rect 4 0 1 1
+  when on fill #000000
+  when on rect 4 1 1 1
+  when on fill #ccccff
+  when on rect 4 2 1 1
+  when on fill #9999ff
+  when on rect 4 3 1 1
+  when on fill #9999ff
+  when on rect 4 4 1 1
+  when on fill #000000
+  when on rect 5 0 1 1
+  when on fill #000000
+  when on rect 5 1 1 1
+  when on fill #ccccff
+  when on rect 5 2 1 1
+  when on fill #9999ff
+  when on rect 5 3 1 1
+  when on fill #9999ff
+  when on rect 5 4 1 1
+  when on fill #6666cc
+  when on rect 5 5 1 1
+  when on fill #000000
+  when on rect 6 0 1 1
+  when on fill #000000
+  when on rect 6 1 1 1
+  when on fill #ccccff
+  when on rect 6 2 1 1
+  when on fill #9999ff
+  when on rect 6 3 1 1
+  when on fill #6666cc
+  when on rect 6 4 1 1
+  when on fill #000000
+  when on rect 6 5 1 1
+  when on fill #000000/0.5
+  when on rect 6 6 1 1
+  when on fill #000000/0.25
+  when on rect 7 0 1 1
+  when on fill #000000
+  when on rect 7 1 1 1
+  when on fill #ccccff
+  when on rect 7 2 1 1
+  when on fill #6666cc
+  when on rect 7 3 1 1
+  when on fill #000000
+  when on rect 7 4 1 1
+  when on fill #000000/0.5
+  when on rect 7 5 1 1
+  when on fill #000000/0.25
+  when on rect 8 0 1 1
+  when on fill #000000
+  when on rect 8 1 1 1
+  when on fill #9999ff
+  when on rect 8 2 1 1
+  when on fill #000000
+  when on rect 8 3 1 1
+  when on fill #000000/0.5
+  when on rect 8 4 1 1
+  when on fill #000000/0.25
+  when on rect 9 0 1 1
+  when on fill #000000
+  when on rect 9 1 1 1
+  when on fill #000000
+  when on rect 9 2 1 1
+  when on fill #000000/0.5
+  when on rect 9 3 1 1
+  when on fill #000000/0.25
+  when on rect 10 0 1 1
+  when on fill #000000
+  when on rect 10 1 1 1
+  when on fill #000000/0.5
+  when on rect 10 2 1 1
+  when on fill #000000/0.25
+end
+
+# The small pop-up (18 px body, 18-px cap); drawn for size small. With
+# $pulldown 1 it is a pull-down: one down arrow instead of the up/down pair
+# (and $popup 0). Measured from font-1 ("Extras…", a pull-down, x94–218,
+# y194–213). The small up/down pair has no 10.2 reference.
+list popup.small
+  rect 0 1 w 18 6
+  fill #000000/0.17
+  rect 0.5 2 w-1 18 5
+  fill #000000/0.015
+  rect 1 0 w-2 18 5
+  fill vertical stops 0.083 #fcfcfc 0.139 #f6f6f6 0.194 #f1f1f1 0.250 #eeeeee 0.306 #ededed 0.361 #ececec 0.417 #ededed 0.472 #e1e1e1 0.528 #e5e5e5 0.583 #e9e9e9 0.639 #ededed 0.694 #f1f1f1 0.750 #f4f4f4 0.806 #f7f7f7 0.861 #fcfcfc 0.917 #ffffff
+  push
+  clip
+  rect 1 3 6 12
+  fill linear 1 0 7 0 stops 0 #000000/0.2 0.25 #000000/0.07 0.5 #000000/0.035 1 #000000/0
+  rect w-19 0 18 18
+  fill vertical stops 0.083 #dde1f4 0.139 #bdd3ef 0.194 #a9c9eb 0.250 #9ac1ea 0.306 #94bdea 0.361 #8ebbeb 0.417 #83b5ec 0.472 #64a8f2 0.528 #6bb0f6 0.583 #7ec1ff 0.639 #8ccdff 0.694 #96d7ff 0.750 #9edfff 0.806 #a9e6ff 0.861 #b1f3ff 0.917 #bbffff
+  rect w-19 0 1 18
+  fill vertical stops 0.083 #c3c9e3 0.139 #9bb9df 0.194 #79a6d6 0.250 #669bd4 0.306 #669bd4 0.361 #5b98dc 0.417 #5498df 0.472 #1778d9 0.528 #2b88e6 0.583 #378fee 0.639 #439ef2 0.694 #5cb0f2 0.750 #6ec3f2 0.806 #78cdf2 0.861 #88e0f2 0.917 #93f2f2
+  rect w-6 0 5 18
+  fill linear w-6 0 w-1 0 stops 0 #0040b0/0 0.5 #0040b0/0.18 0.8 #0040b0/0.3 1 #0040b0/0.6
+  rect w-3 1 1 9
+  fill vertical stops 0 #0020a0/0.8 0.3 #0030b0/0.6 0.6 #0040b0/0.45 1 #0040b0/0.1
+  pop
+  push
+  rect 0 0 w-19 18
+  clip
+  rect 1.5 0.5 w-3 17 4.5
+  stroke vertical stops 0 #808080 0.2 #a0a0a0 0.5 #bdbdbd 0.8 #b0b0b0 0.93 #909090 1 #4e4e4e 1
+  pop
+  push
+  rect w-19 0 19 18
+  clip
+  rect 1.5 0.5 w-3 17 4.5
+  stroke vertical stops 0 #00005c 0.2 #0c1596 0.35 #004db8 0.47 #1166c9 0.6 #2075ce 0.75 #2c7dd4 0.9 #4f7083 1 #404040 1
+  pop
+  path w-14 6 w-7 6 w-10.5 10 close
+  fill fade(ctl.popupArrow, $pulldown)
+  path w-10.5 3 w-8.5 6.5 w-12.5 6.5 close
+  fill fade(ctl.popupArrow, $popup)
+  path w-12.5 10.5 w-8.5 10.5 w-10.5 14 close
+  fill fade(ctl.popupArrow, $popup)
+  text $label 9 12.5 left baseline size=11 color=ctl.buttonText
+  when disabled rect 0 0 w h
+  when disabled fill ctl.disabledVeil
+end
+
+# The search field (Jaguar's Finder toolbar): a white capsule with an inner
+# shadow under its top rim, no outer shadow and no magnifier in 10.2. The
+# focus halo is the separate `focusring` part. Measured from filemanager-2
+# (x487–606, y34–53).
+list searchfield
+  rect 0 0 w h h/2
+  fill ctl.fieldBackground
+  rect 1.5 1.5 w-3 h-3 (h-3)/2
+  stroke vertical stops 0 #000000/0.25 0.5 #000000/0.1 1 #000000/0 1
+  rect 2.5 2.5 w-5 h-5 (h-5)/2
+  stroke vertical stops 0 #000000/0.06 0.5 #000000/0.02 1 #000000/0 1
+  rect 0.5 0.5 w-1 h-1 (h-1)/2
+  stroke vertical stops 0 #6d6d6d 0.2 #8b8b8b 0.4 #a2a2a2 0.6 #aaaaaa 0.8 #cacaca 1 #e3e3e3 1
+  push
+  rect h/2 2 w-h h-4
+  clip
+  text $label h/2 h-6 left baseline size=11 color=ctl.fieldText placeholder=ctl.fieldPlaceholder
+  pop
 end

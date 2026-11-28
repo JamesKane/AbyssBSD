@@ -5,7 +5,7 @@
 - Reference: `shutdownwindow-1`, crop 353,115,94,23
 - Part: `button.default`, state `normal`, size regular, label "Shut Down"
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 345 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `2c37412+dirty`
+- Render: git `5ae40a2+dirty`
 - Size: 94×23
 - Differing pixels: 1.75 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -38,6 +38,6 @@
 
 ## Deviations (deliberate)
 
-- font: Noto Sans substitutes for Lucida Grande (label masked; ink box within 1 px)
-- one frame of the default button's pulse, as captured; the pulse itself (an animation) is AppKit's (Phase 3)
-- cap shading is modelled as a horizontal band plus a thick upper rim; individual cap pixels differ by up to ΔE ~3 (all sampled cap points pass)
+- font: Noto Sans substitutes for Lucida Grande (label masked); ink box within 1 px
+- one frame of the default button's pulse, as captured; the pulse (an animation) is AppKit's (Phase 3)
+- cap shading modelled as a horizontal band plus a thick upper rim; individual cap pixels differ by up to ΔE ~3 (all sampled cap points pass)

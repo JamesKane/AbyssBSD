@@ -5,7 +5,7 @@
 - Reference: `power-1`, crop 444,311,120,23
 - Part: `button`, state `normal`, size regular, label "Screen Effects…"
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 436 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `d5c3163+dirty`
+- Render: git `5ae40a2+dirty`
 - Size: 120×23
 - Differing pixels: 1.11 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -37,6 +37,6 @@
 
 ## Deviations (deliberate)
 
-- font: Noto Sans substitutes for Lucida Grande; label ink 94 px vs 96, rows identical (masked)
-- cap rim anti-aliasing: Jaguar's top-cap rim is ~1.5 px thick; ours is 1 px, up to 0x10 lighter at rows 3-5 (curve only)
+- font: Noto Sans substitutes for Lucida Grande (label masked); ink box 94 px vs 96, rows identical
+- cap rim anti-aliasing: Jaguar's gel rim is ~1.5-2 px thick around the upper curves; ours is a 1-px stroke, up to 0x10 lighter there (curves only, not on the checked scan lines)
 - the 8-px horizontal texture inside Jaguar's button bitmap (±3 levels) is not reproduced; rows use its mean

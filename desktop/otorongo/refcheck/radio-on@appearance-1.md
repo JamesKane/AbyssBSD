@@ -5,7 +5,7 @@
 - Reference: `appearance-1`, crop 247,238,18,17
 - Part: `radio`, state `on`, size regular
 - Method: the part rendered over black and over white (scene recipes), alpha recovered, and composited over a clean background taken from reference column(s) 240 at the same rows (the reference's pinstripe phase), then compared with the crop. (`part` over the reference crop counts translucent pixels twice; see refcheck/parts-controls.md.)
-- Render: git `2c37412+dirty`
+- Render: git `5ae40a2+dirty`
 - Size: 18×17
 - Differing pixels: 3.59 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -38,4 +38,4 @@
 
 ## Deviations (deliberate)
 
-- rim and dot anti-aliasing: Jaguar's selected radio has a ~2 px dark rim around the upper curve and a softer dot edge; ours uses a 1 px gradient stroke and a 2-px-radius dot, so edge pairing on the mid row (rim, dot) and column 9 row 4 differs by 1-3 px. All colour samples pass
+- rim and dot anti-aliasing: Jaguar's selected radio has a ~2 px dark rim around the upper curve and a softer dot edge; ours uses a 1-px gradient stroke and a 2-px-radius dot, so edge pairing on the mid row (rim, dot) differs by 1-3 px. All colour samples pass

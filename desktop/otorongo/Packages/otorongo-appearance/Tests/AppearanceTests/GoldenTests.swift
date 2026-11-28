@@ -10,7 +10,9 @@
 // and Goldens/<group>/<name>.png is the frozen render (the part alone, on a
 // transparent canvas of width × height, filling it).
 //
-// OTO_GOLDEN_UPDATE=1 rewrites the PNGs from the current renders.
+// OTO_GOLDEN_UPDATE=<group> rewrites that group's PNGs from the current
+// renders (OTO_GOLDEN_UPDATE=all for every group). Naming the group keeps a
+// rewrite from clobbering another group's frozen goldens.
 
 import Testing
 import Foundation
@@ -60,7 +62,7 @@ func render(_ g: Golden) throws -> CGImage {
     func partMatchesItsGolden(_ g: Golden) throws {
         let img = try render(g)
         let file = goldensDir.appendingPathComponent(g.group).appendingPathComponent("\(g.name).png")
-        if ProcessInfo.processInfo.environment["OTO_GOLDEN_UPDATE"] != nil {
+        if let want = ProcessInfo.processInfo.environment["OTO_GOLDEN_UPDATE"], want == "all" || want == g.group {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try #require(img.pngData()).write(to: file)
             return

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>colors</key>
+	<dict>
+		<key>ctl.buttonText</key>
+		<string>#000000</string>
+		<key>ctl.buttonTextDisabled</key>
+		<string>#000000/0.5</string>
+		<key>ctl.disabledVeil</key>
+		<string>#ffffff/0.5</string>
+		<key>ctl.fieldBackground</key>
+		<string>#ffffff</string>
+		<key>ctl.fieldBottom</key>
+		<string>#dddddd</string>
+		<key>ctl.fieldInner</key>
+		<string>#f0f0f0</string>
+		<key>ctl.fieldPlaceholder</key>
+		<string>#000000/0.4</string>
+		<key>ctl.fieldShadow</key>
+		<string>#c3c3c3</string>
+		<key>ctl.fieldSide</key>
+		<string>#c3c3c3</string>
+		<key>ctl.fieldText</key>
+		<string>#000000</string>
+		<key>ctl.fieldTop</key>
+		<string>#7c7c7c</string>
+		<key>ctl.focus</key>
+		<string>#7cadd7</string>
+		<key>ctl.popupArrow</key>
+		<string>#000000</string>
+		<key>ctl.tick</key>
+		<string>#808080</string>
+	</dict>
+	<key>parameters</key>
+	<dict>
+		<key>popup</key>
+		<real>1.0</real>
+		<key>pulldown</key>
+		<real>0.0</real>
+	</dict>
+</dict>
+</plist>

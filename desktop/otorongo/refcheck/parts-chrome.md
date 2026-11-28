@@ -9,7 +9,7 @@
   overlay that is *missing* (the reference still shows it). So overlays
   (rule, divider, menu arrow, volume extra) and translucent parts (Dock,
   inactive title bar) are checked as scenes on a neutral canvas
-  (`refcheck/scenes/part-*.plist`).
+  (`refcheck/regions/chrome/part-*.plist`).
 
 **Statuses:** ✅ verified (passes the bar); ⚠️ verified with recorded
 deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
