@@ -91,6 +91,23 @@ public enum Appearance {
         Painter(theme: l.theme, fonts: l.fonts, cg: context, ctx: ctx).run(list)
     }
 
+    /// The hotspot of a cursor part drawn at `size`: the point its list's
+    /// header names (`list cursor.text hotspot w/2 h/2`), in the part's own
+    /// space (origin at the top left, y down, in points). Nil when the theme
+    /// has no such part or the part names no hotspot.
+    public static func hotspot(of name: String, size: CGSize) -> CGPoint? {
+        let l = loaded()
+        guard let list = l.theme.lists[name], let h = list.hotspot,
+              let scratch = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+        let ctx = DrawContext(rect: CGRect(origin: .zero, size: size), state: [], label: "",
+                              placeholder: "", parameters: [:], colors: [:])
+        // Evaluating operands draws nothing; the context is only the Painter's.
+        let p = Painter(theme: l.theme, fonts: l.fonts, cg: scratch, ctx: ctx)
+        return CGPoint(x: p.eval(h.x), y: p.eval(h.y))
+    }
+
     /// The font chain the theme draws `role` text with.
     public static func fonts(_ role: TextRole, bold: Bool = false) -> [Font] {
         loaded().fonts.chain(role, bold: bold)
