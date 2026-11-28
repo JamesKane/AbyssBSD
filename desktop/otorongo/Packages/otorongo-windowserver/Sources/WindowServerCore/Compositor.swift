@@ -744,11 +744,11 @@ package final class Compositor {
         deco.listeners.append(tw_listen(&d.pointee.events.request_mode, { ctx, _ in
             guard let ctx else { return }
             let deco = Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
-            // Always server-side; answered now only if the surface has had
-            // its first commit (§2.98), else by `answerDecoration` then.
-            if deco.decoration.pointee.toplevel.pointee.base.pointee.initialized {
-                _ = wlr_xdg_toplevel_decoration_v1_set_mode(deco.decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
-            }
+            // Answered now only if the surface has had its first commit
+            // (§2.98), else by `answerDecoration` then.
+            guard let c = deco.compositor, deco.decoration.pointee.toplevel.pointee.base.pointee.initialized,
+                  let t = c.toplevels.first(where: { $0.xdg == deco.decoration.pointee.toplevel }) else { return }
+            c.answerDecoration(t)
         }, ctx))
         deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
             guard let ctx else { return }
@@ -799,14 +799,18 @@ package final class Compositor {
     }
 
     /// Who draws `t`'s frame, decided on its first commit and whenever the
-    /// client asks again: the WindowServer if it asked through
-    /// xdg-decoration (always answered server-side) or chose server mode in
-    /// KDE's protocol.
+    /// client asks again: the WindowServer if the client asked for (or left
+    /// to us) server-side frames through xdg-decoration, or chose server
+    /// mode in KDE's protocol. A client that asks for client-side frames
+    /// (an AppKit app, which draws Jaguar's frame itself) gets its way, and
+    /// only the shadow from the WindowServer.
     private func answerDecoration(_ t: Toplevel) {
         var server = false
         if let d = t.xdgDecoration {
-            _ = wlr_xdg_toplevel_decoration_v1_set_mode(d, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
-            server = true
+            let client = d.pointee.requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+            _ = wlr_xdg_toplevel_decoration_v1_set_mode(d, client ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                                                                  : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
+            server = !client
         }
         if kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue) { server = true }
         setDecorated(t, server)

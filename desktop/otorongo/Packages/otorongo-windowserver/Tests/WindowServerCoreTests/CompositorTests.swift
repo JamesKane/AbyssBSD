@@ -167,9 +167,13 @@ extension Wlroots {
         #expect(tc_has_global(c, "org_kde_kwin_server_decoration_manager"))
         let kde = try #require(h.compositor.kdeDecorationManager)
         #expect(kde.pointee.default_mode == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
-        // xdg-decoration: asked for client-side, answered server-side.
-        let (w, t) = try h.window(c, decoration: TC_DECORATION_CLIENT)
+        // xdg-decoration: asked for server-side, answered server-side.
+        let (w, t) = try h.window(c, decoration: TC_DECORATION_SERVER)
         #expect(t.decorated && tc_window_decoration(w) == 2)
+        // Asked for client-side (an AppKit app draws its own Aqua frame):
+        // answered client-side, no server frame, the shadow from geometry.
+        let (cw, own) = try h.window(c, title: "Own frame", decoration: TC_DECORATION_CLIENT)
+        #expect(!own.decorated && own.titleNode == nil && tc_window_decoration(cw) == 1)
         // A client that asks nothing draws its own frame.
         let (_, plain) = try h.window(c, title: "Plain", decoration: TC_DECORATION_DONT_ASK)
         #expect(!plain.decorated && plain.titleNode == nil)
