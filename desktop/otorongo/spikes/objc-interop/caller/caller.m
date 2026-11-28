@@ -45,6 +45,7 @@ int main(void) {
     NSButton *b = [[NSButton alloc] initWithFrame:(CGRect){{10, 10}, {80, 20}}];
     b.target = c;
     b.action = @selector(buttonPressed:);
+    if (w.contentView == nil) return 2;     /* a new window has a content view */
     [w.contentView addSubview:b];
     [b performClick:nil];
     [w makeKeyAndOrderFront:nil];

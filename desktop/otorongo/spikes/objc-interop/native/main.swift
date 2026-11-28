@@ -14,8 +14,15 @@ w.delegate = c
 let b = NSButton(frame: NSRect(x: 10, y: 10, width: 80, height: 20))
 b.target = c
 b.action = Selector("buttonPressed:")       // spelled the same on a Mac
+w.contentView?.addSubview(b)
 b.performClick(nil)
 b.performClick(nil)
+print("subviews:", w.contentView?.subviews.count ?? -1, "button's next responder is the content view:",
+      b.nextResponder === w.contentView)
 print("clicks:", c.clicks, "responds performClose:", w.responds(to: "performClose:"))
+// A target without the action is skipped, as sendAction:to:from: returns NO.
+b.action = Selector("noSuchAction:")
+b.performClick(nil)
+print("clicks after an unknown action:", c.clicks)
 w.perform("performClose:", with: nil as Any?)
 print("visible after performClose:", w.isVisible)
