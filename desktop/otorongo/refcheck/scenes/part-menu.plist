@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>reference</key><string>full</string>
+<key>background</key><string>white</string>
+<key>items</key><array>
+ <dict><key>part</key><string>menu</string><key>rect</key><array><integer>45</integer><integer>22</integer><integer>205</integer><integer>177</integer></array></dict>
+ <dict><key>part</key><string>menu.highlight</string><key>rect</key><array><integer>45</integer><integer>45</integer><integer>205</integer><integer>19</integer></array></dict>
+ <dict><key>part</key><string>menu.submenu</string><key>rect</key><array><integer>45</integer><integer>77</integer><integer>205</integer><integer>19</integer></array></dict>
+</array>
+<key>samples</key><array>
+ <array><integer>234</integer><integer>84</integer></array><array><integer>232</integer><integer>81</integer></array><array><integer>238</integer><integer>84</integer></array>
+ <array><integer>240</integer><integer>48</integer></array><array><integer>240</integer><integer>51</integer></array><array><integer>240</integer><integer>53</integer></array>
+ <array><integer>240</integer><integer>102</integer></array><array><integer>240</integer><integer>104</integer></array><array><integer>240</integer><integer>170</integer></array>
+</array>
+<key>masks</key><array>
+ <array><integer>0</integer><integer>0</integer><integer>1024</integer><integer>45</integer></array>
+ <array><integer>0</integer><integer>45</integer><integer>45</integer><integer>723</integer></array>
+ <array><integer>250</integer><integer>45</integer><integer>774</integer><integer>723</integer></array>
+ <array><integer>0</integer><integer>199</integer><integer>1024</integer><integer>569</integer></array>
+ <array><integer>60</integer><integer>45</integer><integer>165</integer><integer>154</integer></array><array><integer>200</integer><integer>100</integer><integer>40</integer><integer>99</integer></array>
+ <array><integer>45</integer><integer>64</integer><integer>205</integer><integer>13</integer></array>
+</array>
+</dict></plist>

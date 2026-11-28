@@ -97,8 +97,12 @@ public enum Appearance {
 
     private static func loaded() -> Loaded {
         if let l = state.withLock({ $0 }) { return l }
-        guard let dir = bundledTheme(), let t = try? Theme.load(from: dir) else {
-            fatalError("Appearance: the bundled Aqua theme is missing or invalid: \(String(describing: try? Theme.load(from: bundledTheme()!)))")
+        let t: Theme
+        do {
+            guard let dir = bundledTheme() else { fatalError("Appearance: the bundled Aqua theme is missing") }
+            t = try Theme.load(from: dir)
+        } catch {
+            fatalError("Appearance: the bundled Aqua theme is invalid: \(error)")
         }
         let l = Loaded(theme: t, fonts: fontSet(for: t))
         state.withLock { if $0 == nil { $0 = l } }

@@ -11,10 +11,12 @@ private func context(_ w: Int, _ h: Int) -> CGContext {
               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
 }
 
+/// Pixels with any alpha, read straight from the context's memory (BGRA).
 private func ink(_ c: CGContext) -> Int {
-    let img = c.makeImage()!
+    c.flush()
+    let p = c.data!.assumingMemoryBound(to: UInt8.self)
     var n = 0
-    for y in 0..<img.height { for x in 0..<img.width where img.pixel(x: x, y: y).a > 0 { n += 1 } }
+    for y in 0..<c.height { for x in 0..<c.width where p[y * c.bytesPerRow + x * 4 + 3] > 0 { n += 1 } }
     return n
 }
 
@@ -64,19 +66,25 @@ private func ink(_ c: CGContext) -> Int {
 
 @Suite struct PartTests {
     @Test func everyPartDraws() throws {
-        let c = context(120, 40)
+        // A small canvas: blurs (icon shadows) cost in proportion to it.
+        let c = context(64, 28)
         var blank: [String] = []
         for name in Appearance.partNames() {
-            c.clear(CGRect(x: 0, y: 0, width: 120, height: 40))
+            c.clear(CGRect(x: 0, y: 0, width: 64, height: 28))
             try Appearance.drawPart(name, state: PartState(label: "Label", parameters: ["r": 10, "value": 0.5],
-                                                           colors: ["color": CGColor.black, "base": CGColor.black]), in: CGRect(x: 10, y: 5, width: 100, height: 30), context: c)
+                                                           colors: ["color": CGColor.black, "base": CGColor.black]), in: CGRect(x: 2, y: 2, width: 60, height: 24), context: c)
             if ink(c) == 0 { blank.append(name) }
         }
         // A few lists are meant to draw nothing in their normal state (a
         // highlight, a focus ring); everything else must leave ink.
         // Lists that draw nothing in their normal state: highlights, a dim, a
         // check that is off, and text-only parts (the clock shows a time).
-        let allowed: Set = ["menu.check", "menu.submenu", "menubar.clock", "sheet.dim", "segmented.segment", "window.shape"]
+        // menu.frame and menu.separator are empty on purpose: Jaguar's menus
+        // have no frame line, and a separator is plain paper (refcheck/
+        // parts-chrome.md). window.inactive likewise: an inactive title bar
+        // is the active profile at 75 % opacity, drawn by the caller.
+        let allowed: Set = ["menu.check", "menu.submenu", "menubar.clock", "sheet.dim", "segmented.segment", "window.shape",
+                            "menu.frame", "menu.separator", "window.inactive"]
         #expect(Set(blank).subtracting(allowed).isEmpty, "blank parts: \(blank.sorted())")
     }
 

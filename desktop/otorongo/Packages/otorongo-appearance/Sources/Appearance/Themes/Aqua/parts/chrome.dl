@@ -2,161 +2,318 @@
 #
 # Coordinates are the widget's own (0 0 its top-left, y down). See
 # DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
-# relicensed BSD-2-Clause by the owner; every list is re-verified against the
-# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+# relicensed BSD-2-Clause by the owner, and redrawn from the Mac OS X 10.2
+# references (docs/REFERENCE-SCREENS.md; measurements in
+# refcheck/metrics-chrome.md). Row profiles below are read pixel by pixel
+# from the references and written as data: they are measurements, not traced
+# artwork.
 
-# theme.ini's [chrome] and chrome metrics; these lists are how each part looks.
-# The same lists draw the toolkit's own windows and the frames undertow puts
-# around foreign ones.
-# The frame's shape: everything below — body, title bar, gadgets, title — is
-# drawn inside it, and the border follows it.
+# The frame's shape: a standard window's top corners are rounded with a
+# 6 px radius (menu-1, aboutgui, filemanager-2); the bottom is square.
 list window.shape
-  rect 0 0 w h @windowCornerRadius top
+  rect 0 0 w h @chrome.cornerRadius top
 end
 
-# The frame's body and title bar (inside window.shape).
-#
-# The pinstripe's first hairline is stroked together with the title bar's
-# outline: the gradient was filled with fill_preserve, so the bar's rectangle
-# was still the path (HANDOFF §2.67). `and` below keeps that look.
-list window
+# A standard window's title bar, 23 px: the 1 px top edge (drawn by
+# window.frame), 21 rows of pinstriped gradient (white at rows 2, 6, 10, 14,
+# 18 counting from the top), and the #7f7f7f line under it (row 22).
+# Measured along menu-1 x=200 and x=400, aboutgui, filemanager-2 (identical).
+# The three pixels nearest each side are lighter: a white sheen whose
+# alpha falls from 0.95/0.67/0.30 at the top to 0.40/0.25/0.11 at the foot.
+# The top edge (window.frame's) is drawn here too.
+# An inactive window's title bar is the same profile at 75 % opacity, so
+# what is behind shows through (full: the Mail window, #cddae9 over the
+# #3769a4 desktop on row 1). The top edge is 25 % black (#c0c0c0 over white).
+list window.titlebar
+  push
+  rect 0 0 w h @chrome.cornerRadius top
+  clip
+  rect 0 1 w 1
+  unless inactive fill #ffffff
+  when inactive fill #ffffff/0.75
+  rect 0 2 w 1
+  unless inactive fill #ffffff
+  when inactive fill #ffffff/0.75
+  rect 0 3 w 1
+  unless inactive fill #f1f1f1
+  when inactive fill #f1f1f1/0.75
+  rect 0 4 w 1
+  unless inactive fill #eaeaea
+  when inactive fill #eaeaea/0.75
+  rect 0 5 w 1
+  unless inactive fill #f1f1f1
+  when inactive fill #f1f1f1/0.75
+  rect 0 6 w 1
+  unless inactive fill #fefefe
+  when inactive fill #fefefe/0.75
+  rect 0 7 w 1
+  unless inactive fill #f0f0f0
+  when inactive fill #f0f0f0/0.75
+  rect 0 8 w 1
+  unless inactive fill #e9e9e9
+  when inactive fill #e9e9e9/0.75
+  rect 0 9 w 1
+  unless inactive fill #efefef
+  when inactive fill #efefef/0.75
+  rect 0 10 w 1
+  unless inactive fill #fdfdfd
+  when inactive fill #fdfdfd/0.75
+  rect 0 11 w 1
+  unless inactive fill #eeeeee
+  when inactive fill #eeeeee/0.75
+  rect 0 12 w 1
+  unless inactive fill #e6e6e6
+  when inactive fill #e6e6e6/0.75
+  rect 0 13 w 1
+  unless inactive fill #ececec
+  when inactive fill #ececec/0.75
+  rect 0 14 w 1
+  unless inactive fill #f8f8f8
+  when inactive fill #f8f8f8/0.75
+  rect 0 15 w 1
+  unless inactive fill #e8e8e8
+  when inactive fill #e8e8e8/0.75
+  rect 0 16 w 1
+  unless inactive fill #e0e0e0
+  when inactive fill #e0e0e0/0.75
+  rect 0 17 w 1
+  unless inactive fill #e4e4e4
+  when inactive fill #e4e4e4/0.75
+  rect 0 18 w 1
+  unless inactive fill #efefef
+  when inactive fill #efefef/0.75
+  rect 0 19 w 1
+  unless inactive fill #e1e1e1
+  when inactive fill #e1e1e1/0.75
+  rect 0 20 w 1
+  unless inactive fill #d9d9d9
+  when inactive fill #d9d9d9/0.75
+  rect 0 21 w 1
+  unless inactive fill #dedede
+  when inactive fill #dedede/0.75
+  rect 0 1 1 21
+  fill vertical stops 0 #ffffff/0.95 1 #ffffff/0.4
+  rect 1 1 1 21
+  fill vertical stops 0 #ffffff/0.67 1 #ffffff/0.25
+  rect 2 1 1 21
+  fill vertical stops 0 #ffffff/0.3 1 #ffffff/0.11
+  rect w-1 1 1 21
+  fill vertical stops 0 #ffffff/0.95 1 #ffffff/0.4
+  rect w-2 1 1 21
+  fill vertical stops 0 #ffffff/0.67 1 #ffffff/0.25
+  rect w-3 1 1 21
+  fill vertical stops 0 #ffffff/0.3 1 #ffffff/0.11
+  pop
+  rect 0 22 w 1
+  unless inactive fill chrome.titleLine
+  when inactive fill chrome.titleLineInactive
+  path arc 5 5.2 4.6 pi*1.06 pi*1.5  w-5 0.5  arc w-5 5.2 4.6 pi*1.5 pi*1.94
+  stroke chrome.topEdge 1
+end
+
+# Close (red).
+# The rect is the light's 15×15 box (the window's x 8 and y 3 for the
+# close button; centres 22 px apart: menu-1, filemanager-2). The drop is
+# 13 px across, a dark rim, a body that brightens towards the bottom, a white
+# gloss at the top, and a soft shadow under it.
+list gadget.close
+  circle w/2 h/2 6.5
+  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  when disabled,inactive shadow #000000/0.25 0 2 2.5
+  push
+  circle w/2 h/2 6.5
+  clip
+  unless disabled,inactive fill vertical stops 0 chrome.close.top 0.35 chrome.close.mid 0.6 chrome.close.low 0.85 chrome.close.bottom 1 chrome.close.base
+  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
+  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.close.edge
+  ellipse w/2-4.5 2 9 3.4
+  unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
+  when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
+  circle w/2 h/2 6
+  unless disabled,inactive stroke chrome.close.rim 1
+  when disabled,inactive stroke chrome.lightOff.rim 1
+  pop
+  circle w/2 h/2 6.5
+  unless disabled,inactive stroke chrome.close.outer 0.6
+end
+
+# Minimise (amber).
+# The rect is the light's 15×15 box (the window's x 8 and y 3 for the
+# close button; centres 22 px apart: menu-1, filemanager-2). The drop is
+# 13 px across, a dark rim, a body that brightens towards the bottom, a white
+# gloss at the top, and a soft shadow under it.
+list gadget.minimize
+  circle w/2 h/2 6.5
+  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  when disabled,inactive shadow #000000/0.25 0 2 2.5
+  push
+  circle w/2 h/2 6.5
+  clip
+  unless disabled,inactive fill vertical stops 0 chrome.minimize.top 0.35 chrome.minimize.mid 0.6 chrome.minimize.low 0.85 chrome.minimize.bottom 1 chrome.minimize.base
+  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
+  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.minimize.edge
+  ellipse w/2-4.5 2 9 3.4
+  unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
+  when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
+  circle w/2 h/2 6
+  unless disabled,inactive stroke chrome.minimize.rim 1
+  when disabled,inactive stroke chrome.lightOff.rim 1
+  pop
+  circle w/2 h/2 6.5
+  unless disabled,inactive stroke chrome.minimize.outer 0.6
+end
+
+# Zoom (green). `disabled`: the grey, hollow drop of a window that cannot zoom (menu-1).
+# The rect is the light's 15×15 box (the window's x 8 and y 3 for the
+# close button; centres 22 px apart: menu-1, filemanager-2). The drop is
+# 13 px across, a dark rim, a body that brightens towards the bottom, a white
+# gloss at the top, and a soft shadow under it.
+list gadget.zoom
+  circle w/2 h/2 6.5
+  unless disabled,inactive shadow #000000/0.55 0 2 2.5
+  when disabled,inactive shadow #000000/0.25 0 2 2.5
+  push
+  circle w/2 h/2 6.5
+  clip
+  unless disabled,inactive fill vertical stops 0 chrome.zoom.top 0.35 chrome.zoom.mid 0.6 chrome.zoom.low 0.85 chrome.zoom.bottom 1 chrome.zoom.base
+  when disabled,inactive fill vertical stops 0 chrome.lightOff.top 0.5 chrome.lightOff.mid 0.85 chrome.lightOff.bottom 1 chrome.lightOff.base
+  unless disabled,inactive fill radial w/2 h/2+1.5 0 w/2 h/2+1.5 7.4 stops 0 #000000/0 0.45 #000000/0 1 chrome.zoom.edge
+  ellipse w/2-4.5 2 9 3.4
+  unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
+  when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
+  circle w/2 h/2 6
+  unless disabled,inactive stroke chrome.zoom.rim 1
+  when disabled,inactive stroke chrome.lightOff.rim 1
+  pop
+  circle w/2 h/2 6.5
+  unless disabled,inactive stroke chrome.zoom.outer 0.6
+end
+
+# The toolbar toggle at the title bar's right: a 20×10 white gel capsule
+# (menu-1 x580–599, y6–15), dark rim, a bright top band, a darker middle and
+# a white foot, with a 1 px shadow under it.
+list gadget.pill
+  rect 0 0 w h 4
+  shadow #000000/0.45 0 1 1
+  fill vertical stops 0.15 chrome.pill.top 0.25 chrome.pill.top2 0.35 chrome.pill.mid 0.45 chrome.pill.dark 0.55 chrome.pill.mid2 0.65 chrome.pill.low 0.75 #ffffff 1 #ffffff
+  rect 0.5 0.5 w-1 h-1 3.5
+  stroke vertical stops 0 chrome.pill.rim 0.5 chrome.pill.rimSide 1 chrome.pill.rimFoot 1
+end
+
+# The body pinstripe of a standard window: a 4 px wave #ffffff #eeeeee
+# #e6e6e6 #eeeeee, white on rows 1, 5, 9 … of the rect (the window's own rows,
+# counted from its top: menu-1, aboutgui).
+list pinstripe
   rect 0 0 w h
-  fill contentBackground
-  rect 0 0 w @titleBarHeight
-  fill vertical stops 0 titleBarTop 1 titleBarBottom
-  and path 0 1.5 w 1.5
-  stroke titleBarPinstripe 1
-  rect 0 0 w @titleBarHeight
-  rules across 5.5 4 titleBarPinstripe 1
-  path 0 0.5 w 0.5
-  stroke titleBarHighlight 1
-  path 0 @titleBarHeight-0.5 w @titleBarHeight-0.5
-  stroke separator 1
+  fill chrome.stripe.base
+  rules across 1.5 4 chrome.stripe.light 1
+  rules across 3.5 4 chrome.stripe.dark 1
 end
 
-# The title, centred on $x in the title bar (the layout says where); active is
-# the frontmost window. `.bold` when [chrome] titleWeight = bold.
+# The toolbar band and menu bar pinstripe: #ffffff #fafafa #e9e9e9 #fafafa,
+# white on rows 1, 5, 9 … of the rect (menu-1 toolbar y23–77).
+list pinstripe.band
+  rect 0 0 w h
+  fill chrome.band.base
+  rules across 1.5 4 chrome.band.light 1
+  rules across 3.5 4 chrome.band.dark 1
+end
+
+# Inside a tab pane: #ffffff #f1f1f1 #eaeaea #f1f1f1 (power-1).
+list pinstripe.tab
+  rect 0 0 w h
+  fill chrome.tabStripe.base
+  rules across 1.5 4 chrome.tabStripe.light 1
+  rules across 3.5 4 chrome.tabStripe.dark 1
+end
+
+# A standard window: body pinstripe and title bar. Window.frame and the
+# gadgets are drawn over it.
+list window
+  rect 0 0 w h @chrome.cornerRadius top
+  clip
+  rect 0 0 w h
+  fill chrome.stripe.base
+  rules across 1.5 4 chrome.stripe.light 1
+  rules across 3.5 4 chrome.stripe.dark 1
+end
+
+# The title, centred on $x in the title bar (11 px down: the text's middle).
 list window.title
-  text $label $x h/2 center size=@chrome.titleSize role=chrome color=titleText
+  text $label $x 11 center size=@chrome.titleSize role=chrome color=titleText
 end
 
 list window.title.bold
-  text $label $x h/2 center bold size=@chrome.titleSize role=chrome color=titleText
+  text $label $x 11 center bold size=@chrome.titleSize role=chrome color=titleText
 end
 
-# The border, drawn last, over everything.
+# The top edge: a 1 px #c0c0c0 line along the rounded top (menu-1 row 0 and
+# the corner pixels x16 y1, x15 y2, x14 y3). Below the corners the sides have
+# no line: what looks like one is the window shadow (the compositor's).
 list window.frame
-  rect 0 0 w h @windowCornerRadius top
-  stroke windowBorder 1
+  path arc 5 5.2 4.6 pi*1.06 pi*1.5  w-5 0.5  arc w-5 5.2 4.6 pi*1.5 pi*1.94
+  stroke chrome.topEdge 1
 end
 
-# An inactive window's frame is lighter on 10.2: one wash over the title bar.
+# An inactive window's title bar is drawn by window.titlebar `inactive`.
 list window.inactive
-  rect 0 0 w @titleBarHeight
-  fill inactiveFrameWash
+  rect 0 0 w 0
+  fill #000000/0
 end
 
-# The traffic lights: glassy water drops. The rect is the drop's bounding
-# square, $r its radius; active is the window being frontmost (the frame is
-# drawn lit, and washed when it is not).
-list gadget.close
-  circle $r $r $r
-  when active fill linear 0 0 0 h stops 0 shift(close, 0.3) 0.5 close 1 shift(close, -0.12)
-  unless active fill linear 0 0 0 h stops 0 shift(trafficInactive, 0.3) 0.5 trafficInactive 1 shift(trafficInactive, -0.12)
-  stroke trafficRim 0.75
-  push
-  circle $r $r $r-0.5
-  clip
-  circle $r $r-$r*0.18 $r*0.78
-  fill radial $r $r-$r*0.45 0 $r $r-$r*0.35 $r*0.95 stops 0 #ffffff/0.85 0.6 #ffffff/0.25 1 #ffffff/0
-  pop
-  circle $r-$r*0.28 $r-$r*0.42 $r*0.16
-  fill #ffffff/0.95
+# A utility window's (panel's) title bar: 16 px of the *body* pinstripe
+# (white on rows 2, 6, 10, 14), the #c0c0c0 top edge, and a #737373 line
+# under it (font-1: x=100, y0–16).
+list window.titlebar.utility
+  rect 0 0 w 17
+  fill chrome.stripe.base
+  rules across 2.5 4 chrome.stripe.light 1
+  rules across 4.5 4 chrome.stripe.dark 1
+  path 0 0.5 w 0.5
+  stroke chrome.topEdge 1
+  path 0 16.5 w 16.5
+  stroke chrome.utilityLine 1
 end
 
-list gadget.minimize
-  circle $r $r $r
-  when active fill linear 0 0 0 h stops 0 shift(minimize, 0.3) 0.5 minimize 1 shift(minimize, -0.12)
-  unless active fill linear 0 0 0 h stops 0 shift(trafficInactive, 0.3) 0.5 trafficInactive 1 shift(trafficInactive, -0.12)
-  stroke trafficRim 0.75
-  push
-  circle $r $r $r-0.5
-  clip
-  circle $r $r-$r*0.18 $r*0.78
-  fill radial $r $r-$r*0.45 0 $r $r-$r*0.35 $r*0.95 stops 0 #ffffff/0.85 0.6 #ffffff/0.25 1 #ffffff/0
-  pop
-  circle $r-$r*0.28 $r-$r*0.42 $r*0.16
-  fill #ffffff/0.95
-end
-
-list gadget.zoom
-  circle $r $r $r
-  when active fill linear 0 0 0 h stops 0 shift(zoom, 0.3) 0.5 zoom 1 shift(zoom, -0.12)
-  unless active fill linear 0 0 0 h stops 0 shift(trafficInactive, 0.3) 0.5 trafficInactive 1 shift(trafficInactive, -0.12)
-  stroke trafficRim 0.75
-  push
-  circle $r $r $r-0.5
-  clip
-  circle $r $r-$r*0.18 $r*0.78
-  fill radial $r $r-$r*0.45 0 $r $r-$r*0.35 $r*0.95 stops 0 #ffffff/0.85 0.6 #ffffff/0.25 1 #ffffff/0
-  pop
-  circle $r-$r*0.28 $r-$r*0.42 $r*0.16
-  fill #ffffff/0.95
-end
-
-# Send to back. Jaguar has none — this is the Aqua look for a theme (or a
-# person) that asks for one in [chrome]: a graphite drop bearing two
-# overlapping frames, the back one hollow.
-
-# The toolbar toggle at the title bar's right (the toolkit's own windows).
-list gadget.pill
-  rect 0 0 w h h/2
-  stroke #000000/0.3 1
-end
-
-# Hairlines every 4 px, from 1.5 down (title bar, menu bar, toasts). $color.
-list pinstripe
-  rect 0 0 w h
-  rules across 1.5 4 $color 1
-end
-
-# System Preferences' toolbar: its band, the separator along its foot, and the
-# dotted divider after Show All ($x its position).
-#
-# The band's rectangle is stroked in the separator's colour along with the
-# separator line, and so is outlined: the gradient was filled with
-# fill_preserve and the line added to the kept path (HANDOFF §2.67).
+# System Preferences' toolbar band: the band pinstripe with a #a3a3a3 line
+# along its foot (menu-1 y23–78).
 list prefs.toolbar
-  rect 0 0 w h
-  fill vertical stops 0 prefsToolbarTop 1 prefsToolbarBottom
-  and path 0 h-0.5 w h-0.5
-  stroke separator 1
+  rect 0 0 w h-1
+  fill chrome.band.base
+  rules across 1.5 4 chrome.band.light 1
+  rules across 3.5 4 chrome.band.dark 1
+  path 0 h-0.5 w h-0.5
+  stroke chrome.toolbarLine 1
 end
 
+# The dotted divider after Show All: 1 px #808080 dots every 3 px, from
+# the band's row 3 to row 51 (menu-1 x85, y26–74). $x is the dots' column.
 list prefs.toolbar.divider
-  path $x 10 $x h-10
-  stroke toolbarSeparator 1 dash=1,2
+  path $x+0.5 3 $x+0.5 52
+  stroke chrome.toolbarDots 1 dash=1,2
 end
 
+# A sheet: the panel that hangs from the title bar. No gallery reference
+# (REFERENCE-SCREENS §5): composed from verified parts, the body pinstripe
+# and the window's shadow tone; the window body under it dims ($progress).
 list sheet
-  rect 0 2 w h 8 bottom
-  fill sheetShadow
-  rect 0 0 w h 8 bottom
-  fill sheetBackground
-  stroke windowBorder 1
+  rect 0 0 w h
+  fill chrome.stripe.base
+  rules across 1.5 4 chrome.stripe.light 1
+  rules across 3.5 4 chrome.stripe.dark 1
+  path 0.5 0 0.5 h-0.5 w-0.5 h-0.5 w-0.5 0
+  stroke chrome.sheetEdge 1
 end
 
-# A sheet. The window body under the title bar dims as it comes out
-# ($progress 0…1); the panel hangs from the title bar with a soft shadow.
 list sheet.dim
   rect 0 0 w h
   fill fade(sheetDim, $progress)
 end
 
-# A horizontal rule between groups; the rect is its run, one line high. (Held
-# back in P11.5: Sharing's folder icon leaked its path, and this stroke
-# outlined it. The icons are data since P11.8 and leak nothing.)
+# A horizontal separator between groups: one 1 px #b3b3b3 line over the
+# pinstripe, nothing under it (menu-1 y175, x29–593: 15 px in from each
+# side of the window, between Personal and Hardware).
 list rule
-  path 0 0.5 w 0.5
-  stroke separator 1
+  rect 0 0 w 1
+  fill chrome.rule
 end

@@ -1,0 +1,86 @@
+# Metrics: window chrome, menus and the shell (group G1)
+
+- Date: 2026-11-28
+- Read with `tools/survey/refpx.py` from the Guidebook Gallery 10.2 images
+  (1×, Aqua Blue). Image coordinates; "rel" means relative to the part's
+  rect. Each figure gives the reference and the line it was read along.
+- These are measurements, written into draw lists as data (row profiles,
+  sizes, colours), not traced artwork.
+
+## Standard window
+
+| Figure | Value | Read at |
+|---|---|---|
+| Window body | x14–608 (595 px) in `menu-1`; the shadow is outside | `menu-1` rows 11, 200 |
+| Title bar | 23 rows: row 0 the top edge, rows 1–21 the profile, row 22 a `#7f7f7f` line | `menu-1` x=200 and x=400, `aboutgui` x=150, `filemanager-2` x=300 (identical) |
+| Title bar profile, rows 1–21 | `ff ff f1 ea f1 fe f0 e9 ef fd ee e6 ec f8 e8 e0 e4 ef e1 d9 de` (grey) | `menu-1` x=200 |
+| Top edge | `#c0c0c0` over white: 25 % black (it darkens what is behind an inactive window) | `menu-1` row 0, `full` row 76 |
+| Top corners | an antialiased ring of about 4.5 px radius: x16 y1, x15 y2, x14 y3, the edge from x19 on row 0 | `menu-1` rows 0–6 |
+| Side sheen | 3 px each side, white α 0.95/0.67/0.30 at the top down to 0.40/0.25/0.11 at the foot | `menu-1` rows 1–21, x14–16 and x606–608 (symmetric) |
+| Inactive title bar | the same profile at 75 % opacity (`#cddae9` over `#3769a4` on row 1); the line under it stays opaque `#7f7f7f` | `full` x=400 and x=600, y76–98 |
+| Body pinstripe | `#ffffff #eeeeee #e6e6e6 #eeeeee`, white on window rows ≡ 1 (mod 4) | `menu-1` x15 y80–470, `aboutgui` x20 y23–336 (the window's last row is `#eeeeee`) |
+| Title text | Lucida Grande 13 regular, black, centred; ink rows 6–17 (cap top 6) | `menu-1` "System Preferences", x237–355 |
+| Group separator (rule) | 1 px `#b3b3b3`, 15 px in from each side | `menu-1` y175, x29–593 |
+| Window shadow | sides: 14 px, `#9f9f9f` next to the window ramping to `#fdfdfd`; foot: 23 px, `#515151` → `#fefefe`; none above | `menu-1` row 200 (x0–13, x609–622), column 300 (y473–495) |
+
+## Traffic lights (standard window)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Drop | 13 px across (x23–35), with 1 px of antialiasing each side; rows 4–16; centre (29.5, 10.5) | `filemanager-2` |
+| Box | 15 × 15 from window x 8, y 3 | `menu-1`, `filemanager-2` |
+| Spacing | centres 22 px apart (x29, x51, x73 in image space) | `menu-1` row 11 |
+| Rim | near black at the top (`#090909`), dark and tinted at the sides (close `#6b0707`) | `filemanager-2` column 29 |
+| Body, centre column | close: `c4554a d0574b e47264 f8877c fe9b8e ffa89c ffb8ab fdbcaf` (rows 8–15); minimise: `e1a034 … fdfd95`; zoom: `6fae3a … d8fd9b` | `filemanager-2` x29, x51, x73 |
+| Gloss | rows 5–7, near white (`f3e6e6` on close) | same |
+| Shadow | a soft dark arc under the drop, rows 16–20 (`#424242` on row 17) | same |
+| Disabled (grey) | a `#929292` rim, a pale body | `menu-1` x=73 |
+| Toolbar pill | 20 × 10 (x580–599, y6–15); rim `#555555` on top, `#8d8d8d` at the sides, `#3c3c3c` below; body rows `f7 f4 d9 cb df f9 ff ff`; 1 px shadow under | `menu-1` |
+
+## Utility window (panel)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Title bar | 16 px of the body pinstripe (white on rows 2, 6, 10, 14), a `#c0c0c0` top edge, a `#737373` line at row 16 | `font-1` x=100 |
+| Frame | square corners; a `#c0c0c0` 1 px line outside the body at the sides (x5, x306); a lighter, 5 px shadow | `font-1` rows 8 and 30 |
+| Lights | about 11 px across, 18 px apart | `font-1` row 8 (SURVEY-NOTES) |
+
+## Toolbar (System Preferences)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Band | y23–77 (55 rows) of the band pinstripe `#ffffff #fafafa #e9e9e9 #fafafa`, white on rel rows ≡ 1 | `menu-1`, 368 pure columns (e.g. x142–150) |
+| Foot line | `#a3a3a3` at y78 | `menu-1` |
+| Divider after Show All | 1 px `#808080` dots every 3 px, rows 26–74 (rel 3–51), x85 | `menu-1` column 85 |
+| Tab-pane pinstripe | `#ffffff #f1f1f1 #eaeaea #f1f1f1` | `power-1` x400 y160–195 |
+
+## Menu bar and menus
+
+| Figure | Value | Read at |
+|---|---|---|
+| Menu bar | 22 px: rows 0–19 the band pinstripe with white on rows 2, 6, 10, 14, 18 (row 0 `#e9e9e9`, row 1 white too), row 20 `#d4d4d4`, row 21 `#757575` | `empty` x=500, `full` x=900 |
+| Screen corners | black, about 4 px radius, top left and top right | `empty` x0–4, x1019–1023 |
+| Selected title | the blue pinstripe `#285cb7 #346cbe #3973c1 #336abd` (light on rows 2, 6, …), row 20 `#2557b4`, row 21 `#113383` | `full` "Address Book" x45–162 |
+| Menu | x45–249 (205 wide for this menu), y22–198; square corners; no frame line | `full` |
+| Menu paper | the band pinstripe at about 95 % opacity, white on rel rows ≡ 0; tinted by what is under it (`#f4f6f9` over the blue desktop) | `full` x=240 y22–198 |
+| Items | 19 px; 4 px above the first and below the last; text cap top at item+3, baseline at item+13 | `full` ink rows of each item |
+| Separator | 12 px of plain paper (no line) | `full` (Preferences… → Services; Show All → Quit) |
+| Highlighted item | full width; `#346cbe` with `#3973c1` on rel rows 2, 6, 10, 14 and `#2c61b9` on rows 4, 8, 12, 16 | `full` y45–63 |
+| Submenu arrow | `#59595a` triangle, item rows 3–12, x from w−19 to a tip at w−10.5 | `full` x231–238, y80–89 |
+| Menu shadow | to the right and below: `#999999` just under the menu, ramping out | `full` column 240 y199– |
+
+## Menu extras
+
+| Figure | Value | Read at |
+|---|---|---|
+| Volume | a 22 × 18 box at x888, y2; a `#303030` speaker (a 7 × 4 body at rel x2–8, y7–10, the cone to rel x9, y3–14); three `#1e1e1e`–`#272727` waves, centred (8, 9) with radii about 4.5, 7.5 and 10.5 | `empty` x887–909, y2–19 |
+
+## Dock (10.2)
+
+| Figure | Value | Read at |
+|---|---|---|
+| Shelf | x75–948, top at y693, running off the bottom; square corners | `empty` |
+| Body | white at 40 % over the desktop (`#7488b2` over `#183b7f`, `#85a4c9` over `#3366a5`) | `empty` column 78, row 740 |
+| Edge | 15 % black outline top, left and right (`#15316c` over `#183b7f`); the first row and the side columns are 50 % white (`#8c9cc0`) | `empty` rows 693, 694; columns 75–76, 947–948 |
+| Separator | `#275288` 1 px between two `#98b1cf` columns | `empty` x799–801 |
+| Running mark | a black triangle, 9 wide and 5 tall, under the icon | `empty` x108–116, y762–766 |
