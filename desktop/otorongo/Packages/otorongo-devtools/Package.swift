@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .executable(name: "otorongo-refcheck", targets: ["refcheck"]),
         .executable(name: "svg2dl", targets: ["svg2dl"]),
+        .executable(name: "otorongo-bundle", targets: ["otorongo-bundle"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -30,7 +31,11 @@ let package = Package(
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ]),
         .executableTarget(name: "svg2dl", dependencies: ["SVGImport"]),
+        // Application bundles from SwiftPM products (PHASE3 P3.8).
+        .target(name: "BundleCore"),
+        .executableTarget(name: "otorongo-bundle", dependencies: ["BundleCore"]),
         .testTarget(name: "SVGImportTests", dependencies: ["SVGImport"]),
+        .testTarget(name: "BundleTests", dependencies: ["BundleCore"]),
         .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
