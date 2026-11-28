@@ -12,9 +12,37 @@
 import Foundation
 @_spi(Otorongo) import CoreGraphics
 
+/// A part's state as a recipe or the command line writes it: state names
+/// (`default`, `pressed`), plus `label=Text` and `name=number` parameters
+/// (`r=7`, `value=0.4`).
+public struct PartSpec: Equatable, Sendable {
+    public var states: Set<String>
+    public var label: String
+    public var parameters: [String: Double]
+
+    public init(states: Set<String> = [], label: String = "", parameters: [String: Double] = [:]) {
+        self.states = states; self.label = label; self.parameters = parameters
+    }
+
+    /// From words as written. A `name=value` whose value is not a finite
+    /// number is refused, not taken for a state.
+    public init(_ words: some Sequence<String>) throws(RefCheckError) {
+        self.init()
+        for w in words {
+            if w.hasPrefix("label=") { label = String(w.dropFirst(6)); continue }
+            guard let eq = w.firstIndex(of: "=") else { states.insert(w); continue }
+            let k = String(w[..<eq]), v = w[w.index(after: eq)...]
+            guard !k.isEmpty, let d = Double(v), d.isFinite else {
+                throw .usage("state \(w): a parameter wants name=number")
+            }
+            parameters[k] = d
+        }
+    }
+}
+
 /// Draws one Aqua part. `rect` is in the context's (y-up) user space.
 public protocol PartRendering {
-    func draw(part: String, state: Set<String>, size: String, in rect: CGRect, context: CGContext) throws
+    func draw(part: String, spec: PartSpec, size: String, in rect: CGRect, context: CGContext) throws
     func partNames() -> [String]
 }
 
@@ -45,12 +73,12 @@ public enum Render {
 
     /// Render `part` at the size of `crop`, over `background` (normally the
     /// reference crop itself, so that only the part's own pixels are judged).
-    public static func part(_ name: String, state: Set<String>, size: String, width: Int, height: Int,
+    public static func part(_ name: String, spec: PartSpec, size: String, width: Int, height: Int,
                             background: Raster?, renderer: PartRendering) throws -> Raster {
         guard let c = context(width: width, height: height, background: background) else {
             throw RefCheckError.badImage("context \(width)×\(height)")
         }
-        try renderer.draw(part: name, state: state, size: size,
+        try renderer.draw(part: name, spec: spec, size: size,
                           in: CGRect(x: 0, y: 0, width: width, height: height), context: c)
         return Raster(c.makeImage()!)
     }
@@ -74,10 +102,13 @@ public enum Render {
 ///     samples     Array    optional colour samples: [x, y] or [x, y, "gradient"]
 ///     rows, columns  [Int] optional scan lines
 ///     masks       Array    optional [x, y, w, h] rectangles (text with a substitute font)
+///     accepted    Array    optional { rect: [x, y, w, h], record: String, because: String }
+///
+/// A key of the wrong type is refused, never read as absent.
 public struct SceneRecipe: Equatable, Sendable {
     public enum Background: Equatable, Sendable { case white, clear, color(RGB), reference }
     public enum Item: Equatable, Sendable {
-        case part(name: String, state: Set<String>, size: String, rect: PixelRect)
+        case part(name: String, state: PartSpec, size: String, rect: PixelRect)
         case text(String, role: String, size: Double, baselineX: Int, baselineY: Int, color: RGB)
     }
 
@@ -88,75 +119,101 @@ public struct SceneRecipe: Equatable, Sendable {
     public var items: [Item]
     public var request: CompareRequest
 
-    public static func == (l: SceneRecipe, r: SceneRecipe) -> Bool {
-        l.reference == r.reference && l.width == r.width && l.height == r.height && l.background == r.background
-            && l.items == r.items && l.request.masks == r.request.masks && l.request.samples == r.request.samples
-            && l.request.scanLines == r.request.scanLines
-    }
-
-    public init(plist data: Data) throws {
-        guard let d = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-            throw RefCheckError.recipe("not a dictionary")
+    public init(plist data: Data) throws(RefCheckError) {
+        func fail(_ m: String) -> RefCheckError { .recipe(m) }
+        guard let d = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
+            throw fail("not a dictionary")
         }
-        guard let ref = d["reference"] as? String else { throw RefCheckError.recipe("no reference") }
+        /// `key` as a `T`, nil when absent, refused when of another type.
+        func get<T>(_ dict: [String: Any], _ key: String, _ what: String) throws(RefCheckError) -> T? {
+            guard let v = dict[key] else { return nil }
+            guard let t = v as? T else { throw fail("\(what) is not \(T.self)") }
+            return t
+        }
+        func number(_ v: Any, _ what: String) throws(RefCheckError) -> Int {
+            if let i = v as? Int { return i }
+            if let x = v as? Double, x.isFinite { return Int(x.rounded()) }
+            throw fail("\(what): not a number")
+        }
+        func ints(_ v: Any?, _ n: Int?, _ what: String) throws(RefCheckError) -> [Int] {
+            guard let a = v as? [Any], n == nil || a.count == n! else {
+                throw fail("\(what) needs \(n.map(String.init) ?? "a list of") numbers")
+            }
+            var out: [Int] = []
+            for (i, x) in a.enumerated() { out.append(try number(x, "\(what)[\(i)]")) }
+            return out
+        }
+        func rect(_ v: Any?, _ what: String) throws(RefCheckError) -> PixelRect {
+            let r = try ints(v, 4, what)
+            return PixelRect(x: r[0], y: r[1], w: r[2], h: r[3])
+        }
+
+        guard let ref: String = try get(d, "reference", "reference") else { throw fail("no reference") }
         reference = ref
-        width = d["width"] as? Int
-        height = d["height"] as? Int
-        switch d["background"] as? String ?? "white" {
+        width = try get(d, "width", "width")
+        height = try get(d, "height", "height")
+        switch try get(d, "background", "background") ?? "white" {
         case "white": background = .white
         case "clear": background = .clear
         case "reference": background = .reference
         case let s:
-            guard let c = RGB(hex: s) else { throw RefCheckError.recipe("background \(s)") }
+            guard let c = RGB(hex: s) else { throw fail("background \(s)") }
             background = .color(c)
         }
-        func ints(_ v: Any?, _ n: Int, _ what: String) throws -> [Int] {
-            guard let a = v as? [Any], a.count == n else { throw RefCheckError.recipe("\(what) needs \(n) numbers") }
-            return try a.map {
-                if let i = $0 as? Int { return i }
-                if let x = $0 as? Double { return Int(x.rounded()) }
-                throw RefCheckError.recipe("\(what): not a number")
-            }
-        }
+
         var items: [Item] = []
-        for (i, raw) in (d["items"] as? [[String: Any]] ?? []).enumerated() {
-            if let name = raw["part"] as? String {
-                let r = try ints(raw["rect"], 4, "items[\(i)].rect")
-                items.append(.part(name: name, state: Set(raw["state"] as? [String] ?? []),
-                                   size: raw["size"] as? String ?? "regular",
-                                   rect: PixelRect(x: r[0], y: r[1], w: r[2], h: r[3])))
-            } else if let text = raw["text"] as? String {
+        let rawItems: [Any] = try get(d, "items", "items") ?? []
+        for (i, any) in rawItems.enumerated() {
+            guard let raw = any as? [String: Any] else { throw fail("items[\(i)] is not a dictionary") }
+            if let name: String = try get(raw, "part", "items[\(i)].part") {
+                let states: [String] = try get(raw, "state", "items[\(i)].state") ?? []
+                items.append(.part(name: name, state: try PartSpec(states),
+                                   size: try get(raw, "size", "items[\(i)].size") ?? "regular",
+                                   rect: try rect(raw["rect"], "items[\(i)].rect")))
+            } else if let text: String = try get(raw, "text", "items[\(i)].text") {
                 let b = try ints(raw["baseline"], 2, "items[\(i)].baseline")
-                let size = (raw["size"] as? Double) ?? Double(raw["size"] as? Int ?? 13)
-                guard let color = RGB(hex: raw["color"] as? String ?? "#000000") else {
-                    throw RefCheckError.recipe("items[\(i)].color")
-                }
-                items.append(.text(text, role: raw["role"] as? String ?? "interface", size: size,
+                let size = try raw["size"].map { v throws(RefCheckError) -> Double in
+                    if let x = v as? Double, x.isFinite, x > 0 { return x }
+                    if let x = v as? Int, x > 0 { return Double(x) }
+                    throw fail("items[\(i)].size is not a positive number")
+                } ?? 13
+                let hex: String = try get(raw, "color", "items[\(i)].color") ?? "#000000"
+                guard let color = RGB(hex: hex) else { throw fail("items[\(i)].color \(hex)") }
+                items.append(.text(text, role: try get(raw, "role", "items[\(i)].role") ?? "interface", size: size,
                                    baselineX: b[0], baselineY: b[1], color: color))
             } else {
-                throw RefCheckError.recipe("items[\(i)] is neither a part nor text")
+                throw fail("items[\(i)] is neither a part nor text")
             }
         }
         self.items = items
+
         var req = CompareRequest()
-        for s in d["samples"] as? [[Any]] ?? [] {
-            guard s.count >= 2, let x = s[0] as? Int, let y = s[1] as? Int else { throw RefCheckError.recipe("sample") }
-            req.samples.append(Sample(x: x, y: y, gradient: (s.count > 2 ? s[2] as? String : nil) == "gradient"))
+        let samples: [Any] = try get(d, "samples", "samples") ?? []
+        for (i, any) in samples.enumerated() {
+            guard let s = any as? [Any], s.count == 2 || s.count == 3 else { throw fail("samples[\(i)] is not [x, y] or [x, y, \"gradient\"]") }
+            var gradient = false
+            if s.count == 3 {
+                guard s[2] as? String == "gradient" else { throw fail("samples[\(i)][2] is not \"gradient\"") }
+                gradient = true
+            }
+            req.samples.append(Sample(x: try number(s[0], "samples[\(i)].x"), y: try number(s[1], "samples[\(i)].y"),
+                                      gradient: gradient))
         }
-        req.scanLines = (d["rows"] as? [Int] ?? []).map { ScanLine(.row, $0) }
-            + (d["columns"] as? [Int] ?? []).map { ScanLine(.column, $0) }
-        req.masks = try (d["masks"] as? [Any] ?? []).enumerated().map { i, m in
-            let r = try ints(m, 4, "masks[\(i)]"); return PixelRect(x: r[0], y: r[1], w: r[2], h: r[3])
-        }
-        req.accepted = try (d["accepted"] as? [[String: Any]] ?? []).enumerated().map { i, a in
-            let r = try ints(a["rect"], 4, "accepted[\(i)].rect")
+        req.scanLines = try ints(d["rows"] ?? [Any](), nil, "rows").map { ScanLine(.row, $0) }
+            + (try ints(d["columns"] ?? [Any](), nil, "columns")).map { ScanLine(.column, $0) }
+        let masks: [Any] = try get(d, "masks", "masks") ?? []
+        for (i, m) in masks.enumerated() { req.masks.append(try rect(m, "masks[\(i)]")) }
+        let accepted: [Any] = try get(d, "accepted", "accepted") ?? []
+        for (i, any) in accepted.enumerated() {
+            guard let a = any as? [String: Any] else { throw fail("accepted[\(i)] is not a dictionary") }
+            let r = try rect(a["rect"], "accepted[\(i)].rect")
             guard let record = a["record"] as? String, !record.isEmpty else {
-                throw RefCheckError.recipe("accepted[\(i)] names no record (the refcheck record whose deviations accept it)")
+                throw fail("accepted[\(i)] names no record (the refcheck record whose deviations accept it)")
             }
             guard let because = a["because"] as? String, !because.isEmpty else {
-                throw RefCheckError.recipe("accepted[\(i)] says no because")
+                throw fail("accepted[\(i)] says no because")
             }
-            return Acceptance(rect: PixelRect(x: r[0], y: r[1], w: r[2], h: r[3]), record: record, because: because)
+            req.accepted.append(Acceptance(rect: r, record: record, because: because))
         }
         request = req
     }
@@ -176,8 +233,8 @@ public struct SceneRecipe: Equatable, Sendable {
         }
         for item in items {
             switch item {
-            case .part(let name, let state, let size, let rect):
-                try parts.draw(part: name, state: state, size: size, in: Render.cgRect(rect, canvasHeight: h), context: c)
+            case .part(let name, let spec, let size, let rect):
+                try parts.draw(part: name, spec: spec, size: size, in: Render.cgRect(rect, canvasHeight: h), context: c)
             case .text(let s, let role, let size, let x, let y, let color):
                 try text.draw(text: s, role: role, size: CGFloat(size), baseline: CGPoint(x: x, y: h - y),
                               color: CGColor(red: CGFloat(color.r) / 255, green: CGFloat(color.g) / 255,

@@ -49,13 +49,21 @@ func parse(_ args: ArraySlice<String>) throws -> Options {
 
 func request(_ o: Options) throws -> CompareRequest {
     var r = CompareRequest()
-    for v in o.all("rows") { r.scanLines += v.split(separator: ",").compactMap { Int($0) }.map { ScanLine(.row, $0) } }
-    for v in o.all("cols") { r.scanLines += v.split(separator: ",").compactMap { Int($0) }.map { ScanLine(.column, $0) } }
+    for v in o.all("rows") {
+        guard let rows = integers(v) else { throw RefCheckError.usage("bad --rows \(v)") }
+        r.scanLines += rows.map { ScanLine(.row, $0) }
+    }
+    for v in o.all("cols") {
+        guard let cols = integers(v) else { throw RefCheckError.usage("bad --cols \(v)") }
+        r.scanLines += cols.map { ScanLine(.column, $0) }
+    }
     for v in o.all("samples") {
         for s in v.split(separator: ";") {
-            let f = s.split(separator: ",")
-            guard f.count >= 2, let x = Int(f[0]), let y = Int(f[1]) else { throw RefCheckError.usage("bad sample \(s)") }
-            r.samples.append(Sample(x: x, y: y, gradient: f.count > 2 && f[2] == "g"))
+            let f = s.split(separator: ",", omittingEmptySubsequences: false)
+            guard f.count == 2 || (f.count == 3 && f[2] == "g"), let x = Int(f[0]), let y = Int(f[1]) else {
+                throw RefCheckError.usage("bad sample \(s) (want x,y or x,y,g)")
+            }
+            r.samples.append(Sample(x: x, y: y, gradient: f.count == 3))
         }
     }
     for m in o.all("mask") {
@@ -91,12 +99,16 @@ func gitHash(_ root: URL) -> String {
     let s = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     guard p.terminationStatus == 0 else { return "" }
-    // Mark a dirty tree, so a record never claims a commit it was not made from.
+    // Mark a dirty tree, so a record never claims a commit it was not made
+    // from: changed, staged or untracked files (a new parts/*.dl) all count.
     let d = Process()
     d.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    d.arguments = ["git", "-C", root.path, "diff", "--quiet", "HEAD"]
-    try? d.run(); d.waitUntilExit()
-    return d.terminationStatus == 0 ? s : s + "+dirty"
+    d.arguments = ["git", "-C", root.path, "status", "--porcelain"]
+    let out = Pipe(); d.standardOutput = out; d.standardError = FileHandle.nullDevice
+    guard (try? d.run()) != nil else { return s + "+dirty" }
+    let status = out.fileHandleForReading.readDataToEndOfFile()
+    d.waitUntilExit()
+    return d.terminationStatus == 0 && status.isEmpty ? s : s + "+dirty"
 }
 
 /// Run one check; returns (name, reference id, crop, result).
@@ -130,8 +142,8 @@ func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, 
         case "clear": nil
         case let s: throw RefCheckError.usage("bad background \(s)")
         }
-        let state = Set((o.one("state") ?? "").split(separator: ",").map(String.init))
-        let ren = try Render.part(part, state: state, size: o.one("size") ?? "regular", width: crop.w, height: crop.h,
+        let spec = try PartSpec((o.one("state") ?? "").split(separator: ",").map(String.init))
+        let ren = try Render.part(part, spec: spec, size: o.one("size") ?? "regular", width: crop.w, height: crop.h,
                                   background: bg, renderer: AppearanceRenderer())
         return (o.one("name") ?? "\(part)@\(id)", id, crop, try Compare.run(reference: ref, render: ren, req), ref, ren)
     case "scene":
@@ -185,7 +197,9 @@ func main() -> Int32 {
         try Compare.heatMap(ref, ren).writePNG(to: out.appendingPathComponent("difference.png"))
         try Compare.sideBySide(ref, ren).writePNG(to: out.appendingPathComponent("side-by-side.png"))
         try Compare.overlay(ref, ren).writePNG(to: out.appendingPathComponent("overlay.png"))
-        var info = RecordInfo(name: name, reference: id, crop: crop, gitHash: gitHash(root), deviations: o.all("deviation"))
+        let themeDir = ProcessInfo.processInfo.environment["OTO_THEME_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        var info = RecordInfo(name: name, reference: id, crop: crop, gitHash: gitHash(root), themeDirectory: themeDir,
+                              deviations: o.all("deviation"))
         let recordFile = root.appendingPathComponent("refcheck/\(name).md")
         if recordName != nil, info.deviations.isEmpty, let old = try? String(contentsOf: recordFile, encoding: .utf8) {
             info.keptDeviations = Record.deviationsSection(of: old)

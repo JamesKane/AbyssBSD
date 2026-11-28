@@ -58,6 +58,26 @@ private func bar(at x0: Int = 5, width: Int = 4, color: RGB = .black) -> Raster 
         #expect(r.passed, "\(r.reasons)")
     }
 
+    @Test func samplesAndLinesOffTheImageFail() throws {
+        let r = try Compare.run(reference: bar(), render: bar(),
+                                CompareRequest(scanLines: [ScanLine(.row, 99)], samples: [Sample(x: -1, y: 0)]))
+        #expect(!r.passed)
+        #expect(r.reasons.count == 2, "\(r.reasons)")
+    }
+
+    @Test func pixelRectsAreStrict() {
+        #expect(PixelRect("1,2,3,4") == PixelRect(x: 1, y: 2, w: 3, h: 4))
+        #expect(PixelRect("1,2,x,3,4") == nil)
+        #expect(PixelRect("1,2,3") == nil)
+        #expect(integers("3,x") == nil)
+    }
+
+    @Test func hexRoundTrips() {
+        #expect(RGB(hex: "#0a1B2c") == RGB(0x0a, 0x1b, 0x2c))
+        #expect(RGB(0x0a, 0x1b, 0x2c).hex == "#0a1b2c")
+        #expect(RGB(hex: "#0a1b2") == nil && RGB(hex: "#0a1b2g") == nil)
+    }
+
     @Test func differentSizesAreRefused() {
         #expect(throws: RefCheckError.self) {
             try Compare.run(reference: Raster(width: 2, height: 2), render: Raster(width: 3, height: 2), CompareRequest())
@@ -93,8 +113,8 @@ private func bar(at x0: Int = 5, width: Int = 4, color: RGB = .black) -> Raster 
 
 /// A fake part renderer: fills the rect with a colour named by the part.
 private struct FillParts: PartRendering {
-    func draw(part: String, state: Set<String>, size: String, in rect: CGRect, context: CGContext) throws {
-        guard let c = RGB(hex: part) else { throw RefCheckError.notWired(part) }
+    func draw(part: String, spec: PartSpec, size: String, in rect: CGRect, context: CGContext) throws {
+        guard let c = RGB(hex: part) else { throw RefCheckError.usage("no colour \(part)") }
         context.setFillColor(red: CGFloat(c.r) / 255, green: CGFloat(c.g) / 255, blue: CGFloat(c.b) / 255, alpha: 1)
         context.fill(rect)
     }
@@ -130,7 +150,8 @@ private struct NoText: TextRendering {
     @Test func aRecipeParses() throws {
         let r = try SceneRecipe(plist: Data(plist.utf8))
         #expect(r.reference == "test" && r.width == 20 && r.items.count == 2)
-        #expect(r.items[0] == .part(name: "#000000", state: ["default"], size: "regular", rect: PixelRect(x: 5, y: 0, w: 4, h: 10)))
+        #expect(r.items[0] == .part(name: "#000000", state: PartSpec(states: ["default"]), size: "regular",
+                                    rect: PixelRect(x: 5, y: 0, w: 4, h: 10)))
         #expect(r.request.scanLines == [ScanLine(.row, 5)] && r.request.masks.count == 1)
     }
 
@@ -146,6 +167,30 @@ private struct NoText: TextRendering {
 
     @Test func badRecipesSaySo() {
         #expect(throws: RefCheckError.self) { try SceneRecipe(plist: Data("<plist><dict/></plist>".utf8)) }
+        // A key of the wrong type is an error, never an empty list.
+        for (from, to) in [("<key>rows</key><array><integer>5</integer></array>", "<key>rows</key><string>5</string>"),
+                           ("<key>items</key><array>", "<key>items</key><dict/><key>x</key><array>"),
+                           ("<array><integer>6</integer><integer>5</integer></array></array>",
+                            "<array><integer>6</integer><integer>5</integer><string>grad</string></array></array>"),
+                           ("<array><string>default</string></array>", "<array><string>r=x</string></array>")] {
+            let bad = plist.replacingOccurrences(of: from, with: to)
+            #expect(bad != plist)
+            #expect(throws: RefCheckError.self, "\(to)") { try SceneRecipe(plist: Data(bad.utf8)) }
+        }
+    }
+
+    @Test func aRecipeEqualsItselfOnlyWithTheSameAcceptances() throws {
+        var a = try SceneRecipe(plist: Data(plist.utf8))
+        let b = a
+        #expect(a == b)
+        a.request.accepted = [Acceptance(rect: PixelRect(x: 0, y: 0, w: 1, h: 1), record: "r", because: "x")]
+        #expect(a != b)
+    }
+
+    @Test func partSpecsReadParameters() throws {
+        let s = try PartSpec(["default", "label=OK", "r=7"])
+        #expect(s == PartSpec(states: ["default"], label: "OK", parameters: ["r": 7]))
+        #expect(throws: RefCheckError.self) { try PartSpec(["r=inf"]) }
     }
 }
 

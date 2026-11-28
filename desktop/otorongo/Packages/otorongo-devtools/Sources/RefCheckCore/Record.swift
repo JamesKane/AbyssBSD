@@ -10,13 +10,16 @@ public struct RecordInfo: Sendable {
     public var crop: PixelRect?
     public var date: String
     public var gitHash: String
+    /// The theme directory rendered from, when it was not the bundled one
+    /// (`OTO_THEME_DIR`): a private copy is not what the git hash names.
+    public var themeDirectory: String?
     public var deviations: [String]
     /// An earlier record's deviations section, kept when no new ones are given.
     public var keptDeviations: String?
     public init(name: String, reference: String, crop: PixelRect? = nil, date: String = RecordInfo.today(),
-                gitHash: String = "", deviations: [String] = []) {
+                gitHash: String = "", themeDirectory: String? = nil, deviations: [String] = []) {
         self.name = name; self.reference = reference; self.crop = crop; self.date = date
-        self.gitHash = gitHash; self.deviations = deviations
+        self.gitHash = gitHash; self.themeDirectory = themeDirectory; self.deviations = deviations
     }
 
     public static func today() -> String {
@@ -35,6 +38,7 @@ public enum Record {
         s += "- Date: \(info.date)\n"
         s += "- Reference: `\(info.reference)`" + (info.crop.map { ", crop \($0)" } ?? "") + "\n"
         s += "- Render: \(info.gitHash.isEmpty ? "(uncommitted tree)" : "git `\(info.gitHash)`")\n"
+        if let t = info.themeDirectory { s += "- Theme: `\(t)` (OTO_THEME_DIR)\n" }
         s += "- Size: \(r.width)×\(r.height)\n"
         s += String(format: "- Differing pixels: %.2f %%\n", r.differingFraction * 100)
         s += String(format: "- Bars: ΔE ≤ %.1f fills, ≤ %.1f gradients (OKLab ×100); geometry %d px; regions ≥ %d px over %d\n",

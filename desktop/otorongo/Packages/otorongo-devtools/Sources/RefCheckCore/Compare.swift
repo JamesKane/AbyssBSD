@@ -10,6 +10,7 @@
 // Units and bars are in refcheck/TOLERANCES.md.
 
 import Foundation
+@_spi(Otorongo) import CoreGraphics
 
 // MARK: - OKLab
 
@@ -17,17 +18,7 @@ public struct OKLab: Equatable, Sendable {
     public var L: Double, a: Double, b: Double
 
     public init(_ c: RGB) {
-        func lin(_ v: UInt8) -> Double {
-            let s = Double(v) / 255
-            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
-        }
-        let r = lin(c.r), g = lin(c.g), bl = lin(c.b)
-        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
-        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
-        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
-        L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
-        a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
-        b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        (L, a, b) = ColorMath.oklab(r: Double(c.r) / 255, g: Double(c.g) / 255, b: Double(c.b) / 255)
     }
 
     /// Euclidean distance in OKLab, ×100 (so 1.0 is about a just-noticeable
@@ -86,7 +77,7 @@ public struct Acceptance: Equatable, Sendable {
     }
 }
 
-public struct CompareRequest: Sendable {
+public struct CompareRequest: Equatable, Sendable {
     public var scanLines: [ScanLine] = []
     public var samples: [Sample] = []
     public var masks: [PixelRect] = []
@@ -159,6 +150,16 @@ public enum Compare {
         func judge(_ text: String, _ pts: [(Int, Int)]) {
             if let a = acceptance(pts) { acceptedReasons.append("\(text) — accepted: \(a.because) [\(a.record)]") }
             else { reasons.append(text) }
+        }
+
+        // A sample or scan line off the image checks nothing; say so rather
+        // than pass without looking.
+        let w = reference.width, h = reference.height
+        for line in req.scanLines where line.index < 0 || line.index >= (line.axis == .row ? h : w) {
+            reasons.append("geometry: \(line.axis) \(line.index) is outside the \(w)×\(h) image")
+        }
+        for s in req.samples where !(s.x >= 0 && s.y >= 0 && s.x < w && s.y < h) {
+            reasons.append("colour: sample (\(s.x),\(s.y)) is outside the \(w)×\(h) image")
         }
 
         // Geometry.

@@ -13,16 +13,18 @@ public struct RGB: Equatable, Hashable, Sendable {
     public static let white = RGB(255, 255, 255)
     public static let black = RGB(0, 0, 0)
 
-    /// "#rrggbb".
+    /// "#rrggbb" or "rrggbb".
     public init?(hex: String) {
-        var s = Substring(hex)
-        if s.hasPrefix("#") { s = s.dropFirst() }
-        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        var b = Array(hex.utf8)[...]
+        if b.first == UInt8(ascii: "#") { b = b.dropFirst() }
+        guard let v = ColorMath.hex6(b) else { return nil }
         self.init(UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF))
     }
-    public var hex: String { String(format: "#%02x%02x%02x", r, g, b) }
+    public var hex: String { ColorMath.hexString(r, g, b) }
 
-    /// Rec. 709 luma, 0…255.
+    /// Rec. 709 luma, 0…255, unrounded: edge detection compares steps
+    /// between neighbours, and rounding (as `ColorMath.luma8` does for
+    /// pixels) would move a step across the threshold.
     public var luma: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
 }
 
@@ -33,12 +35,22 @@ public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible 
     public func contains(_ px: Int, _ py: Int) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
     public var description: String { "\(x),\(y),\(w),\(h)" }
 
-    /// "x,y,w,h".
+    /// "x,y,w,h": four integers, the size positive. Anything else is nil.
     public init?(_ s: String) {
-        let v = s.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
+        guard let v = integers(s), v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
         self.init(x: v[0], y: v[1], w: v[2], h: v[3])
     }
+}
+
+/// Comma-separated integers ("3,7, 12"); nil if any field is not one, so a
+/// typo is an error rather than a field quietly dropped.
+public func integers(_ s: String, separator: Character = ",") -> [Int]? {
+    var out: [Int] = []
+    for f in s.split(separator: separator, omittingEmptySubsequences: false) {
+        guard let v = Int(f.trimmingCharacters(in: .whitespaces)) else { return nil }
+        out.append(v)
+    }
+    return out
 }
 
 public struct Raster: Equatable, Sendable {
@@ -108,7 +120,6 @@ public enum RefCheckError: Error, CustomStringConvertible, Equatable {
     case badImage(String)
     case sizeMismatch(String)
     case usage(String)
-    case notWired(String)
     case recipe(String)
 
     public var description: String {
@@ -116,7 +127,6 @@ public enum RefCheckError: Error, CustomStringConvertible, Equatable {
         case .badImage(let p): "cannot read or write image: \(p)"
         case .sizeMismatch(let s): "images differ in size: \(s)"
         case .usage(let s): s
-        case .notWired(let s): s
         case .recipe(let s): "recipe: \(s)"
         }
     }
