@@ -21,7 +21,7 @@ public struct SystemError: Error, Equatable, CustomStringConvertible, Sendable {
     }
 
     /// The text for an errno value.
-    public static func text(_ errno: Int32) -> String { String(cString: strerror(errno)) }
+    public static func text(_ errno: Int32) -> String { unsafe String(cString: strerror(errno)) }
 
     public var description: String { "\(call): \(SystemError.text(errno))" }
 }

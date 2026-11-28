@@ -35,7 +35,7 @@ public enum Spawn {
     public static func resolveExecutable(_ command: String, path: String? = nil) -> String? {
         guard !command.isEmpty else { return nil }
         if command.contains("/") { return isExecutableFile(command) ? absolute(command) : nil }
-        let search = path ?? getenv("PATH").map { String(cString: $0) } ?? "/usr/bin:/bin"
+        let search = unsafe path ?? getenv("PATH").map { unsafe String(cString: $0) } ?? "/usr/bin:/bin"
         for dir in search.split(separator: ":", omittingEmptySubsequences: true) {
             let candidate = dir.hasSuffix("/") ? "\(dir)\(command)" : "\(dir)/\(command)"
             if isExecutableFile(candidate) { return absolute(candidate) }
@@ -64,9 +64,9 @@ public enum Spawn {
     private static func withPrepared<R>(_ p: borrowing Prepared,
                                         _ body: (UnsafeMutablePointer<CChar>, UnsafePointer<UnsafeMutablePointer<CChar>?>,
                                                  UnsafePointer<UnsafeMutablePointer<CChar>?>) -> R) -> R {
-        p.path.withPointer { path in
-            p.argv.withPointer { a in
-                p.envp.withPointer { e in body(path[0]!, a, e) }
+        unsafe p.path.withPointer { path in
+            unsafe p.argv.withPointer { a in
+                unsafe p.envp.withPointer { e in unsafe body(path[0]!, a, e) }
             }
         }
     }
@@ -80,7 +80,7 @@ public enum Spawn {
     /// grandchild exits 127, unseen. `environment` is added to ours.
     public static func detached(_ argv: [String], environment: [String: String] = [:]) throws(SystemError) {
         let p = try prepare(argv, environment: environment)
-        let rc = withPrepared(p) { path, a, e in oto_spawn_detached(path, a, e) }
+        let rc = unsafe withPrepared(p) { path, a, e in unsafe oto_spawn_detached(path, a, e) }
         guard rc == 0 else { throw SystemError.last("spawn \(argv[0])") }
     }
 
@@ -109,7 +109,7 @@ public enum Spawn {
 
         public func signal(_ sig: Int32) throws(SystemError) {
             var c = handle
-            guard oto_child_signal(&c, sig) == 0 else { throw SystemError.last("signal") }
+            guard unsafe oto_child_signal(&c, sig) == 0 else { throw SystemError.last("signal") }
         }
 
         /// Wait for the child to exit, then release the handle. Returns the
@@ -118,7 +118,7 @@ public enum Spawn {
         @discardableResult
         public consuming func reap() throws(SystemError) -> Int32 {
             var c = handle, status: Int32 = 0
-            let rc = oto_child_reap(&c, &status)
+            let rc = unsafe oto_child_reap(&c, &status)
             let e = errno
             discard self            // reaped or not, the descriptor is closed
             guard rc == 0 else { throw SystemError("waitpid", errno: e) }
@@ -129,7 +129,7 @@ public enum Spawn {
             // Never leave a zombie or a descriptor behind; a child still
             // running is killed.
             var c = handle
-            oto_child_release(&c)
+            unsafe oto_child_release(&c)
         }
     }
 
@@ -139,7 +139,7 @@ public enum Spawn {
                                   output: Int32? = nil) throws(SystemError) -> Child {
         let p = try prepare(argv, environment: environment)
         var c = oto_child(fd: -1, pid: -1)
-        let rc = withPrepared(p) { path, a, e in oto_child_spawn(path, a, e, output ?? -1, &c) }
+        let rc = unsafe withPrepared(p) { path, a, e in unsafe oto_child_spawn(path, a, e, output ?? -1, &c) }
         guard rc == 0 else { throw SystemError.last("spawn") }
         return Child(c)
     }
@@ -173,11 +173,11 @@ public enum Spawn {
         let rc: Int32
         if let directory {
             guard let cwd = CStringArray([directory]) else { throw SystemError("pty spawn", errno: EINVAL) }
-            rc = withPrepared(p) { path, a, e in
-                cwd.withPointer { d in oto_pty_spawn(path, a, e, d[0], rows, columns, &master, &c) }
+            rc = unsafe withPrepared(p) { path, a, e in
+                unsafe cwd.withPointer { d in unsafe oto_pty_spawn(path, a, e, d[0], rows, columns, &master, &c) }
             }
         } else {
-            rc = withPrepared(p) { path, a, e in oto_pty_spawn(path, a, e, nil, rows, columns, &master, &c) }
+            rc = unsafe withPrepared(p) { path, a, e in unsafe oto_pty_spawn(path, a, e, nil, rows, columns, &master, &c) }
         }
         guard rc == 0 else { throw SystemError.last("pty spawn") }
         return TerminalProcess(master: OwnedFD(master), child: Child(c))
@@ -283,56 +283,56 @@ public enum Spawn {
         // meanwhile; dup2 clears the flag on the child's copies.
         var outP: [Int32] = [-1, -1], errP: [Int32] = [-1, -1], inP: [Int32] = [-1, -1]
         func closeAll() { for fd in outP + errP + inP where fd >= 0 { close(fd) } }
-        guard oto_pipe_cloexec(&outP) == 0 else { return never(.notStarted(.last("pipe"))) }
-        if errors == .capture, oto_pipe_cloexec(&errP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
-        if input != nil, oto_pipe_cloexec(&inP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
+        guard unsafe oto_pipe_cloexec(&outP) == 0 else { return never(.notStarted(.last("pipe"))) }
+        if errors == .capture, unsafe oto_pipe_cloexec(&errP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
+        if input != nil, unsafe oto_pipe_cloexec(&inP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
         // Our end of stdin is non-blocking: a write may only take what fits.
         if inP[1] >= 0 { _ = fcntl(inP[1], F_SETFL, fcntl(inP[1], F_GETFL) | O_NONBLOCK) }
 
         // A struct on Linux, a pointer on FreeBSD.
         #if os(Linux)
-        var fa = posix_spawn_file_actions_t()
+        var fa = unsafe posix_spawn_file_actions_t()
         var attr = posix_spawnattr_t()
         #else
         var fa: posix_spawn_file_actions_t? = nil
         var attr: posix_spawnattr_t? = nil
         #endif
-        posix_spawn_file_actions_init(&fa)
-        defer { posix_spawn_file_actions_destroy(&fa) }
+        unsafe posix_spawn_file_actions_init(&fa)
+        defer { unsafe posix_spawn_file_actions_destroy(&fa) }
         if inP[0] >= 0 {
-            posix_spawn_file_actions_adddup2(&fa, inP[0], 0)
+            unsafe posix_spawn_file_actions_adddup2(&fa, inP[0], 0)
         } else {
-            posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
+            unsafe posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
         }
-        posix_spawn_file_actions_adddup2(&fa, outP[1], 1)
+        unsafe posix_spawn_file_actions_adddup2(&fa, outP[1], 1)
         switch errors {
-        case .capture: posix_spawn_file_actions_adddup2(&fa, errP[1], 2)
-        case .merge:   posix_spawn_file_actions_adddup2(&fa, outP[1], 2)
+        case .capture: unsafe posix_spawn_file_actions_adddup2(&fa, errP[1], 2)
+        case .merge:   unsafe posix_spawn_file_actions_adddup2(&fa, outP[1], 2)
         case .inherit: break
         }
         // Best effort: where the action is missing, our own descriptors are
         // close-on-exec anyway.
-        _ = oto_spawn_file_actions_closefrom(&fa, 3)
+        _ = unsafe oto_spawn_file_actions_closefrom(&fa, 3)
 
         // Every signal at its default and none blocked, whatever the calling
         // thread has: the C spawners' child_default_signals, for posix_spawn.
-        posix_spawnattr_init(&attr)
-        defer { posix_spawnattr_destroy(&attr) }
+        unsafe posix_spawnattr_init(&attr)
+        defer { unsafe posix_spawnattr_destroy(&attr) }
         var none = sigset_t(), all = sigset_t()
-        sigemptyset(&none)
-        sigfillset(&all)
-        sigdelset(&all, SIGKILL)
-        sigdelset(&all, SIGSTOP)
-        posix_spawnattr_setsigmask(&attr, &none)
-        posix_spawnattr_setsigdefault(&attr, &all)
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        unsafe sigemptyset(&none)
+        unsafe sigfillset(&all)
+        unsafe sigdelset(&all, SIGKILL)
+        unsafe sigdelset(&all, SIGSTOP)
+        unsafe posix_spawnattr_setsigmask(&attr, &none)
+        unsafe posix_spawnattr_setsigdefault(&attr, &all)
+        unsafe posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
 
         var pid: pid_t = 0
         // posix_spawn's argv is `char *const []`; the strings are ours and it
         // does not write them, so the const-ness is only in the spelling.
-        let rc = args.withPointer { a in
-            env.withPointer { e in
-                posix_spawn(&pid, exe, &fa, &attr, a, e)
+        let rc = unsafe args.withPointer { a in
+            unsafe env.withPointer { e in
+                unsafe posix_spawn(&pid, exe, &fa, &attr, a, e)
             }
         }
         // The child's ends are the child's now.
@@ -357,7 +357,7 @@ public enum Spawn {
     /// `waitpid` for `pid`, resuming EINTR: its raw status, or why not.
     static func waitForExit(_ pid: pid_t) -> Swift.Result<Int32, SystemError> {
         var status: Int32 = 0
-        while waitpid(pid, &status, 0) < 0 {
+        while unsafe waitpid(pid, &status, 0) < 0 {
             if errno != EINTR { return .failure(.last("waitpid")) }
         }
         return .success(status)
@@ -380,19 +380,19 @@ public enum Spawn {
         // closed early is then EPIPE, and any SIGPIPE it raised is consumed
         // before the old mask is put back.
         var block = sigset_t(), old = sigset_t()
-        sigemptyset(&block); sigaddset(&block, SIGPIPE)
+        unsafe sigemptyset(&block); unsafe sigaddset(&block, SIGPIPE)
         var wasPending = sigset_t()
-        sigpending(&wasPending)
-        let pipeWasPending = sigismember(&wasPending, SIGPIPE) == 1
-        pthread_sigmask(SIG_BLOCK, &block, &old)
+        unsafe sigpending(&wasPending)
+        let pipeWasPending = unsafe sigismember(&wasPending, SIGPIPE) == 1
+        unsafe pthread_sigmask(SIG_BLOCK, &block, &old)
         defer {
             var pending = sigset_t()
-            sigpending(&pending)
-            if !pipeWasPending && sigismember(&pending, SIGPIPE) == 1 {
+            unsafe sigpending(&pending)
+            if unsafe !pipeWasPending && sigismember(&pending, SIGPIPE) == 1 {
                 var zero = timespec(tv_sec: 0, tv_nsec: 0)
-                _ = sigtimedwait(&block, nil, &zero)
+                _ = unsafe sigtimedwait(&block, nil, &zero)
             }
-            pthread_sigmask(SIG_SETMASK, &old, nil)
+            unsafe pthread_sigmask(SIG_SETMASK, &old, nil)
         }
 
         let chunkSize = 16384
@@ -400,8 +400,8 @@ public enum Spawn {
             let room = max(0, limit - buf.count)
             if room == 0 {
                 // Past the limit: read and drop, into a scratch buffer.
-                let n = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: chunkSize) {
-                    read(fd, $0.baseAddress, $0.count)
+                let n = unsafe withUnsafeTemporaryAllocation(of: UInt8.self, capacity: chunkSize) {
+                    unsafe read(fd, $0.baseAddress, $0.count)
                 }
                 if n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) { close(fd); fd = -1 }
                 return
@@ -410,8 +410,8 @@ public enum Spawn {
             // no copy.
             let want = min(chunkSize, room)
             var n = 0
-            buf.append(contentsOf: [UInt8](unsafeUninitializedCapacity: want) { b, count in
-                n = read(fd, b.baseAddress, want)
+            unsafe buf.append(contentsOf: [UInt8](unsafeUninitializedCapacity: want) { b, count in
+                n = unsafe read(fd, b.baseAddress, want)
                 count = max(n, 0)
             })
             if n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) { close(fd); fd = -1 }
@@ -422,14 +422,14 @@ public enum Spawn {
             if outFd >= 0 { fds.append(pollfd(fd: outFd, events: Int16(POLLIN), revents: 0)) }
             if errFd >= 0 { fds.append(pollfd(fd: errFd, events: Int16(POLLIN), revents: 0)) }
             if inFd >= 0 { fds.append(pollfd(fd: inFd, events: Int16(POLLOUT), revents: 0)) }
-            let r = fds.withUnsafeMutableBufferPointer { poll($0.baseAddress, nfds_t($0.count), -1) }
+            let r = unsafe fds.withUnsafeMutableBufferPointer { unsafe poll($0.baseAddress, nfds_t($0.count), -1) }
             if r < 0 { if errno == EINTR { continue }; break }
             for p in fds where p.revents != 0 {
                 if p.fd == outFd { drain(&outFd, into: &out) }
                 else if p.fd == errFd { drain(&errFd, into: &err) }
                 else if p.fd == inFd {
-                    let n = input.withUnsafeBytes {
-                        write(inFd, $0.baseAddress! + written, min(input.count - written, chunkSize))
+                    let n = unsafe input.withUnsafeBytes {
+                        unsafe write(inFd, $0.baseAddress! + written, min(input.count - written, chunkSize))
                     }
                     if n > 0 { written += n }
                     if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
@@ -447,8 +447,8 @@ public enum Spawn {
         let overridden = Set(extra.keys.map { Array($0.utf8) })
         var out: [[UInt8]] = []
         var i = 0
-        while let entry = environ[i] {
-            let bytes = Array(UnsafeRawBufferPointer(start: entry, count: strlen(entry)))
+        while let entry = unsafe environ[i] {
+            let bytes = unsafe Array(UnsafeRawBufferPointer(start: entry, count: strlen(entry)))
             let key = bytes.prefix { $0 != UInt8(ascii: "=") }
             if !overridden.contains(Array(key)) { out.append(bytes) }
             i += 1
@@ -459,15 +459,15 @@ public enum Spawn {
 
     private static func absolute(_ p: String) -> String? {
         if p.hasPrefix("/") { return p }
-        guard let cwd = getcwd(nil, 0) else { return nil }
-        defer { free(cwd) }
-        let dir = String(cString: cwd)
+        guard let cwd = unsafe getcwd(nil, 0) else { return nil }
+        defer { unsafe free(cwd) }
+        let dir = unsafe String(cString: cwd)
         return dir.hasSuffix("/") ? dir + p : dir + "/" + p
     }
 
     private static func isExecutableFile(_ p: String) -> Bool {
         var st = stat()
-        guard stat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
-        return access(p, X_OK) == 0
+        guard unsafe stat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+        return unsafe access(p, X_OK) == 0
     }
 }

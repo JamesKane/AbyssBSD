@@ -21,9 +21,9 @@ public enum UnixSocket {
         guard !bytes.isEmpty, descriptors.count <= maxDescriptors else {
             throw SystemError("sendmsg", errno: EINVAL)
         }
-        let n = bytes.withUnsafeBytes { b in
-            descriptors.withUnsafeBufferPointer { f in
-                oto_sendmsg_fds(socket, b.baseAddress, b.count, f.baseAddress, Int32(f.count),
+        let n = unsafe bytes.withUnsafeBytes { b in
+            unsafe descriptors.withUnsafeBufferPointer { f in
+                unsafe oto_sendmsg_fds(socket, b.baseAddress, b.count, f.baseAddress, Int32(f.count),
                                 endOfRecord ? Int32(OTO_MSG_EOR) : 0)
             }
         }
@@ -65,9 +65,9 @@ public enum UnixSocket {
         var fds = [Int32](repeating: -1, count: maxDescriptors)
         var nfds: Int32 = 0, truncated: Int32 = 0, n = 0
         // Received straight into the array's storage: no zero fill, no copy.
-        let bytes = [UInt8](unsafeUninitializedCapacity: room) { b, count in
-            n = fds.withUnsafeMutableBufferPointer { f in
-                oto_recvmsg_fds(socket, b.baseAddress, room, f.baseAddress, Int32(max), &nfds, &truncated)
+        let bytes = unsafe [UInt8](unsafeUninitializedCapacity: room) { b, count in
+            n = unsafe fds.withUnsafeMutableBufferPointer { f in
+                unsafe oto_recvmsg_fds(socket, b.baseAddress, room, f.baseAddress, Int32(max), &nfds, &truncated)
             }
             count = Swift.min(Swift.max(n, 0), capacity)
         }
@@ -80,10 +80,10 @@ public enum UnixSocket {
     /// Throws `EPIPE` when the peer hangs up first.
     public static func readExactly(_ fd: Int32, _ count: Int) throws(SystemError) -> [UInt8] {
         var failure: SystemError?
-        let bytes = [UInt8](unsafeUninitializedCapacity: count) { b, initialized in
+        let bytes = unsafe [UInt8](unsafeUninitializedCapacity: count) { b, initialized in
             var off = 0
             while off < count {
-                let n = read(fd, b.baseAddress! + off, count - off)
+                let n = unsafe read(fd, b.baseAddress! + off, count - off)
                 if n < 0 {
                     if errno == EINTR { continue }
                     failure = .last("read")
@@ -108,7 +108,7 @@ public enum UnixSocket {
 
     /// Write every byte, resuming short writes.
     public static func sendAll(_ socket: Int32, _ bytes: [UInt8]) throws(SystemError) {
-        let rc = bytes.withUnsafeBytes { oto_send_all(socket, $0.baseAddress, $0.count) }
+        let rc = unsafe bytes.withUnsafeBytes { unsafe oto_send_all(socket, $0.baseAddress, $0.count) }
         guard rc == 0 else { throw SystemError.last("send") }
     }
 
@@ -127,7 +127,7 @@ public enum UnixSocket {
 
     public static func peerCredentials(_ socket: Int32) throws(SystemError) -> PeerCredentials {
         var uid: UInt32 = 0, gid: UInt32 = 0, pid: Int32 = -1
-        guard oto_peer_cred(socket, &uid, &gid, &pid) == 0 else { throw SystemError.last("peer credentials") }
+        guard unsafe oto_peer_cred(socket, &uid, &gid, &pid) == 0 else { throw SystemError.last("peer credentials") }
         return PeerCredentials(uid: uid, gid: gid, pid: pid > 0 ? pid : nil)
     }
 }

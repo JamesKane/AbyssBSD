@@ -43,8 +43,8 @@ public enum IPC {
     /// `$OTO_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/otorongo`, else
     /// `/var/run/user/<uid>/otorongo`.
     public static func runtimeDirPath() -> String {
-        if let d = getenv("OTO_RUNTIME_DIR"), d.pointee != 0 { return String(cString: d) }
-        if let x = getenv("XDG_RUNTIME_DIR"), x.pointee != 0 { return String(cString: x) + "/otorongo" }
+        if let d = unsafe getenv("OTO_RUNTIME_DIR"), unsafe d.pointee != 0 { return unsafe String(cString: d) }
+        if let x = unsafe getenv("XDG_RUNTIME_DIR"), unsafe x.pointee != 0 { return unsafe String(cString: x) + "/otorongo" }
         return "/var/run/user/\(geteuid())/otorongo"
     }
 
@@ -54,15 +54,15 @@ public enum IPC {
     /// the session, not to us).
     public static func runtimeDir() throws(IPCError) -> String {
         let dir = runtimeDirPath()
-        if mkdir(dir, 0o700) != 0 && errno != EEXIST {
+        if unsafe mkdir(dir, 0o700) != 0 && errno != EEXIST {
             throw .system(.last("mkdir \(dir)"))
         }
         // lstat, not stat: a symlink planted at the path is refused, not followed.
         var st = stat()
-        guard lstat(dir, &st) == 0 else { throw .system(.last("lstat \(dir)")) }
+        guard unsafe lstat(dir, &st) == 0 else { throw .system(.last("lstat \(dir)")) }
         guard st.st_mode & S_IFMT == S_IFDIR else { throw .system(SystemError("runtime dir \(dir)", errno: ENOTDIR)) }
         guard st.st_uid == geteuid() else { throw .system(SystemError("runtime dir \(dir) is not ours", errno: EPERM)) }
-        if st.st_mode & 0o777 != 0o700, chmod(dir, 0o700) != 0 {
+        if st.st_mode & 0o777 != 0o700, unsafe chmod(dir, 0o700) != 0 {
             throw .system(.last("chmod 0700 \(dir)"))
         }
         return dir
@@ -84,7 +84,7 @@ public enum IPC {
     public static func connect(path: String, transport: Transport = .seqpacket) throws(IPCError) -> OwnedFD {
         let sock = OwnedFD(socket(AF_UNIX, socketType(transport), 0))
         guard sock.raw >= 0 else { throw .system(.last("socket")) }
-        let rc = try withSocketAddress(path) { addr, len in Glibc.connect(sock.raw, addr, len) }
+        let rc = unsafe try withSocketAddress(path) { addr, len in unsafe Glibc.connect(sock.raw, addr, len) }
         guard rc == 0 else { throw .system(.last("connect \(path)")) }
         try? UnixSocket.disableSIGPIPE(sock.raw)
         return sock
@@ -223,17 +223,17 @@ public enum IPC {
             try IPC.removeStaleSocket(p, transport: transport)
             let s = OwnedFD(socket(AF_UNIX, socketType(transport), 0))
             guard s.raw >= 0 else { throw .system(.last("socket")) }
-            let rc = try withSocketAddress(p) { addr, len in bind(s.raw, addr, len) }
+            let rc = unsafe try withSocketAddress(p) { addr, len in unsafe bind(s.raw, addr, len) }
             guard rc == 0 else { throw .system(.last("bind \(p)")) }
             var st = stat()
-            guard chmod(p, mode) == 0, stat(p, &st) == 0 else {
+            guard unsafe chmod(p, mode) == 0, unsafe stat(p, &st) == 0 else {
                 let e = SystemError.last("chmod \(p)")
-                unlink(p)
+                unsafe unlink(p)
                 throw .system(e)
             }
             guard listen(s.raw, backlog) == 0 else {
                 let e = SystemError.last("listen \(p)")
-                unlink(p)
+                unsafe unlink(p)
                 throw .system(e)
             }
             self.boundFile = (UInt64(st.st_dev), UInt64(st.st_ino))
@@ -253,8 +253,8 @@ public enum IPC {
                 var tv = timeval(tv_sec: Int(requestTimeout),
                                  tv_usec: Int((requestTimeout - Double(Int(requestTimeout))) * 1_000_000))
                 let len = socklen_t(MemoryLayout<timeval>.size)
-                _ = setsockopt(c.raw, SOL_SOCKET, SO_RCVTIMEO, &tv, len)
-                _ = setsockopt(c.raw, SOL_SOCKET, SO_SNDTIMEO, &tv, len)
+                _ = unsafe setsockopt(c.raw, SOL_SOCKET, SO_RCVTIMEO, &tv, len)
+                _ = unsafe setsockopt(c.raw, SOL_SOCKET, SO_SNDTIMEO, &tv, len)
             }
             return c
         }
@@ -290,8 +290,8 @@ public enum IPC {
             closed = true
             close(fd)
             var st = stat()
-            if lstat(path, &st) == 0, UInt64(st.st_dev) == boundFile.dev, UInt64(st.st_ino) == boundFile.ino {
-                unlink(path)
+            if unsafe lstat(path, &st) == 0, UInt64(st.st_dev) == boundFile.dev, UInt64(st.st_ino) == boundFile.ino {
+                unsafe unlink(path)
             }
         }
 
@@ -305,14 +305,14 @@ public enum IPC {
     static func removeStaleSocket(_ path: String, transport: Transport) throws(IPCError) {
         let probe = OwnedFD(socket(AF_UNIX, socketType(transport), 0))
         guard probe.raw >= 0 else { throw .system(.last("socket")) }
-        let rc = try withSocketAddress(path) { addr, len in Glibc.connect(probe.raw, addr, len) }
+        let rc = unsafe try withSocketAddress(path) { addr, len in unsafe Glibc.connect(probe.raw, addr, len) }
         if rc == 0 { throw .system(SystemError("bind \(path): a service is listening", errno: EADDRINUSE)) }
         switch errno {
         case ENOENT:
             return
         case ECONNREFUSED, ENOTSOCK:
             // Left by a crash (or not a socket at all): ours to replace.
-            unlink(path)
+            unsafe unlink(path)
         default:
             // EPROTOTYPE (a live socket of the other type), EACCES, ...
             throw .system(.last("bind \(path)"))
@@ -353,11 +353,11 @@ private func withSocketAddress<R>(_ path: String,
     guard bytes.count < capacity else {
         throw .malformed("socket path too long (\(bytes.count) >= \(capacity)): \(path)")
     }
-    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-        raw.copyBytes(from: bytes)
-        raw[bytes.count] = 0
+    unsafe withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+        unsafe raw.copyBytes(from: bytes)
+        unsafe raw[bytes.count] = 0
     }
-    return withUnsafePointer(to: &addr) { p in
-        p.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    return unsafe withUnsafePointer(to: &addr) { p in
+        unsafe p.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
 }
