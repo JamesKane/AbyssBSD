@@ -15,6 +15,16 @@
 
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "otorongo-shell-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "ext-session-lock-v1-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
+#include "wlr-output-management-unstable-v1-client-protocol.h"
+#include "ext-foreign-toplevel-list-v1-client-protocol.h"
 
 #define TC_MAX_GLOBALS 96
 
@@ -29,8 +39,39 @@ struct tc_client {
     struct wl_pointer *pointer;
     struct zxdg_decoration_manager_v1 *decorations;
     char *globals[TC_MAX_GLOBALS];
+    uint32_t global_names[TC_MAX_GLOBALS];
     int nglobals;
     bool failed;
+
+    struct wl_output *output;
+    struct zwlr_layer_shell_v1 *layer_shell;
+    struct ext_session_lock_manager_v1 *lock_manager;
+    struct ext_session_lock_v1 *lock;
+    int locked, finished;
+    struct zwp_idle_inhibit_manager_v1 *idle;
+    struct zwp_pointer_constraints_v1 *constraints;
+    struct zwp_relative_pointer_manager_v1 *relative_manager;
+    struct zwp_relative_pointer_v1 *relative;
+    int relative_motions;
+    struct zwp_locked_pointer_v1 *locked_pointer;
+    int pointer_locks, pointer_unlocks;
+    struct xdg_activation_v1 *activation;
+    char *token;
+    struct zwp_text_input_manager_v3 *text_input_manager;
+    struct zwp_text_input_v3 *text_input;
+    int text_enters;
+    struct zwlr_output_manager_v1 *output_manager;
+    struct zwlr_output_head_v1 *heads[8];
+    int nheads;
+    uint32_t output_serial;
+    int output_succeeded, output_failed, output_cancelled;
+    struct ext_foreign_toplevel_list_v1 *toplevel_list;
+    int foreign_toplevels;
+    struct otorongo_shell_v1 *shell;
+    uint32_t shell_focused;
+    int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
+    uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
+    bool shell_last_hidden;
 
     int keys;
     uint32_t last_key;
@@ -55,6 +96,8 @@ struct tc_window {
     uint32_t argb;
     int configures, closes, frames, popup_done, mode;
     bool activated, maximized, suspended;
+    struct zwlr_layer_surface_v1 *layer;
+    struct ext_session_lock_surface_v1 *lock_surface;
 };
 
 /* MARK: - Buffers */
@@ -247,7 +290,7 @@ static uint32_t min_u(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
 static void reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     struct tc_client *c = data;
-    if (c->nglobals < TC_MAX_GLOBALS) c->globals[c->nglobals++] = strdup(iface);
+    if (c->nglobals < TC_MAX_GLOBALS) { c->global_names[c->nglobals] = name; c->globals[c->nglobals++] = strdup(iface); }
     if (!strcmp(iface, wl_compositor_interface.name)) {
         c->compositor = wl_registry_bind(r, name, &wl_compositor_interface, min_u(version, 4));
     } else if (!strcmp(iface, wl_shm_interface.name)) {
@@ -260,6 +303,22 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
         wl_seat_add_listener(c->seat, &seat_listener, c);
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) {
         c->decorations = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    } else if (!strcmp(iface, wl_output_interface.name) && !c->output) {
+        c->output = wl_registry_bind(r, name, &wl_output_interface, 1);
+    } else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name)) {
+        c->layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, min_u(version, 4));
+    } else if (!strcmp(iface, ext_session_lock_manager_v1_interface.name)) {
+        c->lock_manager = wl_registry_bind(r, name, &ext_session_lock_manager_v1_interface, 1);
+    } else if (!strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name)) {
+        c->idle = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
+    } else if (!strcmp(iface, zwp_pointer_constraints_v1_interface.name)) {
+        c->constraints = wl_registry_bind(r, name, &zwp_pointer_constraints_v1_interface, 1);
+    } else if (!strcmp(iface, zwp_relative_pointer_manager_v1_interface.name)) {
+        c->relative_manager = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
+    } else if (!strcmp(iface, xdg_activation_v1_interface.name)) {
+        c->activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+    } else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) {
+        c->text_input_manager = wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1);
     }
 }
 static void reg_remove(void *data, struct wl_registry *r, uint32_t name) { (void)data; (void)r; (void)name; }
@@ -381,7 +440,9 @@ void tc_window_destroy(struct tc_window *w) {
     if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
     if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
     if (w->popup) xdg_popup_destroy(w->popup);
-    xdg_surface_destroy(w->xdg);
+    if (w->layer) zwlr_layer_surface_v1_destroy(w->layer);
+    if (w->lock_surface) ext_session_lock_surface_v1_destroy(w->lock_surface);
+    if (w->xdg) xdg_surface_destroy(w->xdg);
     wl_surface_destroy(w->surface);
     if (w->buffer) wl_buffer_destroy(w->buffer);
     free(w);
@@ -405,3 +466,352 @@ int tc_buttons(struct tc_client *c) { return c->buttons; }
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w) { return w && c->pointer_focus == w->surface; }
 double tc_pointer_x(struct tc_client *c) { return c->px; }
 double tc_pointer_y(struct tc_client *c) { return c->py; }
+
+/* MARK: - Connecting through a descriptor (loginwindow's WAYLAND_SOCKET) */
+
+struct tc_client *tc_connect_fd(int fd) {
+    struct tc_client *c = calloc(1, sizeof(*c));
+    if (!c) return NULL;
+    c->display = wl_display_connect_to_fd(fd);
+    if (!c->display) { free(c); return NULL; }
+    c->registry = wl_display_get_registry(c->display);
+    wl_registry_add_listener(c->registry, &reg_listener, c);
+    return c;
+}
+
+uint32_t tc_global_name(struct tc_client *c, const char *interface) {
+    for (int i = 0; i < c->nglobals; i++) if (!strcmp(c->globals[i], interface)) return c->global_names[i];
+    return 0;
+}
+
+/* MARK: - otorongo_shell_v1 */
+
+static void sh_focused(void *data, struct otorongo_shell_v1 *s, uint32_t app, const char *app_id, const char *address) {
+    (void)s; (void)app_id; (void)address;
+    struct tc_client *c = data;
+    c->shell_focused = app; c->shell_focus_events++;
+}
+static void sh_application(void *data, struct otorongo_shell_v1 *s, uint32_t app, const char *app_id, int32_t pid,
+                           uint32_t hidden) {
+    (void)s; (void)app_id; (void)pid;
+    struct tc_client *c = data;
+    c->shell_apps++; c->shell_last_app = app; c->shell_last_hidden = hidden != 0;
+}
+static void sh_window(void *data, struct otorongo_shell_v1 *s, uint32_t app, uint32_t window, const char *title,
+                      uint32_t minimized) {
+    (void)s; (void)app; (void)title; (void)minimized;
+    struct tc_client *c = data;
+    c->shell_windows++; c->shell_last_window = window;
+}
+static void sh_done(void *data, struct otorongo_shell_v1 *s) { (void)s; ((struct tc_client *)data)->shell_dones++; }
+static void sh_switch(void *data, struct otorongo_shell_v1 *s, uint32_t forward) {
+    (void)s; (void)forward; ((struct tc_client *)data)->shell_switches++;
+}
+static void sh_force_quit_requested(void *data, struct otorongo_shell_v1 *s, uint32_t app) {
+    (void)s;
+    struct tc_client *c = data;
+    c->shell_force_quit_requests++; c->shell_force_quit_app = app;
+}
+static const struct otorongo_shell_v1_listener shell_listener = {
+    .focused = sh_focused, .application = sh_application, .window = sh_window, .done = sh_done,
+    .switch_applications = sh_switch, .force_quit_requested = sh_force_quit_requested,
+};
+
+bool tc_shell_bind(struct tc_client *c, uint32_t name) {
+    if (c->shell || name == 0) return false;
+    c->shell = wl_registry_bind(c->registry, name, &otorongo_shell_v1_interface, 1);
+    otorongo_shell_v1_add_listener(c->shell, &shell_listener, c);
+    return true;
+}
+
+void tc_shell_list(struct tc_client *c) { if (c->shell) otorongo_shell_v1_list(c->shell); }
+void tc_shell_activate_app(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_activate_app(c->shell, app); }
+void tc_shell_hide_app(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_hide_app(c->shell, app); }
+void tc_shell_hide_others(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_hide_others(c->shell, app); }
+void tc_shell_show_all(struct tc_client *c) { if (c->shell) otorongo_shell_v1_show_all(c->shell); }
+void tc_shell_activate_window(struct tc_client *c, uint32_t w) { if (c->shell) otorongo_shell_v1_activate_window(c->shell, w); }
+void tc_shell_force_quit(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_force_quit(c->shell, app); }
+uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
+int tc_shell_focus_events(struct tc_client *c) { return c->shell_focus_events; }
+int tc_shell_applications(struct tc_client *c) { return c->shell_apps; }
+int tc_shell_windows(struct tc_client *c) { return c->shell_windows; }
+int tc_shell_dones(struct tc_client *c) { return c->shell_dones; }
+int tc_shell_switches(struct tc_client *c) { return c->shell_switches; }
+int tc_shell_force_quit_requests(struct tc_client *c) { return c->shell_force_quit_requests; }
+uint32_t tc_shell_force_quit_app(struct tc_client *c) { return c->shell_force_quit_app; }
+bool tc_shell_last_hidden(struct tc_client *c) { return c->shell_last_hidden; }
+
+/* MARK: - Layer shell */
+
+static void layer_configure(void *data, struct zwlr_layer_surface_v1 *l, uint32_t serial, uint32_t w, uint32_t h) {
+    struct tc_window *win = data;
+    zwlr_layer_surface_v1_ack_configure(l, serial);
+    win->configures++;
+    if (w > 0) win->width = (int32_t)w;
+    if (h > 0) win->height = (int32_t)h;
+    present(win);
+}
+static void layer_closed(void *data, struct zwlr_layer_surface_v1 *l) { (void)l; ((struct tc_window *)data)->closes++; }
+static const struct zwlr_layer_surface_v1_listener layer_listener = { .configure = layer_configure, .closed = layer_closed };
+
+struct tc_window *tc_layer_create(struct tc_client *c, uint32_t layer, uint32_t anchor, int32_t width, int32_t height,
+                                  int32_t exclusive_zone, uint32_t keyboard, uint32_t argb) {
+    if (!c->layer_shell || !c->compositor || !c->shm) return NULL;
+    struct tc_window *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->c = c; w->width = width > 0 ? width : 1; w->height = height > 0 ? height : 1; w->argb = argb;
+    w->surface = wl_compositor_create_surface(c->compositor);
+    w->layer = zwlr_layer_shell_v1_get_layer_surface(c->layer_shell, w->surface, NULL, layer, "otorongo-test");
+    zwlr_layer_surface_v1_add_listener(w->layer, &layer_listener, w);
+    zwlr_layer_surface_v1_set_size(w->layer, (uint32_t)(width > 0 ? width : 0), (uint32_t)(height > 0 ? height : 0));
+    zwlr_layer_surface_v1_set_anchor(w->layer, anchor);
+    zwlr_layer_surface_v1_set_exclusive_zone(w->layer, exclusive_zone);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(w->layer, keyboard);
+    wl_surface_commit(w->surface);
+    return w;
+}
+
+/* MARK: - Session lock */
+
+static void lock_locked(void *data, struct ext_session_lock_v1 *l) { (void)l; ((struct tc_client *)data)->locked++; }
+static void lock_finished(void *data, struct ext_session_lock_v1 *l) { (void)l; ((struct tc_client *)data)->finished++; }
+static const struct ext_session_lock_v1_listener lock_listener = { .locked = lock_locked, .finished = lock_finished };
+
+bool tc_lock(struct tc_client *c) {
+    if (!c->lock_manager || c->lock) return false;
+    c->lock = ext_session_lock_manager_v1_lock(c->lock_manager);
+    ext_session_lock_v1_add_listener(c->lock, &lock_listener, c);
+    return true;
+}
+
+static void lock_surface_configure(void *data, struct ext_session_lock_surface_v1 *s, uint32_t serial, uint32_t w,
+                                   uint32_t h) {
+    struct tc_window *win = data;
+    ext_session_lock_surface_v1_ack_configure(s, serial);
+    win->configures++;
+    win->width = (int32_t)w; win->height = (int32_t)h;
+    present(win);
+}
+static const struct ext_session_lock_surface_v1_listener lock_surface_listener = { .configure = lock_surface_configure };
+
+struct tc_window *tc_lock_surface(struct tc_client *c, uint32_t argb) {
+    if (!c->lock || !c->output) return NULL;
+    struct tc_window *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->c = c; w->width = 1; w->height = 1; w->argb = argb;
+    w->surface = wl_compositor_create_surface(c->compositor);
+    w->lock_surface = ext_session_lock_v1_get_lock_surface(c->lock, w->surface, c->output);
+    ext_session_lock_surface_v1_add_listener(w->lock_surface, &lock_surface_listener, w);
+    return w;
+}
+
+void tc_unlock(struct tc_client *c) {
+    if (!c->lock) return;
+    ext_session_lock_v1_unlock_and_destroy(c->lock);
+    c->lock = NULL;
+}
+
+int tc_locked(struct tc_client *c) { return c->locked; }
+int tc_lock_finished(struct tc_client *c) { return c->finished; }
+
+/* MARK: - Idle inhibit */
+
+bool tc_idle_inhibit(struct tc_window *w) {
+    if (!w->c->idle) return false;
+    zwp_idle_inhibit_manager_v1_create_inhibitor(w->c->idle, w->surface);
+    wl_surface_commit(w->surface);
+    return true;
+}
+
+/* MARK: - Pointer constraints and relative pointer */
+
+static void lp_locked(void *data, struct zwp_locked_pointer_v1 *p) { (void)p; ((struct tc_client *)data)->pointer_locks++; }
+static void lp_unlocked(void *data, struct zwp_locked_pointer_v1 *p) { (void)p; ((struct tc_client *)data)->pointer_unlocks++; }
+static const struct zwp_locked_pointer_v1_listener lp_listener = { .locked = lp_locked, .unlocked = lp_unlocked };
+
+static void rel_motion(void *data, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo, wl_fixed_t dx,
+                       wl_fixed_t dy, wl_fixed_t udx, wl_fixed_t udy) {
+    (void)r; (void)hi; (void)lo; (void)dx; (void)dy; (void)udx; (void)udy;
+    ((struct tc_client *)data)->relative_motions++;
+}
+static const struct zwp_relative_pointer_v1_listener rel_listener = { .relative_motion = rel_motion };
+
+bool tc_lock_pointer(struct tc_window *w) {
+    struct tc_client *c = w->c;
+    if (!c->constraints || !c->pointer) return false;
+    c->locked_pointer = zwp_pointer_constraints_v1_lock_pointer(c->constraints, w->surface, c->pointer, NULL,
+                                                                ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    zwp_locked_pointer_v1_add_listener(c->locked_pointer, &lp_listener, c);
+    if (c->relative_manager && !c->relative) {
+        c->relative = zwp_relative_pointer_manager_v1_get_relative_pointer(c->relative_manager, c->pointer);
+        zwp_relative_pointer_v1_add_listener(c->relative, &rel_listener, c);
+    }
+    wl_surface_commit(w->surface);
+    return true;
+}
+
+int tc_pointer_locks(struct tc_client *c) { return c->pointer_locks; }
+int tc_relative_motions(struct tc_client *c) { return c->relative_motions; }
+
+/* MARK: - xdg-activation */
+
+static void token_done(void *data, struct xdg_activation_token_v1 *t, const char *token) {
+    struct tc_client *c = data;
+    free(c->token);
+    c->token = strdup(token);
+    xdg_activation_token_v1_destroy(t);
+}
+static const struct xdg_activation_token_v1_listener token_listener = { .done = token_done };
+
+bool tc_request_token(struct tc_window *w, const char *app_id) {
+    struct tc_client *c = w->c;
+    if (!c->activation) return false;
+    struct xdg_activation_token_v1 *t = xdg_activation_v1_get_activation_token(c->activation);
+    xdg_activation_token_v1_add_listener(t, &token_listener, c);
+    xdg_activation_token_v1_set_surface(t, w->surface);
+    if (app_id) xdg_activation_token_v1_set_app_id(t, app_id);
+    xdg_activation_token_v1_commit(t);
+    return true;
+}
+
+const char *tc_token(struct tc_client *c) { return c->token; }
+
+bool tc_activate(struct tc_window *w, const char *token) {
+    if (!w->c->activation || !token) return false;
+    xdg_activation_v1_activate(w->c->activation, token, w->surface);
+    return true;
+}
+
+/* MARK: - Text input */
+
+static void ti_enter(void *data, struct zwp_text_input_v3 *t, struct wl_surface *s) {
+    (void)s;
+    struct tc_client *c = data;
+    c->text_enters++;
+    zwp_text_input_v3_enable(t);
+    zwp_text_input_v3_commit(t);
+}
+static void ti_leave(void *data, struct zwp_text_input_v3 *t, struct wl_surface *s) { (void)data; (void)t; (void)s; }
+static void ti_preedit(void *data, struct zwp_text_input_v3 *t, const char *x, int32_t b, int32_t e) {
+    (void)data; (void)t; (void)x; (void)b; (void)e;
+}
+static void ti_commit(void *data, struct zwp_text_input_v3 *t, const char *x) { (void)data; (void)t; (void)x; }
+static void ti_delete(void *data, struct zwp_text_input_v3 *t, uint32_t b, uint32_t a) { (void)data; (void)t; (void)b; (void)a; }
+static void ti_done(void *data, struct zwp_text_input_v3 *t, uint32_t serial) { (void)data; (void)t; (void)serial; }
+static const struct zwp_text_input_v3_listener ti_listener = {
+    .enter = ti_enter, .leave = ti_leave, .preedit_string = ti_preedit, .commit_string = ti_commit,
+    .delete_surrounding_text = ti_delete, .done = ti_done,
+};
+
+/* A text input that enables itself whenever it is entered. */
+bool tc_text_input(struct tc_client *c) {
+    if (!c->text_input_manager || !c->seat || c->text_input) return false;
+    c->text_input = zwp_text_input_manager_v3_get_text_input(c->text_input_manager, c->seat);
+    zwp_text_input_v3_add_listener(c->text_input, &ti_listener, c);
+    return true;
+}
+
+int tc_text_enters(struct tc_client *c) { return c->text_enters; }
+
+/* MARK: - Output management */
+
+static void head_name(void *d, struct zwlr_output_head_v1 *h, const char *n) { (void)d; (void)h; (void)n; }
+static void head_desc(void *d, struct zwlr_output_head_v1 *h, const char *n) { (void)d; (void)h; (void)n; }
+static void head_phys(void *d, struct zwlr_output_head_v1 *h, int32_t w, int32_t ht) { (void)d; (void)h; (void)w; (void)ht; }
+static void head_mode(void *d, struct zwlr_output_head_v1 *h, struct zwlr_output_mode_v1 *m) { (void)d; (void)h; (void)m; }
+static void head_enabled(void *d, struct zwlr_output_head_v1 *h, int32_t e) { (void)d; (void)h; (void)e; }
+static void head_cur(void *d, struct zwlr_output_head_v1 *h, struct zwlr_output_mode_v1 *m) { (void)d; (void)h; (void)m; }
+static void head_pos(void *d, struct zwlr_output_head_v1 *h, int32_t x, int32_t y) { (void)d; (void)h; (void)x; (void)y; }
+static void head_transform(void *d, struct zwlr_output_head_v1 *h, int32_t t) { (void)d; (void)h; (void)t; }
+static void head_scale(void *d, struct zwlr_output_head_v1 *h, wl_fixed_t s) { (void)d; (void)h; (void)s; }
+static void head_finished(void *d, struct zwlr_output_head_v1 *h) { (void)d; (void)h; }
+static void head_make(void *d, struct zwlr_output_head_v1 *h, const char *s) { (void)d; (void)h; (void)s; }
+static void head_model(void *d, struct zwlr_output_head_v1 *h, const char *s) { (void)d; (void)h; (void)s; }
+static void head_serial(void *d, struct zwlr_output_head_v1 *h, const char *s) { (void)d; (void)h; (void)s; }
+static void head_sync(void *d, struct zwlr_output_head_v1 *h, uint32_t s) { (void)d; (void)h; (void)s; }
+static const struct zwlr_output_head_v1_listener head_listener = {
+    .name = head_name, .description = head_desc, .physical_size = head_phys, .mode = head_mode,
+    .enabled = head_enabled, .current_mode = head_cur, .position = head_pos, .transform = head_transform,
+    .scale = head_scale, .finished = head_finished, .make = head_make, .model = head_model,
+    .serial_number = head_serial, .adaptive_sync = head_sync,
+};
+
+static void mode_size(void *d, struct zwlr_output_mode_v1 *m, int32_t w, int32_t h) { (void)d; (void)m; (void)w; (void)h; }
+static void mode_refresh(void *d, struct zwlr_output_mode_v1 *m, int32_t r) { (void)d; (void)m; (void)r; }
+static void mode_preferred(void *d, struct zwlr_output_mode_v1 *m) { (void)d; (void)m; }
+static void mode_finished(void *d, struct zwlr_output_mode_v1 *m) { (void)d; (void)m; }
+static const struct zwlr_output_mode_v1_listener mode_listener = {
+    .size = mode_size, .refresh = mode_refresh, .preferred = mode_preferred, .finished = mode_finished,
+};
+
+static void om_head(void *data, struct zwlr_output_manager_v1 *m, struct zwlr_output_head_v1 *h) {
+    (void)m;
+    struct tc_client *c = data;
+    zwlr_output_head_v1_add_listener(h, &head_listener, c);
+    if (c->nheads < 8) c->heads[c->nheads++] = h;
+}
+static void om_done(void *data, struct zwlr_output_manager_v1 *m, uint32_t serial) { (void)m; ((struct tc_client *)data)->output_serial = serial; }
+static void om_finished(void *data, struct zwlr_output_manager_v1 *m) { (void)data; (void)m; }
+static const struct zwlr_output_manager_v1_listener om_listener = { .head = om_head, .done = om_done, .finished = om_finished };
+
+bool tc_output_manager_bind(struct tc_client *c) {
+    uint32_t name = tc_global_name(c, zwlr_output_manager_v1_interface.name);
+    if (!name || c->output_manager) return false;
+    c->output_manager = wl_registry_bind(c->registry, name, &zwlr_output_manager_v1_interface, 2);
+    zwlr_output_manager_v1_add_listener(c->output_manager, &om_listener, c);
+    (void)mode_listener;
+    return true;
+}
+
+static void oc_succeeded(void *data, struct zwlr_output_configuration_v1 *o) { ((struct tc_client *)data)->output_succeeded++; zwlr_output_configuration_v1_destroy(o); }
+static void oc_failed(void *data, struct zwlr_output_configuration_v1 *o) { ((struct tc_client *)data)->output_failed++; zwlr_output_configuration_v1_destroy(o); }
+static void oc_cancelled(void *data, struct zwlr_output_configuration_v1 *o) { ((struct tc_client *)data)->output_cancelled++; zwlr_output_configuration_v1_destroy(o); }
+static const struct zwlr_output_configuration_v1_listener oc_listener = {
+    .succeeded = oc_succeeded, .failed = oc_failed, .cancelled = oc_cancelled,
+};
+
+/* Every head enabled at (x, 0), with `scale`; test or apply. */
+bool tc_output_configure(struct tc_client *c, bool apply, int32_t x, double scale) {
+    if (!c->output_manager || c->nheads == 0 || c->output_serial == 0) return false;
+    struct zwlr_output_configuration_v1 *cfg = zwlr_output_manager_v1_create_configuration(c->output_manager, c->output_serial);
+    zwlr_output_configuration_v1_add_listener(cfg, &oc_listener, c);
+    for (int i = 0; i < c->nheads; i++) {
+        struct zwlr_output_configuration_head_v1 *h = zwlr_output_configuration_v1_enable_head(cfg, c->heads[i]);
+        zwlr_output_configuration_head_v1_set_position(h, x, 0);
+        zwlr_output_configuration_head_v1_set_scale(h, wl_fixed_from_double(scale));
+    }
+    if (apply) zwlr_output_configuration_v1_apply(cfg); else zwlr_output_configuration_v1_test(cfg);
+    return true;
+}
+
+int tc_output_heads(struct tc_client *c) { return c->nheads; }
+int tc_output_succeeded(struct tc_client *c) { return c->output_succeeded; }
+int tc_output_failed(struct tc_client *c) { return c->output_failed; }
+
+/* MARK: - ext-foreign-toplevel-list */
+
+static void fh_closed(void *d, struct ext_foreign_toplevel_handle_v1 *h) { (void)d; ext_foreign_toplevel_handle_v1_destroy(h); }
+static void fh_done(void *d, struct ext_foreign_toplevel_handle_v1 *h) { (void)d; (void)h; }
+static void fh_title(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *t) { (void)d; (void)h; (void)t; }
+static void fh_app_id(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *a) { (void)d; (void)h; (void)a; }
+static void fh_identifier(void *d, struct ext_foreign_toplevel_handle_v1 *h, const char *i) { (void)d; (void)h; (void)i; }
+static const struct ext_foreign_toplevel_handle_v1_listener fh_listener = {
+    .closed = fh_closed, .done = fh_done, .title = fh_title, .app_id = fh_app_id, .identifier = fh_identifier,
+};
+static void fl_toplevel(void *data, struct ext_foreign_toplevel_list_v1 *l, struct ext_foreign_toplevel_handle_v1 *h) {
+    (void)l;
+    ((struct tc_client *)data)->foreign_toplevels++;
+    ext_foreign_toplevel_handle_v1_add_listener(h, &fh_listener, data);
+}
+static void fl_finished(void *data, struct ext_foreign_toplevel_list_v1 *l) { (void)data; (void)l; }
+static const struct ext_foreign_toplevel_list_v1_listener fl_listener = { .toplevel = fl_toplevel, .finished = fl_finished };
+
+bool tc_toplevel_list_bind(struct tc_client *c) {
+    uint32_t name = tc_global_name(c, ext_foreign_toplevel_list_v1_interface.name);
+    if (!name || c->toplevel_list) return false;
+    c->toplevel_list = wl_registry_bind(c->registry, name, &ext_foreign_toplevel_list_v1_interface, 1);
+    ext_foreign_toplevel_list_v1_add_listener(c->toplevel_list, &fl_listener, c);
+    return true;
+}
+
+int tc_foreign_toplevels(struct tc_client *c) { return c->foreign_toplevels; }

@@ -79,6 +79,7 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_security_context_v1.h>
@@ -131,6 +132,8 @@ size_t tw_output_config_heads(struct wlr_output_configuration_v1 *config,
  * layout's bounds, as a tablet's or a virtual pointer's. */
 struct wlr_pointer *tw_stand_in_pointer_create(void);
 void tw_stand_in_pointer_move(struct wlr_pointer *p, double x, double y, uint32_t time_msec);
+/* A relative motion, as a mouse makes. */
+void tw_stand_in_pointer_move_relative(struct wlr_pointer *p, double dx, double dy, uint32_t time_msec);
 void tw_stand_in_pointer_button(struct wlr_pointer *p, uint32_t button, bool pressed, uint32_t time_msec);
 void tw_stand_in_pointer_destroy(struct wlr_pointer *p);
 void tw_stand_in_keyboard_destroy(struct wlr_keyboard *k);
@@ -142,6 +145,51 @@ int tw_client_pid_of(struct wl_resource *resource);
  * on FreeBSD, SCHED_FIFO with reset-on-fork on Linux. 0 on success, else an
  * errno: refused without the privilege, which is not an error to stop for. */
 int tw_request_realtime(int priority);
+
+/*
+ * The privileged socket and otorongo_shell_v1 (PHASE2 P2.8, privileged.c).
+ * Clients that connect through the privileged socket (mode 0600, handed by
+ * loginwindow to the shell) are the only ones offered the globals added
+ * with tw_privileged_add_global, and otorongo_shell_v1.
+ */
+struct tw_privileged;
+
+struct tw_shell_hooks {
+    void *ctx;
+    /* A shell bound otorongo_shell_v1: send it `focused`. */
+    void (*bound)(void *ctx, struct wl_resource *shell);
+    /* Answer `list` with tw_shell_send_application/window, then _done. */
+    void (*list)(void *ctx, struct wl_resource *shell);
+    void (*activate_app)(void *ctx, uint32_t app);
+    void (*hide_app)(void *ctx, uint32_t app);
+    void (*hide_others)(void *ctx, uint32_t app);
+    void (*show_all)(void *ctx);
+    void (*activate_window)(void *ctx, uint32_t window);
+    void (*force_quit)(void *ctx, uint32_t app);
+};
+
+/* Creates otorongo_shell_v1's global and installs the global filter. */
+struct tw_privileged *tw_privileged_create(struct wl_display *display, const struct tw_shell_hooks *hooks);
+void tw_privileged_destroy(struct tw_privileged *p);
+/* Listen on `path` (absolute) for privileged clients: 0, or -errno
+ * (-EADDRINUSE when a live server already answers there). */
+int tw_privileged_socket_add(struct tw_privileged *p, const char *path);
+/* Offer `global` only to privileged clients. False if out of memory. */
+bool tw_privileged_add_global(struct tw_privileged *p, const struct wl_global *global);
+bool tw_client_is_privileged(struct tw_privileged *p, const struct wl_client *client);
+/* Connections accepted on the privileged socket so far. */
+int tw_privileged_accepted(struct tw_privileged *p);
+
+void tw_shell_send_focused(struct wl_resource *shell, uint32_t app, const char *app_id, const char *address);
+void tw_shell_send_focused_all(struct tw_privileged *p, uint32_t app, const char *app_id, const char *address);
+void tw_shell_send_application(struct wl_resource *shell, uint32_t app, const char *app_id, int32_t pid,
+                               bool hidden);
+void tw_shell_send_window(struct wl_resource *shell, uint32_t app, uint32_t window, const char *title,
+                          bool minimized);
+void tw_shell_send_done(struct wl_resource *shell);
+void tw_shell_send_switch_all(struct tw_privileged *p, bool forward);
+void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
+int tw_shell_count(struct tw_privileged *p);
 
 void tw_log_silence(void);
 void tw_log_verbose(void);

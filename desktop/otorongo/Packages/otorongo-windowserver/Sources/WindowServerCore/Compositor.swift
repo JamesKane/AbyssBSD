@@ -62,13 +62,48 @@ package final class Compositor {
     /// Every live toplevel, bottom to top: the stacking order.
     package private(set) var toplevels: [Toplevel] = []
     package private(set) var popups: [PopupSurface] = []
-    /// The ordinary socket, and the privileged one (P2.8: for now a second
-    /// ordinary socket, so loginwindow's readiness check and its shell
-    /// children work; the global filter arrives with P2.8).
+    /// The ordinary socket, and the privileged one: a socket of its own
+    /// (mode 0600) whose clients alone are offered the shell's globals
+    /// (P2.8, Shell.swift, privileged.c).
     package private(set) var socketPath = ""
-    package private(set) var privilegedSocketPath: String?
-    /// The seat, once there is one.
-    package weak var seat: Seat?
+    package internal(set) var privilegedSocketPath: String?
+    /// The seat, once there is one. Its keys are wired to the shell, and the
+    /// protocols that need a seat are made with it.
+    package weak var seat: Seat? {
+        didSet {
+            guard let s = seat, oldValue !== s else { return }
+            wireSeat(s)
+            constraints = PointerConstraints(compositor: self, seat: s.seat)
+            textInput = TextInputRelay(compositor: self, seat: s.seat)
+        }
+    }
+
+    // MARK: The protocols of P2.7 and P2.8
+
+    package internal(set) var layers: [LayerSurface] = []
+    /// Each display's usable area once layer surfaces took their exclusive
+    /// zones; a display with none reserved is absent.
+    var layerUsable: [String: Rect] = [:]
+    package private(set) var lock: SessionLock?
+    package private(set) var foreign: ForeignToplevels?
+    package private(set) var outputManagement: OutputManagement?
+    package private(set) var explicitSync: ExplicitSync?
+    package private(set) var idle: Idle?
+    package private(set) var constraints: PointerConstraints?
+    package private(set) var textInput: TextInputRelay?
+    package private(set) var layerShellGlobal: OpaquePointer?
+    package private(set) var screencopyOffered = false
+    /// The privileged socket and shell protocol (C, privileged.c).
+    var privileged: OpaquePointer?
+
+    // MARK: Applications (Shell.swift)
+
+    var appNumbers: [OpaquePointer: UInt32] = [:]
+    var lastAppNumber: UInt32 = 0
+    package internal(set) var hiddenApps: Set<UInt32> = []
+    var lastToldFront: UInt32 = 0
+    package internal(set) var applicationsJoined = 0
+    package internal(set) var forceQuits = 0
 
     // MARK: Witnesses, for tests and the log
 
@@ -109,8 +144,12 @@ package final class Compositor {
     /// Where windows may go on the main display: below the menu bar.
     package var usableArea: Rect { usableArea(of: layout.main) }
 
+    /// What layer surfaces left of the display; until a layer surface
+    /// reserves space on the main display (the menu bar, Phase 4), its top
+    /// 22 points are kept free for the menu bar anyway.
     package func usableArea(of d: DisplayBox?) -> Rect {
         guard let d else { return Rect(x: 0, y: 0, width: 0, height: 0) }
+        if let u = layerUsable[d.name] { return u }
         let top = d.name == layout.main?.name ? Self.menuBarHeight : 0
         return Rect(x: d.x, y: d.y + top, width: d.width, height: d.height - top)
     }
@@ -179,6 +218,8 @@ package final class Compositor {
             let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             c.lastToplevelID &+= 1
             let t = Toplevel(data.assumingMemoryBound(to: wlr_xdg_toplevel.self), id: c.lastToplevelID, compositor: c)
+            t.app = c.applicationNumber(for: t.client)
+            t.hidden = c.hiddenApps.contains(t.app)
             c.toplevels.append(t)
         }, me))
         listeners.append(tw_listen(&shell.pointee.events.new_popup, { ctx, data in
@@ -204,10 +245,47 @@ package final class Compositor {
                 let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 let ev = data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
                 guard let s = ev.pointee.surface, let t = c.toplevels.first(where: { $0.surface == s }) else { return }
-                if t.minimized { c.setMinimized(t, false) }
-                c.seat?.focus(t)
+                // A token another application asked for, naming this
+                // window's app id: the window joins that application (a
+                // launcher's child, a browser's second process).
+                if let token = ev.pointee.token, let src = token.pointee.surface?.pointee.resource,
+                   let srcClient = wl_resource_get_client(src), srcClient != t.client,
+                   let want = token.pointee.app_id, let have = t.appID, String(cString: want) == have,
+                   let srcApp = c.appNumbers[srcClient] {
+                    c.join(client: t.client, to: srcApp)
+                }
+                c.activate(window: t)
             }, me))
         }
+
+        // Explicit sync, only where it can be kept (§2.87).
+        explicitSync = ExplicitSync(display: display, compositor: comp, renderer: session.renderer, backend: session.backend)
+        if explicitSync != nil { stage.acquire = { ExplicitSync.acquire($0) } }
+        idle = Idle(compositor: self)
+
+        // The privileged side (P2.8): the filter and otorongo_shell_v1 first,
+        // then the globals only the shell may bind.
+        try makePrivileged(socket: privilegedSocket)
+        if let ls = wlr_layer_shell_v1_create(display, 4) {
+            layerShellGlobal = ls.pointee.global
+            privilegedOnly(ls.pointee.global)
+            listeners.append(tw_listen(&ls.pointee.events.new_surface, { ctx, data in
+                guard let ctx, let data else { return }
+                Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                    .newLayer(data.assumingMemoryBound(to: wlr_layer_surface_v1.self))
+            }, me))
+        }
+        if let sc = wlr_screencopy_manager_v1_create(display) {
+            screencopyOffered = true
+            privilegedOnly(sc.pointee.global)
+        }
+        foreign = ForeignToplevels(display: display)
+        privilegedOnly(foreign?.wlrManager?.pointee.global)
+        privilegedOnly(foreign?.extList?.pointee.global)
+        outputManagement = OutputManagement(compositor: self)
+        privilegedOnly(outputManagement?.manager.pointee.global)
+        lock = SessionLock(compositor: self)
+        privilegedOnly(lock?.global)
 
         // The sockets. An absolute path is used as is (libwayland ≥ 1.22);
         // without one, the first free wayland-N in XDG_RUNTIME_DIR.
@@ -218,14 +296,6 @@ package final class Compositor {
             guard let name = wl_display_add_socket_auto(display) else { throw .socket("wayland-N") }
             socketPath = String(cString: name)
         }
-        if let p = privilegedSocket {
-            // TODO(P2.8): a socket of its own, accepted by the WindowServer,
-            // with the global filter that offers layer shell, screencopy,
-            // output management, session lock and otorongo-shell-v1 only
-            // there. Until then it is a second ordinary socket.
-            guard p.withCString({ wl_display_add_socket(display, $0) }) == 0 else { throw .socket(p) }
-            privilegedSocketPath = p
-        }
     }
 
     deinit {
@@ -235,6 +305,8 @@ package final class Compositor {
         for t in toplevels { t.teardown(); destroyTitleTexture(t) }
         xdgDecorations = []
         kdeDecorations = []
+        for l in layers { l.teardown() }
+        tw_privileged_destroy(privileged)
     }
 
     // MARK: - The windows' lives
@@ -265,15 +337,20 @@ package final class Compositor {
     func mapped(_ t: Toplevel) {
         place(t)
         addNodes(t)
-        seat?.focus(t)
+        publishForeign(t)
+        // A window that maps hidden or under the lock is not focused.
+        if !t.hidden && !locked { seat?.focus(t) }
         relayout(t)
+        idle?.refresh()
     }
 
     func unmapped(_ t: Toplevel) {
         if moving === t { moving = nil }
         if resizing === t { resizing = nil }
         removeNodes(t)
+        withdrawForeign(t)
         seat?.toplevelGone(t)
+        idle?.refresh()
     }
 
     func destroyed(_ t: Toplevel) {
@@ -353,7 +430,7 @@ package final class Compositor {
     package func refreshArt(_ t: Toplevel) {
         guard t.mapped else { return }
         let active = seat?.focused === t
-        let visible = !t.minimized
+        let visible = !t.concealed
         // The shadow: the active window's is larger.
         let kind: ShadowArt.Kind = active ? .activeWindow : .inactiveWindow
         let pieces = art.shadow(kind, scale: scale)
@@ -410,7 +487,7 @@ package final class Compositor {
     /// Jaguar layers applications (activating one from the Dock or ⌘-Tab
     /// brings all its windows forward).
     package func raiseApplication(of t: Toplevel) {
-        for w in toplevels.filter({ $0.client == t.client && $0 !== t && $0.visible }) { raise(w) }
+        for w in toplevels.filter({ $0.app == t.app && $0 !== t && $0.visible }) { raise(w) }
         raise(t)
     }
 
@@ -429,18 +506,15 @@ package final class Compositor {
 
     /// Bring an application forward: all its windows, its frontmost focused.
     package func activate(application client: OpaquePointer?) {
-        guard let front = toplevels.last(where: { $0.client == client && $0.visible })
-                ?? toplevels.last(where: { $0.client == client && $0.mapped }) else { return }
-        for w in toplevels where w.client == client && w.minimized && w.mapped { setMinimized(w, false) }
-        raiseApplication(of: front)
-        seat?.focus(front)
+        guard let client, let app = appNumbers[client] else { return }
+        activate(app: app)
     }
 
     /// ⌘-Tab without a shell: the application behind the frontmost.
     package func cycleApplications(forward: Bool) {
-        let apps = applications
+        let apps = Array(applicationNumbers.filter { !hiddenApps.contains($0) }.reversed())
         guard apps.count > 1 else { return }
-        activate(application: forward ? apps[apps.count - 2] : apps[0])
+        activate(app: forward ? apps[apps.count - 2] : apps[0])
     }
 
     /// Windows that have something to show, top to bottom.
@@ -628,6 +702,8 @@ package final class Compositor {
             raise(t)
             seat?.focus(t)
         }
+        idle?.refresh()
+        updateForeign(t)
     }
 
     package func setFullscreen(_ t: Toplevel, _ on: Bool) {
@@ -781,13 +857,15 @@ package final class Compositor {
         clock_gettime(CLOCK_MONOTONIC, &now)
         let nowNs = UInt64(now.tv_sec) &* 1_000_000_000 &+ UInt64(now.tv_nsec)
         for t in toplevels where t.mapped && wlr_surface_has_buffer(t.surface) {
-            if t.minimized {
+            if t.concealed || locked {
                 guard nowNs &- t.hiddenFrameAt >= Self.hiddenFramePeriodNs else { continue }
                 t.hiddenFrameAt = nowNs
             }
             Self.frameDone(tree: t.surface, &now)
         }
         for p in popups where p.mapped { Self.frameDone(tree: p.surface, &now) }
+        for l in layers where l.mapped { Self.frameDone(tree: l.surface, &now) }
+        lock?.frameDone(&now)
         if let s = seat?.cursorSurface { wlr_surface_send_frame_done(s, &now) }
     }
 
@@ -801,6 +879,9 @@ package final class Compositor {
 
     /// Close a frame: callbacks, then flush every client's queue.
     package func endFrame() {
+        // The frame that hides everything has been drawn: the lock client
+        // may now be told the session is locked.
+        lock?.frameDrawn()
         sendFrameDone()
         wl_display_flush_clients(session.display)
     }
@@ -810,7 +891,7 @@ package final class Compositor {
     /// Tell `t`'s surfaces which outputs they are on (wl_surface.enter and
     /// leave), and the scale to draw at: the largest of them.
     func updateSurfaceOutputs(_ t: Toplevel) {
-        let r = t.minimized ? nil : t.windowRect
+        let r = t.concealed ? nil : t.windowRect
         var now: [UnsafeMutablePointer<wlr_output>] = []
         var best = 0.0
         for d in layout.displays {
@@ -852,6 +933,7 @@ package final class Compositor {
             }
         }
         for t in toplevels where t.mapped { t.outputsOn.removeAll { o in !session.outputs.contains(o) }; relayout(t) }
+        outputManagement?.publish()
     }
 
     // MARK: - Force Quit

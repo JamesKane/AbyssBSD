@@ -32,7 +32,14 @@ package final class Stage {
     package init() {}
 
     /// A new output's scene: it gets every node there already is, in order.
+    /// Each surface's acquire point under explicit sync, for every scene
+    /// adopted now or later (nil without it).
+    package var acquire: ((UnsafeMutablePointer<wlr_surface>) -> (UnsafeMutablePointer<wlr_drm_syncobj_timeline>?, UInt64))? {
+        didSet { for s in scenes { s.acquire = acquire } }
+    }
+
     package func adopt(_ scene: SurfaceScene) {
+        scene.acquire = acquire
         scenes.append(scene)
         for band in SceneBand.allCases {
             for n in nodes where n.band == band { mirror(n, into: scene) }

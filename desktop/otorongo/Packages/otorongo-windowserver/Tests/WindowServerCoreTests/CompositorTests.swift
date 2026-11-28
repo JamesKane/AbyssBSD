@@ -27,18 +27,18 @@ final class Harness {
     private(set) var clients: [OpaquePointer] = []
     let places = MemoryPlaces()
 
-    init(width: Int32 = 1024, height: Int32 = 768) throws {
+    init(width: Int32 = 1024, height: Int32 = 768, privileged: Bool = false) throws {
         Self.counter += 1
         // Short: a Unix socket's path has room for about 100 bytes.
         dir = "/tmp/ows-\(getpid())-\(Self.counter)"
         mkdir(dir, 0o700)
         server = try Server(.headless(sizes: [.init(width, height)], refreshMilliHz: 1_000_000),
-                            socket: dir + "/w", places: places)
+                            socket: dir + "/w", privilegedSocket: privileged ? dir + "/p" : nil, places: places)
     }
 
     deinit {
         for c in clients { tc_disconnect(c) }
-        unlink(dir + "/w"); unlink(dir + "/w.lock")
+        unlink(dir + "/w"); unlink(dir + "/w.lock"); unlink(dir + "/p")
         rmdir(dir)
     }
 
@@ -50,6 +50,40 @@ final class Harness {
         clients.append(c)
         _ = spin { tc_has_global(c, "xdg_wm_base") }
         return c
+    }
+
+    /// A shell client, as loginwindow makes one: a connection to the
+    /// privileged socket, handed over as a descriptor (WAYLAND_SOCKET).
+    func connectPrivileged() throws -> OpaquePointer {
+        #if os(Linux)
+        let stream = Int32(SOCK_STREAM.rawValue)
+        #else
+        let stream = SOCK_STREAM
+        #endif
+        let fd = socket(AF_UNIX, stream, 0)
+        try #require(fd >= 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let path = dir + "/p"
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+            for (i, b) in path.utf8.enumerated() where i < buf.count - 1 { buf[i] = b }
+        }
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        try #require(ok == 0, "connect to the privileged socket")
+        // The server accepts it on its next dispatch.
+        spin(frames: 2)
+        let c = try #require(tc_connect_fd(fd))
+        clients.append(c)
+        _ = spin { tc_has_global(c, "xdg_wm_base") }
+        return c
+    }
+
+    /// Disconnect a client, as one that dies does.
+    func drop(_ c: OpaquePointer) {
+        clients.removeAll { $0 == c }
+        tc_disconnect(c)
     }
 
     /// Run client and server in turn until `done`, or `frames` frames.
