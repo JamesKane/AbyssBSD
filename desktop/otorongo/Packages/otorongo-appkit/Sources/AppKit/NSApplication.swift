@@ -82,8 +82,31 @@ open class NSApplication: NSResponder {
 
     // MARK: Backend (SPI)
 
-    /// Where windows are shown: offscreen until a Wayland backend is set.
-    @_spi(Otorongo) public var _backend: any WindowBackendProvider = OffscreenBackendProvider()
+    /// Where windows are shown, chosen on first use: Wayland when a
+    /// compositor answers (`$WAYLAND_DISPLAY`), else offscreen.
+    /// `OTO_APPKIT_BACKEND=offscreen` or `=wayland` forces the choice (a
+    /// forced Wayland with no compositor stops the app). Tests set their own.
+    @_spi(Otorongo) public var _backend: any WindowBackendProvider {
+        get {
+            if let b = _backendStorage { return b }
+            let b = Self._automaticBackend()
+            _backendStorage = b
+            return b
+        }
+        set { _backendStorage = newValue }
+    }
+    private var _backendStorage: (any WindowBackendProvider)?
+
+    static func _automaticBackend() -> any WindowBackendProvider {
+        let want = ProcessInfo.processInfo.environment["OTO_APPKIT_BACKEND"] ?? ""
+        if want == "offscreen" { return OffscreenBackendProvider() }
+        if let w = WaylandBackendProvider() { return w }
+        if want == "wayland" {
+            FileHandle.standardError.write(Data("AppKit: no Wayland compositor answered (OTO_APPKIT_BACKEND=wayland)\n".utf8))
+            exit(1)
+        }
+        return OffscreenBackendProvider()
+    }
 
     /// What `terminate(_:)` finally does; tests replace it so the process
     /// survives (Cocoa calls `exit`).

@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// A headless WindowServer and an AppKit app, each its own process, with
+// virtual input and the WindowServer's capture. The binaries come from the
+// sibling packages' builds; a test that can't find one skips and says so.
+
+import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
+
+enum Binaries {
+    static let packages = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+
+    static func find(_ package: String, _ name: String) -> String? {
+        for config in ["debug", "release"] {
+            let p = packages.appendingPathComponent("\(package)/.build/\(config)/\(name)").path
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return nil
+    }
+
+    static let windowServer = find("otorongo-windowserver", "WindowServer")
+    static let vpointer = find("otorongo-windowserver", "oto-vpointer")
+    static let vkeyboard = find("otorongo-windowserver", "oto-vkeyboard")
+    static let app = find("otorongo-integration", "IntegrationApp")
+
+    /// Why the tests can't run, or nil when they can.
+    static var missing: String? {
+        let need = [("WindowServer", windowServer), ("oto-vpointer", vpointer), ("oto-vkeyboard", vkeyboard),
+                    ("IntegrationApp", app)]
+        let gone = need.filter { $0.1 == nil }.map(\.0)
+        return gone.isEmpty ? nil : "not built: \(gone.joined(separator: ", ")) (build otorongo-windowserver first)"
+    }
+}
+
+/// A capture: packed RGB, top-left origin.
+struct Capture {
+    let width: Int, height: Int
+    let rgb: [UInt8]
+
+    init?(ppm data: Data) {
+        let bytes = [UInt8](data)
+        // "P6\n<w> <h>\n255\n" then the pixels.
+        var fields: [Int] = [], i = 2, current = 0, inNumber = false
+        while fields.count < 3, i < bytes.count {
+            let b = bytes[i]
+            if b >= 0x30, b <= 0x39 { current = current * 10 + Int(b - 0x30); inNumber = true }
+            else if inNumber { fields.append(current); current = 0; inNumber = false }
+            i += 1
+        }
+        guard bytes.starts(with: [0x50, 0x36]), fields.count == 3 else { return nil }
+        width = fields[0]; height = fields[1]
+        rgb = Array(bytes[i...])
+        guard rgb.count >= width * height * 3 else { return nil }
+    }
+
+    func pixel(_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
+        let o = (y * width + x) * 3
+        return (Int(rgb[o]), Int(rgb[o + 1]), Int(rgb[o + 2]))
+    }
+}
+
+/// One WindowServer, one app, and the input devices, in a private runtime
+/// directory short enough for a Unix socket path.
+final class Session {
+    let dir: String
+    let socket: String
+    private let server = Process()
+    private let app = Process()
+    private let appOut = Pipe()
+    private var appText = ""
+    private var pointer: (Process, FileHandle)?
+    private var keyboard: (Process, FileHandle)?
+
+    /// Where the WindowServer places the first window's top-left: the
+    /// cascade origin below the menu bar strip (Compositor.cascadeOrigin).
+    static let windowOrigin = (x: 20, y: 22 + 8)
+
+    init(_ ws: String, _ appPath: String) throws {
+        let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
+        dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        socket = dir + "/w0"
+        // HOME and XDG_CONFIG_HOME are private, so the WindowServer's
+        // remembered window places never touch the person's own.
+        var env = ProcessInfo.processInfo.environment
+        env["XDG_RUNTIME_DIR"] = dir
+        env["HOME"] = dir + "/home"
+        env["XDG_CONFIG_HOME"] = dir + "/home"
+        env.removeValue(forKey: "WAYLAND_DISPLAY")
+        server.executableURL = URL(fileURLWithPath: ws)
+        server.arguments = ["headless", "--hz", "240", "--socket", socket, "--capture", dir + "/cap.ppm"]
+        server.environment = env
+        server.standardOutput = FileHandle.nullDevice
+        server.standardError = FileHandle.nullDevice
+        try server.run()
+        guard Self.wait(1.0, { Self.accepts(self.socket) }) else { throw SessionError("the WindowServer never listened") }
+
+        env["WAYLAND_DISPLAY"] = socket
+        env["OTO_APPKIT_BACKEND"] = "wayland"
+        app.executableURL = URL(fileURLWithPath: appPath)
+        app.environment = env
+        app.standardOutput = appOut
+        app.standardError = FileHandle.nullDevice
+        try app.run()
+        let flags = fcntl(appOut.fileHandleForReading.fileDescriptor, F_GETFL)
+        _ = fcntl(appOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
+    }
+
+    deinit {
+        // SIGKILL: children of the test runner may inherit a blocked
+        // SIGTERM (Foundation's Process doesn't reset the signal mask), and
+        // nothing here needs a clean exit.
+        for p in [pointer?.0, keyboard?.0, app, server].compactMap({ $0 }) where p.isRunning {
+            kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
+        }
+        try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    // MARK: The app's reports
+
+    /// Wait up to `seconds` for a line starting with `prefix`; the line.
+    func line(_ prefix: String, within seconds: Double = 0.8) -> String? {
+        var found: String?
+        _ = Self.wait(seconds) {
+            self.readApp()
+            found = self.appText.split(separator: "\n").map(String.init).first { $0.hasPrefix(prefix) }
+            return found != nil
+        }
+        return found
+    }
+
+    var appLines: [String] { readApp(); return appText.split(separator: "\n").map(String.init) }
+
+    private func readApp() {
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(appOut.fileHandleForReading.fileDescriptor, &buf, buf.count)
+            guard n > 0 else { return }
+            appText += String(decoding: buf[0..<n], as: UTF8.self)
+        }
+    }
+
+    var appExited: Bool { !app.isRunning }
+
+    /// The window's frame size the app reported once shown.
+    func shownFrame() -> (w: Int, h: Int)? {
+        guard let l = line("frame ", within: 0.9) else { return nil }
+        let p = l.split(separator: " ").compactMap { Int($0) }
+        return p.count == 2 ? (p[0], p[1]) : nil
+    }
+
+    // MARK: Input
+
+    /// Send pointer commands (oto-vpointer's: `m x y`, `p`, `r`), each
+    /// after a short pause so the app and the WindowServer act on the one
+    /// before (a press starts a move or resize request round trip).
+    func pointer(_ commands: [String], pause: Double = 0.03) throws {
+        if pointer == nil { pointer = try start(Binaries.vpointer!, ["1024", "768"]) }
+        for c in commands {
+            pointer!.1.write(Data((c + "\n").utf8))
+            usleep(UInt32(pause * 1_000_000))
+        }
+    }
+
+    func type(_ text: String) throws {
+        if keyboard == nil {
+            keyboard = try start(Binaries.vkeyboard!, [])
+            usleep(50_000)           // the keymap reaches the app before the keys
+        }
+        keyboard!.1.write(Data("t \(text)\n".utf8))
+    }
+
+    private func start(_ path: String, _ args: [String]) throws -> (Process, FileHandle) {
+        let p = Process(), input = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        var env = ProcessInfo.processInfo.environment
+        env["XDG_RUNTIME_DIR"] = dir
+        env["WAYLAND_DISPLAY"] = socket
+        p.environment = env
+        p.standardInput = input
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        return (p, input.fileHandleForWriting)
+    }
+
+    // MARK: The screen
+
+    /// End the WindowServer and read the capture it writes as it goes.
+    func capture() throws -> Capture {
+        for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() }
+        server.terminate()
+        server.waitUntilExit()
+        let data = try Data(contentsOf: URL(fileURLWithPath: dir + "/cap.ppm"))
+        guard let c = Capture(ppm: data) else { throw SessionError("the capture is not a PPM") }
+        return c
+    }
+
+    // MARK: Helpers
+
+    static func wait(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            usleep(2_000)
+        }
+        return condition()
+    }
+
+    static func accepts(_ path: String) -> Bool {
+        let fd = Glibc.socket(AF_UNIX, streamSocketType, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
+        return withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+            }
+        }
+    }
+}
+
+struct SessionError: Error, CustomStringConvertible {
+    let description: String
+    init(_ d: String) { description = d }
+}
+
+/// SOCK_STREAM: an enum on glibc, a plain integer on FreeBSD.
+#if os(Linux)
+private let streamSocketType = Int32(SOCK_STREAM.rawValue)
+#else
+private let streamSocketType = SOCK_STREAM
+#endif
