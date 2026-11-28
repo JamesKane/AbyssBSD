@@ -292,7 +292,7 @@
 			<key>color</key>
 			<string>#000000</string>
 			<key>role</key>
-			<string>interface</string>
+			<string>chrome</string>
 			<key>size</key>
 			<real>13</real>
 			<key>text</key>
