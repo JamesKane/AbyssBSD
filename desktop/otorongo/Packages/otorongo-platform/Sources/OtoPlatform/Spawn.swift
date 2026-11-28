@@ -134,12 +134,16 @@ public enum Spawn {
     }
 
     /// Start `argv` as a supervised child. When `output` is given, the
-    /// child's stdout and stderr go there.
+    /// child's stdout and stderr go there. When `passing` is given (a
+    /// descriptor of 3 or more), the child has it as descriptor 3; every
+    /// other descriptor above 2 is closed in the child, as always.
     public static func supervised(_ argv: [String], environment: [String: String] = [:],
-                                  output: Int32? = nil) throws(SystemError) -> Child {
+                                  output: Int32? = nil, passing: Int32? = nil) throws(SystemError) -> Child {
         let p = try prepare(argv, environment: environment)
         var c = oto_child(fd: -1, pid: -1)
-        let rc = unsafe withPrepared(p) { path, a, e in unsafe oto_child_spawn(path, a, e, output ?? -1, &c) }
+        let rc = unsafe withPrepared(p) { path, a, e in
+            unsafe oto_child_spawn(path, a, e, output ?? -1, passing ?? -1, &c)
+        }
         guard rc == 0 else { throw SystemError.last("spawn") }
         return Child(c)
     }

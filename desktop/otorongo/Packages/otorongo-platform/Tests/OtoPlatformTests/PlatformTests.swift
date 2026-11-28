@@ -74,6 +74,27 @@ private let SEQPACKET = SOCK_SEQPACKET
         #expect(text.contains("to-out") && text.contains("to-err"))
     }
 
+    /// A passed descriptor arrives as 3; nothing else above 2 does.
+    @Test func aPassedDescriptorArrivesAsThree() throws {
+        var out: [Int32] = [-1, -1], given: [Int32] = [-1, -1], other: [Int32] = [-1, -1]
+        #expect(pipe(&out) == 0 && pipe(&given) == 0 && pipe(&other) == 0)
+        _ = fcntl(given[1], F_SETFD, FD_CLOEXEC)
+        // The child writes into 3, and reports whether `other`'s write end reached it.
+        let script = "echo passed >&3; if (: >&\(other[1])) 2>/dev/null; then echo leaked; else echo closed; fi"
+        let child = try Spawn.supervised(["sh", "-c", script], output: out[1], passing: given[1])
+        close(out[1]); close(given[1]); close(other[1])
+        let reply = readAll(out[0], until: "\n", ms: 500)
+        let passed = readAll(given[0], until: "passed", ms: 500)
+        close(out[0]); close(given[0]); close(other[0])
+        try child.reap()
+        #expect(passed.contains("passed"))
+        #expect(reply.contains("closed"), "\(reply)")
+    }
+
+    @Test func aDescriptorBelowThreeCannotBePassed() {
+        #expect(throws: SystemError.self) { try Spawn.supervised(["true"], passing: 1) }
+    }
+
     @Test func droppingTheHandleLeavesNoZombie() throws {
         var pid: Int32 = 0
         do { pid = try Spawn.supervised(["true"]).pid }   // deinit reaps

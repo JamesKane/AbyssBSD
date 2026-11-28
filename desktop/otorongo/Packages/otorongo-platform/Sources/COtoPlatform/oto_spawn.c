@@ -225,8 +225,11 @@ static int child_handle(pid_t pid, int pd, oto_child *out) {
 }
 
 int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
-                    int stdout_fd, oto_child *out) {
-    if (out == NULL || !valid(path, argv, envp)) { errno = EINVAL; return -1; }
+                    int stdout_fd, int pass_fd, oto_child *out) {
+    if (out == NULL || !valid(path, argv, envp) || (pass_fd >= 0 && pass_fd < 3)) {
+        errno = EINVAL;
+        return -1;
+    }
     out->fd = -1;
     out->pid = -1;
 #if defined(__FreeBSD__)
@@ -246,7 +249,13 @@ int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
             if (stdout_fd != 1) dup2(stdout_fd, 1); else (void)fcntl(1, F_SETFD, 0);
             if (stdout_fd != 2) dup2(stdout_fd, 2); else (void)fcntl(2, F_SETFD, 0);
         }
-        child_close_from(3);
+        if (pass_fd >= 0) {
+            /* The passed descriptor becomes 3, without close-on-exec. */
+            if (pass_fd != 3) dup2(pass_fd, 3); else (void)fcntl(3, F_SETFD, 0);
+            child_close_from(4);
+        } else {
+            child_close_from(3);
+        }
         execve(path, argv, envp);
         _exit(127);
     }
