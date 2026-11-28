@@ -137,12 +137,14 @@ libraries) are packages of their own, so that:
 | `otorongo-coregraphics` | **`CoreGraphics`** | platform | **kit** |
 | `otorongo-text` | `OtoText` (shaping/layout engine); later **`CoreText`** | CoreGraphics | **kit** (engine internal) |
 | `otorongo-appearance` | `Appearance` (draw-list interpreter, compiled Aqua parts) + `aqua-theme` resources | CoreGraphics, text | library used by AppKit *and* the WindowServer |
-| `otorongo-appkit` | **`AppKit`** (+ internal `WaylandClient`, the `@Responder` macro) | all of the above, swift-syntax (macros only) | **kit** |
+| `otorongo-appkit` | **`AppKit`** (+ internal `WaylandClient`, `OtoRuntime` for `Selector` and action tables, the `@Responder` macro) | all of the above, swift-syntax (macros only) | **kit** |
 | `otorongo-quartzcore` | **`QuartzCore`** (display link; later layers) | appkit's `WaylandClient` seam | **kit**, later |
 | `otorongo-windowserver` | `WindowServer` executable | platform, ipc, appearance, wlroots | system |
 | `otorongo-services` | `bootstrapd`, `pbs`, `notifyd`, `lsd`, `dbus-bridge`, `settings-helper` | platform, ipc | system |
 | `otorongo-shell` | `loginwindow`, `SystemUIServer`, `Dock`, `Finder`, System Preferences + panes, menu extras | the kits | system apps |
 | `otorongo-apps` | TextEdit, Terminal, Preview, Calculator, Activity Monitor, … | the kits | bundled apps |
+| `otorongo-samples` | sample apps for the two-SDK test, built against public `AppKit` only | appkit | samples |
+| `otorongo-integration` | tests only: apps under a headless WindowServer, run as a process | appkit, shell, windowserver | tests |
 | `otorongo-devtools` | `otorongo-refcheck` and `svg2dl` (built in Phase 1); later `otorongo-bundle` (SwiftPM plugin + CLI), `defaults`, `open` | coregraphics, text, appearance | tools |
 
 Rules:

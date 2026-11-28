@@ -1,7 +1,7 @@
 # Which `Selector`, and which action table
 
 - Date: 2026-11-28
-- Status: recommendation, for AppKit's first slice (Phase 4)
+- Status: recommendation, for AppKit's first slice (Phase 3, [PHASE3 P3.2](../PHASE3.md))
 - Inputs: spikes [B](B-macros.md) and [C](C-objc-interop.md), and the Phase 0/1
   code review
 

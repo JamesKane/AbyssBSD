@@ -1,0 +1,361 @@
+# Phase 3: AppKit core
+
+- Status: **In progress**, 2026-11-28. The owner's decisions are in §3.
+- Date: 2026-11-28
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 3
+- Depends on: [PHASE2.md](PHASE2.md) (the WindowServer, test clients, live
+  reference checks), [FRAMEWORKS §2.6–2.7](design/FRAMEWORKS.md),
+  [SERVICES-IPC-BUNDLES §2–3](design/SERVICES-IPC-BUNDLES.md),
+  [ADR-0003](adr/0003-framework-api-shape.md) (API shape, both amendments),
+  [spikes B and C](spikes/README.md) and
+  [the selector decision](spikes/selector-decision.md)
+
+## 1. Goal
+
+At the end of Phase 3, **a Jaguar-era Cocoa app written in Swift runs on
+Otorongo**:
+
+- `AppKit` exists as a kit, in Jaguar's classes and the modern SDK's
+  spellings: `NSApplication` and its run loop, `NSWindow` with a
+  client-side Aqua frame, `NSView`, `NSResponder` and the responder chain,
+  `NSEvent`, target–action through `Selector` tables, and the controls a
+  small app needs (push, check and radio buttons, text fields, sliders,
+  pop-up buttons, boxes).
+- `NSMenu` trees are published over MenuWire and found through
+  `otorongo-menu-v1`, and key equivalents work.
+- `bootstrapd` is the session's name service.
+- A Currency Converter-style sample passes the **two-SDK test**: the same
+  source builds on a Mac and on Otorongo, with only the documented action
+  shim, and behaves the same.
+
+The menu bar, Dock and Finder are Phase 4; documents, scroll views, tables
+and `NSTextView` are Phase 5.
+
+### 1.1 Exit criteria
+
+"Both hosts" means Linux and the FreeBSD 15.1 amd64 jail, as before.
+
+1. The new packages build and test with `tools/dev test` on both hosts;
+   every test stays under a second.
+2. The sample app (§9) runs under the WindowServer headless on both hosts
+   and nested on Linux. Driven by virtual input, it converts a value, and
+   its menu commands and key equivalents work.
+3. **Two-SDK test**: the sample's source builds and runs on a Mac (owner,
+   P3.0b) and on Otorongo from the same files; the only difference allowed
+   is the documented action shim (ADR-0003 Phase 0 amendment).
+4. **Reference checks of real AppKit windows**:
+   - AppKit draws the `aboutgui` panel from a real `NSPanel` with real
+     views and an `NSButton`, and it passes a live reference check with the
+     frame, button and shadow unmasked (text masked as in Phase 1). Its
+     grey lights and missing grow box come from the window's style mask,
+     so the `live-window-state` acceptances that `aboutgui-live` needed in
+     Phase 2 are gone.
+   - Every control in §2 renders through AppKit, in a live window, equal to
+     its Phase 1 reference crop (`otorongo-refcheck` part checks).
+   - The Preferences scenes (`timedate-1` and the rest) need tabs, a
+     stepper and the Preferences toolbar, which are Phase 5–6 classes; they
+     are rebuilt from AppKit then.
+5. A window's frame (title bar, traffic lights with hover, pressed and
+   inactive states, grow box) is drawn client-side and behaves as the
+   WindowServer's does for foreign windows (move, grow-box resize, close,
+   minimise, zoom).
+6. MenuWire: the sample's menus are described, validated on open,
+   activated and refreshed through the MenuWire service, by a test client
+   standing in for the Phase 4 menu bar, found through `otorongo-menu-v1`'s
+   address.
+7. `bootstrapd`: services check in and are looked up through it.
+   **System names** can be claimed only by a process `loginwindow` started
+   under that name; **per-process names** (`menus.<bundle id>.<pid>`) only
+   by the process whose pid they carry. A service learns its client's
+   credentials from `bootstrapd`, not from the connection (§8, P3.7). AppKit
+   still works without `bootstrapd` and without `otorongo-menu-v1`.
+
+## 2. Scope
+
+**In:**
+
+- `WaylandClient` (internal), from ADE's `surface`;
+- `AppKit`: application, run loop, windows, views, responders, events,
+  cursors, screens, colours, fonts, images (offscreen), `NSGraphicsContext`,
+  `NSBezierPath`, `NSAffineTransform`, controls and cells listed in §1,
+  key-view loop, focus rings, default and cancel buttons, menus and menu
+  items, alerts only if the sample needs one (no);
+- `Selector`, the action-table macro (`@Responder`) and its runtime;
+- MenuWire (from ADE, `GtkMenuAddress` dropped), the `otomenu` CLI, and
+  `otorongo-menu-v1` (client and WindowServer sides);
+- `bootstrapd`, with `loginwindow` starting it first;
+- `otorongo-bundle`'s first form: assemble `Foo.app` from a SwiftPM build;
+- the sample app and the two-SDK checklist.
+
+**Out:**
+
+- the menu bar, Dock, Finder, `lsd`, `pbs`, `notifyd` (Phase 4). The
+  pasteboard in Phase 3 is the Wayland selection, directly (text only);
+- `NSScrollView`, `NSTableView`, `NSTextView`, documents, undo, panels,
+  sheets, drawers, `otorongo-window-v1` (Phase 5);
+- `.nib` loading (a later phase), printing, a PDF context;
+- input methods beyond plain text input (`text-input-v3` comes with
+  `NSTextView` in Phase 5);
+- the ObjC face (Phase 8). The `#if OTO_OBJC` attributes are written from
+  the start (ADR-0003), but nothing builds with them on.
+
+## 3. Before anything is imported
+
+**Settled by the owner on 2026-11-28:** all three as proposed. `bootstrapd`
+is a name service with credential-carrying look-up, two name spaces and the
+runtime-directory fallback (P3.0a); the owner runs the action-path probe on a
+Mac at the start of the phase and the sample at the end (P3.0b; the probe is
+`samples/action-probe`, waiting for the owner's report); no on-screen menus in
+Phase 3 (P3.0c).
+
+| # | Item | Owner | Why |
+|---|---|---|---|
+| P3.0a | **`bootstrapd`'s shape.** Proposed: a name service only, never relaying traffic or keeping message state (SERVICES §2, ADR-0005). **Check-in**: a service registers a name and keeps a connection to `bootstrapd`. **Look-up**: `bootstrapd` makes a socket pair, sends one end to the service together with the **client's credentials** (taken from the client's own connection to `bootstrapd`, which is the only place they are true; Phase 2 showed a passed descriptor carries the connector's), and returns the other end to the client. **Two name spaces**: system names, claimable only by a process `loginwindow` started under that name; per-process names (`menus.<bundle id>.<pid>`), claimable only by the process whose pid they carry. **Without `bootstrapd`** (nested runs, tests, another compositor): services listen on `$XDG_RUNTIME_DIR/otorongo/<name>.sock` (ADE's convention) and clients connect there, with peer credentials from the socket. On-demand start from LaunchAgents plists comes in Phase 4. | owner | New design: ADE had no broker on purpose. |
+| P3.0b | **The two-SDK test needs a Mac, early.** Exit criterion 3 has a Mac half. Proposed: at the **start** of the phase the owner builds a ~40-line probe on a Mac (an `NSObject` controller with `@IBAction func convert(_ sender: Any?)`, a button whose target and `Selector("convert:")` reach it), so the action path the sample relies on is proven on both toolchains before AppKit is built on it; at the end the owner runs the sample from `samples/TWO-SDK.md`. Spike B proved only a `Responder`-rooted class, and the sample's controller is a plain `NSObject` subclass. CI covers the Otorongo half. | owner | Nobody else can run it. |
+| P3.0c | **Menus before the menu bar.** SystemUIServer is Phase 4, so in Phase 3 nothing shows an app's menus on screen. Proposed: no on-screen menus in Phase 3; the menus are tested through MenuWire by a test client (exit criterion 6), and key equivalents work. The in-window menu strip FRAMEWORKS §2.7 mentions, for compositors without `otorongo-menu-v1`, is deferred to Phase 4 alongside the bar it stands in for. | owner | Avoids building a non-Jaguar strip first. |
+
+**Clean room.** From this phase on the rule bites: AppKit's API shape comes
+from Apple's **public documentation** and the modern SDK's published Swift
+spellings only, never from Apple headers or source, GNUstep (ADR-0002), or
+any other AppKit reimplementation unless `LICENSES.md` or an ADR clears it
+first. Every class and method the sample uses is checked against the
+documentation for existing both in Jaguar and in today's SDK, not from
+memory. Every fork brief repeats this.
+
+## 4. Where the code comes from
+
+From ADE at `381a0bc4` (the last Swift commit).
+
+| ADE | Lines | Use |
+|---|---|---|
+| `de/surface`: Display, Window, Keyboard, Clipboard, Popup, Activation | 2.5 k | **Adapt** into `WaylandClient`. Fix: a listener is allocated per frame callback and never freed (Window:476, Popup:246); scale is recomputed only for the first window. Add what ADE never had: `xdg_decoration` (ask for client-side), `fractional_scale` + `viewporter`, `cursor_shape`, compositor v6, presentation feedback where the frame clock needs it. |
+| `de/surface`: MenuBarFocus | 206 | Phase 4 (the bar's side). |
+| `de/surface`: LayerSurface, ForeignToplevels, Screencopy, DisplayConfigurator, SessionLock, IdleNotify | 1.4 k | Phase 4–6 (shell and preferences). |
+| `de/cwayland`, `cabyssprotocols` | small C | Keep the shm helper; client protocol code from `Protocols/` (P2.1's generator). |
+| `de/menuwire` (Wire, Service, Client) | 585 | **Keep**, renamed MenuWire; drop the D-Bus `target:` parameter; service names through `bootstrapd`. |
+| `de/menumodel` | 280 | Already in `OtoIPC` (Phase 1). Drop `GtkMenuAddress` here or in Phase 4. |
+| `de/abyssmenu` | 124 | Keep as the `otomenu` CLI. |
+| `aqua/AquaMenu.swift` | 302 | **Adapt** as `NSMenu` tracking (rows, stepping, submenus, Escape, deepest-menu keys). |
+| `aqua/Commands.swift` | 147 | Key-equivalent matching rules (Caps Lock ignored, Shift folded into the character). |
+| `aqua/Scene.swift`, `AquaWindow.swift`, `Widgets.swift`, `TextView.swift` | 2 k | **Behaviour spec only** (hit rules, focus order, key handling, caret blink). ADE has no view tree, responder chain or target–action, so nothing structural is imported. |
+| `abyss/tests/live-*.sh` | | Specs for the live tests, rewritten as fast in-process tests. |
+| `protocols/abyss-menu-v1.xml` | 193 | `otorongo-menu-v1`: `set_address` only; `focused` and `force_quit` already live in `otorongo-shell-v1`. |
+
+**Spikes:** `spikes/macros` (`@Responder`, `ActionKit`'s `Selector`) and
+`spikes/objc-interop` (the `#if OTO_OBJC` attribute pattern), per the
+selector decision note.
+
+## 5. Packages
+
+Following ADR-0007, kits depend only downward:
+
+| Package | Products | Depends on |
+|---|---|---|
+| `otorongo-appkit` | `AppKit` (public, library evolution), `WaylandClient` (internal SPI), `OtoRuntime` (`Selector`, action tables; the lowest module AppKit's classes see), `AppKitMacros` (the `@Responder` macro, build time) | platform, ipc, coregraphics, text, appearance, swift-syntax |
+| `otorongo-ipc` | gains the `MenuWire` library and the `bootstrapd` client | platform |
+| `otorongo-services` | `bootstrapd` (first service), `otomenu` CLI | platform, ipc |
+| `otorongo-shell` | `loginwindow` gains: start `bootstrapd` first | ipc |
+| `otorongo-devtools` | gains `otorongo-bundle` | (as before) |
+| `otorongo-samples` | the sample app, built against the public `AppKit` only | appkit |
+
+**Integration tests** that need both AppKit and the WindowServer (an app
+under a headless WindowServer) live in a test-only package,
+`otorongo-integration`, so neither kit depends on the WindowServer. It runs
+the WindowServer as a process, as `loginwindow` does.
+
+## 6. Workstream A: the client side of Wayland
+
+### P3.1 `WaylandClient`
+
+- Adapt `Display`, `Window`, `Keyboard`, `Clipboard` (text), `Popup`,
+  `Activation`. Listener rules carried over (HANDOFF §2.2, §2.3, §2.57,
+  §2.99, §2.117); one listener per type, not per frame.
+- Run-loop integration: the display fd is a `DispatchSource` on the main
+  queue (spike A), with `prepare_read` and flush done around each turn of
+  the main run loop (§2.14, §2.18), and key repeat on a timer source.
+  **Built and tested first:** one run loop serving Wayland, a socket and a
+  timer together, including a request made with no incoming event (a
+  timer-driven commit) and how it reaches the compositor. Find out how this
+  Foundation flushes such requests (a before-waiting observer may not
+  exist); don't assume it.
+- Asks for client-side decorations (`xdg_decoration` mode `client_side`)
+  and sets `xdg_surface.set_window_geometry` to the frame, so the
+  WindowServer draws only the shadow.
+- Scale: integer `preferred_buffer_scale` and `fractional_scale` with
+  `viewporter`; every window and popup rescales.
+- Cursors through `cursor_shape` (the WindowServer draws Aqua pointers).
+- Tests (each under a second) run against the WindowServer started
+  headless by the integration package, and pure ones (keymap, repeat
+  timing, configure state) in-process.
+
+## 7. Workstream B: `AppKit` core
+
+### P3.2 Runtime: `Selector`, actions, `NSObject`
+
+- `Selector` (ActionKit's: `Sendable`, `Hashable`, string literal) in
+  `OtoRuntime`; the per-class action table generated by `@Responder` from
+  `@IBAction` methods, merged with the superclass's, cached per class;
+  `responds(to:)` and `perform(_:with:)` on `NSResponder` (Foundation's
+  `NSObject` can't be extended with stored state, so the table hangs off
+  `NSResponder` and a protocol for other targets).
+- Selector spelling as Swift spells it for Objective-C (`f:`,
+  `fWithSender:`), checked by tests against spike C's evidence.
+- `#if OTO_OBJC @objc(Name) @objcMembers #endif` on every public class
+  from the start; enums and option sets that cross an `@objcMembers` class
+  go in C headers (ADR-0003 Phase 0 amendment).
+
+### P3.3 Application, run loop, events
+
+- `NSApplication`, `NSApp`, `NSApplicationMain`-equivalent, the delegate,
+  `run()`/`stop(_:)`/`terminate(_:)` (with `applicationShouldTerminate`).
+  One main `RunLoop`, with Wayland, service sockets and timers as sources;
+  `@MainActor` throughout, as the modern SDK declares it.
+- `NSEvent`: mouse (down, up, dragged, moved, entered/exited later),
+  key (characters, charactersIgnoringModifiers, keyCode, modifierFlags,
+  isARepeat), scroll wheel, app-defined; `sendEvent:` → window → view or
+  first responder.
+- `NSScreen`, `NSCursor` (set via cursor-shape).
+
+### P3.4 Windows and views
+
+- `NSWindow` (and `NSPanel`): one `xdg_toplevel` each; content view;
+  frame and content rects in Cocoa's bottom-left coordinates;
+  `makeKeyAndOrderFront`, `orderOut`, `close`, `miniaturize`, `zoom`,
+  `performClose`, the key and main window, the window delegate; the
+  **style mask** (titled, closable, miniaturizable, resizable), which decides
+  which lights are live and whether the grow box is drawn.
+- **Window position is a deviation.** A Wayland client can neither read
+  nor set its global origin. `frame.origin` reports where the window was
+  asked to be (or the origin of the screen), `setFrameOrigin` and
+  `center()` are remembered and passed on as a placement hint where a
+  protocol allows (`otorongo-window-v1` in Phase 5), and the two-SDK test
+  excludes positions from "behaves the same". The deviation is recorded,
+  not silently stubbed.
+- **The theme frame, client-side**, drawn with `Appearance` exactly as the
+  WindowServer's frame art (shared by moving `FrameArt`/`FrameMetrics` from
+  the WindowServer package down into `Appearance`, so one implementation
+  draws both, as ADE did with AquaDraw's chrome). Move by the title bar,
+  resize by the grow box, the lights with hover, pressed and inactive.
+- `NSView`: frame, bounds, flipped, subviews, `hitTest:`, `drawRect:` with
+  a `CGContext` (`NSGraphicsContext.current`), `setNeedsDisplay(_:)`,
+  dirty-rect invalidation and one draw per frame callback (§2.11),
+  autoresizing masks (springs and struts), tracking areas later.
+- The responder chain of FRAMEWORKS §2.7, first responder, key-view loop
+  (Tab, Shift-Tab), focus rings, default (Return) and cancel (Escape)
+  buttons, `performKeyEquivalent:`.
+- **Testing without a compositor:** `NSWindow` sits on a small backend
+  protocol with two implementations, the Wayland one and an offscreen one
+  (a `CGBitmapContext` per window plus an event-injection seam), so most of
+  AppKit's tests run in-process with no WindowServer. Only `WaylandClient`
+  and end-to-end tests need the WindowServer (the integration package).
+
+### P3.5 Controls and cells
+
+`NSControl`/`NSCell` with target, action, `objectValue`, `stringValue`,
+`doubleValue`, `isEnabled`, `controlSize` (regular; small and mini are
+unverified parts), drawing through Appearance parts:
+
+- `NSButton` (push, checkbox, radio; `NSButtonCell` types and states;
+  default button pulsing at Jaguar's rate);
+- `NSTextField` (editable, selectable, labels; a field editor on
+  `OtoTextModel` with caret blink, selection, Return and Tab handling;
+  `NSSecureTextField` if cheap);
+- `NSSlider` (horizontal and vertical, ticks), `NSPopUpButton` (menu from
+  `NSMenu`, tracking from P3.6), `NSBox` (title, separator line);
+- `NSFont` (system, bold, label sizes on OtoText's chain), `NSColor`
+  (catalogue colours from the theme), `NSImage` (from PNG, offscreen),
+  `NSBezierPath`, `NSAffineTransform`.
+
+Each control's states render as goldens that equal the Phase 1 parts
+(the parts are verified; the goldens prove AppKit lays them out the same).
+The default button's pulse rate and the focus ring's look have no gallery
+reference: they take the REFERENCE-SCREENS §5 route with their own records.
+
+### P3.6 Menus
+
+- `NSMenu`, `NSMenuItem` (title, action, target, key equivalent and
+  modifier mask, state, enabled, submenu, separator, tag, representedObject).
+- `NSApplication.mainMenu` → MenuWire vocabulary: each item's action
+  becomes a verb, validation calls `validateMenuItem:` through the
+  responder chain on `validate`, `activate` performs the action through
+  the chain. Changes push `changed` (coalesced, §2.90).
+- Key equivalents resolve through `performKeyEquivalent:` on the key
+  window, then the main menu.
+- Pop-up and context menus as `xdg_popup`s, with ADE's tracking behaviour
+  (rows, stepping over separators and disabled items, submenus, Escape).
+
+## 8. Workstream C: services
+
+### P3.7 `bootstrapd` and MenuWire
+
+- `bootstrapd` per P3.0a, on `OtoIPC`; `loginwindow` starts it before the
+  WindowServer and passes services their check-in sockets. The client side
+  (check-in, look-up, and the runtime-directory fallback) is a library in
+  `OtoIPC`, so AppKit and services use the same code.
+- MenuWire from ADE (describe, validate, activate, subscribe, 2 s client
+  timeouts, a stalled subscriber never blocks the service), names checked
+  in with `bootstrapd`; `otomenu` CLI.
+- `otorongo-menu-v1.xml` (MIT): `set_address(surface, address)`; the
+  WindowServer remembers it per surface and reports it in
+  `otorongo-shell-v1.focused` (which carries an empty address today).
+
+### P3.8 `otorongo-bundle` (in `otorongo-devtools`)
+
+- Assemble `Foo.app/Contents/{MacOS,Resources,Info.plist}` from a SwiftPM
+  product and a resources folder (ADR-0006), and `open`-style launching for
+  tests (`loginwindow` login item or direct exec). `lsd` indexing is
+  Phase 4.
+
+## 9. Workstream D: the sample and the checks
+
+### P3.9 The sample app
+
+- **Currency Converter-style**, written for Otorongo (not Apple's tutorial
+  code): a window with three text fields with labels, a Convert push
+  button (default button), a separator box; `AppDelegate` and a controller
+  with `@IBAction func convert(_ sender: Any?)`; a main menu with the
+  application menu (About, Hide, Quit), Edit (Cut, Copy, Paste, Select
+  All) and Window (Minimize).
+- Built only against `import AppKit`'s public API, with no `@_spi`.
+- The two-SDK checklist (`samples/TWO-SDK.md`): build on a Mac with the
+  documented shim, the steps to run, and what must match.
+
+### P3.10 Live reference checks of AppKit windows
+
+- `aboutgui` rebuilt from a real `NSPanel`, views and an `NSButton` in a
+  test app, run under the headless WindowServer, captured and checked with
+  P2.12's live mode, frame, button and shadow unmasked, with no window-state
+  acceptances.
+- Every §2 control drawn by AppKit in a live window and checked against
+  its Phase 1 reference crop.
+- Control goldens (P3.5) frozen only once these pass.
+
+## 10. Dependency order and rough size
+
+```
+P3.0 (owner) ─► P3.2 ─► P3.3 ─► P3.4 ─► P3.5 ─► P3.9 ─► P3.10 ─► exit
+                 P3.1 ──┘         └─► P3.6 ─┘
+                 P3.7 (bootstrapd, MenuWire, menu-v1) ─► P3.6
+                 P3.8 ─► P3.9
+```
+
+| Workstream | Size | Notes |
+|---|---|---|
+| A: WaylandClient | medium | Adapt `surface`, add decoration, scale and cursor protocols |
+| B: AppKit core | **large** | New code: ADE has no structure to import |
+| C: services | medium | `bootstrapd` is new; MenuWire is an import |
+| D: sample and checks | medium | The verification loop as in Phases 1–2 |
+
+## 11. Risks
+
+| Risk | Mitigation |
+|---|---|
+| AppKit grows without bound | The sample's needs are the boundary for Phase 3 (§2 Out) |
+| `@MainActor` and run-loop integration fight Foundation on FreeBSD | Spike A's `DispatchSource`-on-main pattern; a test that the run loop serves Wayland, a socket and a timer together |
+| The two-SDK test can't be run (no Mac) | P3.0b; the Otorongo half still gates, and the source stays Mac-shaped by API review |
+| Frame art drifts between AppKit and the WindowServer | One implementation in `Appearance` used by both (P3.4) |
+| Client-side frames look different from server-side ones | Both pass the same live reference check |
+
+## 12. Exit checklist
+
+To be filled in at the end of the phase.
