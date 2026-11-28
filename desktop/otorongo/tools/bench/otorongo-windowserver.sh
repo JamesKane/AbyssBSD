@@ -1,0 +1,139 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The WindowServer's frame-contract benches (PHASE2 P2.13, decision P2.0a).
+# Run by `tools/dev bench`, not by `tools/dev test`: each bench needs seconds
+# of frames to mean anything. Each is capped at 5 s.
+#
+#   tools/bench/otorongo-windowserver.sh BUILD_DIR
+#
+# BUILD_DIR holds the built WindowServer and test clients (.build/debug).
+# Exit 0 when every bench passed or was skipped, 1 when any failed.
+#
+#   C1     bench-metronome: at most 5 per mille missed, composite p99 < 2 ms.
+#   C1     headless: the real wlroots path, at most 5 per mille missed.
+#   alloc  bench-alloc: the probe's positive control, then 0 allocations on
+#          the real frame path.
+#   C2     a healthy client (oto-present) next to hostile ones (oto-adversary
+#          flood, hard, zombie, deaf, churn) against `WindowServer headless
+#          --socket`: at most 3 missed, the load arrived, the healthy client
+#          keeps the display's rate. Skipped, saying so, until the headless
+#          mode accepts clients (P2.5).
+#
+# What C2 needs from the WindowServer (the contract for P2.5):
+#   - `headless ... --socket PATH` listens on PATH for Wayland clients;
+#   - its report has the lines "missed flips      N of M" (as now) and
+#     "client commits    N" (commits received from clients during the run).
+set -u
+
+B=${1:?usage: otorongo-windowserver.sh BUILD_DIR}
+WS=$B/WindowServer
+CAP=5
+failed=0
+
+note() { printf '%s\n' "$*"; }
+
+# run NAME CMD...: run CMD with the 5 s cap, report its wall time and verdict.
+run() {
+    name=$1; shift
+    note "== $name"
+    t0=$(date +%s)
+    timeout "$CAP" "$@"
+    rc=$?
+    t1=$(date +%s)
+    case $rc in
+        0) note "   $name: ok ($((t1 - t0)) s)" ;;
+        124) note "   $name: FAIL (over its ${CAP} s budget)"; failed=1 ;;
+        *) note "   $name: FAIL (exit $rc)"; failed=1 ;;
+    esac
+}
+
+[ -x "$WS" ] || { note "bench: $WS is not built"; exit 1; }
+
+run C1-metronome "$WS" bench-metronome --hz 240 --frames 600 --surfaces 512 \
+    --assert-missed-permille 5 --assert-cost-p99-us 2000
+run C1-headless "$WS" headless --hz 240 --frames 600 --assert-missed-permille 5
+run alloc "$WS" bench-alloc --frames 5000
+
+# ---- C2 -------------------------------------------------------------------
+
+c2() {
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/oto-c2.XXXXXX") || return 1
+    sock=$dir/wayland-c2
+    pids=""
+    cleanup() {
+        for p in $pids; do kill "$p" 2>/dev/null; done
+        [ -n "${ws:-}" ] && kill "$ws" 2>/dev/null
+        wait 2>/dev/null
+        rm -rf "$dir"
+    }
+
+    "$WS" headless --hz 240 --frames 720 --socket "$sock" >"$dir/ws.out" 2>"$dir/ws.err" &
+    ws=$!
+    ready=0 i=0
+    while [ $i -lt 40 ]; do
+        if WAYLAND_DISPLAY=$sock "$B/oto-present" --probe 2>/dev/null; then ready=1; break; fi
+        kill -0 "$ws" 2>/dev/null || break
+        sleep 0.05; i=$((i + 1))
+    done
+    if [ $ready -eq 0 ]; then
+        cleanup
+        note "   C2: skipped: the WindowServer's headless mode takes no clients yet (P2.5 adds --socket)"
+        return 77
+    fi
+
+    export WAYLAND_DISPLAY=$sock
+    for _ in 1 2 3 4 5 6; do "$B/oto-adversary" flood >/dev/null 2>&1 & pids="$pids $!"; done
+    for m in hard zombie deaf churn; do "$B/oto-adversary" "$m" >/dev/null 2>&1 & pids="$pids $!"; done
+    "$B/oto-present" 480 >"$dir/present.out" 2>"$dir/present.err"
+    prc=$?
+    wait "$ws"; wsrc=$?
+    ws=""
+    for p in $pids; do kill "$p" 2>/dev/null; done
+    pids=""
+
+    sed 's/^/   /' "$dir/ws.out"
+    sed 's/^/   /' "$dir/present.out"
+    bad=0
+    [ $wsrc -eq 0 ] || { note "   C2: the WindowServer exited $wsrc"; sed 's/^/   /' "$dir/ws.err"; bad=1; }
+
+    missed=$(sed -n 's/^ *missed flips *\([0-9][0-9]*\) of.*/\1/p' "$dir/ws.out")
+    if [ -z "$missed" ]; then note "   C2: no 'missed flips' line"; bad=1
+    elif [ "$missed" -gt 3 ]; then note "   C2: $missed missed flips (at most 3)"; bad=1; fi
+
+    commits=$(sed -n 's/^ *client commits *\([0-9][0-9]*\).*/\1/p' "$dir/ws.out")
+    if [ -z "$commits" ]; then note "   C2: no 'client commits' line, so the load cannot be shown to have arrived"; bad=1
+    elif [ "$commits" -lt 1000 ]; then note "   C2: only $commits client commits arrived (the load did not)"; bad=1; fi
+
+    # present: ... presented N discarded N refresh NS median NS ...
+    line=$(cat "$dir/present.out")
+    presented=$(printf '%s\n' "$line" | sed -n 's/.* presented \([0-9]*\) .*/\1/p')
+    refresh=$(printf '%s\n' "$line" | sed -n 's/.* refresh \([0-9]*\) .*/\1/p')
+    median=$(printf '%s\n' "$line" | sed -n 's/.* median \([0-9]*\) .*/\1/p')
+    if [ $prc -ne 0 ] || [ -z "$presented" ] || [ -z "$median" ] || [ -z "$refresh" ]; then
+        note "   C2: the healthy client did not finish (exit $prc)"; sed 's/^/   /' "$dir/present.err"; bad=1
+    elif [ "$presented" -lt 480 ]; then note "   C2: the healthy client saw $presented of 480 frames"; bad=1
+    else
+        # Its median frame interval is within 10 % of the display's period.
+        lo=$((refresh * 9 / 10)) hi=$((refresh * 11 / 10))
+        if [ "$median" -lt $lo ] || [ "$median" -gt $hi ]; then
+            note "   C2: the healthy client's median interval is $median ns against a $refresh ns period"; bad=1
+        fi
+    fi
+    cleanup
+    return $bad
+}
+
+note "== C2"
+t0=$(date +%s)
+c2
+rc=$?
+t1=$(date +%s)
+case $rc in
+    0) note "   C2: ok ($((t1 - t0)) s)" ;;
+    77) ;;
+    *) note "   C2: FAIL"; failed=1 ;;
+esac
+[ $((t1 - t0)) -le "$CAP" ] || { note "   C2: FAIL (took $((t1 - t0)) s, over its ${CAP} s budget)"; failed=1; }
+
+exit $failed

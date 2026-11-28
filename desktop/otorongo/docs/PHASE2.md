@@ -499,6 +499,37 @@ did, cut to the frames needed to prove the claim.
   events delayed in the LinuxKPI path, HANDOFF §2.118–§2.120). If that is
   still true, it is recorded as a known deviation with its numbers, not
   hidden.
+- **Groundwork done 2026-11-28** (Linux; FreeBSD with the next jail run):
+  - `tools/dev bench [package…]` runs `tools/bench/<package>.sh` on each
+    package's debug build. Each bench is capped at 5 s by its script, and
+    the lane at 30 s of bench time (builds excluded). Results go to
+    `bench/<host>-<date>.txt`, which is not committed; any failure exits
+    non-zero.
+  - `tools/bench/otorongo-windowserver.sh` runs C1 twice (the synthetic
+    `bench-metronome` at 240 Hz with 512 surfaces, and `headless`, the real
+    wlroots path, at 240 Hz), then `bench-alloc` (positive control, then 0
+    allocations over 5000 frames), then C2. On Linux: C1 0 of 600 missed,
+    composite p99 48 µs (synthetic) and 36 µs (headless); 0 allocations;
+    the lane took 6 s.
+  - **C2 is written and waits for P2.5.** It starts `WindowServer headless
+    --socket PATH` (the option name loginwindow already uses), waits until
+    the socket accepts a client (`oto-present --probe`), runs six flooders,
+    a hard flooder, a zombie, a deaf spinner and churn next to
+    `oto-present 480`, then asserts: at most 3 missed flips, at least 1000
+    commits from clients (the load arrived), and the healthy client saw all
+    480 frames with a median interval within 10 % of the period. Until the
+    headless mode accepts clients it **skips, saying so**. P2.5 owes it two
+    things: the `--socket` option, and a `client commits    N` line in the
+    headless report.
+  - ADE's test clients are executable targets in C: `oto-present` (with a
+    frame count and `--probe`), `oto-adversary` (flood, hard, zombie,
+    decorated, churn, deaf, move), `oto-vpointer`, `oto-vkeyboard` and
+    `oto-lockclient`. Their protocol code is generated from
+    `Protocols/clients` (xdg-shell, presentation-time, xdg-decoration,
+    ext-session-lock, wlr virtual pointer, virtual keyboard; all MIT) into
+    the `COtoTestProtocols` target by `tools/gen-protocols.sh`, which now
+    also writes client code. A test checks that each answers `--help`
+    (0.07 s).
 
 ## 9. Workstream E: `loginwindow`
 

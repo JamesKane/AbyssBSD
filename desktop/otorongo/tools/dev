@@ -6,6 +6,7 @@
 #   tools/dev build   [package...]   build packages in dependency order
 #   tools/dev test    [package...]   build and test them
 #   tools/dev clean   [package...]   remove .build directories
+#   tools/dev bench   [package...]   frame-contract benches (seconds each; not part of test)
 #   tools/dev check                  repository checks (SPDX headers)
 #   tools/dev freebsd <command...>   sync the tree into the FreeBSD CI jail and run <command> there
 #   tools/dev list                   print packages in dependency order
@@ -56,6 +57,36 @@ check() {
     return $bad
 }
 
+# The bench lane (PHASE2 P2.0a): for each package with a tools/bench/<package>.sh,
+# build it and run that script on its debug build. Each bench is capped at 5 s by
+# its script; the lane at 30 s here. Results go to bench/<host>-<date>.txt.
+bench() {
+    host=$(hostname -s 2>/dev/null || hostname); out="$ROOT/bench/$host-$(date +%Y-%m-%d).txt"
+    mkdir -p "$ROOT/bench"
+    spent=0; bad=0; ran=0
+    for p in $(pkgs "$@"); do
+        script="$ROOT/tools/bench/$p.sh"
+        [ -f "$script" ] || continue
+        ran=1
+        echo "==> bench $p"
+        (cd "$ROOT/Packages/$p" && $SWIFT build >"$out.build" 2>&1) \
+            || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $p" >&2; exit 1; }
+        rm -f "$out.build"
+        t0=$(date +%s)
+        { echo "# $p, $(date -u +%Y-%m-%dT%H:%M:%SZ), $(uname -srm)"
+          rc=0; sh "$script" "$ROOT/Packages/$p/.build/debug" || rc=$?; echo "# exit $rc"; } >"$out.tmp" 2>&1
+        spent=$((spent + $(date +%s) - t0))
+        cat "$out.tmp"; cat "$out.tmp" >>"$out"
+        tail -1 "$out.tmp" | grep -qx '# exit 0' || bad=1
+        rm -f "$out.tmp"
+    done
+    [ $ran -eq 1 ] || { echo "dev: no benches for: $(pkgs "$@")"; return 0; }
+    # The lane's budget (30 s) counts the benches, not the builds.
+    echo "==> bench lane: ${spent} s of 30 (results in ${out#$ROOT/})"
+    [ $spent -le 30 ] || { echo "dev: the bench lane took ${spent} s, over its 30 s budget" >&2; bad=1; }
+    [ $bad -eq 0 ] || { echo "dev: bench failed" >&2; return 1; }
+}
+
 freebsd() {
     host=${OTO_CI_HOST:-abyss-build}; jail=${OTO_CI_JAIL:-otorongo-ci}; user=${OTO_CI_USER:-oto}
     dest=/jails/$jail/home/$user/otorongo
@@ -67,8 +98,9 @@ freebsd() {
 
 case "${1:-}" in
     build|test|clean) v=$1; shift; run_each "$v" "$@" ;;
+    bench) shift; bench "$@" ;;
     check) check ;;
     list) echo $ORDER | tr ' ' '\n' ;;
     freebsd) shift; [ $# -gt 0 ] || { echo "usage: tools/dev freebsd <command...>" >&2; exit 2; }; freebsd "$@" ;;
-    *) sed -n '4,15p' "$0"; exit 2 ;;
+    *) sed -n '4,16p' "$0"; exit 2 ;;
 esac
