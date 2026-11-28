@@ -28,7 +28,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>pinstripe.tab</string>
+			<string>pinstripe.panel</string>
 			<key>rect</key>
 			<array>
 				<integer>14</integer>
@@ -403,6 +403,17 @@
 				<string>label=Open</string>
 			</array>
 		</dict>
+		<dict>
+			<key>part</key>
+			<string>window.grip</string>
+			<key>rect</key>
+			<array>
+				<integer>452</integer>
+				<integer>361</integer>
+				<integer>12</integer>
+				<integer>12</integer>
+			</array>
+		</dict>
 	</array>
 	<key>masks</key>
 	<array>
@@ -483,12 +494,6 @@
 			<integer>337</integer>
 			<integer>38</integer>
 			<integer>14</integer>
-		</array>
-		<array>
-			<integer>448</integer>
-			<integer>357</integer>
-			<integer>16</integer>
-			<integer>16</integer>
 		</array>
 	</array>
 	<key>reference</key>

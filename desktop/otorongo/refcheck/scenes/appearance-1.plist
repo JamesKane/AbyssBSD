@@ -69,6 +69,10 @@
 				<integer>15</integer>
 				<integer>15</integer>
 			</array>
+			<key>state</key>
+			<array>
+				<string>disabled</string>
+			</array>
 		</dict>
 		<dict>
 			<key>part</key>
@@ -155,7 +159,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>rule</string>
+			<string>rule.separator</string>
 			<key>rect</key>
 			<array>
 				<integer>26</integer>
@@ -218,7 +222,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>rule</string>
+			<string>rule.separator</string>
 			<key>rect</key>
 			<array>
 				<integer>26</integer>
@@ -259,7 +263,7 @@
 		</dict>
 		<dict>
 			<key>part</key>
-			<string>rule</string>
+			<string>rule.separator</string>
 			<key>rect</key>
 			<array>
 				<integer>26</integer>

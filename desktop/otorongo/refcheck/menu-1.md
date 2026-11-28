@@ -3,7 +3,7 @@
 - Verdict: **PASS**
 - Date: 2026-11-28
 - Reference: `menu-1`
-- Render: git `3b3cb69`
+- Render: git `ff52b4e+dirty`
 - Size: 623×496
 - Differing pixels: 0.00 %
 - Bars: ΔE ≤ 2.0 fills, ≤ 3.0 gradients (OKLab ×100); geometry 0 px; regions ≥ 4 px over 48
@@ -42,7 +42,7 @@
 
 ## Deviations (deliberate)
 
-- masked: window shadow (drawn by the WindowServer, Phase 2)
-- masked: traffic lights, pill and title bar corner ring (their part records carry the procedural-gel and 1 px deviations)
-- masked: title, toolbar labels, section headers, icon labels (substitute font; baselines placed from the reference ink, checked on the overlay)
-- masked: icons (own artwork, Tango-derived)
+- masked: window shadow (the WindowServer draws it, Phase 2; WINDOWSERVER-AND-SHELL §5)
+- masked: text runs (Noto Sans substitutes for Lucida Grande; baselines placed from the reference and checked on the overlay)
+- masked: icons and the padlock (own artwork; refcheck/parts-icons.md)
+- masked: traffic lights, pill and title-bar corner pixels (recorded part deviations: gadget.close-active.md, gadget.pill.md, window.titlebar-active.md)
