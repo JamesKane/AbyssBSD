@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **In progress.** P1.0–P1.9 and P1.15 done (2026-11-27).
+- Status: **In progress.** P1.0–P1.11, P1.15 and P1.16 done; P1.17's renderer done (2026-11-27).
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -390,6 +390,16 @@ differ. 11 tests run in milliseconds.
   pick, plus the monospace pick (Monaco's role) using the `commandprompt`
   reference.
 - The owner approves the pick.
+- **Done 2026-11-27 (pick proposed; awaiting the owner's approval).**
+  [decisions/system-font.md](decisions/system-font.md). Reference text was
+  read from `empty`, `menu-1` and `commandprompt`; Lucida Grande renders
+  with cap ≈ 0.72 em and x ≈ 0.53 em (10/8 rows at 14 px, 9/7 at 13, 8/6 at
+  11). Twelve sans candidates were rendered through OtoText and measured the
+  same way. **Noto Sans** wins: mean ink-width error 1.4 % (regular) and
+  2.0 % (bold), with rows identical at all three sizes. DejaVu Sans, the
+  usual advice, runs 5–13 % wide. **DejaVu Sans Mono** takes Monaco's role
+  (6 px pitch at 10 px, like every candidate; it has the largest x-height of
+  them). Both are vendored in `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts/` with their licences.
 
 ## 7. Workstream D: `otorongo-appearance`
 
@@ -410,6 +420,31 @@ differ. 11 tests run in milliseconds.
   **Fix CRLF in the loader.**
 - **svg2dl / svgimport**: apply the `abaf5f2f` fixes.
 - `poolconfig`'s INI code is not imported; only `cpoolwatch` is needed.
+- **Done 2026-11-27, with two deviations from the plan.**
+  - **Imported:** the draw-list model and parser (ADE's, ported with tokens by
+    name), OKLCH mixing and the legibility floor. The theme (`Theme.plist`,
+    converted from `theme.ini`, plus `tokens/*.plist`) and the draw lists live
+    in `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua`.
+  - **New:** the runner (`Painter.swift`), which draws through `CoreGraphics`.
+    Glows, cast shadows and text halos use a new `CoreGraphics` SPI,
+    `_drawBlurred`.
+  - **Validation at load:** a draw list naming a colour or metric the theme
+    lacks refuses the theme, and so does an unknown theme key. The check found
+    `@fontSize` missing on the first load.
+  - **Fonts:** Noto Sans (system) and DejaVu Sans Mono (mono) from P1.10, plus
+    DejaVu Sans as the fallback for glyphs the system font lacks.
+  - **Deviation 1: no compile step.** The lists are bundle resources, parsed
+    once on first use (a few ms). ADE's generated Swift needed a script run
+    whenever a list changed, which is not worth a SwiftPM plugin when parsing
+    is this cheap.
+  - **Deviation 2: no hot reload in Phase 1.** Nothing runs long enough to
+    need it. It comes with AppKit (Phase 3), through `cpoolwatch`.
+  - **DrawState** gains the states Jaguar needs: `default`, `inactive`, `on`,
+    `mixed` and `graphite`.
+  - **Golden tests:** `Tests/AppearanceTests/GoldenTests.swift` renders each
+    entry in `Goldens/<group>.plist` and compares it with
+    `Goldens/<group>/<name>.png` within one level. `OTO_GOLDEN_UPDATE=1`
+    rewrites them.
 
 ### P1.12 Prune to Jaguar
 
@@ -495,6 +530,29 @@ A CLI built on `CoreGraphics` (PNG I/O through the backend):
   masked when the font differs.
 - `refcheck record <name>`: writes or updates `refcheck/<name>.md` with the
   date, reference ID, numbers, deviations and the git hash of the render.
+- **Done 2026-11-27** (`Packages/otorongo-devtools`):
+  - `RefCheckCore` holds the engine. `Raster` flattens over white, crops,
+    and does PNG I/O through CoreGraphics' SPI.
+  - `Compare.run` checks edges along scan lines (luma step ≥ 24, paired
+    within 3 px, deltas, missing and extra), OKLab ΔE ×100 at samples
+    (fill and gradient bars), and 4-connected regions of difference. Masks
+    apply to all three. The verdict comes with reasons.
+  - Pictures: heat map, side-by-side and overlay.
+  - `Record.markdown` writes the record.
+  - The CLI `otorongo-refcheck` has `compare`, `part`, `scene`,
+    `record <name> <verb>` and `parts`. Output goes to `refcheck/out/<name>/`
+    (git-ignored), and the bars are in `refcheck/TOLERANCES.md`.
+  - The engine doesn't depend on Appearance. Parts and text are drawn
+    through `PartRendering` and `TextRendering`. Their conformances in the
+    executable (`Sources/refcheck/Renderers.swift`) throw "not wired yet"
+    until the Appearance API lands. The Appearance dependency is out of
+    `Package.swift` until then.
+  - 13 tests on synthetic images run in milliseconds on Linux and FreeBSD.
+    The CLI was smoke-tested on `power-1` against itself (PASS) and against
+    `power-2` (FAIL with reasons).
+  - Measured scale: +16 levels of one channel on mid-grey is ΔE 2.4. So the
+    2.0 fill bar is about a ±13-level tolerance there; tighten it if that
+    proves loose.
 
 ### P1.17 Scene recipes
 
@@ -509,6 +567,11 @@ parts:
   AppKit's output must match.
 - Recipes are written by measuring the reference, which is also how the
   metrics survey gets its numbers.
+- **Renderer done 2026-11-27.** `SceneRecipe` parses the plist format
+  documented on the type (reference, canvas size, background, items, and
+  optional samples, rows, columns and masks). It renders in image
+  coordinates, converted to y-up once, through the same two protocols, and
+  is tested. No recipes are written yet; that is P1.19's work.
 
 ### P1.18 Metrics survey → `Themes/Aqua/METRICS.md`
 

@@ -473,6 +473,39 @@ public final class CGContext {
         }
     }
 
+    /// Draw `body` into an offscreen group, then paint the group's alpha,
+    /// blurred (Gaussian, standard deviation `blur / 2` device pixels), in
+    /// `color` and moved by `offset` (user space): a glow, a cast shadow, a
+    /// halo under text. The group itself is not painted. Honours the current
+    /// alpha, clip, mask and blend mode for the result. For Otorongo's
+    /// Appearance (draw lists' `glow`, `shadow` and text `halo`).
+    @_spi(Otorongo)
+    public func _drawBlurred(blur: CGFloat, color: CGColor, offset: CGSize = .zero, _ body: () -> Void) {
+        cairo_push_group(cr)
+        let saved = gs
+        gs.alpha = 1; gs.shadow = nil; gs.mask = nil; gs.blend = .normal
+        body()
+        gs = saved
+        guard let pat = cairo_pop_group(cr), let flat = flatten(pat) else { return }
+        defer { cairo_pattern_destroy(pat); cairo_surface_destroy(flat) }
+        guard let a8 = cairo_image_surface_create(CAIRO_FORMAT_A8, Int32(width), Int32(height)) else { return }
+        defer { cairo_surface_destroy(a8) }
+        cairo_surface_flush(a8)
+        cgb_extract_alpha(cairo_image_surface_get_data(flat), cairo_image_surface_get_stride(flat),
+                          cairo_image_surface_get_data(a8), cairo_image_surface_get_stride(a8),
+                          Int32(width), Int32(height))
+        _ = cgb_blur_a8(cairo_image_surface_get_data(a8), Int32(width), Int32(height),
+                        cairo_image_surface_get_stride(a8), Double(blur) / 2)
+        cairo_surface_mark_dirty(a8)
+        // The offset, user space → device (y down).
+        let d = offset.applying(gs.ctm.concatenating(flip))
+        render {
+            let c = color.srgba
+            cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+            cairo_mask_surface(cr, a8, Double(d.width), Double(d.height))
+        }
+    }
+
     // MARK: - Internals
 
     private var filter: cairo_filter_t {

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 
+// RefCheckCore draws through the PartRendering and TextRendering protocols,
+// so its comparison engine depends only on CoreGraphics. The executable
+// conforms them over Appearance and OtoText (Sources/refcheck/Renderers.swift).
 let package = Package(
     name: "otorongo-devtools",
     products: [
@@ -9,14 +12,19 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-text"),
         .package(path: "../otorongo-appearance"),
     ],
     targets: [
         .target(name: "RefCheckCore", dependencies: [
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-            .product(name: "Appearance", package: "otorongo-appearance"),
         ]),
-        .executableTarget(name: "refcheck", dependencies: ["RefCheckCore"]),
-        .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"]),
+        .executableTarget(name: "refcheck", dependencies: [
+            "RefCheckCore",
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoText", package: "otorongo-text"),
+        ]),
+        .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

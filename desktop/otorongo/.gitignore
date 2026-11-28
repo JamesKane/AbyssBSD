@@ -16,3 +16,9 @@ Package.resolved.bak
 .vscode/
 .DS_Store
 *.swp
+
+# refcheck output (PHASE1 P1.16): renders, differences, reports
+/refcheck/out/
+
+# Python bytecode from tools
+__pycache__/

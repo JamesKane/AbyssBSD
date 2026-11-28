@@ -111,6 +111,14 @@ public struct ShapedRun: Sendable {
     /// Scalars no font in the chain could draw (they shaped as .notdef).
     public let missing: [Unicode.Scalar]
 
+    /// The same run with `tracking` added to every glyph's advance (letter-spacing).
+    public func tracked(_ tracking: CGFloat) -> ShapedRun {
+        guard tracking != 0 else { return self }
+        let g = glyphs.map { var x = $0; x.advance.width += tracking; return x }
+        return ShapedRun(text: text, size: size, fonts: fonts, glyphs: g,
+                         width: width + tracking * CGFloat(g.count), missing: missing)
+    }
+
     /// The x offset of each glyph's origin from the run's start.
     public var positions: [CGFloat] {
         var x: CGFloat = 0

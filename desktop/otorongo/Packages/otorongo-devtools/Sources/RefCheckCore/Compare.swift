@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The comparison engine (PHASE1 P1.16, REFERENCE-SCREENS §2 step 4):
+//  - geometry: edges along chosen scan lines, in both images, paired, with
+//    their pixel deltas;
+//  - colour: OKLab ΔE at chosen sample points;
+//  - extra or missing: connected regions of large difference;
+//  - masks: rectangles (text, where the font is a substitute) left out of
+//    the colour and region checks, and of edges that fall inside them.
+// Units and bars are in refcheck/TOLERANCES.md.
+
+import Foundation
+
+// MARK: - OKLab
+
+public struct OKLab: Equatable, Sendable {
+    public var L: Double, a: Double, b: Double
+
+    public init(_ c: RGB) {
+        func lin(_ v: UInt8) -> Double {
+            let s = Double(v) / 255
+            return s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4)
+        }
+        let r = lin(c.r), g = lin(c.g), bl = lin(c.b)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
+        L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+        a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+        b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    }
+
+    /// Euclidean distance in OKLab, ×100 (so 1.0 is about a just-noticeable
+    /// difference, the scale TOLERANCES.md uses).
+    public static func deltaE(_ x: RGB, _ y: RGB) -> Double {
+        let p = OKLab(x), q = OKLab(y)
+        return 100 * ((p.L - q.L) * (p.L - q.L) + (p.a - q.a) * (p.a - q.a) + (p.b - q.b) * (p.b - q.b)).squareRoot()
+    }
+}
+
+// MARK: - Request and result
+
+public struct Tolerances: Equatable, Sendable {
+    /// ΔE (OKLab ×100) allowed at a flat-fill sample.
+    public var fillDeltaE = 2.0
+    /// ΔE allowed at a sample on a gradient.
+    public var gradientDeltaE = 3.0
+    /// Geometry must match exactly at 1×.
+    public var geometryPixels = 0
+    /// A luma step at least this large (0…255) between neighbours is an edge.
+    public var edgeStep = 24.0
+    /// Two edges pair up when they are at most this far apart.
+    public var edgePairing = 3
+    /// A pixel differs when any channel differs by more than this (0…255).
+    public var regionThreshold = 48
+    /// A region this many pixels or larger is extra or missing content.
+    public var regionMinArea = 4
+    public init() {}
+}
+
+public enum Axis: String, Sendable { case row, column }
+
+/// A sample point and whether it lies on a gradient.
+public struct Sample: Equatable, Sendable {
+    public var x: Int, y: Int
+    public var gradient: Bool
+    public init(x: Int, y: Int, gradient: Bool = false) { self.x = x; self.y = y; self.gradient = gradient }
+}
+
+public struct ScanLine: Equatable, Sendable {
+    public var axis: Axis
+    public var index: Int
+    public init(_ axis: Axis, _ index: Int) { self.axis = axis; self.index = index }
+}
+
+public struct CompareRequest: Sendable {
+    public var scanLines: [ScanLine] = []
+    public var samples: [Sample] = []
+    public var masks: [PixelRect] = []
+    public var tolerances = Tolerances()
+    public init(scanLines: [ScanLine] = [], samples: [Sample] = [], masks: [PixelRect] = [],
+                tolerances: Tolerances = Tolerances()) {
+        self.scanLines = scanLines; self.samples = samples; self.masks = masks; self.tolerances = tolerances
+    }
+}
+
+public struct EdgeReport: Equatable, Sendable {
+    public var line: ScanLine
+    /// Paired edges: (position in the reference, position in the render).
+    public var pairs: [(Int, Int)]
+    /// Edges in the reference with no partner in the render, and vice versa.
+    public var missing: [Int]
+    public var extra: [Int]
+    public var maxDelta: Int { pairs.map { abs($0.0 - $0.1) }.max() ?? 0 }
+
+    public static func == (l: EdgeReport, r: EdgeReport) -> Bool {
+        l.line == r.line && l.missing == r.missing && l.extra == r.extra
+            && l.pairs.map { [$0.0, $0.1] } == r.pairs.map { [$0.0, $0.1] }
+    }
+}
+
+public struct SampleReport: Equatable, Sendable {
+    public var sample: Sample
+    public var reference: RGB
+    public var render: RGB
+    public var deltaE: Double
+}
+
+public struct Region: Equatable, Sendable {
+    public var bounds: PixelRect
+    public var area: Int
+}
+
+public struct CompareResult: Sendable {
+    public var width: Int, height: Int
+    public var edges: [EdgeReport]
+    public var samples: [SampleReport]
+    public var regions: [Region]
+    /// Fraction of unmasked pixels that differ beyond the region threshold.
+    public var differingFraction: Double
+    public var reasons: [String]
+    public var passed: Bool { reasons.isEmpty }
+}
+
+// MARK: - Comparing
+
+public enum Compare {
+    public static func run(reference: Raster, render: Raster, _ req: CompareRequest) throws -> CompareResult {
+        guard reference.width == render.width, reference.height == render.height else {
+            throw RefCheckError.sizeMismatch("\(reference.width)×\(reference.height) vs \(render.width)×\(render.height)")
+        }
+        let t = req.tolerances
+        func masked(_ x: Int, _ y: Int) -> Bool { req.masks.contains { $0.contains(x, y) } }
+        var reasons: [String] = []
+
+        // Geometry.
+        var edges: [EdgeReport] = []
+        for line in req.scanLines {
+            let a = Self.edges(reference, line, step: t.edgeStep).filter { !maskedEdge(line, $0, masked) }
+            let b = Self.edges(render, line, step: t.edgeStep).filter { !maskedEdge(line, $0, masked) }
+            let r = pair(a, b, within: t.edgePairing, line: line)
+            edges.append(r)
+            let name = "\(line.axis) \(line.index)"
+            if r.maxDelta > t.geometryPixels {
+                let worst = r.pairs.filter { abs($0.0 - $0.1) > t.geometryPixels }
+                    .map { "\($0.0)→\($0.1)" }.joined(separator: ", ")
+                reasons.append("geometry: \(name): edges moved (\(worst))")
+            }
+            if !r.missing.isEmpty { reasons.append("geometry: \(name): edges missing in the render at \(r.missing)") }
+            if !r.extra.isEmpty { reasons.append("geometry: \(name): extra edges in the render at \(r.extra)") }
+        }
+
+        // Colour.
+        var samples: [SampleReport] = []
+        for s in req.samples where s.x >= 0 && s.y >= 0 && s.x < reference.width && s.y < reference.height {
+            let a = reference[s.x, s.y], b = render[s.x, s.y]
+            let d = OKLab.deltaE(a, b)
+            samples.append(SampleReport(sample: s, reference: a, render: b, deltaE: d))
+            if masked(s.x, s.y) { continue }
+            let bar = s.gradient ? t.gradientDeltaE : t.fillDeltaE
+            if d > bar {
+                reasons.append(String(format: "colour: (%d,%d) %@ vs %@, ΔE %.2f > %.1f%@", s.x, s.y,
+                                      a.hex, b.hex, d, bar, s.gradient ? " (gradient)" : ""))
+            }
+        }
+
+        // Extra or missing content.
+        var differ = [Bool](repeating: false, count: reference.width * reference.height)
+        var counted = 0, unmasked = 0
+        for y in 0..<reference.height {
+            for x in 0..<reference.width where !masked(x, y) {
+                unmasked += 1
+                let a = reference[x, y], b = render[x, y]
+                let m = max(abs(Int(a.r) - Int(b.r)), abs(Int(a.g) - Int(b.g)), abs(Int(a.b) - Int(b.b)))
+                if m > t.regionThreshold { differ[y * reference.width + x] = true; counted += 1 }
+            }
+        }
+        let regions = components(differ, width: reference.width, height: reference.height)
+            .filter { $0.area >= t.regionMinArea }
+        for r in regions { reasons.append("content: \(r.area) px differ in \(r.bounds) (extra or missing)") }
+
+        return CompareResult(width: reference.width, height: reference.height, edges: edges, samples: samples,
+                             regions: regions, differingFraction: unmasked == 0 ? 0 : Double(counted) / Double(unmasked),
+                             reasons: reasons)
+    }
+
+    static func maskedEdge(_ line: ScanLine, _ pos: Int, _ masked: (Int, Int) -> Bool) -> Bool {
+        line.axis == .row ? masked(pos, line.index) : masked(line.index, pos)
+    }
+
+    /// Positions i where the luma steps by at least `step` between i-1 and i.
+    public static func edges(_ r: Raster, _ line: ScanLine, step: Double) -> [Int] {
+        let n = line.axis == .row ? r.width : r.height
+        guard (line.axis == .row ? r.height : r.width) > line.index, line.index >= 0, n > 1 else { return [] }
+        func at(_ i: Int) -> Double { line.axis == .row ? r[i, line.index].luma : r[line.index, i].luma }
+        var out: [Int] = []
+        var prev = at(0)
+        for i in 1..<n {
+            let v = at(i)
+            if abs(v - prev) >= step { out.append(i) }
+            prev = v
+        }
+        return out
+    }
+
+    /// Pair each reference edge with the nearest unused render edge within `within`.
+    static func pair(_ a: [Int], _ b: [Int], within: Int, line: ScanLine) -> EdgeReport {
+        var used = Set<Int>(), pairs: [(Int, Int)] = [], missing: [Int] = []
+        for e in a {
+            let best = b.enumerated().filter { !used.contains($0.offset) && abs($0.element - e) <= within }
+                .min { abs($0.element - e) < abs($1.element - e) }
+            if let best { used.insert(best.offset); pairs.append((e, best.element)) } else { missing.append(e) }
+        }
+        let extra = b.enumerated().filter { !used.contains($0.offset) }.map(\.element)
+        return EdgeReport(line: line, pairs: pairs, missing: missing, extra: extra)
+    }
+
+    /// 4-connected regions of `true`.
+    static func components(_ m: [Bool], width: Int, height: Int) -> [Region] {
+        var seen = [Bool](repeating: false, count: m.count)
+        var out: [Region] = []
+        var stack: [Int] = []
+        for start in 0..<m.count where m[start] && !seen[start] {
+            var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1, area = 0
+            stack.append(start); seen[start] = true
+            while let i = stack.popLast() {
+                let x = i % width, y = i / width
+                area += 1
+                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+                for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                where nx >= 0 && ny >= 0 && nx < width && ny < height {
+                    let j = ny * width + nx
+                    if m[j] && !seen[j] { seen[j] = true; stack.append(j) }
+                }
+            }
+            out.append(Region(bounds: PixelRect(x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1), area: area))
+        }
+        return out.sorted { $0.area > $1.area }
+    }
+
+    // MARK: - Pictures for people
+
+    /// Black where equal, through red to yellow as the difference grows.
+    public static func heatMap(_ a: Raster, _ b: Raster) -> Raster {
+        var out = Raster(width: a.width, height: a.height, fill: .black)
+        for y in 0..<min(a.height, b.height) {
+            for x in 0..<min(a.width, b.width) {
+                let p = a[x, y], q = b[x, y]
+                let m = max(abs(Int(p.r) - Int(q.r)), abs(Int(p.g) - Int(q.g)), abs(Int(p.b) - Int(q.b)))
+                let v = min(255, m * 2)
+                out[x, y] = RGB(UInt8(v), UInt8(max(0, v - 128) * 2 > 255 ? 255 : max(0, v - 128) * 2), 0)
+            }
+        }
+        return out
+    }
+
+    /// Reference, render and heat map side by side, 4 px apart on grey.
+    public static func sideBySide(_ a: Raster, _ b: Raster) -> Raster {
+        let gap = 4, h = max(a.height, b.height)
+        let heat = heatMap(a, b)
+        var out = Raster(width: a.width + b.width + heat.width + 2 * gap, height: h, fill: RGB(128, 128, 128))
+        for (img, x0) in [(a, 0), (b, a.width + gap), (heat, a.width + b.width + 2 * gap)] {
+            for y in 0..<img.height { for x in 0..<img.width { out[x0 + x, y] = img[x, y] } }
+        }
+        return out
+    }
+
+    /// Half reference, half render.
+    public static func overlay(_ a: Raster, _ b: Raster) -> Raster {
+        var out = a
+        for y in 0..<min(a.height, b.height) {
+            for x in 0..<min(a.width, b.width) {
+                let p = a[x, y], q = b[x, y]
+                out[x, y] = RGB(UInt8((Int(p.r) + Int(q.r)) / 2), UInt8((Int(p.g) + Int(q.g)) / 2),
+                                UInt8((Int(p.b) + Int(q.b)) / 2))
+            }
+        }
+        return out
+    }
+}

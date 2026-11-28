@@ -10,7 +10,11 @@ let package = Package(
         .package(path: "../otorongo-text"),
     ],
     targets: [
-        .target(name: "Appearance", dependencies: [.product(name: "CoreGraphics", package: "otorongo-coregraphics"), .product(name: "OtoText", package: "otorongo-text")]),
-        .testTarget(name: "AppearanceTests", dependencies: ["Appearance"]),
+        .target(name: "Appearance", dependencies: [
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoText", package: "otorongo-text"),
+        ], resources: [.copy("Themes")]),
+        .testTarget(name: "AppearanceTests", dependencies: ["Appearance"],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

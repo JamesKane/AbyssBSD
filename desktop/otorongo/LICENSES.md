@@ -17,7 +17,10 @@ Every dependency is listed here **before** it is added.
 | wlroots 0.20 | MIT | later: WindowServer | dynamic link |
 | ADE (AbyssBSD desktop) Swift code, `e329b0c2^` | relicensed BSD-2-Clause by its owner (2026-11-27) | imports listed in [SALVAGE.md](docs/SALVAGE.md) | source |
 | ADE protocol XML (`abyss-*-v1.xml`) | MIT | later: WindowServer, AppKit | source, MIT header kept |
-| DejaVu fonts, Noto Sans (CI only) | Bitstream Vera / OFL-1.1 | tests | installed in CI |
+| Noto Sans Regular, Bold 2.015 (system font) | OFL-1.1 | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
+| DejaVu Sans Mono 2.37 (monospace font) | Bitstream Vera + Arev | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
+| DejaVu Sans 2.37 (tests) | Bitstream Vera + Arev | `otorongo-text` tests | vendored, licence beside it |
+| DejaVu Sans, Sans Bold 2.37 (fallback for missing glyphs; tests) | Bitstream Vera + Arev | Appearance `Themes/Fallback`, OtoText tests | vendored, licence beside it |
 
 Not used: anything GPL; GNUstep (LGPL; pending AbyssBSD-Rust's policy); Apple
 APSL sources (pending the personality's Q1); Apple artwork, fonts or

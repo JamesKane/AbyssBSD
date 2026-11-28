@@ -1,8 +1,96 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import Testing
-@testable import Appearance
+import Foundation
+@_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) import Appearance
 
-@Test func packageNameIsSet() {
-    #expect(AppearanceInfo.package == "otorongo-appearance")
+private func context(_ w: Int, _ h: Int) -> CGContext {
+    CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+}
+
+private func ink(_ c: CGContext) -> Int {
+    let img = c.makeImage()!
+    var n = 0
+    for y in 0..<img.height { for x in 0..<img.width where img.pixel(x: x, y: y).a > 0 { n += 1 } }
+    return n
+}
+
+@Suite struct ThemeTests {
+    @Test func theBundledThemeLoadsAndChecks() throws {
+        let t = try Theme.load(from: try #require(Appearance.bundledTheme()))
+        #expect(t.name == "Aqua")
+        #expect(t.partNames.count > 50)
+        #expect(t.lists["installer"] == nil, "the installer is not Otorongo's")
+        #expect(t.lists["toast"] == nil, "Jaguar had no toasts")
+    }
+
+    private func themeDir(plist: String, part: String) throws -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("oto-theme-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: d.appendingPathComponent("parts"), withIntermediateDirectories: true)
+        try plist.write(to: d.appendingPathComponent("Theme.plist"), atomically: true, encoding: .utf8)
+        try part.write(to: d.appendingPathComponent("parts/p.dl"), atomically: true, encoding: .utf8)
+        return d
+    }
+
+    private let plist = """
+    <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+    <key>name</key><string>T</string>
+    <key>colors</key><dict><key>ink</key><string>#000000</string><key>half</key><string>mix(ink, #ffffff, 0.5)</string></dict>
+    <key>metrics</key><dict><key>gap</key><real>2</real></dict>
+    </dict></plist>
+    """
+
+    @Test func aListNamingAMissingTokenIsRefused() throws {
+        let d = try themeDir(plist: plist, part: "list p\n  rect 0 0 w h\n  fill nosuchcolour\nend\n")
+        #expect(throws: ThemeError.self) { try Theme.load(from: d) }
+    }
+
+    @Test func anUnknownThemeKeyIsRefused() throws {
+        let bad = plist.replacingOccurrences(of: "<key>name</key>", with: "<key>script</key><string>x</string><key>name</key>")
+        let d = try themeDir(plist: bad, part: "list p\n  rect 0 0 w h\n  fill ink\nend\n")
+        #expect(throws: ThemeError.self) { try Theme.load(from: d) }
+    }
+
+    @Test func aGoodThemeLoadsWithMixedColours() throws {
+        let d = try themeDir(plist: plist, part: "list p\n  rect @gap 0 w h\n  fill half\nend\n")
+        let t = try Theme.load(from: d)
+        let c = try #require(t.color("half")?.components)
+        #expect(c[0] > 0.3 && c[0] < 0.7)
+    }
+}
+
+@Suite struct PartTests {
+    @Test func everyPartDraws() throws {
+        let c = context(120, 40)
+        var blank: [String] = []
+        for name in Appearance.partNames() {
+            c.clear(CGRect(x: 0, y: 0, width: 120, height: 40))
+            try Appearance.drawPart(name, state: PartState(label: "Label", parameters: ["r": 10, "value": 0.5],
+                                                           colors: ["color": CGColor.black, "base": CGColor.black]), in: CGRect(x: 10, y: 5, width: 100, height: 30), context: c)
+            if ink(c) == 0 { blank.append(name) }
+        }
+        // A few lists are meant to draw nothing in their normal state (a
+        // highlight, a focus ring); everything else must leave ink.
+        // Lists that draw nothing in their normal state: highlights, a dim, a
+        // check that is off, and text-only parts (the clock shows a time).
+        let allowed: Set = ["menu.check", "menu.submenu", "menubar.clock", "sheet.dim", "segmented.segment", "window.shape"]
+        #expect(Set(blank).subtracting(allowed).isEmpty, "blank parts: \(blank.sorted())")
+    }
+
+    @Test func aPartDrawsInsideItsRect() throws {
+        let c = context(60, 40)
+        try Appearance.drawPart("button", state: PartState(label: "OK"), in: CGRect(x: 10, y: 10, width: 40, height: 20), context: c)
+        let img = c.makeImage()!
+        #expect(img.pixel(x: 30, y: 20).a == 255, "inside the button")
+        #expect(img.pixel(x: 2, y: 2).a == 0, "outside it")
+    }
+
+    @Test func anUnknownPartThrows() {
+        #expect(throws: UnknownPart.self) {
+            try Appearance.drawPart("no.such.part", in: .zero, context: context(1, 1))
+        }
+    }
 }

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// An opaque RGB raster, top row first, for comparison. Images are flattened
+// over white when loaded: the references are opaque, and a render's
+// transparency means "nothing painted here".
+
+import Foundation
+@_spi(Otorongo) import CoreGraphics
+
+public struct RGB: Equatable, Hashable, Sendable {
+    public var r: UInt8, g: UInt8, b: UInt8
+    public init(_ r: UInt8, _ g: UInt8, _ b: UInt8) { self.r = r; self.g = g; self.b = b }
+    public static let white = RGB(255, 255, 255)
+    public static let black = RGB(0, 0, 0)
+
+    /// "#rrggbb".
+    public init?(hex: String) {
+        var s = Substring(hex)
+        if s.hasPrefix("#") { s = s.dropFirst() }
+        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+        self.init(UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF))
+    }
+    public var hex: String { String(format: "#%02x%02x%02x", r, g, b) }
+
+    /// Rec. 709 luma, 0…255.
+    public var luma: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
+}
+
+/// A rectangle in image pixels, top-left origin.
+public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible {
+    public var x: Int, y: Int, w: Int, h: Int
+    public init(x: Int, y: Int, w: Int, h: Int) { self.x = x; self.y = y; self.w = w; self.h = h }
+    public func contains(_ px: Int, _ py: Int) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
+    public var description: String { "\(x),\(y),\(w),\(h)" }
+
+    /// "x,y,w,h".
+    public init?(_ s: String) {
+        let v = s.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
+        self.init(x: v[0], y: v[1], w: v[2], h: v[3])
+    }
+}
+
+public struct Raster: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+    public private(set) var pixels: [RGB]
+
+    public init(width: Int, height: Int, fill: RGB = .white) {
+        self.width = width; self.height = height
+        pixels = [RGB](repeating: fill, count: width * height)
+    }
+
+    public subscript(x: Int, y: Int) -> RGB {
+        get { pixels[y * width + x] }
+        set { pixels[y * width + x] = newValue }
+    }
+
+    public func fill(_ r: PixelRect, _ c: RGB) -> Raster {
+        var out = self
+        for y in max(0, r.y)..<min(height, r.y + r.h) { for x in max(0, r.x)..<min(width, r.x + r.w) { out[x, y] = c } }
+        return out
+    }
+
+    public func cropped(to r: PixelRect) -> Raster? {
+        guard r.x >= 0, r.y >= 0, r.x + r.w <= width, r.y + r.h <= height else { return nil }
+        var out = Raster(width: r.w, height: r.h)
+        for y in 0..<r.h { for x in 0..<r.w { out[x, y] = self[r.x + x, r.y + y] } }
+        return out
+    }
+
+    /// Flatten a CGImage over white.
+    public init(_ image: CGImage) {
+        self.init(width: image.width, height: image.height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let p = image.pixel(x: x, y: y)            // premultiplied
+                let inv = 255 - Int(p.a)
+                self[x, y] = RGB(UInt8(min(255, Int(p.r) + inv)), UInt8(min(255, Int(p.g) + inv)),
+                                 UInt8(min(255, Int(p.b) + inv)))
+            }
+        }
+    }
+
+    public static func load(png url: URL) throws -> Raster {
+        let data = try Data(contentsOf: url)
+        guard let img = CGImage.decodePNG(data) else { throw RefCheckError.badImage(url.path) }
+        return Raster(img)
+    }
+
+    public func makeImage() -> CGImage? {
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for i in 0..<pixels.count { bytes[i * 4] = pixels[i].r; bytes[i * 4 + 1] = pixels[i].g; bytes[i * 4 + 2] = pixels[i].b }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(alphaInfo: .premultipliedLast),
+                       provider: CGDataProvider(data: Data(bytes))!, decode: nil,
+                       shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    public func writePNG(to url: URL) throws {
+        guard let data = makeImage()?.pngData() else { throw RefCheckError.badImage(url.path) }
+        try data.write(to: url)
+    }
+}
+
+public enum RefCheckError: Error, CustomStringConvertible, Equatable {
+    case badImage(String)
+    case sizeMismatch(String)
+    case usage(String)
+    case notWired(String)
+    case recipe(String)
+
+    public var description: String {
+        switch self {
+        case .badImage(let p): "cannot read or write image: \(p)"
+        case .sizeMismatch(let s): "images differ in size: \(s)"
+        case .usage(let s): s
+        case .notWired(let s): s
+        case .recipe(let s): "recipe: \(s)"
+        }
+    }
+}

@@ -1,4 +1,195 @@
 // SPDX-License-Identifier: BSD-2-Clause
+//
+// otorongo-refcheck: compare Otorongo's renders with the Jaguar references
+// (PHASE1 P1.16, REFERENCE-SCREENS §2). See refcheck/README.md.
+
+import Foundation
 import RefCheckCore
 
-print("otorongo-refcheck: not implemented yet (docs/PHASE1.md P1.16)")
+let usage = """
+usage:
+  otorongo-refcheck compare <ref.png> <render.png> [options]
+  otorongo-refcheck part <name> --ref <ref-id> --crop x,y,w,h [--state a,b] [--size regular|small|mini]
+                         [--background reference|white|clear] [options]
+  otorongo-refcheck scene <recipe.plist> [options]
+  otorongo-refcheck record <name> <compare|part|scene> ...   (as above, and write refcheck/<name>.md)
+  otorongo-refcheck parts                                    (list the parts Appearance can draw)
+options:
+  --crop x,y,w,h          compare only this rectangle (compare; the reference crop for part)
+  --rows y1,y2  --cols x1 scan lines for edge geometry (in the compared image's pixels)
+  --samples "x,y;x,y,g"   colour samples; a third field g marks a gradient sample
+  --mask x,y,w,h          leave out of colour, region and edge checks (repeatable)
+  --name <name>           output name (default: derived from the inputs)
+  --out <dir>             output directory (default: refcheck/out/<name>)
+  --deviation "text"      a deliberate deviation, for the record (repeatable)
+environment: OTO_REFERENCE_DIR (default ~/.cache/otorongo/reference/macosx102)
+exit status: 0 pass, 1 fail, 2 usage or error
+"""
+
+struct Options {
+    var positional: [String] = []
+    var values: [String: [String]] = [:]
+    func one(_ k: String) -> String? { values[k]?.last }
+    func all(_ k: String) -> [String] { values[k] ?? [] }
+}
+
+func parse(_ args: ArraySlice<String>) throws -> Options {
+    var o = Options()
+    var it = args.makeIterator()
+    while let a = it.next() {
+        if a.hasPrefix("--") {
+            guard let v = it.next() else { throw RefCheckError.usage("\(a) needs a value") }
+            o.values[String(a.dropFirst(2)), default: []].append(v)
+        } else {
+            o.positional.append(a)
+        }
+    }
+    return o
+}
+
+func request(_ o: Options) throws -> CompareRequest {
+    var r = CompareRequest()
+    for v in o.all("rows") { r.scanLines += v.split(separator: ",").compactMap { Int($0) }.map { ScanLine(.row, $0) } }
+    for v in o.all("cols") { r.scanLines += v.split(separator: ",").compactMap { Int($0) }.map { ScanLine(.column, $0) } }
+    for v in o.all("samples") {
+        for s in v.split(separator: ";") {
+            let f = s.split(separator: ",")
+            guard f.count >= 2, let x = Int(f[0]), let y = Int(f[1]) else { throw RefCheckError.usage("bad sample \(s)") }
+            r.samples.append(Sample(x: x, y: y, gradient: f.count > 2 && f[2] == "g"))
+        }
+    }
+    for m in o.all("mask") {
+        guard let rect = PixelRect(m) else { throw RefCheckError.usage("bad mask \(m)") }
+        r.masks.append(rect)
+    }
+    return r
+}
+
+/// The repository root: the nearest directory upward holding refcheck/.
+func repoRoot() -> URL {
+    var u = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    while u.path != "/" {
+        if FileManager.default.fileExists(atPath: u.appendingPathComponent("refcheck/references.tsv").path) { return u }
+        u.deleteLastPathComponent()
+    }
+    return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+}
+
+func referenceURL(_ id: String) -> URL {
+    let dir = ProcessInfo.processInfo.environment["OTO_REFERENCE_DIR"]
+        ?? (NSHomeDirectory() + "/.cache/otorongo/reference/macosx102")
+    return URL(fileURLWithPath: dir).appendingPathComponent("\(id).png")
+}
+
+func gitHash(_ root: URL) -> String {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    p.arguments = ["git", "-C", root.path, "rev-parse", "--short", "HEAD"]
+    let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return "" }
+    p.waitUntilExit()
+    let s = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard p.terminationStatus == 0 else { return "" }
+    // Mark a dirty tree, so a record never claims a commit it was not made from.
+    let d = Process()
+    d.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    d.arguments = ["git", "-C", root.path, "diff", "--quiet", "HEAD"]
+    try? d.run(); d.waitUntilExit()
+    return d.terminationStatus == 0 ? s : s + "+dirty"
+}
+
+/// Run one check; returns (name, reference id, crop, result).
+func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, CompareResult, Raster, Raster) {
+    var req = try request(o)
+    switch verb {
+    case "compare":
+        guard o.positional.count == 2 else { throw RefCheckError.usage(usage) }
+        var ref = try Raster.load(png: URL(fileURLWithPath: o.positional[0]))
+        var ren = try Raster.load(png: URL(fileURLWithPath: o.positional[1]))
+        let crop = try o.one("crop").map { s -> PixelRect in
+            guard let r = PixelRect(s) else { throw RefCheckError.usage("bad crop \(s)") }; return r
+        }
+        if let c = crop {
+            guard let a = ref.cropped(to: c), let b = ren.cropped(to: c) else { throw RefCheckError.usage("crop outside the images") }
+            ref = a; ren = b
+        }
+        let name = o.one("name") ?? URL(fileURLWithPath: o.positional[1]).deletingPathExtension().lastPathComponent
+        let id = URL(fileURLWithPath: o.positional[0]).deletingPathExtension().lastPathComponent
+        return (name, id, crop, try Compare.run(reference: ref, render: ren, req), ref, ren)
+    case "part":
+        guard let part = o.positional.first, let id = o.one("ref"), let cs = o.one("crop"), let crop = PixelRect(cs) else {
+            throw RefCheckError.usage(usage)
+        }
+        guard let ref = try Raster.load(png: referenceURL(id)).cropped(to: crop) else {
+            throw RefCheckError.usage("crop \(crop) is outside \(id)")
+        }
+        let bg: Raster? = switch o.one("background") ?? "reference" {
+        case "reference": ref
+        case "white": Raster(width: crop.w, height: crop.h)
+        case "clear": nil
+        case let s: throw RefCheckError.usage("bad background \(s)")
+        }
+        let state = Set((o.one("state") ?? "").split(separator: ",").map(String.init))
+        let ren = try Render.part(part, state: state, size: o.one("size") ?? "regular", width: crop.w, height: crop.h,
+                                  background: bg, renderer: AppearanceRenderer())
+        return (o.one("name") ?? "\(part)@\(id)", id, crop, try Compare.run(reference: ref, render: ren, req), ref, ren)
+    case "scene":
+        guard let path = o.positional.first else { throw RefCheckError.usage(usage) }
+        let recipe = try SceneRecipe(plist: Data(contentsOf: URL(fileURLWithPath: path)))
+        let ref = try Raster.load(png: referenceURL(recipe.reference))
+        req.scanLines += recipe.request.scanLines
+        req.samples += recipe.request.samples
+        req.masks += recipe.request.masks
+        let ren = try recipe.render(width: recipe.width ?? ref.width, height: recipe.height ?? ref.height,
+                                    reference: ref, parts: AppearanceRenderer(), text: OtoTextRenderer())
+        guard ren.width == ref.width, ren.height == ref.height else {
+            throw RefCheckError.sizeMismatch("recipe canvas \(ren.width)×\(ren.height) vs reference \(ref.width)×\(ref.height)")
+        }
+        let name = o.one("name") ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        return (name, recipe.reference, nil, try Compare.run(reference: ref, render: ren, req), ref, ren)
+    default:
+        throw RefCheckError.usage(usage)
+    }
+}
+
+func main() -> Int32 {
+    var args = CommandLine.arguments.dropFirst()
+    guard let first = args.first else { print(usage); return 2 }
+    if first == "parts" { AppearanceRenderer().partNames().forEach { print($0) }; return 0 }
+    var recordName: String?
+    if first == "record" {
+        args = args.dropFirst()
+        guard let n = args.first else { print(usage); return 2 }
+        recordName = n
+        args = args.dropFirst()
+    }
+    guard let verb = args.first else { print(usage); return 2 }
+    do {
+        var o = try parse(args.dropFirst())
+        if let n = recordName, o.one("name") == nil { o.values["name"] = [n] }
+        let (name, id, crop, result, ref, ren) = try check(verb, o)
+        let root = repoRoot()
+        let out = URL(fileURLWithPath: o.one("out") ?? root.appendingPathComponent("refcheck/out/\(name)").path)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try ref.writePNG(to: out.appendingPathComponent("reference.png"))
+        try ren.writePNG(to: out.appendingPathComponent("render.png"))
+        try Compare.heatMap(ref, ren).writePNG(to: out.appendingPathComponent("difference.png"))
+        try Compare.sideBySide(ref, ren).writePNG(to: out.appendingPathComponent("side-by-side.png"))
+        try Compare.overlay(ref, ren).writePNG(to: out.appendingPathComponent("overlay.png"))
+        let info = RecordInfo(name: name, reference: id, crop: crop, gitHash: gitHash(root), deviations: o.all("deviation"))
+        let md = Record.markdown(info, result)
+        try md.write(to: out.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
+        if recordName != nil {
+            try md.write(to: root.appendingPathComponent("refcheck/\(name).md"), atomically: true, encoding: .utf8)
+        }
+        print("\(result.passed ? "PASS" : "FAIL")  \(name)  (\(out.path))")
+        result.reasons.forEach { print("  - \($0)") }
+        return result.passed ? 0 : 1
+    } catch {
+        FileHandle.standardError.write(Data("otorongo-refcheck: \(error)\n".utf8))
+        return 2
+    }
+}
+
+exit(main())
