@@ -17,7 +17,24 @@ All nine scenes pass `otorongo-refcheck`. Every accepted difference lies inside 
 | `font-1` | PASS (with 12 accepted) | 12 |
 
 
-- Date: 2026-11-28, after the fix round (commit ff52b4e).
+## Live scenes: the WindowServer's own screen (PHASE2 P2.12)
+
+`otorongo-refcheck scene` makes these with `oto-livescene`: a headless
+WindowServer and a test client in one process, the window placed at the
+reference's frame, over a white desktop. The **frame and the window shadow
+are compared unmasked**; the client's content and the title text (a
+substitute font) are masked. Built from
+`Packages/otorongo-windowserver` (`swift build --product oto-livescene`).
+
+| Scene | Tool verdict | Accepted | Acceptances cite |
+|---|---|---|---|
+| `texteditor-live` | **PASS (with 18 accepted)** | 18, all inside the three lights | `live-window-state` (the modified-document dot), `gadget.minimize-active`, `gadget.zoom-active` |
+| `aboutgui-live` | **PASS (with 31 accepted)** | 31, inside the lights and the grow box | `gadget.close-active`, `live-window-state` (About This Mac's grey lights and missing grow box) |
+
+The shadow samples (beside the window, under it, the corners) are within
+ΔE 1.1; the difference map is dark outside the masked content and title.
+No reference shows an inactive window over a plain background, so the
+inactive shadow takes the §5 route (`window-shadow-inactive.md`).
 - Recipes: `scenes/<ref>.plist`. Records: `<ref>.md` (each ends with its
   deviations, every one citing the part record it inherits from).
 - Run with `OTO_THEME_DIR=… otorongo-refcheck scene scenes/<ref>.plist`, on a

@@ -31,6 +31,9 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `gadget.utility.{close,minimize,zoom}` | inactive, disabled | region `part-utility-lights` (`font-1` y0–16) | ⚠️ interior within a few levels; faint 1 px outer antialiasing not drawn | `part-utility-lights.md` |
 | `gadget.utility.*` | active | no reference (the key panel's colours) | ◻️ the large lights' verified colours, scaled | — |
 | `window.grip` | — | regions `part-grip-font` (`font-1`), `part-grip-openfile` (`openfile`) | ✅ | `part-grip-font.md`, `part-grip-openfile.md` |
+| window shadow (WindowServer) | active | live scenes `texteditor-live`, `aboutgui-live` (the real WindowServer's capture, unmasked) | ✅ every profile pixel within 5 levels; samples ≤ 1.1 ΔE | `texteditor-live.md`, `aboutgui-live.md` |
+| window shadow (WindowServer) | inactive; menu | no reference on a plain background | ◻️ the active shadow, smaller and lighter; the menu shadow from one METRICS.md figure | `window-shadow-inactive.md` |
+| server-drawn frame (WindowServer) | active | live scenes `texteditor-live`, `aboutgui-live` | ⚠️ the verified title bar, lights and grip; always three working lights and a grow box, never the modified-document dot | `live-window-state.md` |
 | `pinstripe.panel` | — | region `part-grip-openfile` (the Open panel's body) | ✅ | `part-grip-openfile.md` |
 | `gadget.*` | inactive | no clean reference (`full`'s inactive windows are behind the menu) | ◻️ composed as the disabled (grey) drop | — |
 | `gadget.{close,minimize,zoom}` | hover, pressed | no reference (the pointer is never over the lights in a screenshot) | ◻️ the verified active drop plus its symbol (Aqua HIG 2002); pressed darkens the gel | `gadget-lights-hover.md` |

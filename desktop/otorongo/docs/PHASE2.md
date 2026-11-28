@@ -534,6 +534,16 @@ did, cut to the frames needed to prove the claim.
   5 px down, 50 %) and the menu shadow (σ 2, 1 px right and 2 px down,
   48 %) have no measurement yet and wait for P2.12's references. **Waits
   for the compositor:** drawing the nine pieces under each window.
+- **Verified 2026-11-28 (P2.12).** Three references over white
+  (`aboutgui`, `texteditor`, `menu-1`) give the same side and foot
+  profiles to a level. A single moved Gaussian could not follow the top of
+  the sides (16 levels off), so the shadow is now a blurred rectangle with
+  a spread and its own top edge: σ 6.475, spread 0.5, 7.875 down, the top
+  edge 2 above that, 76 % black. Every measured pixel (14 at the side, 23
+  at the foot, the corner and the top of the sides) is within 5 levels; the
+  live scenes pass unmasked (P2.12). The inactive and menu shadows take the
+  REFERENCE-SCREENS §5 route (`refcheck/window-shadow-inactive.md`): no
+  reference shows an inactive window over a plain background.
 
 ### P2.11 Pointer
 
@@ -566,6 +576,35 @@ did, cut to the frames needed to prove the claim.
 - Recipes: an active window over the desktop and an inactive one behind it,
   from references that show both (chosen in the P2.12 survey; `aboutgui`
   and `openfile` are candidates).
+- **Done 2026-11-28** (exit criterion 4).
+  - `oto-livescene` (in `otorongo-windowserver`) runs a headless
+    WindowServer and the test client in one process: windows are placed
+    through remembered places at the reference's frame, one is made
+    active, the pointer is hidden, and the display is written as a PNG.
+    The display is a menu bar taller than the canvas and cropped back,
+    because no frame may go under the menu bar. A run takes about 0.1 s.
+  - A scene recipe with a `live` section (windows, active, the background
+    as the desktop colour) is made by it instead of drawn from parts:
+    `otorongo-refcheck scene refcheck/scenes/texteditor-live.plist`.
+  - The survey: every gallery window shot shows one active window over
+    white, which is what a shadow check needs; inactive windows appear only
+    over the wallpaper or other windows (`full`, `filemanager-*`). So the
+    live scenes are `texteditor-live` and `aboutgui-live`, both **PASS**
+    with the frame and the shadow unmasked (acceptances only inside the
+    lights and the grow box, citing `gadget.*-active` and
+    `live-window-state`: the reference windows' own state, a modified
+    document's dot, About This Mac's grey lights, which a foreign window
+    cannot express). The inactive shadow is §5 (above).
+  - Tests: `RefCheckTests` parse live recipes and their arguments;
+    `LiveSceneTests` runs `oto-livescene` on two windows (0.1 s) and checks
+    the desktop, the active foot shadow (`#51`), the inactive shadow and
+    the active and inactive lights.
+  - **Found:** a narrow window's centred title runs over the lights
+    (`FrameArt` centres it on the whole bar). Jaguar moves it right of
+    the lights and truncates it; that needs a text measure in `FrameArt`,
+    left for P2.9's follow-up.
+  - The running session's capture (screencopy on the privileged socket)
+    waits for P2.8.
 
 ## 8. Workstream D: the frame contract
 

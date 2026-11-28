@@ -21,7 +21,9 @@
 | Body pinstripe | `#ffffff #eeeeee #e6e6e6 #eeeeee`, white on window rows ≡ 1 (mod 4) | `menu-1` x15 y80–470, `aboutgui` x20 y23–336 (the window's last row is `#eeeeee`) |
 | Title text | Lucida Grande 13 regular, black, centred; ink rows 6–17 (cap top 6) | `menu-1` "System Preferences", x237–355 |
 | Group separator (rule) | 1 px `#b3b3b3`, 15 px in from each side | `menu-1` y175, x29–593 |
-| Window shadow | sides: 14 px, `#9f9f9f` next to the window ramping to `#fdfdfd`; foot: 23 px, `#515151` → `#fefefe`; none above | `menu-1` row 200 (x0–13, x609–622), column 300 (y473–495) |
+| Window shadow | sides: 14 px, `9f ac b7 c1 cb d3 db e3 e9 ef f3 f7 fb fd` outward from the window; foot: 23 px, `51 58 5f 69 72 7c 88 93 a0 ab b6 c1 cb d3 db e2 e9 ee f3 f7 fa fd fe`; none above (the shots crop at the window's top). Identical within a level in three references | `menu-1` row 248, column 311; `texteditor` row 248, column 251; `aboutgui` row 180, column 157 |
+| Window shadow, model | a blurred rectangle: the window spread 0.5 px at the sides and foot, moved 7.875 px down, its top edge 2 px above that; Gaussian σ 6.475 px; 76 % black. Every pixel of both profiles, the bottom-left corner (rows 337, 340, 345) and the top of the sides (rows 5, 10) within 5 levels; it is separable (corner = side × foot ÷ opacity) | fitted to `aboutgui` and the profiles above (PHASE2 P2.12) |
+| Window shadow, inactive | no reference on a plain background: §5 route, `window-shadow-inactive.md` | — |
 
 ## Traffic lights (standard window)
 
