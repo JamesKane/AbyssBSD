@@ -77,7 +77,7 @@ both?
 - **C. Separate implementations.** Otorongo's AppKit for native apps; a
   different AppKit for the personality. Share nothing above the drawing layer.
 
-### 3.2 Decision (default, pending a spike): design for A, keep B possible
+### 3.2 Decision: design for A, keep B possible (ADR-0003, accepted; spike C supports A)
 
 Recorded as [ADR-0003](adr/0003-framework-api-shape.md). In practice:
 
@@ -102,10 +102,14 @@ Recorded as [ADR-0003](adr/0003-framework-api-shape.md). In practice:
    dispatch, hit-testing and the window-server protocol are internal Swift that
    never assumes either class model. If option A fails, these are what option B
    wraps.
-4. **Spike before Phase 3** (ROADMAP): build a three-class AppKit slice for an
-   Apple triple from FreeBSD or Linux with ObjC interop, against a stand-in
-   ObjC runtime, and call it from a C/ObjC Mach-O. This settles A vs B with
-   evidence rather than argument.
+4. **The spike is done** ([spikes/C-objc-interop.md](spikes/C-objc-interop.md)).
+   A three-class AppKit slice built for `x86_64-apple-macosx` and
+   `arm64-apple-macosx` with ObjC interop, using only open-source pieces and
+   our own headers, exports real ObjC classes with Apple's names and
+   selectors, and an ObjC caller links against it. The evidence is static: no
+   ObjC runtime ran it. Its findings amend ADR-0003: `@objc(ExactName)` per
+   class, enums in C headers, explicit selector names where Swift's differ,
+   and a pinned compiler shared with the macOS stdlib.
 
 ### 3.3 Foundation is the sharpest edge
 
@@ -168,7 +172,8 @@ Scoria's `scoriad`, Sway). So, per [ADR-0004](adr/0004-standard-protocols-first.
 
 ## 7. Open questions
 
-1. Option A vs B (§3.2), settled by the spike.
+1. ~~Option A vs B~~ (§3.2): A, on spike C's static evidence. A run on the
+   personality's own libobjc confirms it in Phase 8.
 2. Whether `CoreAudio` should be shared (a HAL over `sound(4)` for both), or
    left to the personality.
 3. AbyssBSD-Rust's personality design assumes AbyssBSD-authored runtime

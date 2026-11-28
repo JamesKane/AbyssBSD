@@ -25,7 +25,10 @@ table (§8), which leaves APSL-2.0 and LGPL open.
   under MPL), pixman (MIT), FreeType (FTL), HarfBuzz (MIT), fontconfig
   (MIT), xkbcommon (MIT), the Swift runtime and Foundation (Apache-2.0 with
   Runtime Library Exception), mDNSResponder (Apache-2.0), CUPS (Apache-2.0).
-- No Apple artwork, fonts or screenshots are shipped.
+- No Apple artwork, fonts or screenshots are shipped. The fonts actually
+  shipped (Noto Sans, OFL-1.1; DejaVu, Bitstream Vera and Arev) and the icon
+  sources (Tango 0.8.90, public domain) are recorded in
+  [LICENSES.md](../../LICENSES.md), which is the dependency register.
 
 ## Consequences
 

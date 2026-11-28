@@ -19,7 +19,6 @@ Every dependency is listed here **before** it is added.
 | ADE protocol XML (`abyss-*-v1.xml`) | MIT | later: WindowServer, AppKit | source, MIT header kept |
 | Noto Sans Regular, Bold 2.015 (system font) | OFL-1.1 | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
 | DejaVu Sans Mono 2.37 (monospace font) | Bitstream Vera + Arev | `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/Fonts` | vendored, licence beside it |
-| DejaVu Sans 2.37 (tests) | Bitstream Vera + Arev | `otorongo-text` tests | vendored, licence beside it |
 | DejaVu Sans, Sans Bold 2.37 (fallback for missing glyphs; tests) | Bitstream Vera + Arev | Appearance `Themes/Fallback`, OtoText tests | vendored, licence beside it |
 | Tango Icon Library 0.8.90 (icon sources) | Public domain (COPYING; per-file CC public domain dedication) | icon draw lists in `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua/icons/` (via `tools/icons/build-icons.sh`) | converted at build time; sources not vendored |
 

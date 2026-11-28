@@ -1,7 +1,7 @@
 # Otorongo: architecture
 
-- Status: Draft
-- Date: 2026-11-27
+- Status: Draft. Layers 0–4 and their packages exist (Phase 1); the rest is design.
+- Date: 2026-11-27, updated 2026-11-28
 - Read first: [VISION.md](VISION.md) and [PERSONALITY-BRIDGE.md](PERSONALITY-BRIDGE.md).
 
 ## 1. The picture
@@ -76,8 +76,8 @@ Bottom to top. Each layer may import only layers below it. Details are in
 | 0. Platform | `OtoPlatform` (C shims: kqueue, pdfork, SCM_RIGHTS, sysctl, `sun_path`) | internal | Small C, everything else Swift. Byte-oriented parsing. |
 | 1. Core services | `CoreFoundation`-shaped: `RunLoop` sources (fd, timer, signal), property lists (XML and binary), user defaults domains, bundles, the IPC client | public (Swift spellings of `NSRunLoop`, `NSUserDefaults`, `NSBundle`, `NSPropertyListSerialization`, `NSNotificationCenter`) | Uses the toolchain's Foundation where it already provides the class, and fills gaps where it does not. |
 | 2. Graphics | `CoreGraphics` | public | Quartz 2D API (`CGContext`, `CGPath`, `CGColorSpace`, `CGImage`, transforms, clipping, graphics state). Backed by cairo + pixman in v1. Geometry types come from Foundation. |
-| 3. Text | `TextSystem` engine; public face is AppKit's text classes | engine internal | HarfBuzz + FreeType + fontconfig. Attributed strings, line breaking, bidi, font fallback. A `CoreText` face comes later, for the personality. |
-| 4. Appearance | `Appearance` | internal (AppKit uses it) | Theme tokens + draw-list interpreter (ADE's `aquadraw`, retargeted to `CoreGraphics`). Paints control *parts*, not controls. |
+| 3. Text | `OtoText` engine and `OtoTextModel` editing model; public face is AppKit's text classes | engine internal | HarfBuzz + FreeType + fontconfig, with font fallback (built). Attributed strings, line breaking and bidi come in Phase 5. A `CoreText` face comes later, for the personality. |
+| 4. Appearance | `Appearance` | internal (AppKit and the WindowServer use it) | Theme tokens and draw lists (ADE's language, a new runner over `CoreGraphics`), verified against the 10.2 references. Paints control *parts*, not controls. |
 | 5. Window-server client | `WaylandClient` | internal | ADE's `surface`, adapted: registry, xdg-shell, shm and dma-buf buffers, input, data-device, Otorongo protocols when present. |
 | 6. AppKit | `AppKit` | public | `NSApplication`, `NSWindow`, `NSView`, `NSResponder`, `NSEvent`, `NSMenu`, the controls and cells, `NSScrollView`, `NSTableView`/`NSOutlineView`/`NSBrowser`, the text views, `NSDocument`, `NSUndoManager`, panels, sheets, drawers, the Services menu, pasteboard, drag and drop. |
 
@@ -143,7 +143,7 @@ libraries) are packages of their own, so that:
 | `otorongo-services` | `bootstrapd`, `pbs`, `notifyd`, `lsd`, `dbus-bridge`, `settings-helper` | platform, ipc | system |
 | `otorongo-shell` | `loginwindow`, `SystemUIServer`, `Dock`, `Finder`, System Preferences + panes, menu extras | the kits | system apps |
 | `otorongo-apps` | TextEdit, Terminal, Preview, Calculator, Activity Monitor, … | the kits | bundled apps |
-| `otorongo-devtools` | `otorongo-bundle` (SwiftPM plugin + CLI), `otorongo-refcheck`, `svg2dl`, `defaults`, `open` | varies | tools |
+| `otorongo-devtools` | `otorongo-refcheck` and `svg2dl` (built in Phase 1); later `otorongo-bundle` (SwiftPM plugin + CLI), `defaults`, `open` | coregraphics, text, appearance | tools |
 
 Rules:
 

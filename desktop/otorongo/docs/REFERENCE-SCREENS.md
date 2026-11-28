@@ -27,7 +27,7 @@ they guard against regressions. They are never the reference themselves.
    1×, with Aqua Blue, the reference's window size (the gallery gives view
    sizes, e.g. System Preferences panes are 623 px wide), and the
    reference's screen size (1024×768 or 800×600).
-3. **Compare** with `otorongo-refcheck` (a tool to build in Phase 1). It
+3. **Compare** with `otorongo-refcheck` ([refcheck/README.md](../refcheck/README.md)). It
    shows the reference and the Otorongo render side by side, as a flicker
    overlay and as a difference image. It measures geometry (edges of title
    bars, controls, gaps) automatically where it can, and lists the
@@ -47,7 +47,17 @@ they guard against regressions. They are never the reference themselves.
 5. **Record** the result in `refcheck/<screen>.md`: the reference ID, the
    date, what differed, what was fixed, and the deliberate deviations with
    their reasons (for example "font: substitute; widths +3 %"). A screen
-   without a passing record cannot be called done in `STATUS.md`.
+   without a passing record cannot be called done.
+
+   Deliberate deviations are **checked by the tool, not just written down**.
+   A scene recipe lists `accepted` regions, each a tight rectangle around one
+   element that cites the part record whose Deviations section accepts it.
+   The tool refuses a citation of a record that does not exist. It judges each
+   difference separately and accepts it only if the difference lies wholly
+   inside such a region. Verdicts are **PASS** (no differences), **PASS
+   with N accepted**, or **FAIL**. Never add an accepted region for a
+   difference that no part record accepts: fix the part, or record the
+   deviation on the part first, with evidence.
 6. **Freeze** a golden image of the passing render for regression testing.
 
 Every draw-list part (bezels, scrollers, tabs, traffic lights and so on) is
@@ -193,4 +203,14 @@ crop them from there first.
   references ([SALVAGE.md](SALVAGE.md)).
 - Every roadmap phase's exit criterion that involves a visible screen now
   includes "verified against its reference" ([ROADMAP.md](ROADMAP.md)).
-- Phase 1 builds `otorongo-refcheck` and `tools/fetch-references.sh`.
+- Phase 1 built `otorongo-refcheck` and `tools/fetch-references.sh` (97
+  references fetched), and ran the process on every part and on nine whole
+  screens ([refcheck/scenes.md](../refcheck/scenes.md)).
+- **What Phase 1 learned about the process:**
+  - Check translucent parts (shadows, disabled controls, overlays) on a
+    clean background, not drawn over the reference: over the reference,
+    translucency counts twice, and a missing overlay goes unnoticed.
+  - When references disagree (the tab pane's bottom line), keep the
+    majority and record the outlier with the readings.
+  - What looks like a disagreement may not be one: the traffic lights'
+    "13 vs 14 px" compared one screenshot's width with another's height.

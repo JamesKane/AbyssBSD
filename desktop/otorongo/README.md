@@ -6,7 +6,36 @@ framework layer of AbyssBSD-Rust's macOS personality.
 
 *Otorongo* is the Quechua word for the jaguar.
 
-This project is at the design stage; no code exists yet.
+**Status (2026-11-28):** Phase 0 (spikes) and Phase 1 ("Pixels") are done.
+Otorongo draws Jaguar's Aqua offscreen: `CoreGraphics` on cairo, a HarfBuzz
+text engine, and a theme of draw lists, every part checked against the Mac OS X
+10.2 screenshots. Nothing opens a window yet: Phase 2 is the WindowServer.
+[docs/PHASE1.md §12](docs/PHASE1.md) has the exit checklist.
+
+## Working in the tree
+
+```sh
+tools/dev test                          # every package, in dependency order (Linux)
+tools/dev freebsd tools/dev test        # the same in the otorongo-ci jail on abyss-build
+tools/dev check                         # SPDX headers
+tools/check-library-evolution.sh        # kits survive a library update (ABI check)
+tools/fetch-references.sh               # the 10.2 reference screenshots, into ~/.cache
+```
+
+| Path | What |
+|---|---|
+| `Packages/otorongo-platform` | C shims and Swift wrappers: spawning, fd passing, peer credentials |
+| `Packages/otorongo-ipc` | port-shaped IPC framing and the menu model |
+| `Packages/otorongo-coregraphics` | **CoreGraphics** (Quartz 2D over a private cairo backend) |
+| `Packages/otorongo-text` | the text engine (fonts, shaping, drawing) and the text-editing model |
+| `Packages/otorongo-appearance` | Aqua as data: the draw-list runner and the bundled theme (`Sources/Appearance/Themes/Aqua`) |
+| `Packages/otorongo-devtools` | `otorongo-refcheck` (reference checks) and `svg2dl` (SVG to draw lists) |
+| `Themes/Aqua` | generated `PARTS.md` (every part and its status) and `METRICS.md` (every measured figure) |
+| `refcheck/` | reference records, scene recipes, survey notes, tolerances |
+| `tools/` | `dev`, CI jail and VM scripts, reference fetch, icon rebuild, survey tools |
+| `spikes/` | Phase 0 spike code |
+
+## Documents
 
 | Read | For |
 |---|---|
@@ -19,7 +48,10 @@ This project is at the design stage; no code exists yet.
 | [docs/design/APPEARANCE.md](docs/design/APPEARANCE.md) | Aqua as data |
 | [docs/design/SERVICES-IPC-BUNDLES.md](docs/design/SERVICES-IPC-BUNDLES.md) | bootstrap, pasteboard, Launch Services, bundles |
 | [docs/REFERENCE-SCREENS.md](docs/REFERENCE-SCREENS.md) | the rule that every screen is verified against real Jaguar, and the reference catalogue |
-| [docs/SALVAGE.md](docs/SALVAGE.md) | what to resurrect from ADE's Swift tree |
+| [docs/SALVAGE.md](docs/SALVAGE.md) | what was, and will be, resurrected from ADE's Swift tree |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | phases, risks, open questions |
-| [docs/PHASE1.md](docs/PHASE1.md) | the detailed Phase 1 plan |
+| [docs/PHASE1.md](docs/PHASE1.md) | Phase 1: the plan, what each step found, and the exit checklist |
+| [docs/spikes/](docs/spikes/README.md) | Phase 0 spike results |
+| [docs/decisions/system-font.md](docs/decisions/system-font.md) | the system font study (Noto Sans, DejaVu Sans Mono) |
+| [refcheck/README.md](refcheck/README.md) | how screens and parts are checked against the references |
 | [docs/adr/](docs/adr/README.md) | decisions |

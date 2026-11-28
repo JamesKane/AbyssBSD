@@ -16,9 +16,8 @@ It is also the foundation for AbyssBSD-Rust's macOS personality. Start with
 
 ## Rules
 
-The ADRs cited below are **Proposed**, not yet accepted. Follow them until
-they are amended.
-
+ADR-0003 and ADR-0007 are accepted; the others are proposed. Follow them all
+until they are amended.
 
 - BSD-2-Clause with SPDX headers. **Never consult GPL code** (Darling
   especially). Do not consult GNUstep or Apple APSL sources until the licence
@@ -36,4 +35,33 @@ they are amended.
   ADE's look is not a reference. Never commit the reference images.
 - Parse wire and file formats as bytes, never `String`/`Character`.
 - Green means green on Linux **and** on FreeBSD.
+- **Tests run in fractions of a second.** No test may take a second or
+  more; no stress or race tests. Argue properties like fork safety in
+  comments instead (`COtoPlatform/oto_spawn.c`).
 - Ask before pushing anything.
+
+## Working practices
+
+- **CI:** `tools/dev freebsd <cmd>` syncs the tree into the `otorongo-ci` jail
+  on `abyss-build` (`~/.ssh/config`; the host is currently 192.168.0.31). The
+  jail is reproducible with `tools/ci/make-jail.sh`. If the host is down,
+  `tools/ci/vm/` runs the same checks in a local FreeBSD VM. Power that VM
+  off from inside the guest: killing QEMU loses writes.
+- **Theme work:** the theme is `Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua`
+  (`Theme.plist`, `tokens/*.plist`, `parts/*.dl`, `icons/*.dl`, `Fonts/`).
+  Set `OTO_THEME_DIR` to that directory, or to a private copy, so tools read
+  it without a rebuild.
+- **Reference checks:** `Packages/otorongo-devtools/.build/debug/otorongo-refcheck`
+  (`refcheck/README.md`). A difference is only accepted inside a recipe's
+  `accepted` region that cites an existing part record; never accept to get a
+  PASS without a recorded part deviation.
+- **Goldens:** `OTO_GOLDEN_UPDATE=<group>` rewrites one group
+  (`chrome`, `controls`, `containers`, `icons`); never `all` without reason.
+  Freeze goldens only after the part passes its reference check.
+- **Generated docs:** `Themes/Aqua/PARTS.md` and `METRICS.md` come from
+  `refcheck/parts-*.md` and `metrics-*.md` via `tools/assemble-theme-docs.sh`.
+- **Icons** are rebuilt from Tango 0.8.90 (public domain) by
+  `tools/icons/build-icons.sh`; edit the mapping or the Aqua pass, not the
+  generated `icons/*.dl`.
+- **Parallel agents:** give each one its own files (one draw-list file and
+  one `tokens/*.plist`), a private theme copy and a private `--scratch-path`.

@@ -1,7 +1,7 @@
 # Salvage plan: the ADE Swift tree
 
-- Status: Plan only. Nothing has been imported yet.
-- Date: 2026-11-27
+- Status: Phase 1's imports are done (§0). The rest waits for Phases 2–6.
+- Date: 2026-11-27, updated 2026-11-28
 - Source: `~/Projects/OS/AbyssBSD` (git), commit **`e329b0c2^`** (= `5966f355`).
   This is the peak of the Swift desktop: 86,017 Swift lines, 119 SwiftPM
   targets, and no Foundation imports. Commit `e329b0c2` ("Rust R7h: Swift
@@ -9,7 +9,23 @@
 - Evidence: on 2026-11-27 an unmodified scratch extract built with Swift 6.3.1
   **on Linux** and passed 957 tests (1 skipped, 0 failed). It has **not** been
   rebuilt on FreeBSD for this plan. ADE's own docs report 62/62 on FreeBSD 15
-  with `swift6` 6.3.2 at an earlier point.
+  with `swift6` 6.3.2 at an earlier point. Spike D then rebuilt it on FreeBSD
+  15.1 amd64 with Swift 6.4.0: 957 tests, 937 passed, 16 skipped, and the 4
+  failures environmental ([spikes/D-ade-rebuild.md](spikes/D-ade-rebuild.md)).
+
+## 0. What Phase 1 imported, and how it turned out
+
+| ADE module | Now | Outcome |
+|---|---|---|
+| `cplatform`, `cproc`, `spawn` | `otorongo-platform` (`COtoPlatform`, `OtoPlatform`) | Imported and reshaped. Every fork is in C, made with `_Fork`, and every child resets signals with raw syscalls. Spawn-as-user, run-and-wait and `crypt` were dropped. Fixed S.2 (`strdup` after `fork`). Found: libc `sigaction` deadlocks a `_Fork` child; FreeBSD 15.1 reaps a child when its process descriptor closes; oversized `SOCK_SEQPACKET` records aren't flagged `MSG_TRUNC`. |
+| `currentipc`, `menumodel` | `otorongo-ipc` (`OtoIPC`) | Imported, with the wire format kept and the corpus regenerated (`OTOM` magic). Now `SOCK_SEQPACKET`, where a truncated record closes the connection. Fixed `Command.retitled` and CRLF in GTK addresses. `pack()` no longer wraps oversized lengths. |
+| `textmodel` | `otorongo-text` (`OtoTextModel`) | Imported as is, with its tests and the cross-language corpus. Find Previous fixed (Swift now matches the Rust port's corrected fixture). |
+| `ctext`, `aquadraw/Text.swift` | `otorongo-text` (`OtoText`, `COtoText`) | Reshaped from a global face chain into font objects. Same techniques: two FreeType faces per font, fallback by coverage. |
+| `aquadraw` (DrawList, Theme, Legibility) | `otorongo-appearance` | The parser and OKLCH mixing were kept; the runner was rewritten over `CoreGraphics`; the schema became named tokens in plists. **ADE's draw lists were rewritten from measurements, and its colour values dropped**: its look was similar to Jaguar but visibly wrong. `JaguarLists.swift`, `Drawing.swift`, `Chrome.swift` and ADE's theme were not imported. |
+| `svgimport`, `svg2dl` | `otorongo-devtools` (`SVGImport`, `svg2dl`) | Imported with the Rust port's fixes, extended for Inkscape SVGs (`href` gradients, `gradientTransform`, even-odd fills), plus an Aqua pass. Used to build the icons from Tango 0.8.90. |
+| ADE icons (`icons/*.dl`) | replaced | Rebuilt from Tango 0.8.90 (public domain). ADE's cursors are kept, unverified (no reference). |
+| `cdraw` | not imported | `CoreGraphics` has its own three-pass blur (`CGBackend`); noise tiles are made in Swift. |
+| `poolconfig`, `cpoolwatch` | not yet | Preferences use Foundation's `UserDefaults` (spike A). Hot reload of themes waits for AppKit. |
 
 ## 1. Verdicts
 
@@ -77,12 +93,13 @@ crate at HEAD as the corrected reference.
 - D-Bus reader hung or crashed by a peer; `dbusbridge` failing every
   descriptor.
 - `MenuService` blocking on a stalled subscriber; `Command.retitled`
-  dropping `writes`.
+  dropping `writes` *(the latter fixed in Phase 1)*.
 - The jail plan's `hasPrefix` comparing by `Character`.
 - undertow forgetting a self-closed window's place.
 - Installer trapping on wire sizes.
-- Find Previous missing at the end of the text.
-- SWIFT-6.4 S.2: `Seat.spawnDetached` calling `strdup` after `fork`.
+- Find Previous missing at the end of the text. *(Fixed in Phase 1.)*
+- SWIFT-6.4 S.2: `Seat.spawnDetached` calling `strdup` after `fork`. *(Fixed in
+  Phase 1: every fork is now in `COtoPlatform`.)*
 
 ## 4. How to import
 
@@ -105,5 +122,6 @@ git -C $R archive '894c55a9^' desktop/de/dbusmenus desktop/Tests/MenuModelTests 
 git -C $R archive HEAD desktop/themes desktop/fonts desktop/protocols desktop/abyss/tests/golden | tar -x -C $DEST
 ```
 
-Import order follows the roadmap: `textmodel`, `menumodel`, `currentipc`, the
-platform shims, `aquadraw` and `ctext`, `surface`, then the `undertow` subset.
+Import order follows the roadmap. `textmodel`, `menumodel`, `currentipc`, the
+platform shims, `aquadraw`'s parser and `ctext` are done (§0). Next are the
+`undertow` subset (Phase 2) and `surface` (Phase 3).

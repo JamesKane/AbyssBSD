@@ -1,7 +1,7 @@
 # Design: appearance (Aqua as data)
 
-- Status: Draft
-- Date: 2026-11-27
+- Status: Built and verified in Phase 1 (2026-11-28); §2, §3, §5 and §6 describe what exists
+- Date: 2026-11-27, updated 2026-11-28
 - Borrows from: ADE `PRODUCT.md` §8, `themes/aqua/`, Swift `aquadraw` at `e329b0c2^:desktop/de/aquadraw`
 
 ## 1. Position
@@ -38,26 +38,42 @@ general, and it did; Otorongo inherits that proof.
 
 | Layer | Content | Format | Who reads it |
 |---|---|---|---|
-| Tokens | colours (OKLCH mixing), metrics, fonts, timing curves | `theme.ini` → move to `Theme.plist` | everything |
-| Parts | button bezels, scroller tracks/knobs, tabs, title bars, traffic lights, menu backgrounds, the pinstripe, focus rings, progress bars (with barber-pole phase) | **draw lists** (`*.dl`) | `Appearance` (in every app), WindowServer (foreign frames) |
-| Icons and cursors | 18 Jaguar cursors, system icons, folder icons, generic document icons | draw lists, built from SVG at build time (`svg2dl`) | `Appearance`, icon theme generator |
+| Tokens | colours (OKLCH mixing), metrics, parameters, font families per role | `Theme.plist` (shared, measured tokens) plus `tokens/*.plist` (one file per group of parts; a key defined twice is refused) | everything |
+| Parts | title bars, traffic lights, pinstripes, menus, the menu bar, the Dock, buttons, fields, checkboxes, radios, pop-ups, sliders, steppers, scrollers, tabs, lists, progress bars, Finder parts | **draw lists** (`parts/*.dl`) | `Appearance` (in every app), WindowServer (foreign frames) |
+| Icons and cursors | the 18 cursors (ADE's), 41 system, document and Dock icons | draw lists. The icons are generated from Tango 0.8.90 (public domain) by `svg2dl --aqua` at theme-build time (`tools/icons/build-icons.sh`) | `Appearance`, icon theme generator |
 | Effects | genie, sheet, Dock magnification, menu translucency | compositor parameters with frame budgets | WindowServer |
 | Foreign themes | GTK CSS, Xcursor, freedesktop icons | **generated** from the layers above | foreign toolkits |
 
 ## 3. The draw-list language
 
-Keep ADE's language and interpreter (`DrawList.swift`, 1,295 lines). It has
-`rect`, `roundrect`, `path`, `fill` with `vertical`/`radial` stops, `stroke`,
-`rules` (pinstripe), `text`, `image`, `clip` and state predicates
-(`when pressed`, `when default`, `when disabled`, `when graphite`). Two
-changes:
+ADE's language and parser are kept (`DrawList.swift`): shapes (`rect`,
+`ellipse`, `circle`, `arc`, `path`, `and` subpaths), paints (solid,
+`vertical`, `linear`, `radial`, `conic`, `stripes`, `noise`, `dots`), ops
+(`fill`, `stroke`, `bevel`, `innershadow`, `glow`, `shadow`, `rules`, `text`,
+`push`/`pop`, `clip`, `move`/`rotate`/`scale`) and state predicates
+(`when`/`unless`).
 
-1. **Retarget it from cairo to `CoreGraphics`.** The interpreter emits
-   `CGContext` calls. That gives one rendering path and makes the theme
-   available to the personality's AppKit too.
-2. **Compile it.** ADE generated `JaguarLists.swift` from the `.dl` files;
-   keep that build step, so release builds parse nothing at runtime, and
-   keep the interpreter for development with hot reload.
+What changed in Phase 1:
+
+1. **The runner is new** (`Painter.swift`). It draws through `CoreGraphics`,
+   in a flipped CTM so lists keep ADE's y-down widget space. That gives one
+   rendering path, and the theme is available to the personality's AppKit
+   too.
+2. **Tokens are named**, not indices into a compiled schema. A list that
+   names a colour or metric the theme lacks refuses the theme at load.
+3. **States** gain `default`, `inactive`, `on`, `mixed` and `graphite`.
+4. **New language:**
+   - `fill … evenodd` and `clip evenodd`;
+   - `layer [shadow COLOUR DX DY BLUR]` … `endlayer`, one transparency layer
+     and one shadow for a whole icon;
+   - `blend MODE` until the enclosing `pop`;
+   - `floor(x)` in expressions, for whole-pixel placement (slider ticks).
+5. **No compile step.** Lists are bundle resources, parsed once on first use.
+   A debug-build theme load takes about 58 ms, after the parser was made
+   byte-level and `svg2dl` learned to write integer coordinates under a scale
+   (`--grid 1000`). ADE's generated `JaguarLists.swift` is not needed.
+6. **Overrides:** `OTO_THEME_DIR` points `Appearance` at a theme directory, so
+   theme authors and tools see edits without rebuilding.
 
 A theme cannot run code: no scripts, no dylibs and no expressions beyond
 arithmetic on tokens. Unknown keys are refused. A legibility floor (text
@@ -85,20 +101,42 @@ style and is available.
 - **ADE is not a reference.** Its Aqua is similar but visibly different.
   Its draw lists are a starting point to correct, and its goldens are
   regression data only.
-- **Golden tests** freeze each part and screen *after* it passes its
-  reference check: every state at 1× and 2×, diffed with a small
-  per-channel tolerance on Linux and on FreeBSD.
-- Layout checks: Jaguar metrics for the common windows (title bar 22 px,
-  menu bar 22 px, standard push button 20 px tall at regular size, 12 px
-  between controls, and so on) are recorded in a metrics table with a source
-  for each figure.
+- **Golden tests** freeze each part *after* it passes its reference check,
+  within one level per channel (`Tests/AppearanceTests/Goldens/<group>`).
+  `OTO_GOLDEN_UPDATE=<group>` rewrites one group.
+- **Metrics** are in [Themes/Aqua/METRICS.md](../../Themes/Aqua/METRICS.md),
+  each figure with its reference. Some corrected long-held assumptions:
+  - a regular push button is a 21 px body plus a 2 px shadow, not 20 px;
+  - the traffic lights are 13×14 drops, 22 px apart;
+  - the window pinstripe is a soft 4 px wave (`ff ee e6 ee`), not a hairline;
+  - Jaguar menus have no frame line.
+- **Status per part** is in [Themes/Aqua/PARTS.md](../../Themes/Aqua/PARTS.md):
+  verified, verified with recorded deviations, no-reference route, or own
+  artwork.
+- **Whole screens:** nine scenes (six Preferences panes, About This Mac, the
+  Open panel, the Font panel) pass `otorongo-refcheck`
+  ([refcheck/scenes.md](../../refcheck/scenes.md)).
+- **Icons are our own artwork**, generated from the public-domain Tango
+  0.8.90 SVGs with an Aqua pass: a 45° silhouette shadow, a top-half
+  specular gloss and a bottom caustic glow. Their size and placement are
+  verified; their pixels are deliberately not Apple's.
 
 ## 6. Fonts
 
-See [FRAMEWORKS §2.4](FRAMEWORKS.md). Display labels are where a font change is
-most visible. The font is chosen by measuring the width of Jaguar's menu and
-dialog strings in the candidate fonts against the reference screenshots, and
-the closest legible free font wins.
+**Noto Sans** (regular and bold) takes Lucida Grande's role, and **DejaVu
+Sans Mono** takes Monaco's; the owner approved both on 2026-11-28.
+
+They were chosen by measuring Jaguar's menu, label and button strings in the
+references against free candidates:
+- Noto Sans averages 1.4 % width error, and its cap height and x-height
+  match Lucida Grande's to the pixel row at 11, 13 and 14 px;
+- DejaVu Sans, the usual advice, is 5–13 % wide.
+
+The study is [decisions/system-font.md](../decisions/system-font.md). The
+fonts ship in the theme's `Fonts/`; DejaVu Sans is the fallback for glyphs
+the system font lacks (⌘ and other menu symbols). In scene checks text is
+masked and judged by its baseline, since no substitute matches Lucida
+Grande's pixels.
 
 ## 7. Open points
 
