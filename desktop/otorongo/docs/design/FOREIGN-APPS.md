@@ -27,7 +27,7 @@ its toolkit allows it.
 |---|---|---|---|
 | GTK 3/4 (`GMenuModel`) | `gtk_shell1.set_dbus_properties` gives bus name + menu paths; `dbus-bridge` reads `org.gtk.Menus` / `org.gtk.Actions` and serves MenuWire | Shipped; Swift at `e329b0c2^:desktop/de/dbusmenus` | Resurrect |
 | Qt 5/6 | `com.canonical.dbusmenu` (+ the KDE appmenu Wayland protocol `org_kde_kwin_appmenu` for the address) | Built in P10.7, **removed** 2026-09-30 ("one foreign toolkit: GTK"); Swift at `894c55a9^` | **Open decision §3.3**, recommended: restore |
-| Firefox / Thunderbird | GTK path; needs a pref / env for the global-menu export | Shipped in ADE | Same |
+| Firefox / Thunderbird | GTK path; needs a pref / env for the global-menu export | Shipped in ADE | Same. Firefox also draws its own tab-strip title bar unless `browser.tabs.inTitlebar` is 0; Otorongo ships that as a Firefox policy so it gets an Aqua frame (PHASE2 P2.0c) |
 | Electron, SDL, others | none | none | In-window menus stay in the window; the bar shows the synthesized app menu only |
 
 Rules learned in ADE (PHASE10 §4–6):

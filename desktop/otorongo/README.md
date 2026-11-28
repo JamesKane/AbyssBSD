@@ -6,12 +6,13 @@ framework layer of AbyssBSD-Rust's macOS personality.
 
 *Otorongo* is the Quechua word for the jaguar.
 
-**Status (2026-11-28):** Phases 0, 1 ("Pixels") and 2 ("WindowServer") are
-done, apart from Phase 2's run on real hardware. Otorongo draws Jaguar's Aqua
+**Status (2026-11-28):** Phases 0 and 1 ("Pixels") are done; Phase 2
+("WindowServer") is complete headless and nested, with its run on real
+hardware still open. Otorongo draws Jaguar's Aqua
 (`CoreGraphics` on cairo, a HarfBuzz text engine, a theme of draw lists, every
 part checked against the Mac OS X 10.2 screenshots), and its WindowServer, a
 wlroots compositor in Swift, runs foreign Wayland apps in server-drawn Aqua
-frames with Jaguar's shadows, headless and nested. Phase 3 is AppKit. The exit
+frames with Jaguar's shadows, headless and nested. The exit
 checklists are in [docs/PHASE1.md §12](docs/PHASE1.md) and
 [docs/PHASE2.md §12](docs/PHASE2.md).
 

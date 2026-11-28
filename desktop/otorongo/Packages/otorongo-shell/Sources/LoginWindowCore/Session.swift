@@ -32,12 +32,12 @@ public struct SessionLayout: Equatable, Sendable {
     /// The directory the sockets are in (IPC's runtime directory too).
     public var socketDir: String { runtimeDir + "/otorongo" }
 
-    /// What every session process is told: where the runtime directory is,
-    /// which display to use, and that GTK should let the WindowServer draw
-    /// its frame (PHASE2 P2.0c: GTK asks for server-side frames only when
-    /// `GTK_CSD=0`).
+    /// What every session process is told: where the runtime directory is
+    /// and which display to use. Not `GTK_CSD=0`: plain GTK 3 apps ask for
+    /// server-side frames without it, and header-bar apps keep their own
+    /// frames (PHASE2 P2.0c, revised by the owner 2026-11-28).
     public var sessionEnvironment: [String: String] {
-        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket, "GTK_CSD": "0"]
+        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket]
     }
 
     /// What a child is told, given whether it is a shell process. A shell

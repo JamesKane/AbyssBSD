@@ -40,9 +40,9 @@ import Testing
         #expect(layout.privilegedSocket == "/run/user/1000/otorongo/wayland-privileged")
     }
 
-    @Test func everyChildIsToldTheDisplayAndThatGTKShouldNotDrawItsFrame() {
+    @Test func everyChildIsToldTheDisplayAndGTKIsLeftToChooseItsFrame() {
         let env = layout.environment(for: ComponentSpec(name: "app", argv: ["true"]))
-        #expect(env["GTK_CSD"] == "0")
+        #expect(env["GTK_CSD"] == nil)
         #expect(env["WAYLAND_DISPLAY"] == layout.waylandSocket)
         #expect(env["XDG_RUNTIME_DIR"] == "/run/user/1000")
         #expect(env["WAYLAND_SOCKET"] == nil)
@@ -111,18 +111,18 @@ import Testing
 @Suite(.serialized) struct SessionTests {
     @Test func theShellStartsInOrderWithItsEnvironmentAndEndsOnLogOut() throws {
         let s = try Harness()
-        let report = "printf '%s %s %s %s\\n' \"$NAME\" \"$GTK_CSD\" \"$WAYLAND_SOCKET\" \"$({ : <&3; } 2>/dev/null && echo fd3)\" > \(s.fifo)"
+        let report = "printf '%s %s %s %s\\n' \"$NAME\" \"${GTK_CSD:-unset}\" \"$WAYLAND_SOCKET\" \"$({ : <&3; } 2>/dev/null && echo fd3)\" > \(s.fifo)"
         let shell = ["one", "two"].map {
             ComponentSpec(name: $0, argv: ["sh", "-c", report + "; exec cat <&3 >/dev/null"],
                           environment: ["NAME": $0], privileged: true)
         }
-        let item = try s.script("item", "printf 'item %s\\n' \"$GTK_CSD\" > \(s.fifo)")
+        let item = try s.script("item", "printf 'item %s\\n' \"${GTK_CSD:-unset}\" > \(s.fifo)")
         let sup = s.supervisor(shell, loginItems: [item])
         let done = s.runInBackground(sup)
 
         let lines = try s.readLines(3)
-        #expect(Array(lines.prefix(2)) == ["one 0 3 fd3", "two 0 3 fd3"])
-        #expect(lines[2] == "item 0")
+        #expect(Array(lines.prefix(2)) == ["one unset 3 fd3", "two unset 3 fd3"])
+        #expect(lines[2] == "item unset")
 
         var status = Msg(); status.set("method", "status")
         let reply = try s.call(status)

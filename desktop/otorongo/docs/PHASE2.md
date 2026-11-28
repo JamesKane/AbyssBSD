@@ -1,6 +1,6 @@
 # Phase 2: WindowServer
 
-- Status: **Done headless and nested, 2026-11-28; the metal run waits for a machine** (§3, P2.0b). See §12.
+- Status: **Headless and nested complete, 2026-11-28; the hardware exit is open** (criteria 2 and 7, the metal half of 5: the DRM, libseat, libinput and VT paths have not yet run). See §12.
 - Date: 2026-11-28
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 2
 - Depends on: [PHASE1.md](PHASE1.md) (CoreGraphics, Appearance, platform,
@@ -42,9 +42,10 @@ jail, as in Phase 1.
    `tools/dev test` on both hosts. Every test stays under a second.
 2. **Firefox** and a **GTK 3 app without a header bar** (geany) run under
    the WindowServer **on FreeBSD hardware** (abyss-build: amd64, AMD RX
-   6700, DRM through seatd), with Aqua frames drawn by the server. The
-   session sets `GTK_CSD=0` for foreign apps (§3, P2.0c); Firefox also
-   needs `browser.tabs.inTitlebar` 0, shipped as a default pref (P2.5). A GTK 4
+   6700, DRM through seatd), with Aqua frames drawn by the server. Plain
+   GTK 3 apps ask for them unprompted; Firefox needs
+   `browser.tabs.inTitlebar` 0, which Otorongo ships as a Firefox policy
+   (§3, P2.0c as revised). A GTK 4
    header-bar app (gtk4-widget-factory) runs with its own frame, as
    FOREIGN-APPS §1 says. aarch64 hardware is deferred with the aarch64
    build (2026-11-27); the roadmap row is amended to match.
@@ -105,8 +106,15 @@ jail, as in Phase 1.
 up (P2.0b), so exit criteria 2 and 7 and the metal half of 5 stay open,
 while everything else is done headless and nested, with Firefox and GTK
 apps run nested on Linux and headless on FreeBSD in the meantime; KDE's
-server-decoration protocol is offered and the session sets `GTK_CSD=0`
-(P2.0c, as proposed).
+server-decoration protocol is offered (P2.0c).
+
+**P2.0c revised by the owner on 2026-11-28**, after the evidence below was
+corrected: the session does **not** set `GTK_CSD=0` (geany asks for an Aqua
+frame without it, checked in the jail with `WAYLAND_DEBUG`; its only other
+effect would be an Aqua title bar over GTK 3 header bars), and Otorongo
+**ships a Firefox policy** (`distribution/policies.json`, setting
+`browser.tabs.inTitlebar` to 0) with its packages in Phase 7, so Firefox
+gets an Aqua frame with its tabs below it.
 
 | # | Item | Owner | Why |
 |---|---|---|---|
@@ -875,7 +883,8 @@ did, cut to the frames needed to prove the claim.
     privileged path is in nobody's environment. This needed one addition
     to OtoPlatform: `Spawn.supervised(…, passing:)` hands one descriptor to
     the child as 3 (every other one above 2 is still closed).
-  - Every session process gets `GTK_CSD=0` (P2.0c) and `XDG_RUNTIME_DIR`;
+  - Every session process gets `XDG_RUNTIME_DIR` (and, since the owner's
+    revision of P2.0c, no `GTK_CSD`);
     when the system sets none, loginwindow makes
     `$TMPDIR/otorongo-runtime-<uid>` (0700, ours, not a link).
   - The control socket (`loginwindow.sock`, 0600) answers `status`,
