@@ -14,3 +14,13 @@ libepoll-shim 0.0.20240608
 wlroots020 0.20.2_1
 dejavu 2.37_4
 noto-basic 2.0_4
+libinput 1.31.1
+seatd 0.9.3_1
+libdrm 2.4.134,1
+mesa-libs 26.2.2
+mesa-dri 26.2.2
+hwdata 0.411,1
+libdisplay-info 0.4.0
+libliftoff 0.5.0
+foot 1.28.0
+geany 2.1

@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: BSD-2-Clause
+ *
+ * CWlroots: the C floor under the WindowServer. From ADE's `cwlroots`
+ * (e329b0c2^, relicensed BSD-2-Clause by the owner).
+ *
+ * Swift's importer reads wlroots' headers directly; what cannot cross is
+ * libwayland's event model, which is macros: `wl_signal_add` is a static
+ * inline and `wl_container_of` is offset arithmetic. So every wlroots event
+ * arrives through one C trampoline that carries a Swift context pointer.
+ * The few other helpers here exist for the same reason (`wl_list_for_each`,
+ * variadic event senders).
+ */
+#ifndef OTO_CWLROOTS_H
+#define OTO_CWLROOTS_H
+
+#define WLR_USE_UNSTABLE 1
+
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/version.h>
+#include <wlr/backend/headless.h>
+/* **Which backend an output actually landed on, which is not what we asked
+ * for.** `--backend auto` gives DRM on metal, a nested Wayland window inside a
+ * session, or X11 — and §2.48's whole lesson is that those are three different
+ * clocks wearing one name. A nested output reports *real* present timestamps
+ * from somebody else's vblank, so "did we see a hardware clock" cannot tell it
+ * apart from DRM. The backend can. */
+#include <wlr/backend/drm.h>
+#include <wlr/backend/wayland.h>
+#include <wlr/backend/x11.h>
+/* Phase 4: the backend that drives a real display, and the session that owns the
+ * VT and the device descriptors it needs. `wlr_backend_autocreate` returns the
+ * session as an out-parameter, so the type has to be visible even though we
+ * never call anything on it — we only have to keep it alive. */
+#include <wlr/backend/session.h>
+/* How a backend makes a keyboard. Nothing in undertow does; the tests do, so
+ * they can hand `Seat.giveKeymap` the same bare keyboard libinput would. */
+#include <wlr/interfaces/wlr_keyboard.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/drm_format_set.h>
+#include <wlr/render/pass.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/render/wlr_texture.h>
+#include <wlr/types/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_linux_drm_syncobj_v1.h>
+#include <wlr/render/drm_syncobj.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
+#include <wlr/types/wlr_relative_pointer_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_shm.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_server_decoration.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
+#include <wlr/types/wlr_tablet_v2.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_text_input_v3.h>
+#include <wlr/types/wlr_input_method_v2.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_session_lock_v1.h>
+#include <wlr/types/wlr_security_context_v1.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/util/box.h>
+#include <wlr/util/transform.h>
+#include <wlr/util/log.h>
+
+/*
+ * A wlroots/libwayland listener that carries a Swift context.
+ *
+ * `notify` is a Swift @convention(c) function; `ctx` is typically an
+ * Unmanaged<T>.toOpaque(). The struct is heap-allocated because libwayland
+ * keeps the pointer for the signal's life — HANDOFF §2.2, which this project
+ * has now walked into twice (§2.35), so it is stated again here.
+ */
+typedef void (*tw_notify_fn)(void *ctx, void *data);
+
+struct tw_listener {
+    struct wl_listener listener;
+    tw_notify_fn fn;
+    void *ctx;
+};
+
+/* Attach to a wl_signal. Returns NULL on allocation failure. */
+struct tw_listener *tw_listen(struct wl_signal *signal, tw_notify_fn fn, void *ctx);
+
+/* Detach and free. Safe on NULL. MUST be called before the context it carries
+ * is released, or the compositor delivers events into freed memory. */
+void tw_listener_free(struct tw_listener *l);
+
+/* The heads of an output configuration a client sent (P14.7b), into `out`, at
+ * most `max`; returns how many there are. wl_list_for_each is a macro Swift
+ * cannot call, and walking `link` by hand from Swift is offset arithmetic on a
+ * struct wlroots may reorder. */
+/* A keyboard with no keymap of its own, fed key codes by a test (T.2). */
+struct wlr_keyboard *tw_stand_in_keyboard_create(void);
+void tw_stand_in_keyboard_key(struct wlr_keyboard *k, uint32_t keycode, bool pressed, uint32_t time_msec);
+
+size_t tw_output_config_heads(struct wlr_output_configuration_v1 *config,
+                              struct wlr_output_configuration_head_v1 **out, size_t max);
+
+/*
+ * Silence wlroots' own logging, or route it at a level. Not a macro problem —
+ * a convenience, because wlr_log_init takes a callback we never want to set.
+ */
+void tw_log_silence(void);
+void tw_log_verbose(void);
+
+#endif /* OTO_CWLROOTS_H */

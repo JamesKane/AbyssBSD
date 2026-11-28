@@ -204,6 +204,13 @@ with the event loop serviced in the metronome's wait. Plan from the code.
   trust signal data (wlroots 0.20 sends NULL, §2.94). Every destroy handler
   frees its own listener (§2.82).
 - **Done when** an empty `WindowServerCore` links wlroots on both hosts.
+- **Done 2026-11-28.** The package builds against wlroots 0.20.2 on both
+  hosts; a headless backend comes up and goes away in a test. Protocol
+  headers that wlroots' own headers include by name (layer shell, output
+  management, screencopy, foreign toplevel) are generated from
+  `Protocols/wlr` by `tools/gen-protocols.sh` and committed. The jail has
+  the Phase 2 packages (`packages.lock`). The privileged-socket part of
+  ADE's shim was left out, to be rewritten in P2.8.
 
 ### P2.2 Backends and outputs
 

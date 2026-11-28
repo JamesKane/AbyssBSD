@@ -16,7 +16,7 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Dependency order (ARCHITECTURE §6.1). Keep in sync when packages are added.
-ORDER="otorongo-platform otorongo-ipc otorongo-coregraphics otorongo-text otorongo-appearance otorongo-devtools"
+ORDER="otorongo-platform otorongo-ipc otorongo-coregraphics otorongo-text otorongo-appearance otorongo-devtools otorongo-windowserver"
 SWIFT=${SWIFT:-swift}
 
 pkgs() {
@@ -47,7 +47,8 @@ run_each() {
 check() {
     bad=0
     for f in $(cd "$ROOT" && git ls-files --cached --others --exclude-standard \
-               '*.swift' '*.c' '*.h' '*.sh' 'tools/dev' | grep -v '^spikes/'); do
+               '*.swift' '*.c' '*.h' '*.sh' 'tools/dev' | grep -v '^spikes/' \
+               | grep -v -- '-protocol\.[ch]$'); do   # generated; licensed as their XML
         [ -f "$ROOT/$f" ] || continue   # deleted in the working tree
         head -3 "$ROOT/$f" | grep -q 'SPDX-License-Identifier:' || { echo "missing SPDX header: $f"; bad=1; }
     done

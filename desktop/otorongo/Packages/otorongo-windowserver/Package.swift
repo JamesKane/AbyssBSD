@@ -1,0 +1,44 @@
+// swift-tools-version:6.2
+// SPDX-License-Identifier: BSD-2-Clause
+import PackageDescription
+
+// The WindowServer: Otorongo's Wayland compositor (PHASE2.md). It depends on
+// the kits below it (platform, ipc, CoreGraphics, Appearance) and never on
+// AppKit (ARCHITECTURE §6).
+let package = Package(
+    name: "otorongo-windowserver",
+    products: [
+        .executable(name: "WindowServer", targets: ["WindowServer"]),
+        .library(name: "WindowServerCore", targets: ["WindowServerCore"]),
+    ],
+    dependencies: [
+        .package(path: "../otorongo-platform"),
+        .package(path: "../otorongo-ipc"),
+        .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-appearance"),
+    ],
+    targets: [
+        // System libraries through pkg-config: only a systemLibrary can carry
+        // `pkgConfig:`, and dependents inherit its flags (ADE HANDOFF §2.29).
+        // wlroots is pinned to 0.20 on both hosts.
+        .systemLibrary(name: "CWlrootsSys", pkgConfig: "wlroots-0.20"),
+        .systemLibrary(name: "CWaylandServer", pkgConfig: "wayland-server"),
+        .systemLibrary(name: "CXkb", pkgConfig: "xkbcommon"),
+        .systemLibrary(name: "CPixman", pkgConfig: "pixman-1"),
+        // libwayland's event model is macros; this is the trampoline.
+        .target(name: "CWlroots", dependencies: ["CWlrootsSys", "CWaylandServer"]),
+        // Counts allocations by interposing the allocator. Works only in an
+        // executable, never in an .xctest bundle (ADE HANDOFF §2.37).
+        .target(name: "CAllocProbe"),
+        .target(name: "WindowServerCore", dependencies: [
+            "CWlroots", "CXkb", "CPixman",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+        ]),
+        .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"]),
+        .testTarget(name: "WindowServerCoreTests", dependencies: ["WindowServerCore", "CWlroots"],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+    ]
+)

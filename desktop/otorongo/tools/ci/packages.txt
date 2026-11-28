@@ -16,3 +16,14 @@ libepoll-shim
 wlroots020
 dejavu
 noto-basic
+# Phase 2: the WindowServer's runtime and test clients
+libinput
+seatd
+libdrm
+mesa-libs
+mesa-dri
+hwdata
+libdisplay-info
+libliftoff
+foot
+geany
