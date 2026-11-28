@@ -736,20 +736,26 @@ package final class WlrootsOutput: Output {
         return readRGB(buffer, on: output)
     }
 
-    /// Read `buffer` as packed RGB: directly when it is CPU-readable
-    /// (pixman), otherwise through a texture (GLES, Vulkan).
     private func readRGB(_ buffer: UnsafeMutablePointer<wlr_buffer>,
                          on output: UnsafeMutablePointer<wlr_output>) -> (width: Int, height: Int, rgb: [UInt8])? {
+        Self.readRGB(buffer, renderer: output.pointee.renderer)
+    }
+
+    /// Read `buffer` as packed RGB: directly when it is CPU-readable
+    /// (pixman), otherwise through a texture (GLES, Vulkan).
+    package static func readRGB(_ buffer: UnsafeMutablePointer<wlr_buffer>,
+                                renderer: UnsafeMutablePointer<wlr_renderer>) -> (width: Int, height: Int, rgb: [UInt8])? {
         let w = Int(buffer.pointee.width), h = Int(buffer.pointee.height)
         var data: UnsafeMutableRawPointer?
         var fmt: UInt32 = 0
         var stride = 0
         if wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
-                                            &data, &fmt, &stride), let src = data {
+                                            &data, &fmt, &stride) {
             defer { wlr_buffer_end_data_ptr_access(buffer) }
+            guard let src = data else { return nil }
             return (w, h, Self.packRGB(src.assumingMemoryBound(to: UInt8.self), width: w, height: h, stride: stride))
         }
-        guard let texture = wlr_texture_from_buffer(output.pointee.renderer, buffer) else {
+        guard let texture = wlr_texture_from_buffer(renderer, buffer) else {
             ServerLog.say("capture: the buffer is neither CPU-readable nor a texture")
             return nil
         }

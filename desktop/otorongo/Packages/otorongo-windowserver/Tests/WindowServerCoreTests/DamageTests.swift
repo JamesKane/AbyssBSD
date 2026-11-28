@@ -50,7 +50,7 @@ extension Wlroots {
         #expect(pixman_region32_not_empty(UnsafeMutablePointer(mutating: s.damage)) != 0)
         try draw(s, session, into: reused, background: bg, clip: s.damage)
         try draw(s, session, into: fresh, background: bg, clip: nil)
-        #expect(try pixels(reused) == pixels(fresh))
+        #expect(try pixels(reused, session) == pixels(fresh, session))
 
         // And the damage was not the whole screen.
         let extents = pixman_region32_extents(UnsafeMutablePointer(mutating: s.damage)).pointee
@@ -86,21 +86,10 @@ extension Wlroots {
         #expect(wlr_render_pass_submit(pass))
     }
 
-    private func pixels(_ buffer: UnsafeMutablePointer<wlr_buffer>) throws -> [UInt8] {
-        var data: UnsafeMutableRawPointer?
-        var fmt: UInt32 = 0
-        var stride = 0
-        #expect(wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
-                                                 &data, &fmt, &stride))
-        defer { wlr_buffer_end_data_ptr_access(buffer) }
-        let base = try #require(data)
-        let h = Int(buffer.pointee.height), w = Int(buffer.pointee.width)
-        var out: [UInt8] = []
-        out.reserveCapacity(w * h * 4)
-        for row in 0..<h {
-            out += UnsafeRawBufferPointer(start: base + row * stride, count: w * 4)
-        }
-        return out
+    /// Any renderer: read back through a texture when the buffer isn't
+    /// CPU-readable (GLES).
+    private func pixels(_ buffer: UnsafeMutablePointer<wlr_buffer>, _ session: WlrootsSession) throws -> [UInt8] {
+        try #require(WlrootsOutput.readRGB(buffer, renderer: session.renderer)).rgb
     }
 }
 }

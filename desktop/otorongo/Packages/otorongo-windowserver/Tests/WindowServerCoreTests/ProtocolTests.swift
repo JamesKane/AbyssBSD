@@ -56,11 +56,17 @@ extension Wlroots {
         #expect(tc_pump(shell))
     }
 
-    @Test func pixmanOffersNoExplicitSync() throws {
+    /// Offered exactly when the renderer and the backend both take
+    /// timelines: never under pixman (the default for headless), and under
+    /// GLES when the driver has syncobj timelines (WLR_RENDERER=gles2).
+    @Test func explicitSyncOnlyWhereTimelinesWork() throws {
         let h = try Harness()
         let c = try h.connect()
-        #expect(h.compositor.explicitSync == nil)
-        #expect(!tc_has_global(c, "wp_linux_drm_syncobj_manager_v1"))
+        let s = h.server.session
+        let both = s.renderer.pointee.features.timeline && s.backend.pointee.features.timeline
+        if s.rendererName == "pixman" { #expect(!both, "pixman takes no timelines") }
+        #expect((h.compositor.explicitSync != nil) == both)
+        #expect(tc_has_global(c, "wp_linux_drm_syncobj_manager_v1") == both)
     }
 }
 
