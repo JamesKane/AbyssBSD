@@ -213,6 +213,80 @@ open class NSApplication: NSResponder {
         _exit(0)
     }
 
+    // MARK: Hiding (10.0)
+
+    /// Whether `hide(_:)` has put the app's windows away.
+    public private(set) var isHidden = false
+    private var hiddenWindows: [NSWindow] = []
+
+    /// Put away every visible window, as ⌘H does. Wayland has no app-wide
+    /// hide a client can ask for, so the windows are ordered out and
+    /// remembered; `unhide(_:)` brings them back in the same order.
+    @IBAction open func hide(_ sender: Any?) {
+        guard !isHidden else { return }
+        hiddenWindows = windows.filter(\.isVisible)
+        isHidden = true
+        for w in hiddenWindows { w.orderOut(nil) }
+    }
+
+    @IBAction open func unhide(_ sender: Any?) {
+        guard isHidden else { return }
+        isHidden = false
+        let back = hiddenWindows
+        hiddenWindows = []
+        for w in back { w.orderFront(nil) }
+        back.last?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: The standard About panel (10.0)
+
+    private var aboutPanel: NSPanel?
+
+    /// The application's About panel: its name, its version and its
+    /// copyright, from the main bundle's Info.plist (`CFBundleName`,
+    /// `CFBundleShortVersionString`, `CFBundleVersion`,
+    /// `NSHumanReadableCopyright`), else the process name. Unverified
+    /// against a reference (REFERENCE-SCREENS §5): the gallery's About
+    /// panels are the Finder's "About This Mac", not an application's.
+    @IBAction open func orderFrontStandardAboutPanel(_ sender: Any?) {
+        if let p = aboutPanel { p.makeKeyAndOrderFront(nil); return }
+        let info = Bundle.main.infoDictionary ?? [:]
+        let name = info["CFBundleName"] as? String ?? ProcessInfo.processInfo.processName
+        let short = info["CFBundleShortVersionString"] as? String
+        let build = info["CFBundleVersion"] as? String
+        let version: String? = switch (short, build) {
+        case let (s?, b?) where s != b: "Version \(s) (\(b))"
+        case let (s?, _): "Version \(s)"
+        case let (nil, b?): "Version \(b)"
+        default: nil
+        }
+        let copyright = info["NSHumanReadableCopyright"] as? String
+        let lines: [(String, NSFont)] = [(name, .boldSystemFont(ofSize: 14))]
+            + (version.map { [($0, NSFont.systemFont(ofSize: 10))] } ?? [])
+            + (copyright.map { [($0, NSFont.systemFont(ofSize: 10))] } ?? [])
+        let width: CGFloat = 260, lineHeight: CGFloat = 20
+        let height = CGFloat(lines.count) * lineHeight + 40
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        var y = height - 20 - lineHeight
+        for (text, font) in lines {
+            let field = NSTextField(frame: NSRect(x: 10, y: y, width: width - 20, height: lineHeight - 2))
+            field.stringValue = text
+            field.font = font
+            field.alignment = .center
+            field.isEditable = false
+            field.isSelectable = false
+            field.isBezeled = false
+            field.isBordered = false
+            panel.contentView?.addSubview(field)
+            y -= lineHeight
+        }
+        panel.center()
+        aboutPanel = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
     // MARK: Events
 
     /// Queue `event`; it is dispatched on the next turn of the run loop.

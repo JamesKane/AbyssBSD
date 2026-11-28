@@ -1,0 +1,35 @@
+// swift-tools-version:6.2
+// SPDX-License-Identifier: BSD-2-Clause
+import PackageDescription
+
+// Sample apps for the two-SDK test (PHASE3 P3.9, FRAMEWORKS §4): the same
+// sources build against Otorongo's AppKit here and against Apple's on a Mac.
+// They use only public AppKit, spelled as the modern SDK spells it, and
+// only API that existed in Mac OS X 10.2 (samples/TWO-SDK.md lists it).
+//
+// The only Mac-specific line is in this manifest: on Apple platforms the
+// `@Responder` macro comes from samples/otorongo-actions, where it expands
+// to nothing; on Otorongo, AppKit provides it.
+#if os(macOS)
+let dependencies: [Package.Dependency] = [.package(path: "../../samples/otorongo-actions")]
+let appKit: [Target.Dependency] = [.product(name: "OtorongoActions", package: "otorongo-actions")]
+let testSettings: [SwiftSetting] = []
+#else
+let dependencies: [Package.Dependency] = [.package(path: "../otorongo-appkit")]
+let appKit: [Target.Dependency] = [.product(name: "AppKit", package: "otorongo-appkit")]
+// swift-testing's cross-import overlay for a module named CoreGraphics
+// exists only on Apple platforms (PHASE1 P1.6).
+let testSettings: [SwiftSetting] = [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]
+#endif
+
+let package = Package(
+    name: "otorongo-samples",
+    platforms: [.macOS(.v14)],
+    products: [.executable(name: "CurrencyConverter", targets: ["CurrencyConverter"])],
+    dependencies: dependencies,
+    targets: [
+        .executableTarget(name: "CurrencyConverter", dependencies: appKit),
+        .testTarget(name: "CurrencyConverterTests", dependencies: ["CurrencyConverter"] + appKit,
+                    swiftSettings: testSettings),
+    ]
+)

@@ -26,6 +26,8 @@ enum Binaries {
     static let vpointer = find("otorongo-windowserver", "oto-vpointer")
     static let vkeyboard = find("otorongo-windowserver", "oto-vkeyboard")
     static let app = find("otorongo-integration", "IntegrationApp")
+    static let currencyConverter = find("otorongo-samples", "CurrencyConverter")
+    static let shellWatch = find("otorongo-windowserver", "oto-shellwatch")
 
     /// Why the tests can't run, or nil when they can.
     static var missing: String? {
@@ -74,17 +76,25 @@ final class Session {
     private var appText = ""
     private var pointer: (Process, FileHandle)?
     private var keyboard: (Process, FileHandle)?
+    private var watcher: Process?
+    private let watcherOut = Pipe()
+    private var watcherText = ""
+    /// The privileged Wayland socket, when the session has one.
+    let privilegedSocket: String?
 
     /// Where the WindowServer places the first window's top-left: the
     /// cascade origin below the menu bar strip (Compositor.cascadeOrigin).
     static let windowOrigin = (x: 20, y: 22 + 8)
 
-    init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:]) throws {
+    /// With `privileged`, the WindowServer also serves its privileged
+    /// socket, which only this process (its parent) may connect to (P2.8).
+    init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:], privileged: Bool = false) throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
         try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         socket = dir + "/w0"
+        privilegedSocket = privileged ? dir + "/wp" : nil
         // HOME and XDG_CONFIG_HOME are private, so the WindowServer's
         // remembered window places never touch the person's own.
         var env = ProcessInfo.processInfo.environment
@@ -94,11 +104,15 @@ final class Session {
         env.removeValue(forKey: "WAYLAND_DISPLAY")
         server.executableURL = URL(fileURLWithPath: ws)
         server.arguments = ["headless", "--hz", "240", "--socket", socket, "--capture", dir + "/cap.ppm"]
+            + (privilegedSocket.map { ["--privileged-socket", $0] } ?? [])
         server.environment = env
         server.standardOutput = FileHandle.nullDevice
         server.standardError = FileHandle.nullDevice
         try server.run()
         guard Self.wait(1.0, { Self.accepts(self.socket) }) else { throw SessionError("the WindowServer never listened") }
+        if let p = privilegedSocket, !Self.wait(1.0, { FileManager.default.fileExists(atPath: p) }) {
+            throw SessionError("the WindowServer never made its privileged socket")
+        }
 
         env["WAYLAND_DISPLAY"] = socket
         env["OTO_APPKIT_BACKEND"] = "wayland"
@@ -116,7 +130,7 @@ final class Session {
         // SIGKILL: children of the test runner may inherit a blocked
         // SIGTERM (Foundation's Process doesn't reset the signal mask), and
         // nothing here needs a clean exit.
-        for p in [pointer?.0, keyboard?.0, app, server].compactMap({ $0 }) where p.isRunning {
+        for p in [pointer?.0, keyboard?.0, watcher, app, server].compactMap({ $0 }) where p.isRunning {
             kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
         }
         try? FileManager.default.removeItem(atPath: dir)
@@ -147,6 +161,47 @@ final class Session {
     }
 
     var appExited: Bool { !app.isRunning }
+    var appPID: Int32 { app.processIdentifier }
+
+    // MARK: A stand-in menu bar
+
+    /// Start `oto-shellwatch` on a privileged connection this process makes
+    /// (the WindowServer accepts only its parent's) and hands over as the
+    /// watcher's standard input, as loginwindow hands shell processes theirs.
+    func watchShell() throws {
+        guard let path = privilegedSocket else { throw SessionError("no privileged socket in this session") }
+        let fd = Self.connect(path)
+        guard fd >= 0 else { throw SessionError("the privileged socket refused this process") }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: Binaries.shellWatch!)
+        p.arguments = ["--fd", "0"]
+        p.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        p.standardOutput = watcherOut
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        watcher = p
+        let flags = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_GETFL)
+        _ = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
+    }
+
+    /// The watcher's last line starting with `prefix`, waiting up to
+    /// `seconds` for one to appear.
+    func watcherLine(_ prefix: String, within seconds: Double = 0.8) -> String? {
+        var found: String?
+        _ = Self.wait(seconds) {
+            var buf = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(self.watcherOut.fileHandleForReading.fileDescriptor, &buf, buf.count)
+                guard n > 0 else { break }
+                self.watcherText += String(decoding: buf[0..<n], as: UTF8.self)
+            }
+            found = self.watcherText.split(separator: "\n").map(String.init).last { $0.hasPrefix(prefix) }
+            return found != nil
+        }
+        return found
+    }
+
+    var watcherLines: [String] { watcherText.split(separator: "\n").map(String.init) }
 
     /// The window's frame size the app reported once shown.
     func shownFrame() -> (w: Int, h: Int)? {
@@ -180,6 +235,13 @@ final class Session {
             keyboard = try start(Binaries.vkeyboard!, [])
             usleep(50_000)           // the keymap reaches the app before the keys
         }
+    }
+
+    /// Press and release `codes` with the xkb modifier `mask` held
+    /// (oto-vkeyboard's `c`: Shift 1, Control 4, Alt 8, Command 64).
+    func keys(_ codes: [Int], modifiers mask: Int) throws {
+        try startKeyboard()
+        keyboard!.1.write(Data("c \(mask) \(codes.map(String.init).joined(separator: " "))\n".utf8))
     }
 
     func type(_ text: String) throws {
@@ -226,19 +288,29 @@ final class Session {
     }
 
     static func accepts(_ path: String) -> Bool {
-        let fd = Glibc.socket(AF_UNIX, streamSocketType, 0)
+        let fd = connect(path)
         guard fd >= 0 else { return false }
-        defer { close(fd) }
+        close(fd)
+        return true
+    }
+
+    /// A connected stream socket to `path`, or -1.
+    static func connect(_ path: String) -> Int32 {
+        let fd = Glibc.socket(AF_UNIX, streamSocketType, 0)
+        guard fd >= 0 else { return -1 }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { close(fd); return -1 }
         withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
-        return withUnsafePointer(to: &addr) {
+        let ok = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+                Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
             }
         }
+        if ok { return fd }
+        close(fd)
+        return -1
     }
 }
 
