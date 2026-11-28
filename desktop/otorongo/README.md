@@ -12,9 +12,12 @@ hardware still open. Otorongo draws Jaguar's Aqua
 (`CoreGraphics` on cairo, a HarfBuzz text engine, a theme of draw lists, every
 part checked against the Mac OS X 10.2 screenshots), and its WindowServer, a
 wlroots compositor in Swift, runs foreign Wayland apps in server-drawn Aqua
-frames with Jaguar's shadows, headless and nested. The exit
-checklists are in [docs/PHASE1.md §12](docs/PHASE1.md) and
-[docs/PHASE2.md §12](docs/PHASE2.md).
+frames with Jaguar's shadows, headless and nested. Phase 3 ("AppKit core") is
+complete on Otorongo: a Jaguar-era Cocoa app in Swift (`Packages/otorongo-samples`)
+runs with AppKit's own Aqua frame and controls, its menus served over MenuWire;
+its Mac half of the two-SDK test waits for the owner. The exit checklists are
+in [docs/PHASE1.md §12](docs/PHASE1.md), [docs/PHASE2.md §12](docs/PHASE2.md)
+and [docs/PHASE3.md §12](docs/PHASE3.md).
 
 ## Working in the tree
 
@@ -36,6 +39,10 @@ tools/gen-protocols.sh                  # regenerate Wayland protocol code from 
 | `Packages/otorongo-text` | the text engine (fonts, shaping, drawing) and the text-editing model |
 | `Packages/otorongo-appearance` | Aqua as data: the draw-list runner and the bundled theme (`Sources/Appearance/Themes/Aqua`) |
 | `Packages/otorongo-devtools` | `otorongo-refcheck` (reference checks) and `svg2dl` (SVG to draw lists) |
+| `Packages/otorongo-appkit` | **AppKit** (Jaguar's Cocoa in the modern SDK's spellings), `WaylandClient`, `OtoRuntime` (`Selector`, `@Responder`) |
+| `Packages/otorongo-services` | `bootstrapd` (the session's name service) and the `otomenu` CLI |
+| `Packages/otorongo-samples` | sample apps for the two-SDK test (`CurrencyConverter`) |
+| `Packages/otorongo-integration` | tests only: real apps under a headless WindowServer, with virtual input |
 | `Packages/otorongo-windowserver` | the **WindowServer** (wlroots compositor), its test clients and benches |
 | `Packages/otorongo-shell` | `loginwindow` (session leader); the rest of the shell arrives in Phase 4 |
 | `Protocols/` | Wayland protocol XML: upstream, wlr and Otorongo's own (`otorongo-shell-v1`) |
@@ -62,6 +69,8 @@ tools/gen-protocols.sh                  # regenerate Wayland protocol code from 
 | [docs/ROADMAP.md](docs/ROADMAP.md) | phases, risks, open questions |
 | [docs/PHASE1.md](docs/PHASE1.md) | Phase 1: the plan, what each step found, and the exit checklist |
 | [docs/PHASE2.md](docs/PHASE2.md) | Phase 2: the WindowServer plan, findings and exit checklist |
+| [docs/PHASE3.md](docs/PHASE3.md) | Phase 3: the AppKit plan, findings and exit checklist |
+| [samples/TWO-SDK.md](samples/TWO-SDK.md) | the two-SDK test: building the sample on a Mac |
 | [docs/spikes/](docs/spikes/README.md) | Phase 0 spike results |
 | [docs/decisions/system-font.md](docs/decisions/system-font.md) | the system font study (Noto Sans, DejaVu Sans Mono) |
 | [refcheck/README.md](refcheck/README.md) | how screens and parts are checked against the references |
