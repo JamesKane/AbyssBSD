@@ -10,6 +10,9 @@ public struct CGPathElement {
     public var points: UnsafeMutablePointer<CGPoint>
 }
 
+/// Immutable once made, so safe to share. (`@unchecked`: `CGMutablePath`
+/// inherits the storage as a `var`; mutating one while another thread reads
+/// it is a data race, as in Quartz.)
 public class CGPath: CustomStringConvertible, Equatable, @unchecked Sendable {
     enum Element: Equatable {
         case move(CGPoint), line(CGPoint), quad(CGPoint, CGPoint), curve(CGPoint, CGPoint, CGPoint), close
@@ -71,8 +74,62 @@ public class CGPath: CustomStringConvertible, Equatable, @unchecked Sendable {
         return Self.bounds(pts)
     }
 
-    /// The tightest box around the path's curves (control points excluded).
-    public var boundingBoxOfPath: CGRect { Self.bounds(Self.flatten(elements).flatMap { $0 }) }
+    /// The tightest box around the path's points and curves (control points
+    /// excluded): each curve's extremes are solved for, not sampled.
+    public var boundingBoxOfPath: CGRect {
+        var pts: [CGPoint] = []
+        var start = CGPoint.zero, last = CGPoint.zero
+        for e in elements {
+            switch e {
+            case .move(let p): pts.append(p); start = p; last = p
+            case .line(let p): pts += [last, p]; last = p
+            case .quad(let c, let p):
+                pts += [last, p]
+                for t in Self.quadExtremes(last.x, c.x, p.x) + Self.quadExtremes(last.y, c.y, p.y) {
+                    let u = 1 - t
+                    pts.append(CGPoint(x: u * u * last.x + 2 * u * t * c.x + t * t * p.x,
+                                       y: u * u * last.y + 2 * u * t * c.y + t * t * p.y))
+                }
+                last = p
+            case .curve(let c1, let c2, let p):
+                pts += [last, p]
+                for t in Self.cubicExtremes(last.x, c1.x, c2.x, p.x) + Self.cubicExtremes(last.y, c1.y, c2.y, p.y) {
+                    let u = 1 - t
+                    let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+                    pts.append(CGPoint(x: a * last.x + b * c1.x + c * c2.x + d * p.x,
+                                       y: a * last.y + b * c1.y + c * c2.y + d * p.y))
+                }
+                last = p
+            case .close: last = start
+            }
+        }
+        return Self.bounds(pts)
+    }
+
+    /// Where, strictly inside (0, 1), a quadratic Bézier's coordinate turns.
+    static func quadExtremes(_ p0: CGFloat, _ p1: CGFloat, _ p2: CGFloat) -> [CGFloat] {
+        let d = p0 - 2 * p1 + p2
+        guard d != 0 else { return [] }
+        let t = (p0 - p1) / d
+        return t > 0 && t < 1 ? [t] : []
+    }
+
+    /// Where, strictly inside (0, 1), a cubic Bézier's coordinate turns: the
+    /// roots of its derivative, a t² + b t + c.
+    static func cubicExtremes(_ p0: CGFloat, _ p1: CGFloat, _ p2: CGFloat, _ p3: CGFloat) -> [CGFloat] {
+        let a = -p0 + 3 * p1 - 3 * p2 + p3, b = 2 * (p0 - 2 * p1 + p2), c = p1 - p0
+        var roots: [CGFloat] = []
+        if abs(a) < 1e-12 {
+            if b != 0 { roots = [-c / b] }
+        } else {
+            let disc = b * b - 4 * a * c
+            if disc >= 0 {
+                let r = disc.squareRoot()
+                roots = [(-b + r) / (2 * a), (-b - r) / (2 * a)]
+            }
+        }
+        return roots.filter { $0 > 0 && $0 < 1 }
+    }
 
     public func contains(_ point: CGPoint, using rule: CGPathFillRule = .winding,
                          transform: CGAffineTransform = .identity) -> Bool {
@@ -178,7 +235,8 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
         elements.append(.move(p.applying(t)))
     }
     public func addLine(to p: CGPoint, transform t: CGAffineTransform = .identity) {
-        ensureStart(); elements.append(.line(p.applying(t)))
+        guard hasCurrentPoint("addLine") else { return }
+        elements.append(.line(p.applying(t)))
     }
     public func addLines(between points: [CGPoint], transform t: CGAffineTransform = .identity) {
         guard let f = points.first else { return }
@@ -186,11 +244,13 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
         for p in points.dropFirst() { addLine(to: p, transform: t) }
     }
     public func addQuadCurve(to end: CGPoint, control: CGPoint, transform t: CGAffineTransform = .identity) {
-        ensureStart(); elements.append(.quad(control.applying(t), end.applying(t)))
+        guard hasCurrentPoint("addQuadCurve") else { return }
+        elements.append(.quad(control.applying(t), end.applying(t)))
     }
     public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint,
                          transform t: CGAffineTransform = .identity) {
-        ensureStart(); elements.append(.curve(control1.applying(t), control2.applying(t), end.applying(t)))
+        guard hasCurrentPoint("addCurve") else { return }
+        elements.append(.curve(control1.applying(t), control2.applying(t), end.applying(t)))
     }
     public func closeSubpath() { if !elements.isEmpty { elements.append(.close) } }
 
@@ -256,6 +316,7 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
     /// The arc tangent to the lines current→tangent1End and tangent1End→tangent2End.
     public func addArc(tangent1End p1: CGPoint, tangent2End p2: CGPoint, radius: CGFloat,
                        transform t: CGAffineTransform = .identity) {
+        guard hasCurrentPoint("addArc(tangent1End:)") else { return }
         let tinv = t.inverted()
         let p0 = currentPoint.applying(tinv)
         guard let a = Self.tangentArc(from: p0, p1, p2, radius) else {
@@ -272,7 +333,13 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
 
     // MARK: internals
 
-    private func ensureStart() { if elements.isEmpty { elements.append(.move(.zero)) } }
+    /// Quartz: a segment needs a current point; without one it is ignored
+    /// (and Quartz logs it).
+    private func hasCurrentPoint(_ what: String) -> Bool {
+        if !elements.isEmpty { return true }
+        Unsupported.note("\(what) on a path with no current point", instead: "ignored, as Quartz does")
+        return false
+    }
 
     func addArcElements(center: CGPoint, radius: CGFloat, start: CGFloat, end: CGFloat,
                         clockwise: Bool, transform t: CGAffineTransform, moveFirst: Bool) {

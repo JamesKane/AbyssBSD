@@ -2,19 +2,25 @@
 //
 // Images. Whatever layout an image is created from, it is held as one
 // premultiplied 32-bit native-endian ARGB plane (cairo's ARGB32), or an A8
-// plane for masks, so drawing never converts.
+// plane for masks, so drawing never converts. Images are immutable, so
+// drawing wraps the plane in a cairo surface without copying it.
+//
+// `original` keeps the bytes as given, for `dataProvider`: Quartz hands back
+// the caller's data, and converting the plane back would not round-trip
+// straight alpha or gray. For images made from a native plane the two are
+// the same array, so nothing is held twice.
 
 import Foundation
 internal import CCairo
 
-public final class CGDataProvider: @unchecked Sendable {
+public final class CGDataProvider: Sendable {
     let bytes: [UInt8]
     public init?(data: Data) { bytes = [UInt8](data) }
     init(bytes: [UInt8]) { self.bytes = bytes }
     public var data: Data? { Data(bytes) }
 }
 
-public final class CGImage: @unchecked Sendable {
+public final class CGImage: Sendable {
     public let width: Int
     public let height: Int
     public let bitsPerComponent: Int
@@ -37,11 +43,14 @@ public final class CGImage: @unchecked Sendable {
     public init?(width: Int, height: Int, bitsPerComponent: Int, bitsPerPixel: Int, bytesPerRow: Int,
                  space: CGColorSpace, bitmapInfo: CGBitmapInfo, provider: CGDataProvider,
                  decode: UnsafePointer<CGFloat>?, shouldInterpolate: Bool, intent: CGColorRenderingIntent) {
-        guard width > 0, height > 0, bitsPerComponent == 8, provider.bytes.count >= bytesPerRow * height else { return nil }
+        guard width > 0, height > 0, bitsPerComponent == 8 else { return nil }
         guard let conv = PixelLayout(bitsPerPixel: bitsPerPixel, space: space, info: bitmapInfo) else {
             Unsupported.note("CGImage with \(bitsPerPixel) bpp, \(bitmapInfo.rawValue) info", instead: "no image")
             return nil
         }
+        guard Self.fits(provider.bytes.count, width: width, height: height, bytesPerRow: bytesPerRow,
+                        bytesPerPixel: conv.bytesPerPixel) else { return nil }
+        Self.noteIgnored(decode: decode, intent: intent)
         self.width = width; self.height = height
         self.bitsPerComponent = 8; self.bitsPerPixel = bitsPerPixel; self.bytesPerRow = bytesPerRow
         self.colorSpace = space; self.bitmapInfo = bitmapInfo; self.isMask = false
@@ -50,14 +59,32 @@ public final class CGImage: @unchecked Sendable {
         let isA8 = conv == .alphaOnly
         planeIsA8 = isA8
         planeStride = Int(cairo_format_stride_for_width(isA8 ? CAIRO_FORMAT_A8 : CAIRO_FORMAT_ARGB32, Int32(width)))
-        plane = conv.toNative(provider.bytes, width: width, height: height, stride: bytesPerRow, nativeStride: planeStride)
+        let bytes = provider.bytes
+        plane = conv.toNative(bytes.span, width: width, height: height, stride: bytesPerRow, nativeStride: planeStride)
+    }
+
+    /// Whether `count` bytes hold `height` rows of `bytesPerRow`, each at
+    /// least `width` pixels long (no overflow, no negative strides).
+    static func fits(_ count: Int, width: Int, height: Int, bytesPerRow: Int, bytesPerPixel: Int) -> Bool {
+        let (row, o1) = width.multipliedReportingOverflow(by: bytesPerPixel)
+        let (all, o2) = bytesPerRow.multipliedReportingOverflow(by: height)
+        return !o1 && !o2 && bytesPerRow >= row && count >= all
+    }
+
+    static func noteIgnored(decode: UnsafePointer<CGFloat>?, intent: CGColorRenderingIntent) {
+        if decode != nil { Unsupported.note("CGImage decode arrays", instead: "samples used as given") }
+        if intent != .defaultIntent && intent != .perceptual {
+            Unsupported.note("rendering intent \(intent)", instead: "the default intent (the backend is sRGB only)")
+        }
     }
 
     /// An image mask: 8-bit samples where 0 paints and 255 masks out (Quartz's sense).
     public init?(maskWidth width: Int, height: Int, bitsPerComponent: Int, bitsPerPixel: Int,
                  bytesPerRow: Int, provider: CGDataProvider, decode: UnsafePointer<CGFloat>?, shouldInterpolate: Bool) {
         guard width > 0, height > 0, bitsPerComponent == 8, bitsPerPixel == 8,
-              provider.bytes.count >= bytesPerRow * height else { return nil }
+              Self.fits(provider.bytes.count, width: width, height: height, bytesPerRow: bytesPerRow,
+                        bytesPerPixel: 1) else { return nil }
+        Self.noteIgnored(decode: decode, intent: .defaultIntent)
         self.width = width; self.height = height; self.bitsPerComponent = 8; self.bitsPerPixel = 8
         self.bytesPerRow = bytesPerRow; colorSpace = nil; bitmapInfo = CGBitmapInfo(alphaInfo: .alphaOnly)
         isMask = true; self.shouldInterpolate = shouldInterpolate
@@ -70,9 +97,9 @@ public final class CGImage: @unchecked Sendable {
     }
 
     /// From a native plane (makeImage, PNG decode).
-    init(nativeARGB plane: [UInt8], width: Int, height: Int, stride: Int, opaque: Bool) {
+    init(nativeARGB plane: [UInt8], width: Int, height: Int, stride: Int, opaque: Bool, space: CGColorSpace? = nil) {
         self.width = width; self.height = height; bitsPerComponent = 8; bitsPerPixel = 32
-        bytesPerRow = stride; colorSpace = .sRGBSpace
+        bytesPerRow = stride; colorSpace = space ?? .sRGBSpace
         bitmapInfo = CGBitmapInfo(rawValue: (opaque ? CGImageAlphaInfo.noneSkipFirst : .premultipliedFirst).rawValue
                                   | CGBitmapInfo.byteOrder32Little.rawValue)
         isMask = false; shouldInterpolate = true
@@ -102,19 +129,20 @@ public final class CGImage: @unchecked Sendable {
                          : CGImage(nativeARGB: out, width: w, height: h, stride: stride, opaque: alphaInfo == .noneSkipFirst)
     }
 
-    /// A cairo surface over (a copy of) the plane, for drawing.
-    func makeSurface() -> OpaquePointer? {
+    /// Run `body` with a cairo surface over the plane itself (no copy); nil
+    /// if cairo cannot wrap it. cairo never writes to a source, so the
+    /// const-ness is only in the spelling. The surface is only valid inside
+    /// `body`: a caller that sets it as a source must replace that source
+    /// before returning.
+    func withSurface<R>(_ body: (OpaquePointer) -> R) -> R? {
         let fmt = planeIsA8 ? CAIRO_FORMAT_A8 : CAIRO_FORMAT_ARGB32
-        guard let s = cairo_image_surface_create(fmt, Int32(width), Int32(height)),
-              cairo_surface_status(s) == CAIRO_STATUS_SUCCESS else { return nil }
-        cairo_surface_flush(s)
-        let dst = cairo_image_surface_get_data(s)!
-        let ds = Int(cairo_image_surface_get_stride(s))
-        plane.withUnsafeBytes { src in
-            for y in 0..<height { memcpy(dst + y * ds, src.baseAddress! + y * planeStride, min(ds, planeStride)) }
+        return plane.withUnsafeBytes { buf -> R? in
+            guard let base = buf.baseAddress,
+                  let s = CairoSurface(cairo_image_surface_create_for_data(
+                      UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: UInt8.self)), fmt,
+                      Int32(width), Int32(height), Int32(planeStride))) else { return nil }
+            return body(s.raw)
         }
-        cairo_surface_mark_dirty(s)
-        return s
     }
 }
 
@@ -150,14 +178,18 @@ enum PixelLayout: Equatable {
     var bytesPerPixel: Int { (self == .gray || self == .alphaOnly) ? 1 : 4 }
 
     /// Convert to the native plane (ARGB32 premultiplied, or A8 for alphaOnly).
-    func toNative(_ src: [UInt8], width: Int, height: Int, stride: Int, nativeStride ns: Int) -> [UInt8] {
+    func toNative(_ src: Span<UInt8>, width: Int, height: Int, stride: Int, nativeStride ns: Int) -> [UInt8] {
         var out = [UInt8](repeating: 0, count: ns * height)
+        var o = out.mutableSpan
+        let bpp = bytesPerPixel
         for y in 0..<height {
             for x in 0..<width {
-                let s = y * stride + x * bytesPerPixel, d = y * ns + x * (self == .alphaOnly ? 1 : 4)
+                let s = y * stride + x * bpp
+                if self == .alphaOnly { o[y * ns + x] = src[s]; continue }
+                let d = y * ns + x * 4
                 var r: UInt8 = 0, g: UInt8 = 0, b: UInt8 = 0, a: UInt8 = 255
                 switch self {
-                case .alphaOnly: out[d] = src[s]; continue
+                case .alphaOnly: break
                 case .native: b = src[s]; g = src[s + 1]; r = src[s + 2]; a = src[s + 3]
                 case .nativeOpaque: b = src[s]; g = src[s + 1]; r = src[s + 2]
                 case .rgbaPremultiplied: r = src[s]; g = src[s + 1]; b = src[s + 2]; a = src[s + 3]
@@ -168,19 +200,21 @@ enum PixelLayout: Equatable {
                 case .rgbx: r = src[s]; g = src[s + 1]; b = src[s + 2]
                 case .gray: r = src[s]; g = r; b = r
                 }
-                out[d] = b; out[d + 1] = g; out[d + 2] = r; out[d + 3] = a
+                o[d] = b; o[d + 1] = g; o[d + 2] = r; o[d + 3] = a
             }
         }
+        _ = consume o
         return out
     }
 
-    /// Convert a native plane back into this layout (for contexts over
-    /// caller memory in a non-native layout).
-    func fromNative(_ src: UnsafePointer<UInt8>, nativeStride ns: Int, into dst: UnsafeMutablePointer<UInt8>,
-                    stride: Int, width: Int, height: Int) {
-        for y in 0..<height {
-            for x in 0..<width {
-                let d = y * stride + x * bytesPerPixel
+    /// Convert the pixels `xs` x `ys` of a native plane back into this
+    /// layout (for contexts over caller memory in a non-native layout).
+    func fromNative(_ src: Span<UInt8>, nativeStride ns: Int, into dst: inout MutableSpan<UInt8>, stride: Int,
+                    xs: Range<Int>, ys: Range<Int>) {
+        let bpp = bytesPerPixel
+        for y in ys {
+            for x in xs {
+                let d = y * stride + x * bpp
                 if self == .alphaOnly { dst[d] = src[y * ns + x]; continue }
                 let s = y * ns + x * 4
                 let b = src[s], g = src[s + 1], r = src[s + 2], a = src[s + 3]
@@ -194,7 +228,7 @@ enum PixelLayout: Equatable {
                 case .rgbx: dst[d] = r; dst[d + 1] = g; dst[d + 2] = b; dst[d + 3] = 255
                 case .gray:
                     // Rec. 709 luma of the premultiplied-over-black colour.
-                    dst[d] = luma(r, g, b)
+                    dst[d] = ColorMath.luma8(r, g, b)
                 case .alphaOnly: break
                 }
             }
@@ -229,8 +263,9 @@ extension CGImage {
         return CGImage(surface: s)
     }
 
-    /// Copy a cairo image surface (ARGB32, RGB24 or A8) into a CGImage.
-    convenience init?(surface s: OpaquePointer) {
+    /// Copy a cairo image surface (ARGB32, RGB24 or A8) into a CGImage, in
+    /// `space` (sRGB when nil).
+    convenience init?(surface s: OpaquePointer, space: CGColorSpace? = nil) {
         cairo_surface_flush(s)
         let fmt = cairo_image_surface_get_format(s)
         let w = Int(cairo_image_surface_get_width(s)), h = Int(cairo_image_surface_get_height(s))
@@ -238,11 +273,12 @@ extension CGImage {
         guard w > 0, h > 0, let p = cairo_image_surface_get_data(s) else { return nil }
         let bytes = Array(UnsafeBufferPointer(start: p, count: stride * h))
         switch fmt {
-        case CAIRO_FORMAT_ARGB32: self.init(nativeARGB: bytes, width: w, height: h, stride: stride, opaque: false)
+        case CAIRO_FORMAT_ARGB32:
+            self.init(nativeARGB: bytes, width: w, height: h, stride: stride, opaque: false, space: space)
         case CAIRO_FORMAT_RGB24:
             var b = bytes
             for y in 0..<h { for x in 0..<w { b[y * stride + x * 4 + 3] = 255 } }
-            self.init(nativeARGB: b, width: w, height: h, stride: stride, opaque: true)
+            self.init(nativeARGB: b, width: w, height: h, stride: stride, opaque: true, space: space)
         case CAIRO_FORMAT_A8: self.init(nativeA8: bytes, width: w, height: h, stride: stride)
         default: return nil
         }
@@ -251,17 +287,17 @@ extension CGImage {
     /// Encode as PNG.
     @_spi(Otorongo)
     public func pngData() -> Data? {
-        guard let s = makeSurface() else { return nil }
-        defer { cairo_surface_destroy(s) }
         final class Writer { var bytes: [UInt8] = [] }
         let w = Writer()
         let box = Unmanaged.passRetained(w)
         defer { box.release() }
-        let st = cairo_surface_write_to_png_stream(s, { closure, buf, len in
-            let wr = Unmanaged<Writer>.fromOpaque(closure!).takeUnretainedValue()
-            wr.bytes.append(contentsOf: UnsafeBufferPointer(start: buf, count: Int(len)))
-            return CAIRO_STATUS_SUCCESS
-        }, box.toOpaque())
+        let st = withSurface { s in
+            cairo_surface_write_to_png_stream(s, { closure, buf, len in
+                let wr = Unmanaged<Writer>.fromOpaque(closure!).takeUnretainedValue()
+                wr.bytes.append(contentsOf: UnsafeBufferPointer(start: buf, count: Int(len)))
+                return CAIRO_STATUS_SUCCESS
+            }, box.toOpaque())
+        }
         return st == CAIRO_STATUS_SUCCESS ? Data(w.bytes) : nil
     }
 
@@ -275,6 +311,3 @@ extension CGImage {
         return (plane[i + 2], plane[i + 1], plane[i], plane[i + 3])
     }
 }
-
-/// Rec. 709 luma of 8-bit sRGB-encoded components.
-func luma(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> UInt8 { ColorMath.luma8(r, g, b) }

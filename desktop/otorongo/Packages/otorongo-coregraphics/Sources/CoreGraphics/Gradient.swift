@@ -2,7 +2,7 @@
 
 import Foundation
 
-public final class CGGradient: @unchecked Sendable {
+public final class CGGradient: Sendable {
     let space: CGColorSpace
     /// (location, sRGB-encoded r, g, b, a) after conversion.
     let stops: [(Double, Double, Double, Double, Double)]
@@ -35,19 +35,19 @@ public final class CGGradient: @unchecked Sendable {
     /// A gradient defined in a linear space interpolates linearly in light,
     /// which the sRGB backend reproduces by adding intermediate stops.
     static func expand(_ raw: [(Double, [CGFloat])], linearSpace: Bool) -> [(Double, Double, Double, Double, Double)] {
-        let sorted = raw.sorted { $0.0 < $1.0 }
+        // Stops at one location keep their given order (a hard edge).
+        let sorted = raw.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }.map(\.element)
         func tuple(_ l: Double, _ c: [CGFloat]) -> (Double, Double, Double, Double, Double) {
             (l, Double(c[0]), Double(c[1]), Double(c[2]), Double(c[3]))
         }
         guard linearSpace, sorted.count > 1 else { return sorted.map { tuple($0.0, $0.1) } }
-        func decode(_ s: CGFloat) -> CGFloat { CGFloat(ColorMath.srgbDecode(Double(s))) }
         var out: [(Double, Double, Double, Double, Double)] = []
         for i in 0..<(sorted.count - 1) {
             let (l0, c0) = sorted[i], (l1, c1) = sorted[i + 1]
             for k in 0..<16 {
                 let t = CGFloat(k) / 16
                 var c: [CGFloat] = []
-                for j in 0..<3 { c.append(CGColorSpace.encode(decode(c0[j]) * (1 - t) + decode(c1[j]) * t)) }
+                for j in 0..<3 { c.append(CGColorSpace.encode(CGColorSpace.decode(c0[j]) * (1 - t) + CGColorSpace.decode(c1[j]) * t)) }
                 c.append(c0[3] * (1 - t) + c1[3] * t)
                 out.append(tuple(l0 + (l1 - l0) * Double(t), c))
             }

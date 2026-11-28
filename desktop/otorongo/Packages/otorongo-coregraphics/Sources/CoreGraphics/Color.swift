@@ -7,7 +7,7 @@
 
 import Foundation
 
-public final class CGColorSpace: @unchecked Sendable {
+public final class CGColorSpace: Sendable {
     public enum Model: Int32, Sendable { case unknown = -1, monochrome = 0, rgb = 1 }
 
     // Apple's names (CFString constants on a Mac; String here).
@@ -54,13 +54,15 @@ public final class CGColorSpace: @unchecked Sendable {
         }
     }
 
+    /// The sRGB transfer curve, both ways (ColorMath has the one copy).
     static func encode(_ l: CGFloat) -> CGFloat { CGFloat(ColorMath.srgbEncode(Double(l))) }
+    static func decode(_ s: CGFloat) -> CGFloat { CGFloat(ColorMath.srgbDecode(Double(s))) }
 }
 
 public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { CGColorSpace.deviceRGB }
 public func CGColorSpaceCreateDeviceGray() -> CGColorSpace { CGColorSpace.deviceGray }
 
-public final class CGColor: @unchecked Sendable, Equatable {
+public final class CGColor: Sendable, Equatable {
     public let colorSpace: CGColorSpace?
     /// The colour's components followed by alpha.
     public let components: [CGFloat]?

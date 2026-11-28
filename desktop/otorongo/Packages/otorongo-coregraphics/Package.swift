@@ -1,13 +1,10 @@
-// swift-tools-version:6.0
+// swift-tools-version:6.2
 // SPDX-License-Identifier: BSD-2-Clause
 import PackageDescription
 
 let package = Package(
     name: "otorongo-coregraphics",
     products: [.library(name: "CoreGraphics", targets: ["CoreGraphics"])],
-    dependencies: [
-        .package(path: "../otorongo-platform"),
-    ],
     targets: [
         // cairo + pixman: the private v1 backend (PHASE1 P1.5). Never visible
         // in CoreGraphics' public API.
