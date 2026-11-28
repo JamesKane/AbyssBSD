@@ -50,6 +50,14 @@ public protocol WindowBackend: AnyObject {
     /// Where the window wants to be. A Wayland client cannot place itself;
     /// this is a hint (PHASE3 P3.4, "Window position is a deviation").
     func setPlacementHint(_ origin: NSPoint)
+    /// Where the app's menus are published (a MenuWire service name), for
+    /// the WindowServer (`otorongo-menu-v1`); "" withdraws it.
+    func setMenuAddress(_ address: String)
+}
+
+extension WindowBackend {
+    /// A backend with nowhere to say it ignores it.
+    public func setMenuAddress(_ address: String) {}
 }
 
 // MARK: - Offscreen
@@ -93,6 +101,7 @@ public final class OffscreenWindowBackend: WindowBackend {
     public private(set) var moves = 0
     public private(set) var resizes = 0
     public private(set) var placementHint: NSPoint?
+    public private(set) var menuAddress: String?
 
     init(window: NSWindow, scale: CGFloat) { self.window = window; self.scale = scale }
 
@@ -115,4 +124,5 @@ public final class OffscreenWindowBackend: WindowBackend {
     public func beginMove() { moves += 1 }
     public func beginResize() { resizes += 1 }
     public func setPlacementHint(_ origin: NSPoint) { placementHint = origin }
+    public func setMenuAddress(_ address: String) { menuAddress = address }
 }

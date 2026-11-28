@@ -54,6 +54,7 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "OtoTextModel", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
         ],
         // The interface imports CAppKit, a C module of this package that the
@@ -64,6 +65,7 @@ let package = Package(
         .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient", "CWaylandClient", "CWaylandProtocols", "CXkb"]),
         .testTarget(name: "AppKitTests", dependencies: [
             "AppKit", .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]

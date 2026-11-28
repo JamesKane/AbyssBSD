@@ -176,6 +176,18 @@ public final class Window: Surface {
 
     // MARK: - What a window may ask
 
+    /// Tell the WindowServer where this window's menus live: a service name
+    /// (`menus.<bundle id>.<pid>`), or "" to withdraw it (`otorongo-menu-v1`).
+    /// False when the compositor doesn't offer the protocol; the menus still
+    /// work through key equivalents (FRAMEWORKS §2.7).
+    @discardableResult
+    public func setMenuAddress(_ address: String) -> Bool {
+        guard !tornDown, let m = display.menuManager else { return false }
+        address.withCString { otorongo_menu_manager_v1_set_address(m, surface, $0) }
+        display.requestsQueued()
+        return true
+    }
+
     public func setTitle(_ title: String) {
         guard !tornDown else { return }
         title.withCString { xdg_toplevel_set_title(xdgToplevel, $0) }

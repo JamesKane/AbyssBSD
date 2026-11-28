@@ -35,6 +35,14 @@ public protocol ActionTarget: AnyObject {
 @attached(extension, conformances: ActionTarget)
 public macro Responder() = #externalMacro(module: "AppKitMacros", type: "ResponderMacro")
 
+extension NSObject {
+    /// Whether this object has the action `aSelector` (Cocoa's
+    /// `respondsToSelector:`, which every NSObject answers). Natively only
+    /// actions are reachable by selector; and since a method in an
+    /// extension can't be overridden in Swift, this one can't be either.
+    @MainActor public func responds(to aSelector: Selector) -> Bool { Actions.responds(self, to: aSelector) }
+}
+
 /// Action lookup, cached per class: a generated table is built on every
 /// call to `_otoActions`, so it is read once per class and kept.
 @MainActor

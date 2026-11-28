@@ -49,9 +49,6 @@ open class NSResponder: NSObject, ActionTarget {
 
     // MARK: Actions
 
-    /// Whether this object has the action `aSelector`.
-    open func responds(to aSelector: Selector) -> Bool { Actions.responds(self, to: aSelector) }
-
     /// Perform `action` on this responder or the first one up the chain that
     /// has it. False if none does.
     open func tryToPerform(_ action: Selector, with object: Any?) -> Bool {

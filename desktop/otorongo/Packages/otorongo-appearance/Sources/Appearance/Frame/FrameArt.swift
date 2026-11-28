@@ -132,7 +132,9 @@ public enum FrameArt {
     /// `pressed` with Jaguar's symbols; refcheck/gadget-lights-hover.md).
     static func lightState(_ b: Button, _ key: Key) -> DrawState {
         if key.disabled.contains(b) { return .disabled }
-        guard key.active else { return .inactive }
+        // Over an inactive window's lights, Jaguar shows them in colour with
+        // their symbols: hover without `inactive` (refcheck/gadget-lights-hover.md).
+        guard key.active || key.lights != .normal else { return .inactive }
         switch key.lights {
         case .normal: return []
         case .hover: return .hover

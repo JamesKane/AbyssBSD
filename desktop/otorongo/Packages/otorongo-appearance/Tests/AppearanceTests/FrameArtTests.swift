@@ -33,6 +33,18 @@ private func byHand(width w: CGFloat, title: String, active: Bool, light: DrawSt
                                                        active: active, light: [], scale: 1))
     }
 
+    /// Over an inactive window's lights, Jaguar shows them in colour with
+    /// their symbols, as over an active window's (gadget-lights-hover.md).
+    @Test func hoveringAnInactiveWindowsLightsColoursThem() throws {
+        let inactive = try FrameArt.titleBar(.init(width: 300, title: "", active: false))
+        let hovered = try FrameArt.titleBar(.init(width: 300, title: "", active: false, lights: .hover))
+        let activeHover = try FrameArt.titleBar(.init(width: 300, title: "", active: true, lights: .hover))
+        // The close light's centre: grey when inactive, red with its × over it.
+        let p = (x: 15, y: 10)
+        #expect(hovered.pixel(p.x, p.y) == activeHover.pixel(p.x, p.y))
+        #expect(hovered.pixel(p.x, p.y) != inactive.pixel(p.x, p.y))
+    }
+
     @Test func pressingALightPassesItsStateToThatLightOnly() throws {
         let key = FrameArt.Key(width: 300, title: "x", active: true, lights: .pressed(.zoom))
         let bar = try FrameArt.titleBar(key)

@@ -488,6 +488,55 @@ Each control's states render as goldens that equal the Phase 1 parts
 The default button's pulse rate and the focus ring's look have no gallery
 reference: they take the REFERENCE-SCREENS §5 route with their own records.
 
+- **Done 2026-11-28** (Linux, offscreen). `NSCell`, `NSActionCell`,
+  `NSControl` (flipped, as in Cocoa; values forwarded to the cell with
+  Cocoa's conversions: `doubleValue` reads a string's leading number,
+  whole numbers print without a fraction), `NSButton`/`NSButtonCell` (push,
+  checkbox, radio, toggles; key equivalents with their modifier mask;
+  Return = default button, Escape = cancel button; a drag off the button
+  before release cancels), `NSTextField`/`NSTextFieldCell` (labels and
+  editable fields), `NSSecureTextField`, `NSSlider`/`NSSliderCell`
+  (horizontal and vertical, ticks, tick-only values, continuous), `NSBox`
+  (separator, titled), `NSFont` (system 13, small 11, label 10 on the
+  theme's interface and fixed-pitch chains), catalogue `NSColor`s, focus
+  rings. The enums are C (`CAppKit.h`: button type, bezel style, control
+  size, text alignment, tick position, box type, title position, border
+  type) and `NSControl.StateValue` and `NSTextMovement` are typed integers
+  as the modern SDK imports them.
+  **Drawing equals the parts**: tests render each control's states and
+  compare them with the Phase 1 part drawn directly (`button` normal,
+  pressed, disabled; `button.default`; `checkbox` off/on/mixed; `radio`
+  off/on; `textfield`; `slider` with ticks; `rule.separator`), at most one
+  level apart. A push button's frame taller than 23 px (Cocoa's 32-pt
+  layout frame) centres the bezel and insets it 6 pt each side.
+  **Field editor**: AppKit's own, on `OtoTextModel` (Jaguar's is a shared
+  NSTextView, Phase 5): typing, deletion, arrows by character, word (⌥)
+  and line end (⌘), ⇧ to extend, ⌘A, click to place the caret, double
+  and triple click; Return ends editing and sends the field's action, or
+  presses the default button when the field has none; Tab and Shift-Tab
+  move along the key-view loop; `controlTextDidBeginEditing` on the first
+  change, `…DidChange`, `…DidEndEditing` with `NSTextMovement`. The caret
+  blinks on `Timer(fire:interval:repeats:block:)` (the other initialiser
+  fires at once here). The focus ring is the superview's to draw, after
+  its subviews, 3 px outside the field.
+  **Records** (REFERENCE-SCREENS §5): `default-button-pulse.md` (the
+  default button is drawn still: no source gives the pulse), `caret-blink.md`
+  (0.53 s), `slider-vertical.md` (the part turned a quarter). Appearance's
+  `FrameArt` now colours an inactive window's lights when the pointer is
+  over them (`gadget-lights-hover.md`'s rule). The Mac action probe's code
+  runs unchanged on Otorongo (`ActionProbeTests`: PROBE OK, as on the
+  owner's Mac); for that, `responds(to:)` moved from `NSResponder` to an
+  `NSObject` extension, as every Cocoa object answers it (it can't be
+  overridden natively).
+  **Not done here / deviations:** `NSPopUpButton` (P3.6, menus); Cut,
+  Copy and Paste work within the process only (the pasteboard server is
+  Phase 4); Jaguar grouped radios with `NSMatrix`, which comes later, so
+  radios sharing a superview and action are one group (10.8's rule); the
+  default button does not pulse; small and mini control sizes draw the
+  regular parts (unverified sizes); tick marks above the track are not
+  offered. The package's 91 tests pass in 0.22 s (60 in AppKitTests, each
+  under 0.25 s); Appearance's 40 and the WindowServer's 99 still pass.
+
 ### P3.6 Menus
 
 - `NSMenu`, `NSMenuItem` (title, action, target, key equivalent and
@@ -500,6 +549,65 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
   window, then the main menu.
 - Pop-up and context menus as `xdg_popup`s, with ADE's tracking behaviour
   (rows, stepping over separators and disabled items, submenus, Escape).
+- **Done 2026-11-28** (Linux; offscreen, plus a live `otorongo-menu-v1`
+  test). In `AppKit`: `NSMenu.swift`, `MenuTracking.swift`,
+  `MenuExport.swift`, `PopUpMenu.swift`, `StateValue.swift`; in
+  `WaylandClient`: `otorongo-menu-v1`'s client side.
+  - **Classes:** `NSMenu` (items, insert and remove, look-ups by title,
+    tag and index, `autoenablesItems`, `update()`, `performKeyEquivalent`,
+    `popUpContextMenu(_:with:for:)`), `NSMenuItem` (title, action, target,
+    key equivalent and modifier mask, state, enabled, hidden, tag,
+    represented object, submenu, `separator()`), `NSMenuItemValidation`,
+    `NSApplication.mainMenu`, Cocoa's function-key characters, and
+    `NSControlStateValue` (`.on`/`.off`/`.mixed`, with Jaguar's
+    `NSOnState`…) for menu items and, later, `NSControl.StateValue`.
+  - **Validation as Cocoa does it:** no action → disabled (unless it opens
+    a submenu); the target, explicit or found along the nil-target chain,
+    must have the action; then its `validateMenuItem(_:)` decides. Natively
+    the validator must conform to `NSMenuItemValidation` (a formal protocol
+    since 10.14; there is no runtime to ask).
+  - **Key equivalents:** the key window first, then the main menu
+    (`NSApplication.sendEvent`); ADE's rules: Caps Lock ignored, an
+    uppercase equivalent or Shift with a letter means ⇧, the other
+    modifiers must match exactly; a disabled item's equivalent does nothing.
+  - **MenuWire export:** setting `mainMenu` checks in
+    `menus.<bundle id>.<pid>` (with `bootstrapd`, or the runtime-directory
+    socket); verbs are selector names (`paste:`, then `paste:#2` for a second
+    item with the same action), keys converted, `validate` runs the item's
+    validation, `activate` sends its action through `sendAction`, and edits
+    are pushed as one `changed` per run-loop turn. Every window's backend is
+    given the address (`WindowBackend.setMenuAddress`, default no-op), and
+    `WaylandClient.Window.setMenuAddress(_:)` sends it with
+    `otorongo-menu-v1` when the WindowServer offers it.
+  - **Tracking** (`MenuTracker`, ADE's AquaMenu behaviour): rows, stepping
+    over separators and disabled rows, submenus on hover or → / Return,
+    ← back, Escape ends the chain, keys to the deepest menu entered,
+    choose on release; while a menu is open the app's keys go to it.
+    Drawn with the verified `menu*` parts and **measured text placement**
+    (new rows in `refcheck/metrics-chrome.md`, from `full`: 14 pt, ink from
+    22 px in; key equivalents ending 13 px from the right edge). Checked by
+    eye at 4×. Unverified (§5 route): a disabled item's grey and the gap
+    between title and key column.
+  - **The seam:** `MenuSurfaceProvider.openMenu(_:size:anchor:)` returning a
+    `MenuSurface`; the offscreen provider conforms (bitmaps tests drive).
+    The Wayland backend conforms by opening an `xdg_popup` and passing its
+    pointer and keys to the tracker. Without a provider, menus don't open
+    and key equivalents still work.
+  - **Pop-up buttons:** `PopUpMenuModel` holds the pop-up list and
+    pull-down rules (selected item checked and opened over the button;
+    pull-down shows its first item as the title and hides it in the menu)
+    and tracks the menu. `NSPopUpButton`/`NSPopUpButtonCell` subclass
+    `NSButton`/`NSButtonCell` (P3.5), so they are thin wrappers forwarding
+    to this model, written with those classes.
+  - **Run-loop finding:** a main-queue `DispatchSource` never fires while
+    main-actor code is busy turning `RunLoop.current` (any test, and an app
+    after `dispatchMain()`). The MenuWire service's source fires on its own
+    queue, suspends itself, and schedules the serving as a zero-delay timer
+    on the main-actor thread's run loop, resuming afterwards. Window
+    backends that use main-queue sources have the same problem.
+  - Tests: 10 in `MenuTests.swift` plus a live `otorongo-menu-v1` test;
+    the AppKit package's 68 tests run in 0.5 s, the slowest (the live
+    test, which starts a WindowServer) 0.42 s.
 
 ## 8. Workstream C: services
 
