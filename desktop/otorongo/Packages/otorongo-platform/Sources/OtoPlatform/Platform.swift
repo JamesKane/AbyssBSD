@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import COtoPlatform
+internal import COtoPlatform
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -25,8 +25,10 @@ public enum Platform {
 
     /// A pipe that receives one byte, the signal number, each time one of
     /// `signals` arrives, so a run loop can watch for signals as for any
-    /// other descriptor. One per process; a second call replaces the first.
-    /// Returns the read end.
+    /// other descriptor. Returns the read end, which belongs to the process:
+    /// never close it. There is one pipe per process: a later call adds its
+    /// signals to it and returns the same descriptor. On failure nothing is
+    /// changed.
     public static func signalPipe(_ signals: [Int32]) throws(SystemError) -> Int32 {
         let fd = signals.withUnsafeBufferPointer { oto_signal_pipe($0.baseAddress, Int32($0.count)) }
         guard fd >= 0 else { throw SystemError.last("signal pipe") }

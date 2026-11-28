@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-import COtoPlatform
+internal import COtoPlatform
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -45,28 +45,65 @@ public enum UnixSocket {
 
     /// Receive up to `capacity` bytes and up to `maxDescriptors` descriptors.
     ///
-    /// Reads one byte more than `capacity`, so a record larger than
-    /// `capacity` is reported `truncated` on every system. FreeBSD 15.1 does
-    /// not set MSG_TRUNC on `SOCK_SEQPACKET` and hands the rest of an
-    /// oversized record to the next call, so the flag alone cannot be trusted.
-    /// After a truncated receive, the connection's framing is gone: close it.
+    /// For records (`SOCK_SEQPACKET`, the default `detectOversize`), reads one
+    /// byte more than `capacity`, so a record larger than `capacity` is
+    /// reported `truncated` on every system. FreeBSD 15.1 does not set
+    /// MSG_TRUNC on `SOCK_SEQPACKET` and hands the rest of an oversized record
+    /// to the next call, so the flag alone cannot be trusted. After a
+    /// truncated receive, the connection's framing is gone: close it.
+    ///
+    /// On a stream, pass `detectOversize: false`: the extra byte would be
+    /// taken from whatever follows. `truncated` then means only that control
+    /// data (descriptors) was cut short.
     public static func receive(_ socket: Int32, capacity: Int,
-                               maxDescriptors max: Int = UnixSocket.maxDescriptors) throws(SystemError) -> Received {
+                               maxDescriptors max: Int = UnixSocket.maxDescriptors,
+                               detectOversize: Bool = true) throws(SystemError) -> Received {
         guard capacity > 0, (0...maxDescriptors).contains(max) else {
             throw SystemError("recvmsg", errno: EINVAL)
         }
-        var buf = [UInt8](repeating: 0, count: capacity + 1)
+        let room = detectOversize ? capacity + 1 : capacity
         var fds = [Int32](repeating: -1, count: maxDescriptors)
-        var nfds: Int32 = 0, truncated: Int32 = 0
-        let n = buf.withUnsafeMutableBytes { b in
-            fds.withUnsafeMutableBufferPointer { f in
-                oto_recvmsg_fds(socket, b.baseAddress, b.count, f.baseAddress, Int32(max), &nfds, &truncated)
+        var nfds: Int32 = 0, truncated: Int32 = 0, n = 0
+        // Received straight into the array's storage: no zero fill, no copy.
+        let bytes = [UInt8](unsafeUninitializedCapacity: room) { b, count in
+            n = fds.withUnsafeMutableBufferPointer { f in
+                oto_recvmsg_fds(socket, b.baseAddress, room, f.baseAddress, Int32(max), &nfds, &truncated)
             }
+            count = Swift.min(Swift.max(n, 0), capacity)
         }
         guard n >= 0 else { throw SystemError.last("recvmsg") }
-        let got = Int(n)
-        return Received(bytes: Array(buf[0..<min(got, capacity)]), descriptors: Array(fds[0..<Int(nfds)]),
-                        truncated: truncated != 0 || got > capacity)
+        return Received(bytes: bytes, descriptors: Array(fds[0..<Int(nfds)]),
+                        truncated: truncated != 0 || n > capacity)
+    }
+
+    /// Read exactly `count` bytes from a stream, resuming short reads.
+    /// Throws `EPIPE` when the peer hangs up first.
+    public static func readExactly(_ fd: Int32, _ count: Int) throws(SystemError) -> [UInt8] {
+        var failure: SystemError?
+        let bytes = [UInt8](unsafeUninitializedCapacity: count) { b, initialized in
+            var off = 0
+            while off < count {
+                let n = read(fd, b.baseAddress! + off, count - off)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    failure = .last("read")
+                    break
+                }
+                if n == 0 { failure = SystemError("read", errno: EPIPE); break }
+                off += n
+            }
+            initialized = off
+        }
+        if let failure { throw failure }
+        return bytes
+    }
+
+    /// Accept a connection on a listening socket, close-on-exec from birth
+    /// (accept4), resuming EINTR.
+    public static func accept(_ listener: Int32) throws(SystemError) -> OwnedFD {
+        let c = oto_accept_cloexec(listener)
+        guard c >= 0 else { throw SystemError.last("accept") }
+        return OwnedFD(c)
     }
 
     /// Write every byte, resuming short writes.

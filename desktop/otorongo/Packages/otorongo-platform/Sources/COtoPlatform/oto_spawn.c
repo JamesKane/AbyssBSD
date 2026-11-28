@@ -7,10 +7,16 @@
  * process may call only async-signal-safe functions until it execs. Another
  * thread may have held the allocator's lock, or stdio's, at the instant of
  * the fork, and the child inherits that lock held by a thread that does not
- * exist in it. So each child below calls only: _Fork, setsid, dup2, close,
- * chdir, ioctl, execve, _exit, and the raw sigaction/sigprocmask system
- * calls (child_default_signals explains why not libc's wrappers). argv, envp and the
- * absolute path are built by the Swift caller before the fork.
+ * exist in it. So each child below calls only: _Fork, setsid, dup2, fcntl,
+ * close, chdir, ioctl, execve, _exit, and the raw sigaction, sigprocmask and
+ * close_range system calls (child_default_signals explains why not libc's
+ * wrappers). argv, envp and the absolute path are built by the Swift caller
+ * before the fork.
+ *
+ * Every child closes every descriptor above 2 before it execs
+ * (child_close_from). Otorongo's own descriptors are made close-on-exec in
+ * the call that creates them (pipe2, accept4, MSG_CMSG_CLOEXEC, O_CLOEXEC),
+ * but a library in the same process may not be so careful.
  *
  * Children are made with _Fork (POSIX.1-2024), not fork. fork runs atfork
  * handlers, and POSIX.1-2024 no longer lists fork as async-signal-safe;
@@ -30,7 +36,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
@@ -93,41 +101,86 @@ static void child_default_signals(void) {
 #endif
 }
 
+/*
+ * Close every descriptor from `low` up, in a child, by raw system call:
+ * close_range(2) on FreeBSD 13+ and Linux 5.9+. On a kernel without it,
+ * close them one by one (close is async-signal-safe).
+ */
+#if defined(__linux__) && !defined(SYS_close_range)
+#define SYS_close_range 436     /* the same number on every Linux architecture */
+#endif
+
+static void child_close_from(int low) {
+    if (syscall(SYS_close_range, (unsigned int)low, ~0U, 0) == 0) return;
+    for (int fd = low; fd < 4096; fd++) (void)close(fd);
+}
+
 /* ------------------------------------------------------------ signal pipe */
 
-static int g_sig_pipe[2] = { -1, -1 };
+/* The write end is read by the handler, so it is a sig_atomic_t. It is set
+ * before any handler that reads it is installed, and never changes after. */
+static volatile sig_atomic_t g_sig_write = -1;
+static int g_sig_read = -1;
+static pthread_mutex_t g_sig_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void oto_signal_handler(int sig) {
     int saved = errno;
     unsigned char b = (unsigned char)sig;
     ssize_t n;
     do {
-        n = write(g_sig_pipe[1], &b, 1);
+        n = write((int)g_sig_write, &b, 1);
     } while (n < 0 && errno == EINTR);
     (void)n;
     errno = saved;
 }
 
 int oto_signal_pipe(const int *sigs, int count) {
-    if (sigs == NULL || count <= 0) { errno = EINVAL; return -1; }
-    if (g_sig_pipe[0] >= 0) {
-        close(g_sig_pipe[0]);
-        close(g_sig_pipe[1]);
-        g_sig_pipe[0] = g_sig_pipe[1] = -1;
+    enum { MAX_SIGNALS = 64 };
+    if (sigs == NULL || count <= 0 || count > MAX_SIGNALS) { errno = EINVAL; return -1; }
+    pthread_mutex_lock(&g_sig_lock);
+    int made = 0;
+    if (g_sig_read < 0) {
+        int p[2];
+        if (pipe2(p, O_CLOEXEC) != 0) { pthread_mutex_unlock(&g_sig_lock); return -1; }
+        /* Drop a signal rather than block inside a handler if the reader is far behind. */
+        int fl = fcntl(p[1], F_GETFL);
+        if (fl < 0 || fcntl(p[1], F_SETFL, fl | O_NONBLOCK) != 0) {
+            int e = errno;
+            close(p[0]);
+            close(p[1]);
+            pthread_mutex_unlock(&g_sig_lock);
+            errno = e;
+            return -1;
+        }
+        g_sig_read = p[0];
+        g_sig_write = p[1];
+        made = 1;
     }
-    if (pipe(g_sig_pipe) != 0) return -1;
-    for (int i = 0; i < 2; i++) (void)fcntl(g_sig_pipe[i], F_SETFD, FD_CLOEXEC);
-    /* Drop a signal rather than block inside a handler if the reader is far behind. */
-    (void)fcntl(g_sig_pipe[1], F_SETFL, O_NONBLOCK);
+    struct sigaction old[MAX_SIGNALS];
     for (int i = 0; i < count; i++) {
         struct sigaction sa;
         memset(&sa, 0, sizeof sa);
         sigemptyset(&sa.sa_mask);
         sa.sa_flags = SA_RESTART;
         sa.sa_handler = oto_signal_handler;
-        if (sigaction(sigs[i], &sa, NULL) != 0) return -1;
+        if (sigaction(sigs[i], &sa, &old[i]) != 0) {
+            /* Put back what this call changed, and leave nothing half made. */
+            int e = errno;
+            for (int j = i - 1; j >= 0; j--) (void)sigaction(sigs[j], &old[j], NULL);
+            if (made) {
+                close(g_sig_read);
+                close((int)g_sig_write);
+                g_sig_read = -1;
+                g_sig_write = -1;
+            }
+            pthread_mutex_unlock(&g_sig_lock);
+            errno = e;
+            return -1;
+        }
     }
-    return g_sig_pipe[0];
+    int fd = g_sig_read;
+    pthread_mutex_unlock(&g_sig_lock);
+    return fd;
 }
 
 /* ---------------------------------------------------------- supervised */
@@ -148,6 +201,29 @@ static int valid(const char *path, char *const argv[], char *const envp[]) {
     return 1;
 }
 
+/* Fill *out for a child just forked: FreeBSD's pdfork descriptor `pd`, or on
+ * Linux a pidfd opened now (the pid stays valid, a zombie at worst, until it
+ * is reaped). On failure the child is killed and reaped, and -1 returned. */
+static int child_handle(pid_t pid, int pd, oto_child *out) {
+#if defined(__FreeBSD__)
+    out->fd = pd;
+#else
+    (void)pd;
+    int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
+    if (pidfd < 0) {
+        int e = errno;
+        kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        errno = e;
+        return -1;
+    }
+    (void)fcntl(pidfd, F_SETFD, FD_CLOEXEC);
+    out->fd = pidfd;
+#endif
+    out->pid = (int)pid;
+    return 0;
+}
+
 int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
                     int stdout_fd, oto_child *out) {
     if (out == NULL || !valid(path, argv, envp)) { errno = EINVAL; return -1; }
@@ -166,29 +242,19 @@ int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
          * SIGTERM (found in P1.2: such a child could not be terminated). */
         child_default_signals();
         if (stdout_fd >= 0) {
-            dup2(stdout_fd, 1);
-            dup2(stdout_fd, 2);
+            /* dup2(fd, fd) leaves close-on-exec set: clear it by hand. */
+            if (stdout_fd != 1) dup2(stdout_fd, 1); else (void)fcntl(1, F_SETFD, 0);
+            if (stdout_fd != 2) dup2(stdout_fd, 2); else (void)fcntl(2, F_SETFD, 0);
         }
+        child_close_from(3);
         execve(path, argv, envp);
         _exit(127);
     }
 #if defined(__FreeBSD__)
-    out->fd = pd;
+    return child_handle(pid, pd, out);
 #else
-    /* The pid stays valid (a zombie at worst) until oto_child_reap. */
-    int pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
-    if (pidfd < 0) {
-        int e = errno;
-        kill(pid, SIGKILL);
-        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
-        errno = e;
-        return -1;
-    }
-    (void)fcntl(pidfd, F_SETFD, FD_CLOEXEC);
-    out->fd = pidfd;
+    return child_handle(pid, -1, out);
 #endif
-    out->pid = (int)pid;
-    return 0;
 }
 
 int oto_child_signal(const oto_child *c, int sig) {
@@ -253,6 +319,7 @@ int oto_spawn_detached(const char *path, char *const argv[], char *const envp[])
         if (g == 0) {
             child_default_signals();
             (void)setsid();
+            child_close_from(3);
             execve(path, argv, envp);
             _exit(127);
         }
@@ -277,8 +344,10 @@ int oto_pty_resize(int master, unsigned short rows, unsigned short cols) {
 }
 
 int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], const char *cwd,
-                  unsigned short rows, unsigned short cols, int *master_out) {
-    if (master_out == NULL || !valid(path, argv, envp)) { errno = EINVAL; return -1; }
+                  unsigned short rows, unsigned short cols, int *master_out, oto_child *out) {
+    if (master_out == NULL || out == NULL || !valid(path, argv, envp)) { errno = EINVAL; return -1; }
+    out->fd = -1;
+    out->pid = -1;
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0) return -1;
     if (grantpt(master) < 0 || unlockpt(master) < 0) { int e = errno; close(master); errno = e; return -1; }
@@ -291,10 +360,15 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
     /* Open the slave before the fork, and the child keeps this descriptor.
      * FreeBSD discards what reaches the master while nobody has the slave
      * open, so a child opening its own lost early input (ADE, P15.4a). */
-    int s = open(slave, O_RDWR | O_NOCTTY);
+    int s = open(slave, O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (s < 0) { int e = errno; close(master); errno = e; return -1; }
 
+    int pd = -1;
+#if defined(__FreeBSD__)
+    pid_t pid = pdfork(&pd, PD_CLOEXEC);
+#else
     pid_t pid = _Fork();
+#endif
     if (pid < 0) { int e = errno; close(s); close(master); errno = e; return -1; }
     if (pid == 0) {
         /* CHILD: async-signal-safe calls only. Signals back to their
@@ -303,15 +377,38 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
         child_default_signals();
         if (setsid() < 0) _exit(126);
         if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(126);
-        if (dup2(s, 0) < 0 || dup2(s, 1) < 0 || dup2(s, 2) < 0) _exit(126);
-        if (s > 2) close(s);
+        /* dup2 clears close-on-exec on the copy, but dup2(s, s) does nothing
+         * and leaves it set: a slave that is already 0, 1 or 2 is cleared by
+         * hand. */
+        for (int i = 0; i <= 2; i++) {
+            if (s == i) {
+                if (fcntl(i, F_SETFD, 0) < 0) _exit(126);
+            } else if (dup2(s, i) < 0) {
+                _exit(126);
+            }
+        }
+        child_close_from(3);
         if (cwd != NULL) (void)chdir(cwd);
         execve(path, argv, envp);
         _exit(127);
     }
     close(s);
+    if (child_handle(pid, pd, out) != 0) { int e = errno; close(master); errno = e; return -1; }
     int fl = fcntl(master, F_GETFL);
     if (fl >= 0) (void)fcntl(master, F_SETFL, fl | O_NONBLOCK);
     *master_out = master;
-    return (int)pid;
+    return 0;
+}
+
+/* ------------------------------------------------------------ posix_spawn */
+
+int oto_spawn_file_actions_closefrom(posix_spawn_file_actions_t *fa, int lowfd) {
+#if defined(__FreeBSD__) || \
+    (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34)))
+    return posix_spawn_file_actions_addclosefrom_np(fa, lowfd);
+#else
+    (void)fa;
+    (void)lowfd;
+    return ENOSYS;
+#endif
 }

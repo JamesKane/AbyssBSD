@@ -12,6 +12,7 @@
 #define _GNU_SOURCE     /* struct ucred (SO_PEERCRED); must precede every include */
 #endif
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
@@ -67,6 +68,23 @@ int oto_request_realtime(int priority) {
 #else
 #error "COtoPlatform: unsupported platform"
 #endif
+
+/* ------------------------------------------------- close-on-exec, at once */
+
+/* pipe2 and accept4 set the flag in the same system call that makes the
+ * descriptor: a fork on another thread between pipe() and fcntl() would
+ * otherwise carry it into a child. Both exist on FreeBSD and Linux. */
+int oto_pipe_cloexec(int fds[2]) {
+    return pipe2(fds, O_CLOEXEC);
+}
+
+int oto_accept_cloexec(int sock) {
+    int c;
+    do {
+        c = accept4(sock, NULL, NULL, SOCK_CLOEXEC);
+    } while (c < 0 && errno == EINTR);
+    return c;
+}
 
 /* --------------------------------------------------------------- sockets */
 

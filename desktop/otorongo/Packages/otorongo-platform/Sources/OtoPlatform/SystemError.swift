@@ -2,8 +2,6 @@
 
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 /// A failed system call: which call, and its errno.
@@ -19,8 +17,14 @@ public struct SystemError: Error, Equatable, CustomStringConvertible, Sendable {
 
     /// The current `errno`, captured now.
     public static func last(_ call: String) -> SystemError {
-        SystemError(call, errno: Glibc.errno)
+        SystemError(call, errno: currentErrno())
     }
 
-    public var description: String { "\(call): \(String(cString: strerror(errno)))" }
+    /// The text for an errno value.
+    public static func text(_ errno: Int32) -> String { String(cString: strerror(errno)) }
+
+    public var description: String { "\(call): \(SystemError.text(errno))" }
 }
+
+// `errno` is shadowed by the property inside SystemError.
+private func currentErrno() -> Int32 { errno }

@@ -9,49 +9,59 @@
 //    here (the absolute path, argv, envp) and hand it to COtoPlatform, whose
 //    children call only async-signal-safe functions.
 //
+// Every child starts with every signal at its default and none blocked, and
+// with no descriptors but 0, 1 and 2: an ignored or blocked signal survives
+// exec (found in P1.2: a child that could not be terminated), and so does a
+// descriptor some library opened without close-on-exec.
+//
 // Imported from ADE's de/spawn (e329b0c2^, BACKLOG S.2 and S.3). Changes:
 // detached spawning moved into C; supervised children (from ADE's cproc)
 // and pseudo-terminal spawning (from ADE's cplatform) added here, so that
 // all six of ADE's fork paths are now these four.
 
-import COtoPlatform
+internal import COtoPlatform
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 @_spi(Otorongo)
 public enum Spawn {
-    /// Turn a command into an absolute executable path: used as-is when it
-    /// contains a slash, otherwise searched along `path` (default `$PATH`).
-    /// nil when nothing executable is found. Called in the parent, so a child
-    /// never searches (and never needs `execvpe`, which FreeBSD lacks).
+    /// Turn a command into an absolute executable path: a command with a
+    /// slash names a file (relative to the current directory unless it
+    /// starts with one), otherwise it is searched along `path` (default
+    /// `$PATH`). nil when nothing executable is found. Called in the parent,
+    /// so a child never searches (and never needs `execvpe`, which FreeBSD
+    /// lacks).
     public static func resolveExecutable(_ command: String, path: String? = nil) -> String? {
         guard !command.isEmpty else { return nil }
-        if command.contains("/") { return isExecutableFile(command) ? command : nil }
+        if command.contains("/") { return isExecutableFile(command) ? absolute(command) : nil }
         let search = path ?? getenv("PATH").map { String(cString: $0) } ?? "/usr/bin:/bin"
         for dir in search.split(separator: ":", omittingEmptySubsequences: true) {
             let candidate = dir.hasSuffix("/") ? "\(dir)\(command)" : "\(dir)/\(command)"
-            if isExecutableFile(candidate) { return candidate }
+            if isExecutableFile(candidate) { return absolute(candidate) }
         }
         return nil
     }
 
     /// The pieces a C spawner needs, built before any fork.
-    private struct Prepared {
+    private struct Prepared: ~Copyable {
         let path: CStringArray     // one element: the absolute path
         let argv: CStringArray
         let envp: CStringArray
     }
 
-    private static func prepare(_ argv: [String], environment: [String: String]) -> Prepared? {
-        guard let first = argv.first, let exe = resolveExecutable(first) else { return nil }
-        return Prepared(path: CStringArray([exe]), argv: CStringArray(argv),
-                        envp: CStringArray(environmentBlock(adding: environment)))
+    private static func prepare(_ argv: [String], environment: [String: String]) throws(SystemError) -> Prepared {
+        guard let first = argv.first, let exe = resolveExecutable(first) else {
+            throw SystemError("spawn \(argv.first ?? "")", errno: ENOENT)
+        }
+        guard let path = CStringArray([exe]), let args = CStringArray(argv),
+              let env = CStringArray(environmentBlock(adding: environment)) else {
+            throw SystemError("spawn \(first): a NUL in an argument or the environment", errno: EINVAL)
+        }
+        return Prepared(path: path, argv: args, envp: env)
     }
 
-    private static func withPrepared<R>(_ p: Prepared,
+    private static func withPrepared<R>(_ p: borrowing Prepared,
                                         _ body: (UnsafeMutablePointer<CChar>, UnsafePointer<UnsafeMutablePointer<CChar>?>,
                                                  UnsafePointer<UnsafeMutablePointer<CChar>?>) -> R) -> R {
         p.path.withPointer { path in
@@ -65,49 +75,60 @@ public enum Spawn {
 
     /// Run `argv` detached: in a new session, reparented to init, never ours
     /// to reap. (A compositor that collected a zombie every time someone
-    /// pressed a volume key would leak slowly.) Returns false when the
-    /// program cannot be found or the fork fails. An exec that fails in the
+    /// pressed a volume key would leak slowly.) Throws when the program
+    /// cannot be found (ENOENT) or the fork fails. An exec that fails in the
     /// grandchild exits 127, unseen. `environment` is added to ours.
-    @discardableResult
-    public static func detached(_ argv: [String], environment: [String: String] = [:]) -> Bool {
-        guard let p = prepare(argv, environment: environment) else { return false }
-        return withPrepared(p) { path, a, e in oto_spawn_detached(path, a, e) == 0 }
+    public static func detached(_ argv: [String], environment: [String: String] = [:]) throws(SystemError) {
+        let p = try prepare(argv, environment: environment)
+        let rc = withPrepared(p) { path, a, e in oto_spawn_detached(path, a, e) }
+        guard rc == 0 else { throw SystemError.last("spawn \(argv[0])") }
     }
 
     // MARK: - Supervised
 
     /// A child whose exit is a readable descriptor, for a run loop to watch.
     /// FreeBSD: a pdfork process descriptor. Linux: a pidfd.
-    /// It must be reaped with `reap()`; until then it is a zombie at worst.
-    public final class Child {
-        private var c: oto_child
-
-        fileprivate init(_ c: oto_child) { self.c = c }
-
+    ///
+    /// Noncopyable: there is one handle, and `reap()` consumes it. A handle
+    /// dropped without reaping kills a running child and leaves no zombie.
+    public struct Child: ~Copyable {
         /// Poll this for `exitEvents` (or any of POLLIN|POLLHUP|POLLERR).
-        public var descriptor: Int32 { c.fd }
-        public var pid: Int32 { c.pid }
+        /// Never close it: it belongs to the handle.
+        public let descriptor: Int32
+        public let pid: Int32
+
+        fileprivate init(_ c: oto_child) {
+            descriptor = c.fd
+            pid = c.pid
+        }
+
+        private var handle: oto_child { oto_child(fd: descriptor, pid: pid) }
+
         /// The poll(2) event this platform raises on exit.
         public static var exitEvents: Int16 { Int16(oto_child_exit_events()) }
 
         public func signal(_ sig: Int32) throws(SystemError) {
-            var copy = c
-            guard oto_child_signal(&copy, sig) == 0 else { throw SystemError.last("signal") }
+            var c = handle
+            guard oto_child_signal(&c, sig) == 0 else { throw SystemError.last("signal") }
         }
 
         /// Wait for the child to exit, then release the handle. Returns the
         /// raw `waitpid` status. Blocks while the child runs, so signal it
-        /// first to stop it. Safe to call twice (returns 0).
+        /// first to stop it.
         @discardableResult
-        public func reap() throws(SystemError) -> Int32 {
-            var status: Int32 = 0
-            guard oto_child_reap(&c, &status) == 0 else { throw SystemError.last("waitpid") }
+        public consuming func reap() throws(SystemError) -> Int32 {
+            var c = handle, status: Int32 = 0
+            let rc = oto_child_reap(&c, &status)
+            let e = errno
+            discard self            // reaped or not, the descriptor is closed
+            guard rc == 0 else { throw SystemError("waitpid", errno: e) }
             return status
         }
 
         deinit {
             // Never leave a zombie or a descriptor behind; a child still
             // running is killed.
+            var c = handle
             oto_child_release(&c)
         }
     }
@@ -116,9 +137,7 @@ public enum Spawn {
     /// child's stdout and stderr go there.
     public static func supervised(_ argv: [String], environment: [String: String] = [:],
                                   output: Int32? = nil) throws(SystemError) -> Child {
-        guard let p = prepare(argv, environment: environment) else {
-            throw SystemError("spawn \(argv.first ?? "")", errno: ENOENT)
-        }
+        let p = try prepare(argv, environment: environment)
         var c = oto_child(fd: -1, pid: -1)
         let rc = withPrepared(p) { path, a, e in oto_child_spawn(path, a, e, output ?? -1, &c) }
         guard rc == 0 else { throw SystemError.last("spawn") }
@@ -128,28 +147,40 @@ public enum Spawn {
     // MARK: - On a pseudo-terminal
 
     /// A program on a new pseudo-terminal: what Terminal runs a shell on.
-    public struct TerminalProcess: Sendable {
-        public let pid: Int32
-        /// Close-on-exec and non-blocking; the caller's to close.
-        public let master: Int32
+    /// Both parts are owned: `master` is closed when the value goes, and the
+    /// program is a supervised `Child` (reap it with `child.reap()`).
+    public struct TerminalProcess: ~Copyable {
+        /// Close-on-exec and non-blocking.
+        public let master: OwnedFD
+        public let child: Child
+        public var pid: Int32 { child.pid }
+
+        /// Wait for the program to exit, then close the master. Returns the
+        /// raw `waitpid` status. Read the master to its end first: a program
+        /// blocked writing to a full terminal never exits.
+        @discardableResult
+        public consuming func reap() throws(SystemError) -> Int32 {
+            try child.reap()
+        }
     }
 
     public static func onTerminal(_ argv: [String], environment: [String: String] = [:],
                                   directory: String? = nil, rows: UInt16 = 24,
                                   columns: UInt16 = 80) throws(SystemError) -> TerminalProcess {
-        guard let p = prepare(argv, environment: environment) else {
-            throw SystemError("spawn \(argv.first ?? "")", errno: ENOENT)
-        }
-        let cwd = directory.map { CStringArray([$0]) }
+        let p = try prepare(argv, environment: environment)
         var master: Int32 = -1
-        let pid = withPrepared(p) { path, a, e in
-            if let cwd {
-                return cwd.withPointer { d in oto_pty_spawn(path, a, e, d[0], rows, columns, &master) }
+        var c = oto_child(fd: -1, pid: -1)
+        let rc: Int32
+        if let directory {
+            guard let cwd = CStringArray([directory]) else { throw SystemError("pty spawn", errno: EINVAL) }
+            rc = withPrepared(p) { path, a, e in
+                cwd.withPointer { d in oto_pty_spawn(path, a, e, d[0], rows, columns, &master, &c) }
             }
-            return oto_pty_spawn(path, a, e, nil, rows, columns, &master)
+        } else {
+            rc = withPrepared(p) { path, a, e in oto_pty_spawn(path, a, e, nil, rows, columns, &master, &c) }
         }
-        guard pid > 0 else { throw SystemError.last("pty spawn") }
-        return TerminalProcess(pid: pid, master: master)
+        guard rc == 0 else { throw SystemError.last("pty spawn") }
+        return TerminalProcess(master: OwnedFD(master), child: Child(c))
     }
 
     /// Tell a terminal its new size; the kernel sends SIGWINCH.
@@ -169,14 +200,33 @@ public enum Spawn {
         case inherit
     }
 
+    /// Why `run` has no exit status to report.
+    public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
+        /// The command was not found (the shell's 127).
+        case notFound(String)
+        /// It could not be started: a pipe, the spawn itself, a bad argument.
+        case notStarted(SystemError)
+        /// It ran, but its status could not be collected (`waitpid` failed:
+        /// SIGCHLD ignored, or another reaper took it). Its output is kept.
+        case statusLost(SystemError)
+
+        public var description: String {
+            switch self {
+            case .notFound(let c): "\(c): not found"
+            case .notStarted(let e): e.description
+            case .statusLost(let e): e.description
+            }
+        }
+    }
+
     /// What a finished program left behind.
     public struct Result: Sendable {
-        /// The raw `waitpid` status, or nil when it never ran.
+        /// The raw `waitpid` status, or nil when there is none (`failure`).
         public let rawStatus: Int32?
         public let stdout: [UInt8]
         public let stderr: [UInt8]
-        /// Why it never ran, when it did not.
-        public let failure: String?
+        /// Why there is no status, when there is none.
+        public let failure: Failure?
 
         /// Its exit code, if it exited rather than being killed.
         public var exitCode: Int32? {
@@ -189,12 +239,12 @@ public enum Spawn {
             return s & 0x7f
         }
         /// One number, the shell's convention: the exit code, 128 + a
-        /// signal, 127 when the program was not found, -1 when it could not
-        /// be started at all.
+        /// signal, 127 when the program was not found, -1 otherwise.
         public var code: Int32 {
             if let e = exitCode { return e }
             if let g = signal { return 128 + g }
-            return failure?.hasSuffix(": not found") == true ? 127 : -1
+            if case .notFound = failure { return 127 }
+            return -1
         }
         public var succeeded: Bool { exitCode == 0 }
         public var stdoutText: String { String(decoding: stdout, as: UTF8.self) }
@@ -206,9 +256,10 @@ public enum Spawn {
     /// - stdin is `input` when given, `/dev/null` otherwise — a program that
     ///   decides to ask a question must not hang its caller on a terminal
     ///   nobody is looking at;
-    /// - input, stdout and stderr are serviced by **one `poll` loop**, so a
-    ///   child that fills one pipe while its parent waits on another cannot
-    ///   deadlock them both (`fathom` read stdout to the end before stderr);
+    /// - input, stdout and stderr are serviced by **one `poll` loop**, and
+    ///   the input is written without blocking, so a child that fills one
+    ///   pipe while its parent waits on another cannot deadlock them both
+    ///   (`fathom` read stdout to the end before stderr);
     /// - the first `limit` bytes of each stream are kept and **the rest is
     ///   read and dropped**, so a chatty program runs to its real end rather
     ///   than dying of SIGPIPE with a misleading status (the installer closed
@@ -219,26 +270,32 @@ public enum Spawn {
                            stderr errors: ErrorOutput = .capture,
                            environment: [String: String] = [:],
                            limit: Int = 1 << 20) -> Result {
-        func never(_ why: String) -> Result {
+        func never(_ why: Failure) -> Result {
             Result(rawStatus: nil, stdout: [], stderr: [], failure: why)
         }
-        guard let first = argv.first else { return never("empty command") }
-        guard let exe = resolveExecutable(first) else { return never("\(first): not found") }
+        guard let first = argv.first else { return never(.notStarted(SystemError("spawn", errno: EINVAL))) }
+        guard let exe = resolveExecutable(first) else { return never(.notFound(first)) }
+        guard let args = CStringArray(argv), let env = CStringArray(environmentBlock(adding: environment)) else {
+            return never(.notStarted(SystemError("spawn \(first)", errno: EINVAL)))
+        }
 
+        // Close-on-exec from birth, so they leak into nothing else we start
+        // meanwhile; dup2 clears the flag on the child's copies.
         var outP: [Int32] = [-1, -1], errP: [Int32] = [-1, -1], inP: [Int32] = [-1, -1]
         func closeAll() { for fd in outP + errP + inP where fd >= 0 { close(fd) } }
-        guard pipe(&outP) == 0 else { return never("pipe: \(errnoText())") }
-        if errors == .capture, pipe(&errP) != 0 { closeAll(); return never("pipe: \(errnoText())") }
-        if input != nil, pipe(&inP) != 0 { closeAll(); return never("pipe: \(errnoText())") }
-        // Our ends must not leak into the child (or into anything else we
-        // start meanwhile); dup2 clears the flag on the child's copies.
-        for fd in outP + errP + inP where fd >= 0 { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+        guard oto_pipe_cloexec(&outP) == 0 else { return never(.notStarted(.last("pipe"))) }
+        if errors == .capture, oto_pipe_cloexec(&errP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
+        if input != nil, oto_pipe_cloexec(&inP) != 0 { closeAll(); return never(.notStarted(.last("pipe"))) }
+        // Our end of stdin is non-blocking: a write may only take what fits.
+        if inP[1] >= 0 { _ = fcntl(inP[1], F_SETFL, fcntl(inP[1], F_GETFL) | O_NONBLOCK) }
 
         // A struct on Linux, a pointer on FreeBSD.
         #if os(Linux)
         var fa = posix_spawn_file_actions_t()
+        var attr = posix_spawnattr_t()
         #else
         var fa: posix_spawn_file_actions_t? = nil
+        var attr: posix_spawnattr_t? = nil
         #endif
         posix_spawn_file_actions_init(&fa)
         defer { posix_spawn_file_actions_destroy(&fa) }
@@ -253,34 +310,65 @@ public enum Spawn {
         case .merge:   posix_spawn_file_actions_adddup2(&fa, outP[1], 2)
         case .inherit: break
         }
+        // Best effort: where the action is missing, our own descriptors are
+        // close-on-exec anyway.
+        _ = oto_spawn_file_actions_closefrom(&fa, 3)
+
+        // Every signal at its default and none blocked, whatever the calling
+        // thread has: the C spawners' child_default_signals, for posix_spawn.
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        var none = sigset_t(), all = sigset_t()
+        sigemptyset(&none)
+        sigfillset(&all)
+        sigdelset(&all, SIGKILL)
+        sigdelset(&all, SIGSTOP)
+        posix_spawnattr_setsigmask(&attr, &none)
+        posix_spawnattr_setsigdefault(&attr, &all)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
 
         var pid: pid_t = 0
         // posix_spawn's argv is `char *const []`; the strings are ours and it
         // does not write them, so the const-ness is only in the spelling.
-        let args = CStringArray(argv), env = CStringArray(environmentBlock(adding: environment))
         let rc = args.withPointer { a in
             env.withPointer { e in
-                posix_spawn(&pid, exe, &fa, nil, a, e)
+                posix_spawn(&pid, exe, &fa, &attr, a, e)
             }
         }
         // The child's ends are the child's now.
         for fd in [outP[1], errP[1], inP[0]] where fd >= 0 { close(fd) }
         guard rc == 0 else {
             for fd in [outP[0], errP[0], inP[1]] where fd >= 0 { close(fd) }
-            return never("\(exe): \(String(cString: strerror(rc)))")
+            return never(.notStarted(SystemError(exe, errno: rc)))
         }
 
         var out: [UInt8] = [], err: [UInt8] = []
         pump(read: outP[0], errP[0], into: &out, &err, limit: limit,
              write: inP[1], input: input ?? [])
 
+        switch waitForExit(pid) {
+        case .success(let status):
+            return Result(rawStatus: status, stdout: out, stderr: err, failure: nil)
+        case .failure(let e):
+            return Result(rawStatus: nil, stdout: out, stderr: err, failure: .statusLost(e))
+        }
+    }
+
+    /// `waitpid` for `pid`, resuming EINTR: its raw status, or why not.
+    static func waitForExit(_ pid: pid_t) -> Swift.Result<Int32, SystemError> {
         var status: Int32 = 0
-        while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
-        return Result(rawStatus: status, stdout: out, stderr: err, failure: nil)
+        while waitpid(pid, &status, 0) < 0 {
+            if errno != EINTR { return .failure(.last("waitpid")) }
+        }
+        return .success(status)
     }
 
     /// The loop: write `input`, read both streams, until both are at EOF.
-    /// Every descriptor passed in is closed by the time it returns.
+    /// Every descriptor passed in is closed by the time it returns. `inFd`
+    /// must be non-blocking: after POLLOUT a pipe promises room for
+    /// PIPE_BUF bytes, not for a whole chunk, and a blocking write that
+    /// waits for the rest while the child waits for us to read is a
+    /// deadlock.
     private static func pump(read outFd: Int32, _ errFd: Int32,
                              into out: inout [UInt8], _ err: inout [UInt8], limit: Int,
                              write inFd: Int32, input: [UInt8]) {
@@ -307,15 +395,26 @@ public enum Spawn {
             pthread_sigmask(SIG_SETMASK, &old, nil)
         }
 
-        var chunk = [UInt8](repeating: 0, count: 16384)
+        let chunkSize = 16384
         func drain(_ fd: inout Int32, into buf: inout [UInt8]) {
-            let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-            if n > 0 {
-                let keep = min(n, max(0, limit - buf.count))
-                if keep > 0 { buf.append(contentsOf: chunk[0..<keep]) }
-            } else if n == 0 || (errno != EINTR && errno != EAGAIN) {
-                close(fd); fd = -1
+            let room = max(0, limit - buf.count)
+            if room == 0 {
+                // Past the limit: read and drop, into a scratch buffer.
+                let n = withUnsafeTemporaryAllocation(of: UInt8.self, capacity: chunkSize) {
+                    read(fd, $0.baseAddress, $0.count)
+                }
+                if n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) { close(fd); fd = -1 }
+                return
             }
+            // Read straight into the array's spare capacity: no zero fill,
+            // no copy.
+            let want = min(chunkSize, room)
+            var n = 0
+            buf.append(contentsOf: [UInt8](unsafeUninitializedCapacity: want) { b, count in
+                n = read(fd, b.baseAddress, want)
+                count = max(n, 0)
+            })
+            if n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) { close(fd); fd = -1 }
         }
 
         while outFd >= 0 || errFd >= 0 {
@@ -330,10 +429,10 @@ public enum Spawn {
                 else if p.fd == errFd { drain(&errFd, into: &err) }
                 else if p.fd == inFd {
                     let n = input.withUnsafeBytes {
-                        write(inFd, $0.baseAddress! + written, min(input.count - written, 16384))
+                        write(inFd, $0.baseAddress! + written, min(input.count - written, chunkSize))
                     }
                     if n > 0 { written += n }
-                    if n < 0 && errno == EINTR { continue }
+                    if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
                     if n <= 0 || written >= input.count { close(inFd); inFd = -1 }
                 }
             }
@@ -341,21 +440,30 @@ public enum Spawn {
         for fd in [outFd, errFd, inFd] where fd >= 0 { close(fd) }
     }
 
-    /// `environ` as `KEY=VALUE` strings, with `extra` added or overriding.
-    public static func environmentBlock(adding extra: [String: String] = [:]) -> [String] {
-        var out: [String] = []
+    /// `environ` as `KEY=VALUE` byte strings, with `extra` added or
+    /// overriding. Bytes, not `String`: a variable that is not UTF-8 is
+    /// passed on unchanged rather than with U+FFFD in it.
+    public static func environmentBlock(adding extra: [String: String] = [:]) -> [[UInt8]] {
+        let overridden = Set(extra.keys.map { Array($0.utf8) })
+        var out: [[UInt8]] = []
         var i = 0
         while let entry = environ[i] {
-            let s = String(cString: entry)
-            let key = String(s.prefix(while: { $0 != "=" }))
-            if extra[key] == nil { out.append(s) }
+            let bytes = Array(UnsafeRawBufferPointer(start: entry, count: strlen(entry)))
+            let key = bytes.prefix { $0 != UInt8(ascii: "=") }
+            if !overridden.contains(Array(key)) { out.append(bytes) }
             i += 1
         }
-        for k in extra.keys.sorted() { out.append("\(k)=\(extra[k]!)") }
+        for k in extra.keys.sorted() { out.append(Array("\(k)=\(extra[k]!)".utf8)) }
         return out
     }
 
-    private static func errnoText() -> String { String(cString: strerror(errno)) }
+    private static func absolute(_ p: String) -> String? {
+        if p.hasPrefix("/") { return p }
+        guard let cwd = getcwd(nil, 0) else { return nil }
+        defer { free(cwd) }
+        let dir = String(cString: cwd)
+        return dir.hasSuffix("/") ? dir + p : dir + "/" + p
+    }
 
     private static func isExecutableFile(_ p: String) -> Bool {
         var st = stat()
