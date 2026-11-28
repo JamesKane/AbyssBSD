@@ -360,6 +360,19 @@ did, cut to the frames needed to prove the claim.
   placement, hit-testing and resizing.
 - Tests: frame textures for a set of sizes and states match goldens drawn
   through `Appearance` directly.
+- **Rendering done 2026-11-28** (`WindowServerCore/Art`): `FrameArt`
+  draws the title bar from `window.titlebar`, `gadget.close`/`.minimize`/
+  `.zoom` and `window.title` (the scene recipes' order) at the output scale,
+  and the grip from `window.grip`. `FrameMetrics` holds the geometry, the
+  hit regions and the frame ↔ surface conversions, and `ArtSlot` is the
+  per-window cache with its `renders` witness. Tests compare the art with
+  the same parts drawn by hand, check METRICS.md's rows, and check that
+  scale 2 doubles. **Waits for the compositor**: the texture upload,
+  decoration negotiation, hit-testing on real pointers and the button
+  actions. **Gap:** the Aqua `gadget.*` lists don't draw `hover` or
+  `pressed` (no symbols ×, −, +; no darkened pressed light). `FrameArt`
+  passes those states, so the art follows when the lists do; drawing them
+  needs a no-reference part record (REFERENCE-SCREENS §5).
 
 ### P2.10 Window shadows
 
@@ -371,6 +384,15 @@ did, cut to the frames needed to prove the claim.
   the others none.
 - Tests: the nine-slice reassembles to the same pixels as a direct blur at
   three sizes.
+- **Rendering done 2026-11-28** (`ShadowArt`): the active shadow is a
+  Gaussian of σ 6.1 px moved 7.8 px down at 78 % black, clipped above the
+  window's top; it reproduces METRICS.md's four figures within 6 levels
+  (`#9f` beside, `#51` under, near white at 14 and 23 px). Nine-slices per
+  (kind, scale) reassemble to the direct blur within 1 level at five
+  sizes, scale 2 included. **Unverified:** the inactive shadow (σ 4.5,
+  5 px down, 50 %) and the menu shadow (σ 2, 1 px right and 2 px down,
+  48 %) have no measurement yet and wait for P2.12's references. **Waits
+  for the compositor:** drawing the nine pieces under each window.
 
 ### P2.11 Pointer
 
@@ -379,6 +401,16 @@ did, cut to the frames needed to prove the claim.
   surface under the pointer. They are unverified parts (no gallery
   reference shows a pointer large enough): REFERENCE-SCREENS §5 route,
   recorded as such.
+- **Rendering done 2026-11-28** (`PointerArt`): twelve shapes by
+  cursor-shape name (`default`, `text`, `pointer`, `wait`, `progress`,
+  `move`, `crosshair`, `not-allowed` and the four resize arrows) from the
+  theme's `cursor.*` lists, 24 points square at the output scale, with
+  hotspots in device pixels. **Gap:** Appearance parses each list's
+  hotspot but doesn't expose it to other packages, so `PointerArt` carries
+  a table, and a test checks it against `icons/cursors.dl`. An
+  `Appearance.hotspot(of:size:)` SPI would remove the copy. **Waits for
+  the compositor:** `cursor-shape`, client cursors and the `wlr_cursor`
+  image.
 
 ### P2.12 Capture and live reference checks
 
