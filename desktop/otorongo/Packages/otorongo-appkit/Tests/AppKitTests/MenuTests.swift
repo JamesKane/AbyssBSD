@@ -312,6 +312,12 @@ func sampleMenu(_ t: MenuTarget) -> NSMenu {
     }
 
     @Test func theMainMenuIsDescribedValidatedActivatedAndPushed() throws {
+        // A private runtime directory: the host may set no XDG_RUNTIME_DIR
+        // (FreeBSD's jail doesn't), and services fall back to it.
+        var template = Array("/tmp/oto-mw-XXXXXX".utf8CString)
+        let dir = try #require(template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }.map { String(cString: $0) })
+        setenv("OTO_RUNTIME_DIR", dir, 1)
+        defer { unsetenv("OTO_RUNTIME_DIR"); try? FileManager.default.removeItem(atPath: dir) }
         _ = freshApp()
         defer { NSApp.mainMenu = nil }
         let t = MenuTarget()
