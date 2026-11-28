@@ -75,13 +75,23 @@ private func list(_ body: String, defs: String = "", options: SVGImport.Options 
         #expect(r.contains(" round"))
     }
 
-    @Test func theAquaPassWrapsTheBody() throws {
+    @Test func theAquaPassWrapsTheBodyInOneLayer() throws {
         let l = try list("<rect width=\"48\" height=\"48\" fill=\"#00f\"/><circle cx=\"24\" cy=\"24\" r=\"4\" fill=\"#fff\"/>",
                          options: .init(aqua: true))
         let lines = l.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        #expect(lines[1].hasPrefix("path ") && lines[2].hasPrefix("and path "), "the silhouette, as one shape")
-        #expect(lines[3].hasPrefix("shadow rgba(0, 0, 0,"))
-        #expect(lines.contains("clip") && lines.contains("push") && lines.contains("pop"))
-        #expect(l.contains("fill radial w*0.5"))
+        #expect(lines[1].hasPrefix("layer shadow rgba(0, 0, 0,"))
+        #expect(lines.last(where: { $0 != "end" }) == "endlayer")
+        #expect(lines.contains("blend sourceatop"))
+        #expect(!lines.contains { $0.hasPrefix("and ") }, "no silhouette copy of the paths")
+        #expect(l.components(separatedBy: "path ").count == 3, "each source path once")
+    }
+}
+
+@Suite struct SVGGridTests {
+    @Test func aGridWritesIntegersUnderAScale() throws {
+        let r = try SVGImport.convert(named: "t", svg: """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect x="12" width="24" height="48" fill="#ff0000" fill-opacity="0.5"/></svg>
+            """, options: .init(grid: 1000))
+        #expect(r.list.contains("  push\n  scale w/1000 h/1000\n  path 250 0 750 0 750 1000 250 1000 close\n  fill #ff0000/0.5\n  pop"))
     }
 }

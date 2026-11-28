@@ -204,6 +204,7 @@ extension DrawList {
             }
         }
         for s in steps {
+            if case .layer(let sh?)? = s.group { col(sh.color); [sh.dx, sh.dy, sh.blur].forEach(op) }
             switch s.op {
             case .shape(let x), .andShape(let x): shape(x)
             case .fill(let p): paint(p)

@@ -22,9 +22,9 @@
 //   - with `filters: .skip`, an element carrying a filter is dropped with a
 //     warning (Tango draws its soft shadows that way; the Aqua pass draws its
 //     own). By default a filter, clip-path or mask is refused by name;
-//   - `aqua: true` adds the Aqua pass: a 45° drop shadow of the icon's
-//     silhouette, a specular gloss over its top half, and a caustic glow
-//     near its bottom (see `AquaPass`).
+//   - `aqua: true` adds the Aqua pass: a 45° drop shadow of the whole
+//     icon (one layer), a specular gloss over its top half, and a caustic
+//     glow near its bottom (see `AquaPass`).
 //
 // It stays strict: anything else outside the subset is refused by name
 // rather than approximated.
@@ -59,8 +59,11 @@ public enum SVGImport {
         public var filters: Filters
         public var aqua: Bool
         public var aquaPass: AquaPass
-        public init(filters: Filters = .refuse, aqua: Bool = false, aquaPass: AquaPass = AquaPass()) {
-            self.filters = filters; self.aqua = aqua; self.aquaPass = aquaPass
+        /// Write coordinates as integers on a grid×grid square, under
+        /// `scale w/grid h/grid` (0: fractions of w and h, the old form).
+        public var grid: Int
+        public init(filters: Filters = .refuse, aqua: Bool = false, aquaPass: AquaPass = AquaPass(), grid: Int = 0) {
+            self.filters = filters; self.aqua = aqua; self.aquaPass = aquaPass; self.grid = grid
         }
     }
 
@@ -80,9 +83,13 @@ public enum SVGImport {
         guard root.name == "svg" else { throw SVGImportError(message: "the document is <\(root.name)>, not <svg>") }
         var c = Converter()
         c.filters = options.filters
+        c.grid = options.grid
         try c.run(root)
         var lines = c.lines
-        if options.aqua { lines = options.aquaPass.apply(body: lines, silhouette: c.silhouette) }
+        if options.grid > 0, !lines.isEmpty {
+            lines = ["push", "scale w/\(options.grid) h/\(options.grid)"] + lines + ["pop"]
+        }
+        if options.aqua { lines = options.aquaPass.apply(body: lines) }
         return Result(list: "list \(name)\n" + lines.map { "  " + $0 }.joined(separator: "\n") + "\nend\n",
                       warnings: c.warnings)
     }
@@ -107,22 +114,23 @@ public struct AquaPass: Sendable {
 
     func f(_ v: Double) -> String { String(format: "%.4f", v) }
 
-    func apply(body: [String], silhouette: [String]) -> [String] {
-        guard !silhouette.isEmpty else { return body }
-        // One shape: the first filled subpath, then every other as `and`.
-        let shape = silhouette.enumerated().map { $0.offset == 0 ? $0.element : "and " + $0.element }
+    /// The icon in one transparency layer that casts one 45° shadow. The gloss
+    /// and caustic are drawn inside it with `blend sourceatop`, so they land
+    /// only where the icon already has pixels: no silhouette path, no copy of
+    /// the icon's geometry.
+    func apply(body: [String]) -> [String] {
+        guard !body.isEmpty else { return body }
         var out: [String] = []
-        out += shape
-        out.append("shadow rgba(0, 0, 0, \(f(shadowAlpha))) w*\(f(shadowOffset)) w*\(f(shadowOffset)) w*\(f(shadowBlur))")
+        out.append("layer shadow rgba(0, 0, 0, \(f(shadowAlpha))) w*\(f(shadowOffset)) w*\(f(shadowOffset)) w*\(f(shadowBlur))")
         out += body
         out.append("push")
-        out += shape
-        out.append("clip")
+        out.append("blend sourceatop")
         out.append("rect 0 0 w h*\(f(glossEnd))")
         out.append("fill linear 0 0 0 h*\(f(glossEnd)) stops 0 rgba(1, 1, 1, \(f(glossAlpha))) 1 rgba(1, 1, 1, 0)")
         out.append("circle w*0.5 h*\(f(causticCentre)) w*\(f(causticRadius))")
         out.append("fill radial w*0.5 h*\(f(causticCentre)) w*\(f(causticRadius)) stops 0 rgba(1, 1, 1, \(f(causticAlpha))) 1 rgba(1, 1, 1, 0)")
         out.append("pop")
+        out.append("endlayer")
         return out
     }
 }
@@ -276,10 +284,9 @@ enum Seg { case move(Double, Double), line(Double, Double), curve(Double, Double
 
 struct Converter {
     var lines: [String] = []
-    /// Every filled subpath, as `path …` words: the icon's silhouette.
-    var silhouette: [String] = []
     var warnings: [String] = []
     var filters = SVGImport.Filters.refuse
+    var grid = 0
     var vb = (x: 0.0, y: 0.0, w: 1.0, h: 1.0)
     var gradients: [String: Gradient] = [:]
 
@@ -458,10 +465,24 @@ struct Converter {
         while frac.hasSuffix("0") { frac.removeLast() }
         return (v < 0 ? "-" : "") + String(ip) + (frac.isEmpty ? "" : "." + frac)
     }
-    func px(_ x: Double) -> String { "w*" + fmt((x - vb.x) / vb.w) }
-    func py(_ y: Double) -> String { "h*" + fmt((y - vb.y) / vb.h) }
+    /// With a grid, coordinates are integers on a grid×grid square (the
+    /// caller wraps the list in `scale w/grid h/grid`): short, and parsed on
+    /// the number fast path. Without, fractions of `w` and `h`.
+    func px(_ x: Double) -> String { grid > 0 ? g((x - vb.x) / vb.w) : "w*" + fmt((x - vb.x) / vb.w) }
+    func py(_ y: Double) -> String { grid > 0 ? g((y - vb.y) / vb.h) : "h*" + fmt((y - vb.y) / vb.h) }
+    /// A length as a fraction of the width.
+    func len(_ v: Double) -> String { grid > 0 ? g(v) : "w*" + fmt(v) }
+    func g(_ f: Double) -> String { String(Int((f * Double(grid)).rounded())) }
     func colour(_ c: RGBA, _ alpha: Double) -> String {
-        "rgba(\(fmt(c.r)), \(fmt(c.g)), \(fmt(c.b)), \(fmt(min(1, max(0, c.a * alpha)))))"
+        grid > 0 ? hex(c, alpha) : "rgba(\(fmt(c.r)), \(fmt(c.g)), \(fmt(c.b)), \(fmt(min(1, max(0, c.a * alpha)))))"
+    }
+
+    /// `#rrggbb` or `#rrggbb/a`: the short colour form.
+    func hex(_ c: RGBA, _ alpha: Double) -> String {
+        func b(_ v: Double) -> String { String(format: "%02x", Int((min(1, max(0, v)) * 255).rounded())) }
+        let a = min(1, max(0, c.a * alpha))
+        let alphaText = String(format: "%.3f", a).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+        return "#" + b(c.r) + b(c.g) + b(c.b) + (a < 0.9995 ? "/" + alphaText : "")
     }
 
     mutating func emit(_ segs: [Seg], _ st: Style, _ m: Affine, fill: Bool = true) throws {
@@ -488,8 +509,6 @@ struct Converter {
         }
         subs = subs.filter { $0.count >= 2 }
         guard !subs.isEmpty else { return }
-        let filled: Bool
-        if fill, case .none = st.fill { filled = false } else { filled = fill }
         for (i, sub) in subs.enumerated() {
             var words: [String] = [i == 0 ? "path" : "and path"]
             var closed = false
@@ -503,16 +522,13 @@ struct Converter {
             }
             if closed { words.append("close") }
             lines.append(words.joined(separator: " "))
-            if filled && (st.fillOpacity * st.opacity) > 0.2 {
-                silhouette.append((["path"] + words.dropFirst()).joined(separator: " ") + (closed ? "" : " close"))
-            }
         }
         let bbox = (x: xs.min()!, y: ys.min()!, w: xs.max()! - xs.min()!, h: ys.max()! - ys.min()!)
         if fill, let f = try paintWords(st.fill, st.fillOpacity * st.opacity, bbox, m) {
             lines.append("fill " + f + (st.evenOdd ? " evenodd" : ""))
         }
         if let s = try paintWords(st.stroke, st.strokeOpacity * st.opacity, bbox, m) {
-            var line = "stroke \(s) w*\(fmt(st.strokeWidth * m.scale / vb.w))"
+            var line = "stroke \(s) \(grid > 0 ? fmt(st.strokeWidth * m.scale / vb.w * Double(grid)) : "w*" + fmt(st.strokeWidth * m.scale / vb.w))"
             // The list's stroke has one switch for both; either asks for it.
             if st.roundJoin || st.roundCap { line += " round" }
             if !st.dash.isEmpty {
@@ -539,7 +555,7 @@ struct Converter {
                 (cx, cy) = g.transform.apply(cx, cy); r *= g.transform.scale
                 if g.userSpace { (cx, cy) = m.apply(cx, cy); r *= m.scale }
                 else { cx = bbox.x + cx * bbox.w; cy = bbox.y + cy * bbox.h; r *= max(bbox.w, bbox.h) }
-                return "radial \(px(cx)) \(py(cy)) w*\(fmt(r / vb.w)) stops \(stopsText)"
+                return "radial \(px(cx)) \(py(cy)) \(len(r / vb.w)) stops \(stopsText)"
             }
             var (x1, y1, x2, y2) = (g.x1, g.y1, g.x2, g.y2)
             (x1, y1) = g.transform.apply(x1, y1); (x2, y2) = g.transform.apply(x2, y2)

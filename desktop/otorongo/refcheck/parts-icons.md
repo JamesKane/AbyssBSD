@@ -15,12 +15,18 @@ Tarball SHA-256: `6e98d8032d57d818acc907ec47e6a718851ff251ae7c29aafb868743eb65c8
 Each SVG goes through `svg2dl --aqua --skip-filters`
 (`Packages/otorongo-devtools`, `SVGImport`), which adds the owner's **Aqua
 pass**:
-- a **45° drop shadow** of the icon's silhouette: down-right by 3.5 % of the
-  size, black at 0.4 alpha, blurred 7 %;
+- a **45° drop shadow**: the icon is drawn in one transparency layer
+  (`layer shadow … endlayer`), so it casts a single shadow, down-right by
+  3.5 % of the size, black at 0.4 alpha, blurred 7 %;
 - a **specular gloss**: white from 0.55 alpha at the top to clear at half
-  height, clipped to the silhouette;
+  height, drawn with `blend sourceatop` inside the layer, so it lands only on
+  the icon's own pixels;
 - a **caustic glow**: a soft white radial light (0.3 alpha) centred 86 % of the
-  way down, inside the silhouette.
+  way down, also atop.
+
+Coordinates are integers on a 1000-unit grid under `scale w/1000 h/1000`
+(`svg2dl --grid 1000`), which keeps the files small (220 KB) and the theme
+quick to load.
 
 The pass was tuned by eye for *style only* against the Jaguar icons in
 `menu-1` (Show All) and `empty` (Dock). Apple's artwork is never traced or

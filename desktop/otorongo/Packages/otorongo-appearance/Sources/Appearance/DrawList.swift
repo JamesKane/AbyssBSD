@@ -125,16 +125,18 @@ public struct DrawState: OptionSet, Hashable, Sendable {
 
 /// An operand: arithmetic over numbers, the widget's size, metrics,
 /// parameters and the label's width.
-indirect enum Operand: Equatable, Sendable {
+// Only the recursive cases are indirect: a plain number must not cost a heap
+// allocation (icon paths hold tens of thousands of them).
+enum Operand: Equatable, Sendable {
     case number(Double)
     case width, height
     case metric(String)              // a theme metric, by name
     case parameter(String)
-    case textWidth(Operand, TextRole)   // size, role
-    case negate(Operand)
-    case binary(Operand, Character, Operand)
-    case minimum(Operand, Operand)
-    case maximum(Operand, Operand)
+    indirect case textWidth(Operand, TextRole)   // size, role
+    indirect case negate(Operand)
+    indirect case binary(Operand, Character, Operand)
+    indirect case minimum(Operand, Operand)
+    indirect case maximum(Operand, Operand)
 }
 
 /// A colour, resolved when the list runs so a theme reload reaches it.
@@ -219,6 +221,31 @@ struct Step: Sendable {
     let op: Op
     /// `fill … evenodd` / `clip evenodd`: the even-odd rule instead of nonzero.
     var evenOdd = false
+    /// `layer`, `endlayer` and `blend` are carried here rather than as `Op`
+    /// cases, so code that switches over every op is unaffected. When set,
+    /// `op` is a placeholder (`.push`) and is not run.
+    var group: Group? = nil
+}
+
+/// Compositing groups:
+///
+///   layer [shadow COLOUR DX DY BLUR]   begin a transparency layer; what is
+///                                      drawn until `endlayer` composites as
+///                                      one, casting one shadow (offset in
+///                                      widget space, y down)
+///   endlayer
+///   blend MODE                         normal sourceatop sourcein sourceout
+///                                      destinationover multiply screen
+///                                      overlay darken lighten plusLighter
+///                                      copy clear; until the enclosing `pop`
+enum Group: Sendable {
+    case layer(shadow: (color: ColorRef, dx: Operand, dy: Operand, blur: Operand)?)
+    case endLayer
+    case blend(String)
+
+    static let blendModes: Set<String> = ["normal", "sourceatop", "sourcein", "sourceout", "destinationover",
+                                          "multiply", "screen", "overlay", "darken", "lighten", "plusLighter",
+                                          "copy", "clear"]
 }
 
 public struct DrawList: Sendable {
@@ -254,26 +281,31 @@ enum DrawListParser {
     /// Split a line into words, keeping `"quoted strings"` and `(…)` groups
     /// whole, and dropping a trailing `# comment`.
     static func words(_ line: Substring) -> [String] {
+        // Over UTF-8 bytes: every character the syntax cares about is ASCII,
+        // and walking grapheme clusters made a theme of large icons slow to
+        // load (PHASE1 P1.19). Quoted text may hold any UTF-8; it is copied
+        // through as bytes.
         var out: [String] = []
-        var cur = ""
+        var cur: [UInt8] = []
         var depth = 0
         var quote = false
-        for ch in line {
+        func flush() { if !cur.isEmpty { out.append(String(decoding: cur, as: UTF8.self)); cur.removeAll(keepingCapacity: true) } }
+        for b in line.utf8 {
             if quote {
-                cur.append(ch)
-                if ch == "\"" { quote = false }
+                cur.append(b)
+                if b == UInt8(ascii: "\"") { quote = false }
                 continue
             }
-            switch ch {
-            case "\"": quote = true; cur.append(ch)
-            case "(": depth += 1; cur.append(ch)
-            case ")": depth -= 1; cur.append(ch)
-            case " ", "\t":
-                if depth > 0 { cur.append(ch) } else if !cur.isEmpty { out.append(cur); cur = "" }
-            default: cur.append(ch)
+            switch b {
+            case UInt8(ascii: "\""): quote = true; cur.append(b)
+            case UInt8(ascii: "("): depth += 1; cur.append(b)
+            case UInt8(ascii: ")"): depth -= 1; cur.append(b)
+            case UInt8(ascii: " "), UInt8(ascii: "\t"):
+                if depth > 0 { cur.append(b) } else { flush() }
+            default: cur.append(b)
             }
         }
-        if !cur.isEmpty { out.append(cur) }
+        flush()
         // A comment is a word that begins with '#' and is not a colour.
         if let i = out.firstIndex(where: { $0.hasPrefix("#") && !isHexColor($0) }) {
             out.removeSubrange(i...)
@@ -296,7 +328,11 @@ enum DrawListParser {
             if w.isEmpty { continue }
             // words() keeps a (…) group whole, so an unclosed one has swallowed
             // the rest of the line — say that, not whatever it looks like now.
-            if let open = w.first(where: { $0.filter { $0 == "(" }.count != $0.filter { $0 == ")" }.count }) {
+            if let open = w.first(where: { word in
+                var depth = 0
+                for b in word.utf8 { if b == UInt8(ascii: "(") { depth += 1 } else if b == UInt8(ascii: ")") { depth -= 1 } }
+                return depth != 0
+            }) {
                 throw DrawListError(line: n, message: "\(open): a ( is not closed")
             }
             if w[0] == "list" {
@@ -329,11 +365,37 @@ enum DrawListParser {
                 evenOdd = true
                 w.removeLast()
             }
+            if let g = try group(w, line: n) {
+                current!.steps.append(Step(line: n, when: when, unless: unless, op: .push, group: g))
+                continue
+            }
             let op = try parseOp(w, line: n)
             current!.steps.append(Step(line: n, when: when, unless: unless, op: op, evenOdd: evenOdd))
         }
         if let c = current { throw DrawListError(line: c.line, message: "list \(c.name) has no end") }
         return lists
+    }
+
+    /// `layer …`, `endlayer`, `blend MODE`; nil for any other op.
+    static func group(_ w: [String], line: Int) throws -> Group? {
+        switch w[0] {
+        case "endlayer":
+            guard w.count == 1 else { throw DrawListError(line: line, message: "endlayer takes nothing") }
+            return .endLayer
+        case "layer":
+            if w.count == 1 { return .layer(shadow: nil) }
+            guard w.count == 6, w[1] == "shadow" else {
+                throw DrawListError(line: line, message: "want: layer [shadow COLOUR DX DY BLUR]")
+            }
+            return .layer(shadow: (try color(w[2], line: line), try operand(w[3], line: line),
+                                   try operand(w[4], line: line), try operand(w[5], line: line)))
+        case "blend":
+            guard w.count == 2, Group.blendModes.contains(w[1]) else {
+                throw DrawListError(line: line, message: "want: blend \(Group.blendModes.sorted().joined(separator: "|"))")
+            }
+            return .blend(w[1])
+        default: return nil
+        }
     }
 
     static func states(_ s: String, line: Int) throws -> DrawState {
@@ -353,6 +415,21 @@ enum DrawListParser {
     /// both left to right — the order Swift evaluates the same expression in,
     /// which is what lets a list reproduce a Swift recipe to the bit.
     static func operand(_ s: String, line: Int) throws -> Operand {
+        // Most operands are plain numbers (icon paths are thousands of them):
+        // read those directly instead of through the expression grammar.
+        if let f = s.utf8.first, f == UInt8(ascii: "-") || f == UInt8(ascii: ".") || (f >= 48 && f <= 57),
+           s.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "-") }),
+           let d = Double(s) {
+            return .number(d)
+        }
+        // svg2dl writes coordinates as fractions of the rect, `w*0.25` and
+        // `h*0.5`: read those directly too.
+        let u = Array(s.utf8)
+        if u.count > 2, (u[0] == UInt8(ascii: "w") || u[0] == UInt8(ascii: "h")), u[1] == UInt8(ascii: "*"),
+           u[2...].allSatisfy({ ($0 >= 48 && $0 <= 57) || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "-") }),
+           let d = Double(String(decoding: u[2...], as: UTF8.self)) {
+            return .binary(u[0] == UInt8(ascii: "w") ? .width : .height, "*", .number(d))
+        }
         var p = ExprParser(chars: Array(s), line: line, source: s)
         let e = try p.expression()
         guard p.i == p.chars.count else { throw p.fail("unexpected \(String(p.chars[p.i...]))") }

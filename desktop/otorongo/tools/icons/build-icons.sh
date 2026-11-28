@@ -41,7 +41,7 @@ for set in finder prefs dock; do
             [ "$file" = "$set" ] || continue
             echo
             echo "# $name: Tango 0.8.90 scalable/$src"
-            "$SVG2DL" --aqua --skip-filters "$name" "$TANGO/scalable/$src"
+            "$SVG2DL" --aqua --skip-filters --grid 1000 "$name" "$TANGO/scalable/$src"
         done
     } > "$tmp"
     mv "$tmp" "$OUT/$set.dl"

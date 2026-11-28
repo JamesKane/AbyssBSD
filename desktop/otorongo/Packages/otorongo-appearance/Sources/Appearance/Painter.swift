@@ -39,13 +39,33 @@ struct Painter {
         cg.translateBy(x: ctx.rect.minX, y: ctx.rect.maxY)
         cg.scaleBy(x: 1, y: -1)
         var shape: Shape?, more: [Shape] = []
-        var depth = 0
+        var depth = 0, layers = 0
         for step in list.steps {
             if let w = step.when {
                 let matches = w.isEmpty ? ctx.state.isEmpty : !w.intersection(ctx.state).isEmpty
                 if !matches { continue }
             }
             if let u = step.unless, !u.intersection(ctx.state).isEmpty { continue }
+            if let g = step.group {
+                switch g {
+                case .layer(let sh):
+                    cg.saveGState()
+                    if let sh {
+                        // Widget space (y down) → CG's base space (y up), through the CTM.
+                        let off = CGSize(width: eval(sh.dx), height: eval(sh.dy)).applying(cg.ctm)
+                        let t = cg.ctm, scale = sqrt(abs(t.a * t.d - t.b * t.c))
+                        cg.setShadow(offset: off, blur: eval(sh.blur) * scale, color: resolve(sh.color).cg)
+                    }
+                    cg.beginTransparencyLayer()
+                    layers += 1
+                case .endLayer:
+                    guard layers > 0 else { continue }
+                    cg.endTransparencyLayer(); cg.restoreGState()
+                    layers -= 1
+                case .blend(let m): cg.setBlendMode(Self.blendMode(m))
+                }
+                continue
+            }
             switch step.op {
             case .shape(let s): shape = s; more = []
             case .andShape(let s): if shape == nil { shape = s } else { more.append(s) }
@@ -89,7 +109,26 @@ struct Painter {
             }
         }
         while depth > 0 { cg.restoreGState(); depth -= 1 }
+        while layers > 0 { cg.endTransparencyLayer(); cg.restoreGState(); layers -= 1 }
         cg.restoreGState()
+    }
+
+    static func blendMode(_ m: String) -> CGBlendMode {
+        switch m {
+        case "sourceatop": .sourceAtop
+        case "sourcein": .sourceIn
+        case "sourceout": .sourceOut
+        case "destinationover": .destinationOver
+        case "multiply": .multiply
+        case "screen": .screen
+        case "overlay": .overlay
+        case "darken": .darken
+        case "lighten": .lighten
+        case "plusLighter": .plusLighter
+        case "copy": .copy
+        case "clear": .clear
+        default: .normal
+        }
     }
 
     // MARK: operands and colours
