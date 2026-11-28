@@ -95,3 +95,61 @@ private func list(_ body: String, defs: String = "", options: SVGImport.Options 
         #expect(r.list.contains("  push\n  scale w/1000 h/1000\n  path 250 0 750 0 750 1000 250 1000 close\n  fill #ff0000/0.5\n  pop"))
     }
 }
+
+/// Each test is a bug the review found.
+@Suite struct SVGStrictnessTests {
+    @Test func numbersAfterZAreAnErrorNotALoop() throws {
+        #expect(throws: SVGImportError.self) { try list("<path d=\"M0 0 L5 5 L5 0 Z 1 1\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<path d=\"M0 0 L5 5Z#\"/>") }
+        _ = try list("<path d=\"M0 0 L5 5 L5 0 Z M1 1 L2 2 Z\"/>")
+    }
+
+    @Test func aNumberThatIsNotFiniteIsRefused() {
+        #expect(throws: SVGImportError.self) { try list("<path d=\"M0 0 L1e999 5\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<polygon points=\"0,0 1e999,0 1,1\"/>") }
+        // Finite, but overflowing once transformed.
+        #expect(throws: SVGImportError.self) {
+            try list("<g transform=\"scale(1e300)\"><path d=\"M0 0 L1e300 5 L4 4\"/></g>")
+        }
+    }
+
+    @Test func pathDataMayHoldCRLFAndUpperCaseExponents() throws {
+        let l = try list("<path d=\"M0 0\r\nL4.8E1 0\r\nL48 48 Z\"/>")
+        #expect(l.contains("path w*0 h*0 w*1 h*0 w*1 h*1 close"))
+    }
+
+    @Test func entitiesAreUnescapedOnce() {
+        #expect(XMLReader.unescape(Array("a&amp;lt;b&quot;".utf8)[...]) == "a&lt;b\"")
+        #expect(XMLReader.unescape(Array("plain".utf8)[...]) == "plain")
+    }
+
+    @Test func lengthsInRelativeUnitsAreRefusedAbsoluteOnesConverted() throws {
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"2em\" height=\"4\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"50%\" height=\"4\"/>") }
+        let l = try list("<path d=\"M0 0 L48 0\" stroke=\"#000\" fill=\"none\" stroke-width=\"36pt\"/>")
+        #expect(l.contains("stroke rgba(0, 0, 0, 1) w*1"), "36 pt is 48 px, the whole width")
+    }
+
+    @Test func badValuesAreRefusedNotDefaulted() throws {
+        func stops(_ offset: String, _ color: String) -> String {
+            "<linearGradient id=\"g\"><stop offset=\"\(offset)\" stop-color=\"\(color)\"/><stop offset=\"1\" stop-color=\"#fff\"/></linearGradient>"
+        }
+        let body = "<rect width=\"48\" height=\"48\" fill=\"url(#g)\"/>"
+        #expect(throws: SVGImportError.self) { try list(body, defs: stops("x", "#000")) }
+        #expect(throws: SVGImportError.self) { try list(body, defs: stops("0", "#zzz")) }
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"4\" height=\"4\" fill-opacity=\"half\"/>") }
+        #expect(throws: SVGImportError.self) { try list("<polygon points=\"0,0 4,x 4,4\"/>") }
+        _ = try list(body, defs: stops("50%", "#000"))
+    }
+
+    @Test func rgbIsStrictAndClamped() throws {
+        #expect(throws: SVGImportError.self) { try list("<rect width=\"48\" height=\"48\" fill=\"rgb(1,x,3)\"/>") }
+        let l = try list("<rect width=\"48\" height=\"48\" fill=\"rgb(300,0,-5)\"/>")
+        #expect(l.contains("fill rgba(1, 0, 0, 1)"))
+    }
+
+    @Test func numberListsTakeEveryForm() throws {
+        #expect(try numbers("1,2 3-4 .5.5 1E2 -1e-1") == [1, 2, 3, -4, 0.5, 0.5, 100, -0.1])
+        #expect(throws: SVGImportError.self) { try numbers("1 two 3") }
+    }
+}

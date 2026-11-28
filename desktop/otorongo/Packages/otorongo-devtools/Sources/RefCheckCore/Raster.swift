@@ -7,62 +7,74 @@
 import Foundation
 @_spi(Otorongo) import CoreGraphics
 
-public struct RGB: Equatable, Hashable, Sendable {
-    public var r: UInt8, g: UInt8, b: UInt8
-    public init(_ r: UInt8, _ g: UInt8, _ b: UInt8) { self.r = r; self.g = g; self.b = b }
-    public static let white = RGB(255, 255, 255)
-    public static let black = RGB(0, 0, 0)
+package struct RGB: Equatable, Hashable, Sendable {
+    package var r: UInt8, g: UInt8, b: UInt8
+    package init(_ r: UInt8, _ g: UInt8, _ b: UInt8) { self.r = r; self.g = g; self.b = b }
+    package static let white = RGB(255, 255, 255)
+    package static let black = RGB(0, 0, 0)
 
-    /// "#rrggbb".
-    public init?(hex: String) {
-        var s = Substring(hex)
-        if s.hasPrefix("#") { s = s.dropFirst() }
-        guard s.count == 6, let v = UInt32(s, radix: 16) else { return nil }
+    /// "#rrggbb" or "rrggbb".
+    package init?(hex: String) {
+        var b = Array(hex.utf8)[...]
+        if b.first == UInt8(ascii: "#") { b = b.dropFirst() }
+        guard let v = ColorMath.hex6(b) else { return nil }
         self.init(UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF))
     }
-    public var hex: String { String(format: "#%02x%02x%02x", r, g, b) }
+    package var hex: String { ColorMath.hexString(r, g, b) }
 
-    /// Rec. 709 luma, 0…255.
-    public var luma: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
+    /// Rec. 709 luma, 0…255, unrounded: edge detection compares steps
+    /// between neighbours, and rounding (as `ColorMath.luma8` does for
+    /// pixels) would move a step across the threshold.
+    package var luma: Double { 0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b) }
 }
 
 /// A rectangle in image pixels, top-left origin.
-public struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible {
-    public var x: Int, y: Int, w: Int, h: Int
-    public init(x: Int, y: Int, w: Int, h: Int) { self.x = x; self.y = y; self.w = w; self.h = h }
-    public func contains(_ px: Int, _ py: Int) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
-    public var description: String { "\(x),\(y),\(w),\(h)" }
+package struct PixelRect: Equatable, Hashable, Sendable, CustomStringConvertible {
+    package var x: Int, y: Int, w: Int, h: Int
+    package init(x: Int, y: Int, w: Int, h: Int) { self.x = x; self.y = y; self.w = w; self.h = h }
+    package func contains(_ px: Int, _ py: Int) -> Bool { px >= x && px < x + w && py >= y && py < y + h }
+    package var description: String { "\(x),\(y),\(w),\(h)" }
 
-    /// "x,y,w,h".
-    public init?(_ s: String) {
-        let v = s.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
+    /// "x,y,w,h": four integers, the size positive. Anything else is nil.
+    package init?(_ s: String) {
+        guard let v = integers(s), v.count == 4, v[2] > 0, v[3] > 0 else { return nil }
         self.init(x: v[0], y: v[1], w: v[2], h: v[3])
     }
 }
 
-public struct Raster: Equatable, Sendable {
-    public let width: Int
-    public let height: Int
-    public private(set) var pixels: [RGB]
+/// Comma-separated integers ("3,7, 12"); nil if any field is not one, so a
+/// typo is an error rather than a field quietly dropped.
+package func integers(_ s: String, separator: Character = ",") -> [Int]? {
+    var out: [Int] = []
+    for f in s.split(separator: separator, omittingEmptySubsequences: false) {
+        guard let v = Int(f.trimmingCharacters(in: .whitespaces)) else { return nil }
+        out.append(v)
+    }
+    return out
+}
 
-    public init(width: Int, height: Int, fill: RGB = .white) {
+package struct Raster: Equatable, Sendable {
+    package let width: Int
+    package let height: Int
+    package private(set) var pixels: [RGB]
+
+    package init(width: Int, height: Int, fill: RGB = .white) {
         self.width = width; self.height = height
         pixels = [RGB](repeating: fill, count: width * height)
     }
 
-    public subscript(x: Int, y: Int) -> RGB {
+    package subscript(x: Int, y: Int) -> RGB {
         get { pixels[y * width + x] }
         set { pixels[y * width + x] = newValue }
     }
 
-    public func fill(_ r: PixelRect, _ c: RGB) -> Raster {
+    package func fill(_ r: PixelRect, _ c: RGB) -> Raster {
         var out = self
         for y in max(0, r.y)..<min(height, r.y + r.h) { for x in max(0, r.x)..<min(width, r.x + r.w) { out[x, y] = c } }
         return out
     }
 
-    public func cropped(to r: PixelRect) -> Raster? {
+    package func cropped(to r: PixelRect) -> Raster? {
         guard r.x >= 0, r.y >= 0, r.x + r.w <= width, r.y + r.h <= height else { return nil }
         var out = Raster(width: r.w, height: r.h)
         for y in 0..<r.h { for x in 0..<r.w { out[x, y] = self[r.x + x, r.y + y] } }
@@ -70,7 +82,7 @@ public struct Raster: Equatable, Sendable {
     }
 
     /// Flatten a CGImage over white.
-    public init(_ image: CGImage) {
+    package init(_ image: CGImage) {
         self.init(width: image.width, height: image.height)
         for y in 0..<height {
             for x in 0..<width {
@@ -82,13 +94,13 @@ public struct Raster: Equatable, Sendable {
         }
     }
 
-    public static func load(png url: URL) throws -> Raster {
+    package static func load(png url: URL) throws -> Raster {
         let data = try Data(contentsOf: url)
         guard let img = CGImage.decodePNG(data) else { throw RefCheckError.badImage(url.path) }
         return Raster(img)
     }
 
-    public func makeImage() -> CGImage? {
+    package func makeImage() -> CGImage? {
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
         for i in 0..<pixels.count { bytes[i * 4] = pixels[i].r; bytes[i * 4 + 1] = pixels[i].g; bytes[i * 4 + 2] = pixels[i].b }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
@@ -98,25 +110,23 @@ public struct Raster: Equatable, Sendable {
                        shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    public func writePNG(to url: URL) throws {
+    package func writePNG(to url: URL) throws {
         guard let data = makeImage()?.pngData() else { throw RefCheckError.badImage(url.path) }
         try data.write(to: url)
     }
 }
 
-public enum RefCheckError: Error, CustomStringConvertible, Equatable {
+package enum RefCheckError: Error, CustomStringConvertible, Equatable {
     case badImage(String)
     case sizeMismatch(String)
     case usage(String)
-    case notWired(String)
     case recipe(String)
 
-    public var description: String {
+    package var description: String {
         switch self {
         case .badImage(let p): "cannot read or write image: \(p)"
         case .sizeMismatch(let s): "images differ in size: \(s)"
         case .usage(let s): s
-        case .notWired(let s): s
         case .recipe(let s): "recipe: \(s)"
         }
     }

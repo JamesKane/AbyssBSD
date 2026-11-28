@@ -16,6 +16,7 @@
 // It cannot execute anything: a list is data (DrawList.swift).
 
 import Foundation
+import Synchronization
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import OtoText
 
@@ -34,18 +35,22 @@ struct Painter {
     let cg: CGContext
     let ctx: DrawContext
 
+    /// What `push` and `layer` open, so each close undoes its own opening
+    /// and the end of a list unwinds in order. (The parser already checks
+    /// that a list's frames nest; this keeps the runner from trusting it.)
+    private enum Frame { case push, layer }
+
     func run(_ list: DrawList) {
         cg.saveGState()
         cg.translateBy(x: ctx.rect.minX, y: ctx.rect.maxY)
         cg.scaleBy(x: 1, y: -1)
         var shape: Shape?, more: [Shape] = []
-        var depth = 0, layers = 0
-        for step in list.steps {
-            if let w = step.when {
-                let matches = w.isEmpty ? ctx.state.isEmpty : !w.intersection(ctx.state).isEmpty
-                if !matches { continue }
-            }
-            if let u = step.unless, !u.intersection(ctx.state).isEmpty { continue }
+        var frames: [Frame] = []
+        func close(_ f: Frame) {
+            if f == .layer { cg.endTransparencyLayer() }
+            cg.restoreGState()
+        }
+        for step in list.steps where step.runs(in: ctx.state) {
             if let g = step.group {
                 switch g {
                 case .layer(let sh):
@@ -57,12 +62,11 @@ struct Painter {
                         cg.setShadow(offset: off, blur: eval(sh.blur) * scale, color: resolve(sh.color).cg)
                     }
                     cg.beginTransparencyLayer()
-                    layers += 1
+                    frames.append(.layer)
                 case .endLayer:
-                    guard layers > 0 else { continue }
-                    cg.endTransparencyLayer(); cg.restoreGState()
-                    layers -= 1
-                case .blend(let m): cg.setBlendMode(Self.blendMode(m))
+                    guard frames.last == .layer else { continue }
+                    close(frames.removeLast())
+                case .blend(let m): cg.setBlendMode(m)
                 }
                 continue
             }
@@ -79,10 +83,12 @@ struct Painter {
                 guard case .rect(let x, let y, let w, let h, _, _)? = shape else { continue }
                 bevel(CGRect(x: eval(x), y: eval(y), width: eval(w), height: eval(h)), eval(width), resolve(hi), resolve(lo))
             case .innerShadow(let c, let size, let extent):
+                // The shape and its `and` subpaths, as every other op takes it;
+                // the shadow falls from the first shape's top.
                 guard let s = shape else { continue }
                 let b = bounds(s), col = resolve(c), sz = eval(size)
                 cg.saveGState()
-                cg.addPath(path([s])); cg.clip()
+                cg.addPath(path([s] + more)); cg.clip()
                 cg.clip(to: CGRect(x: b.minX, y: b.minY, width: b.width, height: extent.map(eval) ?? sz))
                 gradient([(0, col), (1, col.with(a: 0))], from: CGPoint(x: 0, y: b.minY), to: CGPoint(x: 0, y: b.minY + sz))
                 cg.restoreGState()
@@ -101,34 +107,17 @@ struct Painter {
             case .move(let dx, let dy): cg.translateBy(x: eval(dx), y: eval(dy))
             case .rotate(let a): cg.rotate(by: eval(a))
             case .scale(let sx, let sy): cg.scaleBy(x: eval(sx), y: eval(sy))
-            case .push: cg.saveGState(); depth += 1
-            case .pop: if depth > 0 { cg.restoreGState(); depth -= 1 }
+            case .push: cg.saveGState(); frames.append(.push)
+            case .pop:
+                guard frames.last == .push else { continue }
+                close(frames.removeLast())
             case .clip:
                 guard let s = shape else { continue }
                 cg.addPath(path([s] + more)); cg.clip(using: step.evenOdd ? .evenOdd : .winding)
             }
         }
-        while depth > 0 { cg.restoreGState(); depth -= 1 }
-        while layers > 0 { cg.endTransparencyLayer(); cg.restoreGState(); layers -= 1 }
+        while let f = frames.popLast() { close(f) }
         cg.restoreGState()
-    }
-
-    static func blendMode(_ m: String) -> CGBlendMode {
-        switch m {
-        case "sourceatop": .sourceAtop
-        case "sourcein": .sourceIn
-        case "sourceout": .sourceOut
-        case "destinationover": .destinationOver
-        case "multiply": .multiply
-        case "screen": .screen
-        case "overlay": .overlay
-        case "darken": .darken
-        case "lighten": .lighten
-        case "plusLighter": .plusLighter
-        case "copy": .copy
-        case "clear": .clear
-        default: .normal
-        }
     }
 
     // MARK: operands and colours
@@ -149,10 +138,10 @@ struct Painter {
         case .binary(let a, let op, let b):
             let l = eval(a), r = eval(b)
             switch op {
-            case "+": return l + r
-            case "-": return l - r
-            case "*": return l * r
-            default: return r == 0 ? 0 : l / r
+            case .add: return l + r
+            case .subtract: return l - r
+            case .multiply: return l * r
+            case .divide: return r == 0 ? 0 : l / r
             }
         }
     }
@@ -398,14 +387,13 @@ struct Painter {
         }
     }
 
-    nonisolated(unsafe) private static var noiseTiles: [UInt64: CGImage] = [:]
-    private static let noiseLock = NSLock()
+    private struct NoiseKey: Hashable { let seed: UInt32, alpha: Double }
+    private static let noiseTiles = Mutex<[NoiseKey: CGImage]>([:])
 
     /// A repeating 128×128 white-noise tile (xorshift; deterministic per seed).
     static func noiseTile(_ seed: UInt32, _ alpha: Double) -> CGImage? {
-        let key = UInt64(seed) << 16 | UInt64(alpha * 255)
-        noiseLock.lock(); defer { noiseLock.unlock() }
-        if let t = noiseTiles[key] { return t }
+        let key = NoiseKey(seed: seed, alpha: alpha)
+        if let t = noiseTiles.withLock({ $0[key] }) { return t }
         var s = seed == 0 ? 0x9e3779b9 : seed
         var bytes = [UInt8](repeating: 0, count: 128 * 128)
         let a = alpha * 255
@@ -417,8 +405,12 @@ struct Painter {
               let img = CGImage(width: 128, height: 128, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 128,
                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alphaInfo: .alphaOnly),
                                 provider: p, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
-        noiseTiles[key] = img
-        return img
+        // Two threads may both make it; the tiles are identical, and the first stays.
+        return noiseTiles.withLock { tiles in
+            if let t = tiles[key] { return t }
+            tiles[key] = img
+            return img
+        }
     }
 
     // MARK: effects
@@ -467,7 +459,11 @@ struct Painter {
     // MARK: text
 
     func text(_ t: TextOp) {
-        var str = t.content == "\u{0}label" ? ctx.label : t.content
+        var str: String
+        switch t.content {
+        case .label: str = ctx.label
+        case .literal(let s): str = s
+        }
         var col = resolve(t.color)
         if str.isEmpty, let ph = t.placeholder, !ctx.placeholder.isEmpty { str = ctx.placeholder; col = resolve(ph) }
         if t.upper { str = str.uppercased() }
@@ -475,10 +471,12 @@ struct Painter {
         let size = t.size.map(eval) ?? CGFloat(theme.fontSize)
         let x = eval(t.x), y = eval(t.y)
         let chain = fonts.chain(t.role, bold: t.bold)
+        // No face for the role and no fallback: nothing to draw with.
+        guard let primary = chain.first else { return }
 
         func placed(_ s: String) -> (ShapedRun, CGPoint) {
             let run = Shaper.shape(s, size: size, fonts: chain).tracked(CGFloat(t.tracking))
-            let m = chain[0].metrics(size: size)
+            let m = primary.metrics(size: size)
             let baseline = t.baseline ? y : y + (m.ascent - m.descent) / 2
             let left: CGFloat = t.align == .left ? x : t.align == .center ? x - run.width / 2 : x - run.width
             return (run, CGPoint(x: left, y: baseline))
@@ -497,7 +495,12 @@ struct Painter {
             cg._drawBlurred(blur: eval(t.haloRadius), color: resolve(halo).cg) { draw(run, at: o, Color(0, 0, 0)) }
         }
         if let g = t.ghost {
-            let ghost = g == "\u{0}eights" ? String(str.map { $0.isNumber ? "8" : $0 }) : g
+            let ghost: String
+            switch g {
+            // The ASCII digits of the text, each an 8 (an LCD's unlit segments).
+            case .eights: ghost = String(decoding: str.utf8.map { $0 >= 0x30 && $0 <= 0x39 ? 0x38 : $0 }, as: UTF8.self)
+            case .literal(let s): ghost = s
+            }
             let (run, o) = placed(t.upper ? ghost.uppercased() : ghost)
             draw(run, at: o, col.with(a: col.a * t.ghostAlpha))
         }
@@ -507,9 +510,9 @@ struct Painter {
 }
 
 /// The fonts a theme draws with: per role, regular and bold, plus fallbacks.
-final class FontSet: @unchecked Sendable {
-    private var chains: [String: [Font]] = [:]
-    private let lock = NSLock()
+final class FontSet: Sendable {
+    private struct Key: Hashable { let role: TextRole, bold: Bool }
+    private let chains = Mutex<[Key: [Font]]>([:])
     let families: [TextRole: String]
     let fallback: [Font]
 
@@ -518,17 +521,21 @@ final class FontSet: @unchecked Sendable {
         self.fallback = fallback
     }
 
+    /// The role's face (or the interface face), then the fallbacks. Empty
+    /// only when the theme names no face that exists and there is no fallback.
     func chain(_ role: TextRole, bold: Bool) -> [Font] {
-        let key = "\(role.rawValue)\(bold ? ".bold" : "")"
-        lock.lock(); defer { lock.unlock() }
-        if let c = chains[key] { return c }
+        let key = Key(role: role, bold: bold)
+        if let c = chains.withLock({ $0[key] }) { return c }
         var c: [Font] = []
         if let fam = families[role] ?? families[.interface],
            let f = Font.matching(family: fam, weight: bold ? .bold : .regular) {
             c.append(f)
         }
         c += fallback.filter { f in !c.contains(f) }
-        chains[key] = c
-        return c
+        return chains.withLock { chains in
+            if let had = chains[key] { return had }
+            chains[key] = c
+            return c
+        }
     }
 }

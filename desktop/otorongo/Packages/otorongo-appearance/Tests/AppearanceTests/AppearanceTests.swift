@@ -5,11 +5,7 @@ import Foundation
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) @testable import Appearance
 
-private func context(_ w: Int, _ h: Int) -> CGContext {
-    CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-              space: CGColorSpace(name: CGColorSpace.sRGB)!,
-              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
-}
+private func context(_ w: Int, _ h: Int) -> CGContext { bitmapContext(w, h) }
 
 /// Pixels with any alpha, read straight from the context's memory (BGRA).
 private func ink(_ c: CGContext) -> Int {
@@ -67,6 +63,31 @@ private func ink(_ c: CGContext) -> Int {
                                  placeholder: "", parameters: [:], colors: [:])).run(t.lists["p"]!)
         let img = c.makeImage()!
         #expect(img.pixel(x: 3, y: 0).a == 255 && img.pixel(x: 4, y: 0).a == 0)
+    }
+
+    @Test func anErrorNamesTheTokenFileTheValueCameFrom() throws {
+        let d = try themeDir(plist: plist, part: "list p\n  rect 0 0 w h\n  fill ink\nend\n")
+        try FileManager.default.createDirectory(at: d.appendingPathComponent("tokens"), withIntermediateDirectories: true)
+        try """
+        <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+        <key>colors</key><dict><key>bad</key><string>#12345</string></dict></dict></plist>
+        """.write(to: d.appendingPathComponent("tokens/x.plist"), atomically: true, encoding: .utf8)
+        do throws(ThemeError) { _ = try Theme.load(from: d); Issue.record("loaded") }
+        catch { #expect(error.message.hasPrefix("tokens/x.plist: colour bad"), "\(error)") }
+    }
+
+    @Test func badValuesAreRefusedNotDefaulted() throws {
+        for (key, value) in [("name", "<integer>3</integer>"), ("fontSize", "<string>big</string>"),
+                             ("fonts", "<dict><key>interface</key><integer>1</integer></dict>")] {
+            let bad = plist.replacingOccurrences(of: "<key>name</key><string>T</string>", with: "<key>\(key)</key>\(value)")
+            let d = try themeDir(plist: bad, part: "list p\n  rect 0 0 w h\n  fill ink\nend\n")
+            #expect(throws: ThemeError.self, "\(key)") { try Theme.load(from: d) }
+        }
+    }
+
+    @Test func aCRLFDrawListLoads() throws {
+        let d = try themeDir(plist: plist, part: "list p\r\n  rect 0 0 w h\r\n  fill ink\r\nend\r\n")
+        #expect(try Theme.load(from: d).lists["p"] != nil)
     }
 
     @Test func aGoodThemeLoadsWithMixedColours() throws {

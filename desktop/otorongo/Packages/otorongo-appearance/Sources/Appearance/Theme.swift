@@ -32,7 +32,6 @@ public struct Theme: Sendable {
     public let lists: DrawListFile
     /// Directories whose fonts the theme ships.
     let fontDirectories: [String]
-    public let warnings: [String]
 
     public func color(_ name: String) -> CGColor? { colors[name]?.cg }
     public func metric(_ name: String) -> Double? { metrics[name] }
@@ -43,15 +42,22 @@ public struct Theme: Sendable {
     /// Load the theme in `directory`: Theme.plist, then tokens/*.plist
     /// (more colours, metrics and parameters, one file per group of parts;
     /// a key defined twice is refused), parts/*.dl and icons/*.dl, Fonts/.
-    public static func load(from directory: URL) throws -> Theme {
-        func readPlist(_ url: URL) throws -> [String: Any] {
+    /// Every error names the file the bad value came from.
+    public static func load(from directory: URL) throws(ThemeError) -> Theme {
+        func fail(_ m: String) -> ThemeError { ThemeError(message: m) }
+        func readPlist(_ url: URL) throws(ThemeError) -> [String: Any] {
             guard let data = try? Data(contentsOf: url),
-                  let d = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-                throw ThemeError(message: "\(url.path): not a readable property list")
+                  let d = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
+                throw fail("\(url.path): not a readable property list")
             }
             return d
         }
         var root = try readPlist(directory.appendingPathComponent("Theme.plist"))
+        // Which file each `section.key` came from, for the error messages.
+        var origin: [String: String] = [:]
+        for section in ["colors", "metrics", "parameters"] {
+            for k in (root[section] as? [String: Any] ?? [:]).keys { origin["\(section).\(k)"] = "Theme.plist" }
+        }
         let tokenDir = directory.appendingPathComponent("tokens")
         let tokenFiles = (try? FileManager.default.contentsOfDirectory(atPath: tokenDir.path))?
             .filter { $0.hasSuffix(".plist") }.sorted() ?? []
@@ -59,27 +65,42 @@ public struct Theme: Sendable {
             let more = try readPlist(tokenDir.appendingPathComponent(f))
             for (section, value) in more {
                 guard ["colors", "metrics", "parameters"].contains(section), let add = value as? [String: Any] else {
-                    throw ThemeError(message: "tokens/\(f): \(section) is not colors, metrics or parameters")
+                    throw fail("tokens/\(f): \(section) is not colors, metrics or parameters")
                 }
-                var merged = root[section] as? [String: Any] ?? [:]
+                guard var merged = (root[section] ?? [String: Any]()) as? [String: Any] else {
+                    throw fail("Theme.plist: \(section) is not a dictionary")
+                }
                 for (k, v) in add {
-                    if merged[k] != nil { throw ThemeError(message: "tokens/\(f): \(section).\(k) is already defined") }
+                    if merged[k] != nil {
+                        throw fail("tokens/\(f): \(section).\(k) is already defined in \(origin["\(section).\(k)"] ?? "Theme.plist")")
+                    }
                     merged[k] = v
+                    origin["\(section).\(k)"] = "tokens/\(f)"
                 }
                 root[section] = merged
             }
         }
+        func from(_ section: String, _ k: String) -> String { origin["\(section).\(k)"] ?? "Theme.plist" }
         if let extra = Set(root.keys).subtracting(topLevelKeys).sorted().first {
-            throw ThemeError(message: "Theme.plist: \(extra) is not a theme key (\(topLevelKeys.sorted().joined(separator: ", ")))")
+            throw fail("Theme.plist: \(extra) is not a theme key (\(topLevelKeys.sorted().joined(separator: ", ")))")
         }
-        let name = root["name"] as? String ?? directory.lastPathComponent
+        let name: String
+        switch root["name"] {
+        case nil: name = directory.lastPathComponent
+        case let n as String: name = n
+        default: throw fail("Theme.plist: name is not a string")
+        }
 
         // Colours may refer to colours defined before or after them (mix).
-        guard let rawColors = (root["colors"] ?? [String: String]()) as? [String: String] else {
-            throw ThemeError(message: "colors: every value must be a string")
+        guard let rawColors = (root["colors"] ?? [String: String]()) as? [String: Any] else {
+            throw fail("Theme.plist: colors is not a dictionary")
+        }
+        var pending: [String: String] = [:]
+        for (k, v) in rawColors {
+            guard let s = v as? String else { throw fail("\(from("colors", k)): colour \(k) is not a string") }
+            pending[k] = s
         }
         var colors: [String: Color] = [:]
-        var pending = rawColors
         var progress = true
         while !pending.isEmpty && progress {
             progress = false
@@ -90,37 +111,51 @@ public struct Theme: Sendable {
             }
         }
         if let (k, v) = pending.sorted(by: { $0.key < $1.key }).first {
-            throw ThemeError(message: "Theme.plist: colour \(k) = \(v) is not a colour")
+            throw fail("\(from("colors", k)): colour \(k) = \(v) is not a colour")
         }
-        func numbers(_ key: String) throws -> [String: Double] {
+        func number(_ v: Any) -> Double? {
+            (v as? NSNumber)?.doubleValue
+        }
+        func numbers(_ key: String) throws(ThemeError) -> [String: Double] {
             guard let d = root[key] else { return [:] }
-            guard let dict = d as? [String: Any] else { throw ThemeError(message: "Theme.plist: \(key) is not a dictionary") }
+            guard let dict = d as? [String: Any] else { throw fail("Theme.plist: \(key) is not a dictionary") }
             var out: [String: Double] = [:]
             for (k, v) in dict {
-                guard let n = (v as? NSNumber)?.doubleValue else { throw ThemeError(message: "Theme.plist: \(key).\(k) is not a number") }
+                guard let n = number(v), n.isFinite else { throw fail("\(from(key, k)): \(key).\(k) is not a number") }
                 out[k] = n
             }
             return out
         }
         let metrics = try numbers("metrics"), parameters = try numbers("parameters")
         var families: [TextRole: String] = [:]
-        for (k, v) in root["fonts"] as? [String: String] ?? [:] {
-            guard let role = TextRole(rawValue: k) else { throw ThemeError(message: "Theme.plist: fonts.\(k) is not a role") }
-            families[role] = v
+        if let f = root["fonts"] {
+            guard let fonts = f as? [String: Any] else { throw fail("Theme.plist: fonts is not a dictionary") }
+            for (k, v) in fonts {
+                guard let role = TextRole(rawValue: k) else { throw fail("Theme.plist: fonts.\(k) is not a role") }
+                guard let family = v as? String else { throw fail("Theme.plist: fonts.\(k) is not a family name") }
+                families[role] = family
+            }
+        }
+        var fontSize = 13.0
+        if let v = root["fontSize"] {
+            guard let n = number(v), n > 0, n.isFinite else { throw fail("Theme.plist: fontSize is not a positive number") }
+            fontSize = n
         }
 
-        // Draw lists.
+        // Draw lists, read as bytes.
         var lists = DrawListFile(lists: [:])
         for sub in ["parts", "icons"] {
             let dir = directory.appendingPathComponent(sub)
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.filter { $0.hasSuffix(".dl") }.sorted() ?? []
             for f in files {
-                let text = try String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8)
+                guard let data = try? Data(contentsOf: dir.appendingPathComponent(f)) else {
+                    throw fail("\(sub)/\(f): cannot be read")
+                }
                 let file: DrawListFile
-                do { file = try DrawListFile(parsing: text) }
-                catch let e as DrawListError { throw ThemeError(message: "\(sub)/\(f): \(e)") }
+                do throws(DrawListError) { file = try DrawListFile(parsing: [UInt8](data)) }
+                catch { throw fail("\(sub)/\(f): \(error)") }
                 if let dup = Set(file.lists.keys).intersection(lists.lists.keys).sorted().first {
-                    throw ThemeError(message: "\(sub)/\(f): list \(dup) is already defined")
+                    throw fail("\(sub)/\(f): list \(dup) is already defined")
                 }
                 lists = lists.merging(file)
             }
@@ -138,18 +173,14 @@ public struct Theme: Sendable {
             }
         }
         if !missing.isEmpty {
-            throw ThemeError(message: "draw lists name tokens the theme lacks: " + missing.sorted().joined(separator: "; "))
+            throw fail("draw lists name tokens the theme lacks: " + missing.sorted().joined(separator: "; "))
         }
 
+        if let p = Legibility.problems(colors).first { throw fail("legibility: \(p)") }
         let fontsDir = directory.appendingPathComponent("Fonts")
-        let fontDirs = FileManager.default.fileExists(atPath: fontsDir.path) ? [fontsDir.path] : []
-        let t = Theme(name: name, colors: colors, metrics: metrics, parameters: parameters, families: families,
-                      fontSize: (root["fontSize"] as? NSNumber)?.doubleValue ?? 13, lists: lists,
-                      fontDirectories: fontDirs, warnings: [])
-        let legibility = Legibility.check(t)
-        if let p = legibility.problems.first { throw ThemeError(message: "legibility: \(p)") }
         return Theme(name: name, colors: colors, metrics: metrics, parameters: parameters, families: families,
-                     fontSize: t.fontSize, lists: lists, fontDirectories: fontDirs, warnings: legibility.warnings)
+                     fontSize: fontSize, lists: lists,
+                     fontDirectories: FileManager.default.fileExists(atPath: fontsDir.path) ? [fontsDir.path] : [])
     }
 }
 
@@ -167,6 +198,7 @@ extension DrawList {
             default: break
             }
         }
+        if let h = hotspot { op(h.x); op(h.y) }
         func col(_ c: ColorRef) {
             switch c {
             case .token(let n): out.insert(.color(n))
@@ -226,22 +258,24 @@ extension DrawList {
 }
 
 /// The floor a theme may not go below (from ADE's Legibility, PHASE11
-/// P11.10): body text under 4.5:1 on its surface refuses the theme;
-/// secondary text under 3:1 is a warning. Pairs are checked when both
-/// tokens exist.
+/// P11.10): body text under 4.5:1 on its surface refuses the theme. Pairs
+/// are checked when both tokens exist. (ADE also warned on secondary text
+/// under 3:1; Otorongo's theme has no secondary-text token, so that check
+/// would never run, and it is not carried.)
 enum Legibility {
-    enum Weight { case body, secondary }
-    static let pairs: [(String, [String], Weight)] = [
-        ("bodyText", ["windowBackground"], .body),
-        ("titleText", ["titleBarTop", "titleBarBottom"], .body),
-        ("menuText", ["menuBackground"], .body),
-        ("menuTextOnHighlight", ["menuHighlight"], .body),
-        ("menuBarText", ["menuBarBackground"], .body),
-        ("fieldText", ["fieldBackground"], .body),
+    static let pairs: [(String, [String])] = [
+        ("bodyText", ["windowBackground"]),
+        ("titleText", ["titleBarTop", "titleBarBottom"]),
+        ("menuText", ["menuBackground"]),
+        ("menuTextOnHighlight", ["menuHighlight"]),
+        ("menuBarText", ["menuBarBackground"]),
+        ("fieldText", ["fieldBackground"]),
     ]
+    static let floor = 4.5
 
+    /// WCAG relative luminance.
     static func luminance(_ c: Color) -> Double {
-        0.2126 * Color.lin(c.r) + 0.7152 * Color.lin(c.g) + 0.0722 * Color.lin(c.b)
+        0.2126 * ColorMath.srgbDecode(c.r) + 0.7152 * ColorMath.srgbDecode(c.g) + 0.0722 * ColorMath.srgbDecode(c.b)
     }
     static func over(_ t: Color, _ b: Color) -> Color {
         Color(t.r * t.a + b.r * (1 - t.a), t.g * t.a + b.g * (1 - t.a), t.b * t.a + b.b * (1 - t.a), 1)
@@ -251,22 +285,20 @@ enum Legibility {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    static func check(_ t: Theme) -> (problems: [String], warnings: [String]) {
-        var problems: [String] = [], warnings: [String] = []
+    static func problems(_ colors: [String: Color]) -> [String] {
+        var problems: [String] = []
         let white = Color(1, 1, 1)
-        for (fg, surfaces, weight) in pairs {
-            guard let f = t.colors[fg] else { continue }
+        for (fg, surfaces) in pairs {
+            guard let f = colors[fg] else { continue }
             for s in surfaces {
-                guard let bg = t.colors[s] else { continue }
+                guard let bg = colors[s] else { continue }
                 let surface = over(bg, white)
                 let r = ratio(over(f, surface), surface)
-                let floor = weight == .body ? 4.5 : 3.0
                 if r < floor {
-                    let msg = "\(fg) \(f) on \(s) \(bg) is \(String(format: "%.2f", r)):1, under \(floor):1"
-                    if weight == .body { problems.append(msg) } else { warnings.append(msg) }
+                    problems.append("\(fg) \(f) on \(s) \(bg) is \(String(format: "%.2f", r)):1, under \(floor):1")
                 }
             }
         }
-        return (problems, warnings)
+        return problems
     }
 }

@@ -294,7 +294,7 @@
 			<key>role</key>
 			<string>interface</string>
 			<key>size</key>
-			<string>chrome</string>
+			<real>13</real>
 			<key>text</key>
 			<string>Date &amp; Time</string>
 		</dict>

@@ -38,7 +38,7 @@ while let a = args.first, a.hasPrefix("--") {
 guard args.count == 2 else { die("usage: svg2dl [--aqua] [--skip-filters] [--grid N] NAME FILE.svg") }
 guard let data = FileManager.default.contents(atPath: args[1]) else { die("cannot read \(args[1])") }
 do {
-    let r = try SVGImport.convert(named: args[0], svg: String(decoding: data, as: UTF8.self), options: options)
+    let r = try SVGImport.convert(named: args[0], svg: [UInt8](data), options: options)
     for w in r.warnings { FileHandle.standardError.write(Data("svg2dl: \(args[1]): \(w)\n".utf8)) }
     print(r.list, terminator: "")
 } catch {

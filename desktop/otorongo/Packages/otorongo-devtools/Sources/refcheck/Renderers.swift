@@ -9,16 +9,12 @@
 import RefCheckCore
 
 struct AppearanceRenderer: PartRendering {
-    func draw(part: String, state: Set<String>, size: String, in rect: CGRect, context: CGContext) throws {
-        // Parameters ride in the state as name=value (e.g. "r=7", "value=0.4").
-        var flags = Set<String>(), params: [String: Double] = [:], label = ""
-        for s in state {
-            if s.hasPrefix("label=") { label = String(s.dropFirst(6)); continue }
-            let kv = s.split(separator: "=", maxSplits: 1)
-            if kv.count == 2, let v = Double(kv[1]) { params[String(kv[0])] = v } else { flags.insert(s) }
+    func draw(part: String, spec: PartSpec, size: String, in rect: CGRect, context: CGContext) throws {
+        guard let controlSize = ControlSize(rawValue: size) else {
+            throw RefCheckError.usage("size \(size) is not \(ControlSize.allCases.map(\.rawValue).joined(separator: ", "))")
         }
-        try Appearance.drawPart(part, state: PartState(flags, size: ControlSize(rawValue: size) ?? .regular,
-                                                       label: label, parameters: params),
+        try Appearance.drawPart(part, state: PartState(try DrawState(names: spec.states), size: controlSize,
+                                                       label: spec.label, parameters: spec.parameters),
                                 in: rect, context: context)
     }
     func partNames() -> [String] { Appearance.partNames() }
