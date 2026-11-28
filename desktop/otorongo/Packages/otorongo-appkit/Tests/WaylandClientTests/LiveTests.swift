@@ -62,12 +62,9 @@ struct LiveTests {
         #expect(pump(d) { r.shown > 0 })
         #expect(w.configure.configured && r.configures.first?.first == true)
         #expect(w.size.width == 200 && w.size.height == 120)
-        // The client asks for client-side frames; Phase 2's WindowServer
-        // answers server-side to every xdg_decoration request
-        // (Compositor.swift), which Phase 3 must change for AppKit windows.
-        withKnownIssue("the WindowServer forces server-side frames (P2.5); AppKit needs client_side honoured") {
-            #expect(w.clientSideDecoration, "AppKit draws the Aqua frame")
-        }
+        // The client asks for client-side frames, and the WindowServer
+        // honours it: AppKit draws the Aqua frame, the server the shadow.
+        #expect(pump(d) { w.clientSideDecoration }, "AppKit draws the Aqua frame")
         #expect(w.scale == 1)
         withExtendedLifetime(w) {}
     }
