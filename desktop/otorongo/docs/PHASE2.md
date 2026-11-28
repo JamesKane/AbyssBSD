@@ -1,0 +1,462 @@
+# Phase 2: WindowServer
+
+- Status: **In progress**, 2026-11-28. The owner's decisions are in §3.
+- Date: 2026-11-28
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 2
+- Depends on: [PHASE1.md](PHASE1.md) (CoreGraphics, Appearance, platform,
+  refcheck), [WINDOWSERVER-AND-SHELL](design/WINDOWSERVER-AND-SHELL.md)
+  (§2–§7.4), [FOREIGN-APPS §1](design/FOREIGN-APPS.md),
+  [ADR-0004](adr/0004-standard-protocols-first.md) (standard protocols),
+  [ADR-0007](adr/0007-multiple-packages.md) (packages),
+  [SALVAGE.md](SALVAGE.md) (`undertow`, `anchor`)
+
+## 1. Goal
+
+At the end of Phase 2, **foreign Wayland apps run in a Jaguar session**:
+
+- `WindowServer` is a wlroots 0.20 compositor in Swift with DRM, headless
+  and nested backends, its own scene and frame clock, and the standard
+  protocols of WINDOWSERVER-AND-SHELL §4.1.
+- Foreign windows that ask for server-side decorations get **Aqua frames**
+  and **Jaguar window shadows**, drawn through `Appearance` and
+  `CoreGraphics`, and both pass their checks against the Guidebook Gallery
+  references.
+- The frame contract (C1, C2, C5) is measured by benchmarks that gate the
+  build. C6 (shell responses within 2 frames) has nothing to measure until
+  the shell exists, so it moves to Phase 4; the input → vblank timestamp it
+  needs is kept in the frame records from the start.
+- `loginwindow` exists as a session leader: it starts and supervises the
+  WindowServer and hands the privileged socket to shell processes. There is
+  no greeter yet: autologin for development only.
+
+No Otorongo app draws a window yet. AppKit is Phase 3, and the menu bar,
+Dock and Finder are Phase 4. The screen shows a desktop colour, foreign
+windows in Aqua frames, and the Aqua pointer.
+
+### 1.1 Exit criteria
+
+All of these must hold. "Both hosts" means Linux and the FreeBSD 15.1 amd64
+jail, as in Phase 1.
+
+1. `otorongo-windowserver` and `otorongo-shell` build and test with
+   `tools/dev test` on both hosts. Every test stays under a second.
+2. **Firefox** and a **GTK 3 app without a header bar** (geany) run under
+   the WindowServer **on FreeBSD hardware** (abyss-build: amd64, AMD RX
+   6700, DRM through seatd), with Aqua frames drawn by the server. The
+   session sets `GTK_CSD=0` for foreign apps (§3, P2.0c). A GTK 4
+   header-bar app (gtk4-widget-factory) runs with its own frame, as
+   FOREIGN-APPS §1 says. aarch64 hardware is deferred with the aarch64
+   build (2026-11-27); the roadmap row is amended to match.
+3. The same session runs headless on both hosts and nested on the Linux
+   dev host.
+4. A **scene check** of a captured screen (a test client in a server-drawn
+   frame, active and inactive, over the desktop) passes against the
+   references, with the **frame and the window shadow unmasked**. Phase 1
+   masked the shadows; this phase verifies them, on references where the
+   shadow falls on a plain background (Phase 1's lesson about translucent
+   parts). If no reference shows an active and an inactive shadow that way,
+   the "larger when active" rule takes the REFERENCE-SCREENS §5 route and
+   says so in its record.
+5. **Frame-time benchmarks gate the build** (C5): C1 (pacing) and C2 (a
+   misbehaving client) on headless in CI on both hosts, and once on DRM on
+   abyss-build, with the results recorded in §12. The allocation probe
+   proves no allocation on the frame path, with a positive control.
+6. Only `loginwindow`'s shell children get the privileged socket. An
+   ordinary client can't bind layer-shell, screencopy, foreign-toplevel,
+   output management, session lock or `otorongo-shell-v1` (tested).
+7. A VT switch away and back on DRM keeps every window and output
+   (ADE HANDOFF §2.114), checked by hand on abyss-build.
+
+## 2. Scope
+
+**In:**
+
+- the `otorongo-windowserver` package: the wlroots shim, the backends,
+  outputs, the frame clock, the scene, input, the standard protocols, the
+  privileged socket, Aqua frames, shadows and the pointer;
+- the first Otorongo protocol, `otorongo-shell-v1`, trimmed to what this
+  phase can test (`focused`, `force_quit`, the app list);
+- the frame-contract benchmarks and a `tools/dev bench` lane;
+- the `otorongo-shell` package, holding only `loginwindow` (session leader);
+- a capture path for reference checks of the live screen;
+- the WindowServer test clients (a presenter, an adversary, a lock client,
+  virtual input), in C or Swift, built by the package.
+
+**Out** (later phases):
+
+- AppKit, `WaylandClient`, `otorongo-menu-v1` and `otorongo-window-v1`
+  (Phase 3);
+- C6 measurements, `gtk_shell1` and `otorongo-capture-v1` (Phase 4; Phase
+  2 captures through screencopy on the privileged socket);
+- the menu bar, the Dock, Finder, `bootstrapd`, `dbus-bridge` and global
+  menus (Phase 4);
+- the greeter, PAM, screen lock UI, Exposé, genie, Graphite, the GTK theme
+  and cursors for foreign apps (Phase 6);
+- minimise to the Dock: Phase 2 minimises by hiding the window, and the
+  shell's window list will bring it back in Phase 4;
+- XWayland (open question 2 in the roadmap; not needed for the exit);
+- aarch64 hardware (deferred with the aarch64 build, 2026-11-27).
+
+## 3. Before anything is imported
+
+**Settled by the owner on 2026-11-28:** benchmarks run in their own lane
+(P2.0a, as proposed); the metal run is **deferred** until a machine is set
+up (P2.0b), so exit criteria 2 and 7 and the metal half of 5 stay open,
+while everything else is done headless and nested, with Firefox and GTK
+apps run nested on Linux and headless on FreeBSD in the meantime; KDE's
+server-decoration protocol is offered and the session sets `GTK_CSD=0`
+(P2.0c, as proposed).
+
+| # | Item | Owner | Why |
+|---|---|---|---|
+| P2.0a | **Benchmarks are a separate lane.** C1 and C2 need seconds of frames to mean anything, which the "no test over a second" rule forbids in `tools/dev test`. Proposed: `tools/dev bench` runs them (each at most 5 s, the lane at most 30 s), headless, on both hosts. It gates merges that touch the WindowServer, and every phase exit. Unit and integration tests stay under a second. | owner | CLAUDE.md's fast-tests rule vs. C5 |
+| P2.0b | **Where the metal run happens.** abyss-build has an AMD RX 6700 with `amdgpu` loaded and the owner logged in on `ttyv1`. A DRM session needs a monitor, `seatd`, a user in group `video`, and `/dev/dri` plus `/dev/input` devices. Either (1) on the host itself, as a dedicated user on a spare VT, or (2) inside a second jail with a devfs ruleset that exposes those devices. Both change the machine; (1) is simpler, and the CI jail stays as it is. | owner | Exit criteria 2, 5 and 7 |
+| P2.0c | **Offer KDE's server-decoration protocol** (`org_kde_kwin_server_decoration`, through wlroots' `wlr_server_decoration_manager`) alongside `xdg_decoration`, and set `GTK_CSD=0` in the session's environment for foreign apps. | owner | Exit criterion 2 |
+
+**Evidence for P2.0c** (2026-11-28, Fedora 44, headless sway as the test
+compositor):
+
+- `libgdk-3` and `libgtk-4` contain `org_kde_kwin_server_decoration_manager`
+  and nothing for `zxdg_decoration_manager_v1`. Firefox (GTK 3) binds only
+  the KDE manager. ADE found the same: GTK ignores `xdg_decoration`,
+  `GTK_CSD=0` included (ADE PHASE9 P9.6), so ADE tested frames with its
+  own client.
+- By default Firefox asks for client-side frames (`request_mode(1)`)
+  because its tabs sit in the title bar. With `GTK_CSD=0`, or with
+  `browser.tabs.inTitlebar` set to 0, it asks for server-side frames
+  (`request_mode(2)`).
+- wlroots implements the protocol itself: `wlr_server_decoration.h` needs no
+  generated code, so the KDE XML (LGPL) never enters the tree. It is a
+  widely used protocol, not an Otorongo one (ADR-0004); WINDOWSERVER-AND-SHELL
+  §4.1 gains it.
+- geany's request is checked in P2.5 on FreeBSD (it isn't packaged on the
+  Linux host).
+
+**Deferred to Phase 4:** `gtk_shell1`. GTK's `gtk-shell.xml` is
+LGPL-2.1-or-later and installed nowhere, so answering it means vendoring
+LGPL XML. It is needed only for GTK's global menus, so the licence question
+is settled with them (ADR-0002, `LICENSES.md`).
+
+ADE's Swift code is already relicensed BSD-2-Clause (P1.0a), which covers
+`undertow`, `anchor`, `cwlroots` and the test clients. The protocol XML
+stays MIT.
+
+## 4. Where the code comes from
+
+From `e329b0c2^` (SALVAGE §4 commands). The Swift compositor last changed at
+`381a0bc4`; use that commit for the Swift-era test scripts, which at
+`e329b0c2^` already call Cargo.
+
+| ADE | Lines | Use |
+|---|---|---|
+| `de/undertow`: Backend, Metronome, Output, FlightRecorder, Time, Synthetic | 1.9 k | Import as is |
+| `de/undertow`: Scene | 579 | Adapt: drop the island slide, Shoals strip and Ebb branches; remove the per-frame `filter`/`sorted`/`compactMap` calls (below) |
+| `de/undertow`: Seat, Compositor, Menus, KeyBindings | 3.4 k | Adapt heavily: islands, shoals, agents and jails are threaded through them |
+| `de/undertow`: LayerShell, Popups, SessionLock, PointerConstraints, ExplicitSync, OutputManagement, Displays, SurfaceOutputs, TextInput, DisplaySleep, WindowPlaces | 2.0 k | Import, then fix |
+| `de/undertow`: Decorations, CursorImages | 259 | Rewrite over `Appearance` + `CoreGraphics` |
+| `de/undertow`: Islands, Shoals, SwitchLatency | 506 | Drop |
+| `de/undertow`: Ebb | 257 | Not in Phase 2 (Exposé, Phase 6) |
+| `de/undertowbin/main.swift` | 1 k | Adapt: the binary is also its own bench; drop the C6, island and jail lines |
+| `de/cwlroots` (`cwlroots.c`, header, `menus.c`) | 0.8 k C | Keep the trampoline and helpers; split the privileged socket out of `menus.c`; drop `access.c` and the jail allowlist |
+| `de/cwlrootssys`, `cpixman`, `cwaylandserver`, `cxkb`, `cabyssprotocols`, `callocprobe` | small | Keep: system libraries through pkg-config, our own xdg-shell tables (HANDOFF §2.68), the allocation probe |
+| `de/anchor`: Policy, Supervisor, Session | 1 k | Adapt into `loginwindow` over `OtoPlatform` |
+| `abyss/tests`: `adversary.c`, `present.c`, `vpointer.c`, `vkeyboard.c`, `lockclient.c` | 1.4 k C | Keep as test clients |
+| `Tests/UndertowTests`, `DisplaysTests`, `AnchorTests` | 2 k | Keep what applies; every test under a second |
+
+**Not taken from ADE:** `PoolConfig` (configuration moves to Foundation
+preferences domains), `Install`, `AquaDraw` (replaced by `Appearance`),
+`CurrentIPC`/`CProc`/`Spawn` (replaced by `OtoIPC`/`OtoPlatform`).
+
+**Caveat on "zero allocations".** ADE's allocation bench measured only the
+synthetic scene. The real `latchAndComposite` builds new arrays every frame
+(`mappedLayers`, `mappedToplevels`, `mappedPopups`, IME popups). Phase 2
+salvages the structure-of-arrays, not the claim, and measures the real
+loop.
+
+**PHASE6.md in ADE doesn't match its tree.** `Damage.swift`, `Reactor.swift`
+and `TripleBuffer.swift` never landed, and `undertow` is single-threaded,
+with the event loop serviced in the metronome's wait. Plan from the code.
+
+## 5. Workstream A: package, shim and backends
+
+### P2.1 `otorongo-windowserver` skeleton
+
+- Package `otorongo-windowserver` (tools 6.2, Swift 6 mode) with:
+  - `CWlrootsSys`, `CWaylandServer`, `CXkb`, `CPixman`: system libraries
+    through pkg-config (`wlroots-0.20`, `wayland-server`, `xkbcommon`,
+    `pixman-1`), as ADE did (HANDOFF §2.29, §2.83);
+  - `CWlroots`: the C shim (listener trampoline, `wl_container_of`,
+    variadic event senders) and generated protocol code;
+  - `CAllocProbe`: the allocation probe;
+  - `WindowServerCore`: everything testable, as a library target;
+  - `WindowServer`: the executable (`run`, `headless`, `bench-*` modes);
+  - test clients as executable targets.
+- `Protocols/` at the root: vendored upstream XML (pinned to the
+  wayland-protocols version in `packages.lock`) and Otorongo's own (MIT).
+  `tools/gen-protocols.sh` runs `wayland-scanner`; the output is committed,
+  so builds need no scanner.
+- `tools/ci/packages.txt` gains `libinput`, `seatd`, `mesa-libs`,
+  `mesa-dri`, `libdrm`, `hwdata`, `libdisplay-info`, `libliftoff`, plus
+  `foot` and `geany` for tests. The metal host also needs `firefox` and
+  `gtk4` (for `gtk4-widget-factory`). The jail is rebuilt with
+  `make-jail.sh`.
+- Kept rule: a listener's context is the object it was registered on; never
+  trust signal data (wlroots 0.20 sends NULL, §2.94). Every destroy handler
+  frees its own listener (§2.82).
+- **Done when** an empty `WindowServerCore` links wlroots on both hosts.
+
+### P2.2 Backends and outputs
+
+- Import `Backend`, `Output`, `Time`, `Displays`, `SurfaceOutputs`.
+- Backends: **headless** (pixman renderer; `WLR_RENDERER=gles2` with a
+  render node when present), **nested Wayland** (development) and **DRM**
+  through `wlr_backend_autocreate` with libseat.
+- **Session pause** (§2.114): wlroots 0.20 destroys every DRM output on a VT
+  switch. Per-output state (scene, metronome, layout) survives, and the
+  `wlr_output` is swapped underneath. Retunes are queued outside the
+  dispatch, to avoid Swift's exclusivity trap.
+- Size and refresh come from the display (§2.48, §2.53); headless outputs
+  take them from options.
+- FreeBSD: no `XDG_RUNTIME_DIR` by default (§2.31), Mesa 26 needs
+  `gbm/dri_gbm.so`, libinput needs its quirks data (PHASE4 §5.11).
+- Tests (under a second each): a headless session comes up, an output is
+  added and removed, a frame reaches the backend, a clockless backend still
+  paces (at 1000 Hz, so it takes milliseconds, not ADE's second).
+
+### P2.3 Frame clock
+
+- Import `Metronome` (vblank predictor, latch margin, `Conductor` for
+  several outputs), `FlightRecorder`, `Synthetic`. Keep the input → vblank
+  stamp (`FrameStats.inputAt`), generalised from ADE's island switch to any
+  input event, for C6 in Phase 4.
+- Keep ADE's metal fixes: a flip is late only past `target + period/2`; a
+  refused commit counts as missed; never target the same vblank twice; round
+  the poll timeout down and finish with `clock_nanosleep` (FreeBSD's timer
+  slop, PHASE4 §5.13); real-time priority through `OtoPlatform`.
+- Present on damage only; a 1 Hz clock for hidden and minimised windows
+  (xdg `suspended`, §2.72).
+- Tests: the predictor, the margin and the recorder are pure and fast; a
+  synthetic output runs at a high nominal rate in tests.
+
+### P2.4 Scene
+
+- `SurfaceScene`, structure-of-arrays, preallocated, single-threaded,
+  rendering through wlroots' render pass (`add_rect`, `add_texture` with
+  source box, transform, alpha and the explicit-sync wait point). No
+  `wlr_scene`.
+- The general node (transform, opacity, clip, buffer) is kept for the
+  CoreAnimation seam (WINDOWSERVER-AND-SHELL §6). Nothing uses it yet.
+- **No allocation on the frame path.** The mapped-window lists become
+  preallocated arrays kept up to date on map, unmap and restack, not built
+  per frame. `bench-alloc` runs the **real** scene, with a positive control
+  first (the probe interposes `posix_memalign`, so it runs in the
+  executable, not in an `.xctest`; HANDOFF §2.37).
+- Paint order: background and bottom layers, desktop colour, shadows,
+  toplevels with their subsurface trees, frames, top and overlay layers,
+  popups, IME popups, the cursor. While locked, only lock surfaces.
+- `wp_presentation` marks every surface that was shown (§2.74).
+- Tests: the cull, the paint order and the damage signature are pure;
+  a headless render of a known scene matches a golden.
+
+## 6. Workstream B: protocols and input
+
+### P2.5 Compositor core and window management
+
+- Globals of WINDOWSERVER-AND-SHELL §4.1: compositor v6 with
+  `wlr_shm_create_with_renderer`, subcompositor, `xdg_shell` v6,
+  `xdg_decoration`, KDE server-decoration (P2.0c), `xdg_activation`,
+  presentation, viewporter, fractional scale, cursor shape, linux-dmabuf
+  from the renderer (§2.73), data device, primary selection,
+  `security_context_v1`. Not `gtk_shell1` (§3).
+- `Toplevel` without islands, shoals or jails. **Application grouping**:
+  toplevels group by client (by `xdg_activation` token, falling back to the
+  connection). Clicking a window raises that window; activating an app
+  raises all its windows (through `otorongo-shell-v1`, tested from a test
+  client now, used by the Dock in Phase 4).
+- Jaguar placement: new windows cascade from the top left below the menu
+  bar's height; remembered places per app and title (`WindowPlaces`, stored
+  in a preferences domain). No tiling and no snapping (§5): ADE's `Snap` is
+  not imported.
+- Move by the title bar. Resize: Jaguar only resizes from the grow box, so
+  a server-framed window resizes from its bottom-right corner (the 15 × 15
+  area the grow box occupies). Zoom toggles maximise within the usable
+  area. Minimise hides (§2 Out).
+- Focus follows click, with first-click pass-through only where Jaguar
+  allowed it. Refocus when the focused window closes (§2.60).
+- Anything that schedules a configure before the surface is initialised
+  waits for its first commit (§2.98).
+- Popups (`Popups.swift`), subsurfaces, frame callbacks and hit-testing
+  walk the whole surface tree (§2.71, §2.62).
+
+### P2.6 Seat and input
+
+- Import `Seat` without the island, shoal and agent actions: pointer,
+  keyboard (a compiled keymap for libinput keyboards, §2.70; layout from
+  the environment or a preferences domain), touch, `wlr_cursor`, grabs,
+  data device and primary selection, virtual pointer and keyboard (for
+  tests), cursor-shape.
+- Key bindings are the compositor's own few: ⌥⌘-Esc (Force Quit, sent to
+  the shell), ⌘-Tab (sent to the shell), VT switching. Everything else goes
+  to the app.
+- Tests: routing and focus with virtual input, headless.
+
+### P2.7 The other standard protocols
+
+Import and fix: layer shell (`arrange()` for exclusive zones,
+`keyboard_interactivity`, §2.63), session lock (one lock, abandoned lock,
+`locked` only after a frame, grabs broken, focus frozen; §2.101–§2.106),
+pointer constraints and relative pointer (§2.83), explicit sync (offered
+only when both renderer and backend support timelines; arm the release
+point, §2.87), output management (test and apply, all or nothing),
+text-input v3 and input-method v2, idle notify and idle inhibit, screencopy,
+pointer gestures and tablet v2 (both implemented by wlroots; wired through
+the seat).
+
+Each gets one fast headless test with a test client, as ADE's live tests
+did, cut to the frames needed to prove the claim.
+
+### P2.8 Privileged socket and `otorongo-shell-v1`
+
+- A standalone privileged socket (mode 0600) and global filter in the shim,
+  split out of ADE's `menus.c`: layer shell, foreign-toplevel list,
+  screencopy, output management, session lock and `otorongo-shell-v1` are
+  offered only there.
+- `otorongo-shell-v1` (MIT, fresh v1, from `abyss_menubar_v1`): `focused`
+  (app, app_id, menu address placeholder), `force_quit(app)`,
+  `activate_app`, `hide_app`, `hide_others`, `show_all`, the app list, and
+  the window list per app. No islands, shoals or jails.
+- `loginwindow` passes the privileged socket's descriptor to shell
+  children and never leaks its `WAYLAND_DISPLAY` to what they launch
+  (§2.65).
+- Tests: an ordinary client sees none of the privileged globals; a
+  privileged one sees all; focus events arrive in order.
+
+## 7. Workstream C: Aqua on screen
+
+### P2.9 Server-side frames
+
+- `Decorations` rewritten over `Appearance`: the frame (title bar, traffic
+  lights, title text in the chrome role) is drawn into a `CGBitmapContext`
+  (premultiplied BGRA = `DRM_FORMAT_ARGB8888`) and uploaded with
+  `wlr_texture_from_pixels`. One texture per window, redrawn only when the
+  size, title, active state or a button state changes, with a counter as
+  the cache's witness.
+- Drawn at the **output scale**, not at layout size (ADE drew at 1×).
+- Geometry from `Themes/Aqua/METRICS.md`: the title-bar height, the 13 × 14
+  traffic lights and their spacing, and the inactive title bar at 75 %.
+- Traffic lights: hover, pressed and inactive states, and Jaguar's rule
+  that hovering any one shows the symbols on all three. Close sends
+  `xdg_toplevel.close`; minimise hides; zoom toggles maximise.
+- The grow box is drawn in the bottom-right corner of server-framed
+  windows. For windows that draw their own frame, nothing is added.
+- `FrameMetrics` converts between frame and surface geometry for
+  placement, hit-testing and resizing.
+- Tests: frame textures for a set of sizes and states match goldens drawn
+  through `Appearance` directly.
+
+### P2.10 Window shadows
+
+- Drawn by the compositor from the window geometry: 14 px at the sides,
+  23 px below, none above (METRICS.md), and larger for the active window,
+  as in Jaguar. The shadow is a nine-slice texture per (active, scale),
+  blurred once with CoreGraphics' `_drawBlurred`, so a frame never blurs.
+- Shadows for layer surfaces and popups: menus have Jaguar's menu shadow;
+  the others none.
+- Tests: the nine-slice reassembles to the same pixels as a direct blur at
+  three sizes.
+
+### P2.11 Pointer
+
+- The arrow, I-beam, resize and busy pointers drawn from `Appearance`
+  parts, rasterised per output scale, set by `cursor-shape` or by the
+  surface under the pointer. They are unverified parts (no gallery
+  reference shows a pointer large enough): REFERENCE-SCREENS §5 route,
+  recorded as such.
+
+### P2.12 Capture and live reference checks
+
+- A capture path: `WindowServer headless --capture <file>` for tests, and
+  screencopy on the privileged socket for a running session (Grab and
+  `otorongo-capture-v1` come later).
+- `otorongo-refcheck` gains a live-scene mode: start the WindowServer
+  headless at the reference's size, run a test client that draws a known
+  content area in a server-drawn frame, capture, and compare with the same
+  machinery as Phase 1's scene recipes. Text and the content area stay
+  masked; **the frame and its shadow are not**.
+- Recipes: an active window over the desktop and an inactive one behind it,
+  from references that show both (chosen in the P2.12 survey; `aboutgui`
+  and `openfile` are candidates).
+
+## 8. Workstream D: the frame contract
+
+### P2.13 Benchmarks and the bench lane
+
+- `tools/dev bench` (P2.0a) runs, headless, on both hosts:
+  - **C1**: `bench-metronome` at a high nominal rate with hundreds of
+    surfaces; at most 5 ‰ missed, composite p99 under 2 ms;
+  - **C2**: the adversary (flooders, a zombie, a deaf spinner, churn) next
+    to a healthy presenter; at most 3 missed in the run, the load really
+    arrived, the healthy client keeps its rate;
+  - **allocation**: the probe's positive control, then zero allocations on
+    the real frame path.
+- Each bench is cut to at most 5 s; the lane fails on any regression and
+  writes its numbers to `bench/` for the record.
+- **Metal**: the same C1 and C2 runs on abyss-build's DRM output, recorded
+  in §12. ADE found C2 doesn't hold on amdgpu under floods (page-flip
+  events delayed in the LinuxKPI path, HANDOFF §2.118–§2.120). If that is
+  still true, it is recorded as a known deviation with its numbers, not
+  hidden.
+
+## 9. Workstream E: `loginwindow`
+
+### P2.14 Session leader
+
+- Package `otorongo-shell`, holding only `loginwindow` for now.
+- From `anchor`: the restart `Policy` (five consecutive failures; a 5 s run
+  counts as healthy) and the `Supervisor` loop, rebuilt on `OtoPlatform`
+  (`Spawn.supervised`, the signal pipe) and `OtoIPC`.
+- Order: the WindowServer first; readiness is a `connect` that succeeds on
+  its socket (§2.42), never "the file exists". Then the shell children with
+  the privileged descriptor (none exist yet except the test client), then
+  login items.
+- Owns Log Out (tells the WindowServer to close every client, waits, exits)
+  and the Force Quit request from the WindowServer's ⌥⌘-Esc.
+- Development autologin: `loginwindow --autologin` started on a VT by the
+  logged-in user, with seatd giving it the seat. The greeter and PAM are
+  Phase 6.
+- Tests: the policy is pure; the supervisor restarts a crashing child
+  within its budget and stops restarting when the WindowServer exits
+  (§2.97). Each test runs in milliseconds with `true`/`false` children.
+
+## 10. Dependency order and rough size
+
+```
+P2.0 (owner) ─► P2.1 ─► P2.2 ─► P2.3 ─► P2.4 ─┬─► P2.5 ─► P2.6 ─► P2.7
+                                               │        └─► P2.8 ─► P2.14
+                                               ├─► P2.9 ─► P2.10, P2.11
+                                               └─► P2.13 (C1 early; C2 after P2.5)
+P2.12 (needs P2.5, P2.9, P2.10) ─► exit
+```
+
+| Workstream | Size | Notes |
+|---|---|---|
+| A: package, shim, backends, clock, scene | **large** | Mostly import; the scene's allocation fix is new work |
+| B: protocols and input | **large** | The heaviest extraction: islands are woven through `Compositor` and `Seat` |
+| C: frames, shadows, pointer, capture | medium | New drawing over Phase 1's kits; verification loop as in Phase 1 |
+| D: benchmarks | small to medium | Import; the metal run is by hand |
+| E: loginwindow | small | Adapt `anchor` |
+
+## 11. Risks
+
+| Risk | Mitigation |
+|---|---|
+| C2 doesn't hold on amdgpu under floods (ADE §2.118–§2.120) | Measure early on metal (P2.13). Record a known deviation with numbers if it persists; it lies outside the WindowServer's own stages per ADE's DTrace. |
+| GTK picks client-side decorations anyway | P2.0c. Exit uses geany (no header bar); header-bar apps keep their own frames by design. |
+| The real frame path allocates | P2.4 rebuilds the mapped lists as preallocated arrays; `bench-alloc` measures the real loop. |
+| Extracting islands breaks behaviour ADE's tests covered | Port the tests first, delete the island branches second, run the tests between. |
+| wlroots behaviour differs between the Fedora and FreeBSD 0.20.2 builds | Same version on both hosts; both run the headless suite. |
+| The metal host isn't available | Headless and nested cover everything but exit criteria 2, 5 (metal half) and 7, which wait for it. |
+
+## 12. Exit checklist
+
+To be filled in at the end of the phase, as in PHASE1 §12.

@@ -57,6 +57,8 @@ These are what any client, including the macOS personality's processes, may
 rely on:
 
 - `xdg_shell` (v6), `xdg_decoration`, `xdg_activation`
+- KDE's `org_kde_kwin_server_decoration` (through wlroots): GTK 3 and 4,
+  and so Firefox, ask for server-side frames only through it ([PHASE2 §3](../PHASE2.md))
 - `wp_presentation`, `wp_viewporter`, `wp_fractional_scale`, `wp_cursor_shape`
 - `wp_linux_dmabuf_v1`, `wp_linux_drm_syncobj_v1` (when the kernel's
   timeline syncobj is present)
@@ -65,6 +67,8 @@ rely on:
 - `ext_idle_notify`, `ext_session_lock`, `security_context_v1`
 - data device, `primary_selection`
 - `gtk_shell1` (vendored), only so GTK will hand over its menu addresses
+  (Phase 4: its XML is LGPL-2.1-or-later, so vendoring it needs a licence
+  decision first)
 
 ### 4.2 Shell-only (privileged socket)
 

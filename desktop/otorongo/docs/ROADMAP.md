@@ -1,6 +1,6 @@
 # Otorongo: roadmap
 
-- Status: Phases 0 and 1 done (2026-11-28); Phase 2 next. Each phase gets its own `PHASE<n>.md` when it starts.
+- Status: Phases 0 and 1 done (2026-11-28); Phase 2 planned ([PHASE2.md](PHASE2.md)). Each phase gets its own `PHASE<n>.md` when it starts.
 - Date: 2026-11-27, updated 2026-11-28
 
 Phases are ordered so that each one ends with something a person can run,
@@ -17,7 +17,7 @@ A screen without a passing `refcheck/` record is not done.
 |---|---|---|
 | **0. Ground** (done 2026-11-27, [spikes](spikes/README.md)) | Repo, licence and the multi-package skeleton (`Packages/*`, `tools/dev`, ADR-0007). Pin the toolchain (`swift6` 6.4.0). **Spikes:** (a) the FreeBSD toolchain's Foundation (RunLoop fd sources, binary plist, FileManager, aarch64 Mutex fix) and the **Foundation ownership decision** (FRAMEWORKS §2.2); (b) swift-syntax macros on the FreeBSD toolchain, and the portable spelling of action methods (no `@objc`/`#selector` off Apple platforms); (c) the **ObjC-interop spike** (PERSONALITY-BRIDGE §3.2); (d) rebuild the ADE Swift tree at `e329b0c2^` on FreeBSD amd64 and aarch64. | All four spikes are written up ([docs/spikes/](spikes/)); ADR-0003 is confirmed or amended; CI is green on Linux and on FreeBSD amd64. *aarch64 deferred (no FreeBSD swift6 package for it yet).* |
 | **1. Pixels** (done 2026-11-28, [plan and results](PHASE1.md)) | Import `textmodel`, `menumodel`, `currentipc` and the platform shims. Build `CoreGraphics` (cairo backend) and `Appearance` (aquadraw retargeted), as separate packages; confirm library evolution and `.swiftinterface` consumption across packages on FreeBSD. Text engine (ctext) with the first `NSFont`. Choose the system font. | `otorongo-refcheck` and the reference fetch script exist; every Aqua part renders through `CoreGraphics` and **passes its check against the Guidebook Gallery references** (starting with window chrome and System Preferences). Goldens are frozen from the passing renders. |
-| **2. WindowServer** | `undertow` subset → WindowServer: DRM, headless and nested backends; scene; frame contract C1/C2/C5/C6; standard protocols; Aqua SSD for foreign windows; privileged socket. `loginwindow` (session leader only, autologin for development). | Firefox and a GTK app run with Aqua frames on FreeBSD hardware (amd64 and an aarch64 board); frame-time benchmarks gate the build. |
+| **2. WindowServer** | `undertow` subset → WindowServer: DRM, headless and nested backends; scene; frame contract C1/C2/C5/C6; standard protocols; Aqua SSD for foreign windows; privileged socket. `loginwindow` (session leader only, autologin for development). | Firefox and a GTK app run with Aqua frames on FreeBSD hardware (amd64; *aarch64 deferred with the aarch64 build*); frame-time benchmarks gate the build (C1, C2; C6 moves to Phase 4, when there is a shell to measure). [Plan](PHASE2.md). |
 | **3. AppKit core** | `WaylandClient` (from `surface`); `NSApplication`/run loop, `NSWindow` with the client-side theme frame, `NSView`, responder chain, `NSEvent`, `Selector` tables, controls and cells for buttons, text fields, sliders and pop-ups; `NSMenu` → MenuWire; `otorongo-menu-v1`; `bootstrapd`. | A Jaguar-era "Currency Converter"-style sample passes the **two-SDK test**: one source, built on a Mac and on Otorongo, with the documented action shim. |
 | **4. Shell** | SystemUIServer (menu bar, Apple menu, menu extras), Dock, Finder (desktop and browser windows, icon and list views), `lsd`, `pbs`, `notifyd`, `.desktop` → `.app` synthesis, the `dbus-bridge` GTK menus. | A full Jaguar session: log in, launch from the Dock, browse in Finder, copy and paste between a native and a GTK app, with GTK menus in the bar. |
 | **5. Real apps** | `NSScrollView`, `NSTableView`/`NSOutlineView`/`NSBrowser` (column view), the text system to `NSTextView`, `NSDocument`/undo, panels (open/save/alert/colour/font), sheets and drawers (`otorongo-window-v1`), drag and drop, Services. Apps: TextEdit, Terminal, Preview, Activity Monitor. | TextEdit edits, saves and undoes RTF and plain text; Terminal runs a shell; Services → "Make New Sticky Note"-class round trip works. |
@@ -37,7 +37,8 @@ A screen without a passing `refcheck/` record is not done.
   and fd passing; `OtoIPC` provides the framing for the privileged socket's
   services.
 - `otorongo-refcheck` compares real screenshots of the running session
-  (`otorongo-capture-v1`) against the same references.
+  (screencopy on the privileged socket in Phase 2; `otorongo-capture-v1`
+  later) against the same references.
 
 Keyed `.nib` loading, a PDF context, printing and a GPU `CoreGraphics`
 backend are scheduled when an app needs them, not before.
