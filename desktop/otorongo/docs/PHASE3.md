@@ -780,6 +780,26 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
     `230.00`, the separator and the blue default Convert button, and the
     rate field selected again with its focus ring.
 
+- **Fixed 2026-11-28: keys lost in the FreeBSD jail.** `typingAndReturnConvert`
+  and `commandKeysCutCopyAndPasteInTheFields` failed every time in the jail
+  (the app printed nothing) and once on a loaded Linux host. Cause, from the
+  app's `WAYLAND_DEBUG` trace: the WindowServer offered the seat's keyboard
+  capability only when the first keyboard appeared. `oto-vkeyboard` is that
+  keyboard, and it sends its keys right after its own round trip; the app
+  had not yet answered the new capability with `get_keyboard`, so the keys
+  went to a client with no `wl_keyboard` and were dropped. Its keymap and
+  `enter` then arrived after them (serial 24 after the keys' 8–23). The
+  slower debug build in the jail lost the race every time. The fix is in the
+  WindowServer: the seat offers keyboard and pointer from start-up, as a
+  Jaguar machine always has both, so clients bind them as they connect and a
+  keyboard plugged in later is entered before its first key (new test
+  `aKeyboardPluggedInLateGetsItsFirstKeysThrough`, which fails without the
+  fix). The tests also stopped sleeping: they wait for the WindowServer's
+  `focused` event for the app (`Session.waitForAppWindow`, through the
+  stand-in menu bar) before clicking, and for `oto-vkeyboard`'s `ready`
+  instead of 50 ms. Ten consecutive integration runs pass on both hosts;
+  the slowest test is 0.71 s in the jail.
+
 ### P3.10 Live reference checks of AppKit windows
 
 - `aboutgui` rebuilt from a real `NSPanel`, views and an `NSButton` in a
