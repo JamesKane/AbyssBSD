@@ -1,6 +1,6 @@
 # ADR-0003: the framework API is class-based and selector-shaped (ObjC-ready)
 
-- Status: **Accepted** 2026-11-27, with the Phase 0 amendment below.
+- Status: **Accepted** 2026-11-27, with the Phase 0 and Phase 1 amendments below.
 - Date: 2026-11-27
 - See: [PERSONALITY-BRIDGE §3](../PERSONALITY-BRIDGE.md)
 
@@ -72,3 +72,19 @@ nothing ran on a real ObjC runtime) and [spike B](../spikes/B-macros.md).
 - **Toolchain coupling**: the compiler must match the macOS stdlib's binary
   modules exactly, so the personality's build pins one Swift version for
   both sides.
+
+## Amendment after Phase 1 (2026-11-28)
+
+The rule on enums and option sets above is for classes with an ObjC face.
+CoreGraphics is not one: Apple's CoreGraphics is a C API of opaque
+references, with no `@objcMembers` to drop anything. So:
+
+- CoreGraphics' enums and option sets (`CGBitmapInfo`,
+  `CGGradientDrawingOptions`, `CGBlendMode`, `CGLineCap`, …) stay Swift
+  types for now. They carry **Apple's raw values exactly**, so that the
+  values on both sides match bit for bit.
+- When the personality needs a C face for CoreGraphics, it declares
+  `CF_ENUM`/`CF_OPTIONS` headers with those same values and converts at the
+  boundary by raw value. The headers are written then, not now.
+- AppKit and Foundation-level enums that cross an `@objcMembers` class
+  still follow the Phase 0 rule and live in C headers.

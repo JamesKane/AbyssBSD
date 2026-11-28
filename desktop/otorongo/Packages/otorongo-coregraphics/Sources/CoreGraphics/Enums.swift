@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // Quartz's enumerations, with Apple's raw values, so a C face for the
-// personality (ADR-0003) can pass them through unchanged.
+// personality can declare CF_ENUM/CF_OPTIONS headers with the same values
+// and convert by raw value (ADR-0003, Phase 1 amendment).
 
 public enum CGLineCap: Int32, Sendable { case butt = 0, round = 1, square = 2 }
 public enum CGLineJoin: Int32, Sendable { case miter = 0, round = 1, bevel = 2 }
