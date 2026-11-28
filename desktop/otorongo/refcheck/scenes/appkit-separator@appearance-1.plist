@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>background</key>
+	<string>#9f9f9f</string>
+	<key>columns</key>
+	<array>
+		<integer>285</integer>
+	</array>
+	<key>crop</key>
+	<array>
+		<integer>26</integer>
+		<integer>199</integer>
+		<integer>570</integer>
+		<integer>3</integer>
+	</array>
+	<key>live</key>
+	<dict>
+		<key>app</key>
+		<dict>
+			<key>product</key>
+			<string>RefCheckApp</string>
+			<key>scene</key>
+			<string>appearance-1</string>
+		</dict>
+		<key>windows</key>
+		<array>
+			<dict>
+				<key>frame</key>
+				<array>
+					<integer>14</integer>
+					<integer>0</integer>
+					<integer>595</integer>
+					<integer>481</integer>
+				</array>
+				<key>title</key>
+				<string>General</string>
+			</dict>
+		</array>
+	</dict>
+	<key>reference</key>
+	<string>appearance-1</string>
+	<key>rows</key>
+	<array>
+		<integer>1</integer>
+	</array>
+	<key>samples</key>
+	<array>
+		<array>
+			<integer>285</integer>
+			<integer>1</integer>
+		</array>
+		<array>
+			<integer>4</integer>
+			<integer>1</integer>
+		</array>
+	</array>
+</dict>
+</plist>
