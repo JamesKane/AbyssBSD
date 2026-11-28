@@ -79,7 +79,7 @@ final class Session {
     /// cascade origin below the menu bar strip (Compositor.cascadeOrigin).
     static let windowOrigin = (x: 20, y: 22 + 8)
 
-    init(_ ws: String, _ appPath: String) throws {
+    init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:]) throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
         try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
@@ -102,6 +102,7 @@ final class Session {
 
         env["WAYLAND_DISPLAY"] = socket
         env["OTO_APPKIT_BACKEND"] = "wayland"
+        env.merge(appEnvironment) { _, new in new }
         app.executableURL = URL(fileURLWithPath: appPath)
         app.environment = env
         app.standardOutput = appOut
@@ -167,11 +168,22 @@ final class Session {
         }
     }
 
-    func type(_ text: String) throws {
+    /// Press and release raw evdev keys (oto-vkeyboard's `k`: Down 108,
+    /// Return 28, Escape 1).
+    func keys(_ codes: [Int]) throws {
+        try startKeyboard()
+        keyboard!.1.write(Data("k \(codes.map(String.init).joined(separator: " "))\n".utf8))
+    }
+
+    private func startKeyboard() throws {
         if keyboard == nil {
             keyboard = try start(Binaries.vkeyboard!, [])
             usleep(50_000)           // the keymap reaches the app before the keys
         }
+    }
+
+    func type(_ text: String) throws {
+        try startKeyboard()
         keyboard!.1.write(Data("t \(text)\n".utf8))
     }
 

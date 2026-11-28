@@ -8,10 +8,15 @@
 // (top-left origin) and leaves as NSEvents in window base coordinates
 // (bottom-left origin), sent straight to NSApp.
 //
-// The connection is served by the main run loop (WaylandClient's
-// `attachToMainRunLoop`: a read source on the main queue and an observer
-// that flushes before the loop sleeps), which is the loop `NSApplication.run`
-// runs in an app.
+// The connection is served on the run loop that runs AppKit's main-actor
+// code (`RunLoop.current` when the provider is made), not through the main
+// queue: once `dispatchMain()` has run (an async main, a test runner) that
+// loop is not the main queue's, and a main-queue block can't run while
+// main-actor code turns the loop. A read source fires on its own queue,
+// stops until served, and hands a non-blocking `pump` to the loop with a
+// zero-delay timer (which wakes a sleeping loop); key repeats get a timer
+// on the same loop. Without `attachToMainRunLoop`, WaylandClient flushes
+// each request as it is made.
 
 import Foundation
 @_spi(Otorongo) import CoreGraphics
@@ -36,7 +41,58 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         var visible = frame
         visible.size.height -= NSScreen.menuBarHeight
         fallbackScreen = NSScreen(frame: frame, visibleFrame: visible, backingScaleFactor: 1)
-        d.attachToMainRunLoop()
+        serve()
+    }
+
+    private var source: (any DispatchSourceRead)?
+    private var repeatTimer: Timer?
+    /// The menu opened last (tests).
+    public internal(set) weak var lastMenu: WaylandMenuSurface?
+
+    /// Serve the connection on this thread's run loop (see the header).
+    private func serve() {
+        nonisolated(unsafe) let loop = RunLoop.current   // CFRunLoop takes timers from any thread
+        let box = SourceBox(self)
+        let src = DispatchSource.makeReadSource(fileDescriptor: display.fileDescriptor,
+                                                queue: DispatchQueue(label: "org.otorongo.wayland"))
+        box.source = src
+        src.setEventHandler { @Sendable in
+            guard let src = box.source else { return }
+            src.suspend()
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { box.provider?.dispatch() }
+                box.source?.resume()
+            }, forMode: .common)
+        }
+        src.resume()
+        source = src
+        dispatch()          // what the connection's set-up round trips queued
+    }
+
+    /// Read and dispatch what has arrived, without waiting; then wake for
+    /// the next key repeat, if a key is held.
+    private func dispatch() {
+        guard display.pump(timeoutMs: 0) else {
+            source?.cancel()
+            source = nil
+            return
+        }
+        repeatTimer?.invalidate()
+        repeatTimer = nil
+        if let ms = display.nextRepeatMs {
+            let t = Timer(timeInterval: Double(max(ms, 1)) / 1000, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dispatch() }
+            }
+            RunLoop.current.add(t, forMode: .common)
+            repeatTimer = t
+        }
+    }
+
+    /// The provider, for the read source's handler on its own queue.
+    private final class SourceBox: @unchecked Sendable {
+        weak var provider: WaylandBackendProvider?
+        var source: (any DispatchSourceRead)?
+        init(_ p: WaylandBackendProvider) { provider = p }
     }
 
     /// A Wayland client learns no screen geometry it could place windows
@@ -140,6 +196,7 @@ public final class WaylandWindowBackend: WindowBackend {
                                        appID: provider.appID,
                                        width: Int32(max(1, size.width.rounded())),
                                        height: Int32(max(1, size.height.rounded())), delegate: relay)
+        if !menuAddress.isEmpty { surface?.setMenuAddress(menuAddress) }
     }
 
     /// Wayland has no "hide": the toplevel goes, and comes back on the next
@@ -179,6 +236,14 @@ public final class WaylandWindowBackend: WindowBackend {
     /// protocol that can take it (`otorongo-window-v1`, Phase 5).
     public private(set) var placementHint: NSPoint?
     public func setPlacementHint(_ origin: NSPoint) { placementHint = origin }
+
+    /// Where this window's menus are published (`otorongo-menu-v1`), kept
+    /// across `orderOut`, when the toplevel goes.
+    public private(set) var menuAddress = ""
+    public func setMenuAddress(_ address: String) {
+        menuAddress = address
+        surface?.setMenuAddress(address)
+    }
 
     // MARK: From WaylandClient
 
@@ -408,4 +473,96 @@ enum KeyCodes {
         59: 0x7A, 60: 0x78, 61: 0x63, 62: 0x76, 63: 0x60, 64: 0x61, 65: 0x62, 66: 0x64,   // F1–F8
         67: 0x65, 68: 0x6D, 87: 0x67, 88: 0x6F,                                           // F9–F12
     ]
+}
+
+// MARK: - Menus
+
+/// Menus as xdg_popups (MenuTracking's seam): a pop-up button's or a
+/// context menu's popup grabs the pointer from its window; a submenu opens
+/// beside its row. The tracker draws; the popup passes it the pointer.
+/// Keys stay with the window's keyboard focus during a popup grab (ADE
+/// HANDOFF §2.12), and NSApp hands them to the open menu.
+extension WaylandBackendProvider: MenuSurfaceProvider {
+    public func openMenu(_ tracker: MenuTracker, size: NSSize, anchor: MenuAnchor) -> (any MenuSurface)? {
+        let s = WaylandMenuSurface(tracker: tracker)
+        let w = Int32(size.width.rounded(.up)), h = Int32(size.height.rounded(.up))
+        switch anchor {
+        case .window(let window, let rect):
+            guard let owner = window._backend as? WaylandWindowBackend, let top = owner.surface else { return nil }
+            s.owner = owner
+            let a = PopupAnchor(x: Int32(rect.minX.rounded()), y: Int32((window.frame.height - rect.maxY).rounded()),
+                                width: Int32(max(1, rect.width.rounded())), height: Int32(max(1, rect.height.rounded())))
+            s.popup = top.openPopup(anchor: a, width: w, height: h, delegate: s.relay)
+        case .submenu(let parent, let row):
+            guard let p = parent.surface as? WaylandMenuSurface, let pp = p.popup else { return nil }
+            s.owner = p.owner
+            s.popup = pp.openSubmenu(rowY: Int32(row.minY.rounded()), rowHeight: Int32(max(1, row.height.rounded())),
+                                     offsetY: Int32(MenuMetrics.padding), width: w, height: h, delegate: s.relay)
+        }
+        guard s.popup != nil else { return nil }
+        lastMenu = s
+        return s
+    }
+}
+
+/// One open menu's popup.
+@_spi(Otorongo)
+@MainActor
+public final class WaylandMenuSurface: MenuSurface {
+    let tracker: MenuTracker
+    fileprivate weak var owner: WaylandWindowBackend?
+    public fileprivate(set) var popup: Popup?
+    fileprivate lazy var relay = Relay(self)
+
+    init(tracker: MenuTracker) { self.tracker = tracker }
+
+    public func setNeedsDisplay() { popup?.setNeedsDisplay() }
+
+    public func close() {
+        popup?.close()
+        popup = nil
+    }
+
+    fileprivate func render(into buffer: PixelBuffer) {
+        guard let c = CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
+                                bitsPerComponent: 8, bytesPerRow: Int(buffer.stride),
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+        c.clear(CGRect(x: 0, y: 0, width: Int(buffer.width), height: Int(buffer.height)))
+        c.scaleBy(x: CGFloat(buffer.scale), y: CGFloat(buffer.scale))
+        tracker.draw(in: c, size: NSSize(width: CGFloat(buffer.width) / CGFloat(buffer.scale),
+                                         height: CGFloat(buffer.height) / CGFloat(buffer.scale)))
+    }
+
+    /// WaylandClient's popup delegate (not main-actor isolated; its
+    /// callbacks arrive on the main actor's thread, from `pump`).
+    fileprivate final class Relay: PopupDelegate, @unchecked Sendable {
+        unowned let s: WaylandMenuSurface
+        init(_ s: WaylandMenuSurface) { self.s = s }
+        func render(_ popup: Popup, into buffer: PixelBuffer) {
+            nonisolated(unsafe) let buf = buffer
+            MainActor.assumeIsolated { s.render(into: buf) }
+        }
+        func pointerMoved(_ popup: Popup, x: Double, y: Double) {
+            MainActor.assumeIsolated { s.tracker.pointerMoved(x: CGFloat(x), y: CGFloat(y)) }
+        }
+        func pointerEntered(_ popup: Popup, x: Double, y: Double) {
+            MainActor.assumeIsolated { s.tracker.pointerMoved(x: CGFloat(x), y: CGFloat(y)) }
+        }
+        func pointerLeft(_ popup: Popup) { MainActor.assumeIsolated { s.tracker.pointerExited() } }
+        func pointerButton(_ popup: Popup, button: UInt32, pressed: Bool, time: UInt32) {
+            MainActor.assumeIsolated { s.tracker.pointerButton(pressed: pressed) }
+        }
+        func keyEvent(_ popup: Popup, _ event: KeyEvent) {
+            MainActor.assumeIsolated { s.owner?.key(event) }
+        }
+        /// The compositor dismissed the popup: a click outside the chain.
+        func popupDismissed(_ popup: Popup) {
+            MainActor.assumeIsolated {
+                s.popup = nil
+                s.tracker.clickedOutside()
+            }
+        }
+    }
 }

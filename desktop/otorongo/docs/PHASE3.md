@@ -438,9 +438,23 @@ the WindowServer as a process, as `loginwindow` does.
   report 0xFFFF); Command is the logo key (Mod4), as in ADE; modifier
   changes send `flagsChanged`. `NSApp` picks Wayland when a compositor
   answers and offscreen otherwise, on first use; `OTO_APPKIT_BACKEND` forces
-  either (a forced Wayland with no compositor exits). The display is served
-  by the main run loop (`attachToMainRunLoop`), which is the loop
-  `NSApplication.run` turns in an app's top-level code.
+  either (a forced Wayland with no compositor exits).
+  **The run loop:** not WaylandClient's `attachToMainRunLoop` (a main-queue
+  source), which never fires once `dispatchMain()` has run (an async main,
+  a test runner): the main actor's loop is then not the main queue's. As
+  MenuWire does (P3.6), a read source fires on its own queue, suspends
+  itself and hands a non-blocking `Display.pump` to the main actor's
+  `RunLoop.current` with a zero-delay timer; key repeats get a timer on the
+  same loop (`Display.nextRepeatMs`, new). Without the main-queue attach,
+  WaylandClient flushes each request as it is made. The integration suite
+  runs the app both ways (top-level `run()` and after `dispatchMain()`).
+  **Menus:** `WaylandBackendProvider` is a `MenuSurfaceProvider`: a menu is
+  an xdg_popup from its window (anchored at the rectangle MenuTracking
+  gives, in top-left coordinates) or from its parent menu's row (a
+  submenu); the tracker draws into the popup's buffer and gets the pointer;
+  keys stay with the window during the grab (ADE §2.12) and reach the menu
+  through `NSApp`. `setMenuAddress` passes the window's MenuWire address to
+  `otorongo-menu-v1` and keeps it across `orderOut`.
   **Deviations:** screens are 1024 × 768 until a configure carries bounds
   (a client learns no output geometry it could use); no beep.
 - **Integration tests (`otorongo-integration`, tests only).** A headless
@@ -448,11 +462,14 @@ the WindowServer as a process, as `loginwindow` does.
   private runtime directory and `HOME` (so remembered window places never
   touch the person's own), virtual input through `oto-vpointer` and
   `oto-vkeyboard`, and the WindowServer's `--capture` written as it ends.
-  Five tests, each 0.4–0.7 s (the whole suite about 3 s): the window shows
-  AppKit's frame (close light, pinstripes, white content) and the server's
-  shadow below and none above; a title-bar drag moves it 100 points; a
-  grow-box drag resizes it to 360 × 263; the close light closes it; typed
-  keys reach the first responder. The tests find the binaries in the
+  Eight tests, each 0.2–0.6 s (the whole suite about 3.4 s): the window
+  shows AppKit's frame (close light, pinstripes, white content) and the
+  server's shadow below and none above; a title-bar drag moves it 100
+  points; a grow-box drag resizes it to 360 × 263; the close light closes
+  it; typed keys reach the first responder; a menu opens as a popup where
+  MenuTracking anchored it and a click chooses its second row; Down, Down,
+  Return choose the same row; and the app run from an async main (after
+  `dispatchMain()`) is served too. The tests find the binaries in the
   sibling packages' builds and skip, saying why, when they are missing;
   `tools/dev` builds the WindowServer before them.
   **Found:**
@@ -462,6 +479,9 @@ the WindowServer as a process, as `loginwindow` does.
   - Processes the test runner starts can ignore SIGTERM (Foundation's
     `Process` leaves the signal mask the runner had), so the tests end
     their children with SIGKILL.
+  - An open menu has no shadow under it: P2.10 gives popups Jaguar's menu
+    shadow, but none shows on the capture (WindowServer or menus
+    follow-up).
   - Earlier `WaylandClientTests` runs left headless WindowServers running
     after their test process ended (21 found, all from one worktree's
     runs); the integration tests leave none.

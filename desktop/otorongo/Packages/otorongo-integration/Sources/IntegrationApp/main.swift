@@ -4,9 +4,14 @@
 // one titled window and reports on standard output, one line each:
 //   frame <w> <h>     the window's frame size, once a frame of it is shown
 //   key <chars>       a keyDown that reached the content view
+//   menu at <x> <y>   a menu opened ("m" typed), its popup at (x, y) in the
+//                     window's top-left coordinates
+//   chose <title>     the menu's item chosen ("dismissed" if none)
 //   resized <w> <h>   the window was resized
 //   closed            the window closed
-// and exits when the window closes.
+// and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
+// an async main, after `dispatchMain()`, where the main actor's loop is not
+// the main queue's.
 
 import Foundation
 @_spi(Otorongo) import AppKit
@@ -16,17 +21,45 @@ import WaylandClient
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
-/// Takes the keyboard and reports keys.
+/// Takes the keyboard and reports keys; "m" opens a menu.
 @Responder
 final class KeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func keyDown(with event: NSEvent) {
-        report("key \(event.characters ?? "")")
+        let chars = event.characters ?? ""
+        report("key \(chars)")
+        if chars == "m" { openMenu() }
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         c.fill(bounds)
+    }
+
+    func openMenu() {
+        guard let w = window else { return }
+        let menu = NSMenu(title: "Test")
+        for t in ["Alpha", "Beta", "Gamma"] {
+            let item = NSMenuItem(title: t, action: Selector("chooseItem:"), keyEquivalent: "")
+            item.target = NSApp.delegate as AnyObject?
+            menu.addItem(item)
+        }
+        let tracker = MenuTracking.begin(menu, in: w, anchor: NSRect(x: 20, y: 100, width: 100, height: 20),
+                                         checked: nil) { item in
+            report("chose \(item?.title ?? "dismissed")")
+        }
+        guard tracker != nil, let s = (NSApp._backend as? WaylandBackendProvider)?.lastMenu else {
+            report("menu failed"); return
+        }
+        let t = Timer(fire: Date().addingTimeInterval(0.005), interval: 0.005, repeats: true) { t in
+            nonisolated(unsafe) let timer = t
+            MainActor.assumeIsolated {
+                guard let p = s.popup?.placement else { return }
+                timer.invalidate()
+                report("menu at \(p.x) \(p.y)")
+            }
+        }
+        RunLoop.current.add(t, forMode: .common)
     }
 }
 
@@ -46,6 +79,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         _ = window.makeFirstResponder(view)
         watchForFirstFrame()
     }
+
+    /// The menu items' action: the item is chosen (reported by the menu's
+    /// completion).
+    @IBAction func chooseItem(_ sender: Any?) {}
 
     /// Report the frame once the compositor has shown a frame of it.
     func watchForFirstFrame() {
@@ -72,6 +109,15 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
-let controller = Controller()
-NSApplication.shared.delegate = controller
-NSApplication.shared.run()
+@MainActor func start() {
+    let controller = Controller()
+    NSApplication.shared.delegate = controller
+    withExtendedLifetime(controller) { NSApplication.shared.run() }
+}
+
+if ProcessInfo.processInfo.environment["OTO_IT_ASYNC"] == "1" {
+    Task { @MainActor in start() }
+    dispatchMain()
+} else {
+    MainActor.assumeIsolated { start() }
+}

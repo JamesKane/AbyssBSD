@@ -294,6 +294,11 @@ public final class Display {
         return isConnected
     }
 
+    /// Milliseconds until the held key next repeats, or nil when no key is
+    /// repeating: for a caller that serves the connection with `pump` from
+    /// its own loop and must wake for repeats.
+    public var nextRepeatMs: Int64? { keyRepeat.timeoutMs(nowMs: Self.nowMs()) }
+
     /// Serve the connection from the main run loop: a read source on the
     /// main queue, a timer for key repeat, and, where this Foundation has
     /// one, an observer that dispatches queued events and flushes before the

@@ -79,4 +79,48 @@ import Foundation
         _ = s.line("key c")
         #expect(s.appLines.filter { $0.hasPrefix("key ") } == ["key a", "key b", "key c"], "app said: \(s.appLines)")
     }
+
+    // MARK: Menus (MenuTracking's Wayland seam: xdg_popups)
+
+    /// Click into the window, type "m", and return the menu's top-left on
+    /// the screen.
+    private func openMenu(_ s: Session) throws -> (x: Int, y: Int)? {
+        try s.pointer(["m \(ox + 150) \(oy + 120)", "p", "r"])
+        try s.type("m")
+        guard let l = s.line("menu at ") else { return nil }
+        let p = l.split(separator: " ").compactMap { Int($0) }
+        return p.count == 2 ? (ox + p[0], oy + p[1]) : nil
+    }
+
+    @Test func aMenuOpensAsAPopupAndAClickChooses() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        let m = try #require(try openMenu(s), "no menu: \(s.appLines)")
+        // Beta is the second row: padding 4, rows 19 points high.
+        let beta = m.y + 4 + 19 + 9
+        try s.pointer(["m \(m.x + 40) \(beta)", "m \(m.x + 41) \(beta)", "p", "r"])
+        #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
+    @Test func theKeyboardChoosesInAMenu() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        _ = try #require(try openMenu(s), "no menu: \(s.appLines)")
+        try s.keys([108, 108, 28])                  // Down, Down, Return
+        #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
+    // MARK: The run loop after dispatchMain()
+
+    /// AppKit run from an async main: the main actor's loop is not the main
+    /// queue's, so the Wayland connection must be served on that loop.
+    @Test func anAsyncMainIsServedToo() throws {
+        guard Binaries.missing == nil else { return }
+        let s = try Session(Binaries.windowServer!, Binaries.app!, appEnvironment: ["OTO_IT_ASYNC": "1"])
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        try s.pointer(["m \(ox + 150) \(oy + 120)", "p", "r"])
+        try s.type("xy")
+        _ = s.line("key y")
+        #expect(s.appLines.filter { $0.hasPrefix("key ") } == ["key x", "key y"], "app said: \(s.appLines)")
+    }
 }
