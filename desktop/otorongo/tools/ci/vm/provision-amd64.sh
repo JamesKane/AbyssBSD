@@ -25,3 +25,7 @@ rsync -a --delete --exclude .build --exclude .git --exclude /import/ -e "$D/ssh-
   rsync -a --delete --exclude .build --exclude .git --exclude /import/ -e "ssh -i $D/id_ed25519 -p 2224 -o StrictHostKeyChecking=no -o UserKnownHostsFile=$D/known_hosts-amd64" "$REPO/" jkane@127.0.0.1:otorongo/
 ./ssh-amd64.sh 'cd ~/otorongo && PATH=/usr/local/swift6/usr/local/bin:$PATH tools/dev test' 2>&1 | grep -E "^==>|error:|✘|Test run with|Executed [0-9]+ tests, with" | sort -u
 ./ssh-amd64.sh 'cd ~/otorongo && PATH=/usr/local/swift6/usr/local/bin:$PATH tools/check-library-evolution.sh 2>&1 | grep -E "client:|library evolution"'
+
+# Power the guest off cleanly. Killing QEMU outright lost guest writes
+# once (an installed swift6 vanished); after the guest syncs, QEMU may linger.
+./ssh-amd64.sh "sudo shutdown -p now" >/dev/null 2>&1 || true
