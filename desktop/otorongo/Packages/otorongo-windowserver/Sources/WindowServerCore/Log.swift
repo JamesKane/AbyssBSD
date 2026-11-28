@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The WindowServer's log: one line to standard error per event, written
+// with a single write(2) so lines from several processes don't interleave.
+// Off the present path.
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+package enum ServerLog {
+    package static func say(_ s: String) {
+        var line = Array("WindowServer: \(s)\n".utf8)
+        _ = line.withUnsafeMutableBufferPointer { write(2, $0.baseAddress, $0.count) }
+    }
+}
