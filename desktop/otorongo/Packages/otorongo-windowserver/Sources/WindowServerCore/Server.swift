@@ -146,6 +146,38 @@ package final class Server {
 
     package func stop() { stopRequested = true }
 
+    private var measureFrom: [UInt64] = []
+    private var commitsFrom = 0
+    private var framesFrom = 0
+
+    /// Start the measured part of a run: `report` counts from here. Before
+    /// it, the latch margin is still learning the display and clients are
+    /// still connecting (the warm-up).
+    package func beginMeasurement() {
+        measureFrom = recorders.map(\.count)
+        commitsFrom = compositor.clientCommits
+        framesFrom = framesServed
+    }
+
+    /// The run's summary, for `headless --socket --frames` and the C2 bench:
+    /// missed flips over every output's frames since `beginMeasurement` (or
+    /// the start), the commits clients made in that time, and the main
+    /// display's period.
+    package func report() -> [String] {
+        var missed = 0, frames = 0
+        for (i, r) in recorders.enumerated() {
+            let s = r.since(i < measureFrom.count ? measureFrom[i] : 0)
+            missed += s.missed; frames += s.frames
+        }
+        let period = outputs.first?.periodHintNs ?? 0
+        return [
+            "frames measured   \(framesServed - framesFrom) (of \(framesServed) served)",
+            "missed flips      \(missed) of \(frames)",
+            "client commits    \(compositor.clientCommits - commitsFrom)",
+            "display period    \(period) ns",
+        ]
+    }
+
     /// Ask for real-time scheduling, as the frame contract wants on metal.
     /// Refused without the privilege, which is said and not fatal.
     @discardableResult

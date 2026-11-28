@@ -40,4 +40,14 @@ unsigned long ap_alloc_count(void);
  * A zero-allocation result means nothing unless this returns 1. */
 int ap_alloc_probe_works(void);
 
+/* Since the last arm: allocations by the object (executable or shared
+ * library, as the loader names it) that called the allocator. Index i in
+ * 0..<ap_alloc_libraries(); a NULL name is a caller dladdr could not place.
+ * ap_alloc_library_count(-1) is what overflowed the table. */
+int ap_alloc_libraries(void);
+const char *ap_alloc_library_name(int i);
+unsigned long ap_alloc_library_count(int i);
+/* Allocations by every object whose name contains `needle`. Allocates nothing. */
+unsigned long ap_alloc_count_in(const char *needle);
+
 #endif /* OTO_CALLOCPROBE_H */

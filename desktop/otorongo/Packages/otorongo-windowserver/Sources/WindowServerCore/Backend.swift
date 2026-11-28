@@ -317,7 +317,9 @@ package final class WlrootsSession {
     }
 
     package func output(named name: String) -> UnsafeMutablePointer<wlr_output>? {
-        outputs.first { String(cString: $0.pointee.name) == name }
+        // Compared as C strings: no String made per output (the commit path
+        // asks this for every window).
+        name.withCString { n in outputs.first { strcmp($0.pointee.name, n) == 0 } }
     }
 
     /// Dispatch pending events without blocking.

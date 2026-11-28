@@ -13,17 +13,22 @@
 #   C1     bench-metronome: at most 5 per mille missed, composite p99 < 2 ms.
 #   C1     headless: the real wlroots path, at most 5 per mille missed.
 #   alloc  bench-alloc: the probe's positive control, then 0 allocations on
-#          the real frame path.
+#          the real scene path.
+#   alloc-serving  bench-alloc --socket: a serving WindowServer with clients
+#          attached; 0 allocations by its own code (libwayland, wlroots and
+#          the renderer are reported, not gated).
 #   C2     a healthy client (oto-present) next to hostile ones (oto-adversary
 #          flood, hard, zombie, deaf, churn) against `WindowServer headless
-#          --socket`: at most 3 missed, the load arrived, the healthy client
-#          keeps the display's rate. Skipped, saying so, until the headless
-#          mode accepts clients (P2.5).
+#          --socket`: at most 3 missed in 600 measured frames (after 120
+#          warm-up frames, while the margin learns the display and the
+#          clients connect), the load arrived, the healthy client keeps the
+#          display's rate.
 #
 # What C2 needs from the WindowServer (the contract for P2.5):
 #   - `headless ... --socket PATH` listens on PATH for Wayland clients;
-#   - its report has the lines "missed flips      N of M" (as now) and
-#     "client commits    N" (commits received from clients during the run).
+#   - its report has the lines "missed flips      N of M", "client commits
+#     N" (commits received from windows during the run) and "display period
+#     N ns".
 set -u
 
 B=${1:?usage: otorongo-windowserver.sh BUILD_DIR}
@@ -55,6 +60,36 @@ run C1-metronome "$WS" bench-metronome --hz 240 --frames 600 --surfaces 512 \
 run C1-headless "$WS" headless --hz 240 --frames 600 --assert-missed-permille 5
 run alloc "$WS" bench-alloc --frames 5000
 
+# ---- alloc, serving ---------------------------------------------------------
+# The whole frame path of a serving WindowServer (dispatch, commits, latch,
+# composite, submit, frame callbacks, presentation feedback) with a healthy
+# client and a server-framed window attached. The WindowServer's own code must
+# allocate nothing; libwayland, wlroots and the renderer are reported.
+
+alloc_serving() {
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/oto-as.XXXXXX") || return 1
+    sock=$dir/wayland-as
+    "$WS" bench-alloc --socket "$sock" --hz 240 --warmup 240 --frames 480 >"$dir/ws.out" 2>"$dir/ws.err" &
+    ws=$!
+    i=0
+    while [ $i -lt 40 ]; do
+        WAYLAND_DISPLAY=$sock "$B/oto-present" --probe 2>/dev/null && break
+        sleep 0.05; i=$((i + 1))
+    done
+    WAYLAND_DISPLAY=$sock "$B/oto-present" 2000 >/dev/null 2>&1 & p1=$!
+    WAYLAND_DISPLAY=$sock "$B/oto-adversary" decorated >/dev/null 2>&1 & p2=$!
+    wait "$ws"; rc=$?
+    kill $p1 $p2 2>/dev/null; wait 2>/dev/null
+    sed 's/^/   /' "$dir/ws.out" "$dir/ws.err"
+    rm -rf "$dir"
+    return $rc
+}
+note "== alloc-serving"
+t0=$(date +%s)
+if alloc_serving; then note "   alloc-serving: ok ($(($(date +%s) - t0)) s)"
+else note "   alloc-serving: FAIL"; failed=1; fi
+[ $(($(date +%s) - t0)) -le "$CAP" ] || { note "   alloc-serving: FAIL (over its ${CAP} s budget)"; failed=1; }
+
 # ---- C2 -------------------------------------------------------------------
 
 c2() {
@@ -68,7 +103,7 @@ c2() {
         rm -rf "$dir"
     }
 
-    "$WS" headless --hz 240 --frames 720 --socket "$sock" >"$dir/ws.out" 2>"$dir/ws.err" &
+    "$WS" headless --hz 240 --warmup 120 --frames 600 --socket "$sock" >"$dir/ws.out" 2>"$dir/ws.err" &
     ws=$!
     ready=0 i=0
     while [ $i -lt 40 ]; do
@@ -108,7 +143,9 @@ c2() {
     # present: ... presented N discarded N refresh NS median NS ...
     line=$(cat "$dir/present.out")
     presented=$(printf '%s\n' "$line" | sed -n 's/.* presented \([0-9]*\) .*/\1/p')
-    refresh=$(printf '%s\n' "$line" | sed -n 's/.* refresh \([0-9]*\) .*/\1/p')
+    # The display's period, from the server: a headless output's presentation
+    # feedback says refresh 0 (no hardware clock).
+    refresh=$(sed -n 's/^ *display period *\([0-9][0-9]*\) ns.*/\1/p' "$dir/ws.out")
     median=$(printf '%s\n' "$line" | sed -n 's/.* median \([0-9]*\) .*/\1/p')
     if [ $prc -ne 0 ] || [ -z "$presented" ] || [ -z "$median" ] || [ -z "$refresh" ]; then
         note "   C2: the healthy client did not finish (exit $prc)"; sed 's/^/   /' "$dir/present.err"; bad=1

@@ -56,7 +56,7 @@ while let flag = args.popFirst() {
     guard let n = Int(v), n >= 0 else { usage() }
     options[name] = n
 }
-let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces",
+let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces", "warmup",
                           "assert-missed-permille", "assert-cost-p99-us"]
 for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown option --\(k)"); usage() }
 
@@ -76,7 +76,12 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
     let privileged = server.compositor.privilegedSocketPath.map { " and \($0)" } ?? ""
     say(2, "WindowServer: serving \(server.compositor.socketPath)\(privileged) on \(outs)")
     if let frames = options["frames"], frames > 0 {
+        // `--warmup N`: frames before the measured `--frames`, which the
+        // report leaves out.
+        for _ in 0..<(options["warmup"] ?? 0) { server.frame() }
+        server.beginMeasurement()
         for _ in 0..<frames { server.frame() }
+        for line in server.report() { say(1, line) }
     } else {
         server.run()
     }
@@ -99,6 +104,76 @@ if mode == "headless", paths["socket"] != nil {
     session(.headless(sizes: [.init(Int32(options["width"] ?? 1024), Int32(options["height"] ?? 768))],
                       refreshMilliHz: hz * 1000))
 }
+
+/// `bench-alloc --socket PATH`: the whole frame path of a serving
+/// WindowServer, clients attached (the bench script starts them): frame
+/// clock, dispatch, latch, composite, submit, frame callbacks, presentation
+/// feedback, the stage. Warm-up frames first, until the clients are drawing,
+/// then the probe counts what the server's one thread allocates, by the
+/// object that called the allocator.
+///
+/// The gate is the WindowServer's own code: this executable (Swift and the C
+/// shim) and the Swift runtime and Foundation it calls. Those must make no
+/// allocation. libwayland, wlroots and the renderer allocate for every
+/// message they marshal and every frame they render (libwayland mallocs a
+/// closure per event, pixman per render pass); that is theirs, reported per
+/// frame, and not ours to remove.
+@MainActor func allocationSession(socket: String) -> Never {
+    var r = BenchReport()
+    guard ap_alloc_probe_works() == 1 else {
+        say(2, "FAIL the allocation probe is blind (see bench-alloc)")
+        exit(1)
+    }
+    let server: Server
+    do {
+        let hz = Int32(max(options["hz"] ?? 240, 1))
+        server = try Server(.headless(sizes: [.init(1024, 768)], refreshMilliHz: hz * 1000),
+                            socket: socket, places: MemoryPlaces())
+    } catch {
+        say(2, "WindowServer: \(error)")
+        exit(1)
+    }
+    let warmup = max(options["warmup"] ?? 240, 1), frames = max(options["frames"] ?? 480, 1)
+    for _ in 0..<warmup { server.frame() }
+    let commitsBefore = server.compositor.clientCommits
+    ap_alloc_arm()
+    for _ in 0..<frames { server.frame() }
+    ap_alloc_disarm()
+    // Ours: this executable, the Swift runtime, Foundation, Dispatch, and
+    // any caller the loader couldn't place (counted against us, to be safe).
+    let me = CommandLine.arguments[0].split(separator: "/").last.map(String.init) ?? "WindowServer"
+    var own: UInt = 0
+    var theirs: [(String, UInt)] = []
+    for i in 0..<ap_alloc_libraries() {
+        let count = UInt(ap_alloc_library_count(i))
+        guard let cname = ap_alloc_library_name(i) else { own += count; continue }
+        let name = String(cString: cname)
+        let base = name.split(separator: "/").last.map(String.init) ?? name
+        if base == me || base.hasPrefix("libswift") || base.hasPrefix("libFoundation") || base.hasPrefix("libdispatch") {
+            own += count
+        } else {
+            theirs.append((base, count))
+        }
+    }
+    own += UInt(ap_alloc_library_count(-1))
+    let commits = server.compositor.clientCommits - commitsBefore
+    r.say("bench-alloc: \(frames) frames of a serving WindowServer (after \(warmup) warm-up), clients attached")
+    r.say("  probe             live (the positive control saw its own allocations)")
+    r.say("  windows           \(server.compositor.toplevels.count)")
+    r.say("  client commits    \(commits) while measured")
+    r.say("  allocations       \(own) by the WindowServer's own code")
+    for (lib, count) in theirs.sorted(by: { $0.0 < $1.0 }) {
+        let perFrame = Double(count) / Double(frames)
+        r.say("                    \(count) by \(lib) (\((perFrame * 10).rounded() / 10) a frame; not ours)")
+    }
+    if commits == 0 { r.fail("no client drew while measured: the bench measured an idle server") }
+    if own != 0 { r.fail("the WindowServer's own code allocated \(own) times in \(frames) serving frames") }
+    for line in r.lines { say(1, line) }
+    for f in r.failures { say(2, "FAIL \(f)") }
+    exit(r.ok ? 0 : 1)
+}
+
+if mode == "bench-alloc", let socket = paths["socket"] { allocationSession(socket: socket) }
 
 let report: BenchReport
 switch mode {

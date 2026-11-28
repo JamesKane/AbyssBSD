@@ -60,6 +60,9 @@ package final class Toplevel {
     var titleRenders = 0
     /// The outputs it was last told it is on.
     var outputsOn: [UnsafeMutablePointer<wlr_output>] = []
+    /// The next `outputsOn`, built in place on every commit (no allocation
+    /// once it has grown to the number of displays).
+    var outputsScratch: [UnsafeMutablePointer<wlr_output>] = []
 
     private unowned let compositor: Compositor
     private var listeners: [UnsafeMutablePointer<tw_listener>?] = []

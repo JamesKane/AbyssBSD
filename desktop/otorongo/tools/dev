@@ -58,8 +58,10 @@ check() {
 }
 
 # The bench lane (PHASE2 P2.0a): for each package with a tools/bench/<package>.sh,
-# build it and run that script on its debug build. Each bench is capped at 5 s by
-# its script; the lane at 30 s here. Results go to bench/<host>-<date>.txt.
+# build it in release (the frame contract is about the code that ships, and a
+# debug build's wake-to-commit time eats the latch margin) and run that script
+# on it. Each bench is capped at 5 s by its script; the lane at 30 s here.
+# Results go to bench/<host>-<date>.txt.
 bench() {
     host=$(hostname -s 2>/dev/null || hostname); out="$ROOT/bench/$host-$(date +%Y-%m-%d).txt"
     mkdir -p "$ROOT/bench"
@@ -69,12 +71,12 @@ bench() {
         [ -f "$script" ] || continue
         ran=1
         echo "==> bench $p"
-        (cd "$ROOT/Packages/$p" && $SWIFT build >"$out.build" 2>&1) \
+        (cd "$ROOT/Packages/$p" && $SWIFT build -c release >"$out.build" 2>&1) \
             || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $p" >&2; exit 1; }
         rm -f "$out.build"
         t0=$(date +%s)
         { echo "# $p, $(date -u +%Y-%m-%dT%H:%M:%SZ), $(uname -srm)"
-          rc=0; sh "$script" "$ROOT/Packages/$p/.build/debug" || rc=$?; echo "# exit $rc"; } >"$out.tmp" 2>&1
+          rc=0; sh "$script" "$ROOT/Packages/$p/.build/release" || rc=$?; echo "# exit $rc"; } >"$out.tmp" 2>&1
         spent=$((spent + $(date +%s) - t0))
         cat "$out.tmp"; cat "$out.tmp" >>"$out"
         tail -1 "$out.tmp" | grep -qx '# exit 0' || bad=1

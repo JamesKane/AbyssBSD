@@ -81,6 +81,9 @@ package final class Compositor {
     package private(set) var movesStarted = 0
     /// Buffers committed by windows nobody can see.
     package private(set) var hiddenCommits = 0
+    /// Every commit any client surface made (C2's proof that the load
+    /// arrived), roles or not.
+    package fileprivate(set) var clientCommits = 0
 
     // MARK: Globals
 
@@ -170,9 +173,11 @@ package final class Compositor {
         kdeDecorationManager = kde
 
         let me = Unmanaged.passUnretained(self).toOpaque()
-        listeners.append(tw_listen(&comp.pointee.events.new_surface, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().surfacesCreated += 1
+        listeners.append(tw_listen(&comp.pointee.events.new_surface, { ctx, data in
+            guard let ctx, let data else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            c.surfacesCreated += 1
+            CommitCounter.watch(data.assumingMemoryBound(to: wlr_surface.self), for: c)
         }, me))
         listeners.append(tw_listen(&shell.pointee.events.new_toplevel, { ctx, data in
             guard let ctx, let data else { return }
@@ -363,7 +368,7 @@ package final class Compositor {
         }
         let shadowAt = ArtTextures.shadowLayout(kind, window: t.windowRect)
         for (i, n) in t.shadowNodes.enumerated() {
-            if let r = shadowAt?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
+            if i < 9, let r = shadowAt?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
                 stage.frame(n, x: r.x, y: r.y, width: r.width, height: r.height)
                 stage.setVisible(n, visible)
             } else {
@@ -809,38 +814,44 @@ package final class Compositor {
 
     /// Tell `t`'s surfaces which outputs they are on (wl_surface.enter and
     /// leave), and the scale to draw at: the largest of them.
+    /// Runs on every commit of a mapped window, so it allocates nothing: the
+    /// new set is built in the window's own scratch array (capacity kept),
+    /// and the per-surface walks take their arguments by stack pointer.
     func updateSurfaceOutputs(_ t: Toplevel) {
         let r = t.minimized ? nil : t.windowRect
-        var now: [UnsafeMutablePointer<wlr_output>] = []
+        t.outputsScratch.removeAll(keepingCapacity: true)
         var best = 0.0
         for d in layout.displays {
             guard let o = session.output(named: d.name), let r else { continue }
             if min(r.x + r.width, d.x + d.width) > max(r.x, d.x), min(r.y + r.height, d.y + d.height) > max(r.y, d.y) {
-                now.append(o)
+                t.outputsScratch.append(o)
                 best = max(best, d.scale)
             }
         }
-        for o in now where !t.outputsOn.contains(o) { Self.tell(t.surface, enter: true, o) }
-        for o in t.outputsOn where !now.contains(o) { Self.tell(t.surface, enter: false, o) }
-        t.outputsOn = now
+        for o in t.outputsScratch where !t.outputsOn.contains(o) { Self.tell(t.surface, enter: true, o) }
+        for o in t.outputsOn where !t.outputsScratch.contains(o) { Self.tell(t.surface, enter: false, o) }
+        swap(&t.outputsOn, &t.outputsScratch)
         guard best > 0 else { return }
-        let job = ScaleJob(best)
-        wlr_surface_for_each_surface(t.surface, { s, _, _, data in
-            guard let s, let data else { return }
-            let j = Unmanaged<ScaleJob>.fromOpaque(data).takeUnretainedValue()
-            wlr_fractional_scale_v1_notify_scale(s, j.scale)
-            wlr_surface_set_preferred_buffer_scale(s, Int32(j.scale.rounded(.up)))
-        }, Unmanaged.passUnretained(job).toOpaque())
+        withUnsafeMutablePointer(to: &best) { scale in
+            wlr_surface_for_each_surface(t.surface, { s, _, _, data in
+                guard let s, let data else { return }
+                let scale = data.assumingMemoryBound(to: Double.self).pointee
+                wlr_fractional_scale_v1_notify_scale(s, scale)
+                wlr_surface_set_preferred_buffer_scale(s, Int32(scale.rounded(.up)))
+            }, UnsafeMutableRawPointer(scale))
+        }
     }
 
     private static func tell(_ root: UnsafeMutablePointer<wlr_surface>, enter: Bool,
                              _ o: UnsafeMutablePointer<wlr_output>) {
-        let job = OutputJob(o, enter: enter)
-        wlr_surface_for_each_surface(root, { s, _, _, data in
-            guard let s, let data else { return }
-            let j = Unmanaged<OutputJob>.fromOpaque(data).takeUnretainedValue()
-            if j.enter { wlr_surface_send_enter(s, j.output) } else { wlr_surface_send_leave(s, j.output) }
-        }, Unmanaged.passUnretained(job).toOpaque())
+        var job = OutputJob(output: o, enter: enter)
+        withUnsafeMutablePointer(to: &job) { job in
+            wlr_surface_for_each_surface(root, { s, _, _, data in
+                guard let s, let data else { return }
+                let j = data.assumingMemoryBound(to: OutputJob.self).pointee
+                if j.enter { wlr_surface_send_enter(s, j.output) } else { wlr_surface_send_leave(s, j.output) }
+            }, UnsafeMutableRawPointer(job))
+        }
     }
 
     /// An output arrived or went: wlroots' layout, and everyone's outputs.
@@ -864,13 +875,35 @@ package final class Compositor {
     }
 }
 
-private final class OutputJob {
+private struct OutputJob {
     let output: UnsafeMutablePointer<wlr_output>
     let enter: Bool
-    init(_ output: UnsafeMutablePointer<wlr_output>, enter: Bool) { self.output = output; self.enter = enter }
 }
 
-private final class ScaleJob {
-    let scale: Double
-    init(_ scale: Double) { self.scale = scale }
+
+/// Counts one surface's commits for `Compositor.clientCommits`, and frees
+/// its own listeners when the surface goes (wlroots asserts that destroy
+/// listeners are gone, ADE §2.82). One per surface, made when the surface
+/// is, never on the frame path.
+private final class CommitCounter {
+    unowned let compositor: Compositor
+    var commit: UnsafeMutablePointer<tw_listener>?
+    var destroy: UnsafeMutablePointer<tw_listener>?
+
+    private init(_ c: Compositor) { compositor = c }
+
+    static func watch(_ surface: UnsafeMutablePointer<wlr_surface>, for c: Compositor) {
+        let counter = CommitCounter(c)
+        let me = Unmanaged.passRetained(counter).toOpaque()
+        counter.commit = tw_listen(&surface.pointee.events.commit, { ctx, _ in
+            guard let ctx else { return }
+            Unmanaged<CommitCounter>.fromOpaque(ctx).takeUnretainedValue().compositor.clientCommits += 1
+        }, me)
+        counter.destroy = tw_listen(&surface.pointee.events.destroy, { ctx, _ in
+            guard let ctx else { return }
+            let counter = Unmanaged<CommitCounter>.fromOpaque(ctx).takeRetainedValue()
+            tw_listener_free(counter.commit)
+            tw_listener_free(counter.destroy)
+        }, me)
+    }
 }
