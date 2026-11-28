@@ -19,3 +19,12 @@ import CWlroots
         wlr_backend_destroy(backend)
     }
 }
+
+@Suite struct CaptureTests {
+    @Test func aCaptureEncodesAsPNG() throws {
+        let rgb: [UInt8] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
+        let data = try #require(Capture.png(width: 2, height: 2, rgb: rgb))
+        #expect(Array(data.prefix(8)) == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        #expect(Capture.png(width: 2, height: 2, rgb: [1, 2, 3]) == nil)
+    }
+}

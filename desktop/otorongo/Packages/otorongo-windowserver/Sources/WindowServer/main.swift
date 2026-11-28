@@ -93,12 +93,21 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
     } else {
         server.run()
     }
-    // `--capture FILE`: the main display as it last was, a binary PPM.
+    // `--capture FILE`: the main display as it last was: a PNG when FILE
+    // ends in ".png", a binary PPM otherwise.
     if let file = paths["capture"] {
         guard let cap = server.outputs.first?.captureRGB() else { say(2, "WindowServer: no capture"); return 1 }
-        var data = Array("P6\n\(cap.width) \(cap.height)\n255\n".utf8)
-        data += cap.rgb
-        guard FileManager.default.createFile(atPath: file, contents: Data(data)) else {
+        let data: Data
+        if file.utf8.reversed().starts(with: ".png".utf8.reversed()) {
+            guard let png = Capture.png(width: cap.width, height: cap.height, rgb: cap.rgb) else {
+                say(2, "WindowServer: could not encode \(file)")
+                return 1
+            }
+            data = png
+        } else {
+            data = Data(Array("P6\n\(cap.width) \(cap.height)\n255\n".utf8) + cap.rgb)
+        }
+        guard FileManager.default.createFile(atPath: file, contents: data) else {
             say(2, "WindowServer: could not write \(file)")
             return 1
         }
