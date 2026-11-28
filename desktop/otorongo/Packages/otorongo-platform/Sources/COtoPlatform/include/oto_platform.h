@@ -1,0 +1,133 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * COtoPlatform: what Swift cannot reach on its own. Every function here is
+ * here for one of three reasons:
+ *
+ *  1. the interface is macros (cmsg(3): CMSG_FIRSTHDR, CMSG_DATA, ...), which
+ *     Swift's C importer cannot see;
+ *  2. FreeBSD and Linux answer the question with different calls (sysctl vs
+ *     /proc, getpeereid vs SO_PEERCRED, pdfork vs pidfd_open, rtprio vs
+ *     SCHED_FIFO); or
+ *  3. **the code runs between fork and exec**, where only async-signal-safe
+ *     calls are allowed. Every fork in Otorongo is in this file's .c files,
+ *     and every child calls only async-signal-safe functions. argv and envp
+ *     are built by the caller, before the fork.
+ *
+ * Imported from ADE's cplatform/cproc (AbyssBSD e329b0c2^), relicensed
+ * BSD-2-Clause by the owner. The changes are recorded in docs/PHASE1.md P1.2.
+ */
+#ifndef OTO_PLATFORM_H
+#define OTO_PLATFORM_H
+
+#include <stddef.h>
+
+/* ------------------------------------------------------------- process */
+
+/* Write the absolute path of this process's executable into `buf` (NUL
+ * terminated). Returns the length (> 0), or -1. FreeBSD: KERN_PROC_PATHNAME
+ * (procfs is not mounted by default). Linux: /proc/self/exe. */
+int oto_self_executable(char *buf, size_t len);
+
+/* Ask for real-time scheduling (the WindowServer's present loop). FreeBSD:
+ * rtprio(2) RTP_PRIO_REALTIME, `priority` 0 (highest) to 31. Linux:
+ * SCHED_FIFO counted down from the maximum. 0, or -1 with errno (EPERM). */
+int oto_request_realtime(int priority);
+
+/* A self-pipe carrying signal numbers: installs, for each of `count` signals,
+ * a handler whose whole body is one write(2) of the signal number, and
+ * returns the read end (close-on-exec). One per process; a second call
+ * replaces the first. -1 with errno on failure. */
+int oto_signal_pipe(const int *sigs, int count);
+
+/* --------------------------------------------------- sockets and fds */
+
+/* The most descriptors one message carries. A fixed cap keeps the cmsg buffer
+ * on the stack and bounds what a peer can make us allocate. */
+#define OTO_MAX_FDS 16
+
+/* sendmsg(2) `buf` (non-empty: SCM_RIGHTS needs a byte to ride with) plus
+ * `nfds` descriptors, with MSG_NOSIGNAL. Pass `flags` = OTO_MSG_EOR to end a
+ * record on a SOCK_SEQPACKET socket. Bytes sent, or -1 with errno (EPIPE when
+ * the peer has gone, never SIGPIPE). */
+#define OTO_MSG_EOR 1
+long oto_sendmsg_fds(int sock, const void *buf, size_t len, const int *fds, int nfds, int flags);
+
+/* recvmsg(2) up to `len` bytes into `buf`, collecting up to `max_fds`
+ * (<= OTO_MAX_FDS) descriptors into `fds` (each made close-on-exec) and their
+ * count into `*nfds_out`. Descriptors beyond `max_fds` are closed, never
+ * leaked. `*truncated_out` is set to 1 when the system reports truncation
+ * (MSG_TRUNC, MSG_CTRUNC). Bytes received (0 = peer closed), or -1 with errno.
+ *
+ * Do not rely on MSG_TRUNC for SOCK_SEQPACKET records: FreeBSD 15.1 does not
+ * truncate an oversized record. It returns `len` bytes with no flag and
+ * delivers the rest on the next call (measured in P1.2). Receive with a
+ * buffer one byte larger than the largest valid record instead; the Swift
+ * wrapper does. */
+long oto_recvmsg_fds(int sock, void *buf, size_t len, int *fds, int max_fds,
+                     int *nfds_out, int *truncated_out);
+
+/* Write all of `buf`, resuming short writes, with MSG_NOSIGNAL. 0, or -1. */
+int oto_send_all(int sock, const void *buf, size_t len);
+
+/* SO_NOSIGPIPE where it exists (FreeBSD); a no-op returning 0 elsewhere. */
+int oto_socket_nosigpipe(int sock);
+
+/* Who is on the other end of a connected unix socket: effective uid and
+ * primary gid, and the pid where the system reports it (FreeBSD 13+
+ * LOCAL_PEERCRED cr_pid, Linux SO_PEERCRED); *pid is -1 when unknown.
+ * Any out-pointer may be NULL. 0, or -1 with errno. */
+int oto_peer_cred(int sock, unsigned int *uid, unsigned int *gid, int *pid);
+
+/* --------------------------------------------------- spawning (C only) */
+
+/* A supervised child: `fd` is pollable and becomes ready when the child
+ * exits (FreeBSD: a pdfork process descriptor, POLLHUP; Linux: a pidfd,
+ * POLLIN). Collect its status with oto_child_reap, or drop it with
+ * oto_child_release. Never close `fd` yourself: on FreeBSD that reaps the
+ * child and loses its status. */
+typedef struct {
+    int fd;
+    int pid;
+} oto_child;
+
+/* The poll(2) event that means "exited" for this platform's child fds. Treat
+ * any of POLLIN|POLLHUP|POLLERR as exit. */
+int oto_child_exit_events(void);
+
+/* Start `path` as a supervised child. `argv`/`envp` are NULL-terminated and
+ * built by the caller; `path` is absolute (no PATH search after the fork).
+ * `stdout_fd` >= 0 becomes the child's stdout and stderr. 0 with *out filled,
+ * or -1 with errno. */
+int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
+                    int stdout_fd, oto_child *out);
+
+/* Send `sig` (pdkill on FreeBSD). 0, or -1 with errno. */
+int oto_child_signal(const oto_child *c, int sig);
+
+/* Wait for the child to exit, then release the handle. *status gets the
+ * waitpid status when non-NULL. Safe to call twice (the second returns 0).
+ * Blocks while the child runs: signal it first to stop it. */
+int oto_child_reap(oto_child *c, int *status);
+
+/* Drop the child without its status: a running child is killed, and nothing
+ * is left to reap. For destructors. */
+void oto_child_release(oto_child *c);
+
+/* Start `path` detached: in a new session, reparented to init, never ours to
+ * reap. The middle child is waited for here. 0 when the middle child was
+ * created; -1 with errno when fork failed. An exec that fails in the
+ * grandchild exits 127, unseen. */
+int oto_spawn_detached(const char *path, char *const argv[], char *const envp[]);
+
+/* Start `path` on a new pseudo-terminal as its controlling terminal, at
+ * `rows`×`cols`, starting in `cwd` when not NULL. All signals are reset to
+ * their defaults and unblocked in the child. The master is returned
+ * close-on-exec and non-blocking. The child's pid, or -1 with errno. */
+int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], const char *cwd,
+                  unsigned short rows, unsigned short cols, int *master_out);
+
+/* TIOCSWINSZ; the kernel sends SIGWINCH to the foreground group. */
+int oto_pty_resize(int master, unsigned short rows, unsigned short cols);
+
+#endif /* OTO_PLATFORM_H */

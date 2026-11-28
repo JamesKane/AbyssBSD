@@ -5,10 +5,11 @@ import PackageDescription
 let package = Package(
     name: "otorongo-platform",
     products: [.library(name: "OtoPlatform", targets: ["OtoPlatform"])],
-    dependencies: [
-    ],
     targets: [
-        .target(name: "OtoPlatform", dependencies: []),
+        // Thin C for what Swift cannot reach: macros (cmsg), per-OS calls,
+        // and everything that runs between fork and exec.
+        .target(name: "COtoPlatform"),
+        .target(name: "OtoPlatform", dependencies: ["COtoPlatform"]),
         .testTarget(name: "OtoPlatformTests", dependencies: ["OtoPlatform"]),
     ]
 )

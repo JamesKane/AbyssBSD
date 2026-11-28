@@ -48,6 +48,7 @@ check() {
     bad=0
     for f in $(cd "$ROOT" && git ls-files --cached --others --exclude-standard \
                '*.swift' '*.c' '*.h' '*.sh' 'tools/dev' | grep -v '^spikes/'); do
+        [ -f "$ROOT/$f" ] || continue   # deleted in the working tree
         head -3 "$ROOT/$f" | grep -q 'SPDX-License-Identifier:' || { echo "missing SPDX header: $f"; bad=1; }
     done
     [ $bad -eq 0 ] && echo "check: ok"

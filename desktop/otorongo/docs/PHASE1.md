@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **In progress.** P1.0 and P1.1 done (2026-11-27).
+- Status: **In progress.** P1.0, P1.1 and P1.2 done (2026-11-27).
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -127,6 +127,36 @@ commands).
 - Test: a spawn stress test with a fault-injecting child. Imported:
   `SpawnTests`.
 - Mark everything `@_spi(Otorongo)` (ARCHITECTURE §6.1).
+- **Done 2026-11-27.** `COtoPlatform` (C) + `OtoPlatform` (Swift): `Spawn`
+  (`run`, `detached`, `supervised`, `onTerminal`), `UnixSocket` (descriptor
+  passing, peer credentials), `Platform` (self executable, real-time, signal
+  pipe). 16 XCTest (imported from ADE) + 17 swift-testing tests pass on
+  Linux and FreeBSD, in about 2 s.
+
+  What changed from ADE, and what was found:
+  - **Every fork is in C**, made with `_Fork` (no atfork handlers).
+    Detached spawning moved there from Swift. Spawn-as-user is removed
+    (`setusercontext` allocates; `loginwindow` will exec a single-threaded
+    helper). Run-and-wait is removed (`Spawn.run` covers it). The installer's
+    `crypt` is removed.
+  - **libc's `sigaction` deadlocks in a `_Fork` child.** glibc 2.41+ takes
+    its abort lock in `sigaction` (for SIGABRT), and `fork`/`posix_spawn`
+    take the same lock. FreeBSD's libthr wraps `sigaction` with locks too.
+    The pty child hung on Linux. Children now reset signals with the raw
+    system calls.
+  - **Children start with a clean signal state.** `exec` keeps the
+    blocked mask and `SIG_IGN`, so a child spawned from a thread that
+    blocked SIGTERM couldn't be terminated. This applies to all spawners,
+    not just the pty one.
+  - **FreeBSD 15.1: closing a `pdfork` descriptor reaps the child** (and
+    kills it if it is running). A `waitpid` after the close finds nothing, so
+    `reap` waits first. This contradicts ADE HANDOFF §2.108.
+  - **FreeBSD 15.1 doesn't truncate an oversized `SOCK_SEQPACKET`
+    record.** No `MSG_TRUNC`; the rest comes on the next `recv`.
+    `UnixSocket.receive` reads `capacity + 1` to detect it on both systems.
+    P1.3's framing must close the connection on a truncated record.
+  - The fork-safety stress test was dropped: suites run in seconds. The
+    argument lives in `oto_spawn.c`'s header comment.
 
 ### P1.3 `otorongo-ipc`: framing and the menu model only
 

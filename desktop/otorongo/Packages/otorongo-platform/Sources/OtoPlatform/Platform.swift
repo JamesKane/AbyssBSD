@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+import COtoPlatform
+#if canImport(Glibc)
+import Glibc
+#endif
+
+/// Facts about this process, and the few things only C can ask for.
+@_spi(Otorongo)
+public enum Platform {
+    /// The absolute path of this process's executable.
+    public static func selfExecutable() throws(SystemError) -> String {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+        let n = oto_self_executable(&buf, buf.count)
+        guard n > 0 else { throw SystemError.last("self executable") }
+        return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// Real-time scheduling for this process, 0 (highest) to 31.
+    /// Throws `EPERM` when not permitted (FreeBSD: root, or group `realtime`
+    /// with mac_priority(4); Linux: CAP_SYS_NICE).
+    public static func requestRealtime(priority: Int32) throws(SystemError) {
+        guard oto_request_realtime(priority) == 0 else { throw SystemError.last("realtime") }
+    }
+
+    /// A pipe that receives one byte, the signal number, each time one of
+    /// `signals` arrives, so a run loop can watch for signals as for any
+    /// other descriptor. One per process; a second call replaces the first.
+    /// Returns the read end.
+    public static func signalPipe(_ signals: [Int32]) throws(SystemError) -> Int32 {
+        let fd = signals.withUnsafeBufferPointer { oto_signal_pipe($0.baseAddress, Int32($0.count)) }
+        guard fd >= 0 else { throw SystemError.last("signal pipe") }
+        return fd
+    }
+}
