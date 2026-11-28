@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **In progress.** P1.0–P1.11, P1.15 and P1.16 done; P1.17's renderer done (2026-11-27).
+- Status: **Done on Linux, 2026-11-28; the closing FreeBSD run is pending** (the build host is unreachable). See §12.
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -662,3 +662,36 @@ it early shortens the critical path.
 - Verified chrome metrics, so frame drawing is right the first time.
 - `refcheck` in place for checking real screenshots of the running session
   (`otorongo-capture-v1`) against the references.
+
+## 12. Exit checklist (2026-11-28)
+
+| # | Criterion (§1.1) | Result |
+|---|---|---|
+| 1 | Six packages build and test with `tools/dev test` on Linux and FreeBSD | **Linux: all pass** (163 tests, every one well under 1 s; the slowest suite takes 0.32 s). **FreeBSD:** every package passed in the `otorongo-ci` jail when it landed (P1.2–P1.17 and the first verification rounds). The closing re-run after the last fix rounds is **pending**: `abyss-build` refused SSH from 01:00 on 2026-11-28. Run `tools/dev freebsd tools/dev test` when it is back. |
+| 2 | CoreGraphics semantic tests; library evolution through a `.swiftinterface` on FreeBSD | **Done.** 30 semantic tests. `tools/check-library-evolution.sh` passes on Linux and FreeBSD (P1.7). |
+| 3 | Every Aqua part renders through CoreGraphics and has a passing `refcheck/` record | **Done**, with each part's status in [Themes/Aqua/PARTS.md](../Themes/Aqua/PARTS.md): verified, verified with recorded deviations, no-reference route (REFERENCE-SCREENS §5), or own artwork (the icons, rebuilt from the public-domain Tango 0.8.90 with an Aqua pass). |
+| 4 | Scene recipes for the six Preferences screens and three panels pass whole-screen checks | **Done** ([refcheck/scenes.md](../refcheck/scenes.md)). `menu-1` passes outright. The other eight pass with recorded deviations (0.01–0.16 % of pixels), each citing the part record that accepts it. No open defects. Text, icons, Apple artwork and window shadows (WindowServer's job in Phase 2) are masked. |
+| 5 | System font chosen and recorded | **Done**, pending your approval: Noto Sans (system) and DejaVu Sans Mono (mono) ([decisions/system-font.md](decisions/system-font.md)). |
+| 6 | Goldens frozen only from passing renders; ADE's goldens unused | **Done.** 160 goldens in four groups (`Goldens/<group>.plist`). `OTO_GOLDEN_UPDATE=<group>` rewrites only that group. |
+| 7 | `METRICS.md` records every measured figure with its reference ID | **Done**: [Themes/Aqua/METRICS.md](../Themes/Aqua/METRICS.md), generated from `refcheck/metrics-*.md`. |
+
+### What Phase 1 learned that later phases need
+
+- **Platform:** libc's `sigaction` is unsafe in a `_Fork` child. On FreeBSD
+  15.1, closing a process descriptor reaps the child, and an oversized
+  `SOCK_SEQPACKET` record is not flagged `MSG_TRUNC` (P1.2, P1.3).
+- **swift-testing:** its `_Testing_CoreGraphics` cross-import overlay
+  collides with a module named `CoreGraphics` off Apple platforms. Kit
+  test targets disable cross-import overlays (P1.6).
+- **AppKit needs:**
+  - a panel pinstripe for dialogs (`pinstripe.panel`, from the tab pane's);
+  - a disabled control is the enabled one at about 50 % opacity;
+  - inactive title bars are the active profile at 75 %;
+  - Jaguar's menus have no frame line;
+  - segmented controls draw frame, then segments, then dividers, then labels.
+- **WindowServer needs:** window shadows are 14 px at the sides and 23 px
+  below, with none above (`METRICS.md`).
+- **Unverified for want of a reference:** Graphite, the barber-pole progress
+  bar, cursors, small and mini sizes, sheets, and several pressed and
+  disabled states. Each is listed in `PARTS.md` under the
+  REFERENCE-SCREENS §5 route.
