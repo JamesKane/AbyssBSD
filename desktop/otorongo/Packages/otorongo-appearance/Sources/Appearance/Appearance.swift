@@ -50,9 +50,14 @@ public enum Appearance {
     private struct Loaded: @unchecked Sendable { let theme: Theme; let fonts: FontSet }
     private static let state = Mutex<Loaded?>(nil)
 
-    /// The directory of a theme bundled with Otorongo.
+    /// The directory of a theme bundled with Otorongo. `OTO_THEME_DIR`, when
+    /// set, names the theme directory to use instead: theme authors edit the
+    /// source tree and see the result without rebuilding.
     public static func bundledTheme(_ name: String = "Aqua") -> URL? {
-        Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Themes")
+        if let dir = ProcessInfo.processInfo.environment["OTO_THEME_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir)
+        }
+        return Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Themes")
     }
 
     /// The theme in use (the bundled Aqua until another is chosen).
@@ -103,7 +108,8 @@ public enum Appearance {
     private static func fontSet(for t: Theme) -> FontSet {
         for d in t.fontDirectories { FontLibrary.addDirectory(d) }
         var fallback: [Font] = []
-        if let dir = Bundle.module.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes") {
+        if let dir = Bundle.module.url(forResource: "Fallback", withExtension: nil, subdirectory: "Themes")
+            ?? bundledTheme().map({ $0.deletingLastPathComponent().appendingPathComponent("Fallback") }) {
             for f in ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf"] {
                 if let font = Font(path: dir.appendingPathComponent(f).path) { fallback.append(font) }
             }

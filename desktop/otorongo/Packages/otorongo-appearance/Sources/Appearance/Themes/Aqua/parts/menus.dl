@@ -1,0 +1,41 @@
+# Menus: the pull-down menu body, separators, highlight, check mark, submenu arrow.
+#
+# Coordinates are the widget's own (0 0 its top-left, y down). See
+# DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
+# relicensed BSD-2-Clause by the owner; every list is re-verified against the
+# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+
+# A pop-up menu: the paper, and the frame drawn over the items last. The rect
+# is the whole menu surface.
+list menu
+  rect 0.5 0.5 w-1 h-1 5
+  fill menuBackground
+end
+
+list menu.frame
+  rect 0.5 0.5 w-1 h-1 5
+  stroke menuBorder 1
+end
+
+# A separator: the rect is one pixel-snapped line across the menu.
+list menu.separator
+  rect 1 0 w-2 h
+  fill menuSeparator
+end
+
+# An item's parts; the rect is the item's row across the menu, $color the
+# colour its text is drawn in (on the highlight, enabled, or not).
+list menu.highlight
+  rect 3 0 w-6 h 3
+  fill menuHighlight
+end
+
+list menu.check
+  path 8 h/2+1 8+3 h/2+4 8+8 h/2-4
+  stroke $color 1.6 round
+end
+
+list menu.submenu
+  path w-@menu.rightInset-5 h/2-4.5 w-@menu.rightInset h/2 w-@menu.rightInset-5 h/2+4.5 close
+  fill $color
+end

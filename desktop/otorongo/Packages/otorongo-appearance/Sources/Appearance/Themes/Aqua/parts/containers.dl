@@ -1,0 +1,190 @@
+# Containers: progress bars, scrollers, segmented controls, tabs, group boxes, lists.
+#
+# Coordinates are the widget's own (0 0 its top-left, y down). See
+# DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
+# relicensed BSD-2-Clause by the owner; every list is re-verified against the
+# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+
+# A determinate progress bar. $fill is how far the blue runs (0 for none).
+list progress
+  rect 0 0 w h h/2
+  fill progressTrack
+  push
+  clip
+  rect 0 0 w 1.5
+  fill controlInsetShadow
+  pop
+  push
+  rect 0 0 w h h/2
+  clip
+  rect 0 0 $fill h
+  fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
+  clip
+  rect 0 0 w h
+  rules slant -h 9 $fill #ffffff/0.2 3.5
+  pop
+  rect 0 0 w h h/2
+  stroke controlBorder 1
+end
+
+# A scrollbar's channel.
+#
+# The inset shadow meant for the leading edge darkens the WHOLE channel by 10%:
+# the Swift added the edge's rectangle to the gradient's kept path and filled
+# both. Which edge it meant (left when vertical, top when not) cannot be seen
+# under the wash, so this is one list for both.
+list scrolltrack
+  rect 0 0 w h
+  fill vertical stops 0 #dedede 1 #eaeaea
+  and rect 0 0 1.5 h
+  fill #000000/0.1
+  rect 0.5 0.5 w-1 h-1
+  stroke controlBorder/0.55 1
+end
+
+# The blue gel thumb. Its gloss fills the whole thumb (fill_preserve).
+list scrollthumb
+  rect 0 0 w h min(w,h)/2
+  fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
+  and rect 1.5 1.5 w-3 h*0.42 min(w-3,h*0.42)/2
+  fill linear 0 1.5 0 1.5+h*0.42 stops 0 #ffffff/0.65 1 #ffffff/0.05
+  rect 0 0 w h min(w,h)/2
+  stroke buttonBlueBorder 1
+end
+
+# The scrollbar's arrow buttons; disabled when there is no travel left.
+list scrollarrow.up
+  rect 0 0 w h 2
+  fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
+  innershadow controlInsetShadow 3 4
+  stroke controlBorder 1
+  path w/2 h/2-min(w,h)*0.26 w/2+min(w,h)*0.26 h/2+min(w,h)*0.26 w/2-min(w,h)*0.26 h/2+min(w,h)*0.26 close
+  unless disabled fill buttonBlueMid
+  when disabled fill controlBorder
+end
+
+list scrollarrow.down
+  rect 0 0 w h 2
+  fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
+  innershadow controlInsetShadow 3 4
+  stroke controlBorder 1
+  path w/2 h/2+min(w,h)*0.26 w/2+min(w,h)*0.26 h/2-min(w,h)*0.26 w/2-min(w,h)*0.26 h/2-min(w,h)*0.26 close
+  unless disabled fill buttonBlueMid
+  when disabled fill controlBorder
+end
+
+list scrollarrow.left
+  rect 0 0 w h 2
+  fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
+  innershadow controlInsetShadow 3 4
+  stroke controlBorder 1
+  path w/2-min(w,h)*0.26 h/2 w/2+min(w,h)*0.26 h/2-min(w,h)*0.26 w/2+min(w,h)*0.26 h/2+min(w,h)*0.26 close
+  unless disabled fill buttonBlueMid
+  when disabled fill controlBorder
+end
+
+list scrollarrow.right
+  rect 0 0 w h 2
+  fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
+  innershadow controlInsetShadow 3 4
+  stroke controlBorder 1
+  path w/2+min(w,h)*0.26 h/2 w/2-min(w,h)*0.26 h/2-min(w,h)*0.26 w/2-min(w,h)*0.26 h/2+min(w,h)*0.26 close
+  unless disabled fill buttonBlueMid
+  when disabled fill controlBorder
+end
+
+# A segmented control is drawn in passes, because a list cannot iterate over
+# its segments: each segment's body, the strip's gloss, the dividers, the
+# frame, then each label. Every pass's rect is the whole control; $x and $w
+# are one segment's offset and width.
+list segmented.segment
+  rect 0 0 w h 4
+  clip
+  rect $x 0 $w h
+  unless selected fill vertical stops 0 controlWhiteTop 1 controlWhiteBottom
+  when selected fill vertical stops 0 buttonBlueTop 0.5 buttonBlueMid 1 buttonBlueBottom
+end
+
+list segmented.gloss
+  rect 0 0 w h 4
+  clip
+  rect 0 0 w h*0.45
+  fill linear 0 0 0 h*0.45 stops 0 #ffffff/0.55 1 #ffffff/0.03
+end
+
+list segmented.divider
+  path $x+0.5 1 $x+0.5 h-1
+  stroke controlBorder/0.55 1
+end
+
+list segmented.frame
+  rect 0 0 w h 4
+  stroke controlBorder 1
+end
+
+list segmented.label
+  unless selected text $label $x+$w/2 h/2 center color=fieldText
+  when selected text $label $x+$w/2 h/2 center color=buttonTextOnBlue
+end
+
+# A tab view's content pane.
+list tabpane
+  rect 0 0 w h 6
+  fill tabPaneBackground
+  stroke tabBorder 1
+end
+
+# A tab on the pane's top edge; selected is the front one.
+list tab
+  rect 0 0 w h 6 top
+  unless selected fill vertical stops 0 tabUnselectedTop 1 tabUnselectedBottom
+  when selected fill vertical stops 0 tabSelectedTop 1 tabSelectedBottom
+  stroke tabBorder 1
+  text $label w/2 h/2+0.5 center color=tabText
+end
+
+# The selected tab merges into its pane: the pane's border under it is
+# painted out. The rect is the tab; $pane is the pane's top, from the tab's.
+list tab.merge
+  rect 1 $pane-1 w-2 2
+  fill tabPaneBackground
+end
+
+# A titled group box: the title is notched into its top-left.
+list groupbox
+  rect 0 0 w h 5
+  stroke groupBoxBorder 1
+  rect 10 -6 textw(11)+8 12
+  fill contentBackground
+  text $label 14 4 left baseline size=11 color=controlLabel/0.75
+end
+
+# A list view's paper, its alternate-row stripe, and its frame (the scroll
+# demo's list; the Finder's list view).
+list listview
+  rect 0 0 w h
+  fill listBackground
+end
+
+list listview.stripe
+  rect 0 0 w h
+  fill listStripe
+end
+
+list listview.frame
+  rect 0.5 0.5 w-1 h-1
+  stroke controlBorder 1
+end
+
+# A list view's selected row.
+list listview.selection
+  rect 0 0 w h
+  fill menuHighlight
+end
+
+# A selected icon's name, on the highlight (the Finder's icon view, the
+# desktop); the rect is the label's, padded.
+list iconlabel.selected
+  rect 0 0 w h 3
+  fill menuHighlight
+end

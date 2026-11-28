@@ -1,8 +1,13 @@
-# Aqua — the desktop shell's paint: the menu bar, toasts, the Dock, the
+# The shell: menu bar and menu extras, desktop, Dock.
+#
+# Coordinates are the widget's own (0 0 its top-left, y down). See
+# DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
+# relicensed BSD-2-Clause by the owner; every list is re-verified against the
+# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+
 # wallpaper (PHASE11 P11.5). Like aqua.dl, each list is the Swift it replaced,
 # op for op, held to the golden gate; the text on these surfaces is still drawn
 # by the toolkit's text calls until type comes by role (P11.7).
-
 # The menu bar's background.
 #
 # The pinstripe's first hairline is stroked TOGETHER with the bar's outline:

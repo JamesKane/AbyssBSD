@@ -1,7 +1,12 @@
-# Aqua — the Finder's window paint (PHASE11 P11.5): toolbar, list header,
+# Finder window parts.
+#
+# Coordinates are the widget's own (0 0 its top-left, y down). See
+# DrawList.swift for the format. Started from ADE's lists (e329b0c2^),
+# relicensed BSD-2-Clause by the owner; every list is re-verified against the
+# Mac OS X 10.2 references (docs/REFERENCE-SCREENS.md).
+
 # status bar, selection, the rename field. Its item icons are P11.8's, its
 # text the toolkit's.
-
 # The toolbar band, with the separator along its foot.
 list finder.toolbar
   rect 0 0 w h
