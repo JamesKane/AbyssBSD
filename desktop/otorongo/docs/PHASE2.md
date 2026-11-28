@@ -1,6 +1,6 @@
 # Phase 2: WindowServer
 
-- Status: **In progress**, 2026-11-28. The owner's decisions are in §3.
+- Status: **Done headless and nested, 2026-11-28; the metal run waits for a machine** (§3, P2.0b). See §12.
 - Date: 2026-11-28
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 2
 - Depends on: [PHASE1.md](PHASE1.md) (CoreGraphics, Appearance, platform,
@@ -916,6 +916,40 @@ P2.12 (needs P2.5, P2.9, P2.10) ─► exit
 | wlroots behaviour differs between the Fedora and FreeBSD 0.20.2 builds | Same version on both hosts; both run the headless suite. |
 | The metal host isn't available | Headless and nested cover everything but exit criteria 2, 5 (metal half) and 7, which wait for it. |
 
-## 12. Exit checklist
+## 12. Exit checklist (2026-11-28)
 
-To be filled in at the end of the phase, as in PHASE1 §12.
+Final runs on `25c3468`: every test, `tools/check-library-evolution.sh` and
+`tools/dev bench` pass on Linux (Fedora 44, Swift 6.3.1) and in the
+`otorongo-ci` jail (FreeBSD 15.1 amd64, Swift 6.4.0); all eleven scenes
+pass `otorongo-refcheck`.
+
+| # | Criterion (§1.1) | Result |
+|---|---|---|
+| 1 | `otorongo-windowserver` and `otorongo-shell` build and test on both hosts; every test under a second | **Done.** 97 WindowServer tests (0.72 s for the whole suite on Linux, 0.91 s in the jail) and 15 `loginwindow` tests (0.03–0.05 s). |
+| 2 | Firefox and a GTK 3 app run with server-drawn Aqua frames on FreeBSD hardware; a GTK 4 header-bar app keeps its own frame | **Open: metal deferred** (P2.0b). Without hardware: geany (GTK 3) runs in a server-drawn Aqua frame under the headless WindowServer **in the FreeBSD jail** (frame, lights, title, shadow, grow box, Aqua pointer; checked by eye on the capture). foot runs headless and nested; Firefox runs nested on Linux and gets an Aqua frame with `browser.tabs.inTitlebar` = 0, which Otorongo will ship as a Firefox default policy (P2.5; `GTK_CSD=0` alone doesn't do it, §3). The GTK 4 header-bar case was not run (no `gtk4-widget-factory` on either host); the WindowServer honours a client-side request by design (tested with the test client). |
+| 3 | The same session runs headless on both hosts and nested on Linux | **Done.** Headless in tests and benches on both hosts; nested `run` served foot inside the Linux Wayland session. `loginwindow --autologin --headless` starts the real WindowServer, waits for both sockets, runs a shell process over the privileged connection, restarts it within its budget, and logs out on SIGTERM leaving no sockets. |
+| 4 | A captured screen with server frames, active and inactive, passes against the references with the frame and shadow unmasked | **Done.** `texteditor-live` and `aboutgui-live` pass (`refcheck/scenes.md`), accepted differences only in the lights and grow box, citing part records. The active shadow was measured on three references and `ShadowArt` refitted (within 5 levels); the inactive and menu shadows take the REFERENCE-SCREENS §5 route (no reference shows them on a plain background). |
+| 5 | Frame-time benchmarks gate the build: C1 and C2 headless on both hosts, once on DRM; no allocation on the frame path | **Headless done; metal open.** `tools/dev bench` (12 s of 30) passes on both hosts: C1 synthetic and headless (0–1 missed of 600), allocations 0 in the scene and 0 by the WindowServer's own code while serving clients (libwayland, pixman and wlroots allocate by design, reported not gated), C2 0 missed with ~0.8–2.1 M hostile commits. The DRM run waits for the machine. C6 moves to Phase 4. |
+| 6 | Only `loginwindow`'s shell children get the privileged socket; ordinary clients can't bind the privileged globals | **Done.** Tested: ordinary clients see none of them and are disconnected for binding `otorongo_shell_v1` by number; a privileged connection sees them all. |
+| 7 | A VT switch on DRM keeps every window and output | **Open: metal deferred.** The output object survives detach and reattach in a headless test (§2.114's mechanism); the real VT switch waits for the machine. |
+
+### What Phase 2 learned that later phases need
+
+- **Firefox** asks for client-side frames unless `browser.tabs.inTitlebar`
+  is 0, whatever `GTK_CSD` says; GTK and Firefox ask for server frames only
+  through KDE's server-decoration protocol (§3).
+- **Damage-limited drawing is required, not an optimisation:** a full
+  1024×768 pixman redraw took 2 ms at the median on FreeBSD with 4–6 ms
+  spikes, enough to miss 240 Hz frames (P2.13).
+- **Allocation gating needs attribution:** libwayland, pixman and wlroots
+  allocate every frame by design; the gate is our own code (P2.13).
+- **Unix socket paths are limited to about 108 bytes;** test and session
+  runtime directories must be short.
+- **A serving process must register its signal handling before it creates
+  sockets,** or SIGTERM leaves them behind (P2.13).
+- **Unverified for want of a reference:** the traffic lights' hover and
+  pressed symbols, the inactive and menu shadows, and the pointers.
+- **For Phase 3:** `otorongo-shell-v1`'s `focused` carries an empty menu
+  address until `otorongo-menu-v1`; the input method's keyboard grab and
+  candidate popups, gesture and tablet routing, and display sleep are
+  deferred (P2.7).

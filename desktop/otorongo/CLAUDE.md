@@ -63,5 +63,18 @@ until they are amended.
 - **Icons** are rebuilt from Tango 0.8.90 (public domain) by
   `tools/icons/build-icons.sh`; edit the mapping or the Aqua pass, not the
   generated `icons/*.dl`.
+- **Benchmarks:** `tools/dev bench` runs the frame-contract benches (C1,
+  C2, allocations) in release builds, at most 30 s; run it, on Linux and in
+  the jail, whenever the WindowServer's frame path changes. Benches are
+  not tests: tests stay under a second each.
+- **Wayland protocols:** XML lives in `Protocols/`; `tools/gen-protocols.sh`
+  regenerates the committed code. Only permissively licensed XML is
+  vendored (no LGPL `gtk-shell` or KDE XML; wlroots implements KDE's
+  server-decoration itself).
+- **Sockets:** Unix socket paths are limited to about 108 bytes, so run
+  WindowServer experiments with a short `XDG_RUNTIME_DIR` (for example
+  under `/run/user/$UID/`), not the scratchpad.
+- **The jail is shared:** only one agent at a time may use
+  `tools/dev freebsd`; parallel forks stay on Linux.
 - **Parallel agents:** give each one its own files (one draw-list file and
   one `tokens/*.plist`), a private theme copy and a private `--scratch-path`.

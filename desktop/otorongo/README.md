@@ -6,11 +6,14 @@ framework layer of AbyssBSD-Rust's macOS personality.
 
 *Otorongo* is the Quechua word for the jaguar.
 
-**Status (2026-11-28):** Phase 0 (spikes) and Phase 1 ("Pixels") are done.
-Otorongo draws Jaguar's Aqua offscreen: `CoreGraphics` on cairo, a HarfBuzz
-text engine, and a theme of draw lists, every part checked against the Mac OS X
-10.2 screenshots. Nothing opens a window yet: Phase 2 is the WindowServer.
-[docs/PHASE1.md §12](docs/PHASE1.md) has the exit checklist.
+**Status (2026-11-28):** Phases 0, 1 ("Pixels") and 2 ("WindowServer") are
+done, apart from Phase 2's run on real hardware. Otorongo draws Jaguar's Aqua
+(`CoreGraphics` on cairo, a HarfBuzz text engine, a theme of draw lists, every
+part checked against the Mac OS X 10.2 screenshots), and its WindowServer, a
+wlroots compositor in Swift, runs foreign Wayland apps in server-drawn Aqua
+frames with Jaguar's shadows, headless and nested. Phase 3 is AppKit. The exit
+checklists are in [docs/PHASE1.md §12](docs/PHASE1.md) and
+[docs/PHASE2.md §12](docs/PHASE2.md).
 
 ## Working in the tree
 
@@ -20,6 +23,8 @@ tools/dev freebsd tools/dev test        # the same in the otorongo-ci jail on ab
 tools/dev check                         # SPDX headers
 tools/check-library-evolution.sh        # kits survive a library update (ABI check)
 tools/fetch-references.sh               # the 10.2 reference screenshots, into ~/.cache
+tools/dev bench                         # frame-time benchmarks (C1, C2, allocations), release builds
+tools/gen-protocols.sh                  # regenerate Wayland protocol code from Protocols/
 ```
 
 | Path | What |
@@ -30,6 +35,10 @@ tools/fetch-references.sh               # the 10.2 reference screenshots, into ~
 | `Packages/otorongo-text` | the text engine (fonts, shaping, drawing) and the text-editing model |
 | `Packages/otorongo-appearance` | Aqua as data: the draw-list runner and the bundled theme (`Sources/Appearance/Themes/Aqua`) |
 | `Packages/otorongo-devtools` | `otorongo-refcheck` (reference checks) and `svg2dl` (SVG to draw lists) |
+| `Packages/otorongo-windowserver` | the **WindowServer** (wlroots compositor), its test clients and benches |
+| `Packages/otorongo-shell` | `loginwindow` (session leader); the rest of the shell arrives in Phase 4 |
+| `Protocols/` | Wayland protocol XML: upstream, wlr and Otorongo's own (`otorongo-shell-v1`) |
+| `bench/` | benchmark results (not committed) |
 | `Themes/Aqua` | generated `PARTS.md` (every part and its status) and `METRICS.md` (every measured figure) |
 | `refcheck/` | reference records, scene recipes, survey notes, tolerances |
 | `tools/` | `dev`, CI jail and VM scripts, reference fetch, icon rebuild, survey tools |
@@ -51,6 +60,7 @@ tools/fetch-references.sh               # the 10.2 reference screenshots, into ~
 | [docs/SALVAGE.md](docs/SALVAGE.md) | what was, and will be, resurrected from ADE's Swift tree |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | phases, risks, open questions |
 | [docs/PHASE1.md](docs/PHASE1.md) | Phase 1: the plan, what each step found, and the exit checklist |
+| [docs/PHASE2.md](docs/PHASE2.md) | Phase 2: the WindowServer plan, findings and exit checklist |
 | [docs/spikes/](docs/spikes/README.md) | Phase 0 spike results |
 | [docs/decisions/system-font.md](docs/decisions/system-font.md) | the system font study (Noto Sans, DejaVu Sans Mono) |
 | [refcheck/README.md](refcheck/README.md) | how screens and parts are checked against the references |
