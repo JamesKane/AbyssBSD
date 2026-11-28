@@ -42,6 +42,9 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/render/wlr_texture.h>
 #include <wlr/render/swapchain.h>
+#include <wlr/render/gles2.h>
+#include <wlr/render/pixman.h>
+#include <wlr/render/vulkan.h>
 #include <wlr/types/wlr_damage_ring.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
@@ -181,6 +184,8 @@ bool tw_privileged_add_global(struct tw_privileged *p, const struct wl_global *g
 bool tw_client_is_privileged(struct tw_privileged *p, const struct wl_client *client);
 /* Connections accepted on the privileged socket so far. */
 int tw_privileged_accepted(struct tw_privileged *p);
+/* Connections closed at once: not made by our parent (loginwindow) or us. */
+int tw_privileged_refused(struct tw_privileged *p);
 
 void tw_shell_send_focused(struct wl_resource *shell, uint32_t app, const char *app_id, const char *address);
 void tw_shell_send_focused_all(struct tw_privileged *p, uint32_t app, const char *app_id, const char *address);

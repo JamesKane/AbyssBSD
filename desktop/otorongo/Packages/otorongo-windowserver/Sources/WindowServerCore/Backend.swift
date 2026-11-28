@@ -88,6 +88,14 @@ package final class WlrootsSession {
     package let renderer: UnsafeMutablePointer<wlr_renderer>
     package let allocator: UnsafeMutablePointer<wlr_allocator>
 
+    /// The renderer wlroots chose (`WLR_RENDERER` may ask for one).
+    package var rendererName: String {
+        if wlr_renderer_is_gles2(renderer) { return "gles2" }
+        if wlr_renderer_is_pixman(renderer) { return "pixman" }
+        if wlr_renderer_is_vk(renderer) { return "vulkan" }
+        return "unknown"
+    }
+
     package struct HeadlessSize: Equatable, Sendable {
         package var width, height: Int32
         package init(_ width: Int32, _ height: Int32) { self.width = width; self.height = height }
@@ -388,6 +396,14 @@ package final class WlrootsOutput: Output {
     private let damageRing: UnsafeMutablePointer<wlr_damage_ring>
     /// This frame's region to redraw in the buffer it draws into.
     private let bufferDamage: UnsafeMutablePointer<pixman_region32_t>
+    /// Keep the last committed buffer for `capturePresentedRGB` (tests and
+    /// diagnostics: what damage-limited drawing actually left on screen).
+    /// Off by default: it holds one more swapchain buffer.
+    package var keepPresented = false {
+        didSet { if !keepPresented { releasePresented() } }
+    }
+    private var drawn: UnsafeMutablePointer<wlr_buffer>?
+    private var presented: UnsafeMutablePointer<wlr_buffer>?
 
     package init(_ output: UnsafeMutablePointer<wlr_output>, session: WlrootsSession) {
         damageRing = .allocate(capacity: 1)
@@ -407,6 +423,7 @@ package final class WlrootsOutput: Output {
     }
 
     deinit {
+        releasePresented()
         tw_listener_free(presentListener)
         tw_listener_free(needsFrameListener)
         wlr_damage_ring_finish(damageRing)
@@ -539,6 +556,7 @@ package final class WlrootsOutput: Output {
             // present event will come, so the loop is told here, and the next
             // frame draws whether or not anything changed.
             commitsRefused &+= 1
+            if let d = drawn { wlr_buffer_unlock(d); drawn = nil }
             scene?.invalidate()
             wlr_damage_ring_add_whole(damageRing)
             if refusedPending < refused.count {
@@ -548,6 +566,10 @@ package final class WlrootsOutput: Output {
             return
         }
         commitsMade &+= 1
+        if let d = drawn {
+            if let p = presented { wlr_buffer_unlock(p) }
+            presented = d; drawn = nil
+        }
         targets[targetSlot] = Pending(seq: output.pointee.commit_seq, target: target, committed: Mono.now())
         targetSlot = (targetSlot &+ 1) % targets.count
     }
@@ -574,6 +596,7 @@ package final class WlrootsOutput: Output {
         scene.markPresented(on: output)
         _ = wlr_render_pass_submit(pass)
         wlr_output_state_set_buffer(&state, buffer)
+        if keepPresented { drawn = wlr_buffer_lock(buffer) }
         // No damage set means the whole buffer, which a whole frame is.
         if !scene.damageWhole { wlr_output_state_set_damage(&state, damage) }
         return true
@@ -657,10 +680,15 @@ package final class WlrootsOutput: Output {
     // MARK: - Capture
 
     /// Render one frame from a fresh latch and return it as packed RGB rows
-    /// (`width * height * 3` bytes), or nil with the reason logged. It reads
-    /// the output's own swapchain buffer, the one it would present: a buffer
-    /// of our own has to be in the renderer's format set, and guessing is not
-    /// asking. Needs a CPU-readable (pixman, headless) buffer.
+    /// (`width * height * 3` bytes), or nil with the reason logged. It draws
+    /// into the output's own swapchain buffer, the one it would present: a
+    /// buffer of our own has to be in the renderer's format set, and
+    /// guessing is not asking. Any renderer: the pixels are read back
+    /// through a texture when the buffer isn't CPU-readable (GLES, Vulkan).
+    ///
+    /// The fresh latch is the scene's frame-to-frame comparison too, so the
+    /// next real frame is drawn whole: otherwise what changed between the
+    /// last frame and the capture would never reach the screen.
     package func captureRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
         guard let output else { ServerLog.say("capture: the output is gone"); return nil }
         var state = wlr_output_state()
@@ -676,24 +704,72 @@ package final class WlrootsOutput: Output {
             let now = Mono.now()
             _ = scene.latchAndComposite(now: now, target: now)
             scene.render(into: pass, background: background)
+            scene.invalidate()
+            wlr_damage_ring_add_whole(damageRing)
         }
         guard wlr_render_pass_submit(pass), let buffer = state.buffer else {
             ServerLog.say("capture: the render pass failed")
             return nil
         }
+        return readRGB(buffer, on: output)
+    }
+
+    /// The last buffer this output committed, as packed RGB rows: what
+    /// damage-limited drawing left on screen. Needs `keepPresented`.
+    package func capturePresentedRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
+        guard let output, let presented else { return nil }
+        return readRGB(presented, on: output)
+    }
+
+    /// The scene as last latched, drawn whole into a buffer of its own,
+    /// without touching the latch or the damage: what the presented buffer
+    /// must equal.
+    package func renderWholeRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
+        guard let output, let scene, let swapchain = output.pointee.swapchain,
+              let buffer = wlr_allocator_create_buffer(output.pointee.allocator, swapchain.pointee.width,
+                                                       swapchain.pointee.height, &swapchain.pointee.format)
+        else { return nil }
+        defer { wlr_buffer_drop(buffer) }
+        guard let pass = wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else { return nil }
+        scene.render(into: pass, background: background)
+        guard wlr_render_pass_submit(pass) else { return nil }
+        return readRGB(buffer, on: output)
+    }
+
+    /// Read `buffer` as packed RGB: directly when it is CPU-readable
+    /// (pixman), otherwise through a texture (GLES, Vulkan).
+    private func readRGB(_ buffer: UnsafeMutablePointer<wlr_buffer>,
+                         on output: UnsafeMutablePointer<wlr_output>) -> (width: Int, height: Int, rgb: [UInt8])? {
+        let w = Int(buffer.pointee.width), h = Int(buffer.pointee.height)
         var data: UnsafeMutableRawPointer?
         var fmt: UInt32 = 0
         var stride = 0
-        guard wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
-                                               &data, &fmt, &stride), let src = data else {
-            ServerLog.say("capture: the output's buffer is not CPU-readable")
+        if wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
+                                            &data, &fmt, &stride), let src = data {
+            defer { wlr_buffer_end_data_ptr_access(buffer) }
+            return (w, h, Self.packRGB(src.assumingMemoryBound(to: UInt8.self), width: w, height: h, stride: stride))
+        }
+        guard let texture = wlr_texture_from_buffer(output.pointee.renderer, buffer) else {
+            ServerLog.say("capture: the buffer is neither CPU-readable nor a texture")
             return nil
         }
-        defer { wlr_buffer_end_data_ptr_access(buffer) }
-        let w = Int(output.pointee.width), h = Int(output.pointee.height)
-        // XRGB/ARGB8888 little-endian: B, G, R, X in memory.
-        let rgb = [UInt8](unsafeUninitializedCapacity: w * h * 3) { out, n in
-            let base = src.assumingMemoryBound(to: UInt8.self)
+        defer { wlr_texture_destroy(texture) }
+        var bgrx = [UInt8](repeating: 0, count: w * h * 4)
+        let ok = bgrx.withUnsafeMutableBytes { raw in
+            var opts = wlr_texture_read_pixels_options(data: raw.baseAddress, format: Self.drmXRGB8888,
+                                                       stride: UInt32(w * 4), dst_x: 0, dst_y: 0, src_box: wlr_box())
+            return wlr_texture_read_pixels(texture, &opts)
+        }
+        guard ok else { ServerLog.say("capture: the renderer could not read the pixels back"); return nil }
+        return bgrx.withUnsafeBufferPointer { (w, h, Self.packRGB($0.baseAddress!, width: w, height: h, stride: w * 4)) }
+    }
+
+    /// DRM_FORMAT_XRGB8888 ('XR24').
+    private static let drmXRGB8888: UInt32 = 0x3432_5258
+
+    /// XRGB/ARGB8888 little-endian rows (B, G, R, X in memory) → packed RGB.
+    private static func packRGB(_ base: UnsafePointer<UInt8>, width w: Int, height h: Int, stride: Int) -> [UInt8] {
+        [UInt8](unsafeUninitializedCapacity: w * h * 3) { out, n in
             var k = 0
             for row in 0..<h {
                 let line = base + row * stride
@@ -705,6 +781,10 @@ package final class WlrootsOutput: Output {
             }
             n = k
         }
-        return (w, h, rgb)
+    }
+
+    private func releasePresented() {
+        if let d = drawn { wlr_buffer_unlock(d); drawn = nil }
+        if let p = presented { wlr_buffer_unlock(p); presented = nil }
     }
 }

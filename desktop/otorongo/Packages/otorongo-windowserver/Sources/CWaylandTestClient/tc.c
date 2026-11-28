@@ -32,6 +32,7 @@ struct tc_client {
     struct wl_display *display;
     struct wl_registry *registry;
     struct wl_compositor *compositor;
+    struct wl_subcompositor *subcompositor;
     struct wl_shm *shm;
     struct xdg_wm_base *wm_base;
     struct wl_seat *seat;
@@ -98,6 +99,7 @@ struct tc_window {
     bool activated, maximized, suspended;
     struct zwlr_layer_surface_v1 *layer;
     struct ext_session_lock_surface_v1 *lock_surface;
+    struct wl_subsurface *subsurface;
 };
 
 /* MARK: - Buffers */
@@ -293,6 +295,8 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
     if (c->nglobals < TC_MAX_GLOBALS) { c->global_names[c->nglobals] = name; c->globals[c->nglobals++] = strdup(iface); }
     if (!strcmp(iface, wl_compositor_interface.name)) {
         c->compositor = wl_registry_bind(r, name, &wl_compositor_interface, min_u(version, 4));
+    } else if (!strcmp(iface, wl_subcompositor_interface.name)) {
+        c->subcompositor = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
     } else if (!strcmp(iface, wl_shm_interface.name)) {
         c->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
@@ -443,9 +447,44 @@ void tc_window_destroy(struct tc_window *w) {
     if (w->layer) zwlr_layer_surface_v1_destroy(w->layer);
     if (w->lock_surface) ext_session_lock_surface_v1_destroy(w->lock_surface);
     if (w->xdg) xdg_surface_destroy(w->xdg);
+    if (w->subsurface) wl_subsurface_destroy(w->subsurface);
     wl_surface_destroy(w->surface);
     if (w->buffer) wl_buffer_destroy(w->buffer);
     free(w);
+}
+
+/* MARK: - Subsurfaces */
+
+struct tc_window *tc_subsurface_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                       int32_t height, uint32_t argb) {
+    struct tc_client *c = parent->c;
+    if (!c->subcompositor) return NULL;
+    struct tc_window *w = calloc(1, sizeof(*w));
+    if (!w) return NULL;
+    w->c = c;
+    w->surface = wl_compositor_create_surface(c->compositor);
+    w->subsurface = wl_subcompositor_get_subsurface(c->subcompositor, w->surface, parent->surface);
+    wl_subsurface_set_position(w->subsurface, x, y);
+    wl_subsurface_set_desync(w->subsurface);
+    w->width = width; w->height = height; w->argb = argb;
+    w->buffer = make_buffer(c, width, height, argb);
+    w->buffer_w = width; w->buffer_h = height;
+    wl_surface_attach(w->surface, w->buffer, 0, 0);
+    wl_surface_damage_buffer(w->surface, 0, 0, width, height);
+    wl_surface_commit(w->surface);
+    wl_surface_commit(parent->surface);     /* applies the position */
+    return w;
+}
+
+void tc_surface_recolor(struct tc_window *w, uint32_t argb) {
+    struct wl_buffer *old = w->buffer;
+    w->argb = argb;
+    w->buffer = make_buffer(w->c, w->width, w->height, argb);
+    w->buffer_w = w->width; w->buffer_h = w->height;
+    wl_surface_attach(w->surface, w->buffer, 0, 0);
+    wl_surface_damage_buffer(w->surface, 0, 0, w->width, w->height);
+    wl_surface_commit(w->surface);
+    if (old) wl_buffer_destroy(old);
 }
 
 int tc_window_configures(struct tc_window *w) { return w->configures; }

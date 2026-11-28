@@ -181,6 +181,7 @@ package enum Bench {
         r.say("  composite cost    p50 \(microseconds(recorder.costPercentileNs(50)))  p99 \(microseconds(recorder.costPercentileNs(99)))")
         r.say("  missed flips      \(missed) of \(recorder.retained) (\(permille) per mille)")
         r.say("  commits           \(output.commitsMade) made, \(output.commitsRefused) refused")
+        r.say("  renderer          \(session.rendererName)")
         r.say("  vblank source     " + (output.sawHardwareClock ? "hardware clock"
                                         : "nominal grid (this backend reports no hardware clock)"))
         if !presented { r.fail("no present events: frames were committed and never landed") }
