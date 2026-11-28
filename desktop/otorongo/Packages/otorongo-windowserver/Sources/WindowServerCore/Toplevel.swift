@@ -11,6 +11,7 @@
 
 @_spi(Otorongo) import CoreGraphics
 import CWlroots
+@_spi(Otorongo) import Appearance
 
 package final class Toplevel {
     package let xdg: UnsafeMutablePointer<wlr_xdg_toplevel>

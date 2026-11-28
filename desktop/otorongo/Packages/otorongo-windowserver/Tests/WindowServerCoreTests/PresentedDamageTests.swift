@@ -11,6 +11,7 @@ import Testing
 import CWlroots
 import CWaylandTestClient
 @_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) import Appearance
 @_spi(Otorongo) @testable import WindowServerCore
 
 private let red: UInt32 = 0xFFFF_0000, green: UInt32 = 0xFF00_FF00, blue: UInt32 = 0xFF00_00FF

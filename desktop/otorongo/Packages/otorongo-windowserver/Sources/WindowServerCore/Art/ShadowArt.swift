@@ -26,6 +26,7 @@
 // below) and is unverified too.
 
 @_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) import Appearance
 
 @_spi(Otorongo)
 public enum ShadowArt {

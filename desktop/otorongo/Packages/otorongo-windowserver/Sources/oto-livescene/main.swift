@@ -24,6 +24,7 @@ import CWlroots
 
 #if canImport(Glibc)
 import Glibc
+@_spi(Otorongo) import Appearance
 #endif
 
 func fail(_ s: String) -> Never {

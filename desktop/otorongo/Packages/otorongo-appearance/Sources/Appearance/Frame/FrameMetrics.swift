@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The geometry of a server-drawn Aqua frame, in layout points with a
+// The geometry of an Aqua window frame (the WindowServer's or AppKit's), in layout points with a
 // top-left origin (y down), as wlroots lays windows out. Figures are
 // Themes/Aqua/METRICS.md's (measured on the 10.2 references):
 //

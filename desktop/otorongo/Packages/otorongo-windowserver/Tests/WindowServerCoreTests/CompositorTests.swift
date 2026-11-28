@@ -14,6 +14,7 @@ import CWaylandTestClient
 
 #if canImport(Glibc)
 import Glibc
+@_spi(Otorongo) import Appearance
 #endif
 
 private let red: UInt32 = 0xFFFF_0000, green: UInt32 = 0xFF00_FF00, blue: UInt32 = 0xFF00_00FF
