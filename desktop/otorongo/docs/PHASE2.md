@@ -434,6 +434,37 @@ did, cut to the frames needed to prove the claim.
 - Tests: the policy is pure; the supervisor restarts a crashing child
   within its budget and stops restarting when the WindowServer exits
   (§2.97). Each test runs in milliseconds with `true`/`false` children.
+- **Done 2026-11-28** (Linux; FreeBSD with the next jail run).
+  `Packages/otorongo-shell`: `LoginWindowCore` (`RestartPolicy`,
+  `SessionLayout`, `Supervisor`, `LoginItems`), the `loginwindow`
+  executable (`--autologin [--windowserver PATH] [--headless] [--shell PATH
+  …] [--login-items PLIST]`) and `FakeWindowServer` for tests. 15 tests,
+  31 ms in all.
+  - **Contract for P2.8.** loginwindow starts the WindowServer as
+    `WindowServer run|headless --socket <path> --privileged-socket <path>`,
+    with both sockets in `$XDG_RUNTIME_DIR/otorongo/` (`wayland-0`,
+    `wayland-privileged`), and waits until both accept a connection. The
+    WindowServer keeps loginwindow's own `WAYLAND_DISPLAY`, if any, so it
+    can run nested.
+  - **How a shell process gets the privileged socket.** loginwindow
+    connects to it once per start of that process and passes the
+    connection as descriptor 3 with `WAYLAND_SOCKET=3`. libwayland connects
+    through it and unsets the variable, so nothing the shell launches
+    inherits it; those get `WAYLAND_DISPLAY`, the ordinary socket. The
+    privileged path is in nobody's environment. This needed one addition
+    to OtoPlatform: `Spawn.supervised(…, passing:)` hands one descriptor to
+    the child as 3 (every other one above 2 is still closed).
+  - Every session process gets `GTK_CSD=0` (P2.0c) and `XDG_RUNTIME_DIR`;
+    when the system sets none, loginwindow makes
+    `$TMPDIR/otorongo-runtime-<uid>` (0700, ours, not a link).
+  - The control socket (`loginwindow.sock`, 0600) answers `status`,
+    `logout` and `force-quit`; Force Quit calls a hook, which refuses
+    everything until the Force Quit window exists. SIGTERM, SIGINT and
+    SIGHUP log out. Log Out stops the shell in reverse order, then the
+    WindowServer: SIGTERM, up to 2 s, then SIGKILL.
+  - Login items: executables listed under `AutoLaunchedApplicationDictionary`
+    in `~/Library/Preferences/loginwindow.plist` open once, after the shell;
+    `.app` bundles wait for Launch Services (Phase 4).
 
 ## 10. Dependency order and rough size
 

@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// loginwindow's tests (PHASE2 P2.14). The policy and the layout are pure.
+// The session tests run the supervisor against FakeWindowServer, with
+// shell processes that are `sh -c` one-liners; they report through a FIFO
+// the test reads with poll(2), so nothing here sleeps.
+
+import Foundation
+import Testing
+@_spi(Otorongo) import OtoPlatform
+@_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import LoginWindowCore
+
+// MARK: - Policy
+
+@Suite struct RestartPolicyTests {
+    @Test func quickFailuresBuildAStreakAndGiveUpPastTheBudget() {
+        let p = RestartPolicy()
+        var failures = 0
+        for n in 1...5 {
+            #expect(p.decide(ranFor: 0.1, previousFailures: failures) == .restart(consecutiveFailures: n))
+            failures = n
+        }
+        #expect(p.decide(ranFor: 0.1, previousFailures: failures) == .giveUp(consecutiveFailures: 6))
+    }
+
+    @Test func aHealthyRunClearsTheStreak() {
+        #expect(RestartPolicy().decide(ranFor: 5, previousFailures: 4) == .restart(consecutiveFailures: 1))
+        #expect(RestartPolicy().decide(ranFor: 4.99, previousFailures: 4) == .restart(consecutiveFailures: 5))
+    }
+}
+
+// MARK: - Layout and environment
+
+@Suite struct SessionLayoutTests {
+    let layout = SessionLayout(runtimeDir: "/run/user/1000")
+
+    @Test func socketsLiveInTheOtorongoDirectory() {
+        #expect(layout.waylandSocket == "/run/user/1000/otorongo/wayland-0")
+        #expect(layout.privilegedSocket == "/run/user/1000/otorongo/wayland-privileged")
+    }
+
+    @Test func everyChildIsToldTheDisplayAndThatGTKShouldNotDrawItsFrame() {
+        let env = layout.environment(for: ComponentSpec(name: "app", argv: ["true"]))
+        #expect(env["GTK_CSD"] == "0")
+        #expect(env["WAYLAND_DISPLAY"] == layout.waylandSocket)
+        #expect(env["XDG_RUNTIME_DIR"] == "/run/user/1000")
+        #expect(env["WAYLAND_SOCKET"] == nil)
+    }
+
+    @Test func onlyAShellProcessGetsThePrivilegedConnectionAndNeverItsPath() {
+        let env = layout.environment(for: ComponentSpec(name: "Dock", argv: ["true"], privileged: true))
+        #expect(env["WAYLAND_SOCKET"] == "3")
+        #expect(env["WAYLAND_DISPLAY"] == layout.waylandSocket)     // for what it launches
+        #expect(!env.values.contains(layout.privilegedSocket))
+    }
+
+    @Test func theWindowServerIsToldWhereToListen() {
+        #expect(layout.windowServerArguments(executable: "/ws", headless: true)
+                == ["/ws", "headless", "--socket", layout.waylandSocket, "--privileged-socket", layout.privilegedSocket])
+        #expect(layout.windowServerArguments(executable: "/ws", headless: false)[1] == "run")
+    }
+
+    @Test func withoutXDGRuntimeDirAPrivateOneIsMade() throws {
+        let tmp = try TempDir()
+        let l = try SessionLayout.prepare(environment: ["TMPDIR": tmp.path + "/"])
+        #expect(l.runtimeDir == tmp.path + "/otorongo-runtime-\(geteuid())")
+        for dir in [l.runtimeDir, l.socketDir] {
+            var st = stat()
+            #expect(lstat(dir, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR && st.st_mode & 0o777 == 0o700)
+        }
+    }
+
+    @Test func aSymbolicLinkInPlaceOfTheRuntimeDirIsRefused() throws {
+        let tmp = try TempDir()
+        #expect(symlink("/tmp", tmp.path + "/otorongo-runtime-\(geteuid())") == 0)
+        #expect(throws: SystemError.self) { try SessionLayout.prepare(environment: ["TMPDIR": tmp.path]) }
+    }
+}
+
+@Suite struct LoginItemsTests {
+    @Test func pathsComeFromAutoLaunchedApplicationDictionary() throws {
+        let tmp = try TempDir()
+        let file = tmp.path + "/loginwindow.plist"
+        let plist: [String: Any] = ["AutoLaunchedApplicationDictionary": [["Path": "/a", "Hide": false], ["Hide": true], ["Path": "/b"]]]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: URL(fileURLWithPath: file))
+        #expect(LoginItems.paths(fromPlistAt: file) == ["/a", "/b"])
+        #expect(LoginItems.paths(fromPlistAt: tmp.path + "/missing.plist") == [])
+    }
+}
+
+// MARK: - Readiness
+
+@Suite struct ReadinessTests {
+    /// A socket that is bound but not listening is not ready; the same one
+    /// listening is.
+    @Test func readinessIsAConnectionNotAFile() throws {
+        let tmp = try TempDir()
+        let path = tmp.path + "/s"
+        let fd = try boundSocket(path)
+        defer { close(fd) }
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(!socketAccepts(path))
+        #expect(listen(fd, 1) == 0)
+        #expect(socketAccepts(path))
+    }
+}
+
+// MARK: - Sessions
+
+@Suite(.serialized) struct SessionTests {
+    @Test func theShellStartsInOrderWithItsEnvironmentAndEndsOnLogOut() throws {
+        let s = try Harness()
+        let report = "printf '%s %s %s %s\\n' \"$NAME\" \"$GTK_CSD\" \"$WAYLAND_SOCKET\" \"$({ : <&3; } 2>/dev/null && echo fd3)\" > \(s.fifo)"
+        let shell = ["one", "two"].map {
+            ComponentSpec(name: $0, argv: ["sh", "-c", report + "; exec cat <&3 >/dev/null"],
+                          environment: ["NAME": $0], privileged: true)
+        }
+        let item = try s.script("item", "printf 'item %s\\n' \"$GTK_CSD\" > \(s.fifo)")
+        let sup = s.supervisor(shell, loginItems: [item])
+        let done = s.runInBackground(sup)
+
+        let lines = try s.readLines(3)
+        #expect(Array(lines.prefix(2)) == ["one 0 3 fd3", "two 0 3 fd3"])
+        #expect(lines[2] == "item 0")
+
+        var status = Msg(); status.set("method", "status")
+        let reply = try s.call(status)
+        #expect(reply.string("components") == "one=up(0),two=up(0)")
+        var quit = Msg(); quit.set("method", "logout")
+        #expect(try s.call(quit).bool("ok") == true)
+
+        #expect(done.wait() == 0)
+        let stops = sup.journal.filter { $0.hasPrefix("stopping") }
+        #expect(stops == ["stopping two", "stopping one", "stopping the WindowServer"])
+    }
+
+    @Test func aCrashingShellProcessIsRestartedThenGivenUpOn() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "crashy", argv: ["false"], privileged: true)],
+                               policy: RestartPolicy(maxConsecutiveFailures: 3, healthyRunSeconds: 60))
+        #expect(sup.run() == 1)
+        #expect(sup.journal.filter { $0 == "crashy started" }.count == 4)
+        #expect(sup.journal.contains { $0.hasPrefix("crashy failed 4 times in a row") })
+    }
+
+    @Test func nothingIsRestartedOnceTheWindowServerHasExited() throws {
+        let s = try Harness(windowServerOptions: ["--exit-after-privileged", "1"])
+        // It exits when the WindowServer closes its connection, as a real
+        // shell process would.
+        let sup = s.supervisor([ComponentSpec(name: "dock", argv: ["sh", "-c", "cat <&3 >/dev/null; exit 1"], privileged: true)])
+        #expect(sup.run() == 0)
+        #expect(sup.journal.filter { $0 == "dock started" }.count == 1)
+        #expect(sup.journal.contains("the WindowServer exited; ending the session"))
+    }
+
+    @Test func aWindowServerThatNeverListensEndsTheSessionAtOnce() throws {
+        let s = try Harness(windowServerOptions: ["--fail"])
+        let sup = s.supervisor([ComponentSpec(name: "dock", argv: ["true"], privileged: true)])
+        #expect(sup.run() == 1)
+        #expect(sup.journal.contains { $0.contains("exited before it accepted a connection") })
+        #expect(!sup.journal.contains("dock started"))
+    }
+
+    @Test func forceQuitAsksTheHook() throws {
+        let s = try Harness()
+        let sup = s.supervisor([])
+        let asked = Box<[String]>([])
+        sup.onForceQuit = { app in asked.value.append(app); return app == "org.example.Hung" }
+        let done = s.runInBackground(sup)
+        var fq = Msg(); fq.set("method", "force-quit"); fq.set("app", "org.example.Hung")
+        #expect(try s.call(fq).bool("ok") == true)
+        fq.set("app", "org.example.Fine")
+        #expect(try s.call(fq).bool("ok") == false)
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(asked.value == ["org.example.Hung", "org.example.Fine"])
+    }
+}
+
+// MARK: - Helpers
+
+final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v } }
+
+/// A private directory under /tmp, short enough for socket paths, removed
+/// afterwards.
+final class TempDir {
+    let path: String
+    init() throws {
+        var t = Array("/tmp/oto-lw-XXXXXX".utf8CString)
+        guard let p = mkdtemp(&t) else { throw SystemError.last("mkdtemp") }
+        path = String(cString: p)
+    }
+    deinit { try? FileManager.default.removeItem(atPath: path) }
+}
+
+func boundSocket(_ path: String) throws -> Int32 {
+    #if os(Linux)
+    let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+    #else
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    #endif
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
+    let rc = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard fd >= 0, rc == 0 else { throw SystemError.last("bind \(path)") }
+    return fd
+}
+
+/// One session's worth of scaffolding: a runtime directory, the fake
+/// WindowServer, a FIFO the shell reports through, and the control socket.
+final class Harness {
+    let dir: TempDir
+    let layout: SessionLayout
+    let fifo: String
+    let fifoFD: Int32
+    let fifoWriter: Int32
+    let control: String
+    let windowServer: [String]
+
+    init(windowServerOptions: [String] = []) throws {
+        dir = try TempDir()
+        layout = try SessionLayout.prepare(environment: ["XDG_RUNTIME_DIR": dir.path])
+        fifo = dir.path + "/report"
+        guard mkfifo(fifo, 0o600) == 0 else { throw SystemError.last("mkfifo") }
+        // Read side open first (non-blocking), so writers never block on it.
+        fifoFD = open(fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        // And a write side of our own, so the FIFO never reads as closed
+        // between one writer and the next.
+        fifoWriter = open(fifo, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+        control = layout.socketDir + "/loginwindow.sock"
+        let exe = try Platform.selfExecutable()
+        let fake = URL(fileURLWithPath: exe).deletingLastPathComponent().appendingPathComponent("FakeWindowServer").path
+        windowServer = layout.windowServerArguments(executable: fake, headless: true) + windowServerOptions
+    }
+
+    func supervisor(_ shell: [ComponentSpec], loginItems: [String] = [],
+                    policy: RestartPolicy = RestartPolicy()) -> Supervisor {
+        Supervisor(windowServer: windowServer, layout: layout, components: shell, loginItems: loginItems,
+                   policy: policy, readinessTimeout: 0.9, controlPath: control, handleSignals: false, echo: false)
+    }
+
+    /// An executable shell script in the temporary directory.
+    func script(_ name: String, _ body: String) throws -> String {
+        let path = dir.path + "/" + name
+        try ("#!/bin/sh\n" + body + "\n").write(toFile: path, atomically: true, encoding: .utf8)
+        chmod(path, 0o755)
+        return path
+    }
+
+    /// The next `count` lines written to the FIFO, waiting on it with poll.
+    func readLines(_ count: Int) throws -> [String] {
+        var buf: [UInt8] = []
+        let deadline = monotonicSeconds() + 0.9
+        while buf.filter({ $0 == 10 }).count < count {
+            var p = pollfd(fd: fifoFD, events: Int16(POLLIN), revents: 0)
+            let left = Int32(max(0, (deadline - monotonicSeconds()) * 1000))
+            guard left > 0, poll(&p, 1, left) > 0 else { throw SystemError("report fifo", errno: ETIMEDOUT) }
+            var chunk = [UInt8](repeating: 0, count: 512)
+            let n = read(fifoFD, &chunk, chunk.count)
+            if n > 0 { buf += chunk[0..<n] }
+        }
+        return buf.split(separator: 10).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// A request on the control socket, once it accepts connections.
+    func call(_ request: Msg) throws -> Msg {
+        let deadline = monotonicSeconds() + 0.9
+        while true {
+            do {
+                let sock = try IPC.connect(path: control)
+                try IPC.send(request, on: sock.raw)
+                return try IPC.receive(on: sock.raw)
+            } catch {
+                // Not serving yet: the session is still coming up.
+                guard monotonicSeconds() < deadline else { throw error }
+                var p = pollfd(fd: -1, events: 0, revents: 0)
+                _ = poll(&p, 0, 2)
+            }
+        }
+    }
+
+    final class Done: @unchecked Sendable {
+        private let sem = DispatchSemaphore(value: 0)
+        var code: Int32 = -1
+        func finish(_ c: Int32) { code = c; sem.signal() }
+        func wait() -> Int32 { sem.wait(timeout: .now() + 0.9) == .success ? code : -99 }
+    }
+
+    func runInBackground(_ sup: Supervisor) -> Done {
+        let done = Done()
+        let box = Box(sup)
+        Thread { done.finish(box.value.run()) }.start()
+        return done
+    }
+
+    deinit { close(fifoFD); close(fifoWriter) }
+}

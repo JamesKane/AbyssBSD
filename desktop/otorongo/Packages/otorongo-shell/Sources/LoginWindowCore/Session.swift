@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Where a session's sockets live and what each process is told about them
+// (PHASE2 P2.14). New for Otorongo; ADE's anchor read the same facts from
+// its plan file.
+
+import Foundation
+@_spi(Otorongo) import OtoPlatform
+@_spi(Otorongo) import OtoIPC
+
+/// The session's runtime directory and the WindowServer's two sockets.
+@_spi(Otorongo)
+public struct SessionLayout: Equatable, Sendable {
+    /// `$XDG_RUNTIME_DIR`, made by `loginwindow` when the system gave none
+    /// (FreeBSD sets none, ADE HANDOFF §2.31).
+    public let runtimeDir: String
+    /// The WindowServer's ordinary Wayland socket: every app's
+    /// `WAYLAND_DISPLAY`.
+    public let waylandSocket: String
+    /// The privileged socket (mode 0600, WINDOWSERVER-AND-SHELL §4.2). Only
+    /// `loginwindow` connects to it, once for each shell process, and hands
+    /// the connection over; its path is never put in anyone's environment.
+    public let privilegedSocket: String
+
+    public init(runtimeDir: String) {
+        self.runtimeDir = runtimeDir
+        let dir = runtimeDir + "/otorongo"
+        waylandSocket = dir + "/wayland-0"
+        privilegedSocket = dir + "/wayland-privileged"
+    }
+
+    /// The directory the sockets are in (IPC's runtime directory too).
+    public var socketDir: String { runtimeDir + "/otorongo" }
+
+    /// What every session process is told: where the runtime directory is,
+    /// which display to use, and that GTK should let the WindowServer draw
+    /// its frame (PHASE2 P2.0c: GTK asks for server-side frames only when
+    /// `GTK_CSD=0`).
+    public var sessionEnvironment: [String: String] {
+        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket, "GTK_CSD": "0"]
+    }
+
+    /// What a child is told, given whether it is a shell process. A shell
+    /// process also gets `WAYLAND_SOCKET=3`: libwayland connects through
+    /// that descriptor and removes the variable, so nothing the shell
+    /// launches inherits the privileged connection (ADE HANDOFF §2.65).
+    /// Its children get `WAYLAND_DISPLAY`, the ordinary socket.
+    public func environment(for spec: ComponentSpec) -> [String: String] {
+        var env = sessionEnvironment
+        if spec.privileged { env["WAYLAND_SOCKET"] = "3" }
+        for (k, v) in spec.environment { env[k] = v }
+        return env
+    }
+
+    /// The WindowServer's command line: its mode, then where to listen.
+    public func windowServerArguments(executable: String, headless: Bool) -> [String] {
+        [executable, headless ? "headless" : "run",
+         "--socket", waylandSocket, "--privileged-socket", privilegedSocket]
+    }
+
+    /// The layout for `environment`, making the runtime directory when
+    /// `XDG_RUNTIME_DIR` is unset: `$TMPDIR` (or `/tmp`) plus
+    /// `otorongo-runtime-<uid>`, mode 0700, ours, not a symbolic link. The
+    /// socket directory inside it is made too.
+    public static func prepare(environment: [String: String]) throws(SystemError) -> SessionLayout {
+        let dir: String
+        if let x = environment["XDG_RUNTIME_DIR"], !x.isEmpty {
+            dir = x
+        } else {
+            var tmp = environment["TMPDIR"] ?? "/tmp"
+            if tmp.isEmpty { tmp = "/tmp" }
+            while tmp.count > 1 && tmp.hasSuffix("/") { tmp.removeLast() }
+            dir = tmp + "/otorongo-runtime-\(geteuid())"
+            try makePrivateDirectory(dir)
+        }
+        let layout = SessionLayout(runtimeDir: dir)
+        try makePrivateDirectory(layout.socketDir)
+        return layout
+    }
+
+    /// Make `dir` (mode 0700) if it is missing, then check it is a directory,
+    /// ours, and 0700. `lstat`: a symbolic link planted there is refused.
+    static func makePrivateDirectory(_ dir: String) throws(SystemError) {
+        if mkdir(dir, 0o700) != 0 && errno != EEXIST { throw .last("mkdir \(dir)") }
+        var st = stat()
+        guard lstat(dir, &st) == 0 else { throw .last("lstat \(dir)") }
+        guard st.st_mode & S_IFMT == S_IFDIR else { throw SystemError("\(dir)", errno: ENOTDIR) }
+        guard st.st_uid == geteuid() else { throw SystemError("\(dir) is not ours", errno: EPERM) }
+        if st.st_mode & 0o777 != 0o700, chmod(dir, 0o700) != 0 { throw .last("chmod 0700 \(dir)") }
+    }
+}
+
+/// Whether something is listening at a Unix socket path.
+///
+/// **Connecting is the readiness test.** The file appearing is not: `bind`
+/// makes it and `listen` is a separate call, so a client that came in
+/// between gets ECONNREFUSED (ADE HANDOFF §2.42). The connection is dropped
+/// at once; it reaches no protocol.
+@_spi(Otorongo)
+public func socketAccepts(_ path: String) -> Bool {
+    (try? IPC.connect(path: path, transport: .stream)) != nil
+}
+
+/// Jaguar's login items: `AutoLaunchedApplicationDictionary` in the
+/// `loginwindow` preferences domain, an array of dictionaries whose `Path`
+/// names what to open. Phase 2 opens executables; `.app` bundles wait for
+/// Launch Services (Phase 4).
+@_spi(Otorongo)
+public enum LoginItems {
+    public static func defaultsPath(home: String) -> String {
+        home + "/Library/Preferences/loginwindow.plist"
+    }
+
+    /// The paths listed in the plist at `path`: none when the file is
+    /// missing or isn't the expected shape.
+    public static func paths(fromPlistAt path: String) -> [String] {
+        guard let data = FileManager.default.contents(atPath: path),
+              let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let items = root["AutoLaunchedApplicationDictionary"] as? [[String: Any]] else { return [] }
+        return items.compactMap { $0["Path"] as? String }.filter { !$0.isEmpty }
+    }
+}

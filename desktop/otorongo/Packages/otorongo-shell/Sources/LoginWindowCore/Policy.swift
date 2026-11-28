@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The parts of session supervision that are decisions rather than system
+// calls, kept pure so they are tested without spawning anything. From ADE's
+// `anchor` (e329b0c2^, Policy.swift), relicensed BSD-2-Clause by the owner.
+
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
+/// What to do when a supervised child exits.
+///
+/// A child that dies comes back, which is what a supervisor is for; one that
+/// dies again and again straight away is broken, and respawning it forever
+/// only fills the log. A run that lasted a while clears the streak, so a
+/// child that worked for an hour and then crashed gets the full budget again.
+@_spi(Otorongo)
+public struct RestartPolicy: Equatable, Sendable {
+    /// Give up after this many failures in a row.
+    public let maxConsecutiveFailures: Int
+    /// A run at least this long counts as healthy and resets the streak.
+    public let healthyRunSeconds: Double
+
+    public init(maxConsecutiveFailures: Int = 5, healthyRunSeconds: Double = 5) {
+        self.maxConsecutiveFailures = maxConsecutiveFailures
+        self.healthyRunSeconds = healthyRunSeconds
+    }
+
+    public enum Decision: Equatable, Sendable {
+        /// Start it again; the streak including this exit.
+        case restart(consecutiveFailures: Int)
+        /// Stop trying and end the session.
+        case giveUp(consecutiveFailures: Int)
+    }
+
+    /// Decide from how long this run lasted and the failures before it.
+    public func decide(ranFor: Double, previousFailures: Int) -> Decision {
+        let failures = ranFor >= healthyRunSeconds ? 1 : previousFailures + 1
+        return failures > maxConsecutiveFailures
+            ? .giveUp(consecutiveFailures: failures)
+            : .restart(consecutiveFailures: failures)
+    }
+}
+
+/// One process the session starts and keeps running.
+@_spi(Otorongo)
+public struct ComponentSpec: Equatable, Sendable {
+    /// A short name, for the journal and the control service's status.
+    public let name: String
+    /// The command; `argv[0]` is resolved through `$PATH` before the fork.
+    public let argv: [String]
+    /// Environment entries over the session's.
+    public let environment: [String: String]
+    /// A shell process: it gets its own connection to the WindowServer's
+    /// privileged socket as descriptor 3, named by `WAYLAND_SOCKET`.
+    public let privileged: Bool
+
+    public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false) {
+        self.name = name; self.argv = argv; self.environment = environment; self.privileged = privileged
+    }
+}
+
+/// A monotonic clock, so a wall-clock change can't make a run look negative.
+@_spi(Otorongo)
+public func monotonicSeconds() -> Double {
+    var ts = timespec()
+    clock_gettime(CLOCK_MONOTONIC, &ts)
+    return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1_000_000_000
+}
