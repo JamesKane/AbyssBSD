@@ -69,7 +69,8 @@ done
 AOUT=$ROOT/Packages/otorongo-appkit/Sources/CWaylandProtocols
 mkdir -p "$AOUT/include"
 for xml in "$ROOT"/Protocols/upstream/xdg-shell.xml "$ROOT"/Protocols/upstream/xdg-decoration-unstable-v1.xml \
-           "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/appkit/*.xml; do
+           "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/appkit/*.xml \
+           "$ROOT"/Protocols/otorongo-menu-v1.xml; do
     [ -f "$xml" ] || continue
     name=$(basename "$xml" .xml)
     wayland-scanner client-header "$xml" "$AOUT/include/$name-client-protocol.h"

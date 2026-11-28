@@ -23,6 +23,7 @@
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
+#include "otorongo-menu-v1-client-protocol.h"
 
 static const struct wl_interface *const wc_compositor_iface = &wl_compositor_interface;
 static const struct wl_interface *const wc_shm_iface = &wl_shm_interface;
@@ -35,6 +36,7 @@ static const struct wl_interface *const wc_decoration_manager_iface = &zxdg_deco
 static const struct wl_interface *const wc_fractional_scale_manager_iface = &wp_fractional_scale_manager_v1_interface;
 static const struct wl_interface *const wc_viewporter_iface = &wp_viewporter_interface;
 static const struct wl_interface *const wc_cursor_shape_manager_iface = &wp_cursor_shape_manager_v1_interface;
+static const struct wl_interface *const wc_menu_manager_iface = &otorongo_menu_manager_v1_interface;
 
 /* An anonymous, writable shared-memory descriptor of `size` bytes for
  * wl_shm_create_pool: memfd on Linux, shm_open(SHM_ANON) on FreeBSD.

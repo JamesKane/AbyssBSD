@@ -69,6 +69,28 @@ struct LiveTests {
         withExtendedLifetime(w) {}
     }
 
+    /// `otorongo-menu-v1`: a window says where its app's menus live; the
+    /// WindowServer takes a service name and refuses anything else with a
+    /// protocol error, which ends the connection.
+    @Test func aWindowPublishesItsMenuAddress() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        #expect(d.offersMenuAddresses)
+        let r = Recorder()
+        let w = try #require(Window(display: d, title: "Menus", appID: "org.otorongo.test", width: 120, height: 80, delegate: r))
+        #expect(pump(d) { r.shown > 0 })
+        #expect(w.setMenuAddress("menus.org.otorongo.test.4242"))
+        d.roundtrip()
+        #expect(d.isConnected, "a service name is taken")
+        #expect(w.setMenuAddress(""))
+        d.roundtrip()
+        #expect(d.isConnected, "withdrawing is taken")
+        #expect(w.setMenuAddress("not a name!"))
+        d.roundtrip()
+        #expect(pump(d) { !d.isConnected }, "a bad address is a protocol error")
+        withExtendedLifetime(w) {}
+    }
+
     @Test func framesArePacedAndNoListenerIsAllocatedPerFrame() throws {
         let server = try #require(RunningWindowServer())
         let d = try #require(Display(socket: server.socketPath))

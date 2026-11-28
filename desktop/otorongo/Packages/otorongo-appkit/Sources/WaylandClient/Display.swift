@@ -119,7 +119,7 @@ public final class Display {
         "wl_compositor": 6, "wl_shm": 1, "wl_seat": 5, "wl_output": 4,
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1,
-        "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1,
+        "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
     ]
 
     let display: OpaquePointer
@@ -136,6 +136,8 @@ public final class Display {
     var fractionalScaleManager: OpaquePointer?
     var viewporter: OpaquePointer?
     var cursorShapeManager: OpaquePointer?
+    /// `otorongo_menu_manager_v1`, when the WindowServer offers it.
+    var menuManager: OpaquePointer?
     private var dataDeviceManager: OpaquePointer?
     private var pointer: OpaquePointer?
     private var keyboard: OpaquePointer?
@@ -147,6 +149,9 @@ public final class Display {
     /// Whether the compositor lets a client ask to draw its own frame.
     public var offersDecorationChoice: Bool { decorationManager != nil }
     public var canActivate: Bool { activation != nil }
+    /// Whether the compositor takes a surface's menu address
+    /// (`otorongo-menu-v1`, an optional Otorongo protocol, ADR-0004).
+    public var offersMenuAddresses: Bool { menuManager != nil }
 
     private var outputs: [OutputInfo] = []
     public let keyboardState: KeyboardState?
@@ -390,6 +395,8 @@ public final class Display {
             fractionalScaleManager = wcBind(registry, name, wc_fractional_scale_manager_iface, 1)
         case "wp_viewporter":
             viewporter = wcBind(registry, name, wc_viewporter_iface, 1)
+        case "otorongo_menu_manager_v1":
+            menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
         case "wp_cursor_shape_manager_v1":
             cursorShapeManager = wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
             attachCursorShapeIfReady()
