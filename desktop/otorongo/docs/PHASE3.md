@@ -447,6 +447,65 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
   window, then the main menu.
 - Pop-up and context menus as `xdg_popup`s, with ADE's tracking behaviour
   (rows, stepping over separators and disabled items, submenus, Escape).
+- **Done 2026-11-28** (Linux; offscreen, plus a live `otorongo-menu-v1`
+  test). In `AppKit`: `NSMenu.swift`, `MenuTracking.swift`,
+  `MenuExport.swift`, `PopUpMenu.swift`, `StateValue.swift`; in
+  `WaylandClient`: `otorongo-menu-v1`'s client side.
+  - **Classes:** `NSMenu` (items, insert and remove, look-ups by title,
+    tag and index, `autoenablesItems`, `update()`, `performKeyEquivalent`,
+    `popUpContextMenu(_:with:for:)`), `NSMenuItem` (title, action, target,
+    key equivalent and modifier mask, state, enabled, hidden, tag,
+    represented object, submenu, `separator()`), `NSMenuItemValidation`,
+    `NSApplication.mainMenu`, Cocoa's function-key characters, and
+    `NSControlStateValue` (`.on`/`.off`/`.mixed`, with Jaguar's
+    `NSOnState`…) for menu items and, later, `NSControl.StateValue`.
+  - **Validation as Cocoa does it:** no action → disabled (unless it opens
+    a submenu); the target, explicit or found along the nil-target chain,
+    must have the action; then its `validateMenuItem(_:)` decides. Natively
+    the validator must conform to `NSMenuItemValidation` (a formal protocol
+    since 10.14; there is no runtime to ask).
+  - **Key equivalents:** the key window first, then the main menu
+    (`NSApplication.sendEvent`); ADE's rules: Caps Lock ignored, an
+    uppercase equivalent or Shift with a letter means ⇧, the other
+    modifiers must match exactly; a disabled item's equivalent does nothing.
+  - **MenuWire export:** setting `mainMenu` checks in
+    `menus.<bundle id>.<pid>` (with `bootstrapd`, or the runtime-directory
+    socket); verbs are selector names (`paste:`, then `paste:#2` for a second
+    item with the same action), keys converted, `validate` runs the item's
+    validation, `activate` sends its action through `sendAction`, and edits
+    are pushed as one `changed` per run-loop turn. Every window's backend is
+    given the address (`WindowBackend.setMenuAddress`, default no-op), and
+    `WaylandClient.Window.setMenuAddress(_:)` sends it with
+    `otorongo-menu-v1` when the WindowServer offers it.
+  - **Tracking** (`MenuTracker`, ADE's AquaMenu behaviour): rows, stepping
+    over separators and disabled rows, submenus on hover or → / Return,
+    ← back, Escape ends the chain, keys to the deepest menu entered,
+    choose on release; while a menu is open the app's keys go to it.
+    Drawn with the verified `menu*` parts and **measured text placement**
+    (new rows in `refcheck/metrics-chrome.md`, from `full`: 14 pt, ink from
+    22 px in; key equivalents ending 13 px from the right edge). Checked by
+    eye at 4×. Unverified (§5 route): a disabled item's grey and the gap
+    between title and key column.
+  - **The seam:** `MenuSurfaceProvider.openMenu(_:size:anchor:)` returning a
+    `MenuSurface`; the offscreen provider conforms (bitmaps tests drive).
+    The Wayland backend conforms by opening an `xdg_popup` and passing its
+    pointer and keys to the tracker. Without a provider, menus don't open
+    and key equivalents still work.
+  - **Pop-up buttons:** `PopUpMenuModel` holds the pop-up list and
+    pull-down rules (selected item checked and opened over the button;
+    pull-down shows its first item as the title and hides it in the menu)
+    and tracks the menu. `NSPopUpButton`/`NSPopUpButtonCell` subclass
+    `NSButton`/`NSButtonCell` (P3.5), so they are thin wrappers forwarding
+    to this model, written with those classes.
+  - **Run-loop finding:** a main-queue `DispatchSource` never fires while
+    main-actor code is busy turning `RunLoop.current` (any test, and an app
+    after `dispatchMain()`). The MenuWire service's source fires on its own
+    queue, suspends itself, and schedules the serving as a zero-delay timer
+    on the main-actor thread's run loop, resuming afterwards. Window
+    backends that use main-queue sources have the same problem.
+  - Tests: 10 in `MenuTests.swift` plus a live `otorongo-menu-v1` test;
+    the AppKit package's 68 tests run in 0.5 s, the slowest (the live
+    test, which starts a WindowServer) 0.42 s.
 
 ## 8. Workstream C: services
 

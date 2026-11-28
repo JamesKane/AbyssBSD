@@ -68,6 +68,31 @@ open class NSApplication: NSResponder {
     }
 
     public weak var delegate: (any NSApplicationDelegate)?
+
+    /// The menus: shown by the menu bar (Phase 4), published over MenuWire
+    /// (MenuExport.swift), and searched for key equivalents.
+    open var mainMenu: NSMenu? {
+        didSet {
+            if mainMenu != nil {
+                if _menuExport == nil { _menuExport = MenuExport(app: self) }
+                _menuExport?.publish()
+                let address = _menuExport?.address ?? ""
+                for w in windows { w._backend?.setMenuAddress(address) }
+            }
+            _menuExport?.menusChanged()
+        }
+    }
+
+    var _menuExport: MenuExport?
+
+    /// Where this application's menus are published (`menus.<bundle id>.<pid>`),
+    /// once a main menu is set; windows tell the WindowServer.
+    @_spi(Otorongo) public var _menuAddress: String? { _menuExport?.address }
+
+    /// A menu changed; if it is the main menu (or under it), tell MenuWire.
+    func _menuChanged(_ root: NSMenu) {
+        if root === mainMenu { _menuExport?.menusChanged() }
+    }
     public private(set) var isRunning = false
     public private(set) var windows: [NSWindow] = []
     public private(set) var keyWindow: NSWindow?
@@ -205,7 +230,14 @@ open class NSApplication: NSResponder {
     open func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown:
-            if event.modifierFlags.contains(.command), let k = keyWindow, k.performKeyEquivalent(with: event) { return }
+            if let t = MenuTracking.current {
+                // A menu is open: its keys are its own.
+                if t.keyMenu.keyDown(event) { return }
+            }
+            if event.modifierFlags.contains(.command) {
+                if let k = keyWindow, k.performKeyEquivalent(with: event) { return }
+                if let m = mainMenu, m.performKeyEquivalent(with: event) { return }
+            }
             (event.window ?? keyWindow)?.sendEvent(event)
         case .keyUp, .flagsChanged:
             (event.window ?? keyWindow)?.sendEvent(event)

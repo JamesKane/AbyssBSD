@@ -64,6 +64,7 @@ let package = Package(
         .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient", "CWaylandClient", "CWaylandProtocols", "CXkb"]),
         .testTarget(name: "AppKitTests", dependencies: [
             "AppKit", .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
