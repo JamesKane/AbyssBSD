@@ -75,11 +75,19 @@ open class NSSliderCell: NSActionCell {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         var s: DrawState = []
         if !isEnabled { s.insert(.disabled) }
-        let params: [String: Double] = [
+        var params: [String: Double] = [
             "value": fraction,
             "ticks": numberOfTickMarks > 0 ? 1 : 0,
             "tickCount": Double(numberOfTickMarks),
         ]
+        // The part places at most 12 ticks by count; more go by spacing,
+        // the knob's travel (the length less 17) over the gaps between them
+        // (power-1: 16 ticks, 22 px apart; refcheck appkit-slider@power-1).
+        if numberOfTickMarks > 12 {
+            let length = isVertical(cellFrame) ? cellFrame.height : cellFrame.width
+            params["tickCount"] = 0
+            params["tickSpacing"] = Double(length - 17) / Double(numberOfTickMarks - 1)
+        }
         let state = PartState(s, parameters: params)
         let flipped = controlView.isFlipped
         if isVertical(cellFrame) {

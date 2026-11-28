@@ -123,7 +123,19 @@ func liveScene(_ live: SceneRecipe.Live, width: Int, height: Int, desktop: RGB) 
     defer { try? FileManager.default.removeItem(at: out) }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
-    p.arguments = live.arguments(width: width, height: height, desktop: desktop, out: out.path)
+    if let app = live.app {
+        // The AppKit app, from `OTO_REFCHECK_APPS` (a directory) or the
+        // integration package's debug build.
+        let dir = ProcessInfo.processInfo.environment["OTO_REFCHECK_APPS"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? repoRoot().appendingPathComponent("Packages/otorongo-integration/.build/debug").path
+        let path = dir + "/" + app.product
+        guard FileManager.default.isExecutableFile(atPath: path) else {
+            throw RefCheckError.usage("\(path) is not built (swift build --product \(app.product) in otorongo-integration)")
+        }
+        p.arguments = live.arguments(width: width, height: height, desktop: desktop, out: out.path, appPath: path)
+    } else {
+        p.arguments = live.arguments(width: width, height: height, desktop: desktop, out: out.path)
+    }
     try p.run()
     p.waitUntilExit()
     guard p.terminationStatus == 0 else { throw RefCheckError.badImage("oto-livescene exited \(p.terminationStatus)") }
@@ -190,6 +202,12 @@ func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, 
             throw RefCheckError.sizeMismatch("recipe canvas \(ren.width)×\(ren.height) vs reference \(ref.width)×\(ref.height)")
         }
         let name = o.one("name") ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        if let c = recipe.crop {
+            guard let a = ref.cropped(to: c), let b = ren.cropped(to: c) else {
+                throw RefCheckError.recipe("crop \(c) is outside the reference")
+            }
+            return (name, recipe.reference, c, try Compare.run(reference: a, render: b, req), a, b)
+        }
         return (name, recipe.reference, nil, try Compare.run(reference: ref, render: ren, req), ref, ren)
     default:
         throw RefCheckError.usage(usage)

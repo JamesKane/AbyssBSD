@@ -228,6 +228,25 @@ private struct NoText: TextRendering {
         }
     }
 
+    /// An AppKit app's windows (PHASE3 P3.10) and a crop.
+    @Test func aLiveAppRecipeNamesTheAppAndACrop() throws {
+        let app = "<key>app</key><dict><key>product</key><string>RefCheckApp</string>"
+            + "<key>scene</key><string>aboutgui</string></dict><key>active</key>"
+        let crop = "<key>crop</key><array><integer>1</integer><integer>2</integer><integer>3</integer>"
+            + "<integer>4</integer></array><key>live</key>"
+        let text = Self.live.replacingOccurrences(of: "<key>active</key>", with: app)
+            .replacingOccurrences(of: "<key>live</key>", with: crop)
+        let r = try SceneRecipe(plist: Data(text.utf8))
+        let live = try #require(r.live)
+        #expect(live.app == SceneRecipe.Live.App(product: "RefCheckApp", scene: "aboutgui"))
+        #expect(r.crop == PixelRect(x: 1, y: 2, w: 3, h: 4))
+        #expect(live.arguments(width: 300, height: 200, desktop: r.desktop, out: "/x.png", appPath: "/b/RefCheckApp")
+            .suffix(4) == ["--app", "/b/RefCheckApp", "--scene", "aboutgui"])
+        // A product is a name, never a path.
+        let path = text.replacingOccurrences(of: "<string>RefCheckApp</string>", with: "<string>../x</string>")
+        #expect(throws: RefCheckError.self) { try SceneRecipe(plist: Data(path.utf8)) }
+    }
+
     @Test func partSpecsReadParameters() throws {
         let s = try PartSpec(["default", "label=OK", "r=7"])
         #expect(s == PartSpec(states: ["default"], label: "OK", parameters: ["r": 7]))

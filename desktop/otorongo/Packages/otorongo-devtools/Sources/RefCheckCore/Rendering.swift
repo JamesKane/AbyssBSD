@@ -108,7 +108,16 @@ package enum Render {
 ///       windows   Array    { frame: [x, y, w, h], color: "#rrggbb", title: String }, back to front;
 ///                          the frame includes the title bar
 ///       active    Int      the active window's index (default: the last)
+///       app       Dict     optional { product: String, scene: String }: the
+///                          windows are a real AppKit app's (PHASE3 P3.10),
+///                          the `otorongo-integration` executable `product`
+///                          run with `--scene`; each window is found by title
+///                          and its colour is ignored
 ///                          The background colour is the desktop's.
+///     crop        [x, y, w, h] optional: judge only this rectangle of the
+///                          reference and the render (one control); rows,
+///                          columns, samples, masks and accepted regions are
+///                          then in the crop's own coordinates
 ///
 /// A key of the wrong type is refused, never read as absent.
 package struct SceneRecipe: Equatable, Sendable {
@@ -125,6 +134,7 @@ package struct SceneRecipe: Equatable, Sendable {
     package var items: [Item]
     package var request: CompareRequest
     package var live: Live?
+    package var crop: PixelRect?
 
     /// A screen the WindowServer makes (`oto-livescene`).
     package struct Live: Equatable, Sendable {
@@ -135,6 +145,12 @@ package struct SceneRecipe: Equatable, Sendable {
         }
         package var windows: [Window]
         package var active: Int?
+        /// An AppKit app's product and scene, when the windows are its own.
+        package var app: App?
+        package struct App: Equatable, Sendable {
+            package var product: String
+            package var scene: String
+        }
 
         /// `oto-livescene`'s arguments for a `width` × `height` canvas over
         /// `desktop`, written to `out`.
@@ -144,6 +160,13 @@ package struct SceneRecipe: Equatable, Sendable {
                 a += ["--window", "\(w.frame.x),\(w.frame.y),\(w.frame.w),\(w.frame.h),\(w.color.hex),\(w.title)"]
             }
             if let i = active { a += ["--active", String(i)] }
+            return a
+        }
+
+        /// The same, for an AppKit app built at `appPath`.
+        package func arguments(width: Int, height: Int, desktop: RGB, out: String, appPath: String) -> [String] {
+            var a = arguments(width: width, height: height, desktop: desktop, out: out)
+            if let app { a += ["--app", appPath, "--scene", app.scene] }
             return a
         }
     }
@@ -266,10 +289,21 @@ package struct SceneRecipe: Equatable, Sendable {
                 guard (0..<windows.count).contains(n) else { throw fail("live.active \(n) names no window") }
                 active = n
             }
-            live = Live(windows: windows, active: active)
+            var app: Live.App?
+            if let rawApp: [String: Any] = try get(rawLive, "app", "live.app") {
+                guard let product: String = try get(rawApp, "product", "live.app.product"), !product.isEmpty,
+                      let scene: String = try get(rawApp, "scene", "live.app.scene"), !scene.isEmpty else {
+                    throw fail("live.app needs a product and a scene")
+                }
+                // A product is a bare name, never a path.
+                guard !product.utf8.contains(UInt8(ascii: "/")) else { throw fail("live.app.product is a path") }
+                app = Live.App(product: product, scene: scene)
+            }
+            live = Live(windows: windows, active: active, app: app)
         } else {
             live = nil
         }
+        crop = try d["crop"].map { v throws(RefCheckError) in try rect(v, "crop") }
     }
 
     /// The desktop colour of a live screen: the background's.

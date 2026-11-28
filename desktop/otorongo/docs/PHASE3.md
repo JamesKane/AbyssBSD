@@ -789,6 +789,55 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
 - Every §2 control drawn by AppKit in a live window and checked against
   its Phase 1 reference crop.
 - Control goldens (P3.5) frozen only once these pass.
+- **Done 2026-11-28** (Linux; exit criterion 4). All thirteen checks pass
+  (refcheck/scenes.md, "Live AppKit windows"):
+  - **The path.** `oto-livescene --app PATH --scene NAME` starts an AppKit
+    app against its in-process headless WindowServer, places the app's
+    windows at the reference's frames through remembered places (its app id
+    is the executable's name), makes one active, waits until the app stops
+    committing, and captures. A recipe's `live.app` names the
+    `otorongo-integration` product and scene; a new `crop` key judges one
+    control's rectangle. `RefCheckApp` builds each reference's window from
+    real AppKit classes, rectangles in the references' own pixels.
+  - **`aboutgui-appkit`**: an `NSPanel` (titled, closable), labels and a
+    "More Info…" `NSButton` in Cocoa's 32-pt frame. **PASS with 7
+    accepted**, all in the close light and the button's left cap, citing
+    `gadget.close-active` and `button-regular@shutdownwindow-1`. The grey
+    lights and missing grow box come from the style mask: **no
+    `live-window-state` acceptance**, which `aboutgui-live` needed.
+  - **Twelve controls**, each in a live AppKit window at its reference's
+    frame and judged in its Phase 1 crop: push button (power-1, openfile
+    Cancel), disabled push button (openfile Open), checkbox on (power-1,
+    display-1) and off (display-1), radio off and on (appearance-1),
+    separator `NSBox` (appearance-1), ticked slider (power-1), text field
+    (font-1), focused text field with selected text and its halo
+    (keyboard-1). Six pass with no difference; the rest with accepted
+    regions citing the part records that document them.
+  - **AppKit draws every one pixel-identically to Phase 1's part render**
+    of the same crop (within 1 level), so what the acceptances cover is
+    the parts' own recorded deviations, which these crops' scan lines cross
+    for the first time (cap rims, radio rims, the check glyph). One new
+    record, `checkbox-on@display-1`: the check glyph's anti-aliasing on row
+    9, placement exact (best offset 0,0 by RMSE), as `checkbox-on@power-1`
+    records for another row.
+  - **Fixed:** `NSSlider` with more than 12 ticks drew only 12 (the part's
+    count mode stops there); it now passes the even spacing instead
+    (power-1: 16 ticks, 22 px apart, now an exact match). `oto-livescene`
+    gives the display a margin below the canvas (the WindowServer fits a
+    window so its shadow stays on screen, and font-1 cuts the shadow off),
+    and a failure no longer leaves the app running.
+  - **Not judged here:** the Open panel's own halo (`focusring.outside`,
+    `NSOpenPanel`'s in Phase 5; an ordinary field's halo is, on
+    keyboard-1); the default button (its only reference, shutdownwindow-1,
+    is a borderless alert AppKit doesn't draw yet; `ControlTests` prove it
+    equals the `button.default` part); `NSPopUpButton` (not in main when
+    this ran). Tab panes and the Open panel's dialog pinstripe are drawn by
+    stand-in views of those Appearance parts, as Phase 1's recipes did.
+  - **Goldens:** eleven AppKit control goldens frozen after the checks
+    passed (`Tests/AppKitTests/Goldens/appkit`, `OTO_GOLDEN_UPDATE=appkit`).
+  - **Tests:** `LiveAppTests` (integration, 0.47 s) runs the path and checks
+    the panel's window state without the references; a devtools test parses
+    `live.app` and `crop`.
 
 ## 10. Dependency order and rough size
 

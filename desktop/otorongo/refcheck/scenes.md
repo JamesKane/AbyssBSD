@@ -35,6 +35,39 @@ The shadow samples (beside the window, under it, the corners) are within
 ΔE 1.1; the difference map is dark outside the masked content and title.
 No reference shows an inactive window over a plain background, so the
 inactive shadow takes the §5 route (`window-shadow-inactive.md`).
+
+## Live AppKit windows (PHASE3 P3.10)
+
+The same live path, with a real AppKit app instead of the test client:
+`oto-livescene --app` starts `RefCheckApp` (`Packages/otorongo-integration`)
+against its in-process WindowServer, places its window at the reference's
+frame through remembered places, makes it active and captures. AppKit draws
+the frame; the WindowServer only the shadow. Recipes `scenes/aboutgui-appkit.plist`
+and `scenes/appkit-*.plist`; a `crop` judges one control.
+
+| Scene | Tool verdict | Accepted | Acceptances cite |
+|---|---|---|---|
+| `aboutgui-appkit` (an `NSPanel`, labels, an `NSButton`) | **PASS (with 7 accepted)** | 7, in the close light and the button's left cap | `gadget.close-active`, `button-regular@shutdownwindow-1`; **no** `live-window-state`: the grey lights and the missing grow box come from the style mask |
+| `appkit-button@power-1` | **PASS (with 5 accepted)** | 5, in the caps | `button-regular@power-1` |
+| `appkit-button@openfile` (Cancel) | **PASS (with 3 accepted)** | 3, in the caps | `button-regular@shutdownwindow-1` |
+| `appkit-button-disabled@openfile` (Open) | **PASS (with 1 accepted)** | 1, in a cap | `button-disabled@openfile` |
+| `appkit-checkbox-on@power-1` | **PASS** | 0 | — |
+| `appkit-checkbox-on@display-1` | **PASS (with 6 accepted)** | 6, the check mark's row | `checkbox-on@display-1` (new: the glyph's anti-aliasing, placement exact) |
+| `appkit-checkbox-off@display-1` | **PASS** | 0 | — |
+| `appkit-radio-off@appearance-1` | **PASS (with 4 accepted)** | 4, the middle row's rim | `radio-off@appearance-1` |
+| `appkit-radio-on@appearance-1` | **PASS (with 6 accepted)** | 6, rim and dot | `radio-on@appearance-1` |
+| `appkit-separator@appearance-1` (`NSBox`) | **PASS** | 0 | — |
+| `appkit-slider@power-1` (16 ticks) | **PASS** | 0 | — |
+| `appkit-textfield@font-1` | **PASS (with 1 accepted)** | 1, the clipped right edge | `textfield@font-1` |
+| `appkit-textfield-focused@keyboard-1` (selected text, focus halo) | **PASS** | 0 | — |
+
+Every control here is pixel-identical (within 1 level) to Phase 1's own part
+render of the same crop; the accepted regions are those parts' recorded
+deviations, which these crops' scan lines now cross. Text and the Apple
+logo are masked, as in Phase 1. Tab panes and the Open panel's dialog
+pinstripe are drawn by stand-in views (`NSTabView` and `NSOpenPanel` come
+later), and the Open panel's own focus halo (`focusring.outside`) is not
+judged: an ordinary field's halo is, on `keyboard-1`.
 - Recipes: `scenes/<ref>.plist`. Records: `<ref>.md` (each ends with its
   deviations, every one citing the part record it inherits from).
 - Run with `OTO_THEME_DIR=… otorongo-refcheck scene scenes/<ref>.plist`, on a
