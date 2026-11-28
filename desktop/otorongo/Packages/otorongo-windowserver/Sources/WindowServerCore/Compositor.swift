@@ -1,0 +1,876 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The compositor: the globals clients bind, the windows they make, and the
+// Jaguar rules for where windows go (PHASE2 P2.5, WINDOWSERVER-AND-SHELL
+// §5). From ADE (e329b0c2^/381a0bc4, undertow Compositor.swift and
+// Decorations.swift), relicensed BSD-2-Clause by the owner. Changed from
+// ADE: no islands, shoals, jails, Ebb or snapping; windows are fed to the
+// stage as nodes, never listed per frame; frames are drawn through
+// Appearance (FrameArt) at the output's scale; Jaguar's placement (cascade
+// from the top left), resizing only from the grow box, zoom and minimise.
+//
+// Rules kept from ADE: a listener's context is the object it was registered
+// on; every destroy handler frees its own listeners; nothing schedules a
+// configure before a surface's first commit (HANDOFF §2.98); popups,
+// subsurfaces and frame callbacks walk whole surface trees (§2.71, §2.62).
+
+@_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) import Appearance
+import CWlroots
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+package enum CompositorError: Error, Equatable, CustomStringConvertible {
+    case noGlobal(String)
+    case socket(String)
+
+    package var description: String {
+        switch self {
+        case .noGlobal(let g): "could not create the \(g) global"
+        case .socket(let s): "could not listen on \(s)"
+        }
+    }
+}
+
+/// xdg-decoration's per-window object, with its listeners.
+private final class XdgDecoration {
+    let decoration: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>
+    weak var compositor: Compositor?
+    var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    init(_ d: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>, _ c: Compositor) { decoration = d; compositor = c }
+    deinit { for l in listeners { tw_listener_free(l) } }
+}
+
+/// KDE's server-decoration object: GTK 3 and 4 (and so Firefox) ask for a
+/// server-drawn frame only through this (PHASE2 §3, P2.0c).
+private final class KdeDecoration {
+    let decoration: UnsafeMutablePointer<wlr_server_decoration>
+    weak var compositor: Compositor?
+    var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    init(_ d: UnsafeMutablePointer<wlr_server_decoration>, _ c: Compositor) { decoration = d; compositor = c }
+    deinit { for l in listeners { tw_listener_free(l) } }
+}
+
+package final class Compositor {
+    package let session: WlrootsSession
+    package let stage: Stage
+    package let art: ArtTextures
+    package let places: PlaceStore
+    package private(set) var layout: DisplayLayout
+    /// Every live toplevel, bottom to top: the stacking order.
+    package private(set) var toplevels: [Toplevel] = []
+    package private(set) var popups: [PopupSurface] = []
+    /// The ordinary socket, and the privileged one (P2.8: for now a second
+    /// ordinary socket, so loginwindow's readiness check and its shell
+    /// children work; the global filter arrives with P2.8).
+    package private(set) var socketPath = ""
+    package private(set) var privilegedSocketPath: String?
+    /// The seat, once there is one.
+    package weak var seat: Seat?
+
+    // MARK: Witnesses, for tests and the log
+
+    package private(set) var surfacesCreated = 0
+    package private(set) var popupsMapped = 0
+    package private(set) var restoredCount = 0
+    package private(set) var maximizeCount = 0
+    package private(set) var minimizeCount = 0
+    package private(set) var resizesStarted = 0
+    package private(set) var movesStarted = 0
+    /// Buffers committed by windows nobody can see.
+    package private(set) var hiddenCommits = 0
+
+    // MARK: Globals
+
+    private var xdgShell: UnsafeMutablePointer<wlr_xdg_shell>?
+    package private(set) var outputLayout: UnsafeMutablePointer<wlr_output_layout>?
+    package private(set) var kdeDecorationManager: UnsafeMutablePointer<wlr_server_decoration_manager>?
+    package private(set) var dmabufOffered = false
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var xdgDecorations: [XdgDecoration] = []
+    private var kdeDecorations: [KdeDecoration] = []
+    private var lastToplevelID: UInt32 = 0
+    private var cascade: Int32 = 0
+
+    /// Jaguar's menu bar: 22 points across the top of the main display.
+    /// Windows are placed below it even before the menu bar exists (Phase 4),
+    /// and layer-shell's exclusive zones refine the usable area in P2.7.
+    package static let menuBarHeight: Int32 = 22
+    package static let minimumWindowWidth: Int32 = 120
+    package static let minimumWindowHeight: Int32 = 40
+    /// How often a window nobody can see is told to draw: once a second.
+    static let hiddenFramePeriodNs: UInt64 = 1_000_000_000
+
+    /// The output scale the art is drawn at: the main display's.
+    package var scale: CGFloat { CGFloat(layout.main?.scale ?? 1) }
+
+    /// Where windows may go on the main display: below the menu bar.
+    package var usableArea: Rect { usableArea(of: layout.main) }
+
+    package func usableArea(of d: DisplayBox?) -> Rect {
+        guard let d else { return Rect(x: 0, y: 0, width: 0, height: 0) }
+        let top = d.name == layout.main?.name ? Self.menuBarHeight : 0
+        return Rect(x: d.x, y: d.y + top, width: d.width, height: d.height - top)
+    }
+
+    package init(session: WlrootsSession, layout: DisplayLayout, stage: Stage, places: PlaceStore,
+                 socket: String?, privilegedSocket: String?) throws(CompositorError) {
+        self.session = session
+        self.layout = layout
+        self.stage = stage
+        self.places = places
+        self.art = ArtTextures(renderer: session.renderer)
+        let display = session.display
+
+        // The arrangement, told to wlroots and through xdg-output to clients.
+        outputLayout = wlr_output_layout_create(display)
+        if let ol = outputLayout {
+            for d in layout.displays {
+                if let o = session.output(named: d.name) { _ = wlr_output_layout_add(ol, o, d.x, d.y) }
+            }
+            _ = wlr_xdg_output_manager_v1_create(display, ol)
+        }
+
+        // wl_compositor 6 with the renderer, so wlroots turns client buffers
+        // into textures on commit; and wl_shm, which wlr_compositor_create
+        // does not make and without which no client can attach a buffer.
+        guard let comp = wlr_compositor_create(display, 6, session.renderer) else { throw .noGlobal("wl_compositor") }
+        _ = wlr_subcompositor_create(display)
+        _ = wlr_shm_create_with_renderer(display, 1, session.renderer)
+        _ = wlr_data_device_manager_create(display)
+        _ = wlr_primary_selection_v1_device_manager_create(display)
+        _ = wlr_viewporter_create(display)
+        _ = wlr_fractional_scale_manager_v1_create(display, 1)
+        guard wlr_presentation_create(display, session.backend, 2) != nil else { throw .noGlobal("wp_presentation") }
+        // linux-dmabuf from the renderer: what it can import. pixman (every
+        // headless run) imports none, so it is not offered there (§2.73).
+        dmabufOffered = wlr_linux_dmabuf_v1_create_with_renderer(display, 5, session.renderer) != nil
+        _ = wlr_security_context_manager_v1_create(display)
+        _ = wlr_pointer_gestures_v1_create(display)
+        _ = wlr_tablet_v2_create(display)
+
+        // xdg-shell 6, for `suspended`. wm_capabilities are answered per
+        // window on its first commit, never left to wlroots' default, which
+        // claims a window menu the WindowServer does not draw.
+        guard let shell = wlr_xdg_shell_create(display, 6) else { throw .noGlobal("xdg_wm_base") }
+        xdgShell = shell
+
+        // Server-side decorations, two ways (P2.0c): xdg-decoration, which
+        // foot, Qt and our own test client use, and KDE's, which is the only
+        // way GTK asks. Both are answered "server-side" when asked.
+        guard let xdgDeco = wlr_xdg_decoration_manager_v1_create(display) else {
+            throw .noGlobal("zxdg_decoration_manager_v1")
+        }
+        guard let kde = wlr_server_decoration_manager_create(display) else {
+            throw .noGlobal("org_kde_kwin_server_decoration_manager")
+        }
+        wlr_server_decoration_manager_set_default_mode(kde, UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
+        kdeDecorationManager = kde
+
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        listeners.append(tw_listen(&comp.pointee.events.new_surface, { ctx, _ in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().surfacesCreated += 1
+        }, me))
+        listeners.append(tw_listen(&shell.pointee.events.new_toplevel, { ctx, data in
+            guard let ctx, let data else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            c.lastToplevelID &+= 1
+            let t = Toplevel(data.assumingMemoryBound(to: wlr_xdg_toplevel.self), id: c.lastToplevelID, compositor: c)
+            c.toplevels.append(t)
+        }, me))
+        listeners.append(tw_listen(&shell.pointee.events.new_popup, { ctx, data in
+            guard let ctx, let data else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            c.popups.append(PopupSurface(data.assumingMemoryBound(to: wlr_xdg_popup.self), compositor: c))
+        }, me))
+        listeners.append(tw_listen(&xdgDeco.pointee.events.new_toplevel_decoration, { ctx, data in
+            guard let ctx, let data else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                .newXdgDecoration(data.assumingMemoryBound(to: wlr_xdg_toplevel_decoration_v1.self))
+        }, me))
+        listeners.append(tw_listen(&kde.pointee.events.new_decoration, { ctx, data in
+            guard let ctx, let data else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                .newKdeDecoration(data.assumingMemoryBound(to: wlr_server_decoration.self))
+        }, me))
+        // xdg-activation: a client raising its own window (the spatial Finder
+        // re-opening a folder brings its window forward).
+        if let activation = wlr_xdg_activation_v1_create(display) {
+            listeners.append(tw_listen(&activation.pointee.events.request_activate, { ctx, data in
+                guard let ctx, let data else { return }
+                let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                let ev = data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
+                guard let s = ev.pointee.surface, let t = c.toplevels.first(where: { $0.surface == s }) else { return }
+                if t.minimized { c.setMinimized(t, false) }
+                c.seat?.focus(t)
+            }, me))
+        }
+
+        // The sockets. An absolute path is used as is (libwayland ≥ 1.22);
+        // without one, the first free wayland-N in XDG_RUNTIME_DIR.
+        if let socket {
+            guard socket.withCString({ wl_display_add_socket(display, $0) }) == 0 else { throw .socket(socket) }
+            socketPath = socket
+        } else {
+            guard let name = wl_display_add_socket_auto(display) else { throw .socket("wayland-N") }
+            socketPath = String(cString: name)
+        }
+        if let p = privilegedSocket {
+            // TODO(P2.8): a socket of its own, accepted by the WindowServer,
+            // with the global filter that offers layer shell, screencopy,
+            // output management, session lock and otorongo-shell-v1 only
+            // there. Until then it is a second ordinary socket.
+            guard p.withCString({ wl_display_add_socket(display, $0) }) == 0 else { throw .socket(p) }
+            privilegedSocketPath = p
+        }
+    }
+
+    deinit {
+        for l in listeners { tw_listener_free(l) }
+        listeners = []
+        for p in popups { p.teardown() }
+        for t in toplevels { t.teardown(); destroyTitleTexture(t) }
+        xdgDecorations = []
+        kdeDecorations = []
+    }
+
+    // MARK: - The windows' lives
+
+    func committed(_ t: Toplevel) {
+        if t.xdg.pointee.base.pointee.initial_commit {
+            // xdg-shell: the first commit is answered with a configure before
+            // the client may attach a buffer. Size 0×0: the client chooses.
+            _ = wlr_xdg_toplevel_set_size(t.xdg, 0, 0)
+            _ = wlr_xdg_toplevel_set_wm_capabilities(t.xdg,
+                UInt32(WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE.rawValue
+                       | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE.rawValue
+                       | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN.rawValue))
+            answerDecoration(t)
+            let u = usableArea
+            _ = wlr_xdg_toplevel_set_bounds(t.xdg, u.width, max(0, u.height - Int32(FrameMetrics.titleBarHeight)))
+            let asked = t.xdg.pointee.requested
+            if asked.fullscreen { setFullscreen(t, true) } else if asked.maximized { setMaximized(t, true) }
+            return
+        }
+        if t.minimized, t.surface.pointee.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
+            hiddenCommits += 1
+        }
+        resizeCommitted(t)
+        if t.mapped { relayout(t) }
+    }
+
+    func mapped(_ t: Toplevel) {
+        place(t)
+        addNodes(t)
+        seat?.focus(t)
+        relayout(t)
+    }
+
+    func unmapped(_ t: Toplevel) {
+        if moving === t { moving = nil }
+        if resizing === t { resizing = nil }
+        removeNodes(t)
+        seat?.toplevelGone(t)
+    }
+
+    func destroyed(_ t: Toplevel) {
+        rememberPlace(of: t)
+        if t.mapped { t.mapped = false; unmapped(t) }
+        t.teardown()
+        destroyTitleTexture(t)
+        toplevels.removeAll { $0 === t }
+        seat?.toplevelGone(t)
+    }
+
+    // MARK: - Nodes
+
+    private func addNodes(_ t: Toplevel) {
+        let kind: ShadowArt.Kind = .inactiveWindow
+        let pieces = art.shadow(kind, scale: scale)
+        t.shadowKind = kind
+        t.shadowNodes = pieces.textures.map { tex in
+            let n = stage.add(tex.map { .texture($0) } ?? .fill(wlr_render_color()), band: .windows, x: 0, y: 0)
+            if tex == nil { stage.setVisible(n, false) }
+            return n
+        }
+        t.surfaceNode = stage.add(.surface(t.surface), band: .windows, x: t.surfaceX, y: t.surfaceY)
+        if t.decorated { addFrameNodes(t) }
+    }
+
+    private func addFrameNodes(_ t: Toplevel) {
+        guard t.titleNode == nil else { return }
+        t.titleNode = stage.add(.fill(wlr_render_color()), band: .windows, x: 0, y: 0)
+        if let g = art.grip(scale: scale) {
+            t.gripNode = stage.add(.texture(g), band: .windows, x: 0, y: 0,
+                                   width: Int32(FrameMetrics.gripSize.width), height: Int32(FrameMetrics.gripSize.height))
+        }
+        t.titleArt.reset()
+    }
+
+    private func removeFrameNodes(_ t: Toplevel) {
+        if let n = t.titleNode { stage.remove(n) }
+        if let n = t.gripNode { stage.remove(n) }
+        t.titleNode = nil; t.gripNode = nil
+        destroyTitleTexture(t)
+    }
+
+    private func removeNodes(_ t: Toplevel) {
+        for n in t.shadowNodes { stage.remove(n) }
+        t.shadowNodes = []
+        if let n = t.surfaceNode { stage.remove(n) }
+        t.surfaceNode = nil
+        removeFrameNodes(t)
+    }
+
+    private func destroyTitleTexture(_ t: Toplevel) {
+        if let tex = t.titleTexture { wlr_texture_destroy(tex) }
+        t.titleTexture = nil
+        t.titleArt.reset()
+    }
+
+    /// A window's nodes, bottom to top.
+    private func nodes(of t: Toplevel) -> [StageNode] {
+        var out = t.shadowNodes
+        if let n = t.surfaceNode { out.append(n) }
+        if let n = t.titleNode { out.append(n) }
+        if let n = t.gripNode { out.append(n) }
+        return out
+    }
+
+    /// Put every node of `t` where its geometry says, and its art up to date.
+    package func relayout(_ t: Toplevel) {
+        guard t.mapped else { return }
+        if let n = t.surfaceNode { stage.move(n, x: t.surfaceX, y: t.surfaceY) }
+        refreshArt(t)
+        for p in popups where p.mapped && p.rootToplevel === t { place(p) }
+        updateSurfaceOutputs(t)
+    }
+
+    /// Redraw what changed of `t`'s frame and shadow, and place them.
+    package func refreshArt(_ t: Toplevel) {
+        guard t.mapped else { return }
+        let active = seat?.focused === t
+        let visible = !t.minimized
+        // The shadow: the active window's is larger.
+        let kind: ShadowArt.Kind = active ? .activeWindow : .inactiveWindow
+        let pieces = art.shadow(kind, scale: scale)
+        if t.shadowKind != kind {
+            for (n, tex) in zip(t.shadowNodes, pieces.textures) { if let tex { stage.set(n, .texture(tex)) } }
+            t.shadowKind = kind
+        }
+        let shadowAt = ArtTextures.shadowLayout(kind, window: t.windowRect)
+        for (i, n) in t.shadowNodes.enumerated() {
+            if let r = shadowAt?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
+                stage.frame(n, x: r.x, y: r.y, width: r.width, height: r.height)
+                stage.setVisible(n, visible)
+            } else {
+                stage.setVisible(n, false)
+            }
+        }
+        if let n = t.surfaceNode { stage.setVisible(n, visible) }
+        guard t.decorated, let title = t.titleNode else { return }
+        // The title bar, redrawn only when its key changes.
+        let key = FrameArt.Key(width: CGFloat(t.width), title: t.title ?? "", active: active, lights: t.lights,
+                               scale: scale)
+        if let bitmap = try? t.titleArt.get(key, { k throws(UnknownPart) in try FrameArt.titleBar(k) }),
+           t.titleArt.renders != t.titleRenders {
+            t.titleRenders = t.titleArt.renders
+            if let tex = art.upload(bitmap) {
+                stage.set(title, .texture(tex))
+                if let old = t.titleTexture { wlr_texture_destroy(old) }
+                t.titleTexture = tex
+            }
+        }
+        let w = max(t.width, Int32(FrameMetrics.minimumWidth)), th = Int32(FrameMetrics.titleBarHeight)
+        stage.frame(title, x: t.x, y: t.y - th, width: w, height: th)
+        stage.setVisible(title, visible && t.titleTexture != nil)
+        if let g = t.gripNode {
+            let gs = FrameMetrics.gripSize
+            stage.move(g, x: t.x + t.width - Int32(gs.width), y: t.y + t.height - Int32(gs.height))
+            stage.setVisible(g, visible && !t.maximized)
+        }
+    }
+
+    // MARK: - Stacking and applications
+
+    /// To the top of the stack: one window, as a click on it does.
+    package func raise(_ t: Toplevel) {
+        for n in nodes(of: t) { stage.raise(n) }
+        if let i = toplevels.firstIndex(where: { $0 === t }), i != toplevels.count - 1 {
+            toplevels.remove(at: i)
+            toplevels.append(t)
+        }
+        for p in popups where p.mapped { if let n = p.node { stage.raise(n) } }
+    }
+
+    /// Every window of `t`'s application, in their order, with `t` on top:
+    /// Jaguar layers applications (activating one from the Dock or ⌘-Tab
+    /// brings all its windows forward).
+    package func raiseApplication(of t: Toplevel) {
+        for w in toplevels.filter({ $0.client == t.client && $0 !== t && $0.visible }) { raise(w) }
+        raise(t)
+    }
+
+    /// The applications with windows, back to front by their frontmost window.
+    package var applications: [OpaquePointer?] {
+        var out: [OpaquePointer?] = []
+        for t in toplevels.reversed() where t.visible && !out.contains(where: { $0 == t.client }) {
+            out.append(t.client)
+        }
+        return out.reversed()
+    }
+
+    package func windows(of client: OpaquePointer?) -> [Toplevel] {
+        toplevels.filter { $0.client == client }
+    }
+
+    /// Bring an application forward: all its windows, its frontmost focused.
+    package func activate(application client: OpaquePointer?) {
+        guard let front = toplevels.last(where: { $0.client == client && $0.visible })
+                ?? toplevels.last(where: { $0.client == client && $0.mapped }) else { return }
+        for w in toplevels where w.client == client && w.minimized && w.mapped { setMinimized(w, false) }
+        raiseApplication(of: front)
+        seat?.focus(front)
+    }
+
+    /// ⌘-Tab without a shell: the application behind the frontmost.
+    package func cycleApplications(forward: Bool) {
+        let apps = applications
+        guard apps.count > 1 else { return }
+        activate(application: forward ? apps[apps.count - 2] : apps[0])
+    }
+
+    /// Windows that have something to show, top to bottom.
+    package var visibleToplevelsFrontToBack: [Toplevel] { toplevels.reversed().filter { $0.visible } }
+
+    // MARK: - Placement (Jaguar)
+
+    /// Where a newly mapped window goes: where it was last left, else the
+    /// next step of the cascade from the top left, below the menu bar.
+    private func place(_ t: Toplevel) {
+        if t.fullscreen || t.maximized { return }
+        let title = t.decorated ? Int32(FrameMetrics.titleBarHeight) : 0
+        if let key = t.placeKey, let p = places.place(forKey: key) {
+            t.x = p.x; t.y = p.y + title
+            clampOnScreen(t)
+            restoredCount += 1
+            return
+        }
+        let area = usableArea
+        var step = cascade
+        // The cascade starts again when the next window would run off the
+        // display.
+        if area.x + Self.cascadeOrigin.x + step * Self.cascadeStep + t.width > area.x + area.width
+            || area.y + Self.cascadeOrigin.y + step * Self.cascadeStep + t.height + title > area.y + area.height {
+            step = 0
+        }
+        cascade = (step + 1) % Self.cascadeLength
+        t.x = area.x + Self.cascadeOrigin.x + step * Self.cascadeStep
+        t.y = area.y + Self.cascadeOrigin.y + step * Self.cascadeStep + title
+    }
+
+    /// The first window's frame, from the usable area's top left, and each
+    /// next one's offset (a title bar's height, so every title stays
+    /// readable).
+    package static let cascadeOrigin = (x: Int32(20), y: Int32(8))
+    package static let cascadeStep: Int32 = 23
+    package static let cascadeLength: Int32 = 10
+
+    /// Keep a title bar reachable: on some display, below the menu bar.
+    private func clampOnScreen(_ t: Toplevel) {
+        let w = t.windowRect
+        let b = layout.bounds
+        let area = usableArea(of: layout.display(for: w))
+        let dx = w.x - t.x, dy = w.y - t.y
+        let fx = min(max(w.x, b.x - w.width + 40), b.x + b.width - 40)
+        let fy = min(max(w.y, area.y), b.y + b.height - 40)
+        t.x = fx - dx; t.y = fy - dy
+    }
+
+    func rememberPlace(of t: Toplevel) {
+        guard t.mapped || t.surfaceNode != nil, !t.maximized, !t.fullscreen, let key = t.placeKey else { return }
+        let w = t.windowRect
+        places.remember(WindowPlace(x: w.x, y: w.y), forKey: key)
+    }
+
+    // MARK: - Move
+
+    package private(set) weak var moving: Toplevel?
+    private var moveDX = 0.0, moveDY = 0.0
+
+    func beginMove(_ t: Toplevel) {
+        guard let seat, t.mapped, !t.fullscreen else { return }
+        moving = t
+        movesStarted += 1
+        moveDX = seat.cursorX - Double(t.x)
+        moveDY = seat.cursorY - Double(t.y)
+        raise(t)
+    }
+
+    func updateMove(cursorX: Double, cursorY: Double) {
+        guard let t = moving else { return }
+        t.x = Int32((cursorX - moveDX).rounded(.down))
+        t.y = Int32((cursorY - moveDY).rounded(.down))
+        clampOnScreen(t)
+        relayout(t)
+    }
+
+    func endMove() {
+        guard let t = moving else { return }
+        moving = nil
+        rememberPlace(of: t)
+    }
+
+    // MARK: - Resize
+
+    package private(set) weak var resizing: Toplevel?
+    private var resizeEdges: UInt32 = 0
+    private var resizeStartX = 0.0, resizeStartY = 0.0
+    private var resizeStart = Rect(x: 0, y: 0, width: 0, height: 0)
+
+    /// From the grow box (edges bottom and right) for a server-framed
+    /// window, as Jaguar resizes; from whatever edges a client asks for.
+    func beginResize(_ t: Toplevel, edges: UInt32) {
+        guard let seat, t.mapped, !t.fullscreen else { return }
+        resizing = t
+        resizeEdges = edges
+        resizeStartX = seat.cursorX; resizeStartY = seat.cursorY
+        resizeStart = t.contentRect
+        resizesStarted += 1
+        _ = wlr_xdg_toplevel_set_resizing(t.xdg, true)
+        raise(t)
+    }
+
+    func updateResize(cursorX: Double, cursorY: Double) {
+        guard let t = resizing else { return }
+        let dx = Int32((cursorX - resizeStartX).rounded()), dy = Int32((cursorY - resizeStartY).rounded())
+        var w = resizeStart.width, h = resizeStart.height
+        if resizeEdges & UInt32(WLR_EDGE_LEFT.rawValue) != 0 { w -= dx }
+        if resizeEdges & UInt32(WLR_EDGE_RIGHT.rawValue) != 0 { w += dx }
+        if resizeEdges & UInt32(WLR_EDGE_TOP.rawValue) != 0 { h -= dy }
+        if resizeEdges & UInt32(WLR_EDGE_BOTTOM.rawValue) != 0 { h += dy }
+        w = max(w, Self.minimumWindowWidth)
+        h = max(h, Self.minimumWindowHeight)
+        _ = wlr_xdg_toplevel_set_size(t.xdg, w, h)
+    }
+
+    /// The client committed the size it managed: anchored edges stay put.
+    func resizeCommitted(_ t: Toplevel) {
+        guard resizing === t else { return }
+        if resizeEdges & UInt32(WLR_EDGE_LEFT.rawValue) != 0 { t.x = resizeStart.x + resizeStart.width - t.width }
+        if resizeEdges & UInt32(WLR_EDGE_TOP.rawValue) != 0 { t.y = resizeStart.y + resizeStart.height - t.height }
+    }
+
+    func endResize() {
+        guard let t = resizing else { return }
+        resizing = nil
+        resizeEdges = 0
+        _ = wlr_xdg_toplevel_set_resizing(t.xdg, false)
+        rememberPlace(of: t)
+    }
+
+    // MARK: - Zoom, minimise, fullscreen
+
+    /// Zoom: the usable area of the window's display, frame included.
+    package func setMaximized(_ t: Toplevel, _ on: Bool) {
+        if !on && !t.maximized {
+            _ = wlr_xdg_toplevel_set_maximized(t.xdg, false)
+            return
+        }
+        if on {
+            if t.restoreBox == nil { t.restoreBox = t.contentRect }
+            fitZoomed(t)
+            maximizeCount += 1
+        } else if let box = t.restoreBox {
+            t.x = box.x; t.y = box.y
+            _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            t.restoreBox = nil
+        }
+        t.maximized = on
+        // The configure is not optional, even when the answer is no.
+        _ = wlr_xdg_toplevel_set_maximized(t.xdg, on)
+        relayout(t)
+    }
+
+    /// A zoomed window fills the usable area of its display, its title bar
+    /// included when the WindowServer draws one.
+    private func fitZoomed(_ t: Toplevel) {
+        var box = usableArea(of: layout.display(for: t.windowRect))
+        if t.decorated {
+            let th = Int32(FrameMetrics.titleBarHeight)
+            box = Rect(x: box.x, y: box.y + th, width: box.width, height: box.height - th)
+        }
+        t.x = box.x; t.y = box.y
+        _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+    }
+
+    /// Minimise is hide in Phase 2: the window leaves the screen, is told it
+    /// is suspended, and keeps a slow clock. The shell's window list brings
+    /// it back in Phase 4 (and `activate` does now).
+    package func setMinimized(_ t: Toplevel, _ on: Bool) {
+        guard t.minimized != on else { return }
+        t.minimized = on
+        if t.xdg.pointee.base.pointee.initialized {
+            _ = wlr_xdg_toplevel_set_suspended(t.xdg, on)
+            t.suspendedSaid = on
+        }
+        if on {
+            minimizeCount += 1
+            if moving === t { moving = nil }
+            if resizing === t { endResize() }
+            if seat?.focused === t { seat?.focusTopmost() }
+            relayout(t)
+        } else {
+            relayout(t)
+            raise(t)
+            seat?.focus(t)
+        }
+    }
+
+    package func setFullscreen(_ t: Toplevel, _ on: Bool) {
+        if !on && !t.fullscreen {
+            _ = wlr_xdg_toplevel_set_fullscreen(t.xdg, false)
+            return
+        }
+        t.fullscreen = on
+        if on {
+            if t.restoreBox == nil { t.restoreBox = t.contentRect }
+            let d = layout.display(for: t.windowRect) ?? DisplayBox(name: "", x: 0, y: 0, width: 0, height: 0)
+            t.x = d.x; t.y = d.y
+            _ = wlr_xdg_toplevel_set_size(t.xdg, d.width, d.height)
+            if t.decorated { removeFrameNodes(t) }
+        } else if let box = t.restoreBox {
+            t.x = box.x; t.y = box.y
+            _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            t.restoreBox = nil
+            if t.decorated && t.mapped { addFrameNodes(t); raise(t) }
+        }
+        _ = wlr_xdg_toplevel_set_fullscreen(t.xdg, on)
+        relayout(t)
+    }
+
+    // MARK: - Decorations
+
+    private func newXdgDecoration(_ d: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>) {
+        let deco = XdgDecoration(d, self)
+        xdgDecorations.append(deco)
+        let ctx = Unmanaged.passUnretained(deco).toOpaque()
+        deco.listeners.append(tw_listen(&d.pointee.events.request_mode, { ctx, _ in
+            guard let ctx else { return }
+            let deco = Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            // Always server-side; answered now only if the surface has had
+            // its first commit (§2.98), else by `answerDecoration` then.
+            if deco.decoration.pointee.toplevel.pointee.base.pointee.initialized {
+                _ = wlr_xdg_toplevel_decoration_v1_set_mode(deco.decoration, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
+            }
+        }, ctx))
+        deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
+            guard let ctx else { return }
+            let deco = Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            for l in deco.listeners { tw_listener_free(l) }
+            deco.listeners = []
+            deco.compositor?.xdgDecorationGone(deco)
+        }, ctx))
+        guard let t = toplevels.first(where: { $0.xdg == d.pointee.toplevel }) else { return }
+        t.xdgDecoration = d
+        if t.xdg.pointee.base.pointee.initialized { answerDecoration(t) }
+    }
+
+    private func xdgDecorationGone(_ deco: XdgDecoration) {
+        xdgDecorations.removeAll { $0 === deco }
+        guard let t = toplevels.first(where: { $0.xdgDecoration == deco.decoration }) else { return }
+        t.xdgDecoration = nil
+        setDecorated(t, kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
+    }
+
+    private func newKdeDecoration(_ d: UnsafeMutablePointer<wlr_server_decoration>) {
+        let deco = KdeDecoration(d, self)
+        kdeDecorations.append(deco)
+        let ctx = Unmanaged.passUnretained(deco).toOpaque()
+        deco.listeners.append(tw_listen(&d.pointee.events.mode, { ctx, _ in
+            guard let ctx else { return }
+            let deco = Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            deco.compositor?.kdeModeChanged(deco)
+        }, ctx))
+        deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
+            guard let ctx else { return }
+            let deco = Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            for l in deco.listeners { tw_listener_free(l) }
+            deco.listeners = []
+            deco.compositor?.kdeDecorations.removeAll { $0 === deco }
+        }, ctx))
+        kdeModeChanged(deco)
+    }
+
+    private func kdeModeChanged(_ deco: KdeDecoration) {
+        guard let t = toplevels.first(where: { $0.surface == deco.decoration.pointee.surface }),
+              t.xdg.pointee.base.pointee.initialized else { return }
+        answerDecoration(t)
+    }
+
+    private func kdeMode(of s: UnsafeMutablePointer<wlr_surface>) -> UInt32? {
+        kdeDecorations.first { $0.decoration.pointee.surface == s }?.decoration.pointee.mode
+    }
+
+    /// Who draws `t`'s frame, decided on its first commit and whenever the
+    /// client asks again: the WindowServer if it asked through
+    /// xdg-decoration (always answered server-side) or chose server mode in
+    /// KDE's protocol.
+    private func answerDecoration(_ t: Toplevel) {
+        var server = false
+        if let d = t.xdgDecoration {
+            _ = wlr_xdg_toplevel_decoration_v1_set_mode(d, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
+            server = true
+        }
+        if kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue) { server = true }
+        setDecorated(t, server)
+    }
+
+    private func setDecorated(_ t: Toplevel, _ on: Bool) {
+        guard t.decorated != on else { return }
+        t.decorated = on
+        // GTK makes its first commit, and may ask to be zoomed, before it
+        // asks for a server frame: a zoomed window is fitted again, with or
+        // without the title bar.
+        if t.maximized && t.xdg.pointee.base.pointee.initialized { fitZoomed(t) }
+        guard t.mapped else { return }
+        if on && !t.fullscreen { addFrameNodes(t); raise(t) } else { removeFrameNodes(t) }
+        relayout(t)
+    }
+
+    // MARK: - Popups
+
+    func place(_ p: PopupSurface) {
+        guard p.mapped, let n = p.node, let o = p.origin else { return }
+        stage.move(n, x: o.x, y: o.y)
+    }
+
+    func popupMapped(_ p: PopupSurface) {
+        popupsMapped += 1
+        guard p.node == nil, let o = p.origin else { return }
+        p.node = stage.add(.surface(p.surface), band: .popups, x: o.x, y: o.y)
+    }
+
+    func popupUnmapped(_ p: PopupSurface) {
+        if let n = p.node { stage.remove(n) }
+        p.node = nil
+    }
+
+    func forgetPopup(_ p: PopupSurface) {
+        popupUnmapped(p)
+        p.teardown()
+        popups.removeAll { $0 === p }
+    }
+
+    /// Popups with something to show, top first.
+    package var visiblePopupsFrontToBack: [PopupSurface] {
+        popups.reversed().filter { $0.mapped && $0.node != nil && wlr_surface_has_buffer($0.surface) }
+    }
+
+    // MARK: - Frame callbacks
+
+    /// Tell every client whose surface was shown that the frame is done, so
+    /// it draws the next; hidden windows once a second (xdg `suspended`;
+    /// a FIFO client blocks in its swap without a callback, ADE U.2).
+    /// Allocation-free: it walks the lists it has.
+    package func sendFrameDone() {
+        var now = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &now)
+        let nowNs = UInt64(now.tv_sec) &* 1_000_000_000 &+ UInt64(now.tv_nsec)
+        for t in toplevels where t.mapped && wlr_surface_has_buffer(t.surface) {
+            if t.minimized {
+                guard nowNs &- t.hiddenFrameAt >= Self.hiddenFramePeriodNs else { continue }
+                t.hiddenFrameAt = nowNs
+            }
+            Self.frameDone(tree: t.surface, &now)
+        }
+        for p in popups where p.mapped { Self.frameDone(tree: p.surface, &now) }
+        if let s = seat?.cursorSurface { wlr_surface_send_frame_done(s, &now) }
+    }
+
+    /// Frame-done to a surface and every subsurface under it.
+    static func frameDone(tree root: UnsafeMutablePointer<wlr_surface>, _ now: UnsafeMutablePointer<timespec>) {
+        wlr_surface_for_each_surface(root, { surface, _, _, data in
+            guard let surface, let data else { return }
+            wlr_surface_send_frame_done(surface, data.assumingMemoryBound(to: timespec.self))
+        }, UnsafeMutableRawPointer(now))
+    }
+
+    /// Close a frame: callbacks, then flush every client's queue.
+    package func endFrame() {
+        sendFrameDone()
+        wl_display_flush_clients(session.display)
+    }
+
+    // MARK: - Surface outputs
+
+    /// Tell `t`'s surfaces which outputs they are on (wl_surface.enter and
+    /// leave), and the scale to draw at: the largest of them.
+    func updateSurfaceOutputs(_ t: Toplevel) {
+        let r = t.minimized ? nil : t.windowRect
+        var now: [UnsafeMutablePointer<wlr_output>] = []
+        var best = 0.0
+        for d in layout.displays {
+            guard let o = session.output(named: d.name), let r else { continue }
+            if min(r.x + r.width, d.x + d.width) > max(r.x, d.x), min(r.y + r.height, d.y + d.height) > max(r.y, d.y) {
+                now.append(o)
+                best = max(best, d.scale)
+            }
+        }
+        for o in now where !t.outputsOn.contains(o) { Self.tell(t.surface, enter: true, o) }
+        for o in t.outputsOn where !now.contains(o) { Self.tell(t.surface, enter: false, o) }
+        t.outputsOn = now
+        guard best > 0 else { return }
+        let job = ScaleJob(best)
+        wlr_surface_for_each_surface(t.surface, { s, _, _, data in
+            guard let s, let data else { return }
+            let j = Unmanaged<ScaleJob>.fromOpaque(data).takeUnretainedValue()
+            wlr_fractional_scale_v1_notify_scale(s, j.scale)
+            wlr_surface_set_preferred_buffer_scale(s, Int32(j.scale.rounded(.up)))
+        }, Unmanaged.passUnretained(job).toOpaque())
+    }
+
+    private static func tell(_ root: UnsafeMutablePointer<wlr_surface>, enter: Bool,
+                             _ o: UnsafeMutablePointer<wlr_output>) {
+        let job = OutputJob(o, enter: enter)
+        wlr_surface_for_each_surface(root, { s, _, _, data in
+            guard let s, let data else { return }
+            let j = Unmanaged<OutputJob>.fromOpaque(data).takeUnretainedValue()
+            if j.enter { wlr_surface_send_enter(s, j.output) } else { wlr_surface_send_leave(s, j.output) }
+        }, Unmanaged.passUnretained(job).toOpaque())
+    }
+
+    /// An output arrived or went: wlroots' layout, and everyone's outputs.
+    package func outputsChanged(_ new: DisplayLayout) {
+        layout = new
+        if let ol = outputLayout {
+            for d in layout.displays {
+                if let o = session.output(named: d.name) { _ = wlr_output_layout_add(ol, o, d.x, d.y) }
+            }
+        }
+        for t in toplevels where t.mapped { t.outputsOn.removeAll { o in !session.outputs.contains(o) }; relayout(t) }
+    }
+
+    // MARK: - Force Quit
+
+    /// The pids behind `client`'s windows (never our own).
+    package func pid(of client: OpaquePointer?) -> Int32? {
+        guard let t = toplevels.first(where: { $0.client == client }) else { return nil }
+        let pid = Int32(tw_client_pid_of(t.xdg.pointee.resource))
+        return pid > 0 && pid != getpid() ? pid : nil
+    }
+}
+
+private final class OutputJob {
+    let output: UnsafeMutablePointer<wlr_output>
+    let enter: Bool
+    init(_ output: UnsafeMutablePointer<wlr_output>, enter: Bool) { self.output = output; self.enter = enter }
+}
+
+private final class ScaleJob {
+    let scale: Double
+    init(_ scale: Double) { self.scale = scale }
+}

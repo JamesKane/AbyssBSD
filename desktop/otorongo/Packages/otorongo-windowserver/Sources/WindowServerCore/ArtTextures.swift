@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The WindowServer's own art as wlroots textures (PHASE2 P2.9–P2.11): the
+// bitmaps under Art/ are drawn through Appearance and CoreGraphics, and
+// uploaded here with `wlr_texture_from_pixels` (DRM_FORMAT_ARGB8888, which
+// is premultiplied BGRA in memory, the layout `ArtBitmap` has).
+//
+// Shadows and grips are shared: one set of textures per (kind, scale). A
+// shadow is nine textures cut from its nine-slice; the scene stretches the
+// edges and the middle over each window, so no frame ever blurs.
+
+@_spi(Otorongo) import CoreGraphics
+import CWlroots
+
+/// Where the nine pieces of a shadow go around a window, in layout points:
+/// row-major, top-left first.
+package struct ShadowLayout: Equatable {
+    package var pieces: [Rect]
+}
+
+package final class ArtTextures {
+    private let renderer: UnsafeMutablePointer<wlr_renderer>
+    private struct ShadowKey: Hashable { var kind: ShadowArt.Kind; var scale: CGFloat }
+    package struct ShadowPieces {
+        package let slices: ShadowArt.Slices
+        /// Row-major, top-left first; nil where a piece is empty.
+        package let textures: [UnsafeMutablePointer<wlr_texture>?]
+    }
+    private var shadows: [ShadowKey: ShadowPieces] = [:]
+    private var grips: [CGFloat: UnsafeMutablePointer<wlr_texture>] = [:]
+    package struct Pointer {
+        package let texture: UnsafeMutablePointer<wlr_texture>
+        /// Its size and hotspot in layout points.
+        package let size: Int32, hotX: Int32, hotY: Int32
+    }
+    private struct PointerKey: Hashable { var shape: PointerArt.Shape; var scale: CGFloat }
+    private var pointers: [PointerKey: Pointer] = [:]
+    /// Uploads made, all told: the cache's witness.
+    package private(set) var uploads = 0
+
+    package init(renderer: UnsafeMutablePointer<wlr_renderer>) { self.renderer = renderer }
+
+    deinit {
+        for p in shadows.values { for t in p.textures { if let t { wlr_texture_destroy(t) } } }
+        for t in grips.values { wlr_texture_destroy(t) }
+        for p in pointers.values { wlr_texture_destroy(p.texture) }
+    }
+
+    /// A texture of `bitmap`, or of the `w` × `h` pixels at (`x`, `y`) in it.
+    package func upload(_ bitmap: ArtBitmap, x: Int = 0, y: Int = 0, width: Int? = nil,
+                        height: Int? = nil) -> UnsafeMutablePointer<wlr_texture>? {
+        let w = width ?? bitmap.width, h = height ?? bitmap.height
+        guard w > 0, h > 0, x >= 0, y >= 0, x + w <= bitmap.width, y + h <= bitmap.height else { return nil }
+        uploads += 1
+        if x == 0 && y == 0 && w == bitmap.width && h == bitmap.height {
+            return bitmap.bytes.withUnsafeBytes { raw in
+                wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(bitmap.stride), UInt32(w), UInt32(h),
+                                        raw.baseAddress!)
+            }
+        }
+        // A piece of it, copied out tight: wlroots' pixman renderer copies
+        // `stride × height` bytes from the pointer it is given, which for a
+        // piece to the right runs past the end of the bitmap.
+        var piece = [UInt8](repeating: 0, count: w * h * 4)
+        for row in 0..<h {
+            let src = (y + row) * bitmap.stride + x * 4
+            piece.replaceSubrange(row * w * 4..<(row + 1) * w * 4, with: bitmap.bytes[src..<src + w * 4])
+        }
+        return piece.withUnsafeBytes { raw in
+            wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(w * 4), UInt32(w), UInt32(h), raw.baseAddress!)
+        }
+    }
+
+    // MARK: - Shadows
+
+    package func shadow(_ kind: ShadowArt.Kind, scale: CGFloat) -> ShadowPieces {
+        let key = ShadowKey(kind: kind, scale: scale)
+        if let p = shadows[key] { return p }
+        let sl = ShadowArt.slices(kind, scale: scale)
+        let b = sl.bitmap
+        let xs = [0, sl.left, b.width - sl.right], ws = [sl.left, b.width - sl.left - sl.right, sl.right]
+        let ys = [0, sl.top, b.height - sl.bottom], hs = [sl.top, b.height - sl.top - sl.bottom, sl.bottom]
+        var textures: [UnsafeMutablePointer<wlr_texture>?] = []
+        for r in 0..<3 {
+            for c in 0..<3 { textures.append(upload(b, x: xs[c], y: ys[r], width: ws[c], height: hs[r])) }
+        }
+        let p = ShadowPieces(slices: sl, textures: textures)
+        shadows[key] = p
+        return p
+    }
+
+    /// Where the nine pieces of `kind`'s shadow go around `window` (layout
+    /// points). Nil for a window smaller than the nine-slice can stretch to.
+    package static func shadowLayout(_ kind: ShadowArt.Kind, window w: Rect) -> ShadowLayout? {
+        let min = Int32(ShadowArt.minimumSize(kind))
+        guard w.width >= min, w.height >= min else { return nil }
+        let o = kind.outsets, k = Int32(kind.inner)
+        let l = Int32(o.left) + k, r = Int32(o.right) + k, t = Int32(o.top) + k, b = Int32(o.bottom) + k
+        let sx = w.x - Int32(o.left), sy = w.y - Int32(o.top)
+        let sw = w.width + Int32(o.left + o.right), sh = w.height + Int32(o.top + o.bottom)
+        let cols = [(sx, l), (sx + l, sw - l - r), (sx + sw - r, r)]
+        let rows = [(sy, t), (sy + t, sh - t - b), (sy + sh - b, b)]
+        var pieces: [Rect] = []
+        for (y, h) in rows { for (x, wd) in cols { pieces.append(Rect(x: x, y: y, width: wd, height: h)) } }
+        return ShadowLayout(pieces: pieces)
+    }
+
+    // MARK: - Grip and pointers
+
+    package func grip(scale: CGFloat) -> UnsafeMutablePointer<wlr_texture>? {
+        if let t = grips[scale] { return t }
+        guard let b = try? FrameArt.grip(scale: scale), let t = upload(b) else { return nil }
+        grips[scale] = t
+        return t
+    }
+
+    package func pointer(_ shape: PointerArt.Shape, scale: CGFloat) -> Pointer? {
+        let key = PointerKey(shape: shape, scale: scale)
+        if let p = pointers[key] { return p }
+        guard let img = try? PointerArt.image(shape, scale: scale), let t = upload(img.bitmap) else { return nil }
+        let p = Pointer(texture: t, size: Int32(PointerArt.size),
+                        hotX: Int32((CGFloat(img.hotspotX) / scale).rounded(.down)),
+                        hotY: Int32((CGFloat(img.hotspotY) / scale).rounded(.down)))
+        pointers[key] = p
+        return p
+    }
+}

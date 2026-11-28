@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The WindowServer, put together: the wlroots session, one frame clock and
+// scene per output (earliest deadline first, `Conductor`), the stage the
+// compositor feeds, the compositor and the seat. `run` and `headless` with
+// a socket are this; the bench modes are Bench.swift.
+//
+// Single-threaded: clients are serviced inside the frame clock's wait, only
+// in the slack before a deadline (ADE PHASE6 P6.5).
+
+@_spi(Otorongo) import CoreGraphics
+import CWlroots
+import Foundation
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+package final class Server {
+    package let session: WlrootsSession
+    package let stage = Stage()
+    package let compositor: Compositor
+    package let seat: Seat
+    package private(set) var outputs: [WlrootsOutput] = []
+    package private(set) var scenes: [SurfaceScene] = []
+    private var conductor: Conductor<WlrootsOutput, SurfaceScene>?
+    private var recorders: [FlightRecorder] = []
+    /// Outputs whose rate may have changed since the last frame: retuned
+    /// after the frame, never inside an event dispatch (ADE §2.114).
+    private var retunes: Set<Int> = []
+    /// A new output arrived while a frame was being served: the conductor
+    /// is rebuilt after it.
+    private var rebuildPending = false
+    private var serving = false
+    private var stopRequested = false
+    private var signalSources: [OpaquePointer?] = []
+    package private(set) var framesServed = 0
+
+    /// - Parameters:
+    ///   - socket: the ordinary Wayland socket (a path, or a name in
+    ///     `XDG_RUNTIME_DIR`); nil takes the first free `wayland-N`.
+    ///   - privilegedSocket: the shell's socket (P2.8; for now ordinary).
+    package init(_ kind: WlrootsSession.Kind, socket: String?, privilegedSocket: String? = nil,
+                 places: PlaceStore = MemoryPlaces(), keyboardDefaults: UserDefaults? = nil,
+                 verbose: Bool = false) throws {
+        session = try WlrootsSession(kind, verbose: verbose)
+        // The outputs side by side, the first the main display.
+        var displays: [DisplayBox] = []
+        var x: Int32 = 0
+        for o in session.outputs {
+            let name = String(cString: o.pointee.name)
+            displays.append(DisplayBox(name: name, x: x, y: 0, width: o.pointee.width, height: o.pointee.height,
+                                       scale: Double(o.pointee.scale)))
+            x += o.pointee.width
+        }
+        let layout = DisplayLayout(displays)
+        compositor = try Compositor(session: session, layout: layout, stage: stage, places: places,
+                                    socket: socket, privilegedSocket: privilegedSocket)
+        seat = try Seat(compositor: compositor, keyboardDefaults: keyboardDefaults)
+        for (o, d) in zip(session.outputs, displays) { addOutput(o, display: d) }
+        rebuildConductor()
+
+        session.onOutputRemoved = { [unowned self] o in
+            for out in outputs where out.isBound(to: o) { out.detach() }
+        }
+        session.onOutputAdded = { [unowned self] o in outputArrived(o) }
+    }
+
+    deinit {
+        for s in signalSources { if let s { wl_event_source_remove(s) } }
+    }
+
+    private func addOutput(_ o: UnsafeMutablePointer<wlr_output>, display d: DisplayBox) {
+        let out = WlrootsOutput(o, session: session)
+        let scene = SurfaceScene(display: d, capacity: 2048, nodeCapacity: 1024)
+        out.scene = scene
+        outputs.append(out)
+        scenes.append(scene)
+        recorders.append(FlightRecorder(capacity: 1024))
+        stage.adopt(scene)
+    }
+
+    private func rebuildConductor() {
+        guard !outputs.isEmpty else { conductor = nil; return }
+        conductor = Conductor(outputs: outputs, sinks: scenes)
+    }
+
+    /// An output came (back): the same name reattaches, keeping its scene
+    /// and clock; a new one joins the layout to the right.
+    private func outputArrived(_ o: UnsafeMutablePointer<wlr_output>) {
+        let name = String(cString: o.pointee.name)
+        if let i = outputs.firstIndex(where: { $0.name == name && !$0.attached }) {
+            outputs[i].attach(o)
+            retunes.insert(i)
+            return
+        }
+        var layout = compositor.layout
+        let b = layout.bounds
+        let d = DisplayBox(name: name, x: b.x + b.width, y: 0, width: o.pointee.width, height: o.pointee.height,
+                           scale: Double(o.pointee.scale))
+        layout.add(d)
+        addOutput(o, display: d)
+        if serving { rebuildPending = true } else { rebuildConductor() }
+        compositor.outputsChanged(layout)
+    }
+
+    /// Serve the next frame (whichever output is due first), then release
+    /// clients to draw the one after.
+    package func frame() {
+        guard var c = conductor else {
+            session.dispatch(timeoutMs: 16)
+            return
+        }
+        conductor = nil
+        serving = true
+        c.serveNext(recorders: recorders)
+        serving = false
+        if rebuildPending {
+            rebuildPending = false
+            rebuildConductor()
+        } else {
+            for i in retunes where i < outputs.count {
+                outputs[i].refreshPeriod()
+                c.retune(i, periodHintNs: outputs[i].periodHintNs)
+            }
+            conductor = c
+        }
+        retunes = []
+        compositor.endFrame()
+        framesServed += 1
+    }
+
+    /// Frames until `stop()` or a SIGTERM/SIGINT/SIGHUP.
+    package func run() {
+        let loop = session.eventLoop
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signalSources.append(wl_event_loop_add_signal(loop, sig, { _, data in
+                guard let data else { return 0 }
+                Unmanaged<Server>.fromOpaque(data).takeUnretainedValue().stopRequested = true
+                return 0
+            }, me))
+        }
+        while !stopRequested { frame() }
+    }
+
+    package func stop() { stopRequested = true }
+
+    /// Ask for real-time scheduling, as the frame contract wants on metal.
+    /// Refused without the privilege, which is said and not fatal.
+    @discardableResult
+    package static func requestRealtime() -> Bool {
+        let e = tw_request_realtime(16)
+        if e != 0 { ServerLog.say("real-time priority refused (\(String(cString: strerror(e)))); running without it") }
+        return e == 0
+    }
+}

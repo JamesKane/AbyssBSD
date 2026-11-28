@@ -348,6 +348,69 @@ with the event loop serviced in the metronome's wait. Plan from the code.
   waits for its first commit (§2.98).
 - Popups (`Popups.swift`), subsurfaces, frame callbacks and hit-testing
   walk the whole surface tree (§2.71, §2.62).
+- **Done 2026-11-28** (Linux; FreeBSD with the merge). New:
+  `Compositor.swift`, `Toplevel.swift`, `Popups.swift`, `Places.swift`,
+  `Stage.swift`, `ArtTextures.swift`, `Server.swift`; the executable's
+  `run` and `headless --socket` modes (loginwindow's command line), with
+  `--frames` and `--capture FILE` (a PPM of the main display).
+  - Every global above, plus xdg-output, pointer gestures and tablet v2
+    (P2.7 wires the last two through the seat). Server decorations both
+    ways: xdg-decoration is always answered server-side; KDE's manager's
+    default is server, and a client's choice is honoured.
+  - A **stage** mirrors nodes into every output's scene (a window may span
+    two displays); a window is nine shadow pieces, its surface tree, and,
+    server-framed, a title-bar texture and the grip, raised and lowered
+    together. Nothing is listed per frame: frame callbacks walk the lists
+    the compositor keeps. `bench-alloc` still reads 0 on the scene.
+  - Art from P2.9–P2.11 is on screen: the title bar from `FrameArt` at the
+    output scale (redrawn only when width, title, active state or lights
+    change, with the slot's counter as witness), shared shadow pieces per
+    (kind, scale), the grip, the Aqua pointers. **Found:** wlroots' pixman
+    renderer copies `stride × height` bytes from the pointer it is given,
+    so a nine-slice piece cut in place read past its bitmap; pieces are
+    copied out tight.
+  - Jaguar rules: cascade from (20, 8) below the 22-point menu bar in
+    23-point steps, ten deep; remembered places (frame top-left) in the
+    `org.otorongo.WindowServer` domain under `WindowPlaces`; move by the
+    title bar (kept below the menu bar and on a display); resize from the
+    grow box for server frames (a client's own `request_resize` from any
+    edge); zoom fills the usable area, title bar included; minimise hides,
+    says `suspended` and keeps a 1 Hz frame clock; `wm_capabilities` and
+    `bounds` on the first commit; a zoom or fullscreen asked before then is
+    answered by it.
+  - **Applications** are clients: `applications`, `windows(of:)`,
+    `activate(application:)` (all its windows forward, minimised ones
+    back, its frontmost focused) and `cycleApplications`.
+  - Surface outputs: enter and leave on the outputs a window overlaps, and
+    the largest of their scales as preferred and fractional scale.
+  - Output hotplug: the same name reattaches (§2.114, retuned after the
+    frame, never in a dispatch); a new name joins the layout on the right.
+  - **Found with Firefox:** GTK makes its first commit, and may ask to be
+    zoomed, before it asks for a server frame; the zoom was fitted without
+    a title bar and the frame then hung off the top. A window whose
+    decoration changes while zoomed is fitted again (test included; it fails
+    without the fix).
+  - Tests (`CompositorTests`, 13, 0.29 s together): through a C test client
+    (`CWaylandTestClient`, non-blocking, driven in turn with the server at
+    1000 Hz) — mapping in a server frame at the cascade's start and the
+    next step; decorations both ways and none; a title-bar click focusing
+    and raising one window; the close light acting only on release inside
+    it; the grow box resizing and the title bar moving; zoom and minimise
+    (suspended) and activation bringing it back; a popup painting over its
+    window (captured pixels); frame callbacks; application grouping and
+    ⌘-Tab; the frame redrawn only when its key changes; a window reopening
+    where it was left.
+  - Smoke (2026-11-28, Linux): foot in a headless session gets a full Aqua
+    frame, shadow, grip and pointer at the cascade's start; nested `run`
+    comes up as a window in the host session (WL-1) and serves foot.
+    Firefox asks for client-side frames by default even with `GTK_CSD=0`
+    (here: a fresh profile, opened zoomed), and the WindowServer honours
+    that; with `browser.tabs.inTitlebar` 0 it asks for, and gets, an Aqua
+    frame.
+  - **Deferred:** grouping by `xdg_activation` token (P2.8, with the
+    shell's app list); minimise to the Dock (Phase 4); surface outputs for
+    popups; a scene for an output whose name is new mirrors everything,
+    but the old outputs' frame clocks restart with it.
 
 ### P2.6 Seat and input
 
@@ -360,6 +423,30 @@ with the event loop serviced in the metronome's wait. Plan from the code.
   the shell), ⌘-Tab (sent to the shell), VT switching. Everything else goes
   to the app.
 - Tests: routing and focus with virtual input, headless.
+- **Done 2026-11-28** (Linux; FreeBSD with the merge). `Seat.swift`:
+  pointer, keyboard and touch from the backend (devices found at start
+  adopted), virtual pointer and keyboard, and **stand-in** pointer and
+  keyboard the WindowServer owns (shim: `tw_stand_in_pointer_*`), which
+  the tests drive as libinput would. Hit-testing: popups, then windows
+  front to back, each window's frame (lights, title bar, grow box) before
+  its surface and before anything under it; a press on a frame goes to no
+  client. The lights show their hover state together, are pressed one at a
+  time, and act on release inside the light pressed. Focus follows click;
+  the first window to map takes the keyboard; a window focused before any
+  keyboard existed is told when one arrives. Keymaps: `XKB_DEFAULT_*`,
+  else `XKBLayout`/`XKBVariant`/`XKBOptions` in the WindowServer's domain,
+  else xkbcommon's default. Clipboard, primary selection, drag (with its
+  icon on the stage), cursor-shape and client cursors (only from the client
+  with the pointer). Key bindings: ⌥⌘-Esc → `onForceQuit` (the shell, P2.8;
+  logged until then), ⌘-Tab/⌘-⇧-Tab → `onApplicationSwitch` (else the
+  WindowServer cycles applications), Ctrl-Alt-F*n* → VT switch with a
+  session; a consumed press's release is consumed too. Real-time priority
+  (shim: `tw_request_realtime`, rtprio on FreeBSD, SCHED_FIFO with
+  reset-on-fork on Linux) is asked for in `run`, and its refusal is said.
+  **Not done:** `wlr_cursor`. The pointer is the WindowServer's own
+  (layout points, clamped to the displays, drawn as a scene node), as ADE
+  had it; wlr_cursor's output mapping is `DisplayLayout.clamp` here, and
+  absolute devices span the layout. Revisit with tablets (P2.7).
 
 ### P2.7 The other standard protocols
 

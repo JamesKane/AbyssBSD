@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// xdg_popup: menus, combo boxes, tooltips. From ADE (e329b0c2^/381a0bc4,
+// undertow Popups.swift), relicensed BSD-2-Clause by the owner.
+//
+// A popup is positioned relative to its parent's window geometry, and
+// painted above every window (the `popups` band). It must be in the scene,
+// in hit-testing and in frame callbacks, or it opens and never draws (ADE
+// HANDOFF §2.62).
+
+import CWlroots
+
+package enum PopupGeometry {
+    /// The popup surface's layout origin: its parent's surface origin, plus
+    /// the parent's window geometry offset, plus where the positioner put
+    /// the popup, minus the popup's own geometry offset.
+    package static func surfaceOrigin(parentSurfaceX px: Int32, parentSurfaceY py: Int32,
+                                      parentGeometry pg: (x: Int32, y: Int32),
+                                      popupPosition pp: (x: Int32, y: Int32),
+                                      popupGeometry og: (x: Int32, y: Int32)) -> (x: Int32, y: Int32) {
+        (px &+ pg.x &+ pp.x &- og.x, py &+ pg.y &+ pp.y &- og.y)
+    }
+}
+
+package final class PopupSurface {
+    let popup: UnsafeMutablePointer<wlr_xdg_popup>
+    package let surface: UnsafeMutablePointer<wlr_surface>
+    package internal(set) var mapped = false
+    var node: StageNode?
+    private unowned let compositor: Compositor
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+
+    init(_ popup: UnsafeMutablePointer<wlr_xdg_popup>, compositor: Compositor) {
+        self.popup = popup
+        self.surface = popup.pointee.base.pointee.surface
+        self.compositor = compositor
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        listeners.append(tw_listen(&surface.pointee.events.commit, { ctx, _ in
+            guard let ctx else { return }
+            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+            // Keep a menu on its display: the positioner's constraints are
+            // the compositor's to apply, on the first commit.
+            if p.popup.pointee.base.pointee.initial_commit { p.unconstrain() }
+            p.compositor.place(p)
+        }, me))
+        listeners.append(tw_listen(&surface.pointee.events.map, { ctx, _ in
+            guard let ctx else { return }
+            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+            p.mapped = true
+            p.compositor.popupMapped(p)
+        }, me))
+        listeners.append(tw_listen(&surface.pointee.events.unmap, { ctx, _ in
+            guard let ctx else { return }
+            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+            p.mapped = false
+            p.compositor.popupUnmapped(p)
+        }, me))
+        listeners.append(tw_listen(&popup.pointee.events.destroy, { ctx, _ in
+            guard let ctx else { return }
+            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+            p.mapped = false
+            p.compositor.forgetPopup(p)
+        }, me))
+    }
+
+    func teardown() {
+        for l in listeners { tw_listener_free(l) }
+        listeners.removeAll()
+    }
+
+    deinit { teardown() }
+
+    /// The parent's surface origin and window-geometry offset, whoever the
+    /// parent is: a toplevel or another popup.
+    private var parentFrame: (x: Int32, y: Int32, gx: Int32, gy: Int32)? {
+        guard let parent = popup.pointee.parent else { return nil }
+        if let t = compositor.toplevels.first(where: { $0.surface == parent }) {
+            let g = t.geometry
+            return (t.surfaceX, t.surfaceY, g.x, g.y)
+        }
+        if let p = compositor.popups.first(where: { $0.surface == parent }), let o = p.origin {
+            let g = p.popup.pointee.base.pointee.current.geometry
+            return (o.x, o.y, g.x, g.y)
+        }
+        return nil
+    }
+
+    /// The popup surface's top-left in the layout, once its parent is known.
+    package var origin: (x: Int32, y: Int32)? {
+        guard let f = parentFrame else { return nil }
+        let pos = popup.pointee.current.geometry
+        let own = popup.pointee.base.pointee.current.geometry
+        return PopupGeometry.surfaceOrigin(parentSurfaceX: f.x, parentSurfaceY: f.y, parentGeometry: (f.gx, f.gy),
+                                           popupPosition: (pos.x, pos.y), popupGeometry: (own.x, own.y))
+    }
+
+    package var width: Int32 { surface.pointee.current.width }
+    package var height: Int32 { surface.pointee.current.height }
+
+    /// The toplevel at the root of this popup's chain, if any.
+    package var rootToplevel: Toplevel? {
+        var p = self
+        for _ in 0..<16 {
+            guard let parent = p.popup.pointee.parent else { return nil }
+            if let t = compositor.toplevels.first(where: { $0.surface == parent }) { return t }
+            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            p = up
+        }
+        return nil
+    }
+
+    /// Keep the popup on the display its window is on.
+    private func unconstrain() {
+        guard let o = originOfRoot else { return }
+        let d = compositor.layout.display(for: Rect(x: o.x, y: o.y, width: 1, height: 1))
+            ?? DisplayBox(name: "", x: 0, y: 0, width: 0, height: 0)
+        // In the parent's window-geometry coordinates.
+        guard let f = parentFrame else { return }
+        var box = wlr_box(x: d.x &- (f.x &+ f.gx), y: d.y &- (f.y &+ f.gy), width: d.width, height: d.height)
+        wlr_xdg_popup_unconstrain_from_box(popup, &box)
+    }
+
+    private var originOfRoot: (x: Int32, y: Int32)? {
+        guard let t = rootToplevel else { return nil }
+        return (t.x, t.y)
+    }
+}
