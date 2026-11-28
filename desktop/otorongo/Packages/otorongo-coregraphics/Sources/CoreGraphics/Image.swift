@@ -277,7 +277,4 @@ extension CGImage {
 }
 
 /// Rec. 709 luma of 8-bit sRGB-encoded components.
-func luma(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> UInt8 {
-    let y: Int = Int(r) * 2126 + Int(g) * 7152 + Int(b) * 722
-    return UInt8(min(255, (y + 5000) / 10000))
-}
+func luma(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> UInt8 { ColorMath.luma8(r, g, b) }

@@ -54,9 +54,7 @@ public final class CGColorSpace: @unchecked Sendable {
         }
     }
 
-    static func encode(_ l: CGFloat) -> CGFloat {
-        l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055
-    }
+    static func encode(_ l: CGFloat) -> CGFloat { CGFloat(ColorMath.srgbEncode(Double(l))) }
 }
 
 public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { CGColorSpace.deviceRGB }
@@ -105,8 +103,8 @@ public final class CGColor: @unchecked Sendable, Equatable {
             && l.colorSpace?.name == r.colorSpace?.name
     }
 
-    /// sRGB-encoded r, g, b, a (unpremultiplied), for the backend.
-    var srgba: (r: Double, g: Double, b: Double, a: Double) {
+    /// sRGB-encoded r, g, b, a (unpremultiplied), whatever the colour's space.
+    @_spi(Otorongo) public var srgba: (r: Double, g: Double, b: Double, a: Double) {
         guard let s = colorSpace, let c = components, c.count == s.numberOfComponents + 1 else { return (0, 0, 0, 1) }
         let a = Double(min(max(c.last!, 0), 1))
         if s.model == .rgb {

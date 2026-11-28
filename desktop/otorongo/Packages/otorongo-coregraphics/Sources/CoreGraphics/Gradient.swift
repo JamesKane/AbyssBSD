@@ -40,7 +40,7 @@ public final class CGGradient: @unchecked Sendable {
             (l, Double(c[0]), Double(c[1]), Double(c[2]), Double(c[3]))
         }
         guard linearSpace, sorted.count > 1 else { return sorted.map { tuple($0.0, $0.1) } }
-        func decode(_ s: CGFloat) -> CGFloat { s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4) }
+        func decode(_ s: CGFloat) -> CGFloat { CGFloat(ColorMath.srgbDecode(Double(s))) }
         var out: [(Double, Double, Double, Double, Double)] = []
         for i in 0..<(sorted.count - 1) {
             let (l0, c0) = sorted[i], (l1, c1) = sorted[i + 1]
