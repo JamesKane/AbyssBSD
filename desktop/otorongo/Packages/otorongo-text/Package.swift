@@ -4,12 +4,30 @@ import PackageDescription
 
 let package = Package(
     name: "otorongo-text",
-    products: [.library(name: "OtoText", targets: ["OtoText"])],
+    products: [
+        .library(name: "OtoText", targets: ["OtoText"]),
+        .library(name: "OtoTextModel", targets: ["OtoTextModel"]),
+    ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
     ],
     targets: [
-        .target(name: "OtoText", dependencies: [.product(name: "CoreGraphics", package: "otorongo-coregraphics")]),
-        .testTarget(name: "OtoTextTests", dependencies: ["OtoText"]),
+        // Headers and link flags for the C shim; never imported by Swift.
+        .systemLibrary(name: "CFreeType2", pkgConfig: "freetype2"),
+        .systemLibrary(name: "CHarfBuzz", pkgConfig: "harfbuzz"),
+        .systemLibrary(name: "CFontconfig", pkgConfig: "fontconfig"),
+        .systemLibrary(name: "CCairoFT", pkgConfig: "cairo-ft"),
+        .target(name: "COtoText", dependencies: ["CFreeType2", "CHarfBuzz", "CFontconfig", "CCairoFT"],
+                linkerSettings: [.linkedLibrary("freetype"), .linkedLibrary("harfbuzz"),
+                                 .linkedLibrary("fontconfig"), .linkedLibrary("cairo")]),
+        .target(name: "OtoText", dependencies: [
+            "COtoText",
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ]),
+        // The editing model: pure, no fonts (imported from ADE's textmodel).
+        .target(name: "OtoTextModel"),
+        .testTarget(name: "OtoTextTests", dependencies: ["OtoText"], resources: [.copy("Fonts")],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "OtoTextModelTests", dependencies: ["OtoTextModel"]),
     ]
 )

@@ -70,92 +70,105 @@ appears.
 
 ## 4. The catalogue, mapped to Otorongo
 
-IDs are the gallery's section slugs with the image number.
-Paths are relative to `https://guidebookgallery.org/` (confirm the absolute
-image URLs when the fetch script is written).
+**Confirmed 2026-11-27** (P1.15) against the gallery page. Image URLs are
+`https://guidebookgallery.org/` + the path shown. A multi-view entry's view N
+is the same path with its last number replaced by N
+(`…/macosx102-1-1.png`, `…-1-2.png`, …). `tools/fetch-references.sh` lists
+every file, and [`refcheck/references.tsv`](../refcheck/references.tsv)
+records each one's URL, SHA-256, byte size, real dimensions and fetch date.
+There are **97 images**, all fetched and all PNG. Every one is 1× Aqua Blue;
+there is no Graphite in the set. First survey notes and measurements are in
+[`refcheck/SURVEY-NOTES.md`](../refcheck/SURVEY-NOTES.md).
+
+IDs are the gallery's section slugs with the view number.
 
 ### 4.1 Startup, login, logout
 
-| Ref ID | Gallery caption | Image | Otorongo screen |
+| Ref ID (views, real size) | Gallery caption | Image path | Otorongo screen |
 |---|---|---|---|
-| `splash-1` | Welcome splash (gray Apple logo, the first Mac OS without the Happy Mac) | `pics/gui/startupshutdown/splash/macosx102-1-1.png` (1024×768) | boot splash (Otorongo's own mark, same layout and spinner) |
-| `splash-2` | Welcome splash, 17 views (the progress sequence) | `…/splash/macosx102-2-1.png` (1024×768) | "Starting Otorongo" progress panel |
-| `login-1` | Login screen, 3 views | `pics/gui/startupshutdown/login/macosx102-1-1.png` (1024×768) | `loginwindow` greeter (list and name/password variants) |
+| `splash1-1` 1024×768, `splash1-2` 1024×768 | Welcome splash (gray Apple logo, the first Mac OS without the Happy Mac) | `pics/gui/startupshutdown/splash/macosx102-1-1.png` | boot splash (Otorongo's own mark, same layout and spinner) |
+| `splash2-1…17`, all 1024×768 | Welcome splash, the 17-frame progress sequence | `pics/gui/startupshutdown/splash/macosx102-2-1.png` | "Starting Otorongo" progress panel |
+| `login-1` 1024×768, `login-2` 1024×768, `login-3` 1024×768 | Login screen | `pics/gui/startupshutdown/login/macosx102-1-1.png` | `loginwindow` greeter (list and name/password variants) |
 | — | Wrong password: "shakes the login window" (no image) | — | `loginwindow` failure animation |
-| `logout` | Logout screen | `pics/gui/startupshutdown/logout/macosx102.png` | Log Out confirmation |
-| `shutdownwindow-1`, `-2` | Shutdown window | `pics/gui/startupshutdown/shutdownwindow/macosx102-{1,2}-1.png` | Restart / Shut Down dialogs |
-| `shuttingdown` | Shutting down | `pics/gui/startupshutdown/shuttingdown/macosx102.png` | shutdown screen |
+| `logout` 445×174 | Logout screen | `pics/gui/startupshutdown/logout/macosx102.png` | Log Out confirmation |
+| `shutdownwindow-1` 483×178, `shutdownwindow-2` 483×178 | Shutdown window (two separate images, not views) | `pics/gui/startupshutdown/shutdownwindow/macosx102-1-1.png`, `…/macosx102-2-1.png` | Restart / Shut Down dialogs; **the default-button reference** |
+| `shuttingdown` 1024×768 | Shutting down | `pics/gui/startupshutdown/shuttingdown/macosx102.png` | shutdown screen |
 
 ### 4.2 Desktop, Dock, Finder
 
-| Ref ID | Gallery caption | Image | Otorongo screen |
+| Ref ID (views, real size) | Gallery caption | Image path | Otorongo screen |
 |---|---|---|---|
-| `firstrun` / `empty` | First run / Empty desktop (no Quartz Extreme) | `pics/gui/desktop/empty/macosx102.png` | default desktop: wallpaper, menu bar, Dock, hard-disk icon |
-| `full` | Desktop with applications | `pics/gui/desktop/full/macosx102.png` | a full session; window layering, shadows, active vs inactive chrome |
-| `applicationmanager-1`, `-2` | Dock (874×75; 1000×59 with more apps) | `pics/gui/system/managers/applicationmanager/macosx102-1-1.png` | Dock: icons, running triangles, separator, scaling as it fills |
-| `filemanager-1…7` | Finder, 7 views (643×451) | `pics/gui/system/managers/filemanager/macosx102-1-1.png` | Finder windows: icon, list and column views, toolbar, status bar, spatial window |
-| `trashcan` | Trash | `pics/gui/system/features/trashcan/macosx102.png` | Trash window and Dock icon states |
-| `search-1`, `-2` | Find; Search Results | `pics/gui/system/features/search/macosx102-{1,2}-1.png` | Finder Find window and results (and the starting point for Spotlight's look) |
-| `aboutgui` | About This Mac | `pics/gui/interface/dialogs/aboutgui/macosx102.png` | About This Computer |
-| `tasks-1`, `-2` | Process Listing (552×457, 552×649) | `pics/gui/system/managers/tasks/macosx102-1-1.png` | Activity Monitor (the Jaguar-era Process Viewer layout) |
+| `empty` 1024×768 (also the gallery's `firstrun`: the same file) | First run / Empty desktop (no Quartz Extreme) | `pics/gui/desktop/empty/macosx102.png` | default desktop: wallpaper, menu bar, Dock, hard-disk icon |
+| `full` 1024×768 | Desktop with applications | `pics/gui/desktop/full/macosx102.png` | a full session: window layering, shadows, translucent inactive title bars, **the only open menu in the set**. (Its Address Book window is brushed metal, the excluded style.) |
+| `applicationmanager-1` 874×75, `applicationmanager-2` 1000×59 | Dock | `pics/gui/system/managers/applicationmanager/macosx102-1-1.png` | Dock: icons, running triangles, separator, scaling as it fills |
+| `filemanager-1…7`, all 643×451 | Finder | `pics/gui/system/managers/filemanager/macosx102-1-1.png` | Finder windows: icon, list and column views, toolbar, status bar, spatial window |
+| `trashcan` 643×451 | Trash | `pics/gui/system/features/trashcan/macosx102.png` | Trash window and Dock icon states |
+| `search-1` 528×264, `search-2` 643×451 | Find; Search Results (two images) | `pics/gui/system/features/search/macosx102-1-1.png`, `…-2-1.png` | Finder Find window and results (and the starting point for Spotlight's look) |
+| `aboutgui` 315×360 | About This Mac | `pics/gui/interface/dialogs/aboutgui/macosx102.png` | About This Computer |
+| `tasks-1` 552×457, `tasks-2` 552×649, `tasks-3` 552×649 | Process Listing (**3 views**, not 2) | `pics/gui/system/managers/tasks/macosx102-1-1.png` | Activity Monitor (the Jaguar-era Process Viewer layout) |
 
 ### 4.3 System Preferences
 
-| Ref ID | Pane | Image | Otorongo pane |
+| Ref ID (views, real size) | Pane | Image path | Otorongo pane |
 |---|---|---|---|
-| `menu-1`, `-2` | Show All (623×496, 623×404) | `pics/gui/settings/menu/macosx102-1-1.png` | System Preferences main window |
-| `appearance-1` | General | `pics/gui/settings/appearance/macosx102-1-1.png` | General (Blue/Graphite, highlight colour, scroll arrows) |
-| `appearance-2` | Desktop | `…/appearance/macosx102-2-1.png` | Desktop |
-| `display-1` | Displays (623×434) | `pics/gui/settings/display/macosx102-1-1.png` | Displays |
-| `screensaver-1…3` | Screen Effects (623×450) | `pics/gui/settings/screensaver/macosx102-1-1.png` | Screen Effects |
-| `keyboard-1` | Keyboard (623×568) | `pics/gui/settings/keyboard/macosx102-1-1.png` | Keyboard |
-| `mouse` | Mouse | `pics/gui/settings/mouse/macosx102.png` | Mouse |
-| `timedate-1…4` | Date & Time (623×530) | `pics/gui/settings/timedate/macosx102-1-1.png` | Date & Time |
-| `international-1…5` | International (623×550) | `pics/gui/settings/international/macosx102-1-1.png` | International |
-| `accessibility-1…4` | Universal Access (623×609) | `pics/gui/settings/accessibility/macosx102-1-1.png` | Universal Access |
-| `power-1` | Energy Saver (623×460) | `pics/gui/settings/power/macosx102-1-1.png` | Energy Saver |
+| `menu-1` 623×496, `menu-2` 623×404 | Show All | `pics/gui/settings/menu/macosx102-1-1.png` | System Preferences main window |
+| `appearance-1` 623×504 | General | `pics/gui/settings/appearance/macosx102-1-1.png` | General (Blue/Graphite, highlight colour, scroll arrows) |
+| `appearance-2` 623×451 | Desktop (a separate image, not a view) | `pics/gui/settings/appearance/macosx102-2-1.png` | Desktop |
+| `display-1` 623×434, `display-2` 623×434 | Displays | `pics/gui/settings/display/macosx102-1-1.png` | Displays |
+| `screensaver-1` 623×450, `screensaver-2` 623×450, `screensaver-3` 623×450 | Screen Effects | `pics/gui/settings/screensaver/macosx102-1-1.png` | Screen Effects |
+| `keyboard-1` 623×568, `keyboard-2` 623×568 | Keyboard | `pics/gui/settings/keyboard/macosx102-1-1.png` | Keyboard |
+| `mouse` 623×325 | Mouse | `pics/gui/settings/mouse/macosx102.png` | Mouse |
+| `timedate-1…4`, all 623×530 | Date & Time | `pics/gui/settings/timedate/macosx102-1-1.png` | Date & Time |
+| `international-1…5`, all 623×550 | International | `pics/gui/settings/international/macosx102-1-1.png` | International |
+| `accessibility-1…4`, all 623×609 | Universal Access | `pics/gui/settings/accessibility/macosx102-1-1.png` | Universal Access |
+| `power-1` 623×460, `power-2` 623×460 | Energy Saver | `pics/gui/settings/power/macosx102-1-1.png` | Energy Saver |
 
 ### 4.4 Dialogs and panels
 
-| Ref ID | Gallery caption | Image | Otorongo |
+| Ref ID (views, real size) | Gallery caption | Image path | Otorongo |
 |---|---|---|---|
-| `openfile` | Open | `pics/gui/interface/dialogs/openfile/macosx102.png` | `NSOpenPanel` (and the portal file chooser foreign apps get) |
-| `font-1`, `-2` | Font selection (312×232) | `pics/gui/interface/dialogs/font/macosx102-1-1.png` | `NSFontPanel` |
-| `aboutapplication` | About application | `pics/gui/interface/dialogs/aboutapplication/macosx102.png` | standard About panel (`orderFrontStandardAboutPanel`) |
-| `volume` | Volume level | `pics/gui/applications/multimedia/volume/macosx102.png` | volume feedback overlay and the volume menu extra |
-| `help` | Mac Help | `pics/gui/system/features/help/macosx102.png` | Help Viewer |
+| `openfile` 478×396 | Open | `pics/gui/interface/dialogs/openfile/macosx102.png` | `NSOpenPanel` (and the portal file chooser foreign apps get) |
+| `font-1` 312×232, `font-2` 312×232 | Font selection (a utility window) | `pics/gui/interface/dialogs/font/macosx102-1-1.png` | `NSFontPanel` |
+| `aboutapplication` 312×312 | About application | `pics/gui/interface/dialogs/aboutapplication/macosx102.png` | standard About panel (`orderFrontStandardAboutPanel`) |
+| `volume` 175×176 | Volume level | `pics/gui/applications/multimedia/volume/macosx102.png` | volume feedback overlay and the volume menu extra |
+| `help` 623×524 | Mac Help | `pics/gui/system/features/help/macosx102.png` | Help Viewer |
 
 ### 4.5 Applications
 
-| Ref ID | App | Image | Otorongo app |
+| Ref ID (views, real size) | App | Image path | Otorongo app |
 |---|---|---|---|
-| `texteditor` | TextEdit | `pics/gui/applications/office/texteditor/macosx102.png` | TextEdit |
-| `commandprompt` | Terminal | `pics/gui/system/utilities/commandprompt/macosx102.png` | Terminal |
-| `calculator-1…3` | Calculator (basic, advanced, paper tape) | `pics/gui/applications/office/calculator/macosx102-1-1.png` | Calculator (a good early AppKit test app) |
-| `clock-1`, `-2` | Clock (Dock and floating) | `pics/gui/applications/office/clock/macosx102-1-1.png` | menu-bar clock / Dock clock |
-| `addressbook-1`, `-2` | Address Book | `pics/gui/applications/office/addressbook/macosx102-1-1.png` | reference for three-column browser layouts |
-| `mail-1`, `-2` | Mail | `pics/gui/applications/internet/mail/macosx102-1-1.png` | reference for drawers, toolbar and table styling |
-| `mediaplayer` | QuickTime Player | `pics/gui/applications/multimedia/mediaplayer/macosx102.png` | Preview/media player chrome (note: QuickTime Player is **brushed metal**, which is the excluded style; use it only for layout) |
-| `keyboardmap` | Key Caps | `pics/gui/applications/accessibility/keyboardmap/macosx102.png` | Key Caps-style keyboard viewer |
-| `browser` | Internet Explorer 5.2 | `pics/gui/applications/internet/browser/macosx102.png` | how a third-party app in Aqua looked: the target for foreign-app styling |
+| `texteditor` 503×496 | TextEdit | `pics/gui/applications/office/texteditor/macosx102.png` | TextEdit |
+| `commandprompt` 531×388 | Terminal | `pics/gui/system/utilities/commandprompt/macosx102.png` | Terminal |
+| `calculator-1` 210×274, `calculator-2` 374×274, `calculator-3` 534×274 | Calculator (basic, advanced, paper tape) | `pics/gui/applications/office/calculator/macosx102-1-1.png` | Calculator (a good early AppKit test app) |
+| `clock-1` 126×126, `clock-2` 122×123 | Clock (Dock and floating) | `pics/gui/applications/office/clock/macosx102-1-1.png` | menu-bar clock / Dock clock |
+| `addressbook-1` 570×299, `addressbook-2` 310×299 | Address Book | `pics/gui/applications/office/addressbook/macosx102-1-1.png` | three-column browser **layout only**: 10.2's Address Book is brushed metal (see `full`) |
+| `mail-1` 838×539, `mail-2` 638×539 | Mail | `pics/gui/applications/internet/mail/macosx102-1-1.png` | reference for drawers, toolbar and table styling |
+| `mediaplayer` 425×423 | QuickTime Player | `pics/gui/applications/multimedia/mediaplayer/macosx102.png` | Preview/media player chrome (QuickTime Player is **brushed metal**, the excluded style; use it only for layout) |
+| `keyboardmap` 448×236 | Key Caps | `pics/gui/applications/accessibility/keyboardmap/macosx102.png` | Key Caps-style keyboard viewer |
+| `browser` 860×670 | Internet Explorer 5.2 | `pics/gui/applications/internet/browser/macosx102.png` | how a third-party app in Aqua looked: the target for foreign-app styling |
 
 ### 4.6 Installer: not Otorongo's
 
 Otorongo is installed as packages on FreeBSD and ships no installer. An
 installer belongs to the AbyssBSD distribution. The gallery's installer
-shots (`welcome`, `licence-1…3`, `copying-1…6`, `complete`) are therefore
-not screens Otorongo verifies.
+shots are therefore not screens Otorongo verifies, and only `copying-*` is
+fetched: `welcome`, `licence-1…3` and `complete` are not.
 
-One exception: `copying-1…6` holds the gallery's only views of the
-determinate and barber-pole **progress bar**. They are used as crops of that
-control only.
+One exception: `copying-1…6` (all 800×600, emulator-rendered,
+`pics/gui/installation/copying/macosx102-1-1.png`) holds the gallery's only
+views of the determinate **progress bar** (empty in `copying-1`, partly
+filled in the others). They are used as crops of that control only. **No
+barber pole appears in any view**, so the indeterminate progress bar needs a
+second source (§5).
 
 ## 5. Screens with no gallery reference
 
-The gallery has no images of these: menus open (pull-downs, the Apple menu,
-contextual menus), sheets, drawers in isolation, alerts, the colour panel,
-the Dock's click-and-hold menu, minimise (genie), ⌘-Tab, Force Quit,
+The gallery has no images of these: sheets, the colour panel, the
+indeterminate (barber-pole) progress bar, the Apple menu and contextual
+menus, the Dock's click-and-hold menu, minimise (genie), ⌘-Tab, Force Quit,
 toolbars in customisation mode, and the later features (Exposé, Spotlight).
+It has only one open menu (the application menu in `full`), one drawer
+(`mail-1`), and alert-style dialogs only in `logout` and `shutdownwindow-*`.
 
 For each one, in this order:
 

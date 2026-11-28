@@ -1,0 +1,4 @@
+module CCairoFT [system] {
+    header "shim.h"
+    export *
+}

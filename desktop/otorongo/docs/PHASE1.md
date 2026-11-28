@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **In progress.** P1.0–P1.7 done (2026-11-27).
+- Status: **In progress.** P1.0–P1.9 and P1.15 done (2026-11-27).
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -340,6 +340,24 @@ Apple module name will need the same.
   Add UAX #9/#14 stubs that fail loudly (no silent stubs). The real ones come
   in Phase 5.
 
+**P1.8 done 2026-11-27.** `OtoText` (`@_spi(Otorongo)`) plus the
+`COtoText` C shim, which exposes opaque handles only. ADE's ctext was
+reshaped from a global face chain into objects:
+- `Font` (from a file, or `matching(family:weight:italic:exactFamily:)` via
+  fontconfig, where a substitute never counts as the family asked for);
+- `Font.Metrics`, with x-height and cap height measured from the `x` and `H`
+  outlines when the font's OS/2 table is older than version 2 (DejaVu's is);
+- `Shaper.shape(_:size:fonts:)`, which itemizes by coverage, keeps
+  combining marks with their base, reports missing scalars, and caches runs;
+- `CGContext.draw(_:at:rendering:)`, which draws through CoreGraphics'
+  full pipeline via its `_withBackend` SPI.
+
+Two FreeType faces per font, unhinted fractional advances, grayscale
+antialiasing and no hinting are the defaults until P1.18 says otherwise.
+Right-to-left text is reported once and laid out left to right. Tests use a
+vendored DejaVu Sans (licence beside it), because the hosts' installed fonts
+differ. 11 tests run in milliseconds.
+
 ### P1.9 Text-editing model
 
 - Import `textmodel` (`TextModel.swift`, `TextLayout.swift`,
@@ -347,6 +365,15 @@ Apple module name will need the same.
 - **Fix the CRLF bug** (lines split on `\r\n`, `\r` and `\n`, as bytes) and
   **Find Previous at the end of the text** (BACKLOG list).
 - Imported tests: `TextModelTests`, plus a regression test for each fix.
+- **Done 2026-11-27.** `OtoTextModel` (`TextModel.swift`, `TextLayout.swift`)
+  with ADE's tests and the cross-language corpus (copied from ADE's
+  `abyss/tests/wire/text`). ADE's `split` already treated CRLF, lone CR and
+  LF as line ends; that bug lived in other modules, and a regression test now
+  pins it here. Find Previous now wraps at both ends. The corpus's
+  `find-backward-end.txt` had recorded Swift's wrong answer ("found none");
+  it is replaced by the Rust port's corrected one, which Swift now matches.
+  `gen-graphemes.py` (Rust tables) is not needed. 10 XCTest cases run in
+  0.1 s.
 
 ### P1.10 System font choice
 
@@ -436,6 +463,13 @@ or something wrong:
 - It confirms each image URL (REFERENCE-SCREENS notes that the absolute
   URLs were inferred) and records each image's real dimensions.
 - It never writes inside the repo. `.gitignore` already covers stray copies.
+- **Done 2026-11-27.** It fetched 97 images, with none missing. All are 1×
+  Aqua Blue and lossless, with no Graphite. The metadata is in
+  `refcheck/references.tsv`, and REFERENCE-SCREENS §4 has the confirmed
+  paths and sizes. `tools/survey/refpx.py` is a dependency-free pixel probe.
+  `refcheck/SURVEY-NOTES.md` has the first measurements, the crop
+  rectangles and per-reference notes (the groundwork for P1.18). No gallery
+  image shows a barber-pole progress bar.
 
 ### P1.16 `otorongo-refcheck` (in `otorongo-devtools`)
 
