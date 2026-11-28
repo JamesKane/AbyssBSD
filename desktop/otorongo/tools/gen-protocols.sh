@@ -61,3 +61,18 @@ for xml in "$ROOT"/Protocols/clients/*.xml; do
     wayland-scanner private-code "$xml" "$COUT/$name-protocol.c"
     echo "gen-protocols: $name (client)"
 done
+
+# AppKit's Wayland client (WaylandClient, PHASE3 P3.1): client code for the
+# upstream protocols it speaks, from Protocols/upstream, plus
+# Protocols/appkit (copied from wayland-protocols 1.50; MIT), which only
+# AppKit's client uses.
+AOUT=$ROOT/Packages/otorongo-appkit/Sources/CWaylandProtocols
+mkdir -p "$AOUT/include"
+for xml in "$ROOT"/Protocols/upstream/xdg-shell.xml "$ROOT"/Protocols/upstream/xdg-decoration-unstable-v1.xml \
+           "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/appkit/*.xml; do
+    [ -f "$xml" ] || continue
+    name=$(basename "$xml" .xml)
+    wayland-scanner client-header "$xml" "$AOUT/include/$name-client-protocol.h"
+    wayland-scanner private-code "$xml" "$AOUT/$name-protocol.c"
+    echo "gen-protocols: $name (AppKit client)"
+done

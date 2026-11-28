@@ -34,10 +34,18 @@ let package = Package(
         // libwayland-client through pkg-config.
         .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
         // ADE's `surface`, adapted (P3.1). Internal: AppKit is its only user.
+        // Generated client code for the protocols WaylandClient speaks
+        // (tools/gen-protocols.sh), and the shm helper.
+        .target(name: "CWaylandProtocols", dependencies: ["CWaylandClient"]),
+        // xkbcommon through pkg-config: keycodes to keysyms and text.
+        .systemLibrary(name: "CXkb", pkgConfig: "xkbcommon"),
         .target(name: "WaylandClient", dependencies: [
-            "CWaylandClient",
+            "CWaylandClient", "CWaylandProtocols", "CXkb",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ]),
+        // The run-loop proof (P3.1): one Foundation main run loop serving
+        // Wayland, a socket and a timer. Run by WaylandClientTests.
+        .executableTarget(name: "wc-runloop-probe", dependencies: ["WaylandClient", "CWaylandProtocols"]),
         .target(name: "AppKit", dependencies: [
             "OtoRuntime", "WaylandClient",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -47,7 +55,7 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
         ], swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
         .testTarget(name: "OtoRuntimeTests", dependencies: ["OtoRuntime"]),
-        .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient"]),
+        .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient", "CWaylandClient", "CWaylandProtocols", "CXkb"]),
         .testTarget(name: "AppKitTests", dependencies: ["AppKit"],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]

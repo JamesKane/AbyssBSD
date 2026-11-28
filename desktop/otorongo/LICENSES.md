@@ -15,6 +15,7 @@ Every dependency is listed here **before** it is added.
 | libxkbcommon | MIT | `otorongo-windowserver`; later AppKit | dynamic link |
 | libwayland, wayland-protocols | MIT | `otorongo-windowserver`; later AppKit | dynamic link; protocol XML copied into `Protocols/upstream` (xdg-shell, xdg-decoration, xdg-activation, ext-session-lock, ext-foreign-toplevel-list, idle-inhibit, pointer-constraints, relative-pointer, text-input v3; 1.50) for the in-process test client |
 | wlroots 0.20 | MIT | `otorongo-windowserver` | dynamic link |
+| AppKit's client protocol XML: fractional-scale-v1, viewporter, cursor-shape-v1, tablet-v2 (wayland-protocols 1.50; tablet-v2 because cursor-shape names its tool), plus xdg-shell, xdg-decoration and xdg-activation from `Protocols/upstream` | MIT (each file's header) | `otorongo-appkit` (`WaylandClient`, generated into `CWaylandProtocols`) | source, `Protocols/appkit`, headers kept |
 | wlr-protocols XML (layer shell, output management, screencopy, foreign toplevel) | MIT / HPND (each file's header) | `otorongo-windowserver` | source, `Protocols/wlr`, headers kept |
 | Test-client protocol XML: xdg-shell, presentation-time, xdg-decoration, ext-session-lock (wayland-protocols 1.50); wlr virtual pointer and virtual keyboard (from wlroots' tree) | MIT (each file's header) | `otorongo-windowserver` test clients (`oto-*`) | source, `Protocols/clients`, headers kept |
 | libinput, libseat (seatd), libdrm, Mesa | MIT | `otorongo-windowserver`, through wlroots | dynamic link (wlroots's dependencies) |

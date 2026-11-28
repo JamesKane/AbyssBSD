@@ -199,6 +199,86 @@ the WindowServer as a process, as `loginwindow` does.
 - Tests (each under a second) run against the WindowServer started
   headless by the integration package, and pure ones (keymap, repeat
   timing, configure state) in-process.
+- **Done 2026-11-28** (Linux; FreeBSD with the merge).
+
+  **Run-loop findings** (`wc-runloop-probe`, run by the live tests):
+  - One Foundation main run loop serves the Wayland connection (a
+    `DispatchSource` read source on `.main`), another socket and timers
+    together; a timer-driven redraw is committed and shown.
+  - **A request made outside an event handler is not sent by anything
+    unless it is flushed.** A raw `wl_display_sync` from a timer, with no
+    flush, was answered 4 ms later with the hook below and **never** without
+    it (0.7 s run).
+  - **swift-corelibs-foundation has `CFRunLoopObserver`**
+    (`CFRunLoopObserverCreateWithHandler`, activity `.beforeWaiting`,
+    common modes): that is the hook. Before each sleep `Display` dispatches
+    queued events (a nested round trip can leave some without making the
+    descriptor readable again) and flushes. `WaylandClient`'s own requests
+    also flush themselves, so nothing depends on the hook alone.
+  - **`Timer(timeInterval:repeats:block:)` fires at once on this
+    Foundation**, ignoring the interval (Linux, Swift 6.3.1; FreeBSD not yet
+    checked). `Timer.scheduledTimer(withTimeInterval:…)` and
+    `Timer(fire:interval:repeats:block:)` honour it. AppKit's own timers
+    (caret blink, the default button's pulse, key repeat) must not use the
+    first; key repeat here is a `DispatchSourceTimer`.
+
+  **What was imported and changed** (from ADE `surface` at `381a0bc4`):
+  - `Display` (connection, globals capped by `versionCaps`, input routing by
+    surface, key repeat), `Window` (now `Surface` + `Toplevel.swift`),
+    `Popup`, `Keyboard`, `Clipboard` (text; drag and drop refused until
+    Phase 5), `Activation`.
+  - **The per-frame listener leak is gone:** listener structs are shared
+    per type (`Listeners`), the object travelling as `data`; a test draws 20
+    frames and checks no listener was allocated.
+  - **Every window and popup rescales** on output changes. Scale is
+    fractional (`wp_fractional_scale_v1` + `wp_viewporter`, pixels rounded
+    half up) when offered, else `preferred_buffer_scale` (wl_compositor v6),
+    else the outputs' maximum.
+  - **A release now retries a waiting redraw:** with both buffers busy and
+    no frame in flight, ADE's redraw waited for a frame callback that never
+    came.
+  - The configure sequence is `ConfigureState`, key repeat
+    `RepeatSchedule`, and the scale arithmetic `SurfaceScale`: pure, tested
+    values.
+  - New: `xdg_decoration` asking for client-side frames, window geometry
+    set to the whole surface, `cursor_shape` (`Display.setCursor`),
+    `KeyEvent.unmodifiedText` and `isRepeat` for `NSEvent`.
+  - Client protocol code is generated into `CWaylandProtocols` from
+    `Protocols/upstream` and the new `Protocols/appkit` (fractional scale,
+    viewporter, cursor shape and tablet v2, which cursor shape names).
+  - Dropped: the menu bar's focus, layer shell, foreign toplevels,
+    screencopy, output management, session lock, idle notification, jails,
+    islands.
+
+  **The API NSWindow attaches to** (AppKit-agnostic): `Display(socket:)`,
+  `attachToMainRunLoop()`, `pump(timeoutMs:)` for tests, `keyWindow`,
+  `setCursor(_:)`, `clipboard`, `onDisconnect`; `Window(display:title:
+  appID:width:height:delegate:)` with `WindowDelegate` (render into a
+  premultiplied BGRA `PixelBuffer`, pointer enter/leave/move/button/axis,
+  `KeyEvent` with repeats, keyboard focus, `windowDidRenderFrame`,
+  `windowShouldClose`, `windowDidConfigure(change:)`,
+  `windowScaleChanged`), `setNeedsDisplay`, `setTitle`, `setSize`,
+  min/max size, `beginMove`, `beginResize(.bottomRight)`, `setMaximized`,
+  `minimize`, `activate`, `close`, `openPopup(anchor:…)`; `Popup` with
+  `PopupDelegate`, `openSubmenu`, `close`.
+
+  **Tests:** 25, in 0.22 s on Linux: keymap, repeat, configure and scale
+  (pure), and against a headless WindowServer run as a process (skipped,
+  visibly, when it isn't built; `tools/dev` now builds the WindowServer
+  before AppKit): the run-loop probe, a window configured and shown, frame
+  pacing with no per-frame allocation, close and reopen, a popup shown or
+  dismissed and torn down, losing the compositor.
+
+  **Found in the WindowServer (not fixed here):** it answers `server_side`
+  to every `xdg_decoration` request, so an AppKit window gets the server's
+  frame as well as its own. The WindowServer must honour `client_side`
+  (recorded as a known issue in `LiveTests`).
+
+  **Deferred:** clipboard tests (setting the selection needs a real input
+  serial: comes with virtual input in the integration package), keyboard
+  and pointer routing tests against the compositor (same), drag and drop
+  (Phase 5), text-input v3 (Phase 5), presentation feedback (not needed
+  yet: frame callbacks pace drawing).
 
 ## 7. Workstream B: `AppKit` core
 
