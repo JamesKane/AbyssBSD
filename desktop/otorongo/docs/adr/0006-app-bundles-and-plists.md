@@ -25,3 +25,11 @@ personality's Mach-O bundles carry `Info.plist` by definition.
 
 - `lsd` indexes native, synthesized and (later) Mach-O bundles uniformly.
 - A plist parser (XML and binary) is on the trusted path and is fuzzed.
+
+## Amendment after spike A (2026-11-27)
+
+Stock `UserDefaults` stores a domain at `$XDG_CONFIG_HOME/<domain>.plist`
+(`~/.config/…`), and it sees external edits after `synchronize()`.
+Otorongo keeps that location and changes no Foundation code. The Finder
+and `defaults(1)` present that folder as `~/Library/Preferences`. A domain is
+still one plist named after its identifier.

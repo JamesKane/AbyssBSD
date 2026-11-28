@@ -12,3 +12,4 @@ acceptance or a spike's evidence.
 | [0004](0004-standard-protocols-first.md) | Standard Wayland protocols first; Otorongo protocols optional | Proposed |
 | [0005](0005-no-bus-ports-shaped-ipc.md) | No message bus; port-shaped IPC through a bootstrap registry | Proposed |
 | [0006](0006-app-bundles-and-plists.md) | Real `.app` bundles with `Info.plist`; plist preferences | Proposed |
+| [0007](0007-multiple-packages.md) | Several packages; the kits are separate, ABI-stable packages | Proposed |

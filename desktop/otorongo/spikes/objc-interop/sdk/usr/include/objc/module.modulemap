@@ -1,0 +1,5 @@
+module ObjectiveC [system] [extern_c] {
+  header "objc.h"
+  header "NSObject.h"
+  export *
+}

@@ -118,21 +118,80 @@ The Finder shows a Mac-like root ("Macintosh HD"-style volume view, with
 (`/home` appears as Users). Nothing is moved or bind-mounted
 ([WINDOWSERVER-AND-SHELL §7.3](design/WINDOWSERVER-AND-SHELL.md)).
 
-## 6. Build and repository shape
+## 6. Packages, build and repository shape
 
-- One SwiftPM package at first (`Package.swift` at the root), with
-  `--build-system native` pinned (Swift Build does not recognise the FreeBSD
-  ports toolchain layout).
-- `Sources/` per module; `Apps/` per app; `Services/` per daemon;
-  `Protocols/` (XML); `Themes/`; `Fonts/`; `Tests/` (XCTest. Swift-testing
-  macros are missing from the FreeBSD toolchain).
-- Golden-image tests for every Aqua control and window state, and
-  pixel-diffed on both Linux and FreeBSD, following ADE.
+Otorongo is **several SwiftPM packages, not one**
+([ADR-0007](adr/0007-multiple-packages.md)). The kits (the Mac OS X
+libraries) are packages of their own, so that:
+
+- third-party apps depend only on the kits they use;
+- FreeBSD ports ship each kit as its own package;
+- the personality can rebuild exactly the kits as Mach-O, without the shell.
+
+### 6.1 The packages
+
+| Package | Products (modules) | Depends on | Kind |
+|---|---|---|---|
+| `otorongo-platform` | `OtoPlatform` (C shims, `Spawn`, kqueue/fd helpers) | none | internal library |
+| `otorongo-ipc` | `OtoIPC` (port-shaped framing, `ServiceConnection`, IDL + generated clients for `bootstrapd`, `pbs`, `notifyd`, `lsd`, menus) | platform | library used by kits and services |
+| `otorongo-coregraphics` | **`CoreGraphics`** | platform | **kit** |
+| `otorongo-text` | `OtoText` (shaping/layout engine); later **`CoreText`** | CoreGraphics | **kit** (engine internal) |
+| `otorongo-appearance` | `Appearance` (draw-list interpreter, compiled Aqua parts) + `aqua-theme` resources | CoreGraphics, text | library used by AppKit *and* the WindowServer |
+| `otorongo-appkit` | **`AppKit`** (+ internal `WaylandClient`, the `@Responder` macro) | all of the above, swift-syntax (macros only) | **kit** |
+| `otorongo-quartzcore` | **`QuartzCore`** (display link; later layers) | appkit's `WaylandClient` seam | **kit**, later |
+| `otorongo-windowserver` | `WindowServer` executable | platform, ipc, appearance, wlroots | system |
+| `otorongo-services` | `bootstrapd`, `pbs`, `notifyd`, `lsd`, `dbus-bridge`, `settings-helper` | platform, ipc | system |
+| `otorongo-shell` | `loginwindow`, `SystemUIServer`, `Dock`, `Finder`, System Preferences + panes, menu extras | the kits | system apps |
+| `otorongo-apps` | TextEdit, Terminal, Preview, Calculator, Activity Monitor, … | the kits | bundled apps |
+| `otorongo-devtools` | `otorongo-bundle` (SwiftPM plugin + CLI), `otorongo-refcheck`, `svg2dl`, `defaults`, `open` | varies | tools |
+
+Rules:
+
+- **Kits depend only downward**: platform → ipc → CoreGraphics → text →
+  appearance → AppKit. A kit never imports the WindowServer, services,
+  shell or apps, so the personality can take the kits alone.
+- **The WindowServer does not depend on AppKit.** It shares only
+  `Appearance` (for the foreign-window frames) and `OtoIPC`.
+- Internal modules (`OtoPlatform`, `OtoIPC`, `OtoText`, `Appearance`,
+  `WaylandClient`) are public *products* so that sibling packages can use
+  them, but they are marked SPI (`@_spi(Otorongo)`) and documented as not
+  for apps.
+- Each kit is built with **library evolution** (`-enable-library-evolution`,
+  shipping `.swiftinterface`), so that an app built against kit version N
+  keeps running when the kit is updated. Whether this works for these kits on
+  FreeBSD is checked in Phase 1, when the first kit exists.
+- Kits install as `.framework` bundles (ARCHITECTURE §5) with
+  `Modules/*.swiftinterface`, and `otorongo-bundle` points `swift build` at
+  them for third-party apps that aren't built from source.
+
+### 6.2 One repository for now
+
+All packages live in this one repo, under `Packages/<name>/`, each with its
+own `Package.swift`, and they refer to one another by **path**
+dependencies. That keeps cross-kit changes atomic while APIs are young.
+`Packages/` has no root `Package.swift`; a top-level script
+(`tools/dev build|test [package…]`) builds them in dependency order.
+When a kit's API settles, it can move to its own repo by switching
+its dependents from `path:` to `url:` + version, with no source changes.
+
+### 6.3 Build, test, ship
+
+- Toolchain: Swift 6.4 (`swift6` package; it installs under
+  `/usr/local/swift6/usr/local/bin`). Swift Build works on FreeBSD
+  6.4, so the default build system is fine ([spike A](spikes/A-foundation.md)).
+  Resources are found through `Bundle`, never relative to `.build/`.
+- Tests: swift-testing for new tests, and XCTest for imported ADE tests.
+  Both work on FreeBSD 6.4 ([spike B](spikes/B-macros.md)).
+- Golden-image tests are frozen only after the reference check passes
+  ([REFERENCE-SCREENS.md](REFERENCE-SCREENS.md)).
 - Development host: Linux or FreeBSD. A change is green only when it is
-  green on both, and on a FreeBSD VM for anything touching devd, PAM, DRM or
-  jails.
-- Packaging: a ports overlay (`ports/x11-wm/otorongo`, …). The package
-  synthesizes `.app` bundles for `.desktop` files in a post-install hook.
+  green on both, and on a FreeBSD VM or jail for anything touching devd,
+  PAM, DRM or jails.
+- Packaging: a ports overlay with one port per package
+  (`devel/otorongo-coregraphics`, `x11-toolkits/otorongo-appkit`,
+  `x11-wm/otorongo-windowserver`, …), plus an `otorongo` meta-port for the
+  whole desktop. The services package synthesizes `.app` bundles for
+  `.desktop` files in a post-install hook.
 
 ## 7. Cross-cutting rules
 
@@ -163,3 +222,4 @@ See [adr/](adr/README.md). The architecture rests on:
 - 0004: standard Wayland protocols first; Otorongo protocols are optional.
 - 0005: no bus; port-shaped IPC through a bootstrap registry.
 - 0006: real `.app` bundles with `Info.plist`, and plist preferences.
+- 0007: several packages; the kits are separate, ABI-stable packages.

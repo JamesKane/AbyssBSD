@@ -15,8 +15,8 @@ A screen without a passing `refcheck/` record is not done.
 
 | Phase | Work | Exit criterion |
 |---|---|---|
-| **0. Ground** | Repo, licence and package skeleton. Pin the toolchain (`swift6` 6.3.x, build-system native). **Spikes:** (a) the FreeBSD toolchain's Foundation (RunLoop fd sources, binary plist, FileManager, aarch64 Mutex fix) and the **Foundation ownership decision** (FRAMEWORKS §2.2); (b) swift-syntax macros on the FreeBSD toolchain, and the portable spelling of action methods (no `@objc`/`#selector` off Apple platforms); (c) the **ObjC-interop spike** (PERSONALITY-BRIDGE §3.2); (d) rebuild the ADE Swift tree at `e329b0c2^` on FreeBSD amd64 and aarch64. | All four spikes are written up; ADR-0003 is confirmed or amended; CI is green on Linux and on a FreeBSD VM. |
-| **1. Pixels** | Import `textmodel`, `menumodel`, `currentipc` and the platform shims. Build `CoreGraphics` (cairo backend) and `Appearance` (aquadraw retargeted). Text engine (ctext) with the first `NSFont`. Choose the system font. | `otorongo-refcheck` and the reference fetch script exist; every Aqua part renders through `CoreGraphics` and **passes its check against the Guidebook Gallery references** (starting with the installer and System Preferences screens, where ADE went most visibly wrong). Goldens are frozen from the passing renders. |
+| **0. Ground** | Repo, licence and the multi-package skeleton (`Packages/*`, `tools/dev`, ADR-0007). Pin the toolchain (`swift6` 6.4.0). **Spikes:** (a) the FreeBSD toolchain's Foundation (RunLoop fd sources, binary plist, FileManager, aarch64 Mutex fix) and the **Foundation ownership decision** (FRAMEWORKS §2.2); (b) swift-syntax macros on the FreeBSD toolchain, and the portable spelling of action methods (no `@objc`/`#selector` off Apple platforms); (c) the **ObjC-interop spike** (PERSONALITY-BRIDGE §3.2); (d) rebuild the ADE Swift tree at `e329b0c2^` on FreeBSD amd64 and aarch64. | All four spikes are written up ([docs/spikes/](spikes/)); ADR-0003 is confirmed or amended; CI is green on Linux and on FreeBSD amd64. *aarch64 deferred (no FreeBSD swift6 package for it yet).* |
+| **1. Pixels** | Import `textmodel`, `menumodel`, `currentipc` and the platform shims. Build `CoreGraphics` (cairo backend) and `Appearance` (aquadraw retargeted), as separate packages; confirm library evolution and `.swiftinterface` consumption across packages on FreeBSD. Text engine (ctext) with the first `NSFont`. Choose the system font. | `otorongo-refcheck` and the reference fetch script exist; every Aqua part renders through `CoreGraphics` and **passes its check against the Guidebook Gallery references** (starting with the installer and System Preferences screens, where ADE went most visibly wrong). Goldens are frozen from the passing renders. |
 | **2. WindowServer** | `undertow` subset → WindowServer: DRM, headless and nested backends; scene; frame contract C1/C2/C5/C6; standard protocols; Aqua SSD for foreign windows; privileged socket. `loginwindow` (session leader only, autologin for development). | Firefox and a GTK app run with Aqua frames on FreeBSD hardware (amd64 and an aarch64 board); frame-time benchmarks gate the build. |
 | **3. AppKit core** | `WaylandClient` (from `surface`); `NSApplication`/run loop, `NSWindow` with the client-side theme frame, `NSView`, responder chain, `NSEvent`, `Selector` tables, controls and cells for buttons, text fields, sliders and pop-ups; `NSMenu` → MenuWire; `otorongo-menu-v1`; `bootstrapd`. | A Jaguar-era "Currency Converter"-style sample passes the **two-SDK test**: one source, built on a Mac and on Otorongo, with the documented action shim. |
 | **4. Shell** | SystemUIServer (menu bar, Apple menu, menu extras), Dock, Finder (desktop and browser windows, icon and list views), `lsd`, `pbs`, `notifyd`, `.desktop` → `.app` synthesis, the `dbus-bridge` GTK menus. | A full Jaguar session: log in, launch from the Dock, browse in Finder, copy and paste between a native and a GTK app, with GTK menus in the bar. |
@@ -33,7 +33,8 @@ backend are scheduled when an app needs them, not before.
 | Risk | Phase | Mitigation |
 |---|---|---|
 | ObjC interop does not compile from our toolchain | 0 | Option B (engine + facade); the API shape does not change |
-| FreeBSD Swift lags (6.4 status to verify; no swift-testing macros) | all | Pin 6.3.x; XCTest; upstream fixes; keep Linux as a second dev host |
+| FreeBSD Swift lags upstream (6.4.0 packaged as of Nov 2026) | all | Pin 6.4.0; upstream fixes; keep Linux as a second dev host |
+| No FreeBSD aarch64 Swift package | before 1.0 | Build swift6 from ports for aarch64 (and offer it upstream); keep code ISA-neutral until then |
 | AppKit scope creep | 3–5 | The Jaguar class list is the boundary; build only what the next app needs |
 | GPU driver quirks on FreeBSD (amdgpu page-flip delay seen in ADE) | 2 | Headless C2 is not hardware C2: measure on metal early |
 | Foreign-app expectations of a D-Bus session bus | 4 | Per-app compatibility list; narrow bridges; never a general bus |
@@ -65,8 +66,7 @@ service and importers), and Fast User Switching (candidate).
 
 ## 5. Other open points
 
-- **Foundation ownership**: whether to use stock, patched-upstream or an
-  own-module Foundation (FRAMEWORKS §2.2).
+- ~~Foundation ownership~~: settled, stock Foundation (spike A).
 - **`/Applications`** at the filesystem root sits outside the ports
   `PREFIX`. Keep it (Mac-like), or use `/usr/local/Applications` with Finder
   presenting it at the top level?

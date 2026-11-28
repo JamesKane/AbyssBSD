@@ -1,6 +1,6 @@
 # ADR-0003: the framework API is class-based and selector-shaped (ObjC-ready)
 
-- Status: Proposed, pending the Phase 0 ObjC-interop spike
+- Status: Proposed. Spikes (b) and (c) support it, and it is amended below.
 - Date: 2026-11-27
 - See: [PERSONALITY-BRIDGE §3](../PERSONALITY-BRIDGE.md)
 
@@ -42,3 +42,33 @@ Design for **A** and keep **B** possible:
   conformance check.
 - If the spike fails, B is taken. The API does not change, and a facade
   generator is added in Phase 8.
+
+## Amendment after Phase 0 (2026-11-27)
+
+Evidence: [spike C](../spikes/C-objc-interop.md) (static evidence only;
+nothing ran on a real ObjC runtime) and [spike B](../spikes/B-macros.md).
+
+- **Option A works** for x86_64 and arm64 Apple triples, using only open
+  source plus Otorongo's own clean-room headers. Option B (a `@_cdecl`
+  facade) also builds, so the fallback is real.
+- Each public class carries `#if OTO_OBJC @objc(ExactName) @objcMembers
+  #endif`. That is the only `#if` a class needs, and the explicit name keeps
+  the runtime name unmangled.
+- **Actions**: declare them with `@IBAction`, which compiles natively and
+  implies `@objc` on Apple. Refer to them with `Selector("name:")`, never
+  `#selector`. Native dispatch comes from the `@Responder` member macro
+  (spike B), not from a registration call.
+- **Enums and option sets** that cross the API live in C headers
+  (`NS_OPTIONS`/`NS_ENUM` in swift-corelibs' C form), because `@objcMembers`
+  silently drops members whose types are Swift option sets.
+- **Selector names**: where Swift naming differs from Cocoa's selector
+  (`isHidden` would export `setIsHidden:`), the member carries an explicit
+  `@objc(setHidden:)` under the same `#if`.
+- **Strings**: `String` members are exported only with an ObjC Foundation
+  that can bridge to `NSString`, which ties the ObjC face to the
+  personality's Foundation (and its APSL decision).
+- **Concurrency**: `@MainActor` entry points need the Swift concurrency
+  runtime, with a main executor tied to the run loop, in the personality.
+- **Toolchain coupling**: the compiler must match the macOS stdlib's binary
+  modules exactly, so the personality's build pins one Swift version for
+  both sides.

@@ -14,8 +14,8 @@ chose Swift for Otorongo knowingly. The AbyssBSD-Rust macOS personality is
 
 ## Decision
 
-Otorongo is written in Swift (6.3.x pinned, from FreeBSD's `swift6` port,
-with `--build-system native`). Small C shims are used only where Swift cannot
+Otorongo is written in Swift (6.4.0 pinned, from FreeBSD's `swift6`
+package). Small C shims are used only where Swift cannot
 express something (macros, listener trampolines, `cmsg`). Supported ISAs are
 amd64 and aarch64. riscv64 and powerpc64 are not supported.
 
@@ -23,9 +23,11 @@ amd64 and aarch64. riscv64 and powerpc64 are not supported.
 
 - Otorongo cannot be the desktop on AbyssBSD-Rust's RV64 hardware. This is
   accepted; the personality does not target RV64 either.
-- The FreeBSD toolchain lags upstream: no 6.4 port as of October 2026 (to be
-  verified), no swift-testing macros, and Swift Build fails on the ports
-  layout. Use XCTest, avoid 6.4-only features, and contribute fixes upstream.
+- The FreeBSD toolchain lags upstream, but less than ADE found. As of
+  2026-11-27, `swift6-6.4.0` is in the quarterly packages, and Swift Build,
+  swift-syntax macros and swift-testing all work
+  ([spikes A and B](../spikes/)). The install prefix moved to
+  `/usr/local/swift6/usr/local/bin`.
 - Wire and file formats are parsed as bytes, not `String`, which avoids
   ADE's grapheme-semantics bugs.
 - Swift is also the language the personality's runtime must host

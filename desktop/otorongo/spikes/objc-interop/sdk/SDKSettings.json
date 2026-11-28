@@ -1,0 +1,6 @@
+{
+  "CanonicalName": "macosx13.0",
+  "DisplayName": "Otorongo spike mini-SDK",
+  "Version": "13.0",
+  "MaximumDeploymentTarget": "13.99"
+}
