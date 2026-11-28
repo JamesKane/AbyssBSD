@@ -136,6 +136,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         report("resized \(Int(w.frame.width)) \(Int(w.frame.height))")
     }
 
+    func windowDidMiniaturize(_ notification: Notification) {
+        report("miniaturized")
+    }
+
     func windowWillClose(_ notification: Notification) {
         report("closed")
         exit(0)

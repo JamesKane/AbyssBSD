@@ -463,11 +463,13 @@ open class NSWindow: NSResponder {
                 mouseDownView?.mouseUp(with: event)
                 mouseDownView = nil
             }
-        case .mouseMoved:
+        case .mouseMoved, .mouseEntered:
+            // Entering carries a position too: a pointer that arrives straight
+            // over the lights shows their symbols without moving first.
             if pressedLight == nil, styleMask.contains(.titled) {
                 setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
             }
-            if acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
+            if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
         case .mouseExited:
             if pressedLight == nil { setLights(.normal) }
         case .rightMouseDown:

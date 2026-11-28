@@ -124,6 +124,18 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(w._frameKey.lights == .normal)
     }
 
+    /// A pointer that enters the window straight over the lights shows the
+    /// symbols without moving first (Wayland's `enter` carries a position).
+    @Test func enteringOverTheLightsLightsAllThree() {
+        _ = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.sendEvent(mouse(.mouseEntered, NSPoint(x: 37, y: w.frame.height - 10), in: w))
+        #expect(w._frameKey.lights == .hover)
+        NSApp.sendEvent(mouse(.mouseExited, NSPoint(x: 37, y: w.frame.height - 10), in: w))
+        #expect(w._frameKey.lights == .normal)
+    }
+
     @Test func theTitleBarMovesAndTheGrowBoxResizes() {
         let provider = freshApp()
         let w = window()

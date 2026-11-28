@@ -69,6 +69,85 @@ import Foundation
         #expect(s.line("closed") != nil, "app said: \(s.appLines)")
     }
 
+    // The lights sit in 15 × 15 boxes at x 8, 30 and 52, y 3 (FrameMetrics):
+    // their centres, where the hover symbols cross, are 7 pixels in.
+    private var lightCentres: [(x: Int, y: Int)] { [8, 30, 52].map { (ox + $0 + 7, oy + 3 + 7) } }
+
+    private func luma(_ p: (r: Int, g: Int, b: Int)) -> Int { (2126 * p.r + 7152 * p.g + 722 * p.b) / 10000 }
+
+    @Test func theMinimiseLightMinimisesTheWindow() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        let c = lightCentres[1]
+        try s.pointer(["m \(c.x) \(c.y)", "p", "r"])
+        #expect(s.line("miniaturized") != nil, "app said: \(s.appLines)")
+        // Minimise hides the window (the Dock comes in Phase 4): the desktop
+        // shows where its content was, a frame later. (A capture ends the
+        // session, so there is one look.)
+        usleep(50_000)
+        let p = try s.capture().pixel(ox + 150, oy + 120)
+        #expect(p.b > p.r + 40, "the desktop where the window was \(p)")
+    }
+
+    @Test func theZoomLightFillsTheUsableArea() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        let c = lightCentres[2]
+        try s.pointer(["m \(c.x) \(c.y)", "p", "r"])
+        let l = try #require(s.line("resized "), "app said: \(s.appLines)")
+        let p = l.split(separator: " ").compactMap { Int($0) }
+        #expect(p.count == 2 && p[0] > 900 && p[1] > 600, "zoomed to the usable area: \(l)")
+        // The zoomed window's close light sits at the usable area's corner,
+        // below the 22-point strip kept for the menu bar.
+        usleep(50_000)
+        let close = try s.capture().pixel(15, 22 + 10)
+        #expect(close.r > close.g + 40, "close light at the top left \(close)")
+    }
+
+    /// The lights as they are with the pointer away (one session), and with
+    /// it at `at`, after `then` (another): a capture ends its session.
+    private func lights(pointerAt at: (x: Int, y: Int), then: [String] = [])
+        throws -> (away: Capture, there: Capture)? {
+        guard let a = try session() else { return nil }
+        _ = try #require(a.shownFrame(), "the app never showed its window: \(a.appLines)")
+        try a.pointer(["m \(ox + 200) \(oy + 120)"])
+        usleep(30_000)
+        let away = try a.capture()
+        guard let b = try session() else { return nil }
+        _ = try #require(b.shownFrame(), "the app never showed its window: \(b.appLines)")
+        try b.pointer(["m \(at.x) \(at.y)"] + then)
+        usleep(30_000)
+        return (away, try b.capture())
+    }
+
+    @Test func hoveringAnyLightShowsAllThreeSymbols() throws {
+        guard let (away, there) = try lights(pointerAt: (lightCentres[1].x, lightCentres[1].y + 4)) else { return }
+        for (i, c) in lightCentres.enumerated() {
+            let a = luma(away.pixel(c.x, c.y)), b = luma(there.pixel(c.x, c.y))
+            #expect(b < a - 30, "light \(i): its symbol darkens the centre (\(a) → \(b))")
+        }
+    }
+
+    @Test func aPressedLightIsDarker() throws {
+        // A point of the close light's gel away from the symbol's strokes,
+        // compared hovered (away: the pointer is not over it, so compare
+        // pressed against the plain light) and pressed.
+        let c = lightCentres[0], gel = (x: c.x, y: c.y + 4)
+        guard let (plain, pressed) = try lights(pointerAt: gel, then: ["p"]) else { return }
+        let a = luma(plain.pixel(gel.x, gel.y)), b = luma(pressed.pixel(gel.x, gel.y))
+        #expect(b < a - 10, "pressed is darker: \(a) → \(b)")
+    }
+
+    @Test func releasingOffAPressedLightDoesNothing() throws {
+        guard let s = try session() else { return }
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        let c = lightCentres[0]
+        try s.pointer(["m \(c.x) \(c.y)", "p", "m \(ox + 200) \(oy + 120)", "r"])
+        #expect(s.line("closed", within: 0.2) == nil, "released off the light, nothing closes: \(s.appLines)")
+        let close = try s.capture().pixel(c.x - 4, c.y)
+        #expect(close.r > close.g + 40, "the window is still there \(close)")
+    }
+
     @Test func typedKeysReachTheFirstResponder() throws {
         guard let s = try session() else { return }
         _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
