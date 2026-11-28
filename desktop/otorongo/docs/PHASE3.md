@@ -280,6 +280,12 @@ the WindowServer as a process, as `loginwindow` does.
   (Phase 5), text-input v3 (Phase 5), presentation feedback (not needed
   yet: frame callbacks pace drawing).
 
+  **Test counts on the two hosts:** FreeBSD's toolchain (6.4) reports each
+  test target separately ("25 tests in 5 suites", then two one-test
+  suites); Linux's (6.3.1) reports them together ("27 tests in 7 suites":
+  WaylandClient's 25 plus the OtoRuntime and AppKit skeleton suites). The
+  same tests run on both; no test is platform-gated.
+
 ## 7. Workstream B: `AppKit` core
 
 ### P3.2 Runtime: `Selector`, actions, `NSObject`
@@ -412,6 +418,53 @@ the WindowServer as a process, as `loginwindow` does.
   lights (FrameArt draws an inactive window's lights grey whatever the
   pointer does); bounds scaling; tracking areas; focus rings (P3.5); the
   Wayland backend (P3.1's WaylandClient).
+- **Wayland backend done 2026-11-28** (Linux). `WaylandBackendProvider` /
+  `WaylandWindowBackend` (SPI) put each `NSWindow` on a WaylandClient
+  toplevel, created on `orderFront` and destroyed on `orderOut` (Wayland has
+  no hide). `present` draws the whole window, Aqua frame included, into a
+  bitmap at the window's scale and asks for a frame; WaylandClient's render
+  callback copies it into the shm buffer. A size change goes to the
+  compositor as a request; configures come back through
+  `_backendConfigured` (size, zoomed = maximized) and `_backendActivated`;
+  minimise is `xdg_toplevel.set_minimized` (only the compositor restores:
+  the next activation deminiaturizes); the close request is `performClose`.
+  The title bar and grow box hand the drag to the compositor
+  (`xdg_toplevel.move`/`resize` with the press's serial). Pointer events
+  become `NSEvent`s in base coordinates with Cocoa's click counting (500 ms,
+  4 points); scroll values are negated to Cocoa's sign. Keys carry Cocoa's
+  characters (Return `\r`, Backspace `\u{7f}`, back-tab `\u{19}`, arrows
+  and function keys in the private-use range Cocoa documents) and the Mac
+  virtual key code of the key's position (an evdev table; keys without one
+  report 0xFFFF); Command is the logo key (Mod4), as in ADE; modifier
+  changes send `flagsChanged`. `NSApp` picks Wayland when a compositor
+  answers and offscreen otherwise, on first use; `OTO_APPKIT_BACKEND` forces
+  either (a forced Wayland with no compositor exits). The display is served
+  by the main run loop (`attachToMainRunLoop`), which is the loop
+  `NSApplication.run` turns in an app's top-level code.
+  **Deviations:** screens are 1024 × 768 until a configure carries bounds
+  (a client learns no output geometry it could use); no beep.
+- **Integration tests (`otorongo-integration`, tests only).** A headless
+  WindowServer and an AppKit app (`IntegrationApp`), each a process with a
+  private runtime directory and `HOME` (so remembered window places never
+  touch the person's own), virtual input through `oto-vpointer` and
+  `oto-vkeyboard`, and the WindowServer's `--capture` written as it ends.
+  Five tests, each 0.4–0.7 s (the whole suite about 3 s): the window shows
+  AppKit's frame (close light, pinstripes, white content) and the server's
+  shadow below and none above; a title-bar drag moves it 100 points; a
+  grow-box drag resizes it to 360 × 263; the close light closes it; typed
+  keys reach the first responder. The tests find the binaries in the
+  sibling packages' builds and skip, saying why, when they are missing;
+  `tools/dev` builds the WindowServer before them.
+  **Found:**
+  - The WindowServer gives a newly mapped window no keyboard focus; a
+    click does. Jaguar made a new window of the active app key at once
+    (P2.5 follow-up).
+  - Processes the test runner starts can ignore SIGTERM (Foundation's
+    `Process` leaves the signal mask the runner had), so the tests end
+    their children with SIGKILL.
+  - Earlier `WaylandClientTests` runs left headless WindowServers running
+    after their test process ended (21 found, all from one worktree's
+    runs); the integration tests leave none.
 
 ### P3.5 Controls and cells
 
@@ -516,6 +569,16 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
   product and a resources folder (ADR-0006), and `open`-style launching for
   tests (`loginwindow` login item or direct exec). `lsd` indexing is
   Phase 4.
+- **Done 2026-11-28** (Linux). `BundleCore.Bundler` and the
+  `otorongo-bundle` CLI (`--executable --name --identifier [--version]
+  [--principal-class] [--resources] [--info-plist] [--output]`) make
+  `Contents/MacOS/<name>` (mode 755), `Contents/Resources` (the folder,
+  copied), `PkgInfo` (`APPL????`) and an XML `Info.plist`: a template's
+  keys first, the bundle's defaults where it has none
+  (`CFBundlePackageType`, versions, `NSPrincipalClass`, `OTOArchitectures`),
+  and `CFBundleName`, `CFBundleExecutable` and `CFBundleIdentifier` always
+  the bundle's own. Foundation's `Bundle` reads the result. Three tests in
+  milliseconds. Launching from a bundle is direct exec until `lsd`.
 
 ## 9. Workstream D: the sample and the checks
 
