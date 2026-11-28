@@ -116,6 +116,16 @@ end
 # close button; centres 22 px apart: menu-1, filemanager-2). The drop is
 # 13 px across, a dark rim, a body that brightens towards the bottom, a white
 # gloss at the top, and a soft shadow under it.
+# States beyond those measured (no gallery reference shows the pointer over
+# a light; REFERENCE-SCREENS §5, record `gadget-lights-hover.md`):
+#   hover    the pointer is over the cluster: every light shows its symbol,
+#            x on close, - on minimise, + on zoom (Aqua HIG 2002, "Window
+#            controls"). In an inactive window the cluster lights up in colour
+#            when hovered, so a caller passes `hover` *without* `inactive`.
+#            A disabled light ignores the pointer: callers never pass `hover`
+#            or `pressed` with `disabled`.
+#   pressed  the light under the mouse button: the gel darkens and the
+#            symbol stays.
 list gadget.close
   ellipse w/2-6.5 h/2-6.5 13 14
   unless disabled,inactive shadow #000000/0.55 0 1.5 2
@@ -127,6 +137,13 @@ list gadget.close
   # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
   when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
   unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.close.edge
+  # Pressed: the gel darkens under the finger (no gallery reference; REFERENCE-SCREENS §5).
+  when pressed fill chrome.light.pressed
+  # Hover or pressed: the light's symbol, dark and thin, on the drop's centre
+  # pixel (7.5, 7.5 in the 15 x 15 box), so its strokes fall on whole pixels.
+  when hover,pressed path w/2-2.5 h/2-2.5 w/2+2.5 h/2+2.5
+  when hover,pressed and path w/2+2.5 h/2-2.5 w/2-2.5 h/2+2.5
+  when hover,pressed stroke chrome.close.symbol 1.5 round
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
@@ -154,6 +171,12 @@ list gadget.minimize
   # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
   when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
   unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.minimize.edge
+  # Pressed: the gel darkens under the finger (no gallery reference; REFERENCE-SCREENS §5).
+  when pressed fill chrome.light.pressed
+  # Hover or pressed: the light's symbol, dark and thin, on the drop's centre
+  # pixel (7.5, 7.5 in the 15 x 15 box), so its strokes fall on whole pixels.
+  when hover,pressed path w/2-3 h/2 w/2+3 h/2
+  when hover,pressed stroke chrome.minimize.symbol 1.5 round
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3
@@ -181,6 +204,13 @@ list gadget.zoom
   # menu-1 x73 y4-17 (disabled zoom): dip under the gloss, caustic near the bottom
   when disabled,inactive fill vertical stops 0 #e5e5e5 0.29 #d6d6d6 0.36 #dedede 0.5 #eaeaea 0.71 #fafafa 0.86 #e4e4e4 1 #c8c8c8
   unless disabled,inactive fill radial w/2 h/2+2 0 w/2 h/2+2 7.6 stops 0 #000000/0 0.45 #000000/0 1 chrome.zoom.edge
+  # Pressed: the gel darkens under the finger (no gallery reference; REFERENCE-SCREENS §5).
+  when pressed fill chrome.light.pressed
+  # Hover or pressed: the light's symbol, dark and thin, on the drop's centre
+  # pixel (7.5, 7.5 in the 15 x 15 box), so its strokes fall on whole pixels.
+  when hover,pressed path w/2-3 h/2 w/2+3 h/2
+  when hover,pressed and path w/2 h/2-3 w/2 h/2+3
+  when hover,pressed stroke chrome.zoom.symbol 1.5 round
   ellipse w/2-4.5 2 9 3.4
   unless disabled,inactive fill vertical stops 0 #ffffff/0.98 0.6 #ffffff/0.75 1 #ffffff/0.35
   when disabled,inactive fill vertical stops 0 #ffffff/0.9 1 #ffffff/0.3

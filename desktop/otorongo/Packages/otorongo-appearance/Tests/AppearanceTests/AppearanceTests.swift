@@ -99,6 +99,36 @@ private func ink(_ c: CGContext) -> Int {
 }
 
 @Suite struct PartTests {
+    /// A cursor's hotspot comes from its list's header, evaluated at the
+    /// size asked for (cursors.dl: `cursor.default hotspot w*5/24 w*3/24`,
+    /// `cursor.text hotspot w/2 w/2`).
+    @Test func cursorHotspotsComeFromTheirLists() {
+        #expect(Appearance.hotspot(of: "cursor.default", size: CGSize(width: 24, height: 24)) == CGPoint(x: 5, y: 3))
+        #expect(Appearance.hotspot(of: "cursor.default", size: CGSize(width: 48, height: 48)) == CGPoint(x: 10, y: 6))
+        #expect(Appearance.hotspot(of: "cursor.text", size: CGSize(width: 24, height: 24)) == CGPoint(x: 12, y: 12))
+        #expect(Appearance.hotspot(of: "gadget.close", size: CGSize(width: 15, height: 15)) == nil)   // no hotspot
+        #expect(Appearance.hotspot(of: "no.such.part", size: CGSize(width: 24, height: 24)) == nil)
+    }
+
+    /// The lights' extra states draw what their list comment says: hover
+    /// and pressed add a symbol on the drop's centre pixel, pressed darkens
+    /// the gel, and the plain state is untouched by either.
+    @Test func lightsShowTheirSymbolsOnHoverAndPress() throws {
+        func centre(_ part: String, _ states: [String]) throws -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+            let c = context(15, 15)
+            try Appearance.drawPart(part, state: PartState(try DrawState(names: states)),
+                                    in: CGRect(x: 0, y: 0, width: 15, height: 15), context: c)
+            return c.makeImage()!.pixel(x: 7, y: 7)
+        }
+        for part in ["gadget.close", "gadget.minimize", "gadget.zoom"] {
+            let plain = try centre(part, ["active"]), hover = try centre(part, ["active", "hover"])
+            let pressed = try centre(part, ["active", "pressed"])
+            func luma(_ p: (r: UInt8, g: UInt8, b: UInt8, a: UInt8)) -> Int { Int(p.r) + Int(p.g) + Int(p.b) }
+            #expect(luma(hover) < luma(plain) - 60, "\(part): the symbol darkens the centre")
+            #expect(luma(pressed) <= luma(hover), "\(part): pressed is no lighter than hover")
+        }
+    }
+
     @Test func everyPartDraws() throws {
         // A small canvas: blurs (icon shadows) cost in proportion to it.
         let c = context(64, 28)

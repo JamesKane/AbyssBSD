@@ -18,7 +18,7 @@ Apple's).
 
 - Date: 2026-11-28
 - Lists: `Themes/Aqua/parts/{chrome,menus,shell}.dl`. Tokens:
-  `Themes/Aqua/tokens/chrome.plist`. Goldens: `Goldens/chrome.plist` (29
+  `Themes/Aqua/tokens/chrome.plist`. Goldens: `Goldens/chrome.plist` (35
   renders).
 - Each record lives in `refcheck/<record>.md`. Part checks drawn over the
   reference crop judge only the part's own pixels. They cannot see a thin
@@ -49,6 +49,7 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `window.grip` | — | regions `part-grip-font` (`font-1`), `part-grip-openfile` (`openfile`) | ✅ | `part-grip-font.md`, `part-grip-openfile.md` |
 | `pinstripe.panel` | — | region `part-grip-openfile` (the Open panel's body) | ✅ | `part-grip-openfile.md` |
 | `gadget.*` | inactive | no clean reference (`full`'s inactive windows are behind the menu) | ◻️ composed as the disabled (grey) drop | — |
+| `gadget.{close,minimize,zoom}` | hover, pressed | no reference (the pointer is never over the lights in a screenshot) | ◻️ the verified active drop plus its symbol (Aqua HIG 2002); pressed darkens the gel | `gadget-lights-hover.md` |
 | `gadget.pill` | — | `menu-1` 580,6,20,10 | ⚠️ cap curvature within 1 px; side rim 4.7 ΔE | `gadget.pill.md` |
 | `pinstripe` (window body) | — | `menu-1` 16,180,8,80 | ✅ | `pinstripe-window.md` |
 | `pinstripe.band` (toolbar, menu bar) | — | `menu-1` 142,23,8,55 | ✅ | `pinstripe-band.md` |
