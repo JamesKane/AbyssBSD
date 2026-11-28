@@ -435,6 +435,55 @@ Each control's states render as goldens that equal the Phase 1 parts
 The default button's pulse rate and the focus ring's look have no gallery
 reference: they take the REFERENCE-SCREENS §5 route with their own records.
 
+- **Done 2026-11-28** (Linux, offscreen). `NSCell`, `NSActionCell`,
+  `NSControl` (flipped, as in Cocoa; values forwarded to the cell with
+  Cocoa's conversions: `doubleValue` reads a string's leading number,
+  whole numbers print without a fraction), `NSButton`/`NSButtonCell` (push,
+  checkbox, radio, toggles; key equivalents with their modifier mask;
+  Return = default button, Escape = cancel button; a drag off the button
+  before release cancels), `NSTextField`/`NSTextFieldCell` (labels and
+  editable fields), `NSSecureTextField`, `NSSlider`/`NSSliderCell`
+  (horizontal and vertical, ticks, tick-only values, continuous), `NSBox`
+  (separator, titled), `NSFont` (system 13, small 11, label 10 on the
+  theme's interface and fixed-pitch chains), catalogue `NSColor`s, focus
+  rings. The enums are C (`CAppKit.h`: button type, bezel style, control
+  size, text alignment, tick position, box type, title position, border
+  type) and `NSControl.StateValue` and `NSTextMovement` are typed integers
+  as the modern SDK imports them.
+  **Drawing equals the parts**: tests render each control's states and
+  compare them with the Phase 1 part drawn directly (`button` normal,
+  pressed, disabled; `button.default`; `checkbox` off/on/mixed; `radio`
+  off/on; `textfield`; `slider` with ticks; `rule.separator`), at most one
+  level apart. A push button's frame taller than 23 px (Cocoa's 32-pt
+  layout frame) centres the bezel and insets it 6 pt each side.
+  **Field editor**: AppKit's own, on `OtoTextModel` (Jaguar's is a shared
+  NSTextView, Phase 5): typing, deletion, arrows by character, word (⌥)
+  and line end (⌘), ⇧ to extend, ⌘A, click to place the caret, double
+  and triple click; Return ends editing and sends the field's action, or
+  presses the default button when the field has none; Tab and Shift-Tab
+  move along the key-view loop; `controlTextDidBeginEditing` on the first
+  change, `…DidChange`, `…DidEndEditing` with `NSTextMovement`. The caret
+  blinks on `Timer(fire:interval:repeats:block:)` (the other initialiser
+  fires at once here). The focus ring is the superview's to draw, after
+  its subviews, 3 px outside the field.
+  **Records** (REFERENCE-SCREENS §5): `default-button-pulse.md` (the
+  default button is drawn still: no source gives the pulse), `caret-blink.md`
+  (0.53 s), `slider-vertical.md` (the part turned a quarter). Appearance's
+  `FrameArt` now colours an inactive window's lights when the pointer is
+  over them (`gadget-lights-hover.md`'s rule). The Mac action probe's code
+  runs unchanged on Otorongo (`ActionProbeTests`: PROBE OK, as on the
+  owner's Mac); for that, `responds(to:)` moved from `NSResponder` to an
+  `NSObject` extension, as every Cocoa object answers it (it can't be
+  overridden natively).
+  **Not done here / deviations:** `NSPopUpButton` (P3.6, menus); Cut,
+  Copy and Paste work within the process only (the pasteboard server is
+  Phase 4); Jaguar grouped radios with `NSMatrix`, which comes later, so
+  radios sharing a superview and action are one group (10.8's rule); the
+  default button does not pulse; small and mini control sizes draw the
+  regular parts (unverified sizes); tick marks above the track are not
+  offered. The package's 91 tests pass in 0.22 s (60 in AppKitTests, each
+  under 0.25 s); Appearance's 40 and the WindowServer's 99 still pass.
+
 ### P3.6 Menus
 
 - `NSMenu`, `NSMenuItem` (title, action, target, key equivalent and

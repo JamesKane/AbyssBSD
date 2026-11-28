@@ -214,9 +214,15 @@ open class NSView: NSResponder {
         let previous = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: isFlipped)
         draw(bounds)
-        NSGraphicsContext.current = previous
         needsDisplay = false
         for v in subviews { v._draw(in: context) }
+        // The keyboard focus halo lies outside its control, so the
+        // superview draws it, over the subviews: Appearance's `focusring`,
+        // 3 px beyond the control on every side (tasks-1, keyboard-1).
+        for case let v as NSControl in subviews where v._drawsFocusRing && !v.isHidden && v.window?.isKeyWindow == true {
+            drawPart("focusring", in: v.frame.insetBy(dx: -3, dy: -3), flipped: isFlipped, context: context)
+        }
+        NSGraphicsContext.current = previous
         context.restoreGState()
     }
 

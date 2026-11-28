@@ -127,4 +127,95 @@ OTO_ENUM(long, NSWindowOrderingMode) {
     NSWindowOut = 0,
 };
 
+/* ---- Controls (P3.5) ---- */
+
+/* NSButton.ButtonType */
+OTO_ENUM(unsigned long, NSButtonType) {
+    NSButtonTypeMomentaryLight = 0,
+    NSButtonTypePushOnPushOff = 1,
+    NSButtonTypeToggle = 2,
+    NSButtonTypeSwitch = 3,
+    NSButtonTypeRadio = 4,
+    NSButtonTypeMomentaryChange = 5,
+    NSButtonTypeOnOff = 6,
+    NSButtonTypeMomentaryPushIn = 7,
+};
+
+/* NSButton.BezelStyle (Jaguar's styles; later ones are not offered) */
+OTO_ENUM(unsigned long, NSBezelStyle) {
+    NSBezelStyleRounded = 1,
+    NSBezelStyleRegularSquare = 2,
+    NSBezelStyleThickSquare = 3,
+    NSBezelStyleThickerSquare = 4,
+    NSBezelStyleDisclosure = 5,
+    NSBezelStyleShadowlessSquare = 6,
+    NSBezelStyleCircular = 7,
+};
+
+/* NSControl.StateValue: a typed integer, as the modern SDK imports it. */
+typedef long NSControlStateValue __attribute__((swift_wrapper(struct)));
+static const NSControlStateValue NSControlStateValueMixed = -1;
+static const NSControlStateValue NSControlStateValueOff = 0;
+static const NSControlStateValue NSControlStateValueOn = 1;
+
+/* NSControl.ControlSize */
+OTO_ENUM(unsigned long, NSControlSize) {
+    NSControlSizeRegular = 0,
+    NSControlSizeSmall = 1,
+    NSControlSizeMini = 2,
+};
+
+/* NSTextAlignment (macOS values) */
+OTO_ENUM(long, NSTextAlignment) {
+    NSTextAlignmentLeft = 0,
+    NSTextAlignmentRight = 1,
+    NSTextAlignmentCenter = 2,
+    NSTextAlignmentJustified = 3,
+    NSTextAlignmentNatural = 4,
+};
+
+/* NSSlider.TickMarkPosition */
+OTO_ENUM(unsigned long, NSTickMarkPosition) {
+    NSTickMarkPositionBelow = 0,
+    NSTickMarkPositionAbove = 1,
+    NSTickMarkPositionLeading = 1,
+    NSTickMarkPositionTrailing = 0,
+};
+
+/* NSBox.BoxType */
+OTO_ENUM(unsigned long, NSBoxType) {
+    NSBoxPrimary __attribute__((swift_name("primary"))) = 0,
+    NSBoxSecondary __attribute__((swift_name("secondary"))) = 1,
+    NSBoxSeparator __attribute__((swift_name("separator"))) = 2,
+    NSBoxOldStyle __attribute__((swift_name("oldStyle"))) = 3,
+    NSBoxCustom __attribute__((swift_name("custom"))) = 4,
+};
+
+/* NSBox.TitlePosition */
+OTO_ENUM(unsigned long, NSTitlePosition) {
+    NSNoTitle __attribute__((swift_name("noTitle"))) = 0,
+    NSAboveTop __attribute__((swift_name("aboveTop"))) = 1,
+    NSAtTop __attribute__((swift_name("atTop"))) = 2,
+    NSBelowTop __attribute__((swift_name("belowTop"))) = 3,
+    NSAboveBottom __attribute__((swift_name("aboveBottom"))) = 4,
+    NSAtBottom __attribute__((swift_name("atBottom"))) = 5,
+    NSBelowBottom __attribute__((swift_name("belowBottom"))) = 6,
+};
+
+/* NSBorderType */
+OTO_ENUM(unsigned long, NSBorderType) {
+    NSNoBorder __attribute__((swift_name("noBorder"))) = 0,
+    NSLineBorder __attribute__((swift_name("lineBorder"))) = 1,
+    NSBezelBorder __attribute__((swift_name("bezelBorder"))) = 2,
+    NSGrooveBorder __attribute__((swift_name("grooveBorder"))) = 3,
+};
+
+/* NSTextMovement: how editing in a field ended. */
+typedef long NSTextMovement __attribute__((swift_wrapper(struct)));
+static const NSTextMovement NSTextMovementOther = 0;
+static const NSTextMovement NSTextMovementReturn = 0x10;
+static const NSTextMovement NSTextMovementTab = 0x11;
+static const NSTextMovement NSTextMovementBacktab = 0x12;
+static const NSTextMovement NSTextMovementCancel = 0x17;
+
 #endif /* OTO_CAPPKIT_H */
