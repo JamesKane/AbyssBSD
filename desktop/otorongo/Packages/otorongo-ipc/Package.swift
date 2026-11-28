@@ -10,6 +10,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "OtoIPC", dependencies: [.product(name: "OtoPlatform", package: "otorongo-platform")]),
-        .testTarget(name: "OtoIPCTests", dependencies: ["OtoIPC"], exclude: ["Fixtures"]),
+        .testTarget(name: "OtoIPCTests",
+                    dependencies: ["OtoIPC", .product(name: "OtoPlatform", package: "otorongo-platform")],
+                    exclude: ["Fixtures"]),
     ]
 )

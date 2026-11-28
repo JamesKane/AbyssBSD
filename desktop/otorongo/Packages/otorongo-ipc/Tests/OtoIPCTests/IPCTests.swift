@@ -7,11 +7,10 @@
 
 import XCTest
 @_spi(Otorongo) @testable import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 final class CurrentIPCTests: XCTestCase {
@@ -222,12 +221,11 @@ final class CurrentIPCTests: XCTestCase {
         // how a shell component will host a service — fold `server.fd` into the
         // run loop (Display.addFileDescriptor) and accept when it fires.
         let client = try IPC.connect("volume")
-        defer { close(client) }
 
         var req = Msg()
         req.set("method", "Volume.Set")
         req.set("percent", UInt64(41))
-        try IPC.send(req, on: client)
+        try IPC.send(req, on: client.raw)
 
         XCTAssertTrue(try server.serveOne { request in
             var reply = Msg()
@@ -237,7 +235,7 @@ final class CurrentIPCTests: XCTestCase {
             return reply
         })
 
-        let reply = try IPC.receive(on: client)
+        let reply = try IPC.receive(on: client.raw)
         XCTAssertEqual(reply.bool("ok"), true)
         XCTAssertEqual(reply.string("echo"), "Volume.Set")
         XCTAssertEqual(reply.uint64("percent"), 42)
@@ -250,10 +248,11 @@ final class CurrentIPCTests: XCTestCase {
         defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
         let server = try IPC.Server(service: "anchor", transport: .stream)
 
-        let bad = try IPC.connect("anchor", transport: .stream)
-        let junk: [UInt8] = [0, 0, 0, 5, 0x6e, 0x6f, 0x70, 0x65, 0x21]  // len 5, "nope!"
-        _ = junk.withUnsafeBufferPointer { write(bad, $0.baseAddress, junk.count) }
-        close(bad)
+        do {
+            let bad = try IPC.connect("anchor", transport: .stream)
+            let junk: [UInt8] = [0, 0, 0, 5, 0x6e, 0x6f, 0x70, 0x65, 0x21]  // len 5, "nope!"
+            _ = junk.withUnsafeBufferPointer { write(bad.raw, $0.baseAddress, junk.count) }
+        }   // bad is closed here
         var handled = false
         XCTAssertFalse(try server.serveOne { _ in handled = true; return Msg() },
                        "a malformed request is dropped, not handled")
@@ -261,13 +260,12 @@ final class CurrentIPCTests: XCTestCase {
 
         // ... and the next well-formed client is served normally.
         let good = try IPC.connect("anchor", transport: .stream)
-        defer { close(good) }
         var req = Msg(); req.set("method", "status")
-        try IPC.send(req, on: good, transport: .stream)
+        try IPC.send(req, on: good.raw, transport: .stream)
         XCTAssertTrue(try server.serveOne { request in
             var r = Msg(); r.set("echo", request.string("method") ?? ""); return r
         })
-        XCTAssertEqual(try IPC.receive(on: good, transport: .stream).string("echo"), "status")
+        XCTAssertEqual(try IPC.receive(on: good.raw, transport: .stream).string("echo"), "status")
     }
 
     /// A connection accepted from a **non-blocking listener** must itself be
@@ -287,11 +285,10 @@ final class CurrentIPCTests: XCTestCase {
         let server = try IPC.Server(service: "anchor")
         try server.setNonBlocking(true)
         let client = try IPC.connect("anchor")
-        defer { close(client) }
+        _ = client
 
         let accepted = try server.accept()
-        defer { close(accepted) }
-        let flags = fcntl(accepted, F_GETFL, 0)
+        let flags = fcntl(accepted.raw, F_GETFL, 0)
         XCTAssertGreaterThanOrEqual(flags, 0)
         XCTAssertEqual(flags & O_NONBLOCK, 0,
                        "an accepted connection must be blocking, whatever the listener is")
@@ -301,7 +298,7 @@ final class CurrentIPCTests: XCTestCase {
         let dir = try scratchRuntimeDir()
         defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
 
-        let path = try IPC.socketPath("anchor")
+        let path = IPC.socketPath("anchor")
         do {
             let first = try IPC.Server(service: "anchor")
             XCTAssertEqual(access(first.path, F_OK), 0)
@@ -318,10 +315,61 @@ final class CurrentIPCTests: XCTestCase {
         second.shutdownAndUnlink()
     }
 
+    /// A second instance must not take over a live service's socket.
+    func testALiveServiceIsNotReplaced() throws {
+        let dir = try scratchRuntimeDir()
+        defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
+        let first = try IPC.Server(service: "anchor")
+        XCTAssertThrowsError(try IPC.Server(service: "anchor")) { error in
+            guard case IPCError.system(let e) = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(e.errno, EADDRINUSE)
+        }
+        // The first still serves. The second's probe is in its backlog first:
+        // a connection that closed without a word, which costs it nothing.
+        let client = try IPC.connect("anchor")
+        var req = Msg(); req.set("method", "still-there")
+        try IPC.send(req, on: client.raw)
+        XCTAssertFalse(try first.serveOne { _ in Msg() }, "the probe")
+        XCTAssertTrue(try first.serveOne { r in var m = Msg(); m.set("echo", r.string("method") ?? ""); return m })
+        XCTAssertEqual(try IPC.receive(on: client.raw).string("echo"), "still-there")
+    }
+
+    /// A server removes only the socket file it made, not one that replaced it.
+    func testShutdownLeavesAnotherServersSocketAlone() throws {
+        let dir = try scratchRuntimeDir()
+        defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
+        let first = try IPC.Server(service: "anchor")
+        unlink(first.path)                  // someone removed it...
+        let second = try IPC.Server(service: "anchor")   // ...and a new one bound
+        first.shutdownAndUnlink()
+        XCTAssertEqual(access(second.path, F_OK), 0, "the first server removed the second's socket")
+        second.shutdownAndUnlink()
+        XCTAssertEqual(access(second.path, F_OK), -1)
+    }
+
+    /// A client neither creates nor changes the runtime directory.
+    func testAClientDoesNotMakeTheRuntimeDir() throws {
+        let dir = try scratchRuntimeDir()
+        defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
+        let missing = dir + "/not-made"
+        setenv("OTO_RUNTIME_DIR", missing, 1)
+        XCTAssertThrowsError(try { _ = try IPC.connect("anchor") }())
+        XCTAssertEqual(access(missing, F_OK), -1, "connect made the runtime directory")
+    }
+
+    /// The runtime directory must be ours: a symlink planted there is refused.
+    func testASymlinkedRuntimeDirIsRefused() throws {
+        let dir = try scratchRuntimeDir()
+        defer { unsetenv("OTO_RUNTIME_DIR"); unlink(dir + "/link"); _ = rmdirTree(dir) }
+        XCTAssertEqual(symlink("/tmp", dir + "/link"), 0)
+        setenv("OTO_RUNTIME_DIR", dir + "/link", 1)
+        XCTAssertThrowsError(try IPC.runtimeDir())
+    }
+
     func testConnectingToAMissingServiceFails() throws {
         let dir = try scratchRuntimeDir()
         defer { unsetenv("OTO_RUNTIME_DIR"); _ = rmdirTree(dir) }
-        XCTAssertThrowsError(try IPC.connect("nobody-home")) { error in
+        XCTAssertThrowsError(try { _ = try IPC.connect("nobody-home") }()) { error in
             guard case IPCError.system = error else {
                 return XCTFail("expected .system, got \(error)")
             }
@@ -368,7 +416,7 @@ final class CurrentIPCTests: XCTestCase {
         guard let dir = template.withUnsafeMutableBufferPointer({
             mkdtemp($0.baseAddress!).map { String(cString: $0) }
         }) else {
-            throw IPCError.system(errno, "mkdtemp")
+            throw IPCError.system(.last("mkdtemp"))
         }
         setenv("OTO_RUNTIME_DIR", dir, 1)
         return dir
@@ -387,7 +435,7 @@ final class CurrentIPCTests: XCTestCase {
         var template = Array("\(tmpDir())/\(tag)-XXXXXX".utf8CString)
         let (fd, path): (Int32, String) = try template.withUnsafeMutableBufferPointer {
             let f = mkstemp($0.baseAddress!)
-            guard f >= 0 else { throw IPCError.system(errno, "mkstemp") }
+            guard f >= 0 else { throw IPCError.system(.last("mkstemp")) }
             return (f, String(cString: $0.baseAddress!))
         }
         // Unlink now: the descriptor keeps the file alive, which is exactly how a

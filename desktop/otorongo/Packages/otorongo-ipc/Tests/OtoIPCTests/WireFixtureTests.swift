@@ -11,11 +11,10 @@
 
 import XCTest
 @_spi(Otorongo) @testable import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 
 #if canImport(Glibc)
 import Glibc
-#elseif canImport(Darwin)
-import Darwin
 #endif
 
 final class WireFixtureTests: XCTestCase {
@@ -141,7 +140,7 @@ final class WireFixtureTests: XCTestCase {
     }
 
     func write(_ path: String, _ bytes: [UInt8]) throws {
-        guard let f = fopen(path, "wb") else { throw IPCError.system(errno, "fopen \(path)") }
+        guard let f = fopen(path, "wb") else { throw IPCError.system(.last("fopen \(path)")) }
         defer { fclose(f) }
         _ = bytes.withUnsafeBufferPointer { fwrite($0.baseAddress, 1, bytes.count, f) }
     }
