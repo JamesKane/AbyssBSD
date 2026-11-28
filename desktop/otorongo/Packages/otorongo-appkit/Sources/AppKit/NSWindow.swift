@@ -106,6 +106,7 @@ open class NSWindow: NSResponder {
         firstResponder = self
         windowNumber = NSApplication.shared._register(self)
         backend = NSApplication.shared._backend.makeBackend(for: self)
+        if let address = NSApplication.shared._menuAddress { backend?.setMenuAddress(address) }
         contentView = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
     }
 

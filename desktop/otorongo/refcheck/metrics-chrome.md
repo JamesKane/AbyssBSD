@@ -85,6 +85,8 @@
 | Separator | 12 px of plain paper (no line) | `full` (Preferences… → Services; Show All → Quit) |
 | Highlighted item | full width; `#346cbe` with `#3973c1` on rel rows 2, 6, 10, 14 and `#2c61b9` on rows 4, 8, 12, 16 | `full` y45–63 |
 | Submenu arrow | `#59595a` triangle, item rows 3–12, x from w−19 to a tip at w−10.5 | `full` x231–238, y80–89 |
+| Item text | 14 pt (cap height 10 px: cap top item+3, baseline item+13); ink from 22 px inside the menu's left edge | `full` x67 (menu x45), rows 30–38 and 64–70 |
+| Key equivalents | right-aligned, ink ending 12–14 px inside the menu's right edge | `full` "Hide" and "Quit" rows, x235–237 (menu right edge x249) |
 | Menu shadow | to the right and below: `#999999` just under the menu, ramping out | `full` column 240 y199– |
 
 ## Menu extras
