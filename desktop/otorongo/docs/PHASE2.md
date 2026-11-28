@@ -598,6 +598,22 @@ did, cut to the frames needed to prove the claim.
     token grouping.
   - **Deferred:** the menu address in `focused` is "" until
     `otorongo-menu-v1` (Phase 3).
+  - **Peer check (2026-11-28, after review).** Mode 0600 keeps other users
+    out, not the user's own applications, which could find the socket in
+    `XDG_RUNTIME_DIR` and connect by path. A connection is now kept only if
+    the process that made it is the WindowServer's parent (`loginwindow`,
+    which connects for each shell process and hands the connection over)
+    or the WindowServer itself (in-process tests); others are closed at
+    once and counted (`tw_privileged_refused`). The peer is read with
+    `SO_PEERCRED` on Linux and `LOCAL_PEERCRED`'s `cr_pid` on FreeBSD, and
+    is the process that called `connect(2)`, so a connection loginwindow
+    passes on stays loginwindow's. `PrivilegedPeerTests` (0.25 s): the
+    parent is served on both sockets; an application started by it is
+    served on the ordinary socket and refused on the privileged one
+    (checked to fail with the check disabled). The real `loginwindow
+    --autologin --headless` with a shell process still works. Running
+    the WindowServer by hand with `--privileged-socket` means only the
+    shell that started it can use that socket; there is no opt-out.
 
 ## 7. Workstream C: Aqua on screen
 
@@ -842,6 +858,39 @@ did, cut to the frames needed to prove the claim.
     the signals are blocked before any thread starts, and the server is
     released before `exit`, after disconnecting its clients, so both
     sockets and the lock file go. `ShutdownTests` (0.1 s).
+  - **What is presented, checked (after review).** The scene's damage
+    arithmetic was tested, but every capture drew its own whole frame, so
+    nothing had shown what damage-limited frames leave on screen. An
+    output can now keep its last committed buffer (`keepPresented`) and
+    read it back; `PresentedDamageTests` drives the real server through a
+    subsurface-only commit, hover and press on the lights, pointer moves,
+    a move and a resize, unmapping a window, a popup and a layer surface,
+    a retitle and a focus change, and after each compares the presented
+    buffer with the same scene drawn whole. All match (pixman and GLES);
+    with the scene's per-entry damage switched off they fail. One bug
+    found on the way: a capture's fresh latch reset the scene's
+    frame-to-frame comparison, so what changed between the last frame and
+    the capture would never have reached the screen; the frame after a
+    capture is now whole.
+  - **GLES (after review).** Everything had run on pixman; hardware will
+    run GLES. With `WLR_RENDERER=gles2` on the Linux host (a render node,
+    no display): the WindowServer tests pass (107, the slowest 0.43 s),
+    the live scenes pass with the same accepted counts, and `--capture`
+    works (buffers that aren't CPU-readable are read back through a
+    texture). Reports name the renderer. But **C2 failed: 216–252 of 600
+    flips missed, the healthy client starved.** Given a renderer, wlroots
+    uploads every committed shm buffer during dispatch, and the flooders
+    commit as fast as they can on surfaces nobody draws; with the
+    compositor's renderer removed, C2 missed none, which pinned it. Now
+    the compositor has no renderer: each surface's `SurfaceRecord` locks
+    its buffer during the commit event, releases the previous one, and
+    gathers damage; the scene asks it for the texture as it latches, so a
+    surface is uploaded at most once a frame, only where it changed, and
+    only if drawn. GLES2 C2: 0–1 missed of 600 with ~2.8 M hostile commits
+    over three runs; pixman: 0 missed, ~3.0 M commits (was ~2.1 M). The
+    allocation gates stay at 0; foot updates line by line under both.
+    Buffers now go back to clients when the next one replaces them, not
+    straight after an upload; every client tried double-buffers.
 
 ## 9. Workstream E: `loginwindow`
 
@@ -938,8 +987,8 @@ pass `otorongo-refcheck`.
 | 2 | Firefox and a GTK 3 app run with server-drawn Aqua frames on FreeBSD hardware; a GTK 4 header-bar app keeps its own frame | **Open: metal deferred** (P2.0b). Without hardware: geany (GTK 3) runs in a server-drawn Aqua frame under the headless WindowServer **in the FreeBSD jail** (frame, lights, title, shadow, grow box, Aqua pointer; checked by eye on the capture). foot runs headless and nested; Firefox runs nested on Linux and gets an Aqua frame with `browser.tabs.inTitlebar` = 0, which Otorongo will ship as a Firefox default policy (P2.5; `GTK_CSD=0` alone doesn't do it, §3). The GTK 4 header-bar case was not run (no `gtk4-widget-factory` on either host); the WindowServer honours a client-side request by design (tested with the test client). |
 | 3 | The same session runs headless on both hosts and nested on Linux | **Done.** Headless in tests and benches on both hosts; nested `run` served foot inside the Linux Wayland session. `loginwindow --autologin --headless` starts the real WindowServer, waits for both sockets, runs a shell process over the privileged connection, restarts it within its budget, and logs out on SIGTERM leaving no sockets. |
 | 4 | A captured screen with server frames, active and inactive, passes against the references with the frame and shadow unmasked | **Done.** `texteditor-live` and `aboutgui-live` pass (`refcheck/scenes.md`), accepted differences only in the lights and grow box, citing part records. The active shadow was measured on three references and `ShadowArt` refitted (within 5 levels); the inactive and menu shadows take the REFERENCE-SCREENS §5 route (no reference shows them on a plain background). |
-| 5 | Frame-time benchmarks gate the build: C1 and C2 headless on both hosts, once on DRM; no allocation on the frame path | **Headless done; metal open.** `tools/dev bench` (12 s of 30) passes on both hosts: C1 synthetic and headless (0–1 missed of 600), allocations 0 in the scene and 0 by the WindowServer's own code while serving clients (libwayland, pixman and wlroots allocate by design, reported not gated), C2 0 missed with ~0.8–2.1 M hostile commits. The DRM run waits for the machine. C6 moves to Phase 4. |
-| 6 | Only `loginwindow`'s shell children get the privileged socket; ordinary clients can't bind the privileged globals | **Done.** Tested: ordinary clients see none of them and are disconnected for binding `otorongo_shell_v1` by number; a privileged connection sees them all. |
+| 5 | Frame-time benchmarks gate the build: C1 and C2 headless on both hosts, once on DRM; no allocation on the frame path | **Headless done; metal open.** `tools/dev bench` (12 s of 30) passes on both hosts: C1 synthetic and headless (0–1 missed of 600), allocations 0 in the scene and 0 by the WindowServer's own code while serving clients (libwayland, pixman and wlroots allocate by design, reported not gated), C2 0 missed with ~0.8–2.1 M hostile commits. **Also under GLES2 on Linux** (the renderer hardware will use): C2 failed (216–252 missed) until client textures were made at draw time rather than on commit; now 0–1 missed with ~2.8 M commits (P2.13). What is presented after damage-limited drawing equals a whole redraw after every kind of event, on both renderers. The DRM run waits for the machine. C6 moves to Phase 4. |
+| 6 | Only `loginwindow`'s shell children get the privileged socket; ordinary clients can't bind the privileged globals | **Done.** Tested: ordinary clients see none of them and are disconnected for binding `otorongo_shell_v1` by number; a privileged connection sees them all. Until the review, any of the user's own applications could connect to the privileged socket by path (0600 stops only other users); now only connections made by the WindowServer's parent (`loginwindow`) or itself are kept, checked by peer credentials and tested from a separate process (P2.8). |
 | 7 | A VT switch on DRM keeps every window and output | **Open: metal deferred.** The output object survives detach and reattach in a headless test (§2.114's mechanism); the real VT switch waits for the machine. |
 
 ### What Phase 2 learned that later phases need
@@ -950,6 +999,12 @@ pass `otorongo-refcheck`.
 - **Damage-limited drawing is required, not an optimisation:** a full
   1024×768 pixman redraw took 2 ms at the median on FreeBSD with 4–6 ms
   spikes, enough to miss 240 Hz frames (P2.13).
+- **Under GLES, never let the compositor upload on commit:** wlroots'
+  per-commit texture upload during dispatch let flooding clients make the
+  screen miss frames; textures are made when a frame draws a surface
+  (P2.13). Test on the GPU renderer, not only pixman.
+- **A peer-credential check is what makes a privileged socket
+  privileged:** file mode only stops other users (P2.8).
 - **Allocation gating needs attribution:** libwayland, pixman and wlroots
   allocate every frame by design; the gate is our own code (P2.13).
 - **Unix socket paths are limited to about 108 bytes;** test and session

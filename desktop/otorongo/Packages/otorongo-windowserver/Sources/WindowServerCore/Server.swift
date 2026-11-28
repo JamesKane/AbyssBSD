@@ -92,6 +92,7 @@ package final class Server {
     private func addOutput(_ o: UnsafeMutablePointer<wlr_output>, display d: DisplayBox) {
         let out = WlrootsOutput(o, session: session)
         let scene = SurfaceScene(display: d, capacity: 2048, nodeCapacity: 1024)
+        scene.renderer = session.renderer
         out.scene = scene
         outputs.append(out)
         scenes.append(scene)

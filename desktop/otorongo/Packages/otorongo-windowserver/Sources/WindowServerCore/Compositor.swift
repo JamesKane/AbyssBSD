@@ -118,7 +118,7 @@ package final class Compositor {
     package private(set) var hiddenCommits = 0
     /// Every commit any client surface made (C2's proof that the load
     /// arrived), roles or not.
-    package fileprivate(set) var clientCommits = 0
+    package internal(set) var clientCommits = 0
 
     // MARK: Globals
 
@@ -175,10 +175,12 @@ package final class Compositor {
             _ = wlr_xdg_output_manager_v1_create(display, ol)
         }
 
-        // wl_compositor 6 with the renderer, so wlroots turns client buffers
-        // into textures on commit; and wl_shm, which wlr_compositor_create
-        // does not make and without which no client can attach a buffer.
-        guard let comp = wlr_compositor_create(display, 6, session.renderer) else { throw .noGlobal("wl_compositor") }
+        // wl_compositor 6 *without* a renderer: a commit only records its
+        // buffer, and a frame makes the texture when it draws the surface
+        // (SurfaceRecord; P2.13's GLES C2 finding). And wl_shm, which
+        // wlr_compositor_create does not make and without which no client
+        // can attach a buffer.
+        guard let comp = wlr_compositor_create(display, 6, nil) else { throw .noGlobal("wl_compositor") }
         _ = wlr_subcompositor_create(display)
         _ = wlr_shm_create_with_renderer(display, 1, session.renderer)
         _ = wlr_data_device_manager_create(display)
@@ -216,7 +218,7 @@ package final class Compositor {
             guard let ctx, let data else { return }
             let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             c.surfacesCreated += 1
-            CommitCounter.watch(data.assumingMemoryBound(to: wlr_surface.self), for: c)
+            SurfaceRecord.watch(data.assumingMemoryBound(to: wlr_surface.self), for: c)
         }, me))
         listeners.append(tw_listen(&shell.pointee.events.new_toplevel, { ctx, data in
             guard let ctx, let data else { return }
@@ -960,32 +962,4 @@ package final class Compositor {
 private struct OutputJob {
     let output: UnsafeMutablePointer<wlr_output>
     let enter: Bool
-}
-
-
-/// Counts one surface's commits for `Compositor.clientCommits`, and frees
-/// its own listeners when the surface goes (wlroots asserts that destroy
-/// listeners are gone, ADE §2.82). One per surface, made when the surface
-/// is, never on the frame path.
-private final class CommitCounter {
-    unowned let compositor: Compositor
-    var commit: UnsafeMutablePointer<tw_listener>?
-    var destroy: UnsafeMutablePointer<tw_listener>?
-
-    private init(_ c: Compositor) { compositor = c }
-
-    static func watch(_ surface: UnsafeMutablePointer<wlr_surface>, for c: Compositor) {
-        let counter = CommitCounter(c)
-        let me = Unmanaged.passRetained(counter).toOpaque()
-        counter.commit = tw_listen(&surface.pointee.events.commit, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<CommitCounter>.fromOpaque(ctx).takeUnretainedValue().compositor.clientCommits += 1
-        }, me)
-        counter.destroy = tw_listen(&surface.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let counter = Unmanaged<CommitCounter>.fromOpaque(ctx).takeRetainedValue()
-            tw_listener_free(counter.commit)
-            tw_listener_free(counter.destroy)
-        }, me)
-    }
 }

@@ -145,6 +145,9 @@ package final class SurfaceScene: FrameSink {
     /// Anything drawn that the entries don't capture (the theme's generation,
     /// the pointer's image): changing it redraws.
     package var extraSignature: UInt64 = 0
+    /// The renderer client surfaces' textures are made with, as a frame
+    /// draws them (SurfaceRecord). Nil: wlroots' own textures.
+    package var renderer: UnsafeMutablePointer<wlr_renderer>?
     /// The acquire point of a surface's current buffer, under explicit sync
     /// (P2.7 sets it). Nil: no waits.
     package var acquire: ((UnsafeMutablePointer<wlr_surface>) -> (UnsafeMutablePointer<wlr_drm_syncobj_timeline>?, UInt64))?
@@ -543,7 +546,7 @@ package final class SurfaceScene: FrameSink {
     }
 
     private func addLeaf(_ s: UnsafeMutablePointer<wlr_surface>, _ sx: Int32, _ sy: Int32) {
-        guard count < capacity, let tex = wlr_surface_get_texture(s) else { return }
+        guard count < capacity, let tex = SurfaceRecord.texture(of: s, renderer: renderer) else { return }
         texture[count] = tex
         source[count] = s
         gen[count] = s.pointee.current.seq

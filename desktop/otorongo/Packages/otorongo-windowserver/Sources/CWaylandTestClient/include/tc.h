@@ -37,6 +37,12 @@ struct tc_window *tc_popup_create(struct tc_window *parent, int32_t x, int32_t y
                                   int32_t height, uint32_t argb);
 void tc_window_destroy(struct tc_window *w);
 void tc_window_set_title(struct tc_window *w, const char *title);
+/* A desynchronised subsurface of `parent` at (x, y), filled with `argb`;
+ * NULL if the server offers no wl_subcompositor. */
+struct tc_window *tc_subsurface_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                       int32_t height, uint32_t argb);
+/* Refill a surface with `argb` and commit only that surface. */
+void tc_surface_recolor(struct tc_window *w, uint32_t argb);
 /* Ask to be zoomed, as a client may at any time. */
 void tc_window_request_maximized(struct tc_window *w, bool on);
 /* Ask for a decoration mode now, after the window exists (GTK's order:

@@ -82,7 +82,7 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
     if case .auto = kind { Server.requestRealtime() }
     let outs = server.outputs.map { "\($0.name) (\($0.backendName))" }.joined(separator: ", ")
     let privileged = server.compositor.privilegedSocketPath.map { " and \($0)" } ?? ""
-    say(2, "WindowServer: serving \(server.compositor.socketPath)\(privileged) on \(outs)")
+    say(2, "WindowServer: serving \(server.compositor.socketPath)\(privileged) on \(outs), renderer \(server.session.rendererName)")
     if let frames = options["frames"], frames > 0 {
         // `--warmup N`: frames before the measured `--frames`, which the
         // report leaves out.

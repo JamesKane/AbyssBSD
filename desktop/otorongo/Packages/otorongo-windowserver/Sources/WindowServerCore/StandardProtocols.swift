@@ -195,10 +195,12 @@ package final class ExplicitSync {
     /// the acquire point stands for both here.
     private func committed(_ s: UnsafeMutablePointer<wlr_surface>) {
         guard s.pointee.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0,
-              let buffer = s.pointee.buffer,
+              let buffer = s.pointee.current.buffer,
               let state = wlr_linux_drm_syncobj_v1_get_surface_state(s),
               state.pointee.acquire_timeline != nil else { return }
-        if wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(state, &buffer.pointee.base) { releasesArmed += 1 }
+        // The compositor has no renderer (SurfaceRecord), so the buffer is the
+        // surface's current one, held until the next commit replaces it.
+        if wlr_linux_drm_syncobj_v1_state_signal_release_with_buffer(state, buffer) { releasesArmed += 1 }
     }
 
     /// A surface's acquire point, for the scene to wait on.
