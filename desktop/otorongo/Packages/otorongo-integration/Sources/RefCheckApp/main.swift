@@ -8,7 +8,7 @@
 //   aboutgui      About This Mac: an NSPanel (closable only, so the other
 //                 lights are disabled and there is no grow box) with labels
 //                 and a "More Info…" push button
-//   appearance-1  radio buttons and a separator NSBox
+//   appearance-1  radio buttons, a separator NSBox and an NSPopUpButton
 //   openfile      Cancel and a disabled Open push button, a focused text field
 //                 (its halo is the Open panel's own, `focusring.outside`,
 //                 NSOpenPanel's in Phase 5: not judged here)
@@ -111,6 +111,9 @@ final class PartView: NSView {
         let sep = NSBox(frame: .zero)
         sep.boxType = .separator
         s.add(sep, [26, 200, 570, 1])
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.addItems(withTitles: ["Blue", "Graphite"])
+        s.add(popup, [248, 95, 138, 23])
         return s
     case "openfile":
         let s = Scene("Open", frame: [14, 0, 450, 373], style: [.titled, .closable, .resizable], panel: true)

@@ -839,6 +839,10 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
     the panel's window state without the references; a devtools test parses
     `live.app` and `crop`.
 
+- **NSPopUpButton added after the merge (2026-11-28):** `appkit-popup@appearance-1`
+  (the "Blue" pop-up, label masked, the Phase 1 record's scan lines) passes
+  with no accepted differences; the render equals the reference crop.
+
 ## 10. Dependency order and rough size
 
 ```
