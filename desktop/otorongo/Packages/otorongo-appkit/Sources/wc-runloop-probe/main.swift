@@ -18,6 +18,12 @@
 
 import Foundation
 import CWaylandProtocols
+/// SOCK_STREAM: an enum on glibc, a plain integer on FreeBSD.
+#if os(Linux)
+let streamSocketType = Int32(SOCK_STREAM.rawValue)
+#else
+let streamSocketType = SOCK_STREAM
+#endif
 @testable import WaylandClient
 
 @MainActor
@@ -64,7 +70,7 @@ final class Run: WindowDelegate {
         guard let w = Window(display: display, title: "probe", appID: "org.otorongo.probe",
                              width: 64, height: 48, delegate: self) else { return false }
         window = w
-        guard socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &pair) == 0 else { return false }
+        guard socketpair(AF_UNIX, streamSocketType, 0, &pair) == 0 else { return false }
         let fd = pair[0]
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         let me = self

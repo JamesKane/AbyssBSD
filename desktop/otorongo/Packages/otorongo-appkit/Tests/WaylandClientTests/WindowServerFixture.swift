@@ -77,7 +77,7 @@ final class RunningWindowServer {
     }
 
     private static func accepts(_ path: String) -> Bool {
-        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        let fd = socket(AF_UNIX, streamSocketType, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         var addr = sockaddr_un()
@@ -94,3 +94,10 @@ final class RunningWindowServer {
         }
     }
 }
+
+/// SOCK_STREAM: an enum on glibc, a plain integer on FreeBSD.
+#if os(Linux)
+private let streamSocketType = Int32(SOCK_STREAM.rawValue)
+#else
+private let streamSocketType = SOCK_STREAM
+#endif
