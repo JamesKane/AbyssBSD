@@ -1,6 +1,6 @@
 # Phase 1: Pixels
 
-- Status: **Done on Linux, 2026-11-28; the closing FreeBSD run is pending** (the build host is unreachable). See §12.
+- Status: **Done, 2026-11-28.** See §12.
 - Date: 2026-11-27
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 1
 - Depends on: Phase 0 spikes ([spikes/](spikes/README.md)),
@@ -667,7 +667,7 @@ it early shortens the critical path.
 
 | # | Criterion (§1.1) | Result |
 |---|---|---|
-| 1 | Six packages build and test with `tools/dev test` on Linux and FreeBSD | **Linux: all pass** (163 tests, every one well under 1 s; the slowest suite takes 0.32 s). **FreeBSD:** every package passed in the `otorongo-ci` jail when it landed (P1.2–P1.17 and the first verification rounds). The closing re-run after the last fix rounds is **pending**: `abyss-build` refused SSH from 01:00 on 2026-11-28. Run `tools/dev freebsd tools/dev test` when it is back. |
+| 1 | Six packages build and test with `tools/dev test` on Linux and FreeBSD | **Done.** Linux: 163 tests pass, each well under 1 s (slowest suite 0.32 s). FreeBSD 15.1-RELEASE amd64, Swift 6.4.0: every package passes, along with `tools/check-library-evolution.sh`. The closing run (2026-11-28) used a local QEMU/KVM VM (`tools/ci/vm/`) because `abyss-build` refused SSH; every earlier step had also passed in the `otorongo-ci` jail. |
 | 2 | CoreGraphics semantic tests; library evolution through a `.swiftinterface` on FreeBSD | **Done.** 30 semantic tests. `tools/check-library-evolution.sh` passes on Linux and FreeBSD (P1.7). |
 | 3 | Every Aqua part renders through CoreGraphics and has a passing `refcheck/` record | **Done**, with each part's status in [Themes/Aqua/PARTS.md](../Themes/Aqua/PARTS.md): verified, verified with recorded deviations, no-reference route (REFERENCE-SCREENS §5), or own artwork (the icons, rebuilt from the public-domain Tango 0.8.90 with an Aqua pass). |
 | 4 | Scene recipes for the six Preferences screens and three panels pass whole-screen checks | **Done** ([refcheck/scenes.md](../refcheck/scenes.md)). `menu-1` passes outright. The other eight pass with recorded deviations (0.01–0.16 % of pixels), each citing the part record that accepts it. No open defects. Text, icons, Apple artwork and window shadows (WindowServer's job in Phase 2) are masked. |
