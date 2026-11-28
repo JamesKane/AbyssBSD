@@ -5,7 +5,7 @@
 // shaped runs into a CGContext. Internal to Otorongo (SPI).
 //
 // Shaping is at fractional, unhinted advances, as Quartz and ATS laid text
-// out. Runs are cached by text, size and font chain.
+// out. Runs are cached by the text's bytes, size and font chain.
 //
 // Not here yet (PHASE1 P1.8): bidirectional text and line breaking. Text
 // that needs them is laid out left to right on one line, and the first such
@@ -13,8 +13,13 @@
 
 import Foundation
 import Synchronization
-import COtoText
+internal import COtoText
 @_spi(Otorongo) import CoreGraphics
+
+/// The NUL-terminated UTF-8 a C call wrote into `buf`, decoded as bytes.
+private func string(fromC buf: [CChar]) -> String {
+    String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+}
 
 @_spi(Otorongo)
 public enum FontLibrary {
@@ -26,6 +31,8 @@ public enum FontLibrary {
 }
 
 /// One face of one font file. Sizes are given when it is used.
+/// (`@unchecked Sendable`: the handle is a C object, which guards its own
+/// shaping state with a lock; everything else is immutable.)
 @_spi(Otorongo)
 public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible {
     let handle: OpaquePointer
@@ -41,9 +48,9 @@ public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible 
         self.index = index
         var buf = [CChar](repeating: 0, count: 256)
         oto_font_family(h, &buf, buf.count)
-        family = String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        family = string(fromC: buf)
         oto_font_style(h, &buf, buf.count)
-        style = String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        style = string(fromC: buf)
     }
 
     deinit { oto_font_close(handle) }
@@ -58,8 +65,7 @@ public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible 
         var index: Int32 = 0, exact: Int32 = 0
         guard oto_text_match(family, weight.rawValue, italic ? 100 : 0, &path, path.count, &index, &exact) != 0,
               !exactFamily || exact != 0 else { return nil }
-        let p = String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        return Font(path: p, index: Int(index))
+        return Font(path: string(fromC: path), index: Int(index))
     }
 
     public func hasGlyph(for scalar: Unicode.Scalar) -> Bool { oto_font_has_glyph(handle, scalar.value) != 0 }
@@ -111,12 +117,22 @@ public struct ShapedRun: Sendable {
     /// Scalars no font in the chain could draw (they shaped as .notdef).
     public let missing: [Unicode.Scalar]
 
-    /// The same run with `tracking` added to every glyph's advance (letter-spacing).
+    /// The same run with `tracking` added once per spacing unit
+    /// (letter-spacing): after the last glyph of a cluster and of any
+    /// zero-advance marks that follow it, so marks stay on their bases and a
+    /// ligature or a multi-glyph cluster is spaced once.
     public func tracked(_ tracking: CGFloat) -> ShapedRun {
         guard tracking != 0 else { return self }
-        let g = glyphs.map { var x = $0; x.advance.width += tracking; return x }
+        var g = glyphs, clusters = 0
+        for i in g.indices {
+            let ends = i == g.count - 1
+                || (g[i + 1].cluster != g[i].cluster && g[i + 1].advance.width != 0)
+            guard ends else { continue }
+            g[i].advance.width += tracking
+            clusters += 1
+        }
         return ShapedRun(text: text, size: size, fonts: fonts, glyphs: g,
-                         width: width + tracking * CGFloat(g.count), missing: missing)
+                         width: width + tracking * CGFloat(clusters), missing: missing)
     }
 
     /// The x offset of each glyph's origin from the run's start.
@@ -128,16 +144,19 @@ public struct ShapedRun: Sendable {
 
 @_spi(Otorongo)
 public enum Shaper {
-    private struct Key: Hashable { let text: String; let size: CGFloat; let fonts: [Font] }
+    /// The text's bytes, not the String: Strings compare by canonical
+    /// equivalence, and "é" precomposed and decomposed shape differently.
+    private struct Key: Hashable { let text: [UInt8]; let size: CGFloat; let fonts: [Font] }
     private static let cache = Mutex<[Key: ShapedRun]>([:])
     private static let cacheLimit = 4096
 
-    /// Shape `text` at `size`. Each scalar is drawn from the first font in
-    /// `fonts` that has it; runs of scalars from one font are shaped
-    /// together, so kerning and ligatures work within a run.
+    /// Shape `text` at `size`. Each character (grapheme cluster) is drawn
+    /// from the first font in `fonts` that has all of it; runs of characters
+    /// from one font are shaped together, so kerning and ligatures work
+    /// within a run.
     public static func shape(_ text: String, size: CGFloat, fonts: [Font]) -> ShapedRun {
         precondition(!fonts.isEmpty, "a font chain needs a font")
-        let key = Key(text: text, size: size, fonts: fonts)
+        let key = Key(text: Array(text.utf8), size: size, fonts: fonts)
         if let hit = cache.withLock({ $0[key] }) { return hit }
         let run = shapeUncached(text, size: size, fonts: fonts)
         cache.withLock {
@@ -149,50 +168,31 @@ public enum Shaper {
 
     static func shapeUncached(_ text: String, size: CGFloat, fonts: [Font]) -> ShapedRun {
         if text.unicodeScalars.contains(where: Self.needsBidi) {
-            Unsupported.once("right-to-left text", instead: "laid out left to right")
+            Unsupported.note("right-to-left text", instead: "laid out left to right", from: "OtoText")
         }
-        // Itemize by coverage: (font index, UTF-8 byte range).
-        var items: [(Int, Range<Int>)] = []
-        var missing: [Unicode.Scalar] = []
-        var offset = 0
-        for scalar in text.unicodeScalars {
-            let n = String(scalar).utf8.count
-            let isMark = scalar.properties.generalCategory == .nonspacingMark
-                || scalar.properties.generalCategory == .enclosingMark
-                || scalar.value == 0x200D || (0xFE00...0xFE0F).contains(scalar.value)
-            var f = fonts.firstIndex { $0.hasGlyph(for: scalar) }
-            if f == nil {
-                if !isMark && !scalar.properties.isWhitespace { missing.append(scalar) }
-                f = 0
-            }
-            // A combining mark stays with the item before it, so it shapes with its base.
-            if isMark, let last = items.last {
-                items[items.count - 1] = (last.0, last.1.lowerBound..<(offset + n))
-            } else if let last = items.last, last.0 == f! {
-                items[items.count - 1] = (last.0, last.1.lowerBound..<(offset + n))
-            } else {
-                items.append((f!, offset..<(offset + n)))
-            }
-            offset += n
-        }
-
+        let (items, missing) = itemize(text, fontCount: fonts.count) { fonts[$0].hasGlyph(for: $1) }
         var glyphs: [Glyph] = []
         let bytes = Array(text.utf8)
         for (fi, range) in items {
             let slice = Array(bytes[range])
-            var cap = max(16, slice.count * 2)
-            var buf = [oto_glyph](repeating: oto_glyph(), count: cap)
-            var n: Int32 = slice.withUnsafeBufferPointer { s in
-                s.withMemoryRebound(to: CChar.self) { oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size), &buf, Int32(cap)) }
-            }
-            if n > Int32(cap) {
-                cap = Int(n)
-                buf = [oto_glyph](repeating: oto_glyph(), count: cap)
-                n = slice.withUnsafeBufferPointer { s in
-                    s.withMemoryRebound(to: CChar.self) { oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size), &buf, Int32(cap)) }
+            // Shape into room for twice the bytes; a text that makes more
+            // glyphs than that is shaped again into the size it asked for.
+            func shapeInto(_ cap: Int) -> (Int32, [oto_glyph]) {
+                var n: Int32 = 0
+                let buf = [oto_glyph](unsafeUninitializedCapacity: cap) { out, count in
+                    n = slice.withUnsafeBufferPointer { s in
+                        s.withMemoryRebound(to: CChar.self) {
+                            oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size),
+                                           out.baseAddress, Int32(cap))
+                        }
+                    }
+                    count = Int(min(max(n, 0), Int32(cap)))
                 }
+                return (n, buf)
             }
-            for g in buf.prefix(Int(max(n, 0))) {
+            var (n, buf) = shapeInto(max(16, slice.count * 2))
+            if Int(n) > buf.count { (n, buf) = shapeInto(Int(n)) }
+            for g in buf {
                 glyphs.append(Glyph(id: g.glyph, font: fi, cluster: range.lowerBound + Int(g.cluster),
                                     advance: CGSize(width: g.x_advance, height: g.y_advance),
                                     offset: CGSize(width: g.x_offset, height: g.y_offset)))
@@ -200,6 +200,38 @@ public enum Shaper {
         }
         let width = glyphs.reduce(CGFloat(0)) { $0 + $1.advance.width }
         return ShapedRun(text: text, size: size, fonts: fonts, glyphs: glyphs, width: width, missing: missing)
+    }
+
+    /// Split `text` by coverage, a whole character (grapheme cluster) at a
+    /// time, so no cluster (a base and its marks, an emoji sequence, a Hangul
+    /// syllable in jamo) is split across fonts. Each character goes to the
+    /// first font that `covers` all its scalars, else the first that has its
+    /// base, else font 0. Returns (font index, UTF-8 byte range) runs and the
+    /// scalars no font has.
+    static func itemize(_ text: String, fontCount: Int, covers: (Int, Unicode.Scalar) -> Bool)
+        -> (items: [(Int, Range<Int>)], missing: [Unicode.Scalar]) {
+        var items: [(Int, Range<Int>)] = []
+        var missing: [Unicode.Scalar] = []
+        var offset = 0
+        let fonts = 0..<fontCount
+        for ch in text {
+            let n = ch.utf8.count
+            // Joiners and variation selectors are not in fonts' character maps.
+            let needed = ch.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }
+            let f = fonts.first { fi in needed.allSatisfy { covers(fi, $0) } }
+                ?? needed.first.flatMap { base in fonts.first { covers($0, base) } }
+                ?? 0
+            for sc in needed where !sc.properties.isWhitespace && !fonts.contains(where: { covers($0, sc) }) {
+                missing.append(sc)
+            }
+            if let last = items.last, last.0 == f {
+                items[items.count - 1] = (f, last.1.lowerBound..<(offset + n))
+            } else {
+                items.append((f, offset..<(offset + n)))
+            }
+            offset += n
+        }
+        return (items, missing)
     }
 
     static func needsBidi(_ s: Unicode.Scalar) -> Bool {
@@ -248,13 +280,5 @@ extension CGContext {
                 start = end
             }
         }
-    }
-}
-
-enum Unsupported {
-    private static let seen = Mutex<Set<String>>([])
-    static func once(_ what: String, instead: String) {
-        guard seen.withLock({ $0.insert(what).inserted }) else { return }
-        FileHandle.standardError.write(Data("OtoText: unsupported: \(what); \(instead) (first use only)\n".utf8))
     }
 }

@@ -155,4 +155,12 @@ final class TextModelTests: XCTestCase {
     func testEveryLineEndingSplitsLines() {
         XCTAssertEqual(TextModel("a\r\nb\rc\nd").lines.count, 4)
     }
+
+    /// A layout of no lines has no rows; asking it for a position or an x
+    /// answers the origin instead of trapping.
+    func testALayoutWithNoLinesAnswersTheOrigin() {
+        let l = TextLayout([], width: 10, advance: { _ in 1 })
+        XCTAssertEqual(l.position(row: 0, x: 5), TextPosition(line: 0, column: 0))
+        XCTAssertEqual(l.x(of: TextPosition(line: 0, column: 0)), 0)
+    }
 }

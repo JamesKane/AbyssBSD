@@ -41,7 +41,7 @@ public struct TextLayout {
             if x + w > width && i > start {
                 // Break after the last space on this row, if there is one;
                 // otherwise inside the word.
-                let cut = (lastBreak.map { $0 > start ? $0 : nil } ?? nil) ?? i
+                let cut = if let b = lastBreak, b > start { b } else { i }
                 out.append(VisualRow(line: index, start: start, end: cut))
                 start = cut; x = 0; lastBreak = nil; i = cut
                 continue
@@ -67,6 +67,7 @@ public struct TextLayout {
 
     /// The x of `p` within its row.
     public func x(of p: TextPosition) -> Double {
+        guard !rows.isEmpty else { return 0 }
         let r = rows[row(of: p)]
         let line = lines[r.line]
         var x = 0.0
@@ -78,6 +79,7 @@ public struct TextLayout {
     /// On a row a line wraps out of, never its very end (that is the next
     /// row's start): the last Character boundary before it.
     public func position(row: Int, x: Double) -> TextPosition {
+        guard !rows.isEmpty else { return TextPosition(line: 0, column: 0) }
         let row = min(max(0, row), rows.count - 1)
         let r = rows[row], line = lines[r.line]
         let wraps = r.end < line.count

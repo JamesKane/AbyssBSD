@@ -285,7 +285,7 @@ public struct TextModel: Sendable {
         func fold(_ c: Character) -> Character { ignoringCase ? Character(c.lowercased()) : c }
         let h = ignoringCase ? hay.map(fold) : hay, w = ignoringCase ? want.map(fold) : want
         guard w.count <= h.count else { return nil }
-        func matches(_ i: Int) -> Bool { i >= 0 && i + w.count <= h.count && Array(h[i..<(i + w.count)]) == w }
+        func matches(_ i: Int) -> Bool { i >= 0 && i + w.count <= h.count && h[i..<(i + w.count)].elementsEqual(w) }
         let selStart = offset(of: selection.start), selEnd = offset(of: selection.end)
         let n = h.count - w.count
         if backward {

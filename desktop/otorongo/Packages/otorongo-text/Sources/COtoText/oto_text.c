@@ -31,7 +31,7 @@ struct oto_font {
 static pthread_mutex_t g_ft_lock = PTHREAD_MUTEX_INITIALIZER;
 static FT_Library g_ft;
 
-static void release_draw_face(void *face) {
+static void ft_done_face_locked(void *face) {
     pthread_mutex_lock(&g_ft_lock);
     FT_Done_Face((FT_Face)face);
     pthread_mutex_unlock(&g_ft_lock);
@@ -98,7 +98,7 @@ oto_font *oto_font_open(const char *path, int index) {
     /* cairo may keep scaled fonts over this face after we let go of it, so
      * cairo frees the FT_Face when its last reference goes (cairo-ft docs). */
     static const cairo_user_data_key_t key;
-    if (cairo_font_face_set_user_data(f->cairo_face, &key, f->draw_face, release_draw_face) != CAIRO_STATUS_SUCCESS) {
+    if (cairo_font_face_set_user_data(f->cairo_face, &key, f->draw_face, ft_done_face_locked) != CAIRO_STATUS_SUCCESS) {
         cairo_font_face_destroy(f->cairo_face);
         f->cairo_face = NULL;
         oto_font_close(f);
@@ -113,8 +113,8 @@ void oto_font_close(oto_font *f) {
     if (!f) return;
     if (f->hb) hb_font_destroy(f->hb);                  /* drops HarfBuzz's reference */
     if (f->cairo_face) cairo_font_face_destroy(f->cairo_face);  /* frees draw_face when cairo is done */
-    else if (f->draw_face) release_draw_face(f->draw_face);
-    if (f->shape_face) release_draw_face(f->shape_face);       /* our own reference */
+    else if (f->draw_face) ft_done_face_locked(f->draw_face);
+    if (f->shape_face) ft_done_face_locked(f->shape_face);       /* our own reference */
     if (f->lock_ready) pthread_mutex_destroy(&f->lock);
     free(f);
 }
@@ -151,21 +151,16 @@ void oto_font_get_metrics(const oto_font *f, double size, oto_font_metrics *out)
     double k = size / upem;
     memset(out, 0, sizeof *out);
     out->units_per_em = upem;
+    /* hhea is what Mac layout used for line metrics; FreeType's height is
+     * its ascender - descender + lineGap, so the leading is the line gap. */
+    out->ascent = face->ascender * k;
+    out->descent = -face->descender * k;
+    out->leading = (face->height - face->ascender + face->descender) * k;
+    if (out->leading < 0) out->leading = 0;
     TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
-    if (os2 && os2->version != 0xFFFF && (os2->usWinAscent || os2->sTypoAscender)) {
-        /* hhea is what Mac layout used for line metrics. */
-        out->ascent = face->ascender * k;
-        out->descent = -face->descender * k;
-        out->leading = (face->height - face->ascender + face->descender) * k;
-        if (out->leading < 0) out->leading = 0;
-        if (os2->version >= 2 && os2->sxHeight > 0 && os2->sCapHeight > 0) {
-            out->x_height = os2->sxHeight * k;
-            out->cap_height = os2->sCapHeight * k;
-        }
-    } else {
-        out->ascent = face->ascender * k;
-        out->descent = -face->descender * k;
-        out->leading = 0;
+    if (os2 && os2->version != 0xFFFF && os2->version >= 2 && os2->sxHeight > 0 && os2->sCapHeight > 0) {
+        out->x_height = os2->sxHeight * k;
+        out->cap_height = os2->sCapHeight * k;
     }
     if (out->x_height == 0 || out->cap_height == 0) {
         /* Measured from the outlines of x and H, under the shaping lock: it
