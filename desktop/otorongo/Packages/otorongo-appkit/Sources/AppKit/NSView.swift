@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSView (PHASE3 P3.4): frame and bounds, the view tree, hit-testing,
+// drawing with a CGContext per window, dirty marking, springs-and-struts
+// autoresizing and the key-view loop. Views are not layers: the window draws
+// its tree once per frame (FRAMEWORKS §2.7).
+//
+// A view's bounds has its frame's size here; a bounds origin may move (it
+// scrolls the view's contents), bounds scaling and rotation are not
+// supported yet.
+
+#if OTO_OBJC
+@objc(NSView) @objcMembers
+#endif
+@Responder
+@MainActor
+open class NSView: NSResponder {
+    private var _frame: NSRect
+    private var _bounds: NSRect
+    public private(set) weak var superview: NSView?
+
+    /// The view's rectangle in its superview's coordinates.
+    open var frame: NSRect {
+        get { _frame }
+        set { setFrameSize(newValue.size); setFrameOrigin(newValue.origin) }
+    }
+
+    /// The view's own coordinate system: its frame's size, at an origin
+    /// that may move.
+    open var bounds: NSRect {
+        get { _bounds }
+        set { setFrameSize(newValue.size); setBoundsOrigin(newValue.origin) }
+    }
+    public private(set) var subviews: [NSView] = []
+    public internal(set) weak var window: NSWindow?
+
+    open var isFlipped: Bool { false }
+    open var isHidden = false { didSet { if isHidden != oldValue { superview?.needsDisplay = true } } }
+    open var tag: Int { -1 }
+    open var autoresizingMask: AutoresizingMask = []
+    open var autoresizesSubviews = true
+    /// The view Tab moves to from this one (set by the app, or by
+    /// `NSWindow.recalculateKeyViewLoop()`).
+    open weak var nextKeyView: NSView? {
+        didSet { nextKeyView?.previousKeyViewStorage = self }
+    }
+    private weak var previousKeyViewStorage: NSView?
+    open var previousKeyView: NSView? { previousKeyViewStorage }
+
+    public init(frame frameRect: NSRect) {
+        _frame = frameRect
+        _bounds = NSRect(origin: .zero, size: frameRect.size)
+        super.init()
+    }
+
+    public convenience override init() { self.init(frame: .zero) }
+
+    // MARK: Geometry
+
+    open func setFrameOrigin(_ newOrigin: NSPoint) {
+        guard newOrigin != frame.origin else { return }
+        superview?.needsDisplay = true
+        _frame.origin = newOrigin
+        superview?.needsDisplay = true
+    }
+
+    open func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size else { return }
+        let old = frame.size
+        _frame.size = newSize
+        _bounds.size = newSize
+        if autoresizesSubviews { resizeSubviews(withOldSize: old) }
+        needsDisplay = true
+        superview?.needsDisplay = true
+    }
+
+    open func setBoundsOrigin(_ newOrigin: NSPoint) {
+        _bounds.origin = newOrigin
+        needsDisplay = true
+    }
+
+    // MARK: The view tree
+
+    open func addSubview(_ view: NSView) {
+        view.removeFromSuperview()
+        subviews.append(view)
+        view.superview = self
+        view.nextResponder = self
+        view._setWindow(window)
+        needsDisplay = true
+    }
+
+    open func removeFromSuperview() {
+        guard let s = superview else { return }
+        if let w = window, let fr = w.firstResponder as? NSView, fr === self || fr.isDescendant(of: self) {
+            _ = w.makeFirstResponder(w)
+        }
+        s.subviews.removeAll { $0 === self }
+        superview = nil
+        nextResponder = nil
+        _setWindow(nil)
+        s.needsDisplay = true
+    }
+
+    func _setWindow(_ w: NSWindow?) {
+        window = w
+        for v in subviews { v._setWindow(w) }
+    }
+
+    open func isDescendant(of view: NSView) -> Bool {
+        var v: NSView? = self
+        while let cur = v { if cur === view { return true }; v = cur.superview }
+        return false
+    }
+
+    open func viewWithTag(_ tag: Int) -> NSView? {
+        if self.tag == tag { return self }
+        for v in subviews { if let f = v.viewWithTag(tag) { return f } }
+        return nil
+    }
+
+    // MARK: Coordinates
+
+    /// The transform from this view's coordinates to its superview's (or to
+    /// the window's base coordinates, for a view without a superview). The
+    /// frame is in the superview's system, flipped or not; the bounds in
+    /// this view's.
+    func toSuperview() -> CGAffineTransform {
+        let superFlipped = superview?.isFlipped ?? false
+        let off0 = isFlipped ? bounds.maxY : -bounds.minY
+        let c = superFlipped ? frame.maxY - off0 : frame.minY + off0
+        let d: CGFloat = (isFlipped ? -1 : 1) * (superFlipped ? -1 : 1)
+        return CGAffineTransform(a: 1, b: 0, c: 0, d: d, tx: frame.minX - bounds.minX, ty: c)
+    }
+
+    /// From this view's coordinates to the window's base coordinates.
+    func toWindow() -> CGAffineTransform {
+        var t = CGAffineTransform.identity
+        var v: NSView? = self
+        while let cur = v { t = t.concatenating(cur.toSuperview()); v = cur.superview }
+        return t
+    }
+
+    /// Convert `point` from `view`'s coordinates (nil: the window's base
+    /// coordinates) to this view's.
+    open func convert(_ point: NSPoint, from view: NSView?) -> NSPoint {
+        let inWindow = view.map { point.applying($0.toWindow()) } ?? point
+        return inWindow.applying(toWindow().inverted())
+    }
+
+    /// Convert `point` from this view's coordinates to `view`'s (nil: the
+    /// window's base coordinates).
+    open func convert(_ point: NSPoint, to view: NSView?) -> NSPoint {
+        let inWindow = point.applying(toWindow())
+        return view.map { inWindow.applying($0.toWindow().inverted()) } ?? inWindow
+    }
+
+    open func convert(_ rect: NSRect, from view: NSView?) -> NSRect {
+        let a = convert(rect.origin, from: view), b = convert(NSPoint(x: rect.maxX, y: rect.maxY), from: view)
+        return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    open func convert(_ rect: NSRect, to view: NSView?) -> NSRect {
+        let a = convert(rect.origin, to: view), b = convert(NSPoint(x: rect.maxX, y: rect.maxY), to: view)
+        return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    /// Whether `point` (this view's coordinates) is in `rect`, counting the
+    /// edge Cocoa counts (the top edge in a flipped view, the bottom one
+    /// otherwise).
+    open func mouse(_ point: NSPoint, in rect: NSRect) -> Bool {
+        guard point.x >= rect.minX, point.x < rect.maxX else { return false }
+        return isFlipped ? (point.y >= rect.minY && point.y < rect.maxY) : (point.y > rect.minY && point.y <= rect.maxY)
+    }
+
+    /// The deepest visible view under `point`, given in the superview's
+    /// coordinates (the window's, for a content view).
+    open func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden else { return nil }
+        let local = point.applying(toSuperview().inverted())
+        guard mouse(local, in: bounds) else { return nil }
+        for v in subviews.reversed() {
+            if let hit = v.hitTest(local) { return hit }
+        }
+        return self
+    }
+
+    /// Whether a click that activates the window also reaches this view.
+    open func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+
+    // MARK: Drawing
+
+    /// Draw the view's contents; `dirtyRect` is in its own coordinates.
+    open func draw(_ dirtyRect: NSRect) {}
+
+    /// Whether the view must be redrawn. Setting it schedules the window's
+    /// next frame.
+    open var needsDisplay = false {
+        didSet { if needsDisplay { window?._scheduleDisplay() } }
+    }
+
+    open func setNeedsDisplay(_ invalidRect: NSRect) { needsDisplay = true }
+
+    /// Draw now, with the rest of the window.
+    open func display() { window?.display() }
+
+    /// Draw this view and its subviews into `context`, whose CTM maps the
+    /// superview's coordinates.
+    func _draw(in context: CGContext) {
+        guard !isHidden else { return }
+        context.saveGState()
+        context.concatenate(toSuperview())
+        context.clip(to: bounds)
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: isFlipped)
+        draw(bounds)
+        NSGraphicsContext.current = previous
+        needsDisplay = false
+        for v in subviews { v._draw(in: context) }
+        context.restoreGState()
+    }
+
+    // MARK: Autoresizing (springs and struts)
+
+    open func resizeSubviews(withOldSize oldSize: NSSize) {
+        for v in subviews { v.resize(withOldSuperviewSize: oldSize) }
+    }
+
+    /// Move and size this view for its superview's change from `oldSize`,
+    /// by its autoresizing mask: the change is shared among the flexible
+    /// parts of each axis (left margin, width, right margin) in proportion
+    /// to their sizes, or equally when they are all zero.
+    open func resize(withOldSuperviewSize oldSize: NSSize) {
+        guard let s = superview, !autoresizingMask.isEmpty else { return }
+        let m = autoresizingMask
+        func share(_ delta: CGFloat, _ parts: [(Bool, CGFloat)]) -> [CGFloat] {
+            let flexible = parts.filter { $0.0 }
+            guard !flexible.isEmpty else { return parts.map { _ in 0 } }
+            let total = flexible.reduce(0) { $0 + $1.1 }
+            return parts.map { flex, size in
+                guard flex else { return 0 }
+                return total > 0 ? delta * size / total : delta / CGFloat(flexible.count)
+            }
+        }
+        let new = s.bounds.size
+        var f = frame
+        let dx = share(new.width - oldSize.width, [(m.contains(.minXMargin), f.minX), (m.contains(.width), f.width),
+                                                  (m.contains(.maxXMargin), oldSize.width - f.maxX)])
+        f.origin.x += dx[0]; f.size.width += dx[1]
+        // The margins are in the superview's coordinates: the min-y margin
+        // is the one at the smaller y, the top one in a flipped superview.
+        let dy = share(new.height - oldSize.height, [(m.contains(.minYMargin), f.minY), (m.contains(.height), f.height),
+                                                    (m.contains(.maxYMargin), oldSize.height - f.maxY)])
+        f.origin.y += dy[0]; f.size.height += dy[1]
+        frame = f
+    }
+
+    // MARK: Key views
+
+    /// Whether Tab may land here.
+    open var canBecomeKeyView: Bool {    // 10.3
+        acceptsFirstResponder && !isHiddenOrHasHiddenAncestor && window != nil
+    }
+
+    open var isHiddenOrHasHiddenAncestor: Bool {   // 10.3
+        var v: NSView? = self
+        while let cur = v { if cur.isHidden { return true }; v = cur.superview }
+        return false
+    }
+
+    /// The next view after this one in the loop that can take focus.
+    open var nextValidKeyView: NSView? {
+        var v = nextKeyView
+        var seen: [ObjectIdentifier] = []
+        while let cur = v, !seen.contains(ObjectIdentifier(cur)) {
+            if cur.canBecomeKeyView { return cur }
+            seen.append(ObjectIdentifier(cur))
+            v = cur.nextKeyView
+        }
+        return nil
+    }
+
+    open var previousValidKeyView: NSView? {
+        var v = previousKeyView
+        var seen: [ObjectIdentifier] = []
+        while let cur = v, !seen.contains(ObjectIdentifier(cur)) {
+            if cur.canBecomeKeyView { return cur }
+            seen.append(ObjectIdentifier(cur))
+            v = cur.previousKeyView
+        }
+        return nil
+    }
+
+    /// Key equivalents: ask each subview.
+    open override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        for v in subviews where !v.isHidden {
+            if v.performKeyEquivalent(with: event) { return true }
+        }
+        return false
+    }
+}

@@ -20,6 +20,7 @@ import Foundation
 
 #if canImport(Glibc)
 import Glibc
+@_spi(Otorongo) import Appearance
 #endif
 
 package final class Seat {

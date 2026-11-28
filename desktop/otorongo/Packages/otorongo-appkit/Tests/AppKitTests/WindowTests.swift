@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+import Testing
+@testable @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import Appearance
+
+@MainActor
+final class Recorder: NSWindowDelegate {
+    var log: [String] = []
+    var allowClose = true
+    func windowShouldClose(_ sender: NSWindow) -> Bool { log.append("should close"); return allowClose }
+    func windowWillClose(_ notification: Notification) { log.append("will close") }
+    func windowDidBecomeKey(_ notification: Notification) { log.append("key") }
+    func windowDidResignKey(_ notification: Notification) { log.append("resign key") }
+    func windowDidMiniaturize(_ notification: Notification) { log.append("minimised") }
+    func windowDidResize(_ notification: Notification) { log.append("resized") }
+}
+
+/// (b, g, r, a) of the offscreen image at (x, y), top-left origin.
+func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
+    let data = image.dataProvider!.data! as Data
+    let i = y * image.bytesPerRow + x * 4
+    return (data[i], data[i + 1], data[i + 2], data[i + 3])
+}
+
+@MainActor @Suite(.serialized) struct WindowTests {
+    @Test func aTitledFrameIsTheContentPlusTheTitleBar() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        #expect(w.frame == NSRect(x: 100, y: 100, width: 300, height: 223))
+        #expect(w.contentRect(forFrameRect: w.frame) == NSRect(x: 100, y: 100, width: 300, height: 200))
+        #expect(w.contentView?.frame == NSRect(x: 0, y: 0, width: 300, height: 200))
+        let b = window(NSSize(width: 50, height: 50), style: .borderless)
+        #expect(b.frame.size == NSSize(width: 50, height: 50))
+        #expect(!b.canBecomeKey)
+    }
+
+    /// The title bar AppKit draws is FrameArt's, pixel for pixel, where
+    /// the art is opaque: one implementation for both sides of the wire.
+    @Test func theTitleBarIsAppearancesFrameArt() throws {
+        let provider = freshApp()
+        let w = window(NSSize(width: 287, height: 314), style: [.titled, .closable])
+        w.title = "About This Mac"
+        w.makeKeyAndOrderFront(nil)
+        w.display()          // becoming key redraws on the next turn of the loop; draw now
+        let image = try #require(provider.backends.last?.image)
+        let art = try FrameArt.titleBar(w._frameKey)
+        var compared = 0
+        for y in 0..<art.height {
+            for x in 0..<art.width {
+                let a = art.pixel(x, y)
+                guard a.a == 255 else { continue }
+                let p = pixel(image, x, y)
+                // Within one level, the goldens' tolerance: at its antialiased
+                // edges the bar lies over the window's own body, not nothing.
+                let close = abs(Int(p.0) - Int(a.b)) <= 1 && abs(Int(p.1) - Int(a.g)) <= 1 && abs(Int(p.2) - Int(a.r)) <= 1
+                #expect(close, "at \(x), \(y): window \(p) art \(a)")
+                compared += 1
+                if !close { return }
+            }
+        }
+        #expect(compared > 287 * 15)
+    }
+
+    /// About This Mac's style: close only. Minimise and zoom are grey, and
+    /// there is no grow box (the aboutgui reference).
+    @Test func theStyleMaskDecidesTheLightsAndTheGrowBox() throws {
+        let provider = freshApp()
+        let panel = window(NSSize(width: 200, height: 100), style: [.titled, .closable])
+        #expect(panel._frameKey.disabled == [.minimize, .zoom])
+        let full = window(NSSize(width: 200, height: 100))
+        #expect(full._frameKey.disabled.isEmpty)
+        panel.orderFront(nil); full.orderFront(nil)
+        let a = try #require(provider.backends[0].image), b = try #require(provider.backends[1].image)
+        // The grip's corner: drawn only on the resizable window.
+        var differ = false
+        for y in (a.height - 12)..<a.height { for x in (a.width - 12)..<a.width where pixel(a, x, y) != pixel(b, x, y) { differ = true } }
+        #expect(differ)
+        // A disabled light does nothing.
+        click(NSPoint(x: 59, y: panel.frame.height - 10), in: panel)     // zoom box centre
+        #expect(!panel.isZoomed)
+    }
+
+    @Test func theCloseLightAsksTheDelegateThenCloses() {
+        _ = freshApp()
+        let w = window()
+        let d = Recorder()
+        w.delegate = d
+        w.makeKeyAndOrderFront(nil)
+        let close = NSPoint(x: 15, y: w.frame.height - 10)
+        d.allowClose = false
+        click(close, in: w)
+        #expect(w.isVisible && d.log.contains("should close"))
+        d.allowClose = true
+        click(close, in: w)
+        // Asked, then told, then (closing the key window) resigned.
+        #expect(!w.isVisible && d.log.suffix(3) == ["should close", "will close", "resign key"])
+        #expect(!NSApp.windows.contains { $0 === w })
+    }
+
+    @Test func aLightActsOnlyWhenReleasedOverIt() {
+        _ = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        let zoom = NSPoint(x: 59, y: w.frame.height - 10)
+        NSApp.sendEvent(mouse(.leftMouseDown, zoom, in: w))
+        NSApp.sendEvent(mouse(.leftMouseDragged, NSPoint(x: 150, y: 50), in: w))
+        NSApp.sendEvent(mouse(.leftMouseUp, NSPoint(x: 150, y: 50), in: w))
+        #expect(!w.isZoomed)
+        click(zoom, in: w)
+        #expect(w.isZoomed && w.frame == w.screen!.visibleFrame)
+        let zoomAgain = NSPoint(x: 59, y: w.frame.height - 10)
+        click(zoomAgain, in: w)
+        #expect(!w.isZoomed && w.frame == NSRect(x: 100, y: 100, width: 300, height: 223))
+    }
+
+    @Test func hoveringTheLightsLightsAllThree() {
+        _ = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.sendEvent(mouse(.mouseMoved, NSPoint(x: 37, y: w.frame.height - 10), in: w))
+        #expect(w._frameKey.lights == .hover)
+        NSApp.sendEvent(mouse(.mouseMoved, NSPoint(x: 150, y: 50), in: w))
+        #expect(w._frameKey.lights == .normal)
+    }
+
+    @Test func theTitleBarMovesAndTheGrowBoxResizes() {
+        let provider = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        click(NSPoint(x: 150, y: w.frame.height - 10), in: w)
+        click(NSPoint(x: w.frame.width - 3, y: 3), in: w)
+        let b = provider.backends.last!
+        #expect(b.moves == 1 && b.resizes == 1)
+    }
+
+    @Test func minimisingIsAnnounced() {
+        _ = freshApp()
+        let w = window()
+        let d = Recorder()
+        w.delegate = d
+        w.makeKeyAndOrderFront(nil)
+        click(NSPoint(x: 37, y: w.frame.height - 10), in: w)
+        #expect(w.isMiniaturized && !w.isVisible && d.log.contains("minimised"))
+    }
+
+    @Test func oneWindowIsKeyAtATime() {
+        _ = freshApp()
+        let a = window(), b = window()
+        let da = Recorder()
+        a.delegate = da
+        a.makeKeyAndOrderFront(nil)
+        b.makeKeyAndOrderFront(nil)
+        #expect(!a.isKeyWindow && b.isKeyWindow && NSApp.keyWindow === b)
+        #expect(da.log == ["key", "resign key"])
+    }
+
+    @Test func positionIsAHintTheBackendIsGiven() {
+        let provider = freshApp()
+        let w = window()
+        w.center()
+        let s = w.screen!.visibleFrame
+        #expect(w.frame.midX.rounded() == s.midX.rounded())
+        #expect(provider.backends.last?.placementHint == w.frame.origin)
+    }
+
+    @Test func resizingTheWindowResizesItsContent() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        let d = Recorder()
+        w.delegate = d
+        let fill = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        fill.autoresizingMask = [.width, .height]
+        w.contentView!.addSubview(fill)
+        w.setContentSize(NSSize(width: 400, height: 250))
+        #expect(w.contentView?.frame.size == NSSize(width: 400, height: 250))
+        #expect(fill.frame.size == NSSize(width: 400, height: 250))
+        #expect(d.log == ["resized"])
+    }
+}

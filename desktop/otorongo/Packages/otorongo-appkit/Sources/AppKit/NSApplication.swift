@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSApplication: the shared application, its run loop, event dispatch and
+// the search for an action's target (PHASE3 P3.3, FRAMEWORKS §2.7).
+//
+// One run loop serves everything (spike A): window backends and service
+// sockets are DispatchSources on the main queue, which the run loop drains.
+// Events are queued by `postEvent(_:atStart:)` and dispatched in order on
+// the next turn of the loop, as Cocoa does.
+
+/// The app's delegate. Natively the methods have default implementations
+/// instead of being optional (under Objective-C interop they will be
+/// `@objc optional`).
+@MainActor
+public protocol NSApplicationDelegate: AnyObject {
+    func applicationWillFinishLaunching(_ notification: Notification)
+    func applicationDidFinishLaunching(_ notification: Notification)
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply
+    func applicationWillTerminate(_ notification: Notification)
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool
+}
+
+extension NSApplicationDelegate {
+    public func applicationWillFinishLaunching(_ notification: Notification) {}
+    public func applicationDidFinishLaunching(_ notification: Notification) {}
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { .terminateNow }
+    public func applicationWillTerminate(_ notification: Notification) {}
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// Run `body` at the next turn of the run loop of the thread that runs
+/// main-actor code.
+///
+/// That thread's loop is `RunLoop.current` here, not `RunLoop.main`: in an
+/// app's top-level code they are the same, but once `dispatchMain()` has run
+/// (an async main, swift-testing) the main queue, and so the main actor, is
+/// served on another thread, `RunLoop.main` cannot be run from it, and its
+/// timers never fire (checked on swift-corelibs-foundation). A zero-delay
+/// timer, not a main-queue block, because code that is itself a main-queue
+/// block and runs the loop would never see queued main-queue work; and not a
+/// run-loop block, which does not wake a sleeping loop.
+func _onNextLoopTurn(_ body: @escaping @MainActor () -> Void) {
+    nonisolated(unsafe) let b = body
+    RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { b() } }, forMode: .common)
+}
+
+/// The shared application (Cocoa's global `NSApp`).
+@MainActor public var NSApp: NSApplication! { NSApplication.shared }
+
+#if OTO_OBJC
+@objc(NSApplication) @objcMembers
+#endif
+@Responder
+@MainActor
+open class NSApplication: NSResponder {
+    public static let willFinishLaunchingNotification = Notification.Name("NSApplicationWillFinishLaunchingNotification")
+    public static let didFinishLaunchingNotification = Notification.Name("NSApplicationDidFinishLaunchingNotification")
+    public static let willTerminateNotification = Notification.Name("NSApplicationWillTerminateNotification")
+
+    private static var _shared: NSApplication?
+
+    /// The shared application, made on first use.
+    public class var shared: NSApplication {
+        if let a = _shared { return a }
+        let a = NSApplication()
+        _shared = a
+        return a
+    }
+
+    public weak var delegate: (any NSApplicationDelegate)?
+    public private(set) var isRunning = false
+    public private(set) var windows: [NSWindow] = []
+    public private(set) var keyWindow: NSWindow?
+    public private(set) var mainWindow: NSWindow?
+
+    private var queue: [NSEvent] = []
+    private var drainScheduled = false
+    private var nextWindowNumber = 1
+    private var launched = false
+
+    public override init() { super.init() }
+
+    // MARK: Backend (SPI)
+
+    /// Where windows are shown: offscreen until a Wayland backend is set.
+    @_spi(Otorongo) public var _backend: any WindowBackendProvider = OffscreenBackendProvider()
+
+    /// What `terminate(_:)` finally does; tests replace it so the process
+    /// survives (Cocoa calls `exit`).
+    @_spi(Otorongo) public var _exit: (Int32) -> Void = { code in exit(code) }
+
+    func _beep() { _backend.beep() }
+
+    // MARK: Windows
+
+    func _register(_ w: NSWindow) -> Int {
+        windows.append(w)
+        defer { nextWindowNumber += 1 }
+        return nextWindowNumber
+    }
+
+    func _unregister(_ w: NSWindow) {
+        windows.removeAll { $0 === w }
+        if keyWindow === w { keyWindow = nil }
+        if mainWindow === w { mainWindow = nil }
+        if windows.isEmpty, delegate?.applicationShouldTerminateAfterLastWindowClosed(self) == true {
+            terminate(nil)
+        }
+    }
+
+    func _setKey(_ w: NSWindow?) { keyWindow = w }
+    func _setMain(_ w: NSWindow?) { mainWindow = w }
+
+    public func window(withWindowNumber number: Int) -> NSWindow? {
+        windows.first { $0.windowNumber == number }
+    }
+
+    // MARK: Running
+
+    /// Send the launching notifications once (Cocoa does this at the start
+    /// of `run`).
+    open func finishLaunching() {
+        guard !launched else { return }
+        launched = true
+        let will = Notification(name: Self.willFinishLaunchingNotification, object: self)
+        delegate?.applicationWillFinishLaunching(will)
+        NotificationCenter.default.post(will)
+        let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
+        delegate?.applicationDidFinishLaunching(did)
+        NotificationCenter.default.post(did)
+    }
+
+    /// Run the main loop until `stop(_:)` or `terminate(_:)`.
+    open func run() {
+        finishLaunching()
+        isRunning = true
+        // A timer far in the future keeps the run loop waiting rather than
+        // returning at once when nothing else is scheduled. Work arrives as
+        // main-queue blocks (backends' DispatchSources) or zero-delay timers
+        // (`_onNextLoopTurn`); either makes `run(mode:before:)` return, and
+        // `isRunning` is checked each time.
+        let keepAlive = Timer(timeInterval: 1e9, repeats: false) { _ in }
+        RunLoop.current.add(keepAlive, forMode: .default)
+        defer { keepAlive.invalidate() }
+        while isRunning {
+            _ = RunLoop.current.run(mode: .default, before: .distantFuture)
+        }
+    }
+
+    /// Stop the main loop after the current event. Called from outside an
+    /// event, it wakes the loop so the stop takes effect.
+    @IBAction open func stop(_ sender: Any?) {
+        isRunning = false
+        _onNextLoopTurn {}
+    }
+
+    /// Ask the delegate, then end the app.
+    @IBAction open func terminate(_ sender: Any?) {
+        let reply = delegate?.applicationShouldTerminate(self) ?? .terminateNow
+        guard reply == .terminateNow else { return }
+        let n = Notification(name: Self.willTerminateNotification, object: self)
+        delegate?.applicationWillTerminate(n)
+        NotificationCenter.default.post(n)
+        isRunning = false
+        _exit(0)
+    }
+
+    // MARK: Events
+
+    /// Queue `event`; it is dispatched on the next turn of the run loop.
+    open func postEvent(_ event: NSEvent, atStart flag: Bool) {
+        if flag { queue.insert(event, at: 0) } else { queue.append(event) }
+        guard !drainScheduled else { return }
+        drainScheduled = true
+        _onNextLoopTurn { [weak self] in self?._drain() }
+    }
+
+    func _drain() {
+        drainScheduled = false
+        while !queue.isEmpty {
+            sendEvent(queue.removeFirst())
+        }
+    }
+
+    /// The next queued event matching `mask`, dequeued if asked; waits by
+    /// running the loop until `expiration` (nil: don't wait). Controls track
+    /// the mouse with this.
+    open func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                        inMode mode: RunLoop.Mode, dequeue deqFlag: Bool) -> NSEvent? {
+        func take() -> NSEvent? {
+            guard let i = queue.firstIndex(where: { mask.contains(NSEvent.EventTypeMask(type: $0.type)) }) else { return nil }
+            return deqFlag ? queue.remove(at: i) : queue[i]
+        }
+        if let e = take() { return e }
+        guard let until = expiration else { return nil }
+        while Date() < until {
+            _ = RunLoop.current.run(mode: mode, before: until)
+            if let e = take() { return e }
+        }
+        return nil
+    }
+
+    /// Dispatch an event: key equivalents first (⌘-keys go to the key
+    /// window's views), then the event's window.
+    open func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown:
+            if event.modifierFlags.contains(.command), let k = keyWindow, k.performKeyEquivalent(with: event) { return }
+            (event.window ?? keyWindow)?.sendEvent(event)
+        case .keyUp, .flagsChanged:
+            (event.window ?? keyWindow)?.sendEvent(event)
+        case .applicationDefined:
+            break
+        default:
+            event.window?.sendEvent(event)
+        }
+    }
+
+    // MARK: Actions
+
+    /// Send `action` to `target`, or with a nil target to the first object
+    /// that has it along the key window's responder chain, the key window's
+    /// delegate, the main window's chain and delegate, the application and
+    /// its delegate. With an explicit target that lacks the action this
+    /// traps, as Cocoa raises "unrecognized selector".
+    @discardableResult
+    open func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
+        if let t = target as AnyObject? {
+            Actions.send(action, to: t, from: sender)
+            return true
+        }
+        guard let t = self.target(forAction: action, to: nil, from: sender) else { return false }
+        Actions.send(action, to: t as AnyObject, from: sender)
+        return true
+    }
+
+    /// Who would get `action` sent to `target` (nil: the responder chain).
+    open func target(forAction action: Selector, to target: Any?, from sender: Any?) -> Any? {
+        if let t = target as AnyObject? { return Actions.responds(t, to: action) ? t : nil }
+        for candidate in responderChainForActions() where Actions.responds(candidate, to: action) {
+            return candidate
+        }
+        return nil
+    }
+
+    /// The objects a nil-targeted action is offered to, in order.
+    func responderChainForActions() -> [AnyObject] {
+        var out: [AnyObject] = []
+        func walk(_ w: NSWindow?) {
+            guard let w else { return }
+            var r: NSResponder? = w.firstResponder
+            while let cur = r {
+                if !out.contains(where: { $0 === cur }) { out.append(cur) }
+                r = cur.nextResponder
+            }
+            if !out.contains(where: { $0 === w }) { out.append(w) }
+            if let d = w.delegate, !out.contains(where: { $0 === d }) { out.append(d) }
+        }
+        walk(keyWindow)
+        if mainWindow !== keyWindow { walk(mainWindow) }
+        out.append(self)
+        if let d = delegate { out.append(d) }
+        return out
+    }
+}
+
+/// Run an app: the shared application's run loop (Cocoa's
+/// `NSApplicationMain`, without a nib: Phase 3 loads none).
+@MainActor @discardableResult
+public func NSApplicationMain(_ argc: Int32, _ argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
+    NSApplication.shared.run()
+    return 0
+}

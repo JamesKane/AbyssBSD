@@ -11,6 +11,7 @@
 
 @_spi(Otorongo) import CoreGraphics
 import CWlroots
+@_spi(Otorongo) import Appearance
 
 /// Where the nine pieces of a shadow go around a window, in layout points:
 /// row-major, top-left first. Inline, because every commit of a framed

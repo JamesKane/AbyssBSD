@@ -40,10 +40,15 @@ build.
    `f(_ sender:)`, `fWithSender:` for `f(sender:)`. Then one
    `Selector("…")` names the method on both platforms. The macro refuses an
    action with more than one parameter.
-5. **Sending an unknown action is not an error.** `sendAction(_:to:from:)` and
-   `NSButton.performClick` ask `responds(to:)` first and return false, as
-   Cocoa returns NO. `perform(_:with:)` on an unknown selector still traps, as
-   `-performSelector:` raises in Cocoa.
+5. **An unknown action: it depends on the target** (corrected 2026-11-28
+   from the owner's Mac run of `samples/action-probe`, macOS 27.2). With an
+   **explicit target**, `sendAction(_:to:from:)` does not ask
+   `respondsToSelector:` first: a target without the method raises
+   "unrecognized selector sent to instance", as `-performSelector:` does.
+   Only a **nil target** searches the responder chain, and then returns
+   false when nothing handles the action. Otorongo matches both: an explicit
+   target without the action traps with "unrecognized selector … sent to
+   …", and the responder chain's search returns false.
 
 ActionKit's design (spike B, as amended after the review) already follows
 points 1, 2, 4 and 5. NativeRuntime's hand-written `_registerActions` is the

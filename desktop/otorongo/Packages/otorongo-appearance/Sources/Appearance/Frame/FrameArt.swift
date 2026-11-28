@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Server-side Aqua frames for foreign windows (PHASE2 P2.9), drawn through
+// Aqua window frames, the WindowServer's for foreign windows (PHASE2 P2.9)
+// and AppKit's own (PHASE3 P3.4), drawn through
 // the Appearance parts Phase 1 verified against the 10.2 references, in the
 // order the scene recipes compose a window (refcheck/scenes/aboutgui.plist):
 // `window.titlebar`, then `gadget.close`/`.minimize`/`.zoom` in their
@@ -12,7 +13,6 @@
 // (ADE drew at 1× and let the renderer stretch it).
 
 @_spi(Otorongo) import CoreGraphics
-@_spi(Otorongo) import Appearance
 @_spi(Otorongo) import OtoText
 
 @_spi(Otorongo)
@@ -29,7 +29,7 @@ public enum FrameArt {
     public enum Button: Hashable, Sendable, CaseIterable {
         case close, minimize, zoom
 
-        var part: String {
+        public var part: String {
             switch self {
             case .close: "gadget.close"
             case .minimize: "gadget.minimize"
@@ -37,7 +37,7 @@ public enum FrameArt {
             }
         }
 
-        var box: CGRect {
+        public var box: CGRect {
             switch self {
             case .close: FrameMetrics.closeBox
             case .minimize: FrameMetrics.minimizeBox
@@ -55,9 +55,15 @@ public enum FrameArt {
         public var lights: Lights
         /// The output's scale.
         public var scale: CGFloat
+        /// Lights the window's style leaves out of use (an `NSPanel` that
+        /// cannot be minimised or zoomed): drawn grey, and never lit by the
+        /// pointer.
+        public var disabled: Set<Button>
 
-        public init(width: CGFloat, title: String, active: Bool, lights: Lights = .normal, scale: CGFloat = 1) {
+        public init(width: CGFloat, title: String, active: Bool, lights: Lights = .normal, scale: CGFloat = 1,
+                    disabled: Set<Button> = []) {
             self.width = width; self.title = title; self.active = active; self.lights = lights; self.scale = scale
+            self.disabled = disabled
         }
     }
 
@@ -71,9 +77,10 @@ public enum FrameArt {
     }
 
     /// Draw the title bar's parts onto `c`, whose user space is `h` = 23
-    /// points tall with the title bar at its top. Exposed for the tests, which
-    /// compare against the same parts drawn by hand.
-    static func drawTitleBar(_ key: Key, width w: CGFloat, in c: CGContext) throws(UnknownPart) {
+    /// points tall with the title bar at its top. AppKit draws its windows'
+    /// title bars with this, straight into the window's context; the tests
+    /// compare it against the same parts drawn by hand.
+    public static func drawTitleBar(_ key: Key, width w: CGFloat, in c: CGContext) throws(UnknownPart) {
         let h = FrameMetrics.titleBarHeight
         let bar: DrawState = key.active ? [] : .inactive
         try Appearance.drawPart("window.titlebar", state: PartState(bar),
@@ -91,7 +98,7 @@ public enum FrameArt {
     /// Where the title goes, as Jaguar placed it: centred on the title bar,
     /// unless that would run into the lights, then moved right of them; if it
     /// still doesn't fit before the right margin, cut with an ellipsis.
-    package static func titleLayout(_ title: String, width w: CGFloat) -> (text: String, centerX: CGFloat) {
+    public static func titleLayout(_ title: String, width w: CGFloat) -> (text: String, centerX: CGFloat) {
         let left = Button.zoom.box.maxX + titleGap, right = w - titleGap
         guard right > left else { return ("", w / 2) }
         let room = right - left
@@ -124,6 +131,7 @@ public enum FrameArt {
     /// The state a light is drawn in (the gadget lists draw `hover` and
     /// `pressed` with Jaguar's symbols; refcheck/gadget-lights-hover.md).
     static func lightState(_ b: Button, _ key: Key) -> DrawState {
+        if key.disabled.contains(b) { return .disabled }
         guard key.active else { return .inactive }
         switch key.lights {
         case .normal: return []

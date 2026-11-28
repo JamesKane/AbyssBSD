@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// What the WindowServer's own art (frames, shadows, pointers) is drawn into:
-// premultiplied BGRA, which is DRM_FORMAT_ARGB8888 in memory, the format
-// `wlr_texture_from_pixels` takes. Everything under Art/ is plain
-// CoreGraphics and Appearance; nothing touches wlroots, so all of it is
-// testable alone.
+// What window art (frames, shadows, pointers) is drawn into: premultiplied
+// BGRA, which is DRM_FORMAT_ARGB8888 in memory, the format both the
+// WindowServer's textures and AppKit's buffers take. Plain CoreGraphics;
+// moved here from the WindowServer (PHASE3 P3.4) so AppKit's client-side
+// frames and the WindowServer's server-side ones are one implementation.
 
 @_spi(Otorongo) import CoreGraphics
 
@@ -30,19 +30,20 @@ public struct ArtBitmap: Sendable, Equatable {
     }
 }
 
-enum Art {
-    static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+@_spi(Otorongo)
+public enum Art {
+    public static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
     /// A transparent `width`×`height` device-pixel canvas in the layout
     /// `ArtBitmap` describes.
-    static func canvas(_ width: Int, _ height: Int) -> CGContext {
+    public static func canvas(_ width: Int, _ height: Int) -> CGContext {
         CGContext(data: nil, width: max(width, 1), height: max(height, 1), bitsPerComponent: 8, bytesPerRow: 0,
                   space: sRGB,
                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
     }
 
     /// The canvas's pixels.
-    static func bitmap(of context: CGContext) -> ArtBitmap {
+    public static func bitmap(of context: CGContext) -> ArtBitmap {
         let image = context.makeImage()!
         let bytes = [UInt8](image.dataProvider!.data!)
         return ArtBitmap(width: image.width, height: image.height, stride: image.bytesPerRow, bytes: bytes)
@@ -50,7 +51,7 @@ enum Art {
 
     /// `rect`, given with a top-left origin in points, in CoreGraphics' y-up
     /// user space on a canvas `height` points tall.
-    static func flipped(_ rect: CGRect, height: CGFloat) -> CGRect {
+    public static func flipped(_ rect: CGRect, height: CGFloat) -> CGRect {
         CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
     }
 }

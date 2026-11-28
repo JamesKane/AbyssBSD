@@ -3,6 +3,7 @@
 import Testing
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import WindowServerCore
+@_spi(Otorongo) import Appearance
 
 /// The largest difference, in levels, between two equal-sized bitmaps.
 private func worst(_ a: ArtBitmap, _ b: ArtBitmap) -> Int {

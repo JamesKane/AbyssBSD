@@ -31,6 +31,8 @@ let package = Package(
         // `Selector` and action tables: the lowest module AppKit's classes see.
         .target(name: "OtoRuntime", dependencies: ["AppKitMacros"],
                 swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
+        // AppKit's enums and option sets, in C (ADR-0003, Phase 0 amendment).
+        .target(name: "CAppKit"),
         // libwayland-client through pkg-config.
         .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
         // ADE's `surface`, adapted (P3.1). Internal: AppKit is its only user.
@@ -47,16 +49,22 @@ let package = Package(
         // Wayland, a socket and a timer. Run by WaylandClientTests.
         .executableTarget(name: "wc-runloop-probe", dependencies: ["WaylandClient", "CWaylandProtocols"]),
         .target(name: "AppKit", dependencies: [
-            "OtoRuntime", "WaylandClient",
+            "OtoRuntime", "CAppKit", "WaylandClient",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
-        ], swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
+        ],
+        // The interface imports CAppKit, a C module of this package that the
+        // verifier cannot see from SwiftPM (a client gets its module map with
+        // the interface), so only the verification step is off.
+        swiftSettings: [.unsafeFlags(["-enable-library-evolution", "-no-verify-emitted-module-interface"])]),
         .testTarget(name: "OtoRuntimeTests", dependencies: ["OtoRuntime"]),
         .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient", "CWaylandClient", "CWaylandProtocols", "CXkb"]),
-        .testTarget(name: "AppKitTests", dependencies: ["AppKit"],
+        .testTarget(name: "AppKitTests", dependencies: [
+            "AppKit", .product(name: "Appearance", package: "otorongo-appearance"),
+        ],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

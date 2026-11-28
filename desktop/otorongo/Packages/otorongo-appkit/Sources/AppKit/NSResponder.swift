@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSResponder: the responder chain (FRAMEWORKS §2.7). Natively it is also
+// the root of the action tables `@Responder` writes (OtoRuntime), so its
+// subclasses' `@IBAction` methods are reachable by selector.
+
+#if OTO_OBJC
+@objc(NSResponder) @objcMembers
+#endif
+@MainActor
+open class NSResponder: NSObject, ActionTarget {
+    /// The next responder in the chain: a view's superview (or its window,
+    /// for a content view); nil past the window.
+    open var nextResponder: NSResponder?
+
+    public override init() { super.init() }
+
+    /// The root of every responder's action table.
+    @MainActor open class var _otoActions: [Selector: ActionMethod] { [:] }
+
+    // MARK: First responder
+
+    open var acceptsFirstResponder: Bool { false }
+    open func becomeFirstResponder() -> Bool { true }
+    open func resignFirstResponder() -> Bool { true }
+
+    // MARK: Events: by default each passes up the chain.
+
+    open func mouseDown(with event: NSEvent) { nextResponder?.mouseDown(with: event) }
+    open func mouseUp(with event: NSEvent) { nextResponder?.mouseUp(with: event) }
+    open func mouseDragged(with event: NSEvent) { nextResponder?.mouseDragged(with: event) }
+    open func mouseMoved(with event: NSEvent) { nextResponder?.mouseMoved(with: event) }
+    open func rightMouseDown(with event: NSEvent) { nextResponder?.rightMouseDown(with: event) }
+    open func rightMouseUp(with event: NSEvent) { nextResponder?.rightMouseUp(with: event) }
+    open func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+    open func keyDown(with event: NSEvent) {
+        if let next = nextResponder { next.keyDown(with: event) } else { noResponder(for: "keyDown:") }
+    }
+    open func keyUp(with event: NSEvent) { nextResponder?.keyUp(with: event) }
+    open func flagsChanged(with event: NSEvent) { nextResponder?.flagsChanged(with: event) }
+
+    /// Handle a key equivalent; false when this responder has none for it.
+    open func performKeyEquivalent(with event: NSEvent) -> Bool { false }
+
+    /// Nothing in the chain handled an event (Cocoa beeps for a key).
+    open func noResponder(for eventSelector: Selector) {
+        if eventSelector == "keyDown:" { NSApplication.shared._beep() }
+    }
+
+    // MARK: Actions
+
+    /// Whether this object has the action `aSelector`.
+    open func responds(to aSelector: Selector) -> Bool { Actions.responds(self, to: aSelector) }
+
+    /// Perform `action` on this responder or the first one up the chain that
+    /// has it. False if none does.
+    open func tryToPerform(_ action: Selector, with object: Any?) -> Bool {
+        var r: NSResponder? = self
+        while let current = r {
+            if Actions.deliver(action, to: current, from: object) == .performed { return true }
+            r = current.nextResponder
+        }
+        return false
+    }
+
+    /// Escape, and ⌘-period: Cocoa sends this up the chain.
+    open func cancelOperation(_ sender: Any?) {
+        if let next = nextResponder { next.cancelOperation(sender) }
+    }
+}
