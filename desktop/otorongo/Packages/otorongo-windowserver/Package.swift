@@ -54,6 +54,14 @@ let package = Package(
         .executableTarget(name: "oto-vpointer", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
         .executableTarget(name: "oto-vkeyboard", dependencies: ["COtoTestProtocols", "CWaylandClient", "CXkb"]),
         .executableTarget(name: "oto-lockclient", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
-        .testTarget(name: "TestClientTests"),
+        // A screen made by the real WindowServer, for refcheck's live scenes
+        // (P2.12): the server and the test client in one process.
+        .executableTarget(name: "oto-livescene", dependencies: [
+            "WindowServerCore", "CWaylandTestClient", "CWlroots",
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ]),
+        .testTarget(name: "TestClientTests", dependencies: [
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

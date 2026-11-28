@@ -35,19 +35,25 @@ private func overWhite(_ b: ArtBitmap, _ x: Int, _ y: Int) -> Int { 255 - Int(b.
         #expect(ShadowArt.assemble(ShadowArt.slices(.activeWindow, scale: 1), width: 10, height: 10) == nil)
     }
 
-    /// METRICS.md ("Window shadow", menu-1): `#9f9f9f` beside the window,
-    /// `#515151` under it, nearly white 14 px out at the sides and 23 px
-    /// below, nothing above.
+    /// The three references over white (aboutgui, texteditor, menu-1;
+    /// refcheck/metrics-chrome.md "Window shadow"): every pixel of the side
+    /// and foot profiles within 5 levels, and nothing above the window.
     @Test func theActiveShadowMatchesTheMeasurements() {
+        let side: [Int] = [0x9f, 0xac, 0xb7, 0xc1, 0xcb, 0xd3, 0xdb, 0xe3, 0xe9, 0xef, 0xf3, 0xf7, 0xfb, 0xfd]
+        let foot: [Int] = [0x51, 0x58, 0x5f, 0x69, 0x72, 0x7c, 0x88, 0x93, 0xa0, 0xab, 0xb6, 0xc1,
+                           0xcb, 0xd3, 0xdb, 0xe2, 0xe9, 0xee, 0xf3, 0xf7, 0xfa, 0xfd, 0xfe]
         let w = 300.0, h = 400.0
         let b = ShadowArt.direct(.activeWindow, width: CGFloat(w), height: CGFloat(h), scale: 1)
         let o = ShadowArt.Kind.activeWindow.outsets
         let midY = o.top + Int(h) / 2, midX = o.left + Int(w) / 2
-        let beside = overWhite(b, o.left - 1, midY), under = overWhite(b, midX, o.top + Int(h))
-        #expect(abs(beside - 0x9f) <= 6, "beside \(beside)")
-        #expect(abs(under - 0x51) <= 6, "under \(under)")
-        #expect(overWhite(b, o.left - 14, midY) >= 0xfa)
-        #expect(overWhite(b, midX, o.top + Int(h) + 22) >= 0xfa)
+        for (d, want) in side.enumerated() {
+            let got = overWhite(b, o.left - 1 - d, midY)
+            #expect(abs(got - want) <= 5, "side \(d): \(got) vs \(want)")
+        }
+        for (d, want) in foot.enumerated() {
+            let got = overWhite(b, midX, o.top + Int(h) + d)
+            #expect(abs(got - want) <= 5, "foot \(d): \(got) vs \(want)")
+        }
         #expect(o.top == 0)
     }
 

@@ -103,6 +103,12 @@ package enum Render {
 ///     rows, columns  [Int] optional scan lines
 ///     masks       Array    optional [x, y, w, h] rectangles (text with a substitute font)
 ///     accepted    Array    optional { rect: [x, y, w, h], record: String, because: String }
+///     live        Dict     optional: the screen is made by the real WindowServer
+///                          (PHASE2 P2.12), not drawn from `items`:
+///       windows   Array    { frame: [x, y, w, h], color: "#rrggbb", title: String }, back to front;
+///                          the frame includes the title bar
+///       active    Int      the active window's index (default: the last)
+///                          The background colour is the desktop's.
 ///
 /// A key of the wrong type is refused, never read as absent.
 package struct SceneRecipe: Equatable, Sendable {
@@ -118,6 +124,29 @@ package struct SceneRecipe: Equatable, Sendable {
     package var background: Background
     package var items: [Item]
     package var request: CompareRequest
+    package var live: Live?
+
+    /// A screen the WindowServer makes (`oto-livescene`).
+    package struct Live: Equatable, Sendable {
+        package struct Window: Equatable, Sendable {
+            package var frame: PixelRect
+            package var color: RGB
+            package var title: String
+        }
+        package var windows: [Window]
+        package var active: Int?
+
+        /// `oto-livescene`'s arguments for a `width` × `height` canvas over
+        /// `desktop`, written to `out`.
+        package func arguments(width: Int, height: Int, desktop: RGB, out: String) -> [String] {
+            var a = ["--width", String(width), "--height", String(height), "--desktop", desktop.hex, "--out", out]
+            for w in windows {
+                a += ["--window", "\(w.frame.x),\(w.frame.y),\(w.frame.w),\(w.frame.h),\(w.color.hex),\(w.title)"]
+            }
+            if let i = active { a += ["--active", String(i)] }
+            return a
+        }
+    }
 
     package init(plist data: Data) throws(RefCheckError) {
         func fail(_ m: String) -> RefCheckError { .recipe(m) }
@@ -216,6 +245,37 @@ package struct SceneRecipe: Equatable, Sendable {
             req.accepted.append(Acceptance(rect: r, record: record, because: because))
         }
         request = req
+
+        if let rawLive: [String: Any] = try get(d, "live", "live") {
+            guard items.isEmpty else { throw fail("live and items: a live screen has no items") }
+            var windows: [Live.Window] = []
+            let raw: [Any] = try get(rawLive, "windows", "live.windows") ?? []
+            for (i, any) in raw.enumerated() {
+                guard let w = any as? [String: Any] else { throw fail("live.windows[\(i)] is not a dictionary") }
+                let frame = try rect(w["frame"], "live.windows[\(i)].frame")
+                guard frame.w > 0, frame.h > 23 else { throw fail("live.windows[\(i)].frame is smaller than a title bar") }
+                let hex: String = try get(w, "color", "live.windows[\(i)].color") ?? "#ffffff"
+                guard let color = RGB(hex: hex) else { throw fail("live.windows[\(i)].color \(hex)") }
+                let title: String = try get(w, "title", "live.windows[\(i)].title") ?? ""
+                windows.append(Live.Window(frame: frame, color: color, title: title))
+            }
+            guard !windows.isEmpty else { throw fail("live.windows is empty") }
+            var active: Int?
+            if let a = rawLive["active"] {
+                let n = try number(a, "live.active")
+                guard (0..<windows.count).contains(n) else { throw fail("live.active \(n) names no window") }
+                active = n
+            }
+            live = Live(windows: windows, active: active)
+        } else {
+            live = nil
+        }
+    }
+
+    /// The desktop colour of a live screen: the background's.
+    package var desktop: RGB {
+        if case .color(let c) = background { return c }
+        return .white
     }
 
     /// Draw the recipe onto a canvas `w`×`h`; `reference` is used when the

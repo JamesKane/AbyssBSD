@@ -187,6 +187,47 @@ private struct NoText: TextRendering {
         #expect(a != b)
     }
 
+    private static let live = """
+    <plist><dict>
+      <key>reference</key><string>test</string>
+      <key>background</key><string>#336699</string>
+      <key>live</key><dict>
+        <key>windows</key><array>
+          <dict><key>frame</key><array><integer>14</integer><integer>0</integer><integer>200</integer><integer>150</integer></array>
+                <key>color</key><string>#ff0000</string><key>title</key><string>Back, then</string></dict>
+          <dict><key>frame</key><array><integer>40</integer><integer>30</integer><integer>120</integer><integer>80</integer></array>
+                <key>title</key><string>Front</string></dict>
+        </array>
+        <key>active</key><integer>0</integer>
+      </dict>
+    </dict></plist>
+    """
+
+    /// A live screen (PHASE2 P2.12) parses into oto-livescene's arguments.
+    @Test func aLiveRecipeBecomesLiveSceneArguments() throws {
+        let r = try SceneRecipe(plist: Data(Self.live.utf8))
+        let live = try #require(r.live)
+        #expect(r.items.isEmpty && r.desktop == RGB(0x33, 0x66, 0x99))
+        #expect(live.active == 0 && live.windows.count == 2 && live.windows[1].color == .white)
+        #expect(live.arguments(width: 300, height: 200, desktop: r.desktop, out: "/x.png") == [
+            "--width", "300", "--height", "200", "--desktop", "#336699", "--out", "/x.png",
+            "--window", "14,0,200,150,#ff0000,Back, then", "--window", "40,30,120,80,#ffffff,Front",
+            "--active", "0"])
+    }
+
+    @Test func badLiveRecipesSaySo() {
+        let items = "<key>items</key><array><dict><key>part</key><string>x</string><key>rect</key><array>"
+            + "<integer>0</integer><integer>0</integer><integer>1</integer><integer>1</integer></array></dict></array>"
+        for (from, to) in [("<key>active</key><integer>0</integer>", "<key>active</key><integer>2</integer>"),
+                           ("<integer>150</integer>", "<integer>20</integer>"),
+                           ("<string>#ff0000</string>", "<string>red</string>"),
+                           ("<key>live</key>", items + "<key>live</key>")] {
+            let bad = Self.live.replacingOccurrences(of: from, with: to)
+            #expect(bad != Self.live, "\(from)")
+            #expect(throws: RefCheckError.self, "\(to)") { try SceneRecipe(plist: Data(bad.utf8)) }
+        }
+    }
+
     @Test func partSpecsReadParameters() throws {
         let s = try PartSpec(["default", "label=OK", "r=7"])
         #expect(s == PartSpec(states: ["default"], label: "OK", parameters: ["r": 7]))

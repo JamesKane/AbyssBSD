@@ -4,17 +4,26 @@
 // window's geometry; each kind is blurred once per scale into a nine-slice,
 // and a window of any size reuses it, so no frame ever blurs.
 //
-// The active window's shadow is fitted to Themes/Aqua/METRICS.md ("Window
-// shadow", menu-1): next to the sides `#9f9f9f` ramping to `#fdfdfd` in
-// 14 px; under the foot `#515151` ramping to `#fefefe` in 23 px; none above.
-// A Gaussian of σ 6.1 px, moved 7.8 px down, at 78 % black, gives all four
-// figures within 6 levels (α 0.39 beside the window, 0.68 under it, below 2 % at 14 and
-// 23 px). Nothing is drawn above the window's top edge.
+// The shadow is a blurred rectangle: the window, spread by `spread` at the
+// sides and the foot, its top edge `dy − topSpread` below the window's,
+// moved `dx`, `dy`, blurred with a Gaussian of σ, at `alpha` black. It is
+// clipped at the window's top edge: nothing is drawn above it.
 //
-// Unverified (REFERENCE-SCREENS §5 route until P2.12 finds references):
-// the inactive shadow (smaller and lighter, as in Jaguar; no measurement
-// yet) and the menu shadow (METRICS.md "Menu shadow" gives only `#999999`
-// just under the menu, to the right and below).
+// The active window's shadow is fitted to three references over white,
+// which agree to a level (refcheck/metrics-chrome.md "Window shadow",
+// PHASE2 P2.12): `aboutgui`, `texteditor` and `menu-1`. Beside the window,
+// 14 px from `#9f9f9f` to `#fdfdfd`; under it, 23 px from `#515151` to
+// `#fefefe`; the corners and the top of the sides as a separable product of
+// the two. σ 6.475, spread 0.5, 7.875 down, top edge 2 above that, 76 %
+// black: every measured pixel within 5 levels (ADE's single-offset fit of
+// Phase 2's first pass erred by 16 at the top of the sides).
+//
+// Unverified (REFERENCE-SCREENS §5 route, refcheck/window-shadow-inactive.md):
+// the inactive shadow. No reference shows an inactive window's shadow on a
+// plain background; Jaguar's is smaller and lighter, and the values here
+// keep the active shape at a smaller σ and offset. The menu shadow follows
+// METRICS.md "Menu shadow" (`#999999` just under the menu, to the right and
+// below) and is unverified too.
 
 @_spi(Otorongo) import CoreGraphics
 
@@ -23,26 +32,31 @@ public enum ShadowArt {
     public enum Kind: Hashable, Sendable, CaseIterable {
         case activeWindow, inactiveWindow, menu
 
-        /// σ (points), offset right and down (points), and opacity.
-        var spec: (sigma: CGFloat, dx: CGFloat, dy: CGFloat, alpha: CGFloat) {
+        /// σ, the spread at the sides and foot, the offset right and down,
+        /// how far the top edge rises above the offset (all points), and the
+        /// opacity.
+        var spec: (sigma: CGFloat, spread: CGFloat, dx: CGFloat, dy: CGFloat, topSpread: CGFloat, alpha: CGFloat) {
             switch self {
-            case .activeWindow: (6.1, 0, 7.8, 0.78)
-            case .inactiveWindow: (4.5, 0, 5, 0.5)
-            case .menu: (2, 1, 2, 0.48)
+            case .activeWindow: (6.475, 0.5, 0, 7.875, 2, 0.76)
+            case .inactiveWindow: (4.5, 0, 0, 5, 1.5, 0.5)
+            case .menu: (2, 0, 1, 2, 0, 0.48)
             }
         }
 
         /// How far the shadow reaches outside the window, in points. Nothing
         /// above it.
         public var outsets: (left: Int, right: Int, top: Int, bottom: Int) {
-            let s = spec, reach = 3 * s.sigma
+            let s = spec, reach = 3 * s.sigma + s.spread
             return (Int(max(0, reach - s.dx).rounded(.up)), Int((reach + s.dx).rounded(.up)), 0,
                     Int((reach + s.dy).rounded(.up)))
         }
 
         /// How far in from the window's edges the shadow still varies, in
         /// points: the nine-slice's corners reach this far inside.
-        var inner: Int { let s = spec; return Int((3 * s.sigma + max(abs(s.dx), abs(s.dy))).rounded(.up)) + 2 }
+        var inner: Int {
+            let s = spec
+            return Int((3 * s.sigma + max(abs(s.dx), s.dy, s.spread)).rounded(.up)) + 2
+        }
     }
 
     /// A shadow kind's nine-slice: the shadow of the smallest window whose
@@ -66,11 +80,15 @@ public enum ShadowArt {
         let window = Art.flipped(CGRect(x: CGFloat(o.left), y: CGFloat(o.top), width: width, height: height), height: ch)
         // Nothing above the window's top edge (METRICS.md).
         c.clip(to: CGRect(x: 0, y: 0, width: cw, height: window.maxY))
-        // `blur / 2` is σ in device pixels; the offset is user space, y up.
-        c._drawBlurred(blur: 2 * s.sigma * scale, color: CGColor(gray: 0, alpha: s.alpha),
-                       offset: CGSize(width: s.dx, height: -s.dy)) {
+        // The shadow's rectangle (y up): spread at the sides and the foot,
+        // moved, its top edge `topSpread` above the moved window's.
+        let caster = CGRect(x: window.minX - s.spread + s.dx, y: window.minY - s.spread - s.dy,
+                            width: window.width + 2 * s.spread,
+                            height: window.height + s.spread + s.topSpread)
+        // `blur / 2` is σ in device pixels.
+        c._drawBlurred(blur: 2 * s.sigma * scale, color: CGColor(gray: 0, alpha: s.alpha)) {
             c.setFillColor(gray: 0, alpha: 1)
-            c.fill(window)
+            c.fill(caster)
         }
         return Art.bitmap(of: c)
     }

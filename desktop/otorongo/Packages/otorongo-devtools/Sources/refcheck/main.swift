@@ -111,6 +111,25 @@ func gitHash(_ root: URL) -> String {
     return d.terminationStatus == 0 && status.isEmpty ? s : s + "+dirty"
 }
 
+/// A screen the real WindowServer makes (PHASE2 P2.12): `oto-livescene`,
+/// from `OTO_LIVESCENE` or the windowserver package's debug build.
+func liveScene(_ live: SceneRecipe.Live, width: Int, height: Int, desktop: RGB) throws -> Raster {
+    let exe = ProcessInfo.processInfo.environment["OTO_LIVESCENE"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? repoRoot().appendingPathComponent("Packages/otorongo-windowserver/.build/debug/oto-livescene").path
+    guard FileManager.default.isExecutableFile(atPath: exe) else {
+        throw RefCheckError.usage("\(exe) is not built (swift build --product oto-livescene in otorongo-windowserver)")
+    }
+    let out = FileManager.default.temporaryDirectory.appendingPathComponent("oto-live-\(getpid()).png")
+    defer { try? FileManager.default.removeItem(at: out) }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: exe)
+    p.arguments = live.arguments(width: width, height: height, desktop: desktop, out: out.path)
+    try p.run()
+    p.waitUntilExit()
+    guard p.terminationStatus == 0 else { throw RefCheckError.badImage("oto-livescene exited \(p.terminationStatus)") }
+    return try Raster.load(png: out)
+}
+
 /// Run one check; returns (name, reference id, crop, result).
 func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, CompareResult, Raster, Raster) {
     var req = try request(o)
@@ -161,8 +180,12 @@ func check(_ verb: String, _ o: Options) throws -> (String, String, PixelRect?, 
             }
         }
         req.accepted += recipe.request.accepted
-        let ren = try recipe.render(width: recipe.width ?? ref.width, height: recipe.height ?? ref.height,
-                                    reference: ref, parts: AppearanceRenderer(), text: OtoTextRenderer())
+        let w = recipe.width ?? ref.width, h = recipe.height ?? ref.height
+        let ren = if let live = recipe.live {
+            try liveScene(live, width: w, height: h, desktop: recipe.desktop)
+        } else {
+            try recipe.render(width: w, height: h, reference: ref, parts: AppearanceRenderer(), text: OtoTextRenderer())
+        }
         guard ren.width == ref.width, ren.height == ref.height else {
             throw RefCheckError.sizeMismatch("recipe canvas \(ren.width)×\(ren.height) vs reference \(ref.width)×\(ref.height)")
         }

@@ -12,7 +12,7 @@ private let buildDir = URL(fileURLWithPath: #filePath)
     .appendingPathComponent(".build/debug")
 
 @Suite struct TestClientTests {
-    @Test(arguments: ["oto-present", "oto-adversary", "oto-vpointer", "oto-vkeyboard", "oto-lockclient"])
+    @Test(arguments: ["oto-present", "oto-adversary", "oto-vpointer", "oto-vkeyboard", "oto-lockclient", "oto-livescene"])
     func answersHelp(_ name: String) throws {
         let exe = buildDir.appendingPathComponent(name)
         try #require(FileManager.default.isExecutableFile(atPath: exe.path),
