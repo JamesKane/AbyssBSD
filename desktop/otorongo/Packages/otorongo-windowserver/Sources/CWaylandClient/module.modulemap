@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // libwayland-client, via pkg-config, for the test clients (oto-present and
-// friends). The WindowServer itself never links it.
+// friends, and the in-process client the compositor tests drive).
+// The WindowServer itself never links it.
 module CWaylandClient [system] {
     header "shim.h"
     link "wayland-client"

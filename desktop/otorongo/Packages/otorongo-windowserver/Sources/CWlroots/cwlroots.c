@@ -4,7 +4,21 @@
  * BSD-2-Clause by the owner. */
 #include "cwlroots.h"
 
+#include <errno.h>
 #include <stdlib.h>
+#include <sys/types.h>
+#include <unistd.h>
+#if defined(__FreeBSD__)
+#include <sys/rtprio.h>
+#else
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <sched.h>
+#ifndef SCHED_RESET_ON_FORK
+#define SCHED_RESET_ON_FORK 0x40000000
+#endif
+#endif
 
 static void tw_trampoline(struct wl_listener *listener, void *data) {
     /* wl_container_of is a macro; this line is the entire reason C is here. */
@@ -62,4 +76,59 @@ void tw_stand_in_keyboard_key(struct wlr_keyboard *k, uint32_t keycode, bool pre
         .state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED,
     };
     wlr_keyboard_notify_key(k, &e);
+}
+
+void tw_stand_in_keyboard_destroy(struct wlr_keyboard *k) {
+    if (!k) return;
+    wlr_keyboard_finish(k);
+    free(k);
+}
+
+static const struct wlr_pointer_impl stand_in_pointer_impl = { .name = "stand-in-pointer" };
+
+struct wlr_pointer *tw_stand_in_pointer_create(void) {
+    struct wlr_pointer *p = calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    wlr_pointer_init(p, &stand_in_pointer_impl, "stand-in pointer");
+    return p;
+}
+
+void tw_stand_in_pointer_move(struct wlr_pointer *p, double x, double y, uint32_t time_msec) {
+    struct wlr_pointer_motion_absolute_event e = { .pointer = p, .time_msec = time_msec, .x = x, .y = y };
+    wl_signal_emit_mutable(&p->events.motion_absolute, &e);
+    wl_signal_emit_mutable(&p->events.frame, p);
+}
+
+void tw_stand_in_pointer_button(struct wlr_pointer *p, uint32_t button, bool pressed, uint32_t time_msec) {
+    struct wlr_pointer_button_event e = {
+        .pointer = p, .time_msec = time_msec, .button = button,
+        .state = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED,
+    };
+    wlr_pointer_notify_button(p, &e);
+    wl_signal_emit_mutable(&p->events.frame, p);
+}
+
+void tw_stand_in_pointer_destroy(struct wlr_pointer *p) {
+    if (!p) return;
+    wlr_pointer_finish(p);
+    free(p);
+}
+
+int tw_client_pid_of(struct wl_resource *resource) {
+    if (!resource) return -1;
+    struct wl_client *c = wl_resource_get_client(resource);
+    if (!c) return -1;
+    pid_t pid = -1; uid_t uid; gid_t gid;
+    wl_client_get_credentials(c, &pid, &uid, &gid);
+    return pid;
+}
+
+int tw_request_realtime(int priority) {
+#if defined(__FreeBSD__)
+    struct rtprio rtp = { .type = RTP_PRIO_REALTIME, .prio = (u_short)(RTP_PRIO_MAX - priority) };
+    return rtprio(RTP_SET, 0, &rtp) == 0 ? 0 : errno;
+#else
+    struct sched_param sp = { .sched_priority = priority };
+    return sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &sp) == 0 ? 0 : errno;
+#endif
 }

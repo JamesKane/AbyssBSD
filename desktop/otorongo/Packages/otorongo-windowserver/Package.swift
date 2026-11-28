@@ -38,14 +38,16 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
         ]),
         .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"]),
-        .testTarget(name: "WindowServerCoreTests", dependencies: ["WindowServerCore", "CWlroots"],
+        // A Wayland client the tests drive as an application would (P2.5).
+        .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
+        .target(name: "CWaylandTestClient", dependencies: ["CWaylandClient"]),
+        .testTarget(name: "WindowServerCoreTests", dependencies: ["WindowServerCore", "CWlroots", "CWaylandTestClient"],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
 
         // Test clients (P2.13): real Wayland clients in C, from ADE's test
         // harness, for the benches and the protocol tests. Not part of the
         // product. Their protocol code is generated from Protocols/clients by
         // tools/gen-protocols.sh.
-        .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
         .target(name: "COtoTestProtocols", dependencies: ["CWaylandClient"]),
         .executableTarget(name: "oto-present", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
         .executableTarget(name: "oto-adversary", dependencies: ["COtoTestProtocols", "CWaylandClient"]),
