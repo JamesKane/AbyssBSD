@@ -203,6 +203,25 @@ final class Session {
 
     var watcherLines: [String] { watcherText.split(separator: "\n").map(String.init) }
 
+    /// Wait until the app's window is on screen and has the keyboard: the
+    /// WindowServer tells the stand-in menu bar `focused` when it maps and
+    /// focuses a window (Compositor.mapped). Input sent before that lands
+    /// nowhere: a click on the empty desktop, keys with no focused surface.
+    /// Needs `watchShell()`.
+    func waitForAppWindow(within seconds: Double = 0.9) throws {
+        // `focused 0 …` means no application (it is also what a watcher is
+        // told when it binds): wait for a real one.
+        let focused = Self.wait(seconds) {
+            _ = self.watcherLine("focused ", within: 0)
+            return self.watcherLines.contains { l in
+                l.hasPrefix("focused ") && l.split(separator: " ").dropFirst().first.map { $0 != "0" } == true
+            }
+        }
+        guard focused else {
+            throw SessionError("the app's window was never focused; watcher said \(watcherLines)")
+        }
+    }
+
     /// The window's frame size the app reported once shown.
     func shownFrame() -> (w: Int, h: Int)? {
         guard let l = line("frame ", within: 0.9) else { return nil }
@@ -230,11 +249,26 @@ final class Session {
         keyboard!.1.write(Data("k \(codes.map(String.init).joined(separator: " "))\n".utf8))
     }
 
+    /// Start the virtual keyboard and wait until it says it is ready: its
+    /// device and keymap are registered with the WindowServer (it makes a
+    /// round trip first), so the keys that follow are ordered after them.
     private func startKeyboard() throws {
-        if keyboard == nil {
-            keyboard = try start(Binaries.vkeyboard!, [])
-            usleep(50_000)           // the keymap reaches the app before the keys
+        guard keyboard == nil else { return }
+        let err = Pipe()
+        keyboard = try start(Binaries.vkeyboard!, [], standardError: err)
+        let fd = err.fileHandleForReading.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var said = ""
+        let ready = Self.wait(1.0) {
+            var buf = [UInt8](repeating: 0, count: 256)
+            while true {
+                let n = read(fd, &buf, buf.count)
+                guard n > 0 else { break }
+                said += String(decoding: buf[0..<n], as: UTF8.self)
+            }
+            return said.contains("vkeyboard: ready")
         }
+        guard ready else { throw SessionError("the virtual keyboard never became ready: \(said)") }
     }
 
     /// Press and release `codes` with the xkb modifier `mask` held
@@ -249,7 +283,7 @@ final class Session {
         keyboard!.1.write(Data("t \(text)\n".utf8))
     }
 
-    private func start(_ path: String, _ args: [String]) throws -> (Process, FileHandle) {
+    private func start(_ path: String, _ args: [String], standardError: Pipe? = nil) throws -> (Process, FileHandle) {
         let p = Process(), input = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -259,7 +293,7 @@ final class Session {
         p.environment = env
         p.standardInput = input
         p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        p.standardError = standardError ?? FileHandle.nullDevice
         try p.run()
         return (p, input.fileHandleForWriting)
     }

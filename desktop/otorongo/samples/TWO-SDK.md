@@ -25,9 +25,16 @@ ADR-0003's Phase 0 amendment, proven on a Mac by
 
 ## The Mac half (the owner)
 
-On a Mac with Xcode, or the Swift 6 toolchain, installed:
+On a Mac with Xcode, or the Swift 6 toolchain, installed, from the
+repository root:
 
 ```sh
+# 0. A bare build first, and please send its full output: the sample builds
+#    in Swift 6 language mode (tools 6.2), so this is the first time Apple's
+#    actor-isolation rules meet it. The action probe built in Swift 5 mode.
+swift build --package-path Packages/otorongo-samples
+
+# Then the bundle and the run:
 samples/make-mac-app.sh
 open build/CurrencyConverter.app
 ```

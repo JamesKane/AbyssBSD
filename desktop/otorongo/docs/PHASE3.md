@@ -1,6 +1,6 @@
 # Phase 3: AppKit core
 
-- Status: **In progress**, 2026-11-28. The owner's decisions are in §3.
+- Status: **Complete on Otorongo, 2026-11-28; the Mac half of the two-SDK test (exit criterion 3) waits for the owner's run.** See §12.
 - Date: 2026-11-28
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 3
 - Depends on: [PHASE2.md](PHASE2.md) (the WindowServer, test clients, live
@@ -780,6 +780,26 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
     `230.00`, the separator and the blue default Convert button, and the
     rate field selected again with its focus ring.
 
+- **Fixed 2026-11-28: keys lost in the FreeBSD jail.** `typingAndReturnConvert`
+  and `commandKeysCutCopyAndPasteInTheFields` failed every time in the jail
+  (the app printed nothing) and once on a loaded Linux host. Cause, from the
+  app's `WAYLAND_DEBUG` trace: the WindowServer offered the seat's keyboard
+  capability only when the first keyboard appeared. `oto-vkeyboard` is that
+  keyboard, and it sends its keys right after its own round trip; the app
+  had not yet answered the new capability with `get_keyboard`, so the keys
+  went to a client with no `wl_keyboard` and were dropped. Its keymap and
+  `enter` then arrived after them (serial 24 after the keys' 8–23). The
+  slower debug build in the jail lost the race every time. The fix is in the
+  WindowServer: the seat offers keyboard and pointer from start-up, as a
+  Jaguar machine always has both, so clients bind them as they connect and a
+  keyboard plugged in later is entered before its first key (new test
+  `aKeyboardPluggedInLateGetsItsFirstKeysThrough`, which fails without the
+  fix). The tests also stopped sleeping: they wait for the WindowServer's
+  `focused` event for the app (`Session.waitForAppWindow`, through the
+  stand-in menu bar) before clicking, and for `oto-vkeyboard`'s `ready`
+  instead of 50 ms. Ten consecutive integration runs pass on both hosts;
+  the slowest test is 0.71 s in the jail.
+
 ### P3.10 Live reference checks of AppKit windows
 
 - `aboutgui` rebuilt from a real `NSPanel`, views and an `NSButton` in a
@@ -839,6 +859,10 @@ reference: they take the REFERENCE-SCREENS §5 route with their own records.
     the panel's window state without the references; a devtools test parses
     `live.app` and `crop`.
 
+- **NSPopUpButton added after the merge (2026-11-28):** `appkit-popup@appearance-1`
+  (the "Blue" pop-up, label masked, the Phase 1 record's scan lines) passes
+  with no accepted differences; the render equals the reference crop.
+
 ## 10. Dependency order and rough size
 
 ```
@@ -865,6 +889,43 @@ P3.0 (owner) ─► P3.2 ─► P3.3 ─► P3.4 ─► P3.5 ─► P3.9 ─► 
 | Frame art drifts between AppKit and the WindowServer | One implementation in `Appearance` used by both (P3.4) |
 | Client-side frames look different from server-side ones | Both pass the same live reference check |
 
-## 12. Exit checklist
+## 12. Exit checklist (2026-11-28)
 
-To be filled in at the end of the phase.
+Final runs on `e201111`: every package's tests, `tools/check-library-evolution.sh`
+and `tools/dev bench` pass on Linux (Fedora 44, Swift 6.3.1) and in the
+`otorongo-ci` jail (FreeBSD 15.1 amd64, Swift 6.4.0). Every test is under a
+second (slowest: 0.71 s, an integration test in the jail).
+
+| # | Criterion (§1.1) | Result |
+|---|---|---|
+| 1 | New packages build and test on both hosts; every test under a second | **Done.** `otorongo-appkit` (109 tests on Linux), `otorongo-services` (6), `otorongo-samples` (2), `otorongo-integration` (14: real apps under a headless WindowServer process with virtual input), plus additions to `otorongo-ipc`, `otorongo-shell`, `otorongo-windowserver` and `otorongo-devtools`. |
+| 2 | The sample runs headless on both hosts and nested on Linux; converts, menus and key equivalents work | **Done** headless on both hosts: typing a rate and an amount and pressing Return prints `converted 15.00`; ⌘A/⌘C/⌘V move text between fields. Nested on Linux: the Wayland backend picks the session's compositor when one answers (the integration app was run nested during P3.4's work). |
+| 3 | Two-SDK test: the same source builds and behaves the same on a Mac | **Otorongo half done; Mac half waits for the owner.** The action-path probe passed on the owner's Mac (P3.0b) and runs unchanged on Otorongo (`ActionProbeTests`, PROBE OK). The sample's Mac run follows `samples/TWO-SDK.md`, including confirming each API's availability in Xcode's Quick Help. |
+| 4 | Live reference checks of real AppKit windows | **Done.** `aboutgui-appkit` (a real `NSPanel` whose style mask gives the grey lights and no grow box; no window-state acceptances) and 13 control checks (`appkit-*`, push buttons normal and disabled, checkboxes, radios, separator, slider, text fields plain and focused, pop-up) pass, every acceptance citing an existing part record; AppKit's controls draw within one level of the verified Phase 1 parts. 11 AppKit control goldens frozen after the checks passed (group `appkit`). |
+| 5 | Client-side frame behaves as the WindowServer's | **Done.** AppKit draws the frame (shared `FrameArt` in Appearance); the WindowServer honours `client_side` and draws only the shadow; move, grow-box resize, close, minimise and zoom are tested under the WindowServer. |
+| 6 | MenuWire through `otorongo-menu-v1` with a stand-in bar | **Done.** A privileged stand-in client hears the app's address in `otorongo-shell-v1.focused`, then describes (CurrencyConverter, Edit, Window), validates (Copy and Select All disabled in an empty field, enabled after typing and Select All), activates, and quits the app over MenuWire. |
+| 7 | `bootstrapd`: check-in, look-up, name spaces, client credentials; AppKit works without it | **Done.** System names only through `loginwindow`'s grant; per-process names only for their own pid; the service sees the client's pid, not `bootstrapd`'s; the runtime-directory fallback serves tests and nested runs. |
+
+### What Phase 3 learned that later phases need
+
+- **Cocoa's `sendAction(_:to:from:)`** sends to an explicit target unchecked
+  (an unknown selector raises); only a nil target walks the chain and
+  returns false (the owner's Mac run, P3.0b).
+- **Run loops on this Foundation:** after `dispatchMain()` (swift-testing,
+  async mains) main-actor code runs where `RunLoop.main` can't be run, and
+  main-queue `DispatchSource`s never fire while it turns `RunLoop.current`.
+  AppKit runs `RunLoop.current`, sources fire on their own queue and hand
+  work over with zero-delay timers; requests outside event handlers need a
+  flush (a before-waiting observer). `Timer(timeInterval:repeats:block:)`
+  fires at once; use `Timer(fire:interval:repeats:block:)`.
+- **The WindowServer must offer the keyboard from start-up:** keys sent
+  before a client binds its keyboard are lost (P3.9).
+- **`SOCK_STREAM` is an enum on glibc and an integer on FreeBSD;** tests must
+  give services a private runtime directory (the jail has none).
+- **Unverified for want of a reference:** the default button's pulse (drawn
+  still), the caret blink rate, the vertical slider, the disabled menu
+  item's grey.
+- **For Phase 4:** a child can be handed only one descriptor, so a process
+  that is both privileged shell client and service (SystemUIServer) needs
+  `Spawn.supervised` to pass several; the in-window menu strip and the real
+  menu bar arrive together; the pasteboard is in-process only until `pbs`.

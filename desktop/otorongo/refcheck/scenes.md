@@ -56,6 +56,7 @@ and `scenes/appkit-*.plist`; a `crop` judges one control.
 | `appkit-checkbox-off@display-1` | **PASS** | 0 | — |
 | `appkit-radio-off@appearance-1` | **PASS (with 4 accepted)** | 4, the middle row's rim | `radio-off@appearance-1` |
 | `appkit-radio-on@appearance-1` | **PASS (with 6 accepted)** | 6, rim and dot | `radio-on@appearance-1` |
+| `appkit-popup@appearance-1` | **PASS** | none | — |
 | `appkit-separator@appearance-1` (`NSBox`) | **PASS** | 0 | — |
 | `appkit-slider@power-1` (16 ticks) | **PASS** | 0 | — |
 | `appkit-textfield@font-1` | **PASS (with 1 accepted)** | 1, the clipped right edge | `textfield@font-1` |

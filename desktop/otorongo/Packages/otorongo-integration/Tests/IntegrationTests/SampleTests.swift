@@ -30,15 +30,19 @@ import Glibc
         return try Session(Binaries.windowServer!, Binaries.currencyConverter!, privileged: privileged)
     }
 
-    /// Click the rate field: the window becomes key (the WindowServer
-    /// focuses on click) and the field starts editing.
+    /// Once the WindowServer says the app's window is mapped and focused,
+    /// click the rate field so it starts editing. (A fixed pause here was
+    /// shorter than the app's start-up in the FreeBSD jail, about 0.25 s
+    /// to its first frame: the click hit the bare desktop and the keys
+    /// went to no surface.)
     private func focusRate(_ s: Session) throws {
-        usleep(150_000)              // the window maps and is configured
+        try s.waitForAppWindow()
         try s.pointer(["m \(rateField.x) \(rateField.y)", "p", "r"])
     }
 
     @Test func typingAndReturnConvert() throws {
-        guard let s = try session() else { return }
+        guard let s = try session(privileged: true) else { return }
+        try s.watchShell()
         try focusRate(s)
         try s.type("1.5")
         try s.keys([15])             // Tab to the dollars field
@@ -49,7 +53,8 @@ import Glibc
     }
 
     @Test func commandKeysCutCopyAndPasteInTheFields() throws {
-        guard let s = try session() else { return }
+        guard let s = try session(privileged: true) else { return }
+        try s.watchShell()
         try focusRate(s)
         try s.type("2")
         try s.keys([30], modifiers: 64)      // ⌘A
