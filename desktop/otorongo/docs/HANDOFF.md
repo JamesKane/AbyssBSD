@@ -18,7 +18,7 @@ the FreeBSD `otorongo-ci` jail, and all 25 reference scenes pass
 
 | Item | What to do | Where it is recorded |
 |---|---|---|
-| **Two-SDK test, Mac half** (PHASE3 exit 3) | On a Mac, from the repo root: `swift build --package-path Packages/otorongo-samples` first (Swift 6 language mode; send the full output), then `samples/TWO-SDK.md`'s steps, confirming each API in its table with Xcode's Quick Help (the table is from memory, marked unverified). Record the result in PHASE3 §12 row 3. The action-path probe already passed on the Mac (P3.0b). | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
+| **Two-SDK test, Mac half** (PHASE3 exit 3; partly run 2026-11-29, see PHASE3 §12 row 3: rebuild, steps 3–7 and the API table remain) | On a Mac, from the repo root: `swift build --package-path Packages/otorongo-samples` first (Swift 6 language mode; send the full output), then `samples/TWO-SDK.md`'s steps, confirming each API in its table with Xcode's Quick Help (the table is from memory, marked unverified). Record the result in PHASE3 §12 row 3. The action-path probe already passed on the Mac (P3.0b). | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first. | [PHASE2 §3, §12](PHASE2.md) |
 
 ## 3. Next phase

@@ -10,6 +10,9 @@ import AppKit
 import OtorongoActions
 #endif
 
+// `@MainActor` is written out: Apple's toolchain did not infer it for the
+// helper methods from the delegate conformance, as ours does.
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let converter = Converter()
     var window: NSWindow!
