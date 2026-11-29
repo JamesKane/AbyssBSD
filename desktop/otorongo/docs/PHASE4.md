@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3).** No code yet.
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 in progress (§10).**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -114,7 +114,7 @@ sentence stays as it is, and S1–S4 give usable results before S5 lands.
 selection managers **[V]**.
 
 - (a) `pbs` is a client of the standard `ext-data-control` protocol (wlroots
-  has the header on Linux **[V]**; the jail is unchecked), offered only on the privileged socket.
+  has the header on Linux and in the jail **[V]**), offered only on the privileged socket.
 - (b) As designed: the WindowServer bridges to `pbs`.
 
 *Recommendation:* (a), amending SERVICES §4. It follows ADR-0004 and keeps
@@ -180,23 +180,26 @@ reference where one exists.
 | D14 | Spatial Finder windows have no gallery reference (every `filemanager-*` has a toolbar **[R]**); Phase 4 ships browser windows, and spatial mode waits for a reference |
 | D15 | Foreign shortcuts are shown with the keys that really work (Ctrl), not remapped to ⌘ |
 
-## 4. Inherited debt (S1)
+## 4. Inherited debt
 
-Found by this inventory. Each suspected bug starts with a failing test.
+Found by this inventory. Each **[R]** or suspected item starts with a failing
+test; one that can't be made to fail is struck rather than "fixed". The
+**Stage** column says where it is paid: S1 keeps what its exit or S2's start
+needs, and what can only be tested with a bar waits for S2.
 
-| Item | Detail |
-|---|---|
-| **Missing Phase 3 classes** | [PHASE3](PHASE3.md) §2 and §7 list `NSImage` and `NSBezierPath`. Neither is in `otorongo-appkit` **[V]**. No exit criterion named them, and §12 didn't record the gap. `NSAffineTransform`, listed with them, comes from Foundation (compiled and run on Linux **[V]**; the jail is unchecked), but AppKit's drawing additions to it (applying it to the current context or a path) are not there **[I]** |
-| **C6 can pass falsely** | A frame with nothing changed records a pending input as shown (`Metronome.swift:276`) **[V]**. Otherwise the next changed frame counts, whatever changed it **[R]**. C6 needs the input tied to the shell surface's reply and that frame's flip, per scenario (menu open, ⌘-Tab, Dock magnification) |
-| **Submenu unconstrain (suspected)** | wlroots wants the box in the *root* toplevel's surface coordinates (`wlr_xdg_shell.h`) **[V]**; `Popups.swift` computes it from the immediate parent's frame and geometry **[V]**. Not reproduced |
-| **Keyboard after a menu (suspected)** | `popupUnmapped` does nothing about keyboard focus **[V]**; a click on the bar gives it the keyboard. Whether another path returns it is not tested. ADE needed a delayed hand-back (ADE HANDOFF §2.63) **[R]** |
-| **Large menus fail silently** | Records are capped at 64 KiB and `MenuService` sends replies with `try?` before closing **[V]**. Chunk, pass a descriptor, or make submenus lazy |
-| **Menu model** | No checked or mixed state; verbs are positional, so a changed Window menu could fire the wrong item; validation updates the menu per command; `MenuClient` is synchronous with 2 s timeouts **[R]** |
-| **Preferences path** | `LoginItems` reads `~/Library/Preferences` (`Session.swift:122`) against ADR-0006's amendment **[V]** |
-| **One descriptor per child** | `Spawn.supervised` passes one; `loginwindow` refuses a child that is both privileged and a service **[R]**. Pass an array, remapped without collisions using only async-signal-safe calls in the child |
-| **No services from `loginwindow`** | The real binary builds only privileged `--shell` components (`loginwindow/main.swift`) **[V]** |
-| **Hide is split** | `NSApp.hide` is client-side; the shell's hide is server-side **[R]** |
-| **Reference records** | The `menubar` and `finder-toolbar` records have verdict FAIL **[V]**. What a scene may cite is P4.0f |
+| Item | Stage | Detail |
+|---|---|---|
+| **Missing Phase 3 classes** | S1.3 | [PHASE3](PHASE3.md) §2 and §7 list `NSImage` and `NSBezierPath`. Neither is in `otorongo-appkit` **[V]**. No exit criterion named them, and §12 didn't record the gap. `NSAffineTransform`, listed with them, comes from Foundation (compiled and run on Linux and in the jail **[V]**), but AppKit's drawing additions to it (applying it to the current context or a path) are not there **[I]** |
+| **C6 can pass falsely** | hook S1.5; gate S2 | A frame with nothing changed records a pending input as shown (`Metronome.swift:276`) **[V]**. Otherwise the next changed frame counts, whatever changed it **[R]**. C6 needs the input tied to the shell surface's reply and that frame's flip, per scenario (menu open, ⌘-Tab, Dock magnification) |
+| **Submenu unconstrain (suspected)** | S1.5 | wlroots wants the box in the *root* toplevel's surface coordinates (`wlr_xdg_shell.h`) **[V]**; `Popups.swift` computes it from the immediate parent's frame and geometry **[V]**. Not reproduced |
+| **Keyboard after a menu (suspected)** | S2 | `popupUnmapped` does nothing about keyboard focus **[V]**; a click on the bar gives it the keyboard. Whether another path returns it is not tested. ADE needed a delayed hand-back (ADE HANDOFF §2.63) **[R]** |
+| **Large menus fail silently** | S1.4 | Records are capped at 64 KiB and `MenuService` sends replies with `try?` before closing **[V]**. Chunk, pass a descriptor, or make submenus lazy |
+| **Menu model** | S1.4 | No checked or mixed state; verbs are positional, so a changed Window menu could fire the wrong item; validation updates the menu per command; `MenuClient` is synchronous with 2 s timeouts **[R]** |
+| **Preferences path** | S1.2 | `LoginItems` reads `~/Library/Preferences` (`Session.swift:122`) against ADR-0006's amendment **[V]** |
+| **One descriptor per child** | S1.1 | `Spawn.supervised` passes one; `loginwindow` refuses a child that is both privileged and a service **[V]**. Pass an array, remapped without collisions using only async-signal-safe calls in the child |
+| **No services from `loginwindow`** | S1.2 | The real binary builds only privileged `--shell` components (`loginwindow/main.swift`) **[V]** |
+| **Hide is split** | S2 | `NSApp.hide` is client-side; the shell's hide is server-side **[R]** |
+| **Reference records** | S2, S5 | The `menubar` and `finder-toolbar` records have verdict FAIL **[V]**. What a scene may cite is P4.0f |
 
 ## 5. Protocol and platform gaps
 
@@ -297,7 +300,33 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 | Large directories stall the Finder | Lazy listing and icons |
 | FreeBSD file-watch limits | Per-directory watches, explicit limits, rescan |
 
-## 10. Exit checklist
+## 10. Stage S1: groundwork
+
+Baseline before any S1 code (2026-11-29, `daffc3a`): every package's tests
+pass in the jail and `tools/dev bench` passes on Linux and in the jail
+(Linux tests ran earlier the same day, the sample and integration packages
+again after `daffc3a`'s change).
+
+S1 is committed on branches and merged to `main`, as in Phase 3. S1.1 and S1.2
+are done in order by the lead, who also holds the jail. S1.3 and S1.4 run
+beside them in worktrees, on Linux only. S1.5 follows, because it touches the
+frame path and its benches need a quiet host.
+
+| # | Item | Owns | Done when |
+|---|---|---|---|
+| S1.1 | **Several descriptors per child.** `Spawn.supervised` passes a list, which the child gets as 3, 4, …; the C child moves the sources above that range first, so no `dup2` overwrites one still needed, with async-signal-safe calls only | `otorongo-platform` | Tests pass descriptors in an order that would collide, on both hosts |
+| S1.2 | **Services from `loginwindow`.** A component can be a shell process, a service or both (the privileged connection is 3; the grant is 3, or 4 beside it). The binary can start services. D1: a component that gives up or can't start is disabled with a logged reason, and only `bootstrapd` and the WindowServer end the session. Login items are read from `$XDG_CONFIG_HOME/org.otorongo.loginwindow.plist` (D2) | `otorongo-shell`, `tools/smoke` | Tests with the fakes; the S1 exit below |
+| S1.3 | **`NSImage`, `NSBezierPath`**, and AppKit's drawing additions to `NSAffineTransform`. `NSImage` from PNG and drawn offscreen, with what S2 and S3 need to show an icon. Each class and method checked against Apple's public documentation, or marked unverified; `@MainActor` written out | New files in `otorongo-appkit` | Drawing tests against `CoreGraphics` pixels |
+| S1.4 | **Menu wire.** Describe survives a menu over 64 KiB; checked and mixed state; verbs that stay on their item when a menu changes; validation without updating the menu once per command; a client call that doesn't block the caller's run loop. A wire change regenerates the fixture corpus on purpose | `otorongo-ipc` (menu files and their tests), `AppKit/MenuExport.swift`, `otomenu` | Each fix has a test that failed first |
+| S1.5 | **WindowServer.** A test for a nested popup at a display edge, and the fix if it fails. The C6 hook: an input is tied to a named surface's next commit and that frame's flip | `otorongo-windowserver` | Tests; `tools/dev bench` on both hosts |
+
+**S1 exit:** a real session (`loginwindow --autologin --headless`, real
+`bootstrapd` and WindowServer) starts one process that binds
+`otorongo-shell-v1` and claims a system name, shown by a smoke run on both
+hosts; S1.1–S1.5 are merged; every package's tests, the library-evolution
+check and the benches pass on both hosts.
+
+## 11. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1,
 amended only if P4.0a (c) is chosen.
