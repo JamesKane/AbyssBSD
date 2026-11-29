@@ -1,6 +1,6 @@
 # Otorongo: roadmap
 
-- Status: Phases 0 and 1 done; Phase 2 complete headless and nested, with its hardware exit open ([PHASE2 §12](PHASE2.md)); Phase 3 complete on Otorongo, with the Mac half of its two-SDK test waiting for the owner ([PHASE3 §12](PHASE3.md)), 2026-11-28. Each phase gets its own `PHASE<n>.md` when it starts.
+- Status: Phases 0 and 1 done; Phase 2 complete headless and nested, with its hardware exit open ([PHASE2 §12](PHASE2.md)); Phase 3 complete on Otorongo, with the Mac half of its two-SDK test waiting for the owner ([PHASE3 §12](PHASE3.md)), 2026-11-28. Phase 4 is planned and its decisions settled, 2026-11-29 ([PHASE4](PHASE4.md)). Each phase gets its own `PHASE<n>.md` when it starts.
 - Date: 2026-11-27, updated 2026-11-28
 
 Phases are ordered so that each one ends with something a person can run,

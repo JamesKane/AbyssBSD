@@ -73,7 +73,8 @@ rely on:
 ### 4.2 Shell-only (privileged socket)
 
 `wlr_layer_shell`, `ext_foreign_toplevel_list` / `wlr_foreign_toplevel`,
-`wlr_screencopy`, `wlr_output_management` and `otorongo-shell-v1` are offered
+`wlr_screencopy`, `wlr_output_management`, `ext_data_control` (for `pbs`; Phase 4,
+[PHASE4](../PHASE4.md) P4.0c) and `otorongo-shell-v1` are offered
 **only** on a second Wayland socket (mode 0600), which `loginwindow` hands to
 the shell processes it starts (`wl_display_set_global_filter`, as ADE did).
 An ordinary app cannot read the screen, list windows or draw over the menu
@@ -161,13 +162,17 @@ socket and `otorongo-shell-v1` where needed.
   it is synthesized: About, Hide, Hide Others, Show All, Quit.
 - **Menu extras** are bundles (`.menu`) loaded *out of process*. Each is a
   tiny helper with a status item, so a crashing extra cannot take down the
-  bar. Jaguar loaded them in-process; this is a deliberate deviation. The set
+  bar. Jaguar loaded them in-process; this is a deliberate deviation. A helper
+  sends its image, title and menu over IPC and the bar draws them
+  ([PHASE4](../PHASE4.md) P4.0d). Phase 4 ships the clock and volume. The set
   is clock, volume (`mixer(3)`), battery (`acpi`/sysctl), network, displays,
   and Eject for removable volumes.
 
 ### 7.2 Dock
 
-- A layer-shell BOTTOM surface (or left or right), with an exclusive zone.
+- A TOP-layer surface at the bottom edge, above windows, with an input region
+  and an exclusive zone ([PHASE4](../PHASE4.md) D3). The left and right edges
+  come in Phase 6.
   It magnifies under the pointer, with a separator between applications and
   documents, minimised windows and the Trash.
 - Running apps come from `otorongo-shell-v1`, and the triangle indicators

@@ -23,6 +23,10 @@ the FreeBSD `otorongo-ci` jail, and all 25 reference scenes pass
 
 ## 3. Next phase
 
+**Update 2026-11-29:** [PHASE4.md](PHASE4.md) is written and its decisions are
+settled (its §3). Start with stage S1. Its §4 lists inherited debt, some of it
+beyond §4 below.
+
 **Phase 4, the shell** ([ROADMAP](ROADMAP.md)): SystemUIServer (menu bar,
 Apple menu, extras), Dock, Finder, `lsd`, `pbs`, `notifyd`, `.desktop` →
 `.app` synthesis, `dbus-bridge` GTK menus. Start as before: inventory the ADE
@@ -47,6 +51,8 @@ Phase 4 starts from these known needs (PHASE3 §12 "learned"):
 
 ## 4. Open gaps (known, recorded)
 
+- **Missing AppKit classes:** `NSImage` and `NSBezierPath` were in Phase 3's
+  scope and are not in the tree (`NSAffineTransform` is Foundation's).
 - **No gallery reference** (REFERENCE-SCREENS §5 records): traffic-light
   hover and pressed symbols, inactive and menu shadows, pointers, the default
   button's pulse (drawn still), caret blink rate, vertical slider, disabled
@@ -95,6 +101,6 @@ binary carries an old theme and fails falsely.
 - **Evidence beats memory:** the Firefox/`GTK_CSD` claim (a reused profile)
   and the `sendAction` semantics (the owner's Mac run) were both wrong until
   checked. Verify against the real thing.
-- **Accepted differences** must cite a passing record that documents a
-  deviation; two references agreeing against us means our part is wrong
+- **Accepted differences** must cite an existing part record that documents
+  the deviation (its strict verdict may be FAIL; PHASE4 P4.0f); two references agreeing against us means our part is wrong
   (the checkbox mark).

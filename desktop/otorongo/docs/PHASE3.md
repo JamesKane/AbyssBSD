@@ -919,6 +919,12 @@ and AppKit's emitted module interface is not verified
 (`-no-verify-emitted-module-interface`: the verifier cannot see AppKit's C
 module from SwiftPM), so AppKit's ABI stability across updates is untested.
 
+**Found 2026-11-29, planning Phase 4:** `NSImage` and `NSBezierPath`,
+listed in §2 and §7, are not in `otorongo-appkit`. No exit criterion named
+them, and this checklist didn't record the gap. They move to
+[PHASE4](PHASE4.md) S1. `NSAffineTransform` comes from Foundation (checked on
+Linux), without AppKit's drawing additions.
+
 ### What Phase 3 learned that later phases need
 
 - **Cocoa's `sendAction(_:to:from:)`** sends to an explicit target unchecked
