@@ -1,6 +1,7 @@
 # Otorongo: notes for agents
 
 A Mac OS X 10.2 Jaguar work-alike desktop in Swift on FreeBSD and Wayland.
+**Resuming? Read [docs/HANDOFF.md](docs/HANDOFF.md) first.**
 It is also the foundation for AbyssBSD-Rust's macOS personality. Start with
 [README.md](README.md), then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

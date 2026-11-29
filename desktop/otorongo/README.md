@@ -69,6 +69,7 @@ tools/gen-protocols.sh                  # regenerate Wayland protocol code from 
 | [docs/ROADMAP.md](docs/ROADMAP.md) | phases, risks, open questions |
 | [docs/PHASE1.md](docs/PHASE1.md) | Phase 1: the plan, what each step found, and the exit checklist |
 | [docs/PHASE2.md](docs/PHASE2.md) | Phase 2: the WindowServer plan, findings and exit checklist |
+| [docs/HANDOFF.md](docs/HANDOFF.md) | where the work stands, what waits on the owner, how to resume |
 | [docs/PHASE3.md](docs/PHASE3.md) | Phase 3: the AppKit plan, findings and exit checklist |
 | [samples/TWO-SDK.md](samples/TWO-SDK.md) | the two-SDK test: building the sample on a Mac |
 | [docs/spikes/](docs/spikes/README.md) | Phase 0 spike results |
