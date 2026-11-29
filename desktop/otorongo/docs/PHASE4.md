@@ -1,0 +1,303 @@
+# Phase 4: the shell
+
+- Status: **Decisions settled by the owner, 2026-11-29 (§3).** No code yet.
+- Date: 2026-11-29
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
+- Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
+  [WINDOWSERVER-AND-SHELL](design/WINDOWSERVER-AND-SHELL.md),
+  [SERVICES-IPC-BUNDLES](design/SERVICES-IPC-BUNDLES.md),
+  [FOREIGN-APPS](design/FOREIGN-APPS.md)
+
+**Evidence marks.** Claims about the current tree are marked **[V]** (checked
+for this draft by reading the code, protocol or record), **[R]** (reported by
+a read-only inventory agent, not re-checked) or **[I]** (inferred). Nothing
+here was established by running the behaviour. Treat every **[R]** and
+**[I]** as something to confirm before building on it.
+
+## 1. Goal
+
+The roadmap's exit: **a full Jaguar session: log in, launch from the Dock,
+browse in Finder, copy and paste between a native and a GTK app, with GTK
+menus in the bar.** "Log in" means `loginwindow --autologin`; the greeter is
+Phase 6.
+
+Every new screen passes its reference check, or takes the
+[REFERENCE-SCREENS §5](REFERENCE-SCREENS.md) route with its own record.
+
+## 2. Scope and size
+
+Phase 4 is larger than any phase so far, so it is cut into six stages. Each
+ends in something a person can run and has its own exit.
+
+| Stage | Contents | Ends when | Size [I] |
+|---|---|---|---|
+| **S1. Groundwork** | Inherited debt (§4); several descriptors per child; `loginwindow` starts services, with a failure policy | A real session starts a process that is both shell client and service | M |
+| **S2. Menu bar** | Layer shell in `WaylandClient`; layer-backed windows; an `otorongo-shell-v1` client; SystemUIServer with the Apple menu, application menus, clock and volume | In a session, a native app's menus show and work in the bar; C6 gates menu open | L |
+| **S3. Dock and launching** | `.desktop` → `.app`, `lsd`, `open`, shell protocol v2, Dock, ⌘-Tab, Force Quit | **Launch from the Dock**, native and GTK apps | L |
+| **S4. Pasteboard and services** | `NSPasteboard`, `pbs`, `notifyd`, on-demand start | **Copy and paste between a native and a GTK app** | L |
+| **S5. Finder** | The AppKit classes in P4.0b; desktop; browser windows in icon then list view | **Browse in Finder** | XL |
+| **S6. Foreign menus** | `dbus-bridge` (GTK menus), the in-window menu strip | **GTK menus in the bar** (gated on P4.0a) | M–L |
+
+S1 comes first, then S2, then S3. S4 can run beside S2 and S3 once S1 is in.
+S5 needs S3 (`lsd`, workspace) and S4 (file pasteboard types). S6 needs S2;
+its D-Bus codec needs no licence decision and can start early. The in-window
+strip belongs with S2 if P4.0a drops foreign menus.
+
+**Out:** the login greeter, System Preferences, Exposé, genie and screen lock
+(Phase 6); column view and `NSBrowser`, `NSTextView`, documents, open and save
+panels, Services (Phase 5); the desktop portal beyond what S6 needs.
+
+## 3. Decisions
+
+**Settled by the owner on 2026-11-29:** every recommendation and proposal
+below, and all the defaults in §3.2. In short:
+
+| | Outcome |
+|---|---|
+| P4.0a | **Deferred to the start of S6.** Nobody reads the XML meanwhile. If it is still unresolved then, (c): no foreign global menus, and the exit loses "with GTK menus in the bar" |
+| P4.0b | (a): the AppKit classes are pulled forward |
+| P4.0c | (a): `pbs` is an `ext-data-control` client |
+| P4.0d | (a): extras send image, title and menu; the bar draws them |
+| P4.0e | As proposed |
+| P4.0f | (a): CLAUDE.md's rule holds, and records Phase 4 relies on are looked at again |
+
+The options as put to the owner:
+
+### 3.1 Structural
+
+**P4.0a: GTK menus and the licence rule.** The roadmap exit needs GTK menus in
+the bar. GTK hands over its menu addresses only through `gtk_shell1`, whose
+XML is LGPL-2.1-or-later ([PHASE2 §3](PHASE2.md)) **[V]**, and `app_id`
+cannot stand in for it ([FOREIGN-APPS §2](design/FOREIGN-APPS.md)). wlroots
+0.20 ships a ready implementation of KDE's server decoration but has no header
+for `gtk_shell1` or an app-menu protocol **[V]**, so the route used for
+decorations in Phase 2 doesn't exist here. Qt's menus need a KDE protocol,
+reported LGPL too **[R]**. ADE's compositor handlers are presumably derived
+from that XML **[I]**, so importing them is part of this decision.
+
+- (a) Amend ADR-0002 to allow vendoring this XML. The question for you is
+  what generated code in the tree means for BSD-2-Clause and for
+  AbyssBSD-Rust adopting it.
+- (b) Write our own protocol description from observing the wire. Its legal
+  standing has not been assessed.
+- (c) No foreign global menus: GTK apps keep in-window menus. This drops "with
+  GTK menus in the bar" from the exit.
+
+*Recommendation:* don't settle it yet. It blocks only S6, and no one reads the
+XML meanwhile. Decide before S6 starts; (c) is the fallback. Qt waits on the
+same answer.
+
+**P4.0b: AppKit pulled forward for the Finder.** The Finder needs classes the
+roadmap puts in Phase 5. Jaguar's list view is an outline: `filemanager-3`
+shows disclosure triangles, a sortable column header and both scrollers
+**[V]**.
+
+- (a) **Pull forward** `NSScrollView`, `NSClipView`, `NSScroller`,
+  `NSTableView` (columns, header), `NSOutlineView`, `NSToolbar`, a
+  `NSWorkspace` subset and dragging of file URLs. Icon view is a Finder-private
+  view. `NSBrowser` and `NSTextView` stay in Phase 5; renaming uses the Phase 3
+  field editor.
+- (b) Smaller: public scroll view, private icon view and a flat list. No
+  outline or drag and drop. The list view can't pass its reference without
+  recorded deviations, and the list code is thrown away in Phase 5.
+
+**This list is not yet checked** against Apple's documentation for Jaguar and
+today's SDK (§7). Approving it approves the scope, not each spelling; dragging
+and the pasteboard are where a spelling valid in both is least certain **[I]**.
+
+*Recommendation:* (a). The classes are needed in Phase 5 anyway. The exit
+sentence stays as it is, and S1–S4 give usable results before S5 lands.
+
+**P4.0c: who bridges the Wayland selection.**
+[SERVICES §4](design/SERVICES-IPC-BUNDLES.md) says the WindowServer talks to
+`pbs` for foreign apps. Today it offers only the data-device and primary
+selection managers **[V]**.
+
+- (a) `pbs` is a client of the standard `ext-data-control` protocol (wlroots
+  has the header on Linux **[V]**; the jail is unchecked), offered only on the privileged socket.
+- (b) As designed: the WindowServer bridges to `pbs`.
+
+*Recommendation:* (a), amending SERVICES §4. It follows ADR-0004 and keeps
+service IPC and slow client pipes out of the compositor.
+
+**P4.0d: menu extras.** [WINDOWSERVER-AND-SHELL §7.1](design/WINDOWSERVER-AND-SHELL.md)
+says extras run out of process, but not how. Wayland cannot embed one
+process's surface in another's.
+
+- (a) The helper sends its image, title and menu over IPC; SystemUIServer
+  draws them.
+- (b) Each helper owns its own layer surface, positioned by the bar.
+- (c) In process, as Jaguar did.
+
+*Recommendation:* (a). Phase 4 ships the clock and volume only. Battery,
+network, displays and eject follow with Phase 6's panes.
+
+**P4.0e: our mark and the shipped names.** Phase 4 puts a system menu and
+named apps on screen. The Apple menu title is deliberately unverified: it is
+Apple's logo **[V]** (`refcheck/parts-chrome.md`).
+
+*Proposed:* Otorongo's own mark in the system-menu slot (you supply it or
+approve one before S2 ends; a placeholder until then), and the working names
+Finder, Dock, SystemUIServer. The trademark question in ROADMAP §5 stays open
+and must be settled before 1.0.
+
+**P4.0f: what a reference scene may cite.** The two documents differ.
+CLAUDE.md: an accepted region "cites an existing part record; never accept to
+get a PASS without a recorded part deviation". HANDOFF §6: "Accepted
+differences must cite a passing record that documents a deviation". The
+recipes in `refcheck/scenes/` cite 20 records, and **11 of them have verdict
+FAIL**, each with a written Deviations section **[V]**: the three traffic
+lights, `gadget.pill`, `tabs`, both scrollers, three slider records and
+`radio-on@appearance-1`. This matters for S2 and S5, which build on `menubar`
+and `finder-toolbar`.
+
+- (a) CLAUDE.md's rule holds: a recorded deviation is enough. Reword HANDOFF.
+- (b) HANDOFF's rule holds: the 11 records become debt, each to be fixed or
+  given a way to pass with its deviation.
+
+*Recommendation:* (a), because the strict check marks any recorded deviation
+FAIL. But in Phase 3 a FAIL checkbox record turned out to be a wrong part, so
+each such record that Phase 4 relies on gets looked at again against a second
+reference where one exists.
+
+### 3.2 Defaults (accepted)
+
+| # | Default |
+|---|---|
+| D1 | Only core processes (`bootstrapd`, WindowServer) end the session when supervision gives up; others are disabled with a logged reason |
+| D2 | Preferences follow ADR-0006 (`$XDG_CONFIG_HOME`); `loginwindow` is fixed to match. Service names use `com.otorongo.*` as SERVICES §4 does; preference domains stay `org.otorongo.*` |
+| D3 | The Dock is a TOP-layer surface at the bottom edge with an input region, above windows. WINDOWSERVER-AND-SHELL §7.2 says "BOTTOM", which in Scene's bands is under windows **[V]**; the doc is corrected. Side positions wait for Phase 6 |
+| D4 | The desktop and Finder windows are one process; the Dock draws ⌘-Tab and Force Quit |
+| D5 | Minimised windows are icon tiles; live thumbnails and genie are Phase 6 |
+| D6 | `otorongo-shell-v1` version 2 gains pushed application and window changes, and lets an application with no windows be in front (§5), rather than mixing in wlr foreign-toplevel, which lacks our application numbers |
+| D7 | `lsd` is the one launcher; launched apps never inherit the privileged display or a service grant |
+| D8 | Clipboard: `pbs` keeps lazy data, caches foreign data up to a size cap, and resolves native promises when the owner quits. Primary selection stays separate |
+| D9 | `notifyd` serves `NSDistributedNotificationCenter` only. No notification banners |
+| D10 | Hand-written typed codecs and a shared-memory helper now; the IDL of SERVICES §3 waits |
+| D11 | Foreign icons: PNG first. An external SVG converter only after its licence is checked |
+| D12 | `/Applications` stays at the root (Mac-like). Finder metadata uses extended attributes with the fallback file. XDG and per-volume Trash are in S5 |
+| D13 | Apple menu items that can't work yet are shown disabled. Column view's button is shown disabled |
+| D14 | Spatial Finder windows have no gallery reference (every `filemanager-*` has a toolbar **[R]**); Phase 4 ships browser windows, and spatial mode waits for a reference |
+| D15 | Foreign shortcuts are shown with the keys that really work (Ctrl), not remapped to ⌘ |
+
+## 4. Inherited debt (S1)
+
+Found by this inventory. Each suspected bug starts with a failing test.
+
+| Item | Detail |
+|---|---|
+| **Missing Phase 3 classes** | [PHASE3](PHASE3.md) §2 and §7 list `NSImage` and `NSBezierPath`. Neither is in `otorongo-appkit` **[V]**. No exit criterion named them, and §12 didn't record the gap. `NSAffineTransform`, listed with them, comes from Foundation (compiled and run on Linux **[V]**; the jail is unchecked), but AppKit's drawing additions to it (applying it to the current context or a path) are not there **[I]** |
+| **C6 can pass falsely** | A frame with nothing changed records a pending input as shown (`Metronome.swift:276`) **[V]**. Otherwise the next changed frame counts, whatever changed it **[R]**. C6 needs the input tied to the shell surface's reply and that frame's flip, per scenario (menu open, ⌘-Tab, Dock magnification) |
+| **Submenu unconstrain (suspected)** | wlroots wants the box in the *root* toplevel's surface coordinates (`wlr_xdg_shell.h`) **[V]**; `Popups.swift` computes it from the immediate parent's frame and geometry **[V]**. Not reproduced |
+| **Keyboard after a menu (suspected)** | `popupUnmapped` does nothing about keyboard focus **[V]**; a click on the bar gives it the keyboard. Whether another path returns it is not tested. ADE needed a delayed hand-back (ADE HANDOFF §2.63) **[R]** |
+| **Large menus fail silently** | Records are capped at 64 KiB and `MenuService` sends replies with `try?` before closing **[V]**. Chunk, pass a descriptor, or make submenus lazy |
+| **Menu model** | No checked or mixed state; verbs are positional, so a changed Window menu could fire the wrong item; validation updates the menu per command; `MenuClient` is synchronous with 2 s timeouts **[R]** |
+| **Preferences path** | `LoginItems` reads `~/Library/Preferences` (`Session.swift:122`) against ADR-0006's amendment **[V]** |
+| **One descriptor per child** | `Spawn.supervised` passes one; `loginwindow` refuses a child that is both privileged and a service **[R]**. Pass an array, remapped without collisions using only async-signal-safe calls in the child |
+| **No services from `loginwindow`** | The real binary builds only privileged `--shell` components (`loginwindow/main.swift`) **[V]** |
+| **Hide is split** | `NSApp.hide` is client-side; the shell's hide is server-side **[R]** |
+| **Reference records** | The `menubar` and `finder-toolbar` records have verdict FAIL **[V]**. What a scene may cite is P4.0f |
+
+## 5. Protocol and platform gaps
+
+- `WaylandClient` has no layer shell **[V]**. `NSWindow` is always an
+  `xdg_toplevel`, with no window levels and no `NSStatusItem` **[R]**. The
+  shell apps get a private SPI for layer-backed windows and layer-parented
+  popups; AppKit's public API doesn't change.
+- `otorongo-shell-v1` version 1 sends `application` and `window` only in
+  answer to `list` **[V]**. It has no icon, bundle path, polite quit,
+  attention state or minimise target **[V]**. Its `menu_address` is a bare
+  string with no kind **[V]**.
+- **The front application is the focused window's** (`Shell.swift`,
+  `frontApplication` and `frontMenuAddress`) **[V]**: with no focused window it
+  is none. Jaguar keeps an application in front with no windows, and the S2
+  reference `empty` shows the Finder's menus with no window open. The shell
+  protocol needs that state, and a way to make the Finder front when the
+  desktop is clicked.
+- AppKit has no pasteboard, workspace, scrolling, table, toolbar, image or
+  dragging classes **[V]**. The text clipboard is in-process **[V]**
+  (PHASE3 §12). `WaylandClient`'s clipboard reads and writes block, and drags
+  are refused **[R]**.
+- The existing selection may already carry text between a native and a GTK app
+  once AppKit uses `WaylandClient`'s clipboard **[I]**. Try that first in S4:
+  it could meet the copy-and-paste exit before `pbs` is complete.
+- `bootstrapd` has no on-demand start **[R]**. The no-`bootstrapd` fallback
+  won't get activation.
+- File watching differs between inotify and kqueue. ADE's `cpoolwatch` has
+  gaps in both (missed events on Linux; silent caps and no in-place edits on
+  FreeBSD) **[R]**; `lsd` and the Finder need per-directory watches with
+  rescans.
+- Icons: `finder.dl` lacks the toolbar and network art **[R]**. Icon view's
+  size needs measuring again (32 px recorded, about 48 px by eye) **[R]**.
+
+## 6. Where the code comes from
+
+ADE at `381a0bc4`, as in Phase 3. SALVAGE cites `e329b0c2^`; between the two,
+the only Swift source that differs is `vents/Hardware.swift` (the rest are
+Rust-port fixture tests and C files) **[V]**. All verdicts below are **[R]**.
+
+| ADE | Verdict |
+|---|---|
+| `aqua` MenuBar, MenuBarStatus, ContextMenu, Dock, Finder*, DesktopIcons, Wallpaper, AppLibrary, Launcher, RecentItems | **Behaviour spec only.** Looks, metrics and INI settings are dropped, with islands, jails and agents |
+| `surface/LayerSurface` | Adapt into `WaylandClient` |
+| `appbundles`, `appgen` | Salvage the rules; rewrite the parser on bytes; write `Info.plist`; add `MimeType`; fix CRLF (`AppBundles.swift:43`, not on the SALVAGE list) |
+| `dbus`, `dbusmenus`, `dbusbridge` | Adapt with heavy fixes, using the Rust crates at HEAD as the corrected reference (S6) |
+| `dbusportal`, `abyssopen` (a portal demo, not `open`) | Later |
+| `abyssclip`, `abyssnotify` (toasts, not distributed notifications), `poolconfig` | Not imported |
+| `cpoolwatch` | Adapt, fixing the gaps in §5 |
+| `anchor` | Already imported where needed; its readiness ordering is a reference |
+| Qt dbusmenu (`894c55a9^`) | Only after P4.0a |
+
+**D-Bus bugs to re-apply (S6)** (SALVAGE §3, detail **[R]**): descriptor
+passing treats a byte count as failure; the reader has no nesting limit, loops
+on an array of `()`, accepts bad signatures and traps on long ones; the
+client's frame length is unbounded; decoded descriptors must not be sent
+twice. D-Bus parsing is on bytes.
+
+**Lessons to carry [R]:** advertise the global-menu capability only while a
+bar runs; handle a drag dropped on its own source without the pipe (§2.55);
+route input by surface when one process owns the desktop and windows
+(§2.22, §2.24); rescan applications because bundle generation can finish after
+the Dock starts; test layer surfaces on our WindowServer, not only sway.
+
+## 7. Rules for the work
+
+- **Clean room**, as in Phase 3: AppKit's shape comes from Apple's public
+  documentation only. **No new class here has been checked yet** for existing
+  both in Jaguar and today's SDK. Each stage does that check before writing a
+  class (`NSSearchField` and `NSSegmentedControl` are suspected to be later
+  than Jaguar **[I]**; if so, the Finder uses private views).
+- **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated
+  from them, including ADE's, unless P4.0a changes that.
+- Parallel work follows CLAUDE.md. The jail has one user at a time.
+- Tests stay under a second. The slowest was 0.94 s in the jail at the end of
+  Phase 3, so new integration tests need care.
+- Frame-path changes run `tools/dev bench` on both hosts.
+
+## 8. References per screen
+
+| Screen | Reference | Notes |
+|---|---|---|
+| Menu bar, open menu | `empty`, `full` | Parts exist. The only open menu is in `full` |
+| Apple menu, extras' menus | none | §5 route; composed from verified menu parts |
+| Desktop | `empty` | Disk icon. Selection and desktop menus have no reference |
+| Dock | `applicationmanager-1`, `-2`, `empty`, `full` | Running triangles, separator, shrink-to-fit. Magnification, labels, Dock menu, side Dock: none |
+| ⌘-Tab, Force Quit | none | §5 route |
+| Finder | `filemanager-1`–`4`, `trashcan` | `-5`–`7` are column view (Phase 5). Rename, selected icon and spatial: none |
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| S5 dominates the phase and blocks the Finder | S1–S4 end in usable results without it; icon view before the outline |
+| S6 can't start for licence reasons | P4.0a (c); the rest of the phase doesn't depend on it |
+| Dock magnification misses C6 on cairo | Benchmark icon scaling early in S3 |
+| Hostile or stalled clipboard and IPC peers freeze the shell | Non-blocking transfers with limits; an asynchronous menu client |
+| Launched apps die with their launcher (closing a FreeBSD process descriptor kills the child) or inherit privilege | `lsd` detaches them deliberately; a test checks the environment and descriptors |
+| Large directories stall the Finder | Lazy listing and icons |
+| FreeBSD file-watch limits | Per-directory watches, explicit limits, rescan |
+
+## 10. Exit checklist
+
+Written when the phase ends. Stage exits are in §2; the phase exit is §1,
+amended only if P4.0a (c) is chosen.
