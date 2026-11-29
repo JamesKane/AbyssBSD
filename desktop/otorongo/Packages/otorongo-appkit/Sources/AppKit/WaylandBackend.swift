@@ -197,6 +197,22 @@ public final class WaylandWindowBackend: WindowBackend {
                                        width: Int32(max(1, size.width.rounded())),
                                        height: Int32(max(1, size.height.rounded())), delegate: relay)
         if !menuAddress.isEmpty { surface?.setMenuAddress(menuAddress) }
+        applySizeLimits(size)
+    }
+
+    /// A window that isn't resizable tells the compositor its size is fixed
+    /// (minimum = maximum), so a tiling compositor floats it at its own size
+    /// rather than stretching it; a resizable one has no limits.
+    private func applySizeLimits(_ size: NSSize) {
+        guard let surface, let w = nsWindow else { return }
+        if w.styleMask.contains(.resizable) {
+            surface.setMinSize(width: 0, height: 0)
+            surface.setMaxSize(width: 0, height: 0)
+        } else {
+            let width = Int32(max(1, size.width.rounded())), height = Int32(max(1, size.height.rounded()))
+            surface.setMinSize(width: width, height: height)
+            surface.setMaxSize(width: width, height: height)
+        }
     }
 
     /// Wayland has no "hide": the toplevel goes, and comes back on the next
@@ -224,6 +240,7 @@ public final class WaylandWindowBackend: WindowBackend {
         if zoomed != surface.isMaximized {
             surface.setMaximized(zoomed)
         } else {
+            applySizeLimits(frame.size)
             surface.setSize(width: Int32(frame.width.rounded()), height: Int32(frame.height.rounded()))
             nsWindow?._backendConfigured(frame, zoomed: zoomed)
         }
