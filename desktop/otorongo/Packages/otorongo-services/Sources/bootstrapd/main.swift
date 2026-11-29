@@ -48,7 +48,10 @@ if socketPath == nil {
 }
 let stop: Int32
 do { stop = try Platform.signalPipe([SIGTERM, SIGINT, SIGHUP]) } catch { fail("\(error)") }
-let daemon: Bootstrapd
-do { daemon = try Bootstrapd(socketPath: socketPath!, control: controlFD, echo: verbose) } catch { fail("\(error)") }
-daemon.run(stop: stop)
+// The daemon lives only inside this scope, so it is released, and its
+// socket unlinked, before the process exits (exit(0) skips deinit).
+do {
+    let daemon = try Bootstrapd(socketPath: socketPath!, control: controlFD, echo: verbose)
+    daemon.run(stop: stop)
+} catch { fail("\(error)") }
 exit(0)

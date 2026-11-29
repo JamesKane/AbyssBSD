@@ -158,6 +158,23 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
         var status: Int32 = -1
         if let d = h.daemon.take() { status = try d.reap() }
         #expect(status == 0)
+        #expect(access(Bootstrap.socketPath, F_OK) != 0, "its socket is gone")
+    }
+
+    /// loginwindow ends bootstrapd with SIGTERM at log-out: it exits 0 and
+    /// leaves no socket behind.
+    @Test func sigtermEndsBootstrapdAndRemovesItsSocket() throws {
+        let h = try Harness()
+        #expect(access(Bootstrap.socketPath, F_OK) == 0)
+        var status: Int32 = -1
+        if let d = h.daemon.take() {
+            try d.signal(SIGTERM)
+            var p = pollfd(fd: d.descriptor, events: Spawn.Child.exitEvents, revents: 0)
+            #expect(poll(&p, 1, 900) > 0, "bootstrapd exits on SIGTERM")
+            status = try d.reap()
+        }
+        #expect(status == 0)
+        #expect(access(Bootstrap.socketPath, F_OK) != 0, "its socket is gone")
     }
 
     // MARK: MenuWire end to end through bootstrapd, with `otomenu` as the client
