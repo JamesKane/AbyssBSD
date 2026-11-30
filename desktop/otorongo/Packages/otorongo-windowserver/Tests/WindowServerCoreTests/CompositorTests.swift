@@ -308,6 +308,46 @@ extension Wlroots {
         }
     }
 
+    /// A submenu that would leave the display slides back just far enough,
+    /// and one that fits isn't moved (PHASE4 S1.5): the box wlroots is given
+    /// is in the root window's surface coordinates, whatever the parent.
+    @Test func aNestedPopupSlidesOnlyAsFarAsTheDisplayEdge() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (w, t) = try h.window(c, argb: red)
+        func mapped(_ n: Int) -> Bool {
+            h.compositor.popups.count == n && h.compositor.popups.allSatisfy { $0.mapped && $0.node != nil }
+        }
+        let first = try #require(tc_popup_create_sliding(w, 120, 20, 60, 40, green))
+        #expect(h.spin { mapped(1) })
+        let parent = try #require(h.compositor.popups[0].origin)
+        #expect(parent.x == t.surfaceX + 120)
+        // Fits, flush with the right edge: stays where it was asked.
+        let room = 1024 - parent.x - 50
+        _ = try #require(tc_popup_create_sliding(first, room, 0, 50, 30, blue))
+        #expect(h.spin { mapped(2) })
+        #expect(try #require(h.compositor.popups[1].origin).x == 1024 - 50)
+        // 40 px past the edge: slides back to end at it.
+        _ = try #require(tc_popup_create_sliding(first, room + 40, 0, 50, 30, blue))
+        #expect(h.spin { mapped(3) })
+        #expect(try #require(h.compositor.popups[2].origin).x == 1024 - 50)
+    }
+
+    /// The same for a client that draws its own shadow, whose window starts
+    /// inside its surface: popups are placed from the window, the box is the
+    /// surface's.
+    @Test func aPopupOfAnInsetWindowEndsAtTheDisplayEdge() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (w, t) = try h.window(c, decoration: TC_DECORATION_CLIENT, argb: red)
+        tc_window_set_geometry(w, 30, 25, 240, 150)
+        #expect(h.spin { t.geometry.x == 30 })
+        let room = 1024 - (t.surfaceX + 30)
+        _ = try #require(tc_popup_create_sliding(w, room + 40, 10, 50, 30, blue))
+        #expect(h.spin { h.compositor.popups.first?.mapped == true && h.compositor.popups.first?.node != nil })
+        #expect(try #require(h.compositor.popups.first?.origin).x == 1024 - 50)
+    }
+
     @Test func frameCallbacksKeepAClientDrawing() throws {
         let h = try Harness()
         let c = try h.connect()

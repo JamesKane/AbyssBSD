@@ -403,8 +403,8 @@ struct tc_window *tc_window_create(struct tc_client *c, int32_t width, int32_t h
     return w;
 }
 
-struct tc_window *tc_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
-                                  int32_t height, uint32_t argb) {
+static struct tc_window *popup_new(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                   int32_t height, uint32_t argb, uint32_t adjustment) {
     struct tc_client *c = parent->c;
     struct tc_window *w = window_new(c, width, height, argb);
     if (!w) return NULL;
@@ -413,11 +413,29 @@ struct tc_window *tc_popup_create(struct tc_window *parent, int32_t x, int32_t y
     xdg_positioner_set_anchor_rect(pos, x, y, 1, 1);
     xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
     xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(pos, adjustment);
     w->popup = xdg_surface_get_popup(w->xdg, parent->xdg, pos);
     xdg_positioner_destroy(pos);
     xdg_popup_add_listener(w->popup, &popup_listener, w);
     wl_surface_commit(w->surface);
     return w;
+}
+
+struct tc_window *tc_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                  int32_t height, uint32_t argb) {
+    return popup_new(parent, x, y, width, height, argb, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_NONE);
+}
+
+struct tc_window *tc_popup_create_sliding(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                          int32_t height, uint32_t argb) {
+    return popup_new(parent, x, y, width, height, argb,
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                     XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+}
+
+void tc_window_set_geometry(struct tc_window *w, int32_t x, int32_t y, int32_t width, int32_t height) {
+    xdg_surface_set_window_geometry(w->xdg, x, y, width, height);
+    wl_surface_commit(w->surface);
 }
 
 void tc_window_set_title(struct tc_window *w, const char *title) {
