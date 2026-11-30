@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSScrollView (PHASE4 S5.2): a clip view, its scrollers and a border.
+// Jaguar's scrollers take their own room: the vertical one at the right, the
+// horizontal one at the bottom, and a blank square where they meet (drawn
+// white; no reference shows that corner in a plain scroll view).
+//
+// From Apple's pages. The line and page amounts start at 10, and the border
+// at none; neither default is on those pages. The bezel and groove borders
+// are both drawn as the list's frame (`listview.frame`, display-1).
+
+@_spi(Otorongo) internal import Appearance
+
+#if OTO_OBJC
+@objc(NSScrollView) @objcMembers
+#endif
+@Responder
+@MainActor
+open class NSScrollView: NSView {
+    private var _clip: NSClipView
+
+    public override init(frame frameRect: NSRect) {
+        _clip = NSClipView(frame: NSRect(origin: .zero, size: frameRect.size))
+        super.init(frame: frameRect)
+        addSubview(_clip)
+    }
+
+    /// Laid out from the top.
+    open override var isFlipped: Bool { true }
+
+    // MARK: Contents
+
+    open var contentView: NSClipView {
+        get { _clip }
+        set {
+            guard newValue !== _clip else { return }
+            _clip.removeFromSuperview()
+            _clip = newValue
+            addSubview(newValue)
+            tile()
+        }
+    }
+
+    open var documentView: NSView? {
+        get { _clip.documentView }
+        set {
+            _clip.documentView = newValue
+            tile()
+        }
+    }
+
+    open var documentVisibleRect: NSRect { _clip.documentVisibleRect }
+    /// The size of the clip view: what is left for the document.
+    open var contentSize: NSSize { _clip.frame.size }
+
+    open var drawsBackground: Bool {
+        get { _clip.drawsBackground }
+        set {
+            _clip.drawsBackground = newValue
+            needsDisplay = true
+        }
+    }
+    open var backgroundColor: NSColor {
+        get { _clip.backgroundColor }
+        set {
+            _clip.backgroundColor = newValue
+            needsDisplay = true
+        }
+    }
+
+    open var borderType: NSBorderType = .noBorder { didSet { if borderType != oldValue { tile() } } }
+
+    // MARK: Scrollers
+
+    private var _vertical: NSScroller?
+    private var _horizontal: NSScroller?
+
+    open var hasVerticalScroller = false {
+        didSet {
+            if hasVerticalScroller, _vertical == nil { verticalScroller = makeScroller(vertical: true) }
+            tile()
+        }
+    }
+    open var hasHorizontalScroller = false {
+        didSet {
+            if hasHorizontalScroller, _horizontal == nil { horizontalScroller = makeScroller(vertical: false) }
+            tile()
+        }
+    }
+    open var autohidesScrollers = false { didSet { if autohidesScrollers != oldValue { tile() } } }
+
+    open var verticalScroller: NSScroller? {
+        get { _vertical }
+        set {
+            guard newValue !== _vertical else { return }
+            _vertical?.removeFromSuperview()
+            _vertical = newValue
+            adopt(newValue)
+        }
+    }
+    open var horizontalScroller: NSScroller? {
+        get { _horizontal }
+        set {
+            guard newValue !== _horizontal else { return }
+            _horizontal?.removeFromSuperview()
+            _horizontal = newValue
+            adopt(newValue)
+        }
+    }
+
+    private func makeScroller(vertical: Bool) -> NSScroller {
+        NSScroller(frame: NSRect(x: 0, y: 0, width: vertical ? NSScroller.width : 100,
+                                 height: vertical ? 100 : NSScroller.width))
+    }
+
+    private func adopt(_ scroller: NSScroller?) {
+        if let scroller {
+            scroller.target = self
+            scroller.action = Selector("_scrollerAction:")
+            scroller.isHidden = true
+            addSubview(scroller)
+        }
+        tile()
+    }
+
+    // MARK: Amounts
+
+    open var verticalLineScroll: CGFloat = 10
+    open var horizontalLineScroll: CGFloat = 10
+    /// How much of what showed still shows after a page.
+    open var verticalPageScroll: CGFloat = 10
+    open var horizontalPageScroll: CGFloat = 10
+    open var lineScroll: CGFloat {
+        get { verticalLineScroll }
+        set {
+            verticalLineScroll = newValue
+            horizontalLineScroll = newValue
+        }
+    }
+    open var pageScroll: CGFloat {
+        get { verticalPageScroll }
+        set {
+            verticalPageScroll = newValue
+            horizontalPageScroll = newValue
+        }
+    }
+
+    // MARK: Layout
+
+    private var tiling = false
+
+    private var inner: NSRect {
+        borderType == .noBorder ? bounds : bounds.insetBy(dx: 1, dy: 1)
+    }
+
+    /// Which scrollers show. One takes room, which can be what makes the
+    /// other needed.
+    private func scrollersShown() -> (vertical: Bool, horizontal: Bool) {
+        let canV = hasVerticalScroller && _vertical != nil, canH = hasHorizontalScroller && _horizontal != nil
+        guard autohidesScrollers else { return (canV, canH) }
+        let area = inner, document = _clip.documentView?.frame.size ?? .zero
+        var v = false, h = false
+        for _ in 0..<2 {
+            v = canV && document.height > area.height - (h ? NSScroller.width : 0)
+            h = canH && document.width > area.width - (v ? NSScroller.width : 0)
+        }
+        return (v, h)
+    }
+
+    /// Place the clip view and the scrollers.
+    open func tile() {
+        guard !tiling else { return }
+        tiling = true
+        defer { tiling = false }
+        let area = inner, shown = scrollersShown(), w = NSScroller.width
+        let size = NSSize(width: max(0, area.width - (shown.vertical ? w : 0)),
+                          height: max(0, area.height - (shown.horizontal ? w : 0)))
+        _clip.frame = NSRect(origin: area.origin, size: size)
+        if let s = _vertical {
+            s.isHidden = !shown.vertical
+            s.frame = NSRect(x: area.maxX - w, y: area.minY, width: w, height: size.height)
+        }
+        if let s = _horizontal {
+            s.isHidden = !shown.horizontal
+            s.frame = NSRect(x: area.minX, y: area.maxY - w, width: size.width, height: w)
+        }
+        reflect()
+        needsDisplay = true
+    }
+
+    open override func setFrameSize(_ newSize: NSSize) {
+        guard newSize != frame.size else { return }
+        super.setFrameSize(newSize)
+        tile()
+    }
+
+    open override func reflectScrolledClipView(_ clipView: NSClipView) {
+        guard clipView === _clip, !tiling else { return }
+        // A document that grew or shrank may bring a scroller or take one.
+        let shown = scrollersShown()
+        if shown.vertical != (_vertical.map { !$0.isHidden } ?? false)
+            || shown.horizontal != (_horizontal.map { !$0.isHidden } ?? false) {
+            tile()
+        } else {
+            reflect()
+        }
+    }
+
+    private func reflect() {
+        let all = _clip.documentRect, shown = _clip.bounds
+        func set(_ scroller: NSScroller?, _ length: CGFloat, _ whole: CGFloat, _ past: CGFloat, fromEnd: Bool) {
+            guard let scroller else { return }
+            guard whole > length, whole > 0 else {
+                scroller.knobProportion = 1
+                scroller.doubleValue = 0
+                scroller.isEnabled = false
+                return
+            }
+            scroller.isEnabled = true
+            scroller.knobProportion = length / whole
+            let f = Double(past / (whole - length))
+            scroller.doubleValue = fromEnd ? 1 - f : f
+        }
+        // A vertical scroller's 0 is the top: the far end of a document
+        // that isn't flipped.
+        set(_vertical, shown.height, all.height, shown.minY - all.minY, fromEnd: !_clip.isFlipped)
+        set(_horizontal, shown.width, all.width, shown.minX - all.minX, fromEnd: false)
+    }
+
+    // MARK: Scrolling
+
+    /// Move by `right` and `down` as the person sees them.
+    private func move(right: CGFloat, down: CGFloat) -> Bool {
+        let o = _clip.bounds.origin
+        return _clip._scroll(constrainedTo: NSPoint(x: o.x + right, y: o.y + (_clip.isFlipped ? down : -down)))
+    }
+
+    @IBAction func _scrollerAction(_ sender: Any?) {
+        guard let scroller = sender as? NSScroller else { return }
+        let vertical = scroller === _vertical
+        let line = vertical ? verticalLineScroll : horizontalLineScroll
+        let length = vertical ? _clip.bounds.height : _clip.bounds.width
+        let page = max(line, length - (vertical ? verticalPageScroll : horizontalPageScroll))
+        let by: CGFloat
+        switch scroller.hitPart {
+        case .decrementLine: by = -line
+        case .incrementLine: by = line
+        case .decrementPage: by = -page
+        case .incrementPage: by = page
+        default:
+            // The knob: go where it is.
+            let all = _clip.documentRect, shown = _clip.bounds
+            var o = shown.origin
+            if vertical {
+                let f = CGFloat(_clip.isFlipped ? scroller.doubleValue : 1 - scroller.doubleValue)
+                o.y = all.minY + f * (all.height - shown.height)
+            } else {
+                o.x = all.minX + CGFloat(scroller.doubleValue) * (all.width - shown.width)
+            }
+            _ = _clip._scroll(constrainedTo: o)
+            return
+        }
+        _ = vertical ? move(right: 0, down: by) : move(right: by, down: 0)
+    }
+
+    /// The wheel's turn scrolls by its deltas; what can't move here goes on
+    /// up, to a scroll view around this one.
+    open override func scrollWheel(with event: NSEvent) {
+        // A positive delta moves the content down or right: the view goes
+        // up or left.
+        if !move(right: -event.deltaX, down: -event.deltaY) { super.scrollWheel(with: event) }
+    }
+
+    // MARK: Drawing
+
+    open override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        if let v = _vertical, let h = _horizontal, !v.isHidden, !h.isHidden {
+            c.setFillColor(NSColor.white.cgColor)
+            c.fill(NSRect(x: v.frame.minX, y: h.frame.minY, width: v.frame.width, height: h.frame.height))
+        }
+        switch borderType {
+        case .noBorder:
+            break
+        case .lineBorder:
+            c.setStrokeColor(NSColor.black.cgColor)
+            c.setLineWidth(1)
+            c.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
+        default:
+            drawPart("listview.frame", in: bounds, flipped: true, context: c)
+        }
+    }
+}
