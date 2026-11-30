@@ -202,7 +202,8 @@ open class NSMenu: NSObject {
     }
 
     open func removeItem(_ item: NSMenuItem) {
-        guard let i = index(of: item) else { return }
+        let i = index(of: item)
+        guard i >= 0 else { return }
         removeItem(at: i)
     }
 
@@ -221,7 +222,7 @@ open class NSMenu: NSObject {
     open func item(at index: Int) -> NSMenuItem? { items.indices.contains(index) ? items[index] : nil }
     open func item(withTitle title: String) -> NSMenuItem? { items.first { $0.title == title } }
     open func item(withTag tag: Int) -> NSMenuItem? { items.first { $0.tag == tag } }
-    open func index(of item: NSMenuItem) -> Int? { items.firstIndex { $0 === item } }
+    open func index(of item: NSMenuItem) -> Int { items.firstIndex { $0 === item } ?? -1 }
     open func indexOfItem(withTitle title: String) -> Int { items.firstIndex { $0.title == title } ?? -1 }
     open func indexOfItem(withTag tag: Int) -> Int { items.firstIndex { $0.tag == tag } ?? -1 }
 
