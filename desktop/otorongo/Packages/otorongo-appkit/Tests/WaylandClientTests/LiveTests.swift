@@ -101,6 +101,23 @@ struct LiveTests {
         withExtendedLifetime(w) {}
     }
 
+    /// A window under another asks to come forward (xdg-activation), and is
+    /// made the active one.
+    @Test func aWindowAskedForwardBecomesTheActiveOne() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        let first = try #require(Window(display: d, title: "First", appID: "org.otorongo.test", width: 200,
+                                        height: 120, delegate: r))
+        #expect(pump(d) { first.isActivated })
+        let second = try #require(Window(display: d, title: "Second", appID: "org.otorongo.test", width: 200,
+                                         height: 120, delegate: r))
+        #expect(pump(d) { second.isActivated && !first.isActivated })
+        #expect(first.activate())
+        #expect(pump(d) { first.isActivated && !second.isActivated })
+        withExtendedLifetime((first, second)) {}
+    }
+
     @Test func aWindowIsConfiguredShownAndDrawsItsOwnFrame() throws {
         let server = try #require(RunningWindowServer())
         let d = try #require(Display(socket: server.socketPath))

@@ -222,7 +222,12 @@ open class NSWindow: NSResponder {
     // MARK: Ordering, key and main
 
     @IBAction open func makeKeyAndOrderFront(_ sender: Any?) {
+        // One already on screen may be under others: the system is asked to
+        // bring it forward. (Wayland can only do that by activating it, so
+        // `orderFront` alone leaves it where it is.)
+        let wasOrderedIn = _isOrderedIn
         orderFront(sender)
+        if wasOrderedIn, canBecomeKey { backend?.activate() }
         makeKey()
         if canBecomeMain { makeMain() }
     }
@@ -319,14 +324,15 @@ open class NSWindow: NSResponder {
             mouseDownView = nil
             lights = .normal
         }
-        if wasOpen { Self._askToTerminateIfNoneIsOpen() }
+        // Panels don't count, closing or left open (Apple's page).
+        if wasOpen, !(self is NSPanel) { Self._askToTerminateIfNoneIsOpen() }
     }
 
     /// The last open window has closed: those still listed, if any, are
-    /// closed ones kept for reuse.
+    /// closed ones kept for reuse, and panels.
     private static func _askToTerminateIfNoneIsOpen() {
         let app = NSApplication.shared
-        guard app.windows.allSatisfy(\._isClosed),
+        guard app.windows.allSatisfy({ $0._isClosed || $0 is NSPanel }),
               app.delegate?.applicationShouldTerminateAfterLastWindowClosed(app) == true else { return }
         app.terminate(nil)
     }
@@ -702,4 +708,12 @@ open class NSPanel: NSWindow {
     open var isFloatingPanel = false
     open var worksWhenModal = false
     open var hidesOnDeactivate = true
+
+    /// A panel is kept when closed, where a window is released (Apple's page
+    /// for `isReleasedWhenClosed`).
+    public override init(contentRect: NSRect, styleMask style: StyleMask, backing backingStoreType: BackingStoreType,
+                         defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        isReleasedWhenClosed = false
+    }
 }

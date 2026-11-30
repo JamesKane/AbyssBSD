@@ -238,6 +238,8 @@ public final class WaylandWindowBackend: WindowBackend {
         }
     }
 
+    public func activate() { _ = surface?.activate() }
+
     /// Wayland has no "hide": the toplevel goes, and comes back on the next
     /// `orderFront`.
     public func orderOut() {

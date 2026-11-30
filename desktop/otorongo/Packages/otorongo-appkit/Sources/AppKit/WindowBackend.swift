@@ -50,6 +50,8 @@ public protocol WindowBackend: AnyObject {
     func setTitle(_ title: String)
     func orderFront()
     func orderOut()
+    /// Bring a window already on screen forward and give it the keyboard.
+    func activate()
     /// The window is gone for good.
     func close()
     /// Ask to be minimised; the backend calls `_backendMiniaturized`.
@@ -70,6 +72,7 @@ public protocol WindowBackend: AnyObject {
 }
 
 extension WindowBackend {
+    public func activate() {}
     /// A backend with nowhere to say it ignores it.
     public func setMenuAddress(_ address: String) {}
 }
@@ -121,6 +124,9 @@ public final class OffscreenWindowBackend: WindowBackend {
     public private(set) var presented = 0
     public private(set) var title = ""
     public private(set) var isShown = false
+    /// How often it was asked forward while already on screen.
+    public private(set) var activations = 0
+    public func activate() { activations += 1 }
     public private(set) var isClosed = false
     public private(set) var moves = 0
     public private(set) var resizes = 0

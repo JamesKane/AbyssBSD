@@ -310,6 +310,8 @@ open class NSApplication: NSResponder {
     // MARK: The standard About panel (10.0)
 
     private var aboutPanel: NSPanel?
+    /// Forget the About panel (tests, which take every window off the list).
+    func _forgetAboutPanel() { aboutPanel = nil }
 
     /// The application's About panel: its name, its version and its
     /// copyright, from the main bundle's Info.plist (`CFBundleName`,

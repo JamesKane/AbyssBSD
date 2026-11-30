@@ -9,7 +9,9 @@ import Testing
 @MainActor
 func freshApp() -> OffscreenBackendProvider {
     let app = NSApplication.shared
-    for w in app.windows { w.delegate = nil; w.close() }
+    // Taken off the list too: kept windows (panels) would stay on it.
+    for w in app.windows { w.delegate = nil; w.close(); app._unregister(w) }
+    app._forgetAboutPanel()
     app.delegate = nil
     let p = OffscreenBackendProvider()
     app._backend = p

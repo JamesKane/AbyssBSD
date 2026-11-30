@@ -261,3 +261,55 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(d.log == ["resized"])
     }
 }
+
+@MainActor @Suite(.serialized) struct PanelAndFrontTests {
+    @Test func aPanelIsKeptWhenClosedAndAWindowIsNot() {
+        _ = freshApp()
+        let content = NSRect(x: 0, y: 0, width: 100, height: 80)
+        let panel = NSPanel(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        #expect(!panel.isReleasedWhenClosed && window().isReleasedWhenClosed)
+    }
+
+    /// Apple's page: the delegate is asked when the last window closes,
+    /// "regardless of whether there are still panels open".
+    @Test func theLastWindowIsAskedAboutWhatEverPanelsAreOpen() {
+        _ = freshApp()
+        let asked = QuitAsker()
+        NSApp.delegate = asked
+        defer { NSApp.delegate = nil }
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 80), styleMask: [.titled, .closable],
+                            backing: .buffered, defer: false)
+        let a = window(), b = window()
+        a.orderFront(nil); b.orderFront(nil); panel.orderFront(nil)
+        a.close()
+        #expect(asked.times == 0)
+        b.close()
+        #expect(asked.times == 1, "with the panel still open")
+        panel.close()
+        #expect(asked.times == 1, "a panel closing asks nothing")
+    }
+
+    @Test func aWindowAlreadyOnScreenIsAskedForward() throws {
+        let system = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        let backend = try #require(system.backends.last)
+        #expect(backend.activations == 0, "newly on screen")
+        w.makeKeyAndOrderFront(nil)
+        #expect(backend.activations == 1)
+        w.orderFront(nil)
+        #expect(backend.activations == 1, "orderFront changes no key window")
+        w.orderOut(nil)
+        w.makeKeyAndOrderFront(nil)
+        #expect(backend.activations == 1)
+    }
+}
+
+@MainActor private final class QuitAsker: NSObject, NSApplicationDelegate {
+    var times = 0
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        times += 1
+        return false
+    }
+}
+
