@@ -847,10 +847,16 @@ pass (637 in the jail) and the smoke run in the jail.
   an `NSObject` subclass from its type only through a `required` initializer,
   and requiring one would break Mac source. It would need the `@Responder`
   macro to write it. **Not done.**
-- **Left:** the application service without a main menu; Hide Others and Show
-  All;
-  MenuWire's image and about-to-open; the extras wire's additions; kept
-  closed windows are held for ever.
+- **Hide Others and Show All** from an application
+  (`hideOtherApplications(_:)`, `unhideAllApplications(_:)`), heard only from
+  the application in front. 676 tests pass on both hosts, with the smoke run.
+- **Kept closed windows** are listed only while something else holds them.
+  That showed a leak: `NSResponder.nextResponder` held its target, so a window
+  and its content view, and each view and its superview, kept each other for
+  ever. It is `weak` now (`unowned(unsafe)` on the Mac).
+- **Left:** the application service without a main menu; MenuWire's item image
+  and about-to-open (`NSMenu.delegate`); the extras wire's click,
+  about-to-open and length.
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

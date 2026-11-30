@@ -118,7 +118,17 @@ open class NSApplication: NSResponder {
         if root === mainMenu { _menuExport?.menusChanged() }
     }
     public private(set) var isRunning = false
-    public private(set) var windows: [NSWindow] = []
+    public var windows: [NSWindow] { windowList.compactMap(\.window) }
+    private var windowList: [WindowEntry] = []
+
+    /// An open window is held here. A closed one that is kept for reuse is
+    /// only listed while something else holds it, so one nobody can reach
+    /// again doesn't stay for ever.
+    private struct WindowEntry {
+        var held: NSWindow?
+        weak var kept: NSWindow?
+        var window: NSWindow? { held ?? kept }
+    }
     public private(set) var keyWindow: NSWindow?
     public private(set) var mainWindow: NSWindow?
 
@@ -171,13 +181,21 @@ open class NSApplication: NSResponder {
     // MARK: Windows
 
     func _register(_ w: NSWindow) -> Int {
-        windows.append(w)
+        windowList.removeAll { $0.window == nil }
+        windowList.append(WindowEntry(held: w))
         defer { nextWindowNumber += 1 }
         return nextWindowNumber
     }
 
+    /// Hold `w` while it is open; once it is closed, only list it.
+    func _setHeld(_ w: NSWindow, _ held: Bool) {
+        guard let i = windowList.firstIndex(where: { $0.window === w }) else { return }
+        windowList[i].held = held ? w : nil
+        windowList[i].kept = held ? nil : w
+    }
+
     func _unregister(_ w: NSWindow) {
-        windows.removeAll { $0 === w }
+        windowList.removeAll { $0.window === w || $0.window == nil }
         if keyWindow === w { keyWindow = nil }
         if mainWindow === w { mainWindow = nil }
     }

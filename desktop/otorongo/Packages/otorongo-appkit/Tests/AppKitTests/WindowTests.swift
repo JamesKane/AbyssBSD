@@ -289,6 +289,26 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(asked.times == 1, "a panel closing asks nothing")
     }
 
+    /// A kept window that nothing holds any more goes, and its surface with
+    /// it; one opened again is held again.
+    @Test func aClosedWindowNobodyHoldsGoes() {
+        _ = freshApp()
+        weak var gone: NSWindow?
+        weak var back: NSWindow?
+        do {
+            let a = window(), b = window()
+            a.isReleasedWhenClosed = false
+            b.isReleasedWhenClosed = false
+            a.orderFront(nil); b.orderFront(nil)
+            a.close(); b.close()
+            #expect(NSApp.windows.count == 2, "listed while we hold them")
+            b.orderFront(nil)
+            (gone, back) = (a, b)
+        }
+        #expect(gone == nil && back != nil)
+        #expect(NSApp.windows.count == 1 && NSApp.windows.first === back)
+    }
+
     @Test func aWindowAlreadyOnScreenIsAskedForward() throws {
         let system = freshApp()
         let w = window()

@@ -236,6 +236,7 @@ open class NSWindow: NSResponder {
         guard !_isOrderedIn else { return }
         _isOrderedIn = true
         _isClosed = false
+        NSApplication.shared._setHeld(self, true)
         backend?.orderFront()
         display()
     }
@@ -314,6 +315,7 @@ open class NSWindow: NSResponder {
             backend?.close()
             NSApplication.shared._unregister(self)
         } else {
+            NSApplication.shared._setHeld(self, false)
             // What `orderOut` skips for a window not ordered in: a minimised
             // one still has its surface, and any window may have been made key.
             backend?.orderOut()
