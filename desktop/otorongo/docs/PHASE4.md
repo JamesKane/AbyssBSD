@@ -996,7 +996,11 @@ run does the native half. 694 tests pass on both hosts.
   go to nobody. The bar goes by what it last heard of enablement; the
   application validates again as it performs.
   **Left of S3.7:** Force Quit.
-- **Not done, so S3.6 isn't:** no magnification, labels, launch bounce, minimised tiles,
+- **Minimised windows** each have a tile after the separator, with their
+  application's icon (D5: no thumbnails until Phase 6), which a click
+  restores. In the smoke run the converter's window goes down, back and down
+  again. 719 tests pass on both hosts.
+- **Not done, so S3.6 isn't:** no magnification, labels, launch bounce,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
 

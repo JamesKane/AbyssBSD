@@ -81,6 +81,7 @@ package final class DockView: NSView {
     private func icon(of tile: DockTile) -> NSImage? {
         let side = NSSize(width: DockLayout.largestTile, height: DockLayout.largestTile)
         if tile.kind == .trash { return NSImage(themeIcon: "dock.icon.trash", size: side) }
+        // A minimised window shows its application's icon.
         let key = tile.icon.isEmpty ? tile.identifier : tile.icon
         if let known = icons[key] { return known }
         let image = (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
