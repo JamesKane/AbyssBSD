@@ -10,7 +10,7 @@
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
 # `open` starts an application through lsd, and a GTK one where there is one
-# (S3.3).
+# (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
@@ -69,19 +69,34 @@ echo "--- open, through lsd"
 reopened=0
 XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke && sleep 1 &&
     XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
-XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
-sleep 0.5
+# Keys on the ordinary socket: `c MASK CODE` holds Command (64) or Control (4).
+keys() { XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" >/dev/null 2>&1; }
 gtk_pid=
+pasted_into_gtk=
 if [ -n "$GTK" ]; then
-    echo "--- open $GTK, through lsd"
-    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK"
+    echo "--- copy and paste, the converter and $GTK, both ways"
+    : >"$R/clip.txt"
+    # Native: type a number, select it and copy it.
+    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4; } | keys
+    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip.txt"
     sleep 3
     gtk_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
     ps -p "${gtk_pid:-0}" -o pid= -o command=
     gtk_alive=$?
+    # GTK: paste into the empty file and save it.
+    { sleep 0.4; echo "c 4 47"; sleep 0.4; echo "c 4 31"; sleep 1; } | keys
+    pasted_into_gtk=$(cat "$R/clip.txt")
+    # GTK: put another number there instead, and copy that.
+    { sleep 0.3; echo "c 4 30"; sleep 0.2; echo "t 42"; sleep 0.3; echo "c 4 30"; sleep 0.2; echo "c 4 46"; sleep 0.6; } |
+        keys
+    # Back to the converter (⌘Tab): paste over the number, convert at 2.
+    { sleep 0.3; echo "c 64 15"; sleep 0.8; echo "c 64 30"; sleep 0.2; echo "c 64 47"; sleep 0.4
+      echo "k 15"; sleep 0.2; echo "t 2"; sleep 0.2; echo "k 28"; sleep 0.8; } | keys
     [ -z "$gtk_pid" ] || kill -TERM "$gtk_pid" 2>/dev/null
     sleep 1
 fi
+XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
+sleep 0.5
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -101,6 +116,10 @@ grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok
 if [ -n "$GTK" ]; then
     [ -n "$gtk_pid" ] && [ "$gtk_alive" -eq 0 ] || { echo "FAIL: open did not start $GTK, or it did not stay"; ok=1; }
     grep -qix "menubar: titles $GTK" "$R/lw.log" || { echo "FAIL: $GTK never came to the front"; ok=1; }
+    [ "$pasted_into_gtk" = "37.5" ] ||
+        { echo "FAIL: pasting into $GTK gave '$pasted_into_gtk', not the converter's 37.5"; ok=1; }
+    grep -q "^converted 84.00$" "$R/lw.log" ||
+        { echo "FAIL: the converter did not paste $GTK's 42"; ok=1; }
 fi
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \

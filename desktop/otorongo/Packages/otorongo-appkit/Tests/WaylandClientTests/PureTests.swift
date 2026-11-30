@@ -3,6 +3,7 @@
 // The parts of WaylandClient that need no compositor: the keymap, key
 // repeat, the configure sequence and the scale arithmetic.
 
+import Foundation
 import Testing
 @testable import WaylandClient
 
@@ -211,3 +212,43 @@ private let KEY_CAPSLOCK: UInt32 = 58
         #expect(answers == 1)
     }
 }
+
+/// The pipes a selection travels through, with another application at the
+/// far end that may stall, flood or leave.
+@Suite struct ClipboardPipeTests {
+    private func pipes() -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [0, 0]
+        #expect(pipe(&fds) == 0)
+        return (fds[0], fds[1])
+    }
+
+    @Test func aReadTakesAllToTheEndAndNoMoreThanTheLimit() {
+        let text = [UInt8](repeating: 7, count: 100_000)
+        var p = pipes()
+        Clipboard.send(text, to: p.write, timeoutMs: 400)
+        #expect(Clipboard.readToEnd(p.read, timeoutMs: 400, limit: 1 << 20) == text, "more than a pipe holds")
+        close(p.read)
+        p = pipes()
+        Clipboard.send(text, to: p.write, timeoutMs: 400)
+        #expect(Clipboard.readToEnd(p.read, timeoutMs: 400, limit: 50_000) == nil)
+        close(p.read)
+    }
+
+    @Test func aSilentOwnerIsGivenUpOn() {
+        let p = pipes()
+        defer { close(p.read); close(p.write) }
+        _ = [UInt8]([1, 2, 3]).withUnsafeBytes { write(p.write, $0.baseAddress, $0.count) }
+        #expect(Clipboard.readToEnd(p.read, timeoutMs: 20, limit: 1024) == nil, "not the part that came")
+    }
+
+    /// A reader that leaves raises SIGPIPE in the writer, which must not end
+    /// the program; and the caller never waits.
+    @Test func aReaderThatHasGoneEndsOnlyTheWrite() {
+        let p = pipes()
+        close(p.read)
+        let finished = DispatchSemaphore(value: 0)
+        Clipboard.send([UInt8](repeating: 1, count: 200_000), to: p.write, timeoutMs: 400) { finished.signal() }
+        #expect(finished.wait(timeout: .now() + 0.3) == .success, "ended by the broken pipe, not the timeout")
+    }
+}
+

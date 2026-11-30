@@ -118,8 +118,16 @@ public final class Clipboard {
         ownsSelection || (currentOffer != nil && offeredTypes.contains { ClipboardMIME.offered.contains($0) })
     }
 
-    /// The clipboard's text, read from its owner (blocking; a menu command,
-    /// never the frame path). Our own selection comes from memory.
+    /// How long a read waits for an owner that stops sending, and how much
+    /// it takes from one: another application may be stalled or hostile.
+    static let readTimeoutMs: Int32 = 1000
+    static let writeTimeoutMs: Int32 = 10_000
+    static let maxBytes = 16 << 20
+
+    /// The clipboard's text, read from its owner (blocking, for no longer
+    /// than `readTimeoutMs` between pieces; a menu command, never the frame
+    /// path). Nil when it doesn't all come, or is too big. Our own selection
+    /// comes from memory.
     public func readText() -> String? {
         if ownsSelection { return String(decoding: ownedBytes, as: UTF8.self) }
         guard let offer = currentOffer,
@@ -129,16 +137,57 @@ public final class Clipboard {
         mime.withCString { wl_data_offer_receive(offer, $0, fds[1]) }
         display.flush()
         close(fds[1])
+        let bytes = Self.readToEnd(fds[0], timeoutMs: Self.readTimeoutMs, limit: Self.maxBytes)
+        close(fds[0])
+        return bytes.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// All of `fd` up to its end: nil if more than `limit` bytes come, or if
+    /// nothing does for `timeoutMs`.
+    static func readToEnd(_ fd: Int32, timeoutMs: Int32, limit: Int) -> [UInt8]? {
         var out: [UInt8] = []
         var buf = [UInt8](repeating: 0, count: 4096)
         while true {
-            let n = buf.withUnsafeMutableBytes { read(fds[0], $0.baseAddress, $0.count) }
-            if n < 0, errno == EINTR { continue }
-            if n <= 0 { break }
+            var wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&wait, 1, timeoutMs)
+            if ready < 0, errno == EINTR { continue }
+            if ready <= 0 { return nil }
+            let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if n < 0, errno == EINTR || errno == EAGAIN { continue }
+            if n < 0 { return nil }
+            if n == 0 { return out }
+            guard out.count + n <= limit else { return nil }
             out.append(contentsOf: buf[0..<n])
         }
-        close(fds[0])
-        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Send `bytes` down `fd` and close it, on a thread of its own: a reader
+    /// that stalls holds up nothing, and one that has gone raises `SIGPIPE`,
+    /// blocked here so that it ends the write and not the program. A reader
+    /// that takes nothing for `timeoutMs` is given up on. `done` is called
+    /// on that thread once `fd` is closed.
+    static func send(_ bytes: [UInt8], to fd: Int32, timeoutMs: Int32, done: (@Sendable () -> Void)? = nil) {
+        Thread.detachNewThread {
+            var pipes = sigset_t()
+            sigemptyset(&pipes)
+            sigaddset(&pipes, SIGPIPE)
+            pthread_sigmask(SIG_BLOCK, &pipes, nil)
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            var off = 0
+            while off < bytes.count {
+                var wait = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = poll(&wait, 1, timeoutMs)
+                if ready < 0, errno == EINTR { continue }
+                if ready <= 0 { break }
+                let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + off, $0.count - off) }
+                if n < 0, errno == EINTR || errno == EAGAIN { continue }
+                if n <= 0 { break }
+                off += n
+            }
+            close(fd)       // EOF is the end of the message
+            done?()
+        }
     }
 
     /// Put text on the clipboard, quoting the latest input serial (the
@@ -155,16 +204,7 @@ public final class Clipboard {
             sl.send = { data, _, _, fd in
                 guard let data else { close(fd); return }
                 let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                c.ownedBytes.withUnsafeBytes { b in
-                    var off = 0
-                    while off < b.count {
-                        let n = write(fd, b.baseAddress! + off, b.count - off)
-                        if n < 0, errno == EINTR { continue }
-                        if n <= 0 { break }
-                        off += n
-                    }
-                }
-                close(fd)       // EOF is the end of the message
+                Clipboard.send(c.ownedBytes, to: fd, timeoutMs: Clipboard.writeTimeoutMs)
             }
             sl.cancelled = { data, source in
                 guard let data, let source else { return }

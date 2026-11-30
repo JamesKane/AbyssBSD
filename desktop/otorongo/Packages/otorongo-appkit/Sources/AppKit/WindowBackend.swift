@@ -34,6 +34,12 @@ public protocol WindowBackendProvider: AnyObject {
     /// `NSApplication._systemActivatedApplication`. Where it doesn't, AppKit
     /// takes the app to be active while one of its windows is.
     var _reportsApplicationActive: Bool { get }
+    /// The system clipboard's text. `_clipboardHasText` reads nothing, so
+    /// menus can be validated by it; reading asks the owning application
+    /// and can fail.
+    var _clipboardHasText: Bool { get }
+    func _readClipboardText() -> String?
+    func _writeClipboardText(_ text: String)
     /// Ask the system to hide every other app, or to show every hidden one.
     /// It does either only for the app in front.
     func _hideOtherApplications()
@@ -105,6 +111,11 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
 
     /// What was asked about the other apps.
     public private(set) var requestsOfOthers: [String] = []
+    /// A clipboard of this process's own.
+    private var clipboardText: String?
+    public var _clipboardHasText: Bool { clipboardText != nil }
+    public func _readClipboardText() -> String? { clipboardText }
+    public func _writeClipboardText(_ text: String) { clipboardText = text }
     public func _hideOtherApplications() { requestsOfOthers.append("hide others") }
     public func _unhideAllApplications() { requestsOfOthers.append("unhide all") }
 

@@ -55,6 +55,21 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
 
+    /// The Wayland selection. A compositor with no data devices leaves the
+    /// text within the process. What is copied goes when the app quits,
+    /// until `pbs` keeps it (PHASE4 S4.2).
+    private var ownClipboard: String?
+    public var _clipboardHasText: Bool { display.clipboard?.hasText ?? (ownClipboard != nil) }
+
+    public func _readClipboardText() -> String? {
+        guard let clipboard = display.clipboard else { return ownClipboard }
+        return clipboard.readText()
+    }
+
+    public func _writeClipboardText(_ text: String) {
+        if display.clipboard?.writeText(text) != true { ownClipboard = text }
+    }
+
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
     public func _hideOtherApplications() { display.hideOtherApplications() }
     public func _unhideAllApplications() { display.unhideAllApplications() }

@@ -802,7 +802,7 @@ added.
 | Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
 | Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list. Tests drive the Dock with C clients |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
-| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`); tests with C clients through `pbs` |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
 | GTK menus in the bar | S6, only if P4.0a is answered; else the clause goes (P4.0a (c)) |
 
 ### S3. Dock and launching
@@ -921,6 +921,23 @@ Both hosts pass: 667 tests, and the smoke run.
 | S4.2 | **`pbs`** (D8, P4.0c): `ext-data-control` client on the privileged socket, lazy data, caps | Tests with C clients, hostile and stalled peers |
 | S4.3 | **`notifyd`** and `DistributedNotificationCenter` (D9) | Tests |
 | S4.4 | On-demand start in `bootstrapd` | Tests |
+
+**S4.0, measured (2026-11-30): text goes both ways between a native app and
+GTK** with only `AppKit`'s fields using the Wayland selection, through the
+window backend. The jail's smoke run does it with `geany` every time: 37.5
+copied from CurrencyConverter is pasted into `geany` and saved, and `geany`'s
+42 is pasted back and converted. Once, by hand, it also worked with `copy:`
+and `paste:` sent over MenuWire (`otomenu`), as the bar sends them; no click
+on the bar was made. The Linux smoke run has no GTK step. 682 tests pass on
+both hosts.
+
+- **Against a peer:** validating Paste reads nothing; a read gives up on an
+  owner silent for 1 s or past 16 MB; writing is on a thread of its own, with
+  `SIGPIPE` blocked there.
+- **Left to S4.2:** what an app copied goes when it quits. A copy the server
+  refused (no valid input serial) would still be believed by the app; not seen
+  in the runs. A paste blocks the app while the owner sends.
+- **Left to S4.1:** `NSPasteboard`; text is all there is.
 
 ### S5. Finder
 
