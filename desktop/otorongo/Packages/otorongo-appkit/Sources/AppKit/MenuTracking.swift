@@ -35,9 +35,9 @@ public enum MenuMetrics {
     public static let baseline: CGFloat = 13
     /// Key equivalents end this far inside the right edge.
     public static let keyRightInset: CGFloat = 13
-    /// Between the longest title and the key column (not measured: no
-    /// reference shows a menu as narrow as its contents).
-    public static let keyGap: CGFloat = 24
+    /// Between the longest title, keyed or not, and the key column (full:
+    /// "About Address Book" ends 12 px before ⌘H and ⌘Q; PHASE4 S2.9).
+    public static let keyGap: CGFloat = 12
     /// Room for the submenu arrow at the right (w−19 … w−10.5).
     public static let arrowRoom: CGFloat = 24
 }
@@ -440,7 +440,7 @@ public enum MenuTracking {
         var chosen: NSMenuItem?
         guard let t = begin(menu, in: window, anchor: anchor, checked: checked, done: { chosen = $0 }) else { return nil }
         while t.isOpen {
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            NSApplication.shared._turnLoop(before: Date().addingTimeInterval(0.05))
         }
         return chosen
     }

@@ -65,8 +65,9 @@ until they are amended.
   `tools/icons/build-icons.sh`; edit the mapping or the Aqua pass, not the
   generated `icons/*.dl`.
 - **Benchmarks:** `tools/dev bench` runs the frame-contract benches (C1,
-  C2, allocations) in release builds, at most 30 s; run it, on Linux and in
-  the jail, whenever the WindowServer's frame path changes. Benches are
+  C2, allocations) in release builds, at most 30 s; run it in the jail
+  whenever the WindowServer's frame path changes, not on the Linux
+  development box, which other work shares (owner, 2026-11-30). Benches are
   not tests: tests stay under a second each.
 - **Wayland protocols:** XML lives in `Protocols/`; `tools/gen-protocols.sh`
   regenerates the committed code. Only permissively licensed XML is

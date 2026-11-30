@@ -402,7 +402,7 @@ the WindowServer as a process, as `loginwindow` does.
   light acts only on release over it) and hover lights all three. The title
   bar starts a move and the grow box a resize, both through the backend.
   `NSView`: settable `frame` and `bounds` (bounds origin only), flipped
-  coordinates in conversion, hit-testing and drawing, `mouse(_:in:)` with
+  coordinates in conversion, hit-testing and drawing, `isMousePoint(_:in:)` with
   Cocoa's edge rule, springs and struts sharing a change among flexible
   parts in proportion to their sizes (min-y is the margin at the smaller
   y, flipped or not), the key-view loop (explicit `nextKeyView`, or

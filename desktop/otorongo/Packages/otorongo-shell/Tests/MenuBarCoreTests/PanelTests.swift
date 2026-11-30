@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The system menu's panels, and logging out (PHASE4 S2.5).
+
+import Testing
+import Foundation
+import Dispatch
+@_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import AppKit
+@testable import MenuBarCore
+
+private let machine = ComputerInfo(system: "FreeBSD 15.1", memoryMB: 16384, processor: "A Processor")
+
+extension Bar {
+@MainActor @Suite struct PanelTests {
+    @Test func aboutShowsThisMachineAndComesForwardAgain() throws {
+        _ = barWindow()
+        let panels = SystemPanels(info: { machine }, logOut: {})
+        panels.run(.aboutThisComputer)
+        let about = try #require(panels.about)
+        #expect(about.isVisible && about.title == "About This Computer")
+        let shown = texts(of: about)
+        #expect(shown.contains("FreeBSD 15.1") && shown.contains("Memory: 16384 MB") && shown.contains("A Processor"))
+        #expect(!shown.contains { $0.contains("Apple") }, "Otorongo's words")
+        about.close()
+        panels.run(.aboutThisComputer)
+        #expect(panels.about === about && about.isVisible)
+        about.close()
+    }
+
+    @Test func logOutAsksFirstAndReturnAgrees() throws {
+        _ = barWindow()
+        var loggedOut = 0
+        let panels = SystemPanels(info: { machine }, logOut: { loggedOut += 1 })
+        panels.run(.logOut)
+        let controller = try #require(panels.logOutController)
+        #expect(controller.panel.isVisible && loggedOut == 0)
+        press(0x1B, in: controller.panel)
+        #expect(!controller.panel.isVisible && loggedOut == 0, "Escape cancels")
+        panels.run(.logOut)
+        press(NSCarriageReturnCharacter, in: controller.panel)
+        #expect(!controller.panel.isVisible && loggedOut == 1)
+    }
+
+    @Test func loggingOutAsksLoginwindowWithoutWaiting() throws {
+        let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
+        let path = "\(base)/oto-lo-\(getpid())-\(UInt32.random(in: 0..<UInt32.max)).sock"
+        let server = try IPC.Server(path: path, mode: 0o600)
+        defer { unlink(path) }
+        try server.setNonBlocking(true)
+        let answered = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var why: String? = "unanswered"
+        LoginWindow.logOut(at: path) { why = $0; answered.signal() }
+        var asked: String?
+        let end = Date().addingTimeInterval(0.5)
+        while asked == nil, Date() < end {
+            _ = try? server.serveOne { request in
+                asked = request.string("method")
+                var reply = Msg()
+                reply.set("ok", true)
+                return reply
+            }
+            usleep(2_000)
+        }
+        #expect(answered.wait(timeout: .now() + 0.5) == .success)
+        #expect(asked == "logout" && why == nil)
+    }
+}
+}
+
+@Suite struct ComputerInfoTests {
+    @Test func itReadsThisMachine() {
+        let info = ComputerInfo.current()
+        #expect(info.memoryMB > 100 && info.system.contains(" "))
+        // A model's name, not the architecture it falls back to.
+        #expect(info.processor.contains(" "), "\(info.processor)")
+    }
+
+    @Test func theReleaseAndProcessorAreReadAsBytes() {
+        #expect(ComputerInfo.system(name: "FreeBSD", release: "15.1-RELEASE-p2") == "FreeBSD 15.1")
+        let cpuinfo = "processor\t: 0\r\nmodel name\t: Some CPU @ 3 GHz\nmodel name\t: another\n"
+        #expect(ComputerInfo.processorName(cpuinfo: [UInt8](cpuinfo.utf8)) == "Some CPU @ 3 GHz")
+        #expect(ComputerInfo.processorName(cpuinfo: [UInt8]("flags: x\n".utf8)) == nil)
+    }
+}

@@ -9,22 +9,60 @@ let package = Package(
     name: "otorongo-shell",
     products: [
         .executable(name: "loginwindow", targets: ["loginwindow"]),
+        .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
         .package(path: "../otorongo-ipc"),
         .package(path: "../otorongo-appkit"),
+        .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-appearance"),
+        .package(path: "../otorongo-text"),
     ],
     targets: [
         // The menu bar's logic: SystemUIServer's, apart from what it draws.
         .target(name: "MenuBarCore", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
+        .executableTarget(name: "SystemUIServer", dependencies: [
+            "MenuBarCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        // The menu extras' helpers: separate processes, so that one that
+        // crashes takes only its own item (P4.0d).
+        .target(name: "MenuExtras", dependencies: [
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+        ]),
+        .executableTarget(name: "oto-menuextra-clock", dependencies: ["MenuExtras"]),
+        .executableTarget(name: "oto-menuextra-volume", dependencies: [
+            "MenuExtras", .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        // The bar as a picture, for the reference check (S2.9).
+        .executableTarget(name: "oto-barshot", dependencies: [
+            "MenuBarCore", "MenuExtras", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "MenuExtrasTests", dependencies: [
+            "MenuExtras", .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
         .testTarget(name: "MenuBarCoreTests", dependencies: [
             "MenuBarCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),

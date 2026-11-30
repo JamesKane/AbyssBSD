@@ -67,6 +67,61 @@ extension Wlroots {
         #expect(d.h.spin { tc_keys(d.app) > 0 })
     }
 
+    /// One menu replaced by the next, the requests arriving together as a
+    /// menu bar sends them: the application never has the keyboard in
+    /// between, so no key typed then can reach it.
+    @Test func theKeyboardStaysWithTheBarBetweenItsMenus() throws {
+        let d = try Desk()
+        d.pressTheBar(at: 50)
+        let first = try d.openMenu(at: 40)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        let enters = tc_keyboard_enters(d.app)
+        tc_window_destroy(first)
+        let second = try #require(tc_layer_popup_create(d.bar, 200, 22, 120, 80, blue))
+        #expect(d.h.spin { d.h.compositor.popups.count == 1 && d.h.compositor.popups[0].mapped })
+        d.h.spin(frames: 4)
+        #expect(tc_keyboard_enters(d.app) == enters, "the application was given the keyboard in between")
+        #expect(tc_keyboard_focus_is(d.shell, d.bar))
+        tc_window_destroy(second)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+
+    /// A replacement that goes before it ever shows leaves the keyboard with
+    /// the window again.
+    @Test func aSecondMenuThatNeverShowsDoesNotKeepTheKeyboard() throws {
+        let d = try Desk()
+        d.pressTheBar(at: 50)
+        let first = try d.openMenu(at: 40)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        tc_window_destroy(first)
+        let second = try #require(tc_layer_popup_create(d.bar, 200, 22, 120, 80, blue))
+        tc_window_destroy(second)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+
+    /// C6 (PHASE4 S2.8): a menu the person asked for is followed from the
+    /// press or key to the flip showing its first content; a menu that opens
+    /// with no new input is not.
+    @Test func aMenuAskedForIsTimedOnceAndOthersNotAtAll() throws {
+        let d = try Desk()
+        let watch = d.h.compositor.stage.replyWatch
+        let before = d.h.server.replyLatency.count
+        d.pressTheBar(at: 50)
+        let first = try d.openMenu(at: 40)
+        #expect(d.h.spin { d.h.server.replyLatency.count == before + 1 })
+        #expect(!watch.isArmed)
+        // The next title's, reached by pointing.
+        tc_window_destroy(first)
+        let second = try d.openMenu(at: 200)
+        d.h.spin(frames: 6)
+        #expect(!watch.isArmed && d.h.server.replyLatency.count == before + 1)
+        // And one reached by a key.
+        d.h.tap(106)
+        tc_window_destroy(second)
+        _ = try d.openMenu(at: 40)
+        #expect(d.h.spin { d.h.server.replyLatency.count == before + 2 })
+    }
+
     @Test func aPressOnAWindowFrameDismissesTheMenu() throws {
         let d = try Desk()
         d.pressTheBar(at: 50)

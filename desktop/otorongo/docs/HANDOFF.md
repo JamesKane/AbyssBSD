@@ -8,18 +8,11 @@ working practices) and the phase plans it points to.
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
-shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. S1 and the first part of S2 are on `main`: the owner had S2.0–S2.2 and
-S2.4 merged mid-stage (`f48ff8e`, 2026-11-30), and `origin/main` is there too
-(pushed that day, not by an agent). **`f48ff8e` has a regression**: ⌘H leaves the
-hidden application in front with no window. S2.7 fixes it on the local branch
-`phase4/s2-hide`, which is not merged yet.
-On the final S1 code, every
-package's tests, `tools/smoke/session.sh`,
-`tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
-the FreeBSD `otorongo-ci` jail. The 25 reference scenes were last run in
-Phase 3; the goldens pass unchanged. No worktrees or forks are open. Ask before
-pushing.
+shell): **stages S1 (groundwork) and S2 (the menu bar) are done** and on
+local `main`, which is **not pushed** (`origin/main` is at `f48ff8e`, pushed
+2026-11-30, not by an agent; it has the ⌘H regression since fixed). On
+2026-11-30 the owner set the goal of finishing the phase. Since that day
+benches run in the jail only. Ask before pushing.
 
 ## 2. Waiting on the owner
 
@@ -29,24 +22,37 @@ pushing.
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **GTK menus' licence** (P4.0a) | Decide before S6 | [PHASE4 §3](PHASE4.md) |
-| **The system-menu mark** (P4.0e) | Supply or approve one before S2 ends | [PHASE4 §3](PHASE4.md) |
+| **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
+| **S2's Proposed items** | Rule on: the D6 amendment (protocol v2 in S3); only apps with menus stay in front windowless; `otorongo-application-v1`; shell windows never take the front; the bar's ⌘-Tab until S3; AppKit's own wait on FreeBSD (amends P3.1); the 2σ gate's three choices | [PHASE4 §11](PHASE4.md) |
+| **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
-## 3. Next: Phase 4 stage S2, the menu bar
+## 3. Next: Phase 4 stage S3, the Dock and launching
 
-**In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2
-and S2.4 are done and merged, and the drag-and-release bug is fixed. S2.7
-(Hide) is done on branch `phase4/s2-hide`; merge it to fix `main`'s
-regression.
-S2.3 (the shell client and the bar's logic) is done on `phase4/s2-client`,
-which is built on `phase4/s2-hide`. **Next:** S2.5 (read S2.3's notes in
-PHASE4 §11 first: what is untried under Wayland, and ⌘-Tab), then S2.6, S2.8
-and S2.9. The shell protocol stays at version 1 in S2.
+S2 is done (PHASE4 §11 has its results). Next is S3 (PHASE4 §2): `.desktop`
+→ `.app`, `lsd`, `open`, shell protocol v2, the Dock, ⌘-Tab, Force Quit.
+Read first: the Fable review of Cocoa compatibility
+([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
+§3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
+S2's notes for S3: the bar's ⌘-Tab stand-in must go when the Dock binds the
+shell protocol, and a live test that starts another process has little
+headroom under 1 s in the jail.
+
+**Load tests:** don't run `tools/dev bench` on the Linux box (owner,
+2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
+`TMPDIR=~/.cache/otorongo-tmp`.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and
 open points (§10). Check each new AppKit class's spelling against Apple's
 public documentation.
+
+**The FreeBSD toolchain spins** (swift6 6.4.0, FreeBSD 15.1): Foundation's
+waiting run loop and pending libdispatch timers each keep a processor busy.
+AppKit waits in `poll` there (`RunLoopWait.swift`); don't use `asyncAfter` or
+dispatch timers in anything that runs on FreeBSD, and don't judge a timing
+there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
+**Owner:** report upstream?
 
 ## 4. Open gaps (known, recorded)
 
@@ -73,7 +79,7 @@ public documentation.
 ```sh
 tools/dev test                          # every package, Linux
 tools/dev freebsd 'tools/dev test'      # the same in the jail (abyss-build, 192.168.0.31)
-tools/dev bench                         # frame-contract benches (release builds)
+tools/dev freebsd 'tools/dev bench'     # frame-contract benches: in the jail only
 tools/check-library-evolution.sh        # kit ABI check
 tools/smoke/session.sh                  # a real loginwindow session, end to end
 Packages/otorongo-devtools/.build/debug/otorongo-refcheck scene refcheck/scenes/<name>.plist
@@ -99,6 +105,10 @@ binary carries an old theme and fails falsely.
   sources never fire while `RunLoop.current` turns; `Timer(timeInterval:
   repeats:block:)` fires at once; requests outside event handlers need a
   flush. `SOCK_STREAM` is an enum on glibc, an integer on FreeBSD.
+- **Measure CPU from outside** (`ps`). A probe that reports from a
+  `Timer(timeInterval:repeats:block:)` exits at once and proves nothing.
+- **`pkill -f` and `pgrep -f` can match their own shell:** use a `[x]`
+  pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the

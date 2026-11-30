@@ -95,6 +95,12 @@ package final class Compositor {
     package private(set) var screencopyOffered = false
     /// The privileged socket and shell protocol (C, privileged.c).
     var privileged: OpaquePointer?
+    /// While one of the shell's own windows is active, the application that
+    /// was in front when it became so.
+    var behindShell: UInt32 = 0
+    /// Layers whose last menu has gone, and the pending look at them.
+    private var closedMenus: [LayerSurface] = []
+    private var closedMenusSource: OpaquePointer?
     /// otorongo_application_v1 (C, application.c).
     var applicationRequests: OpaquePointer?
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
@@ -319,6 +325,7 @@ package final class Compositor {
     }
 
     deinit {
+        if let s = closedMenusSource { _ = wl_event_source_remove(s) }
         for l in appClientListeners.values { tw_listener_free(l) }
         for l in listeners { tw_listener_free(l) }
         listeners = []
@@ -374,6 +381,9 @@ package final class Compositor {
         removeNodes(t)
         withdrawForeign(t)
         seat?.toplevelGone(t)
+        // Behind a shell window, which application is in front can change
+        // with no change of focus.
+        if let active = seat?.focused, isShellWindow(active) { focusChanged() }
         idle?.refresh()
     }
 
@@ -869,6 +879,18 @@ package final class Compositor {
         }
     }
 
+    /// A popup's first commit: its parent and grab are known, and it has no
+    /// content yet. A menu from a layer surface (the menu bar's) opened by a
+    /// press or a key is something the person waits on: C6 follows that
+    /// input to the flip showing the menu's first content. A submenu or the
+    /// next title's menu opened by pointing has no new input, and none is
+    /// taken.
+    func popupFirstCommit(_ p: PopupSurface) {
+        guard p.popup.pointee.seat != nil, p.rootLayer != nil,
+              let at = seat?.takeUnansweredInput() else { return }
+        stage.expectReply(from: p.surface, inputAt: at)
+    }
+
     func popupMapped(_ p: PopupSurface) {
         popupsMapped += 1
         if p.popup.pointee.seat != nil, let l = p.rootLayer {
@@ -890,7 +912,7 @@ package final class Compositor {
     func popupUnmapped(_ p: PopupSurface) {
         if let l = p.menuOf {
             p.menuOf = nil
-            if !popups.contains(where: { $0.menuOf === l }) { seat?.menusClosed(on: l) }
+            menusMayHaveClosed(on: l)
         }
         for n in p.shadowNodes { stage.remove(n) }
         p.shadowNodes = []
@@ -899,9 +921,36 @@ package final class Compositor {
     }
 
     func forgetPopup(_ p: PopupSurface) {
+        // One that had its grab and never showed may be all that was left.
+        let neverShown = p.menuOf == nil && p.popup.pointee.seat != nil ? p.rootLayer : nil
         popupUnmapped(p)
         p.teardown()
         popups.removeAll { $0 === p }
+        if let neverShown { menusMayHaveClosed(on: neverShown) }
+    }
+
+    /// `l` may have no menu left. It is looked at once every request already
+    /// received has been handled: a menu bar closes one menu and opens the
+    /// next together, and between the two the keyboard must not go back to
+    /// the application, where what is typed would land.
+    private func menusMayHaveClosed(on l: LayerSurface) {
+        if !closedMenus.contains(where: { $0 === l }) { closedMenus.append(l) }
+        guard closedMenusSource == nil else { return }
+        closedMenusSource = wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
+            guard let data else { return }
+            Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().settleMenus()
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private func settleMenus() {
+        closedMenusSource = nil          // an idle source goes once it has run
+        let waiting = closedMenus
+        closedMenus = []
+        for l in waiting where layers.contains(where: { $0 === l }) {
+            // Another menu of its own, shown or with its grab and about to be.
+            let more = popups.contains { $0.menuOf === l || ($0.popup.pointee.seat != nil && $0.rootLayer === l) }
+            if !more { seat?.menusClosed(on: l) }
+        }
     }
 
     /// Popups with something to show, top first.

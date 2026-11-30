@@ -57,7 +57,7 @@ while let flag = args.popFirst() {
     options[name] = n
 }
 let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces", "warmup",
-                          "assert-missed-permille", "assert-cost-p99-us"]
+                          "assert-missed-permille", "assert-cost-p99-us", "watch-reply"]
 for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown option --\(k)"); usage() }
 
 /// A session: serve clients until told to stop (or for `--frames` frames),
@@ -162,6 +162,18 @@ if mode == "headless", paths["socket"] != nil {
     let warmup = max(options["warmup"] ?? 240, 1), frames = max(options["frames"] ?? 480, 1)
     for _ in 0..<warmup { server.frame() }
     let commitsBefore = server.compositor.clientCommits
+    // `--watch-reply 1`: measure with C6's watch armed on a client's window,
+    // as when a menu is on its way (PHASE4 S2.8). Arming is off the frame
+    // path and not counted; what takes and times the reply is.
+    let watching = (options["watch-reply"] ?? 0) != 0
+    let repliesBefore = server.replyLatency.count
+    if watching {
+        guard let t = server.compositor.toplevels.first(where: { $0.mapped }) else {
+            say(2, "FAIL no window to watch")
+            exit(1)
+        }
+        server.compositor.stage.expectReply(from: t.surface, inputAt: Mono.now())
+    }
     ap_alloc_arm()
     for _ in 0..<frames { server.frame() }
     ap_alloc_disarm()
@@ -191,6 +203,11 @@ if mode == "headless", paths["socket"] != nil {
     for (lib, count) in theirs.sorted(by: { $0.0 < $1.0 }) {
         let perFrame = Double(count) / Double(frames)
         r.say("                    \(count) by \(lib) (\((perFrame * 10).rounded() / 10) a frame; not ours)")
+    }
+    if watching {
+        let replies = server.replyLatency.count - repliesBefore
+        r.say("  replies watched   \(replies)")
+        if replies == 0 { r.fail("the watched reply was never timed, so the armed path wasn't measured") }
     }
     if commits == 0 { r.fail("no client drew while measured: the bench measured an idle server") }
     if own != 0 { r.fail("the WindowServer's own code allocated \(own) times in \(frames) serving frames") }

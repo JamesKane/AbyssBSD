@@ -291,6 +291,7 @@ package final class Seat {
             let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             let e = data.assumingMemoryBound(to: wlr_keyboard_key_event.self)
             s.compositor.stage.noteInput(at: Mono.now())
+            if e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED { s.unansweredInputAt = Mono.now() }
             s.compositor.idle?.activity(seat: s.seat)
             // The WindowServer hears it first: after this line the focused
             // client has it and the WindowServer never sees it again.
@@ -689,6 +690,7 @@ package final class Seat {
         compositor.stage.noteInput(at: Mono.now())
         compositor.idle?.activity(seat: seat)
         let pressed = state == WL_POINTER_BUTTON_STATE_PRESSED
+        if pressed { unansweredInputAt = Mono.now() }
         if !pressed, compositor.moving != nil || compositor.resizing != nil {
             compositor.endMove()
             compositor.endResize()
@@ -784,6 +786,13 @@ package final class Seat {
             if let l = keyboardLayer, !l.wantsExclusiveKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
             return
         }
+        // A shell window remembers what was in front; between two of them
+        // that stays.
+        if !compositor.isShellWindow(t) {
+            compositor.behindShell = 0
+        } else if compositor.behindShell == 0 {
+            compositor.behindShell = compositor.frontApplication
+        }
         let old = focused
         focused = t
         compositor.windowlessFront = 0
@@ -800,6 +809,17 @@ package final class Seat {
     }
 
     // MARK: - Layers, and the lock
+
+    /// When the last button or key went down, until a menu has answered it.
+    private var unansweredInputAt: UInt64 = 0
+
+    /// The press or key a menu now opening answers, once: nil when there has
+    /// been none since the last menu, or only a stale one (a second).
+    func takeUnansweredInput() -> UInt64? {
+        let at = unansweredInputAt
+        unansweredInputAt = 0
+        return at != 0 && Mono.now() &- at < 1_000_000_000 ? at : nil
+    }
 
     /// The layer surface with the keyboard (a clicked menu bar, an exclusive
     /// overlay), if one has it.
@@ -886,10 +906,13 @@ package final class Seat {
     /// The topmost visible window, or nobody.
     package func focusTopmost() {
         compositor.windowlessFront = 0
-        if let t = compositor.visibleToplevelsFrontToBack.first {
+        // An application's window before one of the shell's.
+        let visible = compositor.visibleToplevelsFrontToBack
+        if let t = visible.first(where: { !compositor.isShellWindow($0) }) ?? visible.first {
             if t === focused { compositor.focusChanged(); return }
             focus(t)
         } else {
+            compositor.behindShell = 0
             if let old = focused {
                 focused = nil
                 _ = wlr_xdg_toplevel_set_activated(old.xdg, false)
@@ -904,20 +927,44 @@ package final class Seat {
     /// order: the application's own next window; else the application stays
     /// in front with none, if it can; else the next window.
     package func focusedWindowLeft(_ t: Toplevel) {
+        if compositor.isShellWindow(t) { return shellWindowLeft(t) }
         if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == t.app && $0 !== t }) {
             focus(next)
         } else if compositor.staysInFront(app: t.app) {
-            if focused === t {
-                _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
-                compositor.refreshArt(t)
-            }
-            focused = nil
-            compositor.windowlessFront = t.app
-            if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
-            compositor.focusChanged()
+            leaveInFront(app: t.app, from: t)
         } else {
             focusTopmost()
         }
+    }
+
+    /// A shell window left: another of the shell's, else back to the
+    /// application it was in front of, window or none.
+    private func shellWindowLeft(_ t: Toplevel) {
+        if let other = compositor.visibleToplevelsFrontToBack
+            .first(where: { $0 !== t && compositor.isShellWindow($0) }) {
+            return focus(other)
+        }
+        let app = compositor.appBehindShell()
+        compositor.behindShell = 0
+        if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == app && $0 !== t }) {
+            focus(next)
+        } else if app != 0, compositor.staysInFront(app: app) {
+            leaveInFront(app: app, from: t)
+        } else {
+            focusTopmost()
+        }
+    }
+
+    /// `app` is in front with no window active; `t` was.
+    private func leaveInFront(app: UInt32, from t: Toplevel) {
+        if focused === t {
+            _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
+            compositor.refreshArt(t)
+        }
+        focused = nil
+        compositor.windowlessFront = app
+        if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
+        compositor.focusChanged()
     }
 
     /// A window unmapped or went: nothing may still point at it.

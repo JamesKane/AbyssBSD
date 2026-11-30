@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import Testing
+#if canImport(Glibc)
+import Glibc
+#endif
 @testable @_spi(Otorongo) import AppKit
 
 @Responder
@@ -117,3 +120,38 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         #expect(NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true)?.type == .keyDown)
     }
 }
+
+/// AppKit's own wait (FreeBSD's way, tried here on any system): it comes
+/// back, runs what is due, and an idle loop uses next to no processor.
+@MainActor @Suite(.serialized) struct OwnWaitTests {
+    private func processorTime() -> Double {
+        var t = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t)
+        return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
+    }
+
+    @Test func itRunsTimersAndMainQueueWorkAndSitsStill() {
+        _ = freshApp()
+        let began = Date()
+        var fired: Double?
+        let timer = Timer(fire: began.addingTimeInterval(0.05), interval: 0, repeats: false) { _ in
+            MainActor.assumeIsolated { fired = Date().timeIntervalSince(began) }
+        }
+        RunLoop.current.add(timer, forMode: .default)
+        nonisolated(unsafe) let loop = RunLoop.current
+        var handed = false
+        Thread.detachNewThread {
+            usleep(20_000)
+            loop.add(Timer(fire: Date(), interval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { handed = true }
+            }, forMode: .common)
+        }
+        let used = processorTime()
+        while Date().timeIntervalSince(began) < 0.2 {
+            NSApp._waitInPoll(before: began.addingTimeInterval(0.2))
+        }
+        #expect(processorTime() - used < 0.08, "an idle wait must not spin")
+        #expect(handed && fired.map { $0 > 0.04 && $0 < 0.1 } == true, "\(String(describing: fired))")
+    }
+}
+

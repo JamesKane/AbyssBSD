@@ -28,6 +28,9 @@ enum Binaries {
     static let app = find("otorongo-integration", "IntegrationApp")
     static let currencyConverter = find("otorongo-samples", "CurrencyConverter")
     static let shellWatch = find("otorongo-windowserver", "oto-shellwatch")
+    static let menuBar = find("otorongo-shell", "SystemUIServer")
+    /// A small C client with one window, quick to start.
+    static let present = find("otorongo-windowserver", "oto-present")
 
     /// Why the tests can't run, or nil when they can.
     static var missing: String? {
@@ -80,6 +83,9 @@ final class Session: @unchecked Sendable {
     private var keyboard: (Process, FileHandle)?
     private var watcher: Process?
     private var watcherCommands: FileHandle?
+    /// Ordinary applications started beside the first (`launch`).
+    private var launched: [Process] = []
+    private var environment: [String: String] = [:]
     private let watcherOut = Pipe()
     private var watcherText = ""
     /// The privileged Wayland socket, when the session has one.
@@ -123,6 +129,7 @@ final class Session: @unchecked Sendable {
 
         env["WAYLAND_DISPLAY"] = socket
         env["OTO_APPKIT_BACKEND"] = "wayland"
+        environment = env
         env.merge(appEnvironment) { _, new in new }
         app.executableURL = URL(fileURLWithPath: appPath)
         if shellApp {
@@ -144,10 +151,30 @@ final class Session: @unchecked Sendable {
         // SIGKILL: children of the test runner may inherit a blocked
         // SIGTERM (Foundation's Process doesn't reset the signal mask), and
         // nothing here needs a clean exit.
-        for p in [pointer?.0, keyboard?.0, watcher, app, server].compactMap({ $0 }) where p.isRunning {
+        for p in [pointer?.0, keyboard?.0, watcher].compactMap({ $0 }) + launched + [app, server] where p.isRunning {
             kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
         }
         try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    /// Start another application on the ordinary socket. Its output is
+    /// dropped.
+    @discardableResult
+    func launch(_ path: String, _ arguments: [String] = []) throws -> Process {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        p.environment = environment
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        launched.append(p)
+        return p
+    }
+
+    /// Wait until the app has written `line`, whole, `times` times over.
+    func said(_ line: String, times: Int = 1, within seconds: Double = 0.6) -> Bool {
+        Self.wait(seconds) { self.appLines.filter { $0 == line }.count >= times }
     }
 
     // MARK: The app's reports

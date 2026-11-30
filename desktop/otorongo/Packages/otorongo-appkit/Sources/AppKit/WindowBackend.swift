@@ -27,9 +27,13 @@ public protocol WindowBackendProvider: AnyObject {
     /// through `NSApplication._systemHidApplication`, and reports there what
     /// it does of its own accord.
     func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool
+    /// The descriptors whose input AppKit should wake for, where it does its
+    /// own waiting (`RunLoopWait.swift`).
+    var _waitDescriptors: [Int32] { get }
 }
 
 extension WindowBackendProvider {
+    public var _waitDescriptors: [Int32] { [] }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 

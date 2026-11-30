@@ -93,6 +93,61 @@ extension Wlroots {
         #expect(d.h.compositor.knownClients == known - 1, "its client's number is dropped")
     }
 
+    // The shell's own windows (a menu bar's About panel) have the keyboard
+    // but are never the application in front (PHASE4 S2.5, proposed).
+
+    @Test func aShellWindowTakesTheKeysAndNotTheFront() throws {
+        let d = try Desk(menus: true)
+        let events = tc_shell_focus_events(d.shell)
+        let (panel, top) = try d.h.window(d.shell, app: "org.otorongo.panel")
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, panel) })
+        d.h.spin(frames: 4)
+        #expect(d.told == (d.frontTop.app, "menus.front.1") && tc_shell_focus_events(d.shell) == events)
+        #expect(d.h.compositor.frontApplication == d.frontTop.app)
+        // Hide Others, from the front application, leaves the shell's window.
+        d.h.compositor.hideOthers(than: d.frontTop.app)
+        #expect(top.visible && !d.backTop.visible)
+        tc_window_destroy(panel)
+        #expect(d.h.spin { d.h.seat.focused === d.frontTop })
+        #expect(d.told == (d.frontTop.app, "menus.front.1"))
+    }
+
+    @Test func aShellWindowLeavesAWindowlessApplicationInFront() throws {
+        let d = try Desk(menus: true)
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        let (first, _) = try d.h.window(d.shell, app: "org.otorongo.panel")
+        let (second, _) = try d.h.window(d.shell, title: "Second", app: "org.otorongo.panel")
+        d.h.spin(frames: 4)
+        #expect(d.told == (d.frontTop.app, "menus.front.1"))
+        tc_window_destroy(second)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, first) })
+        #expect(d.told.app == d.frontTop.app)
+        tc_window_destroy(first)
+        d.h.spin(frames: 6)
+        #expect(d.h.seat.focused == nil && d.told == (d.frontTop.app, "menus.front.1"),
+                "not the other application, though it has a window")
+    }
+
+    @Test func theApplicationBehindAShellWindowCanStillGo() throws {
+        let d = try Desk(menus: true)
+        let (panel, _) = try d.h.window(d.shell, app: "org.otorongo.panel")
+        d.h.spin(frames: 4)
+        d.h.drop(d.front)
+        #expect(d.h.spin { d.told.app == d.backTop.app }, "the next application, not the shell")
+        tc_window_destroy(panel)
+        #expect(d.h.spin { d.h.seat.focused === d.backTop })
+    }
+
+    @Test func itsLastWindowClosingBehindTheShellsMovesTheFront() throws {
+        let d = try Desk(menus: false)
+        _ = try d.h.window(d.shell, app: "org.otorongo.panel")
+        d.h.spin(frames: 4)
+        #expect(d.told.app == d.frontTop.app)
+        tc_window_destroy(d.frontWindow)
+        #expect(d.h.spin { d.told.app == d.backTop.app })
+    }
+
     /// One that quits with its window open goes the same way.
     @Test func aClientThatDiesWithAWindowOpenDoesNotStay() throws {
         let d = try Desk(menus: true)

@@ -17,6 +17,10 @@
 #   alloc-serving  bench-alloc --socket: a serving WindowServer with clients
 #          attached; 0 allocations by its own code (libwayland, wlroots and
 #          the renderer are reported, not gated).
+#
+# C1's missed flips and composite cost and C2's missed flips are also held to
+# 2 sigma of this host's own runs (tools/bench/gate.sh), beside the limits.
+#
 #   C2     a healthy client (oto-present) next to hostile ones (oto-adversary
 #          flood, hard, zombie, deaf, churn) against `WindowServer headless
 #          --socket`: at most 3 missed in 600 measured frames (after 120
@@ -38,6 +42,40 @@ failed=0
 
 note() { printf '%s\n' "$*"; }
 
+GATE_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+. "$GATE_ROOT/tools/bench/gate.sh"
+figures=$(mktemp "${TMPDIR:-/tmp}/oto-fig.XXXXXX") || exit 1
+trap 'rm -f "$figures" "$figures.out"' EXIT
+
+# gated NAME CMD...: CMD writes its report to standard output and its figures
+# ("metric value floor" lines) to $figures. A figure over 2 sigma reruns CMD
+# once; over both times, NAME fails.
+gated() {
+    name=$1; shift
+    : >"$figures"
+    "$@" || return 1
+    gate_figures "$figures" && return 0
+    note "   $name: over 2 sigma; running it once more"
+    : >"$figures"
+    "$@" || return 1
+    gate_figures "$figures" || { note "   $name: FAIL (over 2 sigma twice)"; failed=1; }
+}
+
+# c1 NAME CMD...: a C1 bench, its limits asserted by CMD itself.
+c1() {
+    name=$1; shift
+    timeout "$CAP" "$@" >"$figures.out"
+    rc=$?
+    cat "$figures.out"
+    sed -n "s/^ *missed flips *\([0-9]*\) of.*/$name.missed \1 1/p" "$figures.out" >>"$figures"
+    sed -n "s/^ *composite cost .* p99 *\([0-9.]*\) us.*/$name.cost-p99-us \1 10%/p" "$figures.out" >>"$figures"
+    case $rc in
+        0) note "   $name: ok" ;;
+        124) note "   $name: FAIL (over its ${CAP} s budget)"; failed=1; return 1 ;;
+        *) note "   $name: FAIL (exit $rc)"; failed=1; return 1 ;;
+    esac
+}
+
 # run NAME CMD...: run CMD with the 5 s cap, report its wall time and verdict.
 run() {
     name=$1; shift
@@ -55,9 +93,11 @@ run() {
 
 [ -x "$WS" ] || { note "bench: $WS is not built"; exit 1; }
 
-run C1-metronome "$WS" bench-metronome --hz 240 --frames 600 --surfaces 512 \
+note "== C1-metronome"
+gated C1-metronome c1 C1-metronome "$WS" bench-metronome --hz 240 --frames 600 --surfaces 512 \
     --assert-missed-permille 5 --assert-cost-p99-us 2000
-run C1-headless "$WS" headless --hz 240 --frames 600 --assert-missed-permille 5
+note "== C1-headless"
+gated C1-headless c1 C1-headless "$WS" headless --hz 240 --frames 600 --assert-missed-permille 5
 run alloc "$WS" bench-alloc --frames 5000
 
 # ---- alloc, serving ---------------------------------------------------------
@@ -69,7 +109,8 @@ run alloc "$WS" bench-alloc --frames 5000
 alloc_serving() {
     dir=$(mktemp -d "${TMPDIR:-/tmp}/oto-as.XXXXXX") || return 1
     sock=$dir/wayland-as
-    "$WS" bench-alloc --socket "$sock" --hz 240 --warmup 240 --frames 480 >"$dir/ws.out" 2>"$dir/ws.err" &
+    "$WS" bench-alloc --socket "$sock" --hz 240 --warmup 240 --frames 480 --watch-reply 1 \
+        >"$dir/ws.out" 2>"$dir/ws.err" &
     ws=$!
     i=0
     while [ $i -lt 40 ]; do
@@ -133,6 +174,7 @@ c2() {
     [ $wsrc -eq 0 ] || { note "   C2: the WindowServer exited $wsrc"; sed 's/^/   /' "$dir/ws.err"; bad=1; }
 
     missed=$(sed -n 's/^ *missed flips *\([0-9][0-9]*\) of.*/\1/p' "$dir/ws.out")
+    [ -n "$missed" ] && echo "C2.missed $missed 1" >>"$figures"
     if [ -z "$missed" ]; then note "   C2: no 'missed flips' line"; bad=1
     elif [ "$missed" -gt 3 ]; then note "   C2: $missed missed flips (at most 3)"; bad=1; fi
 
@@ -161,16 +203,21 @@ c2() {
     return $bad
 }
 
+# One run of C2, timed. A skip leaves no figures.
+c2_timed() {
+    t0=$(date +%s)
+    c2
+    rc=$?
+    t1=$(date +%s)
+    [ $((t1 - t0)) -le "$CAP" ] || { note "   C2: FAIL (took $((t1 - t0)) s, over its ${CAP} s budget)"; failed=1; }
+    case $rc in
+        0) note "   C2: ok ($((t1 - t0)) s)" ;;
+        77) : >"$figures" ;;
+        *) note "   C2: FAIL"; failed=1; return 1 ;;
+    esac
+}
+
 note "== C2"
-t0=$(date +%s)
-c2
-rc=$?
-t1=$(date +%s)
-case $rc in
-    0) note "   C2: ok ($((t1 - t0)) s)" ;;
-    77) ;;
-    *) note "   C2: FAIL"; failed=1 ;;
-esac
-[ $((t1 - t0)) -le "$CAP" ] || { note "   C2: FAIL (took $((t1 - t0)) s, over its ${CAP} s budget)"; failed=1; }
+gated C2 c2_timed
 
 exit $failed

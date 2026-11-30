@@ -49,6 +49,9 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         serve()
     }
 
+    /// None once the connection has gone: it would be readable for ever.
+    public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
+
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)
     }

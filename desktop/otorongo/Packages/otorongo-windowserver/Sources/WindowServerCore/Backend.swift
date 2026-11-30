@@ -331,10 +331,17 @@ package final class WlrootsSession {
     }
 
     /// Dispatch pending events without blocking.
-    package func dispatchPending() { wl_event_loop_dispatch(eventLoop, 0) }
+    package func dispatchPending() { dispatch(timeoutMs: 0) }
 
-    /// Dispatch, blocking at most `timeoutMs` (-1: indefinitely).
-    package func dispatch(timeoutMs: Int32) { wl_event_loop_dispatch(eventLoop, timeoutMs) }
+    /// Dispatch, blocking at most `timeoutMs` (-1: indefinitely), and send
+    /// what handling them queued for clients (the answers, the input) at
+    /// once. Left for the end of the next frame, each round trip with a
+    /// client could cost a whole frame, and a menu takes several to open
+    /// (PHASE4 S2.8).
+    package func dispatch(timeoutMs: Int32) {
+        wl_event_loop_dispatch(eventLoop, timeoutMs)
+        wl_display_flush_clients(display)
+    }
 }
 
 /// A `wlr_output`, driven by the frame clock. A class: it owns C listeners

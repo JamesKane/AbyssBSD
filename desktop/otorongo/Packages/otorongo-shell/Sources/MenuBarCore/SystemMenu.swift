@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The menu at the left end of the bar (PHASE4 S2.5), where Jaguar's Apple
+// menu is. Its mark is a placeholder until the owner supplies one (P4.0e).
+// Only About This Computer and Log Out work yet; the rest are shown disabled
+// (D13). That these are Jaguar's items in Jaguar's order is from memory and
+// ADE's, unverified: no gallery shot shows the menu (its §5 record is S2.9).
+
+@_spi(Otorongo) import AppKit
+
+package enum SystemCommand: String, Sendable {
+    case aboutThisComputer, logOut
+}
+
+@MainActor
+package enum SystemMenu {
+    package static func command(of item: NSMenuItem) -> SystemCommand? {
+        (item.representedObject as? String).flatMap(SystemCommand.init(rawValue:))
+    }
+
+    package static func make() -> NSMenu {
+        let menu = NSMenu(title: "System")
+        menu.autoenablesItems = false
+        func add(_ title: String, _ command: SystemCommand? = nil, submenu: Bool = false) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = command?.rawValue
+            item.isEnabled = command != nil
+            // Empty, for its arrow; disabled, so it never opens.
+            if submenu { item.submenu = NSMenu(title: title) }
+            menu.addItem(item)
+        }
+        func rule() { menu.addItem(NSMenuItem.separator()) }
+        add("About This Computer", .aboutThisComputer)
+        rule()
+        add("Software Update\u{2026}")
+        rule()
+        add("System Preferences\u{2026}")
+        add("Dock", submenu: true)
+        add("Location", submenu: true)
+        rule()
+        add("Recent Items", submenu: true)
+        rule()
+        add("Force Quit\u{2026}")
+        rule()
+        add("Sleep")
+        add("Restart\u{2026}")
+        add("Shut Down\u{2026}")
+        rule()
+        add("Log Out\u{2026}", .logOut)
+        return menu
+    }
+}

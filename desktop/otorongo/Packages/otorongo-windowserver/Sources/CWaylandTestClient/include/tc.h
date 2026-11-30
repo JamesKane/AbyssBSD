@@ -69,6 +69,8 @@ int tc_window_popup_done(struct tc_window *w);
 
 int tc_keys(struct tc_client *c);
 uint32_t tc_last_key(struct tc_client *c);
+/* How many times any of this client's surfaces has been given the keyboard. */
+int tc_keyboard_enters(struct tc_client *c);
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w);
 int tc_buttons(struct tc_client *c);
 int tc_releases(struct tc_client *c);

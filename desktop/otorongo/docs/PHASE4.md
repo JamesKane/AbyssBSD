@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 in progress (§11).**
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stages S1 (§10) and S2 (§11) done.**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -274,7 +274,8 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
 - Tests stay under a second. The slowest was 0.94 s in the jail at the end of
   Phase 3, so new integration tests need care.
-- Frame-path changes run `tools/dev bench` on both hosts.
+- Frame-path changes run `tools/dev bench` in the jail (owner, 2026-11-30:
+  not on the shared Linux box).
 
 ## 8. References per screen
 
@@ -391,7 +392,7 @@ reported at the stage boundary.
 | S2.5 | **SystemUIServer**: a new product of `otorongo-shell`, an AppKit app, both shell client and service | In a session, the front app's menus show, open and act |
 | S2.6 | **Extras**: clock and volume, out of process (P4.0d) | Both drawn by the bar from a helper's messages; a dead helper removes only its item |
 | S2.7 | **Hide.** Reproduce the split between `NSApp.hide` and the shell's hide first. If real, an app asks the server (⌘H is handled in the app, and `otorongo-shell-v1` is privileged) | A failing test, then the fix; or the item is struck |
-| S2.8 | **C6 gate** for menu open | `tools/dev bench` on both hosts fails when it is broken |
+| S2.8 | **C6 gate** for menu open, and the benches' 2σ gates (below) | `tools/dev bench` in the jail fails when it is broken |
 | S2.9 | **References** | §8's records for the bar and an open menu |
 
 **S2.0 and S2.1 done (2026-11-29).** Every package's tests pass in the jail;
@@ -566,6 +567,177 @@ the WindowServer is unchanged since S2.7.
   `switch_applications`. The switcher is S3's. **Proposed:** until then the
   bar activates the next application in `list` (front to back) itself;
   otherwise ⌘-Tab does nothing in a session with a bar.
+
+**The benches' gates (owner, 2026-11-30), for S2.8** (built; below). Load tests don't run on
+the shared Linux box. "We should gate tests like this on being 2 standard
+deviations off typical prior runs."
+
+- **History:** until now there was none from the jail: each `tools/dev
+  freebsd` sync overwrote its `bench/` with the Linux box's files. The sync
+  now excludes `bench/*.txt`, and a jail result survived the next sync. Every
+  valid jail run counts, misses included; no rerunning until clean.
+- **To settle (the owner's), with recommendations.** *Add or replace* the
+  absolute limits of P2.0a: add 2σ and keep them as a backstop, allocations
+  staying at exactly 0. *Counts:* missed flips are nearly always 0, so their
+  spread is about 0 and one miss would fail: require a minimum history and
+  treat the spread as at least 1 flip; the rule suits composite cost and the
+  C6 time better. *False alarms:* a one-sided 2σ gate fails a healthy build
+  about once in 40 runs per figure (for normally spread figures): rerun once
+  before failing.
+
+**S2.5 done (2026-11-30).** On both hosts every package's tests and the
+session smoke run pass, as does library evolution (jail). Benches: all three
+jail runs on the final WindowServer passed (C2 missed none; one C1-metronome
+run missed 2 of 600). On the Linux box one run passed, then one failed C2
+with an empty WindowServer report though it exited 0, one left no result, and
+one passed. **Those two aren't explained**; the kernel log, as far as an
+ordinary user sees it, shows nothing then. The box was out of swap and shared
+with other work, and the owner ruled that load tests there don't make sense.
+A later jail run also passed with no misses.
+
+- **What it is:** `SystemUIServer` (a new product of `otorongo-shell`) over
+  `MenuBarCore`. It exits if it can't be the bar. It claims
+  `com.otorongo.SystemUIServer` and serves nothing on it yet (S2.6; the watch
+  on a dead `bootstrapd` connection is S2.6's too). The smoke run starts it
+  under `loginwindow`, hides the application from the bar, and logs out
+  through the bar.
+- **Live,** over Currency Converter: S2.3's three untried behaviours work (an
+  arrow's popup with the button up, a press on the open title, and
+  press-drag-release).
+- **A bug found live, fixed:** between two of the bar's menus the keyboard
+  went back to the application, so keys typed then landed in it. The
+  WindowServer now decides after handling every request received, and
+  WaylandClient sends a popup's end together with what follows.
+- **Shell windows and the front** (**Proposed**): a shell client's window has
+  the keyboard but is never the front application; the one behind stays,
+  windowless or not. Hide Others leaves it alone.
+- **⌘-Tab** (**Proposed**): the bar brings the next listed application
+  forward until S3 (tested live). ⌥⌘-Esc does nothing until S3's Force Quit window.
+- **System menu:** the mark is the theme's placeholder (P4.0e). Only About
+  This Computer and Log Out are enabled. Its items and the Log Out wording
+  are from memory, **unverified**.
+- **Title geometry** is measured from `empty` and `full` (METRICS.md) and not
+  yet judged (S2.9). The bar has been seen only in drawing tests: no
+  screenshot has been compared.
+- **Seen, not changed:** AppKit calls a new window key as it orders it in,
+  then not, then key again when the WindowServer gives it the keyboard. A key
+  typed before that goes to the previous window.
+- **Test time:** the slowest live bar test took 0.89 s in five full jail runs
+  (up to 1.03 s before the two processes were started together), so there is
+  little headroom.
+- A shell app's `NSScreen` still reports the 1024×768 fallback, and
+  `LayerWindow` still publishes no menu address. The bar needs neither.
+
+**S2.6 done (2026-11-30),** on `phase4/s2-extras`. Every package's tests
+(621 in the jail) and the session smoke run pass on both hosts, as does
+library evolution (jail). The WindowServer didn't change.
+
+- **Protocol** (`OtoIPC.MenuExtraWire`): a helper sends its item whole (order,
+  title or pictures, MenuWire menu) on a connection it holds to the bar's
+  service; the bar sends back the chosen verb. The item goes with the
+  connection. Any process of the same user may add one (at most 16).
+- **Helpers:** `oto-menuextra-clock` and `-volume`, which `SystemUIServer`
+  starts from beside itself (`OTO_MENUBAR_EXTRAS` overrides). A dead one is
+  not restarted (S3, `lsd`).
+- **A dead name service** is no longer watched. It can end as a reset as well
+  as a close, which a test showed.
+- **Volume:** read through `/dev/mixer`'s OSS request, not libmixer. **Not run
+  against a real mixer:** the jail has none, so on FreeBSD it is compiled
+  only, and on Linux there is no item.
+- **Deviations:** the volume menu offers five steps where Jaguar has a slider
+  (an item's menu can't hold one). The pictures are at 1× only. The clock
+  menu's items are from memory, **unverified**, and only the date is real.
+- Position and spacing are measured from `empty` (S2.9 judges them).
+
+**S2.8 done (2026-11-30).** In the jail on `433d505`: every package's tests
+(632), the session smoke run, library evolution and the benches pass. On
+Linux every test passes (no benches there, by the owner's ruling).
+
+- **C6** (bench `otorongo-shell`): the real bar in a real session at 60 Hz
+  under C2's load, 14 opens of the system menu. Gated: every press gives a
+  sample, p99 (here the worst) at most 2 frames, and 2σ on the p99 in ms.
+  Two passing runs on committed code: p99 2 frames, 20.1 and 19.7 ms (median
+  10.6 and 11.8). **Shown to fail:** a 40 ms sleep in the bar gave 4 frames,
+  61 ms; with arming removed, no menu was timed.
+- **The watch** is armed on a bar popup's first commit with the press or key
+  the seat saw, once: a menu reached by pointing gives no sample (tested). The
+  alloc bench runs once with it armed: 0 allocations of our own.
+- **2σ** (`tools/bench/gate.sh`; the three choices in it are **Proposed**, as
+  put above): added beside P2.0a's limits; at least 8 earlier runs from
+  committed trees, spread at least 1 flip (or 5–10 % for times), one rerun.
+  **It gates nothing yet:** the jail has under 8 runs.
+- **What C6 found,** in the order found:
+  1. **The WindowServer sent replies and input only at the end of a frame.**
+     While it waited for the next frame it handled requests and queued the
+     answers, so each round trip could cost a frame. It now flushes after
+     every dispatch (a test without frames fails otherwise). This took the
+     first sample from 41 ms and the median to about 14 ms.
+  2. **On FreeBSD, Foundation's waiting run loop spins.** Measured with `ps`
+     on swift6 6.4.0, FreeBSD 15.1: a Foundation program with one repeating
+     timer in `run(mode:before:)` uses a whole processor; `truss` shows one
+     thread calling `ppoll` and `kevent` with zero timeouts. So every idle
+     AppKit app used a processor (the bar and Currency Converter measured so;
+     probably since Phase 3, **not checked** on older commits). Linux idles.
+     The spinning loop also took up to 30 ms (once 202) to run work another
+     thread handed it, which was the rest of C6's tail.
+  3. **libdispatch timers spin there too.** A C program shows that FreeBSD
+     measures `kqueue`'s `NOTE_ABSTIME` against the time of day: an
+     uptime-based deadline fires at once. The apps' `truss` showed an uptime
+     deadline armed that way. That libdispatch's is the call, and that this is
+     the whole cause for its timers, is **inferred**.
+- **Fixed in AppKit** (**Proposed**, an amendment to P3.1's run-loop
+  decision): on FreeBSD `NSApplication` waits in `poll(2)` on the Wayland
+  descriptor, at most 10 ms, and gives the run loop only non-blocking passes
+  (`RunLoopWait.swift`). Timers, main-queue blocks and main-actor tasks run
+  (spiked first, then tested). Linux is unchanged. `MenuClient`'s deadline no
+  longer uses `asyncAfter`. A live test fails if the idle bar spins.
+- **Left:** an application's own `DispatchQueue.asyncAfter` or timer source
+  still keeps a processor busy on FreeBSD until it fires, as does a test or
+  tool that waits in Foundation's loop. **The toolchain bugs are not reported
+  upstream** (that is the owner's to decide).
+- **Mistake worth keeping:** several probes reported "no CPU used" because
+  `Timer(timeInterval:repeats:block:)` fires at once on this Foundation, as
+  HANDOFF §6 already said. Only figures from `ps` were used above.
+
+**Cocoa compatibility (the Fable review, `reviews/2026-11-30-cocoa-compatibility.md`),
+2026-11-30.** Done, each declaration checked again on Apple's page: `NSWindow`'s
+`becomeKey()` family and `NSView.isMousePoint`; `NSMenu.index(of:) -> Int`;
+`NSWindow.backgroundColor: NSColor!` (unset reads as a grey stand-in and still
+draws pinstripe); settable `NSMenu.items`, `NSView.subviews` and
+`NSMenuItem.menu`; non-Apple names made SPI; a window closed but not released
+works again; `@MainActor` on the delegate protocols' methods, except
+`NSApplicationDelegate`'s. **Left of its "must change now":** raise and
+activate for a window already on screen; the activation API with an `active`
+event and `activate` request in `otorongo-application-v1`;
+`NSApplicationDelegate.main()` and that protocol's isolation; Hide Others and
+Show All from an app; the extras wire's click, about-to-open and length;
+MenuWire's item image and about-to-open with `NSMenu.delegate`.
+
+**S2.9 done (2026-11-30).** `oto-barshot` draws the real bar and
+`MenuTracker`, offscreen, with a reference's menus.
+
+- **Pass,** text in the substitute font masked: `menubar-live@empty`,
+  `menubar-title-live@full`, `menu-open-live@full`. Each record lists its
+  other masks. These are offscreen renders of the bar's own code, **not
+  captures of a running session**.
+- **Fitted to the references:** titles 9 px before and 11 after their text
+  (each title's ink starts within 2 px of `empty`); 12 px, not 24, between a
+  menu's longest title and its key column, which makes `full`'s menu 205 px.
+- **The `menubar` record** was re-examined: `empty` and `full` agree on screen
+  corners of 6 px, so the part was wrong at 4. It now passes both.
+- The 23 saved scenes that need no WindowServer pass.
+- **The system menu:** `refcheck/system-menu.md`, composed (§5 step 3). Step 1,
+  a second Jaguar source, **was not searched**.
+
+**S2 exit (2026-11-30):** met. In a real session on both hosts (the smoke
+run) `SystemUIServer` shows the front application's menus, a menu opens and
+its command acts, and the clock shows; C6 passes in the jail (on Linux no
+benches run, by the owner's ruling); the bar and an open menu pass their
+reference checks; the system menu has its §5 record. Final state: 632 tests
+in the jail, the slowest 0.87 s but for the idle-bar test, which one run took
+1.02 s before it was shortened (then at most 0.84 s in four); the smoke run
+on both; library evolution and the benches in the jail. **Open at exit:** the
+owner's system menu mark (P4.0e); every item marked **Proposed** above.
 
 **How the bar works.**
 

@@ -74,6 +74,7 @@ struct tc_client {
     uint32_t shell_focused;
     char shell_address[80];
     struct otorongo_menu_manager_v1 *menus;
+    int keyboard_enters;
     struct otorongo_application_v1 *application;
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
@@ -221,6 +222,7 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
 static void kb_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
     (void)k; (void)serial; (void)keys;
     ((struct tc_client *)data)->keyboard_focus = s;
+    ((struct tc_client *)data)->keyboard_enters++;
 }
 static void kb_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
     (void)k; (void)serial;
@@ -634,6 +636,8 @@ void tc_shell_activate_window(struct tc_client *c, uint32_t w) { if (c->shell) o
 void tc_shell_force_quit(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_force_quit(c->shell, app); }
 uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
 const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
+
+int tc_keyboard_enters(struct tc_client *c) { return c->keyboard_enters; }
 
 /* MARK: - otorongo_application_v1 */
 

@@ -27,7 +27,7 @@ tools/dev freebsd tools/dev test        # the same in the otorongo-ci jail on ab
 tools/dev check                         # SPDX headers
 tools/check-library-evolution.sh        # kits survive a library update (ABI check)
 tools/fetch-references.sh               # the 10.2 reference screenshots, into ~/.cache
-tools/dev bench                         # frame-time benchmarks (C1, C2, allocations), release builds
+tools/dev bench                         # frame-time benchmarks (C1, C2, allocations); on a quiet or dedicated host
 tools/gen-protocols.sh                  # regenerate Wayland protocol code from Protocols/
 ```
 
