@@ -17,8 +17,7 @@
 import WaylandClient
 
 /// The bar's geometry, measured from the 10.2 references `empty` and `full`
-/// (Themes/Aqua/METRICS.md, "Menu bar titles"); not yet judged against them
-/// (S2.9).
+/// (Themes/Aqua/METRICS.md, "Menu bar titles").
 package enum MenuBarMetrics {
     package static let height: CGFloat = 22
     /// The system menu's title, which holds its mark.
@@ -26,8 +25,10 @@ package enum MenuBarMetrics {
     package static let systemWidth: CGFloat = 34
     /// The mark itself, from the title's left and the bar's top.
     package static let markRect = CGRect(x: 9, y: 3, width: 15, height: 16)
-    /// Titles touch; each has this much either side of its text.
+    /// Titles touch; each has this much before its text, and a pixel more
+    /// after it.
     package static let titlePadding: CGFloat = 9
+    package static let titleTrailing: CGFloat = 11
     /// Menu extras, from the right: the room after the last, and either
     /// side of one's text or picture (`empty`: the clock and the volume).
     package static let extrasTrailing: CGFloat = 12
@@ -184,7 +185,8 @@ package final class MenuBar {
                                       height: MenuBarMetrics.height))]
         var x = MenuBarMetrics.systemX + MenuBarMetrics.systemWidth
         func add(_ text: String, _ menu: NSMenu, bold: Bool) {
-            let width = (Self.width(of: text, bold: bold) + 2 * MenuBarMetrics.titlePadding).rounded()
+            let width = (Self.width(of: text, bold: bold) + MenuBarMetrics.titlePadding
+                         + MenuBarMetrics.titleTrailing).rounded()
             out.append(Item(text: text, isSystem: false, isBold: bold, menu: menu,
                             frame: NSRect(x: x, y: 0, width: width, height: MenuBarMetrics.height)))
             x += width

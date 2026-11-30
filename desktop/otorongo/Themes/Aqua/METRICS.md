@@ -86,9 +86,10 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 | Figure | Value | Read at |
 |---|---|---|
 | Menu bar | 22 px: rows 0–19 the band pinstripe with white on rows 2, 6, 10, 14, 18 (row 0 `#e9e9e9`, row 1 white too), row 20 `#d4d4d4`, row 21 `#757575` | `empty` x=500, `full` x=900 |
-| Screen corners | black, about 4 px radius, top left and top right | `empty` x0–4, x1019–1023 |
+| Screen corners | black, about 4 px radius by eye (refitted below: 6) | `empty` x0–4, x1019–1023 |
 | Selected title | the blue pinstripe `#285cb7 #346cbe #3973c1 #336abd` (light on rows 2, 6, …), row 20 `#2557b4`, row 21 `#113383` | `full` "Address Book" x45–162 |
-| Menu bar titles | the system menu's box x11–45 around its mark (ink about x20–35); titles touch from x45, each its text with about 9 px either side ("Finder" box 45–110, "Address Book" 45–163); 14 pt, baseline about 16 px from the top. Measured for PHASE4 S2.5; not yet judged | `empty`, `full` rows 0–21 |
+| Screen corners (menu bar) | black outside a 6 px quarter circle at each top corner (4 px was recorded before; `empty` and `full` agree on 6) | `empty`, `full` x0–5, x1018–1023, y0–4 |
+| Menu bar titles | the system menu's box x11–45 around its mark (ink about x20–35); titles touch from x45, each its text with 9 px before it and 11 after ("Finder" box 45–110, "Address Book" 45–163); 14 pt, baseline 16 px from the top. Judged in PHASE4 S2.9: each title's ink starts within 2 px of `empty` with the substitute font | `empty`, `full` rows 0–21 |
 | Menu | x45–249 (205 wide for this menu), y22–198; square corners; no frame line | `full` |
 | Menu paper | the band pinstripe at about 95 % opacity, white on rel rows ≡ 0; tinted by what is under it (`#f4f6f9` over the blue desktop) | `full` x=240 y22–198 |
 | Items | 19 px; 4 px above the first and below the last; text cap top at item+3, baseline at item+13 | `full` ink rows of each item |
@@ -96,7 +97,7 @@ regenerate it with `tools/assemble-theme-docs.sh`.
 | Highlighted item | full width; `#346cbe` with `#3973c1` on rel rows 2, 6, 10, 14 and `#2c61b9` on rows 4, 8, 12, 16 | `full` y45–63 |
 | Submenu arrow | `#59595a` triangle, item rows 3–12, x from w−19 to a tip at w−10.5 | `full` x231–238, y80–89 |
 | Item text | 14 pt (cap height 10 px: cap top item+3, baseline item+13); ink from 22 px inside the menu's left edge | `full` x67 (menu x45), rows 30–38 and 64–70 |
-| Key equivalents | right-aligned, ink ending 12–14 px inside the menu's right edge | `full` "Hide" and "Quit" rows, x235–237 (menu right edge x249) |
+| Key equivalents | right-aligned, ink ending 12–14 px inside the menu's right edge; the column starts 12 px after the longest title, keyed or not (`full`: the menu is 205 px, as its contents make it) | `full` "Hide" and "Quit" rows, x235–237 (menu right edge x249) |
 | Menu shadow | to the right and below: `#999999` just under the menu, ramping out | `full` column 240 y199– |
 
 ### Menu extras

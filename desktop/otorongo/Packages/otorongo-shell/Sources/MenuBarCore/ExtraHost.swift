@@ -88,7 +88,7 @@ package final class ExtraHost {
     }
 
     /// Hear a helper on `fd`, which is now the host's.
-    func adopt(_ fd: Int32) {
+    package func adopt(_ fd: Int32) {
         guard connections.count < Self.limit else {
             close(fd)
             report?("too many menu extras")

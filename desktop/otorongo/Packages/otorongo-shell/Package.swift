@@ -48,6 +48,14 @@ let package = Package(
         .executableTarget(name: "oto-menuextra-volume", dependencies: [
             "MenuExtras", .product(name: "OtoPlatform", package: "otorongo-platform"),
         ]),
+        // The bar as a picture, for the reference check (S2.9).
+        .executableTarget(name: "oto-barshot", dependencies: [
+            "MenuBarCore", "MenuExtras", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "MenuExtrasTests", dependencies: [
             "MenuExtras", .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
