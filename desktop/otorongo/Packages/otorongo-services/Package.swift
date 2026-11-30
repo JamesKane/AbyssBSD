@@ -19,6 +19,10 @@ let package = Package(
         .package(path: "../otorongo-ipc"),
     ],
     targets: [
+        // The D-Bus wire format and nothing else (PHASE4 S6.1), for the
+        // `dbus-bridge` to come: a codec, never a bus (ADR-0005).
+        .target(name: "DBusWire"),
+        .testTarget(name: "DBusWireTests", dependencies: ["DBusWire"]),
         // What can be launched and how (PHASE4 S3): `lsd` is built on it.
         .target(name: "LaunchServicesCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
