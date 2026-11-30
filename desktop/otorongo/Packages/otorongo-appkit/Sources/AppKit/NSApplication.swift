@@ -110,6 +110,11 @@ open class NSApplication: NSResponder {
     public private(set) var keyWindow: NSWindow?
     public private(set) var mainWindow: NSWindow?
 
+    /// See `_waitInPoll`.
+    var _lastWaitWasReady = false
+    /// What a wait should wake for.
+    var _waitDescriptors: [Int32] { _backendStorage?._waitDescriptors ?? [] }
+
     private var queue: [NSEvent] = []
     private var drainScheduled = false
     private var nextWindowNumber = 1
@@ -198,12 +203,13 @@ open class NSApplication: NSResponder {
         // returning at once when nothing else is scheduled. Work arrives as
         // main-queue blocks (backends' DispatchSources) or zero-delay timers
         // (`_onNextLoopTurn`); either makes `run(mode:before:)` return, and
-        // `isRunning` is checked each time.
+        // `isRunning` is checked each time. Where AppKit does its own
+        // waiting (`RunLoopWait.swift`) it isn't needed.
         let keepAlive = Timer(timeInterval: 1e9, repeats: false) { _ in }
         RunLoop.current.add(keepAlive, forMode: .default)
         defer { keepAlive.invalidate() }
         while isRunning {
-            _ = RunLoop.current.run(mode: .default, before: .distantFuture)
+            _turnLoop(before: .distantFuture)
         }
     }
 
@@ -382,7 +388,7 @@ open class NSApplication: NSResponder {
         if let e = take() { return e }
         guard let until = expiration else { return nil }
         while Date() < until {
-            _ = RunLoop.current.run(mode: mode, before: until)
+            _turnLoop(mode: mode, before: until)
             if let e = take() { return e }
         }
         return nil

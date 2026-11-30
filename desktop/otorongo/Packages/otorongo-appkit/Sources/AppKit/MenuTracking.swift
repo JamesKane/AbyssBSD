@@ -440,7 +440,7 @@ public enum MenuTracking {
         var chosen: NSMenuItem?
         guard let t = begin(menu, in: window, anchor: anchor, checked: checked, done: { chosen = $0 }) else { return nil }
         while t.isOpen {
-            _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            NSApplication.shared._turnLoop(before: Date().addingTimeInterval(0.05))
         }
         return chosen
     }

@@ -107,6 +107,32 @@ import Foundation
         #expect(s.said("menubar: titles CurrencyConverter | Edit | Window", times: 2), "\(s.appLines)")
     }
 
+    /// An idle bar, and an idle application, sit still. (On FreeBSD
+    /// Foundation's own wait spins: RunLoopWait.swift.)
+    @Test func theIdleBarAndApplicationUseNextToNoProcessor() throws {
+        guard let (s, app) = try session() else { return }
+        func used(_ pid: Int32) -> Double {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/ps")
+            p.arguments = ["-o", "time=", "-p", "\(pid)"]
+            p.standardOutput = out
+            guard (try? p.run()) != nil else { return 0 }
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            // [[hh:]mm:]ss[.cc]
+            return text.split(separator: ":").reduce(0) {
+                $0 * 60 + (Double($1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
+            }
+        }
+        usleep(50_000)
+        let before = (used(s.appPID), used(app.processIdentifier))
+        usleep(300_000)
+        // Spinning is 0.3 each. (Linux's ps counts whole seconds: there this
+        // only catches a long spin.)
+        #expect(used(s.appPID) - before.0 < 0.15, "the bar is spinning")
+        #expect(used(app.processIdentifier) - before.1 < 0.15, "the application is spinning")
+    }
+
     /// The system menu, at the left end.
     private let systemTitle = "m 27 10"
 

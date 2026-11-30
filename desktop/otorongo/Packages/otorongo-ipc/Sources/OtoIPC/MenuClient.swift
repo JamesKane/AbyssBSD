@@ -235,7 +235,12 @@ extension MenuClient {
                 pending.finish(.failure(error))
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+        // A thread that sleeps, not `asyncAfter`: a pending libdispatch
+        // timer keeps a processor busy on FreeBSD (PHASE4 §11).
+        DispatchQueue.global().async {
+            var left = timespec(tv_sec: Int(timeout), tv_nsec: Int((timeout - Double(Int(timeout))) * 1_000_000_000))
+            var rest = timespec()
+            while nanosleep(&left, &rest) != 0, errno == EINTR { left = rest }
             pending.finish(.failure(.ipc(.system(SystemError("no reply from the application", errno: ETIMEDOUT)))))
         }
         return pending
