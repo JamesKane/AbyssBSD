@@ -269,6 +269,34 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         #expect(now() - start < 0.35, "it ended after \(now() - start) s")
     }
 
+    /// Many calls waiting on a silent application hold nothing up: a call to
+    /// one that answers is answered at once.
+    @Test func callsToASilentApplicationDoNotDelayOthers() throws {
+        var silent: [(PendingReply<Int>, Int32)] = []
+        defer { for (_, peer) in silent { close(peer) } }
+        for _ in 0..<80 {
+            let (mine, theirs) = try IPC.socketPair()
+            silent.append((try MenuClient.begin(MenuClient.request("describe"), timeout: 0.4,
+                                                connect: { () throws(MenuWireError) in OwnedFD(mine) },
+                                                decode: { (_) throws(MenuWireError) in 0 }), theirs))
+        }
+        let app = BigApp(4)
+        let service = MenuService(unregistered: app)
+        let (mine, theirs) = try IPC.socketPair()
+        let start = now()
+        let pending = try MenuClient.begin(MenuClient.request("describe"), timeout: 0.4,
+                                           connect: { () throws(MenuWireError) in OwnedFD(mine) },
+                                           decode: { (m) throws(MenuWireError) in try MenuWire.decodeDescribe(m).model })
+        #expect(readableNow(theirs, ms: 200), "the request wasn't even sent")
+        service.serve(theirs)
+        #expect(readableNow(pending.fd, ms: 200))
+        #expect(now() - start < 0.2, "it took \(now() - start) s")
+        #expect(try pending.result()?.get() == app.menuModel)
+        // And every silent one still ends in time.
+        for (call, _) in silent { #expect(readableNow(call.fd, ms: 600)) }
+        #expect(now() - start < 0.7)
+    }
+
     @Test func anAnswerArrivesThroughTheDescriptor() throws {
         let app = BigApp(1000)
         let service = MenuService(unregistered: app)

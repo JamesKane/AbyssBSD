@@ -12,7 +12,6 @@
 // loop as an application folds in `MenuService.fd`.
 
 @_spi(Otorongo) import OtoPlatform
-import Dispatch
 import Synchronization
 
 #if canImport(Glibc)
@@ -221,7 +220,10 @@ extension MenuClient {
         finish: @escaping @Sendable (Msg, Int32) throws(MenuWireError) -> Value)
         throws(MenuWireError) -> PendingReply<Value> {
         let pending = try PendingReply<Value>()
-        DispatchQueue.global().async {
+        // Threads of their own for both: each may sit for the whole timeout,
+        // and enough of those on libdispatch's shared workers left a call to
+        // an application that answers unsent.
+        let began = detachThread {
             do throws(MenuWireError) {
                 let s = try connect()
                 Bootstrap.applyTimeouts(s.raw, seconds: timeout)
@@ -237,12 +239,42 @@ extension MenuClient {
         }
         // A thread that sleeps, not `asyncAfter`: a pending libdispatch
         // timer keeps a processor busy on FreeBSD (PHASE4 §11).
-        DispatchQueue.global().async {
+        let bounded = detachThread {
             var left = timespec(tv_sec: Int(timeout), tv_nsec: Int((timeout - Double(Int(timeout))) * 1_000_000_000))
             var rest = timespec()
             while nanosleep(&left, &rest) != 0, errno == EINTR { left = rest }
             pending.finish(.failure(.ipc(.system(SystemError("no reply from the application", errno: ETIMEDOUT)))))
         }
+        guard began, bounded else {
+            throw .ipc(.system(SystemError("no thread for the call", errno: EAGAIN)))
+        }
         return pending
     }
+}
+
+/// Run `body` on a new thread that nothing joins. False when none could be
+/// made.
+private func detachThread(_ body: @escaping @Sendable () -> Void) -> Bool {
+    final class Work {
+        let body: @Sendable () -> Void
+        init(_ body: @escaping @Sendable () -> Void) { self.body = body }
+    }
+    let context = Unmanaged.passRetained(Work(body)).toOpaque()
+    #if os(FreeBSD)
+    var thread: pthread_t?
+    let made = pthread_create(&thread, nil, { context in
+        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+        return nil
+    }, context)
+    if made == 0, let thread { _ = pthread_detach(thread) }
+    #else
+    var thread = pthread_t()
+    let made = pthread_create(&thread, nil, { context in
+        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+        return nil
+    }, context)
+    if made == 0 { _ = pthread_detach(thread) }
+    #endif
+    if made != 0 { Unmanaged<Work>.fromOpaque(context).release() }
+    return made == 0
 }
