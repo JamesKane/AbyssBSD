@@ -38,8 +38,10 @@ pushing.
 and S2.4 are done and merged, and the drag-and-release bug is fixed. S2.7
 (Hide) is done on branch `phase4/s2-hide`; merge it to fix `main`'s
 regression.
-**Next:** S2.3 (done by the lead, in order, with no forks), then S2.5, S2.6,
-S2.8 and S2.9. The shell protocol stays at version 1 in S2.
+S2.3 (the shell client and the bar's logic) is done on `phase4/s2-client`,
+which is built on `phase4/s2-hide`. **Next:** S2.5 (read S2.3's notes in
+PHASE4 §11 first: what is untried under Wayland, and ⌘-Tab), then S2.6, S2.8
+and S2.9. The shell protocol stays at version 1 in S2.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and

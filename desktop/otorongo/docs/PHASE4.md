@@ -520,6 +520,45 @@ within their gates; two reruns missed none.
 - `unhide(_:)` doesn't bring forward an application with no window on
   screen: the server focuses a window.
 
+**S2.3 done (2026-11-30).** Every package's tests and the session smoke run
+pass on both hosts, as does library evolution (jail). The benches weren't run:
+the WindowServer is unchanged since S2.7.
+
+- **The shell client** (`WaylandClient.ShellClient`) speaks version 1. A
+  caller asks for it (`Display.bindShell()`), because the WindowServer leaves
+  ⌘-Tab and Force Quit to any client that has bound the protocol. Tested live.
+- **Generic menu pieces** (AppKit, SPI): an arrow with nowhere to go in a
+  menu is handed on (`onSideways`), an open menu can be told its items changed
+  (`itemsChanged()`), and a mixed item shows a dash. No reference shows one
+  (`menu.mixed` in `refcheck/parts-chrome.md`).
+- **`MenuBarCore`** (a new target of `otorongo-shell`, which now depends on
+  AppKit): the mirror, one application's menus (`AppMenus`) and the title
+  tracker (`MenuBarTracker`). The mirror lives here, not beside `MenuExport`,
+  so that AppKit's interface doesn't name `OtoIPC`'s types.
+- **Changes** update a menu in place while its rows are the same. A menu whose
+  rows change is a new object, and if it was open it closes. Other menus,
+  open or not, are left alone.
+- **Not yet seen under Wayland:** the title tracker is tested offscreen only.
+  S2.5 must try, live: a second popup opened by an arrow key after the button
+  is up; a press on the open menu's own title while its popup has the grab;
+  and press-drag-release with the tracker in place of the test strip.
+- **Unverified against Jaguar:** the arrows going round the ends, a menu
+  opened by one having nothing highlighted, a press on the open title closing
+  it, and → on a plain row of a submenu doing nothing (it may go to the next
+  title).
+- **Silent failures:** a refused or failed choice does nothing, with no beep.
+  After a failed description the bar asks again only when a menu opens with
+  none known, or on the next change. A subscription that fails means changes
+  go unheard until another application comes to the front.
+- **A dead application's subscription** is cancelled when it ends. On Linux,
+  libdispatch reported the ended connection once even when it stayed watched,
+  so the test asks for the cancel rather than counting wake-ups.
+- **S2.5 must handle ⌘-Tab.** Once the bar binds the shell protocol, the
+  WindowServer stops cycling applications itself and sends
+  `switch_applications`. The switcher is S3's. **Proposed:** until then the
+  bar activates the next application in `list` (front to back) itself;
+  otherwise ⌘-Tab does nothing in a session with a bar.
+
 **How the bar works.**
 
 - *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar
