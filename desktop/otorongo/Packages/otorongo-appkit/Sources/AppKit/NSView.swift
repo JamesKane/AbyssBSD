@@ -168,7 +168,7 @@ open class NSView: NSResponder {
     /// Whether `point` (this view's coordinates) is in `rect`, counting the
     /// edge Cocoa counts (the top edge in a flipped view, the bottom one
     /// otherwise).
-    open func mouse(_ point: NSPoint, in rect: NSRect) -> Bool {
+    open func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
         guard point.x >= rect.minX, point.x < rect.maxX else { return false }
         return isFlipped ? (point.y >= rect.minY && point.y < rect.maxY) : (point.y > rect.minY && point.y <= rect.maxY)
     }
@@ -178,7 +178,7 @@ open class NSView: NSResponder {
     open func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden else { return nil }
         let local = point.applying(toSuperview().inverted())
-        guard mouse(local, in: bounds) else { return nil }
+        guard isMousePoint(local, in: bounds) else { return nil }
         for v in subviews.reversed() {
             if let hit = v.hitTest(local) { return hit }
         }

@@ -283,13 +283,13 @@ open class NSButton: NSControl {
 
     open override func mouseDragged(with event: NSEvent) {
         guard tracking else { return }
-        highlight(mouse(convert(event.locationInWindow, from: nil), in: bounds))
+        highlight(isMousePoint(convert(event.locationInWindow, from: nil), in: bounds))
     }
 
     open override func mouseUp(with event: NSEvent) {
         guard tracking else { return }
         tracking = false
-        let inside = mouse(convert(event.locationInWindow, from: nil), in: bounds)
+        let inside = isMousePoint(convert(event.locationInWindow, from: nil), in: bounds)
         highlight(false)
         if inside { click() }
     }

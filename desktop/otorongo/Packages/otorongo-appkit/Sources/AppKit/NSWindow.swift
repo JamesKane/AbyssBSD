@@ -228,8 +228,8 @@ open class NSWindow: NSResponder {
         guard _isOrderedIn else { return }
         _isOrderedIn = false
         backend?.orderOut()
-        if isKeyWindow { resignKeyWindow() }
-        if isMainWindow { resignMainWindow() }
+        if isKeyWindow { resignKey() }
+        if isMainWindow { resignMain() }
     }
 
     /// A window with a title bar or a grow box can be key (Cocoa's rule).
@@ -238,39 +238,39 @@ open class NSWindow: NSResponder {
 
     open func makeKey() {
         guard canBecomeKey, !isKeyWindow else { return }
-        NSApplication.shared.keyWindow?.resignKeyWindow()
+        NSApplication.shared.keyWindow?.resignKey()
         NSApplication.shared._setKey(self)
-        becomeKeyWindow()
+        becomeKey()
     }
 
     open func makeMain() {
         guard canBecomeMain, !isMainWindow else { return }
-        NSApplication.shared.mainWindow?.resignMainWindow()
+        NSApplication.shared.mainWindow?.resignMain()
         NSApplication.shared._setMain(self)
-        becomeMainWindow()
+        becomeMain()
     }
 
-    open func becomeKeyWindow() {
+    open func becomeKey() {
         isKeyWindow = true
         if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
         _frameChanged()
         post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
     }
 
-    open func resignKeyWindow() {
+    open func resignKey() {
         isKeyWindow = false
         if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
         _frameChanged()
         post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
     }
 
-    open func becomeMainWindow() {
+    open func becomeMain() {
         isMainWindow = true
         _frameChanged()
         post(Self.didBecomeMainNotification) { $0.windowDidBecomeMain($1) }
     }
 
-    open func resignMainWindow() {
+    open func resignMain() {
         isMainWindow = false
         if NSApplication.shared.mainWindow === self { NSApplication.shared._setMain(nil) }
         _frameChanged()
@@ -351,7 +351,7 @@ open class NSWindow: NSResponder {
 
     /// The system activated or deactivated the window.
     @_spi(Otorongo) public func _backendActivated(_ active: Bool) {
-        if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKeyWindow() }
+        if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKey() }
     }
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
