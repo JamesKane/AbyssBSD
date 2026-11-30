@@ -9,11 +9,10 @@ Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. S1 and the first part of S2 are on `main`: the owner had S2.0–S2.2 and
-S2.4 merged mid-stage (`f48ff8e`, 2026-11-30), and `origin/main` is there too
-(pushed that day, not by an agent). **`f48ff8e` has a regression**: ⌘H leaves the
-hidden application in front with no window. S2.7 fixes it on the local branch
-`phase4/s2-hide`, which is not merged yet.
+done**. S1 and S2 as far as S2.4, S2.7 and S2.3 are on local `main`: the owner
+had S2 merged twice mid-stage (`f48ff8e`, then `b460b45`, 2026-11-30).
+`b460b45` is **not pushed**. `origin/main` is at `f48ff8e` (pushed that day,
+not by an agent), which **has the ⌘H regression** that `b460b45` fixes.
 On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
@@ -34,14 +33,10 @@ pushing.
 
 ## 3. Next: Phase 4 stage S2, the menu bar
 
-**In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2
-and S2.4 are done and merged, and the drag-and-release bug is fixed. S2.7
-(Hide) is done on branch `phase4/s2-hide`; merge it to fix `main`'s
-regression.
-S2.3 (the shell client and the bar's logic) is done on `phase4/s2-client`,
-which is built on `phase4/s2-hide`. **Next:** S2.5 (read S2.3's notes in
-PHASE4 §11 first: what is untried under Wayland, and ⌘-Tab), then S2.6, S2.8
-and S2.9. The shell protocol stays at version 1 in S2.
+**In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0–S2.4 and
+S2.7 are done and merged. **Now: S2.5** (SystemUIServer), on branch
+`phase4/s2-systemuiserver`. Then S2.6, S2.8 and S2.9. The shell protocol
+stays at version 1 in S2.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and
