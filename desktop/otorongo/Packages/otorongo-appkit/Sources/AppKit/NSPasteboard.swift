@@ -32,12 +32,22 @@ import Foundation
 /// process. Called with no lock held, from any thread.
 @_spi(Otorongo)
 public protocol PasteboardSystem: AnyObject, Sendable {
+    /// This process is about to replace the contents. The system's count of
+    /// the new ones, where it keeps one.
+    func claim() -> Int?
     /// This process's pasteboard now holds `types`; `data` gives what another
     /// program asks for. No types: it holds nothing.
     func publish(types: [String], data: @escaping @Sendable (String) -> Data?)
     /// What another program's selection gives for `type`, as it comes (a URL
     /// type as a `text/uri-list`): nil when it doesn't.
     func read(type: String) -> Data?
+    /// The program is quitting: what the system is to keep, give it now.
+    func handOver()
+}
+
+extension PasteboardSystem {
+    public func claim() -> Int? { nil }
+    public func handOver() {}
 }
 
 private let pasteboardLock = NSLock()
@@ -184,7 +194,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     /// Empty it, and take it from whoever held it.
     @discardableResult
     public func clearContents() -> Int {
-        let count = replace(owner: nil, items: [])
+        let count = replace(owner: nil, items: [], count: claim())
         publish()
         return count
     }
@@ -196,7 +206,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
         let item = NSPasteboardItem()
         let owner = newOwner as AnyObject?
         for type in newTypes { item.promise(type, from: owner) }
-        let count = replace(owner: owner, items: [item])
+        let count = replace(owner: owner, items: [item], count: claim())
         publish()
         return count
     }
@@ -281,24 +291,30 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
         return item
     }
 
-    /// New contents, and those who gave the old ones told.
-    private func replace(owner: AnyObject?, items: [NSPasteboardItem], foreign: [String]? = nil) -> Int {
+    private func claim() -> Int? { locked({ board.system })?.claim() }
+
+    /// New contents, and those who gave the old ones told (by `told`, which
+    /// is where their code runs). The system's count is theirs, where it has
+    /// one.
+    private func replace(owner: AnyObject?, items: [NSPasteboardItem], foreign: [String]? = nil,
+                         count newCount: Int? = nil, told run: (@escaping () -> Void) -> Void = { $0() }) -> Int {
         for item in items { locked { item.boardName = name } }
         let (old, oldOwner, count): ([NSPasteboardItem], AnyObject?, Int) = locked {
             let old = (board.items, board.owner)
             board.items = items
             board.owner = owner
             board.foreign = foreign
-            board.changeCount += 1
+            board.changeCount = newCount ?? board.changeCount + 1
             return (old.0, old.1, board.changeCount)
         }
-        if let oldOwner = oldOwner as? any NSPasteboardTypeOwner, oldOwner !== owner {
-            oldOwner.pasteboardChangedOwner(self)
-        }
-        var told: [AnyObject] = []
-        for provider in old.flatMap(\.providers) where !told.contains(where: { $0 === provider }) {
-            told.append(provider)
-            (provider as? any NSPasteboardItemDataProvider)?.pasteboardFinishedWithDataProvider(self)
+        let same = oldOwner === owner
+        run { [self] in
+            if !same, let oldOwner = oldOwner as? any NSPasteboardTypeOwner { oldOwner.pasteboardChangedOwner(self) }
+            var told: [AnyObject] = []
+            for provider in old.flatMap(\.providers) where !told.contains(where: { $0 === provider }) {
+                told.append(provider)
+                (provider as? any NSPasteboardItemDataProvider)?.pasteboardFinishedWithDataProvider(self)
+            }
         }
         return count
     }
@@ -463,6 +479,23 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     public func _systemChanged(types: [String]) {
         if types.isEmpty, locked({ board.foreign == nil }) { return }
         _ = replace(owner: nil, items: [], foreign: types.isEmpty ? nil : types)
+    }
+
+    /// The system, which counts the changes, says another has the
+    /// pasteboard. The same count again is the same contents with fewer
+    /// types, their owner having gone. `told` runs what is to run of the
+    /// program's own.
+    @_spi(Otorongo)
+    public func _systemReplaced(types: [String], count: Int, told: (@escaping () -> Void) -> Void) {
+        let stale: Bool = locked { count < board.changeCount || (count == board.changeCount && board.foreign == nil) }
+        if stale { return }
+        _ = replace(owner: nil, items: [], foreign: types, count: count, told: told)
+    }
+
+    /// The program is quitting: have the system take what it is to keep.
+    @_spi(Otorongo)
+    public func _handOver() {
+        locked({ board.system })?.handOver()
     }
 
     private func publish() {
