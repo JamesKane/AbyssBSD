@@ -477,6 +477,14 @@ void tc_window_request_decoration(struct tc_window *w, enum tc_decoration decora
                                          : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 }
 
+void tc_window_set_input_region(struct tc_window *w, int x, int y, int width, int height) {
+    struct wl_region *region = wl_compositor_create_region(w->c->compositor);
+    wl_region_add(region, x, y, width, height);
+    wl_surface_set_input_region(w->surface, region);
+    wl_region_destroy(region);
+    wl_surface_commit(w->surface);
+}
+
 void tc_window_destroy(struct tc_window *w) {
     if (!w) return;
     if (w->frame) wl_callback_destroy(w->frame);

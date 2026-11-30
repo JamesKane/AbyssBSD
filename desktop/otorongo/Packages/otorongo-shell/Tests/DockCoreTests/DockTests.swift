@@ -197,6 +197,33 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
     }
 
+    @Test func theNameOfTheTilePointedAtShowsAboveTheShelf() {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 105), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 105))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let dock = Dock(window: window, view: view, services: FakeServices(), shell: FakeShell(), displayWidth: 1024)
+        window.orderFront(nil)
+        dock.running([])
+        #expect(window.frame.height == dock.layout.height + DockView.labelRoom)
+        #expect(window._layerInputRect == NSRect(x: 0, y: 0, width: dock.layout.width, height: dock.layout.height))
+        mouse(.mouseMoved, 0, of: dock, in: window)
+        #expect(view.pointed == 0 && view.labelled == 0)
+        window.sendEvent(NSEvent.mouseEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 0, pressure: 0)!)
+        #expect(view.labelled == nil)
+        // Centred over its tile, and kept on the surface.
+        let tile = CGRect(x: 5, y: 6, width: 64, height: 64)
+        let name = DockView.labelRect(width: 30, over: tile, within: 500, shelfHeight: 75)
+        #expect(name.midX == tile.midX && name.minY == 79 && name.width == 46)
+        #expect(DockView.labelRect(width: 200, over: tile, within: 500, shelfHeight: 75).minX == 0)
+        #expect(DockView.labelRect(width: 900, over: tile, within: 500, shelfHeight: 75).width == 500)
+    }
+
     @Test func aClickOnAMinimisedWindowsTileRestoresIt() {
         let app = NSApplication.shared
         app._backend = OffscreenBackendProvider()

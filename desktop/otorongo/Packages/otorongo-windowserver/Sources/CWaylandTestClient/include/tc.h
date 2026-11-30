@@ -42,6 +42,8 @@ struct tc_window *tc_popup_create_sliding(struct tc_window *parent, int32_t x, i
  * outside it); commits. */
 void tc_window_set_geometry(struct tc_window *w, int32_t x, int32_t y, int32_t width, int32_t height);
 void tc_window_destroy(struct tc_window *w);
+/* Only this rectangle of the surface takes the pointer. */
+void tc_window_set_input_region(struct tc_window *w, int x, int y, int width, int height);
 void tc_window_set_title(struct tc_window *w, const char *title);
 /* A desynchronised subsurface of `parent` at (x, y), filled with `argb`;
  * NULL if the server offers no wl_subcompositor. */

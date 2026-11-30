@@ -54,6 +54,9 @@ package final class Dock {
         self.shell = shell
         self.displayWidth = displayWidth
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        window.acceptsMouseMovedEvents = true
+        _ = window.makeFirstResponder(view)
+        window._onPointerExit = { [weak view] in view?.pointerLeft() }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
@@ -174,7 +177,10 @@ package final class Dock {
         view.tiles = tiles
         view.layout = layout
         mark()
-        let size = NSSize(width: layout.width, height: layout.height)
+        // Taller than the shelf by the labels' room, which lets the pointer
+        // through.
+        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
         let line = "tiles " + tiles.map { tile in
             if case .minimized = tile.kind { return "[\(tile.name)]" }

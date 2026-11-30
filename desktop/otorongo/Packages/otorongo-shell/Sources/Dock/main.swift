@@ -43,11 +43,12 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     let registration: Bootstrap.Registration
     do { registration = try Bootstrap.checkIn(serviceName) } catch { fail("check in \(serviceName): \(error)") }
 
-    let height = DockLayout.shelfHeight
+    // The exclusive zone is the shelf's; the surface has room above it too.
+    let height = DockLayout.shelfHeight + DockView.labelRoom
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: height), styleMask: [],
                           backing: .buffered, defer: false)
     window.backgroundColor = .clear
-    window._layerPlacement = LayerPlacement(level: .top, edges: [.bottom], exclusiveZone: Int32(height),
+    window._layerPlacement = LayerPlacement(level: .top, edges: [.bottom], exclusiveZone: Int32(DockLayout.shelfHeight),
                                             keyboard: .never, name: "dock")
     let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: height))
     view.autoresizingMask = [.width, .height]

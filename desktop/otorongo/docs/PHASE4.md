@@ -1000,7 +1000,12 @@ run does the native half. 694 tests pass on both hosts.
   application's icon (D5: no thumbnails until Phase 6), which a click
   restores. In the smoke run the converter's window goes down, back and down
   again. 719 tests pass on both hosts.
-- **Not done, so S3.6 isn't:** no magnification, labels, launch bounce,
+- **Labels** (composed, [refcheck/dock-label.md](../refcheck/dock-label.md)):
+  the name of the tile under the pointer, or the one ⌘-Tab has come to, over
+  it. The surface is 30 points taller than the shelf, with an input region of
+  the shelf alone; a WindowServer test has a click above the region reach the
+  window below. 721 tests pass on both hosts.
+- **Not done, so S3.6 isn't:** no magnification, launch bounce,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
 
