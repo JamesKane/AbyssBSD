@@ -33,7 +33,7 @@ owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
 Proposed up to the owner's first ruling that day are accepted, to be reworked
 later if need be.
 
-## 3. Next: Phase 4 stage S3, the Dock and launching
+## 3. Next: Phase 4 stages S4 and S5
 
 S1–S3 are on local `main` (not pushed), with the follow-up from
 `phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
