@@ -372,6 +372,24 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(system.requestsOfOthers.suffix(2) == ["hide others", "unhide all"])
     }
 
+    /// Reopening asks the delegate, says whether a window is on screen, and
+    /// unless told no brings one back and comes forward.
+    @Test func reopeningAsksTheDelegate() throws {
+        let system = freshApp()
+        let reopen = ReopenEars()
+        NSApp.delegate = reopen
+        defer { NSApp.delegate = nil }
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        let backend = try #require(system.backends.last)
+        NSApp._reopen()
+        #expect(reopen.visible == [true] && backend.activations == 1)
+        w.orderOut(nil)
+        reopen.answer = false
+        NSApp._reopen()
+        #expect(reopen.visible == [true, false] && backend.activations == 1)
+    }
+
     @Test func activateAsksForAWindowForward() throws {
         let system = freshApp()
         let w = window()
@@ -390,5 +408,14 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
     func applicationDidBecomeActive(_ notification: Notification) { hear("did become") }
     func applicationWillResignActive(_ notification: Notification) { hear("will resign") }
     func applicationDidResignActive(_ notification: Notification) { hear("did resign") }
+}
+
+@MainActor private final class ReopenEars: NSObject, NSApplicationDelegate {
+    var visible: [Bool] = []
+    var answer = true
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        visible.append(flag)
+        return answer
+    }
 }
 

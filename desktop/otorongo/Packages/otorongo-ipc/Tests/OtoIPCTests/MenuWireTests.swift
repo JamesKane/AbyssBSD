@@ -7,6 +7,7 @@
 // through Bootstrap, pack() throws, and a stalled subscriber is tested.
 // XCTest, because these set OTO_RUNTIME_DIR, which is the whole process's.
 
+import Testing
 import XCTest
 @_spi(Otorongo) @testable import OtoIPC
 @_spi(Otorongo) import OtoPlatform
@@ -322,3 +323,35 @@ final class MenuWireTests: XCTestCase {
         return rmdir(path) == 0
     }
 }
+
+/// The requests that are of the application, not of its menus.
+@Suite struct ApplicationRequestWireTests {
+    private final class Quitter: MenuProvider {
+        var asked: [String] = []
+        var menuModel: MenuBarModel { MenuBarModel(appName: "Q", menus: []) }
+        func menuValidate(_ command: Command) -> Enablement { .enabled }
+        func menuPerform(_ command: Command, arguments: [String: String]) -> CommandResult { .ok(nil) }
+        func applicationQuit() -> CommandResult { asked.append("quit"); return .ok(nil) }
+    }
+
+    @Test func quitAndReopenReachTheApplicationAndNotItsMenus() throws {
+        let app = Quitter()
+        let service = MenuService(unregistered: app)
+        func ask(_ method: String) throws -> CommandResult {
+            try MenuWire.decodeResult(service.handle(MenuClient.request(method)))
+        }
+        #expect(try ask("quit") == .ok(nil))
+        // One that doesn't take a request says so.
+        #expect(try ask("reopen") == .refused("this application takes no reopen request"))
+        #expect(app.asked == ["quit"])
+    }
+
+    /// An application with no menus still describes itself.
+    @Test func anApplicationWithNoMenusDescribesItself() throws {
+        let app = Quitter()
+        let service = MenuService(unregistered: app)
+        let said = try MenuWire.decodeDescribe(service.handle(MenuClient.request("describe")))
+        #expect(said.model.appName == "Q" && said.model.menus.isEmpty)
+    }
+}
+

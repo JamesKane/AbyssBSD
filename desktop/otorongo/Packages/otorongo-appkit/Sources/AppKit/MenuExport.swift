@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The main menu published over MenuWire (PHASE3 P3.6, SERVICES-IPC-BUNDLES
-// §4): the menu bar (SystemUIServer, Phase 4) and scripts (`otomenu`) ask
+// The application's service over MenuWire (PHASE3 P3.6, SERVICES-IPC-BUNDLES
+// §4), which every launched application has, with a main menu or without: it
+// takes quit and reopen, and publishes the main menu: the menu bar (SystemUIServer, Phase 4) and scripts (`otomenu`) ask
 // the application itself what its menus are, whether each item can be
 // chosen now, and to choose one, over a MenuWire service named
 // `menus.<bundle id>.<pid>`, checked in with `bootstrapd` (or listening in
@@ -39,7 +40,7 @@ final class MenuExport: MenuProvider {
     /// The name the menus are published under, once they are.
     var address: String? { service?.name }
 
-    /// Publish (the first time a main menu is set). Nil if no service could
+    /// Publish (when a main menu is first set, or at the end of launching). Nil if no service could
     /// be made; the menus then work through key equivalents only.
     func publish() {
         guard service == nil else { return }
@@ -146,6 +147,21 @@ final class MenuExport: MenuProvider {
             }
             return app.sendAction(action, to: item.target, from: item) ? .ok(nil)
                 : .refused("nothing handles \(action)")
+        }
+    }
+
+    nonisolated func applicationQuit() -> CommandResult {
+        MainActor.assumeIsolated {
+            // Answered first: quitting ends the process.
+            _onNextLoopTurn { [app] in app.terminate(nil) }
+            return .ok(nil)
+        }
+    }
+
+    nonisolated func applicationReopen() -> CommandResult {
+        MainActor.assumeIsolated {
+            _onNextLoopTurn { [app] in app._reopen() }
+            return .ok(nil)
         }
     }
 

@@ -854,9 +854,14 @@ pass (637 in the jail) and the smoke run in the jail.
   That showed a leak: `NSResponder.nextResponder` held its target, so a window
   and its content view, and each view and its superview, kept each other for
   ever. It is `weak` now (`unowned(unsafe)` on the Mac).
-- **Left:** the application service without a main menu; MenuWire's item image
-  and about-to-open (`NSMenu.delegate`); the extras wire's click,
-  about-to-open and length.
+- **The application service** starts at the end of launching, with a main
+  menu or without one. So, as on the Mac, a launched AppKit application with
+  no window stays in front. MenuWire adds `quit` and `reopen`
+  (`applicationShouldHandleReopen(_:hasVisibleWindows:)`); nothing sends them
+  until the Dock does. Open-files and the Dock menu come with S3.6. 679 tests
+  pass on both hosts, with the smoke run.
+- **Left:** MenuWire's item image and about-to-open (`NSMenu.delegate`); the
+  extras wire's click, about-to-open and length.
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

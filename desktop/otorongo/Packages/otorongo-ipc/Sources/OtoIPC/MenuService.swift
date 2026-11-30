@@ -38,6 +38,17 @@ public protocol MenuProvider: AnyObject {
     /// Run it. Only ever called for an enabled command whose arguments passed
     /// `MenuService.check`.
     func menuPerform(_ command: Command, arguments: [String: String]) -> CommandResult
+    /// Asked of the application, not of its menus: to quit, as its Quit
+    /// does (it may ask the person, or refuse), and to reopen, as a click on
+    /// its Dock tile does. `.ok` says the request was taken, not that it is
+    /// done.
+    func applicationQuit() -> CommandResult
+    func applicationReopen() -> CommandResult
+}
+
+extension MenuProvider {
+    public func applicationQuit() -> CommandResult { .refused("this application takes no quit request") }
+    public func applicationReopen() -> CommandResult { .refused("this application takes no reopen request") }
 }
 
 @_spi(Otorongo)
@@ -180,6 +191,11 @@ public final class MenuService {
     /// One request → one reply. Internal so a test can drive it with no socket.
     func handle(_ request: Msg) -> Msg {
         guard let p = provider else { return MenuWire.errorReply("the application has gone") }
+        switch request.string("method") {
+        case "quit": return MenuWire.resultReply(p.applicationQuit())
+        case "reopen": return MenuWire.resultReply(p.applicationReopen())
+        default: break
+        }
         let model = p.menuModel
         do throws(IPCError) {
             switch request.string("method") {

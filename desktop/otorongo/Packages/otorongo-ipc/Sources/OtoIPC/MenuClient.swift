@@ -67,6 +67,16 @@ public enum MenuClient {
         return try MenuWire.decodeResult(call(service, m))
     }
 
+    /// Ask the application to quit (`MenuProvider.applicationQuit`).
+    public static func quit(_ service: String) throws(MenuWireError) -> CommandResult {
+        try MenuWire.decodeResult(call(service, request("quit")))
+    }
+
+    /// Tell the application it was opened again.
+    public static func reopen(_ service: String) throws(MenuWireError) -> CommandResult {
+        try MenuWire.decodeResult(call(service, request("reopen")))
+    }
+
     /// Ask to be told when `service`'s vocabulary changes. Returns the held
     /// connection: it becomes readable with a `changed` message each time,
     /// and with EOF when the application goes. The caller owns it.

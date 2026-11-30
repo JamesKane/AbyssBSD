@@ -26,6 +26,7 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationDidBecomeActive(_ notification: Notification)
     func applicationWillResignActive(_ notification: Notification)
     func applicationDidResignActive(_ notification: Notification)
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
 }
 
 extension NSApplicationDelegate {
@@ -42,6 +43,7 @@ extension NSApplicationDelegate {
     public func applicationDidBecomeActive(_ notification: Notification) {}
     public func applicationWillResignActive(_ notification: Notification) {}
     public func applicationDidResignActive(_ notification: Notification) {}
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -97,17 +99,30 @@ open class NSApplication: NSResponder {
     /// (MenuExport.swift), and searched for key equivalents.
     open var mainMenu: NSMenu? {
         didSet {
-            if mainMenu != nil {
-                if _menuExport == nil { _menuExport = MenuExport(app: self) }
-                _menuExport?.publish()
-                let address = _menuExport?.address ?? ""
-                for w in windows { w._backend?.setMenuAddress(address) }
-            }
+            if mainMenu != nil { _publishService() }
             _menuExport?.menusChanged()
         }
     }
 
     var _menuExport: MenuExport?
+
+    /// Offer the application's service, once, and tell the system where.
+    func _publishService() {
+        if _menuExport == nil { _menuExport = MenuExport(app: self) }
+        _menuExport?.publish()
+        let address = _menuExport?.address ?? ""
+        for w in windows { w._backend?.setMenuAddress(address) }
+    }
+
+    /// The app was opened again (a click on its Dock tile). Unless the
+    /// delegate says it has seen to it: a minimised window comes back when
+    /// none is on screen, and the app comes forward.
+    func _reopen() {
+        let visible = windows.contains { $0.isVisible && !($0 is NSPanel) }
+        guard delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true else { return }
+        if !visible { windows.first { $0.isMiniaturized }?.deminiaturize(nil) }
+        activate()
+    }
 
     /// Where this application's menus are published (`menus.<bundle id>.<pid>`),
     /// once a main menu is set; windows tell the WindowServer.
@@ -217,6 +232,7 @@ open class NSApplication: NSResponder {
         let will = Notification(name: Self.willFinishLaunchingNotification, object: self)
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
+        _publishService()
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
         delegate?.applicationDidFinishLaunching(did)
         NotificationCenter.default.post(did)
