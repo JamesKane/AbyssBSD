@@ -99,6 +99,29 @@ extension Wlroots {
         #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
     }
 
+    /// C6 (PHASE4 S2.8): a menu the person asked for is followed from the
+    /// press or key to the flip showing its first content; a menu that opens
+    /// with no new input is not.
+    @Test func aMenuAskedForIsTimedOnceAndOthersNotAtAll() throws {
+        let d = try Desk()
+        let watch = d.h.compositor.stage.replyWatch
+        let before = d.h.server.replyLatency.count
+        d.pressTheBar(at: 50)
+        let first = try d.openMenu(at: 40)
+        #expect(d.h.spin { d.h.server.replyLatency.count == before + 1 })
+        #expect(!watch.isArmed)
+        // The next title's, reached by pointing.
+        tc_window_destroy(first)
+        let second = try d.openMenu(at: 200)
+        d.h.spin(frames: 6)
+        #expect(!watch.isArmed && d.h.server.replyLatency.count == before + 1)
+        // And one reached by a key.
+        d.h.tap(106)
+        tc_window_destroy(second)
+        _ = try d.openMenu(at: 40)
+        #expect(d.h.spin { d.h.server.replyLatency.count == before + 2 })
+    }
+
     @Test func aPressOnAWindowFrameDismissesTheMenu() throws {
         let d = try Desk()
         d.pressTheBar(at: 50)

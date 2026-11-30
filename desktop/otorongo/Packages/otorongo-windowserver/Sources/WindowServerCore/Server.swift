@@ -174,6 +174,25 @@ package final class Server {
     private var measureFrom: [UInt64] = []
     private var commitsFrom = 0
     private var framesFrom = 0
+    private var repliesFrom = 0
+
+    /// C6's lines: the menus answered since measuring began, the 99th
+    /// percentile (nearest rank) and the median and worst, in frames and
+    /// milliseconds.
+    private func replyReport() -> [String] {
+        let all = replyLatency
+        let n = min(all.count - repliesFrom, all.retained)
+        var lines = ["menu replies      \(n)"]
+        guard n > 0 else { return lines }
+        let samples = (all.retained - n..<all.retained).map { all.sample($0) }
+        func rank(_ p: Int) -> Int { min(max(1, (p * n + 99) / 100), n) - 1 }
+        let frames = samples.map(\.frames).sorted(), ns = samples.map(\.ns).sorted()
+        func ms(_ v: UInt64) -> String { "\(v / 1_000_000).\(String(v % 1_000_000 / 10_000 + 100).dropFirst())" }
+        lines.append("menu reply p99    \(frames[rank(99)]) frames")
+        lines.append("menu reply p99 ms \(ms(ns[rank(99)]))")
+        lines.append("menu reply median \(ms(ns[rank(50)])) ms, worst \(ms(ns[n - 1])) ms")
+        return lines
+    }
 
     /// Start the measured part of a run: `report` counts from here. Before
     /// it, the latch margin is still learning the display and clients are
@@ -182,6 +201,7 @@ package final class Server {
         measureFrom = recorders.map(\.count)
         commitsFrom = compositor.clientCommits
         framesFrom = framesServed
+        repliesFrom = replyLatency.count
     }
 
     /// The run's summary, for `headless --socket --frames` and the C2 bench:
@@ -200,7 +220,7 @@ package final class Server {
             "missed flips      \(missed) of \(frames)",
             "client commits    \(compositor.clientCommits - commitsFrom)",
             "display period    \(period) ns",
-        ]
+        ] + replyReport()
     }
 
     /// Ask for real-time scheduling, as the frame contract wants on metal.

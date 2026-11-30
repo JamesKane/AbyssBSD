@@ -879,6 +879,18 @@ package final class Compositor {
         }
     }
 
+    /// A popup's first commit: its parent and grab are known, and it has no
+    /// content yet. A menu from a layer surface (the menu bar's) opened by a
+    /// press or a key is something the person waits on: C6 follows that
+    /// input to the flip showing the menu's first content. A submenu or the
+    /// next title's menu opened by pointing has no new input, and none is
+    /// taken.
+    func popupFirstCommit(_ p: PopupSurface) {
+        guard p.popup.pointee.seat != nil, p.rootLayer != nil,
+              let at = seat?.takeUnansweredInput() else { return }
+        stage.expectReply(from: p.surface, inputAt: at)
+    }
+
     func popupMapped(_ p: PopupSurface) {
         popupsMapped += 1
         if p.popup.pointee.seat != nil, let l = p.rootLayer {

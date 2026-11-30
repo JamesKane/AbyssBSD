@@ -291,6 +291,7 @@ package final class Seat {
             let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             let e = data.assumingMemoryBound(to: wlr_keyboard_key_event.self)
             s.compositor.stage.noteInput(at: Mono.now())
+            if e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED { s.unansweredInputAt = Mono.now() }
             s.compositor.idle?.activity(seat: s.seat)
             // The WindowServer hears it first: after this line the focused
             // client has it and the WindowServer never sees it again.
@@ -689,6 +690,7 @@ package final class Seat {
         compositor.stage.noteInput(at: Mono.now())
         compositor.idle?.activity(seat: seat)
         let pressed = state == WL_POINTER_BUTTON_STATE_PRESSED
+        if pressed { unansweredInputAt = Mono.now() }
         if !pressed, compositor.moving != nil || compositor.resizing != nil {
             compositor.endMove()
             compositor.endResize()
@@ -807,6 +809,17 @@ package final class Seat {
     }
 
     // MARK: - Layers, and the lock
+
+    /// When the last button or key went down, until a menu has answered it.
+    private var unansweredInputAt: UInt64 = 0
+
+    /// The press or key a menu now opening answers, once: nil when there has
+    /// been none since the last menu, or only a stale one (a second).
+    func takeUnansweredInput() -> UInt64? {
+        let at = unansweredInputAt
+        unansweredInputAt = 0
+        return at != 0 && Mono.now() &- at < 1_000_000_000 ? at : nil
+    }
 
     /// The layer surface with the keyboard (a clicked menu bar, an exclusive
     /// overlay), if one has it.

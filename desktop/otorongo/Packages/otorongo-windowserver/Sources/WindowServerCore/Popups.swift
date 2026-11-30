@@ -44,7 +44,10 @@ package final class PopupSurface {
             let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
             // Keep a menu on its display: the positioner's constraints are
             // the compositor's to apply, on the first commit.
-            if p.popup.pointee.base.pointee.initial_commit { p.unconstrain() }
+            if p.popup.pointee.base.pointee.initial_commit {
+                p.unconstrain()
+                p.compositor.popupFirstCommit(p)
+            }
             p.compositor.place(p)
         }, me))
         listeners.append(tw_listen(&surface.pointee.events.map, { ctx, _ in

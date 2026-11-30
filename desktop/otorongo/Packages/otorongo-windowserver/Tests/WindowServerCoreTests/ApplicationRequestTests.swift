@@ -4,6 +4,7 @@
 // S2.7), and hearing when the shell does.
 
 import Testing
+import Foundation
 import CWaylandTestClient
 @testable import WindowServerCore
 
@@ -77,6 +78,24 @@ extension Wlroots {
         #expect(p.answer(2) == 1)
         p.h.compositor.showAll()
         #expect(p.answer(3) == 0)
+    }
+
+    /// What the server says in answer to a request goes out as soon as the
+    /// request is handled, not at the end of the next frame: while it waits
+    /// for a frame, a client's round trip mustn't cost one.
+    @Test func anAnswerDoesNotWaitForAFrame() throws {
+        let p = try Pair()
+        tc_application_hide(p.front)
+        _ = tc_pump(p.front)                       // sent
+        let server = p.h.server
+        var heard = false
+        for _ in 0..<50 where !heard {
+            server.session.dispatchPending()       // no frame is served
+            _ = tc_pump(p.front)
+            heard = tc_application_hidden(p.front) == 1
+            usleep(1_000)
+        }
+        #expect(heard)
     }
 
     @Test func showAllWithNothingInFrontBringsTheTopWindowForward() throws {
