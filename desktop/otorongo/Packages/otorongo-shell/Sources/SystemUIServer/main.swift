@@ -85,6 +85,7 @@ let tracing = ProcessInfo.processInfo.environment["OTO_MENUBAR_TRACE"] == "1"
     // The Force Quit window is S3's.
     shell.onForceQuitRequested = { _ in trace("force quit asked for; its window is not here yet") }
 
+    trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
     withExtendedLifetime((registration, bar, view, window, panels)) { app.run() }
     exit(0)

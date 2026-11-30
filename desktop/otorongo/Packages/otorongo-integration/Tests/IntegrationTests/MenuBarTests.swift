@@ -73,6 +73,17 @@ import Foundation
         #expect(s.said("menubar: open 1", times: 2), "\(s.appLines)")
     }
 
+    /// A bar that has bound the shell protocol is sent ⌘-Tab, and the
+    /// WindowServer no longer cycles applications itself.
+    @Test func commandTabBringsTheOtherApplicationForward() throws {
+        guard let (s, _) = try session() else { return }
+        let present = try #require(Binaries.present, "build otorongo-windowserver")
+        try s.launch(present, ["2000"])
+        try #require(s.said("menubar: titles Present"), "\(s.appLines)")
+        try s.keys([15], modifiers: 64)         // ⌘-Tab
+        #expect(s.said("menubar: titles CurrencyConverter | Edit | Window", times: 2), "\(s.appLines)")
+    }
+
     /// The system menu, at the left end.
     private let systemTitle = "m 27 10"
 

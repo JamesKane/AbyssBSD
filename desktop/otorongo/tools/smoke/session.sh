@@ -70,8 +70,8 @@ grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed throug
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
-for line in "titles CurrencyConverter | Edit | Window" "chose Hide CurrencyConverter" "titles Finder" \
-            "key Log Out" "logging out"; do
+for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \
+            "chose Hide CurrencyConverter" "titles Finder" "key Log Out" "logging out"; do
     grep -qF "menubar: $line" "$R/lw.log" || { echo "FAIL: the bar never said: $line"; ok=1; }
 done
 grep -q "log out requested" "$R/lw.log" || { echo "FAIL: loginwindow was not asked to log out"; ok=1; }

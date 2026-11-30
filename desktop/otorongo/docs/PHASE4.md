@@ -274,7 +274,8 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
 - Tests stay under a second. The slowest was 0.94 s in the jail at the end of
   Phase 3, so new integration tests need care.
-- Frame-path changes run `tools/dev bench` on both hosts.
+- Frame-path changes run `tools/dev bench` in the jail (owner, 2026-11-30:
+  not on the shared Linux box).
 
 ## 8. References per screen
 
@@ -391,7 +392,7 @@ reported at the stage boundary.
 | S2.5 | **SystemUIServer**: a new product of `otorongo-shell`, an AppKit app, both shell client and service | In a session, the front app's menus show, open and act |
 | S2.6 | **Extras**: clock and volume, out of process (P4.0d) | Both drawn by the bar from a helper's messages; a dead helper removes only its item |
 | S2.7 | **Hide.** Reproduce the split between `NSApp.hide` and the shell's hide first. If real, an app asks the server (⌘H is handled in the app, and `otorongo-shell-v1` is privileged) | A failing test, then the fix; or the item is struck |
-| S2.8 | **C6 gate** for menu open | `tools/dev bench` on both hosts fails when it is broken |
+| S2.8 | **C6 gate** for menu open, and the benches' 2σ gates (below) | `tools/dev bench` in the jail fails when it is broken |
 | S2.9 | **References** | §8's records for the bar and an open menu |
 
 **S2.0 and S2.1 done (2026-11-29).** Every package's tests pass in the jail;
@@ -567,13 +568,32 @@ the WindowServer is unchanged since S2.7.
   bar activates the next application in `list` (front to back) itself;
   otherwise ⌘-Tab does nothing in a session with a bar.
 
+**The benches' gates (owner, 2026-11-30), for S2.8.** Load tests don't run on
+the shared Linux box. "We should gate tests like this on being 2 standard
+deviations off typical prior runs." Not built yet.
+
+- **History:** until now there was none from the jail: each `tools/dev
+  freebsd` sync overwrote its `bench/` with the Linux box's files. The sync
+  now excludes `bench/*.txt`, and a jail result survived the next sync. Every
+  valid jail run counts, misses included; no rerunning until clean.
+- **To settle (the owner's), with recommendations.** *Add or replace* the
+  absolute limits of P2.0a: add 2σ and keep them as a backstop, allocations
+  staying at exactly 0. *Counts:* missed flips are nearly always 0, so their
+  spread is about 0 and one miss would fail: require a minimum history and
+  treat the spread as at least 1 flip; the rule suits composite cost and the
+  C6 time better. *False alarms:* a one-sided 2σ gate fails a healthy build
+  about once in 40 runs per figure (for normally spread figures): rerun once
+  before failing.
+
 **S2.5 done (2026-11-30).** On both hosts every package's tests and the
 session smoke run pass, as does library evolution (jail). Benches: all three
 jail runs on the final WindowServer passed (C2 missed none; one C1-metronome
 run missed 2 of 600). On the Linux box one run passed, then one failed C2
 with an empty WindowServer report though it exited 0, one left no result, and
-one passed. **Those two aren't explained.** The box was out of swap and shared
+one passed. **Those two aren't explained**; the kernel log, as far as an
+ordinary user sees it, shows nothing then. The box was out of swap and shared
 with other work, and the owner ruled that load tests there don't make sense.
+A later jail run also passed with no misses.
 
 - **What it is:** `SystemUIServer` (a new product of `otorongo-shell`) over
   `MenuBarCore`. It exits if it can't be the bar. It claims
@@ -592,7 +612,7 @@ with other work, and the owner ruled that load tests there don't make sense.
   the keyboard but is never the front application; the one behind stays,
   windowless or not. Hide Others leaves it alone.
 - **⌘-Tab** (**Proposed**): the bar brings the next listed application
-  forward until S3. ⌥⌘-Esc does nothing until S3's Force Quit window.
+  forward until S3 (tested live). ⌥⌘-Esc does nothing until S3's Force Quit window.
 - **System menu:** the mark is the theme's placeholder (P4.0e). Only About
   This Computer and Log Out are enabled. Its items and the Log Out wording
   are from memory, **unverified**.

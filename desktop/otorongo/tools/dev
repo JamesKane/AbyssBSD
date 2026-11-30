@@ -92,7 +92,10 @@ bench() {
 freebsd() {
     host=${OTO_CI_HOST:-abyss-build}; jail=${OTO_CI_JAIL:-otorongo-ci}; user=${OTO_CI_USER:-oto}
     dest=/jails/$jail/home/$user/otorongo
-    rsync -a --delete --exclude .build --exclude .git --exclude /import/ --exclude /.claude/ "$ROOT/" "$host:$dest/"
+    # Bench results stay where they were measured: excluded, the jail's own
+    # are neither overwritten by this host's nor deleted.
+    rsync -a --delete --exclude .build --exclude .git --exclude /import/ --exclude /.claude/ \
+        --exclude '/bench/*.txt' "$ROOT/" "$host:$dest/"
     # shellcheck disable=SC2029
     # Not a login shell: the jail's .profile prints a fortune.
     ssh "$host" "doas jexec -U $user $jail env HOME=/home/$user PATH=/usr/local/swift6/usr/local/bin:/usr/local/bin:/usr/bin:/bin sh -c 'cd ~/otorongo && $*'"

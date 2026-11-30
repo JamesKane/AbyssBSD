@@ -29,6 +29,8 @@ enum Binaries {
     static let currencyConverter = find("otorongo-samples", "CurrencyConverter")
     static let shellWatch = find("otorongo-windowserver", "oto-shellwatch")
     static let menuBar = find("otorongo-shell", "SystemUIServer")
+    /// A small C client with one window, quick to start.
+    static let present = find("otorongo-windowserver", "oto-present")
 
     /// Why the tests can't run, or nil when they can.
     static var missing: String? {
@@ -158,9 +160,10 @@ final class Session: @unchecked Sendable {
     /// Start another application on the ordinary socket. Its output is
     /// dropped.
     @discardableResult
-    func launch(_ path: String) throws -> Process {
+    func launch(_ path: String, _ arguments: [String] = []) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
         p.environment = environment
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice

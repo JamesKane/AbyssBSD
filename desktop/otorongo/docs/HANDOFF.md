@@ -15,8 +15,9 @@ had S2 merged twice mid-stage (`f48ff8e`, then `b460b45`, 2026-11-30).
 not by an agent), which **has the ⌘H regression** that `b460b45` fixes.
 On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
-`tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
-the FreeBSD `otorongo-ci` jail. The 25 reference scenes were last run in
+`tools/check-library-evolution.sh` and `tools/dev bench` passed on Linux and in
+the FreeBSD `otorongo-ci` jail. Since 2026-11-30 benches run in the jail only
+(§3). The 25 reference scenes were last run in
 Phase 3; the goldens pass unchanged. No worktrees or forks are open. Ask before
 pushing.
 
@@ -39,7 +40,8 @@ S2.7 are done and merged. S2.5 (SystemUIServer) is done on branch
 shell protocol stays at version 1 in S2.
 
 **Load tests:** don't run `tools/dev bench` on the Linux box, which other work
-shares (owner, 2026-11-30). Use the jail.
+shares (owner, 2026-11-30). Use the jail. The owner wants their gates at 2σ
+from a host's prior runs: open questions in PHASE4 §11 before S2.8.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and
@@ -71,7 +73,7 @@ public documentation.
 ```sh
 tools/dev test                          # every package, Linux
 tools/dev freebsd 'tools/dev test'      # the same in the jail (abyss-build, 192.168.0.31)
-tools/dev bench                         # frame-contract benches (release builds)
+tools/dev freebsd 'tools/dev bench'     # frame-contract benches: in the jail only
 tools/check-library-evolution.sh        # kit ABI check
 tools/smoke/session.sh                  # a real loginwindow session, end to end
 Packages/otorongo-devtools/.build/debug/otorongo-refcheck scene refcheck/scenes/<name>.plist
