@@ -12,6 +12,80 @@
 // eye. C6 itself is asserted in Phase 4, when there is a shell to measure.
 
 /// The samples, in a fixed ring: the present path never allocates.
+import CWlroots
+
+/// One input on its way to the display: the frame carrying it, until that
+/// frame's flip says it was shown. One at a time: a second input before the
+/// first is shown rides the later frame and is measured from the earlier,
+/// which a person has waited on longest.
+package struct InputInFlight: Sendable {
+    private var at: UInt64 = 0
+    private var target: UInt64 = 0
+    /// The frame carrying it was refused: the next one carries it.
+    private var carry = false
+
+    /// A frame for `frameTarget` is about to be submitted; `stamp` is the
+    /// input it is the first to show, or 0.
+    package mutating func submit(stamp: UInt64, target frameTarget: UInt64) {
+        if stamp != 0 {
+            if at == 0 { at = stamp }
+            target = frameTarget
+            carry = false
+        } else if carry {
+            target = frameTarget
+            carry = false
+        }
+    }
+
+    /// A flip came back. The input's time when this flip showed it, else nil.
+    package mutating func shown(by flip: Flip) -> UInt64? {
+        guard at != 0, flip.target == target else { return nil }
+        if flip.refused { carry = true; return nil }
+        defer { at = 0 }
+        return at
+    }
+}
+
+/// An input waiting for a particular surface to answer it (C6): the menu a
+/// click opens, the Dock under a moving pointer. `inputLatency` can't measure
+/// that, since the next frame may show only the pointer, or nothing. Every
+/// scene shares the stage's one watch; the first to draw the reply on its
+/// display takes it. Whether the surface is hidden behind others on that
+/// display isn't considered.
+package final class ReplyWatch {
+    private var surface: UnsafeMutablePointer<wlr_surface>?
+    /// The surface has committed new content since the watch was armed.
+    private var replied = false
+    private var inputAt: UInt64 = 0
+
+    package init() {}
+
+    package var isArmed: Bool { surface != nil }
+
+    /// Wait for `surface` to commit new content, answering the input at
+    /// `inputAt`. Replaces any earlier wait. Whoever arms it also reports
+    /// the surface's commits and its end (`Stage` does).
+    package func arm(_ surface: UnsafeMutablePointer<wlr_surface>, inputAt: UInt64) {
+        self.surface = surface; self.inputAt = inputAt; replied = false
+    }
+
+    package func disarm() { surface = nil }
+
+    /// The watched surface committed. Only a commit that attaches a buffer
+    /// can show anything new: clients also commit bare, to ask for a frame
+    /// callback, which must not pass for a reply.
+    func committed(newContent: Bool) { if newContent { replied = true } }
+
+    /// A scene is drawing `s`: the input's time if that shows the reply,
+    /// which ends the wait; else 0. Allocation-free.
+    @inline(__always)
+    func take(_ s: UnsafeMutablePointer<wlr_surface>) -> UInt64 {
+        guard replied, s == surface else { return 0 }
+        surface = nil
+        return inputAt
+    }
+}
+
 package struct InputLatencies: Sendable {
     package static let capacity = 512
     private var frames = [UInt8](repeating: 0, count: InputLatencies.capacity)

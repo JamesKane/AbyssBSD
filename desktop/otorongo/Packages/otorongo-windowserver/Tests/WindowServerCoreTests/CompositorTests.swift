@@ -348,6 +348,42 @@ extension Wlroots {
         #expect(try #require(h.compositor.popups.first?.origin).x == 1024 - 50)
     }
 
+    /// C6 counts the watched surface's new content and nothing else
+    /// (PHASE4 S1.5): not an input that changes nothing, nor another
+    /// window's frame (which `inputLatency` alone would take), nor the
+    /// surface's own bare commits: the test client makes one every frame,
+    /// to ask for the next.
+    @Test func aReplyIsOnlyTheWatchedSurfacesNewContent() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (other, _) = try h.window(c, title: "Other", argb: red)
+        let (watched, t) = try h.window(c, title: "Watched", argb: green)
+        h.spin(frames: 6)
+        let before = h.server.replyLatency.count
+        let input = Mono.now()
+        h.compositor.stage.noteInput(at: input)
+        h.compositor.stage.expectReply(from: t.surface, inputAt: input)
+        h.spin(frames: 4)
+        tc_surface_recolor(other, blue)
+        h.spin(frames: 6)
+        #expect(h.server.replyLatency.count == before)
+        #expect(h.compositor.stage.replyWatch.isArmed)
+        tc_surface_recolor(watched, blue)
+        #expect(h.spin { h.server.replyLatency.count == before + 1 })
+        #expect(!h.compositor.stage.replyWatch.isArmed)
+        h.spin(frames: 4)
+        #expect(h.server.replyLatency.count == before + 1)
+    }
+
+    @Test func destroyingTheWatchedSurfaceEndsTheWait() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (w, t) = try h.window(c)
+        h.compositor.stage.expectReply(from: t.surface, inputAt: Mono.now())
+        tc_window_destroy(w)
+        #expect(h.spin { !h.compositor.stage.replyWatch.isArmed })
+    }
+
     @Test func frameCallbacksKeepAClientDrawing() throws {
         let h = try Harness()
         let c = try h.connect()

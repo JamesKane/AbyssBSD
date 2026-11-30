@@ -240,6 +240,31 @@ import Testing
         }
     }
 
+    struct Replying: FrameSink {
+        var replyOn: Int, frame = 0
+        mutating func latchAndComposite(now: UInt64, target: UInt64) -> FrameStats {
+            defer { frame += 1 }
+            return FrameStats(replyAt: frame == replyOn ? target &- 8_333_333 : 0)
+        }
+    }
+
+    /// A reply is timed to its own flip, apart from `inputLatency`, and not
+    /// to a refused one.
+    @Test func followsAReplyToItsFlipAndPastARefusal() {
+        let rec = FlightRecorder(capacity: 64)
+        var out = Scripted(), sink = Replying(replyOn: 5)
+        var m = Metronome<Scripted, Replying>(periodHintNs: 16_666_666)
+        for _ in 0..<10 { m.step(output: &out, sink: &sink, recorder: rec) }
+        #expect(m.replyLatency.count == 1 && m.replyLatency.sample(0).frames == 1)
+        #expect(m.inputLatency.count == 0)
+
+        var out2 = Scripted(refuse: [5]), sink2 = Replying(replyOn: 5)
+        var m2 = Metronome<Scripted, Replying>(periodHintNs: 16_666_666)
+        for _ in 0..<10 { m2.step(output: &out2, sink: &sink2, recorder: rec) }
+        #expect(m2.replyLatency.count == 1)
+        #expect(m2.replyLatency.sample(0).frames >= 2)
+    }
+
     /// The frame clock follows an input to the flip that showed it, and a
     /// refused flip doesn't count as shown.
     @Test func followsAnInputToItsFlipAndPastARefusal() {
