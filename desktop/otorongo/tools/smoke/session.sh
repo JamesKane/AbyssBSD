@@ -100,6 +100,7 @@ grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok
 [ $reopened -eq 1 ] || { echo "FAIL: open did not start the application"; ok=1; }
 if [ -n "$GTK" ]; then
     [ -n "$gtk_pid" ] && [ "$gtk_alive" -eq 0 ] || { echo "FAIL: open did not start $GTK, or it did not stay"; ok=1; }
+    grep -qix "menubar: titles $GTK" "$R/lw.log" || { echo "FAIL: $GTK never came to the front"; ok=1; }
 fi
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \

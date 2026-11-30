@@ -86,6 +86,21 @@ extension Wlroots {
         #expect(d.told(0, 0))
     }
 
+    /// The shell's own windows (the menu bar's About panel) are not an
+    /// application's: no Dock or switcher should show them.
+    @Test func theShellsOwnWindowsAreNotListed() throws {
+        let d = try Desk()
+        let app = try d.h.connect()
+        _ = try d.h.window(app, app: "org.otorongo.one")
+        tc_shell_watch(d.shell)
+        #expect(d.told(1, 1))
+        let before = tc_shell_changes(d.shell)
+        _ = try d.h.window(d.shell, app: "org.otorongo.bar")
+        #expect(d.h.spin { tc_shell_changes(d.shell) > before })
+        d.h.spin(frames: 4)
+        #expect(d.last == (1, 1))
+    }
+
     @Test func aShellThatDidNotAskIsSentNothing() throws {
         let d = try Desk()
         let app = try d.h.connect()

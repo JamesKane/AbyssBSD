@@ -873,6 +873,15 @@ Both hosts pass: 667 tests, and the smoke run.
 
 - **Proposed, with D6:** whole listings rather than per-change events, so a
   client keeps no state to get out of step.
+- **Left out of a pushed listing:** the shell's own processes. A test showed
+  the menu bar's windows listed as an application. **The Finder** will need to
+  be listed even if it is a shell process (S5).
+- **To decide before S3.5:** who matches `lsd`'s launches to the
+  WindowServer's applications. `lsd` is an ordinary service and can't bind
+  the shell protocol; making it a shell service is one choice. A launcher
+  script that forks gives a process id other than the one `lsd` has.
+- **Before the Dock uses `lsd`:** it serves one client at a time, so a silent
+  one delays a launch by its 2 s timeout.
 - **Not sent:** a change of stacking order alone (`focused` tells of the
   front).
 - The Dock (S3.6) is the first reader. The protocol still has no icon,

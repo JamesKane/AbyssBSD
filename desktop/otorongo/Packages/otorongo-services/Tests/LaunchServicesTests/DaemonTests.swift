@@ -37,7 +37,7 @@ private func product(_ name: String) -> String {
         unknown.set("name", "a")
         var junk = try LaunchWire.encode(.launch(.name("a"), files: []))
         junk.set("name", String(repeating: "a", count: LaunchWire.maxTextBytes + 1))
-        for message in [two, none, unknown] {
+        for message in [two, none, unknown, junk] {
             #expect(throws: IPCError.self) { try LaunchWire.decodeRequest(message) }
         }
         let many = (0...LaunchWire.maxFiles).map { "/\($0)" }
@@ -83,7 +83,8 @@ private func product(_ name: String) -> String {
         defer { try? daemon.signal(SIGTERM) }
         let socket = tree.root + "/run/\(LaunchWire.serviceName).sock"
         let end = Date().addingTimeInterval(0.5)
-        while !FileManager.default.fileExists(atPath: socket), Date() < end { usleep(2000) }
+        // Ready when it accepts a connection, not when the file is there.
+        while (try? IPC.connect(path: socket)) == nil, Date() < end { usleep(2000) }
         let command = product("open")
         let out = tree.root + "/said"
         let ran = Spawn.run([command, "-a", "spy", out], environment: environment)

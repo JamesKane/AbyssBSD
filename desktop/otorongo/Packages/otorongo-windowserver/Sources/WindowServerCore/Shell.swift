@@ -306,10 +306,10 @@ extension Compositor {
         _ = tw_privileged_add_global(p, global)
     }
 
-    private func sendApplications(to shell: UnsafeMutablePointer<wl_resource>) {
+    private func sendApplications(to shell: UnsafeMutablePointer<wl_resource>, shellsOwn: Bool = true) {
         for app in applicationNumbers {
             let wins = windows(ofApp: app).filter(\.mapped)
-            guard let first = wins.first else { continue }
+            guard let first = wins.first, shellsOwn || !isShellWindow(first) else { continue }
             let pid = Int32(tw_client_pid_of(first.xdg.pointee.resource))
             tw_shell_send_application(shell, app, first.appID ?? "", pid > 0 ? pid : 0, hiddenApps.contains(app))
             for t in wins { tw_shell_send_window(shell, app, t.id, t.title ?? "", t.minimized) }
@@ -321,14 +321,18 @@ extension Compositor {
         tw_shell_send_done(shell)
     }
 
-    /// The pushed listing (`watch`): `list`'s, then the applications with no
-    /// window that have menus, which are still running.
+    /// The pushed listing (`watch`): `list`'s without the shell processes,
+    /// whose windows (the menu bar's About panel) are no application's, then
+    /// the applications with no window that have menus, which are still
+    /// running. (A Finder that is a shell process will have to be let in:
+    /// S5.)
     private func pushList(_ shell: UnsafeMutablePointer<wl_resource>) {
-        sendApplications(to: shell)
+        sendApplications(to: shell, shellsOwn: false)
         let shown = Set(applicationNumbers)
         for (app, memory) in appMemory.sorted(by: { $0.key < $1.key })
         where !shown.contains(app) && !memory.menuAddress.isEmpty {
-            guard let client = appNumbers.first(where: { $0.value == app })?.key else { continue }
+            guard let client = appNumbers.first(where: { $0.value == app })?.key,
+                  !(privileged.map { tw_client_is_privileged($0, client) } ?? false) else { continue }
             tw_shell_send_application(shell, app, memory.appID, Int32(tw_client_process(client)),
                                       hiddenApps.contains(app))
         }

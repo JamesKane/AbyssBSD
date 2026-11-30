@@ -169,7 +169,8 @@ struct otorongo_shell_v1_interface {
 	 *
 	 * Unlike an answer to `list`, it includes an application with no
 	 * window on screen that has menus (one that stays in front without
-	 * any): such an application has no `window` events.
+	 * any): such an application has no `window` events. The shell's
+	 * own processes (those on the privileged socket) are left out.
 	 *
 	 * The order is front to back as it was when sent. A change of
 	 * order alone isn't sent: `focused` tells of the front.
