@@ -47,6 +47,7 @@ extension Compositor {
             if t.mapped { remember(t) }
         }
         applicationsJoined += 1
+        listingChanged()
     }
 
     /// A client disconnected: its number goes, so that a later client in
@@ -56,6 +57,7 @@ extension Compositor {
         tw_listener_free(appClientListeners.removeValue(forKey: client))
         guard let app = appNumbers.removeValue(forKey: client) else { return }
         forgetIfUnused(app: app)
+        listingChanged()
     }
 
     private func forgetIfUnused(app: UInt32) {
@@ -80,6 +82,7 @@ extension Compositor {
         if let id = t.appID, !id.isEmpty { m.appID = id }
         let address = menuAddress(of: t.surface)
         if !address.isEmpty { m.menuAddress = address }
+        if appMemory[t.app].map({ $0 != m }) ?? true { listingChanged() }
         appMemory[t.app] = m
     }
 
@@ -164,6 +167,7 @@ extension Compositor {
         }
         if on, frontApplication == app { seat?.focusTopmost() }
         for (client, n) in appNumbers where n == app { tellHidden(client) }
+        listingChanged()
         idle?.refresh()
     }
 
@@ -256,6 +260,10 @@ extension Compositor {
             guard let ctx, let shell else { return }
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().answerList(shell)
         }
+        hooks.watch = { ctx, shell in
+            guard let ctx, let shell else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
+        }
         hooks.activate_app = { ctx, app in
             guard let ctx else { return }
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
@@ -298,7 +306,7 @@ extension Compositor {
         _ = tw_privileged_add_global(p, global)
     }
 
-    private func answerList(_ shell: UnsafeMutablePointer<wl_resource>) {
+    private func sendApplications(to shell: UnsafeMutablePointer<wl_resource>) {
         for app in applicationNumbers {
             let wins = windows(ofApp: app).filter(\.mapped)
             guard let first = wins.first else { continue }
@@ -306,7 +314,46 @@ extension Compositor {
             tw_shell_send_application(shell, app, first.appID ?? "", pid > 0 ? pid : 0, hiddenApps.contains(app))
             for t in wins { tw_shell_send_window(shell, app, t.id, t.title ?? "", t.minimized) }
         }
+    }
+
+    private func answerList(_ shell: UnsafeMutablePointer<wl_resource>) {
+        sendApplications(to: shell)
         tw_shell_send_done(shell)
+    }
+
+    /// The pushed listing (`watch`): `list`'s, then the applications with no
+    /// window that have menus, which are still running.
+    private func pushList(_ shell: UnsafeMutablePointer<wl_resource>) {
+        sendApplications(to: shell)
+        let shown = Set(applicationNumbers)
+        for (app, memory) in appMemory.sorted(by: { $0.key < $1.key })
+        where !shown.contains(app) && !memory.menuAddress.isEmpty {
+            guard let client = appNumbers.first(where: { $0.value == app })?.key else { continue }
+            tw_shell_send_application(shell, app, memory.appID, Int32(tw_client_process(client)),
+                                      hiddenApps.contains(app))
+        }
+        tw_shell_send_changed(shell)
+    }
+
+    /// The applications or their windows may have changed. Watching shells
+    /// are sent the listing once everything already received has been
+    /// handled, so that changes made together are sent as one.
+    func listingChanged() {
+        guard listingSource == nil, let p = privileged, tw_shell_each_watcher(p, nil, nil) > 0 else { return }
+        listingSource = wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
+            guard let data else { return }
+            Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().pushListing()
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private func pushListing() {
+        listingSource = nil          // an idle source goes once it has run
+        guard let p = privileged else { return }
+        _ = tw_shell_each_watcher(p, { ctx, shell in
+            guard let ctx, let shell else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
+        }, Unmanaged.passUnretained(self).toOpaque())
+        listingsPushed += 1
     }
 
     /// Focus moved: tell the shell when the application in front changed.

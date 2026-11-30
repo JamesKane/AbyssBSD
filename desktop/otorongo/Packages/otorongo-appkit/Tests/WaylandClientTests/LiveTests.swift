@@ -101,6 +101,26 @@ struct LiveTests {
         withExtendedLifetime(w) {}
     }
 
+    /// A shell that watches is told of a window opening and closing without
+    /// asking (otorongo-shell-v1 version 2).
+    @Test func aWatchingShellHearsOfWindows() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let shellDisplay = try #require(Display(socket: server.privilegedPath))
+        let shell = try #require(shellDisplay.bindShell())
+        var listings: [[ShellApplication]] = []
+        #expect(shell.watch { listings.append($0) })
+        #expect(pump(shellDisplay) { listings.count == 1 })
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        var window: Window? = try #require(Window(display: d, title: "Watched", appID: "org.otorongo.watched",
+                                                  width: 200, height: 120, delegate: r))
+        #expect(pump(d) { window?.isActivated == true })
+        #expect(pump(shellDisplay) { listings.last?.first?.windows.map(\.title) == ["Watched"] })
+        window = nil
+        d.flush()
+        #expect(pump(shellDisplay) { listings.last?.isEmpty == true })
+    }
+
     /// A window under another asks to come forward (xdg-activation), and is
     /// made the active one.
     @Test func aWindowAskedForwardBecomesTheActiveOne() throws {

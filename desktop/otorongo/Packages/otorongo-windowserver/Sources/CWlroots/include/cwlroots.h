@@ -174,6 +174,9 @@ struct tw_shell_hooks {
     void (*show_all)(void *ctx);
     void (*activate_window)(void *ctx, uint32_t window);
     void (*force_quit)(void *ctx, uint32_t app);
+    /* A shell asked for the listing to be pushed: send it one now, ended
+     * with tw_shell_send_changed. */
+    void (*watch)(void *ctx, struct wl_resource *shell);
 };
 
 /* Creates otorongo_shell_v1's global and installs the global filter. */
@@ -197,6 +200,12 @@ void tw_shell_send_application(struct wl_resource *shell, uint32_t app, const ch
 void tw_shell_send_window(struct wl_resource *shell, uint32_t app, uint32_t window, const char *title,
                           bool minimized);
 void tw_shell_send_done(struct wl_resource *shell);
+void tw_shell_send_changed(struct wl_resource *shell);
+/* Call `each` (when not NULL) for every shell that asked to `watch`: how
+ * many there are. */
+int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struct wl_resource *shell), void *ctx);
+/* The process at the other end of `client`, 0 if not known. */
+pid_t tw_client_process(struct wl_client *client);
 void tw_shell_send_switch_all(struct tw_privileged *p, bool forward);
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
 int tw_shell_count(struct tw_privileged *p);

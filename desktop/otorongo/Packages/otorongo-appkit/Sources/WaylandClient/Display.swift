@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 1, "otorongo_shell_v1": 1,
+        "otorongo_application_v1": 1, "otorongo_shell_v1": 2,
     ]
 
     let display: OpaquePointer
@@ -147,7 +147,7 @@ public final class Display {
     public var onApplicationHidden: ((Bool) -> Void)?
     /// Where `otorongo_shell_v1` is, on the shell's privileged connection;
     /// bound only when asked for (`bindShell`).
-    private var shellGlobal: UInt32?
+    private var shellGlobal: (name: UInt32, version: UInt32)?
     private var shell: ShellClient?
     private var dataDeviceManager: OpaquePointer?
     private var pointer: OpaquePointer?
@@ -278,9 +278,9 @@ public final class Display {
     /// set the handlers at once; what is already known is in its properties.
     public func bindShell() -> ShellClient? {
         if let shell { return shell }
-        guard isConnected, let name = shellGlobal,
-              let proxy = wcBind(registry, name, wc_shell_iface, 1) else { return nil }
-        let s = ShellClient(display: self, proxy: proxy, listeners: listeners)
+        guard isConnected, let global = shellGlobal,
+              let proxy = wcBind(registry, global.name, wc_shell_iface, global.version) else { return nil }
+        let s = ShellClient(display: self, proxy: proxy, version: global.version, listeners: listeners)
         shell = s
         requestsQueued()
         return s
@@ -473,7 +473,7 @@ public final class Display {
         case "otorongo_menu_manager_v1":
             menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
         case "otorongo_shell_v1":
-            shellGlobal = name
+            shellGlobal = (name, cap(2))
         case "otorongo_application_v1":
             guard let a = wcBind(registry, name, wc_application_iface, 1) else { return }
             application = a

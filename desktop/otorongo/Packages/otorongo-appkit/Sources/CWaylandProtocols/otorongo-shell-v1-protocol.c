@@ -55,6 +55,7 @@ static const struct wl_message otorongo_shell_v1_requests[] = {
 	{ "show_all", "", otorongo_shell_v1_types + 0 },
 	{ "activate_window", "u", otorongo_shell_v1_types + 0 },
 	{ "force_quit", "u", otorongo_shell_v1_types + 0 },
+	{ "watch", "2", otorongo_shell_v1_types + 0 },
 };
 
 static const struct wl_message otorongo_shell_v1_events[] = {
@@ -64,11 +65,12 @@ static const struct wl_message otorongo_shell_v1_events[] = {
 	{ "done", "", otorongo_shell_v1_types + 0 },
 	{ "switch_applications", "u", otorongo_shell_v1_types + 0 },
 	{ "force_quit_requested", "u", otorongo_shell_v1_types + 0 },
+	{ "changed", "2", otorongo_shell_v1_types + 0 },
 };
 
 WL_PRIVATE const struct wl_interface otorongo_shell_v1_interface = {
-	"otorongo_shell_v1", 1,
-	8, otorongo_shell_v1_requests,
-	6, otorongo_shell_v1_events,
+	"otorongo_shell_v1", 2,
+	9, otorongo_shell_v1_requests,
+	7, otorongo_shell_v1_events,
 };
 

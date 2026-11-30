@@ -145,11 +145,13 @@ package final class Toplevel {
             let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.refreshArt(t)
             t.compositor.updateForeign(t)
+            if t.mapped { t.compositor.listingChanged() }
         }
         on(&xdg.pointee.events.set_app_id) { ctx, _ in
             guard let ctx else { return }
             let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.updateForeign(t)
+            if t.mapped { t.compositor.listingChanged() }
         }
     }
 

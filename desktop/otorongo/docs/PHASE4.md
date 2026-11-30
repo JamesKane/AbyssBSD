@@ -864,6 +864,20 @@ jail, and the smoke run on both.
   - A bundle gets its files as arguments; AppKit doesn't yet read them.
   - The index is read again when a look-up fails, not watched.
 
+**S3.4, done (2026-11-30).** `otorongo-shell-v1` version 2 adds `watch`: the
+whole listing is pushed at once and after each change, ended by `changed`,
+with changes that come together sent as one. A pushed listing also names an
+application with no window that has menus; `list` is as in version 1.
+`ShellClient.watch` is the client's side. Version 1 binders are unaffected.
+Both hosts pass: 667 tests, and the smoke run.
+
+- **Proposed, with D6:** whole listings rather than per-change events, so a
+  client keeps no state to get out of step.
+- **Not sent:** a change of stacking order alone (`focused` tells of the
+  front).
+- The Dock (S3.6) is the first reader. The protocol still has no icon,
+  bundle path, polite quit, attention state or minimise target (§5).
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |

@@ -101,6 +101,10 @@ package final class Compositor {
     /// Layers whose last menu has gone, and the pending look at them.
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
+    /// A pushed listing is due (Shell.swift).
+    var listingSource: OpaquePointer?
+    /// How many times the listing was pushed (a witness for the tests).
+    package var listingsPushed = 0
     /// otorongo_application_v1 (C, application.c).
     var applicationRequests: OpaquePointer?
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
@@ -326,6 +330,8 @@ package final class Compositor {
 
     deinit {
         if let s = closedMenusSource { _ = wl_event_source_remove(s) }
+        if let s = listingSource { _ = wl_event_source_remove(s) }
+        listingSource = nil
         for l in appClientListeners.values { tw_listener_free(l) }
         for l in listeners { tw_listener_free(l) }
         listeners = []
@@ -373,6 +379,7 @@ package final class Compositor {
         if !t.hidden && !locked { seat?.focus(t) }
         relayout(t)
         idle?.refresh()
+        listingChanged()
     }
 
     func unmapped(_ t: Toplevel) {
@@ -385,6 +392,7 @@ package final class Compositor {
         // with no change of focus.
         if let active = seat?.focused, isShellWindow(active) { focusChanged() }
         idle?.refresh()
+        listingChanged()
     }
 
     func destroyed(_ t: Toplevel) {
@@ -727,6 +735,7 @@ package final class Compositor {
     package func setMinimized(_ t: Toplevel, _ on: Bool) {
         guard t.minimized != on else { return }
         t.minimized = on
+        listingChanged()
         if t.xdg.pointee.base.pointee.initialized {
             _ = wlr_xdg_toplevel_set_suspended(t.xdg, on)
             t.suspendedSaid = on

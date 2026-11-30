@@ -197,4 +197,17 @@ private let KEY_CAPSLOCK: UInt32 = 58
         #expect(answers == [[12, 20], []])
         #expect(listing.done() == nil, "nobody left to answer")
     }
+
+    /// A pushed listing takes nothing from an answer being waited for.
+    @Test func aPushedListingAnswersNoOne() {
+        var listing = ShellListing()
+        var answers = 0
+        listing.ask { _ in answers += 1 }
+        listing.add(application(1))
+        #expect(listing.pushed().map(\.app) == [1])
+        #expect(listing.pushed().isEmpty && answers == 0)
+        listing.add(application(2))
+        if let (answer, list) = listing.done() { answer(list); #expect(list.map(\.app) == [2]) }
+        #expect(answers == 1)
+    }
 }

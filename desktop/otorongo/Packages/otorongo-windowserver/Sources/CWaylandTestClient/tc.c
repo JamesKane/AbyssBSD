@@ -79,6 +79,7 @@ struct tc_client {
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
+    int shell_changes, shell_pushed_apps, shell_pushed_windows, shell_apps_before, shell_windows_before;
     bool shell_last_hidden;
 
     int keys;
@@ -607,6 +608,15 @@ static void sh_window(void *data, struct otorongo_shell_v1 *s, uint32_t app, uin
     c->shell_windows++; c->shell_last_window = window;
 }
 static void sh_done(void *data, struct otorongo_shell_v1 *s) { (void)s; ((struct tc_client *)data)->shell_dones++; }
+static void sh_changed(void *data, struct otorongo_shell_v1 *s) {
+    (void)s;
+    struct tc_client *c = data;
+    c->shell_changes++;
+    c->shell_pushed_apps = c->shell_apps - c->shell_apps_before;
+    c->shell_pushed_windows = c->shell_windows - c->shell_windows_before;
+    c->shell_apps_before = c->shell_apps;
+    c->shell_windows_before = c->shell_windows;
+}
 static void sh_switch(void *data, struct otorongo_shell_v1 *s, uint32_t forward) {
     (void)s; (void)forward; ((struct tc_client *)data)->shell_switches++;
 }
@@ -618,11 +628,12 @@ static void sh_force_quit_requested(void *data, struct otorongo_shell_v1 *s, uin
 static const struct otorongo_shell_v1_listener shell_listener = {
     .focused = sh_focused, .application = sh_application, .window = sh_window, .done = sh_done,
     .switch_applications = sh_switch, .force_quit_requested = sh_force_quit_requested,
+    .changed = sh_changed,
 };
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name) {
     if (c->shell || name == 0) return false;
-    c->shell = wl_registry_bind(c->registry, name, &otorongo_shell_v1_interface, 1);
+    c->shell = wl_registry_bind(c->registry, name, &otorongo_shell_v1_interface, 2);
     otorongo_shell_v1_add_listener(c->shell, &shell_listener, c);
     return true;
 }
@@ -634,6 +645,15 @@ void tc_shell_hide_others(struct tc_client *c, uint32_t app) { if (c->shell) oto
 void tc_shell_show_all(struct tc_client *c) { if (c->shell) otorongo_shell_v1_show_all(c->shell); }
 void tc_shell_activate_window(struct tc_client *c, uint32_t w) { if (c->shell) otorongo_shell_v1_activate_window(c->shell, w); }
 void tc_shell_force_quit(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_force_quit(c->shell, app); }
+void tc_shell_watch(struct tc_client *c) {
+    if (!c->shell) return;
+    c->shell_apps_before = c->shell_apps;
+    c->shell_windows_before = c->shell_windows;
+    otorongo_shell_v1_watch(c->shell);
+}
+int tc_shell_changes(struct tc_client *c) { return c->shell_changes; }
+int tc_shell_pushed_applications(struct tc_client *c) { return c->shell_pushed_apps; }
+int tc_shell_pushed_windows(struct tc_client *c) { return c->shell_pushed_windows; }
 uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
 const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
 

@@ -148,6 +148,14 @@ struct otorongo_shell_v1_listener {
 	void (*force_quit_requested)(void *data,
 				     struct otorongo_shell_v1 *otorongo_shell_v1,
 				     uint32_t app);
+	/**
+	 * the end of a pushed listing (see watch)
+	 *
+	 * 
+	 * @since 2
+	 */
+	void (*changed)(void *data,
+			struct otorongo_shell_v1 *otorongo_shell_v1);
 };
 
 /**
@@ -169,6 +177,7 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_SHOW_ALL 5
 #define OTORONGO_SHELL_V1_ACTIVATE_WINDOW 6
 #define OTORONGO_SHELL_V1_FORCE_QUIT 7
+#define OTORONGO_SHELL_V1_WATCH 8
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -194,6 +203,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -227,6 +240,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -339,6 +356,30 @@ otorongo_shell_v1_force_quit(struct otorongo_shell_v1 *otorongo_shell_v1, uint32
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_FORCE_QUIT, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0, app);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * From now on the whole listing is sent unasked: at once, then after
+ * every change to the applications or their windows (one opens, closes,
+ * is retitled, minimised or restored; an application is hidden, shown,
+ * joined or gone). Each is `application` events, each followed by its
+ * `window` events, then `changed`. Changes that come together may be
+ * sent as one.
+ *
+ * Unlike an answer to `list`, it includes an application with no
+ * window on screen that has menus (one that stays in front without
+ * any): such an application has no `window` events.
+ *
+ * The order is front to back as it was when sent. A change of order
+ * alone isn't sent: `focused` tells of the front.
+ */
+static inline void
+otorongo_shell_v1_watch(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_WATCH, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
 }
 
 #ifdef  __cplusplus

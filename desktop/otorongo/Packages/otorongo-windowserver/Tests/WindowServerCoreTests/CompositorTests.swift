@@ -49,6 +49,12 @@ final class Harness {
     var compositor: Compositor { server.compositor }
     var seat: Seat { server.seat }
 
+    /// The client goes, as one that quit.
+    func disconnect(_ c: OpaquePointer) {
+        clients.removeAll { $0 == c }
+        tc_disconnect(c)
+    }
+
     func connect() throws -> OpaquePointer {
         let c = try #require(tc_connect(dir + "/w"))
         clients.append(c)

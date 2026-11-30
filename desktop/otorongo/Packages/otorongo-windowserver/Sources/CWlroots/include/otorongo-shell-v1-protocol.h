@@ -157,6 +157,26 @@ struct otorongo_shell_v1_interface {
 	void (*force_quit)(struct wl_client *client,
 			   struct wl_resource *resource,
 			   uint32_t app);
+	/**
+	 * have the listing pushed
+	 *
+	 * From now on the whole listing is sent unasked: at once, then
+	 * after every change to the applications or their windows (one
+	 * opens, closes, is retitled, minimised or restored; an
+	 * application is hidden, shown, joined or gone). Each is
+	 * `application` events, each followed by its `window` events, then
+	 * `changed`. Changes that come together may be sent as one.
+	 *
+	 * Unlike an answer to `list`, it includes an application with no
+	 * window on screen that has menus (one that stays in front without
+	 * any): such an application has no `window` events.
+	 *
+	 * The order is front to back as it was when sent. A change of
+	 * order alone isn't sent: `focused` tells of the front.
+	 * @since 2
+	 */
+	void (*watch)(struct wl_client *client,
+		      struct wl_resource *resource);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -165,6 +185,7 @@ struct otorongo_shell_v1_interface {
 #define OTORONGO_SHELL_V1_DONE 3
 #define OTORONGO_SHELL_V1_SWITCH_APPLICATIONS 4
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED 5
+#define OTORONGO_SHELL_V1_CHANGED 6
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -190,6 +211,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -223,6 +248,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -288,6 +317,17 @@ static inline void
 otorongo_shell_v1_send_force_quit_requested(struct wl_resource *resource_, uint32_t app)
 {
 	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED, app);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an changed event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_changed(struct wl_resource *resource_)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_CHANGED);
 }
 
 #ifdef  __cplusplus

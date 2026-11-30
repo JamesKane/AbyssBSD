@@ -100,6 +100,11 @@ int tc_application_events(struct tc_client *c);
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name);
 void tc_shell_list(struct tc_client *c);
+void tc_shell_watch(struct tc_client *c);
+/* Pushed listings received, and what was in the last. */
+int tc_shell_changes(struct tc_client *c);
+int tc_shell_pushed_applications(struct tc_client *c);
+int tc_shell_pushed_windows(struct tc_client *c);
 void tc_shell_activate_app(struct tc_client *c, uint32_t app);
 void tc_shell_hide_app(struct tc_client *c, uint32_t app);
 void tc_shell_hide_others(struct tc_client *c, uint32_t app);
