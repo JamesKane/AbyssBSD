@@ -85,8 +85,16 @@ open class NSWindow: NSResponder {
     public private(set) var isZoomed = false
     public private(set) weak var firstResponder: NSResponder?
     public weak var initialFirstResponder: NSView?
-    /// The content's background; nil draws Aqua's window pinstripe.
-    open var backgroundColor: NSColor?
+    /// The content's background. Until a colour is set, and again after nil,
+    /// Aqua's window pinstripe is drawn and this reads as
+    /// `windowBackgroundColor`'s flat grey; setting that same object back
+    /// keeps the pinstripe.
+    open var backgroundColor: NSColor! {
+        get { _background ?? Self._pinstripeStandIn }
+        set { _background = newValue === Self._pinstripeStandIn ? nil : newValue }
+    }
+    private var _background: NSColor?
+    private static let _pinstripeStandIn = NSColor.windowBackgroundColor
     /// Whether the document shown is modified (Jaguar puts a dot in the
     /// close light; not drawn yet: the lights have no dot state).
     open var isDocumentEdited = false
@@ -622,7 +630,7 @@ open class NSWindow: NSResponder {
             if styleMask.contains(.titled) {
                 try? Appearance.drawPart("window", in: CGRect(origin: .zero, size: size), context: c)
             }
-            if let bg = backgroundColor {
+            if let bg = _background {
                 c.setFillColor(bg.cgColor)
                 c.fill(content)
             }
