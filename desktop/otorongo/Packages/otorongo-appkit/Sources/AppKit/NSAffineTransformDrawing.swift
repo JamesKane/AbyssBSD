@@ -16,7 +16,10 @@ extension NSAffineTransform {
     }
 
     /// Replace the current context's matrix, dropping whatever the window
-    /// and views had put in it. A matrix that cannot be inverted (after a
+    /// and views had put in it. That includes the backing scale, which the
+    /// window backends put in the same matrix: on a 2× display, drawing
+    /// after this is in pixels. (Whether a Mac drops its scale too is
+    /// unverified.) A matrix that cannot be inverted (after a
     /// scale of zero) cannot be replaced here, and is left as it is.
     @MainActor public func set() {
         guard let c = NSGraphicsContext.current?.cgContext else { return }

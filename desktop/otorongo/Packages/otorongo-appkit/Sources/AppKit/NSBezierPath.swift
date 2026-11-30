@@ -48,23 +48,23 @@ open class NSBezierPath: NSObject, NSCopying {
 
     private static let defaults = Mutex(Defaults())
 
-    public static var defaultLineWidth: CGFloat {
+    public class var defaultLineWidth: CGFloat {
         get { defaults.withLock { $0.lineWidth } }
         set { defaults.withLock { $0.lineWidth = newValue } }
     }
-    public static var defaultLineCapStyle: LineCapStyle {
+    public class var defaultLineCapStyle: LineCapStyle {
         get { defaults.withLock { $0.cap } }
         set { defaults.withLock { $0.cap = newValue } }
     }
-    public static var defaultLineJoinStyle: LineJoinStyle {
+    public class var defaultLineJoinStyle: LineJoinStyle {
         get { defaults.withLock { $0.join } }
         set { defaults.withLock { $0.join = newValue } }
     }
-    public static var defaultMiterLimit: CGFloat {
+    public class var defaultMiterLimit: CGFloat {
         get { defaults.withLock { $0.miterLimit } }
         set { defaults.withLock { $0.miterLimit = newValue } }
     }
-    public static var defaultWindingRule: WindingRule {
+    public class var defaultWindingRule: WindingRule {
         get { defaults.withLock { $0.winding } }
         set { defaults.withLock { $0.winding = newValue } }
     }
@@ -222,7 +222,7 @@ open class NSBezierPath: NSObject, NSCopying {
 
     /// Lines through the points; an empty path starts at the first
     /// (unverified).
-    open func appendPoints(_ points: UnsafeMutablePointer<NSPoint>, count: Int) {
+    open func appendPoints(_ points: NSPointArray, count: Int) {
         for i in 0..<max(count, 0) {
             if elements.isEmpty { move(to: points[i]) } else { line(to: points[i]) }
         }
@@ -240,7 +240,7 @@ open class NSBezierPath: NSObject, NSCopying {
     open var elementCount: Int { elements.count }
 
     /// Writes the element's points: three for a curve, otherwise one.
-    open func element(at index: Int, associatedPoints points: UnsafeMutablePointer<NSPoint>?) -> ElementType {
+    open func element(at index: Int, associatedPoints points: NSPointArray?) -> ElementType {
         let e = elements[index]
         if let points {
             for (i, p) in e.points.enumerated() { points[i] = p }
@@ -314,8 +314,8 @@ open class NSBezierPath: NSObject, NSCopying {
             if scale > 0 { width = 1 / scale }
         }
         c.setLineWidth(width)
-        c.setLineCap(CGLineCap(rawValue: Int32(lineCapStyle.rawValue)) ?? .butt)
-        c.setLineJoin(CGLineJoin(rawValue: Int32(lineJoinStyle.rawValue)) ?? .miter)
+        c.setLineCap(cgLineCap)
+        c.setLineJoin(cgLineJoin)
         c.setMiterLimit(miterLimit)
         c.setLineDash(phase: dashPhase, lengths: dashPattern)
         c.beginPath()
@@ -345,6 +345,24 @@ open class NSBezierPath: NSObject, NSCopying {
     // MARK: Internals
 
     private var cgFillRule: CGPathFillRule { windingRule == .evenOdd ? .evenOdd : .winding }
+
+    private var cgLineCap: CGLineCap {
+        switch lineCapStyle {
+        case .butt: .butt
+        case .round: .round
+        case .square: .square
+        @unknown default: .butt
+        }
+    }
+
+    private var cgLineJoin: CGLineJoin {
+        switch lineJoinStyle {
+        case .miter: .miter
+        case .round: .round
+        case .bevel: .bevel
+        @unknown default: .miter
+        }
+    }
 
     /// Where the last subpath began.
     private var subpathStart: NSPoint {

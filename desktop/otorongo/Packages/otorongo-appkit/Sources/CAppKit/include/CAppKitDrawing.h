@@ -3,16 +3,17 @@
  * The drawing classes' enumerations (PHASE4 S1.3), in C as CAppKit.h's are
  * (ADR-0003). Included by CAppKit.h, which defines OTO_ENUM.
  *
- * The case names are those of Apple's public documentation. The numeric
- * values are UNVERIFIED: no documentation page consulted shows them. They
- * need checking against a Mac before the Objective-C face relies on them.
+ * The Swift spellings of the cases are those of Apple's public
+ * documentation. The C identifiers below were not looked up, and the
+ * numeric values are not shown on any page consulted: both are UNVERIFIED
+ * and need checking against a Mac before the Objective-C face relies on
+ * them.
  */
 #ifndef OTO_CAPPKIT_DRAWING_H
 #define OTO_CAPPKIT_DRAWING_H
 
 /* NSCompositingOperation: the Porter-Duff operations and the two "plus"
- * ones. The blend modes (multiply, screen, ...) and highlight are not
- * offered. */
+ * ones. The blend modes (multiply, screen, ...) are not offered. */
 OTO_ENUM(unsigned long, NSCompositingOperation) {
     NSCompositingOperationClear = 0,
     NSCompositingOperationCopy = 1,
