@@ -41,6 +41,25 @@ extension Wlroots {
         #expect(h.spin { tc_buttons(c) == 2 && tc_releases(c) == 2 })
     }
 
+    /// A drag and drop starts from a held press and runs under wlroots' own
+    /// grab; the release over nothing ends it.
+    @Test func aDragStartsFromAHeldPressAndEndsAtTheRelease() throws {
+        let h = try Harness()
+        let c = try h.connect()
+        let (w, t) = try h.window(c)
+        h.move(to: Double(t.x) + 10, Double(t.y) + 10)
+        h.press()
+        #expect(tc_start_drag(w))
+        #expect(h.spin { h.seat.dragsStarted == 1 })
+        h.move(to: Double(t.x) + 10, 700)
+        h.release()
+        #expect(h.spin { tc_drags_cancelled(c) == 1 }, "dropped on nothing")
+        // The pointer works as before.
+        h.move(to: Double(t.x) + 10, Double(t.y) + 10)
+        h.click()
+        #expect(h.spin { tc_pointer_focus_is(c, w) && tc_buttons(c) == 2 })
+    }
+
     @Test func anotherClientHearsNothingOfAHeldPointer() throws {
         let h = try Harness()
         let a = try h.connect(), b = try h.connect()

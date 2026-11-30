@@ -81,6 +81,10 @@ struct tc_client {
     uint32_t last_key;
     struct wl_surface *keyboard_focus;
     int buttons, releases;
+    uint32_t press_serial;
+    struct wl_data_device_manager *data_manager;
+    struct wl_data_source *drag_source;
+    int drags_cancelled;
     struct wl_surface *pointer_focus;
     double px, py;
 };
@@ -255,9 +259,9 @@ static void pt_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_
 }
 static void pt_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
                       uint32_t state) {
-    (void)p; (void)serial; (void)time; (void)button;
+    (void)p; (void)time; (void)button;
     struct tc_client *c = data;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) c->buttons++;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) { c->buttons++; c->press_serial = serial; }
     else c->releases++;
 }
 static void pt_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {
@@ -307,6 +311,8 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
     } else if (!strcmp(iface, xdg_wm_base_interface.name)) {
         c->wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, min_u(version, 6));
         xdg_wm_base_add_listener(c->wm_base, &wm_listener, c);
+    } else if (!strcmp(iface, wl_data_device_manager_interface.name)) {
+        c->data_manager = wl_registry_bind(r, name, &wl_data_device_manager_interface, min_u(version, 3));
     } else if (!strcmp(iface, wl_seat_interface.name)) {
         c->seat = wl_registry_bind(r, name, &wl_seat_interface, min_u(version, 5));
         wl_seat_add_listener(c->seat, &seat_listener, c);
@@ -526,6 +532,33 @@ uint32_t tc_last_key(struct tc_client *c) { return c->last_key; }
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w) { return w && c->keyboard_focus == w->surface; }
 int tc_buttons(struct tc_client *c) { return c->buttons; }
 int tc_releases(struct tc_client *c) { return c->releases; }
+
+/* MARK: - Drag and drop: only as far as the source's end */
+
+static void src_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void src_send(void *d, struct wl_data_source *s, const char *m, int32_t fd) { (void)d; (void)s; (void)m; close(fd); }
+static void src_cancelled(void *d, struct wl_data_source *s) { (void)s; ((struct tc_client *)d)->drags_cancelled++; }
+static void src_dnd_drop(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_dnd_finished(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+static const struct wl_data_source_listener src_listener = {
+    .target = src_target, .send = src_send, .cancelled = src_cancelled,
+    .dnd_drop_performed = src_dnd_drop, .dnd_finished = src_dnd_finished, .action = src_action,
+};
+
+bool tc_start_drag(struct tc_window *w) {
+    struct tc_client *c = w->c;
+    if (!c->data_manager || !c->seat) return false;
+    struct wl_data_device *device = wl_data_device_manager_get_data_device(c->data_manager, c->seat);
+    c->drag_source = wl_data_device_manager_create_data_source(c->data_manager);
+    wl_data_source_add_listener(c->drag_source, &src_listener, c);
+    wl_data_source_offer(c->drag_source, "text/plain");
+    wl_data_source_set_actions(c->drag_source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    wl_data_device_start_drag(device, c->drag_source, w->surface, NULL, c->press_serial);
+    return true;
+}
+
+int tc_drags_cancelled(struct tc_client *c) { return c->drags_cancelled; }
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w) { return w && c->pointer_focus == w->surface; }
 double tc_pointer_x(struct tc_client *c) { return c->px; }
 double tc_pointer_y(struct tc_client *c) { return c->py; }

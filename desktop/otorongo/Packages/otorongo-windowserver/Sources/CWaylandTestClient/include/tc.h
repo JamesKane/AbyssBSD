@@ -72,6 +72,10 @@ uint32_t tc_last_key(struct tc_client *c);
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w);
 int tc_buttons(struct tc_client *c);
 int tc_releases(struct tc_client *c);
+/* Start a drag of some text from `w`, with the last press's serial. */
+bool tc_start_drag(struct tc_window *w);
+/* Drags that ended with nothing taking them. */
+int tc_drags_cancelled(struct tc_client *c);
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w);
 double tc_pointer_x(struct tc_client *c);
 double tc_pointer_y(struct tc_client *c);
