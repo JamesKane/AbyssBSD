@@ -37,6 +37,14 @@ int oto_self_executable(char *buf, size_t len);
  * -1; Linux says it in /proc/cpuinfo, and returns -1 with ENOSYS. */
 int oto_hardware_model(char *buf, size_t len);
 
+/* The sound mixer's master volume, 0 to 100 (FreeBSD: /dev/mixer's OSS
+ * volume, the channels' mean). Returns it, or -1 with errno: no mixer, or a
+ * system without one here (Linux, ENOSYS). */
+int oto_mixer_volume(void);
+
+/* Set both channels to `volume` (0 to 100). 0, or -1 with errno. */
+int oto_mixer_set_volume(int volume);
+
 /* Ask for real-time scheduling (the WindowServer's present loop). FreeBSD:
  * rtprio(2) RTP_PRIO_REALTIME, `priority` 0 (highest) to 31. Linux:
  * SCHED_FIFO counted down from the maximum. 0, or -1 with errno (EPERM). */

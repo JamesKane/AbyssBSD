@@ -25,6 +25,9 @@
 #if defined(__FreeBSD__)
 #include <sys/sysctl.h>
 #include <sys/rtprio.h>
+#include <sys/ioctl.h>
+#include <sys/soundcard.h>
+#include <fcntl.h>
 
 int oto_self_executable(char *buf, size_t len) {
     if (buf == NULL || len == 0) { errno = EINVAL; return -1; }
@@ -35,6 +38,28 @@ int oto_self_executable(char *buf, size_t len) {
     buf[len - 1] = '\0';                /* sysctl's string includes its NUL; be sure */
     size_t n = strnlen(buf, len);
     return n > 0 ? (int)n : -1;
+}
+
+static int mixer_request(unsigned long request, int *value) {
+    int fd = open("/dev/mixer", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -1;
+    int r = ioctl(fd, request, value);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return r < 0 ? -1 : 0;
+}
+
+int oto_mixer_volume(void) {
+    int v = 0;
+    if (mixer_request(SOUND_MIXER_READ_VOLUME, &v) != 0) return -1;
+    return ((v & 0xff) + ((v >> 8) & 0xff)) / 2;
+}
+
+int oto_mixer_set_volume(int volume) {
+    if (volume < 0 || volume > 100) { errno = EINVAL; return -1; }
+    int v = volume | (volume << 8);
+    return mixer_request(SOUND_MIXER_WRITE_VOLUME, &v);
 }
 
 int oto_hardware_model(char *buf, size_t len) {
@@ -63,6 +88,17 @@ int oto_self_executable(char *buf, size_t len) {
     if (n <= 0) return -1;
     buf[n] = '\0';
     return (int)n;
+}
+
+int oto_mixer_volume(void) {
+    errno = ENOSYS;
+    return -1;
+}
+
+int oto_mixer_set_volume(int volume) {
+    (void)volume;
+    errno = ENOSYS;
+    return -1;
 }
 
 int oto_hardware_model(char *buf, size_t len) {

@@ -8,7 +8,7 @@
 # is both a shell client and a service (PHASE4 S1 exit). Takes a few seconds,
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
-# ends the session.
+# ends the session. It starts its menu extras, and the clock shows (S2.6).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
@@ -74,6 +74,7 @@ for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles Cur
             "chose Hide CurrencyConverter" "titles Finder" "key Log Out" "logging out"; do
     grep -qF "menubar: $line" "$R/lw.log" || { echo "FAIL: the bar never said: $line"; ok=1; }
 done
+grep -Eq "^menubar: extras .*[0-9]:[0-9][0-9] [AP]M$" "$R/lw.log" || { echo "FAIL: no clock in the bar"; ok=1; }
 grep -q "log out requested" "$R/lw.log" || { echo "FAIL: loginwindow was not asked to log out"; ok=1; }
 [ $left_running -eq 0 ] || { echo "FAIL: logging out from the bar did not end the session"; ok=1; }
 [ -z "$(ls -A "$R/otorongo" 2>/dev/null)" ] || { echo "FAIL: sockets left behind"; ok=1; }

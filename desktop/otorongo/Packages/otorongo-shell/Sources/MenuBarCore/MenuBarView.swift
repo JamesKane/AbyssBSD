@@ -42,12 +42,17 @@ package final class MenuBarView: NSView {
                 try? Appearance.drawPart("menubar.system", state: PartState(open ? .selected : []),
                                          in: CGRect(x: item.frame.minX + mark.minX, y: height - mark.maxY,
                                                     width: mark.width, height: mark.height), context: c)
+            } else if let picture = item.picture {
+                c.draw(open ? picture.highlighted : picture.image,
+                       in: CGRect(x: item.frame.minX + MenuBarMetrics.extraImagePadding,
+                                  y: height - MenuBarMetrics.extraImageTop - picture.size.height,
+                                  width: picture.size.width, height: picture.size.height))
             } else {
                 let run = Shaper.shape(item.text, size: MenuBarMetrics.fontSize,
                                        fonts: Appearance.fonts(.chrome, bold: item.isBold))
                 c.setFillColor(color)
-                c.draw(run, at: CGPoint(x: item.frame.minX + MenuBarMetrics.titlePadding,
-                                        y: height - MenuBarMetrics.baseline))
+                let padding = item.isExtra ? MenuBarMetrics.extraTextPadding : MenuBarMetrics.titlePadding
+                c.draw(run, at: CGPoint(x: item.frame.minX + padding, y: height - MenuBarMetrics.baseline))
             }
         }
     }

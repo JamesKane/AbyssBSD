@@ -19,7 +19,9 @@ import Foundation
             print("LiveMenuBarTests skipped: \(missing.joined(separator: "; "))")
             return nil
         }
-        let s = try Session(Binaries.windowServer!, Binaries.menuBar!, appEnvironment: ["OTO_MENUBAR_TRACE": "1"],
+        // No menu extras: their own test starts them.
+        let s = try Session(Binaries.windowServer!, Binaries.menuBar!,
+                            appEnvironment: ["OTO_MENUBAR_TRACE": "1", "OTO_MENUBAR_EXTRAS": ""],
                             privileged: true, shellApp: true)
         // Both start at once, to keep each test short: the bar hears of the
         // application in front whichever of the two is first.
@@ -71,6 +73,27 @@ import Foundation
         #expect(s.said("menubar: closed"), "\(s.appLines)")
         try s.pointer(["p", "r"])
         #expect(s.said("menubar: open 1", times: 2), "\(s.appLines)")
+    }
+
+    /// The bar starts its extras' helpers; the clock's item comes to the
+    /// right end and its menu opens there. (On Linux, and with no mixer,
+    /// there is no volume item.)
+    @Test func theClockComesToTheRightEndAndOpens() throws {
+        if Binaries.missing != nil || Binaries.menuBar == nil { return }
+        let s = try Session(Binaries.windowServer!, Binaries.menuBar!, appEnvironment: ["OTO_MENUBAR_TRACE": "1"],
+                            privileged: true, shellApp: true)
+        let shown = Session.wait(0.6) { s.appLines.contains { Self.isClock($0) } }
+        try #require(shown, "no clock: \(s.appLines)")
+        // The clock is last: 12 from the display's edge, and wider than this.
+        try s.pointer(["m \(1024 - 12 - 20) 10", "p", "r"])
+        // The system menu is 0 and the name (Finder, with nothing in front)
+        // 1; the clock follows.
+        #expect(s.said("menubar: open 2"), "\(s.appLines)")
+    }
+
+    /// "menubar: extras Wed 4:10 PM".
+    private static func isClock(_ line: String) -> Bool {
+        line.hasPrefix("menubar: extras ") && (line.hasSuffix(" AM") || line.hasSuffix(" PM"))
     }
 
     /// A bar that has bound the shell protocol is sent ⌘-Tab, and the

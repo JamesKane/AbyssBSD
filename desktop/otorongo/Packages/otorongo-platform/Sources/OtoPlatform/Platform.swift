@@ -16,6 +16,17 @@ public enum Platform {
         return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// The sound mixer's master volume, 0 to 100; nil without a mixer
+    /// (and on Linux, where none is read).
+    public static func mixerVolume() -> Int? {
+        let v = oto_mixer_volume()
+        return v >= 0 ? Int(v) : nil
+    }
+
+    public static func setMixerVolume(_ volume: Int) throws(SystemError) {
+        guard oto_mixer_set_volume(Int32(clamping: volume)) == 0 else { throw SystemError.last("mixer") }
+    }
+
     /// The processor's model name, where the system answers by a call
     /// (FreeBSD); nil on Linux, which says it in /proc/cpuinfo.
     public static func hardwareModel() -> String? {
