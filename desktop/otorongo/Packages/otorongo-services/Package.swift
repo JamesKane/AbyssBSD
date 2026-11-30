@@ -17,6 +17,9 @@ let package = Package(
         .package(path: "../otorongo-ipc"),
     ],
     targets: [
+        // What can be launched and how (PHASE4 S3): `lsd` is built on it.
+        .target(name: "LaunchServicesCore"),
+        .testTarget(name: "LaunchServicesTests", dependencies: ["LaunchServicesCore"]),
         .target(name: "BootstrapCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
