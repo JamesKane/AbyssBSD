@@ -305,13 +305,15 @@ open class NSMenu: NSObject {
     open func performKeyEquivalent(with event: NSEvent) -> Bool {
         // A menu filled as it opens must be filled for its keys too.
         delegate?.menuNeedsUpdate(self)
-        update()
         for i in items where !i.isSeparatorItem && !i.isHidden {
             if let sub = i.submenu {
                 if sub.performKeyEquivalent(with: event) { return true }
                 continue
             }
             guard i._matches(event) else { continue }
+            // Only the item the key presses is validated (Apple's page for
+            // `menuNeedsUpdate(_:)`).
+            if autoenablesItems { i.isEnabled = i._validated() }
             guard i.isEnabled, let action = i.action else { return false }
             return NSApplication.shared.sendAction(action, to: i.target, from: i)
         }

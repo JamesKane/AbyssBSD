@@ -22,6 +22,7 @@ benches run in the jail only. Ask before pushing.
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
+| **A Jaguar source for unverified shell screens** | The Apple menu, the Dock's menu and labels, and ⌘-Tab are composed. A screenshot or a 10.2.8 capture of each would settle them | `refcheck/system-menu.md`, `dock-menu.md`, `dock-label.md`, `command-tab.md` |
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 

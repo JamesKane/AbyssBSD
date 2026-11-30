@@ -1009,6 +1009,29 @@ run does the native half. 694 tests pass on both hosts.
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
 
+**S3's scope, settled for its merge (2026-11-30, Proposed).** Its exit,
+launch from the Dock, native and GTK, is met. Moved:
+
+| What | To |
+|---|---|
+| Dock magnification, and S3.8 (C6 for ⌘-Tab and magnification) | A follow-up right after the merge, on a branch from `main` |
+| The Force Quit window (needs a list view) | S5, after S5.3 |
+| The Trash and the Finder tile | S5.6 |
+| S3.5 (`NSWorkspace`, `NSRunningApplication`, and `lsd` serving what runs) | S5.5, which already lists a `NSWorkspace` subset |
+| The launch bounce, dragging tiles, `applicationDockMenu`, `NSApplicationDelegate.main()` | Out of the phase's stages; recorded as open |
+
+The §5 searches for a second Jaguar source (system menu, Dock menu and labels,
+⌘-Tab) don't block: the fetch tool couldn't open the pages it was given. A
+source for them is on HANDOFF's list for the owner.
+
+**Before the merge:** the jail bench (C1, allocations, C2 and C6 pass; its
+allocation run now watches the client that draws, having once watched a
+still one and measured nothing); composite cost is that of `main` measured the
+same day (p99 headless 31 µs against `main`'s 34; the 5.7 µs of S2's run
+isn't reproduced by `main` either). The seven live reference records pass
+again. Fable's third review:
+[reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |

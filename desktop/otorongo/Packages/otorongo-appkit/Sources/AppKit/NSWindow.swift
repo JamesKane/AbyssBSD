@@ -238,7 +238,12 @@ open class NSWindow: NSResponder {
         // system may refuse. It is key when the system says so
         // (`_backendActivated`), not before.
         let app = NSApplication.shared
-        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive { return }
+        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive {
+            // It is still the window meant: `activate()` asks for the main
+            // one.
+            if canBecomeMain { makeMain() }
+            return
+        }
         makeKey()
         if canBecomeMain { makeMain() }
     }

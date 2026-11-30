@@ -3,7 +3,7 @@
 - Verdict: **PASS**
 - Date: 2026-11-30
 - Reference: `full`, crop 776,718,20,44
-- Render: git `a2b7330+dirty`
+- Render: git `b268499+dirty`
 - Theme: `/home/jkane/Projects/desktop/Otorongo/Packages/otorongo-appearance/Sources/Appearance/Themes/Aqua` (OTO_THEME_DIR)
 - Size: 20×44
 - Differing pixels: 0.00 %
