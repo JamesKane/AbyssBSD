@@ -197,6 +197,26 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
     }
 
+    @Test func eachIconIsDrawnOnceAtItsSize() {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 105), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 105))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let services = FakeServices()
+        services.known = [10: application("a"), 20: application("b")]
+        let dock = Dock(window: window, view: view, services: services, shell: FakeShell(), displayWidth: 1024)
+        window.orderFront(nil)
+        dock.running([running(1, pid: 10), running(2, pid: 20)])
+        window.display()
+        // Two applications with the theme's one icon each, and the Trash.
+        #expect(view.bitmapsMade == 3)
+        window.display(); window.display()
+        #expect(view.bitmapsMade == 3)
+    }
+
     @Test func theNameOfTheTilePointedAtShowsAboveTheShelf() {
         let app = NSApplication.shared
         app._backend = OffscreenBackendProvider()

@@ -29,6 +29,11 @@ package final class DockView: NSView {
     private var pressed: Int?
     /// Icons already read, by what names them.
     private var icons: [String: NSImage] = [:]
+    /// Each icon drawn once at each size in pixels it is shown at: a theme's
+    /// icon is a drawing, and 23 of them drawn afresh took 22 ms.
+    private var bitmaps: [String: CGImage] = [:]
+    /// Bitmaps made so far (tests).
+    package private(set) var bitmapsMade = 0
 
     package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     package override var acceptsFirstResponder: Bool { true }
@@ -91,17 +96,45 @@ package final class DockView: NSView {
         if let was, tile(at: event) == was { onClick?(tiles[was]) }
     }
 
+    private static func key(of tile: DockTile) -> String {
+        // A minimised window shows its application's icon.
+        tile.kind == .trash ? "\u{1}trash" : tile.icon.isEmpty ? tile.identifier : tile.icon
+    }
+
     /// A file the icon names, else the theme's own icon for it.
     private func icon(of tile: DockTile) -> NSImage? {
         let side = NSSize(width: DockLayout.largestTile, height: DockLayout.largestTile)
-        if tile.kind == .trash { return NSImage(themeIcon: "dock.icon.trash", size: side) }
-        // A minimised window shows its application's icon.
-        let key = tile.icon.isEmpty ? tile.identifier : tile.icon
+        let key = Self.key(of: tile)
         if let known = icons[key] { return known }
-        let image = (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
-            ?? NSImage(themeIcon: "dock.icon.genericApp", size: side)
+        let image: NSImage? = tile.kind == .trash
+            ? NSImage(themeIcon: "dock.icon.trash", size: side)
+            : (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
+                ?? NSImage(themeIcon: "dock.icon.genericApp", size: side)
         icons[key] = image
         return image
+    }
+
+    /// The tile's icon as a bitmap `pixels` square.
+    private func bitmap(of tile: DockTile, pixels: Int) -> CGImage? {
+        let name = "\(pixels) \(Self.key(of: tile))"
+        if let known = bitmaps[name] { return known }
+        guard pixels > 0, let image = icon(of: tile),
+              let c = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .sourceOver,
+                   fraction: 1)
+        NSGraphicsContext.current = previous
+        let made = c.makeImage()
+        // Sizes go by as tiles shrink: what isn't shown any more goes too.
+        if bitmaps.count >= 256 { bitmaps = [:] }
+        bitmaps[name] = made
+        bitmapsMade += 1
+        return made
     }
 
     /// The largest icon file read: a port's icon is untrusted.
@@ -124,9 +157,16 @@ package final class DockView: NSView {
         let inset = (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
         for (i, (tile, frame)) in zip(tiles, layout.frames).enumerated() {
             if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
-            // A pressed tile's icon is dimmed. (No reference shows it.)
-            icon(of: tile)?.draw(in: frame.insetBy(dx: inset, dy: inset), from: .zero, operation: .sourceOver,
-                                 fraction: pressed == i ? 0.6 : 1)
+            let box = frame.insetBy(dx: inset, dy: inset)
+            // The context says how many pixels a point is.
+            let pixels = Int((box.width * abs(c.ctm.a)).rounded())
+            if let bitmap = bitmap(of: tile, pixels: pixels) {
+                // A pressed tile's icon is dimmed. (No reference shows it.)
+                c.saveGState()
+                c.setAlpha(pressed == i ? 0.6 : 1)
+                c.draw(bitmap, in: box)
+                c.restoreGState()
+            }
             guard tile.isRunning else { continue }
             try? Appearance.drawPart("dock.running", in: layout.mark(under: i), context: c)
         }
