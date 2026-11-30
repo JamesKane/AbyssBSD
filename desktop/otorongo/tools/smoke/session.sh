@@ -9,8 +9,8 @@
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
-# `open` starts an application through lsd, and a GTK one where there is one
-# (S3.3), and text is copied and pasted between the two, both ways (S4.0).
+# The Dock (S3.6) runs in it: a click starts an application through lsd, and
+# a GTK one where there is one; `open` starts that one with a file (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
@@ -28,6 +28,7 @@ VK=$WT/Packages/otorongo-windowserver/.build/debug/oto-vkeyboard
 VP=$WT/Packages/otorongo-windowserver/.build/debug/oto-vpointer
 PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
 BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
+DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
 # The converter again, as a port would have it.
@@ -36,16 +37,25 @@ printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$AP
     >"$H/.local/share/applications/org.otorongo.smoke.desktop"
 GTK=
 command -v geany >/dev/null 2>&1 && GTK=geany
+# What is kept in the Dock: the converter, and the GTK application.
+{
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<plist version="1.0"><dict><key>persistent-apps</key><array>'
+    echo '<string>org.otorongo.smoke</string>'
+    [ -z "$GTK" ] || echo "<string>$GTK</string>"
+    echo '</array></dict></plist>'
+} >"$H/.config/org.otorongo.dock.plist"
 cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key>
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
-env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 "$LW" --autologin --headless \
+env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
-    --shell-service "com.otorongo.SystemUIServer=$BAR" >"$R/lw.log" 2>&1 &
+    --shell-service "com.otorongo.SystemUIServer=$BAR" \
+    --shell-service "com.otorongo.Dock=$DOCK" >"$R/lw.log" 2>&1 &
 LW_PID=$!
 echo "$LW_PID" >"$R/lw.pid"
 sleep 2
@@ -65,10 +75,17 @@ echo "--- the bar: Hide, from the application's menu"
 echo "--- quit over MenuWire"
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: 2>&1 | head -2
 sleep 0.5
-echo "--- open, through lsd"
+# Click the tile at place $1 (from 0): where the Dock says it is.
+click_tile() {
+    set -- "$(grep '^dock: shelf ' "$R/lw.log" | tail -1)" "$1"
+    x=$(echo "$1" | awk -v i="$2" '{ print int((1024 - $3) / 2) + $(5 + i) }')
+    { sleep 0.3; printf 'm %s 735\np\nr\n' "$x"; sleep 0.6; } | point
+}
+echo "--- the Dock: a click starts the converter"
 reopened=0
-XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke && sleep 1 &&
-    XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
+click_tile 0
+sleep 1
+XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
 # Keys on the ordinary socket: `c MASK CODE` holds Command (64) or Control (4).
 keys() { XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" >/dev/null 2>&1; }
 gtk_pid=
@@ -92,11 +109,25 @@ if [ -n "$GTK" ]; then
     # Back to the converter (⌘Tab): paste over the number, convert at 2.
     { sleep 0.3; echo "c 64 15"; sleep 0.8; echo "c 64 30"; sleep 0.2; echo "c 64 47"; sleep 0.4
       echo "k 15"; sleep 0.2; echo "t 2"; sleep 0.2; echo "k 28"; sleep 0.8; } | keys
-    [ -z "$gtk_pid" ] || kill -TERM "$gtk_pid" 2>/dev/null
+    # It has unsaved text and would ask about it: it is killed.
+    [ -z "$gtk_pid" ] || kill -KILL "$gtk_pid" 2>/dev/null
     sleep 1
 fi
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+dock_gtk=
+if [ -n "$GTK" ]; then
+    echo "--- the Dock: a click starts $GTK"
+    started=$(grep -c '^lsd: started pid ' "$R/lw.log")
+    click_tile 1
+    sleep 3
+    if [ "$(grep -c '^lsd: started pid ' "$R/lw.log")" -gt "$started" ]; then
+        dock_gtk=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
+        ps -p "$dock_gtk" -o pid= -o command=
+        kill -TERM "$dock_gtk" 2>/dev/null
+        sleep 1
+    fi
+fi
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -112,7 +143,17 @@ ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
-[ $reopened -eq 1 ] || { echo "FAIL: open did not start the application"; ok=1; }
+grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
+    { echo "FAIL: the Dock did not start"; ok=1; }
+# The login item is known by its program: its tile is the kept one.
+grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
+grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||
+    { echo "FAIL: a click on the Dock did not start the converter"; ok=1; }
+if [ -n "$GTK" ]; then
+    [ -n "$dock_gtk" ] && grep -qix "dock: launch $GTK" "$R/lw.log" &&
+        grep -qi "^dock: tiles .*| $GTK\*" "$R/lw.log" ||
+        { echo "FAIL: a click on the Dock did not start $GTK and show it running"; ok=1; }
+fi
 if [ -n "$GTK" ]; then
     [ -n "$gtk_pid" ] && [ "$gtk_alive" -eq 0 ] || { echo "FAIL: open did not start $GTK, or it did not stay"; ok=1; }
     grep -qix "menubar: titles $GTK" "$R/lw.log" || { echo "FAIL: $GTK never came to the front"; ok=1; }

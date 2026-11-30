@@ -800,7 +800,7 @@ added.
 | Exit clause | Proof |
 |---|---|
 | Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
-| Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list. Tests drive the Dock with C clients |
+| Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
 | Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
 | GTK menus in the bar | S6, only if P4.0a is answered; else the clause goes (P4.0a (c)) |
@@ -911,6 +911,28 @@ Both hosts pass: 667 tests, and the smoke run.
   front).
 - The Dock (S3.6) is the first reader. The protocol still has no icon,
   bundle path, polite quit, attention state or minimise target (§5).
+
+**S3.6, begun (2026-11-30): a click on the Dock starts native and GTK
+applications.** In the jail's smoke run a click on a tile starts the
+converter, another starts `geany`, and the Dock marks each running; the Linux
+run does the native half. 694 tests pass on both hosts.
+
+- **The Dock** (`DockCore`, `Dock`): a layer surface the size of its shelf at
+  the bottom, an exclusive zone of its height, resized as tiles come and go.
+  Kept applications (`persistent-apps` in `org.otorongo.dock`), then the
+  running ones, the separator and the Trash. A click starts one, or activates
+  it and sends it `reopen`. Calls to `lsd` and applications are made off the
+  main thread, and `lsd` is waited for, 5 s at most, at login.
+- **Which application is running** is `lsd`'s answer about the process
+  (`identify`), by its program: never by app id.
+- **For it:** `lsd` matches processes; the shell can activate an application
+  with no window; layer surfaces take a new size.
+- **Not done, so S3.6 isn't:** no reference check of the Dock as drawn (the
+  shelf, separator and mark parts passed theirs earlier; the layout's centres
+  and separator are tested against `empty`'s numbers); no magnification,
+  labels, click-and-hold menu, launch bounce, minimised tiles,
+  `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
+  used only where their entry names a file; there is no Finder tile.
 
 ### S4. Pasteboard and services
 

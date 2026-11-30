@@ -101,6 +101,20 @@ struct LiveTests {
         withExtendedLifetime(w) {}
     }
 
+    /// The Dock's surface changes width as its tiles come and go.
+    @Test func aLayerSurfaceTakesAnotherSize() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let d = try #require(Display(socket: server.privilegedPath))
+        let r = QuietLayer()
+        let layer = try #require(LayerWindow(display: d, placement: LayerPlacement(
+            level: .top, edges: [.bottom], exclusiveZone: 75, name: "dock"), width: 200, height: 75, delegate: r))
+        #expect(pump(d) { layer.frameCount > 0 })
+        #expect(layer.size == (200, 75))
+        layer.setSize(width: 330, height: 75)
+        #expect(pump(d) { layer.size == (330, 75) })
+        withExtendedLifetime(layer) {}
+    }
+
     /// A shell that watches is told of a window opening and closing without
     /// asking (otorongo-shell-v1 version 2).
     @Test func aWatchingShellHearsOfWindows() throws {
@@ -237,4 +251,17 @@ struct LiveTests {
         #expect(!d.pump(timeoutMs: 0))
         #expect(lost == 1)
     }
+}
+
+private final class QuietLayer: LayerWindowDelegate {
+    func render(_ layer: LayerWindow, into buffer: PixelBuffer) {}
+    func layerDidConfigure(_ layer: LayerWindow) {}
+    func pointerEntered(_ layer: LayerWindow, x: Double, y: Double) {}
+    func pointerLeft(_ layer: LayerWindow) {}
+    func pointerMoved(_ layer: LayerWindow, x: Double, y: Double) {}
+    func pointerButton(_ layer: LayerWindow, button: UInt32, pressed: Bool, time: UInt32) {}
+    func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) {}
+    func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {}
+    func layerScaleChanged(_ layer: LayerWindow) {}
+    func layerClosed(_ layer: LayerWindow) {}
 }

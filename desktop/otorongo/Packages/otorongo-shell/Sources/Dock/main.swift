@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The Dock (PHASE4 S3.6). loginwindow starts it as a shell process and a
+// service (`--shell-service com.otorongo.Dock=PATH`).
+//
+// What is kept in it is `persistent-apps`, a list of bundle identifiers, in
+// the preferences domain `org.otorongo.dock`.
+//
+// It exits if it can't be the Dock, and when the WindowServer goes. With
+// OTO_DOCK_TRACE=1 it writes a line to standard output for each change of
+// state, for the tests and the smoke run.
+
+import Foundation
+@_spi(Otorongo) import AppKit
+import WaylandClient
+@_spi(Otorongo) import OtoIPC
+import DockCore
+
+let serviceName = "com.otorongo.Dock"
+
+func fail(_ why: String) -> Never {
+    FileHandle.standardError.write(Data("Dock: \(why)\n".utf8))
+    exit(1)
+}
+
+let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
+@Sendable func trace(_ line: String) {
+    if tracing { FileHandle.standardOutput.write(Data("dock: \(line)\n".utf8)) }
+}
+
+@MainActor final class Shell: DockShell {
+    let client: ShellClient
+    init(_ client: ShellClient) { self.client = client }
+    func activate(app: UInt32) { client.activate(app: app) }
+}
+
+@MainActor func run() -> Never {
+    let app = NSApplication.shared
+    guard let provider = app._backend as? WaylandBackendProvider else { fail("no Wayland compositor answered") }
+    provider.display.onDisconnect = { exit(0) }
+    guard let client = provider.display.bindShell() else { fail("no otorongo_shell_v1: not the shell's connection") }
+    let registration: Bootstrap.Registration
+    do { registration = try Bootstrap.checkIn(serviceName) } catch { fail("check in \(serviceName): \(error)") }
+
+    let height = DockLayout.shelfHeight
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: height), styleMask: [],
+                          backing: .buffered, defer: false)
+    window.backgroundColor = .clear
+    window._layerPlacement = LayerPlacement(level: .top, edges: [.bottom], exclusiveZone: Int32(height),
+                                            keyboard: .never, name: "dock")
+    let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: height))
+    view.autoresizingMask = [.width, .height]
+    window.contentView = view
+    let shell = Shell(client)
+    let dock = Dock(window: window, view: view, services: SessionServices(), shell: shell,
+                    displayWidth: NSScreen.main?.frame.width ?? 1024)
+    dock.trace = trace
+    window.orderFront(nil)
+    guard (window._backend as? WaylandWindowBackend)?.layer != nil else { fail("no layer surface for the Dock") }
+
+    guard client.watch({ list in MainActor.assumeIsolated { dock.running(list) } }) else {
+        fail("the WindowServer pushes no listing")
+    }
+    let kept = UserDefaults(suiteName: "org.otorongo.dock")?.stringArray(forKey: "persistent-apps") ?? []
+    dock.keep(kept)
+    trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
+    trace("ready")
+    withExtendedLifetime((registration, dock, view, window, shell)) { app.run() }
+    exit(0)
+}
+
+MainActor.assumeIsolated { run() }
