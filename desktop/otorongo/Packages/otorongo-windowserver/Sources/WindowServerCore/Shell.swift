@@ -137,6 +137,27 @@ extension Compositor {
         return toplevels.last(where: { $0.app == app && $0.visible })?.appID ?? appMemory[app]?.appID ?? ""
     }
 
+    /// Whether xdg-activation may bring `t` forward (PHASE4 S3.0,
+    /// **Proposed**): an application can't put itself in front of another
+    /// just by asking. It may when its application is in front, or nothing
+    /// is; when the token was asked for by the application in front or by a
+    /// shell process (which may hand it to another); or when the token names
+    /// an input event the asker was sent, which wlroots has checked. Asked
+    /// before the token's joining of applications, which would make any
+    /// asker's application the target's.
+    ///
+    /// Open: such an event need not be recent.
+    func mayActivate(_ t: Toplevel, with token: UnsafeMutablePointer<wlr_xdg_activation_token_v1>?) -> Bool {
+        let front = frontApplication
+        if front == 0 || t.app == front { return true }
+        guard let token else { return false }
+        if token.pointee.seat != nil { return true }
+        guard let surface = token.pointee.surface?.pointee.resource,
+              let asker = wl_resource_get_client(surface) else { return false }
+        if let privileged, tw_client_is_privileged(privileged, asker) { return true }
+        return appNumbers[asker] == front
+    }
+
     /// Bring an application forward: shown if hidden, all its windows up,
     /// its frontmost focused.
     package func activate(app: UInt32) {

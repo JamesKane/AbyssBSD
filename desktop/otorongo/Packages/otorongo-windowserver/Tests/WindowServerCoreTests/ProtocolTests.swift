@@ -183,6 +183,28 @@ extension Wlroots {
         #expect(h.compositor.forceQuits == 0)
     }
 
+    /// An application behind can't put itself in front by asking; the one in
+    /// front can let another come (PHASE4 S3.0).
+    @Test func onlyTheApplicationInFrontCanHandOverTheFront() throws {
+        let h = try Harness()
+        let back = try h.connect(), front = try h.connect()
+        let (bw, tb) = try h.window(back, app: "org.otorongo.back")
+        let (fw, tf) = try h.window(front, app: "org.otorongo.front")
+        #expect(h.compositor.frontApplication == tf.app)
+        // Its own token, with no input behind it.
+        #expect(tc_request_token(bw, "org.otorongo.back"))
+        #expect(h.spin { tc_token(back) != nil })
+        #expect(tc_activate(bw, try #require(tc_token(back))))
+        #expect(h.spin { h.compositor.activationsRefused == 1 })
+        #expect(h.seat.focused === tf && h.compositor.frontApplication == tf.app)
+        // The front one's token, handed to the other.
+        #expect(tc_request_token(fw, "org.otorongo.back"))
+        #expect(h.spin { tc_token(front) != nil })
+        #expect(tc_activate(bw, try #require(tc_token(front))))
+        #expect(h.spin { h.seat.focused === tb })
+        #expect(h.compositor.activationsRefused == 1)
+    }
+
     @Test func aWindowActivatedWithAnotherApplicationsTokenJoinsIt() throws {
         let h = try Harness()
         let launcher = try h.connect(), child = try h.connect()

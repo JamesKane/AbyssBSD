@@ -826,9 +826,15 @@ pass (637 in the jail) and the smoke run in the jail.
   closing asks about quitting whatever panels are open; `makeKeyAndOrderFront`
   brings forward a window already on screen (xdg-activation). An activation
   token naming serial 0 was refused, so none is named before any input.
-- **Open with it:** the WindowServer grants every activation request, so a
-  background app can take the front. The activation work needs a rule.
-  `orderFront` alone doesn't raise (Wayland can only activate).
+- **Who may come forward** (**Proposed**). The WindowServer granted every
+  activation request, so an application behind could take the front. Now it
+  must be the target's application or nothing in front, a token from the
+  application in front or a shell process, or one naming an input event the
+  asker was sent. Open: that event need not be recent, and
+  `otorongo-application-v1`'s `unhide(activate)` still brings its sender
+  forward. A second start of a running GTK app can't raise it: `lsd` gives no
+  token.
+- `orderFront` alone doesn't raise (Wayland can only activate).
 - **`NSApplicationDelegate.main()` can't be written natively:** Swift creates
   an `NSObject` subclass from its type only through a `required` initializer,
   and requiring one would break Mac source. It would need the `@Responder`

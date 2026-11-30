@@ -101,6 +101,8 @@ package final class Compositor {
     /// Layers whose last menu has gone, and the pending look at them.
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
+    /// Activation requests turned down (a witness for the tests).
+    package var activationsRefused = 0
     /// A pushed listing is due (Shell.swift).
     var listingSource: OpaquePointer?
     /// How many times the listing was pushed (a witness for the tests).
@@ -273,6 +275,7 @@ package final class Compositor {
                 let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 let ev = data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
                 guard let s = ev.pointee.surface, let t = c.toplevels.first(where: { $0.surface == s }) else { return }
+                let mayCome = c.mayActivate(t, with: ev.pointee.token)
                 // A token another application asked for, naming this
                 // window's app id: the window joins that application (a
                 // launcher's child, a browser's second process).
@@ -281,6 +284,10 @@ package final class Compositor {
                    let want = token.pointee.app_id, let have = t.appID, String(cString: want) == have,
                    let srcApp = c.appNumbers[srcClient] {
                     c.join(client: t.client, to: srcApp)
+                }
+                guard mayCome else {
+                    c.activationsRefused += 1
+                    return
                 }
                 c.activate(window: t)
             }, me))
