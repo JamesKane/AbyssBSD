@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The real menu bar (SystemUIServer, PHASE4 S2.5) over Currency Converter
+// under a headless WindowServer. The fonts are substitutes, so the pointer
+// is only sent where text widths don't matter: the system menu, just right
+// of it (the application menu), and rows of an open menu; the other menus
+// are reached with the arrows.
+
+import Testing
+import Foundation
+
+@Suite(.serialized) struct LiveMenuBarTests {
+    /// The bar, with Currency Converter in front and its menus on the bar.
+    private func session() throws -> (Session, app: Process)? {
+        let missing = (Binaries.missing.map { [$0] } ?? [])
+            + (Binaries.menuBar == nil ? ["SystemUIServer (build otorongo-shell)"] : [])
+            + (Binaries.currencyConverter == nil ? ["CurrencyConverter (build otorongo-samples)"] : [])
+        if !missing.isEmpty {
+            print("LiveMenuBarTests skipped: \(missing.joined(separator: "; "))")
+            return nil
+        }
+        let s = try Session(Binaries.windowServer!, Binaries.menuBar!, appEnvironment: ["OTO_MENUBAR_TRACE": "1"],
+                            privileged: true, shellApp: true)
+        try #require(s.said("menubar: ready"), "the bar said: \(s.appLines)")
+        let app = try s.launch(Binaries.currencyConverter!)
+        try #require(s.said("menubar: titles CurrencyConverter | Edit | Window"), "the bar said: \(s.appLines)")
+        return (s, app)
+    }
+
+    /// The application menu's title starts at x 45; its menu hangs there.
+    private let title = "m 52 10"
+    /// A row of the application menu: About, a separator, Hide, a separator,
+    /// Quit.
+    private let hideY: Int = 22 + 4 + 19 + 12 + 9
+    private var hideRow: String { "m 100 \(hideY)" }
+    private var quitRow: String { "m 100 \(hideY + 19 + 12)" }
+
+    @Test func theFrontApplicationsMenuOpensAndItsCommandActs() throws {
+        guard let (s, app) = try session() else { return }
+        try s.pointer([title, "p", "r"])
+        #expect(s.said("menubar: open 1"), "\(s.appLines)")
+        try s.pointer([quitRow, "p", "r"])
+        #expect(s.said("menubar: chose Quit CurrencyConverter"), "\(s.appLines)")
+        #expect(Session.wait(0.4) { !app.isRunning }, "the application is still running")
+        #expect(s.said("menubar: titles Finder"), "\(s.appLines)")
+    }
+
+    /// → and ← open neighbouring menus with the button up (a second popup
+    /// with no new press), and the keys stay the bar's from one to the next,
+    /// even those typed before the next menu is on screen.
+    @Test func theArrowsWalkTheBarAndChoose() throws {
+        guard let (s, _) = try session() else { return }
+        try s.pointer([title, "p", "r"])
+        try #require(s.said("menubar: open 1"), "\(s.appLines)")
+        try s.keys([106])                       // →
+        #expect(s.said("menubar: open 2"), "\(s.appLines)")
+        // At once, with Edit's menu perhaps not yet on screen: on to Window,
+        // up to its last item and Return. (Edit's own are disabled with
+        // nothing being edited.)
+        try s.keys([106, 103, 28])              // → ↑ Return
+        #expect(s.said("menubar: open 3"), "\(s.appLines)")
+        #expect(s.said("menubar: chose Minimize"), "\(s.appLines)")
+    }
+
+    @Test func aPressOnTheOpenTitleClosesItAndTheNextOpensItAgain() throws {
+        guard let (s, _) = try session() else { return }
+        try s.pointer([title, "p", "r"])
+        try #require(s.said("menubar: open 1"), "\(s.appLines)")
+        try s.pointer(["p", "r"])
+        #expect(s.said("menubar: closed"), "\(s.appLines)")
+        try s.pointer(["p", "r"])
+        #expect(s.said("menubar: open 1", times: 2), "\(s.appLines)")
+    }
+
+    /// Jaguar's other way: press on the title, drag to an item, let go. Hide
+    /// takes the application off the screen and out of the bar.
+    @Test func pressDragAndReleaseChooses() throws {
+        guard let (s, _) = try session() else { return }
+        try s.pointer([title, "p"])
+        try #require(s.said("menubar: open 1"), "\(s.appLines)")
+        try s.pointer([hideRow, "m 102 \(hideY)", "r"])
+        #expect(s.said("menubar: chose Hide CurrencyConverter"), "\(s.appLines)")
+        #expect(s.said("menubar: titles Finder"), "\(s.appLines)")
+    }
+}

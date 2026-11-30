@@ -9,6 +9,7 @@ let package = Package(
     name: "otorongo-shell",
     products: [
         .executable(name: "loginwindow", targets: ["loginwindow"]),
+        .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -26,6 +27,11 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .executableTarget(name: "SystemUIServer", dependencies: [
+            "MenuBarCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
         .testTarget(name: "MenuBarCoreTests", dependencies: [
