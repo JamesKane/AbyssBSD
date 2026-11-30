@@ -394,6 +394,15 @@ reported at the stage boundary.
 | S2.8 | **C6 gate** for menu open | `tools/dev bench` on both hosts fails when it is broken |
 | S2.9 | **References** | §8's records for the bar and an open menu |
 
+**S2.0 and S2.1 done (2026-11-29).** Every package's tests pass in the jail;
+the slowest test there takes 0.72 s. The payload, platform, IPC, services,
+AppKit and integration tests also pass on Linux. A probe on both hosts showed
+that sealed memory can't be written, shrunk or grown, and that the check holds
+after the descriptor is passed. An ordinary file fails it on both: Linux
+reports only `F_SEAL_SEAL`, FreeBSD an error. S1's descriptor collision test
+turned out to depend on which numbers other tests held, and now runs in its
+own helper process.
+
 **How the bar works.**
 
 - *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar

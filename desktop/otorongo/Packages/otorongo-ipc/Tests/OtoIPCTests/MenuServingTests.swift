@@ -97,7 +97,7 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
             try IPC.send(envelope, on: theirs)
             #expect(throws: IPCError.self) { try MenuWire.receive(on: mine) }
         }
-        let file = try MenuWire.payloadFile(Array(Msg().pack()))
+        let file = try MenuWire.payloadMemory(Array(Msg().pack()))
         try refused(file.raw, 8)
         try refused(file.raw, 6)
         try refused(file.raw, 0)
@@ -107,6 +107,25 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         #expect(pipe(&ends) == 0)
         defer { close(ends[0]); close(ends[1]) }
         try refused(ends[0], 7)
+    }
+
+    /// A reply of the right bytes and length is still refused unless nothing
+    /// can change it or keep its reader waiting: no fallback to a file
+    /// (PHASE4 S2.1).
+    @Test func onlySealedMemoryIsReadAsAPayload() throws {
+        let body = try Msg().pack()
+        func refused(_ fd: Int32) throws {
+            #expect(throws: IPCError.self) { try MenuWire.payload(fd, length: body.count) }
+        }
+        var path = Array("/tmp/oto-payload-test-XXXXXX".utf8CString)
+        let raw = path.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
+        try #require(raw >= 0)
+        let file = OwnedFD(raw)
+        _ = path.withUnsafeBufferPointer { unlink($0.baseAddress!) }
+        #expect(body.withUnsafeBytes { write(file.raw, $0.baseAddress!, $0.count) } == body.count)
+        try refused(file.raw)
+        let memory = try MenuWire.payloadMemory(body)
+        #expect(try MenuWire.payload(memory.raw, length: body.count) == body)
     }
 
     @Test func aReplyPastTheCapIsAnErrorThatSaysSo() throws {

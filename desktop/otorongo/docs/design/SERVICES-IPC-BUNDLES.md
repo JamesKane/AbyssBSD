@@ -88,7 +88,11 @@ Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
 - Framing: CurrentIPC's typed fields (4-byte big-endian lengths, tagged
   fields) are kept so the existing Swift code and its cross-language fixtures
   carry over. Records are capped at 64 KiB, and bigger payloads travel as a
-  sealed shm fd.
+  sealed anonymous memory object (`memfd_create`, on Linux and FreeBSD):
+  `SealedMemory` in `OtoPlatform`. The reader requires the write, grow and
+  shrink seals and refuses anything else, since reading a file another
+  process controls could wait on it for ever. Built for large menu replies
+  (PHASE4 S2.1).
 - Each service declares its messages in a small IDL (a Swift DSL, or a
   plist), from which client and server stubs are generated. That is MIG's
   role in Jaguar. A later generator can emit a Mach-message variant for

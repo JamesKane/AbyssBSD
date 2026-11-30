@@ -25,7 +25,7 @@
 //
 // **Large replies.** A record holds `IPC.maxRecord` at most, and a long menu
 // is bigger. A reply over `maxInline` bytes goes as an envelope instead:
-// `payload`, a descriptor of an unnamed file holding the packed reply, and
+// `payload`, a descriptor of sealed memory holding the packed reply, and
 // `length`, its size (SERVICES-IPC-BUNDLES §3). One small record on a fresh
 // connection never makes the application wait for its reader, which sending
 // the reply in pieces could.
@@ -411,9 +411,9 @@ extension MenuWire {
         guard body.count <= maxPayload else {
             return try IPC.send(errorReply("the menus are too large: \(body.count) bytes"), on: sock)
         }
-        let file = try payloadFile(body)
+        let memory = try payloadMemory(body)
         var envelope = Msg()
-        envelope.set("payload", fd: file.raw)
+        envelope.set("payload", fd: memory.raw)
         envelope.set("length", UInt64(body.count))
         try IPC.send(envelope, on: sock)
     }
@@ -433,51 +433,20 @@ extension MenuWire {
         return try Msg.unpack(payload(file, length: Int(length)))
     }
 
-    /// `body` in a file with no name, in the runtime directory (memory, where
-    /// that is a tmpfs). POSIX only, so it is the same on Linux and FreeBSD;
-    /// a sealed shared-memory object could replace it without a wire change.
-    static func payloadFile(_ body: [UInt8]) throws(IPCError) -> OwnedFD {
-        // Without a runtime directory, `/tmp`: the file is ours alone (0600)
-        // and has a name only for a moment.
-        let dir = (try? IPC.runtimeDir()) ?? "/tmp"
-        var path = Array((dir + "/oto-payload-XXXXXX").utf8CString)
-        let raw = unsafe path.withUnsafeMutableBufferPointer { unsafe mkstemp($0.baseAddress!) }
-        guard raw >= 0 else { throw .system(.last("mkstemp")) }
-        let file = OwnedFD(raw)
-        _ = unsafe path.withUnsafeBufferPointer { unsafe unlink($0.baseAddress!) }
-        _ = fcntl(raw, F_SETFD, FD_CLOEXEC)
-        var done = 0
-        while done < body.count {
-            let n = unsafe body.withUnsafeBytes { unsafe write(raw, $0.baseAddress! + done, body.count - done) }
-            if n < 0 && errno == EINTR { continue }
-            guard n > 0 else { throw .system(.last("write payload")) }
-            done += n
+    /// `body` in sealed memory.
+    static func payloadMemory(_ body: [UInt8]) throws(IPCError) -> OwnedFD {
+        do throws(SystemError) { return try SealedMemory.make(body, name: "oto-menu-reply") } catch {
+            throw .system(error)
         }
-        return file
     }
 
-    /// The `length` bytes of a peer's payload. It must be a regular file of
-    /// exactly that size (so never a pipe or a socket, which could keep the
-    /// reader waiting). It is copied, not mapped: a peer that shrinks it
-    /// causes a short read, not SIGBUS.
-    static func payload(_ file: Int32, length: Int) throws(IPCError) -> [UInt8] {
-        var st = stat()
-        guard unsafe fstat(file, &st) == 0 else { throw .system(.last("fstat payload")) }
-        guard st.st_mode & S_IFMT == S_IFREG, Int(st.st_size) == length else {
-            throw .malformed("a payload that is not a file of its stated length")
+    /// The `length` bytes of a peer's payload. Only sealed memory will do,
+    /// with no fallback: reading anything else could wait on the peer for
+    /// ever, and could change under the reader.
+    static func payload(_ memory: Int32, length: Int) throws(IPCError) -> [UInt8] {
+        do throws(SystemError) { return try SealedMemory.read(memory, length: length) } catch {
+            throw .malformed("a payload that is not sealed memory of its stated length: \(error)")
         }
-        var done = 0
-        let bytes = unsafe [UInt8](unsafeUninitializedCapacity: length) { buffer, count in
-            while done < length {
-                let n = unsafe pread(file, buffer.baseAddress! + done, length - done, off_t(done))
-                if n < 0 && errno == EINTR { continue }
-                if n <= 0 { break }
-                done += n
-            }
-            count = done
-        }
-        guard bytes.count == length else { throw .malformed("short payload") }
-        return bytes
     }
 }
 
