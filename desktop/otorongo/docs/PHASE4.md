@@ -412,10 +412,27 @@ run (both) and the library-evolution check (jail). The benches weren't run:
 the WindowServer is unchanged since S1. For S2.5:
 
 - The bar's views must accept first clicks: a borderless window can't be key,
-  and AppKit drops other presses on such a window, as Cocoa does.
+  and AppKit drops other presses on such a window. That Cocoa does the same is
+  from memory, **unverified**.
 - A shell app's `NSScreen` still reports the 1024×768 fallback, and nothing
   tests keys in a menu opened from a layer surface (S2.4's keyboard item).
 - A layer-surface window ignores `setFrame`'s size changes after it is made.
+- **Sliding between titles works** (tested): the strip hears the pointer under
+  a popup's grab, and a second popup opens and grabs with no new press.
+- **Open: press, drag and release chooses nothing** (a disabled test). A
+  client-side trace shows the strip's leave, the popup's enter and a motion,
+  then **no button release at all**. Cause unknown; suspect the WindowServer's
+  or wlroots' handling of a grab taken while the button is held. A first
+  movement made before the popup has mapped loses focus altogether, since the
+  WindowServer keeps no implicit grab while a button is held (read in
+  `Seat.moveCursor`). Fix in S2.4, before S2.5.
+- **Marks:** `MenuTracker` draws a check for `.on` and for its one `checked`
+  item, and **nothing for `.mixed`**. That is S2.3's menu work; `full` shows no
+  marks, so they take the §5 route.
+- `LayerWindow` can't publish a menu address, which the desktop's menus will
+  need (ADE's layer surface could).
+- **Before S2.3's forks:** write `otorongo-shell-v1` version 2's XML first
+  (S2.4 would otherwise change the protocol under the client being built).
 
 **How the bar works.**
 

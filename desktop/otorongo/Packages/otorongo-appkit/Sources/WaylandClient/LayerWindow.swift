@@ -3,8 +3,13 @@
 // LayerWindow: a surface fixed to the screen's edges (`wlr-layer-shell`),
 // what the menu bar and the Dock are made of. It is offered only on the
 // WindowServer's privileged connection (ADR-0004: a standard protocol).
-// Adapted from ADE's `surface/LayerSurface.swift` (381a0bc4), relicensed
-// BSD-2-Clause by the owner.
+//
+// Written for Otorongo on `Surface`, from the protocol. An earlier header and
+// commit e3667b9 said it was adapted from ADE's `surface/LayerSurface.swift`
+// (381a0bc4); that file hadn't been opened then. Compared afterwards: its
+// teardown rule (cancel the pending frame callback first) is `Surface`'s
+// already. It also had margins, and a menu address published on a layer
+// surface, which the desktop's menus will need; neither is here.
 
 import Foundation
 import CWaylandProtocols

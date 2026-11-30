@@ -150,10 +150,14 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
 /// menu below it. With OTO_IT_LAYER=1, on the shell's connection.
 ///   layer <w> <h>     the strip's size, once a frame of it is shown
 ///   menu at <x> <y>, chose <title>   as above
+///   strip dragged <x>, strip up <x>   the strip's own drag and release
+///   walked to <x>     with a menu open, the pointer reached a second title
+///                     (x ≥ 200): its menu replaces the first, with no press
 @Responder
 final class StripView: NSView {
     /// The strip's window can't be key, so every press is a first one.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
@@ -161,12 +165,29 @@ final class StripView: NSView {
         c.fill(bounds)
     }
 
-    override func mouseDown(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) { openMenu(at: 40, titles: ["Alpha", "Beta", "Gamma"]) }
+
+    override func mouseDragged(with event: NSEvent) {
+        report("strip dragged \(Int(event.locationInWindow.x))")
+    }
+
+    override func mouseUp(with event: NSEvent) { report("strip up \(Int(event.locationInWindow.x))") }
+
+    private var walked = false
+    private func pointer(_ event: NSEvent) {
+        guard !walked, MenuTracking.current != nil, event.locationInWindow.x >= 200 else { return }
+        walked = true
+        report("walked to \(Int(event.locationInWindow.x))")
+        openMenu(at: 200, titles: ["Delta", "Epsilon"])
+    }
+    override func mouseMoved(with event: NSEvent) { pointer(event) }
+
+    private func openMenu(at x: CGFloat, titles: [String]) {
         guard let w = window else { return }
         let menu = NSMenu(title: "Strip")
         menu.autoenablesItems = false
-        for t in ["Alpha", "Beta", "Gamma"] { menu.addItem(NSMenuItem(title: t, action: nil, keyEquivalent: "")) }
-        let tracker = MenuTracking.begin(menu, in: w, anchor: NSRect(x: 40, y: 0, width: 60, height: bounds.height),
+        for t in titles { menu.addItem(NSMenuItem(title: t, action: nil, keyEquivalent: "")) }
+        let tracker = MenuTracking.begin(menu, in: w, anchor: NSRect(x: x, y: 0, width: 60, height: bounds.height),
                                          checked: nil) { item in
             report("chose \(item?.title ?? "dismissed")")
         }
@@ -197,7 +218,11 @@ final class StripView: NSView {
                           backing: .buffered, defer: false)
         window._layerPlacement = LayerPlacement(level: .top, edges: [.top, .left, .right], exclusiveZone: 22,
                                                 keyboard: .onDemand, name: "menubar")
-        window.contentView = StripView(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        let strip = StripView(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        strip.autoresizingMask = [.width, .height]
+        window.contentView = strip
+        window.acceptsMouseMovedEvents = true
+        _ = window.makeFirstResponder(strip)
         window.orderFront(nil)
         let t = Timer(fire: Date().addingTimeInterval(0.005), interval: 0.005, repeats: true) { [weak self] t in
             nonisolated(unsafe) let timer = t

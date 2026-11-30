@@ -9,12 +9,14 @@ Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. Everything is committed on `main`. On the final S1 code, every
+done**. S1 and earlier are on `main`, which matched `origin/main` at
+`3f544c6` on 2026-11-29. Stage S2 is on the local branch `phase4/s2-menubar`.
+On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
 the FreeBSD `otorongo-ci` jail. The 25 reference scenes were last run in
-Phase 3; the goldens pass unchanged. No worktrees or forks are open. `main`
-is ahead of `origin/main`: ask before pushing.
+Phase 3; the goldens pass unchanged. No worktrees or forks are open. Ask before
+pushing.
 
 ## 2. Waiting on the owner
 
@@ -30,8 +32,8 @@ is ahead of `origin/main`: ask before pushing.
 
 **In progress on branch `phase4/s2-menubar`** (not merged until the stage
 exit): its work items are [PHASE4](PHASE4.md) §11, and S2.0–S2.2 are done.
-Next are S2.3's two pieces (a shell-protocol client; bar menu tracking), then
-S2.4 on.
+Next, in order: the open drag-and-release bug and the shell protocol's
+version 2 XML (PHASE4 §11), then S2.3's two pieces, then the rest.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and

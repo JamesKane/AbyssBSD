@@ -29,6 +29,33 @@ import Testing
         #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
     }
 
+    /// With a menu open the strip still hears the pointer, under the popup's
+    /// grab, and a second popup can open and grab with no new press: what
+    /// sliding along the menu bar's titles needs.
+    @Test func slidingToASecondTitleOpensItsMenu() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 70 10", "p", "r"])
+        _ = try #require(s.line("menu at 40 "), "no menu: \(s.appLines)")
+        try s.pointer(["m 150 10", "m 230 10", "m 232 10"])
+        _ = try #require(s.line("menu at 200 "), "no second menu: \(s.appLines)")
+        // Delta is its first row.
+        try s.pointer(["m 230 \(22 + 4 + 9)", "p", "r"])
+        #expect(s.line("chose Delta") != nil, "app said: \(s.appLines)")
+    }
+
+    /// Jaguar's other way to use a menu: press on the title, drag into the
+    /// menu, release on an item. It doesn't work yet (PHASE4 §11, open).
+    @Test(.disabled("the release never reaches the client: PHASE4 §11"))
+    func pressDragAndReleaseChooses() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 70 10", "p"])
+        _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
+        try s.pointer(["m 70 \(22 + 4 + 19 + 9)", "m 72 \(22 + 4 + 19 + 9)", "r"])
+        #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
     @Test func theStripIsDrawnAtTheTopOfTheScreen() throws {
         guard let s = try strip() else { return }
         _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
