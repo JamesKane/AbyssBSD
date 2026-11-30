@@ -20,7 +20,9 @@ let package = Package(
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
-        .executableTarget(name: "loginwindow", dependencies: ["LoginWindowCore"]),
+        .executableTarget(name: "loginwindow", dependencies: [
+            "LoginWindowCore", .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
         // A stand-in WindowServer for the tests: it listens where it is told
         // to, as the real one will, and nothing more.
         .executableTarget(name: "FakeWindowServer"),

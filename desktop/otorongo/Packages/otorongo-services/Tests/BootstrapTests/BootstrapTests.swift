@@ -31,7 +31,7 @@ private final class Harness {
         control = ours
         defer { close(theirs) }
         daemon = try Spawn.supervised([Harness.executable("bootstrapd"), "--socket", Bootstrap.socketPath,
-                                       "--control-fd", "3"], passing: theirs)
+                                       "--control-fd", "3"], passing: [theirs])
         try waitUntil { Bootstrap.isRunning() }
     }
 

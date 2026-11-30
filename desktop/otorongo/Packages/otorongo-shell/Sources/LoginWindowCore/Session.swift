@@ -52,7 +52,7 @@ public struct SessionLayout: Equatable, Sendable {
     public func environment(for spec: ComponentSpec) -> [String: String] {
         var env = sessionEnvironment
         if spec.privileged { env["WAYLAND_SOCKET"] = "3" }
-        if spec.serviceName != nil { env[Bootstrap.grantVariable] = "3" }
+        if let fd = spec.grantDescriptor { env[Bootstrap.grantVariable] = String(fd) }
         for (k, v) in spec.environment { env[k] = v }
         return env
     }
@@ -118,8 +118,13 @@ public func socketAccepts(_ path: String, transport: IPC.Transport = .stream) ->
 /// Launch Services (Phase 4).
 @_spi(Otorongo)
 public enum LoginItems {
-    public static func defaultsPath(home: String) -> String {
-        home + "/Library/Preferences/loginwindow.plist"
+    /// The `org.otorongo.loginwindow` domain where stock `UserDefaults`
+    /// keeps it (ADR-0006, Phase 0 amendment): in `$XDG_CONFIG_HOME` when
+    /// that is an absolute path, else in `~/.config`.
+    public static func defaultsPath(home: String, environment: [String: String]) -> String {
+        var dir = home + "/.config"
+        if let x = environment["XDG_CONFIG_HOME"], x.utf8.first == UInt8(ascii: "/") { dir = x }
+        return dir + "/org.otorongo.loginwindow.plist"
     }
 
     /// The paths listed in the plist at `path`: none when the file is

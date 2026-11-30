@@ -4,29 +4,32 @@
 # A real session, headless: loginwindow starts the real bootstrapd and
 # WindowServer, then CurrencyConverter as a login item. Type into it, then
 # look its menus up through bootstrapd with otomenu, quit it over MenuWire,
-# and log out (PHASE3 §12, exit criterion 7). Takes a few seconds, so it
-# is a smoke run, not a test.
+# and log out (PHASE3 §12, exit criterion 7). It also starts one process that
+# is both a shell client and a service (PHASE4 S1 exit). Takes a few seconds,
+# so it is a smoke run, not a test.
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 # A short directory: Unix socket paths are limited to about 108 bytes.
 R=${OTO_SMOKE_DIR:-/tmp/oto-ss-$$}; H=$R/home
-rm -rf "$R"; mkdir -p "$H/Library/Preferences"; chmod 700 "$R"
+rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
 LW=$WT/Packages/otorongo-shell/.build/debug/loginwindow
 WS=$WT/Packages/otorongo-windowserver/.build/debug/WindowServer
 BS=$WT/Packages/otorongo-services/.build/debug/bootstrapd
 OM=$WT/Packages/otorongo-services/.build/debug/otomenu
 APP=$WT/Packages/otorongo-samples/.build/debug/CurrencyConverter
 VK=$WT/Packages/otorongo-windowserver/.build/debug/oto-vkeyboard
-cat >"$H/Library/Preferences/loginwindow.plist" <<EOF
+PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
+cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key>
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
 env -i HOME=$H PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$R "$LW" --autologin --headless \
-    --windowserver "$WS" --bootstrapd "$BS" >"$R/lw.log" 2>&1 &
+    --windowserver "$WS" --bootstrapd "$BS" \
+    --shell-service "com.otorongo.shellprobe=$PROBE" >"$R/lw.log" 2>&1 &
 LW_PID=$!
 echo "$LW_PID" >"$R/lw.pid"
 sleep 2
@@ -47,6 +50,9 @@ sleep 2
 echo "--- loginwindow log"; cat "$R/lw.log"
 echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
+grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
+    { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 [ -z "$(ls -A "$R/otorongo" 2>/dev/null)" ] || { echo "FAIL: sockets left behind"; ok=1; }
 if ps -p "$LW_PID" >/dev/null; then echo "FAIL: loginwindow still running"; kill -9 "$LW_PID"; ok=1; fi

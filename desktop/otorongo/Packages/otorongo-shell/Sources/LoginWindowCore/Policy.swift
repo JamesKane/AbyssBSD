@@ -31,7 +31,7 @@ public struct RestartPolicy: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Start it again; the streak including this exit.
         case restart(consecutiveFailures: Int)
-        /// Stop trying and end the session.
+        /// Stop trying: the component is disabled, and the session goes on.
         case giveUp(consecutiveFailures: Int)
     }
 
@@ -57,10 +57,13 @@ public struct ComponentSpec: Equatable, Sendable {
     /// privileged socket as descriptor 3, named by `WAYLAND_SOCKET`.
     public let privileged: Bool
     /// A service: the system name `bootstrapd` lets it claim, through the
-    /// connection loginwindow grants it as descriptor 3, named by
-    /// `OTO_BOOTSTRAP_FD`. A component is a shell process or a service, not
-    /// both, until a child can be handed two descriptors (Phase 4).
+    /// connection loginwindow grants it, named by `OTO_BOOTSTRAP_FD`. A
+    /// component may be a shell process, a service or both.
     public let serviceName: String?
+
+    /// Where a service's grant arrives: 3, or 4 for a shell process too,
+    /// whose privileged connection is 3.
+    public var grantDescriptor: Int? { serviceName == nil ? nil : (privileged ? 4 : 3) }
 
     public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false,
                 serviceName: String? = nil) {

@@ -320,6 +320,13 @@ frame path and its benches need a quiet host.
 | S1.4 | **Menu wire.** Describe survives a menu over 64 KiB; checked and mixed state; verbs that stay on their item when a menu changes; validation without updating the menu once per command; a client call that doesn't block the caller's run loop. A wire change regenerates the fixture corpus on purpose | `otorongo-ipc` (menu files and their tests), `AppKit/MenuExport.swift`, `otomenu` | Each fix has a test that failed first |
 | S1.5 | **WindowServer.** A test for a nested popup at a display edge, and the fix if it fails. The C6 hook: an input is tied to a named surface's next commit and that frame's flip | `otorongo-windowserver` | Tests; `tools/dev bench` on both hosts |
 
+**S1.1 and S1.2 done (2026-11-29).** The platform, IPC, services,
+WindowServer and shell tests pass on Linux and in the jail; the collision test
+fails when the sources aren't
+first moved above the target range. `tools/smoke/session.sh` passes on Linux
+and in the jail, with `oto-shellprobe` as the process that binds
+`otorongo-shell-v1` and claims `com.otorongo.shellprobe`.
+
 **S1 exit:** a real session (`loginwindow --autologin --headless`, real
 `bootstrapd` and WindowServer) starts one process that binds
 `otorongo-shell-v1` and claims a system name, shown by a smoke run on both

@@ -29,6 +29,8 @@ public final class Supervisor {
         var startedAt = 0.0
         var failures = 0
         var starts = 0
+        /// Given up on: not running, and not started again this session.
+        var isDisabled = false
         init(_ spec: ComponentSpec) { self.spec = spec }
         var isUp: Bool { descriptor >= 0 }
     }
@@ -77,8 +79,8 @@ public final class Supervisor {
     ///   - windowServerEnvironment: over loginwindow's own. The WindowServer
     ///     keeps loginwindow's `WAYLAND_DISPLAY`, if any: that is how it runs
     ///     nested in a development session.
-    ///   - components: shell processes, started in this order and stopped
-    ///     in the reverse one.
+    ///   - components: shell processes and services, started in this order
+    ///     and stopped in the reverse one.
     ///   - loginItems: executables started once, after the shell.
     ///   - controlPath: where to serve `status`, `logout` and `force-quit`,
     ///     or nil for none.
@@ -146,7 +148,7 @@ public final class Supervisor {
             } catch {
                 switch error {
                 case .windowServerGone: return "the WindowServer exited while \(r.spec.name) was starting"
-                case .failed(let why): return why
+                case .failed(let why): disable(r, why)
                 }
             }
         }
@@ -170,7 +172,7 @@ public final class Supervisor {
         if handleSignals {
             signalFD = (try? Platform.signalPipe([SIGTERM, SIGINT, SIGHUP])) ?? -1
         }
-        log("session is up (\(components.count) shell process(es))")
+        log("session is up (\(components.filter(\.isUp).count) of \(components.count) component(s) running)")
         return nil
     }
 
@@ -181,7 +183,7 @@ public final class Supervisor {
         do { pair = try IPC.socketPair() } catch { return "bootstrapd: \(error)" }
         defer { close(pair.1) }
         do {
-            let b = try Spawn.supervised(argv, environment: layout.sessionEnvironment, passing: pair.1)
+            let b = try Spawn.supervised(argv, environment: layout.sessionEnvironment, passing: [pair.1])
             bootstrapdFD = b.descriptor
             bootstrapd = consume b
         } catch {
@@ -242,11 +244,11 @@ public final class Supervisor {
     }
 
     private func start(_ r: Running) throws(StartFailure) {
-        var passed: OwnedFD?
-        if r.spec.privileged && r.spec.serviceName != nil {
-            throw .failed("\(r.spec.name): a component can't yet be both a shell process and a service")
-        }
-        if let name = r.spec.serviceName { passed = try grant(name) }
+        // The privileged connection is 3 and a grant follows it
+        // (ComponentSpec.grantDescriptor). Both close here when this returns:
+        // the child has its own copies.
+        var display: OwnedFD?
+        var granted: OwnedFD?
         if r.spec.privileged {
             // Its own connection to the privileged socket, as descriptor 3.
             // The listener is gone or full only when the WindowServer is on
@@ -257,21 +259,25 @@ public final class Supervisor {
             case .timedOut: throw .failed("\(r.spec.name): the privileged socket stopped accepting connections")
             }
             do {
-                passed = try IPC.connect(path: layout.privilegedSocket, transport: .stream)
+                display = try IPC.connect(path: layout.privilegedSocket, transport: .stream)
             } catch {
                 if windowServerExited() { throw .windowServerGone }
                 throw .failed("\(r.spec.name): no connection to the privileged socket: \(error)")
             }
         }
+        // The grant is made last, so a failure above leaves none behind.
+        if let name = r.spec.serviceName { granted = try grant(name) }
+        var passing: [Int32] = []
+        if let fd = display?.raw { passing.append(fd) }
+        if let fd = granted?.raw { passing.append(fd) }
         do {
             let child = try Spawn.supervised(r.spec.argv, environment: layout.environment(for: r.spec),
-                                             passing: passed?.raw)
+                                             passing: passing)
             r.descriptor = child.descriptor
             r.child = consume child
         } catch {
             throw .failed("\(r.spec.name) could not start: \(error)")
         }
-        // `passed` closes here: the child has its own copy.
         r.startedAt = monotonicSeconds()
         r.starts += 1
         log("\(r.spec.name) started")
@@ -338,9 +344,7 @@ public final class Supervisor {
         if windowServerExited() { windowServerEnded(); return }
         switch policy.decide(ranFor: ran, previousFailures: r.failures) {
         case .giveUp(let n):
-            log("\(r.spec.name) failed \(n) times in a row; giving up and ending the session")
-            exitCode = 1
-            stopping = true
+            disable(r, "\(r.spec.name) failed \(n) times in a row")
         case .restart(let n):
             r.failures = n
             log("\(r.spec.name) exited after \((ran * 10).rounded() / 10) s; restarting (\(n)/\(policy.maxConsecutiveFailures))")
@@ -351,12 +355,18 @@ public final class Supervisor {
                 case .windowServerGone:
                     windowServerEnded()
                 case .failed(let why):
-                    log("\(why); ending the session")
-                    exitCode = 1
-                    stopping = true
+                    disable(r, why)
                 }
             }
         }
+    }
+
+    /// Only bootstrapd and the WindowServer are the session; any other
+    /// component that gives up or can't start is left off, with the reason
+    /// in the journal (PHASE4 D1).
+    private func disable(_ r: Running, _ why: String) {
+        r.isDisabled = true
+        log("\(why); \(r.spec.name) is disabled")
     }
 
     private func signalArrived() {
@@ -376,7 +386,7 @@ public final class Supervisor {
             case "status":
                 reply.set("ok", true)
                 reply.set("components", components.map {
-                    "\($0.spec.name)=\($0.isUp ? "up" : "down")(\(max(0, $0.starts - 1)))"
+                    "\($0.spec.name)=\($0.isUp ? "up" : $0.isDisabled ? "disabled" : "down")(\(max(0, $0.starts - 1)))"
                 }.joined(separator: ","))
             case "logout":
                 reply.set("ok", true)

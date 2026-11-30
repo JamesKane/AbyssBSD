@@ -110,12 +110,15 @@ int oto_child_exit_events(void);
 
 /* Start `path` as a supervised child. `argv`/`envp` are NULL-terminated and
  * built by the caller; `path` is absolute (no PATH search after the fork).
- * `stdout_fd` >= 0 becomes the child's stdout and stderr. `pass_fd` >= 3
- * becomes the child's descriptor 3 (a session leader handing a shell process
- * its connection); every other descriptor above 2 is closed. -1 passes
- * nothing. 0 with *out filled, or -1 with errno. */
+ * `stdout_fd` >= 0 becomes the child's stdout and stderr. The `pass_count`
+ * descriptors in `pass_fds`, each >= 3, become the child's 3, 4, ... in
+ * order (a session leader handing a shell process its connections); every
+ * other descriptor above 2 is closed. At most OTO_MAX_PASSED; `pass_fds`
+ * may be NULL when the count is 0. 0 with *out filled, or -1 with errno. */
+#define OTO_MAX_PASSED 8
 int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
-                    int stdout_fd, int pass_fd, oto_child *out);
+                    int stdout_fd, const int *pass_fds, int pass_count,
+                    oto_child *out);
 
 /* Send `sig` (pdkill on FreeBSD). 0, or -1 with errno. */
 int oto_child_signal(const oto_child *c, int sig);
