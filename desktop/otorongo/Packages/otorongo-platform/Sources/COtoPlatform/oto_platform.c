@@ -13,6 +13,7 @@
 #endif
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
@@ -62,6 +63,17 @@ int oto_mixer_set_volume(int volume) {
     return mixer_request(SOUND_MIXER_WRITE_VOLUME, &v);
 }
 
+int oto_executable_of(int pid, char *buf, size_t len) {
+    if (buf == NULL || len == 0 || pid <= 0) { errno = EINVAL; return -1; }
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, pid };
+    size_t sz = len;
+    if (sysctl(mib, 4, buf, &sz, NULL, 0) != 0) return -1;
+    buf[len - 1] = '\0';
+    size_t n = strnlen(buf, len);
+    if (n == 0) { errno = ENOENT; return -1; }
+    return (int)n;
+}
+
 int oto_hardware_model(char *buf, size_t len) {
     if (buf == NULL || len == 0) { errno = EINVAL; return -1; }
     size_t sz = len;
@@ -85,6 +97,16 @@ int oto_request_realtime(int priority) {
 int oto_self_executable(char *buf, size_t len) {
     if (buf == NULL || len == 0) { errno = EINVAL; return -1; }
     ssize_t n = readlink("/proc/self/exe", buf, len - 1);
+    if (n <= 0) return -1;
+    buf[n] = '\0';
+    return (int)n;
+}
+
+int oto_executable_of(int pid, char *buf, size_t len) {
+    if (buf == NULL || len == 0 || pid <= 0) { errno = EINVAL; return -1; }
+    char link[32];
+    snprintf(link, sizeof link, "/proc/%d/exe", pid);
+    ssize_t n = readlink(link, buf, len - 1);
     if (n <= 0) return -1;
     buf[n] = '\0';
     return (int)n;

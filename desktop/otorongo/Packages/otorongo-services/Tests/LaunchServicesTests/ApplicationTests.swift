@@ -5,6 +5,7 @@
 import Foundation
 import Testing
 @testable import LaunchServicesCore
+@_spi(Otorongo) import OtoIPC
 
 @Suite struct BundleTests {
     @Test func aBundleIsReadFromItsInfoPlist() throws {
@@ -112,3 +113,36 @@ import Testing
         #expect(throws: LaunchError.cannotOpen) { try Launcher(home: "/").launch(bundle, files: ["--help"]) }
     }
 }
+
+/// Which application a running process is (the Dock asks, S3.6).
+@Suite struct ProcessIdentityTests {
+    @Test func aProgramInABundleOrAnEntrysOwnProgramIsKnown() {
+        let tree = Tree()
+        let bundle = tree.bundle("Applications/Draw.app", identifier: "draw")
+        tree.write("bin/viewer", "x", executable: true)
+        tree.entry("share/applications/viewer.desktop", name: "Viewer", exec: "\(tree.root)/bin/viewer %f")
+        tree.entry("share/applications/one.desktop", name: "One", exec: "sh one")
+        tree.entry("share/applications/two.desktop", name: "Two", exec: "sh two")
+        let index = tree.index
+        // A helper forked from the bundle is the bundle's too.
+        #expect(index.application(executable: bundle + "/Contents/Helpers/h")?.identifier == "draw")
+        #expect(index.application(executable: tree.root + "/bin/viewer")?.identifier == "viewer")
+        #expect(index.application(executable: "/bin/sh") == nil, "two entries run it")
+        #expect(index.application(executable: tree.root + "/bin/other") == nil)
+    }
+
+    /// A script's executable is its shell: what was started as that process
+    /// says which it is.
+    @Test func aLaunchedScriptIsKnownByItsProcess() throws {
+        let tree = Tree()
+        tree.bundle("Applications/Wait.app", identifier: "wait", script: "#!/bin/sh\nread x < \"$1\"\n")
+        mkfifo(tree.root + "/hold", 0o600)
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))
+        let reply = service.reply(to: try LaunchWire.encode(.launch(.identifier("wait"), files: [tree.root + "/hold"])))
+        let pid = Int32(try #require(reply.uint64("pid0")))
+        defer { kill(pid, SIGKILL) }
+        #expect(service.reply(to: try LaunchWire.encode(.identify(pid: pid))).string("identifier") == "wait")
+        #expect(service.reply(to: try LaunchWire.encode(.identify(pid: 0x7FFF_FFF0))).bool("ok") == false)
+    }
+}
+

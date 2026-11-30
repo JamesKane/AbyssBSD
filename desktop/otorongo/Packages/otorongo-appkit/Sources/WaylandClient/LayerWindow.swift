@@ -137,6 +137,17 @@ public final class LayerWindow: Surface, KeyboardOwner {
         if !framePending { renderAndCommit() }
     }
 
+    /// Ask for another size (the Dock as tiles come and go). Along an axis
+    /// held to both edges the compositor still chooses. The new size comes
+    /// with the next configure.
+    public func setSize(width: Int32, height: Int32) {
+        guard !tornDown else { return }
+        zwlr_layer_surface_v1_set_size(layerSurface, edges.contains([.left, .right]) ? 0 : UInt32(max(1, width)),
+                                       edges.contains([.top, .bottom]) ? 0 : UInt32(max(1, height)))
+        wl_surface_commit(surface)
+        display.requestsQueued()
+    }
+
     /// A menu hanging from this surface.
     public func openPopup(anchor: PopupAnchor, width: Int32, height: Int32, delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }

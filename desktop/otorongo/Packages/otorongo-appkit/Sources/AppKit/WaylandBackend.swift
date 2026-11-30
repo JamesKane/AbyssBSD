@@ -211,7 +211,12 @@ public final class WaylandWindowBackend: WindowBackend {
         c.scaleBy(x: s, y: s)
         body(c)
         image = c.makeImage()
-        if let layer { layer.setNeedsDisplay(); return }
+        if let layer {
+            let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
+            if layer.size.width != lw || layer.size.height != lh { layer.setSize(width: lw, height: lh) }
+            layer.setNeedsDisplay()
+            return
+        }
         guard let surface else { return }
         let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
         if surface.size.width != lw || surface.size.height != lh {

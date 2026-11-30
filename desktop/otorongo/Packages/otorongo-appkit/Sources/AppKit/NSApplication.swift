@@ -27,6 +27,8 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationWillResignActive(_ notification: Notification)
     func applicationDidResignActive(_ notification: Notification)
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool
 }
 
 extension NSApplicationDelegate {
@@ -44,6 +46,8 @@ extension NSApplicationDelegate {
     public func applicationWillResignActive(_ notification: Notification) {}
     public func applicationDidResignActive(_ notification: Notification) {}
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
+    public func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
+    public func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -114,16 +118,23 @@ open class NSApplication: NSResponder {
         for w in windows { w._backend?.setMenuAddress(address) }
     }
 
-    /// The app was opened again (a click on its Dock tile). Unless the
-    /// delegate says it has seen to it: a minimised window comes back when
-    /// none is on screen, and the app comes forward.
+    /// The app was opened again (a click on its Dock tile): it is shown if
+    /// hidden, and comes forward. Unless the delegate says it has seen to
+    /// it: a minimised window comes back when none is on screen, and with no
+    /// window at all the delegate is asked for an untitled one.
     func _reopen() {
+        if isHidden { unhide(nil) }
         // A minimised window counts as visible (Apple's page).
         let real = windows.filter { !($0 is NSPanel) }
         let onScreen = real.contains { $0.isVisible && !$0.isMiniaturized }
         let visible = onScreen || real.contains(where: \.isMiniaturized)
-        guard delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true else { return }
-        if !onScreen { real.first(where: \.isMiniaturized)?.deminiaturize(nil) }
+        if delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true, !onScreen {
+            if let minimised = real.first(where: \.isMiniaturized) {
+                minimised.deminiaturize(nil)
+            } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+                _ = delegate?.applicationOpenUntitledFile(self)
+            }
+        }
         activate()
     }
 
@@ -139,9 +150,11 @@ open class NSApplication: NSResponder {
     public var windows: [NSWindow] { windowList.compactMap(\.window) }
     private var windowList: [WindowEntry] = []
 
-    /// An open window is held here. A closed one that is kept for reuse is
-    /// only listed while something else holds it, so one nobody can reach
-    /// again doesn't stay for ever.
+    /// A window that is ordered in, or was and hasn't closed, is held here.
+    /// One never shown, or closed, is only listed while something else holds
+    /// it: nobody can reach one that nothing holds, and it goes. (On the Mac
+    /// one that is released when closed is deallocated; here that means the
+    /// app lets go of it, and whoever still holds it can show it again.)
     private struct WindowEntry {
         var held: NSWindow?
         weak var kept: NSWindow?
@@ -200,16 +213,21 @@ open class NSApplication: NSResponder {
 
     func _register(_ w: NSWindow) -> Int {
         windowList.removeAll { $0.window == nil }
-        windowList.append(WindowEntry(held: w))
+        windowList.append(WindowEntry(kept: w))
         defer { nextWindowNumber += 1 }
         return nextWindowNumber
     }
 
-    /// Hold `w` while it is open; once it is closed, only list it.
+    /// Hold `w` while it is open; once it is closed, only list it. One
+    /// that left the list (released when closed) and is shown again comes
+    /// back to it.
     func _setHeld(_ w: NSWindow, _ held: Bool) {
-        guard let i = windowList.firstIndex(where: { $0.window === w }) else { return }
-        windowList[i].held = held ? w : nil
-        windowList[i].kept = held ? nil : w
+        let entry = WindowEntry(held: held ? w : nil, kept: held ? nil : w)
+        if let i = windowList.firstIndex(where: { $0.window === w }) {
+            windowList[i] = entry
+        } else if held {
+            windowList.append(entry)
+        }
     }
 
     func _unregister(_ w: NSWindow) {

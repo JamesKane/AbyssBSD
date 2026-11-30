@@ -31,6 +31,9 @@
  * terminated). Returns the length (> 0), or -1. FreeBSD: KERN_PROC_PATHNAME
  * (procfs is not mounted by default). Linux: /proc/self/exe. */
 int oto_self_executable(char *buf, size_t len);
+/* The same for process `pid`. -1 with errno when it has gone or its
+ * executable may not be read (another user's, on Linux). */
+int oto_executable_of(int pid, char *buf, size_t len);
 
 /* Write the processor's model name into `buf` (NUL terminated), where the
  * system answers by a call: FreeBSD's hw.model. Returns the length (> 0), or

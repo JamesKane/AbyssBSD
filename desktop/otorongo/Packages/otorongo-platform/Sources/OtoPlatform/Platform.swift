@@ -16,6 +16,15 @@ public enum Platform {
         return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// The absolute path of process `pid`'s executable; nil when it has
+    /// gone, or may not be read.
+    public static func executable(of pid: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: 4096)
+        let n = unsafe oto_executable_of(pid, &buf, buf.count)
+        guard n > 0 else { return nil }
+        return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     /// The sound mixer's master volume, 0 to 100; nil without a mixer
     /// (and on Linux, where none is read).
     public static func mixerVolume() -> Int? {

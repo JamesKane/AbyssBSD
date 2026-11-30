@@ -309,6 +309,53 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(NSApp.windows.count == 1 && NSApp.windows.first === back)
     }
 
+    /// Much Mac code leaves `isReleasedWhenClosed` true and shows a window
+    /// it still holds again.
+    @Test func aReleasedWindowStillHeldWorksAgain() throws {
+        let system = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        w.close()
+        w.makeKeyAndOrderFront(nil)
+        #expect(w.isVisible && NSApp.window(withWindowNumber: w.windowNumber) === w)
+        #expect(system.backends.last?.isShown == true)
+    }
+
+    @Test func aWindowNeverShownGoesWhenUnheld() {
+        _ = freshApp()
+        weak var gone: NSWindow?
+        do {
+            let w = window()
+            gone = w
+            #expect(NSApp.windows.contains { $0 === w }, "listed while held")
+        }
+        #expect(gone == nil && NSApp.windows.isEmpty)
+    }
+
+    /// With no window at all, reopening asks for an untitled one; a hidden
+    /// app is shown.
+    @Test func reopeningWithNoWindowAsksForAnUntitledOne() {
+        _ = freshApp()
+        let opener = Opener()
+        NSApp.delegate = opener
+        defer { NSApp.delegate = nil }
+        NSApp._reopen()
+        #expect(opener.opened == 1)
+        let w = window()
+        w.orderFront(nil)
+        NSApp._reopen()
+        #expect(opener.opened == 1)
+        NSApp.hide(nil)
+        NSApp._reopen()
+        #expect(!NSApp.isHidden && w.isVisible && opener.opened == 1)
+    }
+
+    @Test func aScrollEventsPointsAreItsScrollingDeltas() {
+        let e = NSEvent._scrollEvent(location: .zero, deltaX: 0, deltaY: -15, modifierFlags: [], timestamp: 0,
+                                     windowNumber: 1)
+        #expect(e.scrollingDeltaY == -15 && e.deltaY == -1.5 && e.hasPreciseScrollingDeltas)
+    }
+
     @Test func aWindowAlreadyOnScreenIsAskedForward() throws {
         let system = freshApp()
         let w = window()
@@ -420,6 +467,14 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         visible.append(flag)
         return answer
+    }
+}
+
+@MainActor private final class Opener: NSObject, NSApplicationDelegate {
+    var opened = 0
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        opened += 1
+        return true
     }
 }
 

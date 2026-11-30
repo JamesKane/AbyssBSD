@@ -121,6 +121,15 @@ final class SpawnTests: XCTestCase {
         XCTAssertEqual(read(out, within: 0.5), "\(pid) unset \(dir)")
     }
 
+    func testAnotherProcessesExecutableIsRead() throws {
+        let pid = try Spawn.detached(["sleep", "1"])
+        defer { kill(pid, SIGKILL) }
+        XCTAssertTrue(Platform.executable(of: pid)?.hasSuffix("sleep") ?? false,
+                      "\(Platform.executable(of: pid) ?? "nil")")
+        XCTAssertNil(Platform.executable(of: 0x7FFF_FFF0))
+        XCTAssertNil(Platform.executable(of: -1))
+    }
+
     func testAFailedExecOrChangeOfDirectoryIsReported() throws {
         // Executable by its mode, and nothing the kernel can run.
         let bad = dir + "/bad"

@@ -955,9 +955,16 @@ package final class Seat {
         }
     }
 
+    /// The shell asked for an application that has no window on screen.
+    func bringForwardWithNoWindow(app: UInt32) {
+        guard !compositor.locked else { return }
+        compositor.behindShell = 0
+        leaveInFront(app: app, from: focused)
+    }
+
     /// `app` is in front with no window active; `t` was.
-    private func leaveInFront(app: UInt32, from t: Toplevel) {
-        if focused === t {
+    private func leaveInFront(app: UInt32, from t: Toplevel?) {
+        if let t, focused === t {
             _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
             compositor.refreshArt(t)
         }

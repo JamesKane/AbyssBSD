@@ -164,7 +164,10 @@ extension Compositor {
     package func activate(app: UInt32) {
         if hiddenApps.contains(app) { setHidden(app: app, false) }
         guard let front = toplevels.last(where: { $0.app == app && $0.visible })
-                ?? toplevels.last(where: { $0.app == app && $0.mapped }) else { return }
+                ?? toplevels.last(where: { $0.app == app && $0.mapped }) else {
+            if appNumbers.values.contains(app), staysInFront(app: app) { seat?.bringForwardWithNoWindow(app: app) }
+            return
+        }
         for w in toplevels where w.app == app && w.minimized && w.mapped { setMinimized(w, false) }
         raiseApplication(of: front)
         seat?.focus(front)

@@ -121,9 +121,9 @@ import Testing
         let done = s.runInBackground(sup)
 
         let lines = try s.readLines(3)
-        // The two run at once, so either may report first.
-        #expect(lines.prefix(2).sorted() == ["one unset 3 fd3", "two unset 3 fd3"])
-        #expect(lines[2] == "item unset")
+        // They are started in order but run at once, so they may report in
+        // any: the login item can be quicker than a component.
+        #expect(lines.sorted() == ["item unset", "one unset 3 fd3", "two unset 3 fd3"])
 
         var status = Msg(); status.set("method", "status")
         let reply = try s.call(status)
