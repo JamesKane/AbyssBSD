@@ -93,6 +93,9 @@ package final class LayerSurface {
     private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
 
     package var namespace: String { handle.pointee.namespace.map { String(cString: $0) } ?? "" }
+    /// The Dock's surface, by its namespace: its answer to the pointer is
+    /// timed (C6). Kept, since it is asked at every motion.
+    private(set) lazy var isDock = namespace == "dock"
     /// 0 background, 1 bottom, 2 top, 3 overlay.
     package var layer: UInt32 { handle.pointee.current.layer.rawValue }
     package var band: SceneBand {

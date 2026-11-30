@@ -37,12 +37,11 @@ later if need be.
 
 S1–S3 are on local `main` (merge `2212b1f`, not pushed). What left S3, and
 to where, is at the end of PHASE4 §12's S3 notes. Branches:
-`phase4/s3-followup` (from `main`) has the Dock's magnification; S3.8 is next
-on it;
+`phase4/s3-followup` (from `main`) has the Dock's magnification and S3.8, ready
+to merge;
 `phase4/s5-views` has `main` plus scrolling and the table and outline views
 (S5.1–S5.3); `phase4/s6-dbus` has `main` plus the D-Bus codec (S6.1). S4.0 is
-measured (text copies both ways with `geany`). Next: S3.8, then S4 and the
-rest of S5. Open Cocoa findings: reviews/ (three).
+measured (text copies both ways with `geany`). Next: S4 and the rest of S5. Open Cocoa findings: reviews/ (three).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

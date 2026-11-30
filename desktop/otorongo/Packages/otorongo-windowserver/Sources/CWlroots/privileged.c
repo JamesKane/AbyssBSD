@@ -335,6 +335,16 @@ int tw_shell_send_switch(struct tw_privileged *p, bool forward) {
     return n;
 }
 
+struct wl_client *tw_shell_switch_client(struct tw_privileged *p) {
+    if (!p) return NULL;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (b->switching) return wl_resource_get_client(r);
+    }
+    return NULL;
+}
+
 int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers) {
     if (!p) return 0;
     int n = 0;

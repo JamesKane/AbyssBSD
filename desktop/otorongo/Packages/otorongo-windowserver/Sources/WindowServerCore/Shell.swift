@@ -519,8 +519,16 @@ extension Compositor {
             tw_shell_send_force_quit_requested_all(p, frontApplication)
         }
         // ⌘-Tab is the shell's that took switching; with none, cycled here.
-        s.onApplicationSwitch = { [unowned self] forward in
-            if let p = privileged, tw_shell_send_switch(p, forward) > 0 { return true }
+        s.onApplicationSwitch = { [unowned self, unowned s] forward in
+            if let p = privileged, tw_shell_send_switch(p, forward) > 0 {
+                // C6: the switcher's next picture answers this key.
+                if let drawer = tw_shell_switch_client(p),
+                   let layer = layers.first(where: { $0.mapped && wl_resource_get_client($0.surface.pointee.resource) == drawer }),
+                   let at = s.takeUnansweredInput() {
+                    stage.expectReply(from: layer.surface, kind: .switching, inputAt: at)
+                }
+                return true
+            }
             cycleApplications(forward: forward)
             return false
         }

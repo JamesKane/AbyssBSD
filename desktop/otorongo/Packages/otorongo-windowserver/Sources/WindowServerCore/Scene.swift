@@ -441,7 +441,8 @@ package final class SurfaceScene: FrameSink {
             }
         }
         return FrameStats(surfaces: painted, damageArea: unchanged ? 0 : area,
-                          inputAt: inputAt, unchanged: unchanged, replyAt: replyAt)
+                          inputAt: inputAt, unchanged: unchanged, replyAt: replyAt,
+                          replyKind: replyWatch?.kind ?? .menu)
     }
 
     /// Compare this frame's entries with the last drawn frame's, entry by

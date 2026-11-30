@@ -627,6 +627,13 @@ package final class Seat {
         if moveHeld(hit, timeMsec: timeMsec) { return }
         updateHover(hit)
         point(at: hit, timeMsec: timeMsec)
+        // C6: what the Dock next draws answers this motion over it.
+        if case .surface(let s, _, _, .layer(let l))? = hit, l.isDock {
+            let now = Mono.now()
+            if compositor.stage.replyWatch.mayAwaitPointer(now: now) {
+                compositor.stage.expectReply(from: s, kind: .pointer, inputAt: now)
+            }
+        }
     }
 
     /// Motion while a client holds the pointer; false when none does.

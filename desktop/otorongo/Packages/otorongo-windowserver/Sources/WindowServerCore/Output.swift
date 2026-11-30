@@ -73,14 +73,16 @@ package struct FrameStats: Equatable, Sendable {
     /// The input a watched surface's reply in this frame answers
     /// (`ReplyWatch`), or 0.
     package var replyAt: UInt64
+    package var replyKind: ReplyKind
     /// Nothing visible changed since the last frame presented: nothing is
     /// drawn or committed, and the display keeps what it has.
     package var unchanged: Bool
 
     package init(surfaces: Int32 = 0, damageArea: Int64 = 0, degraded: Bool = false, inputAt: UInt64 = 0,
-                 unchanged: Bool = false, replyAt: UInt64 = 0) {
+                 unchanged: Bool = false, replyAt: UInt64 = 0, replyKind: ReplyKind = .menu) {
         self.surfaces = surfaces; self.damageArea = damageArea; self.degraded = degraded
         self.inputAt = inputAt; self.unchanged = unchanged; self.replyAt = replyAt
+        self.replyKind = replyKind
     }
 }
 

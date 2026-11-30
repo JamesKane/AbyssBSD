@@ -1053,7 +1053,26 @@ merge.
 - The jail and Linux smoke runs keep magnification on: tiles are clicked, and
   Quit chosen from a menu over a grown tile. 726 tests pass on both hosts, and
   the Dock's four reference records.
-- **Not done:** no animation as tiles grow; S3.8.
+- **Not done:** no animation as tiles grow.
+
+**S3.8, built (2026-11-30).**
+
+- Each reply the WindowServer times has a kind: menu, switch, pointer. The
+  menu's report lines and history are as they were.
+- **Armed:** for ⌘-Tab, when the key is sent to the shell that draws the
+  switcher, timed from the key; for the pointer, on motion over a layer surface
+  named `dock`. Motion keeps the first unanswered one's time and takes no wait
+  from a key or a press.
+- **The session:** the real Dock, magnifying, with lsd, two presenting
+  applications and C2's load: 12 Tabs with ⌘ held, ended by Esc, then 20
+  pointer places. Every one gives a sample.
+- **In the jail:** p99 2 frames for both (⌘-Tab 19.09 ms, pointer 19.22 ms;
+  medians about 10 ms). The whole lane took 22 of its 30 s.
+- **The samples are the Dock's answers:** under the load it committed nothing
+  for an idle second; with each answer delayed 40 ms in a trial run, the
+  fastest samples rose from about 4 ms to 45.5 ms (⌘-Tab) and 44.1 ms
+  (pointer), 4 frames at p99, and both gates failed.
+- `oto-vkeyboard` gained `h MASK`, to hold ⌘ across key presses.
 
 ### S4. Pasteboard and services
 
