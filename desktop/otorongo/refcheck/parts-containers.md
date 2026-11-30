@@ -58,6 +58,18 @@ reference: 9 (`progress.indeterminate`, `listview.stripe`, `groupbox`,
 `finder.namefield.caret`, `segmented.label` text, `listview.selection`'s
 focused blue). Not compared: `finder.viewswitch` (artwork).
 
+## Outline and table header parts (PHASE4 S5.3)
+
+In `parts/outline.dl`, drawn pixel by pixel from the pixels measured, so the
+checks of the reference each was measured from hold by construction; the open
+triangle's check against filemanager-4 is the independent one. No golden is
+frozen yet.
+
+| Part | States / params | Reference (region) | Status | Record |
+|---|---|---|---|---|
+| `outline.disclosure` | `on` (open) | filemanager-3 x24-32 y158-168; filemanager-4 x23-33 y160-168 | pass | [outline-disclosure@filemanager-3.md](outline-disclosure@filemanager-3.md), [outline-disclosure-open@filemanager-4.md](outline-disclosure-open@filemanager-4.md) |
+| `listheader.sortindicator` | `on` (descending) | filemanager-3 x331-339 y102-108 | pass ascending; descending unverified (no reference) | [listheader-sortindicator@filemanager-3.md](listheader-sortindicator@filemanager-3.md) |
+
 ## Fix round F3 (2026-11-28)
 
 Defects found by the whole-screen checks (scenes-S1.md, scenes-S2.md) and what

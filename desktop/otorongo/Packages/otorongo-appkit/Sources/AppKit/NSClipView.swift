@@ -27,6 +27,7 @@ open class NSClipView: NSView {
                 // The bounds' origin becomes the document frame's (Apple's
                 // page): its top if it is flipped, its bottom if not.
                 setBoundsOrigin(v.frame.origin)
+                v._enclosingClipResized()
             }
             needsDisplay = true
             superview?.reflectScrolledClipView(self)
@@ -93,7 +94,14 @@ open class NSClipView: NSView {
     open override func setFrameSize(_ newSize: NSSize) {
         guard newSize != frame.size else { return }
         super.setFrameSize(newSize)
+        _document?._enclosingClipResized()
         _settle()
+    }
+
+    open override func setBoundsOrigin(_ newOrigin: NSPoint) {
+        guard newOrigin != bounds.origin else { return }
+        super.setBoundsOrigin(newOrigin)
+        _document?._visibleAreaChanged()
     }
 
     override func _subviewFrameChanged(_ view: NSView) {

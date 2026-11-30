@@ -5,6 +5,9 @@
 // horizontal one at the bottom, and a blank square where they meet (drawn
 // white; no reference shows that corner in a plain scroll view).
 //
+// A table document's header stands above the clip view, with the table's
+// corner view over the vertical scroller.
+//
 // From Apple's pages. The line and page amounts start at 10, and the border
 // at none; neither default is on those pages. The bezel and groove borders
 // are both drawn as the list's frame (`listview.frame`, display-1).
@@ -158,7 +161,9 @@ open class NSScrollView: NSView {
     private func scrollersShown() -> (vertical: Bool, horizontal: Bool) {
         let canV = hasVerticalScroller && _vertical != nil, canH = hasHorizontalScroller && _horizontal != nil
         guard autohidesScrollers else { return (canV, canH) }
-        let area = inner, document = _clip.documentView?.frame.size ?? .zero
+        var area = inner
+        area.size.height = max(0, area.height - headerHeight)
+        let document = _clip.documentView?._naturalSize ?? .zero
         var v = false, h = false
         for _ in 0..<2 {
             v = canV && document.height > area.height - (h ? NSScroller.width : 0)
@@ -173,12 +178,14 @@ open class NSScrollView: NSView {
         tiling = true
         defer { tiling = false }
         let area = inner, shown = scrollersShown(), w = NSScroller.width
+        let header = headerHeight
         let size = NSSize(width: max(0, area.width - (shown.vertical ? w : 0)),
-                          height: max(0, area.height - (shown.horizontal ? w : 0)))
-        _clip.frame = NSRect(origin: area.origin, size: size)
+                          height: max(0, area.height - header - (shown.horizontal ? w : 0)))
+        placeHeader(in: area, height: header, clipWidth: size.width, besideScroller: shown.vertical)
+        _clip.frame = NSRect(x: area.minX, y: area.minY + header, width: size.width, height: size.height)
         if let s = _vertical {
             s.isHidden = !shown.vertical
-            s.frame = NSRect(x: area.maxX - w, y: area.minY, width: w, height: size.height)
+            s.frame = NSRect(x: area.maxX - w, y: area.minY + header, width: w, height: size.height)
         }
         if let s = _horizontal {
             s.isHidden = !shown.horizontal
@@ -186,6 +193,49 @@ open class NSScrollView: NSView {
         }
         reflect()
         needsDisplay = true
+    }
+
+    // MARK: A table's header
+
+    private var headerStrip: _NSTableHeaderStrip?
+    private var corner: NSView?
+
+    private var table: NSTableView? { _clip.documentView as? NSTableView }
+
+    private var headerHeight: CGFloat { table?.headerView == nil ? 0 : NSTableHeaderView.height }
+
+    /// The header above the clip view, and beside it the corner view over
+    /// the vertical scroller; a table without one has its header go on there.
+    private func placeHeader(in area: NSRect, height: CGFloat, clipWidth: CGFloat, besideScroller: Bool) {
+        let header = height > 0 ? table?.headerView : nil
+        if let header {
+            let strip = headerStrip ?? _NSTableHeaderStrip(frame: .zero)
+            if strip.superview !== self {
+                headerStrip = strip
+                addSubview(strip)
+            }
+            if header.superview !== strip { strip.subviews = [header] }
+            let over = besideScroller && table?.cornerView == nil ? NSScroller.width : 0
+            strip.frame = NSRect(x: area.minX, y: area.minY, width: clipWidth + over, height: height)
+        } else {
+            headerStrip?.subviews = []
+            headerStrip?.removeFromSuperview()
+            headerStrip = nil
+        }
+        let wanted = header != nil && besideScroller ? table?.cornerView : nil
+        if corner !== wanted {
+            if corner?.superview === self { corner?.removeFromSuperview() }
+            corner = wanted
+            if let wanted { addSubview(wanted) }
+        }
+        wanted?.frame = NSRect(x: area.maxX - NSScroller.width, y: area.minY, width: NSScroller.width, height: height)
+    }
+
+    /// The header as wide as the table, and moved sideways as it is.
+    private func reflectHeader() {
+        guard let strip = headerStrip, let table, let header = table.headerView else { return }
+        header.frame = NSRect(x: 0, y: 0, width: max(table.frame.width, strip.frame.width), height: strip.frame.height)
+        strip.setBoundsOrigin(NSPoint(x: _clip.bounds.minX, y: 0))
     }
 
     open override func setFrameSize(_ newSize: NSSize) {
@@ -207,6 +257,7 @@ open class NSScrollView: NSView {
     }
 
     private func reflect() {
+        reflectHeader()
         let all = _clip.documentRect, shown = _clip.bounds
         func set(_ scroller: NSScroller?, _ length: CGFloat, _ whole: CGFloat, _ past: CGFloat, fromEnd: Bool) {
             guard let scroller else { return }

@@ -20,7 +20,7 @@
 #endif
 @Responder
 @MainActor
-open class NSView: NSResponder {
+open class NSView: NSResponder, NSUserInterfaceItemIdentification {
     private var _frame: NSRect
     private var _bounds: NSRect
     public private(set) weak var superview: NSView?
@@ -62,6 +62,8 @@ open class NSView: NSResponder {
     open var isFlipped: Bool { false }
     open var isHidden = false { didSet { if isHidden != oldValue { superview?.needsDisplay = true } } }
     open var tag: Int { -1 }
+    /// A name for the view, by which a table's `makeView` knows it again.
+    open var identifier: NSUserInterfaceItemIdentifier?
     open var autoresizingMask: AutoresizingMask = []
     open var autoresizesSubviews = true
     /// The view Tab moves to from this one (set by the app, or by
@@ -100,6 +102,14 @@ open class NSView: NSResponder {
         superview?.needsDisplay = true
         superview?._subviewFrameChanged(self)
     }
+
+    /// What a scroll view needs scrollers for: the frame, unless a view
+    /// (a table) fills out its frame to the clip view's size.
+    var _naturalSize: NSSize { frame.size }
+    /// For a clip view's document: the clip view changed size, or what
+    /// shows of the document moved.
+    func _enclosingClipResized() {}
+    func _visibleAreaChanged() {}
 
     /// A subview moved or changed size (a clip view minds its document's).
     func _subviewFrameChanged(_ view: NSView) {}
