@@ -17,8 +17,17 @@ package protocol ExtraSource {
     /// The item as it is now.
     mutating func item() -> MenuExtraItem
     mutating func choose(_ verb: String)
+    /// An item with no menu was pressed.
+    mutating func click()
+    /// The item's menu is about to show: `item()` is asked again at once.
+    mutating func menuWillOpen()
     /// How long until the item may have changed by itself.
     func secondsUntilChange() -> Double
+}
+
+extension ExtraSource {
+    package mutating func click() {}
+    package mutating func menuWillOpen() {}
 }
 
 /// Serve `source` to the bar on `fd` until the bar closes it.
@@ -39,7 +48,15 @@ package func runExtra(_ source: inout some ExtraSource, on fd: Int32) throws(IPC
             throw error
         }
         message.closeFDs()
-        if let verb = MenuExtraWire.decodeChoose(message) { source.choose(verb) }
+        if let verb = MenuExtraWire.decodeChoose(message) {
+            source.choose(verb)
+        } else {
+            switch MenuExtraWire.decodeNotice(message) {
+            case .click: source.click()
+            case .opening: source.menuWillOpen()
+            case nil: break
+            }
+        }
     }
 }
 

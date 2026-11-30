@@ -33,6 +33,13 @@ private final class Helper {
         m.closeFDs()
         return MenuExtraWire.decodeChoose(m)
     }
+    /// The next thing said that isn't a choice.
+    func noticed() -> MenuExtraWire.Notice? {
+        Bootstrap.applyTimeouts(fd, seconds: 0.2)
+        guard var m = try? IPC.receive(on: fd) else { return nil }
+        m.closeFDs()
+        return MenuExtraWire.decodeNotice(m)
+    }
     func quit() { if !closed { close(fd); closed = true } }
     deinit { quit() }
 }
@@ -89,6 +96,7 @@ extension Bar {
         #expect(said.last == "extras Wed 4:10 PM")
         bar.tracker.pointerDown(at: NSPoint(x: item.frame.midX, y: 11))
         #expect(bar.tracker.openIndex == bar.items.count - 1)
+        #expect(helper.noticed() == .opening, "told before it is used")
         press(NSDownArrowFunctionKey, in: window)
         press(NSCarriageReturnCharacter, in: window)
         #expect(helper.heard() == "clock.go" && calls.asked.isEmpty)
@@ -101,6 +109,21 @@ extension Bar {
         #expect(bar.items.last?.frame.width == 32 && said.last == "extras [picture]")
         helper.quit()
         #expect(spin { bar.items.last?.isExtra == false })
+    }
+
+    @Test func anExtraTakesTheWidthItAsksForAndOneWithNoMenuHearsAClick() throws {
+        let window = barWindow()
+        let host = ExtraHost(), calls = FakeCalls()
+        let bar = MenuBar(window: window, calls: calls, extras: host)
+        let helper = try Helper(host)
+        var button = MenuExtraItem(order: 5, title: "Go", menu: Menu("", []))
+        button.length = 80
+        try helper.send(button)
+        #expect(spin { bar.items.last?.isExtra == true })
+        let item = try #require(bar.items.last)
+        #expect(item.frame.width == 80)
+        bar.tracker.pointerDown(at: NSPoint(x: item.frame.midX, y: 11))
+        #expect(bar.tracker.openIndex == nil && helper.noticed() == .click)
     }
 
     /// bootstrapd going takes the name with it: the bar stops watching its
@@ -125,4 +148,20 @@ extension Bar {
         #expect(said.count == 1)
     }
 }
+}
+
+@Suite struct ExtraWireTests {
+    @Test func aWidthTravelsAndAnImpossibleOneIsRefused() throws {
+        var item = clockItem()
+        item.length = MenuExtraWire.maxLength
+        #expect(try MenuExtraWire.decodeItem(MenuExtraWire.item(item)).length == MenuExtraWire.maxLength)
+        for length in [0, MenuExtraWire.maxLength + 1] {
+            item.length = length
+            #expect(throws: IPCError.self) { try MenuExtraWire.decodeItem(MenuExtraWire.item(item)) }
+        }
+        for notice: MenuExtraWire.Notice in [.click, .opening] {
+            #expect(MenuExtraWire.decodeNotice(MenuExtraWire.notice(notice)) == notice)
+        }
+        #expect(MenuExtraWire.decodeNotice(MenuExtraWire.choose("x")) == nil)
+    }
 }

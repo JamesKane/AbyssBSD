@@ -38,6 +38,8 @@ package final class MenuBarTracker {
     /// The menu `onOpen` was last told of; it stands for the one open now
     /// even after that one's rows have changed.
     private var announced: NSMenu?
+    /// A title with no rows was pressed.
+    package var onPress: ((NSMenu) -> Void)?
     /// The person chose an item; the menus have closed.
     package var onChoose: ((NSMenuItem) -> Void)?
     /// `openIndex` changed.
@@ -72,7 +74,13 @@ package final class MenuBarTracker {
     /// The button went down on the bar.
     package func pointerDown(at point: NSPoint) {
         guard let i = title(at: point) else { return close() }
-        if i == openIndex { close() } else { open(i) }
+        if i == openIndex { return close() }
+        if titles[i].menu.items.isEmpty {
+            close()
+            onPress?(titles[i].menu)
+        } else {
+            open(i)
+        }
     }
 
     /// The pointer moved over the bar, button held or not.

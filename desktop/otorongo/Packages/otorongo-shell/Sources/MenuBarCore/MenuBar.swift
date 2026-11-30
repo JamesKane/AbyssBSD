@@ -94,7 +94,12 @@ package final class MenuBar {
             if self.application?.menus.contains(where: { $0 === menu }) == true {
                 self.application?.show(menu, true)
                 self.application?.validate()
+            } else {
+                self.extras.tell(.opening, menu: menu)
             }
+        }
+        tracker.onPress = { [weak self] menu in
+            if self?.extras.tell(.click, menu: menu) == true { self?.trace?("clicked an extra") }
         }
         tracker.onClose = { [weak self] menu in self?.application?.show(menu, false) }
         tracker.onChoose = { [weak self] item in self?.chose(item) }
@@ -152,7 +157,8 @@ package final class MenuBar {
         var out: [Item] = []
         for extra in extras.extras.reversed() {
             let picture = Self.picture(of: extra.item)
-            let width = picture.map { $0.size.width + 2 * MenuBarMetrics.extraImagePadding }
+            let width = extra.item.length.map { CGFloat($0) }
+                ?? picture.map { $0.size.width + 2 * MenuBarMetrics.extraImagePadding }
                 ?? (Self.width(of: extra.item.title, bold: false) + 2 * MenuBarMetrics.extraTextPadding).rounded()
             x -= width
             out.append(Item(text: picture == nil ? extra.item.title : "", isSystem: false, isBold: false,
