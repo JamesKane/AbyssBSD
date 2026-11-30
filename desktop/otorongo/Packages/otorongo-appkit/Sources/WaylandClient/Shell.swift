@@ -84,6 +84,13 @@ public final class ShellClient {
     public var onFocus: ((ShellFocus) -> Void)?
     /// ⌘-Tab (true) or ⌘-⇧-Tab: the switcher is the shell's to draw.
     public var onSwitchApplications: ((_ forward: Bool) -> Void)?
+    /// The switching begun by `onSwitchApplications` is over: ⌘ was let go
+    /// (activate what is chosen), or with `cancelled` called off.
+    public var onSwitchEnded: ((_ cancelled: Bool) -> Void)?
+    /// A ⌘ key for the front application, which has no window (after
+    /// `takeKeyEquivalents`): an xkb keysym, and 1 Shift, 2 Control,
+    /// 4 Option, 8 Command.
+    public var onKeyEquivalent: ((_ keysym: UInt32, _ modifiers: UInt32) -> Void)?
     /// ⌥⌘-Esc, with the application in front.
     public var onForceQuitRequested: ((_ app: UInt32) -> Void)?
 
@@ -128,6 +135,14 @@ public final class ShellClient {
                 guard let data else { return }
                 Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchApplications?(forward != 0)
             }
+            sl.switch_ended = { data, _, cancelled in
+                guard let data else { return }
+                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchEnded?(cancelled != 0)
+            }
+            sl.key_equivalent = { data, _, keysym, modifiers in
+                guard let data else { return }
+                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onKeyEquivalent?(keysym, modifiers)
+            }
             sl.force_quit_requested = { data, _, app in
                 guard let data else { return }
                 Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onForceQuitRequested?(app)
@@ -162,6 +177,23 @@ public final class ShellClient {
         let first = onListing == nil
         onListing = onChange
         if first { send { otorongo_shell_v1_watch(proxy) } }
+        return true
+    }
+
+    /// Draw the application switcher: only now does `onSwitchApplications`
+    /// hear of ⌘-Tab. False when the WindowServer can't (version 1).
+    @discardableResult
+    public func takeSwitching() -> Bool {
+        guard display.isConnected, version >= 2 else { return false }
+        send { otorongo_shell_v1_take_switching(proxy) }
+        return true
+    }
+
+    /// Hear the ⌘ keys no window can. False when the WindowServer can't.
+    @discardableResult
+    public func takeKeyEquivalents() -> Bool {
+        guard display.isConnected, version >= 2 else { return false }
+        send { otorongo_shell_v1_take_key_equivalents(proxy) }
         return true
     }
 

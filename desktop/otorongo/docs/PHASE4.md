@@ -883,9 +883,13 @@ pass (637 in the jail) and the smoke run in the jail.
 - **Extras** (**Proposed**): an item may ask for a width, up to 256 points,
   which its content is clipped to; one with no menu hears a click; one with a
   menu hears that it is about to open. `NSStatusItem` itself isn't built.
-- **Left of S3.0:** `NSApplicationDelegate.main()` (see above), and a way for
-  an application with no window to register its menus and ask to come
-  forward.
+- **An application with no window** (**Proposed**) is one:
+  `otorongo-application-v1` version 2 gives a client its number as it binds,
+  and adds `set_menu_address` (so the Dock lists it and the shell can put it
+  in front) and `activate`, heard only when nothing is in front. An app the
+  Dock launches doesn't come in front of another by itself until it shows a
+  window. 714 tests pass on both hosts.
+- **Left of S3.0:** `NSApplicationDelegate.main()` (see above).
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.
@@ -904,6 +908,16 @@ jail, and the smoke run on both.
   which becomes the bar's front application.
 - **`Spawn.detached`** now returns the pid, takes a directory and variables
   to withhold, and reports a failed `exec`.
+- **A fork hang, fixed (2026-11-30).** In the jail a launch could hang: the
+  forked children waited for ever on the runtime linker's lock, binding a
+  libc function for the first time (FreeBSD's libc, libthr and libsys bind
+  lazily). Seen in the stage 5 branch's run, then reproduced on run 4 of a
+  loop of the services tests; with the fix, 30 runs of that loop passed (a
+  one-off check, not a test). Children now call only `_Fork` and `syscall(2)`,
+  which each parent binds first (`oto_spawn.c`). All three spawn paths had
+  it, so **local `main` has it too**, in the supervised and pseudo-terminal
+  children it already had. `_Fork`'s own way through libc isn't ours to
+  bind.
 - **Left:**
   - `lsd` doesn't serve the running applications: it isn't a shell client, so
     this follows S3.4.
@@ -970,9 +984,53 @@ run does the native half. 694 tests pass on both hosts.
   `SIGTERM`. In the smoke run it quits the converter. Composed, not verified
   ([refcheck/dock-menu.md](../refcheck/dock-menu.md)). 705 tests pass on both
   hosts, with the smoke run.
-- **Not done, so S3.6 isn't:** no magnification, labels, launch bounce, minimised tiles,
+- **⌘-Tab** (S3.7's first half, **Proposed**): shell protocol 2 adds
+  `take_switching` and `switch_ended`; the Dock moves a highlight along its
+  running icons and activates on ⌘'s release; Esc calls it off. The bar's
+  stand-in is gone. Composed ([refcheck/command-tab.md](../refcheck/command-tab.md)).
+- **Keys for a front application with no window** (**Proposed**, as Fable's
+  first review suggested): no client has the keyboard, so the WindowServer
+  sends ⌘ keys to the shell that takes them (`take_key_equivalents`), and the
+  bar chooses the mirrored item with that equivalent. In the smoke run, ⌘M then
+  ⌘Q quits the converter on both hosts. 717 tests pass on both. Keys without ⌘
+  go to nobody. The bar goes by what it last heard of enablement; the
+  application validates again as it performs.
+  **Left of S3.7:** Force Quit.
+- **Minimised windows** each have a tile after the separator, with their
+  application's icon (D5: no thumbnails until Phase 6), which a click
+  restores. In the smoke run the converter's window goes down, back and down
+  again. 719 tests pass on both hosts.
+- **Labels** (composed, [refcheck/dock-label.md](../refcheck/dock-label.md)):
+  the name of the tile under the pointer, or the one ⌘-Tab has come to, over
+  it. The surface is 30 points taller than the shelf, with an input region of
+  the shelf alone; a WindowServer test has a click above the region reach the
+  window below. 721 tests pass on both hosts.
+- **Not done, so S3.6 isn't:** no magnification, launch bounce,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
+
+**S3's scope, settled for its merge (2026-11-30, Proposed).** Its exit,
+launch from the Dock, native and GTK, is met. Moved:
+
+| What | To |
+|---|---|
+| Dock magnification, and S3.8 (C6 for ⌘-Tab and magnification) | A follow-up right after the merge, on a branch from `main` |
+| The Force Quit window (needs a list view) | S5, after S5.3 |
+| The Trash and the Finder tile | S5.6 |
+| S3.5 (`NSWorkspace`, `NSRunningApplication`, and `lsd` serving what runs) | S5.5, which already lists a `NSWorkspace` subset |
+| The launch bounce, dragging tiles, `applicationDockMenu`, `NSApplicationDelegate.main()` | Out of the phase's stages; recorded as open |
+
+The §5 searches for a second Jaguar source (system menu, Dock menu and labels,
+⌘-Tab) don't block: the fetch tool couldn't open the pages it was given. A
+source for them is on HANDOFF's list for the owner.
+
+**Before the merge:** the jail bench (C1, allocations, C2 and C6 pass; its
+allocation run now watches the client that draws, having once watched a
+still one and measured nothing); composite cost is that of `main` measured the
+same day (p99 headless 31 µs against `main`'s 34; the 5.7 µs of S2's run
+isn't reproduced by `main` either). The seven live reference records pass
+again. Fable's third review:
+[reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
 
 ### S4. Pasteboard and services
 

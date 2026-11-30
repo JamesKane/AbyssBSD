@@ -40,6 +40,7 @@ package final class Dock {
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
+    private var switcher = Switcher()
     /// What is kept changed, by the person: to be remembered.
     package var onKeptChange: (([String]) -> Void)?
     /// Processes already asked about, awaiting an answer.
@@ -53,6 +54,9 @@ package final class Dock {
         self.shell = shell
         self.displayWidth = displayWidth
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        window.acceptsMouseMovedEvents = true
+        _ = window.makeFirstResponder(view)
+        window._onPointerExit = { [weak view] in view?.pointerLeft() }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
@@ -92,6 +96,11 @@ package final class Dock {
     }
 
     private func clicked(_ tile: DockTile) {
+        if case .minimized(let window) = tile.kind {
+            trace?("restore \(tile.name)")
+            shell.activate(window: window)
+            return
+        }
         guard tile.kind == .application else { return }
         if let app = tile.app {
             trace?("activate \(tile.name)")
@@ -103,6 +112,30 @@ package final class Dock {
                 if let why { self?.trace?("launch failed: \(why)") }
             }
         }
+    }
+
+    /// The application in front changed.
+    package func inFront(_ app: UInt32) { switcher.inFront(app) }
+
+    /// ⌘-Tab, or with ⇧.
+    package func switchApplications(forward: Bool) {
+        switcher.step(forward: forward, running: view.tiles.compactMap(\.app))
+        mark()
+        if let chosen = view.tiles.first(where: { $0.app != nil && $0.app == switcher.selection }) {
+            trace?("switching to \(chosen.name)")
+        }
+    }
+
+    package func switchingEnded(cancelled: Bool) {
+        let chosen = switcher.end(cancelled: cancelled)
+        mark()
+        guard let chosen, let tile = view.tiles.first(where: { $0.app == chosen }) else { return }
+        trace?("switched to \(tile.name)")
+        shell.activate(app: chosen)
+    }
+
+    private func mark() {
+        view.chosen = switcher.selection.flatMap { app in view.tiles.firstIndex { $0.app == app } }
     }
 
     private func showMenu(_ tile: DockTile, at frame: NSRect) {
@@ -138,13 +171,21 @@ package final class Dock {
 
     private func show() {
         let tiles = model.tiles
-        let others = tiles.filter { $0.kind == .trash }.count
-        let layout = DockLayout(applications: tiles.count - others, others: others, displayWidth: displayWidth)
+        let applications = tiles.filter { $0.kind == .application }.count
+        let layout = DockLayout(applications: applications, others: tiles.count - applications,
+                                displayWidth: displayWidth)
         view.tiles = tiles
         view.layout = layout
-        let size = NSSize(width: layout.width, height: layout.height)
+        mark()
+        // Taller than the shelf by the labels' room, which lets the pointer
+        // through.
+        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
-        let line = "tiles " + tiles.map { $0.name + ($0.isRunning ? "*" : "") }.joined(separator: " | ")
+        let line = "tiles " + tiles.map { tile in
+            if case .minimized = tile.kind { return "[\(tile.name)]" }
+            return tile.name + (tile.isRunning ? "*" : "")
+        }.joined(separator: " | ")
         if line != traced {
             traced = line
             trace?(line)

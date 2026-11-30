@@ -460,6 +460,23 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(NSApp.keyWindow === a)
     }
 
+    /// With no window there is still an application to ask for, and to say
+    /// its menus' place of.
+    @Test func anAppWithNoWindowSaysItsMenusAndAsksForItself() {
+        let system = freshApp()
+        NSApp._publishService()
+        // Whatever was published, "" where a test has nowhere to publish
+        // (the live test has the whole way).
+        #expect(system.applicationMenuAddress == NSApp._menuAddress ?? "")
+        let before = system.activationRequests
+        NSApp.activate()
+        #expect(system.activationRequests == before + 1)
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        #expect(system.activationRequests == before + 1, "a window asks for itself")
+    }
+
     @Test func activateAsksForAWindowForward() throws {
         let system = freshApp()
         let w = window()
@@ -526,6 +543,33 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(ended && filler.heard.last == "did Recent")
     }
 
+    @Test func aSubmenuIsToldItClosedAndAKeyValidatesOnlyItsItem() throws {
+        _ = freshApp()
+        let w = window()
+        w.orderFront(nil)
+        let filler = Filler()
+        let top = NSMenu(title: "Top"), under = NSMenu(title: "Under")
+        under.delegate = filler
+        under.addItem(withTitle: "x", action: nil, keyEquivalent: "")
+        top.setSubmenu(under, for: top.addItem(withTitle: "Under", action: nil, keyEquivalent: ""))
+        let tracker = try #require(MenuTracking.begin(top, in: w, anchor: .zero, checked: nil))
+        #expect(tracker.openChild(0))
+        tracker.clickedOutside()
+        #expect(filler.heard == ["update Under", "will Under", "did Under"])
+
+        let asked = Validator()
+        let keys = NSMenu(title: "Keys")
+        for (title, key) in [("a", "a"), ("b", "b")] {
+            let item = keys.addItem(withTitle: title, action: Selector("run:"), keyEquivalent: key)
+            item.target = asked
+        }
+        let press = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                  timestamp: 0, windowNumber: 0, context: nil, characters: "b",
+                                                  charactersIgnoringModifiers: "b", isARepeat: false, keyCode: 0))
+        _ = keys.performKeyEquivalent(with: press)
+        #expect(asked.asked == ["b"])
+    }
+
     /// The menu bar's word reaches the delegate, and the published menus
     /// have what it filled in, a submenu's too.
     /// An item's picture is published fitted to a menu's square, at two
@@ -574,6 +618,15 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         export.menu(0, willBeShown: false)
         export.menu(7, willBeShown: true)
         #expect(filler.heard.last == "did File")
+    }
+}
+
+@Responder @MainActor private final class Validator: NSResponder, NSMenuItemValidation {
+    var asked: [String] = []
+    @IBAction func run(_ sender: Any?) {}
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        asked.append(menuItem.title)
+        return false
     }
 }
 

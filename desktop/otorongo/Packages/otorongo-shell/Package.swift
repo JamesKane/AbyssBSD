@@ -39,6 +39,7 @@ let package = Package(
         ]),
         // The Dock's logic and view, and the Dock itself (S3.6).
         .target(name: "DockCore", dependencies: [
+            .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "Appearance", package: "otorongo-appearance"),

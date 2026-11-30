@@ -135,7 +135,8 @@
     <event name="switch_applications">
       <description summary="the person pressed ⌘-Tab">
         The application switcher is the shell's to draw. `forward` is 1 for
-        ⌘-Tab, 0 for ⌘-⇧-Tab.
+        ⌘-Tab, 0 for ⌘-⇧-Tab. Since version 2 it is sent only to a binding
+        that sent `take_switching`.
       </description>
       <arg name="forward" type="uint"/>
     </event>
@@ -170,5 +171,40 @@
         alone isn't sent: `focused` tells of the front.
       </description>
     </request>
+
+    <request name="take_switching" since="2">
+      <description summary="this shell draws the application switcher">
+        From now on `switch_applications` is sent to the bindings that asked
+        for this, and each is told how it ends (`switch_ended`). With none,
+        the WindowServer cycles the applications itself.
+      </description>
+    </request>
+
+    <event name="switch_ended" since="2">
+      <description summary="the switching begun by switch_applications is over">
+        Sent once after one or more `switch_applications`: with `cancelled` 0
+        when ⌘ is let go (activate what is chosen), 1 when Esc was pressed or
+        the session locked (leave things as they are).
+      </description>
+      <arg name="cancelled" type="uint"/>
+    </event>
+
+    <request name="take_key_equivalents" since="2">
+      <description summary="this shell handles keys no window can">
+        An application may be in front with no window, and then no client has
+        the keyboard. ⌘ keys pressed then are sent to the bindings that asked
+        (`key_equivalent`): the menu bar, which has the application's menus
+        and their keys.
+      </description>
+    </request>
+
+    <event name="key_equivalent" since="2">
+      <description summary="a ⌘ key for the application in front, which has no window">
+        `keysym` is the key's xkb keysym as typed (so ⇧ gives the shifted
+        one). `modifiers` is a set of 1 Shift, 2 Control, 4 Option, 8 Command.
+      </description>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint"/>
+    </event>
   </interface>
 </protocol>

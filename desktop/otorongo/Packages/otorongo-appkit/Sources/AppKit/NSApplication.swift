@@ -115,6 +115,7 @@ open class NSApplication: NSResponder {
         if _menuExport == nil { _menuExport = MenuExport(app: self) }
         _menuExport?.publish()
         let address = _menuExport?.address ?? ""
+        _backend._setApplicationMenuAddress(address)
         for w in windows { w._backend?.setMenuAddress(address) }
     }
 
@@ -254,6 +255,11 @@ open class NSApplication: NSResponder {
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
         _publishService()
+        // Launched with no document to open: an untitled one, if the
+        // delegate makes one. (Before "did finish launching": unverified.)
+        if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+            _ = delegate?.applicationOpenUntitledFile(self)
+        }
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
         delegate?.applicationDidFinishLaunching(did)
         NotificationCenter.default.post(did)
@@ -304,8 +310,11 @@ open class NSApplication: NSResponder {
     /// make it so: an application behind can't put itself in front of
     /// another unless the person's input, or the one in front, lets it.
     open func activate() {
-        let window = keyWindow ?? mainWindow ?? windows.first { $0.isVisible && $0.canBecomeKey }
-        window?._backend?.activate()
+        if let window = keyWindow ?? mainWindow ?? windows.first(where: { $0.isVisible && $0.canBecomeKey }) {
+            window._backend?.activate()
+        } else {
+            _backend._requestActivation()
+        }
     }
 
     /// The older call. `ignoreOtherApps` can't be kept: the system decides.

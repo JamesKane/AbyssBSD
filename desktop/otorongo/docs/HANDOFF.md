@@ -22,6 +22,7 @@ benches run in the jail only. Ask before pushing.
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
+| **A Jaguar source for unverified shell screens** | The Apple menu, the Dock's menu and labels, and ⌘-Tab are composed. A screenshot or a 10.2.8 capture of each would settle them | `refcheck/system-menu.md`, `dock-menu.md`, `dock-label.md`, `command-tab.md` |
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
@@ -60,6 +61,11 @@ headroom under 1 s in the jail.
 inherited debt with the stage that pays each item (§4) and S1's results and
 open points (§10). Check each new AppKit class's spelling against Apple's
 public documentation.
+
+**After a fork, call nothing in a library for the first time:** on FreeBSD
+even `write` can hang the child on the linker's lock (found and fixed
+2026-11-30, PHASE4 §12; `oto_spawn.c` says the rule). `main` doesn't have the
+fix until S3 merges.
 
 **The FreeBSD toolchain spins** (swift6 6.4.0, FreeBSD 15.1): Foundation's
 waiting run loop and pending libdispatch timers each keep a processor busy.

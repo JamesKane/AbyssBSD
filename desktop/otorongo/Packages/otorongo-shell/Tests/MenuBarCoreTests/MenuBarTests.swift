@@ -159,29 +159,3 @@ extension Bar {
     }
 }
 }
-
-@Suite struct ApplicationSwitchTests {
-    private func list(_ apps: [(UInt32, hidden: Bool, pid: Int32)]) -> [ShellApplication] {
-        apps.map { ShellApplication(app: $0.0, appID: "", processID: $0.pid, isHidden: $0.hidden, windows: []) }
-    }
-
-    @Test func itTakesTheOneBehindOrTheRearmost() {
-        let three = list([(1, false, 10), (2, false, 20), (3, false, 30)])
-        #expect(ApplicationSwitch.next(in: three, front: 1, forward: true, own: 99) == 2)
-        #expect(ApplicationSwitch.next(in: three, front: 1, forward: false, own: 99) == 3)
-        #expect(ApplicationSwitch.next(in: list([(1, false, 10)]), front: 1, forward: true, own: 99) == nil)
-    }
-
-    @Test func itPassesOverTheShellsWindowsAndHiddenApplications() {
-        let apps = list([(7, false, 99), (1, false, 10), (2, true, 20), (3, false, 30)])
-        #expect(ApplicationSwitch.next(in: apps, front: 1, forward: true, own: 99) == 3)
-    }
-
-    /// In front with no window, an application isn't listed.
-    @Test func fromAWindowlessApplicationTheFrontmostWindowsComesUp() {
-        let apps = list([(1, false, 10), (3, false, 30)])
-        #expect(ApplicationSwitch.next(in: apps, front: 5, forward: true, own: 99) == 1)
-        #expect(ApplicationSwitch.next(in: apps, front: 5, forward: false, own: 99) == 3)
-        #expect(ApplicationSwitch.next(in: [], front: 5, forward: true, own: 99) == nil)
-    }
-}
