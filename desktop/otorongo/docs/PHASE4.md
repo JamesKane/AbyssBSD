@@ -351,6 +351,22 @@ and AppKit goldens pass unchanged.
 
 **Open after S1:**
 
+- **The large-reply payload** (S1.4 against SERVICES §3 and D10, for the
+  owner). The reader accepts only a regular file of the stated size, at most
+  4 MiB, and copies it. But a hostile app could pass a file on a filesystem it
+  controls whose reads never return: the call's deadline still answers, and the
+  worker thread stays stuck in `pread`, in what will be the menu bar. The
+  synchronous reader (`otomenu`) would hang. A sealed `memfd` that the reader
+  checks with `F_GET_SEALS` would rule this out; that both hosts support this
+  is not yet checked. The bar shouldn't rely on the file form.
+- **S2 entry notes for the C6 hook:** `expectReply` takes an existing surface,
+  but a menu is a popup made after the click, so S2 must arm it when the popup
+  appears, with the click's time; only the main display's reply samples are
+  read (`Server.replyLatency`); the allocation bench never runs with the watch
+  armed.
+- **Layer-surface popups:** the unconstrain fix covers a layer-surface root,
+  the bar's own case, but no test uses one. S2.
+
 - **`NSAffineTransform` order.** On Linux's Foundation, `translateX(by:10,
   yBy:2)` then `scale(by:2)` maps (3,3) to (26,10), applying the translation to
   the point first. Whether Apple's does is unverified; if it gives (16,8),

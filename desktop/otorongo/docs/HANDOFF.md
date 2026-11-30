@@ -1,4 +1,4 @@
-# Handoff: where Otorongo stands (2026-11-28)
+# Handoff: where Otorongo stands (2026-11-29)
 
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
@@ -7,48 +7,34 @@ working practices) and the phase plans it points to.
 
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
-Otorongo, with the **Mac half of the two-SDK test waiting for the owner**.
-Everything is committed on `main` (the code as of `9b631e0`, plus this
-handoff); nothing has been pushed (ask before pushing). On `9b631e0`, every package's tests,
+Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
+shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
+done**. Everything is committed on `main`. On the final S1 code, every
+package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
-the FreeBSD `otorongo-ci` jail, and all 25 reference scenes pass
-`otorongo-refcheck`. No worktrees or forks are open.
+the FreeBSD `otorongo-ci` jail. The 25 reference scenes were last run in
+Phase 3; the goldens pass unchanged. No worktrees or forks are open. `main`
+is ahead of `origin/main`: ask before pushing.
 
 ## 2. Waiting on the owner
 
 | Item | What to do | Where it is recorded |
 |---|---|---|
-| **Two-SDK test, Mac half** (PHASE3 exit 3; partly run 2026-11-29, see PHASE3 §12 row 3: rebuild, steps 3–7 and the API table remain) | On a Mac, from the repo root: `swift build --package-path Packages/otorongo-samples` first (Swift 6 language mode; send the full output), then `samples/TWO-SDK.md`'s steps, confirming each API in its table with Xcode's Quick Help (the table is from memory, marked unverified). Record the result in PHASE3 §12 row 3. The action-path probe already passed on the Mac (P3.0b). | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
-| **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first. | [PHASE2 §3, §12](PHASE2.md) |
+| **Two-SDK test, Mac half** (PHASE3 exit 3) | The first run (2026-11-29) built with no errors and converted correctly. Left: rebuild clean with the `@MainActor` fix and send the log and `swift --version` (the isolation diagnostics were warnings although the package uses tools 6.2; why isn't established, so "no errors" doesn't yet show it passes Swift 6's rules); the console line; `samples/TWO-SDK.md` steps 3–7; its API table in Quick Help (written from memory, unverified) | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
+| **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
+| **Large menu replies** | Decide whether to replace the unsealed file with sealed shared memory before S2's bar reads it | [PHASE4 §10](PHASE4.md) |
+| **API availability** | Whether any ceiling remains above the PowerPC era, and whether availability data read from SDK headers may be used | [ADR-0003](adr/0003-framework-api-shape.md) amendment |
+| **GTK menus' licence** (P4.0a) | Decide before S6 | [PHASE4 §3](PHASE4.md) |
+| **The system-menu mark** (P4.0e) | Supply or approve one before S2 ends | [PHASE4 §3](PHASE4.md) |
+| **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
-## 3. Next phase
+## 3. Next: Phase 4 stage S2, the menu bar
 
-**Update 2026-11-29:** [PHASE4.md](PHASE4.md) is written, its decisions are
-settled (§3) and **stage S1 is done** on both hosts (§10, with what stays
-open). Start with S2, the menu bar. §4 there lists the inherited debt and the
-stage that pays each item.
-
-**Phase 4, the shell** ([ROADMAP](ROADMAP.md)): SystemUIServer (menu bar,
-Apple menu, extras), Dock, Finder, `lsd`, `pbs`, `notifyd`, `.desktop` →
-`.app` synthesis, `dbus-bridge` GTK menus. Start as before: inventory the ADE
-sources (`aqua`'s MenuBar/Dock/Finder are behaviour specs, not code;
-`dbusmenus`), write `docs/PHASE4.md`, put the decisions to the owner, commit,
-then work in parallel worktrees.
-
-Phase 4 starts from these known needs (PHASE3 §12 "learned"):
-
-- `Spawn.supervised` passes one descriptor; SystemUIServer is both a
-  privileged shell client and a service, so it needs several.
-- The menu bar consumes `otorongo-shell-v1.focused` (address now filled) and
-  MenuWire (describe, validate on open, activate, subscribe); the in-window
-  menu strip for other compositors arrives with it (P3.0c).
-- The pasteboard is in-process only until `pbs`.
-- C6 (shell responses within 2 frames) becomes measurable; the input →
-  vblank stamp is already recorded.
-- `gtk_shell1` needs a licence decision (its XML is LGPL) before GTK global
-  menus.
-- A Firefox `distribution/policies.json` (`browser.tabs.inTitlebar` = 0)
-  ships with the Phase 7 packages (P2.0c, owner's decision).
+[PHASE4](PHASE4.md) has the stages (§2), the decisions (§3), the inherited
+debt with the stage that pays each item (§4) and S1's results and open points
+(§10). **Write S2's numbered work items into it, as §10 does for S1, and
+commit them before any S2 code.** Start with the entry notes under "Open after
+S1". Check each new AppKit class against Apple's public documentation.
 
 ## 4. Open gaps (known, recorded)
 
@@ -61,6 +47,10 @@ Phase 4 starts from these known needs (PHASE3 §12 "learned"):
 - **AppKit deviations:** window position is a placement hint only (Wayland);
   screens report 1024×768 until a configure carries bounds; no beep;
   clipboard in-process; small and mini controls draw the regular parts.
+  `NSImage` and `NSBezierPath` drawing is main-actor here; the Apple pages
+  read for S1.3 show no such isolation, so code valid on a Mac could fail to
+  build here. `NSAffineTransform.set()` also drops the backing scale, so on a
+  2× display later drawing is in pixels.
 - **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
   (traffic-light hover and press), at the edge of the one-second rule.
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
@@ -97,6 +87,13 @@ binary carries an old theme and fails falsely.
   sources never fire while `RunLoop.current` turns; `Timer(timeInterval:
   repeats:block:)` fires at once; requests outside event handlers need a
   flush. `SOCK_STREAM` is an enum on glibc, an integer on FreeBSD.
+- **Linux green is not green:** an arc bug passed on Linux and failed in the
+  jail, because two roundings of one point were equal on one libm only.
+  Compare computed coordinates with a tolerance, or compute them once.
+- **A fork's skipped tests:** its worktree has no WindowServer build, so live
+  tests don't run there. Rerun after merging with everything built.
+- **A test client's idle traffic:** ours commits bare on every frame callback,
+  as real apps may. "The next commit" is not "the next new content".
 - **Evidence beats memory:** the Firefox/`GTK_CSD` claim (a reused profile)
   and the `sendAction` semantics (the owner's Mac run) were both wrong until
   checked. Verify against the real thing.
