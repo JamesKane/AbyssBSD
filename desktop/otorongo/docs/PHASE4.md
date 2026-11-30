@@ -265,9 +265,8 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 ## 7. Rules for the work
 
 - **Clean room**, as in Phase 3: AppKit's shape comes from Apple's public
-  documentation only. Each stage checks a class there before writing it: its
-  spelling in today's SDK and when it was introduced. API of the PowerPC era
-  (through 10.5) is allowed; the Jaguar line is visual
+  documentation only. Each stage checks a class's spelling there before
+  writing it. API versions aren't limited; the Jaguar line is visual
   ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
   new class here has been checked yet.**
 - **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated

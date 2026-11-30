@@ -22,8 +22,6 @@ is ahead of `origin/main`: ask before pushing.
 |---|---|---|
 | **Two-SDK test, Mac half** (PHASE3 exit 3) | The first run (2026-11-29) built with no errors and converted correctly. Left: rebuild clean with the `@MainActor` fix and send the log and `swift --version` (the isolation diagnostics were warnings although the package uses tools 6.2; why isn't established, so "no errors" doesn't yet show it passes Swift 6's rules); the console line; `samples/TWO-SDK.md` steps 3–7; its API table in Quick Help (written from memory, unverified) | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
-| **Large menu replies** | Decide whether to replace the unsealed file with sealed shared memory before S2's bar reads it | [PHASE4 §10](PHASE4.md) |
-| **API availability** | Whether any ceiling remains above the PowerPC era, and whether availability data read from SDK headers may be used | [ADR-0003](adr/0003-framework-api-shape.md) amendment |
 | **GTK menus' licence** (P4.0a) | Decide before S6 | [PHASE4 §3](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one before S2 ends | [PHASE4 §3](PHASE4.md) |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
@@ -34,7 +32,7 @@ is ahead of `origin/main`: ask before pushing.
 debt with the stage that pays each item (§4) and S1's results and open points
 (§10). **Write S2's numbered work items into it, as §10 does for S1, and
 commit them before any S2 code.** Start with the entry notes under "Open after
-S1". Check each new AppKit class against Apple's public documentation.
+S1". Check each new AppKit class's spelling against Apple's public documentation.
 
 ## 4. Open gaps (known, recorded)
 

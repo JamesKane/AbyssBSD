@@ -89,14 +89,14 @@ references, with no `@objcMembers` to drop anything. So:
 - AppKit and Foundation-level enums that cross an `@objcMembers` class
   still follow the Phase 0 rule and live in C headers.
 
-## Amendment: PowerPC-era API is allowed (owner, 2026-11-29)
+## Amendment: API versions are not limited (owner, 2026-11-29)
 
-The Jaguar line is about **visuals**, not developer API. API from the PowerPC
-era (Mac OS X 10.0 through 10.5 Leopard) is not forbidden, and a symbol is not
-removed or avoided only because it is newer than 10.2. "The Jaguar class list"
-in decision 1 is no longer a ceiling. What gets built is still what the next
-app needs.
-
-This amendment removes nothing and sets no rule about later API. The modern
-SDK's Swift spellings that decision 1 and the two-SDK test rely on stay. The
+The Jaguar line limits the **visual style**, because Jaguar was that style's
+peak. It does not limit developer API: there is no version ceiling. A symbol
+is not removed, hidden or avoided because of when Apple introduced it, and
+"the Jaguar class list" in decision 1 is not a ceiling. What gets built is
+still what the next app needs, spelled as the modern SDK spells it. The
 clean-room rules are unchanged: public documentation only.
+
+(An earlier amendment the same day allowed API of the PowerPC era. This one
+replaces it.)
