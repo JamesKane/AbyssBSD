@@ -175,3 +175,26 @@ private let KEY_CAPSLOCK: UInt32 = 58
         #expect(s.scale == 1)
     }
 }
+
+@Suite struct ShellListingTests {
+    private func application(_ app: UInt32) -> ShellApplication {
+        ShellApplication(app: app, appID: "a\(app)", processID: 0, isHidden: false, windows: [])
+    }
+
+    @Test func windowsJoinTheirApplicationAndDoneEndsOneAnswer() {
+        var listing = ShellListing()
+        var answers: [[UInt32]] = []
+        listing.ask { list in answers.append(list.map { $0.app * 10 + UInt32($0.windows.count) }) }
+        listing.ask { list in answers.append(list.map(\.app)) }
+        listing.add(application(1))
+        listing.add(ShellWindow(id: 5, title: "w", isMinimized: false), of: 1)
+        listing.add(ShellWindow(id: 6, title: "x", isMinimized: true), of: 1)
+        // A window of an application that wasn't named is dropped.
+        listing.add(ShellWindow(id: 7, title: "y", isMinimized: false), of: 9)
+        listing.add(application(2))
+        if let (answer, list) = listing.done() { answer(list) }
+        if let (answer, list) = listing.done() { answer(list) }
+        #expect(answers == [[12, 20], []])
+        #expect(listing.done() == nil, "nobody left to answer")
+    }
+}

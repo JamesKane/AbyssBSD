@@ -40,9 +40,12 @@ enum WindowServerFixture {
 final class RunningWindowServer {
     let dir: String
     let socketPath: String
+    /// The shell's socket, which only this process (the WindowServer's
+    /// parent) may connect to.
+    var privilegedPath: String { "\(dir)/wp" }
     private let process = Process()
 
-    init?() {
+    init?(privileged: Bool = false) {
         guard let bin = WindowServerFixture.binary else { return nil }
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-wc-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
@@ -50,6 +53,7 @@ final class RunningWindowServer {
         socketPath = "\(dir)/w0"
         process.executableURL = URL(fileURLWithPath: bin)
         process.arguments = ["headless", "--socket", socketPath, "--hz", "240"]
+            + (privileged ? ["--privileged-socket", "\(dir)/wp"] : [])
         var env = ProcessInfo.processInfo.environment
         env["XDG_RUNTIME_DIR"] = dir
         process.environment = env
@@ -59,7 +63,9 @@ final class RunningWindowServer {
         // Ready when the socket accepts a connection, never when it exists.
         let deadline = Date().addingTimeInterval(2)
         while Date() < deadline {
-            if Self.accepts(socketPath) { return }
+            if Self.accepts(socketPath), !privileged || FileManager.default.fileExists(atPath: privilegedPath) {
+                return
+            }
             usleep(2_000)
         }
         stop()

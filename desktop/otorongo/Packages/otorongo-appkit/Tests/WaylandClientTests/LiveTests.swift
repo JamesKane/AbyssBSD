@@ -53,6 +53,54 @@ struct LiveTests {
         #expect(text.contains("raw request without flush answered after"))
     }
 
+    /// `otorongo-shell-v1` on the shell's connection: an ordinary one isn't
+    /// offered it; the shell hears who is in front and where its menus are,
+    /// lists applications, and hides, shows and activates them.
+    @Test func theShellSeesApplicationsAndActsOnThem() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let shellDisplay = try #require(Display(socket: server.privilegedPath))
+        let app = try #require(Display(socket: server.socketPath))
+        #expect(app.bindShell() == nil, "an ordinary client")
+        let shell = try #require(shellDisplay.bindShell())
+        #expect(shellDisplay.bindShell() === shell)
+        var heard: [ShellFocus] = []
+        shell.onFocus = { heard.append($0) }
+        #expect(pump(shellDisplay) { shell.front != nil })
+        #expect(shell.front == ShellFocus(app: 0, appID: "", menuAddress: ""), "nothing yet")
+
+        let r = Recorder()
+        let w = try #require(Window(display: app, title: "One", appID: "org.otorongo.shelltest",
+                                    width: 200, height: 120, delegate: r))
+        w.setMenuAddress("menus.shelltest.1")
+        #expect(pump(app) { r.shown > 0 })
+        #expect(pump(shellDisplay) { shell.front?.menuAddress == "menus.shelltest.1" })
+        let front = try #require(shell.front)
+        #expect(front.app != 0 && front.appID == "org.otorongo.shelltest" && heard.last == front)
+
+        // Two lists asked at once are answered in turn.
+        var lists: [[ShellApplication]] = []
+        shell.list { lists.append($0) }
+        shell.hide(app: front.app)
+        shell.list { lists.append($0) }
+        #expect(pump(shellDisplay) { lists.count == 2 })
+        #expect(lists.map { $0.map(\.isHidden) } == [[false], [true]], "\(lists)")
+        #expect(lists.first?.first?.windows.map(\.title) == ["One"])
+        #expect(lists.first?.first?.processID == getpid())
+        #expect(pump(shellDisplay) { shell.front?.app == 0 })
+
+        shell.showAll()
+        #expect(pump(shellDisplay) { shell.front == front })
+        shell.hideOthers(than: 0)
+        #expect(pump(shellDisplay) { shell.front?.app == 0 })
+        shell.activate(app: front.app)
+        #expect(pump(shellDisplay) { shell.front == front })
+        shell.hide(app: front.app)
+        #expect(pump(shellDisplay) { shell.front?.app == 0 })
+        shell.activate(window: try #require(lists.first?.first?.windows.first?.id))
+        #expect(pump(shellDisplay) { shell.front == front })
+        withExtendedLifetime(w) {}
+    }
+
     @Test func aWindowIsConfiguredShownAndDrawsItsOwnFrame() throws {
         let server = try #require(RunningWindowServer())
         let d = try #require(Display(socket: server.socketPath))
