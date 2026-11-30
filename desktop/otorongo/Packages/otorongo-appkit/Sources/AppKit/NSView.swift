@@ -5,6 +5,12 @@
 // autoresizing and the key-view loop. Views are not layers: the window draws
 // its tree once per frame (FRAMEWORKS §2.7).
 //
+// **What a view is asked to draw** is the part of it that shows: its
+// `dirtyRect` is what its ancestors leave visible, and a view nothing shows
+// of is not drawn. The window still draws every visible view each frame (no
+// backing store is kept), so an invalid rectangle schedules a frame but
+// doesn't narrow it.
+//
 // A view's bounds has its frame's size here; a bounds origin may move (it
 // scrolls the view's contents), bounds scaling and rotation are not
 // supported yet.
@@ -81,6 +87,7 @@ open class NSView: NSResponder {
         superview?.needsDisplay = true
         _frame.origin = newOrigin
         superview?.needsDisplay = true
+        superview?._subviewFrameChanged(self)
     }
 
     open func setFrameSize(_ newSize: NSSize) {
@@ -91,12 +98,104 @@ open class NSView: NSResponder {
         if autoresizesSubviews { resizeSubviews(withOldSize: old) }
         needsDisplay = true
         superview?.needsDisplay = true
+        superview?._subviewFrameChanged(self)
     }
 
+    /// A subview moved or changed size (a clip view minds its document's).
+    func _subviewFrameChanged(_ view: NSView) {}
+
+    /// Move the bounds' origin, which scrolls what the view draws.
     open func setBoundsOrigin(_ newOrigin: NSPoint) {
+        guard newOrigin != _bounds.origin else { return }
         _bounds.origin = newOrigin
         needsDisplay = true
+        if postsBoundsChangedNotifications {
+            NotificationCenter.default.post(name: Self.boundsDidChangeNotification, object: self)
+        }
     }
+
+    public static let boundsDidChangeNotification = Notification.Name("NSViewBoundsDidChangeNotification")
+    open var postsBoundsChangedNotifications = true
+
+    // MARK: Clipping and scrolling
+
+    /// Whether the view and its subviews draw only inside its bounds. True
+    /// here, as it was until macOS 14, which made it false by default.
+    open var clipsToBounds = true { didSet { if clipsToBounds != oldValue { needsDisplay = true } } }
+
+    /// The part of the view that its ancestors don't clip away, in its own
+    /// coordinates; empty when it is hidden. What lies over it is not
+    /// counted.
+    open var visibleRect: NSRect {
+        guard !isHiddenOrHasHiddenAncestor else { return .zero }
+        var r = bounds
+        var ancestor = superview
+        while let a = ancestor {
+            if a.clipsToBounds { r = r.intersection(convert(a.bounds, from: a)) }
+            if r.isEmpty { return .zero }
+            ancestor = a.superview
+        }
+        return r
+    }
+
+    /// The nearest clip view this view is inside.
+    var _enclosingClipView: NSClipView? {
+        var v = superview
+        while let cur = v {
+            if let clip = cur as? NSClipView { return clip }
+            v = cur.superview
+        }
+        return nil
+    }
+
+    open var enclosingScrollView: NSScrollView? {
+        var v = superview
+        while let cur = v {
+            if let scroll = cur as? NSScrollView { return scroll }
+            v = cur.superview
+        }
+        return nil
+    }
+
+    /// Scroll the enclosing clip view so `point` (this view's coordinates)
+    /// is at its bounds' origin, as far as the document allows.
+    open func scroll(_ point: NSPoint) {
+        guard let clip = _enclosingClipView else { return }
+        _ = clip._scroll(constrainedTo: convert(point, to: clip))
+    }
+
+    /// Scroll as little as shows `rect` (this view's coordinates); the
+    /// start of one too big to show whole. False when nothing moved.
+    @discardableResult
+    open func scrollToVisible(_ rect: NSRect) -> Bool {
+        guard let clip = _enclosingClipView else { return false }
+        let r = convert(rect, to: clip), shown = clip.bounds
+        func axis(_ origin: CGFloat, _ length: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            if low < origin { return high - low > length ? low : max(low, high - length) }
+            if high > origin + length { return min(low, high - length) }
+            return origin
+        }
+        return clip._scroll(constrainedTo: NSPoint(x: axis(shown.minX, shown.width, r.minX, r.maxX),
+                                                   y: axis(shown.minY, shown.height, r.minY, r.maxY)))
+    }
+
+    /// For a drag past the edge of the enclosing clip view: scroll by how
+    /// far the pointer is outside it. False when it isn't, or nothing moved.
+    @discardableResult
+    open func autoscroll(with event: NSEvent) -> Bool {
+        guard let clip = _enclosingClipView else { return false }
+        let p = clip.convert(event.locationInWindow, from: nil), shown = clip.bounds
+        func past(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            v < low ? v - low : v > high ? v - high : 0
+        }
+        let dx = past(p.x, shown.minX, shown.maxX), dy = past(p.y, shown.minY, shown.maxY)
+        guard dx != 0 || dy != 0 else { return false }
+        return clip._scroll(constrainedTo: NSPoint(x: shown.minX + dx, y: shown.minY + dy))
+    }
+
+    /// A clip view inside this view scrolled, or its document changed
+    /// size.
+    open func reflectScrolledClipView(_ clipView: NSClipView) {}
 
     // MARK: The view tree
 
@@ -108,6 +207,9 @@ open class NSView: NSResponder {
         view._setWindow(window)
         needsDisplay = true
     }
+
+    /// The view joined a window's tree, or left it (`window` is nil).
+    open func viewDidMoveToWindow() {}
 
     open func removeFromSuperview() {
         guard let s = superview else { return }
@@ -122,8 +224,10 @@ open class NSView: NSResponder {
     }
 
     func _setWindow(_ w: NSWindow?) {
+        let changed = window !== w
         window = w
         for v in subviews { v._setWindow(w) }
+        if changed { viewDidMoveToWindow() }
     }
 
     open func isDescendant(of view: NSView) -> Bool {
@@ -209,35 +313,80 @@ open class NSView: NSResponder {
 
     // MARK: Drawing
 
-    /// Draw the view's contents; `dirtyRect` is in its own coordinates.
+    /// Draw the view's contents; `dirtyRect` is the part being drawn, in
+    /// its own coordinates.
     open func draw(_ dirtyRect: NSRect) {}
+
+    /// The part of the view not yet drawn since it was marked.
+    private var _invalid: NSRect?
+    /// What `draw(_:)` was given, while it runs.
+    private var _drawing: NSRect?
 
     /// Whether the view must be redrawn. Setting it schedules the window's
     /// next frame.
-    open var needsDisplay = false {
-        didSet { if needsDisplay { window?._scheduleDisplay() } }
+    open var needsDisplay: Bool {
+        get { _invalid != nil }
+        set {
+            _invalid = newValue ? bounds : nil
+            if newValue { window?._scheduleDisplay() }
+        }
     }
 
-    open func setNeedsDisplay(_ invalidRect: NSRect) { needsDisplay = true }
+    /// Mark part of the view (its coordinates) as needing to be redrawn.
+    open func setNeedsDisplay(_ invalidRect: NSRect) {
+        let r = invalidRect.intersection(bounds)
+        guard !r.isEmpty else { return }
+        _invalid = _invalid.map { $0.union(r) } ?? r
+        window?._scheduleDisplay()
+    }
+
+    /// The invalid rectangle (empty when none): for tests.
+    var _invalidRect: NSRect { _invalid ?? .zero }
+
+    /// Whether any of `rect` is being drawn: for `draw(_:)` to skip what
+    /// would be clipped away.
+    open func needsToDraw(_ rect: NSRect) -> Bool {
+        rect.intersects(_drawing ?? visibleRect)
+    }
 
     /// Draw now, with the rest of the window.
     open func display() { window?.display() }
 
+    /// Draw now if anything in the window was marked.
+    open func displayIfNeeded() { window?.displayIfNeeded() }
+
     /// Draw this view and its subviews into `context`, whose CTM maps the
-    /// superview's coordinates.
-    func _draw(in context: CGContext) {
+    /// superview's coordinates. `area` is what of the superview shows, in
+    /// its coordinates (nil: all of it).
+    func _draw(in context: CGContext, showing area: NSRect? = nil) {
         guard !isHidden else { return }
+        let transform = toSuperview()
+        var shown = bounds
+        if let area {
+            let mine = area.applying(transform.inverted())
+            shown = clipsToBounds ? bounds.intersection(mine) : mine
+        }
+        // Nothing of it shows, and it keeps its subviews inside itself.
+        if shown.isEmpty, clipsToBounds {
+            _invalid = nil
+            return
+        }
         context.saveGState()
-        context.concatenate(toSuperview())
-        context.clip(to: bounds)
+        context.concatenate(transform)
+        if clipsToBounds { context.clip(to: bounds) }
         let previous = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: isFlipped)
-        draw(bounds)
-        needsDisplay = false
-        for v in subviews { v._draw(in: context) }
+        // Cleared first: a view that marks itself while drawing is drawn
+        // again.
+        _invalid = nil
+        _drawing = shown
+        draw(shown)
+        _drawing = nil
+        for v in subviews { v._draw(in: context, showing: shown) }
         // The keyboard focus halo lies outside its control, so the
         // superview draws it, over the subviews: Appearance's `focusring`,
         // 3 px beyond the control on every side (tasks-1, keyboard-1).
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: isFlipped)
         for case let v as NSControl in subviews where v._drawsFocusRing && !v.isHidden && v.window?.isKeyWindow == true {
             drawPart("focusring", in: v.frame.insetBy(dx: -3, dy: -3), flipped: isFlipped, context: context)
         }
