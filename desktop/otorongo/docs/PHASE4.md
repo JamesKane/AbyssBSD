@@ -568,9 +568,9 @@ the WindowServer is unchanged since S2.7.
   bar activates the next application in `list` (front to back) itself;
   otherwise ⌘-Tab does nothing in a session with a bar.
 
-**The benches' gates (owner, 2026-11-30), for S2.8.** Load tests don't run on
+**The benches' gates (owner, 2026-11-30), for S2.8** (built; below). Load tests don't run on
 the shared Linux box. "We should gate tests like this on being 2 standard
-deviations off typical prior runs." Not built yet.
+deviations off typical prior runs."
 
 - **History:** until now there was none from the jail: each `tools/dev
   freebsd` sync overwrote its `bench/` with the Linux box's files. The sync
@@ -648,6 +648,70 @@ library evolution (jail). The WindowServer didn't change.
   (an item's menu can't hold one). The pictures are at 1× only. The clock
   menu's items are from memory, **unverified**, and only the date is real.
 - Position and spacing are measured from `empty` (S2.9 judges them).
+
+**S2.8 done (2026-11-30).** In the jail on `433d505`: every package's tests
+(632), the session smoke run, library evolution and the benches pass. On
+Linux every test passes (no benches there, by the owner's ruling).
+
+- **C6** (bench `otorongo-shell`): the real bar in a real session at 60 Hz
+  under C2's load, 14 opens of the system menu. Gated: every press gives a
+  sample, p99 (here the worst) at most 2 frames, and 2σ on the p99 in ms.
+  Two passing runs on committed code: p99 2 frames, 20.1 and 19.7 ms (median
+  10.6 and 11.8). **Shown to fail:** a 40 ms sleep in the bar gave 4 frames,
+  61 ms; with arming removed, no menu was timed.
+- **The watch** is armed on a bar popup's first commit with the press or key
+  the seat saw, once: a menu reached by pointing gives no sample (tested). The
+  alloc bench runs once with it armed: 0 allocations of our own.
+- **2σ** (`tools/bench/gate.sh`; the three choices in it are **Proposed**, as
+  put above): added beside P2.0a's limits; at least 8 earlier runs from
+  committed trees, spread at least 1 flip (or 5–10 % for times), one rerun.
+  **It gates nothing yet:** the jail has under 8 runs.
+- **What C6 found,** in the order found:
+  1. **The WindowServer sent replies and input only at the end of a frame.**
+     While it waited for the next frame it handled requests and queued the
+     answers, so each round trip could cost a frame. It now flushes after
+     every dispatch (a test without frames fails otherwise). This took the
+     first sample from 41 ms and the median to about 14 ms.
+  2. **On FreeBSD, Foundation's waiting run loop spins.** Measured with `ps`
+     on swift6 6.4.0, FreeBSD 15.1: a Foundation program with one repeating
+     timer in `run(mode:before:)` uses a whole processor; `truss` shows one
+     thread calling `ppoll` and `kevent` with zero timeouts. So every idle
+     AppKit app used a processor (the bar and Currency Converter measured so;
+     probably since Phase 3, **not checked** on older commits). Linux idles.
+     The spinning loop also took up to 30 ms (once 202) to run work another
+     thread handed it, which was the rest of C6's tail.
+  3. **libdispatch timers spin there too.** A C program shows that FreeBSD
+     measures `kqueue`'s `NOTE_ABSTIME` against the time of day: an
+     uptime-based deadline fires at once. The apps' `truss` showed an uptime
+     deadline armed that way. That libdispatch's is the call, and that this is
+     the whole cause for its timers, is **inferred**.
+- **Fixed in AppKit** (**Proposed**, an amendment to P3.1's run-loop
+  decision): on FreeBSD `NSApplication` waits in `poll(2)` on the Wayland
+  descriptor, at most 10 ms, and gives the run loop only non-blocking passes
+  (`RunLoopWait.swift`). Timers, main-queue blocks and main-actor tasks run
+  (spiked first, then tested). Linux is unchanged. `MenuClient`'s deadline no
+  longer uses `asyncAfter`. A live test fails if the idle bar spins.
+- **Left:** an application's own `DispatchQueue.asyncAfter` or timer source
+  still keeps a processor busy on FreeBSD until it fires, as does a test or
+  tool that waits in Foundation's loop. **The toolchain bugs are not reported
+  upstream** (that is the owner's to decide).
+- **Mistake worth keeping:** several probes reported "no CPU used" because
+  `Timer(timeInterval:repeats:block:)` fires at once on this Foundation, as
+  HANDOFF §6 already said. Only figures from `ps` were used above.
+
+**Cocoa compatibility (the Fable review, `reviews/2026-11-30-cocoa-compatibility.md`),
+2026-11-30.** Done, each declaration checked again on Apple's page: `NSWindow`'s
+`becomeKey()` family and `NSView.isMousePoint`; `NSMenu.index(of:) -> Int`;
+`NSWindow.backgroundColor: NSColor!` (unset reads as a grey stand-in and still
+draws pinstripe); settable `NSMenu.items`, `NSView.subviews` and
+`NSMenuItem.menu`; non-Apple names made SPI; a window closed but not released
+works again; `@MainActor` on the delegate protocols' methods, except
+`NSApplicationDelegate`'s. **Left of its "must change now":** raise and
+activate for a window already on screen; the activation API with an `active`
+event and `activate` request in `otorongo-application-v1`;
+`NSApplicationDelegate.main()` and that protocol's isolation; Hide Others and
+Show All from an app; the extras wire's click, about-to-open and length;
+MenuWire's item image and about-to-open with `NSMenu.delegate`.
 
 **How the bar works.**
 

@@ -36,9 +36,9 @@ pushing.
 
 **In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0–S2.4 and
 S2.7 are done and merged. S2.5 (SystemUIServer) is done on branch
-`phase4/s2-systemuiserver`, and S2.6 (clock and volume) on
-`phase4/s2-extras`, built on it; neither merged. **Next:** S2.8 and S2.9,
-then S3–S6 (the owner asked on 2026-11-30 for the phase to be finished). The
+`phase4/s2-systemuiserver`; S2.6 (clock and volume) and S2.8 (the C6 gate)
+on `phase4/s2-extras`, built on it; neither merged. **Next:** S2.9, then
+S3–S6 (the owner asked on 2026-11-30 for the phase to be finished). The
 shell protocol stays at version 1 in S2.
 
 **Load tests:** don't run `tools/dev bench` on the Linux box, which other work
@@ -49,6 +49,13 @@ from a host's prior runs: open questions in PHASE4 §11 before S2.8.
 inherited debt with the stage that pays each item (§4) and S1's results and
 open points (§10). Check each new AppKit class's spelling against Apple's
 public documentation.
+
+**The FreeBSD toolchain spins** (swift6 6.4.0, FreeBSD 15.1): Foundation's
+waiting run loop and pending libdispatch timers each keep a processor busy.
+AppKit waits in `poll` there (`RunLoopWait.swift`); don't use `asyncAfter` or
+dispatch timers in anything that runs on FreeBSD, and don't judge a timing
+there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
+**Owner:** report upstream?
 
 ## 4. Open gaps (known, recorded)
 
@@ -101,6 +108,10 @@ binary carries an old theme and fails falsely.
   sources never fire while `RunLoop.current` turns; `Timer(timeInterval:
   repeats:block:)` fires at once; requests outside event handlers need a
   flush. `SOCK_STREAM` is an enum on glibc, an integer on FreeBSD.
+- **Measure CPU from outside** (`ps`). A probe that reports from a
+  `Timer(timeInterval:repeats:block:)` exits at once and proves nothing.
+- **`pkill -f` and `pgrep -f` can match their own shell:** use a `[x]`
+  pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
