@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The Dock (PHASE4 S3.6): follows what runs, and on a click starts an
+// application or brings it forward. What asks another process does it away
+// from the main thread: a slow `lsd` or application never stops the Dock.
+
+@_spi(Otorongo) import AppKit
+@_spi(Otorongo) import OtoIPC
+import WaylandClient
+
+/// What the Dock asks of the session: `lsd` and applications. Each answer
+/// comes on the main actor.
+@MainActor
+package protocol DockServices: AnyObject {
+    func find(_ identifier: String, reply: @escaping @MainActor (DockApplication?) -> Void)
+    func identify(_ process: Int32, reply: @escaping @MainActor (DockApplication?) -> Void)
+    /// Start it; `reply` has why not, or nil.
+    func launch(_ identifier: String, reply: @escaping @MainActor (String?) -> Void)
+    /// Tell a running application it was opened again.
+    func reopen(_ process: Int32)
+    /// Ask a running application to quit, as its Quit does.
+    func quit(_ process: Int32)
+}
+
+/// What the Dock asks of the WindowServer.
+@MainActor
+package protocol DockShell: AnyObject {
+    func activate(app: UInt32)
+    func activate(window: UInt32)
+}
+
+@MainActor
+package final class Dock {
+    private var model = DockModel()
+    private unowned let window: NSWindow
+    private let view: DockView
+    private let services: any DockServices
+    private let shell: any DockShell
+    private let displayWidth: CGFloat
+    /// One line for each change of state, for tests and the session log.
+    package var trace: ((String) -> Void)?
+    private var traced = ""
+    private var switcher = Switcher()
+    /// What is kept changed, by the person: to be remembered.
+    package var onKeptChange: (([String]) -> Void)?
+    /// Processes already asked about, awaiting an answer.
+    private var asked: Set<Int32> = []
+
+    package init(window: NSWindow, view: DockView, services: any DockServices, shell: any DockShell,
+                 displayWidth: CGFloat) {
+        self.window = window
+        self.view = view
+        self.services = services
+        self.shell = shell
+        self.displayWidth = displayWidth
+        view.onClick = { [weak self] tile in self?.clicked(tile) }
+        window.acceptsMouseMovedEvents = true
+        _ = window.makeFirstResponder(view)
+        window._onPointerExit = { [weak view] in view?.pointerLeft() }
+        view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
+        show()
+    }
+
+    package var tiles: [DockTile] { view.tiles }
+    package var layout: DockLayout { view.layout }
+
+    /// Keep these applications in the Dock, in this order. One that `lsd`
+    /// doesn't know is left out.
+    package func keep(_ identifiers: [String]) {
+        var found: [String: DockApplication] = [:]
+        var waiting = identifiers.count
+        for identifier in identifiers {
+            services.find(identifier) { [weak self] app in
+                found[identifier] = app
+                waiting -= 1
+                guard waiting == 0, let self else { return }
+                self.model.kept = identifiers.compactMap { found[$0] }
+                self.show()
+            }
+        }
+    }
+
+    /// The WindowServer's word on what runs.
+    package func running(_ list: [ShellApplication]) {
+        let unknown = model.running(list)
+        asked.formIntersection(list.map(\.processID))
+        for process in unknown where asked.insert(process).inserted {
+            services.identify(process) { [weak self] app in
+                guard let self else { return }
+                self.asked.remove(process)
+                self.model.identified(process, as: app)
+                self.show()
+            }
+        }
+        show()
+    }
+
+    private func clicked(_ tile: DockTile) {
+        if case .minimized(let window) = tile.kind {
+            trace?("restore \(tile.name)")
+            shell.activate(window: window)
+            return
+        }
+        guard tile.kind == .application else { return }
+        if let app = tile.app {
+            trace?("activate \(tile.name)")
+            shell.activate(app: app)
+            services.reopen(tile.processID)
+        } else if !tile.identifier.isEmpty {
+            trace?("launch \(tile.name)")
+            services.launch(tile.identifier) { [weak self] why in
+                if let why { self?.trace?("launch failed: \(why)") }
+            }
+        }
+    }
+
+    /// The application in front changed.
+    package func inFront(_ app: UInt32) { switcher.inFront(app) }
+
+    /// ⌘-Tab, or with ⇧.
+    package func switchApplications(forward: Bool) {
+        switcher.step(forward: forward, running: view.tiles.compactMap(\.app))
+        mark()
+        if let chosen = view.tiles.first(where: { $0.app != nil && $0.app == switcher.selection }) {
+            trace?("switching to \(chosen.name)")
+        }
+    }
+
+    package func switchingEnded(cancelled: Bool) {
+        let chosen = switcher.end(cancelled: cancelled)
+        mark()
+        guard let chosen, let tile = view.tiles.first(where: { $0.app == chosen }) else { return }
+        trace?("switched to \(tile.name)")
+        shell.activate(app: chosen)
+    }
+
+    private func mark() {
+        view.chosen = switcher.selection.flatMap { app in view.tiles.firstIndex { $0.app == app } }
+    }
+
+    private func showMenu(_ tile: DockTile, at frame: NSRect) {
+        guard let menu = DockMenu(for: tile) else { return }
+        trace?("menu \(tile.name): " + menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+            .joined(separator: " | "))
+        // The compositor flips it up, there being no room below.
+        MenuTracking.begin(menu.menu, in: window, anchor: frame, checked: nil) { [weak self] item in
+            guard let item, let command = menu.command(of: item) else { return }
+            self?.run(command, for: tile)
+        }
+    }
+
+    /// Do what was chosen in `tile`'s menu.
+    package func run(_ command: DockCommand, for tile: DockTile) {
+        let application = DockApplication(identifier: tile.identifier, name: tile.name, icon: tile.icon)
+        switch command {
+        case .window(let id):
+            trace?("window of \(tile.name)")
+            shell.activate(window: id)
+        case .open:
+            clicked(tile)
+        case .quit:
+            trace?("quit \(tile.name)")
+            if tile.processID > 0 { services.quit(tile.processID) }
+        case .keep, .remove:
+            trace?("\(command == .keep ? "keep" : "remove") \(tile.name)")
+            model.keep(application, command == .keep)
+            show()
+            onKeptChange?(model.kept.map(\.identifier))
+        }
+    }
+
+    private func show() {
+        let tiles = model.tiles
+        let applications = tiles.filter { $0.kind == .application }.count
+        let layout = DockLayout(applications: applications, others: tiles.count - applications,
+                                displayWidth: displayWidth)
+        view.tiles = tiles
+        view.layout = layout
+        mark()
+        // Taller than the shelf by the labels' room, which lets the pointer
+        // through.
+        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
+        if window.frame.size != size { window.setContentSize(size) }
+        let line = "tiles " + tiles.map { tile in
+            if case .minimized = tile.kind { return "[\(tile.name)]" }
+            return tile.name + (tile.isRunning ? "*" : "")
+        }.joined(separator: " | ")
+        if line != traced {
+            traced = line
+            trace?(line)
+            // Where each is, from the shelf's left: what a script clicks.
+            trace?("shelf \(Int(layout.width)) centres " + layout.frames.map { String(Int($0.midX)) }.joined(separator: " "))
+        }
+    }
+}

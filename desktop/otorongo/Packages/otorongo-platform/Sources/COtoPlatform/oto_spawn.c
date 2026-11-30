@@ -7,11 +7,24 @@
  * process may call only async-signal-safe functions until it execs. Another
  * thread may have held the allocator's lock, or stdio's, at the instant of
  * the fork, and the child inherits that lock held by a thread that does not
- * exist in it. So each child below calls only: _Fork, setsid, dup2, fcntl,
- * close, chdir, ioctl, execve, _exit, and the raw sigaction, sigprocmask and
- * close_range system calls (child_default_signals explains why not libc's
- * wrappers). argv, envp and the absolute path are built by the Swift caller
- * before the fork.
+ * exist in it.
+ *
+ * **And no function may be bound for the first time there.** A call into a
+ * shared library is looked up on its first use, under the runtime linker's
+ * lock, which another thread may have held at the fork. FreeBSD 15.1's libc,
+ * libthr and libsys are not linked to bind at load, so even a call POSIX
+ * calls async-signal-safe can hang a child before it execs: seen
+ * 2026-11-30, lsd's launch with both children stopped in ld-elf's lock, one
+ * at its first syscall() and one at its first write(). So a child calls only
+ * _Fork and syscall(2), the latter through the child_* helpers below, and
+ * every parent calls bind_for_children() first, which uses syscall() once
+ * succeeding and once failing (the failure's way to errno is bound too) and
+ * reads errno. memset is not called there: what must be zero is static.
+ * _Fork's own way through libc is not ours to bind; the same failures showed
+ * both of its uses getting through.
+ *
+ * argv, envp and the absolute path are built by the Swift caller before the
+ * fork.
  *
  * Every child closes every descriptor above 2 before it execs
  * (child_close_from). Otorongo's own descriptors are made close-on-exec in
@@ -78,27 +91,63 @@ struct oto_kernel_sigaction {   /* the kernel's struct, not libc's (x86_64, aarc
 
 static void child_default_signals(void) {
 #if defined(__linux__)
-    struct oto_kernel_sigaction ksa;
-    memset(&ksa, 0, sizeof ksa);
-    ksa.handler = SIG_DFL;
+    /* All zero: SIG_DFL, no flags, an empty mask. */
+    static const struct oto_kernel_sigaction ksa;
     for (int sig = 1; sig < 65; sig++) {
         if (sig == SIGKILL || sig == SIGSTOP) continue;
         (void)syscall(SYS_rt_sigaction, sig, &ksa, NULL, sizeof ksa.mask);
     }
-    unsigned long none = 0;
+    static const unsigned long none;
     (void)syscall(SYS_rt_sigprocmask, SIG_SETMASK, &none, NULL, sizeof none);
 #elif defined(__FreeBSD__)
-    struct sigaction sa;
-    memset(&sa, 0, sizeof sa);
-    sa.sa_handler = SIG_DFL;
+    static const struct sigaction sa;   /* all zero: SIG_DFL, an empty mask */
     for (int sig = 1; sig < _SIG_MAXSIG; sig++) {
         if (sig == SIGKILL || sig == SIGSTOP) continue;
         (void)syscall(SYS_sigaction, sig, &sa, NULL);
     }
-    sigset_t none;
-    memset(&none, 0, sizeof none);
+    static const sigset_t none;
     (void)syscall(SYS_sigprocmask, SIG_SETMASK, &none, NULL);
 #endif
+}
+
+/* What a child does, each by system call alone (see the top of the file). */
+
+static void bind_for_children(void) {
+    (void)syscall(SYS_getpid);
+    volatile long failed = syscall(SYS_close, -1);
+    volatile int why = errno;
+    (void)failed;
+    (void)why;
+}
+
+_Noreturn static void child_exit(int code) {
+#if defined(__linux__)
+    for (;;) (void)syscall(SYS_exit_group, code);
+#else
+    for (;;) (void)syscall(SYS_exit, code);
+#endif
+}
+
+/* As dup2(2): the same descriptor twice is left as it is. */
+static int child_dup2(int from, int to) {
+#if defined(__linux__)
+    if (from == to) return to;          /* aarch64 has no dup2, only dup3 */
+    return (int)syscall(SYS_dup3, from, to, 0);
+#else
+    return (int)syscall(SYS_dup2, from, to);
+#endif
+}
+
+static int child_fcntl(int fd, int command, long argument) {
+    return (int)syscall(SYS_fcntl, fd, command, argument);
+}
+
+static int child_setsid(void) { return (int)syscall(SYS_setsid); }
+
+static int child_chdir(const char *path) { return (int)syscall(SYS_chdir, path); }
+
+static void child_execve(const char *path, char *const argv[], char *const envp[]) {
+    (void)syscall(SYS_execve, path, argv, envp);
 }
 
 /*
@@ -112,7 +161,7 @@ static void child_default_signals(void) {
 
 static void child_close_from(int low) {
     if (syscall(SYS_close_range, (unsigned int)low, ~0U, 0) == 0) return;
-    for (int fd = low; fd < 4096; fd++) (void)close(fd);
+    for (int fd = low; fd < 4096; fd++) (void)syscall(SYS_close, fd);
 }
 
 /* ------------------------------------------------------------ signal pipe */
@@ -240,6 +289,7 @@ int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
     }
     out->fd = -1;
     out->pid = -1;
+    bind_for_children();
 #if defined(__FreeBSD__)
     int pd = -1;
     pid_t pid = pdfork(&pd, PD_CLOEXEC);
@@ -254,8 +304,8 @@ int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
         child_default_signals();
         if (stdout_fd >= 0) {
             /* dup2(fd, fd) leaves close-on-exec set: clear it by hand. */
-            if (stdout_fd != 1) dup2(stdout_fd, 1); else (void)fcntl(1, F_SETFD, 0);
-            if (stdout_fd != 2) dup2(stdout_fd, 2); else (void)fcntl(2, F_SETFD, 0);
+            if (stdout_fd != 1) (void)child_dup2(stdout_fd, 1); else (void)child_fcntl(1, F_SETFD, 0);
+            if (stdout_fd != 2) (void)child_dup2(stdout_fd, 2); else (void)child_fcntl(2, F_SETFD, 0);
         }
         /* The passed descriptors become 3, 4, ..., without close-on-exec.
          * A source may sit where an earlier one is about to go, so first
@@ -267,15 +317,15 @@ int oto_child_spawn(const char *path, char *const argv[], char *const envp[],
         int above = 3 + pass_count;
         int copy[OTO_MAX_PASSED];
         for (int i = 0; i < pass_count; i++) {
-            copy[i] = fcntl(pass_fds[i], F_DUPFD, above);
-            if (copy[i] < 0) _exit(126);
+            copy[i] = child_fcntl(pass_fds[i], F_DUPFD, above);
+            if (copy[i] < 0) child_exit(126);
         }
         for (int i = 0; i < pass_count; i++) {
-            if (dup2(copy[i], 3 + i) < 0) _exit(126);
+            if (child_dup2(copy[i], 3 + i) < 0) child_exit(126);
         }
         child_close_from(above);
-        execve(path, argv, envp);
-        _exit(127);
+        child_execve(path, argv, envp);
+        child_exit(127);
     }
 #if defined(__FreeBSD__)
     return child_handle(pid, pd, out);
@@ -335,28 +385,88 @@ void oto_child_release(oto_child *c) {
 
 /* -------------------------------------------------------------- detached */
 
-int oto_spawn_detached(const char *path, char *const argv[], char *const envp[]) {
+/* Read exactly `n` bytes: n, fewer at end of file, or -1. */
+static ssize_t read_whole(int fd, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (char *)buf + got, n - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return -1;
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    return (ssize_t)got;
+}
+
+/* What the grandchild and the middle child say down the report pipe: each in
+ * one write, far below PIPE_BUF, so they never mix. */
+struct oto_report {
+    int kind;       /* 0: the grandchild's pid; 1: why it did not exec */
+    int value;
+};
+
+static void child_report(int fd, int kind, int value) {
+    struct oto_report r = { kind, value };
+    while (syscall(SYS_write, fd, &r, sizeof r) < 0 && errno == EINTR) {}
+}
+
+int oto_spawn_detached(const char *path, char *const argv[], char *const envp[], const char *cwd,
+                       int *pid_out) {
     if (!valid(path, argv, envp)) return -1;
+    /* Close-on-exec: the end of the file is the news that the exec worked. */
+    int report[2];
+    if (pipe2(report, O_CLOEXEC) < 0) return -1;
+    bind_for_children();
     pid_t middle = _Fork();
-    if (middle < 0) return -1;
+    if (middle < 0) {
+        int e = errno;
+        close(report[0]);
+        close(report[1]);
+        errno = e;
+        return -1;
+    }
     if (middle == 0) {
         /* MIDDLE CHILD: fork once more and leave, so the grandchild is
          * reparented to init and nobody has to wait for it. */
         pid_t g = _Fork();
         if (g == 0) {
             child_default_signals();
-            (void)setsid();
-            child_close_from(3);
-            execve(path, argv, envp);
-            _exit(127);
+            (void)child_setsid();
+            /* The report keeps one descriptor, 3, still close-on-exec. */
+            int fd = report[1];
+            if (fd != 3) {
+                if (child_dup2(fd, 3) < 0) child_exit(127);
+                fd = 3;
+            }
+            (void)child_fcntl(fd, F_SETFD, FD_CLOEXEC);
+            child_close_from(4);
+            if (cwd != NULL && child_chdir(cwd) < 0) {
+                child_report(fd, 1, errno);
+                child_exit(127);
+            }
+            child_execve(path, argv, envp);
+            child_report(fd, 1, errno);
+            child_exit(127);
         }
-        _exit(g < 0 ? 1 : 0);
+        if (g > 0) child_report(report[1], 0, (int)g);
+        child_exit(g < 0 ? 1 : 0);
     }
+    close(report[1]);
+    int pid = -1, failure = 0;
+    struct oto_report r;
+    /* To the end: the grandchild's copy closes when it execs or exits. */
+    while (read_whole(report[0], &r, sizeof r) == (ssize_t)sizeof r) {
+        if (r.kind == 0) pid = r.value;
+        else failure = r.value;
+    }
+    close(report[0]);
     int st = 0;
     while (waitpid(middle, &st, 0) < 0) {
         if (errno != EINTR) return -1;
     }
-    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) { errno = EAGAIN; return -1; }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || pid < 0) { errno = EAGAIN; return -1; }
+    if (failure != 0) { errno = failure; return -1; }
+    if (pid_out != NULL) *pid_out = pid;
     return 0;
 }
 
@@ -391,6 +501,7 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
     if (s < 0) { int e = errno; close(master); errno = e; return -1; }
 
     int pd = -1;
+    bind_for_children();
 #if defined(__FreeBSD__)
     pid_t pid = pdfork(&pd, PD_CLOEXEC);
 #else
@@ -402,22 +513,22 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
          * defaults and unblocked: an ignored disposition survives exec, and
          * a shell that inherits SIGINT ignored cannot un-ignore it. */
         child_default_signals();
-        if (setsid() < 0) _exit(126);
-        if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(126);
+        if (child_setsid() < 0) child_exit(126);
+        if (syscall(SYS_ioctl, s, (unsigned long)TIOCSCTTY, 0) < 0) child_exit(126);
         /* dup2 clears close-on-exec on the copy, but dup2(s, s) does nothing
          * and leaves it set: a slave that is already 0, 1 or 2 is cleared by
          * hand. */
         for (int i = 0; i <= 2; i++) {
             if (s == i) {
-                if (fcntl(i, F_SETFD, 0) < 0) _exit(126);
-            } else if (dup2(s, i) < 0) {
-                _exit(126);
+                if (child_fcntl(i, F_SETFD, 0) < 0) child_exit(126);
+            } else if (child_dup2(s, i) < 0) {
+                child_exit(126);
             }
         }
         child_close_from(3);
-        if (cwd != NULL) (void)chdir(cwd);
-        execve(path, argv, envp);
-        _exit(127);
+        if (cwd != NULL) (void)child_chdir(cwd);
+        child_execve(path, argv, envp);
+        child_exit(127);
     }
     close(s);
     if (child_handle(pid, pd, out) != 0) { int e = errno; close(master); errno = e; return -1; }

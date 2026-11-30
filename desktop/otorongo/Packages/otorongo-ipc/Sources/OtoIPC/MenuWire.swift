@@ -139,6 +139,9 @@ public enum MenuWire {
 
     // MARK: commands and menus
 
+    /// The side of the largest picture a menu item may have, in points.
+    public static let maxImagePoints = 16
+
     static func encode(_ c: Command, enablement: Enablement?) throws(IPCError) -> Msg {
         var m = Msg()
         m.set("kind", "command")
@@ -147,6 +150,7 @@ public enum MenuWire {
         m.set("summary", c.summary)
         if c.writes { m.set("writes", true) }
         set(c.state, into: &m)
+        if let i = c.image { m.set("image", bytes: try MenuExtraWire.pack(i)) }
         if let k = c.key { m.set("key", bytes: try encode(k).pack()) }
         if !c.alternateKeys.isEmpty {
             m.set("alternates", bytes: try packList(c.alternateKeys.map(encode)))
@@ -207,9 +211,17 @@ public enum MenuWire {
             }
             arguments.append(Argument(name, type, am.string("summary") ?? ""))
         }
+        var image: MenuExtraImage?
+        if let b = m.bytes("image") {
+            let i = try MenuExtraWire.unpackImage(b)
+            guard i.width <= maxImagePoints * i.scale, i.height <= maxImagePoints * i.scale else {
+                throw .malformed("a menu item's image that is too large")
+            }
+            image = i
+        }
         return Command(verb, title, key: key, alternateKeys: alternates,
                        arguments: arguments, summary: m.string("summary") ?? "",
-                       writes: m.bool("writes") ?? false, state: try state(m))
+                       writes: m.bool("writes") ?? false, state: try state(m), image: image)
     }
 
     static func encode(_ menu: Menu, enablement: (Command) -> Enablement?) throws(IPCError) -> Msg {

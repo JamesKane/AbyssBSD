@@ -7,6 +7,7 @@
 // through Bootstrap, pack() throws, and a stalled subscriber is tested.
 // XCTest, because these set OTO_RUNTIME_DIR, which is the whole process's.
 
+import Testing
 import XCTest
 @_spi(Otorongo) @testable import OtoIPC
 @_spi(Otorongo) import OtoPlatform
@@ -322,3 +323,66 @@ final class MenuWireTests: XCTestCase {
         return rmdir(path) == 0
     }
 }
+
+/// The requests that are of the application, not of its menus.
+@Suite struct ApplicationRequestWireTests {
+    private final class Quitter: MenuProvider {
+        var asked: [String] = []
+        var menuModel: MenuBarModel { MenuBarModel(appName: "Q", menus: []) }
+        func menuValidate(_ command: Command) -> Enablement { .enabled }
+        func menuPerform(_ command: Command, arguments: [String: String]) -> CommandResult { .ok(nil) }
+        func applicationQuit() -> CommandResult { asked.append("quit"); return .ok(nil) }
+    }
+
+    @Test func quitAndReopenReachTheApplicationAndNotItsMenus() throws {
+        let app = Quitter()
+        let service = MenuService(unregistered: app)
+        func ask(_ method: String) throws -> CommandResult {
+            try MenuWire.decodeResult(service.handle(MenuClient.request(method)))
+        }
+        #expect(try ask("quit") == .ok(nil))
+        // One that doesn't take a request says so.
+        #expect(try ask("reopen") == .refused("this application takes no reopen request"))
+        #expect(app.asked == ["quit"])
+    }
+
+    @Test func aMenusShowingReachesTheApplicationForMenusItHas() throws {
+        final class Shown: MenuProvider {
+            var said: [String] = []
+            var menuModel: MenuBarModel { MenuBarModel(appName: "S", menus: [Menu("File", [])]) }
+            func menuValidate(_ command: Command) -> Enablement { .enabled }
+            func menuPerform(_ command: Command, arguments: [String: String]) -> CommandResult { .ok(nil) }
+            func menu(_ index: Int, willBeShown shown: Bool) { said.append("\(index) \(shown)") }
+        }
+        let app = Shown()
+        let service = MenuService(unregistered: app)
+        for (index, shown) in [(0, true), (0, false)] {
+            #expect(try MenuWire.decodeResult(service.handle(MenuClient.menuRequest(index, shown: shown))) == .ok(nil))
+        }
+        #expect(throws: MenuWireError.self) {
+            try MenuWire.decodeResult(service.handle(MenuClient.menuRequest(1, shown: true)))
+        }
+        #expect(app.said == ["0 true", "0 false"])
+    }
+
+    @Test func anItemsImageTravelsWithItAndALargeOneIsRefused() throws {
+        func sent(_ side: Int, scale: Int) throws -> Command {
+            let image = MenuExtraImage(width: side, height: side, scale: scale,
+                                       pixels: [UInt8](repeating: 9, count: side * side * 4))
+            let command = Command("v", "T", summary: "", image: image)
+            return try MenuWire.decodeCommand(MenuWire.encode(command, enablement: nil))
+        }
+        #expect(try sent(32, scale: 2).image?.pixels.count == 32 * 32 * 4)
+        #expect(throws: IPCError.self) { try sent(33, scale: 2) }
+        #expect(throws: IPCError.self) { try sent(17, scale: 1) }
+    }
+
+    /// An application with no menus still describes itself.
+    @Test func anApplicationWithNoMenusDescribesItself() throws {
+        let app = Quitter()
+        let service = MenuService(unregistered: app)
+        let said = try MenuWire.decodeDescribe(service.handle(MenuClient.request("describe")))
+        #expect(said.model.appName == "Q" && said.model.menus.isEmpty)
+    }
+}
+

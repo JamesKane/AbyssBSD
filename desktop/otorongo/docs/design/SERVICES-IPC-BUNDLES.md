@@ -126,14 +126,14 @@ Foo.app/
                           CFBundleIconFile, CFBundleDocumentTypes, CFBundleURLTypes,
                           NSServices, NSPrincipalClass, LSMinimumSystemVersion,
                           OTOArchitectures (amd64, aarch64)
-    MacOS/Foo             ELF executable (or a launcher script, for synthesized bundles)
+    FreeBSD/Foo           ELF executable (ADR-0006, amendment 2: stock Foundation looks here)
     Resources/            Foo.icns, *.lproj/, theme-able images, nibs (later)
     Frameworks/           private .framework bundles (rpath @executable_path/../Frameworks)
     PlugIns/              .menu extras, .prefPane, .service bundles
 ```
 
-- Fat bundles: `Contents/MacOS/Foo` is either a single ELF, or a tiny stub
-  that `exec`s `Contents/MacOS/<arch>/Foo`. ELF has no fat format, and this
+- Fat bundles: `Contents/FreeBSD/Foo` is either a single ELF, or a tiny stub
+  that `exec`s `Contents/FreeBSD/<arch>/Foo`. ELF has no fat format, and this
   keeps one `.app` for both ISAs.
 - The same `Info.plist` keys mean the same things in a Mach-O bundle under
   the personality. `lsd` indexes both, so the Dock, Finder and "Open With"

@@ -23,6 +23,12 @@ open class NSEvent: NSObject, @unchecked Sendable {
     public let keyCode: UInt16
     public let deltaX: CGFloat
     public let deltaY: CGFloat
+    /// A scroll event's movement in points. Wayland gives it so, so it is
+    /// always precise; `deltaX` and `deltaY` are about a line for each ten
+    /// (**unverified** against a Mac).
+    public private(set) var scrollingDeltaX: CGFloat = 0
+    public private(set) var scrollingDeltaY: CGFloat = 0
+    public var hasPreciseScrollingDeltas: Bool { type == .scrollWheel }
     public let subtype: Int16
     public let data1: Int
     public let data2: Int
@@ -90,8 +96,11 @@ open class NSEvent: NSObject, @unchecked Sendable {
     @_spi(Otorongo)
     public class func _scrollEvent(location: NSPoint, deltaX: CGFloat, deltaY: CGFloat, modifierFlags: ModifierFlags,
                                    timestamp: TimeInterval, windowNumber: Int) -> NSEvent {
-        NSEvent(type: .scrollWheel, location: location, modifierFlags: modifierFlags, timestamp: timestamp,
-                windowNumber: windowNumber, deltaX: deltaX, deltaY: deltaY)
+        let event = NSEvent(type: .scrollWheel, location: location, modifierFlags: modifierFlags, timestamp: timestamp,
+                windowNumber: windowNumber, deltaX: deltaX / 10, deltaY: deltaY / 10)
+        event.scrollingDeltaX = deltaX
+        event.scrollingDeltaY = deltaY
+        return event
     }
 
     /// Seconds since the system started, as event timestamps count.

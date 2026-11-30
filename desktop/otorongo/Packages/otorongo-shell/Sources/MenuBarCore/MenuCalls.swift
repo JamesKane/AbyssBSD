@@ -30,6 +30,13 @@ package protocol MenuCalls: AnyObject {
                                                       MenuWireError>) -> Void) -> AnyObject
     func activate(_ address: String, verb: String,
                   reply: @escaping @MainActor (Result<CommandResult, MenuWireError>) -> Void) -> AnyObject
+    /// Say that menu `index` is about to be shown, or has been put away.
+    /// What is returned keeps the call.
+    func show(_ address: String, menu index: Int, _ shown: Bool) -> AnyObject?
+}
+
+extension MenuCalls {
+    package func show(_ address: String, menu index: Int, _ shown: Bool) -> AnyObject? { nil }
 }
 
 /// A descriptor watched from the main run loop: `readable` is called when it
@@ -137,6 +144,12 @@ package final class WireMenuCalls: MenuCalls {
     package func activate(_ address: String, verb: String,
                          reply: @escaping @MainActor (Result<CommandResult, MenuWireError>) -> Void) -> AnyObject {
         call({ () throws(MenuWireError) in try MenuClient.beginActivate(address, verb: verb) }, reply)
+    }
+
+    package func show(_ address: String, menu index: Int, _ shown: Bool) -> AnyObject? {
+        call({ () throws(MenuWireError) in
+            try MenuClient.beginMenu(address, index: index, willBeShown: shown)
+        }, { _ in })
     }
 
     package func subscribe(_ address: String, ready: @escaping @MainActor () -> Void,

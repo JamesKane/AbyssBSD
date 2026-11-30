@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The main menu published over MenuWire (PHASE3 P3.6, SERVICES-IPC-BUNDLES
-// §4): the menu bar (SystemUIServer, Phase 4) and scripts (`otomenu`) ask
+// The application's service over MenuWire (PHASE3 P3.6, SERVICES-IPC-BUNDLES
+// §4), which every launched application has, with a main menu or without: it
+// takes quit and reopen, and publishes the main menu: the menu bar (SystemUIServer, Phase 4) and scripts (`otomenu`) ask
 // the application itself what its menus are, whether each item can be
 // chosen now, and to choose one, over a MenuWire service named
 // `menus.<bundle id>.<pid>`, checked in with `bootstrapd` (or listening in
@@ -32,6 +33,8 @@ final class MenuExport: MenuProvider {
     /// verb → the item it stands for, rebuilt with the model.
     private var items: [String: NSMenuItem] = [:]
     private var model: MenuBarModel?
+    /// The `NSMenu` of each of the vocabulary's menus, in its order.
+    private var topMenus: [NSMenu] = []
     private var verbs = VerbBook()
 
     init(app: NSApplication) { self.app = app }
@@ -39,7 +42,7 @@ final class MenuExport: MenuProvider {
     /// The name the menus are published under, once they are.
     var address: String? { service?.name }
 
-    /// Publish (the first time a main menu is set). Nil if no service could
+    /// Publish (when a main menu is first set, or at the end of launching). Nil if no service could
     /// be made; the menus then work through key equivalents only.
     func publish() {
         guard service == nil else { return }
@@ -149,6 +152,29 @@ final class MenuExport: MenuProvider {
         }
     }
 
+    nonisolated func applicationQuit() -> CommandResult {
+        MainActor.assumeIsolated {
+            // Answered first: quitting ends the process.
+            _onNextLoopTurn { [app] in app.terminate(nil) }
+            return .ok(nil)
+        }
+    }
+
+    nonisolated func applicationReopen() -> CommandResult {
+        MainActor.assumeIsolated {
+            _onNextLoopTurn { [app] in app._reopen() }
+            return .ok(nil)
+        }
+    }
+
+    nonisolated func menu(_ index: Int, willBeShown shown: Bool) {
+        MainActor.assumeIsolated {
+            _ = currentModel()
+            guard index >= 0, index < topMenus.count else { return }
+            if shown { topMenus[index]._willShowInBar() } else { topMenus[index]._didClose() }
+        }
+    }
+
     // MARK: The vocabulary
 
     func currentModel() -> MenuBarModel {
@@ -180,13 +206,15 @@ final class MenuExport: MenuProvider {
                 guard let v = assigned[ObjectIdentifier(i)] else { continue }
                 items[v] = i
                 out.append(.command(Command(v, i.title, key: Self.key(i), summary: i.title,
-                                            state: Self.mark(i.state))))
+                                            state: Self.mark(i.state), image: i.image.flatMap(Self.picture))))
             }
             return Menu(title, out)
         }
         var menus: [Menu] = []
+        topMenus = []
         for top in tops where !top.isHidden {
             guard let sub = top.submenu else { continue }
+            topMenus.append(sub)
             menus.append(menu(sub.title.isEmpty ? top.title : sub.title, sub))
         }
         let name = (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -194,6 +222,31 @@ final class MenuExport: MenuProvider {
         let m = MenuBarModel(appName: name, menus: menus)
         model = m
         return m
+    }
+
+    /// An item's image as the bar draws it: fitted to a menu item's square,
+    /// at two pixels a point. (A submenu's own item sends none.)
+    static func picture(_ image: NSImage) -> MenuExtraImage? {
+        let size = image.size, most = CGFloat(MenuWire.maxImagePoints), scale = 2
+        guard size.width > 0, size.height > 0 else { return nil }
+        let fit = min(1, most / size.width, most / size.height)
+        let points = NSSize(width: size.width * fit, height: size.height * fit)
+        let width = max(1, Int((points.width * CGFloat(scale)).rounded()))
+        let height = max(1, Int((points.height * CGFloat(scale)).rounded()))
+        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+              let data = c.data else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        image.draw(in: NSRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.current = previous
+        let pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
+                                               count: width * height * 4))
+        return MenuExtraImage(width: width, height: height, scale: scale, pixels: pixels)
     }
 
     static func mark(_ state: NSControlStateValue) -> Command.State {

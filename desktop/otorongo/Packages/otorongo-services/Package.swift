@@ -11,12 +11,32 @@ let package = Package(
         .executable(name: "bootstrapd", targets: ["bootstrapd"]),
         .executable(name: "otomenu", targets: ["otomenu"]),
         .library(name: "BootstrapCore", targets: ["BootstrapCore"]),
+        .executable(name: "lsd", targets: ["lsd"]),
+        .executable(name: "open", targets: ["open"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
         .package(path: "../otorongo-ipc"),
     ],
     targets: [
+        // What can be launched and how (PHASE4 S3): `lsd` is built on it.
+        .target(name: "LaunchServicesCore", dependencies: [
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .executableTarget(name: "lsd", dependencies: [
+            "LaunchServicesCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .executableTarget(name: "open", dependencies: [
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .testTarget(name: "LaunchServicesTests", dependencies: [
+            "LaunchServicesCore", "lsd", "open",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
         .target(name: "BootstrapCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),

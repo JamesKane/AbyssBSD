@@ -16,8 +16,8 @@
 // and Shift-Tab end editing and move along the key-view loop. Escape goes
 // to the window (the cancel button).
 //
-// Cut, Copy and Paste work within the process (`_TextClipboard`): the
-// pasteboard server and the Wayland selection bridge come in Phase 4.
+// Cut, Copy and Paste use the system clipboard, through the window backend:
+// text only; `NSPasteboard` is Phase 4's (S4.1).
 
 @_spi(Otorongo) internal import Appearance
 internal import OtoTextModel
@@ -406,18 +406,18 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     @IBAction open func copy(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, !(self is NSSecureTextField) else { return }
-        _TextClipboard.string = e.model.selectedText
+        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
     }
 
     @IBAction open func cut(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, isEditable, !(self is NSSecureTextField) else { return }
-        _TextClipboard.string = e.model.selectedText
+        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
         e.model.insert("", kind: .cut)
         edited()
     }
 
     @IBAction open func paste(_ sender: Any?) {
-        guard let e = editor, isEditable, let s = _TextClipboard.string else { return }
+        guard let e = editor, isEditable, let s = NSApplication.shared._backend._readClipboardText() else { return }
         e.model.insert(Self.oneLine(s), kind: .paste)
         edited()
     }
@@ -439,7 +439,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         case "copy:": return selected && !secure
         case "cut:": return selected && isEditable && !secure
         case "delete:": return selected && isEditable
-        case "paste:": return isEditable && editor != nil && _TextClipboard.string != nil
+        case "paste:": return isEditable && editor != nil && NSApplication.shared._backend._clipboardHasText
         case "selectAll:": return !stringValue.isEmpty
         default: return true
         }
@@ -499,13 +499,6 @@ open class NSSecureTextField: NSTextField {
 @MainActor
 open class NSSecureTextFieldCell: NSTextFieldCell {
     override func displayText(_ s: String) -> String { String(repeating: "\u{2022}", count: s.count) }
-}
-
-/// The text Cut and Copy put aside, within this process (Phase 4's
-/// pasteboard server replaces it).
-@MainActor
-enum _TextClipboard {
-    static var string: String?
 }
 
 /// One field's editing session: the text model and the blinking caret.

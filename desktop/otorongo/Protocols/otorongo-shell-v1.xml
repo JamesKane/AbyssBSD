@@ -42,7 +42,7 @@
     the WindowServer runs. 0 is no application.
   </description>
 
-  <interface name="otorongo_shell_v1" version="1">
+  <interface name="otorongo_shell_v1" version="2">
     <description summary="the shell's view of applications and windows">
       On bind the WindowServer sends `focused` with the application in front
       now (0 if none).
@@ -135,7 +135,8 @@
     <event name="switch_applications">
       <description summary="the person pressed ⌘-Tab">
         The application switcher is the shell's to draw. `forward` is 1 for
-        ⌘-Tab, 0 for ⌘-⇧-Tab.
+        ⌘-Tab, 0 for ⌘-⇧-Tab. Since version 2 it is sent only to a binding
+        that sent `take_switching`.
       </description>
       <arg name="forward" type="uint"/>
     </event>
@@ -146,6 +147,64 @@
         selected.
       </description>
       <arg name="app" type="uint"/>
+    </event>
+
+    <event name="changed" since="2">
+      <description summary="the end of a pushed listing (see watch)"/>
+    </event>
+
+    <request name="watch" since="2">
+      <description summary="have the listing pushed">
+        From now on the whole listing is sent unasked: at once, then after
+        every change to the applications or their windows (one opens, closes,
+        is retitled, minimised or restored; an application is hidden, shown,
+        joined or gone). Each is `application` events, each followed by its
+        `window` events, then `changed`. Changes that come together may be
+        sent as one.
+
+        Unlike an answer to `list`, it includes an application with no
+        window on screen that has menus (one that stays in front without
+        any): such an application has no `window` events. The shell's own
+        processes (those on the privileged socket) are left out.
+
+        The order is front to back as it was when sent. A change of order
+        alone isn't sent: `focused` tells of the front.
+      </description>
+    </request>
+
+    <request name="take_switching" since="2">
+      <description summary="this shell draws the application switcher">
+        From now on `switch_applications` is sent to the bindings that asked
+        for this, and each is told how it ends (`switch_ended`). With none,
+        the WindowServer cycles the applications itself.
+      </description>
+    </request>
+
+    <event name="switch_ended" since="2">
+      <description summary="the switching begun by switch_applications is over">
+        Sent once after one or more `switch_applications`: with `cancelled` 0
+        when ⌘ is let go (activate what is chosen), 1 when Esc was pressed or
+        the session locked (leave things as they are).
+      </description>
+      <arg name="cancelled" type="uint"/>
+    </event>
+
+    <request name="take_key_equivalents" since="2">
+      <description summary="this shell handles keys no window can">
+        An application may be in front with no window, and then no client has
+        the keyboard. ⌘ keys pressed then are sent to the bindings that asked
+        (`key_equivalent`): the menu bar, which has the application's menus
+        and their keys.
+      </description>
+    </request>
+
+    <event name="key_equivalent" since="2">
+      <description summary="a ⌘ key for the application in front, which has no window">
+        `keysym` is the key's xkb keysym as typed (so ⇧ gives the shifted
+        one). `modifiers` is a set of 1 Shift, 2 Control, 4 Option, 8 Command.
+      </description>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint"/>
     </event>
   </interface>
 </protocol>

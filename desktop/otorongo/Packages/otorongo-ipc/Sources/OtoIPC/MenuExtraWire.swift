@@ -7,8 +7,12 @@
 //
 //   helper → bar   "item": order, title, image and highlighted image, menu
 //                  (MenuWire's menu, with each command's enablement and mark).
-//                  Sent again whole whenever any of it changes.
+//                  Sent again whole whenever any of it changes. It may ask
+//                  for a width ("length", in points).
 //   bar → helper   "choose": the verb of the command the person chose.
+//                  "click": an item with no menu was pressed.
+//                  "opening": its menu is about to show; a helper that fills
+//                  it then sends the item again.
 //
 // One record each way (IPC.maxRecord bounds it). Private to Otorongo: public
 // status items are AppKit's to add when an application needs them.
@@ -42,9 +46,13 @@ public struct MenuExtraItem: Equatable, Sendable {
     public var highlightedImage: MenuExtraImage?
     public var menu: Menu
     public var enablement: [String: Enablement]
+    /// The item's width in points; nil fits it to what it shows.
+    public var length: Int?
 
     public init(order: Int, title: String = "", image: MenuExtraImage? = nil,
-                highlightedImage: MenuExtraImage? = nil, menu: Menu, enablement: [String: Enablement] = [:]) {
+                highlightedImage: MenuExtraImage? = nil, menu: Menu, enablement: [String: Enablement] = [:],
+                length: Int? = nil) {
+        self.length = length
         self.order = order; self.title = title; self.image = image
         self.highlightedImage = highlightedImage; self.menu = menu; self.enablement = enablement
     }
@@ -56,12 +64,32 @@ public enum MenuExtraWire {
     public static let maxTitleBytes = 64
     public static let maxPoints = (width: 128, height: 22)
     public static let maxScale = 3
+    public static let maxLength = 256
+
+    /// What the bar says besides a choice.
+    public enum Notice: String, Sendable {
+        /// An item with no menu was pressed.
+        case click
+        /// The item's menu is about to show.
+        case opening
+    }
+
+    public static func notice(_ notice: Notice) -> Msg {
+        var m = Msg()
+        m.set("method", notice.rawValue)
+        return m
+    }
+
+    public static func decodeNotice(_ m: Msg) -> Notice? {
+        m.string("method").flatMap(Notice.init(rawValue:))
+    }
 
     public static func item(_ item: MenuExtraItem) throws(IPCError) -> Msg {
         var m = Msg()
         m.set("method", "item")
         m.set("order", UInt64(max(0, item.order)))
         m.set("title", item.title)
+        if let length = item.length { m.set("length", UInt64(max(0, length))) }
         if let i = item.image { m.set("image", bytes: try pack(i)) }
         if let i = item.highlightedImage { m.set("highlighted", bytes: try pack(i)) }
         let menu = try MenuWire.encode(item.menu) { item.enablement[$0.verb] }
@@ -75,6 +103,8 @@ public enum MenuExtraWire {
               let packed = m.bytes("menu") else {
             throw .malformed("not a menu extra's item")
         }
+        let length = m.uint64("length")
+        if let length, !(1...UInt64(maxLength)).contains(length) { throw .malformed("a menu extra too wide") }
         var enablement: [String: Enablement] = [:]
         let menu = try MenuWire.decodeMenu(Msg.unpack(packed), into: &enablement)
         return MenuExtraItem(order: Int(order), title: title,
@@ -82,10 +112,10 @@ public enum MenuExtraWire {
                              highlightedImage: try m.bytes("highlighted").map { b throws(IPCError) in
                                  try unpackImage(b)
                              },
-                             menu: menu, enablement: enablement)
+                             menu: menu, enablement: enablement, length: length.map { Int($0) })
     }
 
-    private static func pack(_ i: MenuExtraImage) throws(IPCError) -> [UInt8] {
+    static func pack(_ i: MenuExtraImage) throws(IPCError) -> [UInt8] {
         var m = Msg()
         m.set("width", UInt64(max(0, i.width)))
         m.set("height", UInt64(max(0, i.height)))
@@ -94,7 +124,7 @@ public enum MenuExtraWire {
         return try m.pack()
     }
 
-    private static func unpackImage(_ bytes: [UInt8]) throws(IPCError) -> MenuExtraImage {
+    static func unpackImage(_ bytes: [UInt8]) throws(IPCError) -> MenuExtraImage {
         let m = try Msg.unpack(bytes)
         guard let w = m.uint64("width"), let h = m.uint64("height"), let s = m.uint64("scale"),
               let pixels = m.bytes("pixels"), (1...UInt64(maxScale)).contains(s),

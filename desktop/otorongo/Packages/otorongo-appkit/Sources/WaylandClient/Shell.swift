@@ -55,6 +55,12 @@ struct ShellListing {
         applications[i].windows.append(window)
     }
 
+    /// The end of a pushed listing: what it had.
+    mutating func pushed() -> [ShellApplication] {
+        defer { applications = [] }
+        return applications
+    }
+
     /// The finished answer, and whom to give it.
     mutating func done() -> (([ShellApplication]) -> Void, [ShellApplication])? {
         let list = applications
@@ -69,6 +75,8 @@ public final class ShellClient {
     private unowned let display: Display
     private let proxy: OpaquePointer
     private var listing = ShellListing()
+    private let version: UInt32
+    private var onListing: (([ShellApplication]) -> Void)?
 
     /// The application in front; nil until the WindowServer has said.
     public private(set) var front: ShellFocus?
@@ -76,10 +84,18 @@ public final class ShellClient {
     public var onFocus: ((ShellFocus) -> Void)?
     /// ⌘-Tab (true) or ⌘-⇧-Tab: the switcher is the shell's to draw.
     public var onSwitchApplications: ((_ forward: Bool) -> Void)?
+    /// The switching begun by `onSwitchApplications` is over: ⌘ was let go
+    /// (activate what is chosen), or with `cancelled` called off.
+    public var onSwitchEnded: ((_ cancelled: Bool) -> Void)?
+    /// A ⌘ key for the front application, which has no window (after
+    /// `takeKeyEquivalents`): an xkb keysym, and 1 Shift, 2 Control,
+    /// 4 Option, 8 Command.
+    public var onKeyEquivalent: ((_ keysym: UInt32, _ modifiers: UInt32) -> Void)?
     /// ⌥⌘-Esc, with the application in front.
     public var onForceQuitRequested: ((_ app: UInt32) -> Void)?
 
-    init(display: Display, proxy: OpaquePointer, listeners: Listeners) {
+    init(display: Display, proxy: OpaquePointer, version: UInt32, listeners: Listeners) {
+        self.version = version
         self.display = display
         self.proxy = proxy
         // Every event has a handler: libwayland aborts on a missing one.
@@ -109,9 +125,23 @@ public final class ShellClient {
                 let me = Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
                 if let (answer, list) = me.listing.done() { answer(list) }
             }
+            sl.changed = { data, _ in
+                guard let data else { return }
+                let me = Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
+                let list = me.listing.pushed()
+                me.onListing?(list)
+            }
             sl.switch_applications = { data, _, forward in
                 guard let data else { return }
                 Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchApplications?(forward != 0)
+            }
+            sl.switch_ended = { data, _, cancelled in
+                guard let data else { return }
+                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchEnded?(cancelled != 0)
+            }
+            sl.key_equivalent = { data, _, keysym, modifiers in
+                guard let data else { return }
+                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onKeyEquivalent?(keysym, modifiers)
             }
             sl.force_quit_requested = { data, _, app in
                 guard let data else { return }
@@ -134,6 +164,37 @@ public final class ShellClient {
         guard display.isConnected else { return }
         listing.ask(answer)
         send { otorongo_shell_v1_list(proxy) }
+    }
+
+    /// Have the listing pushed: `onChange` has every application, front to
+    /// back, at once and after each change to them or their windows. Unlike
+    /// `list`'s, it includes one with no window that has menus. A change of
+    /// order alone isn't pushed (`onFocus` tells of the front). False when
+    /// the WindowServer can't (version 1).
+    @discardableResult
+    public func watch(_ onChange: @escaping ([ShellApplication]) -> Void) -> Bool {
+        guard display.isConnected, version >= 2 else { return false }
+        let first = onListing == nil
+        onListing = onChange
+        if first { send { otorongo_shell_v1_watch(proxy) } }
+        return true
+    }
+
+    /// Draw the application switcher: only now does `onSwitchApplications`
+    /// hear of ⌘-Tab. False when the WindowServer can't (version 1).
+    @discardableResult
+    public func takeSwitching() -> Bool {
+        guard display.isConnected, version >= 2 else { return false }
+        send { otorongo_shell_v1_take_switching(proxy) }
+        return true
+    }
+
+    /// Hear the ⌘ keys no window can. False when the WindowServer can't.
+    @discardableResult
+    public func takeKeyEquivalents() -> Bool {
+        guard display.isConnected, version >= 2 else { return false }
+        send { otorongo_shell_v1_take_key_equivalents(proxy) }
+        return true
     }
 
     public func activate(app: UInt32) { send { otorongo_shell_v1_activate_app(proxy, app) } }

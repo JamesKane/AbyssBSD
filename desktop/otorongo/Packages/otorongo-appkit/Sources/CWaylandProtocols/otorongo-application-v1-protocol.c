@@ -47,15 +47,20 @@ static const struct wl_message otorongo_application_v1_requests[] = {
 	{ "destroy", "", otorongo_application_v1_types + 0 },
 	{ "hide", "", otorongo_application_v1_types + 0 },
 	{ "unhide", "u", otorongo_application_v1_types + 0 },
+	{ "hide_others", "2", otorongo_application_v1_types + 0 },
+	{ "unhide_all", "2", otorongo_application_v1_types + 0 },
+	{ "set_menu_address", "2s", otorongo_application_v1_types + 0 },
+	{ "activate", "2", otorongo_application_v1_types + 0 },
 };
 
 static const struct wl_message otorongo_application_v1_events[] = {
 	{ "hidden", "u", otorongo_application_v1_types + 0 },
+	{ "active", "2u", otorongo_application_v1_types + 0 },
 };
 
 WL_PRIVATE const struct wl_interface otorongo_application_v1_interface = {
-	"otorongo_application_v1", 1,
-	3, otorongo_application_v1_requests,
-	1, otorongo_application_v1_events,
+	"otorongo_application_v1", 2,
+	7, otorongo_application_v1_requests,
+	2, otorongo_application_v1_events,
 };
 

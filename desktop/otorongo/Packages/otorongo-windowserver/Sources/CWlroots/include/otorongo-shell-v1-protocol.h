@@ -157,6 +157,48 @@ struct otorongo_shell_v1_interface {
 	void (*force_quit)(struct wl_client *client,
 			   struct wl_resource *resource,
 			   uint32_t app);
+	/**
+	 * have the listing pushed
+	 *
+	 * From now on the whole listing is sent unasked: at once, then
+	 * after every change to the applications or their windows (one
+	 * opens, closes, is retitled, minimised or restored; an
+	 * application is hidden, shown, joined or gone). Each is
+	 * `application` events, each followed by its `window` events, then
+	 * `changed`. Changes that come together may be sent as one.
+	 *
+	 * Unlike an answer to `list`, it includes an application with no
+	 * window on screen that has menus (one that stays in front without
+	 * any): such an application has no `window` events. The shell's
+	 * own processes (those on the privileged socket) are left out.
+	 *
+	 * The order is front to back as it was when sent. A change of
+	 * order alone isn't sent: `focused` tells of the front.
+	 * @since 2
+	 */
+	void (*watch)(struct wl_client *client,
+		      struct wl_resource *resource);
+	/**
+	 * this shell draws the application switcher
+	 *
+	 * From now on `switch_applications` is sent to the bindings that
+	 * asked for this, and each is told how it ends (`switch_ended`).
+	 * With none, the WindowServer cycles the applications itself.
+	 * @since 2
+	 */
+	void (*take_switching)(struct wl_client *client,
+			       struct wl_resource *resource);
+	/**
+	 * this shell handles keys no window can
+	 *
+	 * An application may be in front with no window, and then no
+	 * client has the keyboard. ⌘ keys pressed then are sent to the
+	 * bindings that asked (`key_equivalent`): the menu bar, which has
+	 * the application's menus and their keys.
+	 * @since 2
+	 */
+	void (*take_key_equivalents)(struct wl_client *client,
+				     struct wl_resource *resource);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -165,6 +207,9 @@ struct otorongo_shell_v1_interface {
 #define OTORONGO_SHELL_V1_DONE 3
 #define OTORONGO_SHELL_V1_SWITCH_APPLICATIONS 4
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED 5
+#define OTORONGO_SHELL_V1_CHANGED 6
+#define OTORONGO_SHELL_V1_SWITCH_ENDED 7
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT 8
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -190,6 +235,18 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -223,6 +280,18 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -288,6 +357,39 @@ static inline void
 otorongo_shell_v1_send_force_quit_requested(struct wl_resource *resource_, uint32_t app)
 {
 	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED, app);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an changed event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_changed(struct wl_resource *resource_)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_CHANGED);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an switch_ended event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_switch_ended(struct wl_resource *resource_, uint32_t cancelled)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_SWITCH_ENDED, cancelled);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an key_equivalent event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_key_equivalent(struct wl_resource *resource_, uint32_t keysym, uint32_t modifiers)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_KEY_EQUIVALENT, keysym, modifiers);
 }
 
 #ifdef  __cplusplus

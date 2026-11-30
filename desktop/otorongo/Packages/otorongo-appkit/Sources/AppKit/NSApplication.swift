@@ -22,6 +22,13 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationDidHide(_ notification: Notification)
     func applicationWillUnhide(_ notification: Notification)
     func applicationDidUnhide(_ notification: Notification)
+    func applicationWillBecomeActive(_ notification: Notification)
+    func applicationDidBecomeActive(_ notification: Notification)
+    func applicationWillResignActive(_ notification: Notification)
+    func applicationDidResignActive(_ notification: Notification)
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool
 }
 
 extension NSApplicationDelegate {
@@ -34,6 +41,13 @@ extension NSApplicationDelegate {
     public func applicationDidHide(_ notification: Notification) {}
     public func applicationWillUnhide(_ notification: Notification) {}
     public func applicationDidUnhide(_ notification: Notification) {}
+    public func applicationWillBecomeActive(_ notification: Notification) {}
+    public func applicationDidBecomeActive(_ notification: Notification) {}
+    public func applicationWillResignActive(_ notification: Notification) {}
+    public func applicationDidResignActive(_ notification: Notification) {}
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
+    public func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
+    public func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -68,6 +82,10 @@ open class NSApplication: NSResponder {
     public static let didHideNotification = Notification.Name("NSApplicationDidHideNotification")
     public static let willUnhideNotification = Notification.Name("NSApplicationWillUnhideNotification")
     public static let didUnhideNotification = Notification.Name("NSApplicationDidUnhideNotification")
+    public static let willBecomeActiveNotification = Notification.Name("NSApplicationWillBecomeActiveNotification")
+    public static let didBecomeActiveNotification = Notification.Name("NSApplicationDidBecomeActiveNotification")
+    public static let willResignActiveNotification = Notification.Name("NSApplicationWillResignActiveNotification")
+    public static let didResignActiveNotification = Notification.Name("NSApplicationDidResignActiveNotification")
 
     private static var _shared: NSApplication?
 
@@ -85,17 +103,41 @@ open class NSApplication: NSResponder {
     /// (MenuExport.swift), and searched for key equivalents.
     open var mainMenu: NSMenu? {
         didSet {
-            if mainMenu != nil {
-                if _menuExport == nil { _menuExport = MenuExport(app: self) }
-                _menuExport?.publish()
-                let address = _menuExport?.address ?? ""
-                for w in windows { w._backend?.setMenuAddress(address) }
-            }
+            if mainMenu != nil { _publishService() }
             _menuExport?.menusChanged()
         }
     }
 
     var _menuExport: MenuExport?
+
+    /// Offer the application's service, once, and tell the system where.
+    func _publishService() {
+        if _menuExport == nil { _menuExport = MenuExport(app: self) }
+        _menuExport?.publish()
+        let address = _menuExport?.address ?? ""
+        _backend._setApplicationMenuAddress(address)
+        for w in windows { w._backend?.setMenuAddress(address) }
+    }
+
+    /// The app was opened again (a click on its Dock tile): it is shown if
+    /// hidden, and comes forward. Unless the delegate says it has seen to
+    /// it: a minimised window comes back when none is on screen, and with no
+    /// window at all the delegate is asked for an untitled one.
+    func _reopen() {
+        if isHidden { unhide(nil) }
+        // A minimised window counts as visible (Apple's page).
+        let real = windows.filter { !($0 is NSPanel) }
+        let onScreen = real.contains { $0.isVisible && !$0.isMiniaturized }
+        let visible = onScreen || real.contains(where: \.isMiniaturized)
+        if delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true, !onScreen {
+            if let minimised = real.first(where: \.isMiniaturized) {
+                minimised.deminiaturize(nil)
+            } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+                _ = delegate?.applicationOpenUntitledFile(self)
+            }
+        }
+        activate()
+    }
 
     /// Where this application's menus are published (`menus.<bundle id>.<pid>`),
     /// once a main menu is set; windows tell the WindowServer.
@@ -106,7 +148,19 @@ open class NSApplication: NSResponder {
         if root === mainMenu { _menuExport?.menusChanged() }
     }
     public private(set) var isRunning = false
-    public private(set) var windows: [NSWindow] = []
+    public var windows: [NSWindow] { windowList.compactMap(\.window) }
+    private var windowList: [WindowEntry] = []
+
+    /// A window that is ordered in, or was and hasn't closed, is held here.
+    /// One never shown, or closed, is only listed while something else holds
+    /// it: nobody can reach one that nothing holds, and it goes. (On the Mac
+    /// one that is released when closed is deallocated; here that means the
+    /// app lets go of it, and whoever still holds it can show it again.)
+    private struct WindowEntry {
+        var held: NSWindow?
+        weak var kept: NSWindow?
+        var window: NSWindow? { held ?? kept }
+    }
     public private(set) var keyWindow: NSWindow?
     public private(set) var mainWindow: NSWindow?
 
@@ -159,13 +213,26 @@ open class NSApplication: NSResponder {
     // MARK: Windows
 
     func _register(_ w: NSWindow) -> Int {
-        windows.append(w)
+        windowList.removeAll { $0.window == nil }
+        windowList.append(WindowEntry(kept: w))
         defer { nextWindowNumber += 1 }
         return nextWindowNumber
     }
 
+    /// Hold `w` while it is open; once it is closed, only list it. One
+    /// that left the list (released when closed) and is shown again comes
+    /// back to it.
+    func _setHeld(_ w: NSWindow, _ held: Bool) {
+        let entry = WindowEntry(held: held ? w : nil, kept: held ? nil : w)
+        if let i = windowList.firstIndex(where: { $0.window === w }) {
+            windowList[i] = entry
+        } else if held {
+            windowList.append(entry)
+        }
+    }
+
     func _unregister(_ w: NSWindow) {
-        windows.removeAll { $0 === w }
+        windowList.removeAll { $0.window === w || $0.window == nil }
         if keyWindow === w { keyWindow = nil }
         if mainWindow === w { mainWindow = nil }
     }
@@ -187,6 +254,12 @@ open class NSApplication: NSResponder {
         let will = Notification(name: Self.willFinishLaunchingNotification, object: self)
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
+        _publishService()
+        // Launched with no document to open: an untitled one, if the
+        // delegate makes one. (Before "did finish launching": unverified.)
+        if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+            _ = delegate?.applicationOpenUntitledFile(self)
+        }
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
         delegate?.applicationDidFinishLaunching(did)
         NotificationCenter.default.post(did)
@@ -228,6 +301,48 @@ open class NSApplication: NSResponder {
         _exit(0)
     }
 
+    // MARK: Being active (10.0)
+
+    /// Whether this is the application in front. It need not have a window.
+    public private(set) var isActive = false
+
+    /// Ask to come to the front. As on the Mac since 14, asking doesn't
+    /// make it so: an application behind can't put itself in front of
+    /// another unless the person's input, or the one in front, lets it.
+    open func activate() {
+        if let window = keyWindow ?? mainWindow ?? windows.first(where: { $0.isVisible && $0.canBecomeKey }) {
+            window._backend?.activate()
+        } else {
+            _backend._requestActivation()
+        }
+    }
+
+    /// The older call. `ignoreOtherApps` can't be kept: the system decides.
+    open func activate(ignoringOtherApps ignoreOtherApps: Bool) {
+        activate()
+    }
+
+    /// The system says whether the app is in front.
+    @_spi(Otorongo) public func _systemActivatedApplication(_ active: Bool) {
+        guard active != isActive else { return }
+        post(active ? Self.willBecomeActiveNotification : Self.willResignActiveNotification) {
+            if active { $0.applicationWillBecomeActive($1) } else { $0.applicationWillResignActive($1) }
+        }
+        isActive = active
+        post(active ? Self.didBecomeActiveNotification : Self.didResignActiveNotification) {
+            if active { $0.applicationDidBecomeActive($1) } else { $0.applicationDidResignActive($1) }
+        }
+    }
+
+    /// Where the system doesn't say, a window of ours being the active one
+    /// does. `window` has just been activated or deactivated.
+    func _windowActivationChanged(_ window: NSWindow, _ active: Bool) {
+        guard !_backend._reportsApplicationActive else { return }
+        // Another of ours may have been activated first.
+        if !active, windows.contains(where: { $0 !== window && $0.isKeyWindow }) { return }
+        _systemActivatedApplication(active)
+    }
+
     // MARK: Hiding (10.0)
 
     /// Whether the app is hidden: by `hide(_:)`, or by the menu bar or the
@@ -256,6 +371,18 @@ open class NSApplication: NSResponder {
         }
         isHidden = true
         post(Self.didHideNotification) { $0.applicationDidHide($1) }
+    }
+
+    /// Hide every other app (⌥⌘H). The system does it only for the app in
+    /// front.
+    @IBAction open func hideOtherApplications(_ sender: Any?) {
+        _backend._hideOtherApplications()
+    }
+
+    /// Show every hidden app, this one too.
+    @IBAction open func unhideAllApplications(_ sender: Any?) {
+        unhideWithoutActivation()
+        _backend._unhideAllApplications()
     }
 
     /// Show the app again, in front.
@@ -310,6 +437,8 @@ open class NSApplication: NSResponder {
     // MARK: The standard About panel (10.0)
 
     private var aboutPanel: NSPanel?
+    /// Forget the About panel (tests, which take every window off the list).
+    func _forgetAboutPanel() { aboutPanel = nil }
 
     /// The application's About panel: its name, its version and its
     /// copyright, from the main bundle's Info.plist (`CFBundleName`,

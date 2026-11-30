@@ -47,6 +47,30 @@ extension Bar {
         return menus
     }
 
+    /// A ⌘ key pressed with no window finds its item as AppKit would
+    /// (the keysym is what was typed; the numbers are the shell protocol's).
+    @Test func aKeyFindsTheItemItIsTheEquivalentOf() {
+        let calls = FakeCalls()
+        let app = AppMenus(address: "menus.writer.1", calls: calls)
+        app.start()
+        calls.subscribed()
+        let shifted = OtoIPC.MenuItem.command(Command("newFolder:", "New Folder",
+                                                      key: KeyEquivalent(.character("n"), [.command, .shift]),
+                                                      summary: "folder"))
+        let trash = OtoIPC.MenuItem.command(Command("trash:", "Move to Trash",
+                                                    key: KeyEquivalent(.backspace, [.command]), summary: "trash"))
+        calls.describe([appMenu, fileMenu(extra: [shifted, trash])])
+        func title(_ keysym: UInt32, _ modifiers: UInt32) -> String? {
+            app.item(keysym: keysym, modifiers: modifiers)?.title
+        }
+        #expect(title(0x6E, 8) == "New")
+        #expect(title(0x4E, 9) == "New Folder")
+        #expect(title(0x71, 8) == "Quit Writer" && title(0xFF08, 8) == "Move to Trash")
+        #expect(title(0x6E, 12) == nil && title(0x7A, 8) == nil && title(0xFFBE, 8) == nil)
+        app.menus[1].items[0].isEnabled = false
+        #expect(title(0x6E, 8) == nil, "a disabled item takes nothing")
+    }
+
     @Test func itSubscribesBeforeItDescribes() {
         let calls = FakeCalls()
         let menus = AppMenus(address: "menus.writer.1", calls: calls)

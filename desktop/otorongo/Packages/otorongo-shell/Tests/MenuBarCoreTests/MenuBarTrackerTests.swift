@@ -122,6 +122,26 @@ extension Bar {
         #expect(r.bar.openIndex == nil && tracker?.isOpen == false && r.chosen.isEmpty)
     }
 
+    /// A menu filled as it opens gets new rows: it is shown anew where it
+    /// was, and its opening and closing are each told once.
+    @Test func theOpenMenuStaysWhenItsRowsAreReplaced() {
+        let r = Rig()
+        defer { r.finish() }
+        var closed: [String] = []
+        r.bar.onClose = { closed.append($0.title) }
+        r.bar.pointerDown(at: r.at(2))
+        let filled = NSMenu(title: "B")
+        filled.autoenablesItems = false
+        for n in 1...3 { filled.addItem(withTitle: "new\(n)", action: nil, keyEquivalent: "") }
+        r.bar.setTitles(r.titles([r.menus[0], r.menus[1], filled, r.menus[3]]))
+        #expect(r.bar.openIndex == 2 && r.bar.tracker?.menu === filled && r.bar.tracker?.isOpen == true)
+        #expect(r.opened == ["B"] && closed.isEmpty)
+        r.bar.pointerMoved(to: r.at(3))
+        #expect(r.opened == ["B", "C"] && closed == ["B"])
+        r.bar.close()
+        #expect(closed == ["B", "C"])
+    }
+
     /// The bar's way: a menu opens with what is known, is validated, takes
     /// keys while the answer is awaited, and redraws when it comes.
     @Test func aMenuIsUsableWhileItsValidationIsAwaited() {

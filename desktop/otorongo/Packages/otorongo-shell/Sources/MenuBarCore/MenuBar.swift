@@ -91,8 +91,17 @@ package final class MenuBar {
         tracker = MenuBarTracker(window: window)
         tracker.onOpen = { [weak self] menu in
             guard let self else { return }
-            if self.application?.menus.contains(where: { $0 === menu }) == true { self.application?.validate() }
+            if self.application?.menus.contains(where: { $0 === menu }) == true {
+                self.application?.show(menu, true)
+                self.application?.validate()
+            } else {
+                self.extras.tell(.opening, menu: menu)
+            }
         }
+        tracker.onPress = { [weak self] menu in
+            if self?.extras.tell(.click, menu: menu) == true { self?.trace?("clicked an extra") }
+        }
+        tracker.onClose = { [weak self] menu in self?.application?.show(menu, false) }
         tracker.onChoose = { [weak self] item in self?.chose(item) }
         tracker.onOpenChange = { [weak self] in
             guard let self else { return }
@@ -148,7 +157,8 @@ package final class MenuBar {
         var out: [Item] = []
         for extra in extras.extras.reversed() {
             let picture = Self.picture(of: extra.item)
-            let width = picture.map { $0.size.width + 2 * MenuBarMetrics.extraImagePadding }
+            let width = extra.item.length.map { CGFloat($0) }
+                ?? picture.map { $0.size.width + 2 * MenuBarMetrics.extraImagePadding }
                 ?? (Self.width(of: extra.item.title, bold: false) + 2 * MenuBarMetrics.extraTextPadding).rounded()
             x -= width
             out.append(Item(text: picture == nil ? extra.item.title : "", isSystem: false, isBold: false,
@@ -215,6 +225,14 @@ package final class MenuBar {
 
     static func width(of text: String, bold: Bool) -> CGFloat {
         Shaper.shape(text, size: MenuBarMetrics.fontSize, fonts: Appearance.fonts(.chrome, bold: bold)).width
+    }
+
+    /// A ⌘ key for the front application, which has no window: the menu item
+    /// it is the equivalent of is chosen.
+    package func keyEquivalent(keysym: UInt32, modifiers: UInt32) {
+        guard let item = application?.item(keysym: keysym, modifiers: modifiers) else { return }
+        trace?("key chose \(item.title)")
+        _ = application?.choose(item)
     }
 
     private func chose(_ item: NSMenuItem) {

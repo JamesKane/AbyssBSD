@@ -14,7 +14,8 @@
 # Usage: tools/check-library-evolution.sh [workdir]
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-W=${1:-$(mktemp -d "${TMPDIR:-/tmp}/oto-abi.XXXXXX")}
+# /var/tmp, not /tmp: that is memory on the Linux development box.
+W=${1:-$(mktemp -d "${TMPDIR:-/var/tmp}/oto-abi.XXXXXX")}
 PKG=$ROOT/Packages/otorongo-coregraphics
 FW=$W/CoreGraphics.framework/Versions/A
 mkdir -p "$FW/Modules" "$W/obj" "$W/client"

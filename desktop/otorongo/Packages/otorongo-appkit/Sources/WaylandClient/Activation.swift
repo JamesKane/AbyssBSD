@@ -33,7 +33,9 @@ extension Display {
     /// Ask the compositor to raise `surface`. False without xdg-activation.
     func activate(surface: OpaquePointer) -> Bool {
         guard let activation, let token = xdg_activation_v1_get_activation_token(activation) else { return false }
-        if let seat { xdg_activation_token_v1_set_serial(token, lastInputSerial, seat) }
+        // Only a real one: a token naming a serial no input ever had is
+        // refused.
+        if let seat, lastInputSerial != 0 { xdg_activation_token_v1_set_serial(token, lastInputSerial, seat) }
         if let from = keyWindow?.surface { xdg_activation_token_v1_set_surface(token, from) }
         let request = ActivationRequest(display: self, token: token, target: surface)
         let l = listeners.shared("xdg_activation_token_v1") { () -> xdg_activation_token_v1_listener in

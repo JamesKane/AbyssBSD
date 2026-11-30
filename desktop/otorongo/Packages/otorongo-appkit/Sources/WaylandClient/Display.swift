@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 1, "otorongo_shell_v1": 1,
+        "otorongo_application_v1": 2, "otorongo_shell_v1": 2,
     ]
 
     let display: OpaquePointer
@@ -145,9 +145,14 @@ public final class Display {
     /// answers to `setApplicationHidden`, and what the menu bar or the Dock
     /// did.
     public var onApplicationHidden: ((Bool) -> Void)?
+    /// Whether this application is the one in front, as last said by
+    /// `otorongo_application_v1`; nil when the compositor doesn't say.
+    public private(set) var isApplicationActive: Bool?
+    /// Called with each change of `isApplicationActive`.
+    public var onApplicationActive: ((Bool) -> Void)?
     /// Where `otorongo_shell_v1` is, on the shell's privileged connection;
     /// bound only when asked for (`bindShell`).
-    private var shellGlobal: UInt32?
+    private var shellGlobal: (name: UInt32, version: UInt32)?
     private var shell: ShellClient?
     private var dataDeviceManager: OpaquePointer?
     private var pointer: OpaquePointer?
@@ -278,15 +283,53 @@ public final class Display {
     /// set the handlers at once; what is already known is in its properties.
     public func bindShell() -> ShellClient? {
         if let shell { return shell }
-        guard isConnected, let name = shellGlobal,
-              let proxy = wcBind(registry, name, wc_shell_iface, 1) else { return nil }
-        let s = ShellClient(display: self, proxy: proxy, listeners: listeners)
+        guard isConnected, let global = shellGlobal,
+              let proxy = wcBind(registry, global.name, wc_shell_iface, global.version) else { return nil }
+        let s = ShellClient(display: self, proxy: proxy, version: global.version, listeners: listeners)
         shell = s
         requestsQueued()
         return s
     }
 
     // MARK: The application as a whole (otorongo-application-v1)
+
+    /// Hide every other application, if this one is in front. False when
+    /// the compositor can't.
+    @discardableResult
+    public func hideOtherApplications() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_hide_others($0) }
+    }
+
+    /// Show every hidden application. Like `hideOtherApplications`, heard
+    /// only from the application in front.
+    @discardableResult
+    public func unhideAllApplications() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_unhide_all($0) }
+    }
+
+    /// Say where this application's menus are, whether or not it has a
+    /// window ("" takes it back). False when the compositor can't.
+    @discardableResult
+    public func setApplicationMenuAddress(_ address: String) -> Bool {
+        applicationRequestFromVersion2 { application in
+            address.withCString { otorongo_application_v1_set_menu_address(application, $0) }
+        }
+    }
+
+    /// Ask to be the application in front, with no window to ask for: heard
+    /// only when none is.
+    @discardableResult
+    public func requestApplicationActivation() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_activate($0) }
+    }
+
+    private func applicationRequestFromVersion2(_ request: (OpaquePointer) -> Void) -> Bool {
+        // The bound version says `active` exactly when it takes these.
+        guard isConnected, let application, isApplicationActive != nil else { return false }
+        request(application)
+        requestsQueued()
+        return true
+    }
 
     /// Ask for this application to be hidden, or shown again, and with
     /// `activate` to come forward. Each request is answered through
@@ -473,15 +516,21 @@ public final class Display {
         case "otorongo_menu_manager_v1":
             menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
         case "otorongo_shell_v1":
-            shellGlobal = name
+            shellGlobal = (name, cap(2))
         case "otorongo_application_v1":
-            guard let a = wcBind(registry, name, wc_application_iface, 1) else { return }
+            guard let a = wcBind(registry, name, wc_application_iface, cap(2)) else { return }
             application = a
             let l = listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
                 var al = otorongo_application_v1_listener()
                 al.hidden = { data, _, hidden in
                     guard let data else { return }
                     Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().onApplicationHidden?(hidden != 0)
+                }
+                al.active = { data, _, active in
+                    guard let data else { return }
+                    let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                    d.isApplicationActive = active != 0
+                    d.onApplicationActive?(active != 0)
                 }
                 return al
             }

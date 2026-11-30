@@ -34,7 +34,7 @@
     only take its own windows down.
   </description>
 
-  <interface name="otorongo_application_v1" version="1">
+  <interface name="otorongo_application_v1" version="2">
     <description summary="the application this connection belongs to">
       Binding the global gives the application the connection belongs to,
       which may have other connections too: each of them is told alike.
@@ -71,5 +71,47 @@
       <description summary="whether the application is hidden"/>
       <arg name="hidden" type="uint" summary="1 hidden, 0 not"/>
     </event>
+
+    <event name="active" since="2">
+      <description summary="whether the application is the one in front">
+        Sent on binding and whenever it changes. The application in front
+        need not have a window on screen.
+      </description>
+      <arg name="active" type="uint" summary="1 in front, 0 not"/>
+    </event>
+
+    <request name="hide_others" since="2">
+      <description summary="hide every other application (⌥⌘-H)">
+        Honoured only from the application in front; ignored from another.
+      </description>
+    </request>
+
+    <request name="unhide_all" since="2">
+      <description summary="show every hidden application">
+        Honoured only from the application in front; ignored from another.
+      </description>
+    </request>
+
+    <enum name="error">
+      <entry name="bad_address" value="0" summary="the address is not a service name"/>
+    </enum>
+
+    <request name="set_menu_address" since="2">
+      <description summary="where the application's menus are, window or none">
+        As otorongo_menu_manager_v1.set_address, but for the application: it
+        stands while no surface says otherwise, so an application that has no
+        window (yet, or any longer) is one the menu bar can show and the Dock
+        can list. "" takes it back.
+      </description>
+      <arg name="address" type="string"/>
+    </request>
+
+    <request name="activate" since="2">
+      <description summary="ask to be the application in front">
+        Honoured only when no application is in front, and only for one that
+        could be there: it has a window, or a menu address. An application
+        with a window asks through xdg_activation instead.
+      </description>
+    </request>
   </interface>
 </protocol>

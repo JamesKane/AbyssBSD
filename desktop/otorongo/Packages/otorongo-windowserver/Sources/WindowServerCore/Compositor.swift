@@ -101,6 +101,14 @@ package final class Compositor {
     /// Layers whose last menu has gone, and the pending look at them.
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
+    /// The clients last told their application is in front.
+    var toldActive: Set<OpaquePointer> = []
+    /// Activation requests turned down (a witness for the tests).
+    package var activationsRefused = 0
+    /// A pushed listing is due (Shell.swift).
+    var listingSource: OpaquePointer?
+    /// How many times the listing was pushed (a witness for the tests).
+    package var listingsPushed = 0
     /// otorongo_application_v1 (C, application.c).
     var applicationRequests: OpaquePointer?
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
@@ -269,6 +277,7 @@ package final class Compositor {
                 let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 let ev = data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
                 guard let s = ev.pointee.surface, let t = c.toplevels.first(where: { $0.surface == s }) else { return }
+                let mayCome = c.mayActivate(t, with: ev.pointee.token)
                 // A token another application asked for, naming this
                 // window's app id: the window joins that application (a
                 // launcher's child, a browser's second process).
@@ -277,6 +286,10 @@ package final class Compositor {
                    let want = token.pointee.app_id, let have = t.appID, String(cString: want) == have,
                    let srcApp = c.appNumbers[srcClient] {
                     c.join(client: t.client, to: srcApp)
+                }
+                guard mayCome else {
+                    c.activationsRefused += 1
+                    return
                 }
                 c.activate(window: t)
             }, me))
@@ -326,6 +339,8 @@ package final class Compositor {
 
     deinit {
         if let s = closedMenusSource { _ = wl_event_source_remove(s) }
+        if let s = listingSource { _ = wl_event_source_remove(s) }
+        listingSource = nil
         for l in appClientListeners.values { tw_listener_free(l) }
         for l in listeners { tw_listener_free(l) }
         listeners = []
@@ -373,6 +388,7 @@ package final class Compositor {
         if !t.hidden && !locked { seat?.focus(t) }
         relayout(t)
         idle?.refresh()
+        listingChanged()
     }
 
     func unmapped(_ t: Toplevel) {
@@ -385,6 +401,7 @@ package final class Compositor {
         // with no change of focus.
         if let active = seat?.focused, isShellWindow(active) { focusChanged() }
         idle?.refresh()
+        listingChanged()
     }
 
     func destroyed(_ t: Toplevel) {
@@ -727,6 +744,7 @@ package final class Compositor {
     package func setMinimized(_ t: Toplevel, _ on: Bool) {
         guard t.minimized != on else { return }
         t.minimized = on
+        listingChanged()
         if t.xdg.pointee.base.pointee.initialized {
             _ = wlr_xdg_toplevel_set_suspended(t.xdg, on)
             t.suspendedSaid = on

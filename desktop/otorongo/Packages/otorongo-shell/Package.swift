@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .executable(name: "loginwindow", targets: ["loginwindow"]),
         .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
+        .executable(name: "Dock", targets: ["Dock"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -36,6 +37,29 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
         ]),
+        // The Dock's logic and view, and the Dock itself (S3.6).
+        .target(name: "DockCore", dependencies: [
+            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .executableTarget(name: "Dock", dependencies: [
+            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        // The Dock as a picture, for the reference check (S3.6).
+        .executableTarget(name: "oto-dockshot", dependencies: [
+            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "DockCoreTests", dependencies: [
+            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The menu extras' helpers: separate processes, so that one that
         // crashes takes only its own item (P4.0d).
         .target(name: "MenuExtras", dependencies: [

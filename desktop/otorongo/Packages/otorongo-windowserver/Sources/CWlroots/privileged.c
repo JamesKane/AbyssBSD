@@ -194,7 +194,24 @@ int tw_privileged_refused(struct tw_privileged *p) { return p ? p->refused : 0; 
 
 /* MARK: - otorongo_shell_v1 */
 
-static struct tw_privileged *shell_of(struct wl_resource *r) { return wl_resource_get_user_data(r); }
+/* One binding of otorongo_shell_v1: whether it asked for the listing to be
+ * pushed. Freed with its resource. */
+struct shell_binding {
+    struct tw_privileged *p;
+    bool watching, switching, keys;
+};
+
+static struct tw_privileged *shell_of(struct wl_resource *r) {
+    struct shell_binding *b = wl_resource_get_user_data(r);
+    return b->p;
+}
+
+static void shell_watch(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    struct shell_binding *b = wl_resource_get_user_data(resource);
+    b->watching = true;
+    if (b->p && b->p->hooks.watch) b->p->hooks.watch(b->p->hooks.ctx, resource);
+}
 
 static void shell_destroy(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
@@ -229,6 +246,18 @@ static void shell_show_all(struct wl_client *client, struct wl_resource *resourc
 
 /* Every request of the version gets a slot: a NULL one crashes the server
  * the first time a client sends it (ADE HANDOFF §2.3). */
+static void shell_take_switching(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    struct shell_binding *b = wl_resource_get_user_data(resource);
+    b->switching = true;
+}
+
+static void shell_take_key_equivalents(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    struct shell_binding *b = wl_resource_get_user_data(resource);
+    b->keys = true;
+}
+
 static const struct otorongo_shell_v1_interface shell_impl = {
     .destroy = shell_destroy,
     .list = shell_list,
@@ -238,11 +267,15 @@ static const struct otorongo_shell_v1_interface shell_impl = {
     .show_all = shell_show_all,
     .activate_window = shell_activate_window,
     .force_quit = shell_force_quit,
+    .watch = shell_watch,
+    .take_switching = shell_take_switching,
+    .take_key_equivalents = shell_take_key_equivalents,
 };
 
 static void shell_resource_destroyed(struct wl_resource *resource) {
     /* Safe after tw_privileged_destroy too: it re-initialises every link. */
     wl_list_remove(wl_resource_get_link(resource));
+    free(wl_resource_get_user_data(resource));
 }
 
 static void shell_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
@@ -254,8 +287,14 @@ static void shell_bind(struct wl_client *client, void *data, uint32_t version, u
         return;
     }
     struct wl_resource *r = wl_resource_create(client, &otorongo_shell_v1_interface, (int)version, id);
-    if (!r) { wl_client_post_no_memory(client); return; }
-    wl_resource_set_implementation(r, &shell_impl, p, shell_resource_destroyed);
+    struct shell_binding *b = r ? calloc(1, sizeof *b) : NULL;
+    if (!b) {
+        if (r) wl_resource_destroy(r);
+        wl_client_post_no_memory(client);
+        return;
+    }
+    b->p = p;
+    wl_resource_set_implementation(r, &shell_impl, b, shell_resource_destroyed);
     wl_list_insert(&p->shells, wl_resource_get_link(r));
     if (p->hooks.bound) p->hooks.bound(p->hooks.ctx, r);
 }
@@ -283,14 +322,65 @@ void tw_shell_send_window(struct wl_resource *shell, uint32_t app, uint32_t wind
 
 void tw_shell_send_done(struct wl_resource *shell) { otorongo_shell_v1_send_done(shell); }
 
-void tw_shell_send_switch_all(struct tw_privileged *p, bool forward) {
+int tw_shell_send_switch(struct tw_privileged *p, bool forward) {
+    if (!p) return 0;
+    int n = 0;
     struct wl_resource *r;
-    wl_resource_for_each(r, &p->shells) otorongo_shell_v1_send_switch_applications(r, forward ? 1 : 0);
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (!b->switching) continue;
+        otorongo_shell_v1_send_switch_applications(r, forward ? 1 : 0);
+        n++;
+    }
+    return n;
+}
+
+int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers) {
+    if (!p) return 0;
+    int n = 0;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (!b->keys) continue;
+        otorongo_shell_v1_send_key_equivalent(r, keysym, modifiers);
+        n++;
+    }
+    return n;
+}
+
+void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled) {
+    if (!p) return;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (b->switching) otorongo_shell_v1_send_switch_ended(r, cancelled ? 1 : 0);
+    }
 }
 
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app) {
     struct wl_resource *r;
     wl_resource_for_each(r, &p->shells) otorongo_shell_v1_send_force_quit_requested(r, app);
+}
+
+void tw_shell_send_changed(struct wl_resource *shell) { otorongo_shell_v1_send_changed(shell); }
+
+int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struct wl_resource *shell), void *ctx) {
+    if (!p) return 0;
+    int n = 0;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (!b->watching) continue;
+        n++;
+        if (each) each(ctx, r);
+    }
+    return n;
+}
+
+pid_t tw_client_process(struct wl_client *client) {
+    pid_t pid = 0;
+    if (client) wl_client_get_credentials(client, &pid, NULL, NULL);
+    return pid;
 }
 
 int tw_shell_count(struct tw_privileged *p) { return p ? wl_list_length(&p->shells) : 0; }
@@ -305,7 +395,7 @@ struct tw_privileged *tw_privileged_create(struct wl_display *display, const str
     p->fd = -1;
     wl_list_init(&p->shells);
     wl_list_init(&p->clients);
-    p->shell_global = wl_global_create(display, &otorongo_shell_v1_interface, 1, p, shell_bind);
+    p->shell_global = wl_global_create(display, &otorongo_shell_v1_interface, 2, p, shell_bind);
     if (!p->shell_global) { free(p); return NULL; }
     wl_display_set_global_filter(display, global_filter, p);
     return p;
@@ -322,7 +412,8 @@ void tw_privileged_destroy(struct tw_privileged *p) {
     struct wl_resource *r, *rt;
     wl_resource_for_each_safe(r, rt, &p->shells) {
         wl_list_init(wl_resource_get_link(r));
-        wl_resource_set_user_data(r, NULL);
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        b->p = NULL;            /* still freed with its resource */
     }
     struct privileged_client *c, *ct;
     wl_list_for_each_safe(c, ct, &p->clients, link) wl_list_init(&c->link);

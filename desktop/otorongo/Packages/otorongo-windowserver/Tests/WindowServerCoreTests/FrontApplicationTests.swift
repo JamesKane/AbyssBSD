@@ -53,6 +53,122 @@ extension Wlroots {
         #expect(d.h.spin { d.told.app == d.backTop.app })
     }
 
+    /// Each application is told whether it is the one in front
+    /// (otorongo-application-v1 version 2), also with no window.
+    @Test func anApplicationHearsWhetherItIsInFront() throws {
+        let d = try Desk(menus: true)
+        #expect(tc_application_bind(d.back) && tc_application_bind(d.front))
+        #expect(d.h.spin { tc_application_active(d.front) == 1 && tc_application_active(d.back) == 0 })
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        #expect(tc_application_active(d.front) == 1, "no window, still in front")
+        d.h.compositor.activate(app: d.backTop.app)
+        #expect(d.h.spin { tc_application_active(d.front) == 0 && tc_application_active(d.back) == 1 })
+        d.h.compositor.setHidden(app: d.backTop.app, true)
+        #expect(d.h.spin { tc_application_active(d.back) == 0 })
+    }
+
+    /// Hide Others and Show All reach other applications, so only the one in
+    /// front is heard.
+    @Test func onlyTheApplicationInFrontMayHideTheOthersOrShowThem() throws {
+        let d = try Desk(menus: false)
+        #expect(tc_application_bind(d.back) && tc_application_bind(d.front))
+        d.h.spin(frames: 4)
+        tc_application_hide_others(d.back)
+        d.h.spin(frames: 4)
+        #expect(!d.frontTop.hidden && !d.backTop.hidden)
+        tc_application_hide_others(d.front)
+        #expect(d.h.spin { d.backTop.hidden })
+        #expect(!d.frontTop.hidden)
+        tc_application_unhide_all(d.back)
+        d.h.spin(frames: 4)
+        #expect(d.backTop.hidden)
+        tc_application_unhide_all(d.front)
+        #expect(d.h.spin { !d.backTop.hidden })
+    }
+
+    /// A click on the Dock tile of an application with no window brings it
+    /// to the front (PHASE4 S3.6).
+    @Test func anApplicationWithNoWindowCanBeActivatedByTheShell() throws {
+        let d = try Desk(menus: true)
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        d.h.compositor.activate(app: d.backTop.app)
+        #expect(d.h.spin { d.told.app == d.backTop.app })
+        tc_shell_activate_app(d.shell, d.frontTop.app)
+        #expect(d.h.spin { d.told == (d.frontTop.app, "menus.front.1") })
+        #expect(d.h.seat.focused == nil && !tc_keyboard_focus_is(d.back, d.backWindow))
+        // One that can't be in front with no window stays where it was.
+        tc_shell_activate_app(d.shell, 9999)
+        d.h.spin(frames: 4)
+        #expect(d.told.app == d.frontTop.app)
+    }
+
+    /// An application that never maps a window (the Finder with its desktop
+    /// alone, or one without documents) registers its menus, is listed, and
+    /// can be put in front (PHASE4 S3.0).
+    @Test func anApplicationWithNoWindowIsAnApplication() throws {
+        let d = try Desk(menus: false)
+        tc_shell_watch(d.shell)
+        #expect(d.h.spin { tc_shell_changes(d.shell) > 0 && tc_shell_pushed_applications(d.shell) == 2 })
+        let bare = try d.h.connect()
+        #expect(tc_application_bind(bare))
+        tc_application_set_menu_address(bare, "menus.bare.1")
+        #expect(d.h.spin { tc_shell_pushed_applications(d.shell) == 3 })
+        #expect(tc_shell_pushed_windows(d.shell) == 2)
+        let app = tc_shell_last_application(d.shell)
+        // Asking from behind changes nothing; the shell's word does.
+        tc_application_activate(bare)
+        d.h.spin(frames: 4)
+        #expect(d.told.app == d.frontTop.app && tc_application_active(bare) == 0)
+        tc_shell_activate_app(d.shell, app)
+        #expect(d.h.spin { d.told == (app, "menus.bare.1") && tc_application_active(bare) == 1 })
+        #expect(d.h.seat.focused == nil)
+        d.h.disconnect(bare)
+        #expect(d.h.spin { tc_shell_pushed_applications(d.shell) == 2 && d.told.app != app })
+    }
+
+    /// With nothing in front, an application may put itself there.
+    @Test func withNothingInFrontAnApplicationWithNoWindowMayComeForward() throws {
+        let h = try Harness(privileged: true)
+        let shell = try h.connectPrivileged()
+        #expect(tc_shell_bind(shell, tc_global_name(shell, "otorongo_shell_v1")))
+        let bare = try h.connect()
+        #expect(tc_application_bind(bare))
+        // Without menus it has nothing to be in front with.
+        tc_application_activate(bare)
+        h.spin(frames: 4)
+        #expect(h.compositor.frontApplication == 0)
+        tc_application_set_menu_address(bare, "menus.bare.2")
+        tc_application_activate(bare)
+        #expect(h.spin { tc_application_active(bare) == 1 && String(cString: tc_shell_focused_address(shell)) == "menus.bare.2" })
+    }
+
+    /// With the front application windowless no client has the keyboard: its
+    /// ⌘ keys go to the shell that takes them, and to nobody otherwise.
+    @Test func aWindowlessApplicationsCommandKeysGoToTheShell() throws {
+        let d = try Desk(menus: true)
+        tc_shell_take_key_equivalents(d.shell)
+        d.h.spin(frames: 2)
+        // ⌘N with a window: the window's.
+        d.h.key(125, true); d.h.tap(49); d.h.key(125, false)
+        d.h.spin(frames: 4)
+        #expect(tc_shell_key_equivalents(d.shell) == 0)
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        d.h.key(125, true); d.h.tap(49); d.h.key(125, false)
+        #expect(d.h.spin { tc_shell_key_equivalents(d.shell) == 1 })
+        #expect(tc_shell_key_sym(d.shell) == 0x6E && tc_shell_key_modifiers(d.shell) == 8)
+        d.h.key(42, true); d.h.key(125, true); d.h.tap(49); d.h.key(125, false); d.h.key(42, false)
+        #expect(d.h.spin { tc_shell_key_equivalents(d.shell) == 2 })
+        #expect(tc_shell_key_sym(d.shell) == 0x4E && tc_shell_key_modifiers(d.shell) == 9)
+        // A key without ⌘, and ⌘ alone, are nobody's.
+        d.h.tap(49)
+        d.h.key(125, true); d.h.key(125, false)
+        d.h.spin(frames: 4)
+        #expect(tc_shell_key_equivalents(d.shell) == 2)
+    }
+
     @Test func withoutMenusTheNextWindowComesForward() throws {
         let d = try Desk(menus: false)
         tc_window_destroy(d.frontWindow)

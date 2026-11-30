@@ -158,11 +158,43 @@ extension Wlroots {
         #expect(h.spin { !ta.hidden && h.seat.focused === ta }, "activating shows a hidden application")
     }
 
+    /// ⌘-Tab goes to the shell that took switching, which hears when ⌘ is
+    /// let go, or that Esc called it off; with none taking it the
+    /// WindowServer cycles.
+    @Test func switchingBelongsToTheShellThatTakesIt() throws {
+        let (h, shell, a, b) = try setUp()
+        let (_, ta) = try h.window(a, app: "org.otorongo.a")
+        let (_, tb) = try h.window(b, app: "org.otorongo.b")
+        #expect(h.compositor.frontApplication == tb.app)
+        h.key(125, true); h.tap(15); h.key(125, false)
+        #expect(h.spin { h.compositor.frontApplication == ta.app }, "nobody took it")
+        #expect(tc_shell_switches(shell) == 0)
+
+        tc_shell_take_switching(shell)
+        h.spin(frames: 2)
+        h.key(125, true); h.tap(15); h.tap(15)
+        #expect(h.spin { tc_shell_switches(shell) == 2 })
+        #expect(tc_shell_switch_ends(shell) == 0 && h.compositor.frontApplication == ta.app)
+        h.key(125, false)
+        #expect(h.spin { tc_shell_switch_ends(shell) == 1 && tc_shell_switch_cancelled(shell) == 0 })
+
+        h.key(125, true); h.tap(15); h.tap(1); h.key(125, false)
+        #expect(h.spin { tc_shell_switch_ends(shell) == 2 && tc_shell_switch_cancelled(shell) == 1 })
+        h.spin(frames: 4)
+        #expect(tc_shell_switch_ends(shell) == 2, "once for each")
+        // ⌘ let go with no switching under way says nothing.
+        h.key(125, true); h.key(125, false)
+        h.spin(frames: 4)
+        #expect(tc_shell_switch_ends(shell) == 2)
+        _ = tb
+    }
+
     @Test func theWindowServersKeysGoToTheShell() throws {
         let (h, shell, a, b) = try setUp()
         let (_, ta) = try h.window(a, app: "org.otorongo.a")
         _ = try h.window(b, app: "org.otorongo.b")
         h.compositor.activate(app: ta.app)
+        tc_shell_take_switching(shell)
         h.spin(frames: 2)
         h.key(56, true); h.key(125, true)   // ⌥ ⌘
         h.tap(1)                            // Esc: Force Quit
@@ -181,6 +213,28 @@ extension Wlroots {
         h.spin(frames: 4)
         // The test client is this process, which is the WindowServer's own.
         #expect(h.compositor.forceQuits == 0)
+    }
+
+    /// An application behind can't put itself in front by asking; the one in
+    /// front can let another come (PHASE4 S3.0).
+    @Test func onlyTheApplicationInFrontCanHandOverTheFront() throws {
+        let h = try Harness()
+        let back = try h.connect(), front = try h.connect()
+        let (bw, tb) = try h.window(back, app: "org.otorongo.back")
+        let (fw, tf) = try h.window(front, app: "org.otorongo.front")
+        #expect(h.compositor.frontApplication == tf.app)
+        // Its own token, with no input behind it.
+        #expect(tc_request_token(bw, "org.otorongo.back"))
+        #expect(h.spin { tc_token(back) != nil })
+        #expect(tc_activate(bw, try #require(tc_token(back))))
+        #expect(h.spin { h.compositor.activationsRefused == 1 })
+        #expect(h.seat.focused === tf && h.compositor.frontApplication == tf.app)
+        // The front one's token, handed to the other.
+        #expect(tc_request_token(fw, "org.otorongo.back"))
+        #expect(h.spin { tc_token(front) != nil })
+        #expect(tc_activate(bw, try #require(tc_token(front))))
+        #expect(h.spin { h.seat.focused === tb })
+        #expect(h.compositor.activationsRefused == 1)
     }
 
     @Test func aWindowActivatedWithAnotherApplicationsTokenJoinsIt() throws {
@@ -217,6 +271,34 @@ extension Wlroots {
         tc_window_destroy(bar)
         #expect(h.spin { h.compositor.layers.isEmpty })
         #expect(h.compositor.usableArea.y == Compositor.menuBarHeight)
+    }
+
+    /// A layer surface taller than what it takes the pointer in (the Dock
+    /// above its shelf) lets the rest through to the window below.
+    @Test func aClickOutsideALayersInputRegionReachesTheWindowUnderIt() throws {
+        let h = try Harness(privileged: true)
+        let shell = try h.connectPrivileged()
+        let c = try h.connect()
+        let (_, t) = try h.window(c)
+        _ = h.keyboard
+        // 120 high at the bottom (y 648 to 768); only its lower 60 take input.
+        let dock = try #require(tc_layer_create(shell, 2, 2 | 4 | 8, 0, 120, 0, 0, blue))
+        #expect(h.spin { h.compositor.layers.first?.mapped == true })
+        tc_window_set_input_region(dock, 0, 60, 1024, 60)
+        h.spin(frames: 4)
+        // A window under all of it.
+        t.x = 100; t.y = 600
+        h.compositor.relayout(t)
+        h.spin(frames: 4)
+        let before = tc_buttons(c)
+        h.move(to: Double(t.x) + 20, 680)
+        h.click()
+        #expect(h.spin { tc_buttons(c) > before }, "above the region: the window's")
+        let (windows, dockButtons) = (tc_buttons(c), tc_buttons(shell))
+        h.move(to: Double(t.x) + 20, 740)
+        h.click()
+        #expect(h.spin { tc_buttons(shell) > dockButtons })
+        #expect(tc_buttons(c) == windows)
     }
 
     @Test func aClickGivesAnOnDemandLayerTheKeyboard() throws {

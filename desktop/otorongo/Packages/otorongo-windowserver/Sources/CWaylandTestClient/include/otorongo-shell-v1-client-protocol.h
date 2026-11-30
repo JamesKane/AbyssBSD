@@ -134,7 +134,8 @@ struct otorongo_shell_v1_listener {
 	 * the person pressed ⌘-Tab
 	 *
 	 * The application switcher is the shell's to draw. `forward` is
-	 * 1 for ⌘-Tab, 0 for ⌘-⇧-Tab.
+	 * 1 for ⌘-Tab, 0 for ⌘-⇧-Tab. Since version 2 it is sent
+	 * only to a binding that sent `take_switching`.
 	 */
 	void (*switch_applications)(void *data,
 				    struct otorongo_shell_v1 *otorongo_shell_v1,
@@ -148,6 +149,38 @@ struct otorongo_shell_v1_listener {
 	void (*force_quit_requested)(void *data,
 				     struct otorongo_shell_v1 *otorongo_shell_v1,
 				     uint32_t app);
+	/**
+	 * the end of a pushed listing (see watch)
+	 *
+	 * 
+	 * @since 2
+	 */
+	void (*changed)(void *data,
+			struct otorongo_shell_v1 *otorongo_shell_v1);
+	/**
+	 * the switching begun by switch_applications is over
+	 *
+	 * Sent once after one or more `switch_applications`: with
+	 * `cancelled` 0 when ⌘ is let go (activate what is chosen), 1
+	 * when Esc was pressed or the session locked (leave things as they
+	 * are).
+	 * @since 2
+	 */
+	void (*switch_ended)(void *data,
+			     struct otorongo_shell_v1 *otorongo_shell_v1,
+			     uint32_t cancelled);
+	/**
+	 * a ⌘ key for the application in front, which has no window
+	 *
+	 * `keysym` is the key's xkb keysym as typed (so ⇧ gives the
+	 * shifted one). `modifiers` is a set of 1 Shift, 2 Control, 4
+	 * Option, 8 Command.
+	 * @since 2
+	 */
+	void (*key_equivalent)(void *data,
+			       struct otorongo_shell_v1 *otorongo_shell_v1,
+			       uint32_t keysym,
+			       uint32_t modifiers);
 };
 
 /**
@@ -169,6 +202,9 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_SHOW_ALL 5
 #define OTORONGO_SHELL_V1_ACTIVATE_WINDOW 6
 #define OTORONGO_SHELL_V1_FORCE_QUIT 7
+#define OTORONGO_SHELL_V1_WATCH 8
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING 9
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS 10
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -194,6 +230,18 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -227,6 +275,18 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_FORCE_QUIT_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -339,6 +399,60 @@ otorongo_shell_v1_force_quit(struct otorongo_shell_v1 *otorongo_shell_v1, uint32
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_FORCE_QUIT, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0, app);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * From now on the whole listing is sent unasked: at once, then after
+ * every change to the applications or their windows (one opens, closes,
+ * is retitled, minimised or restored; an application is hidden, shown,
+ * joined or gone). Each is `application` events, each followed by its
+ * `window` events, then `changed`. Changes that come together may be
+ * sent as one.
+ *
+ * Unlike an answer to `list`, it includes an application with no
+ * window on screen that has menus (one that stays in front without
+ * any): such an application has no `window` events. The shell's own
+ * processes (those on the privileged socket) are left out.
+ *
+ * The order is front to back as it was when sent. A change of order
+ * alone isn't sent: `focused` tells of the front.
+ */
+static inline void
+otorongo_shell_v1_watch(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_WATCH, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * From now on `switch_applications` is sent to the bindings that asked
+ * for this, and each is told how it ends (`switch_ended`). With none,
+ * the WindowServer cycles the applications itself.
+ */
+static inline void
+otorongo_shell_v1_take_switching(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_TAKE_SWITCHING, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * An application may be in front with no window, and then no client has
+ * the keyboard. ⌘ keys pressed then are sent to the bindings that asked
+ * (`key_equivalent`): the menu bar, which has the application's menus
+ * and their keys.
+ */
+static inline void
+otorongo_shell_v1_take_key_equivalents(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
 }
 
 #ifdef  __cplusplus

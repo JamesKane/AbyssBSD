@@ -7,6 +7,7 @@
 // and marks are what the application last said.
 
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import OtoIPC
 
 @MainActor
@@ -79,8 +80,24 @@ enum MenuMirror {
         let (key, modifiers) = keyEquivalent(command.key)
         if item.keyEquivalent != key { item.keyEquivalent = key }
         if item.keyEquivalentModifierMask != modifiers { item.keyEquivalentModifierMask = modifiers }
+        item.image = command.image.flatMap(picture)
         item.state = controlState(command.state)
         item.isEnabled = enablement?.isEnabled ?? true
+    }
+
+    /// A picture as the application sent it: premultiplied BGRA, already
+    /// checked for size by MenuWire.
+    private static func picture(_ sent: MenuExtraImage) -> NSImage? {
+        guard sent.pixels.count == sent.width * sent.height * 4, sent.scale > 0,
+              let c = CGContext(data: nil, width: sent.width, height: sent.height, bitsPerComponent: 8,
+                                bytesPerRow: sent.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+              let data = c.data else { return nil }
+        sent.pixels.withUnsafeBytes { data.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        guard let image = c.makeImage() else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: CGFloat(sent.width) / CGFloat(sent.scale),
+                                                    height: CGFloat(sent.height) / CGFloat(sent.scale)))
     }
 
     private static func controlState(_ s: Command.State) -> NSControlStateValue {

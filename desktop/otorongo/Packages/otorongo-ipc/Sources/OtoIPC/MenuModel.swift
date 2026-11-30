@@ -126,10 +126,13 @@ public struct Command: Equatable, Sendable {
     public let writes: Bool
     /// The mark the item shows now.
     public let state: State
+    /// The item's picture, no larger than `MenuWire.maxImagePoints`.
+    public var image: MenuExtraImage?
 
     public init(_ verb: String, _ title: String, key: KeyEquivalent? = nil,
                 alternateKeys: [KeyEquivalent] = [], arguments: [Argument] = [],
-                summary: String, writes: Bool = false, state: State = .off) {
+                summary: String, writes: Bool = false, state: State = .off, image: MenuExtraImage? = nil) {
+        self.image = image
         self.verb = verb; self.title = title; self.key = key
         self.alternateKeys = alternateKeys; self.arguments = arguments
         self.summary = summary

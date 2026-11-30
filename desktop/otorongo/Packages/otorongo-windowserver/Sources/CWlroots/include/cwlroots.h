@@ -174,6 +174,9 @@ struct tw_shell_hooks {
     void (*show_all)(void *ctx);
     void (*activate_window)(void *ctx, uint32_t window);
     void (*force_quit)(void *ctx, uint32_t app);
+    /* A shell asked for the listing to be pushed: send it one now, ended
+     * with tw_shell_send_changed. */
+    void (*watch)(void *ctx, struct wl_resource *shell);
 };
 
 /* Creates otorongo_shell_v1's global and installs the global filter. */
@@ -197,7 +200,17 @@ void tw_shell_send_application(struct wl_resource *shell, uint32_t app, const ch
 void tw_shell_send_window(struct wl_resource *shell, uint32_t app, uint32_t window, const char *title,
                           bool minimized);
 void tw_shell_send_done(struct wl_resource *shell);
-void tw_shell_send_switch_all(struct tw_privileged *p, bool forward);
+void tw_shell_send_changed(struct wl_resource *shell);
+/* Call `each` (when not NULL) for every shell that asked to `watch`: how
+ * many there are. */
+int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struct wl_resource *shell), void *ctx);
+/* The process at the other end of `client`, 0 if not known. */
+pid_t tw_client_process(struct wl_client *client);
+/* switch_applications, to the shells that took switching: how many. */
+int tw_shell_send_switch(struct tw_privileged *p, bool forward);
+/* key_equivalent, to the shells that take them: how many. */
+int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers);
+void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled);
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
 int tw_shell_count(struct tw_privileged *p);
 
@@ -223,15 +236,25 @@ int tw_menu_record_count(struct tw_menus *m);
  * tw_applications_send_hidden, which tells every object `client` holds.
  */
 struct tw_applications;
+/* Whether `address` is a service name, as a menu address must be. */
+bool tw_menu_address_valid(const char *address);
+
 struct tw_application_hooks {
     void *ctx;
     bool (*is_hidden)(void *ctx, struct wl_client *client);
     void (*hide)(void *ctx, struct wl_client *client);
     void (*unhide)(void *ctx, struct wl_client *client, bool activate);
+    /* Whether `client`'s application is the one in front. */
+    bool (*is_active)(void *ctx, struct wl_client *client);
+    void (*hide_others)(void *ctx, struct wl_client *client);
+    void (*unhide_all)(void *ctx, struct wl_client *client);
+    void (*set_menu_address)(void *ctx, struct wl_client *client, const char *address);
+    void (*activate)(void *ctx, struct wl_client *client);
 };
 struct tw_applications *tw_applications_create(struct wl_display *display,
                                                const struct tw_application_hooks *hooks);
 void tw_applications_destroy(struct tw_applications *a);
+void tw_applications_send_active(struct tw_applications *a, struct wl_client *client, bool active);
 void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
 
 void tw_log_silence(void);

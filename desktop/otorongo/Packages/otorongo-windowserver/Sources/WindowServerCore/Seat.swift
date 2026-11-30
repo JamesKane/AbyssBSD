@@ -39,7 +39,20 @@ package final class Seat {
     package var onForceQuit: ((OpaquePointer?) -> Void)?
     /// ⌘-Tab (forward) and ⌘-⇧-Tab: the application switcher. Nil cycles
     /// applications here.
-    package var onApplicationSwitch: ((Bool) -> Void)?
+    /// True when somebody else draws the switcher, and is to hear how the
+    /// switching ends.
+    package var onApplicationSwitch: ((Bool) -> Bool)?
+    package var onSwitchEnded: ((_ cancelled: Bool) -> Void)?
+    /// A ⌘ key with no window and no menu to have it: true when taken.
+    package var onWindowlessKey: ((_ keysym: UInt32, _ modifiers: UInt32) -> Bool)?
+    /// A shell is switching applications: until ⌘ is let go.
+    private var isSwitching = false
+
+    private func endSwitching(cancelled: Bool) {
+        guard isSwitching else { return }
+        isSwitching = false
+        onSwitchEnded?(cancelled)
+    }
 
     // MARK: State
 
@@ -302,6 +315,7 @@ package final class Seat {
             guard let ctx, let data else { return }
             let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             let kbd = data.assumingMemoryBound(to: wlr_keyboard.self)
+            if wlr_keyboard_get_modifiers(kbd) & Seat.modLogo == 0 { s.endSwitching(cancelled: false) }
             wlr_seat_keyboard_notify_modifiers(s.seat, &kbd.pointee.modifiers)
         }, me))
         group.append(tw_listen(&keyboard.pointee.base.events.destroy, { ctx, data in
@@ -462,11 +476,30 @@ package final class Seat {
                 if let onForceQuit { onForceQuit(app) } else { ServerLog.say("Force Quit asked for; no shell to ask yet") }
                 return consume(code)
             }
+            // Esc calls a switching off.
+            if sym == Self.symEscape, isSwitching {
+                endSwitching(cancelled: true)
+                return consume(code)
+            }
             // ⌘-Tab and ⌘-⇧-Tab: the application switcher.
             if sym == Self.symTab || sym == Self.symLeftTab, mods & Self.modLogo != 0, mods & (Self.modAlt | Self.modCtrl) == 0 {
                 let forward = mods & Self.modShift == 0 && sym == Self.symTab
-                if let onApplicationSwitch { onApplicationSwitch(forward) } else { compositor.cycleApplications(forward: forward) }
+                if let onApplicationSwitch {
+                    if onApplicationSwitch(forward) { isSwitching = true }
+                } else {
+                    compositor.cycleApplications(forward: forward)
+                }
                 return consume(code)
+            }
+            // The front application has no window: its ⌘ keys go to the
+            // shell that takes them. (0xffe1…0xffee are the modifiers.)
+            if mods & Self.modLogo != 0, !(0xffe1...0xffee).contains(sym), focused == nil, keyboardLayer == nil,
+               !compositor.locked {
+                var said: UInt32 = 8
+                if mods & Self.modShift != 0 { said |= 1 }
+                if mods & Self.modCtrl != 0 { said |= 2 }
+                if mods & Self.modAlt != 0 { said |= 4 }
+                if onWindowlessKey?(sym, said) == true { return consume(code) }
             }
         }
         return false
@@ -870,6 +903,7 @@ package final class Seat {
 
     /// Locked: nobody behind the lock keeps the pointer or the keys.
     func sessionLocked() {
+        endSwitching(cancelled: true)
         pressedLight = nil
         hoveredFrame = nil
         held = nil
@@ -955,9 +989,16 @@ package final class Seat {
         }
     }
 
+    /// The shell asked for an application that has no window on screen.
+    func bringForwardWithNoWindow(app: UInt32) {
+        guard !compositor.locked else { return }
+        compositor.behindShell = 0
+        leaveInFront(app: app, from: focused)
+    }
+
     /// `app` is in front with no window active; `t` was.
-    private func leaveInFront(app: UInt32, from t: Toplevel) {
-        if focused === t {
+    private func leaveInFront(app: UInt32, from t: Toplevel?) {
+        if let t, focused === t {
             _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
             compositor.refreshArt(t)
         }

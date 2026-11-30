@@ -36,7 +36,7 @@ ends in something a person can run and has its own exit.
 | **S3. Dock and launching** | `.desktop` → `.app`, `lsd`, `open`, shell protocol v2, Dock, ⌘-Tab, Force Quit | **Launch from the Dock**, native and GTK apps | L |
 | **S4. Pasteboard and services** | `NSPasteboard`, `pbs`, `notifyd`, on-demand start | **Copy and paste between a native and a GTK app** | L |
 | **S5. Finder** | The AppKit classes in P4.0b; desktop; browser windows in icon then list view | **Browse in Finder** | XL |
-| **S6. Foreign menus** | `dbus-bridge` (GTK menus), the in-window menu strip | **GTK menus in the bar** (gated on P4.0a) | M–L |
+| **S6. Foreign menus** | `dbus-bridge` (GTK menus), the in-window menu strip | **GTK menus in the bar** (P4.0a, decided) | M–L |
 
 S1 comes first, then S2, then S3. S4 can run beside S2 and S3 once S1 is in.
 S5 needs S3 (`lsd`, workspace) and S4 (file pasteboard types). S6 needs S2;
@@ -54,7 +54,7 @@ below, and all the defaults in §3.2. In short:
 
 | | Outcome |
 |---|---|
-| P4.0a | **Deferred to the start of S6.** Nobody reads the XML meanwhile. If it is still unresolved then, (c): no foreign global menus, and the exit loses "with GTK menus in the bar" |
+| P4.0a | **Decided 2026-11-30:** a protocol is an interface. GTK menus stay in the exit; Otorongo writes its own BSD-2-Clause `gtk_shell1` description from the interface's facts ([ADR-0002](adr/0002-licence.md), amendments) |
 | P4.0b | (a): the AppKit classes are pulled forward |
 | P4.0c | (a): `pbs` is an `ext-data-control` client |
 | P4.0d | (a): extras send image, title and menu; the bar draws them |
@@ -65,7 +65,8 @@ The options as put to the owner:
 
 ### 3.1 Structural
 
-**P4.0a: GTK menus and the licence rule.** The roadmap exit needs GTK menus in
+**P4.0a: GTK menus and the licence rule** (as it was asked; the table above
+has the decision). The roadmap exit needs GTK menus in
 the bar. GTK hands over its menu addresses only through `gtk_shell1`, whose
 XML is LGPL-2.1-or-later ([PHASE2 §3](PHASE2.md)) **[V]**, and `app_id`
 cannot stand in for it ([FOREIGN-APPS §2](design/FOREIGN-APPS.md)). wlroots
@@ -269,8 +270,9 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
   writing it. API versions aren't limited; the Jaguar line is visual
   ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
   new class here has been checked yet.**
-- **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated
-  from them, including ADE's, unless P4.0a changes that.
+- GTK's `gtk-shell` XML only for the interface's facts, into our own file, as
+  ADR-0002's amendments say (S6). **Never** the KDE app-menu XML or bindings generated
+  from it, including ADE's.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
 - Tests stay under a second. The slowest was 0.94 s in the jail at the end of
   Phase 3, so new integration tests need care.
@@ -785,7 +787,300 @@ app's menus in the bar, a menu opens and its command acts, the clock shows,
 and the C6 gate passes; the bar and an open menu pass their reference checks,
 and the Apple menu has its §5 record.
 
-## 12. Exit checklist
+## 12. Stages S3–S6: work items
 
-Written when the phase ends. Stage exits are in §2; the phase exit is §1,
-amended only if P4.0a (c) is chosen.
+**The owner accepted the choices marked Proposed, 2026-11-30** ("This is
+fine. Can be reworked later if need be"): those of §11 and of this section so
+far, among them who may come to the front, pushed whole listings and a
+bundle's executable in `Contents/FreeBSD`. Choices made after that date are
+Proposed again.
+
+Written 2026-11-30, after S2. Sizes and orders are the lead's and may change
+as a stage starts; choices marked **Proposed** are reported at its exit.
+Every item with new public AppKit API checks each declaration on Apple's
+pages, and each stage's new API is reviewed (Fable) before it merges.
+
+**Proving the phase's exit** (§1). GTK programs found, 2026-11-30: the jail
+has `geany`, `gtk3-demo`, `gtk3-widget-factory`, `gtk4-demo` and `foot`;
+the Linux box has `zenity`, Firefox, `foot` and `wl-copy`. No packages are
+added.
+
+| Exit clause | Proof |
+|---|---|
+| Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
+| Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
+| Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
+| GTK menus in the bar | S6: smoke with `geany`, its menus shown and used from the bar |
+
+### S3. Dock and launching
+
+| # | Item | Done when |
+|---|---|---|
+| S3.0 | **Cocoa groundwork** (the review's remaining "must change now"): an application service that doesn't need a main menu; `active` and `activate` in `otorongo-application-v1` with AppKit's activation API; raising a window already on screen; `NSApplicationDelegate.main()`; MenuWire's item image and about-to-open (`NSMenu.delegate`); the extras wire's click, about-to-open and length. Also: closed windows kept for ever, `NSPanel`'s release default, panels counted in quit-after-last-window | Tests |
+| S3.1 | **Bundles:** an `.app` reader (`Info.plist`), `NSBundle` use, icons (D11) | Tests on fixtures |
+| S3.2 | **`.desktop` → `.app`:** salvage `appbundles`/`appgen`'s rules, parser on bytes; `Exec` quoting and field codes per the freedesktop spec, spawned as an argv, never a shell | Tests with hostile entries |
+| S3.3 | **`lsd`** (D7): indexes bundles, launches detached, no privileged display or grant inherited; serves the running applications to anyone; `open` | A test checks the child's environment and descriptors on both hosts |
+| S3.4 | **Shell protocol v2** (D6): pushed application and window changes | Tests |
+| S3.5 | **`NSWorkspace` and `NSRunningApplication`** (Apple's declarations) over `lsd` | Tests |
+| S3.6 | **Dock:** TOP layer surface (D3) with an input region and resizing; running triangles, separator, minimised windows (D5), click to launch or activate, click-and-hold menu, magnification, `applicationDockMenu` | Reference checks (`applicationmanager-*`, `empty`, `full`); §5 for what has none |
+| S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
+| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
+
+**S3.0, begun (2026-11-30),** on `phase4/s3-launching`; both hosts' tests
+pass (637 in the jail) and the smoke run in the jail.
+
+- **Done,** from Apple's pages: a panel is kept when closed; the last window's
+  closing asks about quitting whatever panels are open; `makeKeyAndOrderFront`
+  brings forward a window already on screen (xdg-activation). An activation
+  token naming serial 0 was refused, so none is named before any input.
+- **Who may come forward** (**Proposed**). The WindowServer granted every
+  activation request, so an application behind could take the front. Now it
+  must be the target's application or nothing in front, a token from the
+  application in front or a shell process, or one naming an input event the
+  asker was sent. Open: that event need not be recent, and
+  `otorongo-application-v1`'s `unhide(activate)` still brings its sender
+  forward. A second start of a running GTK app can't raise it: `lsd` gives no
+  token.
+- `orderFront` alone doesn't raise (Wayland can only activate).
+- **Being active:** `otorongo-application-v1` version 2 adds `active`, which a
+  front application with no window gets too. AppKit has `isActive`,
+  `activate()`, `activate(ignoringOtherApps:)` (which can't force it) and the
+  four will/did notifications and delegate methods. On another compositor the
+  app is active while one of its windows is. No `deactivate()`: nothing can
+  give the front away. Both hosts pass: 673 tests and the smoke run. In one
+  jail run `theLightsHoverAndPress` took 1.03 s, with the build host loaded;
+  three more runs took 0.24–0.27 s.
+- **`NSApplicationDelegate.main()` can't be written natively:** Swift creates
+  an `NSObject` subclass from its type only through a `required` initializer,
+  and requiring one would break Mac source. It would need the `@Responder`
+  macro to write it. **Not done.**
+- **Hide Others and Show All** from an application
+  (`hideOtherApplications(_:)`, `unhideAllApplications(_:)`), heard only from
+  the application in front. 676 tests pass on both hosts, with the smoke run.
+- **Kept closed windows** are listed only while something else holds them.
+  That showed a leak: `NSResponder.nextResponder` held its target, so a window
+  and its content view, and each view and its superview, kept each other for
+  ever. It is `weak` now (`unowned(unsafe)` on the Mac).
+- **The application service** starts at the end of launching, with a main
+  menu or without one. So, as on the Mac, a launched AppKit application with
+  no window stays in front. MenuWire adds `quit` and `reopen`
+  (`applicationShouldHandleReopen(_:hasVisibleWindows:)`); nothing sends them
+  until the Dock does. Open-files and the Dock menu come with S3.6. 679 tests
+  pass on both hosts, with the smoke run.
+- **Menus filled as they open** (**Proposed**): `NSMenu.delegate`
+  (`menuNeedsUpdate`, `menuWillOpen`, `menuDidClose`), and MenuWire's
+  `opening` and `closed`, which the bar sends. The bar can't ask before a
+  submenu shows, so opening a top menu asks every submenu to update too;
+  submenus get no will-open or did-close from the bar. An open menu whose rows
+  change is shown anew rather than closed. 703 tests pass on both hosts.
+- **Menu item images** (**Proposed**): `NSMenuItem.image`, sent over
+  MenuWire fitted to 16 points at two pixels a point (a larger one is
+  refused), and drawn by AppKit's menus and so the bar's, with room made only
+  in menus that have one. A submenu's own item sends none. No reference shows
+  a menu with pictures, so their placing is unverified. 707 tests pass on both
+  hosts.
+- **Extras** (**Proposed**): an item may ask for a width, up to 256 points,
+  which its content is clipped to; one with no menu hears a click; one with a
+  menu hears that it is about to open. `NSStatusItem` itself isn't built.
+- **An application with no window** (**Proposed**) is one:
+  `otorongo-application-v1` version 2 gives a client its number as it binds,
+  and adds `set_menu_address` (so the Dock lists it and the shell can put it
+  in front) and `activate`, heard only when nothing is in front. An app the
+  Dock launches doesn't come in front of another by itself until it shows a
+  window. 714 tests pass on both hosts.
+- **Left of S3.0:** `NSApplicationDelegate.main()` (see above).
+
+**S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
+jail, and the smoke run on both.
+
+- **Desktop entries** (`LaunchServicesCore`): parsed as bytes from the
+  specification's pages; `Exec` becomes an argument vector, and nothing goes
+  through a shell. All 286 entries on the two hosts parse (a throwaway
+  check). Localized values aren't used.
+- **Bundles:** the executable is in `Contents/FreeBSD` (ADR-0006, amendment
+  2, accepted), because stock `Bundle.main` needs it there.
+- **`lsd`** (`com.otorongo.lsd`, an ordinary service) and **`open`**
+  (`.app`, `-a`, `-b`), over `LaunchWire` in `OtoIPC`. A launched application
+  has no descriptor above 2 and neither `WAYLAND_SOCKET` nor
+  `OTO_BOOTSTRAP_FD`; the test fails with the withholding removed. In the
+  smoke run `open` starts a native application and, in the jail, `geany`,
+  which becomes the bar's front application.
+- **`Spawn.detached`** now returns the pid, takes a directory and variables
+  to withhold, and reports a failed `exec`.
+- **A fork hang, fixed (2026-11-30).** In the jail a launch could hang: the
+  forked children waited for ever on the runtime linker's lock, binding a
+  libc function for the first time (FreeBSD's libc, libthr and libsys bind
+  lazily). Seen in the stage 5 branch's run, then reproduced on run 4 of a
+  loop of the services tests; with the fix, 30 runs of that loop passed (a
+  one-off check, not a test). Children now call only `_Fork` and `syscall(2)`,
+  which each parent binds first (`oto_spawn.c`). All three spawn paths had
+  it, so **local `main` has it too**, in the supervised and pseudo-terminal
+  children it already had. `_Fork`'s own way through libc isn't ours to
+  bind.
+- **Left:**
+  - `lsd` doesn't serve the running applications: it isn't a shell client, so
+    this follows S3.4.
+  - No `.app` folders are written for ports (the Finder will want them, S5).
+  - Foreign icons (D11) aren't looked up (the Dock, S3.6).
+  - `open file` with no application, and document types, wait for S5.
+  - A bundle gets its files as arguments; AppKit doesn't yet read them.
+  - The index is read again when a look-up fails, not watched.
+
+**S3.4, done (2026-11-30).** `otorongo-shell-v1` version 2 adds `watch`: the
+whole listing is pushed at once and after each change, ended by `changed`,
+with changes that come together sent as one. A pushed listing also names an
+application with no window that has menus; `list` is as in version 1.
+`ShellClient.watch` is the client's side. Version 1 binders are unaffected.
+Both hosts pass: 667 tests, and the smoke run.
+
+- **Proposed, with D6:** whole listings rather than per-change events, so a
+  client keeps no state to get out of step.
+- **Left out of a pushed listing:** the shell's own processes. A test showed
+  the menu bar's windows listed as an application. **The Finder** will need to
+  be listed even if it is a shell process (S5).
+- **To decide before S3.5:** who matches `lsd`'s launches to the
+  WindowServer's applications. `lsd` is an ordinary service and can't bind
+  the shell protocol; making it a shell service is one choice. A launcher
+  script that forks gives a process id other than the one `lsd` has.
+- **Before the Dock uses `lsd`:** it serves one client at a time, so a silent
+  one delays a launch by its 2 s timeout.
+- **Not sent:** a change of stacking order alone (`focused` tells of the
+  front).
+- The Dock (S3.6) is the first reader. The protocol still has no icon,
+  bundle path, polite quit, attention state or minimise target (§5).
+
+**S3.6, begun (2026-11-30): a click on the Dock starts native and GTK
+applications.** In the jail's smoke run a click on a tile starts the
+converter, another starts `geany`, and the Dock marks each running; the Linux
+run does the native half. 694 tests pass on both hosts.
+
+- **The Dock** (`DockCore`, `Dock`): a layer surface the size of its shelf at
+  the bottom, an exclusive zone of its height, resized as tiles come and go.
+  Kept applications (`persistent-apps` in `org.otorongo.dock`), then the
+  running ones, the separator and the Trash. A click starts one, or activates
+  it and sends it `reopen`. Calls to `lsd` and applications are made off the
+  main thread, and `lsd` is waited for, 5 s at most, at login.
+- **Which application is running** is `lsd`'s answer about the process
+  (`identify`), by its program: never by app id.
+- **For it:** `lsd` matches processes; the shell can activate an application
+  with no window; layer surfaces take a new size.
+- **Fable's second review** of the new API:
+  [reviews/2026-11-30-cocoa-compatibility-2.md](reviews/2026-11-30-cocoa-compatibility-2.md),
+  with each finding's state. Its A1, A3, A4 and the never-shown window are
+  fixed; 698 tests pass on both hosts.
+- **Reference checks,** with `oto-dockshot`: `dock-live` and
+  `dock-separator-live` pass against `empty` and `full` (records in
+  `refcheck/`). Icons are masked, and each is drawn over a flat colour, since
+  the desktop picture varies. `full` gave the shrinking rule: 12 pixels free
+  at each side, the shelf 11 higher than a tile; its 13 running marks are
+  tested to the pixel. The check found the `dock.shelf` part wrong: its
+  outline darkened the whole shelf (ΔE 1.95, now 0.00). `applicationmanager-1`
+  and `-2` weren't compared. The exclusive zone stays 75 when the Dock
+  shrinks.
+- **The tile menu** (**Proposed**): held down half a second, or the other
+  button: its windows, Keep in or Remove from Dock (remembered), and Quit or
+  Open. Quit asks an application with a service, and sends one without
+  `SIGTERM`. In the smoke run it quits the converter. Composed, not verified
+  ([refcheck/dock-menu.md](../refcheck/dock-menu.md)). 705 tests pass on both
+  hosts, with the smoke run.
+- **⌘-Tab** (S3.7's first half, **Proposed**): shell protocol 2 adds
+  `take_switching` and `switch_ended`; the Dock moves a highlight along its
+  running icons and activates on ⌘'s release; Esc calls it off. The bar's
+  stand-in is gone. Composed ([refcheck/command-tab.md](../refcheck/command-tab.md)).
+- **Keys for a front application with no window** (**Proposed**, as Fable's
+  first review suggested): no client has the keyboard, so the WindowServer
+  sends ⌘ keys to the shell that takes them (`take_key_equivalents`), and the
+  bar chooses the mirrored item with that equivalent. In the smoke run, ⌘M then
+  ⌘Q quits the converter on both hosts. 717 tests pass on both. Keys without ⌘
+  go to nobody. The bar goes by what it last heard of enablement; the
+  application validates again as it performs.
+  **Left of S3.7:** Force Quit.
+- **Minimised windows** each have a tile after the separator, with their
+  application's icon (D5: no thumbnails until Phase 6), which a click
+  restores. In the smoke run the converter's window goes down, back and down
+  again. 719 tests pass on both hosts.
+- **Labels** (composed, [refcheck/dock-label.md](../refcheck/dock-label.md)):
+  the name of the tile under the pointer, or the one ⌘-Tab has come to, over
+  it. The surface is 30 points taller than the shelf, with an input region of
+  the shelf alone; a WindowServer test has a click above the region reach the
+  window below. 721 tests pass on both hosts.
+- **Not done, so S3.6 isn't:** no magnification, launch bounce,
+  `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
+  used only where their entry names a file; there is no Finder tile.
+
+**S3's scope, settled for its merge (2026-11-30, Proposed).** Its exit,
+launch from the Dock, native and GTK, is met. Moved:
+
+| What | To |
+|---|---|
+| Dock magnification, and S3.8 (C6 for ⌘-Tab and magnification) | A follow-up right after the merge, on a branch from `main` |
+| The Force Quit window (needs a list view) | S5, after S5.3 |
+| The Trash and the Finder tile | S5.6 |
+| S3.5 (`NSWorkspace`, `NSRunningApplication`, and `lsd` serving what runs) | S5.5, which already lists a `NSWorkspace` subset |
+| The launch bounce, dragging tiles, `applicationDockMenu`, `NSApplicationDelegate.main()` | Out of the phase's stages; recorded as open |
+
+The §5 searches for a second Jaguar source (system menu, Dock menu and labels,
+⌘-Tab) don't block: the fetch tool couldn't open the pages it was given. A
+source for them is on HANDOFF's list for the owner.
+
+**Before the merge:** the jail bench (C1, allocations, C2 and C6 pass; its
+allocation run now watches the client that draws, having once watched a
+still one and measured nothing); composite cost is that of `main` measured the
+same day (p99 headless 31 µs against `main`'s 34; the 5.7 µs of S2's run
+isn't reproduced by `main` either). The seven live reference records pass
+again. Fable's third review:
+[reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
+
+### S4. Pasteboard and services
+
+| # | Item | Done when |
+|---|---|---|
+| S4.0 | Try first whether the existing Wayland selection carries text native ↔ GTK once AppKit uses `WaylandClient`'s clipboard (§5) | Measured, recorded |
+| S4.1 | **`NSPasteboard`** (Apple's shape; raw values Apple's; synchronous and usable off the main thread; own promises answered in process). Spike `as? [URL]` first | Tests |
+| S4.2 | **`pbs`** (D8, P4.0c): `ext-data-control` client on the privileged socket, lazy data, caps | Tests with C clients, hostile and stalled peers |
+| S4.3 | **`notifyd`** and `DistributedNotificationCenter` (D9) | Tests |
+| S4.4 | On-demand start in `bootstrapd` | Tests |
+
+**S4.0, measured (2026-11-30): text goes both ways between a native app and
+GTK** with only `AppKit`'s fields using the Wayland selection, through the
+window backend. The jail's smoke run does it with `geany` every time: 37.5
+copied from CurrencyConverter is pasted into `geany` and saved, and `geany`'s
+42 is pasted back and converted. Once, by hand, it also worked with `copy:`
+and `paste:` sent over MenuWire (`otomenu`), as the bar sends them; no click
+on the bar was made. The Linux smoke run has no GTK step. 682 tests pass on
+both hosts.
+
+- **Against a peer:** validating Paste reads nothing; a read gives up on an
+  owner silent for 1 s or past 16 MB; writing is on a thread of its own, with
+  `SIGPIPE` blocked there.
+- **Left to S4.2:** what an app copied goes when it quits. A copy the server
+  refused (no valid input serial) would still be believed by the app; not seen
+  in the runs. A paste blocks the app while the owner sends.
+- **Left to S4.1:** `NSPasteboard`; text is all there is.
+
+### S5. Finder
+
+| # | Item | Done when |
+|---|---|---|
+| S5.1 | **`NSView` groundwork:** real dirty rectangles, clipping, `visibleRect`, scrolling | Tests, goldens unchanged |
+| S5.2 | `NSScrollView`, `NSClipView`, `NSScroller` | Tests; scroller reference checks |
+| S5.3 | `NSTableView`, `NSTableColumn`, `NSOutlineView`. **Proposed:** one row structure serving cell- and view-based tables; outline items identified by their `Hashable` value, else the object | Tests |
+| S5.4 | `NSToolbar`, `NSToolbarItem` | Tests |
+| S5.5 | Dragging (current API: `NSDraggingSession`), the drag pasteboard in process; a `NSWorkspace` subset | Tests |
+| S5.6 | **Finder:** desktop (D14: browser windows), icon view, then list view; spatial placement; Trash (D12); metadata in extended attributes | Reference checks (`filemanager-1`–`4`, `trashcan`) |
+
+### S6. Foreign menus
+
+P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,
+written from the interface's facts, and no GPL implementation of it is read. Qt menus (FOREIGN-APPS §3.3) and XWayland (§4) stay out.
+
+| # | Item | Done when |
+|---|---|---|
+| S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
+| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
+| S6.3 | The in-window menu strip (ADR-0004) | Tests |
+
+## 13. Exit checklist
+
+Written when the phase ends. Stage exits are in §2; the phase exit is §1.

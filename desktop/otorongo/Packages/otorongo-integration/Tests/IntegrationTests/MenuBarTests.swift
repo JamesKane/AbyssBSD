@@ -96,8 +96,8 @@ import Foundation
         line.hasPrefix("menubar: extras ") && (line.hasSuffix(" AM") || line.hasSuffix(" PM"))
     }
 
-    /// A bar that has bound the shell protocol is sent ⌘-Tab, and the
-    /// WindowServer no longer cycles applications itself.
+    /// With no shell that takes switching (the Dock does), the WindowServer
+    /// cycles the applications itself, and the bar follows.
     @Test func commandTabBringsTheOtherApplicationForward() throws {
         guard let (s, _) = try session() else { return }
         let present = try #require(Binaries.present, "build otorongo-windowserver")

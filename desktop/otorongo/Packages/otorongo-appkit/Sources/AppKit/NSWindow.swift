@@ -108,6 +108,12 @@ open class NSWindow: NSResponder {
     /// ordered in. It needs the shell's privileged connection. Private to
     /// the shell: AppKit's public API has no such thing.
     @_spi(Otorongo) public var _layerPlacement: LayerPlacement?
+    /// For a layer surface larger than what it takes the pointer in: that
+    /// part, in base coordinates (the Dock's shelf, under its labels' room).
+    @_spi(Otorongo) public var _layerInputRect: NSRect?
+    /// The pointer left the window (the shell's views have no tracking areas
+    /// to hear it by yet).
+    @_spi(Otorongo) public var _onPointerExit: (() -> Void)?
 
     private var _contentView: NSView?
     private var backend: (any WindowBackend)?
@@ -222,7 +228,22 @@ open class NSWindow: NSResponder {
     // MARK: Ordering, key and main
 
     @IBAction open func makeKeyAndOrderFront(_ sender: Any?) {
+        // One already on screen may be under others: the system is asked to
+        // bring it forward. (Wayland can only do that by activating it, so
+        // `orderFront` alone leaves it where it is.)
+        let wasOrderedIn = _isOrderedIn
         orderFront(sender)
+        if wasOrderedIn, canBecomeKey { backend?.activate() }
+        // An app that is behind asked for a window already on screen: the
+        // system may refuse. It is key when the system says so
+        // (`_backendActivated`), not before.
+        let app = NSApplication.shared
+        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive {
+            // It is still the window meant: `activate()` asks for the main
+            // one.
+            if canBecomeMain { makeMain() }
+            return
+        }
         makeKey()
         if canBecomeMain { makeMain() }
     }
@@ -231,6 +252,7 @@ open class NSWindow: NSResponder {
         guard !_isOrderedIn else { return }
         _isOrderedIn = true
         _isClosed = false
+        NSApplication.shared._setHeld(self, true)
         backend?.orderFront()
         display()
     }
@@ -297,36 +319,38 @@ open class NSWindow: NSResponder {
         close()
     }
 
-    /// Take the window off the screen. One that is released when closed
-    /// leaves `NSApp.windows` for good; any other stays there, findable by its
-    /// number, and works again when ordered front.
+    /// Take the window off the screen. The app lets go of it. One that is
+    /// released when closed leaves `NSApp.windows`; any other stays there,
+    /// findable by its number, while something else holds it. Either works
+    /// again when ordered front.
     open func close() {
         post(Self.willCloseNotification) { $0.windowWillClose($1) }
         orderOut(nil)
         let wasOpen = !_isClosed
         _isClosed = true
+        NSApplication.shared._setHeld(self, false)
+        // What `orderOut` skips for a window not ordered in: a minimised
+        // one still has its surface, and any window may have been made key.
+        backend?.orderOut()
+        if isKeyWindow { resignKey() }
+        if isMainWindow { resignMain() }
+        isMiniaturized = false
+        pressedLight = nil
+        mouseDownView = nil
+        lights = .normal
         if isReleasedWhenClosed {
             backend?.close()
             NSApplication.shared._unregister(self)
-        } else {
-            // What `orderOut` skips for a window not ordered in: a minimised
-            // one still has its surface, and any window may have been made key.
-            backend?.orderOut()
-            if isKeyWindow { resignKey() }
-            if isMainWindow { resignMain() }
-            isMiniaturized = false
-            pressedLight = nil
-            mouseDownView = nil
-            lights = .normal
         }
-        if wasOpen { Self._askToTerminateIfNoneIsOpen() }
+        // Panels don't count, closing or left open (Apple's page).
+        if wasOpen, !(self is NSPanel) { Self._askToTerminateIfNoneIsOpen() }
     }
 
     /// The last open window has closed: those still listed, if any, are
-    /// closed ones kept for reuse.
+    /// closed ones kept for reuse, and panels.
     private static func _askToTerminateIfNoneIsOpen() {
         let app = NSApplication.shared
-        guard app.windows.allSatisfy(\._isClosed),
+        guard app.windows.allSatisfy({ $0._isClosed || $0 is NSPanel }),
               app.delegate?.applicationShouldTerminateAfterLastWindowClosed(app) == true else { return }
         app.terminate(nil)
     }
@@ -390,6 +414,7 @@ open class NSWindow: NSResponder {
     /// The system activated or deactivated the window.
     @_spi(Otorongo) public func _backendActivated(_ active: Bool) {
         if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKey() }
+        NSApplication.shared._windowActivationChanged(self, active)
     }
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
@@ -522,6 +547,7 @@ open class NSWindow: NSResponder {
             if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
         case .mouseExited:
             if pressedLight == nil { setLights(.normal) }
+            _onPointerExit?()
         case .rightMouseDown:
             contentHit(event)?.rightMouseDown(with: event)
         case .rightMouseUp:
@@ -702,4 +728,12 @@ open class NSPanel: NSWindow {
     open var isFloatingPanel = false
     open var worksWhenModal = false
     open var hidesOnDeactivate = true
+
+    /// A panel is kept when closed, where a window is released (Apple's page
+    /// for `isReleasedWhenClosed`).
+    public override init(contentRect: NSRect, styleMask style: StyleMask, backing backingStoreType: BackingStoreType,
+                         defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+        isReleasedWhenClosed = false
+    }
 }

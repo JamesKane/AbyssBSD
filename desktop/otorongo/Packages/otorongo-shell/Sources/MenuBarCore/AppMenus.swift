@@ -101,6 +101,63 @@ package final class AppMenus {
         }
     }
 
+    /// One of these menus is about to be shown, or has been put away: the
+    /// application is told, so that it can fill it.
+    package func show(_ menu: NSMenu, _ shown: Bool) {
+        guard !isClosed, let index = menus.firstIndex(where: { $0 === menu }) ?? shownIndex.removeValue(
+            forKey: ObjectIdentifier(menu)) else { return }
+        if shown { shownIndex[ObjectIdentifier(menu)] = index }
+        lastActivation += 1
+        activations[lastActivation] = calls.show(address, menu: index, shown)
+    }
+
+    /// Where each menu shown was, for one whose rows have since changed.
+    private var shownIndex: [ObjectIdentifier: Int] = [:]
+
+    /// The item of these menus that a ⌘ key runs: the first enabled one with
+    /// that equivalent, as AppKit would take it. `modifiers` as the shell
+    /// protocol says them.
+    package func item(keysym: UInt32, modifiers: UInt32) -> NSMenuItem? {
+        guard let key = Self.key(keysym) else { return nil }
+        var wanted: NSEvent.ModifierFlags = []
+        if modifiers & 1 != 0 { wanted.insert(.shift) }
+        if modifiers & 2 != 0 { wanted.insert(.control) }
+        if modifiers & 4 != 0 { wanted.insert(.option) }
+        if modifiers & 8 != 0 { wanted.insert(.command) }
+        func search(_ menu: NSMenu) -> NSMenuItem? {
+            for item in menu.items {
+                if let sub = item.submenu {
+                    if let found = search(sub) { return found }
+                    continue
+                }
+                guard !item.keyEquivalent.isEmpty, item.keyEquivalent.lowercased() == key else { continue }
+                var has = item.keyEquivalentModifierMask.intersection([.shift, .control, .option, .command])
+                // A capital equivalent says Shift.
+                if item.keyEquivalent != item.keyEquivalent.lowercased() { has.insert(.shift) }
+                if has == wanted { return item.isEnabled ? item : nil }
+            }
+            return nil
+        }
+        return menus.lazy.compactMap(search).first
+    }
+
+    /// A keysym as a key equivalent spells it, in lower case.
+    static func key(_ keysym: UInt32) -> String? {
+        let scalar: Int? = switch keysym {
+        case 0x20...0x7E, 0xA0...0xFF: Int(keysym)      // Latin-1 keysyms are their characters
+        case 0xFF08: NSBackspaceCharacter
+        case 0xFFFF: NSDeleteFunctionKey
+        case 0xFF0D, 0xFF8D: 13
+        case 0xFF1B: 0x1B
+        case 0xFF51: NSLeftArrowFunctionKey
+        case 0xFF52: NSUpArrowFunctionKey
+        case 0xFF53: NSRightArrowFunctionKey
+        case 0xFF54: NSDownArrowFunctionKey
+        default: nil
+        }
+        return scalar.flatMap(UnicodeScalar.init).map { String(Character($0)).lowercased() }
+    }
+
     /// Send the verb of `item`, one of these menus' items, to the
     /// application. False for anything else.
     @discardableResult

@@ -11,7 +11,10 @@
 open class NSResponder: NSObject, ActionTarget {
     /// The next responder in the chain: a view's superview (or its window,
     /// for a content view); nil past the window.
-    open var nextResponder: NSResponder?
+    /// Not kept alive by this, as on the Mac (`unowned(unsafe)` there; weak
+    /// here): a view's is its superview, and a content view's its window,
+    /// which hold them.
+    open weak var nextResponder: NSResponder?
 
     public override init() { super.init() }
 

@@ -30,10 +30,34 @@ public protocol WindowBackendProvider: AnyObject {
     /// The descriptors whose input AppKit should wake for, where it does its
     /// own waiting (`RunLoopWait.swift`).
     var _waitDescriptors: [Int32] { get }
+    /// Whether the system says when the app is active, through
+    /// `NSApplication._systemActivatedApplication`. Where it doesn't, AppKit
+    /// takes the app to be active while one of its windows is.
+    var _reportsApplicationActive: Bool { get }
+    /// The system clipboard's text. `_clipboardHasText` reads nothing, so
+    /// menus can be validated by it; reading asks the owning application
+    /// and can fail.
+    var _clipboardHasText: Bool { get }
+    func _readClipboardText() -> String?
+    func _writeClipboardText(_ text: String)
+    /// Ask the system to hide every other app, or to show every hidden one.
+    /// It does either only for the app in front.
+    /// Say where the app's menus are, whether or not it has a window.
+    func _setApplicationMenuAddress(_ address: String)
+    /// Ask to be in front with no window to ask for. The system refuses
+    /// while another app is.
+    func _requestActivation()
+    func _hideOtherApplications()
+    func _unhideAllApplications()
 }
 
 extension WindowBackendProvider {
     public var _waitDescriptors: [Int32] { [] }
+    public var _reportsApplicationActive: Bool { false }
+    public func _setApplicationMenuAddress(_ address: String) {}
+    public func _requestActivation() {}
+    public func _hideOtherApplications() {}
+    public func _unhideAllApplications() {}
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 
@@ -50,6 +74,8 @@ public protocol WindowBackend: AnyObject {
     func setTitle(_ title: String)
     func orderFront()
     func orderOut()
+    /// Bring a window already on screen forward and give it the keyboard.
+    func activate()
     /// The window is gone for good.
     func close()
     /// Ask to be minimised; the backend calls `_backendMiniaturized`.
@@ -70,6 +96,7 @@ public protocol WindowBackend: AnyObject {
 }
 
 extension WindowBackend {
+    public func activate() {}
     /// A backend with nowhere to say it ignores it.
     public func setMenuAddress(_ address: String) {}
 }
@@ -88,6 +115,27 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     /// recorded, and the test answers them.
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
+
+    /// Stand in for a system that says when the app is active (tests).
+    public var reportsApplicationActive = false
+    public var _reportsApplicationActive: Bool { reportsApplicationActive }
+
+    /// Where the app last said its menus are, and how often it asked to be
+    /// in front with no window.
+    public private(set) var applicationMenuAddress = ""
+    public private(set) var activationRequests = 0
+    public func _setApplicationMenuAddress(_ address: String) { applicationMenuAddress = address }
+    public func _requestActivation() { activationRequests += 1 }
+
+    /// What was asked about the other apps.
+    public private(set) var requestsOfOthers: [String] = []
+    /// A clipboard of this process's own.
+    private var clipboardText: String?
+    public var _clipboardHasText: Bool { clipboardText != nil }
+    public func _readClipboardText() -> String? { clipboardText }
+    public func _writeClipboardText(_ text: String) { clipboardText = text }
+    public func _hideOtherApplications() { requestsOfOthers.append("hide others") }
+    public func _unhideAllApplications() { requestsOfOthers.append("unhide all") }
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         guard hidesApplications else { return false }
@@ -121,6 +169,9 @@ public final class OffscreenWindowBackend: WindowBackend {
     public private(set) var presented = 0
     public private(set) var title = ""
     public private(set) var isShown = false
+    /// How often it was asked forward while already on screen.
+    public private(set) var activations = 0
+    public func activate() { activations += 1 }
     public private(set) var isClosed = false
     public private(set) var moves = 0
     public private(set) var resizes = 0

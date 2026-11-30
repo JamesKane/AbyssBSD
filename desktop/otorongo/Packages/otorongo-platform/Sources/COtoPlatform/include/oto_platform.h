@@ -31,6 +31,9 @@
  * terminated). Returns the length (> 0), or -1. FreeBSD: KERN_PROC_PATHNAME
  * (procfs is not mounted by default). Linux: /proc/self/exe. */
 int oto_self_executable(char *buf, size_t len);
+/* The same for process `pid`. -1 with errno when it has gone or its
+ * executable may not be read (another user's, on Linux). */
+int oto_executable_of(int pid, char *buf, size_t len);
 
 /* Write the processor's model name into `buf` (NUL terminated), where the
  * system answers by a call: FreeBSD's hw.model. Returns the length (> 0), or
@@ -146,10 +149,11 @@ int oto_child_reap(oto_child *c, int *status);
 void oto_child_release(oto_child *c);
 
 /* Start `path` detached: in a new session, reparented to init, never ours to
- * reap. The middle child is waited for here. 0 when the middle child was
- * created; -1 with errno when fork failed. An exec that fails in the
- * grandchild exits 127, unseen. */
-int oto_spawn_detached(const char *path, char *const argv[], char *const envp[]);
+ * reap, starting in `cwd` when not NULL. Returns once it has exec'd: 0, with
+ * its pid in *pid_out when non-NULL; -1 with errno when the fork, the chdir or
+ * the exec failed. The middle child is waited for here. */
+int oto_spawn_detached(const char *path, char *const argv[], char *const envp[], const char *cwd,
+                       int *pid_out);
 
 /* Start `path` on a new pseudo-terminal as its controlling terminal, at
  * `rows`×`cols`, starting in `cwd` when not NULL. All signals are reset to

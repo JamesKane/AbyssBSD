@@ -101,6 +101,75 @@ struct LiveTests {
         withExtendedLifetime(w) {}
     }
 
+    /// The Dock's surface changes width as its tiles come and go.
+    @Test func aLayerSurfaceTakesAnotherSize() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let d = try #require(Display(socket: server.privilegedPath))
+        let r = QuietLayer()
+        let layer = try #require(LayerWindow(display: d, placement: LayerPlacement(
+            level: .top, edges: [.bottom], exclusiveZone: 75, name: "dock"), width: 200, height: 75, delegate: r))
+        #expect(pump(d) { layer.frameCount > 0 })
+        #expect(layer.size == (200, 75))
+        layer.setSize(width: 330, height: 75)
+        #expect(pump(d) { layer.size == (330, 75) })
+        withExtendedLifetime(layer) {}
+    }
+
+    /// A shell that watches is told of a window opening and closing without
+    /// asking (otorongo-shell-v1 version 2).
+    @Test func aWatchingShellHearsOfWindows() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let shellDisplay = try #require(Display(socket: server.privilegedPath))
+        let shell = try #require(shellDisplay.bindShell())
+        var listings: [[ShellApplication]] = []
+        #expect(shell.watch { listings.append($0) })
+        #expect(pump(shellDisplay) { listings.count == 1 })
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        var window: Window? = try #require(Window(display: d, title: "Watched", appID: "org.otorongo.watched",
+                                                  width: 200, height: 120, delegate: r))
+        #expect(pump(d) { window?.isActivated == true })
+        #expect(pump(shellDisplay) { listings.last?.first?.windows.map(\.title) == ["Watched"] })
+        window = nil
+        d.flush()
+        #expect(pump(shellDisplay) { listings.last?.isEmpty == true })
+    }
+
+    /// An application with no window is listed once it says where its menus
+    /// are, and is in front when it asks and nothing else is.
+    @Test func anApplicationWithNoWindowIsListedAndMayComeForward() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let shellDisplay = try #require(Display(socket: server.privilegedPath))
+        let shell = try #require(shellDisplay.bindShell())
+        var listings: [[ShellApplication]] = []
+        #expect(shell.watch { listings.append($0) })
+        let d = try #require(Display(socket: server.socketPath))
+        #expect(d.setApplicationMenuAddress("menus.bare.1"))
+        #expect(d.requestApplicationActivation())
+        d.flush()
+        #expect(pump(shellDisplay) { listings.last?.count == 1 && listings.last?.first?.windows.isEmpty == true })
+        #expect(pump(shellDisplay) { shell.front?.menuAddress == "menus.bare.1" })
+        #expect(pump(d) { d.isApplicationActive == true })
+        withExtendedLifetime(d) {}
+    }
+
+    /// A window under another asks to come forward (xdg-activation), and is
+    /// made the active one.
+    @Test func aWindowAskedForwardBecomesTheActiveOne() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let r = Recorder()
+        let first = try #require(Window(display: d, title: "First", appID: "org.otorongo.test", width: 200,
+                                        height: 120, delegate: r))
+        #expect(pump(d) { first.isActivated })
+        let second = try #require(Window(display: d, title: "Second", appID: "org.otorongo.test", width: 200,
+                                         height: 120, delegate: r))
+        #expect(pump(d) { second.isActivated && !first.isActivated })
+        #expect(first.activate())
+        #expect(pump(d) { first.isActivated && !second.isActivated })
+        withExtendedLifetime((first, second)) {}
+    }
+
     @Test func aWindowIsConfiguredShownAndDrawsItsOwnFrame() throws {
         let server = try #require(RunningWindowServer())
         let d = try #require(Display(socket: server.socketPath))
@@ -200,4 +269,17 @@ struct LiveTests {
         #expect(!d.pump(timeoutMs: 0))
         #expect(lost == 1)
     }
+}
+
+private final class QuietLayer: LayerWindowDelegate {
+    func render(_ layer: LayerWindow, into buffer: PixelBuffer) {}
+    func layerDidConfigure(_ layer: LayerWindow) {}
+    func pointerEntered(_ layer: LayerWindow, x: Double, y: Double) {}
+    func pointerLeft(_ layer: LayerWindow) {}
+    func pointerMoved(_ layer: LayerWindow, x: Double, y: Double) {}
+    func pointerButton(_ layer: LayerWindow, button: UInt32, pressed: Bool, time: UInt32) {}
+    func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) {}
+    func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {}
+    func layerScaleChanged(_ layer: LayerWindow) {}
+    func layerClosed(_ layer: LayerWindow) {}
 }

@@ -112,6 +112,41 @@ final class SpawnTests: XCTestCase {
         XCTAssertEqual(read(out, within: 0.5), "given")
     }
 
+    func testADetachedProgramsPidDirectoryAndWithheldVariables() throws {
+        let out = dir + "/out"
+        setenv("OTO_SPAWN_SECRET", "grant", 1)
+        defer { unsetenv("OTO_SPAWN_SECRET") }
+        let pid = try Spawn.detached(["sh", "-c", "echo $$ ${OTO_SPAWN_SECRET:-unset} $(pwd) > out"],
+                                     removing: ["OTO_SPAWN_SECRET"], directory: dir)
+        XCTAssertEqual(read(out, within: 0.5), "\(pid) unset \(dir)")
+    }
+
+    func testAnotherProcessesExecutableIsRead() throws {
+        let pid = try Spawn.detached(["sleep", "1"])
+        defer { kill(pid, SIGKILL) }
+        XCTAssertTrue(Platform.executable(of: pid)?.hasSuffix("sleep") ?? false,
+                      "\(Platform.executable(of: pid) ?? "nil")")
+        XCTAssertNil(Platform.executable(of: 0x7FFF_FFF0))
+        XCTAssertNil(Platform.executable(of: -1))
+    }
+
+    func testAFailedExecOrChangeOfDirectoryIsReported() throws {
+        // Executable by its mode, and nothing the kernel can run.
+        let bad = dir + "/bad"
+        try Data([0x7F, 0x00, 0x01, 0x02]).write(to: URL(fileURLWithPath: bad))
+        chmod(bad, 0o755)
+        XCTAssertThrowsError(try Spawn.detached([bad])) {
+            XCTAssertEqual(($0 as? SystemError)?.errno, ENOEXEC)
+        }
+        XCTAssertThrowsError(try Spawn.detached(["sh", "-c", ":"], directory: dir + "/nowhere")) {
+            XCTAssertEqual(($0 as? SystemError)?.errno, ENOENT)
+        }
+        var status: Int32 = 0
+        errno = 0
+        XCTAssertEqual(waitpid(-1, &status, WNOHANG), -1, "a child was left for us to reap")
+        XCTAssertEqual(errno, ECHILD)
+    }
+
     func testAProgramThatCannotBeFoundIsNotForked() {
         XCTAssertThrowsError(try Spawn.detached(["no-such-program-anywhere-\(getpid())"])) {
             XCTAssertEqual(($0 as? SystemError)?.errno, ENOENT)

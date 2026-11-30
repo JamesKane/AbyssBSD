@@ -46,11 +46,35 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         d.onApplicationHidden = { hidden in
             MainActor.assumeIsolated { NSApplication.shared._systemHidApplication(hidden) }
         }
+        d.onApplicationActive = { active in
+            MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
+        }
         serve()
     }
 
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
+
+    /// The Wayland selection. A compositor with no data devices leaves the
+    /// text within the process. What is copied goes when the app quits,
+    /// until `pbs` keeps it (PHASE4 S4.2).
+    private var ownClipboard: String?
+    public var _clipboardHasText: Bool { display.clipboard?.hasText ?? (ownClipboard != nil) }
+
+    public func _readClipboardText() -> String? {
+        guard let clipboard = display.clipboard else { return ownClipboard }
+        return clipboard.readText()
+    }
+
+    public func _writeClipboardText(_ text: String) {
+        if display.clipboard?.writeText(text) != true { ownClipboard = text }
+    }
+
+    public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
+    public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
+    public func _requestActivation() { display.requestApplicationActivation() }
+    public func _hideOtherApplications() { display.hideOtherApplications() }
+    public func _unhideAllApplications() { display.unhideAllApplications() }
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)
@@ -189,7 +213,18 @@ public final class WaylandWindowBackend: WindowBackend {
         c.scaleBy(x: s, y: s)
         body(c)
         image = c.makeImage()
-        if let layer { layer.setNeedsDisplay(); return }
+        if let layer {
+            let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
+            if layer.size.width != lw || layer.size.height != lh { layer.setSize(width: lw, height: lh) }
+            if let input = nsWindow?._layerInputRect {
+                // The window's base coordinates run up; the surface's down.
+                layer.setInputRegion(x: Int32(input.minX.rounded(.down)),
+                                     y: Int32((size.height - input.maxY).rounded(.down)),
+                                     width: Int32(input.width.rounded(.up)), height: Int32(input.height.rounded(.up)))
+            }
+            layer.setNeedsDisplay()
+            return
+        }
         guard let surface else { return }
         let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
         if surface.size.width != lw || surface.size.height != lh {
@@ -237,6 +272,8 @@ public final class WaylandWindowBackend: WindowBackend {
             surface.setMaxSize(width: width, height: height)
         }
     }
+
+    public func activate() { _ = surface?.activate() }
 
     /// Wayland has no "hide": the toplevel goes, and comes back on the next
     /// `orderFront`.
