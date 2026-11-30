@@ -476,9 +476,9 @@ within its gate; two reruns missed none), as does library evolution (jail).
 - **The front application** follows the rules above. The application's own
   next window comes first when its active one closes or is minimised.
   Hiding still moves on to another application.
-- **Must fix before S2 merges (S2.7):** an AppKit app's ⌘H now leaves the
-  hidden application in front with no window. Before, the next application
-  came forward.
+- **Regression, fixed by S2.7:** an AppKit app's ⌘H now leaves the hidden
+  application in front with no window. Before, the next application came
+  forward. The owner had S2 so far merged to `main` with it (2026-11-30).
 - **For S2.7:** besides the request, the app needs an event, or Show All
   and the Dock would unhide it while `NSApp.isHidden` stays true.
 - **Settle before S2.5:** the bar's own panels (About, Log Out) are windows
