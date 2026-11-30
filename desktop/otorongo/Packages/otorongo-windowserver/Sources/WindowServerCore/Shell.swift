@@ -230,9 +230,22 @@ extension Compositor {
     func makeApplications() {
         var hooks = tw_application_hooks()
         hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
+        // Asked as the global is bound, first: an application is one from
+        // then, whether or not it ever has a window.
         hooks.is_hidden = { ctx, client in
             guard let ctx, let client else { return false }
-            return Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().isHidden(client)
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            _ = c.applicationNumber(for: client)
+            return c.isHidden(client)
+        }
+        hooks.set_menu_address = { ctx, client, address in
+            guard let ctx, let client, let address else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                .client(client, saysItsMenusAreAt: String(cString: address))
+        }
+        hooks.activate = { ctx, client in
+            guard let ctx, let client else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().asksToBeInFront(client)
         }
         hooks.hide = { ctx, client in
             guard let ctx, let client else { return }
@@ -264,6 +277,26 @@ extension Compositor {
         }
         applicationRequests = withUnsafePointer(to: &hooks) { tw_applications_create(session.display, $0) }
         if applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
+    }
+
+    /// The application's own word on where its menus are, which stands
+    /// with no window.
+    private func client(_ client: OpaquePointer, saysItsMenusAreAt address: String) {
+        let app = applicationNumber(for: client)
+        var memory = appMemory[app] ?? ("", "")
+        guard memory.menuAddress != address else { return }
+        memory.menuAddress = address
+        appMemory[app] = memory
+        listingChanged()
+        // One in front only for its menus leaves with them.
+        if address.isEmpty, windowlessFront == app { seat?.focusTopmost() }
+        focusChanged()
+    }
+
+    /// An application asks to be in front: only into an empty place.
+    private func asksToBeInFront(_ client: OpaquePointer) {
+        guard frontApplication == 0, let app = appNumbers[client] else { return }
+        activate(app: app)
     }
 
     private func isActive(_ client: OpaquePointer) -> Bool {

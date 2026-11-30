@@ -83,6 +83,16 @@ struct otorongo_application_v1;
 extern const struct wl_interface otorongo_application_v1_interface;
 #endif
 
+#ifndef OTORONGO_APPLICATION_V1_ERROR_ENUM
+#define OTORONGO_APPLICATION_V1_ERROR_ENUM
+enum otorongo_application_v1_error {
+	/**
+	 * the address is not a service name
+	 */
+	OTORONGO_APPLICATION_V1_ERROR_BAD_ADDRESS = 0,
+};
+#endif /* OTORONGO_APPLICATION_V1_ERROR_ENUM */
+
 /**
  * @ingroup iface_otorongo_application_v1
  * @struct otorongo_application_v1_listener
@@ -126,6 +136,8 @@ otorongo_application_v1_add_listener(struct otorongo_application_v1 *otorongo_ap
 #define OTORONGO_APPLICATION_V1_UNHIDE 2
 #define OTORONGO_APPLICATION_V1_HIDE_OTHERS 3
 #define OTORONGO_APPLICATION_V1_UNHIDE_ALL 4
+#define OTORONGO_APPLICATION_V1_SET_MENU_ADDRESS 5
+#define OTORONGO_APPLICATION_V1_ACTIVATE 6
 
 /**
  * @ingroup iface_otorongo_application_v1
@@ -156,6 +168,14 @@ otorongo_application_v1_add_listener(struct otorongo_application_v1 *otorongo_ap
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_UNHIDE_ALL_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_SET_MENU_ADDRESS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_ACTIVATE_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_application_v1 */
 static inline void
@@ -239,6 +259,35 @@ otorongo_application_v1_unhide_all(struct otorongo_application_v1 *otorongo_appl
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
 			 OTORONGO_APPLICATION_V1_UNHIDE_ALL, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_application_v1
+ *
+ * As otorongo_menu_manager_v1.set_address, but for the application: it
+ * stands while no surface says otherwise, so an application that has no
+ * window (yet, or any longer) is one the menu bar can show and the Dock
+ * can list. "" takes it back.
+ */
+static inline void
+otorongo_application_v1_set_menu_address(struct otorongo_application_v1 *otorongo_application_v1, const char *address)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
+			 OTORONGO_APPLICATION_V1_SET_MENU_ADDRESS, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0, address);
+}
+
+/**
+ * @ingroup iface_otorongo_application_v1
+ *
+ * Honoured only when no application is in front, and only for one that
+ * could be there: it has a window, or a menu address. An application
+ * with a window asks through xdg_activation instead.
+ */
+static inline void
+otorongo_application_v1_activate(struct otorongo_application_v1 *otorongo_application_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
+			 OTORONGO_APPLICATION_V1_ACTIVATE, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0);
 }
 
 #ifdef  __cplusplus

@@ -42,6 +42,11 @@ public protocol WindowBackendProvider: AnyObject {
     func _writeClipboardText(_ text: String)
     /// Ask the system to hide every other app, or to show every hidden one.
     /// It does either only for the app in front.
+    /// Say where the app's menus are, whether or not it has a window.
+    func _setApplicationMenuAddress(_ address: String)
+    /// Ask to be in front with no window to ask for. The system refuses
+    /// while another app is.
+    func _requestActivation()
     func _hideOtherApplications()
     func _unhideAllApplications()
 }
@@ -49,6 +54,8 @@ public protocol WindowBackendProvider: AnyObject {
 extension WindowBackendProvider {
     public var _waitDescriptors: [Int32] { [] }
     public var _reportsApplicationActive: Bool { false }
+    public func _setApplicationMenuAddress(_ address: String) {}
+    public func _requestActivation() {}
     public func _hideOtherApplications() {}
     public func _unhideAllApplications() {}
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
@@ -112,6 +119,13 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     /// Stand in for a system that says when the app is active (tests).
     public var reportsApplicationActive = false
     public var _reportsApplicationActive: Bool { reportsApplicationActive }
+
+    /// Where the app last said its menus are, and how often it asked to be
+    /// in front with no window.
+    public private(set) var applicationMenuAddress = ""
+    public private(set) var activationRequests = 0
+    public func _setApplicationMenuAddress(_ address: String) { applicationMenuAddress = address }
+    public func _requestActivation() { activationRequests += 1 }
 
     /// What was asked about the other apps.
     public private(set) var requestsOfOthers: [String] = []

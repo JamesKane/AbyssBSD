@@ -58,7 +58,7 @@ static void surface_destroyed(struct wl_listener *listener, void *data) {
 
 /* A service name, as bytes: 1–64 of [A-Za-z0-9._-], no leading or trailing
  * dot, no empty part (OtoIPC's Bootstrap.isValid). */
-static bool valid_address(const char *a) {
+bool tw_menu_address_valid(const char *a) {
     size_t n = strlen(a);
     if (n == 0 || n > TW_MENU_ADDRESS_MAX || a[0] == '.' || a[n - 1] == '.') return false;
     for (size_t i = 0; i < n; i++) {
@@ -85,7 +85,7 @@ static void manager_set_address(struct wl_client *client, struct wl_resource *re
                                "the surface belongs to another client");
         return;
     }
-    if (address[0] != '\0' && !valid_address(address)) {
+    if (address[0] != '\0' && !tw_menu_address_valid(address)) {
         wl_resource_post_error(resource, OTORONGO_MENU_MANAGER_V1_ERROR_BAD_ADDRESS,
                                "the address is not a service name");
         return;

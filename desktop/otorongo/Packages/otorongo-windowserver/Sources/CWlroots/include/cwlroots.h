@@ -232,6 +232,9 @@ int tw_menu_record_count(struct tw_menus *m);
  * tw_applications_send_hidden, which tells every object `client` holds.
  */
 struct tw_applications;
+/* Whether `address` is a service name, as a menu address must be. */
+bool tw_menu_address_valid(const char *address);
+
 struct tw_application_hooks {
     void *ctx;
     bool (*is_hidden)(void *ctx, struct wl_client *client);
@@ -241,6 +244,8 @@ struct tw_application_hooks {
     bool (*is_active)(void *ctx, struct wl_client *client);
     void (*hide_others)(void *ctx, struct wl_client *client);
     void (*unhide_all)(void *ctx, struct wl_client *client);
+    void (*set_menu_address)(void *ctx, struct wl_client *client, const char *address);
+    void (*activate)(void *ctx, struct wl_client *client);
 };
 struct tw_applications *tw_applications_create(struct wl_display *display,
                                                const struct tw_application_hooks *hooks);

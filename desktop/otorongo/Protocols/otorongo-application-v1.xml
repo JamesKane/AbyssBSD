@@ -91,5 +91,27 @@
         Honoured only from the application in front; ignored from another.
       </description>
     </request>
+
+    <enum name="error">
+      <entry name="bad_address" value="0" summary="the address is not a service name"/>
+    </enum>
+
+    <request name="set_menu_address" since="2">
+      <description summary="where the application's menus are, window or none">
+        As otorongo_menu_manager_v1.set_address, but for the application: it
+        stands while no surface says otherwise, so an application that has no
+        window (yet, or any longer) is one the menu bar can show and the Dock
+        can list. "" takes it back.
+      </description>
+      <arg name="address" type="string"/>
+    </request>
+
+    <request name="activate" since="2">
+      <description summary="ask to be the application in front">
+        Honoured only when no application is in front, and only for one that
+        could be there: it has a window, or a menu address. An application
+        with a window asks through xdg_activation instead.
+      </description>
+    </request>
   </interface>
 </protocol>

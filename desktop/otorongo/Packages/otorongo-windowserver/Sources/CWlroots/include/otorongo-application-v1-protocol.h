@@ -86,6 +86,36 @@ struct otorongo_application_v1;
 extern const struct wl_interface otorongo_application_v1_interface;
 #endif
 
+#ifndef OTORONGO_APPLICATION_V1_ERROR_ENUM
+#define OTORONGO_APPLICATION_V1_ERROR_ENUM
+enum otorongo_application_v1_error {
+	/**
+	 * the address is not a service name
+	 */
+	OTORONGO_APPLICATION_V1_ERROR_BAD_ADDRESS = 0,
+};
+#endif /* OTORONGO_APPLICATION_V1_ERROR_ENUM */
+
+#ifndef OTORONGO_APPLICATION_V1_ERROR_ENUM_IS_VALID
+#define OTORONGO_APPLICATION_V1_ERROR_ENUM_IS_VALID
+/**
+ * @ingroup iface_otorongo_application_v1
+ * Validate a otorongo_application_v1 error value.
+ *
+ * @return true on success, false on error.
+ * @ref otorongo_application_v1_error
+ */
+static inline bool
+otorongo_application_v1_error_is_valid(uint32_t value, uint32_t version) {
+	switch (value) {
+	case OTORONGO_APPLICATION_V1_ERROR_BAD_ADDRESS:
+		return version >= 1;
+	default:
+		return false;
+	}
+}
+#endif /* OTORONGO_APPLICATION_V1_ERROR_ENUM_IS_VALID */
+
 /**
  * @ingroup iface_otorongo_application_v1
  * @struct otorongo_application_v1_interface
@@ -135,6 +165,28 @@ struct otorongo_application_v1_interface {
 	 */
 	void (*unhide_all)(struct wl_client *client,
 			   struct wl_resource *resource);
+	/**
+	 * where the application's menus are, window or none
+	 *
+	 * As otorongo_menu_manager_v1.set_address, but for the
+	 * application: it stands while no surface says otherwise, so an
+	 * application that has no window (yet, or any longer) is one the
+	 * menu bar can show and the Dock can list. "" takes it back.
+	 * @since 2
+	 */
+	void (*set_menu_address)(struct wl_client *client,
+				 struct wl_resource *resource,
+				 const char *address);
+	/**
+	 * ask to be the application in front
+	 *
+	 * Honoured only when no application is in front, and only for
+	 * one that could be there: it has a window, or a menu address. An
+	 * application with a window asks through xdg_activation instead.
+	 * @since 2
+	 */
+	void (*activate)(struct wl_client *client,
+			 struct wl_resource *resource);
 };
 
 #define OTORONGO_APPLICATION_V1_HIDDEN 0
@@ -169,6 +221,14 @@ struct otorongo_application_v1_interface {
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_UNHIDE_ALL_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_SET_MENU_ADDRESS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_ACTIVATE_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_application_v1

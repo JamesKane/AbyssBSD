@@ -41,12 +41,31 @@ static void application_unhide_all(struct wl_client *client, struct wl_resource 
     if (a) a->hooks.unhide_all(a->hooks.ctx, client);
 }
 
+static void application_set_menu_address(struct wl_client *client, struct wl_resource *resource,
+                                         const char *address) {
+    struct tw_applications *a = wl_resource_get_user_data(resource);
+    if (!a) return;
+    if (address[0] != '\0' && !tw_menu_address_valid(address)) {
+        wl_resource_post_error(resource, OTORONGO_APPLICATION_V1_ERROR_BAD_ADDRESS,
+                               "the address is not a service name");
+        return;
+    }
+    a->hooks.set_menu_address(a->hooks.ctx, client, address);
+}
+
+static void application_activate(struct wl_client *client, struct wl_resource *resource) {
+    struct tw_applications *a = wl_resource_get_user_data(resource);
+    if (a) a->hooks.activate(a->hooks.ctx, client);
+}
+
 static const struct otorongo_application_v1_interface application_impl = {
     .destroy = application_destroy,
     .hide = application_hide,
     .unhide = application_unhide,
     .hide_others = application_hide_others,
     .unhide_all = application_unhide_all,
+    .set_menu_address = application_set_menu_address,
+    .activate = application_activate,
 };
 
 static void application_resource_destroyed(struct wl_resource *resource) {
