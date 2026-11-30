@@ -31,8 +31,11 @@ benches run in the jail only. Ask before pushing.
 
 S2 is done (PHASE4 §11 has its results). S3 is in progress on
 `phase4/s3-launching`: the work items for S3–S6 and what's done are in
-PHASE4 §12. S3.1–S3.4 are done or mostly done; **S3.0 is half done** and must
-be finished before the Dock (S3.6). Next: finish S3.0, then S3.5. Also Proposed and waiting on
+PHASE4 §12. S3.1–S3.4 are done or mostly done. S3.0 lacks only MenuWire's
+image and about-to-open, the extras wire's additions and `main()`. S4.0 is
+measured (text copies both ways with `geany`). S5.1 and S5.2 are on
+`phase4/s5-views`, which sits over `phase4/s3-launching`. Next: the rest of
+S3.0, S3.5, then the Dock. Nothing since S2 has had the Fable API review. Also Proposed and waiting on
 you: where a bundle's executable lives (ADR-0006, amendment 2).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),

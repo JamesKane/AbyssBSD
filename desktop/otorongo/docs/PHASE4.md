@@ -950,6 +950,25 @@ both hosts.
 | S5.5 | Dragging (current API: `NSDraggingSession`), the drag pasteboard in process; a `NSWorkspace` subset | Tests |
 | S5.6 | **Finder:** desktop (D14: browser windows), icon view, then list view; spatial placement; Trash (D12); metadata in extended attributes | Reference checks (`filemanager-1`–`4`, `trashcan`) |
 
+**S5.1 and S5.2, built (2026-11-30)** on `phase4/s5-views`, over S3's
+branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
+
+- Views are asked to draw only what shows, and clip to their bounds; scrolling
+  by the clip view's bounds origin; `NSClipView`, `NSScrollView` and
+  `NSScroller`, drawn from the theme's measured scroller parts.
+- **The window still redraws every visible view each frame:** it keeps no
+  backing store, so `setNeedsDisplay(_:)` records a rectangle without
+  narrowing the redraw.
+- **Not checked against a reference:** no recipe was added and refcheck wasn't
+  run. A test compares the horizontal layout with `openfile`'s rectangles.
+  The horizontal scroller is the vertical one turned; the corner between two
+  bars, pressed arrows and the border styles have no Jaguar source.
+- **Unverified:** default scroll amounts, no default border, the flipped
+  scroll view, the two new enums' values, the least thumb length and the
+  repeat timings.
+- `clipsToBounds` is true by default, unlike macOS 14. `trackKnob(with:)`
+  returns at once.
+
 ### S6. Foreign menus
 
 Needs P4.0a answered **before S6 starts**; unanswered, it is (c) as the owner
