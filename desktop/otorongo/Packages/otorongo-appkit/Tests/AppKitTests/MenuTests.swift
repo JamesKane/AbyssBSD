@@ -319,7 +319,8 @@ func sampleMenu(_ t: MenuTarget) -> NSMenu {
         setenv("OTO_RUNTIME_DIR", dir, 1)
         defer { unsetenv("OTO_RUNTIME_DIR"); try? FileManager.default.removeItem(atPath: dir) }
         _ = freshApp()
-        defer { NSApp.mainMenu = nil }
+        withdrawMenus()     // other suites published elsewhere
+        defer { withdrawMenus() }
         let t = MenuTarget()
         NSApp.mainMenu = sampleMenu(t)
         let name = try #require(NSApp._menuAddress)

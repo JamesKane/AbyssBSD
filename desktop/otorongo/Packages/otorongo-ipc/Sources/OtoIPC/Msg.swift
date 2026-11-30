@@ -92,6 +92,10 @@ public struct Msg: Sendable {
         }
     }
 
+    /// Add a field whose name the caller knows is new, without looking for
+    /// it: `set` would make building a long list quadratic.
+    mutating func appendNew(_ name: String, bytes: [UInt8]) { fields.append((name, .bytes(bytes))) }
+
     public mutating func set(_ name: String, _ value: String) { set(name, .string(value)) }
     public mutating func set(_ name: String, _ value: UInt64) { set(name, .uint64(value)) }
     public mutating func set(_ name: String, _ value: Bool)   { set(name, .bool(value)) }

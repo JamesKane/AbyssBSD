@@ -45,6 +45,16 @@ func click(_ p: NSPoint, in w: NSWindow) {
     NSApp.sendEvent(mouse(.leftMouseUp, p, in: w))
 }
 
+/// Withdraw the published menus, so that the next main menu is published
+/// afresh, in whatever runtime directory is current then. `NSApp` is shared
+/// by every test and publishes once.
+@MainActor
+func withdrawMenus() {
+    NSApp.mainMenu = nil
+    NSApp._menuExport?.withdraw()
+    NSApp._menuExport = nil
+}
+
 /// A view that records what reaches it.
 @Responder
 class Probe: NSView {

@@ -19,7 +19,22 @@
 //                vocabulary changes.
 //
 // `Msg` is flat and a menu is a tree, so a subtree travels as a packed `Msg`
-// in a `.bytes` field and a list as a `Msg` whose fields are "0", "1", ….
+// in a `.bytes` field and a list as a `Msg` whose fields are "0", "1", …, in
+// that order. A command's mark is `state`, "on" or "mixed" (absent: off), in
+// both `describe` and `validate`.
+//
+// **Large replies.** A record holds `IPC.maxRecord` at most, and a long menu
+// is bigger. A reply over `maxInline` bytes goes as an envelope instead:
+// `payload`, a descriptor of an unnamed file holding the packed reply, and
+// `length`, its size (SERVICES-IPC-BUNDLES §3). One small record on a fresh
+// connection never makes the application wait for its reader, which sending
+// the reply in pieces could.
+
+@_spi(Otorongo) import OtoPlatform
+
+#if canImport(Glibc)
+import Glibc
+#endif
 
 @_spi(Otorongo)
 public enum MenuWire {
@@ -51,7 +66,7 @@ public enum MenuWire {
 
     static func packList(_ items: [Msg]) throws(IPCError) -> [UInt8] {
         var m = Msg()
-        for (i, item) in items.enumerated() { m.set(String(i), bytes: try item.pack()) }
+        for (i, item) in items.enumerated() { m.appendNew(String(i), bytes: try item.pack()) }
         return try m.pack()
     }
 
@@ -59,10 +74,11 @@ public enum MenuWire {
         guard let bytes else { return [] }
         let m = try Msg.unpack(bytes)
         var out: [Msg] = []
-        var i = 0
-        while let b = m.bytes(String(i)) {
+        // In the order `packList` writes: looking each index up would cost
+        // quadratic time, and a hostile list can be long.
+        for (i, field) in m.fields.enumerated() {
+            guard field.name == String(i), case .bytes(let b) = field.value else { break }
             out.append(try Msg.unpack(b))
-            i += 1
         }
         return out
     }
@@ -130,6 +146,7 @@ public enum MenuWire {
         m.set("title", c.title)
         m.set("summary", c.summary)
         if c.writes { m.set("writes", true) }
+        set(c.state, into: &m)
         if let k = c.key { m.set("key", bytes: try encode(k).pack()) }
         if !c.alternateKeys.isEmpty {
             m.set("alternates", bytes: try packList(c.alternateKeys.map(encode)))
@@ -157,6 +174,18 @@ public enum MenuWire {
         }
     }
 
+    static func set(_ s: Command.State, into m: inout Msg) {
+        if s != .off { m.set("state", s.rawValue) }
+    }
+
+    static func state(_ m: Msg) throws(IPCError) -> Command.State {
+        guard m.has("state") else { return .off }
+        guard let s = m.string("state").flatMap(Command.State.init(rawValue:)) else {
+            throw .malformed("menu item in an unknown state")
+        }
+        return s
+    }
+
     static func enablement(_ m: Msg) -> Enablement? {
         guard let on = m.bool("enabled") else { return nil }
         return on ? .enabled : .disabled(m.string("reason") ?? "")
@@ -180,7 +209,7 @@ public enum MenuWire {
         }
         return Command(verb, title, key: key, alternateKeys: alternates,
                        arguments: arguments, summary: m.string("summary") ?? "",
-                       writes: m.bool("writes") ?? false)
+                       writes: m.bool("writes") ?? false, state: try state(m))
     }
 
     static func encode(_ menu: Menu, enablement: (Command) -> Enablement?) throws(IPCError) -> Msg {
@@ -203,8 +232,14 @@ public enum MenuWire {
         return m
     }
 
+    /// How deep a menu may nest. Real menus stop at three or four; without a
+    /// limit a hostile reply would overflow the reader's stack.
+    static let maxDepth = 16
+
     /// A menu, and the enablement that travelled with each of its commands.
-    static func decodeMenu(_ m: Msg, into states: inout [String: Enablement]) throws(IPCError) -> Menu {
+    static func decodeMenu(_ m: Msg, into states: inout [String: Enablement],
+                           depth: Int = 1) throws(IPCError) -> Menu {
+        guard depth <= maxDepth else { throw .malformed("menus nested more than \(maxDepth) deep") }
         var items: [MenuItem] = []
         for im in try unpackList(m.bytes("items")) {
             switch im.string("kind") {
@@ -215,7 +250,7 @@ public enum MenuWire {
             case "separator":
                 items.append(.separator)
             case "submenu":
-                items.append(.submenu(try decodeMenu(im, into: &states)))
+                items.append(.submenu(try decodeMenu(im, into: &states, depth: depth + 1)))
             default:
                 throw .malformed("menu item of unknown kind")
             }
@@ -258,6 +293,7 @@ public enum MenuWire {
             var cm = Msg()
             cm.set("verb", c.verb)
             set(enablement(c), into: &cm)
+            set(c.state, into: &cm)
             return cm
         }))
         return m
@@ -269,6 +305,21 @@ public enum MenuWire {
         do throws(IPCError) {
             for cm in try unpackList(m.bytes("commands")) {
                 if let v = cm.string("verb"), let e = enablement(cm) { out[v] = e }
+            }
+        } catch {
+            throw .ipc(error)
+        }
+        return out
+    }
+
+    /// The marks a `validate` reply carries, by verb: what each command shows
+    /// after validating, which is where an application sets its checkmarks.
+    public static func decodeValidateStates(_ m: Msg) throws(MenuWireError) -> [String: Command.State] {
+        try checkOK(m)
+        var out: [String: Command.State] = [:]
+        do throws(IPCError) {
+            for cm in try unpackList(m.bytes("commands")) {
+                if let v = cm.string("verb") { out[v] = try state(cm) }
             }
         } catch {
             throw .ipc(error)
@@ -339,6 +390,94 @@ public enum MenuWire {
         guard m.bool("ok") == true else {
             throw .service(m.string("error") ?? "the service said no")
         }
+    }
+}
+
+// MARK: - Replies of any size
+
+extension MenuWire {
+    /// The largest reply sent as one record: well inside `IPC.maxRecord` and
+    /// any socket's default buffer.
+    static let maxInline = 8 * 1024
+
+    /// The largest reply at all, sent or accepted: thousands of items.
+    static let maxPayload = 4 * 1024 * 1024
+
+    /// Send a reply (it carries no descriptors of its own). On a
+    /// non-blocking connection this never waits.
+    static func send(reply: Msg, on sock: Int32) throws(IPCError) {
+        let body = try reply.pack()
+        if body.count <= maxInline { return try IPC.send(reply, on: sock) }
+        guard body.count <= maxPayload else {
+            return try IPC.send(errorReply("the menus are too large: \(body.count) bytes"), on: sock)
+        }
+        let file = try payloadFile(body)
+        var envelope = Msg()
+        envelope.set("payload", fd: file.raw)
+        envelope.set("length", UInt64(body.count))
+        try IPC.send(envelope, on: sock)
+    }
+
+    /// Receive a reply, from its payload when it has one. The message
+    /// returned holds no descriptors.
+    static func receive(on sock: Int32) throws(IPCError) -> Msg {
+        var m = try IPC.receive(on: sock)
+        guard let file = m.fd("payload") else {
+            m.closeFDs()
+            return m
+        }
+        defer { m.closeFDs() }
+        guard let length = m.uint64("length"), length > 0, length <= UInt64(maxPayload) else {
+            throw .malformed("a payload with no length, or too long a one")
+        }
+        return try Msg.unpack(payload(file, length: Int(length)))
+    }
+
+    /// `body` in a file with no name, in the runtime directory (memory, where
+    /// that is a tmpfs). POSIX only, so it is the same on Linux and FreeBSD;
+    /// a sealed shared-memory object could replace it without a wire change.
+    static func payloadFile(_ body: [UInt8]) throws(IPCError) -> OwnedFD {
+        // Without a runtime directory, `/tmp`: the file is ours alone (0600)
+        // and has a name only for a moment.
+        let dir = (try? IPC.runtimeDir()) ?? "/tmp"
+        var path = Array((dir + "/oto-payload-XXXXXX").utf8CString)
+        let raw = unsafe path.withUnsafeMutableBufferPointer { unsafe mkstemp($0.baseAddress!) }
+        guard raw >= 0 else { throw .system(.last("mkstemp")) }
+        let file = OwnedFD(raw)
+        _ = unsafe path.withUnsafeBufferPointer { unsafe unlink($0.baseAddress!) }
+        _ = fcntl(raw, F_SETFD, FD_CLOEXEC)
+        var done = 0
+        while done < body.count {
+            let n = unsafe body.withUnsafeBytes { unsafe write(raw, $0.baseAddress! + done, body.count - done) }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { throw .system(.last("write payload")) }
+            done += n
+        }
+        return file
+    }
+
+    /// The `length` bytes of a peer's payload. It must be a regular file of
+    /// exactly that size (so never a pipe or a socket, which could keep the
+    /// reader waiting). It is copied, not mapped: a peer that shrinks it
+    /// causes a short read, not SIGBUS.
+    static func payload(_ file: Int32, length: Int) throws(IPCError) -> [UInt8] {
+        var st = stat()
+        guard unsafe fstat(file, &st) == 0 else { throw .system(.last("fstat payload")) }
+        guard st.st_mode & S_IFMT == S_IFREG, Int(st.st_size) == length else {
+            throw .malformed("a payload that is not a file of its stated length")
+        }
+        var done = 0
+        let bytes = unsafe [UInt8](unsafeUninitializedCapacity: length) { buffer, count in
+            while done < length {
+                let n = unsafe pread(file, buffer.baseAddress! + done, length - done, off_t(done))
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 { break }
+                done += n
+            }
+            count = done
+        }
+        guard bytes.count == length else { throw .malformed("short payload") }
+        return bytes
     }
 }
 

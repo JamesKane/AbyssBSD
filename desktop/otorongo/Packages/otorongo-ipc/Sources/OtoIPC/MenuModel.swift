@@ -104,6 +104,11 @@ public struct Argument: Equatable, Sendable {
 /// One thing an application can do.
 @_spi(Otorongo)
 public struct Command: Equatable, Sendable {
+    /// The mark beside the item: checked, mixed (a dash), or neither.
+    public enum State: String, Equatable, Sendable {
+        case off, on, mixed
+    }
+
     /// Stable, never localised, what a script says: `file.duplicate`.
     public let verb: String
     /// What a person reads: `Duplicate`.
@@ -119,14 +124,17 @@ public struct Command: Equatable, Sendable {
     /// to Trash). An agent's first such command in a session asks the person
     /// before it runs.
     public let writes: Bool
+    /// The mark the item shows now.
+    public let state: State
 
     public init(_ verb: String, _ title: String, key: KeyEquivalent? = nil,
                 alternateKeys: [KeyEquivalent] = [], arguments: [Argument] = [],
-                summary: String, writes: Bool = false) {
+                summary: String, writes: Bool = false, state: State = .off) {
         self.verb = verb; self.title = title; self.key = key
         self.alternateKeys = alternateKeys; self.arguments = arguments
         self.summary = summary
         self.writes = writes
+        self.state = state
     }
 
     /// Every key that runs this command, shown one first.
@@ -208,7 +216,7 @@ extension Command {
     /// unchanged: a title is what a person reads, and a script says the verb.
     public func retitled(_ title: String) -> Command {
         Command(verb, title, key: key, alternateKeys: alternateKeys,
-                arguments: arguments, summary: summary, writes: writes)
+                arguments: arguments, summary: summary, writes: writes, state: state)
     }
 }
 

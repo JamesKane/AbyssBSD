@@ -52,14 +52,16 @@ open class NSMenuItem: NSObject {
         return i
     }
 
-    open var title: String { didSet { changed() } }
+    // A validator may set the title or the mark each time it is asked: only
+    // a new value is a change, or the menu bar would hear of one every time.
+    open var title: String { didSet { if title != oldValue { changed() } } }
     open var action: Selector? { didSet { changed() } }
     open weak var target: AnyObject?
     /// The key: a character, uppercase meaning Shift as Cocoa reads it.
     open var keyEquivalent: String { didSet { changed() } }
     /// The modifiers besides the key; ⌘ by default.
     open var keyEquivalentModifierMask: NSEvent.ModifierFlags = .command { didSet { changed() } }
-    open var state: NSControlStateValue = .off { didSet { changed() } }
+    open var state: NSControlStateValue = .off { didSet { if state != oldValue { changed() } } }
     open var isEnabled = true { didSet { if isEnabled != oldValue { changed() } } }
     open var tag = 0
     open var representedObject: Any?
