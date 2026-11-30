@@ -954,7 +954,13 @@ run does the native half. 694 tests pass on both hosts.
   outline darkened the whole shelf (ΔE 1.95, now 0.00). `applicationmanager-1`
   and `-2` weren't compared. The exclusive zone stays 75 when the Dock
   shrinks.
-- **Not done, so S3.6 isn't:** no magnification, labels, click-and-hold menu, launch bounce, minimised tiles,
+- **The tile menu** (**Proposed**): held down half a second, or the other
+  button: its windows, Keep in or Remove from Dock (remembered), and Quit or
+  Open. Quit asks an application with a service, and sends one without
+  `SIGTERM`. In the smoke run it quits the converter. Composed, not verified
+  ([refcheck/dock-menu.md](../refcheck/dock-menu.md)). 705 tests pass on both
+  hosts, with the smoke run.
+- **Not done, so S3.6 isn't:** no magnification, labels, launch bounce, minimised tiles,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
 

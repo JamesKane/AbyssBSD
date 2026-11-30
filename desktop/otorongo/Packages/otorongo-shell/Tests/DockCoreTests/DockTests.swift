@@ -118,11 +118,15 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         reply(nil)
     }
     func reopen(_ process: Int32) { reopened.append(process) }
+    var quitted: [Int32] = []
+    func quit(_ process: Int32) { quitted.append(process) }
 }
 
 @MainActor private final class FakeShell: DockShell {
     var activated: [UInt32] = []
     func activate(app: UInt32) { activated.append(app) }
+    var windows: [UInt32] = []
+    func activate(window: UInt32) { windows.append(window) }
 }
 
 @MainActor @Suite struct DockTests {
@@ -164,4 +168,72 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(services.launched.count == 1 && shell.activated.count == 1, "the Trash does nothing yet")
         #expect(lines.contains("tiles Draw* | Trash") && lines.contains("launch Draw"))
     }
+
+    private func mouse(_ type: NSEvent.EventType, _ index: Int, of dock: Dock, in window: NSWindow) {
+        window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: dock.layout.frames[index].midX, y: 30),
+                                            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+
+    @Test func aHeldButtonOrTheOtherOneShowsTheTilesMenuAndClicksNothing() throws {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 75), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 75))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let services = FakeServices(), shell = FakeShell()
+        services.known = [10: application("draw")]
+        let dock = Dock(window: window, view: view, services: services, shell: shell, displayWidth: 1024)
+        var lines: [String] = []
+        dock.trace = { lines.append($0) }
+        window.orderFront(nil)
+        dock.running([running(7, pid: 10, titles: ["Sketch", ""])])
+        mouse(.leftMouseDown, 0, of: dock, in: window)
+        view.held()          // as the timer does, half a second on
+        mouse(.leftMouseUp, 0, of: dock, in: window)
+        #expect(lines.contains("menu Draw: Sketch | Draw | Keep in Dock | Quit"))
+        #expect(shell.activated.isEmpty && services.launched.isEmpty, "the release clicks nothing")
+        MenuTracking.current?.clickedOutside()
+        lines = []
+        mouse(.rightMouseDown, 0, of: dock, in: window)
+        #expect(lines.count == 1)
+        MenuTracking.current?.clickedOutside()
+        // The Trash has no menu.
+        mouse(.rightMouseDown, 1, of: dock, in: window)
+        #expect(lines.count == 1 && MenuTracking.current == nil)
+    }
+
+    @Test func whatTheMenuOffersIsDone() throws {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 75), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 75))
+        window.contentView = view
+        let services = FakeServices(), shell = FakeShell()
+        services.known = [10: application("draw")]
+        let dock = Dock(window: window, view: view, services: services, shell: shell, displayWidth: 1024)
+        var kept: [[String]] = []
+        dock.onKeptChange = { kept.append($0) }
+        dock.running([running(7, pid: 10)])
+        var tile = dock.tiles[0]
+        let menu = try #require(DockMenu(for: tile))
+        #expect(menu.menu.items.compactMap { menu.command(of: $0) } == [.window(0), .keep, .quit])
+        dock.run(.window(0), for: tile)
+        dock.run(.quit, for: tile)
+        dock.run(.keep, for: tile)
+        #expect(shell.windows == [0] && services.quitted == [10] && kept == [["draw"]])
+        // Kept: it stays when it quits, and offers to be opened.
+        dock.running([])
+        tile = dock.tiles[0]
+        #expect(tile.name == "Draw" && !tile.isRunning)
+        let after = try #require(DockMenu(for: tile))
+        #expect(after.menu.items.compactMap { after.command(of: $0) } == [.remove, .open])
+        dock.run(.open, for: tile)
+        dock.run(.remove, for: tile)
+        #expect(services.launched == ["draw"] && kept.last == [] && dock.tiles.map(\.name) == ["Trash"])
+    }
 }
+

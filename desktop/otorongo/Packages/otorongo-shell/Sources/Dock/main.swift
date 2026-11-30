@@ -32,6 +32,7 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     let client: ShellClient
     init(_ client: ShellClient) { self.client = client }
     func activate(app: UInt32) { client.activate(app: app) }
+    func activate(window: UInt32) { client.activate(window: window) }
 }
 
 @MainActor func run() -> Never {
@@ -61,8 +62,12 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     guard client.watch({ list in MainActor.assumeIsolated { dock.running(list) } }) else {
         fail("the WindowServer pushes no listing")
     }
-    let kept = UserDefaults(suiteName: "org.otorongo.dock")?.stringArray(forKey: "persistent-apps") ?? []
-    dock.keep(kept)
+    let preferences = UserDefaults(suiteName: "org.otorongo.dock")
+    dock.onKeptChange = { identifiers in
+        preferences?.set(identifiers, forKey: "persistent-apps")
+        preferences?.synchronize()
+    }
+    dock.keep(preferences?.stringArray(forKey: "persistent-apps") ?? [])
     trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
     withExtendedLifetime((registration, dock, view, window, shell)) { app.run() }

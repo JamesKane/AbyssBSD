@@ -41,6 +41,9 @@ package struct DockTile: Equatable, Sendable {
         self.isKept = isKept; self.app = app; self.processID = processID; self.isHidden = isHidden
     }
 
+    /// Its windows, for its menu.
+    package var windows: [ShellWindow] = []
+
     package var isRunning: Bool { app != nil }
 
     package static let trash = DockTile(kind: .trash, name: "Trash", identifier: "", icon: "", isKept: true,
@@ -60,6 +63,13 @@ package struct DockModel: Equatable, Sendable {
 
     package init(kept: [DockApplication] = []) {
         self.kept = kept
+    }
+
+    /// Keep an application in the Dock, at the end of those kept, or stop.
+    package mutating func keep(_ application: DockApplication, _ kept: Bool) {
+        let there = self.kept.contains { $0.identifier == application.identifier }
+        if kept, !there { self.kept.append(application) }
+        if !kept { self.kept.removeAll { $0.identifier == application.identifier } }
     }
 
     /// The running applications changed. The processes still to be asked
@@ -98,6 +108,7 @@ package struct DockModel: Equatable, Sendable {
                     out[i].processID = said.processID
                     out[i].isHidden = said.isHidden
                 }
+                out[i].windows += said.windows
                 continue
             }
             let name = known?.name ?? said.windows.first.map(\.title).flatMap { $0.isEmpty ? nil : $0 }
@@ -105,6 +116,7 @@ package struct DockModel: Equatable, Sendable {
             out.append(DockTile(kind: .application, name: name, identifier: known?.identifier ?? "",
                                 icon: known?.icon ?? "", isKept: false, app: said.app,
                                 processID: said.processID, isHidden: said.isHidden))
+            out[out.count - 1].windows = said.windows
         }
         return out + [.trash]
     }
