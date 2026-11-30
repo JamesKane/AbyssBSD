@@ -157,7 +157,12 @@ end
 # and side columns (50 % white). Square corners; the shelf runs off the
 # bottom of the screen (empty: x75–948, y693–767; #7488b2 over #183b7f).
 list dock.shelf
-  rect 0 0 w h
+  # The outline, on the edge only: under the body it would darken it all.
+  rect 0 0 w 1
+  fill chrome.dock.outline
+  rect 0 1 1 h-1
+  fill chrome.dock.outline
+  rect w-1 1 1 h-1
   fill chrome.dock.outline
   rect 1 1 w-2 h-1
   fill chrome.dock.body

@@ -35,6 +35,12 @@ package struct DockTile: Equatable, Sendable {
     package var processID: Int32
     package var isHidden: Bool
 
+    package init(kind: Kind, name: String, identifier: String, icon: String, isKept: Bool, app: UInt32?,
+                 processID: Int32, isHidden: Bool) {
+        self.kind = kind; self.name = name; self.identifier = identifier; self.icon = icon
+        self.isKept = isKept; self.app = app; self.processID = processID; self.isHidden = isHidden
+    }
+
     package var isRunning: Bool { app != nil }
 
     package static let trash = DockTile(kind: .trash, name: "Trash", identifier: "", icon: "", isKept: true,

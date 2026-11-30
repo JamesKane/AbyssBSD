@@ -78,10 +78,20 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(Int(layout.separatorX) + 75 == 800)
     }
 
-    @Test func manyTilesShrinkToFit() {
-        let layout = DockLayout(applications: 30, others: 1, displayWidth: 1024)
-        #expect(layout.tile < 64 && layout.width <= 1024)
-        #expect(layout.frames.count == 31 && layout.frames[30].maxX <= layout.width)
+    /// The reference `full`: eighteen applications and five more, which
+    /// shrink the whole Dock. Its running marks are centred under the tiles.
+    @Test func aBusyDockShrinksAsTheReferenceDoes() {
+        let layout = DockLayout(applications: 18, others: 5, displayWidth: 1024)
+        #expect(layout.width == 1000 && layout.height == 53)
+        // The compositor centres it.
+        let left = 1024 / 2 - Int(layout.width) / 2
+        #expect(left == 12)
+        let marks = [0, 1, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17].map { Int(layout.mark(under: $0).midX) + left }
+        // The pixel in the middle of each of the reference's marks.
+        #expect(marks == [38, 80, 164, 206, 417, 459, 501, 543, 585, 627, 669, 712, 754])
+        #expect(Int(layout.separatorX) + left == 786)
+        let more = DockLayout(applications: 60, others: 1, displayWidth: 1024)
+        #expect(more.width <= 1000 && more.frames[60].maxX <= more.width)
     }
 
     @Test func aPointIsOnATileOrNone() {

@@ -72,10 +72,7 @@ package final class DockView: NSView {
             icon(of: tile)?.draw(in: frame.insetBy(dx: inset, dy: inset), from: .zero, operation: .sourceOver,
                                  fraction: pressed == i ? 0.6 : 1)
             guard tile.isRunning else { continue }
-            let size = DockLayout.markSize
-            let mark = CGRect(x: (frame.midX - size.width / 2).rounded(), y: DockLayout.markBottom,
-                              width: size.width, height: size.height)
-            try? Appearance.drawPart("dock.running", in: mark, context: c)
+            try? Appearance.drawPart("dock.running", in: layout.mark(under: i), context: c)
         }
     }
 }
