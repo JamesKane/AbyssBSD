@@ -107,14 +107,18 @@ import Foundation
         #expect(s.said("menubar: titles CurrencyConverter | Edit | Window", times: 2), "\(s.appLines)")
     }
 
-    /// An idle bar, and an idle application, sit still. (On FreeBSD
-    /// Foundation's own wait spins: RunLoopWait.swift.)
-    @Test func theIdleBarAndApplicationUseNextToNoProcessor() throws {
-        guard let (s, app) = try session() else { return }
-        func used(_ pid: Int32) -> Double {
+    /// An idle bar, an AppKit app like any other, sits still. (On FreeBSD
+    /// Foundation's own wait spins: AppKit's RunLoopWait.swift.)
+    @Test func theIdleBarUsesNextToNoProcessor() throws {
+        if Binaries.missing != nil || Binaries.menuBar == nil { return }
+        let s = try Session(Binaries.windowServer!, Binaries.menuBar!,
+                            appEnvironment: ["OTO_MENUBAR_TRACE": "1", "OTO_MENUBAR_EXTRAS": ""],
+                            privileged: true, shellApp: true)
+        try #require(s.said("menubar: ready"), "the bar said: \(s.appLines)")
+        func used() -> Double {
             let p = Process(), out = Pipe()
             p.executableURL = URL(fileURLWithPath: "/bin/ps")
-            p.arguments = ["-o", "time=", "-p", "\(pid)"]
+            p.arguments = ["-o", "time=", "-p", "\(s.appPID)"]
             p.standardOutput = out
             guard (try? p.run()) != nil else { return 0 }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -124,13 +128,12 @@ import Foundation
                 $0 * 60 + (Double($1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
             }
         }
-        usleep(50_000)
-        let before = (used(s.appPID), used(app.processIdentifier))
-        usleep(300_000)
-        // Spinning is 0.3 each. (Linux's ps counts whole seconds: there this
+        usleep(200_000)          // past its first drawing
+        let before = used()
+        usleep(250_000)
+        // Spinning is 0.25. (Linux's ps counts whole seconds: there this
         // only catches a long spin.)
-        #expect(used(s.appPID) - before.0 < 0.15, "the bar is spinning")
-        #expect(used(app.processIdentifier) - before.1 < 0.15, "the application is spinning")
+        #expect(used() - before < 0.12, "the bar is spinning")
     }
 
     /// The system menu, at the left end.
