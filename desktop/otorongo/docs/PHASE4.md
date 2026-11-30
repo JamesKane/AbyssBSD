@@ -880,7 +880,12 @@ pass (637 in the jail) and the smoke run in the jail.
   in menus that have one. A submenu's own item sends none. No reference shows
   a menu with pictures, so their placing is unverified. 707 tests pass on both
   hosts.
-- **Left:** the extras wire's click, about-to-open and length.
+- **Extras** (**Proposed**): an item may ask for a width, up to 256 points,
+  which its content is clipped to; one with no menu hears a click; one with a
+  menu hears that it is about to open. `NSStatusItem` itself isn't built.
+- **Left of S3.0:** `NSApplicationDelegate.main()` (see above), and a way for
+  an application with no window to register its menus and ask to come
+  forward.
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

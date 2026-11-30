@@ -43,16 +43,24 @@ package final class MenuBarView: NSView {
                                          in: CGRect(x: item.frame.minX + mark.minX, y: height - mark.maxY,
                                                     width: mark.width, height: mark.height), context: c)
             } else if let picture = item.picture {
+                // In its item's middle; no wider than it.
+                c.saveGState()
+                c.clip(to: item.frame)
                 c.draw(open ? picture.highlighted : picture.image,
-                       in: CGRect(x: item.frame.minX + MenuBarMetrics.extraImagePadding,
+                       in: CGRect(x: item.frame.minX + ((item.frame.width - picture.size.width) / 2).rounded(.down),
                                   y: height - MenuBarMetrics.extraImageTop - picture.size.height,
                                   width: picture.size.width, height: picture.size.height))
+                c.restoreGState()
             } else {
                 let run = Shaper.shape(item.text, size: MenuBarMetrics.fontSize,
                                        fonts: Appearance.fonts(.chrome, bold: item.isBold))
                 c.setFillColor(color)
                 let padding = item.isExtra ? MenuBarMetrics.extraTextPadding : MenuBarMetrics.titlePadding
+                // An extra's words stay within the width it asked for.
+                c.saveGState()
+                if item.isExtra { c.clip(to: item.frame) }
                 c.draw(run, at: CGPoint(x: item.frame.minX + padding, y: height - MenuBarMetrics.baseline))
+                c.restoreGState()
             }
         }
     }

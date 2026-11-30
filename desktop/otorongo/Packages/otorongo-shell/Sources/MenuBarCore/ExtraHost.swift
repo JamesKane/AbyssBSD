@@ -134,6 +134,16 @@ package final class ExtraHost {
         if shown.removeValue(forKey: id) != nil { onChange?() }
     }
 
+    /// Tell the helper whose menu `menu` is that it was pressed, having no
+    /// rows, or is about to show. False when it is no extra's.
+    @discardableResult
+    package func tell(_ notice: MenuExtraWire.Notice, menu: NSMenu) -> Bool {
+        guard let extra = shown.values.first(where: { $0.menu === menu }),
+              let connection = connections[extra.id] else { return false }
+        try? IPC.send(MenuExtraWire.notice(notice), on: connection.fd)
+        return true
+    }
+
     /// Tell the helper whose menu `item` is that it was chosen. False when it
     /// is no extra's.
     @discardableResult
