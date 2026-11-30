@@ -61,6 +61,11 @@ inherited debt with the stage that pays each item (§4) and S1's results and
 open points (§10). Check each new AppKit class's spelling against Apple's
 public documentation.
 
+**After a fork, call nothing in a library for the first time:** on FreeBSD
+even `write` can hang the child on the linker's lock (found and fixed
+2026-11-30, PHASE4 §12; `oto_spawn.c` says the rule). `main` doesn't have the
+fix until S3 merges.
+
 **The FreeBSD toolchain spins** (swift6 6.4.0, FreeBSD 15.1): Foundation's
 waiting run loop and pending libdispatch timers each keep a processor busy.
 AppKit waits in `poll` there (`RunLoopWait.swift`); don't use `asyncAfter` or
