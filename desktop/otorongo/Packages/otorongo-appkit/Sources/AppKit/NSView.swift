@@ -31,7 +31,26 @@ open class NSView: NSResponder {
         get { _bounds }
         set { setFrameSize(newValue.size); setBoundsOrigin(newValue.origin) }
     }
-    public private(set) var subviews: [NSView] = []
+    /// The views in this one, back to front. Setting it removes the views
+    /// left out with `removeFromSuperview()`, adds the new ones with
+    /// `addSubview(_:)`, and reorders the rest without taking them out. A view
+    /// listed twice counts where it is listed first.
+    open var subviews: [NSView] {
+        get { _subviews }
+        set {
+            var listed: Set<ObjectIdentifier> = []
+            let wanted = newValue.filter { listed.insert(ObjectIdentifier($0)).inserted }
+            for v in _subviews where !listed.contains(ObjectIdentifier(v)) { v.removeFromSuperview() }
+            for v in wanted where v.superview !== self { addSubview(v) }
+            // Only what is in the view now: an override may have declined a
+            // view, or added or kept one of its own, which goes in front.
+            let ordered = wanted.filter { $0.superview === self }
+            let placed = Set(ordered.map(ObjectIdentifier.init))
+            _subviews = ordered + _subviews.filter { !placed.contains(ObjectIdentifier($0)) }
+            needsDisplay = true
+        }
+    }
+    private var _subviews: [NSView] = []
     public internal(set) weak var window: NSWindow?
 
     open var isFlipped: Bool { false }
@@ -83,7 +102,7 @@ open class NSView: NSResponder {
 
     open func addSubview(_ view: NSView) {
         view.removeFromSuperview()
-        subviews.append(view)
+        _subviews.append(view)
         view.superview = self
         view.nextResponder = self
         view._setWindow(window)
@@ -95,7 +114,7 @@ open class NSView: NSResponder {
         if let w = window, let fr = w.firstResponder as? NSView, fr === self || fr.isDescendant(of: self) {
             _ = w.makeFirstResponder(w)
         }
-        s.subviews.removeAll { $0 === self }
+        s._subviews.removeAll { $0 === self }
         superview = nil
         nextResponder = nil
         _setWindow(nil)

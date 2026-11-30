@@ -65,6 +65,24 @@ func sampleMenu(_ t: MenuTarget) -> NSMenu {
 }
 
 @MainActor @Suite(.serialized) struct MenuTests {
+    @Test func assigningItemsKeepsTheLinksAsAddingAndRemovingDo() {
+        let menu = NSMenu(title: "Edit")
+        let a = NSMenuItem(title: "a", action: nil, keyEquivalent: "")
+        let b = NSMenuItem(title: "b", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "sub")
+        b.submenu = sub
+        menu.items = [a, b]
+        #expect(a.menu === menu && b.menu === menu && sub.supermenu === menu)
+        menu.items = [b, a]
+        #expect(menu.index(of: b) == 0 && menu.index(of: a) == 1)
+        menu.items = [a]
+        #expect(b.menu == nil && sub.supermenu == nil && menu.index(of: b) == -1)
+        menu.items.append(b)
+        #expect(b.menu === menu && sub.supermenu === menu && menu.numberOfItems == 2)
+        menu.items = []
+        #expect(a.menu == nil && b.menu == nil && sub.supermenu == nil)
+    }
+
     @Test func itemsValidateThroughTheirTargetAndTheResponderChain() {
         _ = freshApp()
         defer { NSApp.mainMenu = nil }
