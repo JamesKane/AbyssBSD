@@ -92,37 +92,21 @@ private let SEQPACKET = SOCK_SEQPACKET
     }
 
     /// Several arrive as 3, 4, ... in the order given, even when a source
-    /// sits where an earlier one must go: the sources are the lowest free
-    /// descriptors, passed highest first, so placing them one by one would
-    /// overwrite some before they were copied.
+    /// sits where an earlier one must go. `FDCollider` sets that up: it puts
+    /// pipes on 3...8 and passes them highest first (a test runner's low
+    /// descriptors belong to whatever else is running, so it can't).
     @Test func severalDescriptorsArriveInOrderWhenSourcesAndTargetsCollide() throws {
-        let count = 6                       // targets 3...8: sh reads single digits only
-        var sources: [Int32] = []
-        for i in 0..<count {
-            var p: [Int32] = [-1, -1]
-            #expect(pipe(&p) == 0)
-            let line = "fd\(i)\n"
-            _ = line.withCString { write(p[1], $0, strlen($0)) }
-            close(p[1])
-            let low = fcntl(p[0], F_DUPFD_CLOEXEC, 3)
-            #expect(low >= 3)
-            close(p[0])
-            sources.append(low)
-        }
-        let passing = Array(sources.sorted().reversed())
-        #expect(passing.contains { $0 < Int32(3 + count) }, "no source is in the target range: \(passing)")
-        let expected = passing.map { "fd\(sources.firstIndex(of: $0)!)" }
+        let helper = URL(fileURLWithPath: try Platform.selfExecutable())
+            .deletingLastPathComponent().appendingPathComponent("FDCollider").path
         var out: [Int32] = [-1, -1]
         #expect(pipe(&out) == 0)
         _ = fcntl(out[0], F_SETFD, FD_CLOEXEC)
-        let script = (3..<(3 + count)).map { "read x <&\($0); echo $x" }.joined(separator: "; ") + "; echo end"
-        let child = try Spawn.supervised(["sh", "-c", script], output: out[1], passing: passing)
+        let child = try Spawn.supervised([helper], output: out[1])
         close(out[1])
-        sources.forEach { close($0) }
-        let text = readAll(out[0], until: "end", ms: 500)
+        let text = readAll(out[0], until: "fd3\n", ms: 600)
         close(out[0])
         try child.reap()
-        #expect(text.split(separator: "\n").map(String.init) == expected + ["end"])
+        #expect(text.split(separator: "\n").map(String.init) == ["fd8", "fd7", "fd6", "fd5", "fd4", "fd3"])
     }
 
     @Test func aDescriptorBelowThreeCannotBePassed() {

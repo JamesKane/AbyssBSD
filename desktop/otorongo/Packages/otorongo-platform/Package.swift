@@ -11,6 +11,9 @@ let package = Package(
         .target(name: "COtoPlatform"),
         .target(name: "OtoPlatform", dependencies: ["COtoPlatform"],
                 swiftSettings: [.strictMemorySafety(), .enableUpcomingFeature("MemberImportVisibility")]),
-        .testTarget(name: "OtoPlatformTests", dependencies: ["OtoPlatform"]),
+        // A helper for the descriptor-passing test, which needs a process
+        // that owns its descriptor numbers.
+        .executableTarget(name: "FDCollider", dependencies: ["OtoPlatform"]),
+        .testTarget(name: "OtoPlatformTests", dependencies: ["OtoPlatform", "FDCollider"]),
     ]
 )
