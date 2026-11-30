@@ -1032,6 +1032,29 @@ isn't reproduced by `main` either). The seven live reference records pass
 again. Fable's third review:
 [reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
 
+**Magnification, built (2026-11-30)** on `phase4/s3-followup`, after S3's
+merge.
+
+- **First, icons as bitmaps:** drawing every theme icon afresh took 21.7 ms
+  for `full`'s 23 tiles in the jail (release build); as bitmaps 0.30 ms.
+- **Magnified** (**Proposed** throughout,
+  [refcheck/dock-magnification.md](../refcheck/dock-magnification.md)): the
+  tile under the pointer grows, its neighbours less, the shelf spreading to
+  hold them. A Dock with no room is shrunk and moved to fit, laid out for the
+  point that comes to lie under the pointer; a test crosses a full Dock and
+  finds every tile in turn, the one under the pointer the largest, none off
+  the display. The surface is sized once for the largest state, and takes the
+  pointer above the shelf only while the pointer is on the Dock.
+- `magnification` and `largesize` in `org.otorongo.dock`; off by default.
+- With the pointer sweeping `full`'s tiles in the jail: 2.9 ms median, 3.2 ms
+  p99 a redraw.
+- **Found on the way:** a pointer that arrived on a surface and didn't move
+  got no magnification and no label, since AppKit hears only "entered".
+- The jail and Linux smoke runs keep magnification on: tiles are clicked, and
+  Quit chosen from a menu over a grown tile. 726 tests pass on both hosts, and
+  the Dock's four reference records.
+- **Not done:** no animation as tiles grow; S3.8.
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |

@@ -116,6 +116,66 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(more.width <= 1000 && more.frames[60].maxX <= more.width)
     }
 
+    /// The tile under the pointer is the largest, the others less the
+    /// further off; they stand on one line, touch without overlapping, and
+    /// what was under the pointer still is.
+    @Test func magnifiedTilesGrowTowardThePointer() {
+        let rest = DockLayout(applications: 11, others: 2, displayWidth: 1024)
+        for x in stride(from: CGFloat(5), to: rest.width, by: 7) {
+            let m = rest.magnified(pointer: x, largest: 128)
+            let sides = m.frames.map(\.width)
+            if let under = rest.tile(atX: x, y: 30) {
+                #expect(m.frames[under].minX <= x + 0.001 && x < m.frames[under].maxX + 0.001, "at \(x)")
+                #expect(sides[under] == sides.max(), "at \(x)")
+                for i in 0..<under { #expect(sides[i] <= sides[i + 1] + 0.001) }
+                for i in under..<12 { #expect(sides[i] >= sides[i + 1] - 0.001) }
+            }
+            #expect(m.frames.allSatisfy { $0.minY == rest.frames[0].minY && $0.width >= 64 && $0.width <= 128 })
+            for i in 0..<12 { #expect(m.frames[i].maxX <= m.frames[i + 1].minX + 0.001) }
+            #expect(m.minX <= m.frames[0].minX && m.minX + m.width >= m.frames[12].maxX)
+            #expect(m.separatorX > m.frames[10].maxX - 1 && m.separatorX < m.frames[11].minX + 1)
+            #expect(m.height == rest.height, "the shelf grows no higher")
+        }
+        // Over the middle of one, it is as large as it gets.
+        #expect(rest.magnified(pointer: rest.frames[4].midX, largest: 128).frames[4].width == 128)
+        // Far from all of them, and with nothing to grow to, nothing grows.
+        #expect(rest.magnified(pointer: -400, largest: 128).frames.map(\.width).allSatisfy { $0 == 64 })
+        #expect(rest.magnified(pointer: 100, largest: 64) == rest)
+        let spread = rest.spread(largest: 128)
+        #expect(spread > 60 && spread < 300 && rest.spread(largest: 64) == 0)
+    }
+
+    /// A busy Dock has no room to spread. Magnified it must still lie on the
+    /// display, and as the pointer crosses it the tile under the pointer is
+    /// the largest and every tile comes under it in turn.
+    @MainActor @Test func aBusyDockMagnifiedStaysOnTheDisplayUnderThePointer() throws {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1024, height: 170))
+        let rest = DockLayout(applications: 18, others: 5, displayWidth: 1024)
+        view.layout = rest
+        view.tiles = Array(repeating: .trash, count: 23)
+        view.largest = 128
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: 170), styleMask: [],
+                              backing: .buffered, defer: false)
+        window.contentView = view
+        window.orderFront(nil)
+        var visited: [Int] = []
+        for x in stride(from: view.origin + rest.frames[0].midX, through: view.origin + rest.frames[22].midX, by: 6) {
+            view.mouseMoved(with: try #require(NSEvent.mouseEvent(
+                with: .mouseMoved, location: NSPoint(x: x, y: 10), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+            let frames = (0..<23).map { view.frame(ofTile: $0) }
+            #expect(frames.allSatisfy { $0.minX >= -0.5 && $0.maxX <= 1024.5 }, "at \(x)")
+            guard let under = frames.firstIndex(where: { $0.minX <= x && x < $0.maxX }) else { continue }
+            #expect(view.pointed == under, "at \(x)")
+            // Within a hair: at a boundary the two beside it are alike.
+            #expect(frames[under].width >= frames.map(\.width).max()! - 3, "at \(x): \(under)")
+            if visited.last != under { visited.append(under) }
+        }
+        #expect(visited == Array(0..<23), "\(visited)")
+    }
+
     @Test func aPointIsOnATileOrNone() {
         let layout = DockLayout(applications: 2, others: 1, displayWidth: 1024)
         #expect(layout.tile(atX: 6, y: 74) == 0 && layout.tile(atX: 70, y: 0) == 1)
@@ -178,7 +238,7 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         dock.keep(["draw", "gone"])
         window.orderFront(nil)
         #expect(dock.tiles.map(\.name) == ["Draw", "Trash"])
-        #expect(window.frame.width == dock.layout.width, "the surface is the shelf")
+        #expect(window.frame.width == dock.layout.width, "magnification off: the surface is as wide as the shelf")
         click(0, of: dock, in: window)
         #expect(services.launched == ["draw"] && shell.activated.isEmpty)
         dock.running([running(7, pid: 10)])
@@ -195,6 +255,54 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: dock.layout.frames[index].midX, y: 30),
                                             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+
+    /// With magnification the surface holds the largest tiles from the
+    /// start; the pointer grows them, takes more of the surface while it is
+    /// there, and clicks what it is over.
+    @Test func thePointerMagnifiesTheDockWithoutResizingIt() {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 105), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 105))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let services = FakeServices(), shell = FakeShell()
+        services.installed = ["a": application("a"), "b": application("b"), "c": application("c")]
+        let dock = Dock(window: window, view: view, services: services, shell: shell, displayWidth: 1024)
+        dock.keep(["a", "b", "c"])
+        window.orderFront(nil)
+        let plain = window.frame.size
+        dock.largest = 128
+        #expect(window.frame.height > plain.height && window.frame.width > dock.layout.width)
+        let size = window.frame.size
+        let atRest = view.inputRect
+        #expect(atRest == CGRect(x: view.origin, y: 0, width: dock.layout.width, height: dock.layout.height))
+        func move(_ x: CGFloat, _ type: NSEvent.EventType = .mouseMoved) {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 30), modifierFlags: [],
+                                                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        let over = view.origin + dock.layout.frames[1].midX
+        window.display()
+        let made = view.bitmapsMade
+        move(over)
+        window.display()
+        #expect(view.bitmapsMade == made, "nothing left to draw when the pointer arrives")
+        #expect(view.frame(ofTile: 1).width == 128 && view.pointed == 1)
+        #expect(view.inputRect.height > atRest.height && view.inputRect.width > atRest.width)
+        #expect(window._layerInputRect == view.inputRect && window.frame.size == size)
+        #expect(view.frame(ofTile: 0).minX >= 0 && view.frame(ofTile: 3).maxX <= size.width)
+        move(over, .leftMouseDown); move(over, .leftMouseUp)
+        #expect(services.launched == ["b"])
+        window.sendEvent(NSEvent.mouseEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 0, pressure: 0)!)
+        #expect(view.shown == dock.layout && window._layerInputRect == atRest)
+        // A pointer that arrives with no movement after it magnifies too.
+        move(over, .mouseEntered)
+        #expect(view.frame(ofTile: 1).width == 128 && view.pointed == 1)
     }
 
     @Test func eachIconIsDrawnOnceAtItsSize() {
@@ -229,7 +337,7 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         window.orderFront(nil)
         dock.running([])
         #expect(window.frame.height == dock.layout.height + DockView.labelRoom)
-        #expect(window._layerInputRect == NSRect(x: 0, y: 0, width: dock.layout.width, height: dock.layout.height))
+        #expect(window._layerInputRect == view.inputRect && view.origin == 0)
         mouse(.mouseMoved, 0, of: dock, in: window)
         #expect(view.pointed == 0 && view.labelled == 0)
         window.sendEvent(NSEvent.mouseEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
