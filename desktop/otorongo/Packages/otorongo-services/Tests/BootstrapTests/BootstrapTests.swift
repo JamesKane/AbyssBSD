@@ -201,7 +201,10 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
         // Serve until the client has had its answer.
         let deadline = now() + 0.9
         while app.copies == 0 && now() < deadline {
-            if readable(service.fd, within: 20) { service.serviceReadable() }
+            // Under bootstrapd the connection can arrive before its request:
+            // watch it too, as an application does.
+            let watched = [service.fd] + service.waitingConnections.map(\.fd)
+            if watched.contains(where: { readable($0, within: 5) }) { service.serviceReadable() }
         }
         #expect(app.copies == 1)
         #expect(try client.reap() == 0)

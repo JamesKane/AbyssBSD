@@ -96,6 +96,7 @@ public enum Bootstrap {
         guard let b = try? IPC.connect(path: socketPath) else {
             return try IPC.connect(name)
         }
+        applyTimeouts(b.raw, seconds: requestTimeout)   // never for ever
         var request = Msg()
         request.set("method", "look-up")
         request.set("name", name)

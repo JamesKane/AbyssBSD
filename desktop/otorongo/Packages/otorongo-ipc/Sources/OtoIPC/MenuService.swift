@@ -12,6 +12,11 @@
 // calling `serviceReadable()` when it fires: no thread, no second loop, and a
 // request is answered between frames like any other input.
 //
+// Nothing here waits for a client. A connection whose request has not arrived
+// is set aside (`waitingConnections`), for the application to watch too; the
+// rest of the traffic goes on. A reply is one record whatever its size
+// (MenuWire.swift), so sending it never waits for the reader.
+//
 // What the service checks so that no application has to: that the verb
 // exists, that the arguments are the ones the verb declares and parse as their
 // types, and that the command is enabled, so a script calling a disabled
@@ -38,13 +43,32 @@ public protocol MenuProvider: AnyObject {
 @_spi(Otorongo)
 public final class MenuService {
     public let name: String
-    private let registration: Bootstrap.Registration
+    private let registration: Bootstrap.Registration?
     private weak var provider: MenuProvider?
     /// Connections that asked to be told when the vocabulary changes.
     private var subscribers: [Int32] = []
 
+    /// A connection whose request has not arrived.
+    private struct Waiting {
+        let id: UInt64
+        let fd: Int32
+        let deadline: Double
+    }
+    private var waiting: [Waiting] = []
+    private var lastID: UInt64 = 0
+
+    /// How many connections may be silent at once; the oldest goes first.
+    static let maxWaiting = 8
+
+    /// The connections still to send their request. Watch these as well as
+    /// `fd`, call `serviceReadable()` when one is readable, and look again
+    /// after each call. An `id` is never reused, as a descriptor number is.
+    /// The service owns each descriptor and may close it in any call, so a
+    /// watcher that outlives a call watches a duplicate.
+    public var waitingConnections: [(id: UInt64, fd: Int32)] { waiting.map { ($0.id, $0.fd) } }
+
     /// The descriptor for the application's run loop.
-    public var fd: Int32 { registration.fd }
+    public var fd: Int32 { registration?.fd ?? -1 }
 
     /// Publish under `name` (`MenuWire.serviceName`).
     public init(name: String, provider: MenuProvider) throws(IPCError) {
@@ -53,35 +77,82 @@ public final class MenuService {
         registration = try Bootstrap.checkIn(name)
     }
 
-    deinit {
-        for s in subscribers { close(s) }
-        registration.invalidate()
+    /// Unregistered, so a test can serve one end of a socket pair.
+    init(unregistered provider: MenuProvider) {
+        self.name = "unregistered"
+        self.provider = provider
+        registration = nil
     }
 
-    /// `fd` is readable: answer the connections waiting.
+    deinit {
+        for s in subscribers { close(s) }
+        for w in waiting { close(w.fd) }
+        registration?.invalidate()
+    }
+
+    /// `fd`, or a waiting connection, is readable: answer what has arrived.
     public func serviceReadable() {
-        while let accepted = try? registration.accept() {
+        for w in waiting {
+            // Answering can run a nested loop, which calls back in here.
+            guard let i = waiting.firstIndex(where: { $0.id == w.id }) else { continue }
+            waiting.remove(at: i)
+            if !answer(w.fd) {
+                if MenuService.now() < w.deadline {
+                    waiting.insert(w, at: min(i, waiting.count))
+                } else {
+                    close(w.fd)
+                }
+            }
+        }
+        while let accepted = try? registration?.accept() {
             serve(accepted.fd)
         }
     }
 
-    private func serve(_ c: Int32) {
-        guard var request = try? IPC.receive(on: c) else { close(c); return }
+    /// A new connection, which the service now owns.
+    func serve(_ c: Int32) {
+        let flags = fcntl(c, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(c, F_SETFL, flags | O_NONBLOCK) }
+        guard !answer(c) else { return }
+        lastID += 1
+        waiting.append(Waiting(id: lastID, fd: c, deadline: MenuService.now() + Bootstrap.requestTimeout))
+        while waiting.count > MenuService.maxWaiting { close(waiting.removeFirst().fd) }
+    }
+
+    /// Answer the request on `c`, if it is there, and close or keep the
+    /// connection. False when there is nothing to read yet.
+    private func answer(_ c: Int32) -> Bool {
+        var request: Msg
+        do throws(IPCError) { request = try IPC.receive(on: c) } catch {
+            if case .system(let e) = error, e.errno == EAGAIN || e.errno == EWOULDBLOCK { return false }
+            close(c)
+            return true
+        }
         request.closeFDs()   // a menu request carries no descriptors
         if request.string("method") == "subscribe" {
             var ok = Msg(); ok.set("ok", true)
             if (try? IPC.send(ok, on: c)) != nil {
-                let flags = fcntl(c, F_GETFL, 0)
-                if flags >= 0 { _ = fcntl(c, F_SETFL, flags | O_NONBLOCK) }
                 subscribers.append(c)
             } else {
                 close(c)
             }
-            return
+            return true
         }
         let reply = handle(request)
-        try? IPC.send(reply, on: c)
+        do throws(IPCError) {
+            try MenuWire.send(reply: reply, on: c)
+        } catch {
+            // Say why, if the connection can still carry it.
+            try? IPC.send(MenuWire.errorReply("the reply could not be sent: \(error)"), on: c)
+        }
         close(c)
+        return true
+    }
+
+    private static func now() -> Double {
+        var ts = timespec()
+        _ = unsafe clock_gettime(CLOCK_MONOTONIC, &ts)
+        return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
     }
 
     /// The vocabulary changed: a title, an item, a menu. Pushed to every
@@ -112,10 +183,16 @@ public final class MenuService {
         let model = p.menuModel
         do throws(IPCError) {
             switch request.string("method") {
-            case "describe":
-                return try MenuWire.describeReply(model, enablement: p.menuValidate)
-            case "validate":
-                return try MenuWire.validateReply(model, enablement: p.menuValidate)
+            case "describe", "validate":
+                // Validate first, then read the model again: an application
+                // sets marks and titles as it validates.
+                var answers: [String: Enablement] = [:]
+                for c in model.commands { answers[c.verb] = p.menuValidate(c) }
+                let validated = p.menuModel
+                let answer = { (c: Command) in answers[c.verb] ?? p.menuValidate(c) }
+                return request.string("method") == "describe"
+                    ? try MenuWire.describeReply(validated, enablement: answer)
+                    : try MenuWire.validateReply(validated, enablement: answer)
             case "activate":
                 guard let verb = request.string("verb") else {
                     return MenuWire.errorReply("activate needs a verb")

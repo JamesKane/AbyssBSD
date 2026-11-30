@@ -6,9 +6,14 @@
 // `bootstrapd` (or its fallback); the D-Bus `target` is gone.
 //
 // The first consumer is `otomenu`, which cannot draw a menu at all; the menu
-// bar (Phase 4) is the second. Both go through this.
+// bar (Phase 4) is the second. Both go through this. `otomenu` makes the plain
+// calls and waits. The bar must not, so each has a `begin` form that returns
+// at once with a `PendingReply`, whose descriptor the bar folds into its run
+// loop as an application folds in `MenuService.fd`.
 
 @_spi(Otorongo) import OtoPlatform
+import Dispatch
+import Synchronization
 
 #if canImport(Glibc)
 import Glibc
@@ -32,12 +37,14 @@ public enum MenuClient {
         let s = try connect(service)
         do {
             try IPC.send(request, on: s.raw)
-            var reply = try IPC.receive(on: s.raw)
-            reply.closeFDs()
-            return reply
+            return try receiveReply(on: s.raw)
         } catch {
             throw .ipc(error)
         }
+    }
+
+    static func receiveReply(on fd: Int32) throws(IPCError) -> Msg {
+        try MenuWire.receive(on: fd)
     }
 
     static func request(_ method: String) -> Msg {
@@ -110,5 +117,127 @@ public enum MenuClient {
         case 0:  throw .noSuchApplication(name)
         default: throw .ambiguous(name, matches)
         }
+    }
+}
+
+// MARK: - Calls that do not wait
+
+/// A reply on its way. `fd` becomes readable when `result()` has one, and
+/// stays so: watch it in the run loop, then ask. There is a result by the
+/// call's timeout, whatever the application or `bootstrapd` does. Dropping
+/// this abandons the call; stop watching `fd` first.
+@_spi(Otorongo)
+public final class PendingReply<Value: Sendable>: Sendable {
+    public let fd: Int32
+    private let signal: Int32
+    private let value = Mutex<Result<Value, MenuWireError>?>(nil)
+
+    init() throws(MenuWireError) {
+        do throws(IPCError) { (fd, signal) = try IPC.socketPair() } catch { throw .ipc(error) }
+    }
+
+    deinit { close(fd); close(signal) }
+
+    /// The reply, or why there is none; nil while the call is in flight.
+    public func result() -> Result<Value, MenuWireError>? { value.withLock { $0 } }
+
+    /// The first to finish wins: the reply, or the deadline.
+    func finish(_ result: Result<Value, MenuWireError>) {
+        let first = value.withLock { v in
+            if v != nil { return false }
+            v = result
+            return true
+        }
+        if first { _ = try? UnixSocket.send(signal, [1], endOfRecord: true) }
+    }
+}
+
+/// A subscription's connection (`MenuClient.beginSubscribe`): `fd` becomes
+/// readable with a `changed` message, or with EOF. Closed with this value.
+@_spi(Otorongo)
+public final class MenuSubscription: Sendable {
+    public let fd: Int32
+    init(_ fd: Int32) { self.fd = fd }
+    deinit { close(fd) }
+}
+
+extension MenuClient {
+    public static func beginDescribe(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<(model: MenuBarModel, enablement: [String: Enablement])> {
+        try begin(request("describe"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeDescribe(m) })
+    }
+
+    /// As `validate`, with each command's mark as well.
+    public static func beginValidate(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<(enablement: [String: Enablement], states: [String: Command.State])> {
+        try begin(request("validate"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in
+                      (enablement: try MenuWire.decodeValidate(m), states: try MenuWire.decodeValidateStates(m))
+                  })
+    }
+
+    public static func beginActivate(_ service: String, verb: String, arguments: [String: String] = [:],
+                                     timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        let m: Msg
+        do throws(IPCError) { m = try MenuWire.activateRequest(verb: verb, arguments: arguments) } catch {
+            throw .ipc(error)
+        }
+        return try begin(m, timeout: timeout,
+                         connect: { () throws(MenuWireError) in try connect(service) },
+                         decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    public static func beginSubscribe(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<MenuSubscription> {
+        try start(request("subscribe"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  finish: { (m, connection) throws(MenuWireError) in
+                      try MenuWire.checkOK(m)
+                      let kept = fcntl(connection, F_DUPFD_CLOEXEC, 0)
+                      guard kept >= 0 else { throw .ipc(.system(.last("dup"))) }
+                      return MenuSubscription(kept)
+                  })
+    }
+
+    static func begin<Value: Sendable>(
+        _ request: Msg, timeout: Double,
+        connect: @escaping @Sendable () throws(MenuWireError) -> OwnedFD,
+        decode: @escaping @Sendable (Msg) throws(MenuWireError) -> Value)
+        throws(MenuWireError) -> PendingReply<Value> {
+        try start(request, timeout: timeout, connect: connect,
+                  finish: { (m, _) throws(MenuWireError) in try decode(m) })
+    }
+
+    /// The exchange on a thread of its own, which the socket's timeouts end;
+    /// and a deadline, which answers if the thread has not. Neither uses the
+    /// main queue, which need not be running (docs/HANDOFF.md §6).
+    private static func start<Value: Sendable>(
+        _ request: Msg, timeout: Double,
+        connect: @escaping @Sendable () throws(MenuWireError) -> OwnedFD,
+        finish: @escaping @Sendable (Msg, Int32) throws(MenuWireError) -> Value)
+        throws(MenuWireError) -> PendingReply<Value> {
+        let pending = try PendingReply<Value>()
+        DispatchQueue.global().async {
+            do throws(MenuWireError) {
+                let s = try connect()
+                Bootstrap.applyTimeouts(s.raw, seconds: timeout)
+                let reply: Msg
+                do throws(IPCError) {
+                    try IPC.send(request, on: s.raw)
+                    reply = try receiveReply(on: s.raw)
+                } catch { throw .ipc(error) }
+                pending.finish(.success(try finish(reply, s.raw)))
+            } catch {
+                pending.finish(.failure(error))
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+            pending.finish(.failure(.ipc(.system(SystemError("no reply from the application", errno: ETIMEDOUT)))))
+        }
+        return pending
     }
 }

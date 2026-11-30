@@ -9,11 +9,14 @@
 // WindowServer that name through `otorongo-menu-v1`, so the bar knows whom
 // to ask when the window comes to the front.
 //
-// Every item is a command whose verb is its action's selector name (made
-// unique with `#2`, `#3`… when items share an action); validation is the
-// item's own (`validateMenuItem(_:)` through the responder chain), and
-// choosing one sends its action through `NSApplication.sendAction`, as a
-// click in the menu would. Changes are pushed once per turn of the run loop.
+// Every item is a command whose verb is its action's selector name, with
+// `#2`, `#3`… for further items sharing it. **A verb stays on its item**: a
+// bar chooses what it described, however the menus have changed since, and
+// the verb of an item that has gone chooses nothing. Validation is the item's
+// own (`validateMenuItem(_:)` through the responder chain), asked once for
+// each item, and choosing one sends its action through
+// `NSApplication.sendAction`, as a click in the menu would. Changes are pushed
+// once per turn of the run loop.
 
 @_spi(Otorongo) internal import OtoIPC
 
@@ -22,10 +25,14 @@ final class MenuExport: MenuProvider {
     let app: NSApplication
     private var service: MenuService?
     private var source: (any DispatchSourceRead)?
-    private var changePending = false
+    /// Watches of the connections still to send a request, by their id.
+    private var waiting: [UInt64: any DispatchSourceRead] = [:]
+    private let queue = DispatchQueue(label: "org.otorongo.menus")
+    private(set) var changePending = false
     /// verb → the item it stands for, rebuilt with the model.
     private var items: [String: NSMenuItem] = [:]
     private var model: MenuBarModel?
+    private var verbs = VerbBook()
 
     init(app: NSApplication) { self.app = app }
 
@@ -40,27 +47,49 @@ final class MenuExport: MenuProvider {
         let name = MenuWire.serviceName(app: bundle, pid: getpid())
         guard let s = try? MenuService(name: name, provider: self) else { return }
         service = s
-        // The requests are served on the run loop that runs AppKit's
-        // main-actor code. Not a main-queue source: that loop is not the
-        // main queue's once `dispatchMain()` has run (an async main, a test
-        // runner), and a main-queue block cannot run while main-actor code
-        // is busy turning the loop. The source fires on its own queue,
-        // stops until served, and asks the loop with a zero-delay timer,
-        // which wakes a sleeping loop (`_onNextLoopTurn`).
+        source = watch(s.fd)
+    }
+
+    /// Serve the requests on the run loop that runs AppKit's main-actor code.
+    /// Not a main-queue source: that loop is not the main queue's once
+    /// `dispatchMain()` has run (an async main, a test runner), and a
+    /// main-queue block cannot run while main-actor code is busy turning the
+    /// loop. The source fires on its own queue, stops until served, and asks
+    /// the loop with a zero-delay timer, which wakes a sleeping loop
+    /// (`_onNextLoopTurn`). `closing` is a descriptor the source owns.
+    private func watch(_ fd: Int32, closing: Bool = false) -> any DispatchSourceRead {
         nonisolated(unsafe) let loop = RunLoop.current   // CFRunLoop takes timers from any thread
         let box = SourceBox(self)
-        let src = DispatchSource.makeReadSource(fileDescriptor: s.fd, queue: DispatchQueue(label: "org.otorongo.menus"))
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         box.source = src
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }
             src.suspend()
             loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { box.export?.service?.serviceReadable() }
+                MainActor.assumeIsolated { box.export?.serve() }
                 box.source?.resume()
             }, forMode: .common)
         }
+        if closing { src.setCancelHandler { @Sendable in close(fd) } }
         src.resume()
-        source = src
+        return src
+    }
+
+    private func serve() {
+        guard let service else { return }
+        service.serviceReadable()
+        // A client whose request has not arrived is watched until it does.
+        // The watch has a duplicate of the descriptor: the service may close
+        // its own while the watch is still being cancelled.
+        let now = service.waitingConnections
+        for (id, src) in waiting where !now.contains(where: { $0.id == id }) {
+            src.cancel()
+            waiting[id] = nil
+        }
+        for c in now where waiting[c.id] == nil {
+            let copy = fcntl(c.fd, F_DUPFD_CLOEXEC, 0)
+            if copy >= 0 { waiting[c.id] = watch(copy, closing: true) }
+        }
     }
 
     /// The source and its export, for the handler on the source's queue.
@@ -74,6 +103,8 @@ final class MenuExport: MenuProvider {
         source?.setEventHandler {}
         source?.cancel()
         source = nil
+        for src in waiting.values { src.cancel() }
+        waiting = [:]
         service = nil
     }
 
@@ -100,7 +131,8 @@ final class MenuExport: MenuProvider {
         MainActor.assumeIsolated {
             _ = currentModel()
             guard let item = items[command.verb] else { return .disabled("no such item") }
-            item.menu?.update()
+            // This item only: `NSMenu.update()` would ask every item of its
+            // menu again for each command.
             let ok = item.menu?.autoenablesItems == false ? item.isEnabled : item._validated()
             return ok ? .enabled : .disabled("\(item.title) is not available now")
         }
@@ -122,26 +154,38 @@ final class MenuExport: MenuProvider {
     func currentModel() -> MenuBarModel {
         if let m = model { return m }
         items = [:]
-        var counts: [String: Int] = [:]
-        func verb(_ item: NSMenuItem) -> String {
-            let base = item.action?.name ?? "item"
-            counts[base, default: 0] += 1
-            let n = counts[base]!
-            return n == 1 ? base : "\(base)#\(n)"
+        // The items to be exported, in menu order; and every item the main
+        // menu holds, hidden ones included, which keep their verbs.
+        var exported: [NSMenuItem] = []
+        var held: Set<ObjectIdentifier> = []
+        func collect(_ m: NSMenu, shown: Bool) {
+            for i in m.items {
+                held.insert(ObjectIdentifier(i))
+                let visible = shown && !i.isHidden
+                if let sub = i.submenu { collect(sub, shown: visible) }
+                else if visible && !i.isSeparatorItem { exported.append(i) }
+            }
         }
+        let tops = app.mainMenu?.items ?? []
+        for top in tops {
+            held.insert(ObjectIdentifier(top))
+            if let sub = top.submenu { collect(sub, shown: !top.isHidden) }
+        }
+        let assigned = verbs.assign(exported, held: held)
         func menu(_ title: String, _ m: NSMenu) -> Menu {
             var out: [MenuItem] = []
             for i in m.items where !i.isHidden {
                 if i.isSeparatorItem { out.append(.separator); continue }
                 if let sub = i.submenu { out.append(.submenu(menu(i.title, sub))); continue }
-                let v = verb(i)
+                guard let v = assigned[ObjectIdentifier(i)] else { continue }
                 items[v] = i
-                out.append(.command(Command(v, i.title, key: Self.key(i), summary: i.title)))
+                out.append(.command(Command(v, i.title, key: Self.key(i), summary: i.title,
+                                            state: Self.mark(i.state))))
             }
             return Menu(title, out)
         }
         var menus: [Menu] = []
-        for top in app.mainMenu?.items ?? [] where !top.isHidden {
+        for top in tops where !top.isHidden {
             guard let sub = top.submenu else { continue }
             menus.append(menu(sub.title.isEmpty ? top.title : sub.title, sub))
         }
@@ -150,6 +194,10 @@ final class MenuExport: MenuProvider {
         let m = MenuBarModel(appName: name, menus: menus)
         model = m
         return m
+    }
+
+    static func mark(_ state: NSControlStateValue) -> Command.State {
+        state == .on ? .on : state == .mixed ? .mixed : .off
     }
 
     /// An item's key equivalent as MenuWire spells it.
@@ -176,5 +224,101 @@ final class MenuExport: MenuProvider {
             k = .character(c)
         }
         return KeyEquivalent(k, mods)
+    }
+}
+
+/// Which verb belongs to which item, across rebuilds of the model.
+///
+/// An item keeps its verb for as long as its action and target stay what they
+/// were, and has it again if they come back (an item that toggles between two
+/// actions has two verbs). A new item gets a verb no item has had, with one
+/// exception, for the application that rebuilds a menu, so that a script's
+/// `copy:` goes on meaning Copy. An item that has left the menus passes its
+/// verb to a new one only if its action has only ever had that verb, only one
+/// item has the action now, and the two cannot be told apart (target, title
+/// and tag, and neither stands for a `representedObject`). An action shared by
+/// several items, as a list of windows or recent files shares one, never
+/// passes a verb on: items there can look alike and mean different things.
+@MainActor
+private struct VerbBook {
+    private struct Entry {
+        weak var item: NSMenuItem?
+        weak var target: AnyObject?
+        let hasTarget: Bool
+        let action: String
+        var title: String
+        var tag: Int
+        var standsForObject: Bool
+
+        @MainActor func hasTargetAndAction(of i: NSMenuItem) -> Bool {
+            action == VerbBook.base(i) && hasTarget == (i.target != nil) && target === i.target
+        }
+    }
+
+    private var entries: [String: Entry] = [:]
+    private var verbOfItem: [ObjectIdentifier: String] = [:]
+    /// How many verbs each action has been given; only ever rises.
+    private var issued: [String: Int] = [:]
+
+    static func base(_ item: NSMenuItem) -> String { item.action?.name ?? "item" }
+
+    mutating func assign(_ items: [NSMenuItem], held: Set<ObjectIdentifier>) -> [ObjectIdentifier: String] {
+        var out: [ObjectIdentifier: String] = [:]
+        var taken: Set<String> = []
+        // Items that have their verb already. (The entry is checked to be
+        // this item's: an identifier is reused once an object is gone.)
+        for i in items {
+            let id = ObjectIdentifier(i)
+            guard let v = verbOfItem[id], let e = entries[v], e.item === i, e.hasTargetAndAction(of: i) else { continue }
+            out[id] = v
+            taken.insert(v)
+        }
+        // Items back to an action and target they had before.
+        var former: [ObjectIdentifier: [String]] = [:]
+        for (v, e) in entries where !taken.contains(v) {
+            if let i = e.item { former[ObjectIdentifier(i), default: []].append(v) }
+        }
+        for i in items where out[ObjectIdentifier(i)] == nil {
+            let id = ObjectIdentifier(i)
+            guard let v = former[id]?.first(where: { entries[$0]!.hasTargetAndAction(of: i) }) else { continue }
+            out[id] = v
+            taken.insert(v)
+        }
+        // The verbs that may pass to a new item: see above.
+        var sharing: [String: Int] = [:]
+        for i in items { sharing[VerbBook.base(i), default: 0] += 1 }
+        var free: [String: String] = [:]
+        for (v, e) in entries where !taken.contains(v) {
+            if let old = e.item, held.contains(ObjectIdentifier(old)) { continue }
+            if issued[e.action] != 1 || e.standsForObject || e.item?.representedObject != nil
+                || (e.hasTarget && e.target == nil) {
+                if e.item == nil { entries[v] = nil }   // nothing can take it
+                continue
+            }
+            free[e.action] = v
+        }
+        for i in items where out[ObjectIdentifier(i)] == nil {
+            let base = VerbBook.base(i)
+            if sharing[base] == 1, i.representedObject == nil, let v = free[base], let e = entries[v],
+               e.title == i.title, e.tag == i.tag, e.hasTargetAndAction(of: i) {
+                out[ObjectIdentifier(i)] = v
+            } else {
+                issued[base, default: 0] += 1
+                let n = issued[base]!
+                out[ObjectIdentifier(i)] = n == 1 ? base : "\(base)#\(n)"
+            }
+        }
+        var next: [ObjectIdentifier: String] = [:]
+        for (id, v) in verbOfItem where held.contains(id) { next[id] = v }   // hidden items keep theirs
+        for i in items {
+            let id = ObjectIdentifier(i), v = out[id]!
+            let base = VerbBook.base(i)
+            entries[v] = Entry(item: i, target: i.target, hasTarget: i.target != nil, action: base,
+                               title: i.title, tag: i.tag,
+                               standsForObject: i.representedObject != nil)
+            next[id] = v
+        }
+        verbOfItem = next
+        return out
     }
 }
