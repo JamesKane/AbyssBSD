@@ -31,9 +31,11 @@ pushing.
 ## 3. Next: Phase 4 stage S2, the menu bar
 
 **In progress on branch `phase4/s2-menubar`** (not merged until the stage
-exit): its work items are [PHASE4](PHASE4.md) §11, and S2.0–S2.2 are done.
-The drag-and-release bug is fixed. Next, in order: the shell protocol's
-version 2 XML (PHASE4 §11), then S2.3's two pieces, then the rest.
+exit): its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2 and S2.4
+are done, and the drag-and-release bug is fixed. **Next: S2.7 (Hide)**, which
+must land before the merge, because ⌘H now leaves the hidden app in front.
+Then S2.3 (done by the lead, in order, with no forks), S2.5, S2.6, S2.8 and
+S2.9. The shell protocol stays at version 1 in S2.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and

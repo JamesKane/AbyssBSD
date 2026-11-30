@@ -101,6 +101,12 @@ package final class Compositor {
     // MARK: Applications (Shell.swift)
 
     var appNumbers: [OpaquePointer: UInt32] = [:]
+    /// Heard when each of those clients goes.
+    var appClientListeners: [OpaquePointer: UnsafeMutablePointer<tw_listener>] = [:]
+    /// What an application was last known by, for when it has no window.
+    var appMemory: [UInt32: (appID: String, menuAddress: String)] = [:]
+    /// The application in front with no window on screen; 0 for none.
+    var windowlessFront: UInt32 = 0
     var lastAppNumber: UInt32 = 0
     package internal(set) var hiddenApps: Set<UInt32> = []
     var lastToldFront: UInt32 = 0
@@ -310,6 +316,7 @@ package final class Compositor {
     }
 
     deinit {
+        for l in appClientListeners.values { tw_listener_free(l) }
         for l in listeners { tw_listener_free(l) }
         listeners = []
         for p in popups { p.teardown() }
@@ -350,6 +357,7 @@ package final class Compositor {
         place(t)
         addNodes(t)
         publishForeign(t)
+        remember(t)
         // A window that maps hidden or under the lock is not focused.
         if !t.hidden && !locked { seat?.focus(t) }
         relayout(t)
@@ -525,6 +533,12 @@ package final class Compositor {
     /// ⌘-Tab without a shell: the application behind the frontmost.
     package func cycleApplications(forward: Bool) {
         let apps = Array(applicationNumbers.filter { !hiddenApps.contains($0) }.reversed())
+        // With an application in front that has no window, the window in
+        // front is already another's.
+        if windowlessFront != 0, let top = apps.last {
+            activate(app: top)
+            return
+        }
         guard apps.count > 1 else { return }
         activate(app: forward ? apps[apps.count - 2] : apps[0])
     }
@@ -707,7 +721,7 @@ package final class Compositor {
             minimizeCount += 1
             if moving === t { moving = nil }
             if resizing === t { endResize() }
-            if seat?.focused === t { seat?.focusTopmost() }
+            if seat?.focused === t { seat?.focusedWindowLeft(t) }
             relayout(t)
         } else {
             relayout(t)
@@ -853,6 +867,10 @@ package final class Compositor {
 
     func popupMapped(_ p: PopupSurface) {
         popupsMapped += 1
+        if p.popup.pointee.seat != nil, let l = p.rootLayer {
+            p.menuOf = l
+            seat?.menuOpened(on: l)
+        }
         guard p.node == nil, let o = p.origin else { return }
         // The shadow first, so it lies under the popup in its band.
         let pieces = art.shadow(.menu, scale: scale)
@@ -866,6 +884,10 @@ package final class Compositor {
     }
 
     func popupUnmapped(_ p: PopupSurface) {
+        if let l = p.menuOf {
+            p.menuOf = nil
+            if !popups.contains(where: { $0.menuOf === l }) { seat?.menusClosed(on: l) }
+        }
         for n in p.shadowNodes { stage.remove(n) }
         p.shadowNodes = []
         if let n = p.node { stage.remove(n) }

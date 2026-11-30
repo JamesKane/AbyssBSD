@@ -29,6 +29,17 @@ import Testing
         #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
     }
 
+    /// The strip takes no keyboard on a click, but a menu it opens has the
+    /// keys: Down twice and Return choose the second item.
+    @Test func keysWalkAMenuFromTheStrip() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 70 10", "p", "r"])
+        _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
+        try s.keys([108, 108, 28])
+        #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
     /// With a menu open the strip still hears the pointer, under the popup's
     /// grab, and a second popup can open and grab with no new press: what
     /// sliding along the menu bar's titles needs.

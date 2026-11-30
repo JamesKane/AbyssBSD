@@ -26,6 +26,10 @@ extension Compositor {
         if let n = appNumbers[client] { return n }
         lastAppNumber &+= 1
         appNumbers[client] = lastAppNumber
+        appClientListeners[client] = tw_listen_client_destroy(client, { ctx, data in
+            guard let ctx, let data else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().clientGone(OpaquePointer(data))
+        }, Unmanaged.passUnretained(self).toOpaque())
         return lastAppNumber
     }
 
@@ -33,9 +37,50 @@ extension Compositor {
     /// application asked for).
     func join(client: OpaquePointer?, to app: UInt32) {
         guard let client, app != 0, appNumbers[client] != app else { return }
-        appNumbers[client] = app
-        for t in toplevels where t.client == client { t.app = app; t.hidden = hiddenApps.contains(app) }
+        let was = appNumbers.updateValue(app, forKey: client)
+        if let was { forgetIfUnused(app: was) }
+        for t in toplevels where t.client == client {
+            t.app = app
+            t.hidden = hiddenApps.contains(app)
+            if t.mapped { remember(t) }
+        }
         applicationsJoined += 1
+    }
+
+    /// A client disconnected: its number goes, so that a later client in
+    /// the same memory inherits nothing, and an application with no client
+    /// left leaves the front.
+    private func clientGone(_ client: OpaquePointer) {
+        tw_listener_free(appClientListeners.removeValue(forKey: client))
+        guard let app = appNumbers.removeValue(forKey: client) else { return }
+        forgetIfUnused(app: app)
+    }
+
+    private func forgetIfUnused(app: UInt32) {
+        guard !appNumbers.values.contains(app) else { return }
+        hiddenApps.remove(app)
+        appMemory[app] = nil
+        if windowlessFront == app {
+            windowlessFront = 0
+            seat?.focusTopmost()
+        }
+    }
+
+    /// Keep what `t` says of its application. An address is only replaced
+    /// by another: it outlives the surface that gave it.
+    func remember(_ t: Toplevel) {
+        guard appNumbers.values.contains(t.app) else { return }
+        var m = appMemory[t.app] ?? ("", "")
+        if let id = t.appID, !id.isEmpty { m.appID = id }
+        let address = menuAddress(of: t.surface)
+        if !address.isEmpty { m.menuAddress = address }
+        appMemory[t.app] = m
+    }
+
+    /// Whether an application stays in front with no window on screen: only
+    /// one still connected that has menus for the menu bar to show.
+    func staysInFront(app: UInt32) -> Bool {
+        !hiddenApps.contains(app) && !(appMemory[app]?.menuAddress ?? "").isEmpty
     }
 
     /// Every application with a mapped window, front to back by its
@@ -46,10 +91,16 @@ extension Compositor {
         return out
     }
 
+    /// Clients that have an application number (a witness for the tests).
+    package var knownClients: Int { appNumbers.count }
+
     package func windows(ofApp app: UInt32) -> [Toplevel] { toplevels.filter { $0.app == app } }
 
-    /// The application in front: the active window's.
-    package var frontApplication: UInt32 { seat?.focused?.app ?? 0 }
+    /// The application in front: the active window's, or one with no window
+    /// on screen.
+    package var frontApplication: UInt32 { seat?.focused?.app ?? windowlessFront }
+
+    private var frontAppID: String { seat?.focused?.appID ?? appMemory[windowlessFront]?.appID ?? "" }
 
     /// Bring an application forward: shown if hidden, all its windows up,
     /// its frontmost focused.
@@ -79,7 +130,7 @@ extension Compositor {
             t.hidden = on
             if t.mapped { relayout(t) }
         }
-        if on, seat?.focused?.app == app { seat?.focusTopmost() }
+        if on, frontApplication == app { seat?.focusTopmost() }
         idle?.refresh()
     }
 
@@ -117,7 +168,7 @@ extension Compositor {
             guard let ctx, let shell else { return }
             let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             let app = c.frontApplication
-            tw_shell_send_focused(shell, app, c.seat?.focused?.appID ?? "", c.frontMenuAddress)
+            tw_shell_send_focused(shell, app, c.frontAppID, c.frontMenuAddress)
         }
         hooks.list = { ctx, shell in
             guard let ctx, let shell else { return }
@@ -185,7 +236,7 @@ extension Compositor {
         guard app != lastToldFront || address != lastToldAddress, let p = privileged else { return }
         lastToldFront = app
         lastToldAddress = address
-        tw_shell_send_focused_all(p, app, seat?.focused?.appID ?? "", address)
+        tw_shell_send_focused_all(p, app, frontAppID, address)
     }
 
     // MARK: - Menu addresses (otorongo-menu-v1, PHASE3 P3.7)
@@ -193,9 +244,11 @@ extension Compositor {
     /// Offer otorongo_menu_manager_v1 to every client. When an address
     /// changes, the shell hears it if it is the front application's.
     func makeMenus() {
-        menus = tw_menus_create(session.display, Unmanaged.passUnretained(self).toOpaque()) { ctx, _ in
+        menus = tw_menus_create(session.display, Unmanaged.passUnretained(self).toOpaque()) { ctx, surface in
             guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().focusChanged()
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if let t = c.toplevels.first(where: { $0.surface == surface }) { c.remember(t) }
+            c.focusChanged()
         }
         if menus == nil { ServerLog.say("otorongo_menu_manager_v1: could not create the global") }
     }
@@ -210,7 +263,7 @@ extension Compositor {
     /// address, else that of its frontmost window that has one. Menus are
     /// the application's (Jaguar), so any of its windows may say.
     package var frontMenuAddress: String {
-        guard let focused = seat?.focused else { return "" }
+        guard let focused = seat?.focused else { return appMemory[windowlessFront]?.menuAddress ?? "" }
         let own = menuAddress(of: focused.surface)
         if !own.isEmpty { return own }
         for t in toplevels.reversed() where t.app == focused.app && t.mapped {

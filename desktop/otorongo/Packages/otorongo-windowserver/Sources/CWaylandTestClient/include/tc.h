@@ -116,6 +116,11 @@ bool tc_shell_last_hidden(struct tc_client *c);
 struct tc_window *tc_layer_create(struct tc_client *c, uint32_t layer, uint32_t anchor, int32_t width, int32_t height,
                                   int32_t exclusive_zone, uint32_t keyboard, uint32_t argb);
 
+/* A menu from a layer surface, as the menu bar opens one: grabbed with the
+ * last press's serial, and free to slide sideways. */
+struct tc_window *tc_layer_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                        int32_t height, uint32_t argb);
+
 bool tc_lock(struct tc_client *c);
 /* A lock surface on the first output, drawn in `argb` once configured. */
 struct tc_window *tc_lock_surface(struct tc_client *c, uint32_t argb);

@@ -311,8 +311,9 @@ package final class Seat {
         deviceListeners[UnsafeMutableRawPointer(keyboard)] = group
         wlr_seat_set_keyboard(seat, keyboard)
         addCapability(UInt32(WL_SEAT_CAPABILITY_KEYBOARD.rawValue))
-        // A window focused before any keyboard existed is told now (ADE P9.2).
-        if let t = focused { enterKeyboard(t.surface) }
+        // Whoever was to have the keys before any keyboard existed is told
+        // now (ADE P9.2): a layer surface with an open menu, else the window.
+        if let l = keyboardLayer { enterKeyboardPastGrabs(l.surface) } else if let t = focused { enterKeyboard(t.surface) }
     }
 
     private func attach(touch: UnsafeMutablePointer<wlr_touch>) {
@@ -717,6 +718,12 @@ package final class Seat {
         switch hit {
         case .frame(let t, let region, _, _)?:
             guard pressed else { return }
+            // With a menu open, a press outside it only dismisses it. No
+            // client owns a frame, so the popup's grab never hears this one.
+            if seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab, seat.pointee.drag == nil {
+                wlr_seat_pointer_end_grab(seat)
+                return
+            }
             frameClicks += 1
             focus(t)
             switch region {
@@ -774,6 +781,7 @@ package final class Seat {
         }
         let old = focused
         focused = t
+        compositor.windowlessFront = 0
         if let old {
             _ = wlr_xdg_toplevel_set_activated(old.xdg, false)
             compositor.refreshArt(old)
@@ -796,6 +804,29 @@ package final class Seat {
         guard !compositor.locked, keyboardLayer !== l else { return }
         keyboardLayer = l
         enterKeyboard(l.surface)
+    }
+
+    /// A layer surface opened a menu (a popup with a grab): it has the
+    /// keyboard while any is open, whether or not it takes it on a click.
+    /// `wlr_seat_keyboard_enter` goes past the popup's keyboard grab, which
+    /// ignores the ordinary call.
+    func menuOpened(on l: LayerSurface) {
+        guard !compositor.locked, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
+        keyboardLayer = l
+        enterKeyboardPastGrabs(l.surface)
+    }
+
+    /// Its last menu went: the keyboard goes back to the active window.
+    func menusClosed(on l: LayerSurface) {
+        guard !compositor.locked, !l.wantsExclusiveKeyboard,
+              keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
+        keyboardLayer = nil
+        if let t = focused { enterKeyboardPastGrabs(t.surface) } else { wlr_seat_keyboard_clear_focus(seat) }
+    }
+
+    private func enterKeyboardPastGrabs(_ s: UnsafeMutablePointer<wlr_surface>) {
+        guard let kbd = wlr_seat_get_keyboard(seat) else { return }
+        wlr_seat_keyboard_enter(seat, s, &kbd.pointee.keycodes.0, kbd.pointee.num_keycodes, &kbd.pointee.modifiers)
     }
 
     /// A layer surface went: the keyboard goes back to the active window.
@@ -843,8 +874,9 @@ package final class Seat {
 
     /// The topmost visible window, or nobody.
     package func focusTopmost() {
+        compositor.windowlessFront = 0
         if let t = compositor.visibleToplevelsFrontToBack.first {
-            if t === focused { return }
+            if t === focused { compositor.focusChanged(); return }
             focus(t)
         } else {
             if let old = focused {
@@ -857,13 +889,33 @@ package final class Seat {
         }
     }
 
+    /// The active window left the screen, closed or minimised. Jaguar's
+    /// order: the application's own next window; else the application stays
+    /// in front with none, if it can; else the next window.
+    package func focusedWindowLeft(_ t: Toplevel) {
+        if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == t.app && $0 !== t }) {
+            focus(next)
+        } else if compositor.staysInFront(app: t.app) {
+            if focused === t {
+                _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
+                compositor.refreshArt(t)
+            }
+            focused = nil
+            compositor.windowlessFront = t.app
+            if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
+            compositor.focusChanged()
+        } else {
+            focusTopmost()
+        }
+    }
+
     /// A window unmapped or went: nothing may still point at it.
     func toplevelGone(_ t: Toplevel) {
         if pressedLight?.window === t { pressedLight = nil }
         if hoveredFrame === t { hoveredFrame = nil }
         if focused === t {
             focused = nil
-            focusTopmost()
+            focusedWindowLeft(t)
         }
     }
 

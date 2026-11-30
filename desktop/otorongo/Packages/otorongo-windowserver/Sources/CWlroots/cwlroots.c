@@ -36,6 +36,16 @@ struct tw_listener *tw_listen(struct wl_signal *signal, tw_notify_fn fn, void *c
     return l;
 }
 
+struct tw_listener *tw_listen_client_destroy(struct wl_client *client, tw_notify_fn fn, void *ctx) {
+    struct tw_listener *l = calloc(1, sizeof(*l));
+    if (!l) return NULL;
+    l->fn = fn;
+    l->ctx = ctx;
+    l->listener.notify = tw_trampoline;
+    wl_client_add_destroy_listener(client, &l->listener);
+    return l;
+}
+
 void tw_listener_free(struct tw_listener *l) {
     if (!l) return;
     wl_list_remove(&l->listener.link);

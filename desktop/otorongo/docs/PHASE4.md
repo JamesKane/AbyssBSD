@@ -386,8 +386,8 @@ reported at the stage boundary.
 | S2.0 | **Test headroom.** Split `hoveringAnyLightShowsAllThreeSymbols` and `aPressedLightIsDarker` | Every test in the jail well under a second |
 | S2.1 | **Sealed payload.** A large menu reply is a sealed anonymous memory object. The reader requires the seals (`F_GET_SEALS`: no write, grow or shrink) and refuses anything else, with no fallback to a file. SERVICES §3 describes the result | The probe shows create, seal, pass and check on both hosts; tests refuse an unsealed object and a regular file |
 | S2.2 | **A thin slice** (lead): one AppKit window as a layer surface on the privileged connection, with one grabbed popup. It fixes the seam: a private layer-window SPI on `NSWindow`, and a menu anchor on a layer window | A test under our WindowServer on both hosts maps both and clicks in the popup |
-| S2.3 | **Client pieces** (two forks): an `otorongo-shell-v1` client in `WaylandClient`; bar menu tracking, offscreen | Unit tests; the live tests rerun by the lead after merging |
-| S2.4 | **WindowServer** (lead). Keyboard back after a bar menu (failing test first); a popup on a layer-surface root slides to the display edge; **front application with no window** (`otorongo-shell-v1` version 2, D6's front half) | Tests |
+| S2.3 | **Client pieces:** an `otorongo-shell-v1` client in `WaylandClient`; bar menu tracking, offscreen | Unit tests; the live tests rerun by the lead after merging |
+| S2.4 | **WindowServer** (lead). Keyboard back after a bar menu (failing test first); a popup on a layer-surface root slides to the display edge; **front application with no window** (D6's front half) | Tests |
 | S2.5 | **SystemUIServer**: a new product of `otorongo-shell`, an AppKit app, both shell client and service | In a session, the front app's menus show, open and act |
 | S2.6 | **Extras**: clock and volume, out of process (P4.0d) | Both drawn by the bar from a helper's messages; a dead helper removes only its item |
 | S2.7 | **Hide.** Reproduce the split between `NSApp.hide` and the shell's hide first. If real, an app asks the server (⌘H is handled in the app, and `otorongo-shell-v1` is privileged) | A failing test, then the fix; or the item is struck |
@@ -414,8 +414,7 @@ the WindowServer is unchanged since S1. For S2.5:
 - The bar's views must accept first clicks: a borderless window can't be key,
   and AppKit drops other presses on such a window. That Cocoa does the same is
   from memory, **unverified**.
-- A shell app's `NSScreen` still reports the 1024×768 fallback, and nothing
-  tests keys in a menu opened from a layer surface (S2.4's keyboard item).
+- A shell app's `NSScreen` still reports the 1024×768 fallback.
 - A layer-surface window ignores `setFrame`'s size changes after it is made.
 - **Sliding between titles works** (tested): the strip hears the pointer under
   a popup's grab, and a second popup opens and grabs with no new press.
@@ -429,16 +428,55 @@ the WindowServer is unchanged since S1. For S2.5:
   or nothing too, which fixes a release lost over a window frame. Tested in
   the WindowServer and with the strip: drag to an item, across two titles, off
   the menu to dismiss it, and off the strip with no menu.
-- **Open:** a press on a server-drawn window frame while a menu is open isn't
-  sent to wlroots, so by the code it wouldn't dismiss the menu (not tested;
-  S2.4, with the keyboard item).
 - **Marks:** `MenuTracker` draws a check for `.on` and for its one `checked`
   item, and **nothing for `.mixed`**. That is S2.3's menu work; `full` shows no
   marks, so they take the §5 route.
 - `LayerWindow` can't publish a menu address, which the desktop's menus will
   need (ADE's layer surface could).
-- **Before S2.3's forks:** write `otorongo-shell-v1` version 2's XML first
-  (S2.4 would otherwise change the protocol under the client being built).
+
+**The shell protocol stays at version 1 in S2** (settled before S2.4).
+
+- A front application with no window needs no new message: `focused` already
+  carries the number, the app id and the menu address. The WindowServer
+  remembers the last two for each application. The application's name comes
+  from the menu model (`MenuBarModel.appName`); with no menus the bar derives
+  it from the app id.
+- **Proposed change to D6:** version 2 arrives in S3 with the pushed
+  application and window changes, designed alongside the Dock that reads them.
+- **Proposed:** only an application with a menu address stays in front when
+  it has no window on screen. Others give way to the next window, as before.
+  Keys go nowhere in that state, so ⌘Q doesn't work there (open). Listing
+  such applications, and bringing the Finder front from the desktop, wait for
+  the Dock (S3) and the desktop (S5).
+- **Found by reading:** `appNumbers` and `hiddenApps` are never cleared, so a
+  new client could inherit a dead one's number and hidden state. Fixed with
+  the front-application work.
+- **S2.7 is real, by reading:** `NSApp.hide` orders the windows out, so the
+  WindowServer can't tell a hidden application from one with no windows. It
+  drops out of the shell's list, and Show All can't bring it back. The fix
+  is an ordinary client's request, since the shell protocol is privileged.
+- **S2.3 is done by the lead, in order**, not by two forks: both pieces are
+  small, and neither now waits on a protocol change.
+
+**S2.4 done (2026-11-29).** Every package's tests, the session smoke run and
+the benches pass on both hosts (one jail run of C2 missed 1 flip in 600,
+within its gate; two reruns missed none), as does library evolution (jail).
+
+- **Keys:** a layer surface with a grabbing popup has the keyboard while one
+  is open, then the active window has it again. So the bar asks for no
+  keyboard of its own (`.never`), and a press on it takes none from the
+  application. Keys from a keyboard attached while a menu is open reach it.
+- **Dismissal:** a press on a window frame while a menu is open only
+  dismisses the menu. Before, the popup never heard of it.
+- A menu near the right edge slides onto the display (S1's fix, now tested).
+- **The front application** follows the rules above. The application's own
+  next window comes first when its active one closes or is minimised.
+  Hiding still moves on to another application.
+- **Must fix before S2 merges (S2.7):** an AppKit app's ⌘H now leaves the
+  hidden application in front with no window. Before, the next application
+  came forward.
+- A windowless application can't be Force Quit: that uses its windows'
+  processes (S3, with the Force Quit window).
 
 **How the bar works.**
 

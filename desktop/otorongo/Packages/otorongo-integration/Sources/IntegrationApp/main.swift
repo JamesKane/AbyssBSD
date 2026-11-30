@@ -221,7 +221,7 @@ final class StripView: NSView {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 22), styleMask: [],
                           backing: .buffered, defer: false)
         window._layerPlacement = LayerPlacement(level: .top, edges: [.top, .left, .right], exclusiveZone: 22,
-                                                keyboard: .onDemand, name: "menubar")
+                                                keyboard: .never, name: "menubar")
         let strip = StripView(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
         strip.autoresizingMask = [.width, .height]
         window.contentView = strip

@@ -683,6 +683,27 @@ struct tc_window *tc_layer_create(struct tc_client *c, uint32_t layer, uint32_t 
     return w;
 }
 
+struct tc_window *tc_layer_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                        int32_t height, uint32_t argb) {
+    struct tc_client *c = parent->c;
+    if (!parent->layer || !c->seat) return NULL;
+    struct tc_window *w = window_new(c, width, height, argb);
+    if (!w) return NULL;
+    struct xdg_positioner *pos = xdg_wm_base_create_positioner(c->wm_base);
+    xdg_positioner_set_size(pos, width, height);
+    xdg_positioner_set_anchor_rect(pos, x, y, 1, 1);
+    xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X);
+    w->popup = xdg_surface_get_popup(w->xdg, NULL, pos);
+    xdg_positioner_destroy(pos);
+    xdg_popup_add_listener(w->popup, &popup_listener, w);
+    zwlr_layer_surface_v1_get_popup(parent->layer, w->popup);
+    xdg_popup_grab(w->popup, c->seat, c->press_serial);
+    wl_surface_commit(w->surface);
+    return w;
+}
+
 /* MARK: - Session lock */
 
 static void lock_locked(void *data, struct ext_session_lock_v1 *l) { (void)l; ((struct tc_client *)data)->locked++; }
