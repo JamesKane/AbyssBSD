@@ -10,8 +10,8 @@ nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
 done**. S1 and the first part of S2 are on `main`: the owner had S2.0–S2.2 and
-S2.4 merged mid-stage (`f48ff8e`, 2026-11-30). `main` is **not pushed**:
-`origin/main` is at `3f544c6`. **`f48ff8e` has a regression**: ⌘H leaves the
+S2.4 merged mid-stage (`f48ff8e`, 2026-11-30), and `origin/main` is there too
+(pushed that day, not by an agent). **`f48ff8e` has a regression**: ⌘H leaves the
 hidden application in front with no window. S2.7 fixes it on the local branch
 `phase4/s2-hide`, which is not merged yet.
 On the final S1 code, every
