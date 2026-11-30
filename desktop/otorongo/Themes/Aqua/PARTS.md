@@ -75,6 +75,7 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `menu.submenu` | — | scene `part-menu` (`full` x231–238) | ✅ | `menu.md` |
 | `menu.frame`, `menu.separator` | — | `full`: Jaguar draws neither (no frame line; a separator is 12 px of plain paper) | ✅ (nothing drawn; checked as paper in `part-menu`) | `menu.md` |
 | `menu.check` | $color | none in the gallery | ◻️ ADE's check, in the item's text colour | — |
+| `menu.mixed` | $color | none in the gallery | ◻️ a dash where the check is, in the item's text colour; not seen on a Mac | — |
 | `dock.shelf` | — | scene `part-dock-shelf` (`empty`, left end, on #183b7f) | ✅ | `dock.shelf.md` |
 | `dock.separator` | $x | scene `part-dock-separator` (`empty` x799–801, on #3366a5) | ✅ | `dock.separator.md` |
 | `dock.running` | — | scene `part-dock-shelf` (`empty` x108–116, y762–766) | ✅ | `dock.shelf.md` |

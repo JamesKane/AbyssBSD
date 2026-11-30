@@ -542,6 +542,14 @@ the WindowServer is unchanged since S2.7.
   S2.5 must try, live: a second popup opened by an arrow key after the button
   is up; a press on the open menu's own title while its popup has the grab;
   and press-drag-release with the tracker in place of the test strip.
+- **A title that grows while its menu is open** has no more room: the menu
+  keeps the size it opened with (from the code; not rendered). It happens when
+  an application retitles an item as it validates (Undo), because the new
+  title arrives with `changed`, just after the menu opens. For S2.5.
+- **A race in an S1 test, fixed:** two login components run at once and may
+  report in either order. It failed 1 run in 10, then 2 in 30, of the whole
+  shell package on Linux, then none in 30. That the new tests' load brought it
+  out is inferred. Start order is now checked in the supervisor's journal.
 - **Unverified against Jaguar:** the arrows going round the ends, a menu
   opened by one having nothing highlighted, a press on the open title closing
   it, and → on a plain row of a submenu doing nothing (it may go to the next

@@ -121,7 +121,8 @@ import Testing
         let done = s.runInBackground(sup)
 
         let lines = try s.readLines(3)
-        #expect(Array(lines.prefix(2)) == ["one unset 3 fd3", "two unset 3 fd3"])
+        // The two run at once, so either may report first.
+        #expect(lines.prefix(2).sorted() == ["one unset 3 fd3", "two unset 3 fd3"])
         #expect(lines[2] == "item unset")
 
         var status = Msg(); status.set("method", "status")
@@ -131,6 +132,7 @@ import Testing
         #expect(try s.call(quit).bool("ok") == true)
 
         #expect(done.wait() == 0)
+        #expect(sup.journal.filter { $0 == "one started" || $0 == "two started" } == ["one started", "two started"])
         let stops = sup.journal.filter { $0.hasPrefix("stopping") }
         #expect(stops == ["stopping two", "stopping one", "stopping the WindowServer"])
     }
