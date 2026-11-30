@@ -528,6 +528,31 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
 
     /// The menu bar's word reaches the delegate, and the published menus
     /// have what it filled in, a submenu's too.
+    /// An item's picture is published fitted to a menu's square, at two
+    /// pixels a point, and makes room in a menu drawn here.
+    @Test func anItemsImageIsPublishedAndDrawn() throws {
+        _ = freshApp()
+        let red = NSImage(size: NSSize(width: 64, height: 32))
+        red.lockFocus()
+        NSColor.red.set()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 64, height: 32)).fill()
+        red.unlockFocus()
+        let sent = try #require(MenuExport.picture(red))
+        #expect(sent.width == 32 && sent.height == 16 && sent.scale == 2)
+        // Premultiplied BGRA: opaque red.
+        #expect(Array(sent.pixels[0..<4]) == [0, 0, 255, 255])
+
+        let menu = NSMenu(title: "Pictures")
+        let item = menu.addItem(withTitle: "Red", action: nil, keyEquivalent: "")
+        let w = window()
+        w.orderFront(nil)
+        let plain = try #require(MenuTracking.begin(menu, in: w, anchor: .zero, checked: nil)).size.width
+        item.image = red
+        let pictured = try #require(MenuTracking.begin(menu, in: w, anchor: .zero, checked: nil)).size.width
+        #expect(pictured == plain + MenuMetrics.imageRoom)
+        MenuTracking.current?.clickedOutside()
+    }
+
     @Test func theBarOpeningAMenuFillsWhatIsPublished() {
         _ = freshApp()
         let filler = Filler()

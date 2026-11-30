@@ -31,6 +31,9 @@ public enum MenuMetrics {
     /// Item text: 14 pt, ink from 22 px in; the pen starts a pixel earlier.
     public static let fontSize: CGFloat = 14
     public static let titleX: CGFloat = 21
+    /// The room a menu with pictures gives them, before every title: a
+    /// 16-point square and a gap. No reference shows one (unverified).
+    public static let imageRoom: CGFloat = 20
     /// The baseline, from the item's top.
     public static let baseline: CGFloat = 13
     /// Key equivalents end this far inside the right edge.
@@ -120,6 +123,9 @@ public final class MenuTracker {
 
     // MARK: Geometry
 
+    /// Room for pictures, when any row has one.
+    private var imageRoom: CGFloat { rows.contains { $0.item.image != nil } ? MenuMetrics.imageRoom : 0 }
+
     public var size: NSSize {
         let h = (rows.last.map { $0.y + $0.height } ?? MenuMetrics.padding) + MenuMetrics.padding
         let fonts = Appearance.fonts(.interface)
@@ -131,7 +137,7 @@ public final class MenuTracker {
         let key = real.map { width(Self.keyText($0.item)) }.max() ?? 0
         let arrow = real.contains { $0.item.hasSubmenu } ? MenuMetrics.arrowRoom : 0
         let keyCol = key > 0 ? MenuMetrics.keyGap + key + MenuMetrics.keyRightInset : 0
-        let w = MenuMetrics.titleX + title + max(keyCol, arrow, MenuMetrics.keyRightInset)
+        let w = MenuMetrics.titleX + imageRoom + title + max(keyCol, arrow, MenuMetrics.keyRightInset)
         return NSSize(width: w.rounded(.up), height: h)
     }
 
@@ -216,7 +222,18 @@ public final class MenuTracker {
             let baseline = h - (r.y + MenuMetrics.baseline)
             c.setFillColor(color)
             let title = Shaper.shape(r.item.title, size: MenuMetrics.fontSize, fonts: fonts)
-            c.draw(title, at: CGPoint(x: MenuMetrics.titleX, y: baseline))
+            c.draw(title, at: CGPoint(x: MenuMetrics.titleX + imageRoom, y: baseline))
+            if let image = r.item.image, image.size.width > 0, image.size.height > 0 {
+                let fit = min(1, 16 / image.size.width, 16 / image.size.height)
+                let side = NSSize(width: image.size.width * fit, height: image.size.height * fit)
+                let box = flipped(CGRect(x: MenuMetrics.titleX + (16 - side.width) / 2,
+                                         y: r.y + (r.height - side.height) / 2,
+                                         width: side.width, height: side.height))
+                let previous = NSGraphicsContext.current
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+                image.draw(in: box, from: .zero, operation: .sourceOver, fraction: r.isChoosable ? 1 : 0.5)
+                NSGraphicsContext.current = previous
+            }
             let keys = Self.keyText(r.item)
             if !keys.isEmpty {
                 let run = Shaper.shape(keys, size: MenuMetrics.fontSize, fonts: fonts)
