@@ -62,6 +62,10 @@ extension Compositor {
         guard !appNumbers.values.contains(app) else { return }
         hiddenApps.remove(app)
         appMemory[app] = nil
+        if behindShell == app {
+            behindShell = 0
+            focusChanged()
+        }
         if windowlessFront == app {
             windowlessFront = 0
             seat?.focusTopmost()
@@ -99,10 +103,36 @@ extension Compositor {
     package func windows(ofApp app: UInt32) -> [Toplevel] { toplevels.filter { $0.app == app } }
 
     /// The application in front: the active window's, or one with no window
-    /// on screen.
-    package var frontApplication: UInt32 { seat?.focused?.app ?? windowlessFront }
+    /// on screen. Never the shell's own: its windows (the menu bar's About
+    /// panel) have the keyboard in front of whichever application was in
+    /// front (PHASE4 S2.5, proposed).
+    package var frontApplication: UInt32 {
+        guard let active = seat?.focused else { return windowlessFront }
+        return isShellWindow(active) ? appBehindShell() : active.app
+    }
 
-    private var frontAppID: String { seat?.focused?.appID ?? appMemory[windowlessFront]?.appID ?? "" }
+    /// Whether `t` is a window of a shell process.
+    func isShellWindow(_ t: Toplevel) -> Bool {
+        guard let privileged, let client = t.client else { return false }
+        return tw_client_is_privileged(privileged, client)
+    }
+
+    /// The application an active shell window is in front of: the one it came
+    /// up over while that has a window or may stay without, else that of the
+    /// next window down.
+    func appBehindShell() -> UInt32 {
+        if behindShell != 0,
+           toplevels.contains(where: { $0.app == behindShell && $0.visible }) || staysInFront(app: behindShell) {
+            return behindShell
+        }
+        return toplevels.last(where: { $0.visible && !isShellWindow($0) })?.app ?? 0
+    }
+
+    private var frontAppID: String {
+        let app = frontApplication
+        if let active = seat?.focused, active.app == app { return active.appID ?? "" }
+        return toplevels.last(where: { $0.app == app && $0.visible })?.appID ?? appMemory[app]?.appID ?? ""
+    }
 
     /// Bring an application forward: shown if hidden, all its windows up,
     /// its frontmost focused.
@@ -138,7 +168,10 @@ extension Compositor {
     }
 
     package func hideOthers(than app: UInt32) {
-        for a in applicationNumbers where a != app { setHidden(app: a, true) }
+        // Not the shell's: a panel of the menu bar's is not an application.
+        for a in applicationNumbers where a != app && !windows(ofApp: a).contains(where: isShellWindow) {
+            setHidden(app: a, true)
+        }
     }
 
     package func showAll() {
@@ -308,18 +341,23 @@ extension Compositor {
         return String(cString: a)
     }
 
-    /// Where the front application's menus live: its focused window's
+    /// Where the front application's menus live: its active window's
     /// address, else that of its frontmost window that has one. Menus are
     /// the application's (Jaguar), so any of its windows may say.
     package var frontMenuAddress: String {
-        guard let focused = seat?.focused else { return appMemory[windowlessFront]?.menuAddress ?? "" }
-        let own = menuAddress(of: focused.surface)
-        if !own.isEmpty { return own }
-        for t in toplevels.reversed() where t.app == focused.app && t.mapped {
+        let app = frontApplication
+        guard app != 0 else { return "" }
+        let active = seat?.focused.flatMap { $0.app == app ? $0 : nil }
+        if let active {
+            let own = menuAddress(of: active.surface)
+            if !own.isEmpty { return own }
+        }
+        for t in toplevels.reversed() where t.app == app && t.mapped {
             let a = menuAddress(of: t.surface)
             if !a.isEmpty { return a }
         }
-        return ""
+        // With no window active, what the application last said.
+        return active == nil ? appMemory[app]?.menuAddress ?? "" : ""
     }
 
     /// Surfaces that have a menu address now (a witness for the tests).

@@ -95,6 +95,9 @@ package final class Compositor {
     package private(set) var screencopyOffered = false
     /// The privileged socket and shell protocol (C, privileged.c).
     var privileged: OpaquePointer?
+    /// While one of the shell's own windows is active, the application that
+    /// was in front when it became so.
+    var behindShell: UInt32 = 0
     /// Layers whose last menu has gone, and the pending look at them.
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
@@ -378,6 +381,9 @@ package final class Compositor {
         removeNodes(t)
         withdrawForeign(t)
         seat?.toplevelGone(t)
+        // Behind a shell window, which application is in front can change
+        // with no change of focus.
+        if let active = seat?.focused, isShellWindow(active) { focusChanged() }
         idle?.refresh()
     }
 
