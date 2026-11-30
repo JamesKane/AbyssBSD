@@ -54,6 +54,9 @@ package final class Dock {
         self.shell = shell
         self.displayWidth = displayWidth
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        window.acceptsMouseMovedEvents = true
+        _ = window.makeFirstResponder(view)
+        window._onPointerExit = { [weak view] in view?.pointerLeft() }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
@@ -93,6 +96,11 @@ package final class Dock {
     }
 
     private func clicked(_ tile: DockTile) {
+        if case .minimized(let window) = tile.kind {
+            trace?("restore \(tile.name)")
+            shell.activate(window: window)
+            return
+        }
         guard tile.kind == .application else { return }
         if let app = tile.app {
             trace?("activate \(tile.name)")
@@ -163,14 +171,21 @@ package final class Dock {
 
     private func show() {
         let tiles = model.tiles
-        let others = tiles.filter { $0.kind == .trash }.count
-        let layout = DockLayout(applications: tiles.count - others, others: others, displayWidth: displayWidth)
+        let applications = tiles.filter { $0.kind == .application }.count
+        let layout = DockLayout(applications: applications, others: tiles.count - applications,
+                                displayWidth: displayWidth)
         view.tiles = tiles
         view.layout = layout
         mark()
-        let size = NSSize(width: layout.width, height: layout.height)
+        // Taller than the shelf by the labels' room, which lets the pointer
+        // through.
+        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
+        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
-        let line = "tiles " + tiles.map { $0.name + ($0.isRunning ? "*" : "") }.joined(separator: " | ")
+        let line = "tiles " + tiles.map { tile in
+            if case .minimized = tile.kind { return "[\(tile.name)]" }
+            return tile.name + (tile.isRunning ? "*" : "")
+        }.joined(separator: " | ")
         if line != traced {
             traced = line
             trace?(line)

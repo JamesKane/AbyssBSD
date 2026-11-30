@@ -136,6 +136,22 @@ if [ -n "$GTK" ]; then
         sleep 1
     fi
 fi
+echo "--- no window: ⌘M, then ⌘Q goes through the bar"
+windowless_quit=0
+XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke
+sleep 1
+{ sleep 0.4; echo "c 64 50"; sleep 0.8; } | keys
+# Its tile, after the separator, brings it back: the place of the bracketed
+# name among the tiles.
+place=$(grep '^dock: tiles ' "$R/lw.log" | tail -1 | sed 's/^dock: tiles //' |
+    awk -F' [|] ' '{ for (i = 1; i <= NF; i++) if (substr($i, 1, 1) == "[") { print i - 1; exit } }')
+[ -z "$place" ] || click_tile "$place"
+restored=$(grep -c "^dock: restore " "$R/lw.log")
+sleep 0.5
+{ sleep 0.4; echo "c 64 50"; sleep 0.8; echo "c 64 16"; sleep 1; } | keys
+XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || windowless_quit=1
+XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
+sleep 0.5
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -155,6 +171,10 @@ grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
     { echo "FAIL: the Dock did not start"; ok=1; }
 grep -qxF "dock: quit Smoke Converter" "$R/lw.log" && [ $menu_quit -eq 1 ] ||
     { echo "FAIL: Quit in the Dock's menu did not quit the converter"; ok=1; }
+[ "$restored" -ge 1 ] && grep "^dock: tiles " "$R/lw.log" | grep -q "\[Currency Converter\]" ||
+    { echo "FAIL: no tile for the minimised window, or it was not clicked"; ok=1; }
+grep -q "^menubar: key chose Quit" "$R/lw.log" && [ $windowless_quit -eq 1 ] ||
+    { echo "FAIL: ⌘Q with no window did not quit the converter"; ok=1; }
 # The login item is known by its program: its tile is the kept one.
 grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
 grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||

@@ -387,6 +387,7 @@ public final class MenuTracker {
         c.isOpen = false
         c.surface?.close()
         c.surface = nil
+        c.menu._didClose()
         child = nil
         childRow = nil
         keysInChild = false
@@ -438,7 +439,10 @@ public enum MenuTracking {
                              done: @escaping (NSMenuItem?) -> Void = { _ in }) -> MenuTracker? {
         current?.end(nil)
         let t = MenuTracker(menu: menu, checked: checked)
-        guard let surface = provider?.openMenu(t, size: t.size, anchor: .window(window, anchor)) else { return nil }
+        guard let surface = provider?.openMenu(t, size: t.size, anchor: .window(window, anchor)) else {
+            t.menu._didClose()          // it was told it would open
+            return nil
+        }
         t.surface = surface
         current = t
         t.onEnd = { item in

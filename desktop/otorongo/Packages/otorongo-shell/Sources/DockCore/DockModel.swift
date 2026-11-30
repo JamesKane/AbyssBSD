@@ -22,6 +22,8 @@ package struct DockApplication: Equatable, Sendable {
 package struct DockTile: Equatable, Sendable {
     package enum Kind: Equatable, Sendable {
         case application, trash
+        /// A minimised window, by the WindowServer's number for it.
+        case minimized(window: UInt32)
     }
 
     package var kind: Kind
@@ -60,6 +62,8 @@ package struct DockModel: Equatable, Sendable {
     private var identities: [Int32: DockApplication?] = [:]
     /// The order applications that aren't kept first appeared in.
     private var arrivals: [UInt32] = []
+    /// The minimised windows, in the order they were minimised.
+    private var minimized: [UInt32] = []
 
     package init(kept: [DockApplication] = []) {
         self.kept = kept
@@ -76,6 +80,9 @@ package struct DockModel: Equatable, Sendable {
     /// about are returned.
     package mutating func running(_ list: [ShellApplication]) -> [Int32] {
         running = list
+        let down = list.flatMap { $0.windows.filter(\.isMinimized).map(\.id) }
+        minimized.removeAll { !down.contains($0) }
+        minimized += down.filter { !minimized.contains($0) }
         let apps = Set(list.map(\.app))
         arrivals.removeAll { !apps.contains($0) }
         // New ones join at the end, lowest number (oldest) first.
@@ -118,6 +125,17 @@ package struct DockModel: Equatable, Sendable {
                                 processID: said.processID, isHidden: said.isHidden))
             out[out.count - 1].windows = said.windows
         }
-        return out + [.trash]
+        // After the separator, an icon for each minimised window: its
+        // application's. (Jaguar showed the window's own picture: D5 puts
+        // that in Phase 6.)
+        let windows: [DockTile] = minimized.compactMap { id in
+            guard let owner = running.first(where: { $0.windows.contains { $0.id == id } }),
+                  let window = owner.windows.first(where: { $0.id == id }) else { return nil }
+            let known = identities[owner.processID] ?? nil
+            return DockTile(kind: .minimized(window: id), name: window.title.isEmpty ? owner.appID : window.title,
+                            identifier: known?.identifier ?? "", icon: known?.icon ?? "", isKept: false, app: nil,
+                            processID: owner.processID, isHidden: false)
+        }
+        return out + windows + [.trash]
     }
 }

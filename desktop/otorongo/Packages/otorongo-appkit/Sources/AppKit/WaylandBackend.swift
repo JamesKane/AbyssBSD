@@ -216,6 +216,12 @@ public final class WaylandWindowBackend: WindowBackend {
         if let layer {
             let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
             if layer.size.width != lw || layer.size.height != lh { layer.setSize(width: lw, height: lh) }
+            if let input = nsWindow?._layerInputRect {
+                // The window's base coordinates run up; the surface's down.
+                layer.setInputRegion(x: Int32(input.minX.rounded(.down)),
+                                     y: Int32((size.height - input.maxY).rounded(.down)),
+                                     width: Int32(input.width.rounded(.up)), height: Int32(input.height.rounded(.up)))
+            }
             layer.setNeedsDisplay()
             return
         }

@@ -168,7 +168,11 @@ if mode == "headless", paths["socket"] != nil {
     let watching = (options["watch-reply"] ?? 0) != 0
     let repliesBefore = server.replyLatency.count
     if watching {
-        guard let t = server.compositor.toplevels.first(where: { $0.mapped }) else {
+        // The client that goes on drawing, not whichever mapped first: one
+        // that sits still would never answer.
+        guard let t = server.compositor.toplevels.first(where: {
+            $0.mapped && $0.appID == "org.otorongo.test.present"
+        }) else {
             say(2, "FAIL no window to watch")
             exit(1)
         }

@@ -273,6 +273,34 @@ extension Wlroots {
         #expect(h.compositor.usableArea.y == Compositor.menuBarHeight)
     }
 
+    /// A layer surface taller than what it takes the pointer in (the Dock
+    /// above its shelf) lets the rest through to the window below.
+    @Test func aClickOutsideALayersInputRegionReachesTheWindowUnderIt() throws {
+        let h = try Harness(privileged: true)
+        let shell = try h.connectPrivileged()
+        let c = try h.connect()
+        let (_, t) = try h.window(c)
+        _ = h.keyboard
+        // 120 high at the bottom (y 648 to 768); only its lower 60 take input.
+        let dock = try #require(tc_layer_create(shell, 2, 2 | 4 | 8, 0, 120, 0, 0, blue))
+        #expect(h.spin { h.compositor.layers.first?.mapped == true })
+        tc_window_set_input_region(dock, 0, 60, 1024, 60)
+        h.spin(frames: 4)
+        // A window under all of it.
+        t.x = 100; t.y = 600
+        h.compositor.relayout(t)
+        h.spin(frames: 4)
+        let before = tc_buttons(c)
+        h.move(to: Double(t.x) + 20, 680)
+        h.click()
+        #expect(h.spin { tc_buttons(c) > before }, "above the region: the window's")
+        let (windows, dockButtons) = (tc_buttons(c), tc_buttons(shell))
+        h.move(to: Double(t.x) + 20, 740)
+        h.click()
+        #expect(h.spin { tc_buttons(shell) > dockButtons })
+        #expect(tc_buttons(c) == windows)
+    }
+
     @Test func aClickGivesAnOnDemandLayerTheKeyboard() throws {
         let h = try Harness(privileged: true)
         let shell = try h.connectPrivileged()

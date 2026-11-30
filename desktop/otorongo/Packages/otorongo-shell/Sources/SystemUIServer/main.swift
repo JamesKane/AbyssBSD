@@ -102,6 +102,10 @@ func startExtras() {
 
     shell.onFocus = { focus in MainActor.assumeIsolated { bar.follow(focus) } }
     if let front = shell.front { bar.follow(front) }
+    shell.onKeyEquivalent = { keysym, modifiers in
+        MainActor.assumeIsolated { bar.keyEquivalent(keysym: keysym, modifiers: modifiers) }
+    }
+    shell.takeKeyEquivalents()
     // The Force Quit window is S3's.
     shell.onForceQuitRequested = { _ in trace("force quit asked for; its window is not here yet") }
 

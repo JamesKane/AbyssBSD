@@ -57,6 +57,28 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(model.tiles[0].app == 1)
     }
 
+    /// A minimised window has a tile after the separator, in the order
+    /// minimised, until it is restored or goes.
+    @Test func minimisedWindowsStandBeforeTheTrash() {
+        func app(_ minimised: [UInt32]) -> ShellApplication {
+            ShellApplication(app: 1, appID: "x", processID: 10, isHidden: false, windows: [1, 2, 3].map {
+                ShellWindow(id: $0, title: "W\($0)", isMinimized: minimised.contains($0))
+            })
+        }
+        var model = DockModel()
+        _ = model.running([app([])])
+        model.identified(10, as: application("draw"))
+        _ = model.running([app([2])])
+        #expect(said(model) == ["Draw*", "W2", "Trash"])
+        _ = model.running([app([1, 2])])
+        #expect(said(model) == ["Draw*", "W2", "W1", "Trash"])
+        #expect(model.tiles[1].kind == .minimized(window: 2) && model.tiles[1].identifier == "draw")
+        _ = model.running([app([1])])
+        #expect(said(model) == ["Draw*", "W1", "Trash"])
+        _ = model.running([])
+        #expect(said(model) == ["Trash"])
+    }
+
     /// An app id says nothing about who a program is.
     @Test func anAppIDClaimsNoKeptTile() {
         var model = DockModel(kept: [application("mail")])
@@ -173,6 +195,56 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: dock.layout.frames[index].midX, y: 30),
                                             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+    }
+
+    @Test func theNameOfTheTilePointedAtShowsAboveTheShelf() {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 105), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 105))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let dock = Dock(window: window, view: view, services: FakeServices(), shell: FakeShell(), displayWidth: 1024)
+        window.orderFront(nil)
+        dock.running([])
+        #expect(window.frame.height == dock.layout.height + DockView.labelRoom)
+        #expect(window._layerInputRect == NSRect(x: 0, y: 0, width: dock.layout.width, height: dock.layout.height))
+        mouse(.mouseMoved, 0, of: dock, in: window)
+        #expect(view.pointed == 0 && view.labelled == 0)
+        window.sendEvent(NSEvent.mouseEvent(with: .mouseExited, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                            clickCount: 0, pressure: 0)!)
+        #expect(view.labelled == nil)
+        // Centred over its tile, and kept on the surface.
+        let tile = CGRect(x: 5, y: 6, width: 64, height: 64)
+        let name = DockView.labelRect(width: 30, over: tile, within: 500, shelfHeight: 75)
+        #expect(name.midX == tile.midX && name.minY == 79 && name.width == 46)
+        #expect(DockView.labelRect(width: 200, over: tile, within: 500, shelfHeight: 75).minX == 0)
+        #expect(DockView.labelRect(width: 900, over: tile, within: 500, shelfHeight: 75).width == 500)
+    }
+
+    @Test func aClickOnAMinimisedWindowsTileRestoresIt() {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 75), styleMask: [],
+                              backing: .buffered, defer: false)
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: 75))
+        view.autoresizingMask = [.width, .height]
+        window.contentView = view
+        let services = FakeServices(), shell = FakeShell()
+        services.known = [10: application("draw")]
+        let dock = Dock(window: window, view: view, services: services, shell: shell, displayWidth: 1024)
+        var lines: [String] = []
+        dock.trace = { lines.append($0) }
+        window.orderFront(nil)
+        dock.running([ShellApplication(app: 7, appID: "x", processID: 10, isHidden: false,
+                                       windows: [ShellWindow(id: 4, title: "Sketch", isMinimized: true)])])
+        #expect(lines.contains("tiles Draw* | [Sketch] | Trash"))
+        #expect(dock.layout.separatorX < dock.layout.frames[1].minX, "after the separator")
+        click(1, of: dock, in: window)
+        #expect(shell.windows == [4] && shell.activated.isEmpty && services.launched.isEmpty)
+        #expect(DockMenu(for: dock.tiles[1]) == nil)
     }
 
     @Test func aHeldButtonOrTheOtherOneShowsTheTilesMenuAndClicksNothing() throws {

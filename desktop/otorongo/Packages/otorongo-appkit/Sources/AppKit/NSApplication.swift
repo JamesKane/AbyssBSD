@@ -255,6 +255,11 @@ open class NSApplication: NSResponder {
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
         _publishService()
+        // Launched with no document to open: an untitled one, if the
+        // delegate makes one. (Before "did finish launching": unverified.)
+        if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+            _ = delegate?.applicationOpenUntitledFile(self)
+        }
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
         delegate?.applicationDidFinishLaunching(did)
         NotificationCenter.default.post(did)

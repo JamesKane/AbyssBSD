@@ -108,6 +108,12 @@ open class NSWindow: NSResponder {
     /// ordered in. It needs the shell's privileged connection. Private to
     /// the shell: AppKit's public API has no such thing.
     @_spi(Otorongo) public var _layerPlacement: LayerPlacement?
+    /// For a layer surface larger than what it takes the pointer in: that
+    /// part, in base coordinates (the Dock's shelf, under its labels' room).
+    @_spi(Otorongo) public var _layerInputRect: NSRect?
+    /// The pointer left the window (the shell's views have no tracking areas
+    /// to hear it by yet).
+    @_spi(Otorongo) public var _onPointerExit: (() -> Void)?
 
     private var _contentView: NSView?
     private var backend: (any WindowBackend)?
@@ -232,7 +238,12 @@ open class NSWindow: NSResponder {
         // system may refuse. It is key when the system says so
         // (`_backendActivated`), not before.
         let app = NSApplication.shared
-        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive { return }
+        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive {
+            // It is still the window meant: `activate()` asks for the main
+            // one.
+            if canBecomeMain { makeMain() }
+            return
+        }
         makeKey()
         if canBecomeMain { makeMain() }
     }
@@ -536,6 +547,7 @@ open class NSWindow: NSResponder {
             if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
         case .mouseExited:
             if pressedLight == nil { setLights(.normal) }
+            _onPointerExit?()
         case .rightMouseDown:
             contentHit(event)?.rightMouseDown(with: event)
         case .rightMouseUp:

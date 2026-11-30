@@ -227,6 +227,14 @@ package final class MenuBar {
         Shaper.shape(text, size: MenuBarMetrics.fontSize, fonts: Appearance.fonts(.chrome, bold: bold)).width
     }
 
+    /// A ⌘ key for the front application, which has no window: the menu item
+    /// it is the equivalent of is chosen.
+    package func keyEquivalent(keysym: UInt32, modifiers: UInt32) {
+        guard let item = application?.item(keysym: keysym, modifiers: modifiers) else { return }
+        trace?("key chose \(item.title)")
+        _ = application?.choose(item)
+    }
+
     private func chose(_ item: NSMenuItem) {
         if let command = SystemMenu.command(of: item) {
             trace?("chose \(command.rawValue)")

@@ -188,5 +188,23 @@
       </description>
       <arg name="cancelled" type="uint"/>
     </event>
+
+    <request name="take_key_equivalents" since="2">
+      <description summary="this shell handles keys no window can">
+        An application may be in front with no window, and then no client has
+        the keyboard. ⌘ keys pressed then are sent to the bindings that asked
+        (`key_equivalent`): the menu bar, which has the application's menus
+        and their keys.
+      </description>
+    </request>
+
+    <event name="key_equivalent" since="2">
+      <description summary="a ⌘ key for the application in front, which has no window">
+        `keysym` is the key's xkb keysym as typed (so ⇧ gives the shifted
+        one). `modifiers` is a set of 1 Shift, 2 Control, 4 Option, 8 Command.
+      </description>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint"/>
+    </event>
   </interface>
 </protocol>

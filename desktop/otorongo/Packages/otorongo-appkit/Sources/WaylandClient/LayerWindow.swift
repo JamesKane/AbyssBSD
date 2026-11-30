@@ -148,6 +148,22 @@ public final class LayerWindow: Surface, KeyboardOwner {
         display.requestsQueued()
     }
 
+    private var inputRegion: [Int32]?
+
+    /// Take the pointer only in this rectangle of the surface (points from
+    /// its top left); the rest lets it through to what is below.
+    public func setInputRegion(x: Int32, y: Int32, width: Int32, height: Int32) {
+        let wanted = [x, y, width, height]
+        guard !tornDown, wanted != inputRegion, let compositor = display.compositor,
+              let region = wl_compositor_create_region(compositor) else { return }
+        inputRegion = wanted
+        wl_region_add(region, x, y, width, height)
+        wl_surface_set_input_region(surface, region)
+        wl_region_destroy(region)
+        wl_surface_commit(surface)
+        display.requestsQueued()
+    }
+
     /// A menu hanging from this surface.
     public func openPopup(anchor: PopupAnchor, width: Int32, height: Int32, delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }
