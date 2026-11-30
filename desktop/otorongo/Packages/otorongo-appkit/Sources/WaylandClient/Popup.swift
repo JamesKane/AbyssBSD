@@ -40,6 +40,13 @@ public extension PopupDelegate {
     func popupDismissed(_ popup: Popup) {}
 }
 
+/// What a popup hangs from: a window or another popup (their xdg_surface),
+/// or a layer surface, which takes the popup by a request of its own.
+enum PopupParent {
+    case xdg(OpaquePointer)
+    case layer(OpaquePointer)
+}
+
 public final class Popup: Surface {
     private(set) var xdgSurface: OpaquePointer!
     private(set) var xdgPopup: OpaquePointer!
@@ -48,7 +55,7 @@ public final class Popup: Surface {
     public private(set) var placement: PopupAnchor?
     public var size: (width: Int32, height: Int32) { (logicalWidth, logicalHeight) }
 
-    init?(parent: OpaquePointer, display: Display, anchor: PopupAnchor, scaling: SurfaceScale,
+    init?(parent: PopupParent, display: Display, anchor: PopupAnchor, scaling: SurfaceScale,
           width: Int32, height: Int32, submenu: Int32? = nil, delegate: PopupDelegate) {
         self.delegate = delegate
         super.init(display: display, width: width, height: height)
@@ -76,13 +83,16 @@ public final class Popup: Surface {
                                                      | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y.rawValue
                                                      | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y.rawValue)
         }
-        let pop = xdg_surface_get_popup(xs, parent, pos)
+        let xdgParent: OpaquePointer? = if case .xdg(let p) = parent { p } else { nil }
+        let pop = xdg_surface_get_popup(xs, xdgParent, pos)
         xdg_positioner_destroy(pos)
         guard let pop else {
             xdg_surface_destroy(xs); teardownSurface(); wl_surface_destroy(surface); return nil
         }
         xdgSurface = xs
         xdgPopup = pop
+        // Before the first commit and the grab.
+        if case .layer(let layer) = parent { zwlr_layer_surface_v1_get_popup(layer, pop) }
         let me = Unmanaged.passUnretained(self).toOpaque()
         wcAttach(xs, display.listeners.shared("xdg_surface.popup") { () -> xdg_surface_listener in
             var l = xdg_surface_listener()
@@ -123,7 +133,7 @@ public final class Popup: Surface {
     public func openSubmenu(rowY: Int32, rowHeight: Int32, offsetY: Int32, width: Int32, height: Int32,
                             delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }
-        return Popup(parent: xdgSurface, display: display,
+        return Popup(parent: .xdg(xdgSurface), display: display,
                      anchor: PopupAnchor(x: 0, y: rowY, width: logicalWidth, height: rowHeight),
                      scaling: scaling, width: width, height: height, submenu: offsetY, delegate: delegate)
     }

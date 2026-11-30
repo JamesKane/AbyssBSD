@@ -403,6 +403,20 @@ reports only `F_SEAL_SEAL`, FreeBSD an error. S1's descriptor collision test
 turned out to depend on which numbers other tests held, and now runs in its
 own helper process.
 
+**S2.2 done (2026-11-29).** `LayerWindow` in `WaylandClient`, popups on a
+window or a layer surface, and the private `NSWindow._layerPlacement`. A test
+app on the shell's connection (`WAYLAND_SOCKET`) shows a strip across the top
+of the screen; a press opens a menu below it, and a click in the menu chooses.
+Every package's tests pass on Linux and in the jail, as do the session smoke
+run (both) and the library-evolution check (jail). The benches weren't run:
+the WindowServer is unchanged since S1. For S2.5:
+
+- The bar's views must accept first clicks: a borderless window can't be key,
+  and AppKit drops other presses on such a window, as Cocoa does.
+- A shell app's `NSScreen` still reports the 1024×768 fallback, and nothing
+  tests keys in a menu opened from a layer surface (S2.4's keyboard item).
+- A layer-surface window ignores `setFrame`'s size changes after it is made.
+
 **How the bar works.**
 
 - *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar

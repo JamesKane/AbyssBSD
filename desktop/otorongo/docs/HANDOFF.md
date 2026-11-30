@@ -28,11 +28,15 @@ is ahead of `origin/main`: ask before pushing.
 
 ## 3. Next: Phase 4 stage S2, the menu bar
 
-[PHASE4](PHASE4.md) has the stages (§2), the decisions (§3), the inherited
-debt with the stage that pays each item (§4) and S1's results and open points
-(§10). **Write S2's numbered work items into it, as §10 does for S1, and
-commit them before any S2 code.** Start with the entry notes under "Open after
-S1". Check each new AppKit class's spelling against Apple's public documentation.
+**In progress on branch `phase4/s2-menubar`** (not merged until the stage
+exit): its work items are [PHASE4](PHASE4.md) §11, and S2.0–S2.2 are done.
+Next are S2.3's two pieces (a shell-protocol client; bar menu tracking), then
+S2.4 on.
+
+[PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
+inherited debt with the stage that pays each item (§4) and S1's results and
+open points (§10). Check each new AppKit class's spelling against Apple's
+public documentation.
 
 ## 4. Open gaps (known, recorded)
 

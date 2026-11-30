@@ -147,6 +147,8 @@ public final class WaylandWindowBackend: WindowBackend {
     private weak var nsWindow: NSWindow?
     /// The toplevel while the window is ordered in; none while it is out.
     public private(set) var surface: WaylandClient.Window?
+    /// The same for a window placed as a layer surface (`_layerPlacement`).
+    public private(set) var layer: LayerWindow?
     private var image: CGImage?
     private var title = ""
     private var pointer: CGPoint = .zero
@@ -161,7 +163,7 @@ public final class WaylandWindowBackend: WindowBackend {
         self.nsWindow = window
     }
 
-    public var scale: CGFloat { CGFloat(surface?.scale ?? 1) }
+    public var scale: CGFloat { CGFloat(surface?.scale ?? layer?.scale ?? 1) }
 
     // MARK: WindowBackend
 
@@ -175,6 +177,7 @@ public final class WaylandWindowBackend: WindowBackend {
         c.scaleBy(x: s, y: s)
         body(c)
         image = c.makeImage()
+        if let layer { layer.setNeedsDisplay(); return }
         guard let surface else { return }
         let lw = Int32(size.width.rounded()), lh = Int32(size.height.rounded())
         if surface.size.width != lw || surface.size.height != lh {
@@ -190,8 +193,16 @@ public final class WaylandWindowBackend: WindowBackend {
     }
 
     public func orderFront() {
-        guard surface == nil, let w = nsWindow else { return }
+        guard surface == nil, layer == nil, let w = nsWindow else { return }
         let size = w.frame.size
+        if let placement = w._layerPlacement {
+            // The compositor chooses the size along an axis the surface is
+            // held to at both ends, and says so in its first configure.
+            layer = LayerWindow(display: provider.display, placement: placement,
+                                width: Int32(max(1, size.width.rounded())),
+                                height: Int32(max(1, size.height.rounded())), delegate: relay)
+            return
+        }
         surface = WaylandClient.Window(display: provider.display, title: title.isEmpty ? w.title : title,
                                        appID: provider.appID,
                                        width: Int32(max(1, size.width.rounded())),
@@ -220,11 +231,12 @@ public final class WaylandWindowBackend: WindowBackend {
     public func orderOut() {
         surface?.close()
         surface = nil
+        layer?.close()
+        layer = nil
     }
 
     public func close() {
-        surface?.close()
-        surface = nil
+        orderOut()
         image = nil
     }
 
@@ -299,6 +311,19 @@ public final class WaylandWindowBackend: WindowBackend {
 
     fileprivate func scaleChanged() {
         nsWindow?.display()
+    }
+
+    fileprivate func layerConfigured() {
+        guard let layer, let w = nsWindow else { return }
+        let size = NSSize(width: CGFloat(layer.size.width), height: CGFloat(layer.size.height))
+        if size != w.frame.size { w._backendConfigured(NSRect(origin: w.frame.origin, size: size), zoomed: false) }
+        w.display()
+    }
+
+    /// The compositor took the surface away.
+    fileprivate func layerGone() {
+        layer = nil
+        nsWindow?.orderOut(nil)
     }
 
     fileprivate func shouldClose() { nsWindow?.performClose(nil) }
@@ -404,7 +429,7 @@ public final class WaylandWindowBackend: WindowBackend {
     /// WaylandClient's delegate is not main-actor isolated; its callbacks
     /// arrive on the main queue (the read source) or in `pump`, both on the
     /// main actor's thread.
-    private final class Relay: WindowDelegate, @unchecked Sendable {
+    private final class Relay: WindowDelegate, LayerWindowDelegate, @unchecked Sendable {
         unowned let b: WaylandWindowBackend
         init(_ b: WaylandWindowBackend) { self.b = b }
         func render(_ window: WaylandClient.Window, into buffer: PixelBuffer) {
@@ -428,6 +453,27 @@ public final class WaylandWindowBackend: WindowBackend {
             MainActor.assumeIsolated { b.key(event) }
         }
         func keyboardFocusChanged(_ window: WaylandClient.Window, focused: Bool) {
+            MainActor.assumeIsolated { b.focus(focused) }
+        }
+        func render(_ layer: LayerWindow, into buffer: PixelBuffer) {
+            nonisolated(unsafe) let buf = buffer
+            MainActor.assumeIsolated { b.render(into: buf) }
+        }
+        func layerDidConfigure(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerConfigured() } }
+        func layerClosed(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerGone() } }
+        func layerScaleChanged(_ layer: LayerWindow) { MainActor.assumeIsolated { b.scaleChanged() } }
+        func pointerEntered(_ layer: LayerWindow, x: Double, y: Double) {
+            MainActor.assumeIsolated { b.pointerEntered(x: x, y: y) }
+        }
+        func pointerLeft(_ layer: LayerWindow) { MainActor.assumeIsolated { b.pointerLeft() } }
+        func pointerMoved(_ layer: LayerWindow, x: Double, y: Double) {
+            MainActor.assumeIsolated { b.pointerMoved(x: x, y: y) }
+        }
+        func pointerButton(_ layer: LayerWindow, button: UInt32, pressed: Bool, time: UInt32) {
+            MainActor.assumeIsolated { b.pointerButton(button, pressed: pressed, time: time) }
+        }
+        func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) { MainActor.assumeIsolated { b.key(event) } }
+        func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
         }
         func windowShouldClose(_ window: WaylandClient.Window) { MainActor.assumeIsolated { b.shouldClose() } }
@@ -505,11 +551,12 @@ extension WaylandBackendProvider: MenuSurfaceProvider {
         let w = Int32(size.width.rounded(.up)), h = Int32(size.height.rounded(.up))
         switch anchor {
         case .window(let window, let rect):
-            guard let owner = window._backend as? WaylandWindowBackend, let top = owner.surface else { return nil }
+            guard let owner = window._backend as? WaylandWindowBackend else { return nil }
             s.owner = owner
             let a = PopupAnchor(x: Int32(rect.minX.rounded()), y: Int32((window.frame.height - rect.maxY).rounded()),
                                 width: Int32(max(1, rect.width.rounded())), height: Int32(max(1, rect.height.rounded())))
-            s.popup = top.openPopup(anchor: a, width: w, height: h, delegate: s.relay)
+            s.popup = owner.surface?.openPopup(anchor: a, width: w, height: h, delegate: s.relay)
+                ?? owner.layer?.openPopup(anchor: a, width: w, height: h, delegate: s.relay)
         case .submenu(let parent, let row):
             guard let p = parent.surface as? WaylandMenuSurface, let pp = p.popup else { return nil }
             s.owner = p.owner

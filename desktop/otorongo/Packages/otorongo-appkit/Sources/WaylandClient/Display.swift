@@ -118,7 +118,7 @@ public final class Display {
     public static let versionCaps: [String: UInt32] = [
         "wl_compositor": 6, "wl_shm": 1, "wl_seat": 5, "wl_output": 4,
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
-        "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1,
+        "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
     ]
 
@@ -163,7 +163,11 @@ public final class Display {
     private var owners: [WeakOwner] = []
     private weak var pointerOwner: SurfaceOwner?
     private var pointerSurface: OpaquePointer?
-    private weak var keyboardWindow: Window?
+    private weak var keyboardOwner: KeyboardOwner?
+    /// `wlr-layer-shell`, offered only on the WindowServer's privileged
+    /// connection; nil for an ordinary client.
+    private(set) var layerShell: OpaquePointer?
+    private var layerShellVersion: UInt32 = 0
     private var pointerEnterSerial: UInt32 = 0
     /// The most recent pointer serial: a popup grab, a move or resize, and a
     /// drag all need one (the compositor checks them against a press).
@@ -392,6 +396,9 @@ public final class Display {
                 return bl
             }
             wcAttach(b, l, me)
+        case "zwlr_layer_shell_v1":
+            layerShellVersion = cap(4)
+            layerShell = wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
         case "xdg_activation_v1":
             activation = wcBind(registry, name, wc_xdg_activation_iface, 1)
         case "zxdg_decoration_manager_v1":
@@ -470,7 +477,7 @@ public final class Display {
         owners.removeAll { $0.owner == nil || $0.owner === owner }
         popups.removeAll { $0.owner == nil || $0.owner === owner }
         if pointerOwner === owner { pointerOwner = nil; pointerSurface = nil }
-        if let w = owner as? Window, keyboardWindow === w { keyboardWindow = nil; stopRepeat() }
+        if let k = owner as? KeyboardOwner, keyboardOwner === k { keyboardOwner = nil; stopRepeat() }
     }
 
     func popupOpened(_ p: Popup) {
@@ -488,7 +495,10 @@ public final class Display {
     }
 
     /// The window holding keyboard focus.
-    public var keyWindow: Window? { keyboardWindow }
+    public var keyWindow: Window? { keyboardOwner as? Window }
+
+    /// Whether this connection may make layer surfaces: a shell process's.
+    public var hasLayerShell: Bool { layerShell != nil }
 
     // MARK: - Seat
 
@@ -614,16 +624,16 @@ public final class Display {
 
     private func keyboardEnter(serial: UInt32, surface: OpaquePointer?) {
         lastInputSerial = serial
-        let w = owner(of: surface) as? Window
-        keyboardWindow = w
-        w?.keyboardFocusChanged(true)
+        let k = owner(of: surface) as? KeyboardOwner
+        keyboardOwner = k
+        k?.keyboardFocusChanged(true)
     }
 
     private func keyboardLeave(_ surface: OpaquePointer?) {
         stopRepeat()
-        if let w = keyboardWindow, surface == nil || w.surface == surface {
-            keyboardWindow = nil
-            w.keyboardFocusChanged(false)
+        if let k = keyboardOwner, surface == nil || (k as? SurfaceOwner)?.surface == surface {
+            keyboardOwner = nil
+            k.keyboardFocusChanged(false)
         }
     }
 
@@ -644,7 +654,7 @@ public final class Display {
 
     /// Keys go to the open menu if there is one, else the focused window.
     private func route(_ ev: KeyEvent) {
-        if let p = activePopup { p.keyEvent(ev) } else { keyboardWindow?.keyEvent(ev) }
+        if let p = activePopup { p.keyEvent(ev) } else { keyboardOwner?.keyEvent(ev) }
     }
 
     private func stopRepeat() {

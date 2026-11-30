@@ -18,7 +18,7 @@
 
 import Foundation
 @_spi(Otorongo) import AppKit
-import WaylandClient
+@_spi(Otorongo) import WaylandClient
 
 @MainActor func report(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -146,7 +146,79 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 }
 
+/// A strip across the top of the screen, as the menu bar is: a press opens a
+/// menu below it. With OTO_IT_LAYER=1, on the shell's connection.
+///   layer <w> <h>     the strip's size, once a frame of it is shown
+///   menu at <x> <y>, chose <title>   as above
+@Responder
+final class StripView: NSView {
+    /// The strip's window can't be key, so every press is a first one.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+        c.fill(bounds)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let w = window else { return }
+        let menu = NSMenu(title: "Strip")
+        menu.autoenablesItems = false
+        for t in ["Alpha", "Beta", "Gamma"] { menu.addItem(NSMenuItem(title: t, action: nil, keyEquivalent: "")) }
+        let tracker = MenuTracking.begin(menu, in: w, anchor: NSRect(x: 40, y: 0, width: 60, height: bounds.height),
+                                         checked: nil) { item in
+            report("chose \(item?.title ?? "dismissed")")
+        }
+        guard tracker != nil, let s = (NSApp._backend as? WaylandBackendProvider)?.lastMenu else {
+            report("menu failed"); return
+        }
+        reportPlacement(of: s)
+    }
+}
+
+@MainActor func reportPlacement(of s: WaylandMenuSurface) {
+    let t = Timer(fire: Date().addingTimeInterval(0.005), interval: 0.005, repeats: true) { t in
+        nonisolated(unsafe) let timer = t
+        MainActor.assumeIsolated {
+            guard let p = s.popup?.placement else { return }
+            timer.invalidate()
+            report("menu at \(p.x) \(p.y)")
+        }
+    }
+    RunLoop.current.add(t, forMode: .common)
+}
+
+@MainActor final class StripController: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 22), styleMask: [],
+                          backing: .buffered, defer: false)
+        window._layerPlacement = LayerPlacement(level: .top, edges: [.top, .left, .right], exclusiveZone: 22,
+                                                keyboard: .onDemand, name: "menubar")
+        window.contentView = StripView(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        window.orderFront(nil)
+        let t = Timer(fire: Date().addingTimeInterval(0.005), interval: 0.005, repeats: true) { [weak self] t in
+            nonisolated(unsafe) let timer = t
+            MainActor.assumeIsolated {
+                guard let w = self?.window, let l = (w._backend as? WaylandWindowBackend)?.layer,
+                      l.frameCount > 0, w.frame.width > 100 else { return }
+                timer.invalidate()
+                report("layer \(Int(w.frame.width)) \(Int(w.frame.height))")
+            }
+        }
+        RunLoop.current.add(t, forMode: .common)
+    }
+}
+
 @MainActor func start() {
+    if ProcessInfo.processInfo.environment["OTO_IT_LAYER"] == "1" {
+        let strip = StripController()
+        NSApplication.shared.delegate = strip
+        withExtendedLifetime(strip) { NSApplication.shared.run() }
+        return
+    }
     let controller = Controller()
     NSApplication.shared.delegate = controller
     withExtendedLifetime(controller) { NSApplication.shared.run() }

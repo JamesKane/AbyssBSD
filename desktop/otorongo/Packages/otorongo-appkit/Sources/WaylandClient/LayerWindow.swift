@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// LayerWindow: a surface fixed to the screen's edges (`wlr-layer-shell`),
+// what the menu bar and the Dock are made of. It is offered only on the
+// WindowServer's privileged connection (ADR-0004: a standard protocol).
+// Adapted from ADE's `surface/LayerSurface.swift` (381a0bc4), relicensed
+// BSD-2-Clause by the owner.
+
+import Foundation
+import CWaylandProtocols
+
+/// Which band a layer surface is in, bottom to top.
+public enum LayerLevel: UInt32, Sendable {
+    case background = 0, bottom = 1, top = 2, overlay = 3
+}
+
+/// The screen edges a layer surface holds to. Holding to two opposite edges
+/// stretches it between them.
+public struct LayerEdges: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let top = LayerEdges(rawValue: 1)
+    public static let bottom = LayerEdges(rawValue: 2)
+    public static let left = LayerEdges(rawValue: 4)
+    public static let right = LayerEdges(rawValue: 8)
+}
+
+/// When a layer surface has the keyboard.
+public enum LayerKeyboard: UInt32, Sendable {
+    case never = 0, exclusive = 1
+    /// When it is clicked (`wlr-layer-shell` version 4).
+    case onDemand = 2
+}
+
+/// Where a layer surface goes and what it asks for.
+public struct LayerPlacement: Sendable, Equatable {
+    public var level: LayerLevel
+    public var edges: LayerEdges
+    /// Points of the display kept clear of windows along its edge.
+    public var exclusiveZone: Int32
+    public var keyboard: LayerKeyboard
+    /// What the surface is, for the compositor ("menubar", "dock").
+    public var name: String
+
+    public init(level: LayerLevel, edges: LayerEdges, exclusiveZone: Int32 = 0,
+                keyboard: LayerKeyboard = .never, name: String) {
+        self.level = level; self.edges = edges; self.exclusiveZone = exclusiveZone
+        self.keyboard = keyboard; self.name = name
+    }
+}
+
+public protocol LayerWindowDelegate: AnyObject {
+    func render(_ layer: LayerWindow, into buffer: PixelBuffer)
+    func layerDidConfigure(_ layer: LayerWindow)
+    func pointerEntered(_ layer: LayerWindow, x: Double, y: Double)
+    func pointerLeft(_ layer: LayerWindow)
+    func pointerMoved(_ layer: LayerWindow, x: Double, y: Double)
+    func pointerButton(_ layer: LayerWindow, button: UInt32, pressed: Bool, time: UInt32)
+    func keyEvent(_ layer: LayerWindow, _ event: KeyEvent)
+    func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool)
+    func layerScaleChanged(_ layer: LayerWindow)
+    /// The compositor took the surface away (its display went).
+    func layerClosed(_ layer: LayerWindow)
+}
+
+public final class LayerWindow: Surface, KeyboardOwner {
+    private var layerSurface: OpaquePointer!
+    public weak var delegate: LayerWindowDelegate?
+    public var size: (width: Int32, height: Int32) { (logicalWidth, logicalHeight) }
+    /// How many frames it has drawn (tests and diagnostics).
+    public var frameCount: Int { framesDrawn }
+    private let edges: LayerEdges
+
+    /// A width or height of 0 is the compositor's to choose, along an axis
+    /// held to both edges. Nil without layer shell.
+    public init?(display: Display, placement: LayerPlacement, width: Int32, height: Int32,
+                 delegate: LayerWindowDelegate) {
+        self.delegate = delegate
+        edges = placement.edges
+        super.init(display: display, width: width, height: height)
+        let stretchesX = placement.edges.contains([.left, .right])
+        let stretchesY = placement.edges.contains([.top, .bottom])
+        guard let shell = display.layerShell,
+              let ls = placement.name.withCString({
+                  zwlr_layer_shell_v1_get_layer_surface(shell, surface, nil, placement.level.rawValue, $0)
+              }) else {
+            teardownSurface()
+            wl_surface_destroy(surface)
+            return nil
+        }
+        layerSurface = ls
+        zwlr_layer_surface_v1_set_size(ls, UInt32(stretchesX ? 0 : max(1, width)),
+                                       UInt32(stretchesY ? 0 : max(1, height)))
+        zwlr_layer_surface_v1_set_anchor(ls, placement.edges.rawValue)
+        zwlr_layer_surface_v1_set_exclusive_zone(ls, placement.exclusiveZone)
+        zwlr_layer_surface_v1_set_keyboard_interactivity(ls, placement.keyboard.rawValue)
+        wcAttach(ls, display.listeners.shared("zwlr_layer_surface_v1", Self.listener),
+                 Unmanaged.passUnretained(self).toOpaque())
+        display.register(self)
+        wl_surface_commit(surface)          // asks for the first configure
+        display.requestsQueued()
+    }
+
+    deinit { close() }
+
+    private static func listener() -> zwlr_layer_surface_v1_listener {
+        var l = zwlr_layer_surface_v1_listener()
+        l.configure = { data, ls, serial, width, height in
+            guard let data else { return }
+            Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
+                .configured(serial: serial, width: Int32(bitPattern: width), height: Int32(bitPattern: height))
+        }
+        l.closed = { data, _ in
+            guard let data else { return }
+            let me = Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
+            me.close()
+            me.delegate?.layerClosed(me)
+        }
+        return l
+    }
+
+    private func configured(serial: UInt32, width: Int32, height: Int32) {
+        let w = width > 0 ? width : logicalWidth, h = height > 0 ? height : logicalHeight
+        if w != logicalWidth || h != logicalHeight || buffers.isEmpty {
+            logicalWidth = w
+            logicalHeight = h
+            allocateBuffers()
+        }
+        zwlr_layer_surface_v1_ack_configure(layerSurface, serial)
+        delegate?.layerDidConfigure(self)
+        needsRedraw = true
+        if !framePending { renderAndCommit() }
+    }
+
+    /// A menu hanging from this surface.
+    public func openPopup(anchor: PopupAnchor, width: Int32, height: Int32, delegate: PopupDelegate) -> Popup? {
+        guard !tornDown else { return nil }
+        return Popup(parent: .layer(layerSurface), display: display, anchor: anchor, scaling: scaling,
+                     width: width, height: height, delegate: delegate)
+    }
+
+    override func draw(into buffer: PixelBuffer) { delegate?.render(self, into: buffer) }
+    override func scaleDidChange() { delegate?.layerScaleChanged(self) }
+    override func pointerEntered(x: Double, y: Double) { delegate?.pointerEntered(self, x: x, y: y) }
+    override func pointerLeft() { delegate?.pointerLeft(self) }
+    override func pointerMoved(x: Double, y: Double) { delegate?.pointerMoved(self, x: x, y: y) }
+    override func pointerButton(_ button: UInt32, pressed: Bool, time: UInt32) {
+        delegate?.pointerButton(self, button: button, pressed: pressed, time: time)
+    }
+    func keyEvent(_ event: KeyEvent) { delegate?.keyEvent(self, event) }
+    func keyboardFocusChanged(_ focused: Bool) { delegate?.keyboardFocusChanged(self, focused: focused) }
+
+    public func close() {
+        guard !tornDown else { return }
+        tornDown = true
+        display.unregister(self)
+        teardownSurface()
+        if let ls = layerSurface { zwlr_layer_surface_v1_destroy(ls) }
+        wl_surface_destroy(surface)
+        display.flush()
+    }
+}

@@ -133,6 +133,13 @@ public struct ResizeEdge: OptionSet, Sendable {
     public static let bottomRight: ResizeEdge = [.bottom, .right]
 }
 
+/// A surface that can hold the keyboard: a window, or a layer surface that
+/// asked for it.
+protocol KeyboardOwner: AnyObject {
+    func keyEvent(_ event: KeyEvent)
+    func keyboardFocusChanged(_ focused: Bool)
+}
+
 /// How a surface keeps its scale and its frame callbacks: shared by windows
 /// and popups.
 public class Surface: SurfaceOwner {
