@@ -37,20 +37,33 @@ table (§8), which leaves APSL-2.0 and LGPL open.
 - The personality's choice on APSL-2.0 may later allow (but never require)
   consulting Apple's open source.
 
-## Amendment (2026-11-30): LGPL, dynamically linked
+## Amendments (2026-11-30): LGPL, and protocols
 
-The owner, asked whether the LGPL-licensed GTK menu protocol file may be read:
-"Dynamically linked LGPL is fine. It doesn't infect our code with GPL
-disease."
+**Dynamically linked LGPL libraries are fine.** The owner: "Dynamically
+linked LGPL is fine. It doesn't infect our code with GPL disease."
 
-How it is applied to `gtk_shell1` (the lead's reading, for the owner to
-correct): a protocol file isn't a library, and code generated from it would
-be compiled into whatever includes it. So the XML, the code generated from it
-and the C that includes that code go in **a directory and a shared library of
-their own, under the LGPL, linked dynamically**. BSD-2-Clause code calls the
-library's exported functions and includes none of the generated headers. The
-library is recorded in `LICENSES.md` before it is added.
+**A protocol is an interface.** The owner, the same day: "Protocols are
+interfaces by defintion cannot be restricted by the license", then "Oracle
+lost.", and, asked whether to record it and drop a separate LGPL library for
+GTK's protocol: "Yes, it's my ruling."
 
-**GPL is still never consulted**, including the GPL compositors that implement
-this protocol. Qt's and KDE's menu protocols aren't covered: they stay out.
-GNUstep is still not consulted.
+For `gtk_shell1` this means:
+
+- Its description (GTK's `gtk-shell.xml`, LGPL-2.1-or-later) may be read for
+  **the facts of the interface** only: the names of interfaces, requests,
+  events and enumerations, their order, versions, argument types and values.
+- Otorongo writes **its own protocol file** from those facts, BSD-2-Clause,
+  with only what working with GTK needs. None of the original's comments,
+  descriptions or other prose is copied, and the original isn't vendored.
+- Code is generated from our file and built in as any other protocol's. This
+  replaces the plan of the same day for an LGPL shared library of its own.
+- **GPL is still never consulted**, including the GPL compositors that
+  implement the protocol.
+- Qt's and KDE's menu protocols stay out of Phase 4: the ruling's reason
+  would cover them, but nothing has been decided about building them.
+  GNUstep and Apple's APSL sources are as before.
+
+Background, not legal advice and not the ground of the ruling: in *Google v.
+Oracle* (2021) the US Supreme Court held Google's reuse of the Java
+interfaces to be fair use, without deciding whether such interfaces are
+copyrightable.

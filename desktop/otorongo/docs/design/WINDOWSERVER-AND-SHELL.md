@@ -66,9 +66,9 @@ rely on:
 - `text_input_v3`, `input_method_v2`
 - `ext_idle_notify`, `ext_session_lock`, `security_context_v1`
 - data device, `primary_selection`
-- `gtk_shell1` (vendored), only so GTK will hand over its menu addresses
-  (Phase 4, S6: its XML is LGPL-2.1-or-later, so it goes in an LGPL shared
-  library of its own, [ADR-0002](../adr/0002-licence.md), amendment)
+- `gtk_shell1`, only so GTK will hand over its menu addresses (Phase 4, S6:
+  from our own description of the interface, not GTK's LGPL file,
+  [ADR-0002](../adr/0002-licence.md), amendments)
 
 ### 4.2 Shell-only (privileged socket)
 

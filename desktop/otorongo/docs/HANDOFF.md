@@ -25,10 +25,12 @@ benches run in the jail only. Ask before pushing.
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
-**Decided 2026-11-30:** dynamically linked LGPL is fine, so GTK menus stay in
-the phase (ADR-0002, amendment: say if that reading of it is wrong); a
-bundle's executable is in `Contents/FreeBSD`; and the choices marked Proposed
-so far are accepted, to be reworked later if need be.
+**Decided 2026-11-30:** dynamically linked LGPL is fine; and a protocol is
+an interface, so GTK menus stay in the phase, from our own BSD-2 description
+of `gtk_shell1` (ADR-0002, amendments); nothing about them waits on the
+owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
+Proposed up to the owner's first ruling that day are accepted, to be reworked
+later if need be.
 
 ## 3. Next: Phase 4 stage S3, the Dock and launching
 
