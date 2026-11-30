@@ -3,7 +3,10 @@
 // NSOutlineView (PHASE4 S5.3): a table whose rows are the items of a tree,
 // those of an expanded item's children under it. The data source is asked
 // for children when an item is first shown expanded, and again after it has
-// been collapsed or reloaded.
+// been collapsed or reloaded. **So only an item that has been asked for can
+// be expanded:** `expandItem(_:)` does nothing for one under an item never
+// expanded, or collapsed since; expand from the top, or all with
+// `expandChildren`.
 //
 // **What an item is** (PHASE4, the Cocoa review's rule): an item that is
 // `Hashable` is its hash value's equal, so an equal one given again is the
@@ -22,7 +25,8 @@
 // the delegate is asked before every expansion and collapse, that Option
 // takes the children along on a click and an arrow, that the arrows right
 // and left expand and collapse, and what `reloadData()` keeps of the
-// selection (the rows' numbers).
+// selection (the rows' numbers). So are the notifications' name strings,
+// and that `isItemExpanded(nil)` and `isExpandable(nil)` are true.
 
 @_spi(Otorongo) internal import Appearance
 

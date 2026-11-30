@@ -163,7 +163,7 @@ private func type(_ view: NSView, _ code: Int, _ flags: NSEvent.ModifierFlags = 
         #expect(!scroll.verticalScroller!.isHidden && scroll.horizontalScroller!.isHidden)
         #expect(scroll.contentView.frame == NSRect(x: 0, y: 17, width: 185, height: 100))
         #expect(scroll.verticalScroller!.frame == NSRect(x: 185, y: 17, width: 15, height: 100))
-        #expect(t.frame.size == NSSize(width: 185, height: 720))
+        #expect(t.frame.size == NSSize(width: 185, height: 721))
         let header = t.headerView!, strip = header.superview!
         #expect(strip.frame == NSRect(x: 0, y: 0, width: 185, height: 17))
         #expect(t.cornerView?.frame == NSRect(x: 185, y: 0, width: 15, height: 17))
@@ -357,6 +357,22 @@ private func type(_ view: NSView, _ code: Int, _ flags: NSEvent.ModifierFlags = 
         #expect(t._sortedColumn === t.tableColumns[1])
     }
 
+    @Test func aClickThroughTheWindowFindsTheColumnAfterASidewaysScroll() {
+        let source = Names(count: 3)
+        let watcher = Watcher()
+        let t = table(source, watcher)
+        t.tableColumns[0].width = 300
+        let (w, scroll) = scrolled(t, horizontal: true)
+        w.makeKeyAndOrderFront(nil)
+        scroll.contentView.scroll(to: NSPoint(x: 170, y: 0))
+        // 140 along the scroll view is 310 along the table: the second column.
+        click(scroll.convert(NSPoint(x: 140, y: 8), to: nil), in: w)
+        #expect(watcher.clicked == ["date"])
+        click(scroll.convert(NSPoint(x: 120, y: 8), to: nil), in: w)
+        #expect(watcher.clicked == ["date", "name"])
+        #expect(t.headerView?.tableView === t && t.tableColumns[0].headerCell.alignment == .center)
+    }
+
     @Test func theRowsAndHeaderDrawJaguarsList() {
         let source = Names(["", "", ""])
         let t = NSTableView(frame: .zero)
@@ -372,13 +388,18 @@ private func type(_ view: NSView, _ code: Int, _ flags: NSEvent.ModifierFlags = 
             return { image.at(10 + $0, 126 - $1) }
         }
         var at = picture()
-        #expect(at(60, 8) == Pixel(r: 0x68, g: 0xa9, b: 0xea, a: 255), "the sorted column's blue")
-        #expect(at(150, 8) == Pixel(r: 0xea, g: 0xea, b: 0xea, a: 255))
+        #expect(at(20, 8) == Pixel(r: 0x68, g: 0xa9, b: 0xea, a: 255), "the sorted column's blue")
+        #expect(at(124, 8) == Pixel(r: 0xea, g: 0xea, b: 0xea, a: 255))
         #expect(at(179, 8) == Pixel(r: 0xba, g: 0xba, b: 0xba, a: 255), "the divider")
         #expect(at(100, 25) == .white)
         let grey = Pixel(r: 0xd4, g: 0xd4, b: 0xd4, a: 255)
-        #expect(at(100, 40) == grey && at(100, 51) == grey, "unfocused, a pixel short of the row")
-        #expect(at(100, 52) == .white)
+        #expect(at(100, 35) == .white && at(100, 36) == grey && at(100, 53) == grey && at(100, 54) == .white,
+                "unfocused, a pixel below the row's rectangle")
+        // display-1: the first row's selection is 19 points from the top.
+        t.selectRowIndexes([0], byExtendingSelection: false)
+        at = picture()
+        #expect(at(100, 17) == grey && at(100, 35) == grey && at(100, 36) == .white)
+        t.selectRowIndexes([1], byExtendingSelection: false)
         w.makeKeyAndOrderFront(nil)
         _ = w.makeFirstResponder(t)
         at = picture()

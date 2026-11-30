@@ -273,7 +273,9 @@ focused blue). Not compared: `finder.viewswitch` (artwork).
 In `parts/outline.dl`, drawn pixel by pixel from the pixels measured, so the
 checks of the reference each was measured from hold by construction; the open
 triangle's check against filemanager-4 is the independent one. No golden is
-frozen yet.
+frozen yet. Their checks are scene recipes in [scenes/](../../refcheck/scenes/) (those that
+share the records' names), not region recipes, and the counts above don't
+include these two lists.
 
 | Part | States / params | Reference (region) | Status | Record |
 |---|---|---|---|---|

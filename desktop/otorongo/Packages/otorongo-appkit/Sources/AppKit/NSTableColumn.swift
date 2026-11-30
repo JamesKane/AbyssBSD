@@ -24,7 +24,8 @@ public protocol NSUserInterfaceItemIdentification: AnyObject {
 
 /// The cell that draws a column's header: Jaguar's header, blue for the
 /// sorted column (`listheader`, tasks-1 and filemanager-3), the title in
-/// 11 points by the cell's alignment.
+/// 11 points by the cell's alignment: centred, as tasks-1's are, unless set
+/// (the Finder's are at the left, filemanager-3).
 #if OTO_OBJC
 @objc(NSTableHeaderCell) @objcMembers
 #endif
@@ -32,11 +33,13 @@ public protocol NSUserInterfaceItemIdentification: AnyObject {
 open class NSTableHeaderCell: NSTextFieldCell {
     public required init() {
         super.init()
+        alignment = .center
         font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
     }
 
     public override init(textCell string: String) {
         super.init(textCell: string)
+        alignment = .center
         font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
     }
 

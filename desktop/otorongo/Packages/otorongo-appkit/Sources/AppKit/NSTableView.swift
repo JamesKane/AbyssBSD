@@ -16,8 +16,10 @@
 // **Appearance:** Jaguar's lists have white paper and no stripes (`listview`,
 // display-1). The selection is `listview.selection`: grey where the table
 // hasn't the keyboard (display-1), else blue with white text, which no
-// reference shows (unverified). A pixel of the intercell spacing stays
-// between selected rows.
+// reference shows (unverified). It lies a pixel below the row's rectangle,
+// and the first row's takes the top pixel too: 19 points, as display-1's one
+// selected row is. How selected rows below the first, or several, look is
+// in no reference (unverified); they join.
 //
 // From Apple's pages: `rowHeight` 16, which with the intercell spacing's 2
 // is the 18-point pitch of tasks-1. **Unverified**, as the pages don't say:
@@ -265,7 +267,10 @@ open class NSTableView: NSControl {
 
     /// The size of the rows and columns; the frame is at least the clip
     /// view's, and a scroll view needs scrollers only for this.
-    override var _naturalSize: NSSize { NSSize(width: columnsWidth, height: CGFloat(numberOfRows) * pitch) }
+    override var _naturalSize: NSSize {
+        // A point more than the rows, for the last one's selection.
+        NSSize(width: columnsWidth, height: numberOfRows > 0 ? CGFloat(numberOfRows) * pitch + 1 : 0)
+    }
 
     /// Size the table to its rows and columns, and place the views of those
     /// that show.
@@ -730,20 +735,29 @@ open class NSTableView: NSControl {
             _updateViews()
         }
         let focused = _selectionIsFocused
-        for row in range.location..<(range.location + range.length) {
-            var r = rect(ofRow: row)
-            if usesAlternatingRowBackgroundColors, row % 2 == 1 {
-                drawPart("listview.stripe", in: r, flipped: true, context: c)
+        let drawnRows = range.location..<(range.location + range.length)
+        // Every row's ground first: a selection reaches into the next row.
+        if usesAlternatingRowBackgroundColors {
+            for row in drawnRows where row % 2 == 1 {
+                drawPart("listview.stripe", in: rect(ofRow: row), flipped: true, context: c)
             }
-            let selected = _selection.contains(row)
-            if selected {
-                if intercellSpacing.height >= 1 { r.size.height -= 1 }
-                drawPart("listview.selection", state: PartState(focused ? .focused : []), in: r,
-                         flipped: true, context: c)
-            }
-            _drawAdornments(row: row, in: c)
-            drawCells(row: row, emphasized: selected && focused, dirtyRect, c)
         }
+        // The row above what is drawn may reach into it.
+        let above = max(0, drawnRows.lowerBound - 1)
+        for row in _selection where row >= above && row < drawnRows.upperBound {
+            drawPart("listview.selection", state: PartState(focused ? .focused : []), in: selectionRect(row),
+                     flipped: true, context: c)
+        }
+        for row in drawnRows {
+            _drawAdornments(row: row, in: c)
+            drawCells(row: row, emphasized: focused && _selection.contains(row), dirtyRect, c)
+        }
+    }
+
+    private func selectionRect(_ row: Int) -> NSRect {
+        var r = rect(ofRow: row)
+        if row == 0 { r.size.height += 1 } else { r.origin.y += 1 }
+        return r
     }
 
     private func drawCells(row: Int, emphasized: Bool, _ dirtyRect: NSRect, _ c: CGContext) {

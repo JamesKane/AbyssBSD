@@ -1053,7 +1053,10 @@ Linux only: not yet run on FreeBSD.
   column selection, type select, dragging rows (S5.5).
 - **Unverified:** what the file headers list (selection by modifiers and
   arrows, default spacing, `indentationPerLevel`, order of sort and click),
-  the blue selection with white text, the descending sort triangle.
+  the blue selection with white text, a selection below the first row or of
+  several rows, the descending sort triangle.
+- `expandItem(_:)` does nothing for an item not yet asked for (under one
+  never expanded, or collapsed since).
 
 ### S6. Foreign menus
 
