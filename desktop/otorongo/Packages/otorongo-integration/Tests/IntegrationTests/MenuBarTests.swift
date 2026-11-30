@@ -128,12 +128,12 @@ import Foundation
                 $0 * 60 + (Double($1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
             }
         }
-        usleep(200_000)          // past its first drawing
+        usleep(120_000)          // past its first drawing
         let before = used()
-        usleep(250_000)
-        // Spinning is 0.25. (Linux's ps counts whole seconds: there this
+        usleep(180_000)
+        // Spinning is 0.18. (Linux's ps counts whole seconds: there this
         // only catches a long spin.)
-        #expect(used() - before < 0.12, "the bar is spinning")
+        #expect(used() - before < 0.09, "the bar is spinning")
     }
 
     /// The system menu, at the left end.
