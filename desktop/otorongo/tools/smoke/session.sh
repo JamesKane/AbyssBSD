@@ -14,7 +14,8 @@
 set -u
 WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
 # A short directory: Unix socket paths are limited to about 108 bytes.
-R=${OTO_SMOKE_DIR:-/tmp/oto-ss-$$}; H=$R/home
+# /var/tmp, not /tmp: that is memory on the Linux development box.
+R=${OTO_SMOKE_DIR:-/var/tmp/oto-ss-$$}; H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config"; chmod 700 "$R"
 LW=$WT/Packages/otorongo-shell/.build/debug/loginwindow
 WS=$WT/Packages/otorongo-windowserver/.build/debug/WindowServer
