@@ -11,8 +11,9 @@ Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
 done**. S1 and the first part of S2 are on `main`: the owner had S2.0–S2.2 and
 S2.4 merged mid-stage (`f48ff8e`, 2026-11-30). `main` is **not pushed**:
-`origin/main` is at `3f544c6`. **`f48ff8e` has a regression** until S2.7
-lands: ⌘H leaves the hidden application in front with no window.
+`origin/main` is at `3f544c6`. **`f48ff8e` has a regression**: ⌘H leaves the
+hidden application in front with no window. S2.7 fixes it on the local branch
+`phase4/s2-hide`, which is not merged yet.
 On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
@@ -33,11 +34,11 @@ pushing.
 ## 3. Next: Phase 4 stage S2, the menu bar
 
 **In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2
-and S2.4 are done and merged, and the drag-and-release bug is fixed.
-**Next: S2.7 (Hide)**, on branch `phase4/s2-hide`; it fixes `main`'s
+and S2.4 are done and merged, and the drag-and-release bug is fixed. S2.7
+(Hide) is done on branch `phase4/s2-hide`; merge it to fix `main`'s
 regression.
-Then S2.3 (done by the lead, in order, with no forks), S2.5, S2.6, S2.8 and
-S2.9. The shell protocol stays at version 1 in S2.
+**Next:** S2.3 (done by the lead, in order, with no forks), then S2.5, S2.6,
+S2.8 and S2.9. The shell protocol stays at version 1 in S2.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and

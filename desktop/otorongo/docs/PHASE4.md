@@ -476,7 +476,7 @@ within its gate; two reruns missed none), as does library evolution (jail).
 - **The front application** follows the rules above. The application's own
   next window comes first when its active one closes or is minimised.
   Hiding still moves on to another application.
-- **Regression, fixed by S2.7:** an AppKit app's ⌘H now leaves the hidden
+- **Regression, fixed by S2.7:** an AppKit app's ⌘H left the hidden
   application in front with no window. Before, the next application came
   forward. The owner had S2 so far merged to `main` with it (2026-11-30).
 - **For S2.7:** besides the request, the app needs an event, or Show All
@@ -487,6 +487,36 @@ within its gate; two reruns missed none), as does library evolution (jail).
   client's window never takes the front from an application.
 - A windowless application can't be Force Quit: that uses its windows'
   processes (S3, with the Force Quit window).
+
+**S2.7 done (2026-11-30).** Every package's tests, the session smoke run and
+the benches pass on both hosts, as does library evolution (jail). In the
+jail's first bench run C1-metronome missed 2 flips of 600 and C2 missed 1,
+within their gates; two reruns missed none.
+
+- **Reproduced first,** with Currency Converter under the real WindowServer:
+  after ⌘H the watcher's last event was still `focused 1
+  menus.currencyconverter.…`, and its list had no applications.
+- **A new protocol, `otorongo-application-v1`** (**Proposed**), offered to
+  every client. It names no application: it acts on the sender's own. Binding
+  it, each request (`hide`, `unhide(activate)`) and each change made by the
+  shell are answered with a `hidden` event. A new interface, not a version of
+  `otorongo-menu-v1`: hiding isn't about menus.
+- **The WindowServer keeps the state.** The windows stay mapped. AppKit asks
+  where the protocol exists, and orders its windows out elsewhere, as before.
+  A joined connection is told its application's state.
+- **A second bug,** found by the same test: Show All with everything hidden
+  focused nothing. It now focuses the top window when nothing is in front.
+- **AppKit:** `unhideWithoutActivation()` and the will/did hide and unhide
+  notifications are added, spelled as Apple's pages have them. A hidden app's
+  windows report `isVisible` false; Apple's page says only "visible
+  onscreen", so this is **unverified** against a Mac. For a change made by
+  the shell, the "will" notifications arrive after the fact.
+- **Where the system can't hide,** `unhideWithoutActivation()` maps the
+  windows anew, and the compositor may focus them.
+- **Not done:** AppKit's `hideOtherApplications(_:)` and
+  `unhideAllApplications(_:)`. They need requests that act on other
+  applications, and so a rule for who may send them. The bar can do both
+  through the shell protocol.
 
 **How the bar works.**
 
