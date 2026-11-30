@@ -50,6 +50,11 @@ let package = Package(
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
+        // The Dock as a picture, for the reference check (S3.6).
+        .executableTarget(name: "oto-dockshot", dependencies: [
+            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "DockCoreTests", dependencies: [
             "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),

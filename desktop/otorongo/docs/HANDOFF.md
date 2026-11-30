@@ -38,11 +38,11 @@ PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock starts
 native and GTK applications on a click, in the smoke run). S3.0 lacks
 MenuWire's image and about-to-open, the extras wire's additions and `main()`.
 S4.0 is measured (text copies both ways with `geany`). S5.1 and S5.2 are on
-`phase4/s5-views`, which has all of `phase4/s3-launching`. Next: the Dock's
-reference check (`oto-dockshot`) and the rest of it, S3.0's rest, S3.5, S3.7,
-S3.8. The new API has had Fable's review
+`phase4/s5-views`, which has all of `phase4/s3-launching`. The Dock at rest
+passes its reference checks against `empty` and `full`. Next: the rest of the
+Dock, S3.0's rest, S3.5, S3.7, S3.8. The new API has had Fable's review
 (reviews/2026-11-30-cocoa-compatibility-2.md has what is open). Before S3
-merges to `main`: its exit, and no unchecked screen (the Dock).
+merges to `main`: its exit, and no unchecked screen.
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

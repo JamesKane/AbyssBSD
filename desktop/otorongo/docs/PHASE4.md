@@ -939,10 +939,16 @@ run does the native half. 694 tests pass on both hosts.
   [reviews/2026-11-30-cocoa-compatibility-2.md](reviews/2026-11-30-cocoa-compatibility-2.md),
   with each finding's state. Its A1, A3, A4 and the never-shown window are
   fixed; 698 tests pass on both hosts.
-- **Not done, so S3.6 isn't:** no reference check of the Dock as drawn (the
-  shelf, separator and mark parts passed theirs earlier; the layout's centres
-  and separator are tested against `empty`'s numbers); no magnification,
-  labels, click-and-hold menu, launch bounce, minimised tiles,
+- **Reference checks,** with `oto-dockshot`: `dock-live` and
+  `dock-separator-live` pass against `empty` and `full` (records in
+  `refcheck/`). Icons are masked, and each is drawn over a flat colour, since
+  the desktop picture varies. `full` gave the shrinking rule: 12 pixels free
+  at each side, the shelf 11 higher than a tile; its 13 running marks are
+  tested to the pixel. The check found the `dock.shelf` part wrong: its
+  outline darkened the whole shelf (ΔE 1.95, now 0.00). `applicationmanager-1`
+  and `-2` weren't compared. The exclusive zone stays 75 when the Dock
+  shrinks.
+- **Not done, so S3.6 isn't:** no magnification, labels, click-and-hold menu, launch bounce, minimised tiles,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
 

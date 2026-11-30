@@ -105,9 +105,8 @@ package final class Dock {
         let layout = DockLayout(applications: tiles.count - others, others: others, displayWidth: displayWidth)
         view.tiles = tiles
         view.layout = layout
-        if window.frame.width != layout.width {
-            window.setContentSize(NSSize(width: layout.width, height: DockLayout.shelfHeight))
-        }
+        let size = NSSize(width: layout.width, height: layout.height)
+        if window.frame.size != size { window.setContentSize(size) }
         let line = "tiles " + tiles.map { $0.name + ($0.isRunning ? "*" : "") }.joined(separator: " | ")
         if line != traced {
             traced = line
