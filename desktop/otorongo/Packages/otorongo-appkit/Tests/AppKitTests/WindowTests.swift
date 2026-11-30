@@ -86,6 +86,29 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(!panel.isZoomed)
     }
 
+    @Test func theBackgroundColorIsNeverNilAndUnsetDrawsThePinstripe() throws {
+        let provider = freshApp()
+        let w = window(NSSize(width: 60, height: 40), style: .borderless)
+        w.orderFront(nil)
+        func column() throws -> [[UInt8]] {
+            w.display()
+            let image = try #require(provider.backends.last?.image)
+            return (10..<18).map { y in
+                let p = pixel(image, 30, y)
+                return [p.0, p.1, p.2, p.3]
+            }
+        }
+        let pinstripe = try column()
+        let unset: NSColor = w.backgroundColor
+        w.backgroundColor = NSColor(calibratedRed: 1, green: 0, blue: 0, alpha: 1)
+        #expect(try column() == Array(repeating: [0, 0, 255, 255], count: 8))
+        w.backgroundColor = nil
+        #expect(try column() == pinstripe)
+        w.backgroundColor = .black
+        w.backgroundColor = unset          // saved and put back
+        #expect(try column() == pinstripe)
+    }
+
     @Test func aWindowKeptWhenClosedStaysInTheListAndComesBackAfresh() {
         let provider = freshApp()
         let w = window()
