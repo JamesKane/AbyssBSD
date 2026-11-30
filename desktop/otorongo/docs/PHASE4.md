@@ -1104,6 +1104,58 @@ both hosts.
   in the runs. A paste blocks the app while the owner sends.
 - **Left to S4.1:** `NSPasteboard`; text is all there is.
 
+**S4.1, built (2026-11-30)** on `phase4/s4-pasteboard`, and reviewed by Fable
+before its merge ([reviews/2026-11-30-pasteboard.md](reviews/2026-11-30-pasteboard.md):
+four must-fix findings, fixed; its table and limits).
+
+- **`NSPasteboard`**, `NSPasteboardItem` and the writing, reading, item
+  provider and type owner protocols, bound to no actor. A name's handles share
+  one board under one lock, never held while calling out; this process's own
+  data, promises included, is answered here.
+- **Beyond the process** the general pasteboard is the Wayland selection,
+  behind `PasteboardSystem`, which `pbs` (S4.2) will implement instead. Types
+  and MIME names, and `text/uri-list` (parsed as bytes), are in `OtoIPC`'s
+  `PasteboardWire` for `pbs` to share. A read off the main thread asks the main
+  thread for the pipe and gives up after 1 s.
+- **Spiked on both hosts:** `as? [URL]` and `as? [String]` work on what
+  `readObjects` returns. A retrofitted `NSURL` can't satisfy
+  `NSPasteboardReading`'s initializer, so `NSString` and `NSURL` are read by
+  the pasteboard and don't conform; classes of an app's own do, as on a Mac.
+- **Proposed:** the types' raw values (Apple's pages give none; these are the
+  uniform type identifiers their type pages give), the option sets' values,
+  the raw values of `NSPasteboard.Name` and `ReadingOptionKey` (none given
+  either), and what an `NSURL` writes.
+- **Not there:** `NSImage` on a pasteboard; `writingOptions` (everything an
+  object writes is asked for at once); the Find, font and ruler pasteboards
+  beyond one process.
+- **Left to S4.2:** what an app copied goes when it quits; named pasteboards
+  stay in the process; `changeCount` is each process's own, and also rises
+  when the compositor sends the same selection again (on regaining the
+  keyboard). A copy the server refuses is believed by the app until another
+  selection is heard of.
+- **A FreeBSD fault found by the smoke run**, which failed every time with
+  this change and passed three times without it: with a paste request waiting
+  on the connection, `WaylandBackendProvider`'s read source didn't fire until
+  other events came 1.4 s later, while AppKit's own wait saw the descriptor
+  readable every time round. `geany` got nothing. AppKit's wait now reads the
+  window system's input itself. Why the source didn't fire is not known, nor
+  why this change brought it out. With the fix the run passed three times in a
+  row. A test covers the wait's part.
+- Checks, after the review's fixes: 745 tests on both hosts and the smoke runs
+  (three in a row in the jail, and again with a second native copy added), text copied both ways
+  with `geany` in the jail. URL and other types between programs are tested
+  against a stand-in, not a GTK app.
+- **The jail bench, since the wait loop changed.** On a build host with other
+  work on it, three lane runs failed or didn't finish before one passed: the
+  menu's 2σ gate twice over (23.6 and 25.8 ms, still 2 frames); a run that ran
+  past 10 minutes, mostly building; and a run that timed 13 of 14 menus. Old
+  and new code in turn, 12 menu sessions each, none failing: median of the
+  medians 13.4 ms old, 10.8 ms new; of the p99s 22.0 and 19.2. So the change
+  doesn't slow the shell's replies; why one menu went untimed is not known. The
+  last run passed everything (menu p99 22.6 ms, ⌘-Tab 20.7, pointer 20.3).
+  The slow runs are in the host's history, which widened the menu's limit from
+  22.0 to 25.0 ms.
+
 ### S5. Finder
 
 | # | Item | Done when |

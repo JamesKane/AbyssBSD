@@ -130,6 +130,26 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         return Double(t.tv_sec) + Double(t.tv_nsec) / 1e9
     }
 
+    /// What the wait finds readable it has read at once, itself.
+    @Test func itHasWaitingInputRead() throws {
+        _ = freshApp()
+        let backend = try #require(NSApp._backend as? OffscreenBackendProvider)
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        defer { close(ends[0]); close(ends[1]) }
+        var got: [UInt8] = []
+        backend.waitDescriptors = [ends[0]]
+        backend.onInput = {
+            var byte: UInt8 = 0
+            if read(ends[0], &byte, 1) == 1 { got.append(byte) }
+        }
+        defer { backend.waitDescriptors = []; backend.onInput = nil }
+        var byte: UInt8 = 42
+        #expect(write(ends[1], &byte, 1) == 1)
+        NSApp._waitInPoll(before: Date().addingTimeInterval(0.2))
+        #expect(got == [42])
+    }
+
     @Test func itRunsTimersAndMainQueueWorkAndSitsStill() {
         _ = freshApp()
         let began = Date()

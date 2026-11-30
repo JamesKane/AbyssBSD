@@ -241,6 +241,27 @@ private let KEY_CAPSLOCK: UInt32 = 58
         #expect(Clipboard.readToEnd(p.read, timeoutMs: 20, limit: 1024) == nil, "not the part that came")
     }
 
+    /// One that sends a byte often enough never to look silent still has an
+    /// end put to it.
+    @Test func aTricklingOwnerIsGivenUpOn() {
+        let p = pipes()
+        let stopped = DispatchSemaphore(value: 0)
+        let reading = Flag()
+        Thread.detachNewThread {
+            var byte: UInt8 = 1
+            while reading.set { _ = write(p.write, &byte, 1); usleep(5_000) }
+            stopped.signal()
+        }
+        let began = Date()
+        #expect(Clipboard.readToEnd(p.read, timeoutMs: 100, limit: 1 << 20, withinMs: 50) == nil)
+        #expect(Date().timeIntervalSince(began) < 0.4)
+        reading.set = false
+        #expect(stopped.wait(timeout: .now() + 0.5) == .success)
+        close(p.read); close(p.write)
+    }
+
+    private final class Flag: @unchecked Sendable { var set = true }
+
     /// A reader that leaves raises SIGPIPE in the writer, which must not end
     /// the program; and the caller never waits.
     @Test func aReaderThatHasGoneEndsOnlyTheWrite() {
