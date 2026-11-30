@@ -36,3 +36,21 @@ table (§8), which leaves APSL-2.0 and LGPL open.
   added.
 - The personality's choice on APSL-2.0 may later allow (but never require)
   consulting Apple's open source.
+
+## Amendment (2026-11-30): LGPL, dynamically linked
+
+The owner, asked whether the LGPL-licensed GTK menu protocol file may be read:
+"Dynamically linked LGPL is fine. It doesn't infect our code with GPL
+disease."
+
+How it is applied to `gtk_shell1` (the lead's reading, for the owner to
+correct): a protocol file isn't a library, and code generated from it would
+be compiled into whatever includes it. So the XML, the code generated from it
+and the C that includes that code go in **a directory and a shared library of
+their own, under the LGPL, linked dynamically**. BSD-2-Clause code calls the
+library's exported functions and includes none of the generated headers. The
+library is recorded in `LICENSES.md` before it is added.
+
+**GPL is still never consulted**, including the GPL compositors that implement
+this protocol. Qt's and KDE's menu protocols aren't covered: they stay out.
+GNUstep is still not consulted.

@@ -67,8 +67,8 @@ rely on:
 - `ext_idle_notify`, `ext_session_lock`, `security_context_v1`
 - data device, `primary_selection`
 - `gtk_shell1` (vendored), only so GTK will hand over its menu addresses
-  (Phase 4: its XML is LGPL-2.1-or-later, so vendoring it needs a licence
-  decision first)
+  (Phase 4, S6: its XML is LGPL-2.1-or-later, so it goes in an LGPL shared
+  library of its own, [ADR-0002](../adr/0002-licence.md), amendment)
 
 ### 4.2 Shell-only (privileged socket)
 

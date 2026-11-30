@@ -34,7 +34,7 @@ Otorongo keeps that location and changes no Foundation code. The Finder
 and `defaults(1)` present that folder as `~/Library/Preferences`. A domain is
 still one plist named after its identifier.
 
-## Amendment, Proposed (2026-11-30, PHASE4 S3.1)
+## Amendment, accepted by the owner (2026-11-30, PHASE4 S3.1)
 
 **A native bundle's executable is `Contents/FreeBSD/<CFBundleExecutable>`**
 (`Contents/Linux` on the development hosts). Measured on both hosts with the

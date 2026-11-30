@@ -36,7 +36,7 @@ ends in something a person can run and has its own exit.
 | **S3. Dock and launching** | `.desktop` → `.app`, `lsd`, `open`, shell protocol v2, Dock, ⌘-Tab, Force Quit | **Launch from the Dock**, native and GTK apps | L |
 | **S4. Pasteboard and services** | `NSPasteboard`, `pbs`, `notifyd`, on-demand start | **Copy and paste between a native and a GTK app** | L |
 | **S5. Finder** | The AppKit classes in P4.0b; desktop; browser windows in icon then list view | **Browse in Finder** | XL |
-| **S6. Foreign menus** | `dbus-bridge` (GTK menus), the in-window menu strip | **GTK menus in the bar** (gated on P4.0a) | M–L |
+| **S6. Foreign menus** | `dbus-bridge` (GTK menus), the in-window menu strip | **GTK menus in the bar** (P4.0a, decided) | M–L |
 
 S1 comes first, then S2, then S3. S4 can run beside S2 and S3 once S1 is in.
 S5 needs S3 (`lsd`, workspace) and S4 (file pasteboard types). S6 needs S2;
@@ -54,7 +54,7 @@ below, and all the defaults in §3.2. In short:
 
 | | Outcome |
 |---|---|
-| P4.0a | **Deferred to the start of S6.** Nobody reads the XML meanwhile. If it is still unresolved then, (c): no foreign global menus, and the exit loses "with GTK menus in the bar" |
+| P4.0a | **Decided 2026-11-30:** dynamically linked LGPL is fine. GTK menus stay in the exit; the XML and what is generated from it live in an LGPL shared library of their own ([ADR-0002](adr/0002-licence.md), amendment) |
 | P4.0b | (a): the AppKit classes are pulled forward |
 | P4.0c | (a): `pbs` is an `ext-data-control` client |
 | P4.0d | (a): extras send image, title and menu; the bar draws them |
@@ -65,7 +65,8 @@ The options as put to the owner:
 
 ### 3.1 Structural
 
-**P4.0a: GTK menus and the licence rule.** The roadmap exit needs GTK menus in
+**P4.0a: GTK menus and the licence rule** (as it was asked; the table above
+has the decision). The roadmap exit needs GTK menus in
 the bar. GTK hands over its menu addresses only through `gtk_shell1`, whose
 XML is LGPL-2.1-or-later ([PHASE2 §3](PHASE2.md)) **[V]**, and `app_id`
 cannot stand in for it ([FOREIGN-APPS §2](design/FOREIGN-APPS.md)). wlroots
@@ -269,8 +270,9 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
   writing it. API versions aren't limited; the Jaguar line is visual
   ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
   new class here has been checked yet.**
-- **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated
-  from them, including ADE's, unless P4.0a changes that.
+- `gtk-shell`'s XML, and what is generated from it, only as ADR-0002's
+  amendment allows (S6). **Never** the KDE app-menu XML or bindings generated
+  from it, including ADE's.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
 - Tests stay under a second. The slowest was 0.94 s in the jail at the end of
   Phase 3, so new integration tests need care.
@@ -787,6 +789,12 @@ and the Apple menu has its §5 record.
 
 ## 12. Stages S3–S6: work items
 
+**The owner accepted the choices marked Proposed, 2026-11-30** ("This is
+fine. Can be reworked later if need be"): those of §11 and of this section so
+far, among them who may come to the front, pushed whole listings and a
+bundle's executable in `Contents/FreeBSD`. Choices made after that date are
+Proposed again.
+
 Written 2026-11-30, after S2. Sizes and orders are the lead's and may change
 as a stage starts; choices marked **Proposed** are reported at its exit.
 Every item with new public AppKit API checks each declaration on Apple's
@@ -803,7 +811,7 @@ added.
 | Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
 | Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
-| GTK menus in the bar | S6, only if P4.0a is answered; else the clause goes (P4.0a (c)) |
+| GTK menus in the bar | S6: smoke with `geany`, its menus shown and used from the bar |
 
 ### S3. Dock and launching
 
@@ -871,7 +879,7 @@ jail, and the smoke run on both.
   through a shell. All 286 entries on the two hosts parse (a throwaway
   check). Localized values aren't used.
 - **Bundles:** the executable is in `Contents/FreeBSD` (ADR-0006, amendment
-  2, Proposed), because stock `Bundle.main` needs it there.
+  2, accepted), because stock `Bundle.main` needs it there.
 - **`lsd`** (`com.otorongo.lsd`, an ordinary service) and **`open`**
   (`.app`, `-a`, `-b`), over `LaunchWire` in `OtoIPC`. A launched application
   has no descriptor above 2 and neither `WAYLAND_SOCKET` nor
@@ -978,18 +986,16 @@ both hosts.
 
 ### S6. Foreign menus
 
-Needs P4.0a answered **before S6 starts**; unanswered, it is (c) as the owner
-settled: no XML is read, the in-window menu strip is all that is built, and
-the exit loses "with GTK menus in the bar". Qt menus (FOREIGN-APPS §3.3) and
-XWayland (§4) stay out.
+P4.0a is decided (ADR-0002, amendment): `gtk_shell1` goes in an LGPL shared
+library of its own, linked dynamically, and no GPL implementation of it is
+read. Qt menus (FOREIGN-APPS §3.3) and XWayland (§4) stay out.
 
 | # | Item | Done when |
 |---|---|---|
 | S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
-| S6.2 | `dbus-bridge` for GTK menus (only with P4.0a (a) or (b)) | Smoke with `geany` |
+| S6.2 | The LGPL `gtk_shell1` library, then `dbus-bridge` for GTK menus | Smoke with `geany` |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
 ## 13. Exit checklist
 
-Written when the phase ends. Stage exits are in §2; the phase exit is §1,
-amended only if P4.0a (c) is chosen.
+Written when the phase ends. Stage exits are in §2; the phase exit is §1.
