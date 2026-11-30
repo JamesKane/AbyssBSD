@@ -71,7 +71,9 @@ extension Bar {
 @Suite struct ComputerInfoTests {
     @Test func itReadsThisMachine() {
         let info = ComputerInfo.current()
-        #expect(info.memoryMB > 100 && !info.processor.isEmpty && info.system.contains(" "))
+        #expect(info.memoryMB > 100 && info.system.contains(" "))
+        // A model's name, not the architecture it falls back to.
+        #expect(info.processor.contains(" "), "\(info.processor)")
     }
 
     @Test func theReleaseAndProcessorAreReadAsBytes() {

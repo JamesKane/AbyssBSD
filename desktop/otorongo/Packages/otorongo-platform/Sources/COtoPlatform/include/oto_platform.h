@@ -32,6 +32,11 @@
  * (procfs is not mounted by default). Linux: /proc/self/exe. */
 int oto_self_executable(char *buf, size_t len);
 
+/* Write the processor's model name into `buf` (NUL terminated), where the
+ * system answers by a call: FreeBSD's hw.model. Returns the length (> 0), or
+ * -1; Linux says it in /proc/cpuinfo, and returns -1 with ENOSYS. */
+int oto_hardware_model(char *buf, size_t len);
+
 /* Ask for real-time scheduling (the WindowServer's present loop). FreeBSD:
  * rtprio(2) RTP_PRIO_REALTIME, `priority` 0 (highest) to 31. Linux:
  * SCHED_FIFO counted down from the maximum. 0, or -1 with errno (EPERM). */

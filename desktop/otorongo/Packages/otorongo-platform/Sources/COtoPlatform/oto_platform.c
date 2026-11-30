@@ -37,6 +37,15 @@ int oto_self_executable(char *buf, size_t len) {
     return n > 0 ? (int)n : -1;
 }
 
+int oto_hardware_model(char *buf, size_t len) {
+    if (buf == NULL || len == 0) { errno = EINVAL; return -1; }
+    size_t sz = len;
+    if (sysctlbyname("hw.model", buf, &sz, NULL, 0) != 0) return -1;
+    buf[len - 1] = '\0';
+    size_t n = strnlen(buf, len);
+    return n > 0 ? (int)n : -1;
+}
+
 int oto_request_realtime(int priority) {
     if (priority < RTP_PRIO_MIN || priority > RTP_PRIO_MAX) { errno = EINVAL; return -1; }
     struct rtprio rtp;
@@ -54,6 +63,12 @@ int oto_self_executable(char *buf, size_t len) {
     if (n <= 0) return -1;
     buf[n] = '\0';
     return (int)n;
+}
+
+int oto_hardware_model(char *buf, size_t len) {
+    (void)buf; (void)len;
+    errno = ENOSYS;
+    return -1;
 }
 
 int oto_request_realtime(int priority) {

@@ -3,6 +3,7 @@
 // What About This Computer says about the machine (PHASE4 S2.5).
 
 import Foundation
+@_spi(Otorongo) import OtoPlatform
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -36,15 +37,8 @@ package struct ComputerInfo: Equatable, Sendable {
     }
 
     private static func processorName() -> String? {
-        #if os(Linux)
-        return FileManager.default.contents(atPath: "/proc/cpuinfo").flatMap { processorName(cpuinfo: [UInt8]($0)) }
-        #else
-        var length = 0
-        guard sysctlbyname("hw.model", nil, &length, nil, 0) == 0, length > 1 else { return nil }
-        var bytes = [UInt8](repeating: 0, count: length)
-        guard sysctlbyname("hw.model", &bytes, &length, nil, 0) == 0 else { return nil }
-        return String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
-        #endif
+        Platform.hardwareModel()
+            ?? FileManager.default.contents(atPath: "/proc/cpuinfo").flatMap { processorName(cpuinfo: [UInt8]($0)) }
     }
 
     /// The first "model name" line of Linux's /proc/cpuinfo.
