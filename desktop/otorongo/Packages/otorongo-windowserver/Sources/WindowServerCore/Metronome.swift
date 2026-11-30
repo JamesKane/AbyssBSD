@@ -170,6 +170,9 @@ package struct Metronome<O: Output, S: FrameSink> {
     /// Input → the vblank that showed a watched surface's reply to it
     /// (`ReplyWatch`): what C6 is about.
     package private(set) var replyLatency = InputLatencies()
+    /// The same for the application switcher and the Dock under the pointer.
+    package private(set) var switchLatency = InputLatencies()
+    package private(set) var pointerLatency = InputLatencies()
     private var input = InputInFlight()
     private var reply = InputInFlight()
 
@@ -236,7 +239,12 @@ package struct Metronome<O: Output, S: FrameSink> {
                 inputLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: predictor.periodNs)
             }
             if let at = reply.shown(by: flip) {
-                replyLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: predictor.periodNs)
+                let period = predictor.periodNs
+                switch reply.kind {
+                case .menu: replyLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: period)
+                case .switching: switchLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: period)
+                case .pointer: pointerLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: period)
+                }
             }
             // A refused commit never reached the screen: a miss, for the
             // recorder and the margin's safety term. It has no vblank, so the
@@ -279,7 +287,7 @@ package struct Metronome<O: Output, S: FrameSink> {
             return
         }
         input.submit(stamp: stats.inputAt, target: target)
-        reply.submit(stamp: stats.replyAt, target: target)
+        reply.submit(stamp: stats.replyAt, kind: stats.replyKind, target: target)
 
         output.submit(target: target, at: compositeEnd)
 

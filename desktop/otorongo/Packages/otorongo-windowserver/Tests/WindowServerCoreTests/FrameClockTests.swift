@@ -7,6 +7,7 @@
 // lane (P2.13).
 
 import Testing
+import CWlroots
 @testable import WindowServerCore
 
 @Suite struct RunTests {
@@ -263,6 +264,47 @@ import Testing
         for _ in 0..<10 { m2.step(output: &out2, sink: &sink2, recorder: rec) }
         #expect(m2.replyLatency.count == 1)
         #expect(m2.replyLatency.sample(0).frames >= 2)
+    }
+
+    struct ReplyingAs: FrameSink {
+        let kind: ReplyKind
+        var frame = 0
+        mutating func latchAndComposite(now: UInt64, target: UInt64) -> FrameStats {
+            defer { frame += 1 }
+            return FrameStats(replyAt: frame == 3 ? target &- 8_333_333 : 0, replyKind: kind)
+        }
+    }
+
+    /// Each kind of reply is timed apart.
+    @Test(arguments: [ReplyKind.menu, .switching, .pointer])
+    func keepsEachKindOfReplyApart(_ kind: ReplyKind) {
+        var out = Scripted(), sink = ReplyingAs(kind: kind)
+        var m = Metronome<Scripted, ReplyingAs>(periodHintNs: 16_666_666)
+        for _ in 0..<8 { m.step(output: &out, sink: &sink, recorder: FlightRecorder(capacity: 16)) }
+        #expect(m.replyLatency.count == (kind == .menu ? 1 : 0))
+        #expect(m.switchLatency.count == (kind == .switching ? 1 : 0))
+        #expect(m.pointerLatency.count == (kind == .pointer ? 1 : 0))
+    }
+
+    /// Motion comes faster than replies: it keeps the first unanswered one's
+    /// time and takes no wait from a key or a press, while those take any.
+    @Test func motionDoesNotMoveOrTakeAWaitForAReply() {
+        let surface = UnsafeMutablePointer<wlr_surface>.allocate(capacity: 1)
+        defer { surface.deallocate() }
+        let watch = ReplyWatch()
+        #expect(watch.mayAwaitPointer(now: 5))
+        watch.arm(surface, kind: .pointer, inputAt: 5)
+        #expect(!watch.mayAwaitPointer(now: 6))
+        #expect(!watch.mayAwaitPointer(now: 5 + 1_000_000_000))
+        #expect(watch.mayAwaitPointer(now: 6 + 1_000_000_000), "one a second old gets no answer")
+        for kind in [ReplyKind.menu, .switching] {
+            watch.arm(surface, kind: kind, inputAt: 5)
+            #expect(!watch.mayAwaitPointer(now: 6 + 1_000_000_000) && watch.kind == kind)
+        }
+        watch.committed(newContent: false)
+        #expect(watch.take(surface) == 0)
+        watch.committed(newContent: true)
+        #expect(watch.take(surface) == 5 && watch.mayAwaitPointer(now: 6))
     }
 
     /// The frame clock follows an input to the flip that showed it, and a

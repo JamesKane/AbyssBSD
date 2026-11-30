@@ -80,8 +80,12 @@ bench() {
         [ -f "$script" ] || continue
         ran=1
         echo "==> bench $p"
-        (cd "$ROOT/Packages/$p" && $SWIFT build -c release >"$out.build" 2>&1) \
-            || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $p" >&2; exit 1; }
+        # And any a script names in a "# bench-needs:" line: programs of other
+        # packages that its sessions run.
+        for b in $p $(sed -n 's/^# bench-needs: //p' "$script"); do
+            (cd "$ROOT/Packages/$b" && $SWIFT build -c release >"$out.build" 2>&1) \
+                || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $b" >&2; exit 1; }
+        done
         rm -f "$out.build"
         t0=$(date +%s)
         { echo "# $p, $(date -u +%Y-%m-%dT%H:%M:%SZ), $(uname -srm), $OTO_COMMIT"

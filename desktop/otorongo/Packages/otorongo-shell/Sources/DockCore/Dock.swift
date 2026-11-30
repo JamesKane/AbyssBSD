@@ -40,6 +40,13 @@ package final class Dock {
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
+    /// The side magnified tiles grow to, nil for none: the person's setting.
+    package var largest: CGFloat? {
+        didSet {
+            view.largest = largest
+            show()
+        }
+    }
     private var switcher = Switcher()
     /// What is kept changed, by the person: to be remembered.
     package var onKeptChange: (([String]) -> Void)?
@@ -54,9 +61,15 @@ package final class Dock {
         self.shell = shell
         self.displayWidth = displayWidth
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        view.onMagnify = { [weak self, weak window, weak view] in
+            guard let view else { return }
+            window?._layerInputRect = view.inputRect
+            self?.saidMagnified(view.shown != view.layout)
+        }
         window.acceptsMouseMovedEvents = true
         _ = window.makeFirstResponder(view)
         window._onPointerExit = { [weak view] in view?.pointerLeft() }
+        window._onPointerEnter = { [weak view] location in view?.pointerCame(to: location) }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
@@ -138,6 +151,14 @@ package final class Dock {
         view.chosen = switcher.selection.flatMap { app in view.tiles.firstIndex { $0.app == app } }
     }
 
+    private var magnified = false
+
+    private func saidMagnified(_ now: Bool) {
+        guard now != magnified else { return }
+        magnified = now
+        trace?(now ? "magnified" : "at rest")
+    }
+
     private func showMenu(_ tile: DockTile, at frame: NSRect) {
         guard let menu = DockMenu(for: tile) else { return }
         trace?("menu \(tile.name): " + menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
@@ -179,9 +200,13 @@ package final class Dock {
         mark()
         // Taller than the shelf by the labels' room, which lets the pointer
         // through.
-        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
-        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
+        // The surface is sized for the tiles at their largest, so that the
+        // pointer's moving never resizes it.
+        let tall = max(layout.height, layout.frames.first.map { $0.minY + (largest ?? 0) } ?? 0)
+        let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
+        let size = NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
+        window._layerInputRect = view.inputRect
         let line = "tiles " + tiles.map { tile in
             if case .minimized = tile.kind { return "[\(tile.name)]" }
             return tile.name + (tile.isRunning ? "*" : "")

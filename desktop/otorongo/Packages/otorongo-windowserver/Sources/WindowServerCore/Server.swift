@@ -125,7 +125,16 @@ package final class Server {
     }
 
     /// The main display's input-to-reply samples (C6).
-    package var replyLatency: InputLatencies { conductor?.metronomes.first?.replyLatency ?? InputLatencies() }
+    package var replyLatency: InputLatencies { replies(.menu) }
+
+    package func replies(_ kind: ReplyKind) -> InputLatencies {
+        guard let m = conductor?.metronomes.first else { return InputLatencies() }
+        return switch kind {
+        case .menu: m.replyLatency
+        case .switching: m.switchLatency
+        case .pointer: m.pointerLatency
+        }
+    }
 
     /// Serve the next frame (whichever output is due first), then release
     /// clients to draw the one after.
@@ -174,23 +183,27 @@ package final class Server {
     private var measureFrom: [UInt64] = []
     private var commitsFrom = 0
     private var framesFrom = 0
-    private var repliesFrom = 0
+    private var repliesFrom: [ReplyKind: Int] = [:]
 
-    /// C6's lines: the menus answered since measuring began, the 99th
-    /// percentile (nearest rank) and the median and worst, in frames and
-    /// milliseconds.
-    private func replyReport() -> [String] {
-        let all = replyLatency
-        let n = min(all.count - repliesFrom, all.retained)
-        var lines = ["menu replies      \(n)"]
+    /// C6's lines for one kind of reply (`name`): those since measuring
+    /// began, the 99th percentile (nearest rank) and the median and worst, in
+    /// frames and milliseconds.
+    private func replyReport(_ kind: ReplyKind, _ name: String) -> [String] {
+        let all = replies(kind)
+        let n = min(all.count - repliesFrom[kind, default: 0], all.retained)
+        func line(_ what: String, _ value: String) -> String {
+            let title = "\(name) \(what)"
+            return title + String(repeating: " ", count: max(1, 18 - title.count)) + value
+        }
+        var lines = [line("replies", "\(n)")]
         guard n > 0 else { return lines }
         let samples = (all.retained - n..<all.retained).map { all.sample($0) }
         func rank(_ p: Int) -> Int { min(max(1, (p * n + 99) / 100), n) - 1 }
         let frames = samples.map(\.frames).sorted(), ns = samples.map(\.ns).sorted()
         func ms(_ v: UInt64) -> String { "\(v / 1_000_000).\(String(v % 1_000_000 / 10_000 + 100).dropFirst())" }
-        lines.append("menu reply p99    \(frames[rank(99)]) frames")
-        lines.append("menu reply p99 ms \(ms(ns[rank(99)]))")
-        lines.append("menu reply median \(ms(ns[rank(50)])) ms, worst \(ms(ns[n - 1])) ms")
+        lines.append(line("reply p99", "\(frames[rank(99)]) frames"))
+        lines.append(line("reply p99 ms", "\(ms(ns[rank(99)]))"))
+        lines.append(line("reply median", "\(ms(ns[rank(50)])) ms, best \(ms(ns[0])) ms, worst \(ms(ns[n - 1])) ms"))
         return lines
     }
 
@@ -201,7 +214,7 @@ package final class Server {
         measureFrom = recorders.map(\.count)
         commitsFrom = compositor.clientCommits
         framesFrom = framesServed
-        repliesFrom = replyLatency.count
+        for kind in [ReplyKind.menu, .switching, .pointer] { repliesFrom[kind] = replies(kind).count }
     }
 
     /// The run's summary, for `headless --socket --frames` and the C2 bench:
@@ -220,7 +233,7 @@ package final class Server {
             "missed flips      \(missed) of \(frames)",
             "client commits    \(compositor.clientCommits - commitsFrom)",
             "display period    \(period) ns",
-        ] + replyReport()
+        ] + replyReport(.menu, "menu") + replyReport(.switching, "switch") + replyReport(.pointer, "pointer")
     }
 
     /// Ask for real-time scheduling, as the frame contract wants on metal.

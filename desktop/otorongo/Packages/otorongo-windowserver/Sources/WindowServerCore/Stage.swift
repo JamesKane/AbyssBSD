@@ -43,7 +43,8 @@ package final class Stage {
 
     /// The next new content `surface` commits, once a display draws it,
     /// answers the input at `inputAt` (C6). Off the present path.
-    package func expectReply(from surface: UnsafeMutablePointer<wlr_surface>, inputAt: UInt64) {
+    package func expectReply(from surface: UnsafeMutablePointer<wlr_surface>, kind: ReplyKind = .menu,
+                             inputAt: UInt64) {
         stopListeningForReply()
         let me = Unmanaged.passUnretained(self).toOpaque()
         replyCommit = tw_listen(&surface.pointee.events.commit, { ctx, data in
@@ -58,7 +59,7 @@ package final class Stage {
             stage.replyWatch.disarm()
             stage.stopListeningForReply()
         }, me)
-        replyWatch.arm(surface, inputAt: inputAt)
+        replyWatch.arm(surface, kind: kind, inputAt: inputAt)
     }
 
     private func stopListeningForReply() {
