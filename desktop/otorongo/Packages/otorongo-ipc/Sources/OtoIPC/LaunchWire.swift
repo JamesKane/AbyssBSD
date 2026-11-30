@@ -40,6 +40,8 @@ public enum LaunchWire {
     public enum Request: Equatable, Sendable {
         case launch(Target, files: [String])
         case find(Target)
+        /// Which application a running process is.
+        case identify(pid: Int32)
     }
 
     /// What `lsd` knows of an application.
@@ -61,6 +63,9 @@ public enum LaunchWire {
     public static func encode(_ request: Request) throws(IPCError) -> Msg {
         var m = Msg()
         switch request {
+        case .identify(let pid):
+            m.set("method", "identify")
+            m.set("pid", UInt64(max(pid, 0)))
         case .find(let target):
             m.set("method", "find")
             try set(target, in: &m)
@@ -76,6 +81,10 @@ public enum LaunchWire {
     }
 
     public static func decodeRequest(_ m: Msg) throws(IPCError) -> Request {
+        if m.string("method") == "identify" {
+            guard let pid = m.uint64("pid"), pid > 0, pid <= Int32.max else { throw .malformed("not a process") }
+            return .identify(pid: Int32(pid))
+        }
         let targets: [Target] = [m.string("identifier").map(Target.identifier), m.string("name").map(Target.name),
                                  m.string("path").map(Target.path)].compactMap { $0 }
         guard targets.count == 1 else { throw .malformed("a request names one application") }
@@ -164,7 +173,15 @@ public enum LaunchWire {
     }
 
     public static func find(_ target: Target) throws(Failure) -> Application {
-        let reply = try call(.find(target))
+        try application(try call(.find(target)))
+    }
+
+    /// The application process `pid` is.
+    public static func identify(pid: Int32) throws(Failure) -> Application {
+        try application(try call(.identify(pid: pid)))
+    }
+
+    private static func application(_ reply: Msg) throws(Failure) -> Application {
         guard let identifier = reply.string("identifier"), let name = reply.string("name"),
               let path = reply.string("path") else {
             throw .unreachable(.malformed("lsd's reply names no application"))

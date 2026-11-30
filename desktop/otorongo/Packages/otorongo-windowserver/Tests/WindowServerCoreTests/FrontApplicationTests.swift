@@ -87,6 +87,23 @@ extension Wlroots {
         #expect(d.h.spin { !d.backTop.hidden })
     }
 
+    /// A click on the Dock tile of an application with no window brings it
+    /// to the front (PHASE4 S3.6).
+    @Test func anApplicationWithNoWindowCanBeActivatedByTheShell() throws {
+        let d = try Desk(menus: true)
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        d.h.compositor.activate(app: d.backTop.app)
+        #expect(d.h.spin { d.told.app == d.backTop.app })
+        tc_shell_activate_app(d.shell, d.frontTop.app)
+        #expect(d.h.spin { d.told == (d.frontTop.app, "menus.front.1") })
+        #expect(d.h.seat.focused == nil && !tc_keyboard_focus_is(d.back, d.backWindow))
+        // One that can't be in front with no window stays where it was.
+        tc_shell_activate_app(d.shell, 9999)
+        d.h.spin(frames: 4)
+        #expect(d.told.app == d.frontTop.app)
+    }
+
     @Test func withoutMenusTheNextWindowComesForward() throws {
         let d = try Desk(menus: false)
         tc_window_destroy(d.frontWindow)

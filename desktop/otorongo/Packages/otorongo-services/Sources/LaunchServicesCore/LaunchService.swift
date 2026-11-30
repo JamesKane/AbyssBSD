@@ -4,10 +4,15 @@
 // only the session's user reaches here.
 
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 
 package struct LaunchService: Sendable {
     package var index: ApplicationIndex
     package var launcher: Launcher
+
+    /// What this launcher started, by process: for programs whose
+    /// executable says nothing (a script's is its shell).
+    private var started: [Int32: Application] = [:]
 
     package init(index: ApplicationIndex, launcher: Launcher) {
         self.index = index
@@ -18,16 +23,41 @@ package struct LaunchService: Sendable {
         let request: LaunchWire.Request
         do { request = try LaunchWire.decodeRequest(message) } catch { return LaunchWire.refusal("\(error)") }
         switch request {
+        case .identify(let pid):
+            guard let app = application(runningAs: pid) else { return LaunchWire.refusal("no application is known by it") }
+            return LaunchWire.found(Self.description(app))
         case .find(let target):
             guard let app = application(target) else { return LaunchWire.refusal("there is no such application") }
-            return LaunchWire.found(.init(identifier: app.identifier, name: app.name, path: app.path,
-                                          icon: app.icon, isAccessory: app.isAccessory))
+            return LaunchWire.found(Self.description(app))
         case .launch(let target, let files):
             guard let app = application(target) else { return LaunchWire.refusal("there is no such application") }
-            do { return LaunchWire.launched(try launcher.launch(app, files: files)) } catch {
+            do {
+                let pids = try launcher.launch(app, files: files)
+                for pid in pids { started[pid] = app }
+                return LaunchWire.launched(pids)
+            } catch {
                 return LaunchWire.refusal("\(app.name): \(error)")
             }
         }
+    }
+
+    private static func description(_ app: Application) -> LaunchWire.Application {
+        .init(identifier: app.identifier, name: app.name, path: app.path, icon: app.icon,
+              isAccessory: app.isAccessory)
+    }
+
+    /// Which application process `pid` is: by its executable, else by what
+    /// was started as it. (A process's number is used again once it has
+    /// gone, so the executable comes first.)
+    private mutating func application(runningAs pid: Int32) -> Application? {
+        guard pid > 0, let executable = Platform.executable(of: pid) else {
+            started[pid] = nil
+            return nil
+        }
+        if let app = index.application(executable: executable) { return app }
+        if let app = started[pid] { return app }
+        index.scan()
+        return index.application(executable: executable)
     }
 
     /// A bundle named by its path needn't be in the index. For the others,

@@ -110,6 +110,34 @@ package struct ApplicationIndex: Sendable {
         identifier.isEmpty ? nil : applications.first { $0.identifier == identifier }
     }
 
+    /// The application a process running `executable` is: a bundle it is
+    /// inside, else the one port's entry that runs that very program. Nil
+    /// when several do (a shell, an interpreter), or none.
+    package func application(executable: String) -> Application? {
+        let real = Self.resolved(executable)
+        if let bundle = applications.first(where: {
+            $0.path.hasSuffix(".app") && real.hasPrefix(Self.resolved($0.path) + "/Contents/")
+        }) { return bundle }
+        let matches = applications.filter { app in
+            guard case .entry(let entry) = app.program,
+                  let program = entry.launches(location: app.path)?.first?.first,
+                  let path = resolvedProgram(program) else { return false }
+            return Self.resolved(path) == real
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private static func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    private func resolvedProgram(_ program: String) -> String? {
+        if program.hasPrefix("/") { return program }
+        guard !program.contains("/") else { return nil }
+        return searchPath.split(separator: ":").lazy.map { "\($0)/\(program)" }
+            .first(where: Application.isExecutableFile)
+    }
+
     /// By the name people see, or the bundle's file name, whatever the case.
     package func application(named name: String) -> Application? {
         let wanted = name.lowercased()
