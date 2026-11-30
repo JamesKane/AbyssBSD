@@ -178,6 +178,16 @@ struct otorongo_shell_v1_interface {
 	 */
 	void (*watch)(struct wl_client *client,
 		      struct wl_resource *resource);
+	/**
+	 * this shell draws the application switcher
+	 *
+	 * From now on `switch_applications` is sent to the bindings that
+	 * asked for this, and each is told how it ends (`switch_ended`).
+	 * With none, the WindowServer cycles the applications itself.
+	 * @since 2
+	 */
+	void (*take_switching)(struct wl_client *client,
+			       struct wl_resource *resource);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -187,6 +197,7 @@ struct otorongo_shell_v1_interface {
 #define OTORONGO_SHELL_V1_SWITCH_APPLICATIONS 4
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED 5
 #define OTORONGO_SHELL_V1_CHANGED 6
+#define OTORONGO_SHELL_V1_SWITCH_ENDED 7
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -216,6 +227,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -253,6 +268,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -329,6 +348,17 @@ static inline void
 otorongo_shell_v1_send_changed(struct wl_resource *resource_)
 {
 	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_CHANGED);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an switch_ended event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_switch_ended(struct wl_resource *resource_, uint32_t cancelled)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_SWITCH_ENDED, cancelled);
 }
 
 #ifdef  __cplusplus

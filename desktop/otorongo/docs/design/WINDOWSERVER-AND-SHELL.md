@@ -182,7 +182,10 @@ socket and `otorongo-shell-v1` where needed.
 - A bouncing icon means the app is launching (until its first toplevel
   appears) or wants attention (`xdg_activation`).
 - Docked items are a plist in the Dock's preferences domain, as in Jaguar.
-- ⌘-Tab is drawn by the Dock as a single row.
+- ⌘-Tab moves a highlight along the Dock's running icons, as Jaguar did
+  (from sources not yet verified, [refcheck/command-tab.md](../../refcheck/command-tab.md)).
+  The Dock takes it with `take_switching`; with no taker the WindowServer
+  cycles.
 
 ### 7.3 Finder
 

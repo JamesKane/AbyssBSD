@@ -59,6 +59,11 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     window.orderFront(nil)
     guard (window._backend as? WaylandWindowBackend)?.layer != nil else { fail("no layer surface for the Dock") }
 
+    client.onFocus = { focus in MainActor.assumeIsolated { dock.inFront(focus.app) } }
+    if let front = client.front { dock.inFront(front.app) }
+    client.onSwitchApplications = { forward in MainActor.assumeIsolated { dock.switchApplications(forward: forward) } }
+    client.onSwitchEnded = { cancelled in MainActor.assumeIsolated { dock.switchingEnded(cancelled: cancelled) } }
+    guard client.takeSwitching() else { fail("the WindowServer keeps ⌘-Tab") }
     guard client.watch({ list in MainActor.assumeIsolated { dock.running(list) } }) else {
         fail("the WindowServer pushes no listing")
     }

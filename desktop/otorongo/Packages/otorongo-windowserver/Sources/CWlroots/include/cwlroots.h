@@ -206,7 +206,9 @@ void tw_shell_send_changed(struct wl_resource *shell);
 int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struct wl_resource *shell), void *ctx);
 /* The process at the other end of `client`, 0 if not known. */
 pid_t tw_client_process(struct wl_client *client);
-void tw_shell_send_switch_all(struct tw_privileged *p, bool forward);
+/* switch_applications, to the shells that took switching: how many. */
+int tw_shell_send_switch(struct tw_privileged *p, bool forward);
+void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled);
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
 int tw_shell_count(struct tw_privileged *p);
 

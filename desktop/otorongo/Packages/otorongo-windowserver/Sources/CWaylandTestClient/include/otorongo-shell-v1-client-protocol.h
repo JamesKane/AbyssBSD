@@ -134,7 +134,8 @@ struct otorongo_shell_v1_listener {
 	 * the person pressed ⌘-Tab
 	 *
 	 * The application switcher is the shell's to draw. `forward` is
-	 * 1 for ⌘-Tab, 0 for ⌘-⇧-Tab.
+	 * 1 for ⌘-Tab, 0 for ⌘-⇧-Tab. Since version 2 it is sent
+	 * only to a binding that sent `take_switching`.
 	 */
 	void (*switch_applications)(void *data,
 				    struct otorongo_shell_v1 *otorongo_shell_v1,
@@ -156,6 +157,18 @@ struct otorongo_shell_v1_listener {
 	 */
 	void (*changed)(void *data,
 			struct otorongo_shell_v1 *otorongo_shell_v1);
+	/**
+	 * the switching begun by switch_applications is over
+	 *
+	 * Sent once after one or more `switch_applications`: with
+	 * `cancelled` 0 when ⌘ is let go (activate what is chosen), 1
+	 * when Esc was pressed or the session locked (leave things as they
+	 * are).
+	 * @since 2
+	 */
+	void (*switch_ended)(void *data,
+			     struct otorongo_shell_v1 *otorongo_shell_v1,
+			     uint32_t cancelled);
 };
 
 /**
@@ -178,6 +191,7 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_ACTIVATE_WINDOW 6
 #define OTORONGO_SHELL_V1_FORCE_QUIT 7
 #define OTORONGO_SHELL_V1_WATCH 8
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING 9
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -207,6 +221,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_CHANGED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -244,6 +262,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_WATCH_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -381,6 +403,20 @@ otorongo_shell_v1_watch(struct otorongo_shell_v1 *otorongo_shell_v1)
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_WATCH, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * From now on `switch_applications` is sent to the bindings that asked
+ * for this, and each is told how it ends (`switch_ended`). With none,
+ * the WindowServer cycles the applications itself.
+ */
+static inline void
+otorongo_shell_v1_take_switching(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_TAKE_SWITCHING, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
 }
 
 #ifdef  __cplusplus

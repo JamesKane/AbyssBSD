@@ -130,6 +130,10 @@ void tc_application_set_menu_address(struct tc_client *c, const char *address);
 void tc_application_activate(struct tc_client *c);
 int tc_shell_dones(struct tc_client *c);
 int tc_shell_switches(struct tc_client *c);
+void tc_shell_take_switching(struct tc_client *c);
+/* switch_ended events, and the last one's `cancelled`. */
+int tc_shell_switch_ends(struct tc_client *c);
+int tc_shell_switch_cancelled(struct tc_client *c);
 int tc_shell_force_quit_requests(struct tc_client *c);
 uint32_t tc_shell_force_quit_app(struct tc_client *c);
 bool tc_shell_last_hidden(struct tc_client *c);

@@ -102,13 +102,6 @@ func startExtras() {
 
     shell.onFocus = { focus in MainActor.assumeIsolated { bar.follow(focus) } }
     if let front = shell.front { bar.follow(front) }
-    shell.onSwitchApplications = { forward in
-        shell.list { list in
-            guard let next = ApplicationSwitch.next(in: list, front: shell.front?.app ?? 0, forward: forward,
-                                                    own: getpid()) else { return }
-            shell.activate(app: next)
-        }
-    }
     // The Force Quit window is S3's.
     shell.onForceQuitRequested = { _ in trace("force quit asked for; its window is not here yet") }
 

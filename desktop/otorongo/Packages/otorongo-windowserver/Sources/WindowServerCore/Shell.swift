@@ -518,10 +518,14 @@ extension Compositor {
             }
             tw_shell_send_force_quit_requested_all(p, frontApplication)
         }
+        // ⌘-Tab is the shell's that took switching; with none, cycled here.
         s.onApplicationSwitch = { [unowned self] forward in
-            if let p = privileged, tw_shell_count(p) > 0 { tw_shell_send_switch_all(p, forward) } else {
-                cycleApplications(forward: forward)
-            }
+            if let p = privileged, tw_shell_send_switch(p, forward) > 0 { return true }
+            cycleApplications(forward: forward)
+            return false
+        }
+        s.onSwitchEnded = { [unowned self] cancelled in
+            if let privileged { tw_shell_send_switch_ended(privileged, cancelled) }
         }
     }
 

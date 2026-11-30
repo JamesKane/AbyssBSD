@@ -80,6 +80,7 @@ struct tc_client {
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
+    int shell_switch_ends, shell_switch_cancelled;
     int shell_changes, shell_pushed_apps, shell_pushed_windows, shell_apps_before, shell_windows_before;
     bool shell_last_hidden;
 
@@ -618,6 +619,12 @@ static void sh_changed(void *data, struct otorongo_shell_v1 *s) {
     c->shell_apps_before = c->shell_apps;
     c->shell_windows_before = c->shell_windows;
 }
+static void sh_switch_ended(void *data, struct otorongo_shell_v1 *s, uint32_t cancelled) {
+    (void)s;
+    struct tc_client *c = data;
+    c->shell_switch_ends++;
+    c->shell_switch_cancelled = (int)cancelled;
+}
 static void sh_switch(void *data, struct otorongo_shell_v1 *s, uint32_t forward) {
     (void)s; (void)forward; ((struct tc_client *)data)->shell_switches++;
 }
@@ -630,6 +637,7 @@ static const struct otorongo_shell_v1_listener shell_listener = {
     .focused = sh_focused, .application = sh_application, .window = sh_window, .done = sh_done,
     .switch_applications = sh_switch, .force_quit_requested = sh_force_quit_requested,
     .changed = sh_changed,
+    .switch_ended = sh_switch_ended,
 };
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name) {
@@ -726,6 +734,9 @@ int tc_shell_windows(struct tc_client *c) { return c->shell_windows; }
 uint32_t tc_shell_last_application(struct tc_client *c) { return c->shell_last_app; }
 int tc_shell_dones(struct tc_client *c) { return c->shell_dones; }
 int tc_shell_switches(struct tc_client *c) { return c->shell_switches; }
+void tc_shell_take_switching(struct tc_client *c) { if (c->shell) otorongo_shell_v1_take_switching(c->shell); }
+int tc_shell_switch_ends(struct tc_client *c) { return c->shell_switch_ends; }
+int tc_shell_switch_cancelled(struct tc_client *c) { return c->shell_switch_cancelled; }
 int tc_shell_force_quit_requests(struct tc_client *c) { return c->shell_force_quit_requests; }
 uint32_t tc_shell_force_quit_app(struct tc_client *c) { return c->shell_force_quit_app; }
 bool tc_shell_last_hidden(struct tc_client *c) { return c->shell_last_hidden; }

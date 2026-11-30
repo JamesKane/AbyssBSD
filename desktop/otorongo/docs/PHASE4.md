@@ -974,6 +974,11 @@ run does the native half. 694 tests pass on both hosts.
   `SIGTERM`. In the smoke run it quits the converter. Composed, not verified
   ([refcheck/dock-menu.md](../refcheck/dock-menu.md)). 705 tests pass on both
   hosts, with the smoke run.
+- **⌘-Tab** (S3.7's first half, **Proposed**): shell protocol 2 adds
+  `take_switching` and `switch_ended`; the Dock moves a highlight along its
+  running icons and activates on ⌘'s release; Esc calls it off. The bar's
+  stand-in is gone. Composed ([refcheck/command-tab.md](../refcheck/command-tab.md)).
+  **Left:** keys for a front application with no window, and Force Quit.
 - **Not done, so S3.6 isn't:** no magnification, labels, launch bounce, minimised tiles,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.
