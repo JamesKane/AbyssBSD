@@ -567,6 +567,47 @@ the WindowServer is unchanged since S2.7.
   bar activates the next application in `list` (front to back) itself;
   otherwise ⌘-Tab does nothing in a session with a bar.
 
+**S2.5 done (2026-11-30).** On both hosts every package's tests and the
+session smoke run pass, as does library evolution (jail). Benches: all three
+jail runs on the final WindowServer passed (C2 missed none; one C1-metronome
+run missed 2 of 600). On the Linux box one run passed, then one failed C2
+with an empty WindowServer report though it exited 0, one left no result, and
+one passed. **Those two aren't explained.** The box was out of swap and shared
+with other work, and the owner ruled that load tests there don't make sense.
+
+- **What it is:** `SystemUIServer` (a new product of `otorongo-shell`) over
+  `MenuBarCore`. It exits if it can't be the bar. It claims
+  `com.otorongo.SystemUIServer` and serves nothing on it yet (S2.6; the watch
+  on a dead `bootstrapd` connection is S2.6's too). The smoke run starts it
+  under `loginwindow`, hides the application from the bar, and logs out
+  through the bar.
+- **Live,** over Currency Converter: S2.3's three untried behaviours work (an
+  arrow's popup with the button up, a press on the open title, and
+  press-drag-release).
+- **A bug found live, fixed:** between two of the bar's menus the keyboard
+  went back to the application, so keys typed then landed in it. The
+  WindowServer now decides after handling every request received, and
+  WaylandClient sends a popup's end together with what follows.
+- **Shell windows and the front** (**Proposed**): a shell client's window has
+  the keyboard but is never the front application; the one behind stays,
+  windowless or not. Hide Others leaves it alone.
+- **⌘-Tab** (**Proposed**): the bar brings the next listed application
+  forward until S3. ⌥⌘-Esc does nothing until S3's Force Quit window.
+- **System menu:** the mark is the theme's placeholder (P4.0e). Only About
+  This Computer and Log Out are enabled. Its items and the Log Out wording
+  are from memory, **unverified**.
+- **Title geometry** is measured from `empty` and `full` (METRICS.md) and not
+  yet judged (S2.9). The bar has been seen only in drawing tests: no
+  screenshot has been compared.
+- **Seen, not changed:** AppKit calls a new window key as it orders it in,
+  then not, then key again when the WindowServer gives it the keyboard. A key
+  typed before that goes to the previous window.
+- **Test time:** the slowest live bar test took 0.89 s in five full jail runs
+  (up to 1.03 s before the two processes were started together), so there is
+  little headroom.
+- A shell app's `NSScreen` still reports the 1024×768 fallback, and
+  `LayerWindow` still publishes no menu address. The bar needs neither.
+
 **How the bar works.**
 
 - *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar
