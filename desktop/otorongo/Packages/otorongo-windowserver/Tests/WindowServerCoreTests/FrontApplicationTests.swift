@@ -144,6 +144,31 @@ extension Wlroots {
         #expect(h.spin { tc_application_active(bare) == 1 && String(cString: tc_shell_focused_address(shell)) == "menus.bare.2" })
     }
 
+    /// With the front application windowless no client has the keyboard: its
+    /// ⌘ keys go to the shell that takes them, and to nobody otherwise.
+    @Test func aWindowlessApplicationsCommandKeysGoToTheShell() throws {
+        let d = try Desk(menus: true)
+        tc_shell_take_key_equivalents(d.shell)
+        d.h.spin(frames: 2)
+        // ⌘N with a window: the window's.
+        d.h.key(125, true); d.h.tap(49); d.h.key(125, false)
+        d.h.spin(frames: 4)
+        #expect(tc_shell_key_equivalents(d.shell) == 0)
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        d.h.key(125, true); d.h.tap(49); d.h.key(125, false)
+        #expect(d.h.spin { tc_shell_key_equivalents(d.shell) == 1 })
+        #expect(tc_shell_key_sym(d.shell) == 0x6E && tc_shell_key_modifiers(d.shell) == 8)
+        d.h.key(42, true); d.h.key(125, true); d.h.tap(49); d.h.key(125, false); d.h.key(42, false)
+        #expect(d.h.spin { tc_shell_key_equivalents(d.shell) == 2 })
+        #expect(tc_shell_key_sym(d.shell) == 0x4E && tc_shell_key_modifiers(d.shell) == 9)
+        // A key without ⌘, and ⌘ alone, are nobody's.
+        d.h.tap(49)
+        d.h.key(125, true); d.h.key(125, false)
+        d.h.spin(frames: 4)
+        #expect(tc_shell_key_equivalents(d.shell) == 2)
+    }
+
     @Test func withoutMenusTheNextWindowComesForward() throws {
         let d = try Desk(menus: false)
         tc_window_destroy(d.frontWindow)

@@ -524,6 +524,11 @@ extension Compositor {
             cycleApplications(forward: forward)
             return false
         }
+        // ⌘ keys of a front application with no window.
+        s.onWindowlessKey = { [unowned self] keysym, modifiers in
+            guard let privileged, windowlessFront != 0, frontApplication == windowlessFront else { return false }
+            return tw_shell_send_key_equivalent(privileged, keysym, modifiers) > 0
+        }
         s.onSwitchEnded = { [unowned self] cancelled in
             if let privileged { tw_shell_send_switch_ended(privileged, cancelled) }
         }

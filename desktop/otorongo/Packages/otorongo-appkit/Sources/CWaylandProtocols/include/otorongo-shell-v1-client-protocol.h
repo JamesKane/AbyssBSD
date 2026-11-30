@@ -169,6 +169,18 @@ struct otorongo_shell_v1_listener {
 	void (*switch_ended)(void *data,
 			     struct otorongo_shell_v1 *otorongo_shell_v1,
 			     uint32_t cancelled);
+	/**
+	 * a ⌘ key for the application in front, which has no window
+	 *
+	 * `keysym` is the key's xkb keysym as typed (so ⇧ gives the
+	 * shifted one). `modifiers` is a set of 1 Shift, 2 Control, 4
+	 * Option, 8 Command.
+	 * @since 2
+	 */
+	void (*key_equivalent)(void *data,
+			       struct otorongo_shell_v1 *otorongo_shell_v1,
+			       uint32_t keysym,
+			       uint32_t modifiers);
 };
 
 /**
@@ -192,6 +204,7 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_FORCE_QUIT 7
 #define OTORONGO_SHELL_V1_WATCH 8
 #define OTORONGO_SHELL_V1_TAKE_SWITCHING 9
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS 10
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -225,6 +238,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -266,6 +283,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -417,6 +438,21 @@ otorongo_shell_v1_take_switching(struct otorongo_shell_v1 *otorongo_shell_v1)
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_TAKE_SWITCHING, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * An application may be in front with no window, and then no client has
+ * the keyboard. ⌘ keys pressed then are sent to the bindings that asked
+ * (`key_equivalent`): the menu bar, which has the application's menus
+ * and their keys.
+ */
+static inline void
+otorongo_shell_v1_take_key_equivalents(struct otorongo_shell_v1 *otorongo_shell_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
 }
 
 #ifdef  __cplusplus

@@ -57,6 +57,7 @@ static const struct wl_message otorongo_shell_v1_requests[] = {
 	{ "force_quit", "u", otorongo_shell_v1_types + 0 },
 	{ "watch", "2", otorongo_shell_v1_types + 0 },
 	{ "take_switching", "2", otorongo_shell_v1_types + 0 },
+	{ "take_key_equivalents", "2", otorongo_shell_v1_types + 0 },
 };
 
 static const struct wl_message otorongo_shell_v1_events[] = {
@@ -68,11 +69,12 @@ static const struct wl_message otorongo_shell_v1_events[] = {
 	{ "force_quit_requested", "u", otorongo_shell_v1_types + 0 },
 	{ "changed", "2", otorongo_shell_v1_types + 0 },
 	{ "switch_ended", "2u", otorongo_shell_v1_types + 0 },
+	{ "key_equivalent", "2uu", otorongo_shell_v1_types + 0 },
 };
 
 WL_PRIVATE const struct wl_interface otorongo_shell_v1_interface = {
 	"otorongo_shell_v1", 2,
-	10, otorongo_shell_v1_requests,
-	8, otorongo_shell_v1_events,
+	11, otorongo_shell_v1_requests,
+	9, otorongo_shell_v1_events,
 };
 

@@ -988,7 +988,14 @@ run does the native half. 694 tests pass on both hosts.
   `take_switching` and `switch_ended`; the Dock moves a highlight along its
   running icons and activates on ⌘'s release; Esc calls it off. The bar's
   stand-in is gone. Composed ([refcheck/command-tab.md](../refcheck/command-tab.md)).
-  **Left:** keys for a front application with no window, and Force Quit.
+- **Keys for a front application with no window** (**Proposed**, as Fable's
+  first review suggested): no client has the keyboard, so the WindowServer
+  sends ⌘ keys to the shell that takes them (`take_key_equivalents`), and the
+  bar chooses the mirrored item with that equivalent. In the smoke run, ⌘M then
+  ⌘Q quits the converter on both hosts. 717 tests pass on both. Keys without ⌘
+  go to nobody. The bar goes by what it last heard of enablement; the
+  application validates again as it performs.
+  **Left of S3.7:** Force Quit.
 - **Not done, so S3.6 isn't:** no magnification, labels, launch bounce, minimised tiles,
   `applicationDockMenu` or dragging; the Trash does nothing; ports' icons are
   used only where their entry names a file; there is no Finder tile.

@@ -198,7 +198,7 @@ int tw_privileged_refused(struct tw_privileged *p) { return p ? p->refused : 0; 
  * pushed. Freed with its resource. */
 struct shell_binding {
     struct tw_privileged *p;
-    bool watching, switching;
+    bool watching, switching, keys;
 };
 
 static struct tw_privileged *shell_of(struct wl_resource *r) {
@@ -252,6 +252,12 @@ static void shell_take_switching(struct wl_client *client, struct wl_resource *r
     b->switching = true;
 }
 
+static void shell_take_key_equivalents(struct wl_client *client, struct wl_resource *resource) {
+    (void)client;
+    struct shell_binding *b = wl_resource_get_user_data(resource);
+    b->keys = true;
+}
+
 static const struct otorongo_shell_v1_interface shell_impl = {
     .destroy = shell_destroy,
     .list = shell_list,
@@ -263,6 +269,7 @@ static const struct otorongo_shell_v1_interface shell_impl = {
     .force_quit = shell_force_quit,
     .watch = shell_watch,
     .take_switching = shell_take_switching,
+    .take_key_equivalents = shell_take_key_equivalents,
 };
 
 static void shell_resource_destroyed(struct wl_resource *resource) {
@@ -323,6 +330,19 @@ int tw_shell_send_switch(struct tw_privileged *p, bool forward) {
         struct shell_binding *b = wl_resource_get_user_data(r);
         if (!b->switching) continue;
         otorongo_shell_v1_send_switch_applications(r, forward ? 1 : 0);
+        n++;
+    }
+    return n;
+}
+
+int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers) {
+    if (!p) return 0;
+    int n = 0;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (!b->keys) continue;
+        otorongo_shell_v1_send_key_equivalent(r, keysym, modifiers);
         n++;
     }
     return n;

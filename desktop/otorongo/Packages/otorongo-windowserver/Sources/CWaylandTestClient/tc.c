@@ -80,6 +80,8 @@ struct tc_client {
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
+    int shell_keys;
+    uint32_t shell_key_sym, shell_key_modifiers;
     int shell_switch_ends, shell_switch_cancelled;
     int shell_changes, shell_pushed_apps, shell_pushed_windows, shell_apps_before, shell_windows_before;
     bool shell_last_hidden;
@@ -625,6 +627,13 @@ static void sh_switch_ended(void *data, struct otorongo_shell_v1 *s, uint32_t ca
     c->shell_switch_ends++;
     c->shell_switch_cancelled = (int)cancelled;
 }
+static void sh_key_equivalent(void *data, struct otorongo_shell_v1 *s, uint32_t keysym, uint32_t modifiers) {
+    (void)s;
+    struct tc_client *c = data;
+    c->shell_keys++;
+    c->shell_key_sym = keysym;
+    c->shell_key_modifiers = modifiers;
+}
 static void sh_switch(void *data, struct otorongo_shell_v1 *s, uint32_t forward) {
     (void)s; (void)forward; ((struct tc_client *)data)->shell_switches++;
 }
@@ -638,6 +647,7 @@ static const struct otorongo_shell_v1_listener shell_listener = {
     .switch_applications = sh_switch, .force_quit_requested = sh_force_quit_requested,
     .changed = sh_changed,
     .switch_ended = sh_switch_ended,
+    .key_equivalent = sh_key_equivalent,
 };
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name) {
@@ -735,6 +745,10 @@ uint32_t tc_shell_last_application(struct tc_client *c) { return c->shell_last_a
 int tc_shell_dones(struct tc_client *c) { return c->shell_dones; }
 int tc_shell_switches(struct tc_client *c) { return c->shell_switches; }
 void tc_shell_take_switching(struct tc_client *c) { if (c->shell) otorongo_shell_v1_take_switching(c->shell); }
+void tc_shell_take_key_equivalents(struct tc_client *c) { if (c->shell) otorongo_shell_v1_take_key_equivalents(c->shell); }
+int tc_shell_key_equivalents(struct tc_client *c) { return c->shell_keys; }
+uint32_t tc_shell_key_sym(struct tc_client *c) { return c->shell_key_sym; }
+uint32_t tc_shell_key_modifiers(struct tc_client *c) { return c->shell_key_modifiers; }
 int tc_shell_switch_ends(struct tc_client *c) { return c->shell_switch_ends; }
 int tc_shell_switch_cancelled(struct tc_client *c) { return c->shell_switch_cancelled; }
 int tc_shell_force_quit_requests(struct tc_client *c) { return c->shell_force_quit_requests; }

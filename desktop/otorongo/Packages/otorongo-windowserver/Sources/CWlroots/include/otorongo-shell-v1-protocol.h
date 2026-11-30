@@ -188,6 +188,17 @@ struct otorongo_shell_v1_interface {
 	 */
 	void (*take_switching)(struct wl_client *client,
 			       struct wl_resource *resource);
+	/**
+	 * this shell handles keys no window can
+	 *
+	 * An application may be in front with no window, and then no
+	 * client has the keyboard. ⌘ keys pressed then are sent to the
+	 * bindings that asked (`key_equivalent`): the menu bar, which has
+	 * the application's menus and their keys.
+	 * @since 2
+	 */
+	void (*take_key_equivalents)(struct wl_client *client,
+				     struct wl_resource *resource);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -198,6 +209,7 @@ struct otorongo_shell_v1_interface {
 #define OTORONGO_SHELL_V1_FORCE_QUIT_REQUESTED 5
 #define OTORONGO_SHELL_V1_CHANGED 6
 #define OTORONGO_SHELL_V1_SWITCH_ENDED 7
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT 8
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -231,6 +243,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_SWITCH_ENDED_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_KEY_EQUIVALENT_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -272,6 +288,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_TAKE_SWITCHING_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -359,6 +379,17 @@ static inline void
 otorongo_shell_v1_send_switch_ended(struct wl_resource *resource_, uint32_t cancelled)
 {
 	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_SWITCH_ENDED, cancelled);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ * Sends an key_equivalent event to the client owning the resource.
+ * @param resource_ The client's resource
+ */
+static inline void
+otorongo_shell_v1_send_key_equivalent(struct wl_resource *resource_, uint32_t keysym, uint32_t modifiers)
+{
+	wl_resource_post_event(resource_, OTORONGO_SHELL_V1_KEY_EQUIVALENT, keysym, modifiers);
 }
 
 #ifdef  __cplusplus

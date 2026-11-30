@@ -43,6 +43,8 @@ package final class Seat {
     /// switching ends.
     package var onApplicationSwitch: ((Bool) -> Bool)?
     package var onSwitchEnded: ((_ cancelled: Bool) -> Void)?
+    /// A ⌘ key with no window and no menu to have it: true when taken.
+    package var onWindowlessKey: ((_ keysym: UInt32, _ modifiers: UInt32) -> Bool)?
     /// A shell is switching applications: until ⌘ is let go.
     private var isSwitching = false
 
@@ -488,6 +490,16 @@ package final class Seat {
                     compositor.cycleApplications(forward: forward)
                 }
                 return consume(code)
+            }
+            // The front application has no window: its ⌘ keys go to the
+            // shell that takes them. (0xffe1…0xffee are the modifiers.)
+            if mods & Self.modLogo != 0, !(0xffe1...0xffee).contains(sym), focused == nil, keyboardLayer == nil,
+               !compositor.locked {
+                var said: UInt32 = 8
+                if mods & Self.modShift != 0 { said |= 1 }
+                if mods & Self.modCtrl != 0 { said |= 2 }
+                if mods & Self.modAlt != 0 { said |= 4 }
+                if onWindowlessKey?(sym, said) == true { return consume(code) }
             }
         }
         return false
