@@ -908,6 +908,16 @@ jail, and the smoke run on both.
   which becomes the bar's front application.
 - **`Spawn.detached`** now returns the pid, takes a directory and variables
   to withhold, and reports a failed `exec`.
+- **A fork hang, fixed (2026-11-30).** In the jail a launch could hang: the
+  forked children waited for ever on the runtime linker's lock, binding a
+  libc function for the first time (FreeBSD's libc, libthr and libsys bind
+  lazily). Seen in the stage 5 branch's run, then reproduced on run 4 of a
+  loop of the services tests; with the fix, 30 runs of that loop passed (a
+  one-off check, not a test). Children now call only `_Fork` and `syscall(2)`,
+  which each parent binds first (`oto_spawn.c`). All three spawn paths had
+  it, so **local `main` has it too**, in the supervised and pseudo-terminal
+  children it already had. `_Fork`'s own way through libc isn't ours to
+  bind.
 - **Left:**
   - `lsd` doesn't serve the running applications: it isn't a shell client, so
     this follows S3.4.
