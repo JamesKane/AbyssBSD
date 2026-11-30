@@ -168,9 +168,6 @@ open class NSApplication: NSResponder {
         windows.removeAll { $0 === w }
         if keyWindow === w { keyWindow = nil }
         if mainWindow === w { mainWindow = nil }
-        if windows.isEmpty, delegate?.applicationShouldTerminateAfterLastWindowClosed(self) == true {
-            terminate(nil)
-        }
     }
 
     func _setKey(_ w: NSWindow?) { keyWindow = w }

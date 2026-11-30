@@ -319,14 +319,14 @@ open class NSWindow: NSResponder {
             mouseDownView = nil
             lights = .normal
         }
-        if wasOpen { Self._askToTerminateIfAllClosed() }
+        if wasOpen { Self._askToTerminateIfNoneIsOpen() }
     }
 
-    /// `_unregister` asks about quitting when no window is left; this asks
-    /// when those left are all closed ones, kept for reuse.
-    private static func _askToTerminateIfAllClosed() {
+    /// The last open window has closed: those still listed, if any, are
+    /// closed ones kept for reuse.
+    private static func _askToTerminateIfNoneIsOpen() {
         let app = NSApplication.shared
-        guard !app.windows.isEmpty, app.windows.allSatisfy(\._isClosed),
+        guard app.windows.allSatisfy(\._isClosed),
               app.delegate?.applicationShouldTerminateAfterLastWindowClosed(app) == true else { return }
         app.terminate(nil)
     }
