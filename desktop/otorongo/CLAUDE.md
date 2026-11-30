@@ -71,8 +71,9 @@ until they are amended.
   not tests: tests stay under a second each.
 - **Wayland protocols:** XML lives in `Protocols/`; `tools/gen-protocols.sh`
   regenerates the committed code. Only permissively licensed XML is
-  vendored (no LGPL `gtk-shell` or KDE XML; wlroots implements KDE's
-  server-decoration itself).
+  vendored, except as ADR-0002's amendment allows: `gtk-shell`, only inside
+  its own dynamically linked LGPL library. No KDE XML (wlroots implements
+  KDE's server-decoration itself).
 - **Sockets:** Unix socket paths are limited to about 108 bytes, so run
   WindowServer experiments with a short `XDG_RUNTIME_DIR` (for example
   under `/run/user/$UID/`), not the scratchpad.

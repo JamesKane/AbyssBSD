@@ -21,26 +21,28 @@ benches run in the jail only. Ask before pushing.
 | **Two-SDK test, Mac half** (PHASE3 exit 3) | The first run (2026-11-29) built with no errors and converted correctly. Left: rebuild clean with the `@MainActor` fix and send the log and `swift --version` (the isolation diagnostics were warnings although the package uses tools 6.2; why isn't established, so "no errors" doesn't yet show it passes Swift 6's rules); the console line; `samples/TWO-SDK.md` steps 3–7; its API table in Quick Help (written from memory, unverified) | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
-| **GTK menus' licence** (P4.0a) | **Decide before S6 starts.** Unanswered, it is (c): no foreign global menus, and the phase's exit loses "with GTK menus in the bar" | [PHASE4 §3](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
-| **S2's Proposed items** | Rule on: the D6 amendment (protocol v2 in S3); only apps with menus stay in front windowless; `otorongo-application-v1`; shell windows never take the front; the bar's ⌘-Tab until S3; AppKit's own wait on FreeBSD (amends P3.1); the 2σ gate's three choices | [PHASE4 §11](PHASE4.md) |
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
+
+**Decided 2026-11-30:** dynamically linked LGPL is fine, so GTK menus stay in
+the phase (ADR-0002, amendment: say if that reading of it is wrong); a
+bundle's executable is in `Contents/FreeBSD`; and the choices marked Proposed
+so far are accepted, to be reworked later if need be.
 
 ## 3. Next: Phase 4 stage S3, the Dock and launching
 
 S2 is done (PHASE4 §11 has its results). S3 is in progress on
 `phase4/s3-launching`: the work items for S3–S6 and what's done are in
-PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock
-starts native and GTK applications on a click, in the smoke run). S3.0 lacks
-MenuWire's image and about-to-open, the extras wire's additions and
-`main()`. S4.0 is measured (text copies both ways with `geany`). S5.1 and
-S5.2 are on `phase4/s5-views`, which has all of `phase4/s3-launching`. Next:
-the Dock's reference check and the rest of it (`oto-dockshot`), S3.0's rest,
-S3.5, S3.7, S3.8. The new API has had Fable's review
+PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock starts
+native and GTK applications on a click, in the smoke run). S3.0 lacks
+MenuWire's image and about-to-open, the extras wire's additions and `main()`.
+S4.0 is measured (text copies both ways with `geany`). S5.1 and S5.2 are on
+`phase4/s5-views`, which has all of `phase4/s3-launching`. Next: the Dock's
+reference check (`oto-dockshot`) and the rest of it, S3.0's rest, S3.5, S3.7,
+S3.8. The new API has had Fable's review
 (reviews/2026-11-30-cocoa-compatibility-2.md has what is open). Before S3
-merges to `main`: its exit, and no unchecked screen (the Dock). Also Proposed and waiting on
-you: where a bundle's executable lives (ADR-0006, amendment 2).
+merges to `main`: its exit, and no unchecked screen (the Dock).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
