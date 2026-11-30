@@ -32,7 +32,7 @@ pushing.
 
 **In progress on branch `phase4/s2-menubar`** (not merged until the stage
 exit): its work items are [PHASE4](PHASE4.md) §11, and S2.0–S2.2 are done.
-Next, in order: the open drag-and-release bug and the shell protocol's
+The drag-and-release bug is fixed. Next, in order: the shell protocol's
 version 2 XML (PHASE4 §11), then S2.3's two pieces, then the rest.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
@@ -91,6 +91,8 @@ binary carries an old theme and fails falsely.
   sources never fire while `RunLoop.current` turns; `Timer(timeInterval:
   repeats:block:)` fires at once; requests outside event handlers need a
   flush. `SOCK_STREAM` is an enum on glibc, an integer on FreeBSD.
+- **wlroots' seat:** `notify_enter` drops the held buttons on a focus
+  change. Keeping an implicit grab is the compositor's job.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
   jail, because two roundings of one point were equal on one libm only.
   Compare computed coordinates with a tolerance, or compute them once.

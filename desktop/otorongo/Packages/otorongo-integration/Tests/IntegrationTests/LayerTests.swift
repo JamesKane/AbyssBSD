@@ -45,15 +45,48 @@ import Testing
     }
 
     /// Jaguar's other way to use a menu: press on the title, drag into the
-    /// menu, release on an item. It doesn't work yet (PHASE4 §11, open).
-    @Test(.disabled("the release never reaches the client: PHASE4 §11"))
-    func pressDragAndReleaseChooses() throws {
+    /// menu, release on an item.
+    @Test func pressDragAndReleaseChooses() throws {
         guard let s = try strip() else { return }
         _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
         try s.pointer(["m 70 10", "p"])
         _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
         try s.pointer(["m 70 \(22 + 4 + 19 + 9)", "m 72 \(22 + 4 + 19 + 9)", "r"])
         #expect(s.line("chose ") == "chose Beta", "app said: \(s.appLines)")
+    }
+
+    /// The same with the button held across two titles: the first popup
+    /// goes and the second grabs while the button is down.
+    @Test func draggingToASecondTitleChoosesFromItsMenu() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 70 10", "p"])
+        _ = try #require(s.line("menu at 40 "), "no menu: \(s.appLines)")
+        try s.pointer(["m 150 10", "m 230 10", "m 232 10"])
+        _ = try #require(s.line("menu at 200 "), "no second menu: \(s.appLines)")
+        try s.pointer(["m 230 \(22 + 4 + 9)", "m 232 \(22 + 4 + 9)", "r"])
+        // "chose dismissed" comes first: the first menu, replaced.
+        #expect(s.line("chose Delta") != nil, "app said: \(s.appLines)")
+    }
+
+    /// Dragged into the menu, out again and released over nothing: the menu
+    /// goes and nothing is chosen.
+    @Test func aReleaseOutsideTheMenuDismissesIt() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 70 10", "p"])
+        _ = try #require(s.line("menu at "), "no menu: \(s.appLines)")
+        try s.pointer(["m 70 \(22 + 4 + 9)", "m 600 400", "m 602 400", "r"])
+        #expect(s.line("chose ") == "chose dismissed", "app said: \(s.appLines)")
+    }
+
+    /// With no menu: the strip keeps the pointer while the button is down.
+    @Test func aDragOffTheStripStaysTheStrips() throws {
+        guard let s = try strip() else { return }
+        _ = try #require(s.line("layer ", within: 0.9), "app said: \(s.appLines)")
+        try s.pointer(["m 600 10", "p", "m 600 400", "r"])
+        #expect(s.line("strip dragged 600") != nil, "app said: \(s.appLines)")
+        #expect(s.line("strip up ") == "strip up 600", "app said: \(s.appLines)")
     }
 
     @Test func theStripIsDrawnAtTheTopOfTheScreen() throws {

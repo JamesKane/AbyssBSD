@@ -419,13 +419,19 @@ the WindowServer is unchanged since S1. For S2.5:
 - A layer-surface window ignores `setFrame`'s size changes after it is made.
 - **Sliding between titles works** (tested): the strip hears the pointer under
   a popup's grab, and a second popup opens and grabs with no new press.
-- **Open: press, drag and release chooses nothing** (a disabled test). A
-  client-side trace shows the strip's leave, the popup's enter and a motion,
-  then **no button release at all**. Cause unknown; suspect the WindowServer's
-  or wlroots' handling of a grab taken while the button is held. A first
-  movement made before the popup has mapped loses focus altogether, since the
-  WindowServer keeps no implicit grab while a button is held (read in
-  `Seat.moveCursor`). Fix in S2.4, before S2.5.
+- **Press, drag and release works** (fixed after S2.2). The release was
+  lost in our WindowServer: wlroots forgets the held buttons when
+  `wlr_seat_pointer_notify_enter` moves the focus (read in 0.20.2's
+  `wlr_seat_pointer.c`, MIT), then ignores their release. We also kept no
+  implicit grab. Now, while a button is down, the pressed surface keeps the
+  pointer. Under a popup's grab the focus moves among that client's surfaces
+  without losing the button. Every button goes to that client, over a frame
+  or nothing too, which fixes a release lost over a window frame. Tested in
+  the WindowServer and with the strip: drag to an item, across two titles, off
+  the menu to dismiss it, and off the strip with no menu.
+- **Open:** a press on a server-drawn window frame while a menu is open isn't
+  sent to wlroots, so by the code it wouldn't dismiss the menu (not tested;
+  S2.4, with the keyboard item).
 - **Marks:** `MenuTracker` draws a check for `.on` and for its one `checked`
   item, and **nothing for `.mixed`**. That is S2.3's menu work; `full` shows no
   marks, so they take the §5 route.

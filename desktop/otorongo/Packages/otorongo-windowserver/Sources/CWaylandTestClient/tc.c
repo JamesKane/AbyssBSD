@@ -80,7 +80,7 @@ struct tc_client {
     int keys;
     uint32_t last_key;
     struct wl_surface *keyboard_focus;
-    int buttons;
+    int buttons, releases;
     struct wl_surface *pointer_focus;
     double px, py;
 };
@@ -256,7 +256,9 @@ static void pt_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_
 static void pt_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button,
                       uint32_t state) {
     (void)p; (void)serial; (void)time; (void)button;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) ((struct tc_client *)data)->buttons++;
+    struct tc_client *c = data;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) c->buttons++;
+    else c->releases++;
 }
 static void pt_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t v) {
     (void)data; (void)p; (void)time; (void)axis; (void)v;
@@ -523,6 +525,7 @@ int tc_keys(struct tc_client *c) { return c->keys; }
 uint32_t tc_last_key(struct tc_client *c) { return c->last_key; }
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w) { return w && c->keyboard_focus == w->surface; }
 int tc_buttons(struct tc_client *c) { return c->buttons; }
+int tc_releases(struct tc_client *c) { return c->releases; }
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w) { return w && c->pointer_focus == w->surface; }
 double tc_pointer_x(struct tc_client *c) { return c->px; }
 double tc_pointer_y(struct tc_client *c) { return c->py; }

@@ -165,10 +165,14 @@ final class StripView: NSView {
         c.fill(bounds)
     }
 
-    override func mouseDown(with event: NSEvent) { openMenu(at: 40, titles: ["Alpha", "Beta", "Gamma"]) }
+    /// The right half of the strip opens nothing.
+    override func mouseDown(with event: NSEvent) {
+        if event.locationInWindow.x < 500 { openMenu(at: 40, titles: ["Alpha", "Beta", "Gamma"]) }
+    }
 
     override func mouseDragged(with event: NSEvent) {
         report("strip dragged \(Int(event.locationInWindow.x))")
+        pointer(event)
     }
 
     override func mouseUp(with event: NSEvent) { report("strip up \(Int(event.locationInWindow.x))") }

@@ -71,6 +71,7 @@ int tc_keys(struct tc_client *c);
 uint32_t tc_last_key(struct tc_client *c);
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w);
 int tc_buttons(struct tc_client *c);
+int tc_releases(struct tc_client *c);
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w);
 double tc_pointer_x(struct tc_client *c);
 double tc_pointer_y(struct tc_client *c);
