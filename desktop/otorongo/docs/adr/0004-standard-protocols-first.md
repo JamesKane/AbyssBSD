@@ -17,7 +17,9 @@ server-side decorations.
   Aqua frames only for foreign windows that request server-side decorations.
 - `otorongo-menu-v1`, `otorongo-window-v1` (sheets, drawers, levels, lower)
   and `otorongo-shell-v1` are probed enhancements. Without them, menus become
-  an in-window strip and sheets become centred modal panels.
+  an in-window strip and sheets become centred modal panels. So is
+  `otorongo-application-v1` (proposed): without it, hiding an application
+  only takes its windows down.
 - Shell-only protocols are offered only on a privileged socket.
 
 ## Consequences

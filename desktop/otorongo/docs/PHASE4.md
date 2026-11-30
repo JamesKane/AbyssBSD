@@ -197,7 +197,7 @@ needs, and what can only be tested with a bar waits for S2.
 | **Preferences path** | S1.2 | `LoginItems` reads `~/Library/Preferences` (`Session.swift:122`) against ADR-0006's amendment **[V]** |
 | **One descriptor per child** | S1.1 | `Spawn.supervised` passes one; `loginwindow` refuses a child that is both privileged and a service **[V]**. Pass an array, remapped without collisions using only async-signal-safe calls in the child |
 | **No services from `loginwindow`** | S1.2 | The real binary builds only privileged `--shell` components (`loginwindow/main.swift`) **[V]** |
-| **Hide is split** | S2 | `NSApp.hide` is client-side; the shell's hide is server-side **[R]** |
+| **Hide is split** | S2 | `NSApp.hide` is client-side; the shell's hide is server-side **[R]**. Reproduced and fixed in S2.7 (§11) |
 | **Reference records** | S2, S5 | The `menubar` and `finder-toolbar` records have verdict FAIL **[V]**. What a scene may cite is P4.0f |
 
 ## 5. Protocol and platform gaps
@@ -451,7 +451,7 @@ the WindowServer is unchanged since S1. For S2.5:
 - **Found by reading:** `appNumbers` and `hiddenApps` are never cleared, so a
   new client could inherit a dead one's number and hidden state. Fixed with
   the front-application work.
-- **S2.7 is real, by reading:** `NSApp.hide` orders the windows out, so the
+- **S2.7 is real, by reading** (since reproduced and fixed, below): `NSApp.hide` orders the windows out, so the
   WindowServer can't tell a hidden application from one with no windows. It
   drops out of the shell's list, and Show All can't bring it back. The fix
   is an ordinary client's request, since the shell protocol is privileged.
@@ -517,6 +517,8 @@ within their gates; two reruns missed none.
   `unhideAllApplications(_:)`. They need requests that act on other
   applications, and so a rule for who may send them. The bar can do both
   through the shell protocol.
+- `unhide(_:)` doesn't bring forward an application with no window on
+  screen: the server focuses a window.
 
 **How the bar works.**
 
