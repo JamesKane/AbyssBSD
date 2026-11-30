@@ -1145,6 +1145,16 @@ four must-fix findings, fixed; its table and limits).
   (three in a row in the jail, and again with a second native copy added), text copied both ways
   with `geany` in the jail. URL and other types between programs are tested
   against a stand-in, not a GTK app.
+- **The jail bench, since the wait loop changed.** On a build host with other
+  work on it, three lane runs failed or didn't finish before one passed: the
+  menu's 2σ gate twice over (23.6 and 25.8 ms, still 2 frames); a run that ran
+  past 10 minutes, mostly building; and a run that timed 13 of 14 menus. Old
+  and new code in turn, 12 menu sessions each, none failing: median of the
+  medians 13.4 ms old, 10.8 ms new; of the p99s 22.0 and 19.2. So the change
+  doesn't slow the shell's replies; why one menu went untimed is not known. The
+  last run passed everything (menu p99 22.6 ms, ⌘-Tab 20.7, pointer 20.3).
+  The slow runs are in the host's history, which widened the menu's limit from
+  22.0 to 25.0 ms.
 
 ### S5. Finder
 
