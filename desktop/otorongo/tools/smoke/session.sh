@@ -113,6 +113,14 @@ if [ -n "$GTK" ]; then
     [ -z "$gtk_pid" ] || kill -KILL "$gtk_pid" 2>/dev/null
     sleep 1
 fi
+echo "--- the Dock: hold the converter's tile and choose Quit"
+menu_quit=0
+# The menu comes up while the button is held; it opens upward from the tile,
+# its last row, Quit, just above it.
+x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $5 }')
+{ sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 684\np\nr\n' "$x"
+  sleep 0.8; } | point
+XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || menu_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
 dock_gtk=
@@ -145,6 +153,8 @@ grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed throug
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
     { echo "FAIL: the Dock did not start"; ok=1; }
+grep -qxF "dock: quit Smoke Converter" "$R/lw.log" && [ $menu_quit -eq 1 ] ||
+    { echo "FAIL: Quit in the Dock's menu did not quit the converter"; ok=1; }
 # The login item is known by its program: its tile is the kept one.
 grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
 grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||

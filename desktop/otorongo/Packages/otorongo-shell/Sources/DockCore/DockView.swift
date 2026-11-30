@@ -13,6 +13,11 @@ package final class DockView: NSView {
         didSet { if layout != oldValue { needsDisplay = true } }
     }
     package var onClick: ((DockTile) -> Void)?
+    /// A tile's menu is asked for, with where the tile is.
+    package var onMenu: ((DockTile, NSRect) -> Void)?
+    /// How long a button is held for the menu.
+    package static let holdForMenu: TimeInterval = 0.5
+    private var holding: Timer?
     /// The tile pressed, until the button comes up.
     private var pressed: Int?
     /// Icons already read, by what names them.
@@ -26,11 +31,43 @@ package final class DockView: NSView {
     }
 
     package override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
         pressed = tile(at: event)
         needsDisplay = true
+        holding?.invalidate()
+        guard pressed != nil else { return }
+        // `Timer(fire:interval:repeats:)`: on these toolchains the block
+        // one with an interval fires at once.
+        let timer = Timer(fire: Date(timeIntervalSinceNow: Self.holdForMenu), interval: 0, repeats: false) {
+            [weak self] _ in MainActor.assumeIsolated { self?.held() }
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        holding = timer
+    }
+
+    /// The button has been down long enough: the menu, and no click.
+    package func held() {
+        holding?.invalidate()
+        holding = nil
+        guard let was = pressed else { return }
+        pressed = nil
+        needsDisplay = true
+        showMenu(was)
+    }
+
+    package override func rightMouseDown(with event: NSEvent) {
+        guard let i = tile(at: event) else { return }
+        showMenu(i)
+    }
+
+    private func showMenu(_ i: Int) {
+        guard i < tiles.count, i < layout.frames.count else { return }
+        onMenu?(tiles[i], convert(layout.frames[i], to: nil))
     }
 
     package override func mouseUp(with event: NSEvent) {
+        holding?.invalidate()
+        holding = nil
         let was = pressed
         pressed = nil
         needsDisplay = true

@@ -67,12 +67,29 @@ package final class SessionServices: DockServices {
         }, reply: reply)
     }
 
+    /// An application's service, named for its bundle and its process;
+    /// a port's has none.
+    private nonisolated static func service(of process: Int32) -> String? {
+        Bootstrap.list(prefix: "menus.").first { Bootstrap.owningPid($0) == process }
+    }
+
     package func reopen(_ process: Int32) {
         ask({
-            // Its service is named for its bundle and its process; one that
-            // has none (a port's) is only activated.
-            let mine = Bootstrap.list(prefix: "menus.").filter { Bootstrap.owningPid($0) == process }
-            if let name = mine.first { _ = try? MenuClient.reopen(name) }
+            // One with no service is only activated.
+            if let name = Self.service(of: process) { _ = try? MenuClient.reopen(name) }
+            return true
+        }, reply: { _ in })
+    }
+
+    package func quit(_ process: Int32) {
+        ask({
+            // An application with a service is asked, and may say no. One
+            // with none gets SIGTERM, which a program may handle as it likes.
+            if let name = Self.service(of: process) {
+                _ = try? MenuClient.quit(name)
+            } else if process > 1 {
+                kill(process, SIGTERM)
+            }
             return true
         }, reply: { _ in })
     }

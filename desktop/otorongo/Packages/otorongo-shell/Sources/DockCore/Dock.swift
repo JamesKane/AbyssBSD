@@ -18,12 +18,15 @@ package protocol DockServices: AnyObject {
     func launch(_ identifier: String, reply: @escaping @MainActor (String?) -> Void)
     /// Tell a running application it was opened again.
     func reopen(_ process: Int32)
+    /// Ask a running application to quit, as its Quit does.
+    func quit(_ process: Int32)
 }
 
 /// What the Dock asks of the WindowServer.
 @MainActor
 package protocol DockShell: AnyObject {
     func activate(app: UInt32)
+    func activate(window: UInt32)
 }
 
 @MainActor
@@ -37,6 +40,8 @@ package final class Dock {
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
+    /// What is kept changed, by the person: to be remembered.
+    package var onKeptChange: (([String]) -> Void)?
     /// Processes already asked about, awaiting an answer.
     private var asked: Set<Int32> = []
 
@@ -48,6 +53,7 @@ package final class Dock {
         self.shell = shell
         self.displayWidth = displayWidth
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
 
@@ -96,6 +102,37 @@ package final class Dock {
             services.launch(tile.identifier) { [weak self] why in
                 if let why { self?.trace?("launch failed: \(why)") }
             }
+        }
+    }
+
+    private func showMenu(_ tile: DockTile, at frame: NSRect) {
+        guard let menu = DockMenu(for: tile) else { return }
+        trace?("menu \(tile.name): " + menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+            .joined(separator: " | "))
+        // The compositor flips it up, there being no room below.
+        MenuTracking.begin(menu.menu, in: window, anchor: frame, checked: nil) { [weak self] item in
+            guard let item, let command = menu.command(of: item) else { return }
+            self?.run(command, for: tile)
+        }
+    }
+
+    /// Do what was chosen in `tile`'s menu.
+    package func run(_ command: DockCommand, for tile: DockTile) {
+        let application = DockApplication(identifier: tile.identifier, name: tile.name, icon: tile.icon)
+        switch command {
+        case .window(let id):
+            trace?("window of \(tile.name)")
+            shell.activate(window: id)
+        case .open:
+            clicked(tile)
+        case .quit:
+            trace?("quit \(tile.name)")
+            if tile.processID > 0 { services.quit(tile.processID) }
+        case .keep, .remove:
+            trace?("\(command == .keep ? "keep" : "remove") \(tile.name)")
+            model.keep(application, command == .keep)
+            show()
+            onKeptChange?(model.kept.map(\.identifier))
         }
     }
 
