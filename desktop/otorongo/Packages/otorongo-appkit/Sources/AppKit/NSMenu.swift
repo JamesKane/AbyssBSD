@@ -38,6 +38,19 @@ public protocol NSMenuItemValidation: AnyObject {
 
 // MARK: - NSMenuItem
 
+/// A menu's delegate: each method is optional, as Apple's pages have them.
+public protocol NSMenuDelegate: AnyObject {
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu)
+    @MainActor func menuWillOpen(_ menu: NSMenu)
+    @MainActor func menuDidClose(_ menu: NSMenu)
+}
+
+extension NSMenuDelegate {
+    public func menuNeedsUpdate(_ menu: NSMenu) {}
+    public func menuWillOpen(_ menu: NSMenu) {}
+    public func menuDidClose(_ menu: NSMenu) {}
+}
+
 #if OTO_OBJC
 @objc(NSMenuItem) @objcMembers
 #endif
@@ -155,6 +168,31 @@ open class NSMenuItem: NSObject {
 #endif
 @MainActor
 open class NSMenu: NSObject {
+    /// Told before the menu shows, and after.
+    open weak var delegate: (any NSMenuDelegate)?
+
+    /// The menu is about to be shown: the delegate fills it, it is
+    /// validated, and the delegate hears that it opens.
+    func _willShow() {
+        delegate?.menuNeedsUpdate(self)
+        update()
+        delegate?.menuWillOpen(self)
+    }
+
+    func _didClose() { delegate?.menuDidClose(self) }
+
+    /// The menu bar is about to show this menu: as `_willShow`, with its
+    /// submenus filled too, which the bar shows with no further word.
+    func _willShowInBar() {
+        func fill(_ menu: NSMenu, depth: Int) {
+            menu.delegate?.menuNeedsUpdate(menu)
+            guard depth < 4 else { return }
+            for i in menu.items { if let sub = i.submenu { fill(sub, depth: depth + 1) } }
+        }
+        fill(self, depth: 0)
+        delegate?.menuWillOpen(self)
+    }
+
     open var title: String { didSet { _itemChanged() } }
     /// The items, in order. Setting it removes and adds items as the methods
     /// below do, as one change; as with `insertItem`, an item can't come from
@@ -263,6 +301,8 @@ open class NSMenu: NSObject {
     /// Perform the action of the first enabled item, here or in a submenu,
     /// whose key equivalent `event` presses. False when none matches.
     open func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // A menu filled as it opens must be filled for its keys too.
+        delegate?.menuNeedsUpdate(self)
         update()
         for i in items where !i.isSeparatorItem && !i.isHidden {
             if let sub = i.submenu {

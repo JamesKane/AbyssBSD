@@ -346,6 +346,25 @@ final class MenuWireTests: XCTestCase {
         #expect(app.asked == ["quit"])
     }
 
+    @Test func aMenusShowingReachesTheApplicationForMenusItHas() throws {
+        final class Shown: MenuProvider {
+            var said: [String] = []
+            var menuModel: MenuBarModel { MenuBarModel(appName: "S", menus: [Menu("File", [])]) }
+            func menuValidate(_ command: Command) -> Enablement { .enabled }
+            func menuPerform(_ command: Command, arguments: [String: String]) -> CommandResult { .ok(nil) }
+            func menu(_ index: Int, willBeShown shown: Bool) { said.append("\(index) \(shown)") }
+        }
+        let app = Shown()
+        let service = MenuService(unregistered: app)
+        for (index, shown) in [(0, true), (0, false)] {
+            #expect(try MenuWire.decodeResult(service.handle(MenuClient.menuRequest(index, shown: shown))) == .ok(nil))
+        }
+        #expect(throws: MenuWireError.self) {
+            try MenuWire.decodeResult(service.handle(MenuClient.menuRequest(1, shown: true)))
+        }
+        #expect(app.said == ["0 true", "0 false"])
+    }
+
     /// An application with no menus still describes itself.
     @Test func anApplicationWithNoMenusDescribesItself() throws {
         let app = Quitter()

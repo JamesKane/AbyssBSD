@@ -91,8 +91,12 @@ package final class MenuBar {
         tracker = MenuBarTracker(window: window)
         tracker.onOpen = { [weak self] menu in
             guard let self else { return }
-            if self.application?.menus.contains(where: { $0 === menu }) == true { self.application?.validate() }
+            if self.application?.menus.contains(where: { $0 === menu }) == true {
+                self.application?.show(menu, true)
+                self.application?.validate()
+            }
         }
+        tracker.onClose = { [weak self] menu in self?.application?.show(menu, false) }
         tracker.onChoose = { [weak self] item in self?.chose(item) }
         tracker.onOpenChange = { [weak self] in
             guard let self else { return }

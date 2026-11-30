@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 import Testing
+@_spi(Otorongo) import OtoIPC
 @testable @_spi(Otorongo) import AppKit
 @_spi(Otorongo) import Appearance
 
@@ -441,6 +442,24 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(reopen.visible == [true, false] && backend.activations == 2)
     }
 
+    /// An app that is behind doesn't call a window key until the system
+    /// does (it may refuse to bring it forward).
+    @Test func anAppBehindClaimsNoKeyWindowByAsking() throws {
+        let system = freshApp()
+        defer { system.reportsApplicationActive = false }
+        let a = window(), b = window()
+        a.makeKeyAndOrderFront(nil)
+        b.makeKeyAndOrderFront(nil)
+        system.reportsApplicationActive = true
+        NSApp._systemActivatedApplication(false)
+        b._backendActivated(false)
+        a.makeKeyAndOrderFront(nil)
+        #expect(NSApp.keyWindow == nil && !a.isKeyWindow)
+        #expect(try #require(system.backends.first).activations == 1, "it was asked for")
+        a._backendActivated(true)
+        #expect(NSApp.keyWindow === a)
+    }
+
     @Test func activateAsksForAWindowForward() throws {
         let system = freshApp()
         let w = window()
@@ -475,6 +494,61 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         opened += 1
         return true
+    }
+}
+
+/// A delegate that fills its menu as it opens, and says what it heard.
+@MainActor private final class Filler: NSObject, NSMenuDelegate {
+    var heard: [String] = []
+    var filled = 0
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        heard.append("update \(menu.title)")
+        guard menu.title == "Recent", menu.numberOfItems == 0 else { return }
+        filled += 1
+        menu.addItem(withTitle: "One", action: Selector("openOne:"), keyEquivalent: "1")
+    }
+    func menuWillOpen(_ menu: NSMenu) { heard.append("will \(menu.title)") }
+    func menuDidClose(_ menu: NSMenu) { heard.append("did \(menu.title)") }
+}
+
+@MainActor @Suite(.serialized) struct MenuDelegateTests {
+    @Test func aMenuShownHereIsFilledOpenedAndClosed() throws {
+        _ = freshApp()
+        let w = window()
+        w.orderFront(nil)
+        let filler = Filler()
+        let menu = NSMenu(title: "Recent")
+        menu.delegate = filler
+        var ended = false
+        let tracker = try #require(MenuTracking.begin(menu, in: w, anchor: .zero, checked: nil) { _ in ended = true })
+        #expect(menu.numberOfItems == 1 && filler.heard == ["update Recent", "will Recent"])
+        tracker.clickedOutside()
+        #expect(ended && filler.heard.last == "did Recent")
+    }
+
+    /// The menu bar's word reaches the delegate, and the published menus
+    /// have what it filled in, a submenu's too.
+    @Test func theBarOpeningAMenuFillsWhatIsPublished() {
+        _ = freshApp()
+        let filler = Filler()
+        let main = NSMenu(title: "Main"), file = NSMenu(title: "File"), recent = NSMenu(title: "Recent")
+        file.delegate = filler
+        recent.delegate = filler
+        let fileItem = main.addItem(withTitle: "File", action: nil, keyEquivalent: "")
+        main.setSubmenu(file, for: fileItem)
+        let recentItem = file.addItem(withTitle: "Recent", action: nil, keyEquivalent: "")
+        file.setSubmenu(recent, for: recentItem)
+        NSApp.mainMenu = main
+        defer { NSApp.mainMenu = nil }
+        let export = MenuExport(app: NSApp)
+        #expect(export.currentModel().commands.isEmpty)
+        export.menu(0, willBeShown: true)
+        #expect(filler.heard == ["update File", "update Recent", "will File"])
+        export.menusChanged()
+        #expect(export.currentModel().commands.map(\.title) == ["One"])
+        export.menu(0, willBeShown: false)
+        export.menu(7, willBeShown: true)
+        #expect(filler.heard.last == "did File")
     }
 }
 

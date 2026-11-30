@@ -77,6 +77,18 @@ public enum MenuClient {
         try MenuWire.decodeResult(call(service, request("reopen")))
     }
 
+    static func menuRequest(_ index: Int, shown: Bool) -> Msg {
+        var m = request(shown ? "opening" : "closed")
+        m.set("menu", UInt64(max(index, 0)))
+        return m
+    }
+
+    /// Say that a menu is about to be shown, or has been put away.
+    public static func menu(_ service: String, index: Int, willBeShown shown: Bool)
+        throws(MenuWireError) -> CommandResult {
+        try MenuWire.decodeResult(call(service, menuRequest(index, shown: shown)))
+    }
+
     /// Ask to be told when `service`'s vocabulary changes. Returns the held
     /// connection: it becomes readable with a `changed` message each time,
     /// and with EOF when the application goes. The caller owns it.
@@ -198,6 +210,14 @@ extension MenuClient {
         return try begin(m, timeout: timeout,
                          connect: { () throws(MenuWireError) in try connect(service) },
                          decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    public static func beginMenu(_ service: String, index: Int, willBeShown shown: Bool,
+                                 timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        try begin(menuRequest(index, shown: shown), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
     }
 
     public static func beginSubscribe(_ service: String, timeout: Double = timeoutSeconds)
