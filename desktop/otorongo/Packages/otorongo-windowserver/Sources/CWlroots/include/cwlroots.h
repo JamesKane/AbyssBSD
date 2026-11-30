@@ -115,6 +115,9 @@ struct tw_listener *tw_listen(struct wl_signal *signal, tw_notify_fn fn, void *c
 
 /* Detach and free. Safe on NULL. MUST be called before the context it carries
  * is released, or the compositor delivers events into freed memory. */
+/* `fn(ctx, client)` when `client` goes, before its objects are destroyed.
+ * Freed like any listener, which the callback may do itself. */
+struct tw_listener *tw_listen_client_destroy(struct wl_client *client, tw_notify_fn fn, void *ctx);
 void tw_listener_free(struct tw_listener *l);
 
 /* The heads of an output configuration a client sent (P14.7b), into `out`, at

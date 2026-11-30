@@ -71,6 +71,11 @@ int tc_keys(struct tc_client *c);
 uint32_t tc_last_key(struct tc_client *c);
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w);
 int tc_buttons(struct tc_client *c);
+int tc_releases(struct tc_client *c);
+/* Start a drag of some text from `w`, with the last press's serial. */
+bool tc_start_drag(struct tc_window *w);
+/* Drags that ended with nothing taking them. */
+int tc_drags_cancelled(struct tc_client *c);
 bool tc_pointer_focus_is(struct tc_client *c, struct tc_window *w);
 double tc_pointer_x(struct tc_client *c);
 double tc_pointer_y(struct tc_client *c);
@@ -110,6 +115,11 @@ bool tc_shell_last_hidden(struct tc_client *c);
  * left 4, right 8; keyboard 0 none, 1 exclusive, 2 on demand). */
 struct tc_window *tc_layer_create(struct tc_client *c, uint32_t layer, uint32_t anchor, int32_t width, int32_t height,
                                   int32_t exclusive_zone, uint32_t keyboard, uint32_t argb);
+
+/* A menu from a layer surface, as the menu bar opens one: grabbed with the
+ * last press's serial, and free to slide sideways. */
+struct tc_window *tc_layer_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                        int32_t height, uint32_t argb);
 
 bool tc_lock(struct tc_client *c);
 /* A lock surface on the first output, drawn in `argb` once configured. */

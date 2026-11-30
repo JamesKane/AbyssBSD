@@ -24,6 +24,10 @@
 #include "viewporter-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "otorongo-menu-v1-client-protocol.h"
+/* The generated header names a request argument `namespace`. */
+#define namespace namespace_
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#undef namespace
 
 static const struct wl_interface *const wc_compositor_iface = &wl_compositor_interface;
 static const struct wl_interface *const wc_shm_iface = &wl_shm_interface;
@@ -31,6 +35,7 @@ static const struct wl_interface *const wc_seat_iface = &wl_seat_interface;
 static const struct wl_interface *const wc_output_iface = &wl_output_interface;
 static const struct wl_interface *const wc_data_device_manager_iface = &wl_data_device_manager_interface;
 static const struct wl_interface *const wc_xdg_wm_base_iface = &xdg_wm_base_interface;
+static const struct wl_interface *const wc_layer_shell_iface = &zwlr_layer_shell_v1_interface;
 static const struct wl_interface *const wc_xdg_activation_iface = &xdg_activation_v1_interface;
 static const struct wl_interface *const wc_decoration_manager_iface = &zxdg_decoration_manager_v1_interface;
 static const struct wl_interface *const wc_fractional_scale_manager_iface = &wp_fractional_scale_manager_v1_interface;

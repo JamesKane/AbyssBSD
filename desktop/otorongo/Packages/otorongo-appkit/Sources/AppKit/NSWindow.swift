@@ -19,6 +19,7 @@
 // nothing reads it back from the system.
 
 @_spi(Otorongo) internal import Appearance
+@_spi(Otorongo) import WaylandClient
 
 /// The window's delegate (default implementations natively; `@objc
 /// optional` under Objective-C interop).
@@ -86,6 +87,12 @@ open class NSWindow: NSResponder {
     open var isDocumentEdited = false
     open var acceptsMouseMovedEvents = false
     open var isReleasedWhenClosed = true
+
+    /// A window fixed to the screen's edges, as the menu bar and the Dock
+    /// are: set it, on a borderless window, before the window is first
+    /// ordered in. It needs the shell's privileged connection. Private to
+    /// the shell: AppKit's public API has no such thing.
+    @_spi(Otorongo) public var _layerPlacement: LayerPlacement?
 
     private var _contentView: NSView?
     private var backend: (any WindowBackend)?

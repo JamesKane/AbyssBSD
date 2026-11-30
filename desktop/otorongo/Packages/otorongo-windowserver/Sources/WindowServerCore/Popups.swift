@@ -27,6 +27,8 @@ package final class PopupSurface {
     package let surface: UnsafeMutablePointer<wlr_surface>
     package internal(set) var mapped = false
     var node: StageNode?
+    /// The layer surface whose menu this is, while it grabs.
+    weak var menuOf: LayerSurface?
     /// The nine pieces of its menu shadow, below the popup in the band.
     var shadowNodes: [StageNode] = []
     private unowned let compositor: Compositor
@@ -117,6 +119,18 @@ package final class PopupSurface {
         for _ in 0..<16 {
             guard let parent = p.popup.pointee.parent else { return nil }
             if let t = compositor.toplevels.first(where: { $0.surface == parent }) { return t }
+            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            p = up
+        }
+        return nil
+    }
+
+    /// The layer surface at the root of this popup's chain, if one is.
+    var rootLayer: LayerSurface? {
+        var p = self
+        for _ in 0..<16 {
+            guard let parent = p.popup.pointee.parent else { return nil }
+            if let l = compositor.layers.first(where: { $0.surface == parent }) { return l }
             guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
             p = up
         }

@@ -67,7 +67,9 @@ struct Capture {
 
 /// One WindowServer, one app, and the input devices, in a private runtime
 /// directory short enough for a Unix socket path.
-final class Session {
+/// `@unchecked Sendable`: a test may run two sessions at once, but each is
+/// only ever used by one thread.
+final class Session: @unchecked Sendable {
     let dir: String
     let socket: String
     private let server = Process()
@@ -88,7 +90,11 @@ final class Session {
 
     /// With `privileged`, the WindowServer also serves its privileged
     /// socket, which only this process (its parent) may connect to (P2.8).
-    init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:], privileged: Bool = false) throws {
+    /// With `shellApp`, the app is a shell process: its connection is one
+    /// this process made to the privileged socket, handed over as standard
+    /// input and named by `WAYLAND_SOCKET`, as loginwindow does it.
+    init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:], privileged: Bool = false,
+         shellApp: Bool = false) throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
         try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
@@ -118,6 +124,13 @@ final class Session {
         env["OTO_APPKIT_BACKEND"] = "wayland"
         env.merge(appEnvironment) { _, new in new }
         app.executableURL = URL(fileURLWithPath: appPath)
+        if shellApp {
+            guard let path = privilegedSocket else { throw SessionError("a shell app needs a privileged session") }
+            let fd = Self.connect(path)
+            guard fd >= 0 else { throw SessionError("the privileged socket refused this process") }
+            env["WAYLAND_SOCKET"] = "0"
+            app.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
         app.environment = env
         app.standardOutput = appOut
         app.standardError = FileHandle.nullDevice

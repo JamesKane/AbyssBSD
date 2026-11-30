@@ -39,6 +39,9 @@ final class Harness {
 
     deinit {
         for c in clients { tc_disconnect(c) }
+        // As the WindowServer ends: clients gone before the seat is, or a
+        // popup still grabbing is destroyed after it (wlroots crashes).
+        server.shutdown()
         unlink(dir + "/w"); unlink(dir + "/w.lock"); unlink(dir + "/p")
         rmdir(dir)
     }

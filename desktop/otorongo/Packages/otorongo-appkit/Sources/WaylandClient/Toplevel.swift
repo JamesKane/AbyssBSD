@@ -7,7 +7,7 @@
 import Foundation
 import CWaylandProtocols
 
-public final class Window: Surface {
+public final class Window: Surface, KeyboardOwner {
     private(set) var xdgSurface: OpaquePointer!
     private(set) var xdgToplevel: OpaquePointer!
     private var decoration: OpaquePointer?
@@ -257,7 +257,7 @@ public final class Window: Surface {
     /// logical coordinates. The caller owns it.
     public func openPopup(anchor: PopupAnchor, width: Int32, height: Int32, delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }
-        return Popup(parent: xdgSurface, display: display, anchor: anchor, scaling: scaling,
+        return Popup(parent: .xdg(xdgSurface), display: display, anchor: anchor, scaling: scaling,
                      width: width, height: height, delegate: delegate)
     }
 }

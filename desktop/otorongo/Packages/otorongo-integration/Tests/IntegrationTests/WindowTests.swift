@@ -105,19 +105,25 @@ import Foundation
     }
 
     /// The lights as they are with the pointer away (one session), and with
-    /// it at `at`, after `then` (another): a capture ends its session.
+    /// it at `at`, after `then` (another): a capture ends its session. The
+    /// two are independent, so they run at once; one after the other they
+    /// took nearly the whole second a test may take.
     private func lights(pointerAt at: (x: Int, y: Int), then: [String] = [])
         throws -> (away: Capture, there: Capture)? {
-        guard let a = try session() else { return nil }
-        _ = try #require(a.shownFrame(), "the app never showed its window: \(a.appLines)")
-        try a.pointer(["m \(ox + 200) \(oy + 120)"])
-        usleep(30_000)
-        let away = try a.capture()
-        guard let b = try session() else { return nil }
-        _ = try #require(b.shownFrame(), "the app never showed its window: \(b.appLines)")
-        try b.pointer(["m \(at.x) \(at.y)"] + then)
-        usleep(30_000)
-        return (away, try b.capture())
+        guard Binaries.missing == nil, let first = try session(), let second = try session() else { return nil }
+        let sessions = [first, second]
+        let moves = [["m \(ox + 200) \(oy + 120)"], ["m \(at.x) \(at.y)"] + then]
+        let looks = Looks()
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            looks.set(i, Result {
+                let s = sessions[i]
+                guard s.shownFrame() != nil else { throw SessionError("the app never showed its window: \(s.appLines)") }
+                try s.pointer(moves[i])
+                usleep(30_000)
+                return try s.capture()
+            })
+        }
+        return (try looks.get(0), try looks.get(1))
     }
 
     @Test func hoveringAnyLightShowsAllThreeSymbols() throws {
@@ -238,4 +244,12 @@ import Foundation
         _ = s.line("key y")
         #expect(s.appLines.filter { $0.hasPrefix("key ") } == ["key x", "key y"], "app said: \(s.appLines)")
     }
+}
+
+/// Two threads' results, one slot each.
+private final class Looks: @unchecked Sendable {
+    private let lock = NSLock()
+    private var results: [Int: Result<Capture, any Error>] = [:]
+    func set(_ i: Int, _ r: Result<Capture, any Error>) { lock.withLock { results[i] = r } }
+    func get(_ i: Int) throws -> Capture { try lock.withLock { try results[i]!.get() } }
 }

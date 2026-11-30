@@ -9,12 +9,14 @@ Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. Everything is committed on `main`. On the final S1 code, every
+done**. S1 and earlier are on `main`, which matched `origin/main` at
+`3f544c6` on 2026-11-29. Stage S2 is on the local branch `phase4/s2-menubar`.
+On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
 the FreeBSD `otorongo-ci` jail. The 25 reference scenes were last run in
-Phase 3; the goldens pass unchanged. No worktrees or forks are open. `main`
-is ahead of `origin/main`: ask before pushing.
+Phase 3; the goldens pass unchanged. No worktrees or forks are open. Ask before
+pushing.
 
 ## 2. Waiting on the owner
 
@@ -28,11 +30,17 @@ is ahead of `origin/main`: ask before pushing.
 
 ## 3. Next: Phase 4 stage S2, the menu bar
 
-[PHASE4](PHASE4.md) has the stages (§2), the decisions (§3), the inherited
-debt with the stage that pays each item (§4) and S1's results and open points
-(§10). **Write S2's numbered work items into it, as §10 does for S1, and
-commit them before any S2 code.** Start with the entry notes under "Open after
-S1". Check each new AppKit class's spelling against Apple's public documentation.
+**In progress on branch `phase4/s2-menubar`** (not merged until the stage
+exit): its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2 and S2.4
+are done, and the drag-and-release bug is fixed. **Next: S2.7 (Hide)**, which
+must land before the merge, because ⌘H now leaves the hidden app in front.
+Then S2.3 (done by the lead, in order, with no forks), S2.5, S2.6, S2.8 and
+S2.9. The shell protocol stays at version 1 in S2.
+
+[PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
+inherited debt with the stage that pays each item (§4) and S1's results and
+open points (§10). Check each new AppKit class's spelling against Apple's
+public documentation.
 
 ## 4. Open gaps (known, recorded)
 
@@ -85,6 +93,8 @@ binary carries an old theme and fails falsely.
   sources never fire while `RunLoop.current` turns; `Timer(timeInterval:
   repeats:block:)` fires at once; requests outside event handlers need a
   flush. `SOCK_STREAM` is an enum on glibc, an integer on FreeBSD.
+- **wlroots' seat:** `notify_enter` drops the held buttons on a focus
+  change. Keeping an implicit grab is the compositor's job.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
   jail, because two roundings of one point were equal on one libm only.
   Compare computed coordinates with a tolerance, or compute them once.

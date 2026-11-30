@@ -154,4 +154,15 @@ int oto_spawn_file_actions_closefrom(posix_spawn_file_actions_t *fa, int lowfd);
 /* TIOCSWINSZ; the kernel sends SIGWINCH to the foreground group. */
 int oto_pty_resize(int master, unsigned short rows, unsigned short cols);
 
+/* ---- sealed memory (oto_sealed.c) ---- */
+
+/* A new anonymous memory object that can be sealed, close-on-exec. The
+ * descriptor, or -1 with errno. */
+int oto_memory_create(const char *name);
+/* Seal it: no more writes, no change of size, and no change of seals.
+ * Fails while the object is mapped writable. 0, or -1 with errno. */
+int oto_memory_seal(int fd);
+/* 1 when `fd` is memory whose bytes and size can no longer change, else 0. */
+int oto_memory_is_sealed(int fd);
+
 #endif /* OTO_PLATFORM_H */

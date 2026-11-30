@@ -100,8 +100,10 @@
 
     <event name="focused">
       <description summary="the application in front changed">
-        `menu_address` is where its menus live, "" until the menu protocol
-        exists (Phase 3).
+        `menu_address` is where its menus live (otorongo-menu-v1), "" if
+        it has none. An application with menus stays in front when it has no
+        window on screen; its app id and menu address are then those it last
+        gave.
       </description>
       <arg name="app" type="uint"/>
       <arg name="app_id" type="string"/>
