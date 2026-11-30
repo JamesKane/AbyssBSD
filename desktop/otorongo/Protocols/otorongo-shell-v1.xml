@@ -98,25 +98,6 @@
       <arg name="app" type="uint"/>
     </request>
 
-    <request name="watch" since="2">
-      <description summary="have the listing pushed">
-        From now on the whole listing is sent unasked: at once, then after
-        every change to the applications or their windows (one opens, closes,
-        is retitled, minimised or restored; an application is hidden, shown,
-        joined or gone). Each is `application` events, each followed by its
-        `window` events, then `changed`. Changes that come together may be
-        sent as one.
-
-        Unlike an answer to `list`, it includes an application with no
-        window on screen that has menus (one that stays in front without
-        any): such an application has no `window` events. The shell's own
-        processes (those on the privileged socket) are left out.
-
-        The order is front to back as it was when sent. A change of order
-        alone isn't sent: `focused` tells of the front.
-      </description>
-    </request>
-
     <event name="focused">
       <description summary="the application in front changed">
         `menu_address` is where its menus live (otorongo-menu-v1), "" if
@@ -170,5 +151,24 @@
     <event name="changed" since="2">
       <description summary="the end of a pushed listing (see watch)"/>
     </event>
+
+    <request name="watch" since="2">
+      <description summary="have the listing pushed">
+        From now on the whole listing is sent unasked: at once, then after
+        every change to the applications or their windows (one opens, closes,
+        is retitled, minimised or restored; an application is hidden, shown,
+        joined or gone). Each is `application` events, each followed by its
+        `window` events, then `changed`. Changes that come together may be
+        sent as one.
+
+        Unlike an answer to `list`, it includes an application with no
+        window on screen that has menus (one that stays in front without
+        any): such an application has no `window` events. The shell's own
+        processes (those on the privileged socket) are left out.
+
+        The order is front to back as it was when sent. A change of order
+        alone isn't sent: `focused` tells of the front.
+      </description>
+    </request>
   </interface>
 </protocol>

@@ -120,11 +120,16 @@ struct otorongo_application_v1_interface {
 };
 
 #define OTORONGO_APPLICATION_V1_HIDDEN 0
+#define OTORONGO_APPLICATION_V1_ACTIVE 1
 
 /**
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_HIDDEN_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_ACTIVE_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_application_v1
@@ -149,6 +154,18 @@ static inline void
 otorongo_application_v1_send_hidden(struct wl_resource *resource_, uint32_t hidden)
 {
 	wl_resource_post_event(resource_, OTORONGO_APPLICATION_V1_HIDDEN, hidden);
+}
+
+/**
+ * @ingroup iface_otorongo_application_v1
+ * Sends an active event to the client owning the resource.
+ * @param resource_ The client's resource
+ * @param active 1 in front, 0 not
+ */
+static inline void
+otorongo_application_v1_send_active(struct wl_resource *resource_, uint32_t active)
+{
+	wl_resource_post_event(resource_, OTORONGO_APPLICATION_V1_ACTIVE, active);
 }
 
 #ifdef  __cplusplus

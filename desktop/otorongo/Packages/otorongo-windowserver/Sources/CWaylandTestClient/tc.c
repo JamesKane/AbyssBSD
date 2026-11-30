@@ -76,6 +76,7 @@ struct tc_client {
     struct otorongo_menu_manager_v1 *menus;
     int keyboard_enters;
     struct otorongo_application_v1 *application;
+    int application_active;
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
@@ -667,14 +668,21 @@ static void app_hidden(void *data, struct otorongo_application_v1 *a, uint32_t h
     c->application_hidden = (int)hidden;
     c->application_events++;
 }
-static const struct otorongo_application_v1_listener application_listener = { .hidden = app_hidden };
+static void app_active(void *data, struct otorongo_application_v1 *a, uint32_t active) {
+    (void)a;
+    ((struct tc_client *)data)->application_active = (int)active;
+}
+static const struct otorongo_application_v1_listener application_listener = {
+    .hidden = app_hidden,
+    .active = app_active,
+};
 
 bool tc_application_bind(struct tc_client *c) {
     if (c->application) return true;
     uint32_t name = tc_global_name(c, "otorongo_application_v1");
     if (!name) return false;
     c->application_hidden = -1;
-    c->application = wl_registry_bind(c->registry, name, &otorongo_application_v1_interface, 1);
+    c->application = wl_registry_bind(c->registry, name, &otorongo_application_v1_interface, 2);
     otorongo_application_v1_add_listener(c->application, &application_listener, c);
     return true;
 }
@@ -685,6 +693,7 @@ void tc_application_unhide(struct tc_client *c, bool activate) {
     if (c->application) otorongo_application_v1_unhide(c->application, activate);
 }
 int tc_application_hidden(struct tc_client *c) { return c->application ? c->application_hidden : -1; }
+int tc_application_active(struct tc_client *c) { return c->application ? c->application_active : -1; }
 int tc_application_events(struct tc_client *c) { return c->application_events; }
 
 /* MARK: - otorongo_menu_manager_v1 */

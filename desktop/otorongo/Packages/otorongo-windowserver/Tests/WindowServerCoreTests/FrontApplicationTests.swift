@@ -53,6 +53,21 @@ extension Wlroots {
         #expect(d.h.spin { d.told.app == d.backTop.app })
     }
 
+    /// Each application is told whether it is the one in front
+    /// (otorongo-application-v1 version 2), also with no window.
+    @Test func anApplicationHearsWhetherItIsInFront() throws {
+        let d = try Desk(menus: true)
+        #expect(tc_application_bind(d.back) && tc_application_bind(d.front))
+        #expect(d.h.spin { tc_application_active(d.front) == 1 && tc_application_active(d.back) == 0 })
+        tc_window_destroy(d.frontWindow)
+        d.h.spin(frames: 6)
+        #expect(tc_application_active(d.front) == 1, "no window, still in front")
+        d.h.compositor.activate(app: d.backTop.app)
+        #expect(d.h.spin { tc_application_active(d.front) == 0 && tc_application_active(d.back) == 1 })
+        d.h.compositor.setHidden(app: d.backTop.app, true)
+        #expect(d.h.spin { tc_application_active(d.back) == 0 })
+    }
+
     @Test func withoutMenusTheNextWindowComesForward() throws {
         let d = try Desk(menus: false)
         tc_window_destroy(d.frontWindow)

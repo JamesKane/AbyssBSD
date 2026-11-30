@@ -55,6 +55,7 @@ extension Compositor {
     /// left leaves the front.
     private func clientGone(_ client: OpaquePointer) {
         tw_listener_free(appClientListeners.removeValue(forKey: client))
+        toldActive.remove(client)
         guard let app = appNumbers.removeValue(forKey: client) else { return }
         forgetIfUnused(app: app)
         listingChanged()
@@ -239,8 +240,31 @@ extension Compositor {
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 .client(client, asksHidden: false, activate: activate)
         }
+        hooks.is_active = { ctx, client in
+            guard let ctx, let client else { return false }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            let active = c.isActive(client)
+            // What it is told now is what a change is measured from.
+            if active { c.toldActive.insert(client) } else { c.toldActive.remove(client) }
+            return active
+        }
         applicationRequests = withUnsafePointer(to: &hooks) { tw_applications_create(session.display, $0) }
         if applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
+    }
+
+    private func isActive(_ client: OpaquePointer) -> Bool {
+        let front = frontApplication
+        return front != 0 && appNumbers[client] == front
+    }
+
+    /// Tell each application whose being in front has changed.
+    private func tellActive() {
+        for client in appNumbers.keys {
+            let active = isActive(client)
+            guard active != toldActive.contains(client) else { continue }
+            if active { toldActive.insert(client) } else { toldActive.remove(client) }
+            tw_applications_send_active(applicationRequests, client, active)
+        }
     }
 
     private func isHidden(_ client: OpaquePointer) -> Bool {
@@ -386,6 +410,7 @@ extension Compositor {
         let app = frontApplication
         if let t = seat?.focused { updateForeign(t) }
         for t in toplevels where t.foreignHandle != nil && t !== seat?.focused { updateForeign(t) }
+        tellActive()
         let address = frontMenuAddress
         guard app != lastToldFront || address != lastToldAddress, let p = privileged else { return }
         lastToldFront = app

@@ -96,6 +96,8 @@ bool tc_application_bind(struct tc_client *c);
 void tc_application_hide(struct tc_client *c);
 void tc_application_unhide(struct tc_client *c, bool activate);
 int tc_application_hidden(struct tc_client *c);
+/* The last `active` event, 0 before any. */
+int tc_application_active(struct tc_client *c);
 int tc_application_events(struct tc_client *c);
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name);

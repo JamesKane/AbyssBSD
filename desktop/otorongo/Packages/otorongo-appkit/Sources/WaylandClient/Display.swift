@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 1, "otorongo_shell_v1": 2,
+        "otorongo_application_v1": 2, "otorongo_shell_v1": 2,
     ]
 
     let display: OpaquePointer
@@ -145,6 +145,11 @@ public final class Display {
     /// answers to `setApplicationHidden`, and what the menu bar or the Dock
     /// did.
     public var onApplicationHidden: ((Bool) -> Void)?
+    /// Whether this application is the one in front, as last said by
+    /// `otorongo_application_v1`; nil when the compositor doesn't say.
+    public private(set) var isApplicationActive: Bool?
+    /// Called with each change of `isApplicationActive`.
+    public var onApplicationActive: ((Bool) -> Void)?
     /// Where `otorongo_shell_v1` is, on the shell's privileged connection;
     /// bound only when asked for (`bindShell`).
     private var shellGlobal: (name: UInt32, version: UInt32)?
@@ -475,13 +480,19 @@ public final class Display {
         case "otorongo_shell_v1":
             shellGlobal = (name, cap(2))
         case "otorongo_application_v1":
-            guard let a = wcBind(registry, name, wc_application_iface, 1) else { return }
+            guard let a = wcBind(registry, name, wc_application_iface, cap(2)) else { return }
             application = a
             let l = listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
                 var al = otorongo_application_v1_listener()
                 al.hidden = { data, _, hidden in
                     guard let data else { return }
                     Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().onApplicationHidden?(hidden != 0)
+                }
+                al.active = { data, _, active in
+                    guard let data else { return }
+                    let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                    d.isApplicationActive = active != 0
+                    d.onApplicationActive?(active != 0)
                 }
                 return al
             }

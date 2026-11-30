@@ -48,6 +48,8 @@ static void application_bind(struct wl_client *client, void *data, uint32_t vers
     wl_resource_set_implementation(r, &application_impl, a, application_resource_destroyed);
     wl_list_insert(&a->resources, wl_resource_get_link(r));
     otorongo_application_v1_send_hidden(r, a->hooks.is_hidden(a->hooks.ctx, client));
+    if (version >= OTORONGO_APPLICATION_V1_ACTIVE_SINCE_VERSION)
+        otorongo_application_v1_send_active(r, a->hooks.is_active(a->hooks.ctx, client));
 }
 
 struct tw_applications *tw_applications_create(struct wl_display *display,
@@ -56,7 +58,7 @@ struct tw_applications *tw_applications_create(struct wl_display *display,
     if (!a) return NULL;
     wl_list_init(&a->resources);
     a->hooks = *hooks;
-    a->global = wl_global_create(display, &otorongo_application_v1_interface, 1, a, application_bind);
+    a->global = wl_global_create(display, &otorongo_application_v1_interface, 2, a, application_bind);
     if (!a->global) { free(a); return NULL; }
     return a;
 }
@@ -79,5 +81,15 @@ void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *cl
     struct wl_resource *r;
     wl_resource_for_each(r, &a->resources) {
         if (wl_resource_get_client(r) == client) otorongo_application_v1_send_hidden(r, hidden);
+    }
+}
+
+void tw_applications_send_active(struct tw_applications *a, struct wl_client *client, bool active) {
+    if (!a) return;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &a->resources) {
+        if (wl_resource_get_client(r) == client &&
+            wl_resource_get_version(r) >= OTORONGO_APPLICATION_V1_ACTIVE_SINCE_VERSION)
+            otorongo_application_v1_send_active(r, active);
     }
 }

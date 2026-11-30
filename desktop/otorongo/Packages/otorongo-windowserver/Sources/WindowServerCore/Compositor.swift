@@ -101,6 +101,8 @@ package final class Compositor {
     /// Layers whose last menu has gone, and the pending look at them.
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
+    /// The clients last told their application is in front.
+    var toldActive: Set<OpaquePointer> = []
     /// Activation requests turned down (a witness for the tests).
     package var activationsRefused = 0
     /// A pushed listing is due (Shell.swift).

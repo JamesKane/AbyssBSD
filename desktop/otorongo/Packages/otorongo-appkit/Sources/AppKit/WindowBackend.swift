@@ -30,10 +30,15 @@ public protocol WindowBackendProvider: AnyObject {
     /// The descriptors whose input AppKit should wake for, where it does its
     /// own waiting (`RunLoopWait.swift`).
     var _waitDescriptors: [Int32] { get }
+    /// Whether the system says when the app is active, through
+    /// `NSApplication._systemActivatedApplication`. Where it doesn't, AppKit
+    /// takes the app to be active while one of its windows is.
+    var _reportsApplicationActive: Bool { get }
 }
 
 extension WindowBackendProvider {
     public var _waitDescriptors: [Int32] { [] }
+    public var _reportsApplicationActive: Bool { false }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 

@@ -237,10 +237,13 @@ struct tw_application_hooks {
     bool (*is_hidden)(void *ctx, struct wl_client *client);
     void (*hide)(void *ctx, struct wl_client *client);
     void (*unhide)(void *ctx, struct wl_client *client, bool activate);
+    /* Whether `client`'s application is the one in front. */
+    bool (*is_active)(void *ctx, struct wl_client *client);
 };
 struct tw_applications *tw_applications_create(struct wl_display *display,
                                                const struct tw_application_hooks *hooks);
 void tw_applications_destroy(struct tw_applications *a);
+void tw_applications_send_active(struct tw_applications *a, struct wl_client *client, bool active);
 void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
 
 void tw_log_silence(void);

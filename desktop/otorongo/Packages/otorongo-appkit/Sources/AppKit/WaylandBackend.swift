@@ -46,11 +46,16 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         d.onApplicationHidden = { hidden in
             MainActor.assumeIsolated { NSApplication.shared._systemHidApplication(hidden) }
         }
+        d.onApplicationActive = { active in
+            MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
+        }
         serve()
     }
 
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
+
+    public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)

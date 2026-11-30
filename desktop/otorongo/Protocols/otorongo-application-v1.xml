@@ -34,7 +34,7 @@
     only take its own windows down.
   </description>
 
-  <interface name="otorongo_application_v1" version="1">
+  <interface name="otorongo_application_v1" version="2">
     <description summary="the application this connection belongs to">
       Binding the global gives the application the connection belongs to,
       which may have other connections too: each of them is told alike.
@@ -70,6 +70,14 @@
     <event name="hidden">
       <description summary="whether the application is hidden"/>
       <arg name="hidden" type="uint" summary="1 hidden, 0 not"/>
+    </event>
+
+    <event name="active" since="2">
+      <description summary="whether the application is the one in front">
+        Sent on binding and whenever it changes. The application in front
+        need not have a window on screen.
+      </description>
+      <arg name="active" type="uint" summary="1 in front, 0 not"/>
     </event>
   </interface>
 </protocol>

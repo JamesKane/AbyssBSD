@@ -97,6 +97,17 @@ struct otorongo_application_v1_listener {
 	void (*hidden)(void *data,
 		       struct otorongo_application_v1 *otorongo_application_v1,
 		       uint32_t hidden);
+	/**
+	 * whether the application is the one in front
+	 *
+	 * Sent on binding and whenever it changes. The application in
+	 * front need not have a window on screen.
+	 * @param active 1 in front, 0 not
+	 * @since 2
+	 */
+	void (*active)(void *data,
+		       struct otorongo_application_v1 *otorongo_application_v1,
+		       uint32_t active);
 };
 
 /**
@@ -118,6 +129,10 @@ otorongo_application_v1_add_listener(struct otorongo_application_v1 *otorongo_ap
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_HIDDEN_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_ACTIVE_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_application_v1

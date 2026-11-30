@@ -51,11 +51,12 @@ static const struct wl_message otorongo_application_v1_requests[] = {
 
 static const struct wl_message otorongo_application_v1_events[] = {
 	{ "hidden", "u", otorongo_application_v1_types + 0 },
+	{ "active", "2u", otorongo_application_v1_types + 0 },
 };
 
 WL_PRIVATE const struct wl_interface otorongo_application_v1_interface = {
-	"otorongo_application_v1", 1,
+	"otorongo_application_v1", 2,
 	3, otorongo_application_v1_requests,
-	1, otorongo_application_v1_events,
+	2, otorongo_application_v1_events,
 };
 

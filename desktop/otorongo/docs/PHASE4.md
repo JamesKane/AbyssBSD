@@ -835,12 +835,20 @@ pass (637 in the jail) and the smoke run in the jail.
   forward. A second start of a running GTK app can't raise it: `lsd` gives no
   token.
 - `orderFront` alone doesn't raise (Wayland can only activate).
+- **Being active:** `otorongo-application-v1` version 2 adds `active`, which a
+  front application with no window gets too. AppKit has `isActive`,
+  `activate()`, `activate(ignoringOtherApps:)` (which can't force it) and the
+  four will/did notifications and delegate methods. On another compositor the
+  app is active while one of its windows is. No `deactivate()`: nothing can
+  give the front away. Both hosts pass: 673 tests and the smoke run. In one
+  jail run `theLightsHoverAndPress` took 1.03 s, with the build host loaded;
+  three more runs took 0.24–0.27 s.
 - **`NSApplicationDelegate.main()` can't be written natively:** Swift creates
   an `NSObject` subclass from its type only through a `required` initializer,
   and requiring one would break Mac source. It would need the `@Responder`
   macro to write it. **Not done.**
-- **Left:** the application service without a main menu; the activation API
-  and the protocol's `active` and `activate`; Hide Others and Show All;
+- **Left:** the application service without a main menu; Hide Others and Show
+  All;
   MenuWire's image and about-to-open; the extras wire's additions; kept
   closed windows are held for ever.
 

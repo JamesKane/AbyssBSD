@@ -313,3 +313,55 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
     }
 }
 
+@MainActor @Suite(.serialized) struct ActivationTests {
+    @Test func theSystemsWordMakesTheAppActiveAndNotifiesInOrder() {
+        _ = freshApp()
+        let heard = ActivationEars()
+        NSApp.delegate = heard
+        defer { NSApp.delegate = nil; NSApp._systemActivatedApplication(false) }
+        NSApp._systemActivatedApplication(false)
+        heard.said = []
+        NSApp._systemActivatedApplication(true)
+        NSApp._systemActivatedApplication(true)
+        #expect(NSApp.isActive)
+        NSApp._systemActivatedApplication(false)
+        #expect(!NSApp.isActive)
+        #expect(heard.said == ["will become, false", "did become, true", "will resign, true", "did resign, false"])
+    }
+
+    /// With a system that doesn't say, a window's being active does; going
+    /// from one window of the app to another keeps it active.
+    @Test func otherwiseTheAppIsActiveWhileAWindowOfItIs() {
+        _ = freshApp()
+        defer { NSApp._systemActivatedApplication(false) }
+        let a = window(), b = window()
+        a.orderFront(nil); b.orderFront(nil)
+        a._backendActivated(true)
+        #expect(NSApp.isActive)
+        b._backendActivated(true)
+        a._backendActivated(false)
+        #expect(NSApp.isActive)
+        b._backendActivated(false)
+        #expect(!NSApp.isActive)
+    }
+
+    @Test func activateAsksForAWindowForward() throws {
+        let system = freshApp()
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        let backend = try #require(system.backends.last)
+        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
+        #expect(backend.activations == 2)
+    }
+}
+
+@MainActor private final class ActivationEars: NSObject, NSApplicationDelegate {
+    var said: [String] = []
+    private func hear(_ what: String) { said.append("\(what), \(NSApp.isActive)") }
+    func applicationWillBecomeActive(_ notification: Notification) { hear("will become") }
+    func applicationDidBecomeActive(_ notification: Notification) { hear("did become") }
+    func applicationWillResignActive(_ notification: Notification) { hear("will resign") }
+    func applicationDidResignActive(_ notification: Notification) { hear("did resign") }
+}
+

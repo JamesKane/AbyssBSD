@@ -22,6 +22,10 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationDidHide(_ notification: Notification)
     func applicationWillUnhide(_ notification: Notification)
     func applicationDidUnhide(_ notification: Notification)
+    func applicationWillBecomeActive(_ notification: Notification)
+    func applicationDidBecomeActive(_ notification: Notification)
+    func applicationWillResignActive(_ notification: Notification)
+    func applicationDidResignActive(_ notification: Notification)
 }
 
 extension NSApplicationDelegate {
@@ -34,6 +38,10 @@ extension NSApplicationDelegate {
     public func applicationDidHide(_ notification: Notification) {}
     public func applicationWillUnhide(_ notification: Notification) {}
     public func applicationDidUnhide(_ notification: Notification) {}
+    public func applicationWillBecomeActive(_ notification: Notification) {}
+    public func applicationDidBecomeActive(_ notification: Notification) {}
+    public func applicationWillResignActive(_ notification: Notification) {}
+    public func applicationDidResignActive(_ notification: Notification) {}
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -68,6 +76,10 @@ open class NSApplication: NSResponder {
     public static let didHideNotification = Notification.Name("NSApplicationDidHideNotification")
     public static let willUnhideNotification = Notification.Name("NSApplicationWillUnhideNotification")
     public static let didUnhideNotification = Notification.Name("NSApplicationDidUnhideNotification")
+    public static let willBecomeActiveNotification = Notification.Name("NSApplicationWillBecomeActiveNotification")
+    public static let didBecomeActiveNotification = Notification.Name("NSApplicationDidBecomeActiveNotification")
+    public static let willResignActiveNotification = Notification.Name("NSApplicationWillResignActiveNotification")
+    public static let didResignActiveNotification = Notification.Name("NSApplicationDidResignActiveNotification")
 
     private static var _shared: NSApplication?
 
@@ -226,6 +238,45 @@ open class NSApplication: NSResponder {
         NotificationCenter.default.post(n)
         isRunning = false
         _exit(0)
+    }
+
+    // MARK: Being active (10.0)
+
+    /// Whether this is the application in front. It need not have a window.
+    public private(set) var isActive = false
+
+    /// Ask to come to the front. As on the Mac since 14, asking doesn't
+    /// make it so: an application behind can't put itself in front of
+    /// another unless the person's input, or the one in front, lets it.
+    open func activate() {
+        let window = keyWindow ?? mainWindow ?? windows.first { $0.isVisible && $0.canBecomeKey }
+        window?._backend?.activate()
+    }
+
+    /// The older call. `ignoreOtherApps` can't be kept: the system decides.
+    open func activate(ignoringOtherApps ignoreOtherApps: Bool) {
+        activate()
+    }
+
+    /// The system says whether the app is in front.
+    @_spi(Otorongo) public func _systemActivatedApplication(_ active: Bool) {
+        guard active != isActive else { return }
+        post(active ? Self.willBecomeActiveNotification : Self.willResignActiveNotification) {
+            if active { $0.applicationWillBecomeActive($1) } else { $0.applicationWillResignActive($1) }
+        }
+        isActive = active
+        post(active ? Self.didBecomeActiveNotification : Self.didResignActiveNotification) {
+            if active { $0.applicationDidBecomeActive($1) } else { $0.applicationDidResignActive($1) }
+        }
+    }
+
+    /// Where the system doesn't say, a window of ours being the active one
+    /// does. `window` has just been activated or deactivated.
+    func _windowActivationChanged(_ window: NSWindow, _ active: Bool) {
+        guard !_backend._reportsApplicationActive else { return }
+        // Another of ours may have been activated first.
+        if !active, windows.contains(where: { $0 !== window && $0.isKeyWindow }) { return }
+        _systemActivatedApplication(active)
     }
 
     // MARK: Hiding (10.0)

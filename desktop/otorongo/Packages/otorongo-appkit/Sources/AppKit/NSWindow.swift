@@ -396,6 +396,7 @@ open class NSWindow: NSResponder {
     /// The system activated or deactivated the window.
     @_spi(Otorongo) public func _backendActivated(_ active: Bool) {
         if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKey() }
+        NSApplication.shared._windowActivationChanged(self, active)
     }
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
