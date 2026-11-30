@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 is next.**
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 in progress (§11).**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -350,14 +350,11 @@ and AppKit goldens pass unchanged.
 
 **Open after S1:**
 
-- **The large-reply payload** (S1.4 against SERVICES §3 and D10, for the
-  owner). The reader accepts only a regular file of the stated size, at most
-  4 MiB, and copies it. But a hostile app could pass a file on a filesystem it
-  controls whose reads never return: the call's deadline still answers, and the
-  worker thread stays stuck in `pread`, in what will be the menu bar. The
-  synchronous reader (`otomenu`) would hang. A sealed `memfd` that the reader
-  checks with `F_GET_SEALS` would rule this out; that both hosts support this
-  is not yet checked. The bar shouldn't rely on the file form.
+- **The large-reply payload** (S1.4 against SERVICES §3 and D10). The reader
+  accepts only a regular file of the stated size, at most 4 MiB, and copies
+  it. But a hostile app could pass a file on a filesystem it controls whose
+  reads never return, leaving a thread stuck in what will be the menu bar.
+  **The owner chose sealed shared memory** (2026-11-29): S2.1.
 - **S2 entry notes for the C6 hook:** `expectReply` takes an existing surface,
   but a menu is a popup made after the click, so S2 must arm it when the popup
   appears, with the click's time; only the main display's reply samples are
@@ -378,7 +375,72 @@ and AppKit goldens pass unchanged.
   against the one-second rule (`hoveringAnyLightShowsAllThreeSymbols`,
   `aPressedLightIsDarker`). Split them before S2 adds integration tests.
 
-## 11. Exit checklist
+## 11. Stage S2: the menu bar
+
+The owner started S2 on 2026-11-29, with S1's recommendation (sealed shared
+memory). The other choices marked **Proposed** below are the lead's and are
+reported at the stage boundary.
+
+| # | Item | Done when |
+|---|---|---|
+| S2.0 | **Test headroom.** Split `hoveringAnyLightShowsAllThreeSymbols` and `aPressedLightIsDarker` | Every test in the jail well under a second |
+| S2.1 | **Sealed payload.** A large menu reply is a sealed anonymous memory object. The reader requires the seals (`F_GET_SEALS`: no write, grow or shrink) and refuses anything else, with no fallback to a file. SERVICES §3 describes the result | The probe shows create, seal, pass and check on both hosts; tests refuse an unsealed object and a regular file |
+| S2.2 | **A thin slice** (lead): one AppKit window as a layer surface on the privileged connection, with one grabbed popup. It fixes the seam: a private layer-window SPI on `NSWindow`, and a menu anchor on a layer window | A test under our WindowServer on both hosts maps both and clicks in the popup |
+| S2.3 | **Client pieces** (two forks): an `otorongo-shell-v1` client in `WaylandClient`; bar menu tracking, offscreen | Unit tests; the live tests rerun by the lead after merging |
+| S2.4 | **WindowServer** (lead). Keyboard back after a bar menu (failing test first); a popup on a layer-surface root slides to the display edge; **front application with no window** (`otorongo-shell-v1` version 2, D6's front half) | Tests |
+| S2.5 | **SystemUIServer**: a new product of `otorongo-shell`, an AppKit app, both shell client and service | In a session, the front app's menus show, open and act |
+| S2.6 | **Extras**: clock and volume, out of process (P4.0d) | Both drawn by the bar from a helper's messages; a dead helper removes only its item |
+| S2.7 | **Hide.** Reproduce the split between `NSApp.hide` and the shell's hide first. If real, an app asks the server (⌘H is handled in the app, and `otorongo-shell-v1` is privileged) | A failing test, then the fix; or the item is struck |
+| S2.8 | **C6 gate** for menu open | `tools/dev bench` on both hosts fails when it is broken |
+| S2.9 | **References** | §8's records for the bar and an open menu |
+
+**How the bar works.**
+
+- *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar
+  mirrors each model into an `NSMenu` with `autoenablesItems` off, whose
+  items send their verb back. Marks and enablement are item properties the
+  tracker reads when it draws, so a late validation needs only a redraw; a
+  changed structure rebuilds the mirror. Titles are walked by a bar tracker
+  above `MenuTracker`: while a menu is open, hovering another title or ← / →
+  opens its neighbour.
+- *Opening.* A menu opens at once from what the bar already has. Validation is
+  sent as it opens and redraws the rows when it answers. Nothing in the bar
+  waits for an app: all calls are `MenuClient.begin…`. Tested against an app
+  that never answers, while the bar holds the keyboard.
+- *The reply hook.* The WindowServer arms `Stage.expectReply` **when a popup
+  whose root is a layer surface is created**, with the time of the press the
+  seat saw. At map is too late: the map commit is the reply. A test proves
+  the sample is the popup's first content.
+- *No front app, or no menu address.* **Proposed:** the system menu and the
+  application's name in bold, nothing else. With no application in front the
+  name is "Finder"; its menus arrive with it in S5.
+- *Apple menu.* **Proposed:** the system menu's mark is a placeholder until
+  the owner supplies one (P4.0e). **Log Out…** works, through a small titled
+  confirmation panel (AppKit can't draw Jaguar's borderless alert yet; a
+  recorded deviation). **About This Computer** shows the panel verified in
+  Phase 3. Everything else is disabled (D13).
+- *Extras.* **Proposed:** a private protocol in `OtoIPC` (image or title, and
+  a MenuWire menu). Public `NSStatusItem` waits until an app needs it. Volume
+  is fed by `mixer(3)`; Linux has none, so the item isn't drawn there, and
+  tests use a fake feed.
+- *C6.* **Proposed:** p99 within 2 frames from the press to the flip showing
+  the menu's first content (ADE's definition), **at 60 Hz**, the common
+  display rate, under C2's hostile load, with the measured time also
+  reported. The allocation bench runs once with the watch armed.
+
+**Also in S2** (from §4, §10): the `menubar` record is re-examined against
+`empty` and `full`, and if both disagree with our corners the part is fixed
+rather than cited; a watch on a dead `bootstrapd` connection must not spin.
+
+**Not in S2:** ⌘-Tab, Force Quit and pushed application events (S3); the
+in-window menu strip (S6).
+
+**S2 exit:** in a real session on both hosts, SystemUIServer shows the front
+app's menus in the bar, a menu opens and its command acts, the clock shows,
+and the C6 gate passes; the bar and an open menu pass their reference checks,
+and the Apple menu has its §5 record.
+
+## 12. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1,
 amended only if P4.0a (c) is chosen.
