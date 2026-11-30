@@ -85,7 +85,7 @@ public enum MenuExtraWire {
                              menu: menu, enablement: enablement)
     }
 
-    private static func pack(_ i: MenuExtraImage) throws(IPCError) -> [UInt8] {
+    static func pack(_ i: MenuExtraImage) throws(IPCError) -> [UInt8] {
         var m = Msg()
         m.set("width", UInt64(max(0, i.width)))
         m.set("height", UInt64(max(0, i.height)))
@@ -94,7 +94,7 @@ public enum MenuExtraWire {
         return try m.pack()
     }
 
-    private static func unpackImage(_ bytes: [UInt8]) throws(IPCError) -> MenuExtraImage {
+    static func unpackImage(_ bytes: [UInt8]) throws(IPCError) -> MenuExtraImage {
         let m = try Msg.unpack(bytes)
         guard let w = m.uint64("width"), let h = m.uint64("height"), let s = m.uint64("scale"),
               let pixels = m.bytes("pixels"), (1...UInt64(maxScale)).contains(s),

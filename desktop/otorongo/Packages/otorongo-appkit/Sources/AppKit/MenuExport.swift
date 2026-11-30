@@ -206,7 +206,7 @@ final class MenuExport: MenuProvider {
                 guard let v = assigned[ObjectIdentifier(i)] else { continue }
                 items[v] = i
                 out.append(.command(Command(v, i.title, key: Self.key(i), summary: i.title,
-                                            state: Self.mark(i.state))))
+                                            state: Self.mark(i.state), image: i.image.flatMap(Self.picture))))
             }
             return Menu(title, out)
         }
@@ -222,6 +222,31 @@ final class MenuExport: MenuProvider {
         let m = MenuBarModel(appName: name, menus: menus)
         model = m
         return m
+    }
+
+    /// An item's image as the bar draws it: fitted to a menu item's square,
+    /// at two pixels a point. (A submenu's own item sends none.)
+    static func picture(_ image: NSImage) -> MenuExtraImage? {
+        let size = image.size, most = CGFloat(MenuWire.maxImagePoints), scale = 2
+        guard size.width > 0, size.height > 0 else { return nil }
+        let fit = min(1, most / size.width, most / size.height)
+        let points = NSSize(width: size.width * fit, height: size.height * fit)
+        let width = max(1, Int((points.width * CGFloat(scale)).rounded()))
+        let height = max(1, Int((points.height * CGFloat(scale)).rounded()))
+        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue),
+              let data = c.data else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        image.draw(in: NSRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.current = previous
+        let pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
+                                               count: width * height * 4))
+        return MenuExtraImage(width: width, height: height, scale: scale, pixels: pixels)
     }
 
     static func mark(_ state: NSControlStateValue) -> Command.State {

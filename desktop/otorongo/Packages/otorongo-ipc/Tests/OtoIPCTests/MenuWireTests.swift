@@ -365,6 +365,18 @@ final class MenuWireTests: XCTestCase {
         #expect(app.said == ["0 true", "0 false"])
     }
 
+    @Test func anItemsImageTravelsWithItAndALargeOneIsRefused() throws {
+        func sent(_ side: Int, scale: Int) throws -> Command {
+            let image = MenuExtraImage(width: side, height: side, scale: scale,
+                                       pixels: [UInt8](repeating: 9, count: side * side * 4))
+            let command = Command("v", "T", summary: "", image: image)
+            return try MenuWire.decodeCommand(MenuWire.encode(command, enablement: nil))
+        }
+        #expect(try sent(32, scale: 2).image?.pixels.count == 32 * 32 * 4)
+        #expect(throws: IPCError.self) { try sent(33, scale: 2) }
+        #expect(throws: IPCError.self) { try sent(17, scale: 1) }
+    }
+
     /// An application with no menus still describes itself.
     @Test func anApplicationWithNoMenusDescribesItself() throws {
         let app = Quitter()

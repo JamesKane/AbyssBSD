@@ -874,8 +874,13 @@ pass (637 in the jail) and the smoke run in the jail.
   submenu shows, so opening a top menu asks every submenu to update too;
   submenus get no will-open or did-close from the bar. An open menu whose rows
   change is shown anew rather than closed. 703 tests pass on both hosts.
-- **Left:** MenuWire's item image; the extras wire's click, about-to-open and
-  length.
+- **Menu item images** (**Proposed**): `NSMenuItem.image`, sent over
+  MenuWire fitted to 16 points at two pixels a point (a larger one is
+  refused), and drawn by AppKit's menus and so the bar's, with room made only
+  in menus that have one. A submenu's own item sends none. No reference shows
+  a menu with pictures, so their placing is unverified. 707 tests pass on both
+  hosts.
+- **Left:** the extras wire's click, about-to-open and length.
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

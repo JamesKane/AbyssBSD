@@ -69,6 +69,8 @@ open class NSMenuItem: NSObject {
     open var title: String { didSet { if title != oldValue { changed() } } }
     open var action: Selector? { didSet { changed() } }
     open weak var target: AnyObject?
+    /// A picture before the title.
+    open var image: NSImage? { didSet { if image !== oldValue { menu?._itemChanged() } } }
     /// The key: a character, uppercase meaning Shift as Cocoa reads it.
     open var keyEquivalent: String { didSet { changed() } }
     /// The modifiers besides the key; ⌘ by default.
