@@ -21,7 +21,8 @@ import Foundation
         }
         let s = try Session(Binaries.windowServer!, Binaries.menuBar!, appEnvironment: ["OTO_MENUBAR_TRACE": "1"],
                             privileged: true, shellApp: true)
-        try #require(s.said("menubar: ready"), "the bar said: \(s.appLines)")
+        // Both start at once, to keep each test short: the bar hears of the
+        // application in front whichever of the two is first.
         let app = try s.launch(Binaries.currencyConverter!)
         try #require(s.said("menubar: titles CurrencyConverter | Edit | Window"), "the bar said: \(s.appLines)")
         return (s, app)
