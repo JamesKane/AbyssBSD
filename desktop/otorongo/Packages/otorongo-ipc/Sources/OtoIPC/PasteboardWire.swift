@@ -41,7 +41,8 @@ public enum PasteboardWire {
         var seen = Set(table.filter { types.contains($0.type) }.flatMap(\.mimes)).union(notTypes)
         // A spelling of a known type that wasn't wanted is not a type either.
         seen.formUnion(table.flatMap(\.mimes))
-        types += mimes.filter { seen.insert($0).inserted }
+        // Otorongo's mark on its own offers is no type.
+        types += mimes.filter { !$0.hasPrefix("application/x-otorongo-source;") && seen.insert($0).inserted }
         return types
     }
 

@@ -10,6 +10,7 @@ struct PasteboardWireTests {
         #expect(PasteboardWire.types(offering: ["TIMESTAMP", "TARGETS", "SAVE_TARGETS", "text/html", "UTF8_STRING",
                                                 "text/plain", "com.example.thing", "com.example.thing"])
             == [PasteboardWire.string, "public.html", "com.example.thing"])
+        #expect(PasteboardWire.types(offering: ["application/x-otorongo-source;1.2", "image/png"]) == ["public.png"])
         #expect(PasteboardWire.types(offering: ["text/uri-list"]) == [PasteboardWire.fileURL, PasteboardWire.url])
         #expect(PasteboardWire.mime(for: PasteboardWire.string, among: ["text/plain", "UTF8_STRING"]) == "UTF8_STRING")
         #expect(PasteboardWire.mime(for: "public.png", among: ["text/plain"]) == nil)

@@ -15,6 +15,7 @@
 
 import Foundation
 import CWaylandProtocols
+@_spi(Otorongo) import OtoPlatform
 
 public final class Clipboard {
     private let manager: OpaquePointer
@@ -27,6 +28,11 @@ public final class Clipboard {
     private var dragOffer: OpaquePointer?
     private var ownedSource: OpaquePointer?
     private var provide: ((String) -> [UInt8]?)?
+    /// A name every offer of ours carries beside its types, so that a
+    /// selection is known for ours by what it says, not by our having made a
+    /// source: the server may refuse one without a word.
+    private let mark = "\(Clipboard.markPrefix)\(getpid()).\(UInt64.random(in: .min ... .max))"
+    public static let markPrefix = "application/x-otorongo-source;"
 
     /// Whether the selection is the one this client set.
     public private(set) var ownsSelection = false
@@ -102,8 +108,9 @@ public final class Clipboard {
     private func adoptSelection(_ offer: OpaquePointer?) {
         if let old = currentOffer, old != offer { wl_data_offer_destroy(old) }
         currentOffer = offer
-        selectionTypes = offer == nil ? [] : pendingTypes
-        ownsSelection = ownedSource != nil
+        let types = offer == nil ? [] : pendingTypes
+        ownsSelection = ownedSource != nil && types.contains(mark)
+        selectionTypes = types.filter { !$0.hasPrefix(Self.markPrefix) }
         onChange?()
     }
 
@@ -114,6 +121,9 @@ public final class Clipboard {
     /// it takes from one: another application may be stalled or hostile.
     public static let readTimeout = 1.0
     static let readTimeoutMs = Int32(readTimeout * 1000)
+    /// And how long one takes at most, so that a peer that sends a byte at a
+    /// time can't hold the reader.
+    static let readLimitMs = 5000
     static let writeTimeoutMs: Int32 = 10_000
     static let maxBytes = 16 << 20
 
@@ -122,12 +132,13 @@ public final class Clipboard {
     /// client owns, which it would have to answer while waiting.
     public func receive(_ mime: String) -> Int32? {
         guard !ownsSelection, let offer = currentOffer else { return nil }
-        var fds: [Int32] = [0, 0]
-        guard pipe(&fds) == 0 else { return nil }
-        mime.withCString { wl_data_offer_receive(offer, $0, fds[1]) }
+        // Close-on-exec: something started meanwhile with the write end would
+        // keep the read from ending.
+        guard let ends = try? Platform.closeOnExecPipe() else { return nil }
+        mime.withCString { wl_data_offer_receive(offer, $0, ends.write) }
         display.flush()
-        close(fds[1])
-        return fds[0]
+        close(ends.write)
+        return ends.read
     }
 
     /// All that comes from a descriptor `receive` gave: nil when it doesn't
@@ -138,14 +149,15 @@ public final class Clipboard {
 
     /// All of `fd` up to its end: nil if more than `limit` bytes come, or if
     /// nothing does for `timeoutMs`.
-    static func readToEnd(_ fd: Int32, timeoutMs: Int32, limit: Int) -> [UInt8]? {
+    static func readToEnd(_ fd: Int32, timeoutMs: Int32, limit: Int, withinMs: Int = readLimitMs) -> [UInt8]? {
+        let end = ContinuousClock.now + .milliseconds(withinMs)
         var out: [UInt8] = []
         var buf = [UInt8](repeating: 0, count: 4096)
         while true {
             var wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&wait, 1, timeoutMs)
             if ready < 0, errno == EINTR { continue }
-            if ready <= 0 { return nil }
+            if ready <= 0 || ContinuousClock.now >= end { return nil }
             let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             if n < 0, errno == EINTR || errno == EAGAIN { continue }
             if n < 0 { return nil }
@@ -211,8 +223,16 @@ public final class Clipboard {
                 wl_data_source_destroy(source)
                 c.ownedSource = nil
                 c.provide = nil
-                c.ownsSelection = false
-                c.onChange?()
+                if c.ownsSelection {
+                    // What we know of is that source's own offer, now dead.
+                    // The selection that took its place comes after this, if
+                    // we are to hear of it now.
+                    if let o = c.currentOffer { wl_data_offer_destroy(o) }
+                    c.currentOffer = nil
+                    c.selectionTypes = []
+                    c.ownsSelection = false
+                    c.onChange?()
+                }
             }
             sl.target = { _, _, _ in }
             sl.dnd_drop_performed = { _, _ in }
@@ -220,7 +240,7 @@ public final class Clipboard {
             sl.action = { _, _, _ in }
             return sl
         }, Unmanaged.passUnretained(self).toOpaque())
-        for t in mimes { t.withCString { wl_data_source_offer(source, $0) } }
+        for t in mimes + [mark] { t.withCString { wl_data_source_offer(source, $0) } }
         wl_data_device_set_selection(device, source, display.lastInputSerial)
         display.flush()
         return true

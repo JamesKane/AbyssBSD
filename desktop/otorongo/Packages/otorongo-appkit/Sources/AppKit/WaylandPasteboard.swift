@@ -4,22 +4,27 @@
 // keeps it (S4.2). So what a program copied goes when it quits, and a copy
 // the server refused (no recent input to quote) is still believed here.
 //
-// The connection belongs to the main thread. A pasteboard used elsewhere
-// hands the main thread what has to be said to the server: a write doesn't
-// wait for it, and a read waits no longer than for the data itself.
+// The connection belongs to the thread that serves it: the one that runs
+// main-actor code, which is not always the process's main thread, nor is the
+// main queue always served there (WaylandBackend.swift). A pasteboard used on
+// another hands that thread's run loop what has to be said to the server: a
+// write doesn't wait for it, and a read waits no longer than for the data
+// itself.
 
 import Foundation
 @_spi(Otorongo) internal import OtoIPC
 import WaylandClient
 
 final class WaylandPasteboard: PasteboardSystem, @unchecked Sendable {
-    /// Touched on the main thread only.
+    /// Touched on the serving thread only.
     private weak var display: Display?
     private let pasteboard: NSPasteboard
+    private let home: ServingThread
 
     @MainActor init(_ display: Display, _ clipboard: Clipboard, of pasteboard: NSPasteboard) {
         self.display = display
         self.pasteboard = pasteboard
+        home = ServingThread()
         clipboard.onChange = { [weak self, weak clipboard] in
             guard let self, let clipboard, !clipboard.ownsSelection else { return }
             self.pasteboard._systemChanged(types: PasteboardWire.types(offering: clipboard.offeredTypes))
@@ -27,7 +32,7 @@ final class WaylandPasteboard: PasteboardSystem, @unchecked Sendable {
     }
 
     func publish(types: [String], data: @escaping @Sendable (String) -> Data?) {
-        Self.onMain { [self] in
+        home.perform { [self] in
             guard let clipboard = display?.clipboard else { return }
             guard !types.isEmpty else { return clipboard.relinquish() }
             var byName: [String: String] = [:]
@@ -43,8 +48,8 @@ final class WaylandPasteboard: PasteboardSystem, @unchecked Sendable {
     }
 
     func read(type: String) -> Data? {
-        // The pipe is made on the main thread; its data is awaited here.
-        let descriptor = MainThread.ask(within: Clipboard.readTimeout, abandon: { (fd: Int32) in close(fd) }) {
+        // The pipe is made on the serving thread; its data is awaited here.
+        let descriptor = home.ask(within: Clipboard.readTimeout, abandon: { (fd: Int32) in close(fd) }) {
             [self] () -> Int32? in
             guard let clipboard = display?.clipboard,
                   let name = PasteboardWire.mime(for: type, among: clipboard.offeredTypes) else { return nil }
@@ -54,18 +59,32 @@ final class WaylandPasteboard: PasteboardSystem, @unchecked Sendable {
         defer { close(descriptor) }
         return Clipboard.readToEnd(descriptor).map { Data($0) }
     }
-
-    private static func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated(body)
-        } else {
-            DispatchQueue.main.async { MainActor.assumeIsolated(body) }
-        }
-    }
 }
 
-/// A question for the main thread, from any thread.
-enum MainThread {
+/// The thread and run loop that run main-actor code, for others to reach: made
+/// there, as the backend is.
+struct ServingThread: @unchecked Sendable {
+    private let thread: Thread
+    private let loop: RunLoop
+
+    @MainActor init() {
+        thread = Thread.current
+        loop = RunLoop.current
+    }
+
+    var isCurrent: Bool { Thread.current === thread }
+
+    /// At once when already there; else at that loop's next turn, by a timer
+    /// (as `_onNextLoopTurn`: it wakes the loop, and needs no main queue).
+    func perform(_ body: @escaping @MainActor @Sendable () -> Void) {
+        if isCurrent { return MainActor.assumeIsolated(body) }
+        post { MainActor.assumeIsolated(body) }
+    }
+
+    private func post(_ body: @escaping @Sendable () -> Void) {
+        loop.add(Timer(timeInterval: 0, repeats: false) { _ in body() }, forMode: .common)
+    }
+
     private final class Answer<Value>: @unchecked Sendable {
         // Under `lock`.
         let lock = NSLock()
@@ -74,24 +93,15 @@ enum MainThread {
         let come = DispatchSemaphore(value: 0)
     }
 
-    /// What `body` says, run on the main thread: nil if it doesn't get to run
-    /// within `limit` seconds (the main thread may be waiting for the
-    /// caller). An answer that comes too late goes to `abandon`.
-    static func ask<Value: Sendable>(within limit: Double, abandon: @escaping @Sendable (Value) -> Void,
-                                     _ body: @escaping @MainActor @Sendable () -> Value?) -> Value? {
-        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
-        return wait(within: limit, abandon: abandon, post: { DispatchQueue.main.async(execute: $0) }) {
-            MainActor.assumeIsolated(body)
-        }
-    }
-
-    /// `ask`, with the way to the other thread given (tests).
-    static func wait<Value: Sendable>(within limit: Double, abandon: @escaping @Sendable (Value) -> Void,
-                                      post: (@escaping @Sendable () -> Void) -> Void,
-                                      _ body: @escaping @Sendable () -> Value?) -> Value? {
+    /// What `body` says, run on that thread: nil if it doesn't get to run
+    /// within `limit` seconds (that thread may be waiting for the caller). An
+    /// answer that comes too late goes to `abandon`.
+    func ask<Value: Sendable>(within limit: Double, abandon: @escaping @Sendable (Value) -> Void,
+                              _ body: @escaping @MainActor @Sendable () -> Value?) -> Value? {
+        if isCurrent { return MainActor.assumeIsolated(body) }
         let answer = Answer<Value>()
         post {
-            let value = body()
+            let value = MainActor.assumeIsolated(body)
             answer.lock.lock()
             let late = answer.givenUp
             if !late { answer.value = value }

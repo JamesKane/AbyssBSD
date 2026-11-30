@@ -70,6 +70,11 @@ private final class Board: @unchecked Sendable {
     }
 }
 
+extension NSPasteboardReadingOptions {
+    /// As data: the option that is none of the others.
+    public static var asData: NSPasteboardReadingOptions { [] }
+}
+
 // MARK: - Protocols
 
 /// An object that can be put on a pasteboard.
@@ -201,12 +206,12 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     @discardableResult
     public func addTypes(_ newTypes: [PasteboardType], owner newOwner: Any?) -> Int {
         let owner = newOwner as AnyObject?
-        let count: Int = locked {
-            guard board.foreign == nil else { return 0 }
+        let (count, replaced): (Int, [NSPasteboardItem.Entry?]) = locked {
+            guard board.foreign == nil else { return (0, []) }
             let item = firstItem()
-            for type in newTypes { item.set(type, .promised(owner)) }
-            return board.changeCount
+            return (board.changeCount, newTypes.map { item.set($0, .promised(owner)) })
         }
+        withExtendedLifetime(replaced) {}
         if count != 0 { publish() }
         return count
     }
@@ -216,12 +221,12 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     @discardableResult
     public func setData(_ data: Data?, forType type: PasteboardType) -> Bool {
         guard let data else { return false }
-        let outcome: (set: Bool, isNew: Bool) = locked {
-            guard board.foreign == nil else { return (false, false) }
+        let (taken, old): (Bool, NSPasteboardItem.Entry?) = locked {
+            guard board.foreign == nil else { return (false, nil) }
             return (true, firstItem().set(type, .data(data)))
         }
-        if outcome.isNew { publish() }
-        return outcome.set
+        if taken, old == nil { publish() }
+        return taken
     }
 
     @discardableResult
@@ -373,7 +378,8 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
 
     /// An object for each item that one of the classes can be made from, the
     /// first such class's.
-    public func readObjects(forClasses classArray: [AnyClass], options: [ReadingOptionKey: Any]?) -> [Any]? {
+    public func readObjects(forClasses classArray: [AnyClass],
+                            options: [ReadingOptionKey: Any]? = nil) -> [Any]? {
         (pasteboardItems ?? []).compactMap { item in
             for wanted in classArray {
                 if let object = object(wanted, from: item, options: options) { return object }
@@ -443,13 +449,20 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     /// Give this pasteboard a way beyond the process (nil takes it away).
     @_spi(Otorongo)
     public func _attach(_ system: (any PasteboardSystem)?) {
-        locked { board.system = system }
+        let old: (any PasteboardSystem)? = locked {
+            defer { board.system = system }
+            return board.system
+        }
+        withExtendedLifetime(old) {}
     }
 
-    /// Another program's selection now offers `types`.
+    /// Another program's selection now offers `types`. None is nobody's: if
+    /// another program held the pasteboard it is empty now, and otherwise
+    /// nothing here changes (the server says so of our own clearing, too).
     @_spi(Otorongo)
     public func _systemChanged(types: [String]) {
-        _ = replace(owner: nil, items: [], foreign: types)
+        if types.isEmpty, locked({ board.foreign == nil }) { return }
+        _ = replace(owner: nil, items: [], foreign: types.isEmpty ? nil : types)
     }
 
     private func publish() {
@@ -513,7 +526,7 @@ public final class NSPasteboardItem: NSObject, NSPasteboardWriting, NSPasteboard
     public init?(pasteboardPropertyList propertyList: Any, ofType type: NSPasteboard.PasteboardType) {
         guard let data = NSPasteboard.data(ofPropertyList: propertyList) else { return nil }
         super.init()
-        set(type, .data(data))
+        _ = set(type, .data(data))
     }
 
     public static func readableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] { [] }
@@ -534,21 +547,22 @@ public final class NSPasteboardItem: NSObject, NSPasteboardWriting, NSPasteboard
         }
     }
 
-    /// Under the lock. True when the type is new to the item.
-    @discardableResult
-    fileprivate func set(_ type: NSPasteboard.PasteboardType, _ entry: Entry) -> Bool {
-        let isNew = entries.updateValue(entry, forKey: type) == nil
-        if isNew { order.append(type) }
-        return isNew
+    /// Under the lock. What was there for the type, which the caller lets go
+    /// only once unlocked: it may hold the last reference to a provider, whose
+    /// end may use a pasteboard.
+    fileprivate func set(_ type: NSPasteboard.PasteboardType, _ entry: Entry) -> Entry? {
+        let old = entries.updateValue(entry, forKey: type)
+        if old == nil { order.append(type) }
+        return old
     }
 
     fileprivate func promise(_ type: NSPasteboard.PasteboardType, from: AnyObject?) {
-        locked { _ = set(type, .promised(from)) }
+        _ = locked { set(type, .promised(from)) }
     }
 
     @discardableResult
     public func setData(_ data: Data, forType type: NSPasteboard.PasteboardType) -> Bool {
-        locked { _ = set(type, .data(data)) }
+        _ = locked { set(type, .data(data)) }
         return true
     }
 

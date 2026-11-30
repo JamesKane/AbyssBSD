@@ -62,7 +62,8 @@ extension NSApplication {
         // came, over a second later, while this loop found the descriptor
         // readable every time round (a paste from this app gave GTK nothing).
         if ready > 0 { _readWindowInput() }
-        // Readable twice running: reading didn't take it.
+        // Readable twice running, input coming fast or not taken: don't turn
+        // faster than this.
         if ready > 0 {
             if _lastWaitWasReady { usleep(200) }
             _lastWaitWasReady = true

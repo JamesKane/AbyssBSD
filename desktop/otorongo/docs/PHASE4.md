@@ -1104,8 +1104,9 @@ both hosts.
   in the runs. A paste blocks the app while the owner sends.
 - **Left to S4.1:** `NSPasteboard`; text is all there is.
 
-**S4.1, built (2026-11-30)** on `phase4/s4-pasteboard`; its public API is not
-yet reviewed.
+**S4.1, built (2026-11-30)** on `phase4/s4-pasteboard`, and reviewed by Fable
+before its merge ([reviews/2026-11-30-pasteboard.md](reviews/2026-11-30-pasteboard.md):
+four must-fix findings, fixed; its table and limits).
 
 - **`NSPasteboard`**, `NSPasteboardItem` and the writing, reading, item
   provider and type owner protocols, bound to no actor. A name's handles share
@@ -1129,7 +1130,8 @@ yet reviewed.
 - **Left to S4.2:** what an app copied goes when it quits; named pasteboards
   stay in the process; `changeCount` is each process's own, and also rises
   when the compositor sends the same selection again (on regaining the
-  keyboard); a refused copy is still believed.
+  keyboard). A copy the server refuses is believed by the app until another
+  selection is heard of.
 - **A FreeBSD fault found by the smoke run**, which failed every time with
   this change and passed three times without it: with a paste request waiting
   on the connection, `WaylandBackendProvider`'s read source didn't fire until
@@ -1138,7 +1140,8 @@ yet reviewed.
   window system's input itself. Why the source didn't fire is not known, nor
   why this change brought it out. With the fix the run passed three times in a
   row. A test covers the wait's part.
-- Checks: 741 tests on both hosts and the smoke runs, text copied both ways
+- Checks, after the review's fixes: 745 tests on both hosts and the smoke runs
+  (three in a row in the jail), text copied both ways
   with `geany` in the jail. URL and other types between programs are tested
   against a stand-in, not a GTK app.
 

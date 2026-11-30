@@ -197,19 +197,75 @@ struct PasteboardTests {
         #expect(read == "provided")
     }
 
-    /// A read from another thread gives up on a main thread that doesn't
-    /// come, and what comes late is let go.
-    @Test func aQuestionForTheMainThreadGivesUp() {
-        let queue = DispatchQueue(label: "test.main")
-        let post = { (body: @escaping @Sendable () -> Void) in queue.async(execute: body) }
-        nonisolated(unsafe) var abandoned: [Int] = []
-        let answered: Int? = MainThread.wait(within: 0.5, abandon: { abandoned.append($0) }, post: post) { 7 }
-        #expect(answered == 7)
-        let blocked = DispatchSemaphore(value: 0)
-        queue.async { blocked.wait() }
-        let late: Int? = MainThread.wait(within: 0.02, abandon: { abandoned.append($0) }, post: post) { 8 }
-        blocked.signal()
-        queue.sync {}
-        #expect(late == nil && abandoned == [8])
+    /// What the backend asks of its thread from another gets there by that
+    /// thread's run loop (under a test runner, as under an async main, the
+    /// main queue is no way there), and gives up when it doesn't run.
+    @MainActor @Test func reachesTheServingThreadByItsRunLoop() {
+        let home = ServingThread()
+        final class Seen: @unchecked Sendable {
+            var performed = false, abandoned: [Int] = []
+            var answer: Int?, late: Int? = 0
+            let asked = DispatchSemaphore(value: 0), gaveUp = DispatchSemaphore(value: 0)
+        }
+        let seen = Seen()
+        Thread.detachNewThread {
+            home.perform { seen.performed = home.isCurrent }
+            seen.answer = home.ask(within: 0.5, abandon: { seen.abandoned.append($0) }) { 7 }
+            seen.asked.signal()
+        }
+        let end = Date().addingTimeInterval(0.5)
+        while seen.asked.wait(timeout: .now()) != .success, Date() < end {
+            NSApplication.shared._turnLoop(before: Date().addingTimeInterval(0.005))
+        }
+        #expect(seen.performed && seen.answer == 7)
+        // This thread runs nothing while the other asks.
+        Thread.detachNewThread {
+            seen.late = home.ask(within: 0.02, abandon: { seen.abandoned.append($0) }) { 8 }
+            seen.gaveUp.signal()
+        }
+        #expect(seen.gaveUp.wait(timeout: .now() + 0.5) == .success)
+        #expect(seen.late == nil)
+        let later = Date().addingTimeInterval(0.5)
+        while seen.abandoned.isEmpty, Date() < later {
+            NSApplication.shared._turnLoop(before: Date().addingTimeInterval(0.005))
+        }
+        #expect(seen.abandoned == [8])
+    }
+
+    /// A selection with nothing on it is nobody's: it doesn't take what was
+    /// cleared to be written, and empties what another program left.
+    @Test func anEmptySelectionIsNobodys() {
+        let pasteboard = board(), system = System()
+        pasteboard._attach(system)
+        let count = pasteboard.clearContents()
+        pasteboard._systemChanged(types: [])
+        #expect(pasteboard.changeCount == count && pasteboard.setString("mine", forType: .string))
+        pasteboard._systemChanged(types: ["public.utf8-plain-text"])
+        pasteboard._systemChanged(types: [])
+        #expect(pasteboard.changeCount == count + 2 && pasteboard.types == [])
+        #expect(pasteboard.setString("again", forType: .string))
+    }
+
+    @Test func readingOptionsAndDefaultsAreApples() {
+        let pasteboard = board()
+        pasteboard.clearContents()
+        pasteboard.writeObjects(["a" as NSString])
+        #expect(pasteboard.readObjects(forClasses: [NSString.self]) as? [String] == ["a"])
+        #expect(NSPasteboard.ReadingOptions.asData == [])
+    }
+
+    /// What a provider's end does with a pasteboard it does unlocked.
+    @Test func lettingAProviderGoHoldsNoLock() {
+        final class Leaving: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+            let other: NSPasteboard
+            init(_ other: NSPasteboard) { self.other = other }
+            deinit { other.setString("gone", forType: .string) }
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                            provideDataForType type: NSPasteboard.PasteboardType) {}
+        }
+        let other = board("the other"), item = NSPasteboardItem()
+        item.setDataProvider(Leaving(other), forTypes: [.string])
+        item.setString("replaced", forType: .string)
+        #expect(other.string(forType: .string) == "gone")
     }
 }

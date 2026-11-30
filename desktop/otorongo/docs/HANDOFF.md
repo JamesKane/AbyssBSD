@@ -41,7 +41,8 @@ to where, is at the end of PHASE4 §12's S3 notes. Branches, both now behind
 `main` (merge it in first):
 `phase4/s5-views` has scrolling and the table and outline views (S5.1–S5.3);
 `phase4/s6-dbus` has the D-Bus codec (S6.1). S4.0 is
-measured (text copies both ways with `geany`). Next: S4 and the rest of S5. Open Cocoa findings: reviews/ (three).
+measured (text copies both ways with `geany`) and S4.1 (`NSPasteboard`) is on
+`main`. Next: S4.2 (`pbs`), the rest of S4, then of S5. Open Cocoa findings: reviews/ (four).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
