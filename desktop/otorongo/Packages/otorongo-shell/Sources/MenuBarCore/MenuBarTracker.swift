@@ -33,6 +33,11 @@ package final class MenuBarTracker {
 
     /// A menu has opened: time to ask what in it can be chosen.
     package var onOpen: ((NSMenu) -> Void)?
+    /// The menu that `onOpen` was told of has been put away.
+    package var onClose: ((NSMenu) -> Void)?
+    /// The menu `onOpen` was last told of; it stands for the one open now
+    /// even after that one's rows have changed.
+    private var announced: NSMenu?
     /// The person chose an item; the menus have closed.
     package var onChoose: ((NSMenuItem) -> Void)?
     /// `openIndex` changed.
@@ -44,10 +49,17 @@ package final class MenuBarTracker {
     /// still one of them, and closes if not: another application came to the
     /// front, or its rows changed.
     package func setTitles(_ new: [Title]) {
+        let was = titles
         titles = new
         guard let openMenu else { return }
         if let i = titles.firstIndex(where: { $0.menu === openMenu }) {
             if openIndex != i { openIndex = i; onOpenChange?() }
+        } else if let openIndex, openIndex < was.count, openIndex < titles.count,
+                  !openMenu.title.isEmpty, titles[openIndex].menu.title == openMenu.title,
+                  !titles[openIndex].menu.items.isEmpty {
+            // The same menu with other rows (one filled as it opened): it
+            // is shown anew, and the application isn't told again.
+            open(openIndex, announcing: false)
         } else {
             close()
         }
@@ -74,7 +86,7 @@ package final class MenuBarTracker {
 
     package func close() { tracker?.clickedOutside() }
 
-    private func open(_ i: Int) {
+    private func open(_ i: Int, announcing: Bool = true) {
         let title = titles[i]
         // Nothing to show yet: an application that hasn't described itself.
         guard !title.menu.items.isEmpty else { return }
@@ -91,10 +103,20 @@ package final class MenuBarTracker {
         openIndex = i
         t.onSideways = { [weak self] direction in self?.walk(direction) }
         onOpenChange?()
-        onOpen?(title.menu)
+        if announcing {
+            putAway()
+            announced = title.menu
+            onOpen?(title.menu)
+        }
+    }
+
+    private func putAway() {
+        if let announced { onClose?(announced) }
+        announced = nil
     }
 
     private func forget() {
+        putAway()
         tracker = nil
         openMenu = nil
         if openIndex != nil { openIndex = nil; onOpenChange?() }

@@ -44,11 +44,16 @@ public protocol MenuProvider: AnyObject {
     /// done.
     func applicationQuit() -> CommandResult
     func applicationReopen() -> CommandResult
+    /// The menu at `index` of the vocabulary's menus is about to be shown,
+    /// or has been put away. An application that fills a menu as it opens
+    /// does it now, and says `changed`.
+    func menu(_ index: Int, willBeShown shown: Bool)
 }
 
 extension MenuProvider {
     public func applicationQuit() -> CommandResult { .refused("this application takes no quit request") }
     public func applicationReopen() -> CommandResult { .refused("this application takes no reopen request") }
+    public func menu(_ index: Int, willBeShown shown: Bool) {}
 }
 
 @_spi(Otorongo)
@@ -194,6 +199,12 @@ public final class MenuService {
         switch request.string("method") {
         case "quit": return MenuWire.resultReply(p.applicationQuit())
         case "reopen": return MenuWire.resultReply(p.applicationReopen())
+        case "opening", "closed":
+            guard let index = request.uint64("menu"), index < UInt64(p.menuModel.menus.count) else {
+                return MenuWire.errorReply("there is no such menu")
+            }
+            p.menu(Int(index), willBeShown: request.string("method") == "opening")
+            return MenuWire.resultReply(.ok(nil))
         default: break
         }
         let model = p.menuModel

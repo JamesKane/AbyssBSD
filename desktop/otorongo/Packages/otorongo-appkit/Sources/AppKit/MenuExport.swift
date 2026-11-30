@@ -33,6 +33,8 @@ final class MenuExport: MenuProvider {
     /// verb → the item it stands for, rebuilt with the model.
     private var items: [String: NSMenuItem] = [:]
     private var model: MenuBarModel?
+    /// The `NSMenu` of each of the vocabulary's menus, in its order.
+    private var topMenus: [NSMenu] = []
     private var verbs = VerbBook()
 
     init(app: NSApplication) { self.app = app }
@@ -165,6 +167,14 @@ final class MenuExport: MenuProvider {
         }
     }
 
+    nonisolated func menu(_ index: Int, willBeShown shown: Bool) {
+        MainActor.assumeIsolated {
+            _ = currentModel()
+            guard index >= 0, index < topMenus.count else { return }
+            if shown { topMenus[index]._willShowInBar() } else { topMenus[index]._didClose() }
+        }
+    }
+
     // MARK: The vocabulary
 
     func currentModel() -> MenuBarModel {
@@ -201,8 +211,10 @@ final class MenuExport: MenuProvider {
             return Menu(title, out)
         }
         var menus: [Menu] = []
+        topMenus = []
         for top in tops where !top.isHidden {
             guard let sub = top.submenu else { continue }
+            topMenus.append(sub)
             menus.append(menu(sub.title.isEmpty ? top.title : sub.title, sub))
         }
         let name = (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)

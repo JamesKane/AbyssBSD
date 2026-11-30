@@ -101,6 +101,19 @@ package final class AppMenus {
         }
     }
 
+    /// One of these menus is about to be shown, or has been put away: the
+    /// application is told, so that it can fill it.
+    package func show(_ menu: NSMenu, _ shown: Bool) {
+        guard !isClosed, let index = menus.firstIndex(where: { $0 === menu }) ?? shownIndex.removeValue(
+            forKey: ObjectIdentifier(menu)) else { return }
+        if shown { shownIndex[ObjectIdentifier(menu)] = index }
+        lastActivation += 1
+        activations[lastActivation] = calls.show(address, menu: index, shown)
+    }
+
+    /// Where each menu shown was, for one whose rows have since changed.
+    private var shownIndex: [ObjectIdentifier: Int] = [:]
+
     /// Send the verb of `item`, one of these menus' items, to the
     /// application. False for anything else.
     @discardableResult

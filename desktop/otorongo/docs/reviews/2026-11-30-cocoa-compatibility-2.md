@@ -11,7 +11,7 @@ findings and what was done with each; its numbering is the review's.
 | A3 | No `scrollingDeltaX/Y` or `hasPreciseScrollingDeltas`; raw points in `deltaY` | **Fixed** in `NSEvent` (points are the scrolling deltas; `deltaX/Y` a tenth of them, the factor unverified). The scroll view reads the new ones on `phase4/s5-views` |
 | A4 | Reopen ignored untitled-file creation and hidden apps; a false reply stopped activation | **Fixed** |
 | A5 | `activate()` can't ask for an app with no window | Open: needs a request in `otorongo-application-v1` and a rule |
-| A6 | `makeKeyAndOrderFront` reports key before the system agrees | Open |
+| A6 | `makeKeyAndOrderFront` reports key before the system agrees | **Fixed** for a window already on screen while the app is behind. One newly shown still claims key at once: the server gives a new window the keyboard unless the session is locked |
 | A7 | `autoscroll(with:)` on a clip view does nothing; NSView should forward | **Fixed** on `phase4/s5-views` |
 | A8 | `adjustScroll(_:)` is missing | **Fixed** on `phase4/s5-views` |
 | A9 | `clipsToBounds` is true by default (false since macOS 14) | Deliberate, recorded |

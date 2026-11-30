@@ -868,8 +868,14 @@ pass (637 in the jail) and the smoke run in the jail.
   (`applicationShouldHandleReopen(_:hasVisibleWindows:)`); nothing sends them
   until the Dock does. Open-files and the Dock menu come with S3.6. 679 tests
   pass on both hosts, with the smoke run.
-- **Left:** MenuWire's item image and about-to-open (`NSMenu.delegate`); the
-  extras wire's click, about-to-open and length.
+- **Menus filled as they open** (**Proposed**): `NSMenu.delegate`
+  (`menuNeedsUpdate`, `menuWillOpen`, `menuDidClose`), and MenuWire's
+  `opening` and `closed`, which the bar sends. The bar can't ask before a
+  submenu shows, so opening a top menu asks every submenu to update too;
+  submenus get no will-open or did-close from the bar. An open menu whose rows
+  change is shown anew rather than closed. 703 tests pass on both hosts.
+- **Left:** MenuWire's item image; the extras wire's click, about-to-open and
+  length.
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

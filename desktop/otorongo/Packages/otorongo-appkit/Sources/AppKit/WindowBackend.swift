@@ -109,6 +109,10 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
 
+    /// Stand in for a system that says when the app is active (tests).
+    public var reportsApplicationActive = false
+    public var _reportsApplicationActive: Bool { reportsApplicationActive }
+
     /// What was asked about the other apps.
     public private(set) var requestsOfOthers: [String] = []
     /// A clipboard of this process's own.

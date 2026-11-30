@@ -228,6 +228,11 @@ open class NSWindow: NSResponder {
         let wasOrderedIn = _isOrderedIn
         orderFront(sender)
         if wasOrderedIn, canBecomeKey { backend?.activate() }
+        // An app that is behind asked for a window already on screen: the
+        // system may refuse. It is key when the system says so
+        // (`_backendActivated`), not before.
+        let app = NSApplication.shared
+        if wasOrderedIn, app._backend._reportsApplicationActive, !app.isActive { return }
         makeKey()
         if canBecomeMain { makeMain() }
     }

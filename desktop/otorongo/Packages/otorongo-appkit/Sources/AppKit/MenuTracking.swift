@@ -107,7 +107,7 @@ public final class MenuTracker {
     init(menu: NSMenu, checked: NSMenuItem?) {
         self.menu = menu
         self.checked = checked
-        menu.update()
+        menu._willShow()
         var y = MenuMetrics.padding
         var rows: [MenuRow] = []
         for i in menu.items where !i.isHidden {
@@ -392,6 +392,7 @@ public final class MenuTracker {
         isOpen = false
         surface?.close()
         surface = nil
+        menu._didClose()
         let done = onEnd
         onEnd = nil
         done?(item)
