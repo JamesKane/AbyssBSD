@@ -30,6 +30,8 @@
 		<string>#a52a22</string>
 		<key>chrome.dock.body</key>
 		<string>#ffffff/0.4</string>
+		<key>chrome.dock.chosen</key>
+		<string>#000000/0.25</string>
 		<key>chrome.dock.edge</key>
 		<string>#ffffff/0.17</string>
 		<key>chrome.dock.outline</key>

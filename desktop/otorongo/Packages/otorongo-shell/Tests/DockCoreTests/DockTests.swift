@@ -237,3 +237,37 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
     }
 }
 
+@Suite struct SwitcherTests {
+    private func chosen(_ s: inout Switcher, _ forward: Bool, _ running: [UInt32]) -> UInt32? {
+        s.step(forward: forward, running: running)
+        return s.selection
+    }
+
+    /// First the one used before, then along the Dock; ⇧ goes back; it wraps.
+    @Test func theFirstPressTakesTheOneBeforeThenTheDocksOrder() {
+        var s = Switcher()
+        for app: UInt32 in [1, 3, 2] { s.inFront(app) }   // 2 in front, 3 before
+        let dock: [UInt32] = [1, 2, 3, 4]
+        #expect(chosen(&s, true, dock) == 3)
+        #expect(chosen(&s, true, dock) == 4)
+        #expect(chosen(&s, true, dock) == 1)
+        #expect(chosen(&s, false, dock) == 4)
+        #expect(s.end(cancelled: false) == 4 && s.selection == nil)
+        #expect(s.end(cancelled: false) == nil)
+    }
+
+    @Test func shiftFirstGoesBackFromTheOneInFront() {
+        var s = Switcher()
+        s.inFront(1); s.inFront(3)
+        #expect(chosen(&s, false, [1, 2, 3]) == 2)
+        #expect(s.end(cancelled: true) == nil, "Esc leaves things as they are")
+    }
+
+    @Test func oneThatQuitIsNotChosen() {
+        var s = Switcher()
+        s.inFront(2); s.inFront(1)
+        #expect(chosen(&s, true, [1, 3]) == 3, "2 has gone: the next in the Dock")
+        #expect(chosen(&s, true, []) == nil)
+    }
+}
+

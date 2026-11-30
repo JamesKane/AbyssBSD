@@ -202,6 +202,13 @@ list dock.badge
   stroke rgb(1, 1, 1) 1.5
 end
 
+# The tile ⌘-Tab has come to: a darkened square behind its icon. Composed,
+# with no reference (refcheck/command-tab.md).
+list dock.chosen
+  rect 0 0 w h 6
+  fill chrome.dock.chosen
+end
+
 list dock.label
   rect 0 0 w h 5
   fill dockLabelBackground

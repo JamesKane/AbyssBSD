@@ -40,6 +40,7 @@ package final class Dock {
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
+    private var switcher = Switcher()
     /// What is kept changed, by the person: to be remembered.
     package var onKeptChange: (([String]) -> Void)?
     /// Processes already asked about, awaiting an answer.
@@ -105,6 +106,30 @@ package final class Dock {
         }
     }
 
+    /// The application in front changed.
+    package func inFront(_ app: UInt32) { switcher.inFront(app) }
+
+    /// ⌘-Tab, or with ⇧.
+    package func switchApplications(forward: Bool) {
+        switcher.step(forward: forward, running: view.tiles.compactMap(\.app))
+        mark()
+        if let chosen = view.tiles.first(where: { $0.app != nil && $0.app == switcher.selection }) {
+            trace?("switching to \(chosen.name)")
+        }
+    }
+
+    package func switchingEnded(cancelled: Bool) {
+        let chosen = switcher.end(cancelled: cancelled)
+        mark()
+        guard let chosen, let tile = view.tiles.first(where: { $0.app == chosen }) else { return }
+        trace?("switched to \(tile.name)")
+        shell.activate(app: chosen)
+    }
+
+    private func mark() {
+        view.chosen = switcher.selection.flatMap { app in view.tiles.firstIndex { $0.app == app } }
+    }
+
     private func showMenu(_ tile: DockTile, at frame: NSRect) {
         guard let menu = DockMenu(for: tile) else { return }
         trace?("menu \(tile.name): " + menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
@@ -142,6 +167,7 @@ package final class Dock {
         let layout = DockLayout(applications: tiles.count - others, others: others, displayWidth: displayWidth)
         view.tiles = tiles
         view.layout = layout
+        mark()
         let size = NSSize(width: layout.width, height: layout.height)
         if window.frame.size != size { window.setContentSize(size) }
         let line = "tiles " + tiles.map { $0.name + ($0.isRunning ? "*" : "") }.joined(separator: " | ")

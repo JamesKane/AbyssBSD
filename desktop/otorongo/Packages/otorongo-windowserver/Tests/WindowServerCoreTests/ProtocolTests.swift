@@ -158,11 +158,43 @@ extension Wlroots {
         #expect(h.spin { !ta.hidden && h.seat.focused === ta }, "activating shows a hidden application")
     }
 
+    /// ⌘-Tab goes to the shell that took switching, which hears when ⌘ is
+    /// let go, or that Esc called it off; with none taking it the
+    /// WindowServer cycles.
+    @Test func switchingBelongsToTheShellThatTakesIt() throws {
+        let (h, shell, a, b) = try setUp()
+        let (_, ta) = try h.window(a, app: "org.otorongo.a")
+        let (_, tb) = try h.window(b, app: "org.otorongo.b")
+        #expect(h.compositor.frontApplication == tb.app)
+        h.key(125, true); h.tap(15); h.key(125, false)
+        #expect(h.spin { h.compositor.frontApplication == ta.app }, "nobody took it")
+        #expect(tc_shell_switches(shell) == 0)
+
+        tc_shell_take_switching(shell)
+        h.spin(frames: 2)
+        h.key(125, true); h.tap(15); h.tap(15)
+        #expect(h.spin { tc_shell_switches(shell) == 2 })
+        #expect(tc_shell_switch_ends(shell) == 0 && h.compositor.frontApplication == ta.app)
+        h.key(125, false)
+        #expect(h.spin { tc_shell_switch_ends(shell) == 1 && tc_shell_switch_cancelled(shell) == 0 })
+
+        h.key(125, true); h.tap(15); h.tap(1); h.key(125, false)
+        #expect(h.spin { tc_shell_switch_ends(shell) == 2 && tc_shell_switch_cancelled(shell) == 1 })
+        h.spin(frames: 4)
+        #expect(tc_shell_switch_ends(shell) == 2, "once for each")
+        // ⌘ let go with no switching under way says nothing.
+        h.key(125, true); h.key(125, false)
+        h.spin(frames: 4)
+        #expect(tc_shell_switch_ends(shell) == 2)
+        _ = tb
+    }
+
     @Test func theWindowServersKeysGoToTheShell() throws {
         let (h, shell, a, b) = try setUp()
         let (_, ta) = try h.window(a, app: "org.otorongo.a")
         _ = try h.window(b, app: "org.otorongo.b")
         h.compositor.activate(app: ta.app)
+        tc_shell_take_switching(shell)
         h.spin(frames: 2)
         h.key(56, true); h.key(125, true)   // ⌥ ⌘
         h.tap(1)                            // Esc: Force Quit

@@ -169,6 +169,8 @@ if [ -n "$GTK" ]; then
     grep -qix "menubar: titles $GTK" "$R/lw.log" || { echo "FAIL: $GTK never came to the front"; ok=1; }
     [ "$pasted_into_gtk" = "37.5" ] ||
         { echo "FAIL: pasting into $GTK gave '$pasted_into_gtk', not the converter's 37.5"; ok=1; }
+    grep -qxF "dock: switched to Smoke Converter" "$R/lw.log" ||
+        { echo "FAIL: ⌘-Tab in the Dock did not go back to the converter"; ok=1; }
     grep -q "^converted 84.00$" "$R/lw.log" ||
         { echo "FAIL: the converter did not paste $GTK's 42"; ok=1; }
 fi

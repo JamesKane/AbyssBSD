@@ -13,6 +13,8 @@ package final class DockView: NSView {
         didSet { if layout != oldValue { needsDisplay = true } }
     }
     package var onClick: ((DockTile) -> Void)?
+    /// The tile ⌘-Tab has come to.
+    package var chosen: Int? { didSet { if chosen != oldValue { needsDisplay = true } } }
     /// A tile's menu is asked for, with where the tile is.
     package var onMenu: ((DockTile, NSRect) -> Void)?
     /// How long a button is held for the menu.
@@ -105,6 +107,7 @@ package final class DockView: NSView {
         try? Appearance.drawPart("dock.separator", state: separator, in: bounds, context: c)
         let inset = (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
         for (i, (tile, frame)) in zip(tiles, layout.frames).enumerated() {
+            if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
             // A pressed tile's icon is dimmed. (No reference shows it.)
             icon(of: tile)?.draw(in: frame.insetBy(dx: inset, dy: inset), from: .zero, operation: .sourceOver,
                                  fraction: pressed == i ? 0.6 : 1)
