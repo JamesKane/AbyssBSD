@@ -460,6 +460,23 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(NSApp.keyWindow === a)
     }
 
+    /// With no window there is still an application to ask for, and to say
+    /// its menus' place of.
+    @Test func anAppWithNoWindowSaysItsMenusAndAsksForItself() {
+        let system = freshApp()
+        NSApp._publishService()
+        // Whatever was published, "" where a test has nowhere to publish
+        // (the live test has the whole way).
+        #expect(system.applicationMenuAddress == NSApp._menuAddress ?? "")
+        let before = system.activationRequests
+        NSApp.activate()
+        #expect(system.activationRequests == before + 1)
+        let w = window()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        #expect(system.activationRequests == before + 1, "a window asks for itself")
+    }
+
     @Test func activateAsksForAWindowForward() throws {
         let system = freshApp()
         let w = window()

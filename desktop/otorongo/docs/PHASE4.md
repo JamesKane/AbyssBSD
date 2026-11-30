@@ -883,9 +883,13 @@ pass (637 in the jail) and the smoke run in the jail.
 - **Extras** (**Proposed**): an item may ask for a width, up to 256 points,
   which its content is clipped to; one with no menu hears a click; one with a
   menu hears that it is about to open. `NSStatusItem` itself isn't built.
-- **Left of S3.0:** `NSApplicationDelegate.main()` (see above), and a way for
-  an application with no window to register its menus and ask to come
-  forward.
+- **An application with no window** (**Proposed**) is one:
+  `otorongo-application-v1` version 2 gives a client its number as it binds,
+  and adds `set_menu_address` (so the Dock lists it and the shell can put it
+  in front) and `activate`, heard only when nothing is in front. An app the
+  Dock launches doesn't come in front of another by itself until it shows a
+  window. 714 tests pass on both hosts.
+- **Left of S3.0:** `NSApplicationDelegate.main()` (see above).
 
 **S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
 jail, and the smoke run on both.

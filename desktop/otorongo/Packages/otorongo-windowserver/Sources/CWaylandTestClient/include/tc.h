@@ -124,6 +124,10 @@ bool tc_menu_set_address(struct tc_window *w, const char *address);
 int tc_shell_focus_events(struct tc_client *c);
 int tc_shell_applications(struct tc_client *c);
 int tc_shell_windows(struct tc_client *c);
+/* The application last named, in any listing. */
+uint32_t tc_shell_last_application(struct tc_client *c);
+void tc_application_set_menu_address(struct tc_client *c, const char *address);
+void tc_application_activate(struct tc_client *c);
 int tc_shell_dones(struct tc_client *c);
 int tc_shell_switches(struct tc_client *c);
 int tc_shell_force_quit_requests(struct tc_client *c);

@@ -71,6 +71,8 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     }
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
+    public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
+    public func _requestActivation() { display.requestApplicationActivation() }
     public func _hideOtherApplications() { display.hideOtherApplications() }
     public func _unhideAllApplications() { display.unhideAllApplications() }
 

@@ -307,6 +307,22 @@ public final class Display {
         applicationRequestFromVersion2 { otorongo_application_v1_unhide_all($0) }
     }
 
+    /// Say where this application's menus are, whether or not it has a
+    /// window ("" takes it back). False when the compositor can't.
+    @discardableResult
+    public func setApplicationMenuAddress(_ address: String) -> Bool {
+        applicationRequestFromVersion2 { application in
+            address.withCString { otorongo_application_v1_set_menu_address(application, $0) }
+        }
+    }
+
+    /// Ask to be the application in front, with no window to ask for: heard
+    /// only when none is.
+    @discardableResult
+    public func requestApplicationActivation() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_activate($0) }
+    }
+
     private func applicationRequestFromVersion2(_ request: (OpaquePointer) -> Void) -> Bool {
         // The bound version says `active` exactly when it takes these.
         guard isConnected, let application, isApplicationActive != nil else { return false }

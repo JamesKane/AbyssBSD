@@ -699,6 +699,12 @@ void tc_application_hide_others(struct tc_client *c) {
 void tc_application_unhide_all(struct tc_client *c) {
     if (c->application) otorongo_application_v1_unhide_all(c->application);
 }
+void tc_application_set_menu_address(struct tc_client *c, const char *address) {
+    if (c->application) otorongo_application_v1_set_menu_address(c->application, address);
+}
+void tc_application_activate(struct tc_client *c) {
+    if (c->application) otorongo_application_v1_activate(c->application);
+}
 int tc_application_active(struct tc_client *c) { return c->application ? c->application_active : -1; }
 int tc_application_events(struct tc_client *c) { return c->application_events; }
 
@@ -717,6 +723,7 @@ bool tc_menu_set_address(struct tc_window *w, const char *address) {
 int tc_shell_focus_events(struct tc_client *c) { return c->shell_focus_events; }
 int tc_shell_applications(struct tc_client *c) { return c->shell_apps; }
 int tc_shell_windows(struct tc_client *c) { return c->shell_windows; }
+uint32_t tc_shell_last_application(struct tc_client *c) { return c->shell_last_app; }
 int tc_shell_dones(struct tc_client *c) { return c->shell_dones; }
 int tc_shell_switches(struct tc_client *c) { return c->shell_switches; }
 int tc_shell_force_quit_requests(struct tc_client *c) { return c->shell_force_quit_requests; }

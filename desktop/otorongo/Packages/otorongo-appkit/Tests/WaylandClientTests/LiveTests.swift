@@ -135,6 +135,24 @@ struct LiveTests {
         #expect(pump(shellDisplay) { listings.last?.isEmpty == true })
     }
 
+    /// An application with no window is listed once it says where its menus
+    /// are, and is in front when it asks and nothing else is.
+    @Test func anApplicationWithNoWindowIsListedAndMayComeForward() throws {
+        let server = try #require(RunningWindowServer(privileged: true))
+        let shellDisplay = try #require(Display(socket: server.privilegedPath))
+        let shell = try #require(shellDisplay.bindShell())
+        var listings: [[ShellApplication]] = []
+        #expect(shell.watch { listings.append($0) })
+        let d = try #require(Display(socket: server.socketPath))
+        #expect(d.setApplicationMenuAddress("menus.bare.1"))
+        #expect(d.requestApplicationActivation())
+        d.flush()
+        #expect(pump(shellDisplay) { listings.last?.count == 1 && listings.last?.first?.windows.isEmpty == true })
+        #expect(pump(shellDisplay) { shell.front?.menuAddress == "menus.bare.1" })
+        #expect(pump(d) { d.isApplicationActive == true })
+        withExtendedLifetime(d) {}
+    }
+
     /// A window under another asks to come forward (xdg-activation), and is
     /// made the active one.
     @Test func aWindowAskedForwardBecomesTheActiveOne() throws {
