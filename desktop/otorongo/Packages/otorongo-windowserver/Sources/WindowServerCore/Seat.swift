@@ -739,8 +739,13 @@ package final class Seat {
             case .content, .outside: break
             }
         case .surface(let surface, let sx, let sy, let owner)?:
+            // Outside the client whose menu is open the grab holds the
+            // pointer off every surface: the press only dismisses the menu
+            // (wlroots ends the grab), as on a frame. Nothing comes forward.
+            let dismissing = seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab
+                && seat.pointee.pointer_state.focused_surface == nil
             // Focus first, so the client gets the press already active.
-            if pressed {
+            if pressed, !dismissing {
                 switch owner {
                 case .window(let t): focus(t)
                 case .layer(let l) where l.takesKeyboardOnClick: giveKeyboard(to: l)
@@ -818,7 +823,13 @@ package final class Seat {
 
     /// Its last menu went: the keyboard goes back to the active window.
     func menusClosed(on l: LayerSurface) {
-        guard !compositor.locked, !l.wantsExclusiveKeyboard,
+        // The lock closes menus: the bar must not get the keyboard back
+        // when it lifts.
+        if compositor.locked {
+            if keyboardLayer === l, !l.wantsExclusiveKeyboard { keyboardLayer = nil }
+            return
+        }
+        guard !l.wantsExclusiveKeyboard,
               keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
         keyboardLayer = nil
         if let t = focused { enterKeyboardPastGrabs(t.surface) } else { wlr_seat_keyboard_clear_focus(seat) }

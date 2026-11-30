@@ -469,12 +469,22 @@ within its gate; two reruns missed none), as does library evolution (jail).
 - **Dismissal:** a press on a window frame while a menu is open only
   dismisses the menu. Before, the popup never heard of it.
 - A menu near the right edge slides onto the display (S1's fix, now tested).
+- A press on another application's content only dismisses too; before the
+  fix it raised and activated that window, which never got the click. That
+  Jaguar eats such a click is from memory, **unverified**.
+- A lock that closes an open menu no longer leaves the bar the keyboard.
 - **The front application** follows the rules above. The application's own
   next window comes first when its active one closes or is minimised.
   Hiding still moves on to another application.
 - **Must fix before S2 merges (S2.7):** an AppKit app's ⌘H now leaves the
   hidden application in front with no window. Before, the next application
   came forward.
+- **For S2.7:** besides the request, the app needs an event, or Show All
+  and the Dock would unhide it while `NSApp.isHidden` stays true.
+- **Settle before S2.5:** the bar's own panels (About, Log Out) are windows
+  of a shell client. Opening one ends a windowless app's turn in front, and
+  closing it hands the front to the top window. **Proposed:** a shell
+  client's window never takes the front from an application.
 - A windowless application can't be Force Quit: that uses its windows'
   processes (S3, with the Force Quit window).
 

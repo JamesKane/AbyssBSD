@@ -78,6 +78,42 @@ extension Wlroots {
         #expect((d.top.x, d.top.y) == before, "the press only dismisses")
     }
 
+    @Test func aPressInAnotherApplicationOnlyDismissesTheMenu() throws {
+        let d = try Desk()
+        let other = try d.h.connect()
+        let (_, otherTop) = try d.h.window(other, title: "Other", app: "org.otorongo.other")
+        d.h.compositor.activate(window: d.top)
+        d.h.spin(frames: 4)
+        d.pressTheBar(at: 50)
+        let menu = try d.openMenu(at: 40)
+        // The other window's content at its right, clear of the one over it
+        // and of the grow box.
+        d.h.move(to: Double(otherTop.x) + 295, Double(otherTop.y) + 100)
+        d.h.click()
+        // wlroots may say popup_done more than once ending a grab this way.
+        #expect(d.h.spin { tc_window_popup_done(menu) >= 1 })
+        #expect(tc_buttons(other) == 0)
+        #expect(d.h.seat.focused === d.top, "neither raised nor activated")
+        tc_window_destroy(menu)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) }, "back to the window")
+    }
+
+    /// The lock closes menus; unlocking gives the keys back to the window,
+    /// not to the bar.
+    @Test func aLockWithAMenuOpenLeavesTheBarNoKeyboard() throws {
+        let d = try Desk()
+        let locker = try d.h.connectPrivileged()
+        d.pressTheBar(at: 50)
+        _ = try d.openMenu(at: 40)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        #expect(tc_lock(locker))
+        _ = try #require(tc_lock_surface(locker, red))
+        #expect(d.h.spin { tc_locked(locker) == 1 })
+        tc_unlock(locker)
+        #expect(d.h.spin { !d.h.compositor.locked })
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+
     @Test func aMenuNearTheRightEdgeSlidesOntoTheDisplay() throws {
         let d = try Desk()
         d.pressTheBar(at: 1000)
