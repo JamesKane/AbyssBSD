@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 in progress (§11).**
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stages S1 (§10) and S2 (§11) done.**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -712,6 +712,32 @@ event and `activate` request in `otorongo-application-v1`;
 `NSApplicationDelegate.main()` and that protocol's isolation; Hide Others and
 Show All from an app; the extras wire's click, about-to-open and length;
 MenuWire's item image and about-to-open with `NSMenu.delegate`.
+
+**S2.9 done (2026-11-30).** `oto-barshot` draws the real bar and
+`MenuTracker`, offscreen, with a reference's menus.
+
+- **Pass,** text in the substitute font masked: `menubar-live@empty`,
+  `menubar-title-live@full`, `menu-open-live@full`. Each record lists its
+  other masks. These are offscreen renders of the bar's own code, **not
+  captures of a running session**.
+- **Fitted to the references:** titles 9 px before and 11 after their text
+  (each title's ink starts within 2 px of `empty`); 12 px, not 24, between a
+  menu's longest title and its key column, which makes `full`'s menu 205 px.
+- **The `menubar` record** was re-examined: `empty` and `full` agree on screen
+  corners of 6 px, so the part was wrong at 4. It now passes both.
+- The 23 saved scenes that need no WindowServer pass.
+- **The system menu:** `refcheck/system-menu.md`, composed (§5 step 3). Step 1,
+  a second Jaguar source, **was not searched**.
+
+**S2 exit (2026-11-30):** met. In a real session on both hosts (the smoke
+run) `SystemUIServer` shows the front application's menus, a menu opens and
+its command acts, and the clock shows; C6 passes in the jail (on Linux no
+benches run, by the owner's ruling); the bar and an open menu pass their
+reference checks; the system menu has its §5 record. Final state: 632 tests
+in the jail, the slowest 0.87 s but for the idle-bar test, which one run took
+1.02 s before it was shortened (then at most 0.84 s in four); the smoke run
+on both; library evolution and the benches in the jail. **Open at exit:** the
+owner's system menu mark (P4.0e); every item marked **Proposed** above.
 
 **How the bar works.**
 

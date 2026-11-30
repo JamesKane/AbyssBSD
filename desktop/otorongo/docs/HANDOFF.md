@@ -8,18 +8,11 @@ working practices) and the phase plans it points to.
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
-shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. S1 and S2 as far as S2.4, S2.7 and S2.3 are on local `main`: the owner
-had S2 merged twice mid-stage (`f48ff8e`, then `b460b45`, 2026-11-30).
-`b460b45` is **not pushed**. `origin/main` is at `f48ff8e` (pushed that day,
-not by an agent), which **has the ⌘H regression** that `b460b45` fixes.
-On the final S1 code, every
-package's tests, `tools/smoke/session.sh`,
-`tools/check-library-evolution.sh` and `tools/dev bench` passed on Linux and in
-the FreeBSD `otorongo-ci` jail. Since 2026-11-30 benches run in the jail only
-(§3). The 25 reference scenes were last run in
-Phase 3; the goldens pass unchanged. No worktrees or forks are open. Ask before
-pushing.
+shell): **stages S1 (groundwork) and S2 (the menu bar) are done** and on
+local `main`, which is **not pushed** (`origin/main` is at `f48ff8e`, pushed
+2026-11-30, not by an agent; it has the ⌘H regression since fixed). On
+2026-11-30 the owner set the goal of finishing the phase. Since that day
+benches run in the jail only. Ask before pushing.
 
 ## 2. Waiting on the owner
 
@@ -29,21 +22,25 @@ pushing.
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **GTK menus' licence** (P4.0a) | Decide before S6 | [PHASE4 §3](PHASE4.md) |
-| **The system-menu mark** (P4.0e) | Supply or approve one before S2 ends | [PHASE4 §3](PHASE4.md) |
+| **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
+| **S2's Proposed items** | Rule on: the D6 amendment (protocol v2 in S3); only apps with menus stay in front windowless; `otorongo-application-v1`; shell windows never take the front; the bar's ⌘-Tab until S3; AppKit's own wait on FreeBSD (amends P3.1); the 2σ gate's three choices | [PHASE4 §11](PHASE4.md) |
+| **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
-## 3. Next: Phase 4 stage S2, the menu bar
+## 3. Next: Phase 4 stage S3, the Dock and launching
 
-**In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0–S2.4 and
-S2.7 are done and merged. S2.5 (SystemUIServer) is done on branch
-`phase4/s2-systemuiserver`; S2.6 (clock and volume) and S2.8 (the C6 gate)
-on `phase4/s2-extras`, built on it; neither merged. **Next:** S2.9, then
-S3–S6 (the owner asked on 2026-11-30 for the phase to be finished). The
-shell protocol stays at version 1 in S2.
+S2 is done (PHASE4 §11 has its results). Next is S3 (PHASE4 §2): `.desktop`
+→ `.app`, `lsd`, `open`, shell protocol v2, the Dock, ⌘-Tab, Force Quit.
+Read first: the Fable review of Cocoa compatibility
+([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
+§3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
+S2's notes for S3: the bar's ⌘-Tab stand-in must go when the Dock binds the
+shell protocol, and a live test that starts another process has little
+headroom under 1 s in the jail.
 
-**Load tests:** don't run `tools/dev bench` on the Linux box, which other work
-shares (owner, 2026-11-30). Use the jail. The owner wants their gates at 2σ
-from a host's prior runs: open questions in PHASE4 §11 before S2.8.
+**Load tests:** don't run `tools/dev bench` on the Linux box (owner,
+2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
+`TMPDIR=~/.cache/otorongo-tmp`.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and
