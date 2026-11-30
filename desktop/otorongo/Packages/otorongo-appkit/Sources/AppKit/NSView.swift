@@ -181,17 +181,16 @@ open class NSView: NSResponder {
 
     /// For a drag past the edge of the enclosing clip view: scroll by how
     /// far the pointer is outside it. False when it isn't, or nothing moved.
+    /// A view passes it up; the clip view does it.
     @discardableResult
     open func autoscroll(with event: NSEvent) -> Bool {
-        guard let clip = _enclosingClipView else { return false }
-        let p = clip.convert(event.locationInWindow, from: nil), shown = clip.bounds
-        func past(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
-            v < low ? v - low : v > high ? v - high : 0
-        }
-        let dx = past(p.x, shown.minX, shown.maxX), dy = past(p.y, shown.minY, shown.maxY)
-        guard dx != 0 || dy != 0 else { return false }
-        return clip._scroll(constrainedTo: NSPoint(x: shown.minX + dx, y: shown.minY + dy))
+        superview?.autoscroll(with: event) ?? false
     }
+
+    /// A document view's say in where scrolling comes to rest: the clip view
+    /// asks with the rectangle about to show (this view's coordinates), when
+    /// the person or `autoscroll(with:)` scrolls, not for `scroll(to:)`.
+    open func adjustScroll(_ newVisible: NSRect) -> NSRect { newVisible }
 
     /// A clip view inside this view scrolled, or its document changed
     /// size.

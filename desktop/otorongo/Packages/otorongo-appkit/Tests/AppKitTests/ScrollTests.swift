@@ -25,12 +25,16 @@ private class Sheet: NSView {
     }
 }
 
+/// The windows `scrolling` makes: never shown, so something must hold them.
+@MainActor private var madeWindows: [NSWindow] = []
+
 /// A 200 x 100 scroll view over `document`, in a window.
 @MainActor
 private func scrolling(_ document: NSView, vertical: Bool = true, horizontal: Bool = false,
                        autohides: Bool = false) -> (NSWindow, NSScrollView) {
     _ = freshApp()
     let w = window()
+    madeWindows = [w]
     let scroll = NSScrollView(frame: NSRect(x: 10, y: 10, width: 200, height: 100))
     scroll.hasVerticalScroller = vertical
     scroll.hasHorizontalScroller = horizontal
@@ -308,5 +312,47 @@ private func wheel(_ view: NSView, dx: CGFloat = 0, dy: CGFloat = 0) {
         let after = try #require((w._backend as? OffscreenWindowBackend)?.image)
         let (b2, _, r2, _) = pixel(after, Int(knob.midX), Int(CGFloat(after.height) - knob.midY))
         #expect(abs(Int(b2) - Int(r2)) < 8, "r \(r2) b \(b2)")
+    }
+}
+
+/// Rows 20 high: scrolling comes to rest on one.
+@MainActor private final class Rows: NSView {
+    override var isFlipped: Bool { true }
+    override func adjustScroll(_ newVisible: NSRect) -> NSRect {
+        var r = newVisible
+        r.origin.y = (r.origin.y / 20).rounded() * 20
+        return r
+    }
+}
+
+@MainActor @Suite(.serialized) struct ScrollCompatibilityTests {
+    @Test func aScrollersEveryValueIsItsPosition() {
+        let scroller = NSScroller(frame: NSRect(x: 0, y: 0, width: 15, height: 100))
+        scroller.doubleValue = 0.5
+        #expect(scroller.floatValue == 0.5)
+        scroller.floatValue = 1
+        #expect(scroller.doubleValue == 1 && scroller.integerValue == 1 && scroller.intValue == 1)
+    }
+
+    @Test func theDocumentSaysWhereScrollingRests() throws {
+        let rows = Rows(frame: NSRect(x: 0, y: 0, width: 185, height: 600))
+        let (_, scroll) = scrolling(rows)
+        wheel(scroll, dy: -33)
+        #expect(scroll.contentView.bounds.origin.y == 40)
+        // A program's scroll goes where it says.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 33))
+        #expect(scroll.contentView.bounds.origin.y == 33)
+    }
+
+    @Test func autoscrollAskedOfTheClipViewOrAViewInIt() {
+        let (w, scroll) = scrolling(Sheet(185, 600))
+        let clip = scroll.contentView
+        let below = clip.convert(NSPoint(x: 5, y: clip.bounds.maxY + 12), to: nil)
+        let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: below, modifierFlags: [], timestamp: 0,
+                                      windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                      pressure: 1)!
+        #expect(clip.autoscroll(with: drag) && clip.bounds.origin.y == 12)
+        #expect(scroll.documentView!.autoscroll(with: drag) && clip.bounds.origin.y > 12)
+        #expect(!scroll.autoscroll(with: drag), "nothing above it scrolls")
     }
 }

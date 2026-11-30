@@ -71,10 +71,23 @@ open class NSClipView: NSView {
     /// Scroll to `origin` as far as the document allows; false when that is
     /// where it already is.
     func _scroll(constrainedTo origin: NSPoint) -> Bool {
-        let to = constrainBoundsRect(NSRect(origin: origin, size: bounds.size)).origin
+        var wanted = NSRect(origin: origin, size: bounds.size)
+        if let d = _document { wanted = convert(d.adjustScroll(convert(wanted, to: d)), from: d) }
+        let to = constrainBoundsRect(NSRect(origin: wanted.origin, size: bounds.size)).origin
         guard to != bounds.origin else { return false }
         scroll(to: to)
         return true
+    }
+
+    @discardableResult
+    open override func autoscroll(with event: NSEvent) -> Bool {
+        let p = convert(event.locationInWindow, from: nil), shown = bounds
+        func past(_ v: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            v < low ? v - low : v > high ? v - high : 0
+        }
+        let dx = past(p.x, shown.minX, shown.maxX), dy = past(p.y, shown.minY, shown.maxY)
+        guard dx != 0 || dy != 0 else { return false }
+        return _scroll(constrainedTo: NSPoint(x: shown.minX + dx, y: shown.minY + dy))
     }
 
     open override func setFrameSize(_ newSize: NSSize) {

@@ -7,13 +7,13 @@ findings and what was done with each; its numbering is the review's.
 | # | Finding | State |
 |---|---|---|
 | A1 | A window released when closed and shown again got no events | **Fixed:** it rejoins `NSApp.windows` |
-| A2 | `NSScroller.floatValue` doesn't follow the scroller | Open, on `phase4/s5-views` |
-| A3 | No `scrollingDeltaX/Y` or `hasPreciseScrollingDeltas`; raw points in `deltaY` | **Fixed** in `NSEvent` (points are the scrolling deltas; `deltaX/Y` a tenth of them, the factor unverified). The scroll view must read the new ones |
+| A2 | `NSScroller.floatValue` doesn't follow the scroller | **Fixed** on `phase4/s5-views` |
+| A3 | No `scrollingDeltaX/Y` or `hasPreciseScrollingDeltas`; raw points in `deltaY` | **Fixed** in `NSEvent` (points are the scrolling deltas; `deltaX/Y` a tenth of them, the factor unverified). The scroll view reads the new ones on `phase4/s5-views` |
 | A4 | Reopen ignored untitled-file creation and hidden apps; a false reply stopped activation | **Fixed** |
 | A5 | `activate()` can't ask for an app with no window | Open: needs a request in `otorongo-application-v1` and a rule |
 | A6 | `makeKeyAndOrderFront` reports key before the system agrees | Open |
-| A7 | `autoscroll(with:)` on a clip view does nothing; NSView should forward | Open, on `phase4/s5-views` |
-| A8 | `adjustScroll(_:)` is missing | Open, on `phase4/s5-views` |
+| A7 | `autoscroll(with:)` on a clip view does nothing; NSView should forward | **Fixed** on `phase4/s5-views` |
+| A8 | `adjustScroll(_:)` is missing | **Fixed** on `phase4/s5-views` |
 | A9 | `clipsToBounds` is true by default (false since macOS 14) | Deliberate, recorded |
 | A10 | `setBoundsOrigin` marks for display; the clip view's background should be `controlBackgroundColor`; `testPart` returns line parts (right for Jaguar) | Open, on `phase4/s5-views` |
 | B | Missing members of NSView, NSClipView, NSScrollView and NSScroller; most likely wanted: `scrollerStyle`, `contentSize(forFrameSize:…)`, `didLiveScrollNotification`, `drawKnob` | Open |

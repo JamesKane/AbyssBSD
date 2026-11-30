@@ -58,6 +58,20 @@ open class NSScroller: NSControl {
         }
     }
 
+    /// A scroller has no cell: every reading of its value is this one's.
+    open override var floatValue: Float {
+        get { Float(doubleValue) }
+        set { doubleValue = Double(newValue) }
+    }
+    open override var integerValue: Int {
+        get { Int(doubleValue) }
+        set { doubleValue = Double(newValue) }
+    }
+    open override var intValue: Int32 {
+        get { Int32(doubleValue) }
+        set { doubleValue = Double(newValue) }
+    }
+
     /// What the person is doing, while the action is sent.
     open private(set) var hitPart: Part = .noPart
 

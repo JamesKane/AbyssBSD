@@ -992,6 +992,8 @@ branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
 - **Unverified:** default scroll amounts, no default border, the flipped
   scroll view, the two new enums' values, the least thumb length and the
   repeat timings.
+- Fable's findings A2, A7 and A8 are fixed here, and the wheel scrolls by
+  `scrollingDeltaX/Y`. 716 tests pass on both hosts.
 - `clipsToBounds` is true by default, unlike macOS 14. `trackKnob(with:)`
   returns at once.
 

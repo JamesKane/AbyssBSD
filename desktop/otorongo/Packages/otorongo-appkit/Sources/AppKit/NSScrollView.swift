@@ -268,7 +268,7 @@ open class NSScrollView: NSView {
     open override func scrollWheel(with event: NSEvent) {
         // A positive delta moves the content down or right: the view goes
         // up or left.
-        if !move(right: -event.deltaX, down: -event.deltaY) { super.scrollWheel(with: event) }
+        if !move(right: -event.scrollingDeltaX, down: -event.scrollingDeltaY) { super.scrollWheel(with: event) }
     }
 
     // MARK: Drawing
