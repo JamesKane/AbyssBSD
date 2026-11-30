@@ -26,10 +26,10 @@ extension NSButton {
 #endif
 @MainActor
 open class NSButtonCell: NSActionCell {
-    open var buttonType: NSButton.ButtonType = .momentaryPushIn { didSet { controlView?.needsDisplay = true } }
+    @_spi(Otorongo) open var buttonType: NSButton.ButtonType = .momentaryPushIn { didSet { controlView?.needsDisplay = true } }
     open var bezelStyle: NSButton.BezelStyle = .rounded { didSet { controlView?.needsDisplay = true } }
     /// The button's title (its value is its state).
-    open var buttonTitle = "Button" { didSet { controlView?.needsDisplay = true } }
+    @_spi(Otorongo) open var buttonTitle = "Button" { didSet { controlView?.needsDisplay = true } }
     open var keyEquivalent = "" { didSet { controlView?.needsDisplay = true } }
     open var keyEquivalentModifierMask: NSEvent.ModifierFlags = []
     open var isTransparent = false { didSet { controlView?.needsDisplay = true } }
@@ -50,6 +50,10 @@ open class NSButtonCell: NSActionCell {
         get { buttonTitle }
         set { buttonTitle = newValue }
     }
+
+    /// How the button behaves and shows its state. There is no getter, as in
+    /// Cocoa.
+    open func setButtonType(_ type: NSButton.ButtonType) { buttonType = type }
 
     /// A button's object value is its state, as a number.
     open override var objectValue: Any? {
@@ -207,7 +211,7 @@ open class NSButton: NSControl {
         set { buttonCell?.title = newValue }
     }
 
-    open func setButtonType(_ type: ButtonType) { buttonCell?.buttonType = type }
+    open func setButtonType(_ type: ButtonType) { buttonCell?.setButtonType(type) }
 
     open var bezelStyle: BezelStyle {
         get { buttonCell?.bezelStyle ?? .rounded }
