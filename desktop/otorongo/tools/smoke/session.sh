@@ -9,6 +9,8 @@
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
+# `open` starts an application through lsd, and a GTK one where there is one
+# (S3.3).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
 set -u
@@ -26,14 +28,22 @@ VK=$WT/Packages/otorongo-windowserver/.build/debug/oto-vkeyboard
 VP=$WT/Packages/otorongo-windowserver/.build/debug/oto-vpointer
 PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
 BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
+LSD=$WT/Packages/otorongo-services/.build/debug/lsd
+OPEN=$WT/Packages/otorongo-services/.build/debug/open
+# The converter again, as a port would have it.
+mkdir -p "$H/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
+    >"$H/.local/share/applications/org.otorongo.smoke.desktop"
+GTK=
+command -v geany >/dev/null 2>&1 && GTK=geany
 cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key>
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
-env -i HOME=$H PATH=/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 "$LW" --autologin --headless \
-    --windowserver "$WS" --bootstrapd "$BS" \
+env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 "$LW" --autologin --headless \
+    --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" >"$R/lw.log" 2>&1 &
 LW_PID=$!
@@ -55,6 +65,23 @@ echo "--- the bar: Hide, from the application's menu"
 echo "--- quit over MenuWire"
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: 2>&1 | head -2
 sleep 0.5
+echo "--- open, through lsd"
+reopened=0
+XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke && sleep 1 &&
+    XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
+XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
+sleep 0.5
+gtk_pid=
+if [ -n "$GTK" ]; then
+    echo "--- open $GTK, through lsd"
+    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK"
+    sleep 3
+    gtk_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
+    ps -p "${gtk_pid:-0}" -o pid= -o command=
+    gtk_alive=$?
+    [ -z "$gtk_pid" ] || kill -TERM "$gtk_pid" 2>/dev/null
+    sleep 1
+fi
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -70,6 +97,10 @@ ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
+[ $reopened -eq 1 ] || { echo "FAIL: open did not start the application"; ok=1; }
+if [ -n "$GTK" ]; then
+    [ -n "$gtk_pid" ] && [ "$gtk_alive" -eq 0 ] || { echo "FAIL: open did not start $GTK, or it did not stay"; ok=1; }
+fi
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \
             "chose Hide CurrencyConverter" "titles Finder" "key Log Out" "logging out"; do

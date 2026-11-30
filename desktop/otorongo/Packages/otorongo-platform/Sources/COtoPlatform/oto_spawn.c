@@ -335,10 +335,45 @@ void oto_child_release(oto_child *c) {
 
 /* -------------------------------------------------------------- detached */
 
-int oto_spawn_detached(const char *path, char *const argv[], char *const envp[]) {
+/* Read exactly `n` bytes: n, fewer at end of file, or -1. */
+static ssize_t read_whole(int fd, void *buf, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (char *)buf + got, n - got);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return -1;
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    return (ssize_t)got;
+}
+
+/* What the grandchild and the middle child say down the report pipe: each in
+ * one write, far below PIPE_BUF, so they never mix. */
+struct oto_report {
+    int kind;       /* 0: the grandchild's pid; 1: why it did not exec */
+    int value;
+};
+
+static void child_report(int fd, int kind, int value) {
+    struct oto_report r = { kind, value };
+    while (write(fd, &r, sizeof r) < 0 && errno == EINTR) {}
+}
+
+int oto_spawn_detached(const char *path, char *const argv[], char *const envp[], const char *cwd,
+                       int *pid_out) {
     if (!valid(path, argv, envp)) return -1;
+    /* Close-on-exec: the end of the file is the news that the exec worked. */
+    int report[2];
+    if (pipe2(report, O_CLOEXEC) < 0) return -1;
     pid_t middle = _Fork();
-    if (middle < 0) return -1;
+    if (middle < 0) {
+        int e = errno;
+        close(report[0]);
+        close(report[1]);
+        errno = e;
+        return -1;
+    }
     if (middle == 0) {
         /* MIDDLE CHILD: fork once more and leave, so the grandchild is
          * reparented to init and nobody has to wait for it. */
@@ -346,17 +381,41 @@ int oto_spawn_detached(const char *path, char *const argv[], char *const envp[])
         if (g == 0) {
             child_default_signals();
             (void)setsid();
-            child_close_from(3);
+            /* The report keeps one descriptor, 3, still close-on-exec. */
+            int fd = report[1];
+            if (fd != 3) {
+                if (dup2(fd, 3) < 0) _exit(127);
+                fd = 3;
+            }
+            (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+            child_close_from(4);
+            if (cwd != NULL && chdir(cwd) < 0) {
+                child_report(fd, 1, errno);
+                _exit(127);
+            }
             execve(path, argv, envp);
+            child_report(fd, 1, errno);
             _exit(127);
         }
+        if (g > 0) child_report(report[1], 0, (int)g);
         _exit(g < 0 ? 1 : 0);
     }
+    close(report[1]);
+    int pid = -1, failure = 0;
+    struct oto_report r;
+    /* To the end: the grandchild's copy closes when it execs or exits. */
+    while (read_whole(report[0], &r, sizeof r) == (ssize_t)sizeof r) {
+        if (r.kind == 0) pid = r.value;
+        else failure = r.value;
+    }
+    close(report[0]);
     int st = 0;
     while (waitpid(middle, &st, 0) < 0) {
         if (errno != EINTR) return -1;
     }
-    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) { errno = EAGAIN; return -1; }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || pid < 0) { errno = EAGAIN; return -1; }
+    if (failure != 0) { errno = failure; return -1; }
+    if (pid_out != NULL) *pid_out = pid;
     return 0;
 }
 

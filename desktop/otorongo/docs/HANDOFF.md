@@ -29,8 +29,11 @@ benches run in the jail only. Ask before pushing.
 
 ## 3. Next: Phase 4 stage S3, the Dock and launching
 
-S2 is done (PHASE4 §11 has its results). Next is S3: its work items, and
-those of S4–S6, are in PHASE4 §12, starting with **S3.0**.
+S2 is done (PHASE4 §11 has its results). S3 is in progress on
+`phase4/s3-launching`: the work items for S3–S6 and what's done are in
+PHASE4 §12. S3.1–S3.3 are mostly done; **S3.0 is half done** and must be
+finished before the Dock (S3.6). Next: S3.4. Also Proposed and waiting on
+you: where a bundle's executable lives (ADR-0006, amendment 2).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

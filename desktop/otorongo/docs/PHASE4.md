@@ -838,6 +838,32 @@ pass (637 in the jail) and the smoke run in the jail.
   MenuWire's image and about-to-open; the extras wire's additions; kept
   closed windows are held for ever.
 
+**S3.1–S3.3, mostly done (2026-11-30).** Both hosts pass: 661 tests in the
+jail, and the smoke run on both.
+
+- **Desktop entries** (`LaunchServicesCore`): parsed as bytes from the
+  specification's pages; `Exec` becomes an argument vector, and nothing goes
+  through a shell. All 286 entries on the two hosts parse (a throwaway
+  check). Localized values aren't used.
+- **Bundles:** the executable is in `Contents/FreeBSD` (ADR-0006, amendment
+  2, Proposed), because stock `Bundle.main` needs it there.
+- **`lsd`** (`com.otorongo.lsd`, an ordinary service) and **`open`**
+  (`.app`, `-a`, `-b`), over `LaunchWire` in `OtoIPC`. A launched application
+  has no descriptor above 2 and neither `WAYLAND_SOCKET` nor
+  `OTO_BOOTSTRAP_FD`; the test fails with the withholding removed. In the
+  smoke run `open` starts a native application and, in the jail, `geany`,
+  which becomes the bar's front application.
+- **`Spawn.detached`** now returns the pid, takes a directory and variables
+  to withhold, and reports a failed `exec`.
+- **Left:**
+  - `lsd` doesn't serve the running applications: it isn't a shell client, so
+    this follows S3.4.
+  - No `.app` folders are written for ports (the Finder will want them, S5).
+  - Foreign icons (D11) aren't looked up (the Dock, S3.6).
+  - `open file` with no application, and document types, wait for S5.
+  - A bundle gets its files as arguments; AppKit doesn't yet read them.
+  - The index is read again when a look-up fails, not watched.
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |

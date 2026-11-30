@@ -50,12 +50,13 @@ public enum Spawn {
         let envp: CStringArray
     }
 
-    private static func prepare(_ argv: [String], environment: [String: String]) throws(SystemError) -> Prepared {
+    private static func prepare(_ argv: [String], environment: [String: String],
+                                removing: Set<String> = []) throws(SystemError) -> Prepared {
         guard let first = argv.first, let exe = resolveExecutable(first) else {
             throw SystemError("spawn \(argv.first ?? "")", errno: ENOENT)
         }
         guard let path = CStringArray([exe]), let args = CStringArray(argv),
-              let env = CStringArray(environmentBlock(adding: environment)) else {
+              let env = CStringArray(environmentBlock(adding: environment, removing: removing)) else {
             throw SystemError("spawn \(first): a NUL in an argument or the environment", errno: EINVAL)
         }
         return Prepared(path: path, argv: args, envp: env)
@@ -75,13 +76,27 @@ public enum Spawn {
 
     /// Run `argv` detached: in a new session, reparented to init, never ours
     /// to reap. (A compositor that collected a zombie every time someone
-    /// pressed a volume key would leak slowly.) Throws when the program
-    /// cannot be found (ENOENT) or the fork fails. An exec that fails in the
-    /// grandchild exits 127, unseen. `environment` is added to ours.
-    public static func detached(_ argv: [String], environment: [String: String] = [:]) throws(SystemError) {
-        let p = try prepare(argv, environment: environment)
-        let rc = unsafe withPrepared(p) { path, a, e in unsafe oto_spawn_detached(path, a, e) }
+    /// pressed a volume key would leak slowly.) Returns its pid once it has
+    /// exec'd. Throws when the program cannot be found (ENOENT), or the fork,
+    /// the change of directory or the exec fails. It gets our environment
+    /// without the variables in `removing`, with `environment` over it, and
+    /// starts in `directory` (ours when nil).
+    @discardableResult
+    public static func detached(_ argv: [String], environment: [String: String] = [:], removing: Set<String> = [],
+                                directory: String? = nil) throws(SystemError) -> Int32 {
+        let p = try prepare(argv, environment: environment, removing: removing)
+        var pid: Int32 = -1
+        let rc: Int32
+        if let directory {
+            guard let cwd = CStringArray([directory]) else { throw SystemError("spawn \(argv[0])", errno: EINVAL) }
+            rc = unsafe withPrepared(p) { path, a, e in
+                unsafe cwd.withPointer { d in unsafe oto_spawn_detached(path, a, e, d[0], &pid) }
+            }
+        } else {
+            rc = unsafe withPrepared(p) { path, a, e in unsafe oto_spawn_detached(path, a, e, nil, &pid) }
+        }
         guard rc == 0 else { throw SystemError.last("spawn \(argv[0])") }
+        return pid
     }
 
     // MARK: - Supervised
@@ -449,8 +464,9 @@ public enum Spawn {
     /// `environ` as `KEY=VALUE` byte strings, with `extra` added or
     /// overriding. Bytes, not `String`: a variable that is not UTF-8 is
     /// passed on unchanged rather than with U+FFFD in it.
-    public static func environmentBlock(adding extra: [String: String] = [:]) -> [[UInt8]] {
-        let overridden = Set(extra.keys.map { Array($0.utf8) })
+    public static func environmentBlock(adding extra: [String: String] = [:],
+                                        removing: Set<String> = []) -> [[UInt8]] {
+        let overridden = Set(extra.keys.map { Array($0.utf8) }).union(removing.map { Array($0.utf8) })
         var out: [[UInt8]] = []
         var i = 0
         while let entry = unsafe environ[i] {

@@ -146,10 +146,11 @@ int oto_child_reap(oto_child *c, int *status);
 void oto_child_release(oto_child *c);
 
 /* Start `path` detached: in a new session, reparented to init, never ours to
- * reap. The middle child is waited for here. 0 when the middle child was
- * created; -1 with errno when fork failed. An exec that fails in the
- * grandchild exits 127, unseen. */
-int oto_spawn_detached(const char *path, char *const argv[], char *const envp[]);
+ * reap, starting in `cwd` when not NULL. Returns once it has exec'd: 0, with
+ * its pid in *pid_out when non-NULL; -1 with errno when the fork, the chdir or
+ * the exec failed. The middle child is waited for here. */
+int oto_spawn_detached(const char *path, char *const argv[], char *const envp[], const char *cwd,
+                       int *pid_out);
 
 /* Start `path` on a new pseudo-terminal as its controlling terminal, at
  * `rows`×`cols`, starting in `cwd` when not NULL. All signals are reset to

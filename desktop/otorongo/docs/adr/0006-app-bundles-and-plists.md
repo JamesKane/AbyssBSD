@@ -33,3 +33,18 @@ Stock `UserDefaults` stores a domain at `$XDG_CONFIG_HOME/<domain>.plist`
 Otorongo keeps that location and changes no Foundation code. The Finder
 and `defaults(1)` present that folder as `~/Library/Preferences`. A domain is
 still one plist named after its identifier.
+
+## Amendment, Proposed (2026-11-30, PHASE4 S3.1)
+
+**A native bundle's executable is `Contents/FreeBSD/<CFBundleExecutable>`**
+(`Contents/Linux` on the development hosts). Measured on both hosts with the
+stock toolchain: from there `Bundle.main` finds the application's
+`Info.plist` and resources; from the Mac's `Contents/MacOS` its identifier
+and resources are nil. Otorongo changes no Foundation code (spike A's
+amendment). `lsd` launches `Contents/MacOS/<name>` when there is nothing
+else, which is enough for a script. A Mach-O bundle's `Contents/MacOS`
+belongs to the personality, which has its own Foundation.
+
+A synthesized application (from a `.desktop` file) has no launcher script:
+nothing goes through a shell. `lsd` works out the arguments from the entry at
+each launch.
