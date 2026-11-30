@@ -168,6 +168,8 @@ open class NSApplication: NSResponder {
     var _lastWaitWasReady = false
     /// What a wait should wake for.
     var _waitDescriptors: [Int32] { _backendStorage?._waitDescriptors ?? [] }
+    /// Have what came on them read now.
+    func _readWindowInput() { _backendStorage?._readInput() }
 
     private var queue: [NSEvent] = []
     private var drainScheduled = false

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The clipboard, client side, text only (P3.1). From ADE's
-// `surface/Clipboard.swift` (381a0bc4), relicensed BSD-2-Clause by the
+// The clipboard, client side: the selection, by MIME type (P3.1, S4.1). From
+// ADE's `surface/Clipboard.swift` (381a0bc4), relicensed BSD-2-Clause by the
 // owner; drag and drop comes with NSDragging in Phase 5, and the pasteboard
-// service (`pbs`) in Phase 4.
+// service (`pbs`) in Phase 4. What the types mean is the caller's affair.
 //
 // A selection is a promise by its source to write bytes into a descriptor
 // when asked, so a paste is "make a pipe, hand one end over, read the
@@ -16,27 +16,21 @@
 import Foundation
 import CWaylandProtocols
 
-public enum ClipboardMIME {
-    public static let text = "text/plain;charset=utf-8"
-    public static let plain = "text/plain"
-    public static let offered = [text, plain]
-}
-
 public final class Clipboard {
     private let manager: OpaquePointer
     private let device: OpaquePointer
     private unowned let display: Display
 
     private var currentOffer: OpaquePointer?
-    private var offeredTypes: [String] = []
+    private var selectionTypes: [String] = []
     private var pendingTypes: [String] = []
     private var dragOffer: OpaquePointer?
     private var ownedSource: OpaquePointer?
-    private var ownedBytes: [UInt8] = []
+    private var provide: ((String) -> [UInt8]?)?
 
     /// Whether the selection is the one this client set.
     public private(set) var ownsSelection = false
-    /// Called when the selection changes (an Edit menu's Paste validation).
+    /// Called when the selection changes, or this client loses it.
     public var onChange: (() -> Void)?
 
     init?(display: Display, manager: OpaquePointer, seat: OpaquePointer) {
@@ -108,38 +102,38 @@ public final class Clipboard {
     private func adoptSelection(_ offer: OpaquePointer?) {
         if let old = currentOffer, old != offer { wl_data_offer_destroy(old) }
         currentOffer = offer
-        offeredTypes = offer == nil ? [] : pendingTypes
+        selectionTypes = offer == nil ? [] : pendingTypes
         ownsSelection = ownedSource != nil
         onChange?()
     }
 
-    /// Whether the clipboard holds text, without reading it.
-    public var hasText: Bool {
-        ownsSelection || (currentOffer != nil && offeredTypes.contains { ClipboardMIME.offered.contains($0) })
-    }
+    /// The names the selection is offered under: none with no selection.
+    public var offeredTypes: [String] { currentOffer == nil ? [] : selectionTypes }
 
     /// How long a read waits for an owner that stops sending, and how much
     /// it takes from one: another application may be stalled or hostile.
-    static let readTimeoutMs: Int32 = 1000
+    public static let readTimeout = 1.0
+    static let readTimeoutMs = Int32(readTimeout * 1000)
     static let writeTimeoutMs: Int32 = 10_000
     static let maxBytes = 16 << 20
 
-    /// The clipboard's text, read from its owner (blocking, for no longer
-    /// than `readTimeoutMs` between pieces; a menu command, never the frame
-    /// path). Nil when it doesn't all come, or is too big. Our own selection
-    /// comes from memory.
-    public func readText() -> String? {
-        if ownsSelection { return String(decoding: ownedBytes, as: UTF8.self) }
-        guard let offer = currentOffer,
-              let mime = ClipboardMIME.offered.first(where: { offeredTypes.contains($0) }) else { return nil }
+    /// Ask the selection's owner for `mime`: the end of a pipe to read it
+    /// from (and close), nil with no selection. Not for a selection this
+    /// client owns, which it would have to answer while waiting.
+    public func receive(_ mime: String) -> Int32? {
+        guard !ownsSelection, let offer = currentOffer else { return nil }
         var fds: [Int32] = [0, 0]
         guard pipe(&fds) == 0 else { return nil }
         mime.withCString { wl_data_offer_receive(offer, $0, fds[1]) }
         display.flush()
         close(fds[1])
-        let bytes = Self.readToEnd(fds[0], timeoutMs: Self.readTimeoutMs, limit: Self.maxBytes)
-        close(fds[0])
-        return bytes.map { String(decoding: $0, as: UTF8.self) }
+        return fds[0]
+    }
+
+    /// All that comes from a descriptor `receive` gave: nil when it doesn't
+    /// all come, or is too big. Any thread may call it.
+    public static func readToEnd(_ fd: Int32) -> [UInt8]? {
+        readToEnd(fd, timeoutMs: readTimeoutMs, limit: maxBytes)
     }
 
     /// All of `fd` up to its end: nil if more than `limit` bytes come, or if
@@ -190,21 +184,24 @@ public final class Clipboard {
         }
     }
 
-    /// Put text on the clipboard, quoting the latest input serial (the
-    /// compositor checks it). False when the compositor refuses a source.
+    /// Make the selection this client's, offered under `mimes`, quoting the
+    /// latest input serial (the compositor checks it). `provide` gives the
+    /// bytes when asked, on the thread that dispatches the connection. False
+    /// when the compositor refuses a source.
     @discardableResult
-    public func writeText(_ text: String) -> Bool {
+    public func offer(_ mimes: [String], provide: @escaping (String) -> [UInt8]?) -> Bool {
         guard let source = wl_data_device_manager_create_data_source(manager) else { return false }
         if let old = ownedSource { wl_data_source_destroy(old) }
         ownedSource = source
-        ownedBytes = Array(text.utf8)
+        self.provide = provide
         ownsSelection = true
         wcAttach(source, display.listeners.shared("wl_data_source") { () -> wl_data_source_listener in
             var sl = wl_data_source_listener()
-            sl.send = { data, _, _, fd in
-                guard let data else { close(fd); return }
+            sl.send = { data, source, mime, fd in
+                guard let data, let mime else { close(fd); return }
                 let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                Clipboard.send(c.ownedBytes, to: fd, timeoutMs: Clipboard.writeTimeoutMs)
+                guard c.ownedSource == source, let bytes = c.provide?(String(cString: mime)) else { close(fd); return }
+                Clipboard.send(bytes, to: fd, timeoutMs: Clipboard.writeTimeoutMs)
             }
             sl.cancelled = { data, source in
                 guard let data, let source else { return }
@@ -213,8 +210,9 @@ public final class Clipboard {
                 guard c.ownedSource == source else { wl_data_source_destroy(source); return }
                 wl_data_source_destroy(source)
                 c.ownedSource = nil
-                c.ownedBytes = []
+                c.provide = nil
                 c.ownsSelection = false
+                c.onChange?()
             }
             sl.target = { _, _, _ in }
             sl.dnd_drop_performed = { _, _ in }
@@ -222,9 +220,20 @@ public final class Clipboard {
             sl.action = { _, _, _ in }
             return sl
         }, Unmanaged.passUnretained(self).toOpaque())
-        for t in ClipboardMIME.offered { t.withCString { wl_data_source_offer(source, $0) } }
+        for t in mimes { t.withCString { wl_data_source_offer(source, $0) } }
         wl_data_device_set_selection(device, source, display.lastInputSerial)
         display.flush()
         return true
+    }
+
+    /// Leave nothing on the selection, if it is this client's.
+    public func relinquish() {
+        guard let source = ownedSource else { return }
+        wl_data_device_set_selection(device, nil, display.lastInputSerial)
+        wl_data_source_destroy(source)
+        ownedSource = nil
+        provide = nil
+        ownsSelection = false
+        display.flush()
     }
 }

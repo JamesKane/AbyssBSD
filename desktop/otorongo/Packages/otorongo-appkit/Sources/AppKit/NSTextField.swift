@@ -16,8 +16,7 @@
 // and Shift-Tab end editing and move along the key-view loop. Escape goes
 // to the window (the cancel button).
 //
-// Cut, Copy and Paste use the system clipboard, through the window backend:
-// text only; `NSPasteboard` is Phase 4's (S4.1).
+// Cut, Copy and Paste use `NSPasteboard.general`: text only.
 
 @_spi(Otorongo) internal import Appearance
 internal import OtoTextModel
@@ -406,18 +405,23 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     @IBAction open func copy(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, !(self is NSSecureTextField) else { return }
-        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
+        Self.put(e.model.selectedText)
+    }
+
+    private static func put(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @IBAction open func cut(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, isEditable, !(self is NSSecureTextField) else { return }
-        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
+        Self.put(e.model.selectedText)
         e.model.insert("", kind: .cut)
         edited()
     }
 
     @IBAction open func paste(_ sender: Any?) {
-        guard let e = editor, isEditable, let s = NSApplication.shared._backend._readClipboardText() else { return }
+        guard let e = editor, isEditable, let s = NSPasteboard.general.string(forType: .string) else { return }
         e.model.insert(Self.oneLine(s), kind: .paste)
         edited()
     }
@@ -439,7 +443,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         case "copy:": return selected && !secure
         case "cut:": return selected && isEditable && !secure
         case "delete:": return selected && isEditable
-        case "paste:": return isEditable && editor != nil && NSApplication.shared._backend._clipboardHasText
+        case "paste:": return isEditable && editor != nil && NSPasteboard.general.availableType(from: [.string]) != nil
         case "selectAll:": return !stringValue.isEmpty
         default: return true
         }

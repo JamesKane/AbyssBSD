@@ -71,6 +71,17 @@ OTO_OPTIONS(unsigned long long, NSEventMask) {
     NSEventMaskAny = ~0ULL,
 };
 
+/* NSPasteboard.WritingOptions and ReadingOptions. Apple's pages give no
+ * values; these are ours (Proposed). Reading as data is none of them. */
+OTO_OPTIONS(unsigned long, NSPasteboardWritingOptions) {
+    NSPasteboardWritingPromised __attribute__((swift_name("promised"))) = 512,
+};
+OTO_OPTIONS(unsigned long, NSPasteboardReadingOptions) {
+    NSPasteboardReadingAsString __attribute__((swift_name("asString"))) = 1,
+    NSPasteboardReadingAsPropertyList __attribute__((swift_name("asPropertyList"))) = 2,
+    NSPasteboardReadingAsKeyedArchive __attribute__((swift_name("asKeyedArchive"))) = 4,
+};
+
 /* NSEvent.ModifierFlags */
 OTO_OPTIONS(unsigned long, NSEventModifierFlags) {
     NSEventModifierFlagCapsLock = 1UL << 16,
