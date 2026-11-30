@@ -825,7 +825,7 @@ added.
 | S3.5 | **`NSWorkspace` and `NSRunningApplication`** (Apple's declarations) over `lsd` | Tests |
 | S3.6 | **Dock:** TOP layer surface (D3) with an input region and resizing; running triangles, separator, minimised windows (D5), click to launch or activate, click-and-hold menu, magnification, `applicationDockMenu` | Reference checks (`applicationmanager-*`, `empty`, `full`); §5 for what has none |
 | S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
-| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
+| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples (built with a second session for these two, leaving the menu's, and so its history, as it was) | Jail bench, shown to fail |
 
 **S3.0, begun (2026-11-30),** on `phase4/s3-launching`; both hosts' tests
 pass (637 in the jail) and the smoke run in the jail.
@@ -1073,6 +1073,9 @@ merge.
   fastest samples rose from about 4 ms to 45.5 ms (⌘-Tab) and 44.1 ms
   (pointer), 4 frames at p99, and both gates failed.
 - `oto-vkeyboard` gained `h MASK`, to hold ⌘ across key presses.
+- **Lane headroom is small:** about 8 s of 30 remain. Once the new figures are
+  gated, a 2σ rerun of both shell sessions (about 11 s) would fail the lane on
+  time. Shorten the Dock's session, or another bench, before adding one.
 
 ### S4. Pasteboard and services
 

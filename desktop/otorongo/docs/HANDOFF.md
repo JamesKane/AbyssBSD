@@ -35,12 +35,12 @@ later if need be.
 
 ## 3. Next: Phase 4 stage S3, the Dock and launching
 
-S1–S3 are on local `main` (merge `2212b1f`, not pushed). What left S3, and
-to where, is at the end of PHASE4 §12's S3 notes. Branches:
-`phase4/s3-followup` (from `main`) has the Dock's magnification and S3.8, ready
-to merge;
-`phase4/s5-views` has `main` plus scrolling and the table and outline views
-(S5.1–S5.3); `phase4/s6-dbus` has `main` plus the D-Bus codec (S6.1). S4.0 is
+S1–S3 are on local `main` (not pushed), with the follow-up from
+`phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
+to where, is at the end of PHASE4 §12's S3 notes. Branches, both now behind
+`main` (merge it in first):
+`phase4/s5-views` has scrolling and the table and outline views (S5.1–S5.3);
+`phase4/s6-dbus` has the D-Bus codec (S6.1). S4.0 is
 measured (text copies both ways with `geany`). Next: S4 and the rest of S5. Open Cocoa findings: reviews/ (three).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),

@@ -176,6 +176,34 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(visited == Array(0..<23), "\(visited)")
     }
 
+    /// At rest a magnifying Dock looks as one that doesn't, in the same
+    /// window, and leaves nothing behind above the shelf when the pointer
+    /// goes: the resting Dock's reference records cover it either way.
+    @MainActor @Test func aMagnifyingDockAtRestLooksTheSame() throws {
+        let app = NSApplication.shared
+        app._backend = OffscreenBackendProvider()
+        let view = DockView(frame: NSRect(x: 0, y: 0, width: 400, height: 170))
+        let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: false)
+        window.backgroundColor = .clear
+        window.contentView = view
+        view.layout = DockLayout(applications: 2, others: 1, displayWidth: 1024)
+        view.tiles = Array(repeating: .trash, count: 3)
+        window.orderFront(nil)
+        func picture() throws -> Data {
+            view.needsDisplay = true
+            window.display()
+            let backend = try #require(window._backend as? OffscreenWindowBackend)
+            return try #require(backend.image?.pngData())
+        }
+        let plain = try picture()
+        view.largest = 128
+        #expect(try picture() == plain)
+        view.pointerCame(to: NSPoint(x: view.origin + view.layout.frames[1].midX, y: 30))
+        #expect(try picture() != plain)
+        view.pointerLeft()
+        #expect(try picture() == plain)
+    }
+
     @Test func aPointIsOnATileOrNone() {
         let layout = DockLayout(applications: 2, others: 1, displayWidth: 1024)
         #expect(layout.tile(atX: 6, y: 74) == 0 && layout.tile(atX: 70, y: 0) == 1)
