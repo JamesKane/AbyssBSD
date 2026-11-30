@@ -318,6 +318,12 @@ package final class Compositor {
             screencopyOffered = true
             privilegedOnly(sc.pointee.global)
         }
+        // The pasteboard service's way to the selection (`pbs`, PHASE4
+        // S4.2): it reads and sets it with no window and no input, so it is
+        // for the privileged socket alone.
+        if let control = wlr_ext_data_control_manager_v1_create(display, 1) {
+            privilegedOnly(control.pointee.global)
+        }
         foreign = ForeignToplevels(display: display)
         privilegedOnly(foreign?.wlrManager?.pointee.global)
         privilegedOnly(foreign?.extList?.pointee.global)
