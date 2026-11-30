@@ -345,6 +345,13 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         #expect(!NSApp.isActive)
     }
 
+    @Test func hidingTheOthersAndShowingAllAreAskedOfTheSystem() {
+        let system = freshApp()
+        NSApp.hideOtherApplications(nil)
+        NSApp.unhideAllApplications(nil)
+        #expect(system.requestsOfOthers.suffix(2) == ["hide others", "unhide all"])
+    }
+
     @Test func activateAsksForAWindowForward() throws {
         let system = freshApp()
         let w = window()

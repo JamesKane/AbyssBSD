@@ -31,10 +31,22 @@ static void application_unhide(struct wl_client *client, struct wl_resource *res
     if (a) a->hooks.unhide(a->hooks.ctx, client, activate != 0);
 }
 
+static void application_hide_others(struct wl_client *client, struct wl_resource *resource) {
+    struct tw_applications *a = wl_resource_get_user_data(resource);
+    if (a) a->hooks.hide_others(a->hooks.ctx, client);
+}
+
+static void application_unhide_all(struct wl_client *client, struct wl_resource *resource) {
+    struct tw_applications *a = wl_resource_get_user_data(resource);
+    if (a) a->hooks.unhide_all(a->hooks.ctx, client);
+}
+
 static const struct otorongo_application_v1_interface application_impl = {
     .destroy = application_destroy,
     .hide = application_hide,
     .unhide = application_unhide,
+    .hide_others = application_hide_others,
+    .unhide_all = application_unhide_all,
 };
 
 static void application_resource_destroyed(struct wl_resource *resource) {

@@ -293,6 +293,28 @@ public final class Display {
 
     // MARK: The application as a whole (otorongo-application-v1)
 
+    /// Hide every other application, if this one is in front. False when
+    /// the compositor can't.
+    @discardableResult
+    public func hideOtherApplications() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_hide_others($0) }
+    }
+
+    /// Show every hidden application. Like `hideOtherApplications`, heard
+    /// only from the application in front.
+    @discardableResult
+    public func unhideAllApplications() -> Bool {
+        applicationRequestFromVersion2 { otorongo_application_v1_unhide_all($0) }
+    }
+
+    private func applicationRequestFromVersion2(_ request: (OpaquePointer) -> Void) -> Bool {
+        // The bound version says `active` exactly when it takes these.
+        guard isConnected, let application, isApplicationActive != nil else { return false }
+        request(application)
+        requestsQueued()
+        return true
+    }
+
     /// Ask for this application to be hidden, or shown again, and with
     /// `activate` to come forward. Each request is answered through
     /// `onApplicationHidden`. False when the compositor doesn't offer the

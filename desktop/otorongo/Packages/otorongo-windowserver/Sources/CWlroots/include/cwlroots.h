@@ -239,6 +239,8 @@ struct tw_application_hooks {
     void (*unhide)(void *ctx, struct wl_client *client, bool activate);
     /* Whether `client`'s application is the one in front. */
     bool (*is_active)(void *ctx, struct wl_client *client);
+    void (*hide_others)(void *ctx, struct wl_client *client);
+    void (*unhide_all)(void *ctx, struct wl_client *client);
 };
 struct tw_applications *tw_applications_create(struct wl_display *display,
                                                const struct tw_application_hooks *hooks);

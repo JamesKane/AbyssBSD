@@ -34,11 +34,17 @@ public protocol WindowBackendProvider: AnyObject {
     /// `NSApplication._systemActivatedApplication`. Where it doesn't, AppKit
     /// takes the app to be active while one of its windows is.
     var _reportsApplicationActive: Bool { get }
+    /// Ask the system to hide every other app, or to show every hidden one.
+    /// It does either only for the app in front.
+    func _hideOtherApplications()
+    func _unhideAllApplications()
 }
 
 extension WindowBackendProvider {
     public var _waitDescriptors: [Int32] { [] }
     public var _reportsApplicationActive: Bool { false }
+    public func _hideOtherApplications() {}
+    public func _unhideAllApplications() {}
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 
@@ -96,6 +102,11 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     /// recorded, and the test answers them.
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
+
+    /// What was asked about the other apps.
+    public private(set) var requestsOfOthers: [String] = []
+    public func _hideOtherApplications() { requestsOfOthers.append("hide others") }
+    public func _unhideAllApplications() { requestsOfOthers.append("unhide all") }
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         guard hidesApplications else { return false }

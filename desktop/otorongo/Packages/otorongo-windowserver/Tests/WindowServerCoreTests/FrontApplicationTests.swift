@@ -68,6 +68,25 @@ extension Wlroots {
         #expect(d.h.spin { tc_application_active(d.back) == 0 })
     }
 
+    /// Hide Others and Show All reach other applications, so only the one in
+    /// front is heard.
+    @Test func onlyTheApplicationInFrontMayHideTheOthersOrShowThem() throws {
+        let d = try Desk(menus: false)
+        #expect(tc_application_bind(d.back) && tc_application_bind(d.front))
+        d.h.spin(frames: 4)
+        tc_application_hide_others(d.back)
+        d.h.spin(frames: 4)
+        #expect(!d.frontTop.hidden && !d.backTop.hidden)
+        tc_application_hide_others(d.front)
+        #expect(d.h.spin { d.backTop.hidden })
+        #expect(!d.frontTop.hidden)
+        tc_application_unhide_all(d.back)
+        d.h.spin(frames: 4)
+        #expect(d.backTop.hidden)
+        tc_application_unhide_all(d.front)
+        #expect(d.h.spin { !d.backTop.hidden })
+    }
+
     @Test func withoutMenusTheNextWindowComesForward() throws {
         let d = try Desk(menus: false)
         tc_window_destroy(d.frontWindow)

@@ -47,6 +47,8 @@ static const struct wl_message otorongo_application_v1_requests[] = {
 	{ "destroy", "", otorongo_application_v1_types + 0 },
 	{ "hide", "", otorongo_application_v1_types + 0 },
 	{ "unhide", "u", otorongo_application_v1_types + 0 },
+	{ "hide_others", "2", otorongo_application_v1_types + 0 },
+	{ "unhide_all", "2", otorongo_application_v1_types + 0 },
 };
 
 static const struct wl_message otorongo_application_v1_events[] = {
@@ -56,7 +58,7 @@ static const struct wl_message otorongo_application_v1_events[] = {
 
 WL_PRIVATE const struct wl_interface otorongo_application_v1_interface = {
 	"otorongo_application_v1", 2,
-	3, otorongo_application_v1_requests,
+	5, otorongo_application_v1_requests,
 	2, otorongo_application_v1_events,
 };
 

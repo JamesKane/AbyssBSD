@@ -56,6 +56,8 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
+    public func _hideOtherApplications() { display.hideOtherApplications() }
+    public func _unhideAllApplications() { display.unhideAllApplications() }
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)

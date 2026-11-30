@@ -117,6 +117,24 @@ struct otorongo_application_v1_interface {
 	void (*unhide)(struct wl_client *client,
 		       struct wl_resource *resource,
 		       uint32_t activate);
+	/**
+	 * hide every other application (⌥⌘-H)
+	 *
+	 * Honoured only from the application in front; ignored from
+	 * another.
+	 * @since 2
+	 */
+	void (*hide_others)(struct wl_client *client,
+			    struct wl_resource *resource);
+	/**
+	 * show every hidden application
+	 *
+	 * Honoured only from the application in front; ignored from
+	 * another.
+	 * @since 2
+	 */
+	void (*unhide_all)(struct wl_client *client,
+			   struct wl_resource *resource);
 };
 
 #define OTORONGO_APPLICATION_V1_HIDDEN 0
@@ -143,6 +161,14 @@ struct otorongo_application_v1_interface {
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_UNHIDE_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_HIDE_OTHERS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_UNHIDE_ALL_SINCE_VERSION 2
 
 /**
  * @ingroup iface_otorongo_application_v1

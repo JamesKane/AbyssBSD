@@ -693,6 +693,12 @@ void tc_application_unhide(struct tc_client *c, bool activate) {
     if (c->application) otorongo_application_v1_unhide(c->application, activate);
 }
 int tc_application_hidden(struct tc_client *c) { return c->application ? c->application_hidden : -1; }
+void tc_application_hide_others(struct tc_client *c) {
+    if (c->application) otorongo_application_v1_hide_others(c->application);
+}
+void tc_application_unhide_all(struct tc_client *c) {
+    if (c->application) otorongo_application_v1_unhide_all(c->application);
+}
 int tc_application_active(struct tc_client *c) { return c->application ? c->application_active : -1; }
 int tc_application_events(struct tc_client *c) { return c->application_events; }
 

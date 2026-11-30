@@ -124,6 +124,8 @@ otorongo_application_v1_add_listener(struct otorongo_application_v1 *otorongo_ap
 #define OTORONGO_APPLICATION_V1_DESTROY 0
 #define OTORONGO_APPLICATION_V1_HIDE 1
 #define OTORONGO_APPLICATION_V1_UNHIDE 2
+#define OTORONGO_APPLICATION_V1_HIDE_OTHERS 3
+#define OTORONGO_APPLICATION_V1_UNHIDE_ALL 4
 
 /**
  * @ingroup iface_otorongo_application_v1
@@ -146,6 +148,14 @@ otorongo_application_v1_add_listener(struct otorongo_application_v1 *otorongo_ap
  * @ingroup iface_otorongo_application_v1
  */
 #define OTORONGO_APPLICATION_V1_UNHIDE_SINCE_VERSION 1
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_HIDE_OTHERS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_application_v1
+ */
+#define OTORONGO_APPLICATION_V1_UNHIDE_ALL_SINCE_VERSION 2
 
 /** @ingroup iface_otorongo_application_v1 */
 static inline void
@@ -205,6 +215,30 @@ otorongo_application_v1_unhide(struct otorongo_application_v1 *otorongo_applicat
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
 			 OTORONGO_APPLICATION_V1_UNHIDE, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0, activate);
+}
+
+/**
+ * @ingroup iface_otorongo_application_v1
+ *
+ * Honoured only from the application in front; ignored from another.
+ */
+static inline void
+otorongo_application_v1_hide_others(struct otorongo_application_v1 *otorongo_application_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
+			 OTORONGO_APPLICATION_V1_HIDE_OTHERS, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_application_v1
+ *
+ * Honoured only from the application in front; ignored from another.
+ */
+static inline void
+otorongo_application_v1_unhide_all(struct otorongo_application_v1 *otorongo_application_v1)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_application_v1,
+			 OTORONGO_APPLICATION_V1_UNHIDE_ALL, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_application_v1), 0);
 }
 
 #ifdef  __cplusplus

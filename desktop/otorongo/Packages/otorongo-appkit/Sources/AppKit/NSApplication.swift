@@ -309,6 +309,18 @@ open class NSApplication: NSResponder {
         post(Self.didHideNotification) { $0.applicationDidHide($1) }
     }
 
+    /// Hide every other app (⌥⌘H). The system does it only for the app in
+    /// front.
+    @IBAction open func hideOtherApplications(_ sender: Any?) {
+        _backend._hideOtherApplications()
+    }
+
+    /// Show every hidden app, this one too.
+    @IBAction open func unhideAllApplications(_ sender: Any?) {
+        unhideWithoutActivation()
+        _backend._unhideAllApplications()
+    }
+
     /// Show the app again, in front.
     @IBAction open func unhide(_ sender: Any?) {
         unhide(activate: true)

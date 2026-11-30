@@ -248,6 +248,17 @@ extension Compositor {
             if active { c.toldActive.insert(client) } else { c.toldActive.remove(client) }
             return active
         }
+        // Both reach other applications: only the one in front may.
+        hooks.hide_others = { ctx, client in
+            guard let ctx, let client else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if c.isActive(client) { c.hideOthers(than: c.frontApplication) }
+        }
+        hooks.unhide_all = { ctx, client in
+            guard let ctx, let client else { return }
+            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if c.isActive(client) { c.showAll() }
+        }
         applicationRequests = withUnsafePointer(to: &hooks) { tw_applications_create(session.display, $0) }
         if applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
     }

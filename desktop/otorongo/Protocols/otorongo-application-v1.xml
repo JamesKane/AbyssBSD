@@ -79,5 +79,17 @@
       </description>
       <arg name="active" type="uint" summary="1 in front, 0 not"/>
     </event>
+
+    <request name="hide_others" since="2">
+      <description summary="hide every other application (⌥⌘-H)">
+        Honoured only from the application in front; ignored from another.
+      </description>
+    </request>
+
+    <request name="unhide_all" since="2">
+      <description summary="show every hidden application">
+        Honoured only from the application in front; ignored from another.
+      </description>
+    </request>
   </interface>
 </protocol>
