@@ -9,7 +9,7 @@ was done about each point.
 
 | # | Finding | State |
 |---|---|---|
-| 1 | The hand-off to the connection's thread used `Thread.isMainThread` and the main queue. Under an async main or a test runner, main-actor code is served elsewhere: copies would never leave, and pastes would time out | Fixed: the backend's own thread and run loop (`ServingThread`), tested under the test runner |
+| 1 | The hand-off to the connection's thread used `Thread.isMainThread` and the main queue. Under an async main or a test runner, main-actor code is served elsewhere: copies would never leave, and pastes would time out | Fixed **on the assumption `serve()` already makes**, that the thread which makes the backend goes on running main-actor code (`ServingThread`; tested under the test runner). An async main that made the backend before an `await` and ran the app after it might be on another thread, and the same would happen (not tried) |
 | 2 | `readObjects(forClasses:)` had no default for `options`; `ReadingOptions.asData` was missing | Fixed |
 | 3 | The server's "empty selection", which it also says of our own clearing, was taken as another program's: a later `setData` failed | Fixed: an empty selection is nobody's. Tested against a stand-in |
 | 4 | After `cancelled`, our dead source's offer was reported as another program's | Fixed: it is dropped. No test; it needs a compositor |

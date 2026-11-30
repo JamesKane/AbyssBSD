@@ -1123,7 +1123,8 @@ four must-fix findings, fixed; its table and limits).
   the pasteboard and don't conform; classes of an app's own do, as on a Mac.
 - **Proposed:** the types' raw values (Apple's pages give none; these are the
   uniform type identifiers their type pages give), the option sets' values,
-  and what an `NSURL` writes.
+  the raw values of `NSPasteboard.Name` and `ReadingOptionKey` (none given
+  either), and what an `NSURL` writes.
 - **Not there:** `NSImage` on a pasteboard; `writingOptions` (everything an
   object writes is asked for at once); the Find, font and ruler pasteboards
   beyond one process.
@@ -1141,7 +1142,7 @@ four must-fix findings, fixed; its table and limits).
   why this change brought it out. With the fix the run passed three times in a
   row. A test covers the wait's part.
 - Checks, after the review's fixes: 745 tests on both hosts and the smoke runs
-  (three in a row in the jail), text copied both ways
+  (three in a row in the jail, and again with a second native copy added), text copied both ways
   with `geany` in the jail. URL and other types between programs are tested
   against a stand-in, not a GTK app.
 

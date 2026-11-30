@@ -93,8 +93,10 @@ pasted_into_gtk=
 if [ -n "$GTK" ]; then
     echo "--- copy and paste, the converter and $GTK, both ways"
     : >"$R/clip.txt"
-    # Native: type a number, select it and copy it.
-    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4; } | keys
+    # Native: type a number, select it and copy it, twice: the second copy
+    # replaces a selection that is already its own.
+    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4
+      echo "c 64 46"; sleep 0.4; } | keys
     XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip.txt"
     sleep 3
     gtk_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
