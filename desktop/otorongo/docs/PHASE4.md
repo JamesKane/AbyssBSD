@@ -785,7 +785,75 @@ app's menus in the bar, a menu opens and its command acts, the clock shows,
 and the C6 gate passes; the bar and an open menu pass their reference checks,
 and the Apple menu has its §5 record.
 
-## 12. Exit checklist
+## 12. Stages S3–S6: work items
+
+Written 2026-11-30, after S2. Sizes and orders are the lead's and may change
+as a stage starts; choices marked **Proposed** are reported at its exit.
+Every item with new public AppKit API checks each declaration on Apple's
+pages, and each stage's new API is reviewed (Fable) before it merges.
+
+**Proving the phase's exit** (§1). GTK programs found, 2026-11-30: the jail
+has `geany`, `gtk3-demo`, `gtk3-widget-factory`, `gtk4-demo` and `foot`;
+the Linux box has `zenity`, Firefox, `foot` and `wl-copy`. No packages are
+added.
+
+| Exit clause | Proof |
+|---|---|
+| Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
+| Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list. Tests drive the Dock with C clients |
+| Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`); tests with C clients through `pbs` |
+| GTK menus in the bar | S6, only if P4.0a is answered; else the clause goes (P4.0a (c)) |
+
+### S3. Dock and launching
+
+| # | Item | Done when |
+|---|---|---|
+| S3.0 | **Cocoa groundwork** (the review's remaining "must change now"): an application service that doesn't need a main menu; `active` and `activate` in `otorongo-application-v1` with AppKit's activation API; raising a window already on screen; `NSApplicationDelegate.main()`; MenuWire's item image and about-to-open (`NSMenu.delegate`); the extras wire's click, about-to-open and length. Also: closed windows kept for ever, `NSPanel`'s release default, panels counted in quit-after-last-window | Tests |
+| S3.1 | **Bundles:** an `.app` reader (`Info.plist`), `NSBundle` use, icons (D11) | Tests on fixtures |
+| S3.2 | **`.desktop` → `.app`:** salvage `appbundles`/`appgen`'s rules, parser on bytes; `Exec` quoting and field codes per the freedesktop spec, spawned as an argv, never a shell | Tests with hostile entries |
+| S3.3 | **`lsd`** (D7): indexes bundles, launches detached, no privileged display or grant inherited; serves the running applications to anyone; `open` | A test checks the child's environment and descriptors on both hosts |
+| S3.4 | **Shell protocol v2** (D6): pushed application and window changes | Tests |
+| S3.5 | **`NSWorkspace` and `NSRunningApplication`** (Apple's declarations) over `lsd` | Tests |
+| S3.6 | **Dock:** TOP layer surface (D3) with an input region and resizing; running triangles, separator, minimised windows (D5), click to launch or activate, click-and-hold menu, magnification, `applicationDockMenu` | Reference checks (`applicationmanager-*`, `empty`, `full`); §5 for what has none |
+| S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
+| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
+
+### S4. Pasteboard and services
+
+| # | Item | Done when |
+|---|---|---|
+| S4.0 | Try first whether the existing Wayland selection carries text native ↔ GTK once AppKit uses `WaylandClient`'s clipboard (§5) | Measured, recorded |
+| S4.1 | **`NSPasteboard`** (Apple's shape; raw values Apple's; synchronous and usable off the main thread; own promises answered in process). Spike `as? [URL]` first | Tests |
+| S4.2 | **`pbs`** (D8, P4.0c): `ext-data-control` client on the privileged socket, lazy data, caps | Tests with C clients, hostile and stalled peers |
+| S4.3 | **`notifyd`** and `DistributedNotificationCenter` (D9) | Tests |
+| S4.4 | On-demand start in `bootstrapd` | Tests |
+
+### S5. Finder
+
+| # | Item | Done when |
+|---|---|---|
+| S5.1 | **`NSView` groundwork:** real dirty rectangles, clipping, `visibleRect`, scrolling | Tests, goldens unchanged |
+| S5.2 | `NSScrollView`, `NSClipView`, `NSScroller` | Tests; scroller reference checks |
+| S5.3 | `NSTableView`, `NSTableColumn`, `NSOutlineView`. **Proposed:** one row structure serving cell- and view-based tables; outline items identified by their `Hashable` value, else the object | Tests |
+| S5.4 | `NSToolbar`, `NSToolbarItem` | Tests |
+| S5.5 | Dragging (current API: `NSDraggingSession`), the drag pasteboard in process; a `NSWorkspace` subset | Tests |
+| S5.6 | **Finder:** desktop (D14: browser windows), icon view, then list view; spatial placement; Trash (D12); metadata in extended attributes | Reference checks (`filemanager-1`–`4`, `trashcan`) |
+
+### S6. Foreign menus
+
+Needs P4.0a answered **before S6 starts**; unanswered, it is (c) as the owner
+settled: no XML is read, the in-window menu strip is all that is built, and
+the exit loses "with GTK menus in the bar". Qt menus (FOREIGN-APPS §3.3) and
+XWayland (§4) stay out.
+
+| # | Item | Done when |
+|---|---|---|
+| S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
+| S6.2 | `dbus-bridge` for GTK menus (only with P4.0a (a) or (b)) | Smoke with `geany` |
+| S6.3 | The in-window menu strip (ADR-0004) | Tests |
+
+## 13. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1,
 amended only if P4.0a (c) is chosen.
