@@ -23,9 +23,10 @@ the FreeBSD `otorongo-ci` jail, and all 25 reference scenes pass
 
 ## 3. Next phase
 
-**Update 2026-11-29:** [PHASE4.md](PHASE4.md) is written and its decisions are
-settled (its §3). Start with stage S1. Its §4 lists inherited debt, some of it
-beyond §4 below.
+**Update 2026-11-29:** [PHASE4.md](PHASE4.md) is written, its decisions are
+settled (§3) and **stage S1 is done** on both hosts (§10, with what stays
+open). Start with S2, the menu bar. §4 there lists the inherited debt and the
+stage that pays each item.
 
 **Phase 4, the shell** ([ROADMAP](ROADMAP.md)): SystemUIServer (menu bar,
 Apple menu, extras), Dock, Finder, `lsd`, `pbs`, `notifyd`, `.desktop` →
@@ -51,8 +52,6 @@ Phase 4 starts from these known needs (PHASE3 §12 "learned"):
 
 ## 4. Open gaps (known, recorded)
 
-- **Missing AppKit classes:** `NSImage` and `NSBezierPath` were in Phase 3's
-  scope and are not in the tree (`NSAffineTransform` is Foundation's).
 - **No gallery reference** (REFERENCE-SCREENS §5 records): traffic-light
   hover and pressed symbols, inactive and menu shadows, pointers, the default
   button's pulse (drawn still), caret blink rate, vertical slider, disabled
@@ -62,8 +61,8 @@ Phase 4 starts from these known needs (PHASE3 §12 "learned"):
 - **AppKit deviations:** window position is a placement hint only (Wayland);
   screens report 1024×768 until a configure carries bounds; no beep;
   clipboard in-process; small and mini controls draw the regular parts.
-- **Timing headroom:** the slowest test is 0.94 s in the jail (integration
-  hover-light test), close to the one-second rule.
+- **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
+  (traffic-light hover and press), at the edge of the one-second rule.
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
   and tablet routing, and display sleep are deferred (P2.7).
 

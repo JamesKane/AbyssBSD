@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 in progress (§10).**
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 is next.**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -332,6 +332,36 @@ and in the jail, with `oto-shellprobe` as the process that binds
 `otorongo-shell-v1` and claims a system name, shown by a smoke run on both
 hosts; S1.1–S1.5 are merged; every package's tests, the library-evolution
 check and the benches pass on both hosts.
+
+### S1 results (2026-11-29)
+
+**S1 is done.** On the final code, on Linux (Fedora 44, Swift 6.3.1) and in the
+`otorongo-ci` jail (FreeBSD 15.1 amd64, Swift 6.4.0): every package's tests,
+`tools/smoke/session.sh`, `tools/check-library-evolution.sh` and
+`tools/dev bench` pass. The reference scenes were not re-run; the Appearance
+and AppKit goldens pass unchanged.
+
+| # | Result |
+|---|---|
+| S1.1 | Done. The collision test fails when the sources aren't first moved above the target range |
+| S1.2 | Done. The smoke run's `oto-shellprobe` binds `otorongo-shell-v1` and claims `com.otorongo.shellprobe` |
+| S1.3 | Done. The jail found that CoreGraphics' tangent arc drew its first line twice, from two roundings of one point; fixed in CoreGraphics. Introduction versions Apple's pages didn't show are unverified, as are the raw values in `CAppKitDrawing.h` |
+| S1.4 | Done. All five faults were reproduced. **Differs from SERVICES §3:** a large reply travels as an unlinked, unsealed file (runtime directory, else `/tmp`), copied by the reader, not as sealed shared memory. A host of `MenuService` must watch `waitingConnections` as well as `fd` |
+| S1.5 | Done. The submenu bug was real and is fixed. The C6 hook is `Stage.expectReply`: the watched surface's next commit **with a new buffer**, to that frame's flip. It ignores whether other windows cover the surface. No bench gates it until S2 |
+
+**Open after S1:**
+
+- **`NSAffineTransform` order.** On Linux's Foundation, `translateX(by:10,
+  yBy:2)` then `scale(by:2)` maps (3,3) to (26,10), applying the translation to
+  the point first. Whether Apple's does is unverified; if it gives (16,8),
+  ported drawing code that composes transforms draws elsewhere. Waits for a
+  Mac run.
+- **`NSImage(cgImage:size:)`** is SPI; Apple dates it 10.6.
+- **If `bootstrapd` dies**, `MenuService.serviceReadable` ignores the closed
+  connection, so a watch on it would probably spin (reported, not tested). S2.
+- **Test headroom:** two integration tests took 0.96–0.99 s in the jail
+  against the one-second rule (`hoveringAnyLightShowsAllThreeSymbols`,
+  `aPressedLightIsDarker`). Split them before S2 adds integration tests.
 
 ## 11. Exit checklist
 
