@@ -384,10 +384,14 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         let backend = try #require(system.backends.last)
         NSApp._reopen()
         #expect(reopen.visible == [true] && backend.activations == 1)
+        w.miniaturize(nil)
+        NSApp._reopen()
+        #expect(reopen.visible == [true, true] && !w.isMiniaturized, "minimised counts, and comes back")
+        reopen.visible.removeLast()
         w.orderOut(nil)
         reopen.answer = false
         NSApp._reopen()
-        #expect(reopen.visible == [true, false] && backend.activations == 1)
+        #expect(reopen.visible == [true, false] && backend.activations == 2)
     }
 
     @Test func activateAsksForAWindowForward() throws {

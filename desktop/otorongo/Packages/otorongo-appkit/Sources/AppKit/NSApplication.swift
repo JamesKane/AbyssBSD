@@ -118,9 +118,12 @@ open class NSApplication: NSResponder {
     /// delegate says it has seen to it: a minimised window comes back when
     /// none is on screen, and the app comes forward.
     func _reopen() {
-        let visible = windows.contains { $0.isVisible && !($0 is NSPanel) }
+        // A minimised window counts as visible (Apple's page).
+        let real = windows.filter { !($0 is NSPanel) }
+        let onScreen = real.contains { $0.isVisible && !$0.isMiniaturized }
+        let visible = onScreen || real.contains(where: \.isMiniaturized)
         guard delegate?.applicationShouldHandleReopen(self, hasVisibleWindows: visible) ?? true else { return }
-        if !visible { windows.first { $0.isMiniaturized }?.deminiaturize(nil) }
+        if !onScreen { real.first(where: \.isMiniaturized)?.deminiaturize(nil) }
         activate()
     }
 
