@@ -32,9 +32,8 @@ public let NSTabCharacter = 0x0009
 /// an item can be chosen now. Jaguar's informal protocol; a formal protocol
 /// since 10.14, and natively one must conform to it, as there is no runtime
 /// to ask whether an object implements the method.
-@MainActor
 public protocol NSMenuItemValidation: AnyObject {
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool
 }
 
 // MARK: - NSMenuItem

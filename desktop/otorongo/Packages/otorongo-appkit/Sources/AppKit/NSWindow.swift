@@ -23,22 +23,21 @@
 
 /// The window's delegate (default implementations natively; `@objc
 /// optional` under Objective-C interop).
-@MainActor
 public protocol NSWindowDelegate: AnyObject {
-    func windowShouldClose(_ sender: NSWindow) -> Bool
-    func windowWillClose(_ notification: Notification)
-    func windowDidBecomeKey(_ notification: Notification)
-    func windowDidResignKey(_ notification: Notification)
-    func windowDidBecomeMain(_ notification: Notification)
-    func windowDidResignMain(_ notification: Notification)
-    func windowDidResize(_ notification: Notification)
-    func windowWillMiniaturize(_ notification: Notification)
-    func windowDidMiniaturize(_ notification: Notification)
-    func windowDidDeminiaturize(_ notification: Notification)
-    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
+    @MainActor func windowShouldClose(_ sender: NSWindow) -> Bool
+    @MainActor func windowWillClose(_ notification: Notification)
+    @MainActor func windowDidBecomeKey(_ notification: Notification)
+    @MainActor func windowDidResignKey(_ notification: Notification)
+    @MainActor func windowDidBecomeMain(_ notification: Notification)
+    @MainActor func windowDidResignMain(_ notification: Notification)
+    @MainActor func windowDidResize(_ notification: Notification)
+    @MainActor func windowWillMiniaturize(_ notification: Notification)
+    @MainActor func windowDidMiniaturize(_ notification: Notification)
+    @MainActor func windowDidDeminiaturize(_ notification: Notification)
+    @MainActor func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
 }
 
-extension NSWindowDelegate {
+@MainActor extension NSWindowDelegate {
     public func windowShouldClose(_ sender: NSWindow) -> Bool { true }
     public func windowWillClose(_ notification: Notification) {}
     public func windowDidBecomeKey(_ notification: Notification) {}
