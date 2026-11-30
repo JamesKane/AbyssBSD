@@ -31,6 +31,7 @@ BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
+PBS=$WT/Packages/otorongo-services/.build/debug/pbs
 # The converter again, as a port would have it.
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
@@ -54,6 +55,7 @@ EOF
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
+    --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
     --shell-service "com.otorongo.Dock=$DOCK" >"$R/lw.log" 2>&1 &
 LW_PID=$!
@@ -90,6 +92,7 @@ XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
 keys() { XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" >/dev/null 2>&1; }
 gtk_pid=
 pasted_into_gtk=
+kept_for_gtk=
 if [ -n "$GTK" ]; then
     echo "--- copy and paste, the converter and $GTK, both ways"
     : >"$R/clip.txt"
@@ -114,6 +117,12 @@ if [ -n "$GTK" ]; then
     # It has unsaved text and would ask about it: it is killed.
     [ -z "$gtk_pid" ] || kill -KILL "$gtk_pid" 2>/dev/null
     sleep 1
+    # What it copied is still there (pbs): paste its 42 again, convert at 3.
+    { sleep 0.4; echo "k 15"; sleep 0.2; echo "c 64 30"; sleep 0.2; echo "c 64 47"; sleep 0.4
+      echo "k 15"; sleep 0.2; echo "t 3"; sleep 0.2; echo "k 28"; sleep 0.8; } | keys
+    # And a number of the converter's, for after it has quit.
+    { sleep 0.3; echo "k 15"; sleep 0.2; echo "t 58"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"
+      sleep 0.5; } | keys
 fi
 echo "--- the Dock: hold the converter's tile and choose Quit"
 menu_quit=0
@@ -127,6 +136,17 @@ x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || menu_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+if [ -n "$GTK" ]; then
+    echo "--- the converter has quit: paste what it copied into $GTK"
+    : >"$R/clip2.txt"
+    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip2.txt"
+    sleep 3
+    after_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
+    { sleep 0.4; echo "c 4 47"; sleep 0.4; echo "c 4 31"; sleep 1; } | keys
+    kept_for_gtk=$(cat "$R/clip2.txt")
+    [ -z "$after_pid" ] || kill -KILL "$after_pid" 2>/dev/null
+    sleep 1
+fi
 dock_gtk=
 if [ -n "$GTK" ]; then
     echo "--- the Dock: a click starts $GTK"
@@ -170,6 +190,8 @@ echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
+grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
     { echo "FAIL: the Dock did not start"; ok=1; }
@@ -198,6 +220,10 @@ if [ -n "$GTK" ]; then
         { echo "FAIL: ⌘-Tab in the Dock did not go back to the converter"; ok=1; }
     grep -q "^converted 84.00$" "$R/lw.log" ||
         { echo "FAIL: the converter did not paste $GTK's 42"; ok=1; }
+    grep -q "^converted 126.00$" "$R/lw.log" ||
+        { echo "FAIL: $GTK's 42 did not outlive it"; ok=1; }
+    [ "$kept_for_gtk" = "58" ] ||
+        { echo "FAIL: after the converter quit, $GTK pasted '$kept_for_gtk', not its 58"; ok=1; }
 fi
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \

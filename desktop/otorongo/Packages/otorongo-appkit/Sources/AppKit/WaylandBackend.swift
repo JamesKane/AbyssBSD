@@ -20,6 +20,8 @@
 
 import Foundation
 @_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) internal import OtoIPC
+@_spi(Otorongo) internal import OtoPlatform
 import WaylandClient
 
 /// Windows as Wayland toplevels.
@@ -49,11 +51,32 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         d.onApplicationActive = { active in
             MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
         }
-        // With no data devices the pasteboard stays within the process.
+        attachPasteboard(d)
+        serve()
+    }
+
+    /// The general pasteboard goes through `pbs` where the session has one,
+    /// else on the Wayland selection; with no data devices either, it stays
+    /// within the process. One of them only: each takes the other's selection
+    /// for another program's.
+    private func attachPasteboard(_ d: Display) {
+        nonisolated(unsafe) let display = d
+        let home = ServingThread()
+        // Looking up a name nobody has fails at once.
+        if let connection = try? Bootstrap.lookUp(PasteboardService.name),
+           let pbs = PbsPasteboard(connection: connection.release(), for: .general, fallback: {
+               home.perform { Self.attachSelection(display) }
+           }) {
+            NSPasteboard.general._attach(pbs)
+        } else {
+            Self.attachSelection(d)
+        }
+    }
+
+    private static func attachSelection(_ d: Display) {
         if let clipboard = d.clipboard {
             NSPasteboard.general._attach(WaylandPasteboard(d, clipboard, of: .general))
         }
-        serve()
     }
 
     /// None once the connection has gone: it would be readable for ever.

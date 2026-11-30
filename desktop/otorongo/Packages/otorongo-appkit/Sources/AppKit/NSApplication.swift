@@ -299,6 +299,8 @@ open class NSApplication: NSResponder {
         let n = Notification(name: Self.willTerminateNotification, object: self)
         delegate?.applicationWillTerminate(n)
         NotificationCenter.default.post(n)
+        // What was copied here is to be there after.
+        NSPasteboard.general._handOver()
         isRunning = false
         _exit(0)
     }

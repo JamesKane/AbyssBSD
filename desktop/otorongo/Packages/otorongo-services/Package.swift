@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "otomenu", targets: ["otomenu"]),
         .library(name: "BootstrapCore", targets: ["BootstrapCore"]),
         .executable(name: "lsd", targets: ["lsd"]),
+        .executable(name: "pbs", targets: ["pbs"]),
         .executable(name: "open", targets: ["open"]),
     ],
     dependencies: [
@@ -36,6 +37,22 @@ let package = Package(
             "LaunchServicesCore", "lsd", "open",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        // The pasteboard service's rules and its transfers (PHASE4 S4.2).
+        .systemLibrary(name: "CPbsWaylandSys", pkgConfig: "wayland-client"),
+        .target(name: "CPasteboardWayland", dependencies: ["CPbsWaylandSys"]),
+        .executableTarget(name: "pbs", dependencies: [
+            "PasteboardCore", .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        .target(name: "PasteboardCore", dependencies: [
+            "CPasteboardWayland",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .testTarget(name: "PasteboardTests", dependencies: [
+            "PasteboardCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
         ]),
         .target(name: "BootstrapCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),

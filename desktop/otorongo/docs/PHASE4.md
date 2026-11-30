@@ -1156,6 +1156,50 @@ four must-fix findings, fixed; its table and limits).
   The slow runs are in the host's history, which widened the menu's limit from
   22.0 to 25.0 ms.
 
+**S4.2, built (2026-11-30)** on `phase4/s4-pbs`: `pbs`, for the general
+pasteboard.
+
+- **WindowServer:** `ext-data-control` on the privileged socket alone (it
+  reads and sets the selection with no window and no input). `loginwindow`
+  starts `pbs` as a shell process and the service `com.otorongo.pbs`, before
+  the bar and the Dock.
+- **`pbs`** (`otorongo-services`): the rules (`PasteboardCore`, no I/O), its
+  own transfers, and one `poll(2)` loop with every descriptor non-blocking and
+  no threads, timers or dispatch sources. It hands a reader's pipe to whoever
+  has the data; what it writes itself is only its copy. A client that takes no
+  message is dropped.
+- **What outlives its owner:** another program's selection is read as it is
+  made and put back when the selection goes empty; an application of ours
+  keeps its promises while it runs and gives them over in `terminate`.
+- **AppKit:** with `pbs`, the general pasteboard goes through it
+  (`PbsPasteboard`) and not the Wayland selection; the change count is `pbs`'s,
+  shared by all; what there is, is pushed, so asking it calls nothing. A copy
+  needs no input serial any more. Without `pbs`, or when it goes or says
+  nothing for 1 s, the Wayland selection as in S4.1.
+- **Proposed:** the caps (16 MB a type, 64 MB in all, 64 types, 64 transfers,
+  32 pasteboards; a transfer gives up after 5 s of nothing or 30 s in all; a
+  quitting app has 2 s to give); putting a copy back when another program
+  empties the selection, which can't be told from its quitting; and not
+  keeping what a password manager marks (`x-kde-passwordManagerHint`).
+- **Limits:** a program that dies, or ends without `terminate`, loses what it
+  had only promised, which for an app of ours is all it copied. Another
+  program's copy is lost if it goes before `pbs` has read it. Two apps each
+  reading the other on their main threads at once would each wait a second and
+  get nothing. A new selection ends nothing already being served.
+- **Checks:** the rules and the transfers (silent, trickling, flooding, unread
+  and departed peers, with time given and not waited for); AppKit's side
+  against a stand-in; the WindowServer's global. The smoke runs on both hosts
+  start `pbs`; in the jail `geany`'s copy is pasted after `geany` is killed,
+  and the converter's after it is quit from the Dock's menu. Run without
+  `pbs`, those two checks fail. 770 tests; jail smoke three in a row. One jail
+  test run failed `theClockComesToTheRightEndAndOpens` (it allows the clock's
+  helper 0.6 s, in the first run after a build); six more runs of that package
+  passed.
+- **Not done:** the find, font and ruler pasteboards through `pbs` (the wire
+  carries names; AppKit attaches only the general one); a test of `pbs` against
+  a real WindowServer apart from the smoke run, and one with a hostile
+  Wayland client.
+
 ### S5. Finder
 
 | # | Item | Done when |

@@ -167,6 +167,11 @@ public final class Clipboard {
         }
     }
 
+    /// `send`, with the time a stalled reader of a selection is given.
+    public static func serve(_ bytes: [UInt8], to fd: Int32, done: (@Sendable () -> Void)? = nil) {
+        send(bytes, to: fd, timeoutMs: writeTimeoutMs, done: done)
+    }
+
     /// Send `bytes` down `fd` and close it, on a thread of its own: a reader
     /// that stalls holds up nothing, and one that has gone raises `SIGPIPE`,
     /// blocked here so that it ends the write and not the program. A reader
