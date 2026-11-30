@@ -304,6 +304,23 @@ public final class Display {
         return true
     }
 
+    private var flushSoonScheduled = false
+
+    /// Send what is queued on the next turn of the run loop, or with the
+    /// next request that flushes, whichever is first: for a request that
+    /// should arrive together with what may follow it at once. A menu's end
+    /// does, so that the compositor sees it and the next menu's start as one.
+    func flushSoon() {
+        guard !flushSoonScheduled else { return }
+        flushSoonScheduled = true
+        nonisolated(unsafe) weak let me = self
+        RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in
+            guard let me else { return }
+            me.flushSoonScheduled = false
+            if me.isConnected { me.flush() }
+        }, forMode: .common)
+    }
+
     /// A request was queued outside an event handler: make sure it is sent
     /// before the loop sleeps.
     func requestsQueued() {

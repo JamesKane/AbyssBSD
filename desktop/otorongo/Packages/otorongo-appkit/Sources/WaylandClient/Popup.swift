@@ -169,6 +169,6 @@ public final class Popup: Surface {
         if let p = xdgPopup { xdg_popup_destroy(p) }
         if let xs = xdgSurface { xdg_surface_destroy(xs) }
         wl_surface_destroy(surface)
-        display.flush()
+        display.flushSoon()
     }
 }
