@@ -303,28 +303,28 @@ open class NSWindow: NSResponder {
         close()
     }
 
-    /// Take the window off the screen. One that is released when closed
-    /// leaves `NSApp.windows` for good; any other stays there, findable by its
-    /// number, and works again when ordered front.
+    /// Take the window off the screen. The app lets go of it. One that is
+    /// released when closed leaves `NSApp.windows`; any other stays there,
+    /// findable by its number, while something else holds it. Either works
+    /// again when ordered front.
     open func close() {
         post(Self.willCloseNotification) { $0.windowWillClose($1) }
         orderOut(nil)
         let wasOpen = !_isClosed
         _isClosed = true
+        NSApplication.shared._setHeld(self, false)
+        // What `orderOut` skips for a window not ordered in: a minimised
+        // one still has its surface, and any window may have been made key.
+        backend?.orderOut()
+        if isKeyWindow { resignKey() }
+        if isMainWindow { resignMain() }
+        isMiniaturized = false
+        pressedLight = nil
+        mouseDownView = nil
+        lights = .normal
         if isReleasedWhenClosed {
             backend?.close()
             NSApplication.shared._unregister(self)
-        } else {
-            NSApplication.shared._setHeld(self, false)
-            // What `orderOut` skips for a window not ordered in: a minimised
-            // one still has its surface, and any window may have been made key.
-            backend?.orderOut()
-            if isKeyWindow { resignKey() }
-            if isMainWindow { resignMain() }
-            isMiniaturized = false
-            pressedLight = nil
-            mouseDownView = nil
-            lights = .normal
         }
         // Panels don't count, closing or left open (Apple's page).
         if wasOpen, !(self is NSPanel) { Self._askToTerminateIfNoneIsOpen() }

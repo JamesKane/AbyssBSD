@@ -927,6 +927,10 @@ run does the native half. 694 tests pass on both hosts.
   (`identify`), by its program: never by app id.
 - **For it:** `lsd` matches processes; the shell can activate an application
   with no window; layer surfaces take a new size.
+- **Fable's second review** of the new API:
+  [reviews/2026-11-30-cocoa-compatibility-2.md](reviews/2026-11-30-cocoa-compatibility-2.md),
+  with each finding's state. Its A1, A3, A4 and the never-shown window are
+  fixed; 698 tests pass on both hosts.
 - **Not done, so S3.6 isn't:** no reference check of the Dock as drawn (the
   shelf, separator and mark parts passed theirs earlier; the layout's centres
   and separator are tested against `empty`'s numbers); no magnification,
