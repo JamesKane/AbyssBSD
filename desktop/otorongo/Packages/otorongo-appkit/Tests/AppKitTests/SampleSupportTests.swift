@@ -79,6 +79,22 @@ import Foundation
         #expect(NSApp.windows.filter { $0 is NSPanel }.count == 1)
     }
 
+    /// A panel that isn't released when closed works again when reopened:
+    /// events find it by its window number.
+    @Test func theAboutPanelWorksAgainAfterClosing() throws {
+        _ = freshApp()
+        NSApp.orderFrontStandardAboutPanel(nil)
+        let panel = try #require(NSApp.windows.first { $0 is NSPanel && $0.isVisible })
+        let close = NSPoint(x: 15, y: panel.frame.height - 10)
+        click(close, in: panel)
+        #expect(!panel.isVisible)
+        NSApp.orderFrontStandardAboutPanel(nil)
+        #expect(panel.isVisible)
+        #expect(NSApp.window(withWindowNumber: panel.windowNumber) === panel)
+        click(close, in: panel)
+        #expect(!panel.isVisible, "the second click never reached the panel")
+    }
+
     @Test func theFieldEditorEnablesTheEditMenuAsCocoaDoes() throws {
         _ = freshApp()
         let w = window()

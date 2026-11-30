@@ -79,6 +79,9 @@ open class NSWindow: NSResponder {
     public var isVisible: Bool { _isOrderedIn && !NSApplication.shared._concealsWindows }
     /// Ordered in, and so drawn, whether or not it can be seen.
     private var _isOrderedIn = false
+    /// Closed, and not ordered front since. A window that isn't released
+    /// when closed is still in `NSApp.windows` then.
+    private var _isClosed = false
     public private(set) var isKeyWindow = false
     public private(set) var isMainWindow = false
     public private(set) var isMiniaturized = false
@@ -228,6 +231,7 @@ open class NSWindow: NSResponder {
     @IBAction open func orderFront(_ sender: Any?) {
         guard !_isOrderedIn else { return }
         _isOrderedIn = true
+        _isClosed = false
         backend?.orderFront()
         display()
     }
@@ -294,11 +298,38 @@ open class NSWindow: NSResponder {
         close()
     }
 
+    /// Take the window off the screen. One that is released when closed
+    /// leaves `NSApp.windows` for good; any other stays there, findable by its
+    /// number, and works again when ordered front.
     open func close() {
         post(Self.willCloseNotification) { $0.windowWillClose($1) }
         orderOut(nil)
-        backend?.close()
-        NSApplication.shared._unregister(self)
+        let wasOpen = !_isClosed
+        _isClosed = true
+        if isReleasedWhenClosed {
+            backend?.close()
+            NSApplication.shared._unregister(self)
+        } else {
+            // What `orderOut` skips for a window not ordered in: a minimised
+            // one still has its surface, and any window may have been made key.
+            backend?.orderOut()
+            if isKeyWindow { resignKey() }
+            if isMainWindow { resignMain() }
+            isMiniaturized = false
+            pressedLight = nil
+            mouseDownView = nil
+            lights = .normal
+        }
+        if wasOpen { Self._askToTerminateIfAllClosed() }
+    }
+
+    /// `_unregister` asks about quitting when no window is left; this asks
+    /// when those left are all closed ones, kept for reuse.
+    private static func _askToTerminateIfAllClosed() {
+        let app = NSApplication.shared
+        guard !app.windows.isEmpty, app.windows.allSatisfy(\._isClosed),
+              app.delegate?.applicationShouldTerminateAfterLastWindowClosed(app) == true else { return }
+        app.terminate(nil)
     }
 
     @IBAction open func performMiniaturize(_ sender: Any?) {
