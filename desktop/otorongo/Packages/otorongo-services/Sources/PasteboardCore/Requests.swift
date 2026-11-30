@@ -38,8 +38,8 @@ extension PasteboardCore {
             guard let bytes = request.bytes("types"), let types = PasteboardService.types(bytes) else { return nil }
             return (nil, declare(client, name, types: types))
         case "give":
-            guard let type = type(), let fd = request.takeFD("data") else { return nil }
-            return (nil, give(client, name, type: type, fd: fd))
+            guard let type = type(), let size = request.uint64("size"), let fd = request.takeFD("data") else { return nil }
+            return (nil, give(client, name, type: type, size: Int(clamping: size), fd: fd))
         case "read":
             guard let type = type(), let fd = request.takeFD("into") else { return nil }
             return (nil, read(client, name, type: type, fd: fd))

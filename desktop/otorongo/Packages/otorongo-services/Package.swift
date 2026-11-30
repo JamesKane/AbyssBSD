@@ -13,6 +13,9 @@ let package = Package(
         .library(name: "BootstrapCore", targets: ["BootstrapCore"]),
         .executable(name: "lsd", targets: ["lsd"]),
         .executable(name: "pbs", targets: ["pbs"]),
+        // For the integration tests, which run `pbs`'s server beside a real
+        // WindowServer.
+        .library(name: "PasteboardCore", targets: ["PasteboardCore", "CPasteboardWayland"]),
         .executable(name: "open", targets: ["open"]),
     ],
     dependencies: [

@@ -27,8 +27,15 @@ public final class PasteboardServer {
     /// What `pbs`'s own selections carry (PasteboardWire filters the prefix
     /// from types).
     private let mark = "application/x-otorongo-source;pbs.\(getpid()).\(UInt64.random(in: .min ... .max))"
+    /// When an emptied pasteboard's selection is to be emptied. A copy is a
+    /// clearing and then its types, a moment apart: other programs see one
+    /// change of selection, not an empty one between.
+    private var emptyDue: ContinuousClock.Instant?
+    private static let emptyAfter = Duration.milliseconds(20)
     /// More than this many applications aren't served.
     private static let mostClients = 128
+    /// The most messages taken from one client before the others' turn.
+    private static let mostMessages = 64
 
     public var say: (String) -> Void = { _ in }
 
@@ -43,6 +50,7 @@ public final class PasteboardServer {
         hooks.selection = { ctx, offer, mimes, n in
             let server = PasteboardServer.of(ctx)
             let names = (0..<Int(n)).compactMap { mimes?[$0].map { String(cString: $0) } }
+            server.emptyDue = nil
             server.perform(server.core.selectionOffered(Int(offer), mimes: names))
         }
         hooks.emptied = { ctx in
@@ -57,6 +65,8 @@ public final class PasteboardServer {
         var why: UnsafePointer<CChar>?
         wayland = pw_new(display, &hooks, &why)
         guard wayland != nil else { throw Failure(why: why.map { String(cString: $0) } ?? "?") }
+        // Only now: what there is to read already is read through `wayland`.
+        guard pw_start(wayland) else { throw Failure(why: "the server went") }
     }
 
     public struct Failure: Error {
@@ -93,7 +103,18 @@ public final class PasteboardServer {
     @discardableResult
     public func turn(listener: Int32? = nil, accept: () -> Bool = { true }, waitingAtMost: Int32?) -> Bool {
         // One selection for all that changed since the last wait.
-        if let names = core.selectionToSet() { setSelection(names) }
+        if let names = core.selectionToSet() {
+            if names.isEmpty {
+                emptyDue = .now + Self.emptyAfter
+            } else {
+                emptyDue = nil
+                setSelection(names)
+            }
+        }
+        if let due = emptyDue, due <= .now {
+            emptyDue = nil
+            setSelection([])
+        }
         let flushed = pw_flush(wayland)
         guard flushed >= 0 else { return false }
 
@@ -107,7 +128,7 @@ public final class PasteboardServer {
         polled += transfers.descriptors
 
         var wait: Int32 = -1
-        if let deadline = transfers.nextDeadline {
+        if let deadline = [transfers.nextDeadline, emptyDue].compactMap({ $0 }).min() {
             let left = ContinuousClock.now.duration(to: deadline).components
             wait = Int32(clamping: max(0, left.seconds * 1000 + left.attoseconds / 1_000_000_000_000_000 + 1))
         }
@@ -125,7 +146,10 @@ public final class PasteboardServer {
         for done in results { perform(core.collected(done.key, done.bytes)) }
         if polled[0].revents != 0, !pw_dispatch(wayland) { return false }
         for (i, id) in ids.enumerated() where polled[clientsFrom + i].revents != 0 {
-            serve(id)
+            for _ in 0..<Self.mostMessages {
+                serve(id)
+                guard let calls = clients[id]?.calls, Self.readable(calls) else { break }
+            }
         }
         if listener != nil, polled[1].revents != 0, !accept() { return false }
         return true
@@ -226,6 +250,11 @@ public final class PasteboardServer {
                 close(fd)
             }
         }
+    }
+
+    private static func readable(_ fd: Int32) -> Bool {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        return poll(&p, 1, 0) > 0
     }
 
     private func setNonBlocking(_ fd: Int32) -> Bool {

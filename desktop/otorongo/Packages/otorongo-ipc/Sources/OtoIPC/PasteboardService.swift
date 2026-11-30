@@ -11,7 +11,9 @@
 //   open    {name}                          reply {count, types}
 //   clear   {name}                          reply {count}
 //   declare {name, types}                   no reply
-//   give    {name, type, data: descriptor}  no reply: `pbs` reads it to its end
+//   give    {name, type, size, data: descriptor}
+//                                           no reply: `pbs` reads it to its end,
+//                                           and keeps it if `size` bytes came
 //   read    {name, type, into: descriptor}  no reply: someone writes to it
 //
 // and `pbs` tells, on the other:

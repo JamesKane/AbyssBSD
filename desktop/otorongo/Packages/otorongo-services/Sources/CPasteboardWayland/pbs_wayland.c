@@ -171,15 +171,17 @@ struct pw *pw_new(const char *display, const struct pw_hooks *hooks, const char 
     if (!p->seat) goto fail;
     reason = "no data control: not the privileged socket?";
     if (!p->manager) goto fail;
-    p->device = ext_data_control_manager_v1_get_data_device(p->manager, p->seat);
-    ext_data_control_device_v1_add_listener(p->device, &device_listener, p);
-    reason = "the server went";
-    if (wl_display_roundtrip(p->display) < 0) goto fail;
     return p;
 fail:
     if (why) *why = reason;
     pw_destroy(p);
     return NULL;
+}
+
+bool pw_start(struct pw *p) {
+    p->device = ext_data_control_manager_v1_get_data_device(p->manager, p->seat);
+    ext_data_control_device_v1_add_listener(p->device, &device_listener, p);
+    return wl_display_roundtrip(p->display) >= 0;
 }
 
 void pw_destroy(struct pw *p) {

@@ -43,7 +43,7 @@ struct PasteboardCoreTests {
         _ = core.open(2, general)
         _ = core.clear(1, general)
         _ = core.declare(1, general, types: [text, "public.html"])
-        let given = core.give(1, general, type: text, fd: 5)
+        let given = core.give(1, general, type: text, size: 2, fd: 5)
         guard case .collect(5, let key)? = given.first else { Issue.record("\(given)"); return }
         _ = core.selectionToSet()
         #expect(core.closed(1) == [.changed(2, name: general, count: 1, types: [text])], "still coming counts")
@@ -51,7 +51,7 @@ struct PasteboardCoreTests {
         #expect(core.read(2, general, type: text, fd: 7) == [.serve([104, 105], fd: 7)])
         #expect(core.selectionToSet() == [utf8, "UTF8_STRING", "text/plain"])
         #expect(core.read(2, general, type: "public.html", fd: 8) == [.close(8)])
-        #expect(core.give(1, general, type: text, fd: 9) == [.close(9)], "the owner has gone")
+        #expect(core.give(1, general, type: text, size: 2, fd: 9) == [.close(9)], "the owner has gone")
     }
 
     @Test func whatNeverCameIsNotKept() throws {
@@ -59,7 +59,7 @@ struct PasteboardCoreTests {
         _ = core.open(2, general)
         _ = core.clear(1, general)
         _ = core.declare(1, general, types: [text])
-        guard case .collect(_, let key)? = core.give(1, general, type: text, fd: 5).first else { return }
+        guard case .collect(_, let key)? = core.give(1, general, type: text, size: 1, fd: 5).first else { return }
         _ = core.closed(1)
         _ = core.selectionToSet()
         #expect(core.collected(key, nil) == [.changed(2, name: general, count: 1, types: [])])
@@ -128,10 +128,52 @@ struct PasteboardCoreTests {
         _ = core.collected(keys["a/3"]!, Array(repeating: 0, count: 6))
         _ = core.selectionEmptied()
         #expect(core.open(1, general)?.types == ["a/2"], "and no more than that in all")
-        #expect(core.open(1, "mine")?.count == 0)
+        #expect(core.open(1, "mine")?.count == 0 && core.open(1, "other") != nil)
         #expect(core.open(1, "a third") == nil)
         #expect(core.open(1, String(repeating: "n", count: 41)) == nil && core.open(1, "") == nil)
         #expect(core.clear(1, "a third") == nil)
+    }
+
+    /// A paste made while a copy is still on its way, its owner perhaps gone,
+    /// gets it when it has come.
+    @Test func aReadWaitsForWhatIsOnItsWay() {
+        var core = PasteboardCore()
+        _ = core.clear(1, general)
+        _ = core.declare(1, general, types: [text])
+        guard case .collect(_, let key)? = core.give(1, general, type: text, size: 1, fd: 5).first else { return }
+        #expect(core.read(2, general, type: text, fd: 6) == [])
+        _ = core.closed(1)
+        #expect(core.selectionWanted(mime: utf8, fd: 7) == [])
+        #expect(core.collected(key, [9]) == [.serve([9], fd: 6), .serve([9], fd: 7)])
+        // And nothing, if it doesn't come or is replaced first.
+        var other = PasteboardCore()
+        let keys = fetches(other.selectionOffered(1, mimes: [utf8]))
+        _ = other.selectionEmptied()
+        #expect(other.read(2, general, type: text, fd: 8) == [])
+        #expect(other.clear(2, general)?.actions.first == .close(8))
+        #expect(other.collected(keys[utf8]!, [1]) == [])
+    }
+
+    /// A hand-over cut short isn't taken for the whole.
+    @Test func lessThanWasPromisedIsNothing() {
+        var core = PasteboardCore()
+        _ = core.clear(1, general)
+        _ = core.declare(1, general, types: [text])
+        guard case .collect(_, let key)? = core.give(1, general, type: text, size: 3, fd: 5).first else { return }
+        _ = core.collected(key, [1, 2])
+        _ = core.closed(1)
+        #expect(core.open(2, general)?.types == [])
+    }
+
+    /// Names cost nothing to take, and the general pasteboard is there
+    /// whoever has taken all the others.
+    @Test func takingAllTheNamesDoesNotTakeTheGeneralOne() {
+        var limits = PasteboardLimits()
+        limits.pasteboards = 2
+        var core = PasteboardCore(limits: limits)
+        #expect(core.open(1, "a") != nil && core.open(1, "b") != nil && core.open(1, "c") == nil)
+        #expect(fetches(core.selectionOffered(1, mimes: [utf8])).count == 1)
+        #expect(core.open(2, general)?.types == [text])
     }
 
     /// Named pasteboards go between applications and never to the selection.

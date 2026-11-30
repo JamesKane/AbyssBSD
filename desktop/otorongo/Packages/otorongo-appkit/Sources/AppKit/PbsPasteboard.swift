@@ -196,6 +196,7 @@ final class PbsPasteboard: PasteboardSystem, @unchecked Sendable {
                 var give = PasteboardService.message("give")
                 give.set("name", name)
                 give.set("type", type)
+                give.set("size", UInt64(data.count))
                 give.set("data", fd: ends.read)
                 return (try? IPC.send(give, on: calls)) != nil
             }

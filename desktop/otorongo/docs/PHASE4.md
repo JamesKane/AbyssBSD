@@ -810,7 +810,7 @@ added.
 | Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
 | Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
-| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; `pbs` against a real WindowServer with data-control clients (S4.2): met; the C data-device clients a GTK app would be: only `geany` itself, in the smoke run |
 | GTK menus in the bar | S6: smoke with `geany`, its menus shown and used from the bar |
 
 ### S3. Dock and launching
@@ -1176,8 +1176,12 @@ pasteboard.
   shared by all; what there is, is pushed, so asking it calls nothing. A copy
   needs no input serial any more. Without `pbs`, or when it goes or says
   nothing for 1 s, the Wayland selection as in S4.1.
-- **Proposed:** the caps (16 MB a type, 64 MB in all, 64 types, 64 transfers,
-  32 pasteboards; a transfer gives up after 5 s of nothing or 30 s in all; a
+- **Proposed:** that any process of the user's can read and set the pasteboard
+  through `pbs` without the keyboard, which is what the privileged socket
+  withholds on the Wayland side (a Mac's pasteboard server does allow it); that
+  an app which has fallen back doesn't return to `pbs`; holding an emptied
+  selection back 20 ms, so that a copy is one change of selection; the caps (16
+  MB a type, 64 MB in all, 64 types, 64 transfers, 32 named pasteboards; a transfer gives up after 5 s of nothing or 30 s in all; a
   quitting app has 2 s to give); putting a copy back when another program
   empties the selection, which can't be told from its quitting; and not
   keeping what a password manager marks (`x-kde-passwordManagerHint`).
@@ -1188,17 +1192,27 @@ pasteboard.
   get nothing. A new selection ends nothing already being served.
 - **Checks:** the rules and the transfers (silent, trickling, flooding, unread
   and departed peers, with time given and not waited for); AppKit's side
-  against a stand-in; the WindowServer's global. The smoke runs on both hosts
-  start `pbs`; in the jail `geany`'s copy is pasted after `geany` is killed,
-  and the converter's after it is quit from the Dock's menu. Run without
-  `pbs`, those two checks fail. 770 tests; jail smoke three in a row. One jail
-  test run failed `theClockComesToTheRightEndAndOpens` (it allows the clock's
-  helper 0.6 s, in the first run after a build); six more runs of that package
-  passed.
+  against a stand-in; the WindowServer's global; and `PasteboardServer` against
+  a real WindowServer (`otorongo-integration`, both hosts): a selection there
+  before `pbs` starts, an owner that goes, sources that say nothing or trickle,
+  a reader that never reads, a hand-over cut short, and clients that send
+  nonsense, take every name or never listen. The smoke runs on both hosts start
+  `pbs`; in the jail `geany`'s copy is pasted after `geany` is killed, and the
+  converter's after it is quit from the Dock's menu. Run without `pbs`, those
+  two checks fail. 777 tests on both hosts; the jail smoke twice in a row. An
+  earlier jail run failed `theClockComesToTheRightEndAndOpens` once (it allows
+  the clock's helper 0.6 s, in the first run after a build); the package's six
+  runs after it, and the last full run, passed.
+- **Found before the merge,** by review and those tests, each with a test:
+  `pbs` crashed on starting when a selection was there already (it read it
+  before it had kept its connection), and on the next copy once other names had
+  filled the table (the general pasteboard counted among them); a paste made
+  while a quit application's data was still arriving came back empty; a
+  hand-over cut short would have been kept as whole.
 - **Not done:** the find, font and ruler pasteboards through `pbs` (the wire
-  carries names; AppKit attaches only the general one); a test of `pbs` against
-  a real WindowServer apart from the smoke run, and one with a hostile
-  Wayland client.
+  carries names; AppKit attaches only the general one); a test with a hostile
+  *Wayland* client of `pbs` beyond the silent and trickling sources (one that
+  floods selections, say).
 
 ### S5. Finder
 

@@ -24,11 +24,14 @@ struct pw_hooks {
     void (*send)(void *ctx, const char *mime, int fd);
 };
 
-/* Connect (WAYLAND_SOCKET or WAYLAND_DISPLAY, or `display`) and watch the
- * first seat's selection. NULL when there is no server, no seat or no data
- * control; `why` then says which. The hooks run inside pw_new and
- * pw_dispatch. */
+/* Connect (WAYLAND_SOCKET or WAYLAND_DISPLAY, or `display`). NULL when there
+ * is no server, no seat or no data control; `why` then says which. No hook
+ * runs yet. */
 struct pw *pw_new(const char *display, const struct pw_hooks *hooks, const char **why);
+/* Watch the first seat's selection, from the one there is now. The hooks run
+ * inside this and pw_dispatch, and may call on `p`. False when the server
+ * has gone. */
+bool pw_start(struct pw *p);
 void pw_destroy(struct pw *p);
 
 int pw_fd(struct pw *p);
