@@ -16,6 +16,11 @@ final class Recorder: NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { log.append("resized") }
 }
 
+@MainActor
+final class Quitter: NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
 /// (b, g, r, a) of the offscreen image at (x, y), top-left origin.
 func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
     let data = image.dataProvider!.data! as Data
@@ -79,6 +84,72 @@ func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (UInt8, UInt8, UInt8, UInt8)
         // A disabled light does nothing.
         click(NSPoint(x: 59, y: panel.frame.height - 10), in: panel)     // zoom box centre
         #expect(!panel.isZoomed)
+    }
+
+    @Test func theBackgroundColorIsNeverNilAndUnsetDrawsThePinstripe() throws {
+        let provider = freshApp()
+        let w = window(NSSize(width: 60, height: 40), style: .borderless)
+        w.orderFront(nil)
+        func column() throws -> [[UInt8]] {
+            w.display()
+            let image = try #require(provider.backends.last?.image)
+            return (10..<18).map { y in
+                let p = pixel(image, 30, y)
+                return [p.0, p.1, p.2, p.3]
+            }
+        }
+        let pinstripe = try column()
+        let unset: NSColor = w.backgroundColor
+        w.backgroundColor = NSColor(calibratedRed: 1, green: 0, blue: 0, alpha: 1)
+        #expect(try column() == Array(repeating: [0, 0, 255, 255], count: 8))
+        w.backgroundColor = nil
+        #expect(try column() == pinstripe)
+        w.backgroundColor = .black
+        w.backgroundColor = unset          // saved and put back
+        #expect(try column() == pinstripe)
+    }
+
+    @Test func aWindowKeptWhenClosedStaysInTheListAndComesBackAfresh() {
+        let provider = freshApp()
+        let w = window()
+        w.isReleasedWhenClosed = false
+        defer { w.isReleasedWhenClosed = true; w.close() }
+        w.makeKeyAndOrderFront(nil)
+        w.miniaturize(nil)
+        w.close()
+        #expect(NSApp.windows.contains { $0 === w } && !w.isVisible && !w.isMiniaturized)
+        #expect(NSApp.keyWindow == nil && NSApp.mainWindow == nil)
+        w.makeKeyAndOrderFront(nil)
+        #expect(w.isVisible && w.isKeyWindow && provider.backends.last?.isShown == true)
+        #expect(provider.backends.last?.isClosed == false)
+    }
+
+    /// A kept, closed window doesn't count as open when the app asks whether
+    /// its last window has gone, whichever of the two closes last.
+    @Test(arguments: [true, false])
+    func closingTheLastOpenWindowAsksToQuitOnce(keptFirst: Bool) {
+        _ = freshApp()
+        let kept = window(), other = window()
+        kept.isReleasedWhenClosed = false
+        let quitter = Quitter()
+        NSApp.delegate = quitter
+        var exits = 0
+        NSApp._exit = { _ in exits += 1 }
+        defer {
+            NSApp.delegate = nil
+            NSApp._exit = { exit($0) }
+            kept.isReleasedWhenClosed = true
+            kept.close()
+        }
+        kept.orderFront(nil)
+        other.orderFront(nil)
+        let order = keptFirst ? [kept, other] : [other, kept]
+        order[0].close()
+        #expect(exits == 0)
+        order[1].close()
+        #expect(exits == 1)
+        kept.close()                  // already closed: not asked again
+        #expect(exits == 1)
     }
 
     @Test func theCloseLightAsksTheDelegateThenCloses() {

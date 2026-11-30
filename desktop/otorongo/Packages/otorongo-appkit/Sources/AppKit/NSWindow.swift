@@ -23,22 +23,21 @@
 
 /// The window's delegate (default implementations natively; `@objc
 /// optional` under Objective-C interop).
-@MainActor
 public protocol NSWindowDelegate: AnyObject {
-    func windowShouldClose(_ sender: NSWindow) -> Bool
-    func windowWillClose(_ notification: Notification)
-    func windowDidBecomeKey(_ notification: Notification)
-    func windowDidResignKey(_ notification: Notification)
-    func windowDidBecomeMain(_ notification: Notification)
-    func windowDidResignMain(_ notification: Notification)
-    func windowDidResize(_ notification: Notification)
-    func windowWillMiniaturize(_ notification: Notification)
-    func windowDidMiniaturize(_ notification: Notification)
-    func windowDidDeminiaturize(_ notification: Notification)
-    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
+    @MainActor func windowShouldClose(_ sender: NSWindow) -> Bool
+    @MainActor func windowWillClose(_ notification: Notification)
+    @MainActor func windowDidBecomeKey(_ notification: Notification)
+    @MainActor func windowDidResignKey(_ notification: Notification)
+    @MainActor func windowDidBecomeMain(_ notification: Notification)
+    @MainActor func windowDidResignMain(_ notification: Notification)
+    @MainActor func windowDidResize(_ notification: Notification)
+    @MainActor func windowWillMiniaturize(_ notification: Notification)
+    @MainActor func windowDidMiniaturize(_ notification: Notification)
+    @MainActor func windowDidDeminiaturize(_ notification: Notification)
+    @MainActor func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
 }
 
-extension NSWindowDelegate {
+@MainActor extension NSWindowDelegate {
     public func windowShouldClose(_ sender: NSWindow) -> Bool { true }
     public func windowWillClose(_ notification: Notification) {}
     public func windowDidBecomeKey(_ notification: Notification) {}
@@ -79,14 +78,25 @@ open class NSWindow: NSResponder {
     public var isVisible: Bool { _isOrderedIn && !NSApplication.shared._concealsWindows }
     /// Ordered in, and so drawn, whether or not it can be seen.
     private var _isOrderedIn = false
+    /// Closed, and not ordered front since. A window that isn't released
+    /// when closed is still in `NSApp.windows` then.
+    private var _isClosed = false
     public private(set) var isKeyWindow = false
     public private(set) var isMainWindow = false
     public private(set) var isMiniaturized = false
     public private(set) var isZoomed = false
     public private(set) weak var firstResponder: NSResponder?
     public weak var initialFirstResponder: NSView?
-    /// The content's background; nil draws Aqua's window pinstripe.
-    open var backgroundColor: NSColor?
+    /// The content's background. Until a colour is set, and again after nil,
+    /// Aqua's window pinstripe is drawn and this reads as
+    /// `windowBackgroundColor`'s flat grey; setting that same object back
+    /// keeps the pinstripe.
+    open var backgroundColor: NSColor! {
+        get { _background ?? Self._pinstripeStandIn }
+        set { _background = newValue === Self._pinstripeStandIn ? nil : newValue }
+    }
+    private var _background: NSColor?
+    private static let _pinstripeStandIn = NSColor.windowBackgroundColor
     /// Whether the document shown is modified (Jaguar puts a dot in the
     /// close light; not drawn yet: the lights have no dot state).
     open var isDocumentEdited = false
@@ -220,6 +230,7 @@ open class NSWindow: NSResponder {
     @IBAction open func orderFront(_ sender: Any?) {
         guard !_isOrderedIn else { return }
         _isOrderedIn = true
+        _isClosed = false
         backend?.orderFront()
         display()
     }
@@ -228,8 +239,8 @@ open class NSWindow: NSResponder {
         guard _isOrderedIn else { return }
         _isOrderedIn = false
         backend?.orderOut()
-        if isKeyWindow { resignKeyWindow() }
-        if isMainWindow { resignMainWindow() }
+        if isKeyWindow { resignKey() }
+        if isMainWindow { resignMain() }
     }
 
     /// A window with a title bar or a grow box can be key (Cocoa's rule).
@@ -238,39 +249,39 @@ open class NSWindow: NSResponder {
 
     open func makeKey() {
         guard canBecomeKey, !isKeyWindow else { return }
-        NSApplication.shared.keyWindow?.resignKeyWindow()
+        NSApplication.shared.keyWindow?.resignKey()
         NSApplication.shared._setKey(self)
-        becomeKeyWindow()
+        becomeKey()
     }
 
     open func makeMain() {
         guard canBecomeMain, !isMainWindow else { return }
-        NSApplication.shared.mainWindow?.resignMainWindow()
+        NSApplication.shared.mainWindow?.resignMain()
         NSApplication.shared._setMain(self)
-        becomeMainWindow()
+        becomeMain()
     }
 
-    open func becomeKeyWindow() {
+    open func becomeKey() {
         isKeyWindow = true
         if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
         _frameChanged()
         post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
     }
 
-    open func resignKeyWindow() {
+    open func resignKey() {
         isKeyWindow = false
         if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
         _frameChanged()
         post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
     }
 
-    open func becomeMainWindow() {
+    open func becomeMain() {
         isMainWindow = true
         _frameChanged()
         post(Self.didBecomeMainNotification) { $0.windowDidBecomeMain($1) }
     }
 
-    open func resignMainWindow() {
+    open func resignMain() {
         isMainWindow = false
         if NSApplication.shared.mainWindow === self { NSApplication.shared._setMain(nil) }
         _frameChanged()
@@ -286,11 +297,38 @@ open class NSWindow: NSResponder {
         close()
     }
 
+    /// Take the window off the screen. One that is released when closed
+    /// leaves `NSApp.windows` for good; any other stays there, findable by its
+    /// number, and works again when ordered front.
     open func close() {
         post(Self.willCloseNotification) { $0.windowWillClose($1) }
         orderOut(nil)
-        backend?.close()
-        NSApplication.shared._unregister(self)
+        let wasOpen = !_isClosed
+        _isClosed = true
+        if isReleasedWhenClosed {
+            backend?.close()
+            NSApplication.shared._unregister(self)
+        } else {
+            // What `orderOut` skips for a window not ordered in: a minimised
+            // one still has its surface, and any window may have been made key.
+            backend?.orderOut()
+            if isKeyWindow { resignKey() }
+            if isMainWindow { resignMain() }
+            isMiniaturized = false
+            pressedLight = nil
+            mouseDownView = nil
+            lights = .normal
+        }
+        if wasOpen { Self._askToTerminateIfAllClosed() }
+    }
+
+    /// `_unregister` asks about quitting when no window is left; this asks
+    /// when those left are all closed ones, kept for reuse.
+    private static func _askToTerminateIfAllClosed() {
+        let app = NSApplication.shared
+        guard !app.windows.isEmpty, app.windows.allSatisfy(\._isClosed),
+              app.delegate?.applicationShouldTerminateAfterLastWindowClosed(app) == true else { return }
+        app.terminate(nil)
     }
 
     @IBAction open func performMiniaturize(_ sender: Any?) {
@@ -351,7 +389,7 @@ open class NSWindow: NSResponder {
 
     /// The system activated or deactivated the window.
     @_spi(Otorongo) public func _backendActivated(_ active: Bool) {
-        if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKeyWindow() }
+        if active { makeKey(); if canBecomeMain { makeMain() } } else if isKeyWindow { resignKey() }
     }
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
@@ -622,7 +660,7 @@ open class NSWindow: NSResponder {
             if styleMask.contains(.titled) {
                 try? Appearance.drawPart("window", in: CGRect(origin: .zero, size: size), context: c)
             }
-            if let bg = backgroundColor {
+            if let bg = _background {
                 c.setFillColor(bg.cgColor)
                 c.fill(content)
             }

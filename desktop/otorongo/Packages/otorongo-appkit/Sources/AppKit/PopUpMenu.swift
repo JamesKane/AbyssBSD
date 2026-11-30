@@ -70,7 +70,7 @@ public final class PopUpMenuModel {
     }
 
     public func selectItem(_ item: NSMenuItem?) {
-        indexOfSelectedItem = item.flatMap { menu.index(of: $0) } ?? -1
+        indexOfSelectedItem = item.map { menu.index(of: $0) } ?? -1
     }
 
     @discardableResult

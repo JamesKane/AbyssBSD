@@ -32,9 +32,8 @@ public let NSTabCharacter = 0x0009
 /// an item can be chosen now. Jaguar's informal protocol; a formal protocol
 /// since 10.14, and natively one must conform to it, as there is no runtime
 /// to ask whether an object implements the method.
-@MainActor
 public protocol NSMenuItemValidation: AnyObject {
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool
 }
 
 // MARK: - NSMenuItem
@@ -73,8 +72,9 @@ open class NSMenuItem: NSObject {
             changed()
         }
     }
-    /// The menu the item is in.
-    open internal(set) weak var menu: NSMenu? { didSet { submenu?.supermenu = menu } }
+    /// The menu the item is in. `NSMenu` keeps it; setting it here changes
+    /// only the link (a submenu's `supermenu` follows), not any menu's items.
+    open weak var menu: NSMenu? { didSet { submenu?.supermenu = menu } }
 
     fileprivate var _isSeparator = false
     open var isSeparatorItem: Bool { _isSeparator }
@@ -156,7 +156,25 @@ open class NSMenuItem: NSObject {
 @MainActor
 open class NSMenu: NSObject {
     open var title: String { didSet { _itemChanged() } }
-    open private(set) var items: [NSMenuItem] = []
+    /// The items, in order. Setting it removes and adds items as the methods
+    /// below do, as one change; as with `insertItem`, an item can't come from
+    /// another menu, or appear twice.
+    open var items: [NSMenuItem] {
+        get { _items }
+        set {
+            var staying: Set<ObjectIdentifier> = []
+            for i in newValue {
+                precondition(i.menu == nil || i.menu === self, "the item is already in a menu")
+                precondition(staying.insert(ObjectIdentifier(i)).inserted, "the item is in the new items twice")
+            }
+            let old = _items
+            _items = newValue
+            for i in old where !staying.contains(ObjectIdentifier(i)) { i.menu = nil }
+            for i in newValue where i.menu !== self { i.menu = self }
+            _itemChanged()
+        }
+    }
+    private var _items: [NSMenuItem] = []
     /// The menu this one is a submenu of.
     open internal(set) weak var supermenu: NSMenu?
     /// Whether validation sets each item's `isEnabled` before the menu is
@@ -188,7 +206,7 @@ open class NSMenu: NSObject {
 
     open func insertItem(_ newItem: NSMenuItem, at index: Int) {
         precondition(newItem.menu == nil, "the item is already in a menu")
-        items.insert(newItem, at: index)
+        _items.insert(newItem, at: index)
         newItem.menu = self
         _itemChanged()
     }
@@ -202,26 +220,27 @@ open class NSMenu: NSObject {
     }
 
     open func removeItem(_ item: NSMenuItem) {
-        guard let i = index(of: item) else { return }
+        let i = index(of: item)
+        guard i >= 0 else { return }
         removeItem(at: i)
     }
 
     open func removeItem(at index: Int) {
-        let item = items.remove(at: index)
+        let item = _items.remove(at: index)
         item.menu = nil
         _itemChanged()
     }
 
     open func removeAllItems() {   // 10.6
         for i in items { i.menu = nil }
-        items = []
+        _items = []
         _itemChanged()
     }
 
     open func item(at index: Int) -> NSMenuItem? { items.indices.contains(index) ? items[index] : nil }
     open func item(withTitle title: String) -> NSMenuItem? { items.first { $0.title == title } }
     open func item(withTag tag: Int) -> NSMenuItem? { items.first { $0.tag == tag } }
-    open func index(of item: NSMenuItem) -> Int? { items.firstIndex { $0 === item } }
+    open func index(of item: NSMenuItem) -> Int { items.firstIndex { $0 === item } ?? -1 }
     open func indexOfItem(withTitle title: String) -> Int { items.firstIndex { $0.title == title } ?? -1 }
     open func indexOfItem(withTag tag: Int) -> Int { items.firstIndex { $0.tag == tag } ?? -1 }
 

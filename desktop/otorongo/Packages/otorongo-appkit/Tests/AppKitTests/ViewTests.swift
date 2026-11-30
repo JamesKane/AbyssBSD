@@ -8,6 +8,27 @@ final class FlippedView: NSView {
 }
 
 @MainActor @Suite(.serialized) struct ViewTests {
+    @Test func assigningSubviewsAddsRemovesAndReorders() {
+        _ = freshApp()
+        let w = window()
+        let parent = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        w.contentView!.addSubview(parent)
+        let a = Probe("a", .zero, focusable: true), b = Probe("b", .zero), c = Probe("c", .zero)
+        let elsewhere = NSView(frame: .zero)
+        elsewhere.addSubview(c)
+        parent.subviews = [a, b]
+        #expect(a.superview === parent && a.window === w && a.nextResponder === parent)
+        #expect(w.makeFirstResponder(a))
+        // Reordered, not taken out: the focus stays.
+        parent.subviews = [b, a]
+        #expect(parent.subviews == [b, a] && w.firstResponder === a)
+        parent.subviews = [c, b, c]
+        #expect(parent.subviews == [c, b] && elsewhere.subviews.isEmpty && c.superview === parent)
+        #expect(a.superview == nil && a.window == nil && a.nextResponder == nil && w.firstResponder === w)
+        parent.subviews = []
+        #expect(b.superview == nil && c.window == nil && parent.subviews.isEmpty)
+    }
+
     @Test func coordinatesConvertThroughFlippedAndUnflippedViews() {
         _ = freshApp()
         let w = window(NSSize(width: 200, height: 100))

@@ -141,7 +141,6 @@ open class NSTextFieldCell: NSActionCell {
 
 /// The text-field delegate (Cocoa's `NSTextFieldDelegate`, 10.6 spelling of
 /// the informal delegate Jaguar had).
-@MainActor
 public protocol NSTextFieldDelegate: NSControlTextEditingDelegate {}
 
 #if OTO_OBJC

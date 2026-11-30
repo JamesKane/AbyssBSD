@@ -109,7 +109,7 @@ open class NSScreen: NSObject {
     public static var screens: [NSScreen] { NSApplication.shared._backend.screens }
 
     /// The menu bar's height, which the visible frame leaves out at the top.
-    public static let menuBarHeight: CGFloat = 22
+    @_spi(Otorongo) public static let menuBarHeight: CGFloat = 22
 }
 
 // MARK: - NSCursor

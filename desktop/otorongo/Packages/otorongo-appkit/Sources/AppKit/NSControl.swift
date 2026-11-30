@@ -158,14 +158,13 @@ open class NSActionCell: NSCell {
 /// The text-editing delegate of a text control (`NSControlTextEditingDelegate`
 /// and the notifications `NSControl` posts; default implementations
 /// natively).
-@MainActor
 public protocol NSControlTextEditingDelegate: AnyObject {
-    func controlTextDidBeginEditing(_ obj: Notification)
-    func controlTextDidChange(_ obj: Notification)
-    func controlTextDidEndEditing(_ obj: Notification)
+    @MainActor func controlTextDidBeginEditing(_ obj: Notification)
+    @MainActor func controlTextDidChange(_ obj: Notification)
+    @MainActor func controlTextDidEndEditing(_ obj: Notification)
 }
 
-extension NSControlTextEditingDelegate {
+@MainActor extension NSControlTextEditingDelegate {
     public func controlTextDidBeginEditing(_ obj: Notification) {}
     public func controlTextDidChange(_ obj: Notification) {}
     public func controlTextDidEndEditing(_ obj: Notification) {}
