@@ -819,6 +819,25 @@ added.
 | S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
 | S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
 
+**S3.0, begun (2026-11-30),** on `phase4/s3-launching`; both hosts' tests
+pass (637 in the jail) and the smoke run in the jail.
+
+- **Done,** from Apple's pages: a panel is kept when closed; the last window's
+  closing asks about quitting whatever panels are open; `makeKeyAndOrderFront`
+  brings forward a window already on screen (xdg-activation). An activation
+  token naming serial 0 was refused, so none is named before any input.
+- **Open with it:** the WindowServer grants every activation request, so a
+  background app can take the front. The activation work needs a rule.
+  `orderFront` alone doesn't raise (Wayland can only activate).
+- **`NSApplicationDelegate.main()` can't be written natively:** Swift creates
+  an `NSObject` subclass from its type only through a `required` initializer,
+  and requiring one would break Mac source. It would need the `@Responder`
+  macro to write it. **Not done.**
+- **Left:** the application service without a main menu; the activation API
+  and the protocol's `active` and `activate`; Hide Others and Show All;
+  MenuWire's image and about-to-open; the extras wire's additions; kept
+  closed windows are held for ever.
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |
