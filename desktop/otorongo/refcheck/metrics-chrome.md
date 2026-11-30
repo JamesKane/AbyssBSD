@@ -79,6 +79,7 @@
 | Menu bar | 22 px: rows 0–19 the band pinstripe with white on rows 2, 6, 10, 14, 18 (row 0 `#e9e9e9`, row 1 white too), row 20 `#d4d4d4`, row 21 `#757575` | `empty` x=500, `full` x=900 |
 | Screen corners | black, about 4 px radius, top left and top right | `empty` x0–4, x1019–1023 |
 | Selected title | the blue pinstripe `#285cb7 #346cbe #3973c1 #336abd` (light on rows 2, 6, …), row 20 `#2557b4`, row 21 `#113383` | `full` "Address Book" x45–162 |
+| Menu bar titles | the system menu's box x11–45 around its mark (ink about x20–35); titles touch from x45, each its text with about 9 px either side ("Finder" box 45–110, "Address Book" 45–163); 14 pt, baseline about 16 px from the top. Measured for PHASE4 S2.5; not yet judged | `empty`, `full` rows 0–21 |
 | Menu | x45–249 (205 wide for this menu), y22–198; square corners; no frame line | `full` |
 | Menu paper | the band pinstripe at about 95 % opacity, white on rel rows ≡ 0; tinted by what is under it (`#f4f6f9` over the blue desktop) | `full` x=240 y22–198 |
 | Items | 19 px; 4 px above the first and below the last; text cap top at item+3, baseline at item+13 | `full` ink rows of each item |
