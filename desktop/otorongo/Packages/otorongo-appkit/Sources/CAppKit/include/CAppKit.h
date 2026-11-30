@@ -218,4 +218,7 @@ static const NSTextMovement NSTextMovementTab = 0x11;
 static const NSTextMovement NSTextMovementBacktab = 0x12;
 static const NSTextMovement NSTextMovementCancel = 0x17;
 
+/* ---- Drawing (PHASE4 S1.3) ---- */
+#include "CAppKitDrawing.h"
+
 #endif /* OTO_CAPPKIT_H */
