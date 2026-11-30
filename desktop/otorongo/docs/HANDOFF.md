@@ -35,17 +35,13 @@ later if need be.
 
 ## 3. Next: Phase 4 stage S3, the Dock and launching
 
-S2 is done (PHASE4 §11 has its results). S3 is in progress on
-`phase4/s3-launching`: the work items for S3–S6 and what's done are in
-PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock starts
-native and GTK applications on a click, in the smoke run). S3.0 lacks
-MenuWire's image and about-to-open, the extras wire's additions and `main()`.
-S4.0 is measured (text copies both ways with `geany`). S5.1 and S5.2 are on
-`phase4/s5-views`, which has all of `phase4/s3-launching`. The Dock at rest
-passes its reference checks against `empty` and `full`. Next: the rest of the
-Dock, S3.0's rest, S3.5, S3.7, S3.8. The new API has had Fable's review
-(reviews/2026-11-30-cocoa-compatibility-2.md has what is open). Before S3
-merges to `main`: its exit, and no unchecked screen.
+S1–S3 are on local `main` (merge `2212b1f`, not pushed). What left S3, and
+to where, is at the end of PHASE4 §12's S3 notes. Branches:
+`phase4/s3-followup` (from `main`) for the Dock's magnification and S3.8;
+`phase4/s5-views` has `main` plus scrolling and the table and outline views
+(S5.1–S5.3); `phase4/s6-dbus` has `main` plus the D-Bus codec (S6.1). S4.0 is
+measured (text copies both ways with `geany`). Next: magnification and S3.8,
+then S4 and the rest of S5. Open Cocoa findings: reviews/ (three).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
