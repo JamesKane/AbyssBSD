@@ -6,13 +6,19 @@
 //
 //   loginwindow --autologin [--windowserver PATH] [--headless]
 //               [--bootstrapd PATH | --no-bootstrapd]
-//               [--shell PATH ...] [--login-items PLIST]
+//               [--shell PATH ...] [--service NAME=PATH ...]
+//               [--shell-service NAME=PATH ...] [--login-items PLIST]
+//
+// --shell starts a shell process, --service a service that may claim the
+// system name NAME, and --shell-service one process that is both. They start
+// in the order given.
 //
 // bootstrapd is looked for on $PATH unless named; without it the session
 // runs, and services fall back to sockets in the runtime directory.
 
 import Foundation
 @_spi(Otorongo) import OtoPlatform
+@_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) import LoginWindowCore
 
 func fail(_ msg: String, code: Int32 = 2) -> Never {
@@ -26,10 +32,26 @@ var args = CommandLine.arguments.dropFirst()[...]
     return v
 }
 
+func component(_ path: String, privileged: Bool, serviceName: String? = nil) -> ComponentSpec {
+    ComponentSpec(name: (path as NSString).lastPathComponent, argv: [path], privileged: privileged,
+                  serviceName: serviceName)
+}
+
+/// `NAME=PATH`: the system name a service may claim, and its executable.
+func service(_ option: String, _ value: String, privileged: Bool) -> ComponentSpec {
+    let bytes = value.utf8
+    guard let equals = bytes.firstIndex(of: UInt8(ascii: "=")) else { fail("\(option) needs NAME=PATH") }
+    let name = String(decoding: bytes[..<equals], as: UTF8.self)
+    let path = String(decoding: bytes[bytes.index(after: equals)...], as: UTF8.self)
+    guard Bootstrap.isValid(name), Bootstrap.owningPid(name) == nil else { fail("\(option): \(name) is not a system name") }
+    guard !path.isEmpty else { fail("\(option) needs NAME=PATH") }
+    return component(path, privileged: privileged, serviceName: name)
+}
+
 var autologin = false, headless = false
 var windowServer = "WindowServer"
 var bootstrapd: String? = "bootstrapd"
-var shell: [String] = []
+var components: [ComponentSpec] = []
 var loginItemsPlist: String?
 while let a = args.popFirst() {
     switch a {
@@ -38,7 +60,9 @@ while let a = args.popFirst() {
     case "--windowserver": windowServer = value(for: a)
     case "--bootstrapd": bootstrapd = value(for: a)
     case "--no-bootstrapd": bootstrapd = nil
-    case "--shell": shell.append(value(for: a))
+    case "--shell": components.append(component(value(for: a), privileged: true))
+    case "--service": components.append(service(a, value(for: a), privileged: false))
+    case "--shell-service": components.append(service(a, value(for: a), privileged: true))
     case "--login-items": loginItemsPlist = value(for: a)
     default: fail("unknown argument \(a)")
     }
@@ -55,8 +79,8 @@ setenv("XDG_RUNTIME_DIR", layout.runtimeDir, 1)
 
 guard let wsPath = Spawn.resolveExecutable(windowServer) else { fail("no WindowServer at \(windowServer)") }
 let home = env["HOME"] ?? NSHomeDirectory()
-let items = LoginItems.paths(fromPlistAt: loginItemsPlist ?? LoginItems.defaultsPath(home: home))
-let components = shell.map { ComponentSpec(name: ($0 as NSString).lastPathComponent, argv: [$0], privileged: true) }
+let items = LoginItems.paths(fromPlistAt: loginItemsPlist
+    ?? LoginItems.defaultsPath(home: home, environment: env))
 
 var bootstrapdArgv: [String]?
 if let b = bootstrapd {

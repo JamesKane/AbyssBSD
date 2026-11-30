@@ -77,7 +77,26 @@ final class WireFixtureTests: XCTestCase {
         long.set("text", String(repeating: "abcdefghij", count: 7000))   // 70 KB, a u32 length
         long.set("blob", bytes: (0..<300).map { UInt8($0 & 0xff) })
         cases.append(("long-values", long, 0))
+        cases.append(contentsOf: menuCases())
         return cases
+    }
+
+    /// MenuWire's replies, made by MenuWire itself, so that the corpus also
+    /// fixes how a marked command and a large reply's envelope look.
+    static func menuCases() -> [(String, Msg, Int)] {
+        let model = MenuBarModel(appName: "Fixture", menus: [Menu("View", [
+            .command(Command("view.ruler", "Ruler", key: .cmd("r"), summary: "Show the ruler.", state: .on)),
+            .separator,
+            .command(Command("view.bold", "Bold", summary: "Embolden.", state: .mixed)),
+            .command(Command("view.plain", "Plain", summary: "No mark.")),
+        ])])
+        let enablement: (Command) -> Enablement = { $0.verb == "view.bold" ? .disabled("no selection") : .enabled }
+        var envelope = Msg()
+        envelope.set("payload", fd: 0)
+        envelope.set("length", UInt64(70_000))
+        return [("menu-describe", try! MenuWire.describeReply(model, enablement: enablement), 0),
+                ("menu-validate", try! MenuWire.validateReply(model, enablement: enablement), 0),
+                ("menu-payload", envelope, 1)]
     }
 
     /// Bytes `pack` does not make, decoded the lenient way.
@@ -187,6 +206,11 @@ final class WireFixtureTests: XCTestCase {
                 try write("\(dir)/\(name).bin", bytes)
                 try write("\(dir)/\(name).err", Array("malformed\nfds \(n)\n".utf8))
             }
+        }
+
+        // MenuWire still makes the bytes on disk.
+        for (name, msg, n) in Self.menuCases() where n == 0 {
+            XCTAssertEqual(try msg.pack(), read("\(dir)/\(name).bin"), "\(name): what MenuWire sends")
         }
 
         // Check every case on disk, whoever wrote it.

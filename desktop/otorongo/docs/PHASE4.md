@@ -1,6 +1,6 @@
 # Phase 4: the shell
 
-- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 in progress (§10).**
+- Status: **Decisions settled by the owner, 2026-11-29 (§3). Stage S1 done (§10); S2 is next.**
 - Date: 2026-11-29
 - Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 4
 - Depends on: [PHASE3.md](PHASE3.md) (AppKit core, MenuWire, `bootstrapd`),
@@ -101,8 +101,7 @@ shows disclosure triangles, a sortable column header and both scrollers
   outline or drag and drop. The list view can't pass its reference without
   recorded deviations, and the list code is thrown away in Phase 5.
 
-**This list is not yet checked** against Apple's documentation for Jaguar and
-today's SDK (§7). Approving it approves the scope, not each spelling; dragging
+**This list is not yet checked** against Apple's documentation (§7). Approving it approves the scope, not each spelling; dragging
 and the pasteboard are where a spelling valid in both is least certain **[I]**.
 
 *Recommendation:* (a). The classes are needed in Phase 5 anyway. The exit
@@ -266,10 +265,11 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 ## 7. Rules for the work
 
 - **Clean room**, as in Phase 3: AppKit's shape comes from Apple's public
-  documentation only. **No new class here has been checked yet** for existing
-  both in Jaguar and today's SDK. Each stage does that check before writing a
-  class (`NSSearchField` and `NSSegmentedControl` are suspected to be later
-  than Jaguar **[I]**; if so, the Finder uses private views).
+  documentation only. Each stage checks a class there before writing it: its
+  spelling in today's SDK and when it was introduced. API of the PowerPC era
+  (through 10.5) is allowed; the Jaguar line is visual
+  ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
+  new class here has been checked yet.**
 - **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated
   from them, including ADE's, unless P4.0a changes that.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
@@ -320,11 +320,64 @@ frame path and its benches need a quiet host.
 | S1.4 | **Menu wire.** Describe survives a menu over 64 KiB; checked and mixed state; verbs that stay on their item when a menu changes; validation without updating the menu once per command; a client call that doesn't block the caller's run loop. A wire change regenerates the fixture corpus on purpose | `otorongo-ipc` (menu files and their tests), `AppKit/MenuExport.swift`, `otomenu` | Each fix has a test that failed first |
 | S1.5 | **WindowServer.** A test for a nested popup at a display edge, and the fix if it fails. The C6 hook: an input is tied to a named surface's next commit and that frame's flip | `otorongo-windowserver` | Tests; `tools/dev bench` on both hosts |
 
+**S1.1 and S1.2 done (2026-11-29).** The platform, IPC, services,
+WindowServer and shell tests pass on Linux and in the jail; the collision test
+fails when the sources aren't
+first moved above the target range. `tools/smoke/session.sh` passes on Linux
+and in the jail, with `oto-shellprobe` as the process that binds
+`otorongo-shell-v1` and claims `com.otorongo.shellprobe`.
+
 **S1 exit:** a real session (`loginwindow --autologin --headless`, real
 `bootstrapd` and WindowServer) starts one process that binds
 `otorongo-shell-v1` and claims a system name, shown by a smoke run on both
 hosts; S1.1–S1.5 are merged; every package's tests, the library-evolution
 check and the benches pass on both hosts.
+
+### S1 results (2026-11-29)
+
+**S1 is done.** On the final code, on Linux (Fedora 44, Swift 6.3.1) and in the
+`otorongo-ci` jail (FreeBSD 15.1 amd64, Swift 6.4.0): every package's tests,
+`tools/smoke/session.sh`, `tools/check-library-evolution.sh` and
+`tools/dev bench` pass. The reference scenes were not re-run; the Appearance
+and AppKit goldens pass unchanged.
+
+| # | Result |
+|---|---|
+| S1.1 | Done. The collision test fails when the sources aren't first moved above the target range |
+| S1.2 | Done. The smoke run's `oto-shellprobe` binds `otorongo-shell-v1` and claims `com.otorongo.shellprobe` |
+| S1.3 | Done. The jail found that CoreGraphics' tangent arc drew its first line twice, from two roundings of one point; fixed in CoreGraphics. Introduction versions Apple's pages didn't show are unverified, as are the raw values in `CAppKitDrawing.h` |
+| S1.4 | Done. All five faults were reproduced. **Differs from SERVICES §3:** a large reply travels as an unlinked, unsealed file (runtime directory, else `/tmp`), copied by the reader, not as sealed shared memory. A host of `MenuService` must watch `waitingConnections` as well as `fd` |
+| S1.5 | Done. The submenu bug was real and is fixed. The C6 hook is `Stage.expectReply`: the watched surface's next commit **with a new buffer**, to that frame's flip. It ignores whether other windows cover the surface. No bench gates it until S2 |
+
+**Open after S1:**
+
+- **The large-reply payload** (S1.4 against SERVICES §3 and D10, for the
+  owner). The reader accepts only a regular file of the stated size, at most
+  4 MiB, and copies it. But a hostile app could pass a file on a filesystem it
+  controls whose reads never return: the call's deadline still answers, and the
+  worker thread stays stuck in `pread`, in what will be the menu bar. The
+  synchronous reader (`otomenu`) would hang. A sealed `memfd` that the reader
+  checks with `F_GET_SEALS` would rule this out; that both hosts support this
+  is not yet checked. The bar shouldn't rely on the file form.
+- **S2 entry notes for the C6 hook:** `expectReply` takes an existing surface,
+  but a menu is a popup made after the click, so S2 must arm it when the popup
+  appears, with the click's time; only the main display's reply samples are
+  read (`Server.replyLatency`); the allocation bench never runs with the watch
+  armed.
+- **Layer-surface popups:** the unconstrain fix covers a layer-surface root,
+  the bar's own case, but no test uses one. S2.
+
+- **`NSAffineTransform` order.** On Linux's Foundation, `translateX(by:10,
+  yBy:2)` then `scale(by:2)` maps (3,3) to (26,10), applying the translation to
+  the point first. Whether Apple's does is unverified; if it gives (16,8),
+  ported drawing code that composes transforms draws elsewhere. Waits for a
+  Mac run.
+- **`NSImage(cgImage:size:)`** is SPI; Apple dates it 10.6.
+- **If `bootstrapd` dies**, `MenuService.serviceReadable` ignores the closed
+  connection, so a watch on it would probably spin (reported, not tested). S2.
+- **Test headroom:** two integration tests took 0.96–0.99 s in the jail
+  against the one-second rule (`hoveringAnyLightShowsAllThreeSymbols`,
+  `aPressedLightIsDarker`). Split them before S2 adds integration tests.
 
 ## 11. Exit checklist
 

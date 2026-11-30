@@ -74,6 +74,7 @@ case "describe":
                 var line = "\(pad)  \(c.verb)\t\(c.title)"
                 if let k = c.key { line += "\t\(k.display)" }
                 line += "\t\(state(d.enablement[c.verb]))"
+                if c.state != .off { line += c.state == .on ? "\tchecked" : "\tmixed" }
                 emit(1, line)
                 emit(1, "\(pad)    \(c.summary)")
                 for a in c.arguments {

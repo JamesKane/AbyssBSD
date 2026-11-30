@@ -135,13 +135,33 @@ import Testing
         #expect(stops == ["stopping two", "stopping one", "stopping the WindowServer"])
     }
 
-    @Test func aCrashingShellProcessIsRestartedThenGivenUpOn() throws {
+    @Test func aCrashingShellProcessIsRestartedThenDisabledAndTheSessionGoesOn() throws {
         let s = try Harness()
         let sup = s.supervisor([ComponentSpec(name: "crashy", argv: ["false"], privileged: true)],
                                policy: RestartPolicy(maxConsecutiveFailures: 3, healthyRunSeconds: 60))
-        #expect(sup.run() == 1)
+        let done = s.runInBackground(sup)
+        try s.waitForStatus("crashy=disabled(3)")
+        var quit = Msg(); quit.set("method", "logout")
+        #expect(try s.call(quit).bool("ok") == true)
+        #expect(done.wait() == 0)
         #expect(sup.journal.filter { $0 == "crashy started" }.count == 4)
-        #expect(sup.journal.contains { $0.hasPrefix("crashy failed 4 times in a row") })
+        #expect(sup.journal.contains("crashy failed 4 times in a row; crashy is disabled"))
+    }
+
+    @Test func aComponentThatCantStartIsDisabledAndTheRestStart() throws {
+        let s = try Harness()
+        let sup = s.supervisor([
+            ComponentSpec(name: "missing", argv: [s.dir.path + "/no-such-program"], privileged: true),
+            ComponentSpec(name: "nameless", argv: ["true"], serviceName: "com.otorongo.pbs"),   // no bootstrapd
+            ComponentSpec(name: "dock", argv: ["sh", "-c", "cat <&3 >/dev/null"], privileged: true),
+        ])
+        let done = s.runInBackground(sup)
+        try s.waitForStatus("missing=disabled(0),nameless=disabled(0),dock=up(0)")
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.journal.contains { $0.hasPrefix("missing could not start") && $0.hasSuffix("; missing is disabled") })
+        #expect(sup.journal.contains { $0.contains("there is no bootstrapd") && $0.hasSuffix("; nameless is disabled") })
     }
 
     @Test func nothingIsRestartedOnceTheWindowServerHasExited() throws {
@@ -194,12 +214,20 @@ import Testing
         #expect(done.wait() == 0)
     }
 
-    @Test func aComponentCantYetBeBothShellAndService() throws {
+    /// The privileged connection is 3 and the grant 4, each named by its
+    /// variable (the S1 exit's shape; the real one is the smoke run).
+    @Test func aShellServiceHasItsDisplayAsThreeAndItsGrantAsFour() throws {
         let s = try Harness()
-        let sup = s.supervisor([ComponentSpec(name: "both", argv: ["true"], privileged: true, serviceName: "com.x")],
+        let report = "printf 'both %s %s %s\\n' \"$WAYLAND_SOCKET\" \"$OTO_BOOTSTRAP_FD\" \"$({ : <&3 && : <&4; } 2>/dev/null && echo fds)\" > \(s.fifo)"
+        let sup = s.supervisor([ComponentSpec(name: "bar", argv: ["sh", "-c", report + "; exec cat <&3 >/dev/null"],
+                                              privileged: true, serviceName: "com.otorongo.menubar")],
                                bootstrapd: s.bootstrapd())
-        #expect(sup.run() == 1)
-        #expect(sup.journal.contains { $0.contains("both a shell process and a service") })
+        let done = s.runInBackground(sup)
+        let lines = try s.readLines(2).sorted()
+        #expect(lines == ["both 3 4 fds", "grant com.otorongo.menubar"])
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
     }
 
     @Test func bootstrapdExitingEndsTheSession() throws {
@@ -301,6 +329,19 @@ final class Harness {
                    policy: policy, readinessTimeout: 0.9, controlPath: control, handleSignals: false, echo: false)
     }
 
+    /// Ask `status` until the components read `want`, for under a second.
+    func waitForStatus(_ want: String) throws {
+        let deadline = monotonicSeconds() + 0.8
+        var last = ""
+        while monotonicSeconds() < deadline {
+            var status = Msg(); status.set("method", "status")
+            last = (try? call(status))?.string("components") ?? last
+            if last == want { return }
+            usleep(2000)
+        }
+        Issue.record("status stayed \(last), wanted \(want)")
+    }
+
     /// An executable shell script in the temporary directory.
     func script(_ name: String, _ body: String) throws -> String {
         let path = dir.path + "/" + name
@@ -356,4 +397,16 @@ final class Harness {
     }
 
     deinit { close(fifoFD); close(fifoWriter) }
+}
+
+@Suite struct LoginItemsPathTests {
+    @Test func loginItemsAreInTheDomainWhereUserDefaultsKeepsIt() {
+        #expect(LoginItems.defaultsPath(home: "/home/u", environment: [:])
+                == "/home/u/.config/org.otorongo.loginwindow.plist")
+        #expect(LoginItems.defaultsPath(home: "/home/u", environment: ["XDG_CONFIG_HOME": "/cfg"])
+                == "/cfg/org.otorongo.loginwindow.plist")
+        // The XDG specification: a relative value is ignored.
+        #expect(LoginItems.defaultsPath(home: "/home/u", environment: ["XDG_CONFIG_HOME": "cfg"])
+                == "/home/u/.config/org.otorongo.loginwindow.plist")
+    }
 }

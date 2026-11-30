@@ -322,7 +322,8 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
         guard let a = Self.tangentArc(from: p0, p1, p2, radius) else {
             addLine(to: p1, transform: t); return
         }
-        addLine(to: a.start, transform: t)
+        // The arc itself starts with the line to its first point. Adding one
+        // here as well made two, from two roundings of the same point.
         addArcElements(center: a.center, radius: radius, start: a.startAngle, end: a.endAngle,
                        clockwise: a.clockwise, transform: t, moveFirst: false)
     }

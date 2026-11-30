@@ -70,14 +70,17 @@ package struct FrameStats: Equatable, Sendable {
     /// frame clock follows it to the flip that showed it: the measurement C6
     /// needs in Phase 4 (input → the vblank that showed its effect).
     package var inputAt: UInt64
+    /// The input a watched surface's reply in this frame answers
+    /// (`ReplyWatch`), or 0.
+    package var replyAt: UInt64
     /// Nothing visible changed since the last frame presented: nothing is
     /// drawn or committed, and the display keeps what it has.
     package var unchanged: Bool
 
     package init(surfaces: Int32 = 0, damageArea: Int64 = 0, degraded: Bool = false, inputAt: UInt64 = 0,
-                 unchanged: Bool = false) {
+                 unchanged: Bool = false, replyAt: UInt64 = 0) {
         self.surfaces = surfaces; self.damageArea = damageArea; self.degraded = degraded
-        self.inputAt = inputAt; self.unchanged = unchanged
+        self.inputAt = inputAt; self.unchanged = unchanged; self.replyAt = replyAt
     }
 }
 

@@ -31,6 +31,42 @@ package final class Stage {
 
     package init() {}
 
+    /// The one wait for a surface's reply, shared by every scene.
+    package let replyWatch = ReplyWatch()
+    /// On the watched surface: its commits, and its end. A destroyed
+    /// surface must disarm the watch, since a new one can be given the same
+    /// address.
+    private var replyCommit: UnsafeMutablePointer<tw_listener>?
+    private var replyDestroy: UnsafeMutablePointer<tw_listener>?
+
+    deinit { stopListeningForReply() }
+
+    /// The next new content `surface` commits, once a display draws it,
+    /// answers the input at `inputAt` (C6). Off the present path.
+    package func expectReply(from surface: UnsafeMutablePointer<wlr_surface>, inputAt: UInt64) {
+        stopListeningForReply()
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        replyCommit = tw_listen(&surface.pointee.events.commit, { ctx, data in
+            guard let ctx, let data else { return }
+            let committed = data.assumingMemoryBound(to: wlr_surface.self).pointee.current.committed
+            Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue().replyWatch
+                .committed(newContent: committed & WLR_SURFACE_STATE_BUFFER.rawValue != 0)
+        }, me)
+        replyDestroy = tw_listen(&surface.pointee.events.destroy, { ctx, _ in
+            guard let ctx else { return }
+            let stage = Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue()
+            stage.replyWatch.disarm()
+            stage.stopListeningForReply()
+        }, me)
+        replyWatch.arm(surface, inputAt: inputAt)
+    }
+
+    private func stopListeningForReply() {
+        if let replyCommit { tw_listener_free(replyCommit) }
+        if let replyDestroy { tw_listener_free(replyDestroy) }
+        replyCommit = nil; replyDestroy = nil
+    }
+
     /// A new output's scene: it gets every node there already is, in order.
     /// Each surface's acquire point under explicit sync, for every scene
     /// adopted now or later (nil without it).
@@ -40,6 +76,7 @@ package final class Stage {
 
     package func adopt(_ scene: SurfaceScene) {
         scene.acquire = acquire
+        scene.replyWatch = replyWatch
         scenes.append(scene)
         for band in SceneBand.allCases {
             for n in nodes where n.band == band { mirror(n, into: scene) }

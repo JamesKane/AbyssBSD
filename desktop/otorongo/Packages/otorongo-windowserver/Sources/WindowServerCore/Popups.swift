@@ -125,17 +125,28 @@ package final class PopupSurface {
 
     /// Keep the popup on the display its window is on.
     private func unconstrain() {
-        guard let o = originOfRoot else { return }
-        let d = compositor.layout.display(for: Rect(x: o.x, y: o.y, width: 1, height: 1))
+        guard let root = rootSurfaceOrigin else { return }
+        let d = compositor.layout.display(for: Rect(x: root.x, y: root.y, width: 1, height: 1))
             ?? DisplayBox(name: "", x: 0, y: 0, width: 0, height: 0)
-        // In the parent's window-geometry coordinates.
-        guard let f = parentFrame else { return }
-        var box = wlr_box(x: d.x &- (f.x &+ f.gx), y: d.y &- (f.y &+ f.gy), width: d.width, height: d.height)
+        // wlroots wants the box in the root parent's surface coordinates,
+        // for a submenu as much as for a menu (wlr_xdg_shell.h).
+        var box = wlr_box(x: d.x &- root.x, y: d.y &- root.y, width: d.width, height: d.height)
         wlr_xdg_popup_unconstrain_from_box(popup, &box)
     }
 
-    private var originOfRoot: (x: Int32, y: Int32)? {
-        if let t = rootToplevel { return (t.x, t.y) }
-        return parentFrame.map { ($0.x, $0.y) }
+    /// The layout position of the surface at the root of this popup's chain:
+    /// a toplevel's, or a layer surface's.
+    private var rootSurfaceOrigin: (x: Int32, y: Int32)? {
+        var p = self
+        for _ in 0..<16 {
+            guard let parent = p.popup.pointee.parent else { return nil }
+            if let t = compositor.toplevels.first(where: { $0.surface == parent }) { return (t.surfaceX, t.surfaceY) }
+            if let l = compositor.layers.first(where: { $0.surface == parent && $0.mapped }) {
+                return (l.rect.x, l.rect.y)
+            }
+            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            p = up
+        }
+        return nil
     }
 }

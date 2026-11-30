@@ -164,15 +164,14 @@ package struct Metronome<O: Output, S: FrameSink> {
     /// The vblank the last frame was fired for: a plan never aims at it again.
     package private(set) var lastTarget: UInt64 = 0
     package let config: Config
-    /// Input → the vblank that showed it (the measurement behind C6).
+    /// Input → the vblank of the first frame after it: how fast the
+    /// WindowServer itself turns an input round, whatever that frame showed.
     package private(set) var inputLatency = InputLatencies()
-    /// The input in flight to the display, and the frame carrying it. One at
-    /// a time: a second input before the first is shown rides the same frame
-    /// and is measured from the earlier, which a person has waited on longest.
-    private var inputAt: UInt64 = 0
-    private var inputTarget: UInt64 = 0
-    /// The frame carrying the input was refused: the next one carries it.
-    private var inputCarry = false
+    /// Input → the vblank that showed a watched surface's reply to it
+    /// (`ReplyWatch`): what C6 is about.
+    package private(set) var replyLatency = InputLatencies()
+    private var input = InputInFlight()
+    private var reply = InputInFlight()
 
     package init(periodHintNs: UInt64, config: Config = Config()) {
         predictor = VblankPredictor(periodHintNs: periodHintNs)
@@ -233,13 +232,11 @@ package struct Metronome<O: Output, S: FrameSink> {
 
         // Flip feedback first, so the prediction behind this frame is fresh.
         while let flip = output.pollFlip() {
-            if inputAt != 0, flip.target == inputTarget {
-                if flip.refused {
-                    inputCarry = true
-                } else {
-                    inputLatency.record(inputAt: inputAt, shownAt: flip.vblank, periodNs: predictor.periodNs)
-                    inputAt = 0
-                }
+            if let at = input.shown(by: flip) {
+                inputLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: predictor.periodNs)
+            }
+            if let at = reply.shown(by: flip) {
+                replyLatency.record(inputAt: at, shownAt: flip.vblank, periodNs: predictor.periodNs)
             }
             // A refused commit never reached the screen: a miss, for the
             // recorder and the margin's safety term. It has no vblank, so the
@@ -281,14 +278,8 @@ package struct Metronome<O: Output, S: FrameSink> {
             recorder.record(r)
             return
         }
-        if stats.inputAt != 0 {
-            if inputAt == 0 { inputAt = stats.inputAt }
-            inputTarget = target
-            inputCarry = false
-        } else if inputCarry {
-            inputTarget = target
-            inputCarry = false
-        }
+        input.submit(stamp: stats.inputAt, target: target)
+        reply.submit(stamp: stats.replyAt, target: target)
 
         output.submit(target: target, at: compositeEnd)
 

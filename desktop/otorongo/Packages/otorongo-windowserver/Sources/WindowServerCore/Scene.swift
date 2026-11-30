@@ -160,6 +160,10 @@ package final class SurfaceScene: FrameSink {
     private var forceNext = true
     /// The earliest input event not yet shown by a frame.
     private var pendingInput: UInt64 = 0
+    /// The stage's wait for a surface's reply, and the input this latch's
+    /// frame answers.
+    package var replyWatch: ReplyWatch?
+    private var replyAt: UInt64 = 0
     /// Where the surface tree being walked sits, and how opaque it is drawn.
     /// Instance state, so the walk's C callback needs no context allocation.
     private var walkX: Int32 = 0, walkY: Int32 = 0
@@ -386,6 +390,7 @@ package final class SurfaceScene: FrameSink {
         count = 0
         let inputAt = pendingInput
         pendingInput = 0
+        replyAt = 0
         for i in 0..<orderCount {
             let s = Int(order[i])
             guard visible[s], (band[s] == .lock) == locked else { continue }
@@ -436,7 +441,7 @@ package final class SurfaceScene: FrameSink {
             }
         }
         return FrameStats(surfaces: painted, damageArea: unchanged ? 0 : area,
-                          inputAt: inputAt, unchanged: unchanged)
+                          inputAt: inputAt, unchanged: unchanged, replyAt: replyAt)
     }
 
     /// Compare this frame's entries with the last drawn frame's, entry by
@@ -559,6 +564,12 @@ package final class SurfaceScene: FrameSink {
         wlr_surface_get_buffer_source_box(s, crop.baseAddress! + count)
         turn[count] = wlr_output_transform_invert(s.pointee.current.transform)
         if let acquire { (waitTimeline[count], waitPoint[count]) = acquire(s) } else { waitTimeline[count] = nil }
+        // A reply is shown only if this display draws some of it.
+        if let replyWatch, replyWatch.isArmed, x[count] &- originX < outputWidth, y[count] &- originY < outputHeight,
+           x[count] &- originX &+ w[count] > 0, y[count] &- originY &+ h[count] > 0 {
+            let at = replyWatch.take(s)
+            if at != 0 { replyAt = at }
+        }
         count += 1
     }
 

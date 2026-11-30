@@ -81,7 +81,7 @@ private let SEQPACKET = SOCK_SEQPACKET
         _ = fcntl(given[1], F_SETFD, FD_CLOEXEC)
         // The child writes into 3, and reports whether `other`'s write end reached it.
         let script = "echo passed >&3; if (: >&\(other[1])) 2>/dev/null; then echo leaked; else echo closed; fi"
-        let child = try Spawn.supervised(["sh", "-c", script], output: out[1], passing: given[1])
+        let child = try Spawn.supervised(["sh", "-c", script], output: out[1], passing: [given[1]])
         close(out[1]); close(given[1]); close(other[1])
         let reply = readAll(out[0], until: "\n", ms: 500)
         let passed = readAll(given[0], until: "passed", ms: 500)
@@ -91,8 +91,48 @@ private let SEQPACKET = SOCK_SEQPACKET
         #expect(reply.contains("closed"), "\(reply)")
     }
 
+    /// Several arrive as 3, 4, ... in the order given, even when a source
+    /// sits where an earlier one must go: the sources are the lowest free
+    /// descriptors, passed highest first, so placing them one by one would
+    /// overwrite some before they were copied.
+    @Test func severalDescriptorsArriveInOrderWhenSourcesAndTargetsCollide() throws {
+        let count = 6                       // targets 3...8: sh reads single digits only
+        var sources: [Int32] = []
+        for i in 0..<count {
+            var p: [Int32] = [-1, -1]
+            #expect(pipe(&p) == 0)
+            let line = "fd\(i)\n"
+            _ = line.withCString { write(p[1], $0, strlen($0)) }
+            close(p[1])
+            let low = fcntl(p[0], F_DUPFD_CLOEXEC, 3)
+            #expect(low >= 3)
+            close(p[0])
+            sources.append(low)
+        }
+        let passing = Array(sources.sorted().reversed())
+        #expect(passing.contains { $0 < Int32(3 + count) }, "no source is in the target range: \(passing)")
+        let expected = passing.map { "fd\(sources.firstIndex(of: $0)!)" }
+        var out: [Int32] = [-1, -1]
+        #expect(pipe(&out) == 0)
+        _ = fcntl(out[0], F_SETFD, FD_CLOEXEC)
+        let script = (3..<(3 + count)).map { "read x <&\($0); echo $x" }.joined(separator: "; ") + "; echo end"
+        let child = try Spawn.supervised(["sh", "-c", script], output: out[1], passing: passing)
+        close(out[1])
+        sources.forEach { close($0) }
+        let text = readAll(out[0], until: "end", ms: 500)
+        close(out[0])
+        try child.reap()
+        #expect(text.split(separator: "\n").map(String.init) == expected + ["end"])
+    }
+
     @Test func aDescriptorBelowThreeCannotBePassed() {
-        #expect(throws: SystemError.self) { try Spawn.supervised(["true"], passing: 1) }
+        #expect(throws: SystemError.self) { try Spawn.supervised(["true"], passing: [1]) }
+    }
+
+    @Test func moreThanEightDescriptorsCannotBePassed() {
+        #expect(throws: SystemError.self) {
+            try Spawn.supervised(["true"], passing: Array(repeating: 100, count: 9))
+        }
     }
 
     @Test func droppingTheHandleLeavesNoZombie() throws {

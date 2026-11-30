@@ -35,6 +35,12 @@ struct tc_window *tc_window_create(struct tc_client *c, int32_t width, int32_t h
 /* A popup of `width` × `height` at (x, y) in its parent's window geometry. */
 struct tc_window *tc_popup_create(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
                                   int32_t height, uint32_t argb);
+/* The same, but it lets the compositor slide it to keep it on the display. */
+struct tc_window *tc_popup_create_sliding(struct tc_window *parent, int32_t x, int32_t y, int32_t width,
+                                          int32_t height, uint32_t argb);
+/* The part of the surface that is the window (a client's own shadow lies
+ * outside it); commits. */
+void tc_window_set_geometry(struct tc_window *w, int32_t x, int32_t y, int32_t width, int32_t height);
 void tc_window_destroy(struct tc_window *w);
 void tc_window_set_title(struct tc_window *w, const char *title);
 /* A desynchronised subsurface of `parent` at (x, y), filled with `argb`;

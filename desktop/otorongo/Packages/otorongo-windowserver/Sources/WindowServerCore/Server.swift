@@ -124,6 +124,9 @@ package final class Server {
         compositor.outputsChanged(layout)
     }
 
+    /// The main display's input-to-reply samples (C6).
+    package var replyLatency: InputLatencies { conductor?.metronomes.first?.replyLatency ?? InputLatencies() }
+
     /// Serve the next frame (whichever output is due first), then release
     /// clients to draw the one after.
     package func frame() {
