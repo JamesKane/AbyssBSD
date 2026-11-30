@@ -67,7 +67,9 @@ struct Capture {
 
 /// One WindowServer, one app, and the input devices, in a private runtime
 /// directory short enough for a Unix socket path.
-final class Session {
+/// `@unchecked Sendable`: a test may run two sessions at once, but each is
+/// only ever used by one thread.
+final class Session: @unchecked Sendable {
     let dir: String
     let socket: String
     private let server = Process()
