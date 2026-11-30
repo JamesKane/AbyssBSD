@@ -38,7 +38,9 @@ extension Compositor {
     func join(client: OpaquePointer?, to app: UInt32) {
         guard let client, app != 0, appNumbers[client] != app else { return }
         let was = appNumbers.updateValue(app, forKey: client)
+        let wasHidden = was.map(hiddenApps.contains) ?? false
         if let was { forgetIfUnused(app: was) }
+        if hiddenApps.contains(app) != wasHidden { tellHidden(client) }
         for t in toplevels where t.client == client {
             t.app = app
             t.hidden = hiddenApps.contains(app)
@@ -131,6 +133,7 @@ extension Compositor {
             if t.mapped { relayout(t) }
         }
         if on, frontApplication == app { seat?.focusTopmost() }
+        for (client, n) in appNumbers where n == app { tellHidden(client) }
         idle?.refresh()
     }
 
@@ -140,6 +143,8 @@ extension Compositor {
 
     package func showAll() {
         for a in hiddenApps { setHidden(app: a, false) }
+        // With everything hidden there was nothing in front.
+        if frontApplication == 0 { seat?.focusTopmost() }
     }
 
     /// Force Quit: every process behind the application's windows is
@@ -155,6 +160,50 @@ extension Compositor {
         forceQuits += pids.count
         ServerLog.say("force quit: application \(app), \(pids.count) process(es)")
         return pids.count
+    }
+
+    // MARK: - What an application asks about itself (otorongo-application-v1)
+
+    /// Offer otorongo_application_v1 to every client.
+    func makeApplications() {
+        var hooks = tw_application_hooks()
+        hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
+        hooks.is_hidden = { ctx, client in
+            guard let ctx, let client else { return false }
+            return Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().isHidden(client)
+        }
+        hooks.hide = { ctx, client in
+            guard let ctx, let client else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().client(client, asksHidden: true)
+        }
+        hooks.unhide = { ctx, client, activate in
+            guard let ctx, let client else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                .client(client, asksHidden: false, activate: activate)
+        }
+        applicationRequests = withUnsafePointer(to: &hooks) { tw_applications_create(session.display, $0) }
+        if applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
+    }
+
+    private func isHidden(_ client: OpaquePointer) -> Bool {
+        appNumbers[client].map(hiddenApps.contains) ?? false
+    }
+
+    private func tellHidden(_ client: OpaquePointer) {
+        tw_applications_send_hidden(applicationRequests, client, isHidden(client))
+    }
+
+    /// `client` hides its own application, or shows it again. It is always
+    /// answered: setHidden tells it of a change, and this of none.
+    private func client(_ client: OpaquePointer, asksHidden hide: Bool, activate: Bool = false) {
+        let app = applicationNumber(for: client)
+        guard hiddenApps.contains(app) != hide else { return tellHidden(client) }
+        setHidden(app: app, hide)
+        // Forward, but with its minimised windows left where they are.
+        if !hide, activate, let front = toplevels.last(where: { $0.app == app && $0.visible }) {
+            raiseApplication(of: front)
+            seat?.focus(front)
+        }
     }
 
     // MARK: - The shell protocol

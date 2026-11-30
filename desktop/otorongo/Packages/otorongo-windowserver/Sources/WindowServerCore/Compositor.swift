@@ -95,6 +95,8 @@ package final class Compositor {
     package private(set) var screencopyOffered = false
     /// The privileged socket and shell protocol (C, privileged.c).
     var privileged: OpaquePointer?
+    /// otorongo_application_v1 (C, application.c).
+    var applicationRequests: OpaquePointer?
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
     var menus: OpaquePointer?
 
@@ -283,6 +285,7 @@ package final class Compositor {
         // then the globals only the shell may bind.
         try makePrivileged(socket: privilegedSocket)
         makeMenus()
+        makeApplications()
         if let ls = wlr_layer_shell_v1_create(display, 4) {
             layerShellGlobal = ls.pointee.global
             privilegedOnly(ls.pointee.global)
@@ -325,6 +328,7 @@ package final class Compositor {
         kdeDecorations = []
         for l in layers { l.teardown() }
         tw_menus_destroy(menus)
+        tw_applications_destroy(applicationRequests)
         tw_privileged_destroy(privileged)
     }
 

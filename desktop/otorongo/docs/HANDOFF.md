@@ -9,8 +9,11 @@ Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell) is planned, with its decisions settled, and **stage S1 (groundwork) is
-done**. S1 and earlier are on `main`, which matched `origin/main` at
-`3f544c6` on 2026-11-29. Stage S2 is on the local branch `phase4/s2-menubar`.
+done**. S1 and the first part of S2 are on `main`: the owner had S2.0–S2.2 and
+S2.4 merged mid-stage (`f48ff8e`, 2026-11-30), and `origin/main` is there too
+(pushed that day, not by an agent). **`f48ff8e` has a regression**: ⌘H leaves the
+hidden application in front with no window. S2.7 fixes it on the local branch
+`phase4/s2-hide`, which is not merged yet.
 On the final S1 code, every
 package's tests, `tools/smoke/session.sh`,
 `tools/check-library-evolution.sh` and `tools/dev bench` pass on Linux and in
@@ -24,18 +27,21 @@ pushing.
 |---|---|---|
 | **Two-SDK test, Mac half** (PHASE3 exit 3) | The first run (2026-11-29) built with no errors and converted correctly. Left: rebuild clean with the `@MainActor` fix and send the log and `swift --version` (the isolation diagnostics were warnings although the package uses tools 6.2; why isn't established, so "no errors" doesn't yet show it passes Swift 6's rules); the console line; `samples/TWO-SDK.md` steps 3–7; its API table in Quick Help (written from memory, unverified) | [PHASE3 §12](PHASE3.md), [samples/TWO-SDK.md](../samples/TWO-SDK.md) |
 | **Transform order on a Mac** | Print `t.transform(NSPoint(x: 3, y: 3))` after `t = NSAffineTransform(); t.translateX(by: 10, yBy: 2); t.scale(by: 2)`. Linux gives (26, 10) | [PHASE4 §10](PHASE4.md) |
+| **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **GTK menus' licence** (P4.0a) | Decide before S6 | [PHASE4 §3](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one before S2 ends | [PHASE4 §3](PHASE4.md) |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
 ## 3. Next: Phase 4 stage S2, the menu bar
 
-**In progress on branch `phase4/s2-menubar`** (not merged until the stage
-exit): its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2 and S2.4
-are done, and the drag-and-release bug is fixed. **Next: S2.7 (Hide)**, which
-must land before the merge, because ⌘H now leaves the hidden app in front.
-Then S2.3 (done by the lead, in order, with no forks), S2.5, S2.6, S2.8 and
-S2.9. The shell protocol stays at version 1 in S2.
+**In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0, S2.1, S2.2
+and S2.4 are done and merged, and the drag-and-release bug is fixed. S2.7
+(Hide) is done on branch `phase4/s2-hide`; merge it to fix `main`'s
+regression.
+S2.3 (the shell client and the bar's logic) is done on `phase4/s2-client`,
+which is built on `phase4/s2-hide`. **Next:** S2.5 (read S2.3's notes in
+PHASE4 §11 first: what is untried under Wayland, and ⌘-Tab), then S2.6, S2.8
+and S2.9. The shell protocol stays at version 1 in S2.
 
 [PHASE4](PHASE4.md) also has the stages (§2), the decisions (§3), the
 inherited debt with the stage that pays each item (§4) and S1's results and

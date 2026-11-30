@@ -54,6 +54,13 @@ list menu.check
   stroke $color 1.6 round
 end
 
+# A mixed item's mark, a dash where the check would be. No gallery shot
+# shows one: composed to match menu.check (REFERENCE-SCREENS §5).
+list menu.mixed
+  path 8 h/2 16 h/2
+  stroke $color 1.6 round
+end
+
 list menu.submenu
   path w-19 3 w-10.5 8 w-19 13 close
   fill chrome.menu.arrow

@@ -88,6 +88,14 @@ uint32_t tc_global_name(struct tc_client *c, const char *interface);
 
 /* otorongo_shell_v1, bound by numeric name (so an ordinary client can try
  * a name it was never offered). */
+/* otorongo_application_v1: bind (once), hide, unhide, and what the last
+ * `hidden` event said (-1 before any) with how many there have been. */
+bool tc_application_bind(struct tc_client *c);
+void tc_application_hide(struct tc_client *c);
+void tc_application_unhide(struct tc_client *c, bool activate);
+int tc_application_hidden(struct tc_client *c);
+int tc_application_events(struct tc_client *c);
+
 bool tc_shell_bind(struct tc_client *c, uint32_t name);
 void tc_shell_list(struct tc_client *c);
 void tc_shell_activate_app(struct tc_client *c, uint32_t app);

@@ -120,6 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
+        "otorongo_application_v1": 1, "otorongo_shell_v1": 1,
     ]
 
     let display: OpaquePointer
@@ -138,6 +139,16 @@ public final class Display {
     var cursorShapeManager: OpaquePointer?
     /// `otorongo_menu_manager_v1`, when the WindowServer offers it.
     var menuManager: OpaquePointer?
+    /// `otorongo_application_v1`, when the WindowServer offers it.
+    private var application: OpaquePointer?
+    /// Called with each `hidden` event of `otorongo_application_v1`: its
+    /// answers to `setApplicationHidden`, and what the menu bar or the Dock
+    /// did.
+    public var onApplicationHidden: ((Bool) -> Void)?
+    /// Where `otorongo_shell_v1` is, on the shell's privileged connection;
+    /// bound only when asked for (`bindShell`).
+    private var shellGlobal: UInt32?
+    private var shell: ShellClient?
     private var dataDeviceManager: OpaquePointer?
     private var pointer: OpaquePointer?
     private var keyboard: OpaquePointer?
@@ -257,6 +268,41 @@ public final class Display {
 
     /// The connection's descriptor, for a caller with its own loop.
     public var fileDescriptor: Int32 { wl_display_get_fd(display) }
+
+    // MARK: The shell's view (otorongo-shell-v1)
+
+    /// The shell protocol, bound on the first call: nil on a connection that
+    /// isn't offered it (an ordinary client's). Only what will answer ⌘-Tab
+    /// and Force Quit should ask, since the WindowServer leaves those to any
+    /// client that has bound it. Events arrive once the run loop turns, so
+    /// set the handlers at once; what is already known is in its properties.
+    public func bindShell() -> ShellClient? {
+        if let shell { return shell }
+        guard isConnected, let name = shellGlobal,
+              let proxy = wcBind(registry, name, wc_shell_iface, 1) else { return nil }
+        let s = ShellClient(display: self, proxy: proxy, listeners: listeners)
+        shell = s
+        requestsQueued()
+        return s
+    }
+
+    // MARK: The application as a whole (otorongo-application-v1)
+
+    /// Ask for this application to be hidden, or shown again, and with
+    /// `activate` to come forward. Each request is answered through
+    /// `onApplicationHidden`. False when the compositor doesn't offer the
+    /// protocol.
+    @discardableResult
+    public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
+        guard isConnected, let application else { return false }
+        if hidden {
+            otorongo_application_v1_hide(application)
+        } else {
+            otorongo_application_v1_unhide(application, activate ? 1 : 0)
+        }
+        requestsQueued()
+        return true
+    }
 
     /// A request was queued outside an event handler: make sure it is sent
     /// before the loop sleeps.
@@ -409,6 +455,20 @@ public final class Display {
             viewporter = wcBind(registry, name, wc_viewporter_iface, 1)
         case "otorongo_menu_manager_v1":
             menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
+        case "otorongo_shell_v1":
+            shellGlobal = name
+        case "otorongo_application_v1":
+            guard let a = wcBind(registry, name, wc_application_iface, 1) else { return }
+            application = a
+            let l = listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
+                var al = otorongo_application_v1_listener()
+                al.hidden = { data, _, hidden in
+                    guard let data else { return }
+                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().onApplicationHidden?(hidden != 0)
+                }
+                return al
+            }
+            wcAttach(a, l, me)
         case "wp_cursor_shape_manager_v1":
             cursorShapeManager = wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
             attachCursorShapeIfReady()

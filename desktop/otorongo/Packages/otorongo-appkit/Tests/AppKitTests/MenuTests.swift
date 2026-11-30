@@ -368,3 +368,86 @@ func sampleMenu(_ t: MenuTarget) -> NSMenu {
         #expect(described?.model.command("copy:")?.title == "Copy Value")
     }
 }
+
+@MainActor @Suite(.serialized) struct MenuBarSupportTests {
+    /// "Plain", "More ▸" (one item), "Last".
+    private func menu() -> NSMenu {
+        let m = NSMenu(title: "Bar")
+        m.autoenablesItems = false
+        m.addItem(withTitle: "Plain", action: nil, keyEquivalent: "")
+        let more = m.addItem(withTitle: "More", action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: "More")
+        sub.autoenablesItems = false
+        sub.addItem(withTitle: "Deep", action: nil, keyEquivalent: "")
+        more.submenu = sub
+        m.addItem(withTitle: "Last", action: nil, keyEquivalent: "")
+        return m
+    }
+
+    private func open(_ m: NSMenu) throws -> MenuTracker {
+        _ = freshApp()
+        let w = window()
+        w.orderFront(nil)
+        return try #require(MenuTracking.begin(m, in: w, anchor: .zero, checked: nil))
+    }
+
+    @Test func anArrowWithNowhereToGoIsHandedOn() throws {
+        let t = try open(menu())
+        defer { t.clickedOutside() }
+        var walked: [Int] = []
+        #expect(!t.key(NSRightArrowFunctionKey), "nobody to hand it to")
+        t.onSideways = { walked.append($0) }
+        #expect(t.key(NSLeftArrowFunctionKey) && t.key(NSRightArrowFunctionKey))
+        #expect(walked == [-1, 1])
+        // On a submenu's row → opens it, and ← there only closes it.
+        _ = t.key(NSDownArrowFunctionKey)
+        _ = t.key(NSDownArrowFunctionKey)
+        #expect(t.key(NSRightArrowFunctionKey) && t.child != nil)
+        #expect(t.keyMenu.key(NSRightArrowFunctionKey) && t.child != nil)
+        #expect(t.keyMenu.key(NSLeftArrowFunctionKey) && t.child == nil)
+        #expect(walked == [-1, 1], "neither went further")
+        // A disabled submenu row opens nothing, so → moves on.
+        t.menu.items[1].isEnabled = false
+        t.itemsChanged()
+        #expect(t.key(NSRightArrowFunctionKey) && walked == [-1, 1, 1])
+    }
+
+    @Test func aChangeWhileOpenRedrawsAndLetsGoOfADisabledRow() throws {
+        let m = menu()
+        let t = try open(m)
+        defer { t.clickedOutside() }
+        _ = t.key(NSDownArrowFunctionKey)
+        #expect(t.highlighted == 0)
+        let surface = try #require(OffscreenMenuSurface.opened.last)
+        func row() -> [UInt8] {
+            let image = surface.image!
+            return (0..<Int(surface.size.width)).flatMap { x -> [UInt8] in
+                let p = image.pixel(x: x, y: 4 + 9)
+                return [p.r, p.g, p.b]
+            }
+        }
+        let lit = row()
+        m.items[0].isEnabled = false
+        t.itemsChanged()
+        #expect(t.highlighted == nil && row() != lit)
+    }
+
+    @Test func aMixedItemShowsAMarkThatIsNotTheCheck() throws {
+        let m = menu()
+        let t = try open(m)
+        defer { t.clickedOutside() }
+        let surface = try #require(OffscreenMenuSurface.opened.last)
+        /// The pixels of the mark's column in the first row.
+        func marks() -> [UInt8] {
+            let image = surface.image!
+            return (4..<23).flatMap { y in (6..<18).map { x in image.pixel(x: x, y: y).r } }
+        }
+        let none = marks()
+        m.items[0].state = .mixed
+        t.itemsChanged()
+        let mixed = marks()
+        m.items[0].state = .on
+        t.itemsChanged()
+        #expect(mixed != none && marks() != none && marks() != mixed)
+    }
+}

@@ -197,7 +197,7 @@ needs, and what can only be tested with a bar waits for S2.
 | **Preferences path** | S1.2 | `LoginItems` reads `~/Library/Preferences` (`Session.swift:122`) against ADR-0006's amendment **[V]** |
 | **One descriptor per child** | S1.1 | `Spawn.supervised` passes one; `loginwindow` refuses a child that is both privileged and a service **[V]**. Pass an array, remapped without collisions using only async-signal-safe calls in the child |
 | **No services from `loginwindow`** | S1.2 | The real binary builds only privileged `--shell` components (`loginwindow/main.swift`) **[V]** |
-| **Hide is split** | S2 | `NSApp.hide` is client-side; the shell's hide is server-side **[R]** |
+| **Hide is split** | S2 | `NSApp.hide` is client-side; the shell's hide is server-side **[R]**. Reproduced and fixed in S2.7 (§11) |
 | **Reference records** | S2, S5 | The `menubar` and `finder-toolbar` records have verdict FAIL **[V]**. What a scene may cite is P4.0f |
 
 ## 5. Protocol and platform gaps
@@ -451,7 +451,7 @@ the WindowServer is unchanged since S1. For S2.5:
 - **Found by reading:** `appNumbers` and `hiddenApps` are never cleared, so a
   new client could inherit a dead one's number and hidden state. Fixed with
   the front-application work.
-- **S2.7 is real, by reading:** `NSApp.hide` orders the windows out, so the
+- **S2.7 is real, by reading** (since reproduced and fixed, below): `NSApp.hide` orders the windows out, so the
   WindowServer can't tell a hidden application from one with no windows. It
   drops out of the shell's list, and Show All can't bring it back. The fix
   is an ordinary client's request, since the shell protocol is privileged.
@@ -476,9 +476,9 @@ within its gate; two reruns missed none), as does library evolution (jail).
 - **The front application** follows the rules above. The application's own
   next window comes first when its active one closes or is minimised.
   Hiding still moves on to another application.
-- **Must fix before S2 merges (S2.7):** an AppKit app's ⌘H now leaves the
-  hidden application in front with no window. Before, the next application
-  came forward.
+- **Regression, fixed by S2.7:** an AppKit app's ⌘H left the hidden
+  application in front with no window. Before, the next application came
+  forward. The owner had S2 so far merged to `main` with it (2026-11-30).
 - **For S2.7:** besides the request, the app needs an event, or Show All
   and the Dock would unhide it while `NSApp.isHidden` stays true.
 - **Settle before S2.5:** the bar's own panels (About, Log Out) are windows
@@ -487,6 +487,85 @@ within its gate; two reruns missed none), as does library evolution (jail).
   client's window never takes the front from an application.
 - A windowless application can't be Force Quit: that uses its windows'
   processes (S3, with the Force Quit window).
+
+**S2.7 done (2026-11-30).** Every package's tests, the session smoke run and
+the benches pass on both hosts, as does library evolution (jail). In the
+jail's first bench run C1-metronome missed 2 flips of 600 and C2 missed 1,
+within their gates; two reruns missed none.
+
+- **Reproduced first,** with Currency Converter under the real WindowServer:
+  after ⌘H the watcher's last event was still `focused 1
+  menus.currencyconverter.…`, and its list had no applications.
+- **A new protocol, `otorongo-application-v1`** (**Proposed**), offered to
+  every client. It names no application: it acts on the sender's own. Binding
+  it, each request (`hide`, `unhide(activate)`) and each change made by the
+  shell are answered with a `hidden` event. A new interface, not a version of
+  `otorongo-menu-v1`: hiding isn't about menus.
+- **The WindowServer keeps the state.** The windows stay mapped. AppKit asks
+  where the protocol exists, and orders its windows out elsewhere, as before.
+  A joined connection is told its application's state.
+- **A second bug,** found by the same test: Show All with everything hidden
+  focused nothing. It now focuses the top window when nothing is in front.
+- **AppKit:** `unhideWithoutActivation()` and the will/did hide and unhide
+  notifications are added, spelled as Apple's pages have them. A hidden app's
+  windows report `isVisible` false; Apple's page says only "visible
+  onscreen", so this is **unverified** against a Mac. For a change made by
+  the shell, the "will" notifications arrive after the fact.
+- **Where the system can't hide,** `unhideWithoutActivation()` maps the
+  windows anew, and the compositor may focus them.
+- **Not done:** AppKit's `hideOtherApplications(_:)` and
+  `unhideAllApplications(_:)`. They need requests that act on other
+  applications, and so a rule for who may send them. The bar can do both
+  through the shell protocol.
+- `unhide(_:)` doesn't bring forward an application with no window on
+  screen: the server focuses a window.
+
+**S2.3 done (2026-11-30).** Every package's tests and the session smoke run
+pass on both hosts, as does library evolution (jail). The benches weren't run:
+the WindowServer is unchanged since S2.7.
+
+- **The shell client** (`WaylandClient.ShellClient`) speaks version 1. A
+  caller asks for it (`Display.bindShell()`), because the WindowServer leaves
+  ⌘-Tab and Force Quit to any client that has bound the protocol. Tested live.
+- **Generic menu pieces** (AppKit, SPI): an arrow with nowhere to go in a
+  menu is handed on (`onSideways`), an open menu can be told its items changed
+  (`itemsChanged()`), and a mixed item shows a dash. No reference shows one
+  (`menu.mixed` in `refcheck/parts-chrome.md`).
+- **`MenuBarCore`** (a new target of `otorongo-shell`, which now depends on
+  AppKit): the mirror, one application's menus (`AppMenus`) and the title
+  tracker (`MenuBarTracker`). The mirror lives here, not beside `MenuExport`,
+  so that AppKit's interface doesn't name `OtoIPC`'s types.
+- **Changes** update a menu in place while its rows are the same. A menu whose
+  rows change is a new object, and if it was open it closes. Other menus,
+  open or not, are left alone.
+- **Not yet seen under Wayland:** the title tracker is tested offscreen only.
+  S2.5 must try, live: a second popup opened by an arrow key after the button
+  is up; a press on the open menu's own title while its popup has the grab;
+  and press-drag-release with the tracker in place of the test strip.
+- **A title that grows while its menu is open** has no more room: the menu
+  keeps the size it opened with (from the code; not rendered). It happens when
+  an application retitles an item as it validates (Undo), because the new
+  title arrives with `changed`, just after the menu opens. For S2.5.
+- **A race in an S1 test, fixed:** two login components run at once and may
+  report in either order. It failed 1 run in 10, then 2 in 30, of the whole
+  shell package on Linux, then none in 30. That the new tests' load brought it
+  out is inferred. Start order is now checked in the supervisor's journal.
+- **Unverified against Jaguar:** the arrows going round the ends, a menu
+  opened by one having nothing highlighted, a press on the open title closing
+  it, and → on a plain row of a submenu doing nothing (it may go to the next
+  title).
+- **Silent failures:** a refused or failed choice does nothing, with no beep.
+  After a failed description the bar asks again only when a menu opens with
+  none known, or on the next change. A subscription that fails means changes
+  go unheard until another application comes to the front.
+- **A dead application's subscription** is cancelled when it ends. On Linux,
+  libdispatch reported the ended connection once even when it stayed watched,
+  so the test asks for the cancel rather than counting wake-ups.
+- **S2.5 must handle ⌘-Tab.** Once the bar binds the shell protocol, the
+  WindowServer stops cycling applications itself and sends
+  `switch_applications`. The switcher is S3's. **Proposed:** until then the
+  bar activates the next application in `list` (front to back) itself;
+  otherwise ⌘-Tab does nothing in a session with a bar.
 
 **How the bar works.**
 

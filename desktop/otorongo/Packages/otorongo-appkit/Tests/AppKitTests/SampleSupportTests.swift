@@ -20,6 +20,52 @@ import Foundation
         #expect(NSApp.keyWindow === b, "the last one is key again")
     }
 
+    /// Where the system hides apps, AppKit asks it and leaves the windows
+    /// ordered in, and takes its word for what happened.
+    @Test func whereTheSystemHidesAppsItIsAskedAndBelieved() {
+        let system = freshApp()
+        system.hidesApplications = true
+        let heard = HideListener()
+        NSApp.delegate = heard
+        let a = window()
+        a.orderFront(nil)
+        let backend = system.backends.last!
+        NSApp.hide(nil)
+        #expect(NSApp.isHidden && !a.isVisible && backend.isShown, "ordered in, not on screen")
+        NSApp._systemHidApplication(true)            // the answer
+        #expect(heard.said == ["will hide", "did hide"])
+        // Show All, in the menu bar.
+        NSApp._systemHidApplication(false)
+        #expect(!NSApp.isHidden && a.isVisible && backend.isShown)
+        #expect(heard.said.suffix(2) == ["will unhide", "did unhide"])
+        NSApp.hide(nil)
+        NSApp._systemHidApplication(true)
+        NSApp.unhideWithoutActivation()
+        NSApp._systemHidApplication(false)
+        NSApp.hide(nil)
+        NSApp._systemHidApplication(true)
+        NSApp.unhide(nil)
+        NSApp._systemHidApplication(false)
+        #expect(system.hideRequests.map(\.hidden) == [true, true, false, true, false])
+        #expect(system.hideRequests.filter { !$0.hidden }.map(\.activate) == [false, true])
+    }
+
+    /// Hidden and shown again before the first answer is in: that answer
+    /// doesn't hide it again.
+    @Test func aLateAnswerDoesNotUndoALaterRequest() {
+        let system = freshApp()
+        system.hidesApplications = true
+        let heard = HideListener()
+        NSApp.delegate = heard
+        NSApp.hide(nil)
+        NSApp.unhide(nil)
+        NSApp._systemHidApplication(true)
+        #expect(!NSApp.isHidden)
+        NSApp._systemHidApplication(false)
+        #expect(!NSApp.isHidden)
+        #expect(heard.said == ["will hide", "did hide", "will unhide", "did unhide"])
+    }
+
     @Test func theStandardAboutPanelNamesTheApplication() throws {
         _ = freshApp()
         NSApp.orderFrontStandardAboutPanel(nil)
@@ -57,4 +103,12 @@ import Foundation
         #expect(!secure.validateMenuItem(NSMenuItem(title: "Copy", action: Selector("copy:"), keyEquivalent: "")),
                 "a secure field never copies")
     }
+}
+
+@MainActor private final class HideListener: NSObject, NSApplicationDelegate {
+    var said: [String] = []
+    func applicationWillHide(_ notification: Notification) { said.append("will hide") }
+    func applicationDidHide(_ notification: Notification) { said.append("did hide") }
+    func applicationWillUnhide(_ notification: Notification) { said.append("will unhide") }
+    func applicationDidUnhide(_ notification: Notification) { said.append("did unhide") }
 }

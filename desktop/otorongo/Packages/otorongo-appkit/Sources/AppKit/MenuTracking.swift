@@ -99,6 +99,9 @@ public final class MenuTracker {
     var surface: (any MenuSurface)?
     /// Told once, with the chosen item or nil (dismissed), when the chain ends.
     var onEnd: ((NSMenuItem?) -> Void)?
+    /// Told of a ← (-1) or → (1) that moves nowhere in the chain, on the
+    /// first menu: what takes a menu bar to the neighbouring menu.
+    public var onSideways: ((_ direction: Int) -> Void)?
     public private(set) var isOpen = true
 
     init(menu: NSMenu, checked: NSMenuItem?) {
@@ -204,8 +207,10 @@ public final class MenuTracker {
             } else {
                 color = r.isChoosable ? text : disabled
             }
-            if r.item === checked || r.item.state == .on {
-                try? Appearance.drawPart("menu.check", state: PartState(colors: ["color": color]),
+            let mark = r.item === checked || r.item.state == .on ? "menu.check"
+                : r.item.state == .mixed ? "menu.mixed" : nil
+            if let mark {
+                try? Appearance.drawPart(mark, state: PartState(colors: ["color": color]),
                                          in: flipped(line), context: c)
             }
             let baseline = h - (r.y + MenuMetrics.baseline)
@@ -223,6 +228,18 @@ public final class MenuTracker {
             }
         }
         try? Appearance.drawPart("menu.frame", in: CGRect(x: 0, y: 0, width: w, height: h), context: c)
+    }
+
+    // MARK: Changes
+
+    /// The items' titles, marks or enablement changed while the menu is
+    /// open: draw it again, and let go of a row that can no longer be
+    /// chosen. The rows themselves are those it opened with, and its size.
+    public func itemsChanged() {
+        if let i = childRow, !rows[i].isChoosable { closeChild() }
+        if let i = highlighted, !rows[i].isChoosable { highlighted = nil }
+        surface?.setNeedsDisplay()
+        child?.itemsChanged()
     }
 
     // MARK: Pointer
@@ -298,6 +315,11 @@ public final class MenuTracker {
             return true
         }
         if k == NSRightArrowFunctionKey, parent != nil { return true }
+        // Here an arrow has nowhere to go in this chain.
+        if k == NSLeftArrowFunctionKey || k == NSRightArrowFunctionKey, parent == nil, let sideways = onSideways {
+            sideways(k == NSLeftArrowFunctionKey ? -1 : 1)
+            return true
+        }
         switch k {
         case NSUpArrowFunctionKey: moveHighlight(-1); return true
         case NSDownArrowFunctionKey: moveHighlight(1); return true

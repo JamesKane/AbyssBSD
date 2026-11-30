@@ -18,6 +18,10 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply
     func applicationWillTerminate(_ notification: Notification)
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool
+    func applicationWillHide(_ notification: Notification)
+    func applicationDidHide(_ notification: Notification)
+    func applicationWillUnhide(_ notification: Notification)
+    func applicationDidUnhide(_ notification: Notification)
 }
 
 extension NSApplicationDelegate {
@@ -26,6 +30,10 @@ extension NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { .terminateNow }
     public func applicationWillTerminate(_ notification: Notification) {}
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    public func applicationWillHide(_ notification: Notification) {}
+    public func applicationDidHide(_ notification: Notification) {}
+    public func applicationWillUnhide(_ notification: Notification) {}
+    public func applicationDidUnhide(_ notification: Notification) {}
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -56,6 +64,10 @@ open class NSApplication: NSResponder {
     public static let willFinishLaunchingNotification = Notification.Name("NSApplicationWillFinishLaunchingNotification")
     public static let didFinishLaunchingNotification = Notification.Name("NSApplicationDidFinishLaunchingNotification")
     public static let willTerminateNotification = Notification.Name("NSApplicationWillTerminateNotification")
+    public static let willHideNotification = Notification.Name("NSApplicationWillHideNotification")
+    public static let didHideNotification = Notification.Name("NSApplicationDidHideNotification")
+    public static let willUnhideNotification = Notification.Name("NSApplicationWillUnhideNotification")
+    public static let didUnhideNotification = Notification.Name("NSApplicationDidUnhideNotification")
 
     private static var _shared: NSApplication?
 
@@ -215,27 +227,81 @@ open class NSApplication: NSResponder {
 
     // MARK: Hiding (10.0)
 
-    /// Whether `hide(_:)` has put the app's windows away.
+    /// Whether the app is hidden: by `hide(_:)`, or by the menu bar or the
+    /// Dock where the system tells AppKit (`otorongo-application-v1`).
     public private(set) var isHidden = false
+    /// Whether the system is keeping the windows off the screen. They stay
+    /// ordered in, so they come back as they were, but none is visible.
+    private(set) var _concealsWindows = false
+    /// The windows AppKit took down itself, on a system that can't hide.
     private var hiddenWindows: [NSWindow] = []
+    /// Requests the system has yet to answer. Until the last answer is in,
+    /// an earlier one doesn't undo what was asked since.
+    private var hideAnswersDue = 0
 
-    /// Put away every visible window, as ⌘H does. Wayland has no app-wide
-    /// hide a client can ask for, so the windows are ordered out and
-    /// remembered; `unhide(_:)` brings them back in the same order.
+    /// Hide the app, as ⌘H does. The system is asked to; where it can't, the
+    /// windows are ordered out and remembered.
     @IBAction open func hide(_ sender: Any?) {
         guard !isHidden else { return }
-        hiddenWindows = windows.filter(\.isVisible)
+        post(Self.willHideNotification) { $0.applicationWillHide($1) }
+        if _backend.setApplicationHidden(true, activate: false) {
+            hideAnswersDue += 1
+            _concealsWindows = true
+        } else {
+            hiddenWindows = windows.filter(\.isVisible)
+            for w in hiddenWindows { w.orderOut(nil) }
+        }
         isHidden = true
-        for w in hiddenWindows { w.orderOut(nil) }
+        post(Self.didHideNotification) { $0.applicationDidHide($1) }
     }
 
+    /// Show the app again, in front.
     @IBAction open func unhide(_ sender: Any?) {
+        unhide(activate: true)
+    }
+
+    /// Show the app again without bringing it forward. Where the system
+    /// can't hide, the windows are mapped anew, and a compositor may focus
+    /// them whatever AppKit asks.
+    open func unhideWithoutActivation() {
+        unhide(activate: false)
+    }
+
+    private func unhide(activate: Bool) {
         guard isHidden else { return }
-        isHidden = false
+        post(Self.willUnhideNotification) { $0.applicationWillUnhide($1) }
         let back = hiddenWindows
         hiddenWindows = []
+        if _backend.setApplicationHidden(false, activate: activate) {
+            hideAnswersDue += 1
+            _concealsWindows = false
+        }
+        isHidden = false
         for w in back { w.orderFront(nil) }
-        back.last?.makeKeyAndOrderFront(nil)
+        if activate { back.last?.makeKeyAndOrderFront(nil) }
+        post(Self.didUnhideNotification) { $0.applicationDidUnhide($1) }
+    }
+
+    /// The system says whether the app is hidden: an answer to a request, or
+    /// something done from outside. The notifications for the latter come
+    /// after the fact, the "will" ones too.
+    @_spi(Otorongo) public func _systemHidApplication(_ hidden: Bool) {
+        if hideAnswersDue > 0 { hideAnswersDue -= 1 }
+        guard hideAnswersDue == 0, hidden != isHidden else { return }
+        post(hidden ? Self.willHideNotification : Self.willUnhideNotification) {
+            if hidden { $0.applicationWillHide($1) } else { $0.applicationWillUnhide($1) }
+        }
+        isHidden = hidden
+        _concealsWindows = hidden
+        post(hidden ? Self.didHideNotification : Self.didUnhideNotification) {
+            if hidden { $0.applicationDidHide($1) } else { $0.applicationDidUnhide($1) }
+        }
+    }
+
+    private func post(_ name: Notification.Name, _ tell: (any NSApplicationDelegate, Notification) -> Void) {
+        let n = Notification(name: name, object: self)
+        if let delegate { tell(delegate, n) }
+        NotificationCenter.default.post(n)
     }
 
     // MARK: The standard About panel (10.0)

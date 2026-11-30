@@ -216,6 +216,24 @@ const char *tw_menu_address(struct tw_menus *m, struct wlr_surface *surface);
 /* Surfaces with an address now. */
 int tw_menu_record_count(struct tw_menus *m);
 
+/*
+ * otorongo_application_v1 (PHASE4 S2.7, application.c): an application hides
+ * and shows itself. Offered to every client. `is_hidden` answers a bind;
+ * the other hooks carry the requests, and answer through
+ * tw_applications_send_hidden, which tells every object `client` holds.
+ */
+struct tw_applications;
+struct tw_application_hooks {
+    void *ctx;
+    bool (*is_hidden)(void *ctx, struct wl_client *client);
+    void (*hide)(void *ctx, struct wl_client *client);
+    void (*unhide)(void *ctx, struct wl_client *client, bool activate);
+};
+struct tw_applications *tw_applications_create(struct wl_display *display,
+                                               const struct tw_application_hooks *hooks);
+void tw_applications_destroy(struct tw_applications *a);
+void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
+
 void tw_log_silence(void);
 void tw_log_verbose(void);
 

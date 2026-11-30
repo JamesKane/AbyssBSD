@@ -14,8 +14,20 @@ let package = Package(
     dependencies: [
         .package(path: "../otorongo-platform"),
         .package(path: "../otorongo-ipc"),
+        .package(path: "../otorongo-appkit"),
     ],
     targets: [
+        // The menu bar's logic: SystemUIServer's, apart from what it draws.
+        .target(name: "MenuBarCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .testTarget(name: "MenuBarCoreTests", dependencies: [
+            "MenuBarCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .target(name: "LoginWindowCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
