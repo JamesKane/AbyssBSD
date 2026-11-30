@@ -101,8 +101,7 @@ shows disclosure triangles, a sortable column header and both scrollers
   outline or drag and drop. The list view can't pass its reference without
   recorded deviations, and the list code is thrown away in Phase 5.
 
-**This list is not yet checked** against Apple's documentation for Jaguar and
-today's SDK (§7). Approving it approves the scope, not each spelling; dragging
+**This list is not yet checked** against Apple's documentation (§7). Approving it approves the scope, not each spelling; dragging
 and the pasteboard are where a spelling valid in both is least certain **[I]**.
 
 *Recommendation:* (a). The classes are needed in Phase 5 anyway. The exit
@@ -266,10 +265,11 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
 ## 7. Rules for the work
 
 - **Clean room**, as in Phase 3: AppKit's shape comes from Apple's public
-  documentation only. **No new class here has been checked yet** for existing
-  both in Jaguar and today's SDK. Each stage does that check before writing a
-  class (`NSSearchField` and `NSSegmentedControl` are suspected to be later
-  than Jaguar **[I]**; if so, the Finder uses private views).
+  documentation only. Each stage checks a class there before writing it: its
+  spelling in today's SDK and when it was introduced. API of the PowerPC era
+  (through 10.5) is allowed; the Jaguar line is visual
+  ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
+  new class here has been checked yet.**
 - **Never** open the `gtk-shell` or KDE app-menu XML or bindings generated
   from them, including ADE's, unless P4.0a changes that.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.

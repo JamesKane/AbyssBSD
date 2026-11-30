@@ -63,7 +63,7 @@ backend are scheduled when an app needs them, not before.
 | ObjC interop does not compile from our toolchain | 0 → 8 | Spike C showed option A works on static evidence; a real ObjC runtime test waits for the personality's libobjc. Option B (engine + facade) remains the fallback |
 | FreeBSD Swift lags upstream (6.4.0 packaged as of Nov 2026) | all | Pin 6.4.0; upstream fixes; keep Linux as a second dev host |
 | No FreeBSD aarch64 Swift package | before 1.0 | Build swift6 from ports for aarch64 (and offer it upstream); keep code ISA-neutral until then |
-| AppKit scope creep | 3–5 | The Jaguar class list is the boundary; build only what the next app needs |
+| AppKit scope creep | 3–5 | Build only what the next app needs (the Jaguar line is visual: ADR-0003, 2026-11-29 amendment) |
 | GPU driver quirks on FreeBSD (amdgpu page-flip delay seen in ADE) | 2 | Headless C2 is not hardware C2: measure on metal early |
 | cairo's software rasterizer is too slow for full-window repaints | 3 | Damage-limited redraw first; the GPU backend is planned for when profiling says so (the backend is private to `CoreGraphics`) |
 | Unverified parts (no gallery reference: Graphite, the barber pole, cursors, small and mini sizes, sheets, several pressed and disabled states) | 3–6 | REFERENCE-SCREENS §5: secondary sources (the 2002 Aqua HIG) or captures from 10.2.8 before each is relied on |
