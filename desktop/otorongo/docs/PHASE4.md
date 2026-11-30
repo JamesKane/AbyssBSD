@@ -1037,6 +1037,31 @@ branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
 - `clipsToBounds` is true by default, unlike macOS 14. `trackKnob(with:)`
   returns at once.
 
+**S5.3, built (2026-11-30)** on `phase4/s5-table`, over `phase4/s5-views`.
+Linux only: not yet run on FreeBSD.
+
+- `NSTableView`, `NSTableColumn`, `NSTableHeaderView`, `NSTableHeaderCell`
+  and `NSOutlineView`. One row structure: a delegate's nil view means the
+  cell is drawn. Only rows that show have views or are asked for values. A
+  scroll view puts the table's header above its clip view.
+- Outline items are known by their `Hashable` value, else as objects; a value
+  that is neither traps.
+- New parts `outline.disclosure` and `listheader.sortindicator`
+  (`parts/outline.dl`) pass against `filemanager-3` and `-4`. No whole-table
+  recipe was made and no golden frozen.
+- **Not as Apple's:** the outline's data source and delegate protocols refine
+  the table's (Swift can't re-type `dataSource`); `NSSortDescriptor` has key
+  paths only on this Foundation; `NSTableColumn` isn't an
+  `NSUserInterfaceItemIdentification`.
+- **Left out:** editing, row heights, row views, resizing and moving columns,
+  column selection, type select, dragging rows (S5.5).
+- **Unverified:** what the file headers list (selection by modifiers and
+  arrows, default spacing, `indentationPerLevel`, order of sort and click),
+  the blue selection with white text, a selection below the first row or of
+  several rows, the descending sort triangle.
+- `expandItem(_:)` does nothing for an item not yet asked for (under one
+  never expanded, or collapsed since).
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,
