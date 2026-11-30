@@ -17,6 +17,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "otorongo-shell-v1-client-protocol.h"
 #include "otorongo-menu-v1-client-protocol.h"
+#include "otorongo-application-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
@@ -73,6 +74,8 @@ struct tc_client {
     uint32_t shell_focused;
     char shell_address[80];
     struct otorongo_menu_manager_v1 *menus;
+    struct otorongo_application_v1 *application;
+    int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
     uint32_t shell_force_quit_app, shell_last_app, shell_last_window;
     bool shell_last_hidden;
@@ -631,6 +634,34 @@ void tc_shell_activate_window(struct tc_client *c, uint32_t w) { if (c->shell) o
 void tc_shell_force_quit(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_force_quit(c->shell, app); }
 uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
 const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
+
+/* MARK: - otorongo_application_v1 */
+
+static void app_hidden(void *data, struct otorongo_application_v1 *a, uint32_t hidden) {
+    (void)a;
+    struct tc_client *c = data;
+    c->application_hidden = (int)hidden;
+    c->application_events++;
+}
+static const struct otorongo_application_v1_listener application_listener = { .hidden = app_hidden };
+
+bool tc_application_bind(struct tc_client *c) {
+    if (c->application) return true;
+    uint32_t name = tc_global_name(c, "otorongo_application_v1");
+    if (!name) return false;
+    c->application_hidden = -1;
+    c->application = wl_registry_bind(c->registry, name, &otorongo_application_v1_interface, 1);
+    otorongo_application_v1_add_listener(c->application, &application_listener, c);
+    return true;
+}
+void tc_application_hide(struct tc_client *c) {
+    if (c->application) otorongo_application_v1_hide(c->application);
+}
+void tc_application_unhide(struct tc_client *c, bool activate) {
+    if (c->application) otorongo_application_v1_unhide(c->application, activate);
+}
+int tc_application_hidden(struct tc_client *c) { return c->application ? c->application_hidden : -1; }
+int tc_application_events(struct tc_client *c) { return c->application_events; }
 
 /* MARK: - otorongo_menu_manager_v1 */
 

@@ -21,6 +21,16 @@ public protocol WindowBackendProvider: AnyObject {
     /// The pointer image for the whole app (cursor-shape names).
     func setCursor(_ shapeName: String)
     func beep()
+    /// Ask the system to hide the whole app, or to show it again (with
+    /// `activate`, in front). False when it can't: AppKit then takes the
+    /// windows down itself. When true, the system answers every request
+    /// through `NSApplication._systemHidApplication`, and reports there what
+    /// it does of its own accord.
+    func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool
+}
+
+extension WindowBackendProvider {
+    public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 
 /// One window's surface on the system.
@@ -70,6 +80,16 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     public private(set) var cursor = "default"
     public private(set) var beeps = 0
     public private(set) var backends: [OffscreenWindowBackend] = []
+    /// Stand in for a system that hides applications (tests): requests are
+    /// recorded, and the test answers them.
+    public var hidesApplications = false
+    public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
+
+    public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
+        guard hidesApplications else { return false }
+        hideRequests.append((hidden, activate))
+        return true
+    }
 
     public init(screenSize: NSSize = NSSize(width: 1024, height: 768), scale: CGFloat = 1) {
         let frame = NSRect(origin: .zero, size: screenSize)

@@ -24,6 +24,7 @@
 #include "viewporter-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "otorongo-menu-v1-client-protocol.h"
+#include "otorongo-application-v1-client-protocol.h"
 /* The generated header names a request argument `namespace`. */
 #define namespace namespace_
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -42,6 +43,7 @@ static const struct wl_interface *const wc_fractional_scale_manager_iface = &wp_
 static const struct wl_interface *const wc_viewporter_iface = &wp_viewporter_interface;
 static const struct wl_interface *const wc_cursor_shape_manager_iface = &wp_cursor_shape_manager_v1_interface;
 static const struct wl_interface *const wc_menu_manager_iface = &otorongo_menu_manager_v1_interface;
+static const struct wl_interface *const wc_application_iface = &otorongo_application_v1_interface;
 
 /* An anonymous, writable shared-memory descriptor of `size` bytes for
  * wl_shm_create_pool: memfd on Linux, shm_open(SHM_ANON) on FreeBSD.

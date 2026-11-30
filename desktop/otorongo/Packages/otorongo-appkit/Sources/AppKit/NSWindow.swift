@@ -73,7 +73,12 @@ open class NSWindow: NSResponder {
     open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
     public weak var delegate: (any NSWindowDelegate)?
     public private(set) var windowNumber = 0
-    public private(set) var isVisible = false
+    /// Whether the window is on screen: ordered in, and its app not hidden
+    /// by the system. That a hidden app's windows aren't visible is
+    /// unverified against a Mac; Apple's page says "visible onscreen".
+    public var isVisible: Bool { _isOrderedIn && !NSApplication.shared._concealsWindows }
+    /// Ordered in, and so drawn, whether or not it can be seen.
+    private var _isOrderedIn = false
     public private(set) var isKeyWindow = false
     public private(set) var isMainWindow = false
     public private(set) var isMiniaturized = false
@@ -192,7 +197,7 @@ open class NSWindow: NSResponder {
         let fs = frameRect(forContentRect: NSRect(origin: .zero, size: size)).size
         f.origin.y += f.size.height - fs.height      // keep the top edge where it is
         f.size = fs
-        setFrame(f, display: isVisible)
+        setFrame(f, display: _isOrderedIn)
     }
 
     /// Centre the window on its screen, a little above the middle, as Cocoa
@@ -213,15 +218,15 @@ open class NSWindow: NSResponder {
     }
 
     @IBAction open func orderFront(_ sender: Any?) {
-        guard !isVisible else { return }
-        isVisible = true
+        guard !_isOrderedIn else { return }
+        _isOrderedIn = true
         backend?.orderFront()
         display()
     }
 
     @IBAction open func orderOut(_ sender: Any?) {
-        guard isVisible else { return }
-        isVisible = false
+        guard _isOrderedIn else { return }
+        _isOrderedIn = false
         backend?.orderOut()
         if isKeyWindow { resignKeyWindow() }
         if isMainWindow { resignMainWindow() }
@@ -302,7 +307,7 @@ open class NSWindow: NSResponder {
     open func deminiaturize(_ sender: Any?) {
         guard isMiniaturized else { return }
         isMiniaturized = false
-        isVisible = false
+        _isOrderedIn = false
         orderFront(sender)
         post(Self.didDeminiaturizeNotification) { $0.windowDidDeminiaturize($1) }
     }
@@ -331,13 +336,13 @@ open class NSWindow: NSResponder {
     @_spi(Otorongo) public func _backendConfigured(_ newFrame: NSRect, zoomed: Bool) {
         isZoomed = zoomed
         if !zoomed { userFrame = nil }
-        setFrame(newFrame, display: isVisible)
+        setFrame(newFrame, display: _isOrderedIn)
     }
 
     @_spi(Otorongo) public func _backendMiniaturized(_ minimised: Bool) {
         if minimised {
             isMiniaturized = true
-            isVisible = false
+            _isOrderedIn = false
             post(Self.didMiniaturizeNotification) { $0.windowDidMiniaturize($1) }
         } else {
             deminiaturize(nil)
@@ -591,7 +596,7 @@ open class NSWindow: NSResponder {
     /// Draw at the end of this turn of the run loop.
     func _scheduleDisplay() {
         needsDisplayFlag = true
-        guard isVisible, !displayScheduled else { return }
+        guard _isOrderedIn, !displayScheduled else { return }
         displayScheduled = true
         _onNextLoopTurn { [weak self] in
             self?.displayScheduled = false
@@ -609,7 +614,7 @@ open class NSWindow: NSResponder {
     /// view tree and the grow box.
     open func display() {
         needsDisplayFlag = false
-        guard isVisible, let backend else { return }
+        guard _isOrderedIn, let backend else { return }
         let size = frame.size
         let content = contentLayoutRect
         backend.present(size: size) { c in

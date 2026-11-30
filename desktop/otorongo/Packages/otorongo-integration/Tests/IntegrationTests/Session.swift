@@ -79,6 +79,7 @@ final class Session: @unchecked Sendable {
     private var pointer: (Process, FileHandle)?
     private var keyboard: (Process, FileHandle)?
     private var watcher: Process?
+    private var watcherCommands: FileHandle?
     private let watcherOut = Pipe()
     private var watcherText = ""
     /// The privileged Wayland socket, when the session has one.
@@ -185,9 +186,15 @@ final class Session: @unchecked Sendable {
         guard let path = privilegedSocket else { throw SessionError("no privileged socket in this session") }
         let fd = Self.connect(path)
         guard fd >= 0 else { throw SessionError("the privileged socket refused this process") }
+        let fifo = dir + "/watch-commands"
+        guard mkfifo(fifo, 0o600) == 0 else { throw SessionError("no command FIFO") }
+        // Read and write, so that neither this open nor the watcher's waits.
+        let commands = open(fifo, O_RDWR)
+        guard commands >= 0 else { throw SessionError("the command FIFO won't open") }
+        watcherCommands = FileHandle(fileDescriptor: commands, closeOnDealloc: true)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Binaries.shellWatch!)
-        p.arguments = ["--fd", "0"]
+        p.arguments = ["--fd", "0", "--commands", fifo]
         p.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         p.standardOutput = watcherOut
         p.standardError = FileHandle.nullDevice
@@ -212,6 +219,22 @@ final class Session: @unchecked Sendable {
             return found != nil
         }
         return found
+    }
+
+    /// Send the watcher a command: `list` or `showall`.
+    func tellWatcher(_ command: String) {
+        watcherCommands?.write(Data((command + "\n").utf8))
+    }
+
+    /// Wait until the watcher's last line starting with `prefix` satisfies
+    /// `condition`; that line, or the last one there was.
+    func watcherLine(_ prefix: String, within seconds: Double = 0.8, where condition: (String) -> Bool) -> String? {
+        var last: String?
+        _ = Self.wait(seconds) {
+            last = self.watcherLine(prefix, within: 0)
+            return last.map(condition) == true
+        }
+        return last
     }
 
     var watcherLines: [String] { watcherText.split(separator: "\n").map(String.init) }

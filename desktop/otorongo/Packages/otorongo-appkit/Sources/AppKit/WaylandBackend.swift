@@ -41,7 +41,16 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         var visible = frame
         visible.size.height -= NSScreen.menuBarHeight
         fallbackScreen = NSScreen(frame: frame, visibleFrame: visible, backingScaleFactor: 1)
+        // The event that answers the bind may already be past: it says "not
+        // hidden", as the app starts.
+        d.onApplicationHidden = { hidden in
+            MainActor.assumeIsolated { NSApplication.shared._systemHidApplication(hidden) }
+        }
         serve()
+    }
+
+    public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
+        display.setApplicationHidden(hidden, activate: activate)
     }
 
     private var source: (any DispatchSourceRead)?
