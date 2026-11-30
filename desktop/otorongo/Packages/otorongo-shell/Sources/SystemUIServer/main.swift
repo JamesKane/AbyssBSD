@@ -53,6 +53,23 @@ let tracing = ProcessInfo.processInfo.environment["OTO_MENUBAR_TRACE"] == "1"
     _ = window.makeFirstResponder(view)
     bar.onChange = { view.needsDisplay = true }
     bar.trace = trace
+    let panels = SystemPanels(logOut: {
+        trace("logging out")
+        LoginWindow.logOut { why in
+            guard let why else { return }
+            FileHandle.standardError.write(Data("SystemUIServer: log out: \(why)\n".utf8))
+        }
+    })
+    bar.onSystemCommand = { panels.run($0) }
+    // A panel of the bar's has the keyboard.
+    NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                           queue: nil) { note in
+        // Posted where windows live, on the main actor.
+        nonisolated(unsafe) let object = note.object
+        MainActor.assumeIsolated {
+            if let panel = object as? NSPanel { trace("key \(panel.title)") }
+        }
+    }
     window.orderFront(nil)
     guard (window._backend as? WaylandWindowBackend)?.layer != nil else { fail("no layer surface for the bar") }
 
@@ -69,7 +86,7 @@ let tracing = ProcessInfo.processInfo.environment["OTO_MENUBAR_TRACE"] == "1"
     shell.onForceQuitRequested = { _ in trace("force quit asked for; its window is not here yet") }
 
     trace("ready")
-    withExtendedLifetime((registration, bar, view, window)) { app.run() }
+    withExtendedLifetime((registration, bar, view, window, panels)) { app.run() }
     exit(0)
 }
 

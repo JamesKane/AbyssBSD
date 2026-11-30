@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The system menu's two panels (PHASE4 S2.5). Both are ordinary windows of
+// the shell's, which the WindowServer never makes the application in front.
+//
+// About This Computer follows the layout verified against `aboutgui` in
+// Phase 3 (RefCheckApp's scene), with Otorongo's own words and this
+// machine's figures; where Jaguar has its Mac OS X logo there is the name.
+// More Info is disabled (D13).
+//
+// Log Out asks first, in a small titled panel: Jaguar's is a borderless
+// alert, which AppKit can't draw yet (a recorded deviation). Its words are
+// from memory, unverified.
+
+@_spi(Otorongo) import AppKit
+
+/// A content view with a top-left origin.
+private final class Sheet: NSView {
+    override var isFlipped: Bool { true }
+}
+
+@MainActor
+private func label(_ text: String, size: CGFloat = 13, in view: NSView, _ frame: NSRect) {
+    let field = NSTextField(frame: frame)
+    field.isEditable = false
+    field.isSelectable = false
+    field.isBezeled = false
+    field.drawsBackground = false
+    field.alignment = .center
+    field.stringValue = text
+    field.font = NSFont.systemFont(ofSize: size)
+    view.addSubview(field)
+}
+
+/// The labels' text, top to bottom (tests).
+@MainActor
+func texts(of window: NSWindow) -> [String] {
+    (window.contentView?.subviews ?? []).compactMap { ($0 as? NSTextField)?.stringValue }
+}
+
+@MainActor
+package enum AboutPanel {
+    package static func make(_ info: ComputerInfo) -> NSPanel {
+        let content = NSRect(x: 0, y: 0, width: 287, height: 314)
+        let panel = NSPanel(contentRect: content, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        panel.title = "About This Computer"
+        panel.isReleasedWhenClosed = false
+        let view = Sheet(frame: content)
+        panel.contentView = view
+        func row(_ text: String, y: CGFloat, height: CGFloat, size: CGFloat = 13) {
+            label(text, size: size, in: view, NSRect(x: 4, y: y, width: content.width - 8, height: height))
+        }
+        row("Otorongo", y: 90, height: 36, size: 28)
+        row(info.system, y: 184, height: 13, size: 10)
+        row("Memory: \(info.memoryMB) MB", y: 207, height: 17)
+        row(info.processor, y: 224, height: 17, size: 10)
+        row("\u{00A9} 2026 the Otorongo authors", y: 291, height: 14, size: 10)
+        let more = NSButton(title: "More Info\u{2026}", target: nil, action: nil)
+        more.frame = NSRect(x: 87, y: 251, width: 114, height: 32)
+        more.isEnabled = false
+        view.addSubview(more)
+        panel.center()
+        return panel
+    }
+}
+
+/// The Log Out question, and what its buttons do.
+@Responder
+@MainActor
+final class LogOutPanelController: NSObject {
+    let panel: NSPanel
+    let cancel: NSButton
+    let confirm: NSButton
+    private let logOut: () -> Void
+
+    init(logOut: @escaping () -> Void) {
+        self.logOut = logOut
+        let content = NSRect(x: 0, y: 0, width: 420, height: 110)
+        panel = NSPanel(contentRect: content, styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = "Log Out"
+        panel.isReleasedWhenClosed = false
+        let view = Sheet(frame: content)
+        panel.contentView = view
+        label("Are you sure you want to quit all applications and", in: view,
+              NSRect(x: 16, y: 18, width: 388, height: 17))
+        label("log out now?", in: view, NSRect(x: 16, y: 36, width: 388, height: 17))
+        cancel = NSButton(title: "Cancel", target: nil, action: nil)
+        cancel.frame = NSRect(x: 214, y: 66, width: 90, height: 32)
+        cancel.keyEquivalent = "\u{1B}"
+        confirm = NSButton(title: "Log Out", target: nil, action: nil)
+        confirm.frame = NSRect(x: 312, y: 66, width: 94, height: 32)
+        confirm.keyEquivalent = "\r"
+        view.addSubview(cancel)
+        view.addSubview(confirm)
+        super.init()
+        cancel.target = self
+        cancel.action = Selector("cancelPressed:")
+        confirm.target = self
+        confirm.action = Selector("confirmPressed:")
+        panel.center()
+    }
+
+    @IBAction func cancelPressed(_ sender: Any?) { panel.orderOut(nil) }
+
+    @IBAction func confirmPressed(_ sender: Any?) {
+        panel.orderOut(nil)
+        logOut()
+    }
+}
+
+/// The panels the system menu opens, each made once and shown again.
+@MainActor
+package final class SystemPanels {
+    private let info: () -> ComputerInfo
+    private let logOut: () -> Void
+    private(set) var about: NSPanel?
+    private(set) var logOutController: LogOutPanelController?
+
+    package init(info: @escaping () -> ComputerInfo = ComputerInfo.current, logOut: @escaping () -> Void) {
+        self.info = info
+        self.logOut = logOut
+    }
+
+    package func run(_ command: SystemCommand) {
+        switch command {
+        case .aboutThisComputer:
+            let panel = about ?? AboutPanel.make(info())
+            about = panel
+            panel.makeKeyAndOrderFront(nil)
+        case .logOut:
+            let controller = logOutController ?? LogOutPanelController(logOut: logOut)
+            logOutController = controller
+            controller.panel.makeKeyAndOrderFront(nil)
+        }
+    }
+}

@@ -72,6 +72,39 @@ import Foundation
         #expect(s.said("menubar: open 1", times: 2), "\(s.appLines)")
     }
 
+    /// The system menu, at the left end.
+    private let systemTitle = "m 27 10"
+
+    /// About This Computer is a window of the bar's own: it takes the
+    /// keyboard, and the application stays in front with its menus.
+    @Test func aboutThisComputerLeavesTheApplicationInFront() throws {
+        guard let (s, _) = try session() else { return }
+        try s.pointer([systemTitle, "p", "r"])
+        try #require(s.said("menubar: open 0"), "\(s.appLines)")
+        try s.keys([108, 28])                   // ↓ Return: the first item
+        #expect(s.said("menubar: key About This Computer"), "\(s.appLines)")
+        // Its menus are still there to use.
+        try s.pointer([title, "p", "r"])
+        #expect(s.said("menubar: open 1"), "\(s.appLines)")
+        #expect(s.appLines.filter { $0.hasPrefix("menubar: titles") }.last
+                == "menubar: titles CurrencyConverter | Edit | Window", "\(s.appLines)")
+    }
+
+    /// Log Out asks, and Return agrees (there is no loginwindow here to end
+    /// the session: the smoke run has one).
+    @Test func logOutAsksInAPanelThatHasTheKeys() throws {
+        guard let (s, _) = try session() else { return }
+        try s.pointer([systemTitle, "p", "r"])
+        try #require(s.said("menubar: open 0"), "\(s.appLines)")
+        try s.keys([103, 28])                   // ↑ Return: the last item
+        // Twice: AppKit makes it key as it orders it in, and again when the
+        // WindowServer, having mapped it, gives it the keyboard.
+        try #require(s.said("menubar: key Log Out", times: 2), "\(s.appLines)")
+        #expect(!s.appLines.contains("menubar: logging out"))
+        try s.keys([28])
+        #expect(s.said("menubar: logging out"), "\(s.appLines)")
+    }
+
     /// Jaguar's other way: press on the title, drag to an item, let go. Hide
     /// takes the application off the screen and out of the bar.
     @Test func pressDragAndReleaseChooses() throws {
