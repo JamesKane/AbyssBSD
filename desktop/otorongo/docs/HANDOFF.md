@@ -36,7 +36,9 @@ pushing.
 
 **In progress**: its work items are [PHASE4](PHASE4.md) §11. S2.0–S2.4 and
 S2.7 are done and merged. S2.5 (SystemUIServer) is done on branch
-`phase4/s2-systemuiserver`, not merged. **Next:** S2.6, S2.8 and S2.9. The
+`phase4/s2-systemuiserver`, and S2.6 (clock and volume) on
+`phase4/s2-extras`, built on it; neither merged. **Next:** S2.8 and S2.9,
+then S3–S6 (the owner asked on 2026-11-30 for the phase to be finished). The
 shell protocol stays at version 1 in S2.
 
 **Load tests:** don't run `tools/dev bench` on the Linux box, which other work

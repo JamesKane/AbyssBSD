@@ -628,6 +628,27 @@ A later jail run also passed with no misses.
 - A shell app's `NSScreen` still reports the 1024×768 fallback, and
   `LayerWindow` still publishes no menu address. The bar needs neither.
 
+**S2.6 done (2026-11-30),** on `phase4/s2-extras`. Every package's tests
+(621 in the jail) and the session smoke run pass on both hosts, as does
+library evolution (jail). The WindowServer didn't change.
+
+- **Protocol** (`OtoIPC.MenuExtraWire`): a helper sends its item whole (order,
+  title or pictures, MenuWire menu) on a connection it holds to the bar's
+  service; the bar sends back the chosen verb. The item goes with the
+  connection. Any process of the same user may add one (at most 16).
+- **Helpers:** `oto-menuextra-clock` and `-volume`, which `SystemUIServer`
+  starts from beside itself (`OTO_MENUBAR_EXTRAS` overrides). A dead one is
+  not restarted (S3, `lsd`).
+- **A dead name service** is no longer watched. It can end as a reset as well
+  as a close, which a test showed.
+- **Volume:** read through `/dev/mixer`'s OSS request, not libmixer. **Not run
+  against a real mixer:** the jail has none, so on FreeBSD it is compiled
+  only, and on Linux there is no item.
+- **Deviations:** the volume menu offers five steps where Jaguar has a slider
+  (an item's menu can't hold one). The pictures are at 1× only. The clock
+  menu's items are from memory, **unverified**, and only the date is real.
+- Position and spacing are measured from `empty` (S2.9 judges them).
+
 **How the bar works.**
 
 - *Bridging.* MenuWire gives models; `MenuTracker` takes an `NSMenu`. The bar
