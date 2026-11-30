@@ -54,7 +54,7 @@ below, and all the defaults in §3.2. In short:
 
 | | Outcome |
 |---|---|
-| P4.0a | **Decided 2026-11-30:** dynamically linked LGPL is fine. GTK menus stay in the exit; the XML and what is generated from it live in an LGPL shared library of their own ([ADR-0002](adr/0002-licence.md), amendment) |
+| P4.0a | **Decided 2026-11-30:** a protocol is an interface. GTK menus stay in the exit; Otorongo writes its own BSD-2-Clause `gtk_shell1` description from the interface's facts ([ADR-0002](adr/0002-licence.md), amendments) |
 | P4.0b | (a): the AppKit classes are pulled forward |
 | P4.0c | (a): `pbs` is an `ext-data-control` client |
 | P4.0d | (a): extras send image, title and menu; the bar draws them |
@@ -270,8 +270,8 @@ the Dock starts; test layer surfaces on our WindowServer, not only sway.
   writing it. API versions aren't limited; the Jaguar line is visual
   ([ADR-0003](adr/0003-framework-api-shape.md), amendment of 2026-11-29). **No
   new class here has been checked yet.**
-- `gtk-shell`'s XML, and what is generated from it, only as ADR-0002's
-  amendment allows (S6). **Never** the KDE app-menu XML or bindings generated
+- GTK's `gtk-shell` XML only for the interface's facts, into our own file, as
+  ADR-0002's amendments say (S6). **Never** the KDE app-menu XML or bindings generated
   from it, including ADE's.
 - Parallel work follows CLAUDE.md. The jail has one user at a time.
 - Tests stay under a second. The slowest was 0.94 s in the jail at the end of
@@ -1035,14 +1035,13 @@ branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
 
 ### S6. Foreign menus
 
-P4.0a is decided (ADR-0002, amendment): `gtk_shell1` goes in an LGPL shared
-library of its own, linked dynamically, and no GPL implementation of it is
-read. Qt menus (FOREIGN-APPS §3.3) and XWayland (§4) stay out.
+P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,
+written from the interface's facts, and no GPL implementation of it is read. Qt menus (FOREIGN-APPS §3.3) and XWayland (§4) stay out.
 
 | # | Item | Done when |
 |---|---|---|
 | S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
-| S6.2 | The LGPL `gtk_shell1` library, then `dbus-bridge` for GTK menus | Smoke with `geany` |
+| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
 ## 13. Exit checklist

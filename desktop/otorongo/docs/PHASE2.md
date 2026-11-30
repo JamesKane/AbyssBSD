@@ -153,6 +153,8 @@ compositor):
 LGPL-2.1-or-later and installed nowhere, so answering it means vendoring
 LGPL XML. It is needed only for GTK's global menus, so the licence question
 is settled with them (ADR-0002, `LICENSES.md`).
+**Settled 2026-11-30:** a protocol is an interface; Otorongo writes its own
+description (ADR-0002, amendments).
 
 ADE's Swift code is already relicensed BSD-2-Clause (P1.0a), which covers
 `undertow`, `anchor`, `cwlroots` and the test clients. The protocol XML
