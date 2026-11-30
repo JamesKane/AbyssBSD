@@ -398,7 +398,7 @@ open class NSBezierPath: NSObject, NSCopying {
     private func appendGeometry(_ build: (CGMutablePath) -> Void) {
         let path = CGMutablePath()
         build(path)
-        take(path, skippingFirst: false, joined: false)
+        take(path, skippingFirst: false)
     }
 
     /// Append what `build` adds to a path whose current point is this one's,
@@ -408,19 +408,17 @@ open class NSBezierPath: NSObject, NSCopying {
         let seeded = !elements.isEmpty
         if seeded { path.move(to: currentPoint) }
         build(path)
-        take(path, skippingFirst: seeded, joined: true)
+        take(path, skippingFirst: seeded)
     }
 
-    /// With `joined`, a line to where the path already is gets dropped:
-    /// CoreGraphics' tangent arc draws the line to its start twice.
-    private func take(_ path: CGPath, skippingFirst: Bool, joined: Bool) {
+    private func take(_ path: CGPath, skippingFirst: Bool) {
         var skip = skippingFirst
         path.applyWithBlock { pointer in
             if skip { skip = false; return }
             let p = pointer.pointee.points
             switch pointer.pointee.type {
             case .moveToPoint: move(to: p[0])
-            case .addLineToPoint: if !(joined && p[0] == elements.last?.points.last) { line(to: p[0]) }
+            case .addLineToPoint: line(to: p[0])
             case .addCurveToPoint: curve(to: p[2], controlPoint1: p[0], controlPoint2: p[1])
             case .closeSubpath: close()
             case .addQuadCurveToPoint: break    // none of the shapes built here has one

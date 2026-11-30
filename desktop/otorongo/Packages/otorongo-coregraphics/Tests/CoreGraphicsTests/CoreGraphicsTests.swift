@@ -85,6 +85,18 @@ private func near(_ a: UInt8, _ b: Int, _ tol: Int = 2) -> Bool { abs(Int(a) - b
         #expect(abs(p.currentPoint.x - 10) < 1e-9 && abs(p.currentPoint.y - 3) < 1e-9)
     }
 
+    @Test func tangentArcHasOneLineToItsStart() {
+        // Corners and radii that don't land on exact binary fractions.
+        for (corner, radius) in [(CGPoint(x: 10, y: 0), 4.0), (CGPoint(x: 7.3, y: 0.1), 2.7)] {
+            let p = CGMutablePath()
+            p.move(to: .zero)
+            p.addArc(tangent1End: corner, tangent2End: CGPoint(x: corner.x, y: 10), radius: radius)
+            var lines = 0
+            p.applyWithBlock { e in if e.pointee.type == .addLineToPoint { lines += 1 } }
+            #expect(lines == 1)
+        }
+    }
+
     @Test func elementsCanBeWalked() {
         let p = CGPath(roundedRect: CGRect(x: 0, y: 0, width: 20, height: 10), cornerWidth: 3, cornerHeight: 3, transform: nil)
         var moves = 0, curves = 0, closes = 0
