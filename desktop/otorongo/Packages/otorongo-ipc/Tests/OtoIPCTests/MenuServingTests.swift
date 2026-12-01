@@ -297,6 +297,23 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         #expect(now() - start < 0.7)
     }
 
+    /// A long deadline is not slept out once the answer has come: its thread
+    /// (and what it holds) goes soon after.
+    @Test func anAnswerFreesTheDeadlineThreadAtOnce() throws {
+        let app = BigApp(2)
+        let service = MenuService(unregistered: app)
+        let (mine, theirs) = try IPC.socketPair()
+        let pending = try MenuClient.begin(MenuClient.request("describe"), timeout: 30,
+                                           connect: { () throws(MenuWireError) in OwnedFD(mine) },
+                                           decode: { (m) throws(MenuWireError) in try MenuWire.decodeDescribe(m).model })
+        #expect(readableNow(theirs, ms: 500), "the request")
+        service.serve(theirs)
+        #expect(readableNow(pending.fd, ms: 500))
+        let end = now() + 2
+        while deadlineThreads.load(ordering: .relaxed) > 0, now() < end { _ = poll(nil, 0, 5) }
+        #expect(deadlineThreads.load(ordering: .relaxed) == 0, "a deadline thread is still sleeping (30 s long, if ours)")
+    }
+
     @Test func anAnswerArrivesThroughTheDescriptor() throws {
         let app = BigApp(1000)
         let service = MenuService(unregistered: app)

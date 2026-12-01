@@ -311,9 +311,22 @@ extension MenuClient {
         // A thread that sleeps, not `asyncAfter`: a pending libdispatch
         // timer keeps a processor busy on FreeBSD (PHASE4 §11).
         let bounded = detachThread {
-            var left = timespec(tv_sec: Int(timeout), tv_nsec: Int((timeout - Double(Int(timeout))) * 1_000_000_000))
-            var rest = timespec()
-            while nanosleep(&left, &rest) != 0, errno == EINTR { left = rest }
+            deadlineThreads.add(1, ordering: .relaxed)
+            defer { deadlineThreads.subtract(1, ordering: .relaxed) }
+            // Sleeping in slices that grow to a quarter of a second, so that
+            // an answer that wins frees the thread, and the descriptors it
+            // holds, soon, not at the deadline (30 s for a call that waits
+            // long for an application to say whether it took a file).
+            var left = timeout
+            var slice = 0.01
+            while left > 0, pending.result() == nil {
+                let now = min(slice, left)
+                var span = timespec(tv_sec: Int(now), tv_nsec: Int((now - Double(Int(now))) * 1_000_000_000))
+                var rest = timespec()
+                while nanosleep(&span, &rest) != 0, errno == EINTR { span = rest }
+                left -= now
+                slice = min(slice * 2, 0.25)
+            }
             pending.finish(.failure(.ipc(.system(SystemError("no reply from the application", errno: ETIMEDOUT)))))
         }
         guard began, bounded else {
@@ -322,6 +335,9 @@ extension MenuClient {
         return pending
     }
 }
+
+/// How many deadline threads are sleeping (for tests).
+let deadlineThreads = Atomic<Int>(0)
 
 /// Run `body` on a new thread that nothing joins. False when none could be
 /// made.
