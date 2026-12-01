@@ -225,9 +225,20 @@ public final class Display {
     /// Connect to `socket` (a name in `$XDG_RUNTIME_DIR` or an absolute
     /// path), or to `$WAYLAND_DISPLAY` when nil. Nil when there is no
     /// compositor, or it lacks `wl_compositor`, `wl_shm` or `xdg_wm_base`.
-    public init?(socket: String? = nil) {
+    public convenience init?(socket: String? = nil) {
         let d: OpaquePointer? = socket.map { s in s.withCString { wl_display_connect($0) } } ?? wl_display_connect(nil)
         guard let d else { return nil }
+        self.init(connection: d)
+    }
+
+    /// Talk over a connection already made, as a shell process is handed its
+    /// privileged one. The connection is this object's from here.
+    public convenience init?(fileDescriptor: Int32) {
+        guard let d = wl_display_connect_to_fd(fileDescriptor) else { return nil }
+        self.init(connection: d)
+    }
+
+    private init?(connection d: OpaquePointer) {
         guard let reg = wl_display_get_registry(d) else { wl_display_disconnect(d); return nil }
         display = d
         registry = reg

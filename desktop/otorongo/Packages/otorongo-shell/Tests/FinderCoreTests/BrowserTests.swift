@@ -8,7 +8,7 @@ import Testing
 @_spi(Otorongo) import AppKit
 @testable import FinderCore
 
-@MainActor private final class FakeSystem: FinderSystem {
+@MainActor final class FakeSystem: FinderSystem {
     let places = Places(home: FilePath("/Users/kim")!, userName: "Kim")
     var volumes = [Volume(name: "Disk", icon: "icon.disk", path: .root),
                    Volume(name: "Elsewhere", icon: "icon.globe", path: nil)]
@@ -20,6 +20,8 @@ import Testing
         "/Users/kim": ["Desktop/"],
     ]
     var unreadable: Set<String> = []
+    /// When each folder was last changed.
+    var changed: [String: Int64] = [:]
     var opened: [String] = []
 
     func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing {
@@ -35,7 +37,8 @@ import Testing
     }
 
     func item(at path: FilePath) -> FileItem? {
-        folders[path.description] == nil ? nil : FileItem(path: path, kind: .folder)
+        folders[path.description] == nil
+            ? nil : FileItem(path: path, kind: .folder, modified: changed[path.description] ?? 0)
     }
     func freeSpace(at path: FilePath) -> Int64? { 2 * 1_073_741_824 }
     var now: Date { Date(timeIntervalSince1970: 0) }
@@ -44,6 +47,8 @@ import Testing
 }
 
 @MainActor private var held: [AnyObject] = []
+
+/// A window of the tests is let go of by hand.
 
 @MainActor private func browser(_ place: Place, _ system: FakeSystem = FakeSystem(),
                                 mode: ViewMode = .icons) -> BrowserWindow {

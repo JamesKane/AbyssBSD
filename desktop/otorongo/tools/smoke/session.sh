@@ -10,6 +10,8 @@
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
 # lsd is declared in a property list and starts when first looked up (S4.4).
+# The Finder (S5.6) draws the desktop: a folder is opened from it, one inside
+# that, and gone back from.
 # The Dock (S3.6) runs in it, magnifying: a click starts an application through lsd, and
 # a GTK one where there is one; `open` starts that one with a file (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
@@ -32,6 +34,9 @@ BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
+# The Finder, in a bundle as installed, and something on its desktop.
+FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
+mkdir -p "$H/Desktop/Projects/Inner"
 PBS=$WT/Packages/otorongo-services/.build/debug/pbs
 NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 # The converter again, as a port would have it.
@@ -63,20 +68,23 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key>
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
-env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
+env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 \
+    OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
     --service "com.otorongo.notifyd=$NOTIFYD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
-    --shell-service "com.otorongo.Dock=$DOCK" >"$R/lw.log" 2>&1 &
+    --shell-service "com.otorongo.Dock=$DOCK" \
+    --shell-service "com.otorongo.Finder=$FINDER" >"$R/lw.log" 2>&1 &
 LW_PID=$!
 echo "$LW_PID" >"$R/lw.pid"
 sleep 2
 echo "--- runtime dir"; ls "$R/otorongo"
 echo "--- otomenu list (look-up through bootstrapd)"
 XDG_RUNTIME_DIR=$R "$OM" list 2>&1
-APPNAME=$(XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | head -1 | cut -f1 | tr 'A-Z' 'a-z')
+# The converter's: the Finder runs too.
+APPNAME=$(XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -vi '^finder' | head -1 | cut -f1 | tr 'A-Z' 'a-z')
 echo "--- otomenu describe $APPNAME (first lines)"
 XDG_RUNTIME_DIR=$R "$OM" describe "$APPNAME" 2>&1 | head -6
 echo "--- type 1.5 Tab 10 Return"
@@ -97,7 +105,7 @@ click_tile() {
 }
 echo "--- the Dock: a click starts the converter"
 reopened=0
-click_tile 0
+click_tile 1
 sleep 1
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
 # Keys on the ordinary socket: `c MASK CODE` holds Command (64) or Control (4).
@@ -140,7 +148,7 @@ echo "--- the Dock: hold the converter's tile and choose Quit"
 menu_quit=0
 # The menu comes up while the button is held; it opens upward from the tile,
 # its last row, Quit, just above it.
-x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $5 }')
+x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $6 }')
 # Magnified under the pointer, the tile stands 128 high from 6 above the
 # bottom (y634): the menu's last row is just above that.
 { sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 620\np\nr\n' "$x"
@@ -163,7 +171,7 @@ dock_gtk=
 if [ -n "$GTK" ]; then
     echo "--- the Dock: a click starts $GTK"
     started=$(grep -c '^lsd: started pid ' "$R/lw.log")
-    click_tile 1
+    click_tile 2
     sleep 3
     if [ "$(grep -c '^lsd: started pid ' "$R/lw.log")" -gt "$started" ]; then
         dock_gtk=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
@@ -188,6 +196,19 @@ sleep 0.5
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || windowless_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+echo "--- browse in the Finder: a folder from the desktop, into one, and back"
+# The desktop's second icon, ~/Desktop/Projects, double clicked.
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 0.8; } | point
+# In its window: the first item (Down), opened (⌘O), then back (⌘[).
+{ sleep 0.4; echo "k 108"; sleep 0.2; echo "c 64 24"; sleep 0.6; echo "c 64 26"; sleep 0.6; } | keys
+browsed=$(grep -E '^finder: (window|shows) ' "$R/lw.log" | sed -E 's/^finder: //' | tr '\n' ';')
+# ⌘W closes it.
+{ sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
+# The Finder doesn't quit when asked to.
+XDG_RUNTIME_DIR=$R "$OM" run finder terminate: >/dev/null 2>&1
+sleep 0.4
+finder_stayed=0
+XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi '^finder' && finder_stayed=1
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -219,7 +240,7 @@ grep -q "^menubar: key chose Quit" "$R/lw.log" && [ $windowless_quit -eq 1 ] ||
     { echo "FAIL: ⌘Q with no window did not quit the converter"; ok=1; }
 grep -qxF "dock: magnified" "$R/lw.log" || { echo "FAIL: the Dock never magnified"; ok=1; }
 # The login item is known by its program: its tile is the kept one.
-grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
+grep -q "^dock: tiles Finder[^|]*| Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
 grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||
     { echo "FAIL: a click on the Dock did not start the converter"; ok=1; }
 if [ -n "$GTK" ]; then
@@ -241,6 +262,14 @@ if [ -n "$GTK" ]; then
     [ "$kept_for_gtk" = "58" ] ||
         { echo "FAIL: after the converter quit, $GTK pasted '$kept_for_gtk', not its 58"; ok=1; }
 fi
+grep -qxF "finder: ready" "$R/lw.log" && grep -qxF "finder: desktop Otorongo | Projects" "$R/lw.log" ||
+    { echo "FAIL: the Finder did not start with the desktop"; ok=1; }
+[ "$browsed" = "window Projects;shows Inner;shows Projects;" ] && grep -qxF "finder: closed Projects" "$R/lw.log" ||
+    { echo "FAIL: browsing in the Finder went '$browsed'"; ok=1; }
+grep -qF "menubar: titles Finder | File | Edit | View | Go | Window | Help" "$R/lw.log" ||
+    { echo "FAIL: the bar never showed the Finder's menus"; ok=1; }
+[ $finder_stayed -eq 1 ] || { echo "FAIL: the Finder quit when asked"; ok=1; }
+grep -q "^dock: tiles Finder\*" "$R/lw.log" || { echo "FAIL: the Dock's first tile is not the running Finder"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \
             "chose Hide CurrencyConverter" "titles Finder" "key Log Out" "logging out"; do

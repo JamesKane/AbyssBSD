@@ -17,6 +17,8 @@ package enum ViewMode: String, Sendable {
 @MainActor
 package protocol BrowserWindowOwner: AnyObject {
     func browserWindowClosed(_ window: BrowserWindow)
+    /// It shows another place.
+    func browserWindowMoved(_ window: BrowserWindow)
 }
 
 @MainActor
@@ -127,6 +129,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         reload()
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
+        owner?.browserWindowMoved(self)
     }
 
     // MARK: Showing

@@ -146,6 +146,13 @@ open class NSWindow: NSResponder {
     private(set) var _toolbarView: _ToolbarView?
     private var pressedToolbarButton = false
     private var backend: (any WindowBackend)?
+    /// Put the window on another backend than the application's (SPI: a
+    /// shell program's desktop), before it is first shown.
+    @_spi(Otorongo) public func _use(_ provider: any WindowBackendProvider) {
+        precondition(!_isOrderedIn, "a window changes backend only while it is out")
+        backend?.close()
+        backend = provider.makeBackend(for: self)
+    }
     private var userFrame: NSRect?
     private var lights: FrameArt.Lights = .normal
     private var pressedLight: FrameArt.Button?

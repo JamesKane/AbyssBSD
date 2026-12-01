@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The Finder as an application (PHASE4 S5.6): its windows, its menus and the
+// desktop. As on a Mac it doesn't quit, and it is the application in front
+// when no other is.
+
+import Foundation
+@_spi(Otorongo) import AppKit
+
+/// What the Finder asks of the shell's connection: the WindowServer lets only
+/// it bring an application forward.
+@MainActor
+package protocol FinderShell: AnyObject {
+    /// Bring the Finder to the front.
+    func activateFinder()
+}
+
+@MainActor
+package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwner, DesktopDelegate {
+    package let system: any FinderSystem
+    package weak var shell: (any FinderShell)?
+    package private(set) var browsers: [BrowserWindow] = []
+    package private(set) var desktop: DesktopView?
+    /// A line for each change, for the smoke run.
+    package var trace: (String) -> Void = { _ in }
+
+    private var actions: FinderActions!
+    private var watch: Timer?
+    private var seen: [FilePath: Int64] = [:]
+    private var cascade = 0
+
+    /// How often what is shown is looked at again, while the system tells of
+    /// no change: seconds.
+    package static let watchInterval = 2.0
+
+    package init(system: any FinderSystem, shell: (any FinderShell)? = nil) {
+        self.system = system
+        self.shell = shell
+        super.init()
+        actions = FinderActions(self)
+    }
+
+    // MARK: Windows
+
+    /// A new browser window at `place`.
+    @discardableResult
+    package func newWindow(_ place: Place) -> BrowserWindow {
+        let browser = BrowserWindow(system: system, place: place)
+        browser.owner = self
+        // Each a step down and right of the last.
+        let step = CGFloat(cascade % 8) * 22
+        cascade += 1
+        browser.window.setFrameOrigin(NSPoint(x: 80 + step, y: 200 - step))
+        browsers.append(browser)
+        note(place)
+        browser.show()
+        trace("window \(system.places.title(place))")
+        return browser
+    }
+
+    /// The window in front, if it is a browser's.
+    package var front: BrowserWindow? {
+        let key = NSApplication.shared.keyWindow
+        return browsers.first { $0.window === key }
+    }
+
+    /// Show `place`: in a window already showing it, else a new one.
+    package func reveal(_ place: Place) {
+        if let there = browsers.first(where: { $0.place == place }) {
+            there.show()
+        } else {
+            newWindow(place)
+        }
+        shell?.activateFinder()
+    }
+
+    package func browserWindowClosed(_ window: BrowserWindow) {
+        browsers.removeAll { $0 === window }
+        trace("closed \(window.window.title)")
+    }
+
+    package func browserWindowMoved(_ window: BrowserWindow) {
+        trace("shows \(window.window.title)")
+        note(window.place)
+    }
+
+    // MARK: The desktop
+
+    /// What the desktop holds: the disks, then what is in ~/Desktop.
+    package var desktopEntries: [Entry] {
+        let disks = system.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
+        return disks + Content.of(.folder(system.places.desktop), in: system, order: SortOrder(), all: false).entries
+    }
+
+    /// Show the desktop in `view`.
+    package func show(desktop view: DesktopView) {
+        desktop = view
+        view.owner = self
+        note(.folder(system.places.desktop))
+        view.show(desktopEntries)
+    }
+
+    package func desktopPressed() { shell?.activateFinder() }
+
+    package func desktopOpen(_ entries: [Entry]) {
+        for entry in entries {
+            switch entry.target {
+            case .volume(let volume):
+                if let path = volume.path { reveal(.folder(path)) }
+            case .file(let item):
+                if item.kind.isBrowsable, !item.isBroken { reveal(.folder(item.path)) } else { system.open(item) }
+            }
+        }
+    }
+
+    // MARK: Watching
+
+    /// The folders whose contents show, with when each was last changed.
+    private var shownFolders: [FilePath] {
+        var folders = browsers.compactMap { browser -> FilePath? in
+            if case .folder(let path) = browser.place { return path }
+            return nil
+        }
+        if desktop != nil { folders.append(system.places.desktop) }
+        return folders
+    }
+
+    private func time(of folder: FilePath) -> Int64 { system.item(at: folder)?.modified ?? -1 }
+
+    /// A folder about to be read: its time now, so that a change after the
+    /// reading is seen. Others' times are left, or a change not yet looked
+    /// for would be lost.
+    private func note(_ place: Place) {
+        if case .folder(let path) = place { seen[path] = time(of: path) }
+    }
+
+    /// Read again what has changed since it was last looked at. (A folder's
+    /// time tells of what comes, goes and is renamed, to the second.)
+    package func checkForChanges() {
+        var changed: Set<FilePath> = []
+        for path in shownFolders where seen[path] != time(of: path) { changed.insert(path) }
+        guard !changed.isEmpty else { return }
+        reload(changed)
+    }
+
+    /// Read again whatever shows one of `folders`.
+    package func reload(_ folders: Set<FilePath>) {
+        for folder in folders { note(.folder(folder)) }
+        for browser in browsers {
+            if case .folder(let path) = browser.place, folders.contains(path) { browser.reload() }
+        }
+        if folders.contains(system.places.desktop) { desktop?.show(desktopEntries) }
+    }
+
+    /// Look at what shows every little while.
+    package func startWatching() {
+        watch?.invalidate()
+        let timer = Timer(fire: Date(timeIntervalSinceNow: Self.watchInterval), interval: Self.watchInterval,
+                          repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkForChanges() }
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        watch = timer
+    }
+
+    // MARK: The application
+
+    package func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApplication.shared.mainMenu = mainMenu()
+    }
+
+    /// The Finder doesn't quit.
+    package func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        .terminateCancel
+    }
+
+    /// Opened again (its Dock tile): with no window, one of the home folder.
+    package func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if flag { return true }
+        newWindow(.folder(system.places.home))
+        return false
+    }
+
+    // MARK: Menus
+
+    /// `empty`'s bar: Finder, File, Edit, View, Go, Window, Help. Only what
+    /// works is in them.
+    package func mainMenu() -> NSMenu {
+        let bar = NSMenu()
+        func menu(_ title: String, _ items: [MenuLine]) {
+            let menu = NSMenu(title: title)
+            for line in items {
+                guard let line = line.item else {
+                    menu.addItem(NSMenuItem.separator())
+                    continue
+                }
+                let item = menu.addItem(withTitle: line.title, action: Selector(line.action), keyEquivalent: line.key)
+                if let modifiers = line.modifiers { item.keyEquivalentModifierMask = modifiers }
+                if line.ofFinder { item.target = actions }
+            }
+            let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            bar.addItem(holder)
+            bar.setSubmenu(menu, for: holder)
+        }
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        menu("Finder", [
+            .app("About the Finder", "orderFrontStandardAboutPanel:"), .line,
+            .app("Hide Finder", "hide:", "h"),
+            .app("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
+            .app("Show All", "unhideAllApplications:"),
+        ])
+        menu("File", [
+            .finder("New Finder Window", "newFinderWindow:", "n"),
+            .finder("Open", "openSelection:", "o"),
+            .finder("Close Window", "closeWindow:", "w"),
+        ])
+        menu("Edit", [
+            .app("Cut", "cut:", "x"), .app("Copy", "copy:", "c"), .app("Paste", "paste:", "v"),
+            .app("Select All", "selectAll:", "a"),
+        ])
+        menu("View", [.finder("as Icons", "viewAsIcons:", "1"), .finder("as List", "viewAsList:", "2"), .line,
+                      .finder("Show All Files", "toggleAllFiles:", ".", [.command, .shift])])
+        menu("Go", [
+            .finder("Back", "goBack:", "["), .finder("Forward", "goForward:", "]"),
+            .finder("Enclosing Folder", "goUp:", up), .line,
+            .finder("Computer", "goComputer:", "c", [.command, .shift]),
+            .finder("Home", "goHome:", "h", [.command, .shift]),
+            .finder("Favorites", "goFavorites:", "f", [.command, .shift]),
+            .finder("Applications", "goApplications:", "a", [.command, .shift]),
+        ])
+        menu("Window", [.app("Minimize", "performMiniaturize:", "m"), .app("Zoom", "performZoom:")])
+        menu("Help", [])
+        return bar
+    }
+
+    private struct MenuLine {
+        var item: MenuLine.Item?
+        struct Item {
+            var title: String, action: String, key: String
+            var modifiers: NSEvent.ModifierFlags?
+            var ofFinder: Bool
+        }
+        var title: String { item!.title }
+        static let line = MenuLine(item: nil)
+        static func app(_ title: String, _ action: String, _ key: String = "",
+                        _ modifiers: NSEvent.ModifierFlags? = nil) -> MenuLine {
+            MenuLine(item: Item(title: title, action: action, key: key, modifiers: modifiers, ofFinder: false))
+        }
+        static func finder(_ title: String, _ action: String, _ key: String = "",
+                           _ modifiers: NSEvent.ModifierFlags? = nil) -> MenuLine {
+            MenuLine(item: Item(title: title, action: action, key: key, modifiers: modifiers, ofFinder: true))
+        }
+    }
+}
+
+/// The targets of the Finder's menu items: each acts on the window in front.
+@Responder
+@MainActor
+final class FinderActions: NSObject, NSMenuItemValidation {
+    private weak var finder: FinderApp?
+    init(_ finder: FinderApp) { self.finder = finder }
+
+    @IBAction func newFinderWindow(_ sender: Any?) {
+        guard let finder else { return }
+        finder.newWindow(.folder(finder.system.places.home))
+    }
+    @IBAction func openSelection(_ sender: Any?) { finder?.front?.openSelection(sender) }
+    @IBAction func closeWindow(_ sender: Any?) { finder?.front?.window.performClose(sender) }
+    @IBAction func viewAsIcons(_ sender: Any?) { finder?.front?.setViewMode(.icons) }
+    @IBAction func viewAsList(_ sender: Any?) { finder?.front?.setViewMode(.list) }
+    @IBAction func toggleAllFiles(_ sender: Any?) { finder?.front?.showsAllFiles.toggle() }
+    @IBAction func goBack(_ sender: Any?) { finder?.front?.goBack(sender) }
+    @IBAction func goForward(_ sender: Any?) { finder?.front?.goForward(sender) }
+    @IBAction func goUp(_ sender: Any?) { finder?.front?.goUp(sender) }
+    @IBAction func goComputer(_ sender: Any?) { go(.computer) }
+    @IBAction func goHome(_ sender: Any?) { if let finder { go(.folder(finder.system.places.home)) } }
+    @IBAction func goFavorites(_ sender: Any?) { if let finder { go(.folder(finder.system.places.favorites)) } }
+    @IBAction func goApplications(_ sender: Any?) { if let finder { go(.folder(finder.system.places.applications)) } }
+
+    /// In the window in front; with none, in a new one.
+    private func go(_ place: Place) {
+        if let front = finder?.front { front.go(place) } else { finder?.newWindow(place) }
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let action = item.action?.description ?? ""
+        switch action {
+        case "newFinderWindow:", "goComputer:", "goHome:", "goFavorites:", "goApplications:": return true
+        default: break
+        }
+        guard let front = finder?.front else { return false }
+        switch action {
+        case "goBack:": return front.history.canGoBack
+        case "goForward:": return front.history.canGoForward
+        case "goUp:": return front.place != .computer
+        case "openSelection:": return !front.selectedEntries.isEmpty
+        case "viewAsIcons:":
+            item.state = front.viewMode == .icons ? .on : .off
+        case "viewAsList:":
+            item.state = front.viewMode == .list ? .on : .off
+        case "toggleAllFiles:":
+            item.state = front.showsAllFiles ? .on : .off
+        default: break
+        }
+        return true
+    }
+}

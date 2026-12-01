@@ -173,10 +173,22 @@ open class NSApplication: NSResponder {
 
     /// See `_waitInPoll`.
     var _lastWaitWasReady = false
+    /// Backends beside the application's own (`_addBackend`).
+    private var _addedBackends: [any WindowBackendProvider] = []
+    /// Another backend some windows are on: its input is waited for too.
+    @_spi(Otorongo) public func _addBackend(_ backend: any WindowBackendProvider) {
+        _addedBackends.append(backend)
+    }
+
     /// What a wait should wake for.
-    var _waitDescriptors: [Int32] { _backendStorage?._waitDescriptors ?? [] }
+    var _waitDescriptors: [Int32] {
+        (_backendStorage?._waitDescriptors ?? []) + _addedBackends.flatMap(\._waitDescriptors)
+    }
     /// Have what came on them read now.
-    func _readWindowInput() { _backendStorage?._readInput() }
+    func _readWindowInput() {
+        _backendStorage?._readInput()
+        for backend in _addedBackends { backend._readInput() }
+    }
 
     private var queue: [NSEvent] = []
     private var drainScheduled = false

@@ -170,9 +170,10 @@ package final class DockView: NSView {
         let side = NSSize(width: DockLayout.largestTile, height: DockLayout.largestTile)
         let key = Self.key(of: tile)
         if let known = icons[key] { return known }
-        let image: NSImage? = tile.kind == .trash
-            ? NSImage(themeIcon: "dock.icon.trash", size: side)
-            : (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
+        let own = tile.kind == .trash ? "dock.icon.trash"
+            : tile.identifier == finderIdentifier ? "dock.icon.finder" : nil
+        let image: NSImage? = own.map { NSImage(themeIcon: $0, size: side) }
+            ?? (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
                 ?? NSImage(themeIcon: "dock.icon.genericApp", size: side)
         icons[key] = image
         return image

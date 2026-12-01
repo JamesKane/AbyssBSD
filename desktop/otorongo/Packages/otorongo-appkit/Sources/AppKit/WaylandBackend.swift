@@ -56,6 +56,23 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         serve()
     }
 
+    /// A second connection beside the application's own, for windows only it
+    /// can make (the Finder's desktop, on the shell's connection). It draws
+    /// its windows and brings them their input; what is the application's as
+    /// a whole (being hidden or in front, the pasteboard, dragging, the
+    /// listing of what runs) stays with the first. Give it to
+    /// `NSApplication._addBackend` so that its input is waited for.
+    public init(secondary display: Display, appID: String? = nil) {
+        self.display = display
+        self.appID = appID ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        fallbackScreen = NSScreen(frame: frame, visibleFrame: frame, backingScaleFactor: 1)
+        isSecondary = true
+        serve()
+    }
+
+    private var isSecondary = false
+
     /// The general pasteboard goes through `pbs` where the session has one,
     /// else on the Wayland selection; with no data devices either, it stays
     /// within the process. One of them only: each takes the other's selection
@@ -89,7 +106,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     }
 
     public func _startDrag(_ drag: _CarriedDrag) -> Bool {
-        guard dragging?.start(drag) == true else { return false }
+        guard !isSecondary, dragging?.start(drag) == true else { return false }
         // The release goes to the window system's drag, not to the window.
         (drag.window._backend as? WaylandWindowBackend)?.pressTaken()
         return true
