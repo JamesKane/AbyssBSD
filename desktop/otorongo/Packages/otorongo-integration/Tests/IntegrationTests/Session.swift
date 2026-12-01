@@ -42,6 +42,52 @@ enum Binaries {
     }
 }
 
+/// The one thread these tests start processes on, and `awaitExit` is how they
+/// wait for them. On FreeBSD (swift6 6.4.0) the test runner now and then ends,
+/// trapped in Foundation as it makes a thread's run loop (`__CFRunLoopCreate`),
+/// which `Process.run()` and `waitUntilExit()` each do for the calling thread;
+/// tests run on many, and starting one at a time did not stop it. This thread
+/// makes its run loop once.
+private final class Starter: @unchecked Sendable {
+    static let shared = Starter()
+    private let lock = NSLock()
+    private let asked = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+    private var process: Process?
+    private var failure: (any Error)?
+
+    private init() {
+        Thread.detachNewThread { [self] in
+            _ = RunLoop.current
+            while true {
+                asked.wait()
+                do { try process!.run() } catch { failure = error }
+                done.signal()
+            }
+        }
+    }
+
+    func start(_ p: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        process = p
+        failure = nil
+        asked.signal()
+        done.wait()
+        process = nil
+        if let failure { throw failure }
+    }
+}
+
+extension Process {
+    /// `run()`, on `Starter`'s thread: use this in these tests.
+    func start() throws { try Starter.shared.start(self) }
+
+    /// Wait for it to end, for no more than a second, with no run loop.
+    func awaitExit() {
+        for _ in 0..<1000 where isRunning { usleep(1000) }
+    }
+}
+
 /// A capture: packed RGB, top-left origin.
 struct Capture {
     let width: Int, height: Int
@@ -124,7 +170,7 @@ final class Session: @unchecked Sendable {
         server.environment = env
         server.standardOutput = FileHandle.nullDevice
         server.standardError = FileHandle.nullDevice
-        try server.run()
+        try server.start()
         guard Self.wait(1.0, { Self.accepts(self.socket) }) else { throw SessionError("the WindowServer never listened") }
         if let p = privilegedSocket, !Self.wait(1.0, { FileManager.default.fileExists(atPath: p) }) {
             throw SessionError("the WindowServer never made its privileged socket")
@@ -152,7 +198,7 @@ final class Session: @unchecked Sendable {
         app.environment = env
         app.standardOutput = appOut
         app.standardError = FileHandle.nullDevice
-        try app.run()
+        try app.start()
         let flags = fcntl(appOut.fileHandleForReading.fileDescriptor, F_GETFL)
         _ = fcntl(appOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
     }
@@ -162,7 +208,7 @@ final class Session: @unchecked Sendable {
         // SIGTERM (Foundation's Process doesn't reset the signal mask), and
         // nothing here needs a clean exit.
         for p in [pointer?.0, keyboard?.0, watcher].compactMap({ $0 }) + launched + [app, server] where p.isRunning {
-            kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
+            kill(p.processIdentifier, SIGKILL); p.awaitExit()
         }
         try? FileManager.default.removeItem(atPath: dir)
     }
@@ -177,7 +223,7 @@ final class Session: @unchecked Sendable {
         p.environment = environment.merging(more) { _, new in new }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        try p.start()
         launched.append(p)
         return p
     }
@@ -235,7 +281,7 @@ final class Session: @unchecked Sendable {
         p.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         p.standardOutput = watcherOut
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        try p.start()
         watcher = p
         let flags = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_GETFL)
         _ = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
@@ -367,7 +413,7 @@ final class Session: @unchecked Sendable {
         p.standardInput = input
         p.standardOutput = FileHandle.nullDevice
         p.standardError = standardError ?? FileHandle.nullDevice
-        try p.run()
+        try p.start()
         return (p, input.fileHandleForWriting)
     }
 
@@ -377,7 +423,7 @@ final class Session: @unchecked Sendable {
     func capture() throws -> Capture {
         for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() }
         server.terminate()
-        server.waitUntilExit()
+        server.awaitExit()
         let data = try Data(contentsOf: URL(fileURLWithPath: dir + "/cap.ppm"))
         guard let c = Capture(ppm: data) else { throw SessionError("the capture is not a PPM") }
         return c

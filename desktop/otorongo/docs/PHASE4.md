@@ -1259,7 +1259,20 @@ three must-fix findings, fixed; its table and limits).
 - **Checks:** `notifyd`'s rules and server (nonsense, too fast, a watcher that
   never reads); AppKit against a stand-in; two AppKit programs through the real
   `notifyd` (integration). The smoke runs start it; nothing in them posts.
-  After the review's fixes: 794 tests on both hosts.
+  After the review's fixes: 794 tests on both hosts and the jail smoke twice.
+- **A FreeBSD fault in the test harness, older than this stage.** The
+  integration test runner now and then died on an illegal instruction in
+  `libFoundation`, in `__CFRunLoopCreate`, as `Process.run()` or
+  `waitUntilExit()` made the calling thread's run loop: 1 run in 10 on `main`,
+  3 in 10 on this branch, whose new test starts more processes. A dead runner
+  also leaves its apps running. Starting one process at a time didn't stop it
+  (2 in 20). Now one thread starts them all, and `awaitExit` waits without a
+  run loop: the trap wasn't seen in 30 runs. Two of those 30 failed otherwise:
+  `theClockComesToTheRightEndAndOpens` once (its 0.6 s wait, as before), and
+  one runner died while the test library described a Foundation object for a
+  failed expectation, which it didn't report. **Why Foundation traps is not
+  known**; the product's own threads make no run loops, but a program of a
+  person's that runs one on a thread of its own may meet it (not tried).
 
 ### S5. Finder
 
