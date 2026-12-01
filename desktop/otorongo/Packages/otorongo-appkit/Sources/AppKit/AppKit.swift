@@ -37,6 +37,21 @@ extension NSView {
     public typealias BackgroundStyle = NSBackgroundStyle
 }
 
+extension NSBackgroundStyle {
+    /// Apple's older names for `normal` and `emphasized`: a light background
+    /// takes dark content, a dark one light content.
+    public static var light: NSBackgroundStyle { .normal }
+    public static var dark: NSBackgroundStyle { .emphasized }
+}
+
+extension NSWindow {
+    public typealias ButtonType = NSWindowButton
+}
+
+extension NSTableView {
+    public typealias RowSizeStyle = NSTableViewRowSizeStyle
+}
+
 extension NSSegmentedControl {
     public typealias SwitchTracking = NSSegmentSwitchTracking
 }
@@ -47,6 +62,7 @@ extension NSTableView {
 
 extension NSApplication {
     public typealias TerminateReply = NSApplicationTerminateReply
+    public typealias DelegateReply = NSApplicationDelegateReply
     public typealias ActivationOptions = NSApplicationActivationOptions
     public typealias ActivationPolicy = NSApplicationActivationPolicy
 }

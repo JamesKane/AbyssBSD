@@ -34,11 +34,15 @@ it had just handed out.
 ## Cocoa differences left
 
 **Won't compile:** both classes are `final` (Apple's can be subclassed);
-`OpenConfiguration` has only `activates` and `createsNewApplicationInstance`,
-and isn't `NSCopying`; there is no `open(_:configuration:completionHandler:)`,
-`urlsForApplications(withBundleIdentifier:)` or
+there is no `urlsForApplications(withBundleIdentifier:)` or
 `terminateAutomaticallyTerminableApplications()`. (`willLaunchApplication`'s
-name was missing and is declared.)
+name was missing and is declared.) *Closed 2026-12-01 on
+`phase4/s5-appkit-gaps`:* `OpenConfiguration` has Apple's members (only
+`createsNewApplicationInstance` is acted on; the others are kept, as the
+header of `NSWorkspace.swift` says) and is `NSCopying` and `open`;
+`open(_:configuration:completionHandler:)` and
+`open(_:withApplicationAt:configuration:completionHandler:)` exist, with
+`async` forms (see [opening](2026-12-01-opening.md) 5).
 
 **Behaves differently:** this application is in `runningApplications` only
 once it has a window or menus (or where nothing is listed at all), though

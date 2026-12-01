@@ -163,10 +163,9 @@ final class MenuExport: MenuProvider {
     }
 
     nonisolated func applicationOpen(_ files: [String]) -> CommandResult {
-        MainActor.assumeIsolated {
-            _onNextLoopTurn { [app] in app._open(files.map { URL(fileURLWithPath: $0) }) }
-            return .ok(nil)
-        }
+        // In the request, as an action is: the answer is what the delegate
+        // said, and a sender that waits for it learns of a refusal.
+        MainActor.assumeIsolated { app._open(files.map { URL(fileURLWithPath: $0) }) }
     }
 
     nonisolated func applicationReopen() -> CommandResult {

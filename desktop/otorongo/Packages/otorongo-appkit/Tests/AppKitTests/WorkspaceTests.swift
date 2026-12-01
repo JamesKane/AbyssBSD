@@ -28,7 +28,12 @@ private final class FakeSystem: @unchecked Sendable {
     /// what the Finder was asked to show.
     var handlers: [String: Int32] = [:]
     var takesFiles: Set<Int32> = []
+    /// What a process says in refusing files, by process.
+    var refusals: [Int32: String] = [:]
     var delivered: [String] = []
+    /// What the Finder answers when waited for.
+    var finderAnswer: _Delivery = .taken
+    var shownByWaiting: [String]?
     var shownInFinder: [String]?
     var finderRuns = true
     var pauses = 0
@@ -81,14 +86,19 @@ private final class FakeSystem: @unchecked Sendable {
             },
             handler: { [self] path in handlers[(path as NSString).pathExtension].flatMap { known[$0] } },
             deliver: { [self] pid, files in
-                guard takesFiles.contains(pid) else { return false }
+                if let why = refusals[pid] { return .failed(why) }
+                guard takesFiles.contains(pid) else { return .noService }
                 delivered += files.map { "\(pid) \($0)" }
-                return true
+                return .taken
             },
             showInFinder: { [self] folders in
                 guard finderRuns else { return false }
                 shownInFinder = folders
                 return true
+            },
+            showInFinderAndWait: { [self] folders in
+                shownByWaiting = folders
+                return finderAnswer
             },
             pause: { [self] _ in
                 pauses += 1
@@ -552,6 +562,132 @@ private final class Heard: @unchecked Sendable {
         _ = workspace
         #expect(first.application != nil && system.launches.count == 1)
         #expect(system.launchedWith == [["/one"]] && system.delivered == ["900 /two"])
+    }
+
+    private func opening(_ body: (@escaping @Sendable (NSRunningApplication?, (any Error)?) -> Void) -> Void) -> Opened {
+        let result = Opened()
+        body {
+            result.application = $0
+            result.error = $1
+        }
+        return result
+    }
+
+    /// What `open(_:)` answers before the application has, the completion
+    /// handler says after: an application that refuses loses the file
+    /// aloud, and isn't asked again.
+    @Test func theCompletionHandlerSaysWhetherTheApplicationTookTheFile() throws {
+        let root = NSTemporaryDirectory() + "oto-done-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root + "/Folder", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try Data().write(to: URL(fileURLWithPath: root + "/a.txt"))
+        let file = URL(fileURLWithPath: root + "/a.txt")
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.handlers = ["txt": 100]
+        system.first = [listed(1, 100)]
+        system.takesFiles = [100]
+        let (workspace, _) = make(system)
+        let configuration = NSWorkspace.OpenConfiguration()
+        // Taken.
+        var done = opening { workspace.open(file, configuration: configuration, completionHandler: $0) }
+        #expect(done.application?.bundleIdentifier == "edit" && done.error == nil
+                && system.delivered == ["100 \(root)/a.txt"])
+        // Refused: said so, with its reason, and not asked again or started again.
+        system.refusals = [100: "no way"]
+        system.delivered = []
+        system.pauses = 0
+        done = opening { workspace.open(file, configuration: configuration, completionHandler: $0) }
+        #expect(done.application == nil && done.error?.localizedDescription.contains("no way") == true)
+        #expect(system.pauses == 0 && system.launches.isEmpty && system.delivered.isEmpty)
+        // `open(_:)` still answers before.
+        #expect(workspace.open(file))
+        // Several files, to the application named.
+        system.refusals = [:]
+        system.delivered = []
+        try Data().write(to: URL(fileURLWithPath: root + "/b.txt"))
+        done = opening {
+            workspace.open([file, URL(fileURLWithPath: root + "/b.txt")],
+                           withApplicationAt: URL(fileURLWithPath: "/Applications/edit.app"),
+                           configuration: configuration, completionHandler: $0)
+        }
+        #expect(done.application != nil && system.delivered == ["100 \(root)/a.txt", "100 \(root)/b.txt"])
+        // What can't be handed over is named, and nothing is asked.
+        system.delivered = []
+        done = opening {
+            workspace.open([file, URL(string: "https://example.org/")!],
+                           withApplicationAt: URL(fileURLWithPath: "/Applications/edit.app"),
+                           configuration: configuration, completionHandler: $0)
+        }
+        #expect(done.error != nil && system.delivered.isEmpty)
+        done = opening { workspace.open(URL(fileURLWithPath: root + "/gone.txt"), configuration: configuration, completionHandler: $0) }
+        #expect(done.error != nil)
+        done = opening { workspace.open(URL(string: "https://example.org/")!, configuration: configuration, completionHandler: $0) }
+        #expect(done.error != nil)
+        #expect(mkfifo(root + "/pipe.txt", 0o600) == 0)
+        done = opening { workspace.open(URL(fileURLWithPath: root + "/pipe.txt"), configuration: configuration, completionHandler: $0) }
+        #expect(done.error != nil)
+        // A folder is the Finder's to say.
+        let folder = URL(fileURLWithPath: root + "/Folder")
+        done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
+        #expect(system.shownByWaiting == [root + "/Folder"] && done.error == nil)
+        system.finderAnswer = .failed("busy")
+        done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
+        #expect(done.error?.localizedDescription.contains("busy") == true)
+        system.finderAnswer = .noService
+        done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
+        #expect(done.error != nil)
+    }
+
+    /// A bundle whose service isn't up is waited for; one that refuses
+    /// isn't.
+    @Test func aRefusalIsNotWaitedOutAndANoServiceIs() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        let (workspace, center) = make(system)
+        _ = workspace
+        system.duringPause = { system.takesFiles = [100] }
+        let waited = Opened()
+        center.open(path: "/Applications/edit.app", files: ["/x"], another: false) { result in
+            waited.application = try? result.get()
+        }
+        #expect(waited.application != nil && system.pauses == 1)
+        system.refusals = [100: "no"]
+        system.pauses = 0
+        let refused = Opened()
+        center.open(path: "/Applications/edit.app", files: ["/x"], another: false) { result in
+            if case .failure(let error) = result { refused.error = error }
+        }
+        #expect(refused.error != nil && system.pauses == 0)
+    }
+
+    @Test func theOpenConfigurationHasApplesMembersAndCopies() {
+        let c = NSWorkspace.OpenConfiguration()
+        #expect(c.activates && !c.createsNewApplicationInstance && c.addsToRecentItems && !c.hides && !c.hidesOthers
+                && c.promptsUserIfNeeded && c.allowsRunningApplicationSubstitution && !c.requiresUniversalLinks
+                && !c.isForPrinting && c.arguments.isEmpty && c.environment.isEmpty)
+        c.hides = true
+        c.arguments = ["-x"]
+        c.environment = ["A": "b"]
+        c.createsNewApplicationInstance = true
+        let copy = c.copy() as? NSWorkspace.OpenConfiguration
+        #expect(copy !== c && copy?.hides == true && copy?.arguments == ["-x"] && copy?.environment == ["A": "b"]
+                && copy?.createsNewApplicationInstance == true)
+        copy?.arguments = []
+        #expect(c.arguments == ["-x"])
+    }
+
+    @Test func whatIsAtAPathIsAskedOncePerQuestion() throws {
+        let root = NSTemporaryDirectory() + "oto-once-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root + "/Some.app", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let workspace = NSWorkspace.shared
+        let before = NSWorkspace._kindLookups.load(ordering: .relaxed)
+        #expect(workspace.isFilePackage(atPath: root + "/Some.app"))
+        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 1)
+        _ = workspace.icon(forFile: root + "/Some.app")
+        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 2)
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {
