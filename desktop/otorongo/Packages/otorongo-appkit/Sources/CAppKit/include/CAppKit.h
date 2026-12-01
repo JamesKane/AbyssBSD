@@ -146,6 +146,50 @@ OTO_ENUM(unsigned long, NSApplicationTerminateReply) {
     NSTerminateLater __attribute__((swift_name("terminateLater"))) = 2,
 };
 
+/* The values of the four enums that follow (NSApplicationDelegateReply,
+   NSImageAlignment, NSTableViewRowSizeStyle, NSWindowButton) are unverified:
+   Apple's public pages name the cases and give no values. */
+
+/* NSApplication.DelegateReply */
+OTO_ENUM(unsigned long, NSApplicationDelegateReply) {
+    NSApplicationDelegateReplySuccess __attribute__((swift_name("success"))) = 0,
+    NSApplicationDelegateReplyCancel __attribute__((swift_name("cancel"))) = 1,
+    NSApplicationDelegateReplyFailure __attribute__((swift_name("failure"))) = 2,
+};
+
+/* NSImageAlignment */
+OTO_ENUM(unsigned long, NSImageAlignment) {
+    NSImageAlignCenter __attribute__((swift_name("alignCenter"))) = 0,
+    NSImageAlignTop __attribute__((swift_name("alignTop"))) = 1,
+    NSImageAlignTopLeft __attribute__((swift_name("alignTopLeft"))) = 2,
+    NSImageAlignTopRight __attribute__((swift_name("alignTopRight"))) = 3,
+    NSImageAlignLeft __attribute__((swift_name("alignLeft"))) = 4,
+    NSImageAlignBottom __attribute__((swift_name("alignBottom"))) = 5,
+    NSImageAlignBottomLeft __attribute__((swift_name("alignBottomLeft"))) = 6,
+    NSImageAlignBottomRight __attribute__((swift_name("alignBottomRight"))) = 7,
+    NSImageAlignRight __attribute__((swift_name("alignRight"))) = 8,
+};
+
+/* NSTableView.RowSizeStyle */
+OTO_ENUM(long, NSTableViewRowSizeStyle) {
+    NSTableViewRowSizeStyleDefault __attribute__((swift_name("default"))) = -1,
+    NSTableViewRowSizeStyleCustom __attribute__((swift_name("custom"))) = 0,
+    NSTableViewRowSizeStyleSmall __attribute__((swift_name("small"))) = 1,
+    NSTableViewRowSizeStyleMedium __attribute__((swift_name("medium"))) = 2,
+    NSTableViewRowSizeStyleLarge __attribute__((swift_name("large"))) = 3,
+};
+
+/* NSWindow.ButtonType */
+OTO_ENUM(unsigned long, NSWindowButton) {
+    NSWindowCloseButton __attribute__((swift_name("closeButton"))) = 0,
+    NSWindowMiniaturizeButton __attribute__((swift_name("miniaturizeButton"))) = 1,
+    NSWindowZoomButton __attribute__((swift_name("zoomButton"))) = 2,
+    NSWindowToolbarButton __attribute__((swift_name("toolbarButton"))) = 3,
+    NSWindowDocumentIconButton __attribute__((swift_name("documentIconButton"))) = 4,
+    NSWindowDocumentVersionsButton __attribute__((swift_name("documentVersionsButton"))) = 6,
+    NSWindowFullScreenButton __attribute__((swift_name("fullScreenButton"))) = 7,
+};
+
 /* NSImageScaling */
 OTO_ENUM(unsigned long, NSImageScaling) {
     NSImageScaleProportionallyDown __attribute__((swift_name("scaleProportionallyDown"))) = 0,

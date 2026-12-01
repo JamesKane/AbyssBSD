@@ -152,7 +152,61 @@ open class NSDraggingItem: NSObject {
         _contents = contents
     }
 
+    /// Where the item's image components come from; asked each time they are
+    /// wanted.
+    open var imageComponentsProvider: (() -> [NSDraggingImageComponent])?
+
+    /// The components the image is made from, or nil with no provider.
+    open var imageComponents: [NSDraggingImageComponent]? { imageComponentsProvider?() }
+
+    /// The picture dragged: the contents given, else the components
+    /// composited in the item's frame.
+    var _image: NSImage? {
+        if let image = _contents as? NSImage { return image }
+        guard let parts = imageComponents, !parts.isEmpty,
+              draggingFrame.width >= 1, draggingFrame.height >= 1 else { return nil }
+        let image = NSImage(size: draggingFrame.size)
+        image.lockFocus()
+        for part in parts {
+            if let picture = part.contents as? NSImage { picture._draw(upright: part.frame, flipped: false) }
+        }
+        image.unlockFocus()
+        return image
+    }
+
     var _writer: any NSPasteboardWriting { writer }
+}
+
+extension NSDraggingItem {
+    /// What names an image component: the keys Apple gives meaning to
+    /// (`icon`, a picture; `label`, a textual label, a file's name say), or
+    /// one's own. **Unverified:** the strings of the two keys, which the
+    /// pages don't give.
+    public struct ImageComponentKey: RawRepresentable, Hashable, Sendable {
+        public var rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
+        public static let icon = ImageComponentKey(rawValue: "NSDraggingImageComponentIconKey")
+        public static let label = ImageComponentKey(rawValue: "NSDraggingImageComponentLabelKey")
+    }
+}
+
+/// One named picture of a dragged item's image, with where it goes in the
+/// item's frame (its coordinates, from {0, 0}).
+#if OTO_OBJC
+@objc(NSDraggingImageComponent) @objcMembers
+#endif
+@MainActor
+open class NSDraggingImageComponent: NSObject {
+    open var key: NSDraggingItem.ImageComponentKey
+    /// Typically an image.
+    open var contents: Any?
+    open var frame = NSRect.zero
+
+    public init(key: NSDraggingItem.ImageComponentKey) {
+        self.key = key
+        super.init()
+    }
 }
 
 /// A drag under way, as its source sees it.
@@ -212,16 +266,30 @@ final class _Drag: NSDraggingInfo {
     var draggingSequenceNumber: Int { session.draggingSequenceNumber }
     func slideDraggedImage(to screenPoint: NSPoint) {}
 
-    private init(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint) {
+    /// The drag pasteboard, empty, for a data source to write rows to before
+    /// the drag begins (the older way). Nothing may touch it while a drag is
+    /// under way: callers look first.
+    static func emptiedPasteboard() -> NSPasteboard {
         let pasteboard = NSPasteboard(name: .drag)
         pasteboard._holdForeign([], from: nil)
         pasteboard.clearContents()
-        _ = pasteboard.writeObjects(items.map(\._writer))
+        return pasteboard
+    }
+
+    /// With `keeping`, the pasteboard already holds what is dragged (written
+    /// by the data source of a table) and is left as it is.
+    private init(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint, keeping: Bool) {
+        let pasteboard = NSPasteboard(name: .drag)
+        if !keeping {
+            pasteboard._holdForeign([], from: nil)
+            pasteboard.clearContents()
+            _ = pasteboard.writeObjects(items.map(\._writer))
+        }
         Self.number += 1
         session = NSDraggingSession(pasteboard: pasteboard, number: Self.number, at: point)
         self.source = source
-        image = items.first?._contents as? NSImage
-        numberOfValidItemsForDrop = items.count
+        image = items.first?._image
+        numberOfValidItemsForDrop = keeping ? max(1, pasteboard.pasteboardItems?.count ?? 1) : items.count
         draggingSourceOperationMask = source.draggingSession(session, sourceOperationMaskFor: .withinApplication)
         outsideMask = source.draggingSession(session, sourceOperationMaskFor: .outsideApplication)
     }
@@ -245,12 +313,12 @@ final class _Drag: NSDraggingInfo {
 
     /// Begin one; with another under way, the session returned goes nowhere.
     static func begin(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint,
-                      from window: NSWindow?) -> NSDraggingSession {
+                      from window: NSWindow?, keepingPasteboard: Bool = false) -> NSDraggingSession {
         // With one under way nothing is touched: the pasteboard is its.
         guard current == nil else {
             return NSDraggingSession(pasteboard: NSPasteboard(name: .drag), number: number, at: point)
         }
-        let drag = _Drag(items: items, source: source, at: point)
+        let drag = _Drag(items: items, source: source, at: point, keeping: keepingPasteboard)
         current = drag
         if let window { drag.carry(from: window, items: items) }
         // "The actual drag begins at the next turn of the run loop."

@@ -44,6 +44,11 @@ public protocol NSTableViewDataSource: AnyObject {
     @MainActor func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any?
     @MainActor func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor])
     @MainActor func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)?
+    /// The older way to start a drag: write the rows to the pasteboard, or
+    /// refuse. Apple's page: not called if `pasteboardWriterForRow` is
+    /// implemented (here: if it gave a writer, or none for a row it knew).
+    @MainActor func tableView(_ tableView: NSTableView, writeRowsWith rowIndexes: IndexSet,
+                              to pboard: NSPasteboard) -> Bool
     @MainActor func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                               willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet)
     @MainActor func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
@@ -56,8 +61,13 @@ public protocol NSTableViewDataSource: AnyObject {
 
 @MainActor extension NSTableViewDataSource {
     public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        nil
+        // Says it was the default that answered: with no method of this name
+        // of its own, the data source may have the older one.
+        tableView._defaultWriterAsked = true
+        return nil
     }
+    public func tableView(_ tableView: NSTableView, writeRowsWith rowIndexes: IndexSet,
+                          to pboard: NSPasteboard) -> Bool { false }
     public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                           willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {}
     public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
@@ -110,6 +120,9 @@ open class NSTableView: NSControl, NSDraggingSource {
     var _drop: _TableDrop? { didSet { if _drop != oldValue { needsDisplay = true } } }
     /// What the data source said to aim at instead.
     var _retarget: _TableDrop?
+    /// Whether the last asking of the data source for a row's pasteboard
+    /// writer was answered by the default, which is no implementation.
+    var _defaultWriterAsked = false
 
     /// The most views of one identifier kept for `makeView` to give back.
     private static let reuseLimit = 64
@@ -147,6 +160,30 @@ open class NSTableView: NSControl, NSDraggingSource {
     // MARK: Looks
 
     open var rowHeight: CGFloat = 16 { didSet { if rowHeight != oldValue { _columnsChanged() } } }
+
+    /// How the rows are sized (Apple's page): by `rowHeight` (custom, the
+    /// default), or by a size the system chooses, for a source list. The
+    /// default asks for the user's preference, taken as medium here. The
+    /// heights of small, medium and large are **unverified** (the pages
+    /// give none): 20, 25 and 32.
+    open var rowSizeStyle: NSTableView.RowSizeStyle = .custom {
+        didSet { if rowSizeStyle != oldValue { _columnsChanged() } }
+    }
+
+    /// The style in force: `rowSizeStyle`, with the default made medium.
+    open var effectiveRowSizeStyle: NSTableView.RowSizeStyle {
+        rowSizeStyle == .default ? .medium : rowSizeStyle
+    }
+
+    /// The height of a row: `rowHeight` for custom rows, else the style's.
+    var _rowHeight: CGFloat {
+        switch effectiveRowSizeStyle {
+        case .small: 20
+        case .medium: 25
+        case .large: 32
+        default: rowHeight
+        }
+    }
     /// The room between cells, half of it on each side of one.
     open var intercellSpacing = NSSize(width: 3, height: 2) {
         didSet { if intercellSpacing != oldValue { _columnsChanged() } }
@@ -253,7 +290,7 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     // MARK: Geometry
 
-    private var pitch: CGFloat { rowHeight + intercellSpacing.height }
+    var pitch: CGFloat { _rowHeight + intercellSpacing.height }
 
     open func rect(ofRow row: Int) -> NSRect {
         guard row >= 0, row < numberOfRows else { return .zero }
@@ -369,9 +406,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         for row in rowIndexes {
             guard var made = _realized[row] else { continue }
             for c in columnIndexes where c >= 0 && c < numberOfColumns {
-                if let slot = made.removeValue(forKey: ObjectIdentifier(tableColumns[c])), let view = slot.view {
-                    retire(view)
-                }
+                if let slot = made.removeValue(forKey: ObjectIdentifier(tableColumns[c])) { retire(slot) }
             }
             _realized[row] = made
         }
@@ -410,6 +445,10 @@ open class NSTableView: NSControl, NSDraggingSource {
     }
     func _acceptDrop(_ info: any NSDraggingInfo, _ drop: _TableDrop) -> Bool {
         dataSource?.tableView(self, acceptDrop: info, row: drop.row, dropOperation: drop.operation) ?? false
+    }
+    /// What the rows write, the older way; false to refuse the drag.
+    func _writeRows(_ rows: IndexSet, to pasteboard: NSPasteboard) -> Bool {
+        dataSource?.tableView(self, writeRowsWith: rows, to: pasteboard) ?? false
     }
     func _forgetDropTarget() {}
     func _noteDragged(_ rows: IndexSet) {}
@@ -457,9 +496,46 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     open func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { false }
 
-    /// Say where the drop proposed should go instead.
+    /// Whether the rows may be dragged from where the press was (Apple's
+    /// page): consulted before a drag begins; false refuses it. The default
+    /// allows it.
+    open func canDragRows(with rowIndexes: IndexSet, at mouseDownPoint: NSPoint) -> Bool { true }
+
+    /// The picture of the rows dragged by the older way (`writeRowsWith`):
+    /// each row's cell pictures (a cell view's components, or a text cell's
+    /// text), stacked as the rows stand, over `tableColumns`. A subclass may
+    /// give its own. The offset is left as it came, which centres the
+    /// pointer.
+    open func dragImageForRows(with dragRows: IndexSet, tableColumns: [NSTableColumn], event dragEvent: NSEvent,
+                               offset dragImageOffset: NSPointPointer) -> NSImage {
+        _defaultDragImage(rows: dragRows, columns: tableColumns)
+    }
+
+    /// Say where the drop proposed should go instead. Apple's page: on a row
+    /// is row 0 to the last (-1 with "on" is the whole table), and above a
+    /// row is 0 to the number of rows (the last being below the last row).
+    /// Anything else is ignored here (unverified: Apple's page says nothing
+    /// of it), and so the proposal stands.
     open func setDropRow(_ row: Int, dropOperation: NSTableView.DropOperation) {
+        let count = numberOfRows
+        if dropOperation == .on {
+            guard row >= -1, row < count else { return }
+        } else if dropOperation == .above {
+            guard row >= 0, row <= count else { return }
+        } else {
+            return
+        }
         _retarget = _TableDrop(row: row, operation: dropOperation)
+        _retargetedByRow()
+    }
+
+    /// An outline's retargeting by item gives way to one by row.
+    func _retargetedByRow() {}
+
+    /// Whether a drop is marked for what the data source answered: only for
+    /// an operation the source allows.
+    func _marks(_ answer: NSDragOperation, for info: any NSDraggingInfo) -> Bool {
+        !answer.intersection(info.draggingSourceOperationMask).isEmpty
     }
 
     // MARK: Drops
@@ -476,7 +552,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         _retarget = nil
         let proposed = _proposedDrop(at: convert(sender.draggingLocation, from: nil))
         let operation = _validateDrop(sender, proposed)
-        _drop = operation.isEmpty ? nil : _retarget ?? proposed
+        _drop = _marks(operation, for: sender) ? _retarget ?? proposed : nil
         return operation
     }
 
@@ -499,7 +575,12 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     /// What was answered for one cell of a row that shows: its view, or nil
     /// for a drawn cell.
-    private struct CellSlot { var view: NSView? }
+    private struct CellSlot {
+        var view: NSView?
+        /// The table gave the view a value, which it takes back, and only
+        /// that, when the view is given back for reuse.
+        var assigned = false
+    }
     private var _realized: [Int: [ObjectIdentifier: CellSlot]] = [:]
     private var reuse: [NSUserInterfaceItemIdentifier: [NSView]] = [:]
     private var updating = false
@@ -507,16 +588,21 @@ open class NSTableView: NSControl, NSDraggingSource {
     /// The rows anything has been made for (for tests).
     var _realizedRows: [Int] { _realized.keys.sorted() }
 
-    private func retire(_ view: NSView) {
+    private func retire(_ slot: CellSlot) {
+        guard let view = slot.view else { return }
         view.removeFromSuperview()
         if let id = view.identifier, (reuse[id]?.count ?? 0) < Self.reuseLimit {
+            // Not left holding the last row's value for a row that has none:
+            // what the table gave, not what the delegate set itself.
+            if slot.assigned { (view as? any NSTableCellValueReceiving)?.objectValue = nil }
+            view._receive(backgroundStyle: .normal)
             reuse[id, default: []].append(view)
         }
     }
 
     private func retire(row: Int) {
         guard let slots = _realized.removeValue(forKey: row) else { return }
-        for slot in slots.values { if let view = slot.view { retire(view) } }
+        for slot in slots.values { retire(slot) }
     }
 
     func _dropViews() {
@@ -536,7 +622,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         for column in tableColumns where column.isHidden {
             let key = ObjectIdentifier(column)
             for row in Array(_realized.keys) {
-                if let view = _realized[row]?.removeValue(forKey: key)?.view { retire(view) }
+                if let slot = _realized[row]?.removeValue(forKey: key) { retire(slot) }
             }
         }
         for row in range {
@@ -557,8 +643,14 @@ open class NSTableView: NSControl, NSDraggingSource {
         _realized[row, default: [:]][key] = CellSlot(view: view)
         if let view {
             view.frame = frame
-            // A cell view is given the row's value (Apple's page).
-            (view as? NSTableCellView)?.objectValue = _objectValue(column, row: row)
+            (view as? NSTableCellView)?.rowSizeStyle = effectiveRowSizeStyle
+            // A view that takes the row's value is given the data source's,
+            // if it has one: what the delegate set in `viewFor` stands
+            // otherwise (Apple's pages for `objectValue` and `viewFor`).
+            if let receiver = view as? any NSTableCellValueReceiving, let value = _objectValue(column, row: row) {
+                receiver.objectValue = value
+                _realized[row]?[key]?.assigned = true
+            }
             addSubview(view)
         }
     }
@@ -813,7 +905,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         if !press.isSelecting {
             // Until it has gone a little way it is a click.
             guard abs(p.x - press.at.x) > 3 || abs(p.y - press.at.y) > 3 else { return }
-            if _beginDragging(from: press.row, event: event) {
+            if _beginDragging(from: press.row, event: event, at: press.at) {
                 self.press = nil
                 return
             }
@@ -910,7 +1002,7 @@ open class NSTableView: NSControl, NSDraggingSource {
             _drawAdornments(row: row, in: c)
             let emphasized = focused && _selection.contains(row)
             for slot in _realized[row]?.values.map({ $0 }) ?? [] {
-                (slot.view as? NSTableCellView)?.backgroundStyle = emphasized ? .emphasized : .normal
+                slot.view?._receive(backgroundStyle: emphasized ? .emphasized : .normal)
             }
             drawCells(row: row, emphasized: emphasized, dirtyRect, c)
         }
@@ -933,14 +1025,14 @@ open class NSTableView: NSControl, NSDraggingSource {
             else { continue }
             cell.objectValue = _objectValue(column, row: row)
             _willDisplay(cell, column, row: row)
-            let text = emphasized ? cell as? NSTextFieldCell : nil
-            let color = text?.textColor
-            text?.textColor = .white
+            cell.backgroundStyle = emphasized ? .emphasized : .normal
             c.saveGState()
             c.clip(to: frame)
             cell.draw(withFrame: frame, in: self)
             c.restoreGState()
-            if let text { text.textColor = color }
+            // A cell is the data cell of a column, or the delegate's, and
+            // may be drawn on another row's ground next.
+            cell.backgroundStyle = .normal
         }
     }
 }

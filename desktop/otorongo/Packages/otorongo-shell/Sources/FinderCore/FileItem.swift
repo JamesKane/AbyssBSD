@@ -54,11 +54,17 @@ package struct FileItem: Equatable, Sendable {
     /// What it is called where its file's name isn't it: a port's
     /// application, whose file is a desktop entry.
     package var title: String?
+    /// The volume it is on (its own, for a link), and the one it leads to:
+    /// known from the listing, so that a drag needn't ask a disk.
+    package var device: UInt64?
+    package var followedDevice: UInt64?
 
     package init(path: FilePath, kind: FileKind, isAlias: Bool = false, isBroken: Bool = false,
-                 size: Int64? = nil, modified: Int64 = 0, title: String? = nil) {
+                 size: Int64? = nil, modified: Int64 = 0, title: String? = nil,
+                 device: UInt64? = nil, followedDevice: UInt64? = nil) {
         self.path = path; self.kind = kind; self.isAlias = isAlias; self.isBroken = isBroken
         self.size = size; self.modified = modified; self.title = title
+        self.device = device; self.followedDevice = followedDevice
     }
 
     /// The name shown: an application's without ".app".
@@ -79,6 +85,7 @@ package struct FileItem: Equatable, Sendable {
     package static func at(_ path: FilePath) -> FileItem? {
         var status = stat()
         guard path.withCString({ lstat($0, &status) }) == 0 else { return nil }
+        let own = UInt64(truncatingIfNeeded: status.st_dev)
         var isAlias = false, isBroken = false
         if status.st_mode & S_IFMT == S_IFLNK {
             isAlias = true
@@ -96,7 +103,8 @@ package struct FileItem: Equatable, Sendable {
         let modified = Int64(status.st_mtim.tv_sec)
         #endif
         return FileItem(path: path, kind: kind, isAlias: isAlias, isBroken: isBroken,
-                        size: kind == .document && !isBroken ? Int64(status.st_size) : nil, modified: modified)
+                        size: kind == .document && !isBroken ? Int64(status.st_size) : nil, modified: modified,
+                        device: own, followedDevice: isBroken ? nil : UInt64(truncatingIfNeeded: status.st_dev))
     }
 }
 

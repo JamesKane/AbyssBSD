@@ -75,6 +75,19 @@ final class _ApplicationRecord: @unchecked Sendable {
     }
 }
 
+/// What came of handing files to a running application, once it has said.
+enum _Delivery: Equatable, Sendable {
+    /// It took them (its delegate, or what stands for one, didn't refuse).
+    case taken
+    /// It has no application service (yet): a port has none for ever, a
+    /// bundle's comes up as it finishes launching. The one answer that is
+    /// waited out or started again for.
+    case noService
+    /// It refused, or was asked and didn't answer, or couldn't be asked:
+    /// nothing is asked of it again.
+    case failed(String)
+}
+
 /// What the center asks of the system; tests give their own.
 struct _WorkspaceSystem: Sendable {
     /// Start the listing, on the application's thread: `_watchApplications`.
@@ -90,11 +103,17 @@ struct _WorkspaceSystem: Sendable {
     var launch: @Sendable (LaunchWire.Target, [String]) throws -> [Int32]
     /// The application that opens the file at a path.
     var handler: @Sendable (String) -> LaunchWire.Application?
-    /// Hand files to a running application: false when it takes none that
-    /// way (it has no application service, as a port hasn't).
-    var deliver: @Sendable (Int32, [String]) -> Bool
-    /// Have the Finder show these folders: false when none runs.
+    /// Hand files to a running application and wait for its answer: on a
+    /// thread that may wait.
+    var deliver: @Sendable (Int32, [String]) -> _Delivery
+    /// The process of the Finder, if one runs.
+    var finderProcess: @Sendable () -> Int32?
+    /// Have the Finder show these folders: false when none runs. Doesn't
+    /// wait for the Finder, which may be the caller's own application.
     var showInFinder: @Sendable ([String]) -> Bool
+    /// As `showInFinder`, for a thread that may wait, and says what the
+    /// Finder answered.
+    var showInFinderAndWait: @Sendable ([String]) -> _Delivery
     /// Wait a moment, on a thread that may.
     var pause: @Sendable (Double) -> Void
     var executable: @Sendable (Int32) -> String?
@@ -135,12 +154,17 @@ struct _WorkspaceSystem: Sendable {
         launch: { target, files in try LaunchWire.launch(target, files: files) },
         handler: { path in try? LaunchWire.handler(of: path) },
         deliver: { pid, files in
-            guard let name = service(of: pid) else { return false }
-            return (try? MenuClient.beginOpen(name, files: files)) != nil
+            guard let name = service(of: pid) else { return .noService }
+            return ask(name, files)
         },
+        finderProcess: { MenuClient.finderService().flatMap { Bootstrap.owningPid($0) } },
         showInFinder: { folders in
             guard let name = MenuClient.finderService() else { return false }
             return (try? MenuClient.beginOpen(name, files: folders)) != nil
+        },
+        showInFinderAndWait: { folders in
+            guard let name = MenuClient.finderService() else { return .failed("no Finder runs to show a folder") }
+            return ask(name, folders)
         },
         pause: { seconds in usleep(useconds_t(seconds * 1_000_000)) },
         executable: { pid in Platform.executable(of: pid) },
@@ -169,6 +193,29 @@ struct _WorkspaceSystem: Sendable {
             DispatchQueue.main.async { MainActor.assumeIsolated(body) }
         },
         kill: { pid in Glibc.kill(pid, SIGKILL) == 0 })
+
+    /// How long an application is given to say whether it opened what it was
+    /// handed: opening may take a while, and a reply that is late is a
+    /// failure that isn't one, so this is longer than any other wait.
+    private static let openPatience = 30.0
+
+    /// Ask the service at `name` to open `files`, and wait for what it says.
+    /// For a thread that may wait.
+    private static func ask(_ name: String, _ files: [String]) -> _Delivery {
+        let pending: PendingReply<CommandResult>
+        do { pending = try MenuClient.beginOpen(name, files: files, timeout: openPatience) } catch {
+            return .failed("\(error)")
+        }
+        // The deadline answers if nothing else does.
+        var waiting = pollfd(fd: pending.fd, events: Int16(POLLIN), revents: 0)
+        while pending.result() == nil { _ = poll(&waiting, 1, 100) }
+        switch pending.result() {
+        case .success(.ok)?: return .taken
+        case .success(.refused(let why))?: return .failed(why)
+        case .failure(let error)?: return .failed("\(error)")
+        case nil: return .failed("no answer")
+        }
+    }
 
     /// An application's service: its name ends in its process, which only
     /// that process may claim.
@@ -218,6 +265,12 @@ final class _WorkspaceCenter: @unchecked Sendable {
     }
 
     typealias Opening = @Sendable (Result<NSRunningApplication, _WorkspaceError>) -> Void
+
+    /// The object for the application at `process`, made known as `said`
+    /// (listed, or awaited as one started from here).
+    func application(forProcess process: Int32, as said: LaunchWire.Application) -> NSRunningApplication {
+        read { await_(process, said) }
+    }
 
     func read<T>(_ body: () -> T) -> T {
         lock.lock()
@@ -502,7 +555,8 @@ final class _WorkspaceCenter: @unchecked Sendable {
     /// `NSWorkspace.openApplication`: one running is reopened, else one is
     /// started. `done` is called on a thread of its own.
     /// `files` are for it to open.
-    func open(path: String, files: [String] = [], another: Bool, done: @escaping Opening) {
+    func open(path: String, files: [String] = [], another: Bool, unlaunchable: _WorkspaceError? = nil,
+              done: @escaping Opening) {
         start()
         // After the listing has started, which is on the application's thread.
         system.onHome { [self] in
@@ -510,11 +564,22 @@ final class _WorkspaceCenter: @unchecked Sendable {
                 guard !path.isEmpty, let wanted = system.find(.path(path)) else {
                     return done(.failure(_WorkspaceError("there is no application there")))
                 }
-                if another { return done(launch(path, wanted, files)) }
+                if another {
+                    if let why = unlaunchable { return done(.failure(why)) }
+                    return done(launch(path, wanted, files))
+                }
                 switch alreadyOpen(wanted, files, done) {
                 case .own(let application):
-                    if files.isEmpty { system.reopenOwn() } else { _ = system.deliver(ownProcess, files) }
-                    done(.success(application))
+                    if files.isEmpty {
+                        system.reopenOwn()
+                        done(.success(application))
+                    } else {
+                        switch system.deliver(ownProcess, files) {
+                        case .taken: done(.success(application))
+                        case .noService: done(.failure(_WorkspaceError("this application takes no files")))
+                        case .failed(let why): done(.failure(_WorkspaceError(why)))
+                        }
+                    }
                 case .listed(let application, let process):
                     if files.isEmpty { system.reopen(process) }
                     done(handOver(files, to: application, wanted, path))
@@ -522,6 +587,13 @@ final class _WorkspaceCenter: @unchecked Sendable {
                     done(handOver(files, to: application, wanted, path))
                 case .underWay: break      // answered after the first
                 case .no:
+                    // Not running: it would be started, which the
+                    // configuration can't be carried out for.
+                    if let why = unlaunchable {
+                        let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
+                        for other in waiting { other.done(.failure(why)) }
+                        return done(.failure(why))
+                    }
                     let result = launch(path, wanted, files)
                     let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
                     done(result)
@@ -555,7 +627,15 @@ final class _WorkspaceCenter: @unchecked Sendable {
         guard !files.isEmpty else { return .success(application) }
         for _ in 0..<Self.handOverTries {
             let process = read { application.record.process }
-            if system.deliver(process, files) { return .success(application) }
+            switch system.deliver(process, files) {
+            case .taken: return .success(application)
+            // Said no: asking again would only ask again. But one that has
+            // gone since (it just quit, and its service with it) said
+            // nothing: it is started again, as one with no service is.
+            case .failed(let why) where system.processExists(process):
+                return .failure(_WorkspaceError("\(wanted.name) didn\u{2019}t take the file: \(why)"))
+            case .failed, .noService: break
+            }
             guard wanted.path.hasSuffix(".app"), system.processExists(process) else {
                 return launch(path, wanted, files).map { _ in application }
             }

@@ -67,9 +67,9 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         cell.textField = text
         #expect(cell.textField === text && cell.backgroundStyle == .normal)
         cell.backgroundStyle = .emphasized
-        #expect(text.textCell?._onEmphasis == true)
+        #expect(text.textCell?._shownTextColor == NSColor.white)
         cell.backgroundStyle = .normal
-        #expect(text.textCell?._onEmphasis == false)
+        #expect(text.textCell?._shownTextColor == NSColor.controlTextColor)
     }
 }
 
@@ -132,8 +132,23 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         _ = shown(button)
         receiver.sent = []
         clickView(button, NSPoint(x: 30, y: 10))
-        // The action hears which; nothing stays chosen.
-        #expect(receiver.sent == ["segment 1"] && button.selectedSegment == -1 && !button.isSelected(forSegment: 1))
+        // The action hears which at the press, and -1 at the release (Apple's
+        // page for `momentary`); nothing stays chosen.
+        #expect(receiver.sent == ["segment 1", "segment -1"] && button.selectedSegment == -1
+                && !button.isSelected(forSegment: 1) && button.indexOfSelectedItem == -1)
+        // Let go elsewhere: the press's action is still ended.
+        receiver.sent = []
+        clickView(button, NSPoint(x: 30, y: 10), upAt: NSPoint(x: 500, y: 10))
+        #expect(receiver.sent == ["segment 1", "segment -1"])
+        // While it is held, it is the one selected.
+        receiver.sent = []
+        MainActor.assumeIsolated {
+            let w = button.window!
+            button.mouseDown(with: mouse(.leftMouseDown, button.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+            #expect(button.selectedSegment == 1 && button.indexOfSelectedItem == 1 && receiver.sent == ["segment 1"])
+            button.mouseUp(with: mouse(.leftMouseUp, button.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+        }
+        #expect(button.selectedSegment == -1)
         button.setSelected(true, forSegment: 1)
         #expect(!button.isSelected(forSegment: 1))
     }
@@ -236,13 +251,135 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         }
     }
 
+    /// What the window asked to have looked up, and answered by the test.
+    private final class Lookups {
+        var pending: [(path: String, deliver: @MainActor @Sendable (String) -> Void)] = []
+        let saved = NSWindow._lookUpIconName
+        init() { NSWindow._lookUpIconName = { [unowned self] path, deliver in pending.append((path, deliver)) } }
+        deinit { NSWindow._lookUpIconName = saved }
+
+        /// The answer a file system gives for the request at `index`.
+        @MainActor func answer(_ index: Int) {
+            let request = pending[index]
+            request.deliver(NSWorkspace.shared._iconName(forFile: request.path))
+        }
+    }
+
+    /// Setting the URL doesn't ask the file system on the thread that sets
+    /// it; the icon comes with the answer.
+    @Test func settingTheURLAsksNothingOnThisThread() {
+        _ = freshApp()
+        let w = window(NSSize(width: 615, height: 300))
+        let lookups = Lookups()
+        let before = NSWorkspace._kindLookups
+        w.representedURL = URL(fileURLWithPath: "/")
+        #expect(NSWorkspace._kindLookups == before)
+        #expect(lookups.pending.map(\.path) == ["/"] && w._titleIcon == nil)
+        lookups.answer(0)
+        #expect(w._titleIcon != nil && NSWorkspace._kindLookups == before + 1)
+        // A URL that isn't a file has nothing to ask.
+        w.representedURL = URL(string: "https://example.org/")
+        #expect(lookups.pending.count == 1 && w._titleIcon == nil)
+    }
+
+    /// One asking is out at a time for a window; what is set meanwhile is
+    /// asked when it answers, for the latest only; the old icon stands
+    /// between (no blanking); an answer overtaken by an icon set from outside
+    /// is not used.
+    @Test func oneAskingIsOutAtATimeAndTheLatestIsWhatIsAskedNext() {
+        _ = freshApp()
+        let w = window(NSSize(width: 615, height: 300))
+        let lookups = Lookups()
+        w.representedURL = URL(fileURLWithPath: "/tmp/")
+        w.representedURL = URL(fileURLWithPath: "/usr")
+        w.representedURL = URL(fileURLWithPath: "/")
+        #expect(lookups.pending.map(\.path) == ["/tmp"], "a hung file system costs one thread, not three")
+        lookups.answer(0)
+        #expect(w._titleIcon == nil, "that answer is for a URL that has gone")
+        #expect(lookups.pending.map(\.path) == ["/tmp", "/"], "the latest is asked, not the one between")
+        lookups.answer(1)
+        let first = w._titleIcon
+        #expect(first != nil)
+        // Another file: the icon isn't blanked while it is asked.
+        w.representedURL = URL(fileURLWithPath: "/etc")
+        #expect(w._titleIcon === first && lookups.pending.count == 3)
+        lookups.answer(2)
+        #expect(w._titleIcon != nil && w._titleIcon !== first)
+        // Unset while out, and its answer coming late.
+        w.representedURL = URL(fileURLWithPath: "/usr")
+        w.representedURL = nil
+        #expect(w._titleIcon == nil)
+        lookups.answer(3)
+        #expect(w._titleIcon == nil)
+        // Set from outside since the asking.
+        w.representedURL = URL(fileURLWithPath: "/etc")
+        let mine = NSImage(size: NSSize(width: 16, height: 16))
+        w._titleIcon = mine
+        lookups.answer(4)
+        #expect(w._titleIcon === mine)
+    }
+
+    /// The page for `representedURL`: set the URL, then the button's image.
+    /// The button is there at once, though the file's icon is on its way,
+    /// and the program's picture sticks past the late answer, even when a
+    /// second URL's asking was waiting behind the first.
+    @Test func aCustomIconSetRightAfterTheURLSticks() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        let lookups = Lookups()
+        w.representedURL = URL(fileURLWithPath: "/tmp/")
+        w.representedURL = URL(fileURLWithPath: "/")
+        let button = w.standardWindowButton(.documentIconButton)
+        #expect(button != nil, "a file is represented: the button is there before its icon")
+        let mine = NSImage(size: NSSize(width: 16, height: 16))
+        button?.image = mine
+        #expect(w._titleIcon === mine)
+        lookups.answer(0)
+        #expect(lookups.pending.count == 2)
+        lookups.answer(1)
+        #expect(w._titleIcon === mine, "the answers for the files don't replace it")
+        // Hidden by the program, the frame doesn't draw it either.
+        #expect(w._frameKey.titleIcon)
+        button?.isHidden = true
+        #expect(!w._frameKey.titleIcon)
+    }
+
+    /// Apple's page for `standardWindowButton`: nil when the button is not in
+    /// the window's hierarchy, which for the picture before the title is when
+    /// there is none; its image customises the icon (the page for
+    /// `representedURL`).
+    @Test func theDocumentIconButtonIsTheTitlesPictureWhileThereIsOne() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        #expect(w.standardWindowButton(.documentIconButton) == nil, "no picture, no button")
+        w._titleIcon = NSImage(size: NSSize(width: 16, height: 16))
+        let button = w.standardWindowButton(.documentIconButton)
+        #expect(button != nil && button === w.standardWindowButton(.documentIconButton) && button?.isHidden == false)
+        // Known difference: the lights are the frame's, so they answer nil.
+        #expect(w.standardWindowButton(.closeButton) == nil && w.standardWindowButton(.zoomButton) == nil)
+        let picture = NSImage(size: NSSize(width: 16, height: 16))
+        button?.image = picture
+        #expect(w._titleIcon === picture && button?.image === picture)
+        button?.isHidden = true
+        #expect(button?.isHidden == true, "a program may hide it")
+        button?.isHidden = false
+        w._titleIcon = nil
+        #expect(button?.image == nil && button?.isHidden == true && w.standardWindowButton(.documentIconButton) == nil)
+        let borderless = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [],
+                                  backing: .buffered, defer: false)
+        borderless._titleIcon = NSImage(size: NSSize(width: 16, height: 16))
+        #expect(borderless.standardWindowButton(.documentIconButton) == nil)
+    }
+
     @Test func aWindowShowsItsFilesIconBeforeItsTitle() {
         _ = freshApp()
         let w = window(NSSize(width: 615, height: 300))
         w.title = "Applications"
         let before = FrameArt.titleLayout(w.title, width: 615)
         #expect(w._titleIcon == nil && !w._frameKey.titleIcon)
+        let lookups = Lookups()
         w.representedURL = URL(fileURLWithPath: "/")
+        lookups.answer(0)
         #expect(w._titleIcon != nil && w.representedFilename == "/")
         let key = w._frameKey
         let icon = FrameArt.titleIconRect(key, width: 615)!
@@ -373,6 +510,48 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(right.log == ["propose 1 on"] && left.log.last == "ended 0")
     }
 
+    /// No mark for an operation the source doesn't allow, though the data
+    /// source named it.
+    @Test func aDropIsMarkedOnlyForWhatTheSourceAllows() {
+        let (w, _, from, right, to) = two()
+        from.setDraggingSourceOperationMask(.copy, forLocal: true)
+        right.answer = .move
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 30), in: w)
+        send(.leftMouseDragged, at(to, 27), in: w)
+        #expect(to._drop == nil, "the source allows no move")
+        right.answer = [.move, .copy]
+        send(.leftMouseDragged, at(to, 28), in: w)
+        #expect(to._drop == _TableDrop(row: 1, operation: .on))
+        send(.leftMouseUp, at(to, 28), in: w)
+        #expect(right.log.last == "accept 1 on a")
+    }
+
+    /// Apple's page: on a row is -1 (the table) to the last, above a row 0 to
+    /// the count; others leave the proposal.
+    @Test func setDropRowTakesOnlyWhatApplesPageAllows() {
+        let (w, _, from, right, to) = two()
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 30), in: w)
+        let cases: [((Int, NSTableView.DropOperation), _TableDrop)] = [
+            ((2, .on), _TableDrop(row: 2, operation: .on)),
+            ((3, .above), _TableDrop(row: 3, operation: .above)),
+            ((-1, .on), _TableDrop(row: -1, operation: .on)),
+            ((0, .above), _TableDrop(row: 0, operation: .above)),
+            ((3, .on), _TableDrop(row: 1, operation: .on)),
+            ((4, .above), _TableDrop(row: 1, operation: .on)),
+            ((-1, .above), _TableDrop(row: 1, operation: .on)),
+            ((-5, .on), _TableDrop(row: 1, operation: .on)),
+        ]
+        for (retarget, shown) in cases {
+            right.retarget = retarget
+            send(.leftMouseDragged, at(to, 27), in: w)
+            send(.leftMouseDragged, at(to, 28), in: w)
+            #expect(to._drop == shown, "\(retarget)")
+        }
+        send(.leftMouseUp, at(to, 28), in: w)
+    }
+
     @Test func severalSelectedRowsAreDraggedTogetherAndAClickAloneKeepsOne() {
         let (w, left, from, right, to) = two()
         from.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
@@ -445,6 +624,8 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
 @MainActor private final class Tree: NSOutlineViewDataSource {
     var log: [String] = []
     var retarget: (String?, Int)?
+    var retargetRow: (Int, NSTableView.DropOperation)?
+    var answer: NSDragOperation = .copy
     let children: [String: [String]] = ["": ["folder", "file"], "folder": ["inner", "other"]]
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -468,7 +649,8 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         let line = "propose \(item as? String ?? "root") \(index)"
         if log.last != line { log.append(line) }
         if let retarget { outlineView.setDropItem(retarget.0, dropChildIndex: retarget.1) }
-        return .copy
+        if let retargetRow { outlineView.setDropRow(retargetRow.0, dropOperation: retargetRow.1) }
+        return answer
     }
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?,
                      childIndex index: Int) -> Bool {
@@ -523,5 +705,67 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(view._drop == _TableDrop(row: 3, operation: .above))
         send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
         #expect(tree.log.last == "accept folder 2")
+    }
+
+    private func dragOver(_ w: NSWindow, _ view: NSOutlineView, at y: CGFloat) {
+        send(.leftMouseDown, view.convert(NSPoint(x: 150, y: 63), to: nil), in: w)
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: 80), to: nil), in: w)
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: y), to: nil), in: w)
+    }
+
+    /// The mark is for an operation the source allows.
+    @Test func aDropIsMarkedOnlyForWhatTheSourceAllows() {
+        let (w, tree, view) = outline()
+        view.setDraggingSourceOperationMask(.move, forLocal: true)
+        tree.answer = .copy
+        dragOver(w, view, at: 9)
+        #expect(view._drop == nil, "the source allows no copy")
+        tree.answer = [.copy, .move]
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: 10), to: nil), in: w)
+        #expect(view._drop != nil)
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 10), to: nil), in: w)
+    }
+
+    /// `setDropRow` is honoured by an outline too, within what Apple's page
+    /// allows; `setDropItem` likewise.
+    @Test func anOutlineHonoursSetDropRowAndTakesOnlyItemsItHas() {
+        let (w, tree, view) = outline()
+        // Rows: folder, inner, other, file. On the second row: an item, on.
+        tree.retargetRow = (1, .on)
+        dragOver(w, view, at: 9)
+        #expect(view._drop == _TableDrop(row: 1, operation: .on) && tree.log.contains("propose folder -1"))
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        #expect(tree.log.last == "accept inner -1")
+        // Above the last row's end: after the last row, in the root.
+        tree.retargetRow = (4, .above)
+        dragOver(w, view, at: 9)
+        #expect(view._drop == _TableDrop(row: 4, operation: .above))
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        #expect(tree.log.last == "accept root 2")
+        // The whole outline.
+        tree.retargetRow = (-1, .on)
+        dragOver(w, view, at: 9)
+        #expect(view._drop == _TableDrop(row: -1, operation: .on))
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        #expect(tree.log.last == "accept root -1")
+        // Rows that aren't there, and "above" -1, leave the proposal.
+        for bad: (Int, NSTableView.DropOperation) in [(9, .on), (5, .above), (-1, .above), (-2, .on), (4, .on)] {
+            tree.retargetRow = bad
+            dragOver(w, view, at: 9)
+            #expect(view._drop == _TableDrop(row: 0, operation: .on), "\(bad)")
+            send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        }
+        // An item that isn't in the outline, or a child past the last.
+        tree.retargetRow = nil
+        for bad: (String?, Int) in [("nothing", 0), ("folder", 3), ("folder", -2), ("file", 1)] {
+            tree.retarget = bad
+            dragOver(w, view, at: 9)
+            #expect(view._drop == _TableDrop(row: 0, operation: .on), "\(bad)")
+            send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        }
+        tree.retarget = ("folder", 2)
+        dragOver(w, view, at: 9)
+        #expect(view._drop == _TableDrop(row: 3, operation: .above))
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
     }
 }

@@ -27,6 +27,10 @@ import Foundation
 @_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) import LoginWindowCore
 
+// Nothing this session starts is told which of its arguments are files an
+// open request handed it: only `lsd` says so, for what it starts itself.
+unsetenv(LaunchWire.openFilesVariable)
+
 func fail(_ msg: String, code: Int32 = 2) -> Never {
     FileHandle.standardError.write(Data("loginwindow: \(msg)\n".utf8))
     exit(code)

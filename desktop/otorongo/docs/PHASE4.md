@@ -1611,7 +1611,11 @@ away; **emptying the Trash and a move to another volume stop at a disk
 mounted inside what they act on.** A move to another volume takes the user's
 attributes, access lists and second names with it, and **where it can't,
 leaves the original too** (Proposed). The volumes are asked about off the
-main thread. The commands act on the desktop or a window, whichever was last
+main thread: a window, the desktop, a list's open folders, a folder's time
+and a path's status are read by threads (one in flight for each window and
+place, the latest waiting), so a hung disk stops only the window showing it;
+each volume's Trash is looked at by a thread of its own (the Dock's too); and
+file work runs beside other work except where both touch the same files. The commands act on the desktop or a window, whichever was last
 pressed in or given the keyboard. For that (**Proposed**),
 `otorongo_shell_v1` version 3 has `activate_app_keeping_desktop`, which
 brings an application forward and leaves the keyboard on the asker's desktop;

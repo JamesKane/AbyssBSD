@@ -6,6 +6,7 @@ import Testing
 import Glibc
 #endif
 @testable @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import OtoIPC
 
 @Responder
 final class Controller: NSObject {
@@ -20,6 +21,43 @@ final class AppDelegate: NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) { log.append("launched") }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { log.append("should"); return reply }
     func applicationWillTerminate(_ notification: Notification) { log.append("will") }
+}
+
+@MainActor
+final class LaunchDelegate: NSApplicationDelegate {
+    var log: [String] = []
+    func application(_ application: NSApplication, open urls: [URL]) { log += urls.map { "open \($0.path)" } }
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { log.append("untitled"); return false }
+    func applicationDidFinishLaunching(_ notification: Notification) { log.append("launched") }
+}
+
+@MainActor
+final class FileDelegate: NSApplicationDelegate {
+    var log: [String] = []
+    var refuses: Set<String> = []
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool {
+        log.append("file \(filename)")
+        return !refuses.contains(filename)
+    }
+}
+
+@MainActor
+final class FilesDelegate: NSApplicationDelegate {
+    var log: [[String]] = []
+    var replies: NSApplication.DelegateReply?
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        log.append(filenames)
+        if let replies { sender.reply(toOpenOrPrint: replies) }
+    }
+}
+
+@MainActor
+final class URLsDelegate: NSApplicationDelegate {
+    var log: [[URL]] = []
+    var fileCalls = 0
+    func application(_ application: NSApplication, open urls: [URL]) { log.append(urls) }
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool { fileCalls += 1; return true }
+    func application(_ sender: NSApplication, openFiles filenames: [String]) { fileCalls += 1 }
 }
 
 /// An app delegate that also has an action, as Cocoa's often do.
@@ -61,14 +99,123 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         #expect(!NSApp.isRunning)
     }
 
-    /// Only a program in a bundle takes its arguments for files, and only
+    /// Only a program in a bundle takes arguments for files; only when the
+    /// count is all its arguments but its name (`lsd` starts it with exactly
+    /// those), so a count inherited from elsewhere claims nothing; and only
     /// whole paths to what is there.
     @Test func theFilesABundleWasStartedWithAreTheOnesThere() {
         let there = CommandLine.arguments[0]
-        let arguments = ["program", "-x", "relative", "/nowhere/at/all", there]
-        #expect(NSApplication._launchFiles(arguments, isBundle: true).map(\.path) == [there])
-        #expect(NSApplication._launchFiles(arguments, isBundle: false).isEmpty)
-        #expect(NSApplication._launchFiles([there], isBundle: true).isEmpty, "its own name is no file")
+        let given = ["program", there, "/nowhere/at/all", "relative"]
+        #expect(NSApplication._launchFiles(given, isBundle: true, count: 3).map(\.path) == [there])
+        #expect(NSApplication._launchFiles(given, isBundle: false, count: 3).isEmpty)
+        #expect(NSApplication._launchFiles([there], isBundle: true, count: 1).isEmpty, "its own name is no file")
+        // A count that leaves arguments over (an option and its value, which
+        // a program started otherwise has) is not the request's.
+        let optioned = ["program", "--config", there, there]
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 1).isEmpty)
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 2).isEmpty)
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 3).map(\.path) == [there, there])
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: nil).isEmpty, "none counted, none taken")
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 0).isEmpty)
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 99).isEmpty)
+    }
+
+    /// Read once, and out of the environment before anything else is: with
+    /// the environment given, not the process's, which other tests read.
+    @Test func theCountOfFilesIsReadOnceAndTakenOutOfTheEnvironment() {
+        var environment = [LaunchWire.openFilesVariable: "3", "OTHER": "x"]
+        var order: [String] = []
+        func take() -> Int? {
+            NSApplication._takeLaunchFileCount(read: { order.append("read"); return environment[$0] },
+                                               remove: { order.append("remove"); environment[$0] = nil })
+        }
+        #expect(take() == 3 && environment == ["OTHER": "x"] && order == ["read", "remove"])
+        #expect(take() == nil)
+        environment[LaunchWire.openFilesVariable] = "many"
+        #expect(take() == nil && environment == ["OTHER": "x"])
+    }
+
+    /// Launched with files, end to end: the delegate gets exactly the files
+    /// the request named, before it is told the launch finished, and a
+    /// count that doesn't fit the arguments gives it none.
+    @Test func aLaunchWithFilesGivesTheDelegateExactlyThem() throws {
+        _ = freshApp()
+        let there = CommandLine.arguments[0]
+        let delegate = LaunchDelegate()
+        NSApp.delegate = delegate
+        NSApp.launched = false
+        NSApp._launchIsBundle = true
+        NSApp._launchArguments = ["program", there, "/nowhere/at/all"]
+        NSApp._launchFileCount = 2
+        NSApp.finishLaunching()
+        #expect(delegate.log == ["open \(there)", "launched"])
+        // Another application of the process: a count inherited from elsewhere.
+        NSApp.launched = false
+        let other = LaunchDelegate()
+        NSApp.delegate = other
+        NSApp._launchIsBundle = true
+        NSApp._launchArguments = ["program", "--config", there]
+        NSApp._launchFileCount = 1
+        NSApp.finishLaunching()
+        #expect(other.log == ["untitled", "launched"] || other.log == ["launched"])
+        NSApp._launchIsBundle = false
+        NSApp._launchArguments = CommandLine.arguments
+        NSApp._launchFileCount = nil
+    }
+
+    /// With `application(_:open:)` not implemented, the files go to
+    /// `application(_:openFiles:)`, whose default asks `application(_:openFile:)`
+    /// for each and replies; an implementation at any level wins (Apple's
+    /// pages). The answer to the requester is what was replied.
+    @Test func openedFilesGoToTheDelegatesMethodsAsApplesPagesSay() {
+        _ = freshApp()
+        let files = [URL(fileURLWithPath: "/a"), URL(fileURLWithPath: "/b")]
+        #expect(NSApp._open(files) == .refused("this application opens no files"))
+        // Only openFile: each file, and success when all were opened.
+        let one = FileDelegate()
+        NSApp.delegate = one
+        #expect(NSApp._open(files) == .ok(nil) && one.log == ["file /a", "file /b"])
+        one.log = []
+        one.refuses = ["/b"]
+        #expect(NSApp._open(files) == .refused("the application couldn\u{2019}t open them"))
+        #expect(one.log == ["file /a", "file /b"], "the rest are still tried")
+        // Not a file: nothing to open it by.
+        one.log = []
+        #expect(NSApp._open([URL(string: "https://example.org/")!]) == .refused("the application couldn\u{2019}t open them"))
+        #expect(one.log.isEmpty)
+        // openFiles of its own: told to reply, or taken to have opened them.
+        let many = FilesDelegate()
+        NSApp.delegate = many
+        many.replies = .cancel
+        #expect(NSApp._open(files) == .refused("opening them was cancelled") && many.log == [["/a", "/b"]])
+        many.replies = .success
+        #expect(NSApp._open(files) == .ok(nil))
+        many.replies = nil
+        #expect(NSApp._open(files) == .ok(nil), "no reply is taken as opened")
+        // open(urls) of its own: nothing else is called.
+        let urls = URLsDelegate()
+        NSApp.delegate = urls
+        #expect(NSApp._open(files) == .ok(nil) && urls.log == [files] && urls.fileCalls == 0)
+        #expect(NSApp._open([]) == .refused("nothing was given to open"))
+        // A reply is for one request.
+        many.replies = .failure
+        NSApp.delegate = many
+        _ = NSApp._open(files)
+        many.replies = nil
+        #expect(NSApp._open(files) == .ok(nil))
+    }
+
+    /// The wire's answer to an open request is made in the request, from what
+    /// the delegate did, so a sender that waits hears a refusal.
+    @Test func theServiceAnswersAnOpenRequestFromWhatTheDelegateSaid() {
+        _ = freshApp()
+        let export = MenuExport(app: NSApp)
+        #expect(export.applicationOpen(["/a"]) == .refused("this application opens no files"))
+        let delegate = FileDelegate()
+        NSApp.delegate = delegate
+        #expect(export.applicationOpen(["/a"]) == .ok(nil) && delegate.log == ["file /a"])
+        delegate.refuses = ["/a"]
+        #expect(export.applicationOpen(["/a"]) == .refused("the application couldn\u{2019}t open them"))
     }
 
     @Test func terminateAsksTheDelegateFirst() {

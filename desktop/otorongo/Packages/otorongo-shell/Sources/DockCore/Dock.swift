@@ -153,6 +153,8 @@ package final class Dock {
 
     /// Whether the Trash holds anything, which its tile's picture shows.
     package func lookAtTrash() {
+        // The service asks each trash by itself and tells of each as it is
+        // answered, and starts no look while one is under way.
         services.trashIsEmpty { [weak self] empty in
             guard let self, self.view.trashIsFull == empty else { return }
             self.view.trashIsFull = !empty

@@ -7,8 +7,9 @@
 // Not here: menus on segments, tool tips, styles, keyboard use and the
 // momentary accelerator's force (it tracks as momentary). An index outside
 // the segments is ignored (Apple's raises). A momentary one sends its action
-// once, at the release (Apple's sends at the press too, and at the release
-// with -1).
+// at the press, with `selectedSegment` the one pressed, and again at the
+// release, with -1 (Apple's page for `momentary`). Not here: the repeating
+// actions of a continuous one, and the accelerator's force.
 //
 // **Unverified:** the width a segment takes of itself (its label's or
 // picture's, and 12), how a pressed segment looks (as a chosen one), and a
@@ -233,6 +234,11 @@ open class NSSegmentedControl: NSControl {
         guard isEnabled, let i = usable(at: event) else { return }
         tracking = i
         pressed = i
+        // A momentary segment sends at the press too, naming itself.
+        if isMomentary {
+            latest = i
+            sendAction(action, to: target)
+        }
     }
 
     open override func mouseDragged(with event: NSEvent) {
@@ -244,13 +250,23 @@ open class NSSegmentedControl: NSControl {
         guard let i = tracking else { return }
         tracking = nil
         pressed = nil
+        if isMomentary {
+            // The final action, with none selected, wherever the pointer
+            // let go: the press sent one that has to be ended. (Unverified:
+            // what Apple's sends when the pointer left the segment first.)
+            latest = -1
+            sendAction(action, to: target)
+            return
+        }
         guard isEnabled, segments.indices.contains(i), usable(at: event) == i else { return }
         switch trackingMode {
         case .selectOne: setSelected(true, forSegment: i)
         case .selectAny: setSelected(!segments[i].isSelected, forSegment: i)
-        default: latest = i
+        default: break
         }
         sendAction(action, to: target)
-        if isMomentary { latest = -1 }
     }
+
+    /// The most recently chosen segment, as `selectedSegment` says it.
+    open var indexOfSelectedItem: Int { latest }
 }

@@ -27,6 +27,9 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     private var actions: FinderActions!
     private var watch: Timer?
     private var seen: [FilePath: Int64] = [:]
+    /// Volumes asked after, for what no window shows: nil for none yet.
+    var devices: [Device: (device: UInt64, at: Date)] = [:]
+    var askingDevices: Set<Device> = []
     private var cascade = 0
     /// The desktop was pressed in last, not a window: the file commands act
     /// on it.
@@ -58,7 +61,6 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         browser.window.setFrameOrigin(NSPoint(x: 80 + step, y: 200 - step))
         browsers.append(browser)
         desktopIsTarget = false
-        note(place)
         browser.show()
         trace("window \(system.places.title(place))")
         return browser
@@ -108,7 +110,11 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     package func browserWindowMoved(_ window: BrowserWindow) {
         trace("shows \(window.window.title)")
-        note(window.place)
+    }
+
+    /// What a window shows was read: its folder's time, from before.
+    package func browserWindowLoaded(_ window: BrowserWindow, _ loaded: Loaded) {
+        if case .folder(let path) = window.place, let time = loaded.folderTime { seen[path] = time }
     }
 
     // MARK: Asked to open
@@ -117,35 +123,61 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     /// selected. Nothing is run for being asked for from outside.
     package func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.isFileURL {
-            guard let path = FilePath(url.path), let item = system.item(at: path) else { continue }
-            if item.kind.isBrowsable {
-                reveal(.folder(path))
-            } else if let folder = path.parent {
-                reveal(.folder(folder))
-                browsers.first { $0.place == .folder(folder) }?.select(files: [path])
+            guard let path = FilePath(url.path) else { continue }
+            system.status(of: path) { [weak self] item in
+                guard let self, let item else { return }
+                if item.kind.isBrowsable {
+                    self.reveal(.folder(path))
+                } else if let folder = path.parent {
+                    self.reveal(.folder(folder))
+                    let window = self.browsers.first { $0.place == .folder(folder) }
+                    window?.whenShown { window?.select(files: [path]) }
+                }
             }
         }
     }
 
     // MARK: The desktop
 
-    /// What the desktop holds: the disks, then what is in ~/Desktop.
-    package var desktopEntries: [Entry] {
-        let disks = system.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
-        var files = Content.of(.folder(system.places.desktop), in: system, order: SortOrder(), all: false).entries
-        // The desktop's places aren't those of the Desktop folder's window.
-        let put = system.iconPlaces(of: files.compactMap { $0.item?.path }, in: system.places.desktop, on: .desktop)
-        for i in files.indices { files[i].place = files[i].item.flatMap { put[$0.path] } }
-        return disks + files
+    /// Reads of the desktop asked for, and the last to land; what waits for
+    /// it to be shown.
+    private var desktopAsked = 0, desktopLanded = 0
+    private var desktopAfterLoad: [() -> Void] = []
+    /// The desktop's folder's volume, as read.
+    var desktopDevice: UInt64?
+
+    /// Run `work` when the desktop has been read: at once if it has.
+    package func whenDesktopShown(_ work: @escaping () -> Void) {
+        if desktopAsked == desktopLanded { work() } else { desktopAfterLoad.append(work) }
     }
 
-    /// Show the desktop in `view`.
-    package func show(desktop view: DesktopView) {
+    /// Read what the desktop holds (the disks, then what is in ~/Desktop) and
+    /// show it, when it has been read.
+    package func reloadDesktop() {
+        desktopAsked += 1
+        let mine = desktopAsked
+        let request = LoadRequest(place: .folder(system.places.desktop), isDesktop: true)
+        system.load(request, key: ObjectIdentifier(self)) { [weak self] loaded in
+            guard let self, mine > self.desktopLanded else { return }
+            self.desktopLanded = mine
+            self.desktopDevice = loaded.folderDevice
+            if let time = loaded.folderTime { self.seen[self.system.places.desktop] = time }
+            self.desktop?.show(loaded.content.entries)
+            // What waits for the newest read, not one another has overtaken.
+            guard self.desktopAsked == self.desktopLanded else { return }
+            let waiting = self.desktopAfterLoad
+            self.desktopAfterLoad = []
+            for work in waiting { work() }
+        }
+    }
+
+    /// Show the desktop in `view`; `then` runs when it has been read.
+    package func show(desktop view: DesktopView, then: (() -> Void)? = nil) {
         desktop = view
         view.owner = self
         view.window?._onKeyboardArrived = { [weak self] in self?.desktopChosen() }
-        note(.folder(system.places.desktop))
-        view.show(desktopEntries)
+        reloadDesktop()
+        if let then { whenDesktopShown(then) }
     }
 
     // What the file commands act on is the desktop or a window as the person
@@ -215,9 +247,9 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     }
 
     private func reloadShown() {
+        forgetDevices()
         for browser in browsers { browser.reload() }
-        desktop?.show(desktopEntries)
-        for path in shownFolders { note(.folder(path)) }
+        if desktop != nil { reloadDesktop() }
     }
 
     package func desktopRename(_ file: FilePath, to name: String) {
@@ -272,34 +304,26 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         return folders
     }
 
-    private func time(of folder: FilePath) -> Int64 { system.item(at: folder)?.modified ?? -1 }
-
-    /// A folder about to be read: its time now, so that a change after the
-    /// reading is seen. Others' times are left, or a change not yet looked
-    /// for would be lost.
-    private func note(_ place: Place) {
-        if case .folder(let path) = place { seen[path] = time(of: path) }
-    }
-
     /// Read again what has changed since it was last looked at. (A folder's
-    /// time tells of what comes, goes and is renamed, to the second.)
+    /// time tells of what comes, goes and is renamed, to the second.) The
+    /// time is asked of the disk off the main thread, a folder at a time.
     package func checkForChanges() {
-        var changed: Set<FilePath> = []
-        for path in shownFolders where seen[path] != time(of: path) { changed.insert(path) }
-        guard !changed.isEmpty else { return }
-        reload(changed)
+        for path in shownFolders {
+            system.time(of: path) { [weak self] time in
+                guard let self, let was = self.seen[path], was != (time ?? -1) else { return }
+                self.reload([path])
+            }
+        }
     }
 
     /// Read again whatever shows one of `folders`.
     package func reload(_ folders: Set<FilePath>) {
-        for folder in folders { note(.folder(folder)) }
         for browser in browsers {
             if case .folder(let path) = browser.place, folders.contains(path) { browser.reload() }
         }
-        if folders.contains(system.places.desktop) { desktop?.show(desktopEntries) }
+        if folders.contains(system.places.desktop), desktop != nil { reloadDesktop() }
     }
 
-    /// Look at what shows every little while.
     private func lookAtTrash() {
         system.lookAtTrash { [weak self] in self?.reloadShown() }
     }

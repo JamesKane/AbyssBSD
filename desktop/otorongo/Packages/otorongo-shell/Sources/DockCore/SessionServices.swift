@@ -109,8 +109,19 @@ package final class SessionServices: DockServices {
         }, reply: reply)
     }
 
+    private nonisolated static let trashWatch = SessionServices.ownTrash.map { TrashWatch(trash: $0) }
+
+    /// Told what the Trash holds, more than once as each volume answers: a
+    /// volume that hangs leaves the others to be told of.
     package func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void) {
-        ask({ Self.ownTrash?.isEmpty ?? true }, reply: reply)
+        guard let watch = Self.trashWatch else { return reply(true) }
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let reply = reply
+        watch.look { empty in
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { reply(empty) }
+            }, forMode: .common)
+        }
     }
 
     package func quit(_ process: Int32) {

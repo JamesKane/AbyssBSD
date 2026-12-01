@@ -11,6 +11,16 @@
 open class NSImageView: NSControl {
     open var image: NSImage? { didSet { needsDisplay = true } }
     open var imageScaling: NSImageScaling = .scaleProportionallyDown { didSet { needsDisplay = true } }
+    /// Where a picture smaller than the view goes in it; centred by default.
+    /// A table gives its cell view the data source's value, which for a
+    /// picture is an image. (**Unverified:** Apple's pages for `NSImageView`
+    /// don't say.)
+    open override var objectValue: Any? {
+        get { image }
+        set { image = newValue as? NSImage }
+    }
+
+    open var imageAlignment: NSImageAlignment = .alignCenter { didSet { needsDisplay = true } }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -37,9 +47,26 @@ open class NSImageView: NSControl {
         default:
             break
         }
-        return NSRect(x: ((bounds.width - drawn.width) / 2).rounded(.down),
-                      y: ((bounds.height - drawn.height) / 2).rounded(.down),
-                      width: drawn.width, height: drawn.height)
+        // Across by the alignment's left or right; up and down by its top or
+        // bottom, which is the side of the view that is seen at the top.
+        let left: Bool, right: Bool, top: Bool, bottom: Bool
+        switch imageAlignment {
+        case .alignTopLeft: (left, right, top, bottom) = (true, false, true, false)
+        case .alignTopRight: (left, right, top, bottom) = (false, true, true, false)
+        case .alignBottomLeft: (left, right, top, bottom) = (true, false, false, true)
+        case .alignBottomRight: (left, right, top, bottom) = (false, true, false, true)
+        case .alignTop: (left, right, top, bottom) = (false, false, true, false)
+        case .alignBottom: (left, right, top, bottom) = (false, false, false, true)
+        case .alignLeft: (left, right, top, bottom) = (true, false, false, false)
+        case .alignRight: (left, right, top, bottom) = (false, true, false, false)
+        default: (left, right, top, bottom) = (false, false, false, false)
+        }
+        let spareX = bounds.width - drawn.width, spareY = bounds.height - drawn.height
+        let x = left ? 0 : right ? spareX : (spareX / 2).rounded(.down)
+        let high = isFlipped ? top : bottom
+        let low = isFlipped ? bottom : top
+        let y = high ? 0 : low ? spareY : (spareY / 2).rounded(.down)
+        return NSRect(x: x, y: y, width: drawn.width, height: drawn.height)
     }
 
     open override func draw(_ dirtyRect: NSRect) {

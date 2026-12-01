@@ -62,9 +62,9 @@ extension FinderApp {
 
     /// Do `work` off the thread, then show what changed and say what went
     /// wrong.
-    private func act(_ work: @escaping @Sendable () -> FileResult,
+    private func act(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
                      then done: (@MainActor (FileResult) -> Void)? = nil) {
-        system.perform(work) { [weak self] result in
+        system.perform(on: paths, work) { [weak self] result in
             guard let self else { return }
             self.reloadAll()
             done?(result)
@@ -82,14 +82,20 @@ extension FinderApp {
         guard let folder = targetFolder else { return }
         let onDesktop = desktopIsTarget || front == nil
         let window = front
-        act({ FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) { [weak self] result in
+        act(on: [folder], { FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) {
+            [weak self] result in
             guard let self, let made = result.made.first else { return }
+            // When it has been read again, which may be after a disk's wait.
             if onDesktop {
-                self.desktop?.select(files: [made])
-                self.desktop?.rename(made)
+                self.whenDesktopShown {
+                    self.desktop?.select(files: [made])
+                    self.desktop?.rename(made)
+                }
             } else {
-                window?.select(files: [made])
-                window?.rename(made)
+                window?.whenShown {
+                    window?.select(files: [made])
+                    window?.rename(made)
+                }
             }
         }
     }
@@ -97,7 +103,10 @@ extension FinderApp {
     package func duplicateSelection() {
         let files = selectedFiles.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
+        // What is made is in the folder: that is claimed too.
+        act(on: files + files.compactMap(\.parent)) {
+            FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) }
+        }
     }
 
     package func trashSelection() { trash(selectedFiles) }
@@ -107,20 +116,26 @@ extension FinderApp {
         // What was seen to be there already; the putting looks again.
         let files = files.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        act { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
+        act(on: files) { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
     }
 
     /// Give `file` the name typed.
     package func rename(_ file: FilePath, to name: String) {
         guard name != String(decoding: file.name, as: UTF8.self), !name.isEmpty else { return }
         // An application is shown without its ".app", and keeps it.
-        let full = system.item(at: file)?.kind == .application && !name.hasSuffix(".app") ? name + ".app" : name
+        let full = knownItem(at: file)?.kind == .application && !name.hasSuffix(".app") ? name + ".app" : name
         guard Array(full.utf8) != file.name else { return }
         let onDesktop = desktopIsTarget
         let window = front
-        act({ FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) { result in
+        act(on: [file] + (file.parent.map { [$0] } ?? []),
+            { FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) {
+            result in
             guard let renamed = result.made.first else { return }
-            if onDesktop { self.desktop?.select(files: [renamed]) } else { window?.select(files: [renamed]) }
+            if onDesktop {
+                self.whenDesktopShown { self.desktop?.select(files: [renamed]) }
+            } else {
+                window?.whenShown { window?.select(files: [renamed]) }
+            }
         }
     }
 
@@ -156,9 +171,71 @@ extension FinderApp {
         // Into a folder that is in the Trash is not how things are thrown
         // away.
         if inTrash(folder) { return nil }
-        // On one volume a drag moves; between two it copies.
-        guard let there = system.device(of: folder, following: true) else { return nil }
-        return files.allSatisfy { system.device(of: $0, following: false) == there } ? .move : .copy
+        // On one volume a drag moves; between two it copies. The volumes are
+        // known from what was read; what wasn't is asked for, and the drag is
+        // refused until it is answered: never guessed.
+        var there = knownDevice(of: folder, following: true)
+        var own = files.map { ($0, knownDevice(of: $0, following: false)) }
+        if there == nil || own.contains(where: { $0.1 == nil }) {
+            learnDevices(of: (there == nil ? [(folder, true)] : []) + own.filter { $0.1 == nil }.map { ($0.0, false) })
+            // Answered on the spot where nothing waits for a disk.
+            there = knownDevice(of: folder, following: true)
+            own = files.map { ($0, knownDevice(of: $0, following: false)) }
+        }
+        guard let there, own.allSatisfy({ $0.1 != nil }) else { return nil }
+        return own.allSatisfy { $0.1 == there } ? .move : .copy
+    }
+
+    // MARK: What is known without asking a disk
+
+    /// What is at `path`, if a window or the desktop shows it.
+    package func knownItem(at path: FilePath) -> FileItem? {
+        for browser in browsers {
+            if let item = browser.content.entries.lazy.compactMap(\.item).first(where: { $0.path == path })
+                ?? browser.cachedItem(at: path) {
+                return item
+            }
+        }
+        return desktop?.entries.lazy.compactMap(\.item).first { $0.path == path }
+    }
+
+    /// The volume of `path`, from what was read of it, or of a folder that
+    /// shows it.
+    private func knownDevice(of path: FilePath, following: Bool) -> UInt64? {
+        if let item = knownItem(at: path) { return following ? item.followedDevice : item.device }
+        if following {
+            if path == system.places.desktop, let device = desktopDevice { return device }
+            for browser in browsers where browser.place == .folder(path) {
+                if let device = browser.folderDevice { return device }
+            }
+        }
+        // Learnt, and kept only a while: a disk may be mounted on it since.
+        guard let known = devices[Device(path: path, following: following)],
+              Date().timeIntervalSince(known.at) < Self.deviceKept else { return nil }
+        return known.device
+    }
+
+    /// How long what was asked of a disk is believed: seconds.
+    static let deviceKept: TimeInterval = 10
+
+    /// Believe none of what was learnt of the volumes.
+    package func forgetDevices() { devices = [:] }
+
+    package struct Device: Hashable {
+        var path: FilePath
+        var following: Bool
+    }
+
+    private func learnDevices(of wanted: [(FilePath, Bool)]) {
+        for (path, following) in wanted {
+            let key = Device(path: path, following: following)
+            guard askingDevices.insert(key).inserted else { continue }
+            system.lookUpDevice(of: path, following: following) { [weak self] device in
+                self?.askingDevices.remove(key)
+                // An answer of none is not kept: it is asked again.
+                if let device { self?.devices[key] = (device, Date()) }
+            }
+        }
     }
 
     @discardableResult
@@ -170,14 +247,15 @@ extension FinderApp {
             trash(files)
         case .move:
             let bin = system.trash
-            act({ FileResult.each(files) { (file) throws(FileError) in
+            act(on: files + [folder], { FileResult.each(files) { (file) throws(FileError) in
                 let moved = try FileOperations.move(file, into: folder)
                 // Taken out of the Trash, it is nothing the Trash tells of.
                 bin.forget(movedFrom: file)
                 return moved
             } }, then: landed(at: place, on: surface))
         case .copy:
-            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
+            act(on: files + [folder],
+                { FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
                 then: landed(at: place, on: surface))
         }
         return true
@@ -221,9 +299,45 @@ extension FinderApp {
         return (alert.panel._backend as? OffscreenWindowBackend)?.image?.pngData()
     }
 
-    package func emptyTrash() {
+    /// Delete what is in the Trash, each volume's by itself: one that hangs
+    /// holds up only its own.
+    package func emptyTrash() { emptyTrash(items: system.trashSeen.contents) }
+
+    /// Delete these of what is in the Trash, each trash's by itself: nothing
+    /// put there since the question was answered, and one volume that hangs
+    /// holds up only its own. One notice for all that went wrong.
+    package func emptyTrash(items: [FilePath]) {
         let trash = system.trash
-        act { FileResult(made: [], problem: trash.empty().first?.description) }
+        var byFolder: [FilePath: [FilePath]] = [:]
+        for item in items { if let folder = item.parent { byFolder[folder, default: []].append(item) } }
+        let order = byFolder.keys.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        let told = Told(order.count)
+        for folder in order {
+            let these = byFolder[folder] ?? []
+            system.perform(on: [folder], {
+                FileResult(made: [], problem: trash.empty(filesFolder: folder, only: these).first?.description)
+            }) { [weak self] result in
+                guard let self else { return }
+                self.reloadAll()
+                told.problem = told.problem ?? result.problem
+                told.remaining -= 1
+                if told.remaining == 0 {
+                    if let problem = told.problem {
+                        self.trace("problem \(problem)")
+                        self.tell(problem)
+                    } else {
+                        self.trace("done")
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is left to hear of, and the first thing that went wrong.
+    private final class Told {
+        var remaining: Int
+        var problem: String?
+        init(_ remaining: Int) { self.remaining = remaining }
     }
 }
 

@@ -29,6 +29,13 @@ import Glibc
 @_spi(Otorongo)
 public enum LaunchWire {
     public static let serviceName = "com.otorongo.lsd"
+    /// What tells a program in a bundle which of its trailing arguments are
+    /// the files an open request handed it: this many, counted from the end.
+    /// `lsd` sets it for exactly that, and takes it out of the environment of
+    /// everything else it starts; the program takes it out of its own once
+    /// read, so that nothing it starts reads it again. A bundle started any
+    /// other way (a shell, say) has files by none of its arguments.
+    public static let openFilesVariable = "OTO_OPEN_FILES"
     /// How many files one request names, and how long each may be.
     public static let maxFiles = 256
     public static let maxTextBytes = 4096

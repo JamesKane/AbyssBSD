@@ -42,6 +42,7 @@ is the same with OK alone.
 | The desktop's second icon and after | 80 down to the next, then a column to the left, 100 over ([finder-desktop.md](finder-desktop.md)) | a choice |
 | Icons put somewhere | where they were let go; the rest fill the grid, passing those by | Jaguar's arrangement without "keep arranged" |
 | A full Trash in the Dock and in a drag over it | Tango's full waste basket with the Aqua pass; empty, the theme's `dock.icon.trash` | there is no reference picture of a full one |
+| A window, and the desktop, while their folder is read | Empty, the status line blank, the title already the new place's; what was shown of the last place is gone. Read off the main thread, so on a disk that hangs it stays so | a choice: nothing of the last place may be chosen under this one's name |
 | The Trash's window | a browser window titled "Trash", every volume's trash together | `trashcan` shows it empty |
 
 ## Deviations (deliberate, or not yet done)
