@@ -75,6 +75,23 @@ private func product(_ name: String) -> String {
         #expect(reply.bytes("app\(answered)") == nil)
     }
 
+    /// What `lsd` gives as an application's path can be given back to it: for
+    /// a port, that is its desktop entry. An entry it hasn't indexed, which
+    /// would name any command, is still refused.
+    @Test func anApplicationIsFoundByThePathItWasGivenAs() throws {
+        let tree = Tree()
+        tree.entry("share/applications/port.desktop", name: "Port", exec: "/bin/true")
+        tree.entry("elsewhere/other.desktop", name: "Other", exec: "/bin/true")
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))
+        let found = service.reply(to: try LaunchWire.encode(.find(.name("Port"))))
+        let path = try #require(found.string("path"))
+        #expect(path.hasSuffix(".desktop"))
+        #expect(service.reply(to: try LaunchWire.encode(.find(.path(path)))).string("identifier")
+                == found.string("identifier"))
+        let other = LaunchWire.Target.path(tree.root + "/elsewhere/other.desktop")
+        #expect(service.reply(to: try LaunchWire.encode(.find(other))).bool("ok") == false)
+    }
+
     @Test func anApplicationInstalledSinceTheLastLookIsFound() throws {
         let tree = Tree()
         var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))

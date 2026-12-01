@@ -90,7 +90,8 @@ struct _WorkspaceSystem: Sendable {
     var launch: @Sendable (LaunchWire.Target) throws -> [Int32]
     var executable: @Sendable (Int32) -> String?
     var processExists: @Sendable (Int32) -> Bool
-    var quit: @Sendable (Int32) -> Bool
+    /// Ask the process, running the program named, to quit.
+    var quit: @Sendable (Int32, String) -> Bool
     var reopen: @Sendable (Int32) -> Void
     /// This application was opened again.
     var reopenOwn: @Sendable () -> Void
@@ -125,8 +126,10 @@ struct _WorkspaceSystem: Sendable {
         launch: { target in try LaunchWire.launch(target) },
         executable: { pid in Platform.executable(of: pid) },
         processExists: { pid in Glibc.kill(pid, 0) == 0 || errno == EPERM },
-        quit: { pid in
+        quit: { pid, program in
             if let name = service(of: pid) { return (try? MenuClient.beginQuit(name)) != nil }
+            // Looked at again: listing the names may have taken a while.
+            guard Platform.executable(of: pid) == program else { return false }
             return Glibc.kill(pid, SIGTERM) == 0
         },
         reopen: { pid in
@@ -429,10 +432,10 @@ final class _WorkspaceCenter: @unchecked Sendable {
     /// identified. A process can end while its application stays listed (its
     /// child holding the connection), and its number be somebody else's. Never
     /// 0, 1 or a group.
-    func signalTarget(_ record: _ApplicationRecord) -> Int32? {
+    func signalTarget(_ record: _ApplicationRecord) -> (process: Int32, program: String)? {
         let (process, expected) = read { (record.process, record.identity.executablePath) }
         guard process > 1, let expected, system.executable(process) == expected else { return nil }
-        return process
+        return (process, expected)
     }
 
     /// This application's state where the listing doesn't have it (not yet,

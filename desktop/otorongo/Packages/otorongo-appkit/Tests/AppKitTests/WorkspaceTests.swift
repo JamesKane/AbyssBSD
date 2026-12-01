@@ -29,6 +29,10 @@ private final class FakeSystem: @unchecked Sendable {
     /// Processes now running another program than the fixture's.
     var programs: [Int32: String] = [:]
     var ownReopens = 0
+    /// Whether the test is on the application's thread; what is sent there
+    /// from elsewhere is held until the test runs it.
+    var atHome = true
+    var forHome: [@MainActor @Sendable () -> Void] = []
     /// Done while the next launch is under way.
     var duringLaunch: (() -> Void)?
 
@@ -40,8 +44,10 @@ private final class FakeSystem: @unchecked Sendable {
                 changed(first)
                 return true
             },
-            isHome: { true },
-            onHome: { body in MainActor.assumeIsolated(body) },
+            isHome: { [self] in atHome },
+            onHome: { [self] body in
+                if atHome { MainActor.assumeIsolated(body) } else { forHome.append(body) }
+            },
             inBackground: { [self] body in
                 if holdsWork { later.append(body) } else { body() }
             },
@@ -63,7 +69,7 @@ private final class FakeSystem: @unchecked Sendable {
             },
             executable: { [self] pid in gone.contains(pid) ? nil : programs[pid] ?? "/bin/program\(pid)" },
             processExists: { [self] pid in !gone.contains(pid) },
-            quit: { [self] pid in quits.append(pid); return true },
+            quit: { [self] pid, _ in quits.append(pid); return true },
             reopen: { [self] pid in reopens.append(pid) },
             reopenOwn: { [self] in ownReopens += 1 },
             ownState: { nil },
@@ -374,6 +380,23 @@ private final class Heard: @unchecked Sendable {
 
     /// A second connection of this process's (a library's own) is not a
     /// second application, and its going is not this one's end.
+    /// A first read elsewhere starts the listing on the application's
+    /// thread, once, and has only this application until it has.
+    @Test func aFirstReadOffItsThreadStartsTheListingThere() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        system.atHome = false
+        let (workspace, center) = make(system)
+        #expect(workspace.runningApplications == [center.current])
+        #expect(system.changed == nil && system.forHome.count == 1)
+        system.atHome = true
+        let waiting = system.forHome
+        system.forHome = []
+        for body in waiting { body() }
+        #expect(workspace.runningApplications.map(\.bundleIdentifier) == ["edit"] && system.forHome.isEmpty)
+    }
+
     @Test func openingWhileItIsBeingStartedWaitsForTheFirst() throws {
         let system = FakeSystem()
         system.knows(100, "edit")

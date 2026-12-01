@@ -131,19 +131,19 @@ public final class NSRunningApplication: NSObject, @unchecked Sendable {
             center.system.later { NSApplication.shared.terminate(nil) }
             return true
         }
-        guard let process = otherProcess() else { return false }
-        return center.system.quit(process)
+        guard let target = otherProcess() else { return false }
+        return center.system.quit(target.process, target.program)
     }
 
     /// End it now.
     @discardableResult
     public func forceTerminate() -> Bool {
         if record.isCurrent { return center.system.kill(getpid()) }
-        guard let process = otherProcess() else { return false }
-        return center.system.kill(process)
+        guard let target = otherProcess() else { return false }
+        return center.system.kill(target.process)
     }
 
-    private func otherProcess() -> Int32? {
+    private func otherProcess() -> (process: Int32, program: String)? {
         isTerminated ? nil : center.signalTarget(record)
     }
 

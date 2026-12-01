@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+
 # Fable review: NSWorkspace and NSRunningApplication (2026-12-01)
 
 Fable reviewed `phase4/s5-workspace` before the merge, from the code and
@@ -20,6 +22,14 @@ Apple's public pages; it built and ran nothing. Each finding and its state:
 
 Found while fixing: the object for something that had ended unlisted could
 come back to "not terminated" once its number was reused. Fixed.
+
+Also open, under finding 2: where what was started forks and a child of it is
+what comes to be listed, the object `openApplication` gave never becomes the
+listed one, and reads as terminated once the first process goes.
+
+Found before the merge and fixed: `lsd` refused the path it gives for a port
+(its desktop entry), so `NSWorkspace` couldn't open the application at a URL
+it had just handed out.
 
 ## Cocoa differences left
 

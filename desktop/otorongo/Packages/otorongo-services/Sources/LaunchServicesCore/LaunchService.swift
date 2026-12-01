@@ -77,14 +77,16 @@ package struct LaunchService: Sendable {
 
     /// A bundle named by its path needn't be in the index. For the others,
     /// the folders are read again when what is known doesn't answer: an
-    /// application just installed is found.
+    /// application just installed is found. A port's path (its desktop
+    /// entry, which `lsd` gives out) is taken only when indexed: any other
+    /// entry could name any command.
     private mutating func application(_ target: LaunchWire.Target) -> Application? {
-        if case .path(let path) = target { return Application.bundle(at: path) }
+        if case .path(let path) = target, path.hasSuffix(".app") { return Application.bundle(at: path) }
         func known() -> Application? {
             switch target {
             case .identifier(let id): index.application(identifier: id)
             case .name(let name): index.application(named: name)
-            case .path: nil
+            case .path(let path): index.applications.first { $0.path == path }
             }
         }
         if let app = known(), Self.isStillThere(app) { return app }

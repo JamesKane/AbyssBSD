@@ -1500,6 +1500,12 @@ S5.6.
   launch told, once `lsd` has answered or failed. The first read waits up to a
   second; later ones are asked off the thread. If `lsd` can't be asked, it is
   listed by its program's name and asked about again with the next listing.
+  So where `lsd`, started on demand, takes longer than that second to start,
+  the first read has no bundle identifiers until something next changes. (The
+  tests start it first.)
+- **Who sees it** (**Proposed**): every client, a sandboxed one
+  (`security_context_v1`) too, which may well not see the process table. To
+  settle with sandboxing.
 - **Values change only as the run loop turns,** and may be read from any
   thread, as Apple says. Off the application's thread, nothing is listed until
   it has first been asked for there.

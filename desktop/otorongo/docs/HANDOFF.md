@@ -55,6 +55,10 @@ S2's notes for S3: the bar's ⌘-Tab stand-in must go when the Dock binds the
 shell protocol, and a live test that starts another process has little
 headroom under 1 s in the jail.
 
+The two-program workspace test (`oneProgramOpensAnotherHearsItComeAndQuitsIt`)
+takes 0.73–0.76 s in an idle jail, near the limit; if it crosses 1 s, take
+out its second opening.
+
 **Load tests:** don't run `tools/dev bench` on the Linux box (owner,
 2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
 `TMPDIR=~/.cache/otorongo-tmp`.
