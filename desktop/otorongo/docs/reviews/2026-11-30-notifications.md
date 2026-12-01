@@ -19,7 +19,19 @@ weren't run, and nothing on FreeBSD. This is a summary with what was done.
 - Coalescing kept one notification an observer. It keeps the last of each name
   and object, the safer reading of Apple's sentence. Tested.
 
+## Before the merge
+
+- The XML cases (nesting 100, 1000 and 5000 deep; entity expansion) were then
+  run in the FreeBSD jail, Swift 6.4: each read or refused at once, in about
+  30 MB. So reading XML only is enough there too.
+- The retry now slows across connections that end, until a notification comes.
+- Neither way of connecting sets a receive timeout, so a quiet listener stays
+  connected (read in code).
+
 ## Recorded as limits
+- **A listener that starts before `notifyd` has checked in stays deaf** until
+  it next observes or posts: the retry follows only a connection that ended.
+  S4.4 should settle whether a look-up waits for the service.
 
 - **Calls that bypass the class**, with no diagnostic (run): `post` and
   `addObserver(forName:)` with an `object` typed `Any`, `Any?`, `AnyObject?`,

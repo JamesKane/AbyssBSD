@@ -85,6 +85,9 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     /// Where `notifyd` is: a new connection, or nil.
     private let connector: @Sendable () -> Int32?
     private let retries: [Double]
+    /// How many of them have been used since something last came: a
+    /// `notifyd` that takes connections and drops them is asked ever less.
+    private var retried = 0
 
     /// The thread that runs main-actor code, as the application last said:
     /// when it is made, and each time it turns its loop, since after
@@ -424,7 +427,10 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
             while var message = try? IPC.receive(on: fd) {
                 defer { message.closeFDs() }
                 guard let self else { break }
-                if message.string("op") == "note", let note = NotifyWire.note(message) { self.deliver(note) }
+                if message.string("op") == "note", let note = NotifyWire.note(message) {
+                    self.locked { self.retried = 0 }
+                    self.deliver(note)
+                }
             }
             // This thread closes what it reads; others only shut it down.
             self?.locked { if self?.connection == fd { self?.connection = -1 } }
@@ -437,7 +443,13 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     /// The connection ended. One that only listens has no next use to find
     /// another at, so look a few times, further apart.
     private func lookAgain() {
-        for wait in retries {
+        while true {
+            let next: Double? = locked {
+                guard retried < retries.count else { return nil }
+                retried += 1
+                return retries[retried - 1]
+            }
+            guard let wait = next else { return }
             Thread.sleep(forTimeInterval: wait)
             let done: Bool = locked { wanted.isEmpty || connectLocked() }
             if done { return }

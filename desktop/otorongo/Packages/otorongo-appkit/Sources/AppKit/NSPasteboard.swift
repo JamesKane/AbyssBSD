@@ -342,12 +342,15 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
 
     /// The first item's data for `type`. From another program this waits for
     /// it, up to a second while nothing comes.
-    public func data(forType type: PasteboardType) -> Data? {
+    public func data(forType type: PasteboardType) -> Data? { lookUp(type).data }
+
+    /// The data, and whether it is this program's own, as of one moment.
+    private func lookUp(_ type: PasteboardType) -> (data: Data?, ours: Bool) {
         let (foreign, items, system) = locked { (board.foreign, board.items, board.system) }
-        guard let foreign else { return items.first { $0.types.contains(type) }?.data(forType: type) }
-        guard foreign.contains(type.rawValue), let system else { return nil }
-        guard type.isURL else { return system.read(type: type.rawValue) }
-        return Self.uris(system.read(type: type.rawValue), as: type).first.map { Data($0.utf8) }
+        guard let foreign else { return (items.first { $0.types.contains(type) }?.data(forType: type), true) }
+        guard foreign.contains(type.rawValue), let system else { return (nil, false) }
+        guard type.isURL else { return (system.read(type: type.rawValue), false) }
+        return (Self.uris(system.read(type: type.rawValue), as: type).first.map { Data($0.utf8) }, false)
     }
 
     public func string(forType type: PasteboardType) -> String? {
@@ -355,8 +358,8 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     }
 
     public func propertyList(forType type: PasteboardType) -> Any? {
-        let ours = locked { board.foreign == nil }
-        return data(forType: type).map { Self.propertyList(of: $0, binary: ours) }
+        let found = lookUp(type)
+        return found.data.map { Self.propertyList(of: $0, binary: found.ours) }
     }
 
     /// The items. Another program's selection is one, or one for each URL it
