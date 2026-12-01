@@ -39,8 +39,7 @@ later if need be.
 S1–S4 are on local `main`, with the follow-up from
 `phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
 to where, is at the end of PHASE4 §12's S3 notes. S5.1–S5.3 (scrolling, the
-table and outline views) are on `main`; S5.2's scroller reference check is
-still to be made. `phase4/s6-dbus` has the D-Bus codec (S6.1) and is behind
+table and outline views) are on `main`. `phase4/s6-dbus` has the D-Bus codec (S6.1) and is behind
 `main` (merge it in first). S4.0 is measured (text copies both ways with
 `geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
 (on-demand services) are on `main`.
@@ -131,6 +130,10 @@ binary carries an old theme and fails falsely.
   pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
+- **After a merge that adds files to a package,** the first
+  `tools/dev build` may fail in a package that depends on it, saying the new
+  types aren't in scope: build again (seen on Linux, 2026-11-30; the cause
+  wasn't looked into).
 - **A failed session test hangs `swift test`** (`LoginWindowCoreTests`,
   seen 2026-11-30): it leaves `FakeWindowServer` running and the command
   doesn't return, though the test has failed (the likely reason is that the

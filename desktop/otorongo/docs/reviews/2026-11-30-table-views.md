@@ -23,7 +23,16 @@ review's. Each one fixed has a test that failed first.
 | D3 | A file browser would miss: insert, remove and move of rows and items (a reload keeps the selection by row number); a contextual menu; Home, End, the page keys and Return; the drawing hooks a subclass overrides | Open: with the Finder (S5.6) |
 | E | A column may be added twice, or to two tables; `outlineTableColumn` falls back to the first column (Apple's may be nil, from memory) | Open; unverified |
 
-No existing signature differed from Apple's pages. A delegate or data source
+In what the review read, no existing signature differed from Apple's pages
+(it read under half of `NSTableView`'s). Afterwards the declarations of
+`NSTableView`, `NSTableColumn`, `NSTableHeaderView` and `NSOutlineView` were
+compared by script with the member lists of those class pages: names,
+argument labels and written types match (`Notification.Name` for Apple's
+`NSNotification.Name`). Not compared: a property's type where it is left to
+its initial value, whether it can be set, isolation, overrides, and
+`NSTableHeaderCell`.
+
+A delegate or data source
 method that isn't declared here compiles in an application and is never
 called: among those likely to be written, `heightOfRow`,
 `selectionIndexesForProposedSelection`, `shouldEdit`, `isGroupRow`,

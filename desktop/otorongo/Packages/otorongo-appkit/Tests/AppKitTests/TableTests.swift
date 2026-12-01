@@ -245,6 +245,12 @@ private func type(_ view: NSView, _ code: Int, _ flags: NSEvent.ModifierFlags = 
         click(at, in: w)
         click(at, in: w, clickCount: 2)
         #expect(target.log == ["single 1 0", "double 1 0"])
+        // And a drag from it moves the selection.
+        let below = NSPoint(x: at.x, y: at.y - 36)
+        NSApp.sendEvent(mouse(.leftMouseDown, at, in: w))
+        NSApp.sendEvent(mouse(.leftMouseDragged, below, in: w))
+        #expect(t.selectedRow == 3)
+        NSApp.sendEvent(mouse(.leftMouseUp, below, in: w))
     }
 
     @Test func aHiddenColumnTakesItsCellViewsWithIt() {

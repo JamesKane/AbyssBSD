@@ -1346,7 +1346,7 @@ branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
   returns at once.
 
 **S5.3, built (2026-11-30)** on `phase4/s5-table`, over `phase4/s5-views`.
-Linux only: not yet run on FreeBSD.
+Built on Linux alone; run on FreeBSD before the merge (below).
 
 - `NSTableView`, `NSTableColumn`, `NSTableHeaderView`, `NSTableHeaderCell`
   and `NSOutlineView`. One row structure: a delegate's nil view means the
@@ -1376,7 +1376,13 @@ Linux only: not yet run on FreeBSD.
   before the Finder: `NSTableCellView`. A dictionary or array as an outline
   item traps.
 - **S5.1–S5.3 on FreeBSD** (2026-11-30, with `main` merged in): passed.
-  S5.2's scroller reference check is still to be made.
+- **S5.2's scroller reference checks, made before the merge:**
+  `appkit-scroller-v@filemanager-2` and `appkit-scroller-h@openfile`, live
+  `NSScrollView`s in RefCheckApp. Each bar is compared whole; all that
+  differs is in the thumb's rounded ends, as `scroller-v` and `scroller-h`
+  record, and is accepted citing them. The 28 earlier scenes pass, and
+  `oto-barshot`'s and `oto-dockshot`'s renders are pixel for pixel what they
+  were before views clipped.
 
 ### S6. Foreign menus
 
