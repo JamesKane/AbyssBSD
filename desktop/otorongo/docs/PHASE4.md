@@ -1537,12 +1537,14 @@ S5.6.
 
 **S5.6, the Finder: what finished means.** Ticked as each slice merges.
 
-- [ ] **AppKit groundwork:** `NSTableCellView`, rows dragged from tables and
+- [x] **AppKit groundwork:** `NSTableCellView`, rows dragged from tables and
   outlines, the toolbar's view switch and search field, an icon in the title
-  bar
-- [ ] **The model:** listing, sorting, history, status text and dates
-- [ ] **Browser windows:** toolbar, status bar, icon view, list view; records
+  bar ([reviews/2026-12-01-finder-appkit.md](reviews/2026-12-01-finder-appkit.md))
+- [x] **The model:** listing, sorting, history, status text and dates
+  (`FinderCore`)
+- [x] **Browser windows:** toolbar, status bar, icon view, list view; records
   for `filemanager-1`–`4` and `trashcan`
+  ([refcheck/finder-window.md](../refcheck/finder-window.md))
 - [ ] **Desktop and session:** the desktop picture and disk icon (record
   against `empty`), a `Finder.app`, started by `loginwindow`; its Dock tile
 - [ ] **Browse in Finder,** in the smoke run on both hosts: a folder opened
