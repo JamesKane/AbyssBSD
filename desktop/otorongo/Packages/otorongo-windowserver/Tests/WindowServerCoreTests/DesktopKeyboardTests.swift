@@ -41,6 +41,29 @@ extension Wlroots {
         }
     }
 
+    /// An application with menus and no window, brought forward: the desktop
+    /// gives the keyboard up, and its ⌘ keys are that application's. Its own
+    /// client asking to keep the desktop keeps it.
+    @Test(arguments: [false, true])
+    func anApplicationWithNoWindowBroughtForwardTakesTheKeys(keeping: Bool) throws {
+        let d = try Desk()
+        tc_shell_take_key_equivalents(d.shell)
+        #expect(tc_menu_set_address(d.window, "menus.app.1"))
+        d.h.spin(frames: 4)
+        let app = d.top.app
+        tc_window_destroy(d.window)
+        d.h.spin(frames: 6)
+        d.pressTheDesktop()
+        if keeping { tc_shell_activate_keeping_desktop(d.shell, app) } else { tc_shell_activate_app(d.shell, app) }
+        d.h.spin(frames: 4)
+        #expect(d.h.compositor.frontApplication == app)
+        #expect(tc_keyboard_focus_is(d.shell, d.desktop) == keeping)
+        // ⌘N.
+        d.h.key(125, true); d.h.tap(49); d.h.key(125, false)
+        d.h.spin(frames: 4)
+        #expect(tc_shell_key_equivalents(d.shell) == (keeping ? 0 : 1))
+    }
+
     @Test func aMenuClosedGivesTheKeyboardBackToTheDesktop() throws {
         let d = try Desk()
         d.pressTheDesktop()

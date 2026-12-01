@@ -53,6 +53,8 @@ is the same with OK alone.
 - ⌥ does not make a drag copy, nor ⌘ make it move: AppKit's carried drags
   don't yet take modifier keys
 - a name already taken is refused, with the panel above; there is no Replace
+- showing an alert clears every selection, so that a command given again
+  after it closes (which may now act elsewhere) takes nothing
 - a long copy shows no progress and can't be stopped
 - no Undo, Put Back, Get Info, Make Alias, Clean Up or Arrange
 - no menus on a secondary click

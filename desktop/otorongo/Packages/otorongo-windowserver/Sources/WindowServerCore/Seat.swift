@@ -1050,6 +1050,12 @@ package final class Seat {
     func bringForwardWithNoWindow(app: UInt32) {
         guard !compositor.locked else { return }
         compositor.behindShell = 0
+        // A desktop gives the keyboard up, or its keys would be taken for the
+        // application's, whose ⌘ keys go to the bar. Not the one kept.
+        if kept == nil || keyboardLayer !== kept {
+            deskBeforeMenu = nil
+            if keyboardLayer?.layer == 0 { keyboardLayer = nil }
+        }
         leaveInFront(app: app, from: focused)
     }
 

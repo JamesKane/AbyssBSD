@@ -1608,9 +1608,12 @@ system lists; else the home trash takes a copy). Emptying is the only delete.
 A move between volumes takes away only what it copied, after it is on the
 disk. A disk, and a port among the applications, can't be moved or thrown
 away. The commands act on the desktop or a window, whichever was last
-pressed in or given the keyboard. For that, the WindowServer leaves the
-keyboard on a desktop whose client brings an application forward, and gives
-it back there after a menu.
+pressed in or given the keyboard. For that (**Proposed**),
+`otorongo_shell_v1` version 3 has `activate_app_keeping_desktop`, which
+brings an application forward and leaves the keyboard on the asker's desktop;
+the Finder asks it for a press on its own. The WindowServer also gives the
+keyboard back to a desktop after a menu. Any other activation takes it, one
+of an application with no window too. An alert clears every selection.
 
 **Metadata, as built** (**Proposed**). Icon places only. Each is an extended
 attribute on the file (`otorongo.place` for windows, `otorongo.desktop`),
