@@ -22,7 +22,8 @@ private func product(_ name: String) -> String {
 @Suite struct LaunchWireTests {
     @Test func aRequestComesBackAsItWasSent() throws {
         for request: LaunchWire.Request in [.find(.name("Draw")), .launch(.identifier("a.b"), files: []),
-                                            .launch(.path("/x.app"), files: ["/a", "file:///b"])] {
+                                            .launch(.path("/x.app"), files: ["/a", "file:///b"]),
+                                            .identifyAll([1, 2, 3])] {
             #expect(try LaunchWire.decodeRequest(LaunchWire.encode(request)) == request)
         }
     }
@@ -44,6 +45,51 @@ private func product(_ name: String) -> String {
         #expect(throws: IPCError.self) { try LaunchWire.encode(.launch(.name("a"), files: many)) }
         var service = LaunchService(index: Tree().index, launcher: Launcher(home: "/"))
         #expect(service.reply(to: two).bool("ok") == false)
+    }
+
+    @Test func aRequestAboutNoProcessOrTooManyIsRefused() throws {
+        var none = Msg()
+        none.set("method", "identify-all")
+        var many = none
+        for n in 0...LaunchWire.maxProcesses { many.set("pid\(n)", UInt64(n + 1)) }
+        var zero = none
+        zero.set("pid0", UInt64(0))
+        for message in [none, many, zero] {
+            #expect(throws: IPCError.self) { try LaunchWire.decodeRequest(message) }
+        }
+        #expect(throws: IPCError.self) { try LaunchWire.encode(.identifyAll([])) }
+    }
+
+    /// A reply never outgrows a record: it stops, says how far it got, and
+    /// every part of it fits.
+    @Test func aReplyAboutManyLargeApplicationsStopsEarly() throws {
+        let long = String(repeating: "a", count: LaunchWire.maxTextBytes)
+        let pids = (1...Int32(LaunchWire.maxProcesses)).map { $0 }
+        let reply = try LaunchWire.identified(pids) { pid in
+            pid == 2 ? nil : LaunchWire.Application(identifier: long, name: long, path: long, icon: long)
+        }
+        let answered = try #require(reply.uint64("answered"))
+        #expect(answered > 1 && answered < UInt64(pids.count))
+        #expect(try reply.pack().count <= IPC.maxRecord)
+        #expect(reply.bytes("app0") != nil && reply.bytes("app1") == nil && reply.bytes("app2") != nil)
+        #expect(reply.bytes("app\(answered)") == nil)
+    }
+
+    /// What `lsd` gives as an application's path can be given back to it: for
+    /// a port, that is its desktop entry. An entry it hasn't indexed, which
+    /// would name any command, is still refused.
+    @Test func anApplicationIsFoundByThePathItWasGivenAs() throws {
+        let tree = Tree()
+        tree.entry("share/applications/port.desktop", name: "Port", exec: "/bin/true")
+        tree.entry("elsewhere/other.desktop", name: "Other", exec: "/bin/true")
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))
+        let found = service.reply(to: try LaunchWire.encode(.find(.name("Port"))))
+        let path = try #require(found.string("path"))
+        #expect(path.hasSuffix(".desktop"))
+        #expect(service.reply(to: try LaunchWire.encode(.find(.path(path)))).string("identifier")
+                == found.string("identifier"))
+        let other = LaunchWire.Target.path(tree.root + "/elsewhere/other.desktop")
+        #expect(service.reply(to: try LaunchWire.encode(.find(other))).bool("ok") == false)
     }
 
     @Test func anApplicationInstalledSinceTheLastLookIsFound() throws {
@@ -92,6 +138,27 @@ private func product(_ name: String) -> String {
         #expect(tree.read("said") == "socket=none grant=none open=[]")
         let missing = Spawn.run([command, "-b", "org.example.nothing"], environment: environment)
         #expect(missing.exitCode == 1 && missing.stderrText.contains("no such application"), "\(missing.stderrText)")
+    }
+
+    /// A real `lsd` answers for a full request, though it knows none of them.
+    @Test func lsdAnswersForAFullRequest() throws {
+        let tree = Tree()
+        let environment = ["XDG_RUNTIME_DIR": tree.root, "OTO_RUNTIME_DIR": tree.root + "/run",
+                           "OTO_APPLICATION_DIRS": tree.root + "/Applications", "HOME": tree.root,
+                           "XDG_DATA_HOME": tree.root + "/none", "XDG_DATA_DIRS": tree.root + "/none"]
+        let daemon = try Spawn.supervised([product("lsd")], environment: environment, passing: [])
+        defer { try? daemon.signal(SIGTERM) }
+        let socket = tree.root + "/run/\(LaunchWire.serviceName).sock"
+        let end = Date().addingTimeInterval(0.5)
+        while (try? IPC.connect(path: socket)) == nil, Date() < end { usleep(2000) }
+        let pids = (0..<Int32(LaunchWire.maxProcesses)).map { 0x7FFF_0000 + $0 }
+        var request = try LaunchWire.encode(.identifyAll(pids))
+        defer { request.closeFDs() }
+        let client = try IPC.connect(path: socket)
+        try IPC.send(request, on: client.raw)
+        var reply = try IPC.receive(on: client.raw)
+        reply.closeFDs()
+        #expect(reply.uint64("answered") == UInt64(LaunchWire.maxProcesses))
     }
 
     /// The names the launcher withholds are the ones the session uses.

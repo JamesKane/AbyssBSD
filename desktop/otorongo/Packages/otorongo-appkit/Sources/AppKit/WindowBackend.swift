@@ -49,6 +49,10 @@ public protocol WindowBackendProvider: AnyObject {
     /// Carry a drag. False when the system can't: AppKit then follows the
     /// pointer itself, over its own windows.
     func _startDrag(_ drag: _CarriedDrag) -> Bool
+    /// Have the running applications listed: `changed` has them all before
+    /// this returns, and again, on a later turn of the run loop, after each
+    /// change. False when the system lists none. Asked once.
+    func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool
 }
 
 extension WindowBackendProvider {
@@ -60,6 +64,7 @@ extension WindowBackendProvider {
     public func _hideOtherApplications() {}
     public func _unhideAllApplications() {}
     public func _startDrag(_ drag: _CarriedDrag) -> Bool { false }
+    public func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool { false }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 

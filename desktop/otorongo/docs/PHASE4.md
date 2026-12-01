@@ -1461,6 +1461,80 @@ what runs.
   destination hasn't answered yet, which cuts a slow one off. A window's
   delegate must declare `NSDraggingDestination` to be asked.
 
+**S5.5, the second half: how an application knows what runs** (**Proposed**,
+`phase4/s5-workspace`). The WindowServer knows which applications there are,
+foreign ones too; `lsd` knows what a process is; an ordinary application can't
+bind the shell protocol. The options:
+
+| | Option | Against it |
+|---|---|---|
+| a | `lsd` keeps the list | It would have to be a shell process: it parses files from the user's folders and starts programs, starts on demand (which a shell process can't), and answers one request at a time, with nothing to push over |
+| b | A new shell service (or the Dock) keeps it and serves it | Another privileged process, or one that also draws the Dock; a second copy of the list; each client's subscription to rebuild when it restarts |
+| **c** | **The WindowServer offers every client a cut-down listing;** `lsd` says only what each process is | Any Wayland client of the session learns which applications run (a process of the same user can already, from the process table) |
+
+**(c) is built.** `otorongo-workspace-v1` is read-only: each application's
+number, process, app id, and whether it is hidden or in front. No windows,
+titles or menu addresses, so WINDOWSERVER-AND-SHELL §4.2's rule (an ordinary
+application can't list windows) holds. It is the source of truth, pushed over
+a connection the application has, and nothing is lost when `lsd` restarts.
+
+**The subset** is what the Finder (S5.6) will call: `NSRunningApplication`;
+`NSWorkspace`'s running, front and menu bar applications, their notifications,
+`hideOtherApplications()`, `urlForApplication(withBundleIdentifier:)`,
+`openApplication(at:configuration:)` and `open(_:)` for applications.
+`icon(forFile:)`, `recycle`, `isFilePackage` and opening documents go with
+S5.6.
+
+**Built,** as above. How it behaves:
+
+- **The listing** has an application from its first window on screen, or from
+  saying where its menus are, until its last connection ends, so a splash
+  window closing isn't a quit. The shell's processes are left out (**the
+  Finder** will have to be let in, S5.6; a shell process's connection carries
+  `loginwindow`'s credentials, so its process isn't the one listed either).
+- **Bound only on first use,** and the first listing is waited for on an event
+  queue of its own, so a first read inside an event handler dispatches nothing
+  else.
+- **What each is** comes from `lsd` ("identify-all", one request for many,
+  since `lsd` answers one client at a time). An application is listed, and its
+  launch told, once `lsd` has answered or failed. The first read waits up to a
+  second; later ones are asked off the thread. If `lsd` can't be asked, it is
+  listed by its program's name and asked about again with the next listing.
+  So where `lsd`, started on demand, takes longer than that second to start,
+  the first read has no bundle identifiers until something next changes. (The
+  tests start it first.)
+- **Who sees it** (**Proposed**): every client, a sandboxed one
+  (`security_context_v1`) too, which may well not see the process table. To
+  settle with sandboxing.
+- **Values change only as the run loop turns,** and may be read from any
+  thread, as Apple says. Off the application's thread, nothing is listed until
+  it has first been asked for there.
+- **A record follows the WindowServer's number,** never the process's.
+  `terminate()` and `forceTerminate()` signal a process only while it still
+  runs the program it was identified by, and answer false otherwise (so also
+  after the program's file is replaced).
+- **Opening** a running application sends it MenuWire's `reopen`; else `lsd`
+  starts it, and the object handed back is the one later listed.
+- **Not as on a Mac:** another application can't be activated, hidden or shown
+  (**false**). The WindowServer lets the one in front hand the front on
+  (S3.0), but nothing carries that to the other, so a running application
+  opened again doesn't come forward by itself: **the Finder will need this.**
+  Also: `forceTerminate()` ends one process (the shell's Force Quit ends them
+  all); a port with no application service gets `SIGTERM` from `terminate()`;
+  `OpenConfiguration.activates` isn't acted on; will-launch is never posted;
+  no key-value observing, `icon`, `launchDate` or `executableArchitecture`;
+  documents aren't opened.
+- **Found on the way, and fixed** (both were on `main`): a title or app id
+  near 4 KB, passed to the shell, made a message over libwayland's limit and
+  ended the Dock's or the bar's connection; and cutting a long title to fit
+  its bar cost the square of its length, stopping the WindowServer for
+  seconds.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-12-01-workspace.md](reviews/2026-12-01-workspace.md)): one
+  must-fix fault, fixed (a signal could reach a stranger), with the others it
+  found but two. Open there: `SIGTERM` where a polite quit can't be asked,
+  and what Mac source would still miss.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,

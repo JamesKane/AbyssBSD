@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSWorkspace (Apple's declarations), the part the Finder needs (PHASE4
+// S5.5): what is running, being told as that changes, and opening
+// applications. The WindowServer says what runs (otorongo-workspace-v1) and
+// `lsd` what each is.
+//
+// **Not as on a Mac** (PHASE4 §12, S5.5):
+// - `open(_:)` opens applications only; documents come with the Finder.
+// - an application already running is told it was opened again and doesn't
+//   come forward by itself unless it does so on being told.
+// - `OpenConfiguration.activates` is not acted on: a new application's first
+//   window comes forward as any does.
+// - will-launch is never posted, there is no key-value observing, and an
+//   application's launch is posted once it has a window or menus.
+// - off the application's own thread, nothing is listed until it has first
+//   been asked for there.
+
+import Foundation
+@_spi(Otorongo) internal import OtoIPC
+
+#if OTO_OBJC
+@objc(NSWorkspace) @objcMembers
+#endif
+public final class NSWorkspace: NSObject {
+    public nonisolated(unsafe) static let shared = NSWorkspace(center: .shared)
+
+    private let center: _WorkspaceCenter
+
+    init(center: _WorkspaceCenter) {
+        self.center = center
+        super.init()
+    }
+
+    /// Where the workspace's notifications are posted, and only they. Asking
+    /// for it starts the listing, as an observer wants.
+    public var notificationCenter: NotificationCenter {
+        center.start()
+        return center.notifications
+    }
+
+    /// The running applications, in the order they came. The shell's own
+    /// processes aren't among them.
+    public var runningApplications: [NSRunningApplication] { center.running }
+
+    /// The application in front.
+    public var frontmostApplication: NSRunningApplication? { center.running.first(where: \.isActive) }
+    /// The one whose menus the bar shows: the one in front.
+    public var menuBarOwningApplication: NSRunningApplication? { frontmostApplication }
+
+    /// Hide every application but this one; heard only while this one is in
+    /// front. From the main thread.
+    public func hideOtherApplications() {
+        center.system.onHome { NSApplication.shared.hideOtherApplications(nil) }
+    }
+
+    // MARK: Notifications
+
+    /// Declared for Mac source; never posted.
+    public static let willLaunchApplicationNotification =
+        Notification.Name("NSWorkspaceWillLaunchApplicationNotification")
+    public static let didLaunchApplicationNotification =
+        Notification.Name("NSWorkspaceDidLaunchApplicationNotification")
+    public static let didTerminateApplicationNotification =
+        Notification.Name("NSWorkspaceDidTerminateApplicationNotification")
+    public static let didActivateApplicationNotification =
+        Notification.Name("NSWorkspaceDidActivateApplicationNotification")
+    public static let didDeactivateApplicationNotification =
+        Notification.Name("NSWorkspaceDidDeactivateApplicationNotification")
+    public static let didHideApplicationNotification =
+        Notification.Name("NSWorkspaceDidHideApplicationNotification")
+    public static let didUnhideApplicationNotification =
+        Notification.Name("NSWorkspaceDidUnhideApplicationNotification")
+    /// The key for the application a notification is about.
+    public static let applicationUserInfoKey = "NSWorkspaceApplicationKey"
+
+    // MARK: Applications
+
+    public final class OpenConfiguration: NSObject, @unchecked Sendable {
+        /// Kept, not acted on (see the header).
+        public var activates = true
+        /// Start another though one is running.
+        public var createsNewApplicationInstance = false
+    }
+
+    public func urlForApplication(withBundleIdentifier bundleIdentifier: String) -> URL? {
+        center.system.find(.identifier(bundleIdentifier)).map { URL(fileURLWithPath: $0.path) }
+    }
+
+    /// Open an application: true once there is one at `url` to open, which
+    /// is then started. False for anything else (documents aren't opened
+    /// yet).
+    @discardableResult
+    public func open(_ url: URL) -> Bool {
+        guard url.isFileURL, center.system.find(.path(url.path)) != nil else { return false }
+        openApplication(at: url, configuration: OpenConfiguration())
+        return true
+    }
+
+    /// Open the application at `applicationURL`: one already running is told
+    /// it was opened again, else it is started. The handler is called on a
+    /// thread of its own.
+    public func openApplication(at applicationURL: URL, configuration: OpenConfiguration,
+                                completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
+        center.open(path: applicationURL.isFileURL ? applicationURL.path : "",
+                    another: configuration.createsNewApplicationInstance) { result in
+            switch result {
+            case .success(let application): completionHandler?(application, nil)
+            case .failure(let error): completionHandler?(nil, error)
+            }
+        }
+    }
+
+    @discardableResult
+    public func openApplication(at applicationURL: URL,
+                                configuration: OpenConfiguration) async throws -> NSRunningApplication {
+        try await withCheckedThrowingContinuation { continuation in
+            openApplication(at: applicationURL, configuration: configuration) { application, error in
+                if let application {
+                    continuation.resume(returning: application)
+                } else {
+                    continuation.resume(throwing: error ?? _WorkspaceError("it couldn't be opened"))
+                }
+            }
+        }
+    }
+}
+
+/// Why an application couldn't be opened.
+struct _WorkspaceError: LocalizedError, Equatable {
+    var errorDescription: String?
+    init(_ why: String) { errorDescription = why }
+}

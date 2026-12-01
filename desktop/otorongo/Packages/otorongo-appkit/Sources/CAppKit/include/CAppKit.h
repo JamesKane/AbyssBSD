@@ -146,6 +146,19 @@ OTO_ENUM(unsigned long, NSApplicationTerminateReply) {
     NSTerminateLater __attribute__((swift_name("terminateLater"))) = 2,
 };
 
+/* NSApplication.ActivationOptions */
+OTO_OPTIONS(unsigned long, NSApplicationActivationOptions) {
+    NSApplicationActivateAllWindows __attribute__((swift_name("activateAllWindows"))) = 1 << 0,
+    NSApplicationActivateIgnoringOtherApps __attribute__((swift_name("activateIgnoringOtherApps"))) = 1 << 1,
+};
+
+/* NSApplication.ActivationPolicy */
+OTO_ENUM(long, NSApplicationActivationPolicy) {
+    NSApplicationActivationPolicyRegular __attribute__((swift_name("regular"))) = 0,
+    NSApplicationActivationPolicyAccessory __attribute__((swift_name("accessory"))) = 1,
+    NSApplicationActivationPolicyProhibited __attribute__((swift_name("prohibited"))) = 2,
+};
+
 /* NSWindow.OrderingMode */
 OTO_ENUM(long, NSWindowOrderingMode) {
     NSWindowAbove = 1,

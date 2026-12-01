@@ -38,6 +38,8 @@ extension NSView {
 
 extension NSApplication {
     public typealias TerminateReply = NSApplicationTerminateReply
+    public typealias ActivationOptions = NSApplicationActivationOptions
+    public typealias ActivationPolicy = NSApplicationActivationPolicy
 }
 
 extension NSEventMask {

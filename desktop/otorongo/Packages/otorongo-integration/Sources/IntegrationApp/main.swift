@@ -27,6 +27,13 @@
 // With OTO_IT_DRAG=late the first drag is begun as the button comes up, too
 // late for the system to carry it.
 //   moved                     the first `mouseMoved`, which no button held
+// With OTO_IT_WORKSPACE=<bundle> it watches NSWorkspace once it has a frame,
+// opens that application, opens it again once it is listed, then quits it:
+//   ws running <name>…        what ran at first, the one in front marked *
+//   ws opened <identifier> <pid>   what `openApplication` gave
+//   ws <what> <identifier or name> <pid>   each notification: launch,
+//                     activate, deactivate, terminate
+//   ws ended <isTerminated> <count>   after the termination, and how many run
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -216,6 +223,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @IBAction func chooseItem(_ sender: Any?) {}
 
     var popUp: NSPopUpButton?
+    private var workspace: WorkspaceReporter?
 
     /// The pop-up button's action: report what it now shows.
     @IBAction func popUpChose(_ sender: Any?) {
@@ -245,6 +253,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       let b = w._backend as? WaylandWindowBackend, let s = b.surface, s.frameCount > 0 else { return }
                 timer.invalidate()
                 report("frame \(Int(w.frame.width)) \(Int(w.frame.height))")
+                if let bundle = ProcessInfo.processInfo.environment["OTO_IT_WORKSPACE"] {
+                    self.workspace = WorkspaceReporter(bundle: bundle)
+                }
             }
         }
         RunLoop.current.add(t, forMode: .common)
@@ -357,6 +368,70 @@ final class StripView: NSView {
             }
         }
         RunLoop.current.add(t, forMode: .common)
+    }
+}
+
+/// What `OTO_IT_WORKSPACE` does (see the header).
+@MainActor
+final class WorkspaceReporter {
+    private let bundle: URL
+    private var other: NSRunningApplication?
+    private var reopened = false
+    private var tokens: [any NSObjectProtocol] = []
+
+    init(bundle: String) {
+        self.bundle = URL(fileURLWithPath: bundle)
+        let workspace = NSWorkspace.shared
+        for (name, word) in [(NSWorkspace.didLaunchApplicationNotification, "launch"),
+                             (NSWorkspace.didActivateApplicationNotification, "activate"),
+                             (NSWorkspace.didDeactivateApplicationNotification, "deactivate"),
+                             (NSWorkspace.didTerminateApplicationNotification, "terminate")] {
+            tokens.append(workspace.notificationCenter.addObserver(forName: name, object: nil, queue: nil) {
+                [weak self] note in
+                let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    guard let application else { return }
+                    self?.heard(word, application)
+                }
+            })
+        }
+        report("ws running " + workspace.runningApplications.map {
+            ($0.localizedName ?? "?") + ($0.isActive ? "*" : "")
+        }.joined(separator: " "))
+        open()
+    }
+
+    private func open() {
+        NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration()) {
+            application, error in
+            // On a thread of its own: back to the application's.
+            RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { [weak self] in self?.opened(application, error) }
+            }, forMode: .common)
+        }
+    }
+
+    private func opened(_ application: NSRunningApplication?, _ error: (any Error)?) {
+        guard let application else { return report("ws failed \(error?.localizedDescription ?? "?")") }
+        report("ws opened \(application.bundleIdentifier ?? "?") \(application.processIdentifier)")
+        if other != nil {
+            _ = other?.terminate()
+        } else {
+            other = application
+        }
+    }
+
+    private func heard(_ word: String, _ application: NSRunningApplication) {
+        report("ws \(word) \(application.bundleIdentifier ?? application.localizedName ?? "?") "
+               + "\(application.processIdentifier)")
+        // Once it is the one in front, it has launched: open it again.
+        if word == "activate", application == other, !reopened {
+            reopened = true
+            open()
+        }
+        if word == "terminate" {
+            report("ws ended \(application.isTerminated) \(NSWorkspace.shared.runningApplications.count)")
+        }
     }
 }
 

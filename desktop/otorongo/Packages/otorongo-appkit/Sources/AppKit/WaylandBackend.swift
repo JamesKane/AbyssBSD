@@ -96,6 +96,30 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     }
 
 
+    public func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool {
+        let home = ServingThread()
+        nonisolated(unsafe) let changed = changed
+        var first = true
+        // What comes before this returns: the newest of it is the first.
+        var newest: [_ListedApplication]?
+        let watching = display.watchApplications { listing in
+            let listed = listing.map {
+                _ListedApplication(app: $0.app, processID: $0.processID, appID: $0.appID,
+                                   isHidden: $0.isHidden, isActive: $0.isActive)
+            }
+            // Apple: what these say changes only when the run loop turns, and
+            // a round trip made elsewhere may be what read this.
+            if first {
+                newest = listed
+            } else {
+                home.later { MainActor.assumeIsolated { changed(listed) } }
+            }
+        }
+        first = false
+        if watching, let newest { changed(newest) }
+        return watching
+    }
+
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
     public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
     public func _requestActivation() { display.requestApplicationActivation() }

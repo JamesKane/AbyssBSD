@@ -220,6 +220,23 @@ extension MenuClient {
                   decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
     }
 
+    /// `quit`, not waiting: what was sent arrives whether or not the reply
+    /// is read.
+    public static func beginQuit(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        try begin(request("quit"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    /// `reopen`, not waiting.
+    public static func beginReopen(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        try begin(request("reopen"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
     public static func beginSubscribe(_ service: String, timeout: Double = timeoutSeconds)
         throws(MenuWireError) -> PendingReply<MenuSubscription> {
         try start(request("subscribe"), timeout: timeout,

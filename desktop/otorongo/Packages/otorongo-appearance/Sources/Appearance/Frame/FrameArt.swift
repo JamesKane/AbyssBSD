@@ -111,22 +111,32 @@ public enum FrameArt {
         let left = Button.zoom.box.maxX + titleGap, right = (rightEnd ?? w) - titleGap
         guard right > left else { return ("", w / 2) }
         let room = right - left
-        var text = title
+        var text = String(title.prefix(titleCharacters))
         var width = titleWidth(text)
         if width > room {
-            // Drop characters from the end until the rest and "…" fit.
-            var chars = Array(title)
-            repeat {
-                chars.removeLast()
-                text = String(chars).trimmingCharacters(in: .whitespaces) + "\u{2026}"
-                width = titleWidth(text)
-            } while width > room && !chars.isEmpty
+            // The most characters that fit with "…" after them, found by
+            // halving: a client's title may be thousands long, and this runs
+            // in the WindowServer, so each measurement counts.
+            let chars = Array(title.prefix(titleCharacters))
+            func cut(_ n: Int) -> String {
+                String(chars.prefix(n)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+            }
+            var fits = 0, over = chars.count + 1
+            while over - fits > 1 {
+                let middle = (fits + over) / 2
+                if titleWidth(cut(middle)) <= room { fits = middle } else { over = middle }
+            }
+            text = cut(fits)
+            width = titleWidth(text)
             if width > room { return ("", w / 2) }
         }
         let centred = w / 2
         let x = centred - width / 2 >= left ? centred : left + width / 2
         return (text, x)
     }
+
+    /// More characters than any title bar has room for.
+    static let titleCharacters = 1024
 
     /// The space Jaguar keeps between the lights and the title, and at the
     /// right end of the bar.

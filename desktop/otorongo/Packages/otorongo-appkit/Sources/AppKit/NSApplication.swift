@@ -88,12 +88,16 @@ open class NSApplication: NSResponder {
     public static let didResignActiveNotification = Notification.Name("NSApplicationDidResignActiveNotification")
 
     private static var _shared: NSApplication?
+    /// The thread the shared application was made on, for what isn't
+    /// isolated to the main actor (NSWorkspace). Set once, with `_shared`.
+    nonisolated(unsafe) static var _home: ServingThread?
 
     /// The shared application, made on first use.
     public class var shared: NSApplication {
         if let a = _shared { return a }
         let a = NSApplication()
         _shared = a
+        _home = ServingThread()
         // Where distributed notifications are delivered.
         DistributedNotificationCenter._deliverOnThisThread()
         return a
@@ -177,6 +181,7 @@ open class NSApplication: NSResponder {
     private var drainScheduled = false
     private var nextWindowNumber = 1
     private var launched = false
+    var _hasLaunched: Bool { launched }
 
     public override init() { super.init() }
 

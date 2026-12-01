@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -16,6 +17,7 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 #include "otorongo-shell-v1-client-protocol.h"
+#include "otorongo-workspace-v1-client-protocol.h"
 #include "otorongo-menu-v1-client-protocol.h"
 #include "otorongo-application-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
@@ -71,6 +73,9 @@ struct tc_client {
     struct ext_foreign_toplevel_list_v1 *toplevel_list;
     int foreign_toplevels;
     struct otorongo_shell_v1 *shell;
+    struct otorongo_workspace_v1 *workspace;
+    struct { uint32_t app; int32_t pid; uint32_t state; char app_id[512]; } running[16], building[16];
+    int running_count, building_count, workspace_listings;
     uint32_t shell_focused;
     char shell_address[80];
     struct otorongo_menu_manager_v1 *menus;
@@ -685,6 +690,47 @@ uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
 const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
 
 int tc_keyboard_enters(struct tc_client *c) { return c->keyboard_enters; }
+
+/* MARK: - otorongo_workspace_v1 */
+
+static void ws_application(void *data, struct otorongo_workspace_v1 *w, uint32_t app, int32_t pid,
+                           const char *app_id, uint32_t state) {
+    (void)w;
+    struct tc_client *c = data;
+    if (c->building_count >= 16) return;
+    int i = c->building_count++;
+    c->building[i].app = app; c->building[i].pid = pid; c->building[i].state = state;
+    snprintf(c->building[i].app_id, sizeof(c->building[i].app_id), "%s", app_id);
+}
+static void ws_done(void *data, struct otorongo_workspace_v1 *w) {
+    (void)w;
+    struct tc_client *c = data;
+    memcpy(c->running, c->building, sizeof(c->running));
+    c->running_count = c->building_count;
+    c->building_count = 0;
+    c->workspace_listings++;
+}
+static const struct otorongo_workspace_v1_listener workspace_listener = {
+    .application = ws_application,
+    .done = ws_done,
+};
+
+bool tc_workspace_bind(struct tc_client *c) {
+    if (c->workspace) return true;
+    uint32_t name = tc_global_name(c, "otorongo_workspace_v1");
+    if (!name) return false;
+    c->workspace = wl_registry_bind(c->registry, name, &otorongo_workspace_v1_interface, 1);
+    otorongo_workspace_v1_add_listener(c->workspace, &workspace_listener, c);
+    return true;
+}
+int tc_workspace_listings(struct tc_client *c) { return c->workspace_listings; }
+int tc_workspace_count(struct tc_client *c) { return c->running_count; }
+uint32_t tc_workspace_app(struct tc_client *c, int i) { return i < c->running_count ? c->running[i].app : 0; }
+int32_t tc_workspace_pid(struct tc_client *c, int i) { return i < c->running_count ? c->running[i].pid : 0; }
+uint32_t tc_workspace_state(struct tc_client *c, int i) { return i < c->running_count ? c->running[i].state : 0; }
+const char *tc_workspace_app_id(struct tc_client *c, int i) {
+    return i < c->running_count ? c->running[i].app_id : "";
+}
 
 /* MARK: - otorongo_application_v1 */
 

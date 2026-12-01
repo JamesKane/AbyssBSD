@@ -79,7 +79,7 @@ mkdir -p "$AOUT/include"
 for xml in "$ROOT"/Protocols/upstream/xdg-shell.xml "$ROOT"/Protocols/upstream/xdg-decoration-unstable-v1.xml \
            "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/appkit/*.xml \
            "$ROOT"/Protocols/otorongo-menu-v1.xml "$ROOT"/Protocols/otorongo-application-v1.xml \
-           "$ROOT"/Protocols/otorongo-shell-v1.xml \
+           "$ROOT"/Protocols/otorongo-shell-v1.xml "$ROOT"/Protocols/otorongo-workspace-v1.xml \
            "$ROOT"/Protocols/wlr/wlr-layer-shell-unstable-v1.xml; do
     [ -f "$xml" ] || continue
     name=$(basename "$xml" .xml)
