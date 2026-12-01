@@ -7,6 +7,7 @@
 // What has no folder of its own to change in is left alone: a disk, and a
 // port among the applications, whose entry is the system's.
 
+import Foundation
 @_spi(Otorongo) import AppKit
 
 /// What a drop would do with what is dragged.
@@ -197,10 +198,18 @@ extension FinderApp {
     /// Ask, then delete what is in the Trash.
     package func askToEmptyTrash() {
         guard !system.trash.isEmpty else { return }
-        ask("Are you sure you want to remove the items in the Trash permanently?",
-            detail: "You cannot undo this action.", confirm: "OK") { [weak self] in
-            self?.emptyTrash()
-        }
+        ask(Self.question, detail: Self.warning, confirm: "OK") { [weak self] in self?.emptyTrash() }
+    }
+
+    private static let question = "Are you sure you want to remove the items in the Trash permanently?"
+    private static let warning = "You cannot undo this action."
+
+    /// The question's content, drawn (oto-finderscene).
+    package static func emptyTrashQuestion() -> Data? {
+        let alert = FinderAlert(question, detail: warning, confirmed: {}) { _ in }
+        alert.show()
+        alert.panel.display()
+        return (alert.panel._backend as? OffscreenWindowBackend)?.image?.pngData()
     }
 
     package func emptyTrash() {

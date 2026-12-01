@@ -1607,8 +1607,10 @@ to it, and another volume's is its `.Trash-<uid>` (only for a volume the
 system lists; else the home trash takes a copy). Emptying is the only delete.
 A move between volumes takes away only what it copied, after it is on the
 disk. A disk, and a port among the applications, can't be moved or thrown
-away. The commands act on the desktop or a window by what the person last
-pressed or typed in.
+away. The commands act on the desktop or a window, whichever was last
+pressed in or given the keyboard. For that, the WindowServer leaves the
+keyboard on a desktop whose client brings an application forward, and gives
+it back there after a menu.
 
 **Metadata, as built** (**Proposed**). Icon places only. Each is an extended
 attribute on the file (`otorongo.place` for windows, `otorongo.desktop`),

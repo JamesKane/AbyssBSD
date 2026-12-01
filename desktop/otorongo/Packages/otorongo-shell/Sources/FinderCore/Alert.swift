@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The Finder's questions: a panel with its words and one or two buttons.
-// AppKit has no NSAlert yet, so this stands in for it. **Composed:** no
-// 10.2 reference shows these (REFERENCE-SCREENS §5).
+// The Finder's questions and notices: Jaguar's alert, as `logout` and
+// `shutdownwindow-1` show it, measured from `logout`: 417 wide, a blank
+// title bar, the icon at the left, the message in bold with its smaller line
+// under it, and the buttons at the lower right. AppKit has no NSAlert yet,
+// so this stands in for it. refcheck/finder-composed.md.
 
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import Appearance
+@_spi(Otorongo) import OtoText
 
 @Responder
 @MainActor
@@ -16,56 +20,80 @@ final class FinderAlert: NSObject {
     private let confirmed: (() -> Void)?
     private var onClose: (@MainActor (FinderAlert) -> Void)?
 
+    /// The content's width, and its height where the words fit as Jaguar's
+    /// do; each line more of them adds to it.
+    static let width: CGFloat = 417
+    private static let height: CGFloat = 128
+    /// Where the words start, and the room they have.
+    private static let textX: CGFloat = 104
+    private static let textWidth: CGFloat = 293
+    private static let icon = NSRect(x: 17, y: 14, width: 54, height: 54)
+
     /// With `confirmed` nil, a thing to be told, with OK alone.
     init(_ message: String, detail: String = "", confirm title: String = "OK",
-                 confirmed: (() -> Void)? = nil, onClose: @escaping @MainActor (FinderAlert) -> Void) {
+         confirmed: (() -> Void)? = nil, onClose: @escaping @MainActor (FinderAlert) -> Void) {
         self.message = message
         self.confirmed = confirmed
         self.onClose = onClose
-        let size = NSSize(width: 420, height: 130)
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
-                        backing: .buffered, defer: false)
+        let lines = Self.lines(message, size: 13, bold: true)
+        let under = Self.lines(detail, size: 11, bold: false)
+        // Two lines of each is Jaguar's own panel.
+        let height = Self.height + CGFloat(max(lines.count - 2, 0)) * 17 + CGFloat(max(under.count - 2, 0)) * 14
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: height),
+                        styleMask: [.titled], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
-        confirm = NSButton(frame: NSRect(x: size.width - 100, y: 14, width: 84, height: 32))
+        // The default button's visible edge 21 in from the window's.
+        self.confirm = NSButton(frame: NSRect(x: 303, y: 12, width: 99, height: 32))
         super.init()
         let content = panel.contentView!
-        func words(_ text: String, _ y: CGFloat, _ height: CGFloat, bold: Bool) {
+        let picture = NSImageView(frame: NSRect(x: Self.icon.minX, y: height - Self.icon.maxY,
+                                                width: Self.icon.width, height: Self.icon.height))
+        picture.image = NSImage(themeIcon: "dock.icon.finder", size: Self.icon.size)
+        content.addSubview(picture)
+        /// `top` is the line's baseline, from the content's top.
+        func words(_ text: String, baseline: CGFloat, size: CGFloat, bold: Bool) {
             let label = NSTextField(labelWithString: text)
-            label.font = bold ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 11)
-            label.frame = NSRect(x: 20, y: y, width: size.width - 40, height: height)
+            label.font = bold ? .boldSystemFont(ofSize: size) : .systemFont(ofSize: size)
+            label.frame = NSRect(x: Self.textX - 2, y: height - baseline - 4, width: Self.textWidth + 6,
+                                 height: size + 4)
             content.addSubview(label)
         }
-        // Two lines for a long message, broken at a space.
-        let lines = Self.broken(message, at: 56)
-        for (n, line) in lines.prefix(2).enumerated() { words(line, 96 - CGFloat(n) * 18, 18, bold: true) }
-        if !detail.isEmpty { words(detail, 58, 16, bold: false) }
-        confirm.title = title
-        confirm.bezelStyle = .rounded
-        confirm.keyEquivalent = "\r"
-        confirm.target = self
-        confirm.action = Selector("accept:")
-        content.addSubview(confirm)
+        for (n, line) in lines.enumerated() { words(line, baseline: 26 + CGFloat(n) * 17, size: 13, bold: true) }
+        let first = 64 + CGFloat(max(lines.count - 2, 0)) * 17
+        for (n, line) in under.enumerated() { words(line, baseline: first + CGFloat(n) * 14, size: 11, bold: false) }
+        let button = self.confirm
+        button.title = title
+        button.bezelStyle = .rounded
+        button.keyEquivalent = "\r"
+        button.target = self
+        button.action = Selector("accept:")
+        content.addSubview(button)
         if confirmed != nil {
-            let button = NSButton(frame: NSRect(x: size.width - 190, y: 14, width: 84, height: 32))
-            button.title = "Cancel"
-            button.bezelStyle = .rounded
-            button.keyEquivalent = "\u{1b}"
-            button.target = self
-            button.action = Selector("refuse:")
-            content.addSubview(button)
-            cancel = button
+            let no = NSButton(frame: NSRect(x: 211, y: 12, width: 90, height: 32))
+            no.title = "Cancel"
+            no.bezelStyle = .rounded
+            no.keyEquivalent = "\u{1b}"
+            no.target = self
+            no.action = Selector("refuse:")
+            content.addSubview(no)
+            cancel = no
         }
+        panel.center()
     }
 
-    static func broken(_ text: String, at width: Int) -> [String] {
+    /// `text` broken at its spaces to the words' room.
+    static func lines(_ text: String, size: CGFloat, bold: Bool) -> [String] {
         var lines: [String] = []
         var line = ""
         for word in text.split(separator: " ") {
-            if !line.isEmpty, line.count + word.count + 1 > width {
+            let longer = line.isEmpty ? String(word) : line + " " + word
+            if !line.isEmpty,
+               Shaper.shape(longer, size: size, fonts: Appearance.fonts(.interface, bold: bold)).width > textWidth {
                 lines.append(line)
-                line = ""
+                line = String(word)
+            } else {
+                line = longer
             }
-            line += (line.isEmpty ? "" : " ") + word
         }
         if !line.isEmpty { lines.append(line) }
         return lines

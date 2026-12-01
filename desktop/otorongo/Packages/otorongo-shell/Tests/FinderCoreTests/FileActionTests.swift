@@ -98,6 +98,24 @@ import Testing
         #expect(home.finder.alerts.isEmpty)
     }
 
+    /// What is shown isn't always the file's name: left alone, it renames
+    /// nothing.
+    @Test func aNameLeftAsShownRenamesNothing() {
+        let box = Folder()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [],
+                              backing: .buffered, defer: false)
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        window.contentView = host
+        var heard: [String?] = []
+        let editor = NameEditor.begin("Users", in: NSRect(x: 0, y: 0, width: 100, height: 19), of: host) {
+            heard.append($0)
+        }
+        key(editor, "\r")
+        #expect(heard == [nil])
+        window.close()
+        withExtendedLifetime(box) {}
+    }
+
     @Test func theSelectionIsDuplicatedAndThrownAway() {
         let home = Home()
         let browser = home.work(["a.txt", "b.txt"])
@@ -155,6 +173,24 @@ import Testing
         _ = home.finder.newWindow(.folder(home.at("work")))
         home.finder.makeFolder()
         #expect(home.has("work/untitled folder") && !home.has("Desktop/untitled folder"))
+    }
+
+    /// A press on the desktop, then the keyboard back to the window already
+    /// active (its title bar pressed, which only the window server sees): the
+    /// window is acted on again.
+    @Test func theKeyboardBackAtAWindowChoosesItAgain() throws {
+        let home = Home()
+        home.box.file("home/Desktop/note")
+        home.finder.reloadAll()
+        let browser = home.work(["b.txt"])
+        home.finder.desktopPressed()
+        home.desktop.select(files: [home.at("Desktop/note")])
+        let arrived = try #require(browser.window._onKeyboardArrived)
+        arrived()
+        #expect(home.finder.selectedFiles == [home.at("work/b.txt")])
+        let back = try #require(home.desktop.window?._onKeyboardArrived)
+        back()
+        #expect(home.finder.selectedFiles == [home.at("Desktop/note")])
     }
 
     /// What is shown being read again chooses nothing: the commands still act

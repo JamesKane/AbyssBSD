@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// A desktop, a layer behind the windows that takes the keyboard when pressed
+// (PHASE4 S5.6): it keeps it while its own client brings an application
+// forward, and has it back after a menu.
+
+import Testing
+import CWaylandTestClient
+@testable import WindowServerCore
+
+private let blue: UInt32 = 0xFF00_00FF, grey: UInt32 = 0xFF80_8080
+
+extension Wlroots {
+@Suite struct DesktopKeyboardTests {
+    private struct Desk {
+        let h: Harness
+        let shell: OpaquePointer, app: OpaquePointer
+        let desktop: OpaquePointer, bar: OpaquePointer, window: OpaquePointer
+        let top: Toplevel
+
+        init() throws {
+            h = try Harness(privileged: true)
+            shell = try h.connectPrivileged()
+            app = try h.connect()
+            // Behind everything, on demand.
+            desktop = try #require(tc_layer_create(shell, 0, 15, 0, 0, -1, 2, blue))
+            bar = try #require(tc_layer_create(shell, 2, 1 | 4 | 8, 0, 22, 22, 0, grey))
+            (window, top) = try h.window(app)
+            _ = h.keyboard
+            let (h, app, window) = (h, app, window)
+            #expect(h.spin { h.compositor.layers.count { $0.mapped } == 2 && tc_keyboard_focus_is(app, window) })
+        }
+
+        /// A press where there is no window.
+        func pressTheDesktop() {
+            h.move(to: 5, 200)
+            h.click()
+            let (shell, desktop) = (shell, desktop)
+            #expect(h.spin { tc_keyboard_focus_is(shell, desktop) })
+        }
+    }
+
+    @Test func aMenuClosedGivesTheKeyboardBackToTheDesktop() throws {
+        let d = try Desk()
+        d.pressTheDesktop()
+        d.h.move(to: 50, 10)
+        d.h.click()
+        let menu = try #require(tc_layer_popup_create(d.bar, 40, 22, 120, 80, grey))
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        tc_window_destroy(menu)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.desktop) })
+        // A window chosen since then is where a later menu gives it back.
+        d.h.compositor.activate(app: d.top.app)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+        d.h.move(to: 50, 10)
+        d.h.click()
+        let second = try #require(tc_layer_popup_create(d.bar, 40, 22, 120, 80, grey))
+        #expect(d.h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        tc_window_destroy(second)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+
+    @Test func itsOwnClientBringingAnApplicationForwardLeavesTheKeyboard() throws {
+        let d = try Desk()
+        #expect(tc_shell_bind(d.shell, tc_global_name(d.shell, "otorongo_shell_v1")))
+        d.pressTheDesktop()
+        tc_shell_activate_app(d.shell, d.top.app)
+        d.h.spin(frames: 4)
+        #expect(tc_keyboard_focus_is(d.shell, d.desktop))
+        #expect(d.h.seat.focused === d.top, "the window is the active one")
+        // A press on the active window, and it has the keys.
+        d.h.move(to: Double(d.top.x) + 20, Double(d.top.y) + 20)
+        d.h.click()
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+}
+}

@@ -5,6 +5,7 @@
 // part of the product: the names and dates are the references' own.
 //
 //   oto-finderscene --scene computer|applications|list|outline|trash
+//   oto-finderscene --alert OUT.png     the Empty Trash question's content
 //   oto-finderscene --desktop OUT.png   `empty`'s desktop, 1024 × 768, off
 //                                       screen (no bar, no Dock)
 
@@ -136,6 +137,16 @@ import FinderCore
 }
 
 let arguments = CommandLine.arguments
+/// The Empty Trash question's content, as a PNG, off screen.
+@MainActor func shootAlert(_ out: String) -> Int32 {
+    NSApplication.shared._backend = OffscreenBackendProvider()
+    guard let png = FinderApp.emptyTrashQuestion() else { return 1 }
+    return FileManager.default.createFile(atPath: out, contents: png) ? 0 : 1
+}
+
+if arguments.count == 3, arguments[1] == "--alert" {
+    exit(MainActor.assumeIsolated { shootAlert(arguments[2]) })
+}
 if arguments.count == 3, arguments[1] == "--desktop" {
     exit(MainActor.assumeIsolated { shootDesktop(arguments[2]) })
 }

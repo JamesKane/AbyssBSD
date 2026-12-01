@@ -89,18 +89,15 @@ func takePrivilegedConnection() -> Int32? {
         if let there = applications.first(where: { $0.processID == process }) { client.activate(app: there.app) }
     }
 
-    /// Whether the Finder was asked to come forward: not when it is.
-    @discardableResult
-    func activateFinder() -> Bool {
+    func activateFinder() {
         guard let own else {
             wanted = true
-            return true
+            return
         }
-        // Already in front, asking would take the keyboard from the desktop,
-        // just clicked, and give it to a window.
-        guard client.front?.app != own else { return false }
-        client.activate(app: own)
-        return true
+        // Asked from behind, the WindowServer leaves the keyboard with the
+        // desktop just pressed; in front already, there is nothing to ask,
+        // and asking late could take the keyboard from it.
+        if client.front?.app != own { client.activate(app: own) }
     }
 }
 

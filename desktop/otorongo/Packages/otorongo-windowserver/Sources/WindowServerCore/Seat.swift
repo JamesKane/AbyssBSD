@@ -820,6 +820,7 @@ package final class Seat {
         // Under the lock nothing behind it may take the keyboard (§2.106).
         guard !compositor.locked else { return }
         compositor.raise(t)
+        deskBeforeMenu = nil
         guard focused !== t else {
             // The active window clicked while an on-demand layer (the menu
             // bar) had the keyboard: the keyboard comes back to it.
@@ -865,8 +866,35 @@ package final class Seat {
     /// overlay), if one has it.
     package private(set) weak var keyboardLayer: LayerSurface?
 
+    /// The desktop (a background layer) that had the keyboard when a bar or
+    /// another layer above took it: a menu closed gives it back there.
+    private weak var deskBeforeMenu: LayerSurface?
+
+    private func remember(before l: LayerSurface) {
+        if l.layer == 0 {
+            deskBeforeMenu = nil
+        } else if let old = keyboardLayer, old.layer == 0 {
+            deskBeforeMenu = old
+        }
+    }
+
+    /// The desktop with the keyboard, if it is `client`'s.
+    func desktopKeyboard(of client: OpaquePointer?) -> LayerSurface? {
+        guard let l = keyboardLayer, l.layer == 0, wl_resource_get_client(l.surface.pointee.resource) == client
+        else { return nil }
+        return l
+    }
+
+    /// Give the keyboard back to `l`, which had it.
+    func keepKeyboard(on l: LayerSurface) {
+        guard !compositor.locked, l.mapped, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
+        keyboardLayer = l
+        enterKeyboard(l.surface)
+    }
+
     package func giveKeyboard(to l: LayerSurface) {
         guard !compositor.locked, keyboardLayer !== l else { return }
+        remember(before: l)
         keyboardLayer = l
         enterKeyboard(l.surface)
     }
@@ -877,6 +905,7 @@ package final class Seat {
     /// ignores the ordinary call.
     func menuOpened(on l: LayerSurface) {
         guard !compositor.locked, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
+        remember(before: l)
         keyboardLayer = l
         enterKeyboardPastGrabs(l.surface)
     }
@@ -892,7 +921,15 @@ package final class Seat {
         guard !l.wantsExclusiveKeyboard,
               keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
         keyboardLayer = nil
-        if let t = focused { enterKeyboardPastGrabs(t.surface) } else { wlr_seat_keyboard_clear_focus(seat) }
+        if let desk = deskBeforeMenu, desk.mapped {
+            deskBeforeMenu = nil
+            keyboardLayer = desk
+            enterKeyboardPastGrabs(desk.surface)
+        } else if let t = focused {
+            enterKeyboardPastGrabs(t.surface)
+        } else {
+            wlr_seat_keyboard_clear_focus(seat)
+        }
     }
 
     private func enterKeyboardPastGrabs(_ s: UnsafeMutablePointer<wlr_surface>) {

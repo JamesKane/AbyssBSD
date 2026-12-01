@@ -169,7 +169,8 @@ struct tw_shell_hooks {
     void (*bound)(void *ctx, struct wl_resource *shell);
     /* Answer `list` with tw_shell_send_application/window, then _done. */
     void (*list)(void *ctx, struct wl_resource *shell);
-    void (*activate_app)(void *ctx, uint32_t app);
+    /* `asker` is the shell client asking. */
+    void (*activate_app)(void *ctx, struct wl_client *asker, uint32_t app);
     void (*hide_app)(void *ctx, uint32_t app);
     void (*hide_others)(void *ctx, uint32_t app);
     void (*show_all)(void *ctx);

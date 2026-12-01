@@ -17,7 +17,9 @@ package final class NameEditor: NSTextField {
         let editor = NameEditor(frame: frame)
         editor.font = .systemFont(ofSize: 12)
         editor.stringValue = name
-        editor.finished = done
+        // Left as shown, there is nothing to rename: what is shown isn't
+        // always the file's name.
+        editor.finished = { typed in done(typed == name ? nil : typed) }
         host.addSubview(editor)
         _ = host.window?.makeFirstResponder(editor)
         editor.selectText(nil)

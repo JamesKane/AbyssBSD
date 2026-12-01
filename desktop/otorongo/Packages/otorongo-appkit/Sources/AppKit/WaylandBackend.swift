@@ -556,6 +556,7 @@ public final class WaylandWindowBackend: WindowBackend {
 
     fileprivate func focus(_ focused: Bool) {
         if !focused { modifiers = [] }
+        if focused { nsWindow?._onKeyboardArrived?() }
     }
 
     // MARK: The delegate WaylandClient calls

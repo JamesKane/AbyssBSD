@@ -232,7 +232,10 @@ static void shell_list(struct wl_client *client, struct wl_resource *resource) {
         struct tw_privileged *p = shell_of(resource);                                        \
         if (p && p->hooks.name) p->hooks.name(p->hooks.ctx, app);                            \
     }
-SHELL_APP_REQUEST(activate_app)
+static void shell_activate_app(struct wl_client *client, struct wl_resource *resource, uint32_t app) {
+    struct tw_privileged *p = shell_of(resource);
+    if (p && p->hooks.activate_app) p->hooks.activate_app(p->hooks.ctx, client, app);
+}
 SHELL_APP_REQUEST(hide_app)
 SHELL_APP_REQUEST(hide_others)
 SHELL_APP_REQUEST(activate_window)

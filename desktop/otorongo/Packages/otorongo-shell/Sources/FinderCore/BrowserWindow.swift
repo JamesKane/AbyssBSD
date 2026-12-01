@@ -21,7 +21,6 @@ package protocol BrowserWindowOwner: AnyObject {
     func browserWindowMoved(_ window: BrowserWindow)
     /// Its things were pressed or selected.
     func browserWindowPressed(_ window: BrowserWindow)
-    func browserWindowBecameKey(_ window: BrowserWindow)
     func browserWindowDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
         allowing allowed: NSDragOperation) -> DropAction?
     func browserWindowPlaced(_ window: BrowserWindow, _ places: [(FilePath, IconPlace)])
@@ -103,6 +102,10 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         toolbar.delegate = self
         window.toolbar = toolbar
         window.delegate = self
+        window._onKeyboardArrived = { [weak self] in
+            guard let self else { return }
+            self.owner?.browserWindowPressed(self)
+        }
         window.isReleasedWhenClosed = false
         showMode()
     }
@@ -451,10 +454,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func windowWillClose(_ notification: Notification) { owner?.browserWindowClosed(self) }
 
     /// A window that comes to the front shows what is there now.
-    package func windowDidBecomeKey(_ notification: Notification) {
-        owner?.browserWindowBecameKey(self)
-        reload()
-    }
+    package func windowDidBecomeKey(_ notification: Notification) { reload() }
 
     package func show() {
         reload()

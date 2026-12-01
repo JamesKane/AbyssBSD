@@ -146,6 +146,11 @@ open class NSWindow: NSResponder {
     private(set) var _toolbarView: _ToolbarView?
     private var pressedToolbarButton = false
     private var backend: (any WindowBackend)?
+    /// Hears the keyboard come to this window's surface. Not the same as
+    /// becoming key, which is the window being activated: an active window
+    /// loses the keyboard to a bar or a desktop and gets it back.
+    @_spi(Otorongo) public var _onKeyboardArrived: (() -> Void)?
+
     /// The provider the window was put on, if not the application's.
     private(set) var _ownProvider: (any WindowBackendProvider)?
     /// Put the window on another backend than the application's (SPI: a

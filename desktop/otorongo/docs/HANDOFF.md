@@ -25,6 +25,7 @@ benches run in the jail only. Ask before pushing.
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
 | **A Jaguar source for unverified shell screens** | The Apple menu, the Dock's menu and labels, and ⌘-Tab are composed. A screenshot or a 10.2.8 capture of each would settle them | `refcheck/system-menu.md`, `dock-menu.md`, `dock-label.md`, `command-tab.md` |
+| **Jaguar sources for the Finder** | Selected icons, a name being edited, a drop highlight, a full Trash and icons put by hand are composed, with no second source or 10.2 capture tried | `refcheck/finder-composed.md` |
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
@@ -45,11 +46,14 @@ opening, file operations and the Trash, dragging, and remembered icon places.
 What it lacks beside a Mac's is listed in
 [refcheck/finder-composed.md](../refcheck/finder-composed.md); its screens
 with no reference are composed and want a second source or a 10.2 capture.
-Left of it: the Force Quit window (the Dock's, D4); file watching (it looks
+One test (`theFoldersFileTakesAnyNameAndGoesWhenNotNeeded`) needs user
+extended attributes where the tests' temporary files are; the move across
+two file systems is tested only where `XDG_RUNTIME_DIR` is on another than
+`TMPDIR`. Left of it: the Force Quit window (the Dock's, D4); file watching (it looks
 every two seconds); spatial windows (D14); column view (D13); a hung network
 mount would stop it
 ([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md),
-Open). Its icon places and the modifier-key fix weren't reviewed.
+Open).
 
 **What follows was written before the Finder.**
 

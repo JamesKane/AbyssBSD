@@ -12,7 +12,7 @@ import Foundation
 @MainActor
 package protocol FinderShell: AnyObject {
     /// Bring the Finder to the front.
-    func activateFinder() -> Bool
+    func activateFinder()
 }
 
 @MainActor
@@ -58,7 +58,6 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         browser.window.setFrameOrigin(NSPoint(x: 80 + step, y: 200 - step))
         browsers.append(browser)
         desktopIsTarget = false
-        comingForward = false
         note(place)
         browser.show()
         trace("window \(system.places.title(place))")
@@ -144,28 +143,21 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     package func show(desktop view: DesktopView) {
         desktop = view
         view.owner = self
+        view.window?._onKeyboardArrived = { [weak self] in self?.desktopIsTarget = true }
         note(.folder(system.places.desktop))
         view.show(desktopEntries)
     }
 
-    /// A press on the desktop has the Finder coming forward, and the window
-    /// then made key is key for that, not for being chosen.
-    private var comingForward = false
-
-    package func browserWindowBecameKey(_ window: BrowserWindow) {
-        if comingForward { comingForward = false } else { desktopIsTarget = false }
-    }
+    // What the file commands act on is the desktop or a window as the person
+    // last had it: pressed in, or given the keyboard (a window by its title
+    // bar, which only the window server sees).
 
     package func desktopPressed() {
         desktopIsTarget = true
-        let asked = shell?.activateFinder() ?? false
-        comingForward = asked && !browsers.isEmpty
+        shell?.activateFinder()
     }
 
-    package func browserWindowPressed(_ window: BrowserWindow) {
-        desktopIsTarget = false
-        comingForward = false
-    }
+    package func browserWindowPressed(_ window: BrowserWindow) { desktopIsTarget = false }
 
     // MARK: Questions
 

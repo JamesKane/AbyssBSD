@@ -245,8 +245,9 @@ emptied=0
 [ -z "$(ls -A "$H/.local/share/Trash/files" 2>/dev/null)" ] && [ $thrown -eq 1 ] && emptied=1
 # A folder made on the desktop, which takes the keyboard when clicked, and
 # dragged from there into a window: a drag between the Finder's own two
-# connections. The first press brings the Finder forward.
-{ sleep 0.3; printf 'm 300 600\np\nr\n'; sleep 0.8; printf 'p\nr\n'; sleep 0.5; } | point
+# connections. One press brings the Finder forward and leaves the keyboard
+# with the desktop.
+{ sleep 0.3; printf 'm 300 600\np\nr\n'; sleep 0.8; } | point
 { sleep 0.4; echo "c 65 49"; sleep 0.8; echo "t zz.dir"; sleep 0.3; echo "k 28"; sleep 0.6; } | keys
 named=0
 [ -d "$H/Desktop/zz.dir" ] && named=1

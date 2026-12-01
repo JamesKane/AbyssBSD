@@ -224,6 +224,24 @@ private final class DropView: NSView {
         withExtendedLifetime(w) {}
     }
 
+    /// Each drag from elsewhere has a number of its own and its own files,
+    /// even one after another: a destination may keep what it read by the
+    /// number.
+    @Test func twoDragsFromElsewhereAreTwoDrags() throws {
+        _ = scene()
+        var seen: [(Int, [String])] = []
+        for name in ["one", "two"] {
+            let drag = try #require(_Drag.entered(types: ["public.file-url"], allowing: .copy) { _ in
+                Data("file:///tmp/\(name)\r\n".utf8)
+            })
+            let files = drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+            seen.append((drag.draggingSequenceNumber, files?.map(\.path) ?? []))
+            drag.systemLeft()
+        }
+        #expect(seen[0].0 != seen[1].0)
+        #expect(seen.map(\.1) == [["/tmp/one"], ["/tmp/two"]])
+    }
+
     /// And nothing is left of it for the drag after.
     @Test func anOwnDragAfterAnothersHasItsOwnData() throws {
         let (w, _) = scene()
