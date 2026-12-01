@@ -46,6 +46,35 @@ open class NSTableCellView: NSView, NSTableCellValueReceiving {
         needsDisplay = true
     }
 
+    /// How the table sizes its rows, which the cell view lays itself out by
+    /// (its own layout is its subclass's: none here). Set by the table, to its
+    /// effective style. Apple: never `.default`.
+    open var rowSizeStyle: NSTableView.RowSizeStyle = .custom
+
+    /// The pictures a drag of the row is made of: up to two (Apple's page), the
+    /// image view's picture (key `.icon`) and the text field's text (`.label`),
+    /// each where it stands in the cell view, which is the frame of the item.
+    /// A subclass may give others.
+    open var draggingImageComponents: [NSDraggingImageComponent] {
+        var parts: [NSDraggingImageComponent] = []
+        if let imageView, let image = imageView.image, !imageView._imageRect.isEmpty {
+            let part = NSDraggingImageComponent(key: .icon)
+            part.contents = image
+            part.frame = imageView._imageRect.offsetBy(dx: imageView.frame.minX, dy: imageView.frame.minY)
+            // The image view's rectangle is y down; a cell view is y up.
+            part.frame.origin.y = imageView.frame.minY + (imageView.isFlipped
+                ? imageView.bounds.height - imageView._imageRect.maxY : imageView._imageRect.minY)
+            parts.append(part)
+        }
+        if let textField, let label = textField.textCell?._labelImage(size: textField.bounds.size) {
+            let part = NSDraggingImageComponent(key: .label)
+            part.contents = label
+            part.frame = textField.frame
+            parts.append(part)
+        }
+        return parts
+    }
+
     open override var isFlipped: Bool { false }
 }
 

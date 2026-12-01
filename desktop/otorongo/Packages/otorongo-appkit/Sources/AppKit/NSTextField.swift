@@ -118,6 +118,24 @@ open class NSTextFieldCell: NSActionCell {
                   flipped: flipped, color: color, in: c)
     }
 
+    /// The text as a picture of `size`, upright and in the normal colour, for
+    /// a drag; nil when there is none or no room.
+    func _labelImage(size: NSSize) -> NSImage? {
+        let text = displayText(stringValue)
+        guard !text.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
+        let style = backgroundStyle
+        backgroundStyle = .normal
+        defer { backgroundStyle = style }
+        let image = NSImage(size: size)
+        image.lockFocus()
+        if let c = NSGraphicsContext.current?.cgContext {
+            drawText(text, in: NSRect(origin: .zero, size: size), inset: 2,
+                     font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize), flipped: false, context: c)
+        }
+        image.unlockFocus()
+        return image
+    }
+
     /// The text being edited: the selection behind it, the text, the caret.
     func drawEditing(_ e: FieldEditor, text: String, in r: NSRect, font f: NSFont, flipped: Bool, context c: CGContext) {
         let inset = _textInset

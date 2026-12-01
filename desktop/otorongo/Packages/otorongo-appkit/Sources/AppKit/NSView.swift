@@ -348,10 +348,18 @@ open class NSView: NSResponder, NSUserInterfaceItemIdentification, NSDraggingDes
     @discardableResult
     open func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent,
                                    source: any NSDraggingSource) -> NSDraggingSession {
+        _beginDraggingSession(with: items, event: event, source: source, keepingPasteboard: false)
+    }
+
+    /// As above; with `keepingPasteboard` the drag pasteboard already holds
+    /// what is dragged.
+    func _beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource,
+                               keepingPasteboard: Bool) -> NSDraggingSession {
         let base = event.locationInWindow, origin = window?.frame.origin ?? .zero
         window?._dragBegan()
         return _Drag.begin(items: items, source: source,
-                           at: NSPoint(x: origin.x + base.x, y: origin.y + base.y), from: window)
+                           at: NSPoint(x: origin.x + base.x, y: origin.y + base.y), from: window,
+                           keepingPasteboard: keepingPasteboard)
     }
 
     /// Whether a click that activates the window also reaches this view.

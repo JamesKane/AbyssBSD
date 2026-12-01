@@ -50,6 +50,9 @@ public protocol NSOutlineViewDataSource: NSTableViewDataSource {
     @MainActor func outlineView(_ outlineView: NSOutlineView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor])
     @MainActor func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
         -> (any NSPasteboardWriting)?
+    /// The older way, as `tableView(_:writeRowsWith:to:)` is the table's.
+    @MainActor func outlineView(_ outlineView: NSOutlineView, writeItems items: [Any], to pasteboard: NSPasteboard)
+        -> Bool
     @MainActor func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                                 willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any])
     @MainActor func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
@@ -62,7 +65,12 @@ public protocol NSOutlineViewDataSource: NSTableViewDataSource {
 
 @MainActor extension NSOutlineViewDataSource {
     public func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
-        -> (any NSPasteboardWriting)? { nil }
+        -> (any NSPasteboardWriting)? {
+        outlineView._defaultWriterAsked = true
+        return nil
+    }
+    public func outlineView(_ outlineView: NSOutlineView, writeItems items: [Any], to pasteboard: NSPasteboard)
+        -> Bool { false }
     public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
                             willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {}
     public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
@@ -297,6 +305,10 @@ open class NSOutlineView: NSTableView {
     /// The items being dragged: those of the rows when the drag began,
     /// however the rows have moved by the time it is told.
     private var draggedItems: [Any] = []
+
+    override func _writeRows(_ rows: IndexSet, to pasteboard: NSPasteboard) -> Bool {
+        outlineDataSource?.outlineView(self, writeItems: rows.compactMap { item(atRow: $0) }, to: pasteboard) ?? false
+    }
 
     override func _noteDragged(_ rows: IndexSet) {
         draggedItems = rows.compactMap { item(atRow: $0) }
