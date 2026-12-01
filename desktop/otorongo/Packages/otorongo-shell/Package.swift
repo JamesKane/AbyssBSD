@@ -60,6 +60,9 @@ let package = Package(
             "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // The Finder: its model (S5.6).
+        .target(name: "FinderCore"),
+        .testTarget(name: "FinderCoreTests", dependencies: ["FinderCore"]),
         // The menu extras' helpers: separate processes, so that one that
         // crashes takes only its own item (P4.0d).
         .target(name: "MenuExtras", dependencies: [
