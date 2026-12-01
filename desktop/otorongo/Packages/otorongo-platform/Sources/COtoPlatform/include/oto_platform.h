@@ -182,4 +182,12 @@ int oto_memory_seal(int fd);
 /* 1 when `fd` is memory whose bytes and size can no longer change, else 0. */
 int oto_memory_is_sealed(int fd);
 
+/* ------------------------------------------------------------- volumes */
+
+/* Where the volumes are mounted: each path with its NUL, one after another,
+ * in `buf`. Returns the bytes used (0 for none), or -1. Paths that don't fit
+ * are left out. Linux: /proc/self/mounts (getmntent undoes its escapes).
+ * FreeBSD: getmntinfo(3), without asking the file systems (MNT_NOWAIT). */
+long oto_mount_points(char *buf, size_t len);
+
 #endif /* OTO_PLATFORM_H */
