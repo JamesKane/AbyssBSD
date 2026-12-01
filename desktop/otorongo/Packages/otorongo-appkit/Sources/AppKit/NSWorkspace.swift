@@ -233,7 +233,7 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
     public func open(_ url: URL, configuration: OpenConfiguration, completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
-        if let why = Self._cannot(configuration) { return done(.failure(why)) }
+        let unlaunchable = Self._cannot(configuration)
         guard url.isFileURL else { return done(.failure(_WorkspaceError("only files are opened here"))) }
         center.system.inBackground { [center = self.center] in
             let path = url.path
@@ -267,12 +267,12 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
                 break
             }
             if path.hasSuffix(".app") || path.hasSuffix(".desktop"), center.system.find(.path(path)) != nil {
-                return center.open(path: path, another: another) { done($0.map { $0 }) }
+                return center.open(path: path, another: another, unlaunchable: unlaunchable) { done($0.map { $0 }) }
             }
             guard kind == .document, let handler = center.system.handler(path) else {
                 return done(.failure(_WorkspaceError("no application opens \(path)")))
             }
-            center.open(path: handler.path, files: [path], another: another) { done($0.map { $0 }) }
+            center.open(path: handler.path, files: [path], another: another, unlaunchable: unlaunchable) { done($0.map { $0 }) }
         }
     }
 
@@ -289,7 +289,7 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
                      completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
-        if let why = Self._cannot(configuration) { return done(.failure(why)) }
+        let unlaunchable = Self._cannot(configuration)
         guard applicationURL.isFileURL else {
             return done(.failure(_WorkspaceError("there is no application there")))
         }
@@ -303,7 +303,7 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
                 default: paths.append(url.path)
                 }
             }
-            center.open(path: applicationURL.path, files: paths, another: another) { done($0.map { $0 }) }
+            center.open(path: applicationURL.path, files: paths, another: another, unlaunchable: unlaunchable) { done($0.map { $0 }) }
         }
     }
 
@@ -315,10 +315,13 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Why a configuration can't be carried out: Apple's pages have its
-    /// `arguments` and `environment` go to the instance started, and `lsd`
-    /// starts an application with the files alone, so asking for either is
-    /// refused rather than dropped.
+    /// Why a configuration can't be carried out when an instance is started:
+    /// Apple's pages have its `arguments` and `environment` go to the new
+    /// instance, and `lsd` starts an application with the files alone, so
+    /// asking for either fails a call that would start one, rather than
+    /// dropping them. An application already running, and not asked to be
+    /// started again, is only told of the files (the pages apply them to a
+    /// new instance alone), so they are ignored there.
     static func _cannot(_ configuration: OpenConfiguration) -> _WorkspaceError? {
         configuration.arguments.isEmpty && configuration.environment.isEmpty ? nil
             : _WorkspaceError("launch arguments and environment aren\u{2019}t passed to what is started here")
@@ -361,12 +364,9 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
     /// thread of its own.
     public func openApplication(at applicationURL: URL, configuration: OpenConfiguration,
                                 completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
-        if let why = Self._cannot(configuration) {
-            completionHandler?(nil, why)
-            return
-        }
         center.open(path: applicationURL.isFileURL ? applicationURL.path : "",
-                    another: configuration.createsNewApplicationInstance) { result in
+                    another: configuration.createsNewApplicationInstance,
+                    unlaunchable: Self._cannot(configuration)) { result in
             switch result {
             case .success(let application): completionHandler?(application, nil)
             case .failure(let error): completionHandler?(nil, error)

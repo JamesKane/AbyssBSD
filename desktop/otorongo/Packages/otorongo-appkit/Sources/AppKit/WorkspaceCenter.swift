@@ -555,7 +555,8 @@ final class _WorkspaceCenter: @unchecked Sendable {
     /// `NSWorkspace.openApplication`: one running is reopened, else one is
     /// started. `done` is called on a thread of its own.
     /// `files` are for it to open.
-    func open(path: String, files: [String] = [], another: Bool, done: @escaping Opening) {
+    func open(path: String, files: [String] = [], another: Bool, unlaunchable: _WorkspaceError? = nil,
+              done: @escaping Opening) {
         start()
         // After the listing has started, which is on the application's thread.
         system.onHome { [self] in
@@ -563,7 +564,10 @@ final class _WorkspaceCenter: @unchecked Sendable {
                 guard !path.isEmpty, let wanted = system.find(.path(path)) else {
                     return done(.failure(_WorkspaceError("there is no application there")))
                 }
-                if another { return done(launch(path, wanted, files)) }
+                if another {
+                    if let why = unlaunchable { return done(.failure(why)) }
+                    return done(launch(path, wanted, files))
+                }
                 switch alreadyOpen(wanted, files, done) {
                 case .own(let application):
                     if files.isEmpty {
@@ -583,6 +587,13 @@ final class _WorkspaceCenter: @unchecked Sendable {
                     done(handOver(files, to: application, wanted, path))
                 case .underWay: break      // answered after the first
                 case .no:
+                    // Not running: it would be started, which the
+                    // configuration can't be carried out for.
+                    if let why = unlaunchable {
+                        let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
+                        for other in waiting { other.done(.failure(why)) }
+                        return done(.failure(why))
+                    }
                     let result = launch(path, wanted, files)
                     let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
                     done(result)

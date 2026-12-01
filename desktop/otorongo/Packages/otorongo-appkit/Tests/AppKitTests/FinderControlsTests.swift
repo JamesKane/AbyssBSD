@@ -319,6 +319,31 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(w._titleIcon === mine)
     }
 
+    /// The page for `representedURL`: set the URL, then the button's image.
+    /// The button is there at once, though the file's icon is on its way,
+    /// and the program's picture sticks past the late answer, even when a
+    /// second URL's asking was waiting behind the first.
+    @Test func aCustomIconSetRightAfterTheURLSticks() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        let lookups = Lookups()
+        w.representedURL = URL(fileURLWithPath: "/tmp/")
+        w.representedURL = URL(fileURLWithPath: "/")
+        let button = w.standardWindowButton(.documentIconButton)
+        #expect(button != nil, "a file is represented: the button is there before its icon")
+        let mine = NSImage(size: NSSize(width: 16, height: 16))
+        button?.image = mine
+        #expect(w._titleIcon === mine)
+        lookups.answer(0)
+        #expect(lookups.pending.count == 2)
+        lookups.answer(1)
+        #expect(w._titleIcon === mine, "the answers for the files don't replace it")
+        // Hidden by the program, the frame doesn't draw it either.
+        #expect(w._frameKey.titleIcon)
+        button?.isHidden = true
+        #expect(!w._frameKey.titleIcon)
+    }
+
     /// Apple's page for `standardWindowButton`: nil when the button is not in
     /// the window's hierarchy, which for the picture before the title is when
     /// there is none; its image customises the icon (the page for

@@ -640,18 +640,30 @@ private final class Heard: @unchecked Sendable {
         // The application is the Finder that took it, so that the `async`
         // form, whose application isn't optional, has one.
         #expect(done.application?.bundleIdentifier == "com.otorongo.finder" && done.application?.processIdentifier == 700)
-        // Arguments and environment can't go to what is started here: said, not dropped.
+        // Arguments and environment go to a new instance (the pages), which
+        // `lsd` can't give them: asking to start one says so, not dropping
+        // them. An application already running, not asked to be started
+        // again, is only told of the files, and they are ignored.
         let configured = NSWorkspace.OpenConfiguration()
         configured.arguments = ["-x"]
         done = opening { workspace.open(file, configuration: configured, completionHandler: $0) }
-        #expect(done.error != nil && system.delivered.isEmpty)
-        let withEnvironment = NSWorkspace.OpenConfiguration()
-        withEnvironment.environment = ["A": "b"]
+        #expect(done.error == nil && done.application != nil, "edit runs: told of the file")
+        let another = NSWorkspace.OpenConfiguration()
+        another.environment = ["A": "b"]
+        another.createsNewApplicationInstance = true
+        let launches = system.launches.count
         done = opening {
             workspace.openApplication(at: URL(fileURLWithPath: "/Applications/edit.app"),
-                                      configuration: withEnvironment, completionHandler: $0)
+                                      configuration: another, completionHandler: $0)
         }
-        #expect(done.error != nil)
+        #expect(done.error != nil && system.launches.count == launches)
+        // Not running, so it would be started: refused too.
+        system.knows(400, "idle")
+        done = opening {
+            workspace.openApplication(at: URL(fileURLWithPath: "/Applications/idle.app"),
+                                      configuration: configured, completionHandler: $0)
+        }
+        #expect(done.error != nil && system.launches.count == launches)
         system.finderAnswer = .failed("busy")
         done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
         #expect(done.error?.localizedDescription.contains("busy") == true)
