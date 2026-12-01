@@ -1396,7 +1396,14 @@ Built on Linux alone; run on FreeBSD before the merge (below).
 - **Proposed:** that a toolbar coming or going leaves the content's size and
   moves the frame's foot, and that a zoomed window's content gives the room;
   items asked for when the toolbar is on a window or its items are read;
-  validation as events end (not after drags, moves, scrolls or key presses).
+  validation as presses, releases, key releases and modifier changes end, and
+  as the window's key and main state or first responder change.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-toolbar.md](reviews/2026-11-30-toolbar.md)): three
+  must-fix faults, fixed (an item for the responder chain came up disabled
+  and lost its first click; one just refused still fired; the print item's
+  action), with several smaller. Open there: `NSUserInterfaceValidations`
+  among others.
 - **Looks,** from `menu-1` and `mail-1` (the header of `NSToolbarView.swift`
   has the figures). `appkit-toolbar@menu-1` passes
   ([refcheck/toolbar-appkit.md](../refcheck/toolbar-appkit.md)); the 30
@@ -1408,7 +1415,8 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   reached.
 - **Not there:** toolbars of one identifier sharing items,
   `NSToolbarItemGroup`, a validation when only the model changes (it comes at
-  the next event), and what macOS added late (`possibleLabels`, `isHidden`,
+  the next press, or by `NSApp.setWindowsNeedUpdate(true)`), and what macOS
+  added late (`possibleLabels`, `isHidden`,
   `style`, `badge`, `backgroundTintColor`).
 
 ### S6. Foreign menus

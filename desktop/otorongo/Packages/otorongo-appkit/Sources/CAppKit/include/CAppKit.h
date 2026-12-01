@@ -118,6 +118,8 @@ OTO_OPTIONS(unsigned long, NSWindowStyleMask) {
     NSWindowStyleMaskDocModalWindow = 1 << 6,
     NSWindowStyleMaskNonactivatingPanel = 1 << 7,
     NSWindowStyleMaskTexturedBackground = 1 << 8,
+    /* No effect, as Apple's page says; the value is unverified. */
+    NSWindowStyleMaskUnifiedTitleAndToolbar = 1 << 12,
 };
 
 /* NSWindow.BackingStoreType */

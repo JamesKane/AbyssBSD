@@ -42,7 +42,8 @@ extension NSToolbarItem {
     }
 
     /// Which items stay when there isn't room.
-    public struct VisibilityPriority: RawRepresentable, Hashable, Sendable {
+    public struct VisibilityPriority: RawRepresentable, Hashable, Comparable, Sendable {
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
         public var rawValue: Int
         public init(_ rawValue: Int) { self.rawValue = rawValue }
         public init(rawValue: Int) { self.rawValue = rawValue }
@@ -107,7 +108,8 @@ open class NSToolbar: NSObject {
     /// Set after the items were asked for, it is asked for them again.
     open weak var delegate: (any NSToolbarDelegate)? {
         didSet {
-            guard delegate !== oldValue else { return }
+            // With none, the items there are stay.
+            guard delegate !== oldValue, delegate != nil else { return }
             if loaded {
                 for item in _items { item.toolbar = nil }
                 _items = []
@@ -174,7 +176,9 @@ open class NSToolbar: NSObject {
     }
 
     private func insert(_ identifier: NSToolbarItem.Identifier, at index: Int) {
-        guard let item = make(identifier) else { return }
+        // Apple's delegate is to give a new item each time; one that is here
+        // already isn't put in again.
+        guard let item = make(identifier), !_items.contains(where: { $0 === item }) else { return }
         post(Self.willAddItemNotification, item) { delegate?.toolbarWillAddItem($0) }
         item.toolbar = self
         _items.insert(item, at: min(max(index, 0), _items.count))
@@ -202,7 +206,7 @@ open class NSToolbar: NSObject {
     }
 
     open func removeItem(identifier: NSToolbarItem.Identifier) {
-        if let index = items.firstIndex(where: { $0.itemIdentifier == identifier }) { removeItem(at: index) }
+        while let index = items.firstIndex(where: { $0.itemIdentifier == identifier }) { removeItem(at: index) }
     }
 
     /// An item, or the toolbar's looks, changed.
@@ -247,20 +251,52 @@ open class NSToolbarItem: NSObject {
     open var toolTip: String?
     open var image: NSImage? { didSet { if image !== oldValue { toolbar?._itemRedraw() } } }
     /// A view of the item's own, in place of the image: a search field, say.
-    open var view: NSView? { didSet { if view !== oldValue { toolbar?._changed() } } }
-    open weak var target: AnyObject?
-    open var action: Selector?
+    /// A control here is given the item's target, action and enablement as
+    /// they are set.
+    open var view: NSView? {
+        didSet {
+            guard view !== oldValue else { return }
+            if let control = view as? NSControl {
+                if let target { control.target = target }
+                if let action { control.action = action }
+            }
+            sizeView()
+            toolbar?._changed()
+        }
+    }
+    open weak var target: AnyObject? { didSet { (view as? NSControl)?.target = target } }
+    open var action: Selector? { didSet { (view as? NSControl)?.action = action } }
     open var tag = 0
-    open var isEnabled = true { didSet { if isEnabled != oldValue { toolbar?._itemRedraw() } } }
+    open var isEnabled = true {
+        didSet {
+            (view as? NSControl)?.isEnabled = isEnabled
+            if isEnabled != oldValue { toolbar?._itemRedraw() }
+        }
+    }
     open var autovalidates = true
     open var isBordered = false
     open var isNavigational = false
     open var visibilityPriority = VisibilityPriority.standard
     open var menuFormRepresentation: NSMenuItem?
-    /// For a view item: the least and most its view is given. Only the least
-    /// width widens the item here.
-    open var minSize = NSSize.zero { didSet { if minSize != oldValue { toolbar?._changed() } } }
-    open var maxSize = NSSize.zero
+    /// For a view item: the least and most its view is given.
+    open var minSize = NSSize.zero {
+        didSet { if minSize != oldValue { sizeView(); toolbar?._changed() } }
+    }
+    open var maxSize = NSSize.zero {
+        didSet { if maxSize != oldValue { sizeView(); toolbar?._changed() } }
+    }
+    open var allowsDuplicatesInToolbar: Bool { false }
+
+    /// Bring the view within the sizes given; a zero `maxSize` sets no limit.
+    private func sizeView() {
+        guard let view else { return }
+        var size = view.frame.size
+        if maxSize.width > 0 { size.width = min(size.width, maxSize.width) }
+        if maxSize.height > 0 { size.height = min(size.height, maxSize.height) }
+        size.width = max(size.width, minSize.width)
+        size.height = max(size.height, minSize.height)
+        if size != view.frame.size { view.setFrameSize(size) }
+    }
 
     open var isVisible: Bool { toolbar?.visibleItems?.contains { $0 === self } ?? false }
 
@@ -288,7 +324,7 @@ open class NSToolbarItem: NSObject {
         let label: String, action: String
         switch identifier {
         case .space, .flexibleSpace, .separator: return item
-        case .print: (label, action) = ("Print", "print:")
+        case .print: (label, action) = ("Print", "printDocument:")
         case .showColors: (label, action) = ("Colors", "orderFrontColorPanel:")
         case .showFonts: (label, action) = ("Fonts", "orderFrontFontPanel:")
         case .customizeToolbar: (label, action) = ("Customize", "runToolbarCustomizationPalette:")

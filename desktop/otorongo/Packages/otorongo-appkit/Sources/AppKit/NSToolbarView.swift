@@ -229,7 +229,8 @@ final class _ToolbarItemView: NSView {
     override func mouseDragged(with event: NSEvent) { pressed = isPressable && inside(event) }
 
     override func mouseUp(with event: NSEvent) {
-        let sends = pressed && inside(event)
+        // Validated again since the press began: it may be refused now.
+        let sends = pressed && isPressable && inside(event)
         pressed = false
         guard sends, let toolbar = item.toolbar else { return }
         if toolbar._isSelectable(item.itemIdentifier) { toolbar.selectedItemIdentifier = item.itemIdentifier }

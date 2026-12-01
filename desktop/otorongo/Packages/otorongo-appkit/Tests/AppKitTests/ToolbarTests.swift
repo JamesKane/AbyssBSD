@@ -23,6 +23,10 @@ private class Actor: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSWin
     var refused: Set<String> = []
     var selectable: [NSToolbarItem.Identifier] = []
     var onValidate: ((NSToolbarItem) -> Void)?
+    var onAdd: (() -> Void)?
+    var withoutTargets = false
+    /// Give the same item again.
+    var recycles = false
     lazy var field = NSTextField(frame: NSRect(x: 0, y: 0, width: 130, height: 20))
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { defaults }
@@ -31,18 +35,20 @@ private class Actor: NSObject, NSToolbarDelegate, NSToolbarItemValidation, NSWin
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         asked.append(identifier.rawValue)
         guard identifier != .missing else { return nil }
+        if recycles, let old = made[identifier] { return old }
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.label = identifier.rawValue.capitalized
         if identifier == .search {
             item.view = field
         } else {
-            item.target = self
+            item.target = withoutTargets ? nil : self
             item.action = "pressed:"
         }
         made[identifier] = item
         return item
     }
     func toolbarWillAddItem(_ notification: Notification) {
+        onAdd?()
         log.append("add \((notification.userInfo!["item"] as! NSToolbarItem).itemIdentifier.rawValue)")
     }
     func toolbarDidRemoveItem(_ notification: Notification) {
@@ -282,6 +288,120 @@ private func middle(of item: NSToolbarItem, in w: NSWindow) -> NSPoint {
         #expect(w._toolbarView!._view(for: actor.made[.open]!)!.frame.width == 44)
         bar.displayMode = .default
         #expect(w._toolbarView!.frame.height == 56 && w.contentView!.frame.height == content)
+    }
+
+    // Fable's toolbar review: each failed before its fix.
+
+    /// An item with no target, handled by the window's delegate, which is on
+    /// the chain only once the window is key (M1).
+    @Test func anItemForTheResponderChainIsEnabledOnceTheWindowIsKey() {
+        let actor = Actor()
+        actor.defaults = [.open]
+        actor.withoutTargets = true
+        _ = freshApp()
+        let w = window()
+        w.delegate = actor
+        let bar = NSToolbar(identifier: "test")
+        bar.delegate = actor
+        w.toolbar = bar
+        held += [w, bar, actor]
+        w.makeKeyAndOrderFront(nil)
+        #expect(actor.made[.open]!.isEnabled)
+        actor.log = []
+        click(middle(of: actor.made[.open]!, in: w), in: w)
+        #expect(actor.log == ["pressed open"])
+    }
+
+    /// What changed with no event is seen as the press begins (M2).
+    @Test func anItemTheValidatorHasJustRefusedSendsNothing() {
+        let actor = Actor()
+        let (w, _) = shown(actor)
+        actor.log = []
+        actor.refused = ["open"]
+        click(middle(of: actor.made[.open]!, in: w), in: w)
+        #expect(actor.log.isEmpty && !actor.made[.open]!.isEnabled)
+    }
+
+    @Test func theStandardPrintItemSendsPrintDocument() {
+        let actor = Actor()
+        actor.defaults = [.print]
+        let (_, bar) = shown(actor)
+        #expect(bar.items.first?.action == "printDocument:")
+    }
+
+    /// A field being edited ends its editing as the toolbar goes (S1).
+    @Test func hidingTheToolbarEndsTheEditingInIt() {
+        let actor = Actor()
+        actor.defaults = [.search]
+        let (w, bar) = shown(actor)
+        actor.field.isEditable = true
+        #expect(w.makeFirstResponder(actor.field) && actor.field.currentEditor() != nil)
+        bar.isVisible = false
+        #expect(actor.field.currentEditor() == nil && w.firstResponder === w)
+    }
+
+    @Test func removingByIdentifierRemovesEveryOne() {
+        let actor = Actor()
+        actor.defaults = [.space, .open, .space, .space]
+        let (_, bar) = shown(actor)
+        bar.removeItem(identifier: .space)
+        #expect(bar.itemIdentifiers == [.open])
+    }
+
+    /// A view takes the item's target and action, and a size from `minSize`
+    /// where it has none (S3).
+    @Test func aViewItemsViewIsGivenTheItemsActionAndSize() {
+        let actor = Actor()
+        actor.defaults = [.open]
+        let (w, bar) = shown(actor)
+        let button = NSButton(title: "Go", target: nil, action: nil)
+        button.frame = .zero
+        let item = actor.made[.open]!
+        item.view = button
+        item.minSize = NSSize(width: 60, height: 22)
+        #expect(button.frame.size == NSSize(width: 60, height: 22))
+        item.target = actor
+        item.action = "pressed:"
+        #expect(button.target === actor && button.action == "pressed:")
+        // One that has its own keeps them when it is put in an item without.
+        let own = NSButton(title: "Own", target: actor, action: "pressed:")
+        let bare = NSToolbarItem(itemIdentifier: .save)
+        bare.view = own
+        #expect(own.target === actor && own.action == "pressed:")
+        withExtendedLifetime((w, bar)) {}
+    }
+
+    /// Asked while the toolbar is being fitted, a change still happens (R2).
+    @Test func aChangeMadeWhileTheItemsAreLoadedIsNotLost() {
+        let actor = Actor()
+        let (w, bar) = shown(actor, delegateLast: false)
+        let second = NSToolbar(identifier: "second")
+        actor.onAdd = { [weak second] in second?.isVisible = false }
+        second.delegate = actor
+        w.toolbar = second
+        #expect(w._toolbarView == nil && w.frame.height == 223)
+        actor.onAdd = nil
+        withExtendedLifetime(bar) {}
+    }
+
+    @Test func oneItemIsNotPutInTwiceAndANilDelegateKeepsTheItems() {
+        let actor = Actor()
+        actor.defaults = [.open]
+        actor.recycles = true
+        let (_, bar) = shown(actor)
+        bar.insertItem(withItemIdentifier: .open, at: 0)
+        #expect(bar.items.count == 1)
+        bar.delegate = nil
+        #expect(bar.items.count == 1)
+    }
+
+    @Test func askingForWindowsToUpdateValidatesTheirToolbars() {
+        let actor = Actor()
+        let (w, _) = shown(actor)
+        actor.refused = ["open"]
+        NSApp.updateWindows()
+        #expect(!actor.made[.open]!.isEnabled)
+        withExtendedLifetime(w) {}
     }
 
     /// The band, its foot line and the divider, where `menu-1` has them.

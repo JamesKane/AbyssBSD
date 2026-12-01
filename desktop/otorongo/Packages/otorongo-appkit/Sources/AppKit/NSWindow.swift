@@ -207,6 +207,7 @@ open class NSWindow: NSResponder {
     private var toolbarButtonShows: Bool { toolbar != nil && showsToolbarButton && styleMask.contains(.titled) }
 
     private var sizingToolbar = false
+    private var toolbarChangedAgain = false
     private var validatingToolbar = false
 
     /// The toolbar came, went, or changed. The content keeps its size and
@@ -215,9 +216,16 @@ open class NSWindow: NSResponder {
     /// page says only what a frame includes).
     func _toolbarSizeChanged() {
         // Asking the delegate for items changes the toolbar as it goes.
-        guard !sizingToolbar else { return }
+        guard !sizingToolbar else { toolbarChangedAgain = true; return }
         sizingToolbar = true
-        fitToolbar()
+        // What changed while it was being fitted is fitted again; a toolbar
+        // that changes every time is left after a few.
+        var passes = 0
+        repeat {
+            toolbarChangedAgain = false
+            fitToolbar()
+            passes += 1
+        } while toolbarChangedAgain && passes < 4
         sizingToolbar = false
         validateToolbar()
     }
@@ -226,7 +234,7 @@ open class NSWindow: NSResponder {
         let content = contentLayoutRect.size, before = _toolbarHeight
         let wanted = styleMask.contains(.titled) && toolbar?.isVisible == true ? toolbar : nil
         if let old = _toolbarView, old.toolbar !== wanted {
-            if let fr = firstResponder as? NSView, fr.isDescendant(of: old) { firstResponder = self }
+            // A view that leaves resigns, which ends what is being edited.
             old._clear()
             old._setWindow(nil)
             old.nextResponder = nil
@@ -269,6 +277,9 @@ open class NSWindow: NSResponder {
                             width: size.width, height: height)
     }
 
+    /// Brought up to date: the toolbar's items are validated.
+    open func update() { validateToolbar() }
+
     private func validateToolbar() {
         // A validation that renames an item lays the toolbar out again, which
         // must not start another.
@@ -282,7 +293,7 @@ open class NSWindow: NSResponder {
     }
 
     /// The content area, in base coordinates.
-    var contentLayoutRect: NSRect {
+    open var contentLayoutRect: NSRect {
         NSRect(origin: .zero, size: contentRect(forFrameRect: frame).size)
     }
 
@@ -410,6 +421,8 @@ open class NSWindow: NSResponder {
         if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
         _frameChanged()
         post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
+        // The responder chain actions go along starts at the key window.
+        validateToolbar()
     }
 
     open func resignKey() {
@@ -417,12 +430,14 @@ open class NSWindow: NSResponder {
         if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
         _frameChanged()
         post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
+        validateToolbar()
     }
 
     open func becomeMain() {
         isMainWindow = true
         _frameChanged()
         post(Self.didBecomeMainNotification) { $0.windowDidBecomeMain($1) }
+        validateToolbar()
     }
 
     open func resignMain() {
@@ -430,6 +445,7 @@ open class NSWindow: NSResponder {
         if NSApplication.shared.mainWindow === self { NSApplication.shared._setMain(nil) }
         _frameChanged()
         post(Self.didResignMainNotification) { $0.windowDidResignMain($1) }
+        validateToolbar()
     }
 
     // MARK: Closing, minimising, zooming
@@ -554,6 +570,7 @@ open class NSWindow: NSResponder {
             return false
         }
         firstResponder = target
+        validateToolbar()
         return true
     }
 
@@ -637,10 +654,13 @@ open class NSWindow: NSResponder {
     open func sendEvent(_ event: NSEvent) {
         defer {
             // What a click or a key did may change what the toolbar's items
-            // can do. Not after those Apple's page leaves out, nor a move.
+            // can do. Apple's page leaves drags, the pointer's comings and
+            // goings, the wheel and a key's press out; a key's release it
+            // puts off a while, which we don't.
             switch event.type {
-            case .leftMouseDragged, .mouseMoved, .mouseEntered, .scrollWheel, .keyDown: break
-            default: validateToolbar()
+            case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .keyUp, .flagsChanged:
+                validateToolbar()
+            default: break
             }
         }
         switch event.type {
