@@ -11,6 +11,7 @@ let package = Package(
         .executable(name: "loginwindow", targets: ["loginwindow"]),
         .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .executable(name: "Dock", targets: ["Dock"]),
+        .executable(name: "Finder", targets: ["Finder"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -67,10 +68,17 @@ let package = Package(
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ]),
+        // The Finder itself: installed as `Finder.app`.
+        .executableTarget(name: "Finder", dependencies: [
+            "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Finder windows showing what the references' show, for the live
         // reference checks (S5.6).
         .executableTarget(name: "oto-finderscene", dependencies: [
             "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "FinderCoreTests", dependencies: [
             "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),

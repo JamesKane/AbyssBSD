@@ -52,6 +52,9 @@ package struct DockTile: Equatable, Sendable {
                                         app: nil, processID: 0, isHidden: false)
 }
 
+/// The Finder's bundle identifier: its tile is the first, always there.
+package let finderIdentifier = "com.otorongo.finder"
+
 /// The Dock's applications, in the order shown.
 package struct DockModel: Equatable, Sendable {
     /// Those kept in the Dock, in their order.
@@ -73,7 +76,9 @@ package struct DockModel: Equatable, Sendable {
     package mutating func keep(_ application: DockApplication, _ kept: Bool) {
         let there = self.kept.contains { $0.identifier == application.identifier }
         if kept, !there { self.kept.append(application) }
-        if !kept { self.kept.removeAll { $0.identifier == application.identifier } }
+        if !kept, application.identifier != finderIdentifier {
+            self.kept.removeAll { $0.identifier == application.identifier }
+        }
     }
 
     /// The running applications changed. The processes still to be asked

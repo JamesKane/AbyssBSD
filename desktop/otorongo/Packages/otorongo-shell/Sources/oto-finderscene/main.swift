@@ -5,16 +5,22 @@
 // part of the product: the names and dates are the references' own.
 //
 //   oto-finderscene --scene computer|applications|list|outline|trash
+//   oto-finderscene --desktop OUT.png   `empty`'s desktop, 1024 × 768, off
+//                                       screen (no bar, no Dock)
 
 import Foundation
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import CoreGraphics
 import FinderCore
 
 /// What the references' Finder was looking at.
 @MainActor final class ReferenceSystem: FinderSystem {
     let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
-    var volumes: [Volume] {
-        [Volume(name: "Mac OS X", icon: "icon.disk", path: nil), Volume(name: "Network", icon: "icon.globe", path: nil)]
+    let volumes: [Volume]
+
+    init(disks: [Volume] = [Volume(name: "Mac OS X", icon: "icon.disk", path: nil),
+                            Volume(name: "Network", icon: "icon.globe", path: nil)]) {
+        volumes = disks
     }
 
     var calendar: Calendar {
@@ -103,7 +109,28 @@ import FinderCore
     }
 }
 
+/// The desktop with `empty`'s one disk, as a PNG.
+@MainActor func shootDesktop(_ out: String) -> Int32 {
+    let app = NSApplication.shared
+    app._backend = OffscreenBackendProvider()
+    let system = ReferenceSystem(disks: [Volume(name: "Mac OS X", icon: "icon.disk", path: nil)])
+    let finder = FinderApp(system: system)
+    let size = NSRect(x: 0, y: 0, width: 1024, height: 768)
+    let window = NSWindow(contentRect: size, styleMask: [], backing: .buffered, defer: false)
+    let view = DesktopView(frame: size)
+    window.contentView = view
+    finder.show(desktop: view)
+    window.orderFront(nil)
+    window.display()
+    guard let png = (window._backend as? OffscreenWindowBackend)?.image?.pngData(),
+          FileManager.default.createFile(atPath: out, contents: png) else { return 1 }
+    return 0
+}
+
 let arguments = CommandLine.arguments
+if arguments.count == 3, arguments[1] == "--desktop" {
+    exit(MainActor.assumeIsolated { shootDesktop(arguments[2]) })
+}
 guard arguments.count == 3, arguments[1] == "--scene" else {
     FileHandle.standardError.write(Data("usage: oto-finderscene --scene NAME\n".utf8))
     exit(2)

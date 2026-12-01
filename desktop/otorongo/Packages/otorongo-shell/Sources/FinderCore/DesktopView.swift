@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The desktop (PHASE4 S5.6, D4): the picture behind everything, with the
+// disks and what is in ~/Desktop as icons down its right side.
+//
+// The startup disk's place is `empty`'s: its picture's middle 73 points in
+// from the right and 59 down, its name below. **Unverified,** no reference
+// having a second icon: the 80 points from one down to the next, the columns
+// that go leftward, and how a selected one looks. The picture itself is the
+// theme's own `wallpaper`, not Jaguar's.
+
+@_spi(Otorongo) import AppKit
+@_spi(Otorongo) import Appearance
+@_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) import OtoText
+
+@MainActor
+package protocol DesktopDelegate: AnyObject {
+    /// A press on the desktop, on an icon or not.
+    func desktopPressed()
+    func desktopOpen(_ entries: [Entry])
+}
+
+@MainActor
+package final class DesktopView: NSView {
+    package weak var owner: (any DesktopDelegate)?
+    package private(set) var entries: [Entry] = []
+    package private(set) var selection = IndexSet() { didSet { if selection != oldValue { needsDisplay = true } } }
+    private var images: [String: NSImage] = [:]
+
+    package static let icon: CGFloat = 48
+    /// From the display's right to the first column's middle, and from its
+    /// top to the first picture's.
+    package static let right: CGFloat = 73
+    package static let top: CGFloat = 59
+    package static let pitch = NSSize(width: 100, height: 80)
+    /// What is left clear at the bottom, where the Dock is.
+    package static let bottomMargin: CGFloat = 80
+    private static let nameSize: CGFloat = 12
+    /// From the picture's middle to the name's baseline.
+    private static let nameBelow: CGFloat = 37
+
+    package override var isFlipped: Bool { true }
+    package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    package func show(_ entries: [Entry]) {
+        guard entries != self.entries else { return }
+        let chosen = selection.map { self.entries[$0] }
+        self.entries = entries
+        selection = IndexSet(entries.indices.filter { i in chosen.contains { $0.isSame(as: entries[i]) } })
+        needsDisplay = true
+    }
+
+    private var rows: Int {
+        max(1, Int((bounds.height - Self.top - Self.bottomMargin) / Self.pitch.height) + 1)
+    }
+
+    /// Where entry `i`'s picture is.
+    package func picture(_ i: Int) -> NSRect {
+        let x = bounds.width - Self.right - CGFloat(i / rows) * Self.pitch.width
+        let y = Self.top + CGFloat(i % rows) * Self.pitch.height
+        return NSRect(x: x - Self.icon / 2, y: y - Self.icon / 2, width: Self.icon, height: Self.icon)
+    }
+
+    private func name(_ i: Int) -> ShapedRun {
+        var text = entries[i].name
+        var run = Shaper.shape(text, size: Self.nameSize, fonts: Appearance.fonts(.interface, bold: true))
+        // Cut at the end until it fits its column.
+        if run.width > Self.pitch.width - 4 {
+            var characters = Array(text.prefix(40))
+            repeat {
+                characters.removeLast()
+                text = String(characters) + "\u{2026}"
+                run = Shaper.shape(text, size: Self.nameSize, fonts: Appearance.fonts(.interface, bold: true))
+            } while run.width > Self.pitch.width - 4 && !characters.isEmpty
+        }
+        return run
+    }
+
+    private func nameRect(_ i: Int) -> NSRect {
+        let picture = picture(i), width = name(i).width.rounded(.up) + 6
+        return NSRect(x: (picture.midX - width / 2).rounded(), y: picture.midY + Self.nameBelow - 11,
+                      width: width, height: 15)
+    }
+
+    package func index(at point: NSPoint) -> Int? {
+        entries.indices.first { picture($0).contains(point) || nameRect($0).contains(point) }
+    }
+
+    private func image(_ name: String) -> NSImage? {
+        if let made = images[name] { return made }
+        let image = NSImage(themeIcon: name, size: NSSize(width: Self.icon, height: Self.icon))
+        images[name] = image
+        return image
+    }
+
+    package override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        drawFinderPart("wallpaper", in: bounds, flipped: true)
+        for i in entries.indices {
+            let picture = picture(i), chosen = selection.contains(i)
+            if chosen {
+                c.setFillColor(CGColor(gray: 0, alpha: 0.2))
+                c.fill(picture.insetBy(dx: -4, dy: -4))
+            }
+            image(entries[i].icon)?._draw(upright: picture, flipped: true)
+            if chosen {
+                c.setFillColor(CGColor(srgbRed: 0.22, green: 0.46, blue: 0.84, alpha: 1))
+                c.fill(nameRect(i))
+            }
+            // White with a shadow below, to be read on any picture.
+            let run = name(i)
+            let at = CGPoint(x: (picture.midX - run.width / 2).rounded(), y: picture.midY + Self.nameBelow)
+            for (offset, gray, alpha) in [(CGFloat(1), CGFloat(0), CGFloat(0.65)), (0, 1, 1)] {
+                c.saveGState()
+                c.translateBy(x: at.x, y: at.y + offset)
+                c.scaleBy(x: 1, y: -1)
+                c.setFillColor(CGColor(gray: gray, alpha: alpha))
+                c.draw(run, at: .zero)
+                c.restoreGState()
+            }
+        }
+    }
+
+    package override func mouseDown(with event: NSEvent) {
+        owner?.desktopPressed()
+        let hit = index(at: convert(event.locationInWindow, from: nil))
+        let adds = !event.modifierFlags.intersection([.command, .shift]).isEmpty
+        guard let hit else {
+            if !adds { selection = [] }
+            return
+        }
+        if adds {
+            var next = selection
+            if next.contains(hit) { next.remove(hit) } else { next.insert(hit) }
+            selection = next
+        } else if !selection.contains(hit) {
+            selection = [hit]
+        }
+        if event.clickCount == 2 {
+            owner?.desktopOpen(selection.compactMap { $0 < entries.count ? entries[$0] : nil })
+        }
+    }
+}

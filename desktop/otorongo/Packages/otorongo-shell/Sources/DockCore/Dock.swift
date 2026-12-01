@@ -80,6 +80,8 @@ package final class Dock {
     /// Keep these applications in the Dock, in this order. One that `lsd`
     /// doesn't know is left out.
     package func keep(_ identifiers: [String]) {
+        // The Finder comes first whatever was kept.
+        let identifiers = [finderIdentifier] + identifiers.filter { $0 != finderIdentifier }
         var found: [String: DockApplication] = [:]
         var waiting = identifiers.count
         for identifier in identifiers {

@@ -1545,9 +1545,11 @@ S5.6.
 - [x] **Browser windows:** toolbar, status bar, icon view, list view; records
   for `filemanager-1`–`4` and `trashcan`
   ([refcheck/finder-window.md](../refcheck/finder-window.md))
-- [ ] **Desktop and session:** the desktop picture and disk icon (record
-  against `empty`), a `Finder.app`, started by `loginwindow`; its Dock tile
-- [ ] **Browse in Finder,** in the smoke run on both hosts: a folder opened
+- [x] **Desktop and session:** the desktop picture and disk icon (record
+  against `empty`, [refcheck/finder-desktop.md](../refcheck/finder-desktop.md)),
+  a `Finder.app` (`tools/make-finder-app.sh`), started by `loginwindow`; its
+  Dock tile, first, which can't be removed or quit
+- [x] **Browse in Finder,** in the smoke run on both hosts: a folder opened
   from the desktop, down and back
 - [ ] **Opening:** documents by type through `lsd`, folders in the running
   Finder, ports shown as applications
@@ -1570,6 +1572,16 @@ and the desktop's surface and the shell requests (bringing an application,
 itself too, forward) on the privileged one. The other way, a rule in the
 WindowServer that one privileged client is an application, would change
 about ten places that decide what is in front.
+
+**As built.** AppKit's `NSApplication` takes a second backend (SPI) for the
+desktop's window, which wires nothing of the application's own. With nothing
+in front the Finder asks as any application does, which the WindowServer
+grants only while nothing is: asking over the shell's connection took the
+front from an application that had just come to it. The bar's stand-in
+"Finder" shows only when no Finder runs. It looks again at the folders it
+shows every two seconds, by their times (**no file watching yet**). It
+refuses to quit. Where `Finder.app` is installed is the packaging's to say:
+`lsd` must index its folder.
 
 ### S6. Foreign menus
 
