@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// The Trash (PHASE4 D12, **Proposed**). The person's Trash **is** the
+// freedesktop home trash, `$XDG_DATA_HOME/Trash`, as the specification
+// lays it out (`files/` and, for each, `info/<name>.trashinfo`), so what a
+// GTK application throws away is in the Finder's Trash, and the other way
+// round. `~/.Trash` is a link to its `files`, where a Mac looks. A file on
+// another volume goes to that volume's `.Trash-<uid>`, the specification's
+// name (so GTK sees it too; not a Mac's `.Trashes`).
+//
+// **Emptying is the only thing in the Finder that deletes.** It takes away
+// only what is directly in a trash's `files`, and their information.
+
+import Foundation
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+package struct Trash: Sendable {
+    /// `$XDG_DATA_HOME/Trash`.
+    package var home: FilePath
+    /// The person's home folder, where `.Trash` stands.
+    package var user: FilePath
+    package var uid: uid_t
+    /// The mounted volumes other than the home's, by where they are.
+    package var volumes: @Sendable () -> [FilePath]
+
+    package init(home: FilePath, user: FilePath, uid: uid_t = getuid(),
+                 volumes: @escaping @Sendable () -> [FilePath] = { [] }) {
+        self.home = home; self.user = user; self.uid = uid; self.volumes = volumes
+    }
+
+    /// From a session's environment.
+    package init?(environment: [String: String], volumes: @escaping @Sendable () -> [FilePath] = { [] }) {
+        guard let user = environment["HOME"].flatMap(FilePath.init(_:)) else { return nil }
+        let data = environment["XDG_DATA_HOME"].flatMap(FilePath.init(_:))
+            ?? user.appending(".local")!.appending("share")!
+        self.init(home: data.appending("Trash")!, user: user, volumes: volumes)
+    }
+
+    /// Where the home trash's things are.
+    package var files: FilePath { home.appending("files")! }
+
+    private func device(of path: FilePath) -> dev_t? {
+        var s = stat()
+        return path.withCString { lstat($0, &s) } == 0 ? s.st_dev : nil
+    }
+
+    /// Make a folder and those above it that are missing, for this person
+    /// alone.
+    private func make(_ path: FilePath) throws(FileError) {
+        if FileOperations.exists(path) { return }
+        if let parent = path.parent { try make(parent) }
+        guard path.withCString({ mkdir($0, 0o700) }) == 0 || errno == EEXIST else { throw .system(errno, path) }
+    }
+
+    /// Make the home trash, and `~/.Trash` leading to it where there is
+    /// nothing of that name.
+    package func prepare() throws(FileError) {
+        try make(files)
+        try make(home.appending("info")!)
+        let link = user.appending(".Trash")!
+        if !FileOperations.exists(link) {
+            _ = files.withCString { target in link.withCString { symlink(target, $0) } }
+        }
+    }
+
+    /// A trash directory usable on the volume whose top is `top`: a real
+    /// folder of this person's, not a link someone else put there.
+    private func volumeTrash(at top: FilePath, making: Bool) -> FilePath? {
+        guard let path = top.appending(".Trash-\(uid)") else { return nil }
+        if making { _ = path.withCString { mkdir($0, 0o700) } }
+        var s = stat()
+        guard path.withCString({ lstat($0, &s) }) == 0, s.st_mode & S_IFMT == S_IFDIR, s.st_uid == uid else {
+            return nil
+        }
+        return path
+    }
+
+    /// The top of the volume `path` is on: the highest folder on its device.
+    private func top(of path: FilePath) -> FilePath? {
+        guard let device = device(of: path) else { return nil }
+        var at = path.parent ?? path
+        while let up = at.parent, self.device(of: up) == device { at = up }
+        return at
+    }
+
+    /// Put what is at `path` in the Trash: where it is now.
+    @discardableResult
+    package func put(_ path: FilePath, now: Date = Date()) throws(FileError) -> FilePath {
+        guard path != .root, !isInTrash(path) else { throw .intoItself }
+        // What holds a trash can't go into it.
+        guard !home.isWithin(path), !user.isWithin(path) else { throw .intoItself }
+        try prepare()
+        var trash = home
+        var recorded = path.bytes
+        if let device = device(of: path), device != self.device(of: files),
+           let top = top(of: path), let there = volumeTrash(at: top, making: true) {
+            trash = there
+            // The specification: on another volume, from the volume's top.
+            recorded = Array(path.bytes.dropFirst(top == .root ? 1 : top.bytes.count + 1))
+            try make(trash.appending("files")!)
+            try make(trash.appending("info")!)
+        }
+        let files = trash.appending("files")!, info = trash.appending("info")!
+        // The information is made first, which takes the name: no two things
+        // get one.
+        var name = path.name
+        for n in 1...10_000 {
+            if n > 1 { name = Self.numbered(path.name, n) }
+            guard let target = files.appending(name), let note = info.appending(name + Array(".trashinfo".utf8)) else {
+                throw .badName
+            }
+            if FileOperations.exists(target) { continue }
+            let descriptor = note.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
+            if descriptor < 0 {
+                if errno == EEXIST { continue }
+                throw .system(errno, note)
+            }
+            let text = Array(Self.information(path: recorded, deleted: now).utf8)
+            let written = text.withUnsafeBytes { write(descriptor, $0.baseAddress, text.count) }
+            close(descriptor)
+            do throws(FileError) {
+                guard written == text.count else { throw .system(EIO, note) }
+                try FileOperations.relocate(path, to: target)
+            } catch {
+                _ = note.withCString { unlink($0) }
+                throw error
+            }
+            return target
+        }
+        throw .exists(path)
+    }
+
+    /// "name 2", the number before the extension, short enough with
+    /// ".trashinfo" after it.
+    private static func numbered(_ name: [UInt8], _ n: Int) -> [UInt8] {
+        let added = Array(" \(n)".utf8)
+        var stem = name, ending: [UInt8] = []
+        if let dot = name.lastIndex(of: UInt8(ascii: ".")), dot > 0, name.count - dot <= 16 {
+            stem = Array(name[..<dot])
+            ending = Array(name[dot...])
+        }
+        let room = FileOperations.maxNameBytes - 10 - added.count - ending.count
+        return Array(stem.prefix(max(1, room))) + added + ending
+    }
+
+    /// A `.trashinfo`: the path as a URL's, and when.
+    static func information(path: [UInt8], deleted: Date) -> String {
+        var encoded = ""
+        for byte in path {
+            switch byte {
+            case 0x30...0x39, 0x41...0x5A, 0x61...0x7A, 0x2D, 0x2E, 0x5F, 0x7E, 0x2F:
+                encoded.unicodeScalars.append(Unicode.Scalar(byte))
+            default:
+                let hex = String(byte, radix: 16, uppercase: true)
+                encoded += "%" + (hex.count == 1 ? "0" : "") + hex
+            }
+        }
+        var time = time_t(deleted.timeIntervalSince1970)
+        var parts = tm()
+        localtime_r(&time, &parts)
+        func two(_ n: Int32) -> String { n < 10 ? "0\(n)" : "\(n)" }
+        let date = "\(parts.tm_year + 1900)-\(two(parts.tm_mon + 1))-\(two(parts.tm_mday))T"
+            + "\(two(parts.tm_hour)):\(two(parts.tm_min)):\(two(parts.tm_sec))"
+        return "[Trash Info]\nPath=\(encoded)\nDeletionDate=\(date)\n"
+    }
+
+    /// Every trash directory there is: the home's, and the volumes'.
+    private var trashes: [FilePath] {
+        [home] + volumes().compactMap { volumeTrash(at: $0, making: false) }
+    }
+
+    /// Whether `path` is a trash's `files`, or in one.
+    package func isInTrash(_ path: FilePath) -> Bool {
+        if path.isWithin(files) || path.isWithin(user.appending(".Trash")!) { return true }
+        return trashes.contains { path.isWithin($0.appending("files")!) }
+    }
+
+    /// What is in the Trash: the things in every trash's `files`.
+    package var contents: [FilePath] {
+        trashes.flatMap { trash -> [FilePath] in
+            guard let folder = trash.appending("files"), Self.isRealFolder(folder),
+                  let names = try? FileOperations.names(in: folder) else { return [] }
+            return names.compactMap { folder.appending($0) }
+        }
+    }
+
+    /// A folder itself, not a link to one.
+    private static func isRealFolder(_ path: FilePath) -> Bool {
+        var s = stat()
+        return path.withCString { lstat($0, &s) } == 0 && s.st_mode & S_IFMT == S_IFDIR
+    }
+
+    package var isEmpty: Bool { contents.isEmpty }
+
+    /// Delete everything in the Trash for good: what couldn't be.
+    @discardableResult
+    package func empty() -> [FileError] {
+        var failed: [FileError] = []
+        for trash in trashes {
+            guard let files = trash.appending("files"), Self.isRealFolder(files),
+                  let info = trash.appending("info"),
+                  let names = try? FileOperations.names(in: files) else { continue }
+            for name in names {
+                guard let thing = files.appending(name) else { continue }
+                do throws(FileError) {
+                    try FileOperations.remove(thing)
+                    if let note = info.appending(name + Array(".trashinfo".utf8)) { _ = note.withCString { unlink($0) } }
+                } catch {
+                    failed.append(error)
+                }
+            }
+        }
+        return failed
+    }
+}
