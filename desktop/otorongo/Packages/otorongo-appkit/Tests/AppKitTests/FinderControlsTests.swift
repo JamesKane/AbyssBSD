@@ -153,6 +153,54 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(!button.isSelected(forSegment: 1))
     }
 
+    /// Apple's page for `momentary`: a continuous one also sends at repeating
+    /// intervals until the release, then the final action.
+    @Test func aHeldContinuousMomentaryOneRepeatsUntilTheRelease() {
+        let receiver = Receiver()
+        let c = control(.momentary, receiver)
+        c.isContinuous = true
+        c._repeatDelay = 0.001
+        c._repeatInterval = 0.002
+        let w = shown(c)
+        let inside = c.convert(NSPoint(x: 30, y: 10), to: nil)
+        c.mouseDown(with: mouse(.leftMouseDown, inside, in: w))
+        #expect(c._isRepeating && receiver.sent == ["segment 1"])
+        let end = Date(timeIntervalSinceNow: 0.2)
+        while receiver.sent.count < 4, Date() < end {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.002))
+        }
+        #expect(receiver.sent.count >= 4 && receiver.sent.allSatisfy { $0 == "segment 1" })
+        // Out of the segment it holds its tongue; back in, it goes on.
+        c.mouseDragged(with: mouse(.leftMouseDragged, c.convert(NSPoint(x: 500, y: 10), to: nil), in: w))
+        c._repeat()
+        let quiet = receiver.sent.count
+        c._repeat()
+        #expect(receiver.sent.count == quiet)
+        c.mouseDragged(with: mouse(.leftMouseDragged, inside, in: w))
+        c._repeat()
+        #expect(receiver.sent.count == quiet + 1)
+        c.mouseUp(with: mouse(.leftMouseUp, inside, in: w))
+        #expect(!c._isRepeating && receiver.sent.last == "segment -1" && c.selectedSegment == -1)
+        let total = receiver.sent.count
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        #expect(receiver.sent.count == total, "nothing is sent after the release")
+    }
+
+    @Test func aContinuousSelectingOneAndANonContinuousMomentaryOneDoNotRepeat() {
+        let receiver = Receiver()
+        let one = control(.selectOne, receiver)
+        one.isContinuous = true
+        let w = shown(one)
+        one.mouseDown(with: mouse(.leftMouseDown, one.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+        #expect(!one._isRepeating)
+        one.mouseUp(with: mouse(.leftMouseUp, one.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+        let momentary = control(.momentary, receiver)
+        let w2 = shown(momentary)
+        momentary.mouseDown(with: mouse(.leftMouseDown, momentary.convert(NSPoint(x: 30, y: 10), to: nil), in: w2))
+        #expect(!momentary._isRepeating)
+        momentary.mouseUp(with: mouse(.leftMouseUp, momentary.convert(NSPoint(x: 30, y: 10), to: nil), in: w2))
+    }
+
     @Test func anIndexThatIsNoSegmentIsIgnored() {
         let c = control(.selectOne, Receiver())
         c.setLabel("x", forSegment: 9)
