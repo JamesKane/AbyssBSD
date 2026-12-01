@@ -64,6 +64,13 @@ package final class DockView: NSView {
         return CGRect(x: origin + m.minX, y: 0, width: m.width, height: max(layout.height, top))
     }
     package var onClick: ((DockTile) -> Void)?
+    /// Files dropped on the Trash, by their paths.
+    package var onThrownAway: (([String]) -> Void)?
+    /// The Trash holds something: its tile shows it.
+    package var trashIsFull = false { didSet { if trashIsFull != oldValue { needsDisplay = true } } }
+    /// A drag with files rests on the Trash.
+    private var dropping = false { didSet { if dropping != oldValue { needsDisplay = true } } }
+
     /// The surface above the shelf, where a label shows.
     package static let labelRoom: CGFloat = 30
     /// The tile whose name shows: the one under the pointer.
@@ -87,6 +94,54 @@ package final class DockView: NSView {
 
     package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     package override var acceptsFirstResponder: Bool { true }
+
+    package override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    package required init?(coder: NSCoder) { nil }
+
+    // MARK: Files dragged to the Trash
+
+    /// The most files taken from one drag.
+    private static let dragLimit = 4096
+
+    private func files(_ info: any NSDraggingInfo) -> [String] {
+        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+        return urls.prefix(Self.dragLimit).filter(\.isFileURL).map(\.path)
+    }
+
+    private func onTrash(_ info: any NSDraggingInfo) -> Bool {
+        let p = convert(info.draggingLocation, from: nil)
+        guard let i = shown.tile(atX: p.x - origin, y: p.y), i < tiles.count else { return false }
+        return tiles[i].kind == .trash
+    }
+
+    package override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    package override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        pointerCame(to: sender.draggingLocation)
+        dropping = onTrash(sender) && !files(sender).isEmpty
+        return dropping ? .move : []
+    }
+
+    package override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropping = false
+        pointerLeft()
+    }
+
+    package override func draggingEnded(_ sender: any NSDraggingInfo) { dropping = false }
+
+    package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let thrown = onTrash(sender) ? files(sender) : []
+        dropping = false
+        guard !thrown.isEmpty else { return false }
+        onThrownAway?(thrown)
+        return true
+    }
 
     private func follow(_ event: NSEvent) { pointerCame(to: event.locationInWindow) }
 
@@ -160,17 +215,20 @@ package final class DockView: NSView {
         if let was, tile(at: event) == was { onClick?(tiles[was]) }
     }
 
-    private static func key(of tile: DockTile) -> String {
+    private func key(of tile: DockTile) -> String {
         // A minimised window shows its application's icon.
-        tile.kind == .trash ? "\u{1}trash" : tile.icon.isEmpty ? tile.identifier : tile.icon
+        tile.kind == .trash ? (trashIsFull || dropping ? "\u{1}trash full" : "\u{1}trash")
+            : tile.icon.isEmpty ? tile.identifier : tile.icon
     }
 
     /// A file the icon names, else the theme's own icon for it.
     private func icon(of tile: DockTile) -> NSImage? {
         let side = NSSize(width: DockLayout.largestTile, height: DockLayout.largestTile)
-        let key = Self.key(of: tile)
+        let key = key(of: tile)
         if let known = icons[key] { return known }
-        let own = tile.kind == .trash ? "dock.icon.trash"
+        // A full Trash is Tango's, there being no Dock picture of it in the
+        // references to draw one by.
+        let own = tile.kind == .trash ? (trashIsFull || dropping ? "icon.trash.full" : "dock.icon.trash")
             : tile.identifier == finderIdentifier ? "dock.icon.finder" : nil
         let image: NSImage? = own.map { NSImage(themeIcon: $0, size: side) }
             ?? (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
@@ -181,7 +239,7 @@ package final class DockView: NSView {
 
     /// The tile's icon as a bitmap `pixels` square.
     private func bitmap(of tile: DockTile, pixels: Int) -> CGImage? {
-        let name = "\(pixels) \(Self.key(of: tile))"
+        let name = "\(pixels) \(key(of: tile))"
         if let known = bitmaps[name] { return known }
         guard pixels > 0, let image = icon(of: tile),
               let c = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,

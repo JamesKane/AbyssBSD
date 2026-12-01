@@ -230,6 +230,16 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
     func reopen(_ process: Int32) { reopened.append(process) }
     var quitted: [Int32] = []
     func quit(_ process: Int32) { quitted.append(process) }
+    var trashShown = 0
+    var thrown: [String] = []
+    var trashEmpty = true
+    func showTrash() { trashShown += 1 }
+    func trash(_ files: [String], reply: @escaping @MainActor (String?) -> Void) {
+        thrown += files
+        trashEmpty = thrown.isEmpty
+        reply(nil)
+    }
+    func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void) { reply(trashEmpty) }
 }
 
 @MainActor private final class FakeShell: DockShell {

@@ -632,6 +632,8 @@ public final class Display {
 
     /// The window whose surface `surface` is.
     func window(of surface: OpaquePointer?) -> Window? { owner(of: surface) as? Window }
+    /// A window's surface or a layer's.
+    func anySurface(of surface: OpaquePointer?) -> Surface? { owner(of: surface) as? Surface }
 
     private func owner(of surface: OpaquePointer?) -> SurfaceOwner? {
         guard let surface else { return nil }

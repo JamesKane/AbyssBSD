@@ -19,6 +19,14 @@ package protocol BrowserWindowOwner: AnyObject {
     func browserWindowClosed(_ window: BrowserWindow)
     /// It shows another place.
     func browserWindowMoved(_ window: BrowserWindow)
+    /// Its things were pressed or selected.
+    func browserWindowPressed(_ window: BrowserWindow)
+    func browserWindowBecameKey(_ window: BrowserWindow)
+    func browserWindowDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+        allowing allowed: NSDragOperation) -> DropAction?
+    func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+        allowing allowed: NSDragOperation) -> Bool
+    func browserWindowRenamed(_ window: BrowserWindow, _ file: FilePath, to name: String)
 }
 
 @MainActor
@@ -300,7 +308,52 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func openSelection(_ sender: Any?) { openAll(selectedEntries) }
 
     package func iconViewOpen(_ view: IconView, _ entries: [Entry]) { openAll(entries) }
-    package func iconViewSelectionDidChange(_ view: IconView) {}
+    package func iconViewSelectionDidChange(_ view: IconView) { owner?.browserWindowPressed(self) }
+    package func iconViewPressed(_ view: IconView) { owner?.browserWindowPressed(self) }
+    package func iconViewRename(_ view: IconView, _ file: FilePath) { rename(file) }
+
+    /// Edit the name of `file` where it shows.
+    package func rename(_ file: FilePath) {
+        guard !system.trash.isInTrash(file) else { return }
+        let done: (FilePath, String) -> Void = { [weak self] file, name in
+            guard let self else { return }
+            self.owner?.browserWindowRenamed(self, file, to: name)
+        }
+        switch viewMode {
+        case .icons: iconView.rename(file, done: done)
+        case .list: listView.rename(file, done: done)
+        }
+    }
+
+    /// The folder a drop onto `entry` goes into; nil for the place shown.
+    private func folder(for entry: Entry?) -> FilePath? {
+        if let entry { return entry.item?.path }
+        if case .folder(let path) = place { return path }
+        return nil
+    }
+
+    package func iconViewDrop(_ view: IconView, _ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> DropAction? {
+        guard let folder = folder(for: entry) else { return nil }
+        return owner?.browserWindowDrop(self, files, onto: folder, allowing: allowed) ?? nil
+    }
+
+    package func iconViewAcceptDrop(_ view: IconView, _ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> Bool {
+        guard let folder = folder(for: entry) else { return false }
+        return owner?.browserWindowAcceptDrop(self, files, onto: folder, allowing: allowed) ?? false
+    }
+
+    package func listDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> DropAction? {
+        iconViewDrop(iconView, files, onto: entry, allowing: allowed)
+    }
+    package func listAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> Bool {
+        iconViewAcceptDrop(iconView, files, onto: entry, allowing: allowed)
+    }
+    package func listRename(_ file: FilePath) { rename(file) }
+    package func listSelectionDidChange() { owner?.browserWindowPressed(self) }
 
     package func listEntries(in item: FileItem) -> [Entry] {
         item.kind.isBrowsable ? shownContent(.folder(item.path)).entries : []
@@ -386,7 +439,10 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func windowWillClose(_ notification: Notification) { owner?.browserWindowClosed(self) }
 
     /// A window that comes to the front shows what is there now.
-    package func windowDidBecomeKey(_ notification: Notification) { reload() }
+    package func windowDidBecomeKey(_ notification: Notification) {
+        owner?.browserWindowBecameKey(self)
+        reload()
+    }
 
     package func show() {
         reload()

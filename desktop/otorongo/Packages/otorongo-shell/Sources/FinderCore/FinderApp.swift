@@ -28,6 +28,11 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     private var watch: Timer?
     private var seen: [FilePath: Int64] = [:]
     private var cascade = 0
+    /// The desktop was pressed in last, not a window: the file commands act
+    /// on it.
+    private(set) var desktopIsTarget = false
+    /// Questions and notices on screen.
+    private(set) var alerts: [FinderAlert] = []
 
     /// How often what is shown is looked at again, while the system tells of
     /// no change: seconds.
@@ -52,6 +57,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         cascade += 1
         browser.window.setFrameOrigin(NSPoint(x: 80 + step, y: 200 - step))
         browsers.append(browser)
+        desktopIsTarget = false
         note(place)
         browser.show()
         trace("window \(system.places.title(place))")
@@ -77,6 +83,23 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     package func browserWindowClosed(_ window: BrowserWindow) {
         browsers.removeAll { $0 === window }
         trace("closed \(window.window.title)")
+    }
+
+    package func browserWindowDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+        allowing allowed: NSDragOperation)
+        -> DropAction? {
+        dropAction(files, onto: folder, allowing: allowed)
+    }
+
+    package func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+        allowing allowed: NSDragOperation)
+        -> Bool {
+        drop(files, onto: folder, allowing: allowed)
+    }
+
+    package func browserWindowRenamed(_ window: BrowserWindow, _ file: FilePath, to name: String) {
+        desktopIsTarget = false
+        rename(file, to: name)
     }
 
     package func browserWindowMoved(_ window: BrowserWindow) {
@@ -116,7 +139,64 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         view.show(desktopEntries)
     }
 
-    package func desktopPressed() { shell?.activateFinder() }
+    /// When the desktop was last pressed in.
+    private var desktopPressedAt = Date.distantPast
+    /// A window made key this soon after a press on the desktop is key for
+    /// the Finder's having come forward, not for being chosen.
+    private static let comingForward: TimeInterval = 0.5
+
+    package func browserWindowBecameKey(_ window: BrowserWindow) {
+        if Date().timeIntervalSince(desktopPressedAt) > Self.comingForward { desktopIsTarget = false }
+    }
+
+    package func desktopPressed() {
+        desktopIsTarget = true
+        desktopPressedAt = Date()
+        shell?.activateFinder()
+    }
+
+    package func browserWindowPressed(_ window: BrowserWindow) { desktopIsTarget = false }
+
+    // MARK: Questions
+
+    func ask(_ message: String, detail: String, confirm: String, then: @escaping () -> Void) {
+        show(FinderAlert(message, detail: detail, confirm: confirm, confirmed: then) { [weak self] alert in
+            self?.alerts.removeAll { $0 === alert }
+        })
+    }
+
+    /// Say something that went wrong.
+    func tell(_ message: String) {
+        show(FinderAlert(message) { [weak self] alert in self?.alerts.removeAll { $0 === alert } })
+    }
+
+    private func show(_ alert: FinderAlert) {
+        alerts.append(alert)
+        alert.show()
+        shell?.activateFinder()
+    }
+
+    /// Read everything shown again.
+    func reloadAll() {
+        for browser in browsers { browser.reload() }
+        desktop?.show(desktopEntries)
+        for path in shownFolders { note(.folder(path)) }
+    }
+
+    package func desktopRename(_ file: FilePath, to name: String) {
+        desktopIsTarget = true
+        rename(file, to: name)
+    }
+
+    package func desktopDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> DropAction? {
+        dropAction(files, onto: entry?.item?.path ?? system.places.desktop, allowing: allowed)
+    }
+
+    package func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> Bool {
+        drop(files, onto: entry?.item?.path ?? system.places.desktop, allowing: allowed)
+    }
 
     package func desktopOpen(_ entries: [Entry]) {
         for entry in entries {
@@ -219,16 +299,21 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
             bar.setSubmenu(menu, for: holder)
         }
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        let delete = "\u{7f}"
         menu("Finder", [
             .app("About the Finder", "orderFrontStandardAboutPanel:"), .line,
+            .finder("Empty Trash\u{2026}", "emptyTrash:", delete, [.command, .shift]), .line,
             .app("Hide Finder", "hide:", "h"),
             .app("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
             .app("Show All", "unhideAllApplications:"),
         ])
         menu("File", [
             .finder("New Finder Window", "newFinderWindow:", "n"),
+            .finder("New Folder", "newFolder:", "n", [.command, .shift]),
             .finder("Open", "openSelection:", "o"),
-            .finder("Close Window", "closeWindow:", "w"),
+            .finder("Close Window", "closeWindow:", "w"), .line,
+            .finder("Duplicate", "duplicate:", "d"), .line,
+            .finder("Move to Trash", "moveToTrash:", delete),
         ])
         menu("Edit", [
             .app("Cut", "cut:", "x"), .app("Copy", "copy:", "c"), .app("Paste", "paste:", "v"),
@@ -280,7 +365,14 @@ final class FinderActions: NSObject, NSMenuItemValidation {
         guard let finder else { return }
         finder.newWindow(.folder(finder.system.places.home))
     }
-    @IBAction func openSelection(_ sender: Any?) { finder?.front?.openSelection(sender) }
+    @IBAction func openSelection(_ sender: Any?) {
+        guard let finder else { return }
+        if finder.desktopIsTarget { finder.desktopOpen(finder.selectedEntries) } else { finder.front?.openSelection(sender) }
+    }
+    @IBAction func newFolder(_ sender: Any?) { finder?.makeFolder() }
+    @IBAction func duplicate(_ sender: Any?) { finder?.duplicateSelection() }
+    @IBAction func moveToTrash(_ sender: Any?) { finder?.trashSelection() }
+    @IBAction func emptyTrash(_ sender: Any?) { finder?.askToEmptyTrash() }
     @IBAction func closeWindow(_ sender: Any?) { finder?.front?.window.performClose(sender) }
     @IBAction func viewAsIcons(_ sender: Any?) { finder?.front?.setViewMode(.icons) }
     @IBAction func viewAsList(_ sender: Any?) { finder?.front?.setViewMode(.list) }
@@ -302,6 +394,12 @@ final class FinderActions: NSObject, NSMenuItemValidation {
         let action = item.action?.description ?? ""
         switch action {
         case "newFinderWindow:", "goComputer:", "goHome:", "goFavorites:", "goApplications:": return true
+        case "emptyTrash:": return finder.map { !$0.system.trash.isEmpty } ?? false
+        case "newFolder:": return finder?.targetFolder != nil
+        case "duplicate:", "moveToTrash:":
+            guard let finder else { return false }
+            return finder.selectedFiles.contains { !finder.system.trash.isInTrash($0) }
+        case "openSelection:": return finder.map { !$0.selectedEntries.isEmpty } ?? false
         default: break
         }
         guard let front = finder?.front else { return false }
@@ -309,7 +407,6 @@ final class FinderActions: NSObject, NSMenuItemValidation {
         case "goBack:": return front.history.canGoBack
         case "goForward:": return front.history.canGoForward
         case "goUp:": return front.place != .computer
-        case "openSelection:": return !front.selectedEntries.isEmpty
         case "viewAsIcons:":
             item.state = front.viewMode == .icons ? .on : .off
         case "viewAsList:":

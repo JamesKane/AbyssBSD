@@ -156,6 +156,24 @@ private final class DropView: NSView {
         #expect(log.filter { $0 != "begins" } == ["t entered", "t perform", "t ended", "ended 0"])
     }
 
+    /// A drag is carried by the connection its window is on.
+    @Test func aWindowOnAnotherBackendCarriesItsOwnDrags() {
+        _ = freshApp()
+        let other = OffscreenBackendProvider()
+        var carriedBy: [String] = []
+        (NSApp._backend as! OffscreenBackendProvider).carriesDrags = { _ in carriedBy.append("app"); return true }
+        other.carriesDrags = { _ in carriedBy.append("other"); return true }
+        let w = window(NSSize(width: 300, height: 200))
+        w._use(other)
+        let source = Source(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        w.contentView!.addSubview(source)
+        w.makeKeyAndOrderFront(nil)
+        held += [w, source]
+        begin(w)
+        #expect(carriedBy == ["other"])
+        _Drag.current?.end([])
+    }
+
     @Test func escapeCallsTheDragOff() {
         let (w, _) = scene()
         _ = target("t", NSRect(x: 100, y: 0, width: 100, height: 100), in: w.contentView!)

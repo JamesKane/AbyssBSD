@@ -40,6 +40,8 @@ let package = Package(
         ]),
         // The Dock's logic and view, and the Dock itself (S3.6).
         .target(name: "DockCore", dependencies: [
+            // The Trash is the Finder's.
+            "FinderCore", .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
@@ -73,6 +75,7 @@ let package = Package(
             "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Finder windows showing what the references' show, for the live
         // reference checks (S5.6).

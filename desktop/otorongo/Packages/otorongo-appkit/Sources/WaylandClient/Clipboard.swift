@@ -42,6 +42,11 @@ public final class Clipboard {
     /// source: the server may refuse one without a word.
     let mark = "\(Clipboard.markPrefix)\(getpid()).\(UInt64.random(in: .min ... .max))"
     public static let markPrefix = "application/x-otorongo-source;"
+    /// What marks a drag of ours. A program with more than one connection
+    /// gives them all the same one: a drag from one over another's surface
+    /// is its own, and must not be read through the window system, which
+    /// would wait on itself.
+    public lazy var dragMark = mark
 
     /// Whether the selection is the one this client set.
     public private(set) var ownsSelection = false
@@ -108,7 +113,9 @@ public final class Clipboard {
                 let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
                 let name = String(cString: mime)
                 // Our mark is kept however many come before it.
-                if c.pendingTypes.count < Clipboard.maxTypes || name == c.mark { c.pendingTypes.append(name) }
+                if c.pendingTypes.count < Clipboard.maxTypes || name == c.mark || name == c.dragMark {
+                    c.pendingTypes.append(name)
+                }
             }
             ol.source_actions = { data, offer, actions in
                 guard let data else { return }

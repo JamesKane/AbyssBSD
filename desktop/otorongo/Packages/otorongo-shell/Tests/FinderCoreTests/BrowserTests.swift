@@ -23,6 +23,11 @@ import Testing
     /// When each folder was last changed.
     var changed: [String: Int64] = [:]
     var opened: [String] = []
+    let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
+    func device(of path: FilePath) -> UInt64? { 1 }
+    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {
+        then(work())
+    }
     var ports: [PortApplication] = []
     /// What the next refresh finds.
     var newPorts: [PortApplication]?

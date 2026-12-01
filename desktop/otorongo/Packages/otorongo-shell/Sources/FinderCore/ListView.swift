@@ -23,11 +23,20 @@ package protocol ListViewDelegate: AnyObject {
     func listSort(_ order: SortOrder)
     /// A folder opened or closed.
     func listRowsChanged()
+    func listSelectionDidChange()
+    func listRename(_ file: FilePath)
+    /// What a drop of `files` would do onto the folder `entry`, or with nil
+    /// onto what the list shows.
+    func listDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> DropAction?
+    func listAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> Bool
 }
 
 @MainActor
 package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
-    package let outline = NSOutlineView(frame: .zero)
+    package let outline: NSOutlineView = FinderOutline(frame: .zero)
+    private var editor: NameEditor?
     package weak var owner: (any ListViewDelegate)?
     package private(set) var roots: [ListNode] = []
     private var now: () -> Date = { Date() }
@@ -80,6 +89,15 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
         outline.cornerView = nil
         outline.dataSource = self
         outline.delegate = self
+        outline.registerForDraggedTypes([.fileURL])
+        outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true)
+        outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: false)
+        (outline as? FinderOutline)?.onReturn = { [weak self] in
+            guard let self, self.outline.numberOfSelectedRows == 1,
+                  let file = self.selectedEntries.first?.changeable else { return false }
+            self.owner?.listRename(file)
+            return true
+        }
         outline.target = actions
         outline.doubleAction = Selector("opened:")
     }
@@ -141,6 +159,60 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
         if let node = roots.first(where: { $0.entry.name == name }) { outline.expandItem(node) }
     }
 
+    package func outlineViewSelectionDidChange(_ notification: Notification) { owner?.listSelectionDidChange() }
+
+    // MARK: Names and drags
+
+    /// Edit the name of `file` over its row; `done` hears the new one.
+    package func rename(_ file: FilePath, done: @escaping (FilePath, String) -> Void) {
+        for row in 0..<outline.numberOfRows {
+            guard let node = outline.item(atRow: row) as? ListNode, node.entry.changeable == file else { continue }
+            outline.scrollRowToVisible(row)
+            let cell = outline.frameOfCell(atColumn: 0, row: row)
+            editor?.abandon()
+            editor = NameEditor.begin(node.entry.name,
+                                      in: NSRect(x: cell.minX + 18, y: cell.minY - 1,
+                                                 width: max(60, cell.width - 22), height: cell.height + 2),
+                                      of: outline) { [weak self] name in
+                self?.editor = nil
+                if let name { done(file, name) }
+            }
+            return
+        }
+    }
+
+    package var nameEditor: NameEditor? { editor }
+
+    package func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
+        -> (any NSPasteboardWriting)? {
+        guard let path = (item as? ListNode)?.entry.changeable?.exactString else { return nil }
+        return URL(fileURLWithPath: path) as NSURL
+    }
+
+    /// The folder a drop goes into: the one it is on or among the things of,
+    /// else what the list shows.
+    private func dropFolder(_ item: Any?) -> ListNode? {
+        guard let node = item as? ListNode, node.entry.item?.kind.isBrowsable == true else { return nil }
+        return node
+    }
+
+    package func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
+                             proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        let folder = dropFolder(item)
+        guard let action = owner?.listDrop(DraggedFiles.of(info), onto: folder?.entry,
+                                           allowing: info.draggingSourceOperationMask) ?? nil else { return [] }
+        // Onto a folder's row, or onto the whole list: never between rows,
+        // whose order is the list's.
+        outlineView.setDropItem(folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return action.operation
+    }
+
+    package func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?,
+                             childIndex index: Int) -> Bool {
+        owner?.listAcceptDrop(DraggedFiles.of(info), onto: dropFolder(item)?.entry,
+                              allowing: info.draggingSourceOperationMask) ?? false
+    }
+
     // MARK: Data
 
     package func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
@@ -194,6 +266,17 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
     func opened() {
         guard outline.clickedRow >= 0 else { return }
         owner?.listOpen(selectedEntries)
+    }
+}
+
+/// The list's outline: Return renames, as a Mac's does.
+@MainActor
+final class FinderOutline: NSOutlineView {
+    var onReturn: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == "\r", onReturn?() == true { return }
+        super.keyDown(with: event)
     }
 }
 

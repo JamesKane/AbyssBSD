@@ -353,7 +353,8 @@ final class _Drag: NSDraggingInfo {
     /// Ask the window system to carry this drag out of `window`.
     private func carry(from window: NSWindow, items: [NSDraggingItem]) {
         let pasteboard = draggingPasteboard
-        carried = NSApplication.shared._backend._startDrag(_CarriedDrag(
+        // By the connection the window is on, which had the press.
+        carried = (window._ownProvider ?? NSApplication.shared._backend)._startDrag(_CarriedDrag(
             window: window, types: (pasteboard.types ?? []).map(\.rawValue),
             // Our own drop needs an action to finish by, whatever others may do.
             operations: outsideMask.union(draggingSourceOperationMask),

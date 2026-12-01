@@ -19,14 +19,116 @@ package protocol DesktopDelegate: AnyObject {
     /// A press on the desktop, on an icon or not.
     func desktopPressed()
     func desktopOpen(_ entries: [Entry])
+    func desktopRename(_ file: FilePath, to name: String)
+    /// What a drop of `files` would do onto the folder `entry`, or with nil
+    /// onto the desktop.
+    func desktopDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> DropAction?
+    func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+        allowing allowed: NSDragOperation) -> Bool
 }
 
 @MainActor
-package final class DesktopView: NSView {
+package final class DesktopView: NSView, NSDraggingSource {
     package weak var owner: (any DesktopDelegate)?
     package private(set) var entries: [Entry] = []
     package private(set) var selection = IndexSet() { didSet { if selection != oldValue { needsDisplay = true } } }
     private var images: [String: NSImage] = [:]
+    private var press: NSPoint?
+    private var dropIndex: Int? { didSet { if dropIndex != oldValue { needsDisplay = true } } }
+    package private(set) var nameEditor: NameEditor?
+
+    package override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    package required init?(coder: NSCoder) { nil }
+    package override var acceptsFirstResponder: Bool { true }
+
+    package var selectedEntries: [Entry] { selection.compactMap { $0 < entries.count ? entries[$0] : nil } }
+
+    package func select(files: [FilePath]) {
+        let wanted = Set(files)
+        selection = IndexSet(entries.indices.filter { entries[$0].item.map { wanted.contains($0.path) } == true })
+    }
+
+    /// Edit the name of `file` under its picture.
+    package func rename(_ file: FilePath) {
+        guard let i = entries.firstIndex(where: { $0.changeable == file }) else { return }
+        nameEditor?.abandon()
+        let picture = picture(i)
+        nameEditor = NameEditor.begin(
+            entries[i].name, in: NSRect(x: picture.midX - 60, y: picture.midY + Self.nameBelow - 13,
+                                        width: 120, height: 19), of: self) { [weak self] name in
+            self?.nameEditor = nil
+            if let name { self?.owner?.desktopRename(file, to: name) }
+        }
+    }
+
+    package override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == "\r", selection.count == 1,
+           let file = selectedEntries.first?.changeable {
+            rename(file)
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    // MARK: Dragging out
+
+    package override func mouseDragged(with event: NSEvent) {
+        guard let from = press else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        guard abs(p.x - from.x) > 3 || abs(p.y - from.y) > 3 else { return }
+        press = nil
+        let items: [NSDraggingItem] = selection.compactMap { i in
+            guard i < entries.count, let file = entries[i].changeable, let path = file.exactString else { return nil }
+            let item = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: path) as NSURL)
+            item.setDraggingFrame(picture(i), contents: image(entries[i].icon))
+            return item
+        }
+        if !items.isEmpty { beginDraggingSession(with: items, event: event, source: self) }
+    }
+
+    package override func mouseUp(with event: NSEvent) { press = nil }
+
+    package func draggingSession(_ session: NSDraggingSession,
+                                 sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        [.copy, .move, .generic]
+    }
+
+    // MARK: Dropped on
+
+    private func drop(_ sender: any NSDraggingInfo) -> (index: Int?, files: [FilePath], action: DropAction?) {
+        let files = DraggedFiles.of(sender)
+        let at = index(at: convert(sender.draggingLocation, from: nil))
+        let onto = at.flatMap { entries[$0].item?.kind.isBrowsable == true && !selection.contains($0) ? $0 : nil }
+        let action = owner?.desktopDrop(files, onto: onto.map { entries[$0] },
+                                      allowing: sender.draggingSourceOperationMask) ?? nil
+        return (onto, files, action)
+    }
+
+    package override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    package override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let (index, _, action) = drop(sender)
+        dropIndex = action == nil ? nil : index
+        return action?.operation ?? []
+    }
+
+    package override func draggingExited(_ sender: (any NSDraggingInfo)?) { dropIndex = nil }
+    package override func draggingEnded(_ sender: any NSDraggingInfo) { dropIndex = nil }
+
+    package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let (index, files, action) = drop(sender)
+        dropIndex = nil
+        guard action != nil else { return false }
+        return owner?.desktopAcceptDrop(files, onto: index.map { entries[$0] },
+                                  allowing: sender.draggingSourceOperationMask) ?? false
+    }
 
     package static let icon: CGFloat = 48
     /// From the display's right to the first column's middle, and from its
@@ -45,6 +147,8 @@ package final class DesktopView: NSView {
 
     package func show(_ entries: [Entry]) {
         guard entries != self.entries else { return }
+        nameEditor?.abandon()
+        nameEditor = nil
         let chosen = selection.map { self.entries[$0] }
         self.entries = entries
         selection = IndexSet(entries.indices.filter { i in chosen.contains { $0.isSame(as: entries[i]) } })
@@ -98,7 +202,7 @@ package final class DesktopView: NSView {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         drawFinderPart("wallpaper", in: bounds, flipped: true)
         for i in entries.indices {
-            let picture = picture(i), chosen = selection.contains(i)
+            let picture = picture(i), chosen = selection.contains(i) || dropIndex == i
             if chosen {
                 c.setFillColor(CGColor(gray: 0, alpha: 0.2))
                 c.fill(picture.insetBy(dx: -4, dy: -4))
@@ -124,6 +228,8 @@ package final class DesktopView: NSView {
 
     package override func mouseDown(with event: NSEvent) {
         owner?.desktopPressed()
+        _ = window?.makeFirstResponder(self)
+        press = event.clickCount == 1 ? convert(event.locationInWindow, from: nil) : nil
         let hit = index(at: convert(event.locationInWindow, from: nil))
         let adds = !event.modifierFlags.intersection([.command, .shift]).isEmpty
         guard let hit else {

@@ -70,6 +70,10 @@ import FinderCore
     }
 
     let ports: [PortApplication] = []
+    /// An empty one, nowhere: the references' Trash holds nothing.
+    let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
+    func device(of path: FilePath) -> UInt64? { nil }
+    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}
     func item(at path: FilePath) -> FileItem? { nil }
     func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }

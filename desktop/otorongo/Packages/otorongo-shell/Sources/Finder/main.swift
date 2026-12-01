@@ -16,6 +16,7 @@ import Foundation
 @_spi(Otorongo) import AppKit
 import WaylandClient
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 import FinderCore
 
 #if canImport(Glibc)
@@ -93,7 +94,9 @@ func takePrivilegedConnection() -> Int32? {
             wanted = true
             return
         }
-        client.activate(app: own)
+        // Already in front, asking would take the keyboard from the desktop,
+        // just clicked, and give it to a window.
+        if client.front?.app != own { client.activate(app: own) }
     }
 }
 
@@ -113,7 +116,16 @@ func takePrivilegedConnection() -> Int32? {
     }
     let account = getpwuid(getuid()).map { String(cString: $0.pointee.pw_gecos) } ?? ""
     let name = account.split(separator: ",").first.map(String.init) ?? environment["USER"] ?? ""
-    let system = LocalSystem(places: Places(home: home, userName: name))
+    // The Trash, with those of the other volumes that are mounted.
+    let volumes: @Sendable () -> [FilePath] = {
+        Platform.mountPoints().compactMap { FilePath(bytes: $0) }.filter { $0 != .root }
+    }
+    guard let trash = Trash(environment: environment, volumes: volumes) else {
+        say("no home folder")
+        exit(1)
+    }
+    do { try trash.prepare() } catch { say("the Trash: \(error)") }
+    let system = LocalSystem(places: Places(home: home, userName: name), trash: trash)
     var link: ShellLink?
     var desktopProvider: WaylandBackendProvider?
     if let privileged {
@@ -202,7 +214,7 @@ func takePrivilegedConnection() -> Int32? {
         window._use(desktopProvider)
         // Behind everything, over the whole display.
         window._layerPlacement = LayerPlacement(level: .background, edges: [.top, .bottom, .left, .right],
-                                                exclusiveZone: -1, keyboard: .never, name: "desktop")
+                                                exclusiveZone: -1, keyboard: .onDemand, name: "desktop")
         let view = DesktopView(frame: NSRect(origin: .zero, size: size))
         view.autoresizingMask = [.width, .height]
         window.contentView = view

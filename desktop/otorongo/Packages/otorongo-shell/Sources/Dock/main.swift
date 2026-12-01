@@ -81,6 +81,7 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
         dock.largest = CGFloat(side == 0 ? 128 : min(max(side, 64), 128))
     }
     dock.keep(preferences?.stringArray(forKey: "persistent-apps") ?? [])
+    dock.watchTrash()
     trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
     withExtendedLifetime((registration, dock, view, window, shell)) { app.run() }

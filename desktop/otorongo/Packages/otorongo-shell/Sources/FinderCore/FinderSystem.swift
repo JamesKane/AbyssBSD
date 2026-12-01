@@ -5,6 +5,10 @@
 
 import Foundation
 
+#if canImport(Glibc)
+import Glibc
+#endif
+
 /// A disk, or what stands beside the disks in the computer's window.
 package struct Volume: Equatable, Sendable {
     package var name: String
@@ -32,6 +36,12 @@ package struct PortApplication: Equatable, Sendable {
 
 @MainActor
 package protocol FinderSystem: AnyObject {
+    var trash: Trash { get }
+    /// The volume `path` is on.
+    func device(of path: FilePath) -> UInt64?
+    /// Do something to files, off this thread; `then` hears what came of it,
+    /// on it.
+    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void)
     /// The ports, as last learnt.
     var ports: [PortApplication] { get }
     /// Learn them again; `then` is called when they have changed.
@@ -51,6 +61,9 @@ package protocol FinderSystem: AnyObject {
 @MainActor
 package final class LocalSystem: FinderSystem {
     package let places: Places
+    package let trash: Trash
+    /// File work on this thread, at once (tests).
+    package var worksAtOnce = false
     /// What opening does; the Finder gives it.
     package var opener: (FileItem) -> Void = { _ in }
     /// What there is to open that has no bundle; the Finder gives it
@@ -60,7 +73,28 @@ package final class LocalSystem: FinderSystem {
     private var listing = false
     private var waiting: [@MainActor () -> Void] = []
 
-    package init(places: Places) { self.places = places }
+    package init(places: Places, trash: Trash) {
+        self.places = places
+        self.trash = trash
+    }
+
+    package func device(of path: FilePath) -> UInt64? {
+        var s = stat()
+        return path.withCString { lstat($0, &s) } == 0 ? UInt64(truncatingIfNeeded: s.st_dev) : nil
+    }
+
+    package func perform(_ work: @escaping @Sendable () -> FileResult,
+                         then: @escaping @MainActor (FileResult) -> Void) {
+        if worksAtOnce { return then(work()) }
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let then = then
+        Thread.detachNewThread {
+            let result = work()
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { then(result) }
+            }, forMode: .common)
+        }
+    }
 
     package func refreshPorts(then: @escaping @MainActor () -> Void) {
         waiting.append(then)
