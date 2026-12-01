@@ -84,6 +84,7 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     private var isSuspended = false
     /// Where `notifyd` is: a new connection, or nil.
     private let connector: @Sendable () -> Int32?
+    private let retries: [Double]
 
     /// The thread that runs main-actor code, as the application last said:
     /// when it is made, and each time it turns its loop, since after
@@ -111,7 +112,8 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     /// There is only the one kind: this session's.
     open class func forType(_ type: CenterType) -> DistributedNotificationCenter { shared }
 
-    init(connector: @escaping @Sendable () -> Int32?) {
+    init(retries: [Double] = [0.2, 1, 5, 30], connector: @escaping @Sendable () -> Int32?) {
+        self.retries = retries
         self.connector = connector
         super.init()
     }
@@ -188,7 +190,8 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
         super.removeObserver(observer as Any)
     }
 
-    open func removeObserver(_ observer: AnyObject, name: Notification.Name?, object: String?) {
+    open func removeObserver(_ observer: Any, name: Notification.Name?, object: String?) {
+        let observer = observer as AnyObject
         remove {
             ($0.observer == ObjectIdentifier(observer) || $0.token === observer)
                 && (name == nil || $0.name == name) && (object == nil || $0.object == object)
@@ -262,24 +265,32 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
         return try? PropertyListSerialization.data(fromPropertyList: keyed, format: .xml, options: 0)
     }
 
+    /// A property list as `encode` writes one, or nil. XML only: a binary
+    /// one may name an object many times over, so that a hundred bytes take
+    /// seconds and hundreds of megabytes to read.
+    private static func decode(_ bytes: [UInt8]) -> [String: Any]? {
+        guard PropertyList.isXML(bytes) else { return nil }
+        let list = try? PropertyListSerialization.propertyList(from: Data(bytes), options: [], format: nil)
+        return list as? [String: Any]
+    }
+
     private static func complain(_ what: String) {
         FileHandle.standardError.write(Data("DistributedNotificationCenter: \(what)\n".utf8))
     }
 
     // MARK: Delivering
 
-    /// Post it here, on the serving thread. What another program sent is
-    /// read as it comes: a property list that isn't one gives no `userInfo`.
+    /// Post it here, on the serving thread. It is read on this one first:
+    /// what another program sent is not to be trusted, and may be slow.
     private func deliver(_ note: NotifyWire.Note) {
+        var info: [AnyHashable: Any]?
+        if let bytes = note.info, let keyed = Self.decode(bytes) {
+            info = Dictionary(uniqueKeysWithValues: keyed.map { (AnyHashable($0.key), $0.value) })
+        }
+        nonisolated(unsafe) let notification = Notification(name: .init(note.name), object: note.object,
+                                                            userInfo: info)
         let run: @Sendable () -> Void = { [weak self] in
             guard let self else { return }
-            var info: [AnyHashable: Any]?
-            if let bytes = note.info,
-               let list = try? PropertyListSerialization.propertyList(from: Data(bytes), options: [], format: nil),
-               let keyed = list as? [String: Any] {
-                info = Dictionary(uniqueKeysWithValues: keyed.map { (AnyHashable($0.key), $0.value) })
-            }
-            let notification = Notification(name: .init(note.name), object: note.object, userInfo: info)
             let before = Thread.current.threadDictionary[Self.immediateKey]
             Thread.current.threadDictionary[Self.immediateKey] = note.immediately
             self.post(notification)
@@ -299,7 +310,13 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
         let held: Bool = locked {
             guard isSuspended, !immediate, registration.behaviour != .deliverImmediately else { return false }
             switch registration.behaviour {
-            case .coalesce: registration.held = [notification]
+            case .coalesce:
+                // The last of each name and object.
+                registration.held.removeAll {
+                    $0.name == notification.name && $0.object as? String == notification.object as? String
+                }
+                registration.held.append(notification)
+                if registration.held.count > Self.mostHeld { registration.held.removeFirst() }
             case .hold:
                 registration.held.append(notification)
                 if registration.held.count > Self.mostHeld { registration.held.removeFirst() }
@@ -395,7 +412,9 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
         var limit = timeval(tv_sec: 1, tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         for name in wanted.keys {
-            guard let message = NotifyWire.message("watch", name: name), (try? IPC.send(message, on: fd)) != nil else {
+            // One that can't be sent is one nobody can post.
+            guard let message = NotifyWire.message("watch", name: name) else { continue }
+            if (try? IPC.send(message, on: fd)) == nil {
                 close(fd)
                 return false
             }
@@ -410,8 +429,19 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
             // This thread closes what it reads; others only shut it down.
             self?.locked { if self?.connection == fd { self?.connection = -1 } }
             close(fd)
+            self?.lookAgain()
         }
         return true
+    }
+
+    /// The connection ended. One that only listens has no next use to find
+    /// another at, so look a few times, further apart.
+    private func lookAgain() {
+        for wait in retries {
+            Thread.sleep(forTimeInterval: wait)
+            let done: Bool = locked { wanted.isEmpty || connectLocked() }
+            if done { return }
+        }
     }
 
     /// Under the lock.

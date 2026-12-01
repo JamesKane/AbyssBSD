@@ -1214,7 +1214,10 @@ pasteboard.
   *Wayland* client of `pbs` beyond the silent and trickling sources (one that
   floods selections, say).
 
-**S4.3, built (2026-11-30)** on `phase4/s4-notifyd`.
+**S4.3, built (2026-11-30)** on `phase4/s4-notifyd`, and reviewed by Fable
+before its merge
+([reviews/2026-11-30-notifications.md](reviews/2026-11-30-notifications.md):
+three must-fix findings, fixed; its table and limits).
 
 - **`notifyd`** (`otorongo-services`, an ordinary service): filters by name,
   sends each post to every connection that watches it, the poster's among
@@ -1232,17 +1235,20 @@ pasteboard.
   Cocoa review). The inherited centre holds the observers, so queues and
   tokens are its own.
 - **Without `notifyd`** a program hears its own posts; it looks again at each
-  use, and asks again for what it watches.
+  use, and a few times after losing a connection, and asks again for what it
+  watches.
 - **Proposed:** that a poster hears its own notification (Apple's page doesn't
   say); the option and behaviour values; the caps (a name 255 bytes, an object
   1024, a property list 48 KiB; 200 posts a second and 400 at once; 1024 names
   and 256 connections; 64 notifications held for a suspended observer); and
   that AppKit doesn't suspend delivery while an application is inactive, as
   Apple's does (the Dock and the bar never are active).
-- **Within the program only:** `post(_:)` with a ready `Notification`, and any
-  call through a `NotificationCenter` reference. Code that imports only
-  Foundation doesn't see the class. A program that only listens, whose
-  `notifyd` restarts, hears nothing until it observes or posts again.
+- **Within the program only:** `post(_:)` with a ready `Notification`, any
+  call through a `NotificationCenter` reference, and calls whose argument types
+  pick the inherited method (the review's list). Code that imports only
+  Foundation doesn't see the class.
+- **Another program's property lists** are read only as XML, here and on the
+  pasteboard.
 - **Not there:** `notify(3)` tokens (D9); other sessions (`postToAllSessions`
   does nothing).
 - **Found on the way:** the delivery thread was first taken once, when the
@@ -1253,7 +1259,7 @@ pasteboard.
 - **Checks:** `notifyd`'s rules and server (nonsense, too fast, a watcher that
   never reads); AppKit against a stand-in; two AppKit programs through the real
   `notifyd` (integration). The smoke runs start it; nothing in them posts.
-  790 tests on both hosts.
+  After the review's fixes: 794 tests on both hosts.
 
 ### S5. Finder
 

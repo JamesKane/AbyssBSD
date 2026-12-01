@@ -43,7 +43,7 @@ to where, is at the end of PHASE4 §12's S3 notes. Branches, both now behind
 `phase4/s6-dbus` has the D-Bus codec (S6.1). S4.0 is
 measured (text copies both ways with `geany`); S4.1 (`NSPasteboard`) and S4.2
 (`pbs`) are on `main`, and S4.3 (`notifyd`). Next: S4.4, then the rest of
-S5. Open Cocoa findings: reviews/ (four).
+S5. Open Cocoa findings: reviews/ (five).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

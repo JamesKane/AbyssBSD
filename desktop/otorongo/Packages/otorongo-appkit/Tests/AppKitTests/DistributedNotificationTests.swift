@@ -185,17 +185,80 @@ private let changed = Notification.Name("org.otorongo.test.changed")
                                suspensionBehavior: behaviour)
         }
         center.suspended = true
-        center.post(name: changed, object: "1")
+        center.post(name: changed, object: "1", userInfo: ["n": 1])
         center.post(name: changed, object: "2")
-        turn { now.got.count == 2 }
+        center.post(name: changed, object: "1", userInfo: ["n": 2])
+        turn { now.got.count == 3 }
         settle()
-        #expect(drop.got.isEmpty && coalesce.got.isEmpty && hold.got.isEmpty && now.got.count == 2)
+        #expect(drop.got.isEmpty && coalesce.got.isEmpty && hold.got.isEmpty && now.got.count == 3)
         center.postNotificationName(changed, object: "3", options: .deliverImmediately)
         turn { drop.got.count == 1 && hold.got.count == 1 }
         #expect(drop.got.count == 1, "one that is to come through does")
         center.suspended = false
         let objects = { (w: Watcher) in w.got.compactMap { $0.object as? String } }
-        #expect(objects(coalesce) == ["3", "2"] && objects(hold) == ["3", "1", "2"] && objects(drop) == ["3"])
+        // Coalescing keeps the last of each object.
+        #expect(objects(coalesce) == ["3", "2", "1"], "\(objects(coalesce))")
+        #expect(coalesce.got.last?.userInfo?["n"] as? Int == 2)
+        #expect(objects(hold) == ["3", "1", "2", "1"] && objects(drop) == ["3"])
+    }
+
+    /// Mac code often holds an observer as `Any`.
+    @Test func anObserverHeldAsAnyIsRemoved() {
+        let relay = Relay(), center = center(relay), watcher = Watcher()
+        center.addObserver(watcher, selector: Selector("changed:"), name: changed, object: nil)
+        let held: Any = watcher
+        center.removeObserver(held, name: nil, object: nil)
+        center.post(name: changed, object: nil)
+        settle()
+        #expect(watcher.got.isEmpty && relay.log.contains("unwatch org.otorongo.test.changed"))
+    }
+
+    /// A name no message can carry doesn't cut a program off.
+    @Test func anUnsendableNameStopsNothingElse() {
+        let relay = Relay()
+        relay.there = false
+        let center = center(relay), watcher = Watcher()
+        _ = center.addObserver(forName: .init(""), object: nil, queue: nil) { _ in }
+        _ = center.addObserver(forName: .init(String(repeating: "n", count: 300)), object: nil, queue: nil) { _ in }
+        center.addObserver(watcher, selector: Selector("changed:"), name: changed, object: nil)
+        relay.there = true
+        center.post(name: changed, object: "through")
+        turn { watcher.got.count == 1 }
+        #expect(watcher.got.count == 1 && relay.log.contains("post org.otorongo.test.changed"))
+    }
+
+    /// A binary property list from another program is not read: a small one
+    /// can cost any amount.
+    @Test func aBinaryPropertyListFromElsewhereIsNotRead() {
+        let relay = Relay(), center = center(relay), watcher = Watcher()
+        center.addObserver(watcher, selector: Selector("changed:"), name: changed, object: nil)
+        // An empty dictionary, as a binary property list.
+        var binary = Array("bplist00".utf8) + [0xD0, 8, 0, 0, 0, 0, 0, 0, 1, 1]
+        for value in [1, 0, 9] { binary += [0, 0, 0, 0, 0, 0, 0, UInt8(value)] }
+        relay.send(.init(name: changed.rawValue, info: binary))
+        turn { watcher.got.count == 1 }
+        #expect(watcher.got.count == 1 && watcher.got[0].userInfo == nil)
+        let pasteboard = NSPasteboard(name: .init("test binary from elsewhere"))
+        pasteboard.clearContents()
+        pasteboard.setData(Data(binary), forType: .init("a.list"))
+        #expect(pasteboard.propertyList(forType: .init("a.list")) as? [String: Any] != nil, "our own is read")
+    }
+
+    /// One that only listens finds a `notifyd` that starts again.
+    @Test func aListenerFindsNotifydAgain() {
+        let relay = Relay()
+        _ = NSApplication.shared
+        NSApplication.shared._turnLoop(before: Date())
+        let center = DistributedNotificationCenter(retries: [0.01, 0.05]) { relay.connect() }
+        let watcher = Watcher()
+        center.addObserver(watcher, selector: Selector("changed:"), name: changed, object: nil)
+        turn { relay.log.count == 1 }
+        relay.go()
+        turn { relay.log.count == 2 }
+        #expect(relay.log == ["watch org.otorongo.test.changed", "watch org.otorongo.test.changed"])
+        relay.send(.init(name: changed.rawValue, object: "back"))
+        turn { watcher.got.count == 1 }
+        #expect(watcher.got.count == 1)
     }
 
     @Test func whatCannotBeSentIsNotPostedAndTheDeadAreForgotten() {
