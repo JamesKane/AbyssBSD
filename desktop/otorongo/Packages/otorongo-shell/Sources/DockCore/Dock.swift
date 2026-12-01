@@ -5,6 +5,7 @@
 // from the main thread: a slow `lsd` or application never stops the Dock.
 
 @_spi(Otorongo) import AppKit
+import FinderCore
 @_spi(Otorongo) import OtoIPC
 import WaylandClient
 
@@ -23,7 +24,7 @@ package protocol DockServices: AnyObject {
     /// Have the Finder show the Trash.
     func showTrash()
     /// Put files in the Trash; `reply` has why not, or nil.
-    func trash(_ files: [String], reply: @escaping @MainActor (String?) -> Void)
+    func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void)
     /// Whether there is anything in the Trash.
     func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void)
 }
@@ -142,7 +143,7 @@ package final class Dock {
     }
 
     /// Files were let go on the Trash.
-    private func thrownAway(_ files: [String]) {
+    private func thrownAway(_ files: [FilePath]) {
         trace?("throw away \(files.count)")
         services.trash(files) { [weak self] why in
             if let why { self?.trace?("not thrown away: \(why)") }

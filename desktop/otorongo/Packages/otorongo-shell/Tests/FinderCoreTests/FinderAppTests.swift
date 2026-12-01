@@ -8,7 +8,11 @@ import Testing
 
 @MainActor private final class Shell: FinderShell {
     var activations = 0
-    func activateFinder() { activations += 1 }
+    var behind = false
+    func activateFinder() -> Bool {
+        activations += 1
+        return behind
+    }
 }
 
 @MainActor private var held: [AnyObject] = []

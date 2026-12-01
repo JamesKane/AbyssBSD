@@ -26,7 +26,7 @@ import Testing
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
     func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {}
-    func device(of path: FilePath) -> UInt64? { 1 }
+    func device(of path: FilePath, following: Bool) -> UInt64? { 1 }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {
         then(work())
     }

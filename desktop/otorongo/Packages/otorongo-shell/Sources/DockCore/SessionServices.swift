@@ -86,7 +86,7 @@ package final class SessionServices: DockServices {
     /// The person's Trash, with those of the other volumes.
     private nonisolated static let ownTrash = Trash(
         environment: ProcessInfo.processInfo.environment,
-        volumes: { Platform.mountPoints().compactMap { FilePath(bytes: $0) }.filter { $0 != .root } })
+        volumes: { Platform.mountPoints().compactMap { FilePath(bytes: $0) } })
 
     package func showTrash() {
         ask({
@@ -98,12 +98,11 @@ package final class SessionServices: DockServices {
         }, reply: { _ in })
     }
 
-    package func trash(_ files: [String], reply: @escaping @MainActor (String?) -> Void) {
+    package func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void) {
         ask({
             guard let trash = Self.ownTrash else { return "there is no home folder" }
             var problem: String?
-            for file in files {
-                guard let path = FilePath(file) else { continue }
+            for path in files {
                 do { try trash.put(path) } catch { problem = problem ?? "\(error)" }
             }
             return problem

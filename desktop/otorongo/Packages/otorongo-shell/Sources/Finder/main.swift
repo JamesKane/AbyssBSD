@@ -89,14 +89,18 @@ func takePrivilegedConnection() -> Int32? {
         if let there = applications.first(where: { $0.processID == process }) { client.activate(app: there.app) }
     }
 
-    func activateFinder() {
+    /// Whether the Finder was asked to come forward: not when it is.
+    @discardableResult
+    func activateFinder() -> Bool {
         guard let own else {
             wanted = true
-            return
+            return true
         }
         // Already in front, asking would take the keyboard from the desktop,
         // just clicked, and give it to a window.
-        if client.front?.app != own { client.activate(app: own) }
+        guard client.front?.app != own else { return false }
+        client.activate(app: own)
+        return true
     }
 }
 
@@ -118,7 +122,7 @@ func takePrivilegedConnection() -> Int32? {
     let name = account.split(separator: ",").first.map(String.init) ?? environment["USER"] ?? ""
     // The Trash, with those of the other volumes that are mounted.
     let volumes: @Sendable () -> [FilePath] = {
-        Platform.mountPoints().compactMap { FilePath(bytes: $0) }.filter { $0 != .root }
+        Platform.mountPoints().compactMap { FilePath(bytes: $0) }
     }
     guard let trash = Trash(environment: environment, volumes: volumes) else {
         say("no home folder")

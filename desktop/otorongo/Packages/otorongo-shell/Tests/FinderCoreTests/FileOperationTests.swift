@@ -113,6 +113,36 @@ private func put(_ string: String, _ path: String) {
     }
 }
 
+/// A move to another volume takes away only what it copied.
+@Suite struct CarefulRemovalTests {
+    @Test func whatChangedOrAppearedSinceTheCopyStays() throws {
+        let box = Folder()
+        box.directory("from/sub")
+        put("a", box.string + "/from/a")
+        put("b", box.string + "/from/sub/b")
+        put("c", box.string + "/from/c")
+        let from = FilePath(box.string + "/from")!, to = FilePath(box.string + "/to")!
+        let copied = try FileOperations.copyTree(from, to: to)
+        put("new", box.string + "/from/sub/new")
+        put("changed since", box.string + "/from/c")
+        #expect(throws: FileError.originalLeft(from)) { try FileOperations.removeCopied(copied, of: from) }
+        #expect(text(box.string + "/from/sub/new") == "new")
+        #expect(text(box.string + "/from/c") == "changed since")
+        #expect(text(box.string + "/from/a") == nil && text(box.string + "/from/sub/b") == nil)
+        #expect(text(box.string + "/to/sub/b") == "b")
+    }
+
+    @Test func whatIsAsItWasGoes() throws {
+        let box = Folder()
+        box.directory("from/sub")
+        put("a", box.string + "/from/sub/a")
+        let from = FilePath(box.string + "/from")!
+        let copied = try FileOperations.copyTree(from, to: FilePath(box.string + "/to")!)
+        try FileOperations.removeCopied(copied, of: from)
+        #expect(!FileOperations.exists(from))
+    }
+}
+
 @Suite struct TrashTests {
     private func trash(_ box: Folder, volumes: [FilePath] = []) -> Trash {
         box.directory("home")

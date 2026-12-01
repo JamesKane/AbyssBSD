@@ -309,7 +309,9 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func openSelection(_ sender: Any?) { openAll(selectedEntries) }
 
     package func iconViewOpen(_ view: IconView, _ entries: [Entry]) { openAll(entries) }
-    package func iconViewSelectionDidChange(_ view: IconView) { owner?.browserWindowPressed(self) }
+    // A selection changes too when what is shown is read again: only a press
+    // or a key chooses the window.
+    package func iconViewSelectionDidChange(_ view: IconView) {}
     package func iconViewPressed(_ view: IconView) { owner?.browserWindowPressed(self) }
     package func iconViewRename(_ view: IconView, _ file: FilePath) { rename(file) }
 
@@ -363,7 +365,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         iconViewAcceptDrop(iconView, files, onto: entry, at: nil, allowing: allowed)
     }
     package func listRename(_ file: FilePath) { rename(file) }
-    package func listSelectionDidChange() { owner?.browserWindowPressed(self) }
+    package func listPressed() { owner?.browserWindowPressed(self) }
 
     package func listEntries(in item: FileItem) -> [Entry] {
         item.kind.isBrowsable ? shownContent(.folder(item.path)).entries : []

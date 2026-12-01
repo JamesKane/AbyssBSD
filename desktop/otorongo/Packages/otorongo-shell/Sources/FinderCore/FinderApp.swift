@@ -12,7 +12,7 @@ import Foundation
 @MainActor
 package protocol FinderShell: AnyObject {
     /// Bring the Finder to the front.
-    func activateFinder()
+    func activateFinder() -> Bool
 }
 
 @MainActor
@@ -58,6 +58,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         browser.window.setFrameOrigin(NSPoint(x: 80 + step, y: 200 - step))
         browsers.append(browser)
         desktopIsTarget = false
+        comingForward = false
         note(place)
         browser.show()
         trace("window \(system.places.title(place))")
@@ -147,23 +148,24 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         view.show(desktopEntries)
     }
 
-    /// When the desktop was last pressed in.
-    private var desktopPressedAt = Date.distantPast
-    /// A window made key this soon after a press on the desktop is key for
-    /// the Finder's having come forward, not for being chosen.
-    private static let comingForward: TimeInterval = 0.5
+    /// A press on the desktop has the Finder coming forward, and the window
+    /// then made key is key for that, not for being chosen.
+    private var comingForward = false
 
     package func browserWindowBecameKey(_ window: BrowserWindow) {
-        if Date().timeIntervalSince(desktopPressedAt) > Self.comingForward { desktopIsTarget = false }
+        if comingForward { comingForward = false } else { desktopIsTarget = false }
     }
 
     package func desktopPressed() {
         desktopIsTarget = true
-        desktopPressedAt = Date()
-        shell?.activateFinder()
+        let asked = shell?.activateFinder() ?? false
+        comingForward = asked && !browsers.isEmpty
     }
 
-    package func browserWindowPressed(_ window: BrowserWindow) { desktopIsTarget = false }
+    package func browserWindowPressed(_ window: BrowserWindow) {
+        desktopIsTarget = false
+        comingForward = false
+    }
 
     // MARK: Questions
 
@@ -198,7 +200,14 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     package func desktopDrop(_ files: [FilePath], onto entry: Entry?,
         allowing allowed: NSDragOperation) -> DropAction? {
-        dropAction(files, onto: entry?.item?.path ?? system.places.desktop, allowing: allowed)
+        desktopDropFolder(entry).flatMap { dropAction(files, onto: $0, allowing: allowed) }
+    }
+
+    /// Where a drop on `entry` of the desktop goes: nil for what takes none.
+    private func desktopDropFolder(_ entry: Entry?) -> FilePath? {
+        guard let entry else { return system.places.desktop }
+        if case .volume(let volume) = entry.target { return volume.path }
+        return entry.item?.path
     }
 
     package var desktopFolder: FilePath { system.places.desktop }
@@ -209,7 +218,8 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     package func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?, at place: IconPlace?,
         allowing allowed: NSDragOperation) -> Bool {
-        drop(files, onto: entry?.item?.path ?? system.places.desktop, at: place, on: .desktop, allowing: allowed)
+        guard let folder = desktopDropFolder(entry) else { return false }
+        return drop(files, onto: folder, at: place, on: .desktop, allowing: allowed)
     }
 
     package func desktopOpen(_ entries: [Entry]) {
@@ -411,7 +421,7 @@ final class FinderActions: NSObject, NSMenuItemValidation {
         case "emptyTrash:": return finder.map { !$0.system.trash.isEmpty } ?? false
         case "newFolder:": return finder?.targetFolder != nil
         case "duplicate:", "moveToTrash:":
-            guard let finder else { return false }
+            guard let finder, !finder.isEditingName else { return false }
             return finder.selectedFiles.contains { !finder.system.trash.isInTrash($0) }
         case "openSelection:": return finder.map { !$0.selectedEntries.isEmpty } ?? false
         default: break

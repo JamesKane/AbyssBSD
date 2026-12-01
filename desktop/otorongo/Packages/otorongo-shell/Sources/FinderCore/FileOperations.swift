@@ -34,6 +34,9 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
     /// More folders deep than any real tree: a loop.
     case tooDeep
     case notInTrash(FilePath)
+    /// Copied to another volume, but some of the original changed while it
+    /// was, or wouldn't go.
+    case originalLeft(FilePath)
 
     package var description: String {
         switch self {
@@ -44,6 +47,7 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
         case .cannotCopy(let path): "\(path) can\u{2019}t be copied."
         case .tooDeep: "The folders go too deep."
         case .notInTrash(let path): "\(path) isn\u{2019}t in the Trash."
+        case .originalLeft(let path): "\(path) was copied, but some of the original is still there."
         }
     }
 }
@@ -154,7 +158,7 @@ package enum FileOperations {
     }
 
     /// `path` with no link in it; nil when it can't be told.
-    private static func resolved(_ path: FilePath) -> FilePath? {
+    static func resolved(_ path: FilePath) -> FilePath? {
         var buffer = [CChar](repeating: 0, count: 4096)
         return path.withCString { raw in
             guard realpath(raw, &buffer) != nil else { return nil }
@@ -175,32 +179,73 @@ package enum FileOperations {
     static func relocate(_ path: FilePath, to target: FilePath) throws(FileError) {
         if path.withCString({ from in target.withCString { to in Glibc.rename(from, to) } }) == 0 { return }
         guard errno == EXDEV else { throw failure(path) }
-        try copyTree(path, to: target)
-        try remove(path)
+        try removeCopied(try copyTree(path, to: target), of: path)
+    }
+
+    /// One thing copied, as it was when it was.
+    struct Copied {
+        var path: FilePath
+        var own: stat
+    }
+
+    /// Take away the originals of what was copied, the deepest first. What
+    /// wasn't copied, or isn't as it was, stays, and so do the folders about
+    /// it.
+    static func removeCopied(_ copied: [Copied], of whole: FilePath) throws(FileError) {
+        var left = false
+        for item in copied.reversed() {
+            guard let now = status(item.path), now.st_dev == item.own.st_dev, now.st_ino == item.own.st_ino else {
+                left = true
+                continue
+            }
+            if now.st_mode & S_IFMT == S_IFDIR {
+                // Only an empty one goes.
+                if item.path.withCString({ rmdir($0) }) != 0 { left = true }
+            } else if now.st_size != item.own.st_size || modified(now) != modified(item.own) {
+                left = true
+            } else if item.path.withCString({ unlink($0) }) != 0 {
+                left = true
+            }
+        }
+        if left { throw .originalLeft(whole) }
+    }
+
+    private static func modified(_ own: stat) -> [Int] {
+        #if canImport(Darwin)
+        [Int(own.st_mtimespec.tv_sec), Int(own.st_mtimespec.tv_nsec)]
+        #else
+        [Int(own.st_mtim.tv_sec), Int(own.st_mtim.tv_nsec)]
+        #endif
     }
 
     /// Copy what is at `source` to `target`, which must not be there. What
     /// was made is taken away again if all of it can't be.
-    private static func copyTree(_ source: FilePath, to target: FilePath) throws(FileError) {
+    @discardableResult
+    static func copyTree(_ source: FilePath, to target: FilePath) throws(FileError) -> [Copied] {
         guard !exists(target) else { throw .exists(target) }
+        var copied: [Copied] = []
         do {
-            try copyOne(source, to: target, depth: 0)
+            try copyOne(source, to: target, depth: 0, into: &copied)
         } catch {
             // Only what this call made: `target` wasn't there before.
             try? remove(target)
             throw error
         }
+        return copied
     }
 
-    private static func copyOne(_ source: FilePath, to target: FilePath, depth: Int) throws(FileError) {
+    private static func copyOne(_ source: FilePath, to target: FilePath, depth: Int,
+                                into copied: inout [Copied]) throws(FileError) {
         guard depth < maxDepth else { throw .tooDeep }
         guard let own = status(source) else { throw failure(source) }
+        // A folder before what is in it.
+        copied.append(Copied(path: source, own: own))
         switch own.st_mode & S_IFMT {
         case S_IFDIR:
             guard target.withCString({ mkdir($0, 0o700) }) == 0 else { throw failure(target) }
             for name in try names(in: source) {
                 guard let from = source.appending(name), let to = target.appending(name) else { throw .badName }
-                try copyOne(from, to: to, depth: depth + 1)
+                try copyOne(from, to: to, depth: depth + 1, into: &copied)
             }
             _ = target.withCString { chmod($0, own.st_mode & 0o7777) }
         case S_IFLNK:
@@ -226,7 +271,8 @@ package enum FileOperations {
         guard fstat(input, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else { throw .cannotCopy(source) }
         let output = target.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
         guard output >= 0 else { throw failure(target) }
-        defer { close(output) }
+        var closed = false
+        defer { if !closed { close(output) } }
         var buffer = [UInt8](repeating: 0, count: 256 * 1024)
         while true {
             let count = read(input, &buffer, buffer.count)
@@ -246,6 +292,11 @@ package enum FileOperations {
             }
         }
         _ = fchmod(output, mode)
+        // On the disk before any original may be taken away; a failure to
+        // write may show only now.
+        guard fsync(output) == 0 else { throw failure(target) }
+        closed = true
+        guard close(output) == 0 else { throw failure(target) }
     }
 
     private static func keepTimes(of own: stat, on target: FilePath) {
@@ -272,8 +323,8 @@ package enum FileOperations {
     // MARK: Taking away
 
     /// Take away what is at `path` and all in it, following no link. Private
-    /// to the two that may: a move to another volume, once its copy is made,
-    /// and the Trash's emptying.
+    /// to the two that may: a failed copy, of what it made, and the Trash's
+    /// emptying.
     static func remove(_ path: FilePath) throws(FileError) {
         guard let parent = path.parent else { throw .badName }
         let folder = parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }

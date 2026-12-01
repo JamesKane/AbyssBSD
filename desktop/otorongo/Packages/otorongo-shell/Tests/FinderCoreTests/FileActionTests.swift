@@ -157,6 +157,40 @@ import Testing
         #expect(home.has("work/untitled folder") && !home.has("Desktop/untitled folder"))
     }
 
+    /// What is shown being read again chooses nothing: the commands still act
+    /// on the desktop.
+    @Test func aReloadLeavesTheDesktopActedOn() {
+        let home = Home()
+        home.box.file("home/Desktop/note")
+        home.finder.reloadAll()
+        let browser = home.work(["b.txt"])
+        home.finder.desktopPressed()
+        home.desktop.select(files: [home.at("Desktop/note")])
+        // A file arrives above the window's selected one: its row moves.
+        home.box.file("home/work/aa.txt")
+        browser.reload()
+        #expect(home.finder.selectedFiles == [home.at("Desktop/note")])
+    }
+
+    @Test func noFileCommandWhileANameIsTyped() throws {
+        let home = Home()
+        let browser = home.work(["a.txt"])
+        browser.rename(home.at("work/a.txt"))
+        let item = try #require(home.finder.mainMenu().items.flatMap { $0.submenu?.items ?? [] }
+            .first { $0.title == "Move to Trash" })
+        #expect((item.target as? NSMenuItemValidation)?.validateMenuItem(item) == false)
+        browser.go(.computer)
+    }
+
+    /// A name need not be text, and is carried as its bytes.
+    @Test func aDraggedNameIsItsBytes() throws {
+        let odd = try #require(FilePath(bytes: Array("/tmp/a b%".utf8) + [0xFF, 0x0A]))
+        let url = try #require(DraggedFiles.url(of: odd))
+        #expect(DraggedFiles.path(of: url) == odd)
+        #expect(DraggedFiles.path(of: try #require(URL(string: "file://elsewhere/x"))) == nil)
+        #expect(DraggedFiles.path(of: try #require(URL(string: "https://x/y"))) == nil)
+    }
+
     @Test func aDropMovesWithinAVolumeAndNeverWhereItCannot() {
         let home = Home()
         let finder = home.finder

@@ -42,6 +42,11 @@ extension FinderApp {
 
     package var selectedFiles: [FilePath] { selectedEntries.compactMap(\.changeable) }
 
+    var isEditingName: Bool {
+        desktop?.nameEditor != nil
+            || browsers.contains { $0.iconView.nameEditor != nil || $0.listView.nameEditor != nil }
+    }
+
     /// Where a new folder goes: the folder in front, else the desktop. Nil in
     /// the computer's window and the Trash.
     package var targetFolder: FilePath? {
@@ -138,18 +143,20 @@ extension FinderApp {
 
     private func wantedAction(_ files: [FilePath], onto folder: FilePath) -> DropAction? {
         guard !files.isEmpty else { return nil }
+        let trashed = system.trash.folders
+        func inTrash(_ path: FilePath) -> Bool { trashed.contains { path.isWithin($0) } }
         // Not into itself, and not where they all are.
         if files.contains(where: { folder.isWithin($0) }) { return nil }
         if folder == system.places.trash {
-            return files.contains(where: system.trash.isInTrash) ? nil : .trash
+            return files.contains(where: inTrash) ? nil : .trash
         }
         if files.allSatisfy({ $0.parent == folder }) { return nil }
         // Into a folder that is in the Trash is not how things are thrown
         // away.
-        if system.trash.isInTrash(folder) { return nil }
+        if inTrash(folder) { return nil }
         // On one volume a drag moves; between two it copies.
-        guard let there = system.device(of: folder) else { return nil }
-        return files.allSatisfy { system.device(of: $0) == there } ? .move : .copy
+        guard let there = system.device(of: folder, following: true) else { return nil }
+        return files.allSatisfy { system.device(of: $0, following: false) == there } ? .move : .copy
     }
 
     @discardableResult

@@ -40,8 +40,8 @@ package protocol FinderSystem: AnyObject {
     /// Where those of `files`, all in `folder`, had their icons put.
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
     func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface)
-    /// The volume `path` is on.
-    func device(of path: FilePath) -> UInt64?
+    /// The volume `path` is on; `following` a link to where it leads.
+    func device(of path: FilePath, following: Bool) -> UInt64?
     /// Do something to files, off this thread; `then` hears what came of it,
     /// on it.
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void)
@@ -91,10 +91,14 @@ package final class LocalSystem: FinderSystem {
         self.trash = trash
     }
 
-    package func device(of path: FilePath) -> UInt64? {
+    package func device(of path: FilePath, following: Bool) -> UInt64? {
         var s = stat()
-        return path.withCString { lstat($0, &s) } == 0 ? UInt64(truncatingIfNeeded: s.st_dev) : nil
+        let found = path.withCString { following ? stat($0, &s) : lstat($0, &s) } == 0
+        return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
     }
+
+    /// One operation at a time: two at once could trip over each other.
+    private nonisolated static let working = NSLock()
 
     package func perform(_ work: @escaping @Sendable () -> FileResult,
                          then: @escaping @MainActor (FileResult) -> Void) {
@@ -102,7 +106,7 @@ package final class LocalSystem: FinderSystem {
         nonisolated(unsafe) let loop = RunLoop.current
         nonisolated(unsafe) let then = then
         Thread.detachNewThread {
-            let result = work()
+            let result = Self.working.withLock { work() }
             loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { then(result) }
             }, forMode: .common)

@@ -3,19 +3,20 @@
 // The Dock's Trash (PHASE4 S5.6).
 
 import Testing
+import FinderCore
 @_spi(Otorongo) import AppKit
 @testable import DockCore
 
 @MainActor private final class Services: DockServices {
     var shown = 0
-    var thrown: [String] = []
+    var thrown: [FilePath] = []
     func find(_ identifier: String, reply: @escaping @MainActor (DockApplication?) -> Void) { reply(nil) }
     func identify(_ process: Int32, reply: @escaping @MainActor (DockApplication?) -> Void) { reply(nil) }
     func launch(_ identifier: String, reply: @escaping @MainActor (String?) -> Void) { reply(nil) }
     func reopen(_ process: Int32) {}
     func quit(_ process: Int32) {}
     func showTrash() { shown += 1 }
-    func trash(_ files: [String], reply: @escaping @MainActor (String?) -> Void) {
+    func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void) {
         thrown += files
         reply(nil)
     }
@@ -45,8 +46,9 @@ import Testing
         #expect(!view.trashIsFull)
         view.onClick?(view.tiles[0])
         #expect(services.shown == 1)
-        view.onThrownAway?(["/home/kim/a", "/home/kim/b"])
-        #expect(services.thrown == ["/home/kim/a", "/home/kim/b"] && view.trashIsFull)
+        let two = [FilePath("/home/kim/a")!, FilePath("/home/kim/b")!]
+        view.onThrownAway?(two)
+        #expect(services.thrown == two && view.trashIsFull)
         #expect(said.contains("throw away 2") && said.contains("Trash full"))
         withExtendedLifetime((dock, shell, window)) {}
     }

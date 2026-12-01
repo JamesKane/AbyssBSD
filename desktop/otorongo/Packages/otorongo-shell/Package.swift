@@ -60,7 +60,7 @@ let package = Package(
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "DockCoreTests", dependencies: [
-            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "DockCore", "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The Finder: its model, windows and views (S5.6).

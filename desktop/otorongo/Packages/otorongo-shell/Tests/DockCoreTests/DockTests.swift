@@ -4,6 +4,7 @@
 // the WindowServer.
 
 import Testing
+import FinderCore
 @_spi(Otorongo) import AppKit
 import WaylandClient
 @testable import DockCore
@@ -231,10 +232,10 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
     var quitted: [Int32] = []
     func quit(_ process: Int32) { quitted.append(process) }
     var trashShown = 0
-    var thrown: [String] = []
+    var thrown: [FilePath] = []
     var trashEmpty = true
     func showTrash() { trashShown += 1 }
-    func trash(_ files: [String], reply: @escaping @MainActor (String?) -> Void) {
+    func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void) {
         thrown += files
         trashEmpty = thrown.isEmpty
         reply(nil)

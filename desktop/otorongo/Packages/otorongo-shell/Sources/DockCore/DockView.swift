@@ -4,6 +4,7 @@
 // running mark are the theme's parts, each checked against `empty`.
 
 @_spi(Otorongo) import AppKit
+import FinderCore
 @_spi(Otorongo) import Appearance
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import OtoText
@@ -65,7 +66,7 @@ package final class DockView: NSView {
     }
     package var onClick: ((DockTile) -> Void)?
     /// Files dropped on the Trash, by their paths.
-    package var onThrownAway: (([String]) -> Void)?
+    package var onThrownAway: (([FilePath]) -> Void)?
     /// The Trash holds something: its tile shows it.
     package var trashIsFull = false { didSet { if trashIsFull != oldValue { needsDisplay = true } } }
     /// A drag with files rests on the Trash.
@@ -104,13 +105,7 @@ package final class DockView: NSView {
 
     // MARK: Files dragged to the Trash
 
-    /// The most files taken from one drag.
-    private static let dragLimit = 4096
-
-    private func files(_ info: any NSDraggingInfo) -> [String] {
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
-        return urls.prefix(Self.dragLimit).filter(\.isFileURL).map(\.path)
-    }
+    private func files(_ info: any NSDraggingInfo) -> [FilePath] { DraggedFiles.of(info) }
 
     private func onTrash(_ info: any NSDraggingInfo) -> Bool {
         let p = convert(info.draggingLocation, from: nil)

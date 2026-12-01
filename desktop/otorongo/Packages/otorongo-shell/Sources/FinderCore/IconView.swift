@@ -292,8 +292,10 @@ package final class IconView: NSView, NSDraggingSource {
         guard abs(p.x - from.x) > 3 || abs(p.y - from.y) > 3 else { return }
         press = nil
         let items: [NSDraggingItem] = selection.compactMap { i in
-            guard i < entries.count, let file = entries[i].changeable, let path = file.exactString else { return nil }
-            let item = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: path) as NSURL)
+            guard i < entries.count, let file = entries[i].changeable, let url = DraggedFiles.url(of: file) else {
+                return nil
+            }
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
             item.setDraggingFrame(picture(i), contents: image(entries[i].icon))
             return item
         }
@@ -313,7 +315,8 @@ package final class IconView: NSView, NSDraggingSource {
         let files = DraggedFiles.of(sender)
         let at = index(at: convert(sender.draggingLocation, from: nil))
         // Onto a folder (not one being dragged), else onto the window's own.
-        let onto = at.flatMap { entries[$0].item?.kind.isBrowsable == true && !selection.contains($0) ? $0 : nil }
+        let own = sender.draggingSource as AnyObject === self
+        let onto = at.flatMap { entries[$0].item?.kind.isBrowsable == true && !(own && selection.contains($0)) ? $0 : nil }
         let action = owner?.iconViewDrop(self, files, onto: onto.map { entries[$0] },
                                       allowing: sender.draggingSourceOperationMask) ?? nil
         return (onto, files, action)
@@ -373,6 +376,7 @@ package final class IconView: NSView, NSDraggingSource {
 
     package override func keyDown(with event: NSEvent) {
         guard let key = event.charactersIgnoringModifiers?.unicodeScalars.first else { return super.keyDown(with: event) }
+        owner?.iconViewPressed(self)
         if key == "\r", selection.count == 1, let file = selectedEntries.first?.changeable {
             owner?.iconViewRename(self, file)
             return

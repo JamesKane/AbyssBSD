@@ -91,8 +91,10 @@ package final class DesktopView: NSView, NSDraggingSource {
         guard abs(p.x - from.x) > 3 || abs(p.y - from.y) > 3 else { return }
         press = nil
         let items: [NSDraggingItem] = selection.compactMap { i in
-            guard i < entries.count, let file = entries[i].changeable, let path = file.exactString else { return nil }
-            let item = NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: path) as NSURL)
+            guard i < entries.count, let file = entries[i].changeable, let url = DraggedFiles.url(of: file) else {
+                return nil
+            }
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
             item.setDraggingFrame(picture(i), contents: image(entries[i].icon))
             return item
         }
@@ -112,7 +114,11 @@ package final class DesktopView: NSView, NSDraggingSource {
     private func drop(_ sender: any NSDraggingInfo) -> (index: Int?, files: [FilePath], action: DropAction?) {
         let files = DraggedFiles.of(sender)
         let at = index(at: convert(sender.draggingLocation, from: nil))
-        let onto = at.flatMap { entries[$0].item?.kind.isBrowsable == true && !selection.contains($0) ? $0 : nil }
+        let own = sender.draggingSource as AnyObject === self
+        let onto = at.flatMap { i -> Int? in
+            if case .volume = entries[i].target { return i }
+            return entries[i].item?.kind.isBrowsable == true && !(own && selection.contains(i)) ? i : nil
+        }
         let action = owner?.desktopDrop(files, onto: onto.map { entries[$0] },
                                       allowing: sender.draggingSourceOperationMask) ?? nil
         return (onto, files, action)
