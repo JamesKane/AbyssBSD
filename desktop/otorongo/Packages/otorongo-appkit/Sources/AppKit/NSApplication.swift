@@ -94,6 +94,8 @@ open class NSApplication: NSResponder {
         if let a = _shared { return a }
         let a = NSApplication()
         _shared = a
+        // Where distributed notifications are delivered.
+        DistributedNotificationCenter._deliverOnThisThread()
         return a
     }
 

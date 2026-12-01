@@ -81,6 +81,9 @@ struct ServingThread: @unchecked Sendable {
         post { MainActor.assumeIsolated(body) }
     }
 
+    /// At that loop's next turn, even from that thread.
+    func later(_ body: @escaping @Sendable () -> Void) { post(body) }
+
     private func post(_ body: @escaping @Sendable () -> Void) {
         loop.add(Timer(timeInterval: 0, repeats: false) { _ in body() }, forMode: .common)
     }

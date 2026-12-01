@@ -42,6 +42,8 @@ extension NSApplication {
     /// Do what there is to do, waiting for it if there is nothing yet, and
     /// come back by `limit` at the latest. Callers loop.
     func _turnLoop(mode: RunLoop.Mode = .default, before limit: Date) {
+        // Whoever turns it runs the main actor now.
+        DistributedNotificationCenter._deliverOnThisThread()
         guard Self._ownsWaiting else {
             _ = RunLoop.current.run(mode: mode, before: limit)
             return

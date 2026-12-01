@@ -29,6 +29,7 @@ enum Binaries {
     static let currencyConverter = find("otorongo-samples", "CurrencyConverter")
     static let shellWatch = find("otorongo-windowserver", "oto-shellwatch")
     static let menuBar = find("otorongo-shell", "SystemUIServer")
+    static let notifyd = find("otorongo-services", "notifyd")
     /// A small C client with one window, quick to start.
     static let present = find("otorongo-windowserver", "oto-present")
 
@@ -100,8 +101,10 @@ final class Session: @unchecked Sendable {
     /// With `shellApp`, the app is a shell process: its connection is one
     /// this process made to the privileged socket, handed over as standard
     /// input and named by `WAYLAND_SOCKET`, as loginwindow does it.
+    /// `services` are started, with the session's environment, before the
+    /// app; each claims a name, which is waited for as its socket.
     init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:], privileged: Bool = false,
-         shellApp: Bool = false) throws {
+         shellApp: Bool = false, services: [(path: String, name: String)] = []) throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
         try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
@@ -130,6 +133,13 @@ final class Session: @unchecked Sendable {
         env["WAYLAND_DISPLAY"] = socket
         env["OTO_APPKIT_BACKEND"] = "wayland"
         environment = env
+        for service in services {
+            try launch(service.path)
+            let socket = "\(dir)/otorongo/\(service.name).sock"
+            guard Self.wait(0.6, { FileManager.default.fileExists(atPath: socket) }) else {
+                throw SessionError("\(service.name) never listened")
+            }
+        }
         env.merge(appEnvironment) { _, new in new }
         app.executableURL = URL(fileURLWithPath: appPath)
         if shellApp {
@@ -160,11 +170,11 @@ final class Session: @unchecked Sendable {
     /// Start another application on the ordinary socket. Its output is
     /// dropped.
     @discardableResult
-    func launch(_ path: String, _ arguments: [String] = []) throws -> Process {
+    func launch(_ path: String, _ arguments: [String] = [], with more: [String: String] = [:]) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = arguments
-        p.environment = environment
+        p.environment = environment.merging(more) { _, new in new }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()

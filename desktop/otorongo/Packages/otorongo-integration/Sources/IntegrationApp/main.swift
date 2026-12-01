@@ -12,6 +12,9 @@
 //   popup <title>     the pop-up button's item chosen
 //   resized <w> <h>   the window was resized
 //   closed            the window closed
+//   heard <object> <n>   (OTO_IT_NOTES=1) the distributed notification
+//                     "org.otorongo.it.ping", with its userInfo's n
+// With OTO_IT_PING=<text> it posts that notification, <text> its object.
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -74,6 +77,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
+        distributedNotifications()
         window.title = "Integration"
         window.delegate = self
         let view = KeyView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -90,6 +94,23 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
         watchForFirstFrame()
+    }
+
+    private static let ping = Notification.Name("org.otorongo.it.ping")
+
+    func distributedNotifications() {
+        let environment = ProcessInfo.processInfo.environment
+        let center = DistributedNotificationCenter.default()
+        if environment["OTO_IT_NOTES"] == "1" {
+            center.addObserver(self, selector: Selector("pinged:"), name: Self.ping, object: nil)
+        }
+        if let text = environment["OTO_IT_PING"] {
+            center.post(name: Self.ping, object: text, userInfo: ["n": 7])
+        }
+    }
+
+    @IBAction func pinged(_ notification: Notification) {
+        report("heard \(notification.object as? String ?? "?") \(notification.userInfo?["n"] as? Int ?? 0)")
     }
 
     /// The menu items' action: the item is chosen (reported by the menu's
