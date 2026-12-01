@@ -125,6 +125,7 @@ import Testing
         let picture = NSImage(size: NSSize(width: 30, height: 12))
         from.image = picture
         let (w, to, target) = setup(from, source)
+        defer { _Drag.current?.end([]) }
         from.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
         send(.leftMouseDown, at(from, 45), in: w)
         send(.leftMouseDragged, at(from, 60), in: w)
@@ -142,6 +143,7 @@ import Testing
         source.refuses = true
         let from = Spying(frame: .zero)
         let (w, _, _) = setup(from, source)
+        defer { _Drag.current?.end([]) }
         send(.leftMouseDown, at(from, 9), in: w)
         send(.leftMouseDragged, at(from, 40), in: w)
         turn()
@@ -162,6 +164,7 @@ import Testing
         let source = Both()
         let from = Spying(frame: .zero)
         let (w, _, _) = setup(from, source)
+        defer { _Drag.current?.end([]) }
         send(.leftMouseDown, at(from, 9), in: w)
         send(.leftMouseDragged, at(from, 40), in: w)
         turn()
@@ -173,6 +176,7 @@ import Testing
         let tree = OldTree()
         let outline = NSOutlineView(frame: .zero)
         let (w, _, _) = setup(NSTableView(frame: .zero), Legacy())
+        defer { _Drag.current?.end([]) }
         let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
         c.width = 97
         outline.addTableColumn(c)
@@ -193,6 +197,7 @@ import Testing
         let source = Legacy()
         let from = Spying(frame: .zero)
         let (w, _, _) = setup(from, source)
+        defer { _Drag.current?.end([]) }
         from.refuse = true
         send(.leftMouseDown, at(from, 27), in: w)
         send(.leftMouseDragged, at(from, 40), in: w)
