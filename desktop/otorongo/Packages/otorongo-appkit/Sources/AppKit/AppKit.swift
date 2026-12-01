@@ -65,7 +65,12 @@ extension NSTableView {
     public typealias DraggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyle
 }
 
+extension NSAlert {
+    public typealias Style = NSAlertStyle
+}
+
 extension NSApplication {
+    public typealias ModalResponse = NSModalResponse
     public typealias TerminateReply = NSApplicationTerminateReply
     public typealias DelegateReply = NSApplicationDelegateReply
     public typealias ActivationOptions = NSApplicationActivationOptions

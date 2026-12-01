@@ -229,6 +229,25 @@ OTO_ENUM(long, NSTableViewDraggingDestinationFeedbackStyle) {
     NSTableViewDraggingDestinationFeedbackStyleGap __attribute__((swift_name("gap"))) = 2,
 };
 
+/* NSApplication.ModalResponse: a typed integer. The values are unverified:
+   Apple's public pages name the constants and give no values. */
+typedef long NSModalResponse __attribute__((swift_wrapper(struct)));
+static const NSModalResponse NSModalResponseOK = 1;
+static const NSModalResponse NSModalResponseCancel = 0;
+static const NSModalResponse NSModalResponseStop = -1000;
+static const NSModalResponse NSModalResponseAbort = -1001;
+static const NSModalResponse NSModalResponseContinue = -1002;
+static const NSModalResponse NSAlertFirstButtonReturn = 1000;
+static const NSModalResponse NSAlertSecondButtonReturn = 1001;
+static const NSModalResponse NSAlertThirdButtonReturn = 1002;
+
+/* NSAlert.Style. The values are unverified, as the page gives none. */
+OTO_ENUM(unsigned long, NSAlertStyle) {
+    NSAlertStyleWarning __attribute__((swift_name("warning"))) = 0,
+    NSAlertStyleInformational __attribute__((swift_name("informational"))) = 1,
+    NSAlertStyleCritical __attribute__((swift_name("critical"))) = 2,
+};
+
 /* NSApplication.ActivationOptions */
 OTO_OPTIONS(unsigned long, NSApplicationActivationOptions) {
     NSApplicationActivateAllWindows __attribute__((swift_name("activateAllWindows"))) = 1 << 0,
