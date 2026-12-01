@@ -1420,6 +1420,25 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   added late (`possibleLabels`, `isHidden`,
   `style`, `badge`, `backgroundTintColor`).
 
+**S5.5, under way (2026-11-30)** on `phase4/s5-dragging`, **not merged**. It
+is built in two halves: dragging, then `NSWorkspace` (with S3.5), which first
+needs a way to know what runs.
+
+- **Built:** the dragging API and its logic (`NSDragging.swift`):
+  destinations among views, the toolbar's too, and windows; one drag at a
+  time on an in-process drag pasteboard. Followed from the application's own
+  mouse events, and so tested off screen only.
+- **Left before the merge:** the Wayland transport, without which a drag on a
+  real screen can't leave the window it began in (an application doesn't know
+  where its windows are): `wl_data_device.start_drag` from the press's serial;
+  our own drop recognised by the offer's mark and read from the pasteboard,
+  never through a pipe; others' data as the selection's is read; the XML's
+  rules for `accept`, `set_actions` and `finish`; the drag image's surface.
+  Then tests through the real WindowServer (to and from `tc_start_drag`'s
+  client, AppKit onto itself, two AppKit processes), Fable's review, and both
+  hosts.
+- **To settle then:** table and outline row dragging.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,

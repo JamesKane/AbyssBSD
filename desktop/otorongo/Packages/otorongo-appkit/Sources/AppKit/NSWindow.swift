@@ -56,7 +56,7 @@ public protocol NSWindowDelegate: AnyObject {
 #endif
 @Responder
 @MainActor
-open class NSWindow: NSResponder {
+open class NSWindow: NSResponder, NSDraggingDestination {
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
     public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
@@ -556,6 +556,56 @@ open class NSWindow: NSResponder {
     }
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
+
+    // MARK: Dragging destination
+
+    /// What it takes a drop of. A view that registers answers as
+    /// `NSDraggingDestination` says, by overriding these.
+    private(set) var _registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
+
+    open func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        for type in newTypes where !_registeredDraggedTypes.contains(type) { _registeredDraggedTypes.append(type) }
+    }
+
+    open func unregisterDraggedTypes() { _registeredDraggedTypes = [] }
+
+    private var draggingDelegate: (any NSDraggingDestination)? { delegate as? any NSDraggingDestination }
+
+    // A window's own answers are its delegate's.
+    open func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingDelegate?.draggingEntered(sender) ?? []
+    }
+    open func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingDelegate?.draggingUpdated(sender) ?? (sender as? _Drag)?.enteredOperation ?? []
+    }
+    open func draggingExited(_ sender: (any NSDraggingInfo)?) { draggingDelegate?.draggingExited(sender) }
+    open func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        draggingDelegate?.prepareForDragOperation(sender) ?? true
+    }
+    open func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        draggingDelegate?.performDragOperation(sender) ?? false
+    }
+    open func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        draggingDelegate?.concludeDragOperation(sender)
+    }
+    open func draggingEnded(_ sender: any NSDraggingInfo) { draggingDelegate?.draggingEnded(sender) }
+    open func wantsPeriodicDraggingUpdates() -> Bool { draggingDelegate?.wantsPeriodicDraggingUpdates() ?? true }
+    open func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
+        draggingDelegate?.updateDraggingItemsForDrag(sender)
+    }
+
+    /// The press being tracked is the drag's now: no release will come.
+    func _dragBegan() {
+        mouseDownView = nil
+        pressedLight = nil
+        pressedToolbarButton = false
+    }
+
+    /// The deepest view at `point`, in base coordinates, the toolbar's
+    /// among them.
+    func _view(at point: NSPoint) -> NSView? {
+        _toolbarView?.hitTest(point) ?? _contentView?.hitTest(point)
+    }
 
     // MARK: First responder and the key-view loop
 

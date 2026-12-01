@@ -528,7 +528,15 @@ open class NSApplication: NSResponder {
 
     /// Dispatch an event: key equivalents first (⌘-keys go to the key
     /// window's views), then the event's window.
+    /// The frontmost of our visible windows at `screenPoint`.
+    func _window(at screenPoint: NSPoint) -> NSWindow? {
+        let there = windows.filter { $0.isVisible && $0.frame.contains(screenPoint) }
+        return there.first { $0.isKeyWindow } ?? there.last
+    }
+
     open func sendEvent(_ event: NSEvent) {
+        // A drag we follow ourselves has the pointer and the keyboard.
+        if let drag = _Drag.current, drag.follow(event) { return }
         switch event.type {
         case .keyDown:
             if let t = MenuTracking.current {

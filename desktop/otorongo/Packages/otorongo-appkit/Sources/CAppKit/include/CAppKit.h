@@ -242,6 +242,23 @@ OTO_ENUM(unsigned long, NSToolbarSizeMode) {
     NSToolbarSizeModeSmall = 2,
 };
 
+/* Drag and drop. The values are unverified. */
+OTO_OPTIONS(unsigned long, NSDragOperation) {
+    NSDragOperationNone = 0,
+    NSDragOperationCopy = 1,
+    NSDragOperationLink = 2,
+    NSDragOperationGeneric = 4,
+    NSDragOperationPrivate = 8,
+    NSDragOperationMove = 16,
+    NSDragOperationDelete = 32,
+    NSDragOperationEvery = ~0UL,
+};
+
+OTO_ENUM(long, NSDraggingContext) {
+    NSDraggingContextOutsideApplication = 0,
+    NSDraggingContextWithinApplication = 1,
+};
+
 /* NSScroller.Part */
 OTO_ENUM(unsigned long, NSScrollerPart) {
     NSScrollerNoPart = 0,
