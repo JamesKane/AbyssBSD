@@ -126,9 +126,12 @@ struct otorongo_workspace_v1_listener {
 	 *
 	 * `app` is its number, as in otorongo_shell_v1: not used again
 	 * while the WindowServer runs. `pid` is the process it was first
-	 * known by, 0 if not known. `app_id` is what its client last said,
-	 * "" if nothing, cut to 255 bytes: it is the client's claim and
-	 * proves nothing.
+	 * known by while that process has a connection of its, else that
+	 * of another that has; 0 if not known. A process may still have
+	 * ended and left its connection to a child: check before
+	 * signalling it. `app_id` is what its client last said, "" if
+	 * nothing, cut to 255 bytes: it is the client's claim and proves
+	 * nothing.
 	 */
 	void (*application)(void *data,
 			    struct otorongo_workspace_v1 *otorongo_workspace_v1,
