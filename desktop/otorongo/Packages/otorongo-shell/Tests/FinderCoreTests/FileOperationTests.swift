@@ -279,6 +279,61 @@ private func put(_ string: String, _ path: String) {
     }
 }
 
+/// What is on a disk mounted inside something is never deleted with it, nor
+/// moved away. No test can mount one: the folder called "disk" stands for it.
+@Suite struct MountedInsideTests {
+    private static let disk: FileOperations.Boundary = { path, _, _ in path.name == Array("disk".utf8) }
+
+    private func tree(_ box: Folder) -> FilePath {
+        box.directory("thing/sub/disk")
+        put("theirs", box.string + "/thing/sub/disk/file")
+        put("mine", box.string + "/thing/mine")
+        return FilePath(box.string + "/thing")!
+    }
+
+    @Test func removingStopsAtAMountedDisk() throws {
+        let box = Folder()
+        let thing = tree(box)
+        #expect(throws: FileError.self) { try FileOperations.remove(thing, at: Self.disk) }
+        #expect(text(box.string + "/thing/sub/disk/file") == "theirs")
+        #expect(throws: FileError.self) {
+            try FileOperations.remove(try #require(thing.appending("sub")?.appending("disk")), at: Self.disk)
+        }
+        #expect(text(box.string + "/thing/sub/disk/file") == "theirs")
+    }
+
+    @Test func aMoveToAnotherVolumeTakesNothingFromAMountedDisk() throws {
+        let box = Folder()
+        let thing = tree(box)
+        var means = FileOperations.Means.system
+        means.rename = { _, _ in EXDEV }
+        means.boundary = Self.disk
+        let to = try #require(FilePath(box.string + "/to"))
+        #expect(throws: FileError.self) { try FileOperations.relocate(thing, to: to, by: means) }
+        #expect(text(box.string + "/thing/sub/disk/file") == "theirs" && text(box.string + "/thing/mine") == "mine")
+        #expect(!FileOperations.exists(to), "and no part of a copy stays")
+    }
+
+    /// The system's own answer: another device, or somewhere a volume is
+    /// mounted, which may be the same device (a Linux bind mount).
+    @Test func theSystemKnowsADeviceAndAMountPoint() throws {
+        let box = Folder()
+        let here = try #require(FilePath(box.string))
+        #expect(!FileOperations.isMounted(here, device: 5, parent: 5, mounts: []))
+        #expect(FileOperations.isMounted(here, device: 6, parent: 5, mounts: []))
+        #expect(FileOperations.isMounted(here, device: 5, parent: 5, mounts: [here.bytes]))
+        #expect(FileOperations.Means.system.boundary(.root, 1, 1), "the root is mounted somewhere")
+    }
+
+    @Test func emptyingTheTrashRemovesWhatHasNoDiskInIt() throws {
+        let box = Folder()
+        box.directory("thing")
+        let thing = try #require(FilePath(box.string + "/thing"))
+        try FileOperations.remove(thing)
+        #expect(!FileOperations.exists(thing))
+    }
+}
+
 @Suite struct TrashTests {
     private func trash(_ box: Folder, volumes: [FilePath] = []) -> Trash {
         box.directory("home")

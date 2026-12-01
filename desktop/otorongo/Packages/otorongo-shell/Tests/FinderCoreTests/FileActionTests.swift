@@ -332,6 +332,15 @@ import Testing
         #expect(home.has("work/a.txt") && !home.has("trash/info/a.txt.trashinfo"))
     }
 
+    @Test func theOldNameOfTheTrashLeadsToTheSameInformation() {
+        let home = Home()
+        home.finder.trash([home.at("work/b.txt")])
+        let through = home.at(".Trash/b.txt")
+        #expect(home.has(".Trash/b.txt"))
+        #expect(home.finder.drop([through], onto: home.at("work")))
+        #expect(home.has("work/b.txt") && !home.has("trash/info/b.txt.trashinfo"))
+    }
+
     /// A folder named like a desktop entry is a folder.
     @Test func aFolderNamedLikeADesktopEntryShows() {
         let home = Home()

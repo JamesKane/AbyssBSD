@@ -199,11 +199,15 @@ package struct Trash: Sendable {
     /// Something was taken out of a trash by hand: its information goes. A
     /// no-op for anything that wasn't directly in one.
     package func forget(movedFrom path: FilePath) {
-        guard !FileOperations.exists(path) else { return }
-        for trash in trashes where path.parent == trash.appending("files") {
-            guard let note = trash.appending("info")?.appending(path.name + Array(".trashinfo".utf8)) else { continue }
-            _ = note.withCString { unlink($0) }
-        }
+        guard !FileOperations.exists(path), var folder = path.parent else { return }
+        // `~/.Trash` leads to the home's.
+        if folder == user.appending(".Trash") { folder = files }
+        // By its name first: any other move asks nothing of any volume, and
+        // this one of its own alone.
+        guard folder.name == Array("files".utf8), let trash = folder.parent,
+              trash == home || (trash.parent.flatMap { volumeTrash(at: $0, making: false) } == trash),
+              let note = trash.appending("info")?.appending(path.name + Array(".trashinfo".utf8)) else { return }
+        _ = note.withCString { unlink($0) }
     }
 
     /// What was in the Trash when looked.

@@ -1023,7 +1023,12 @@ package final class Seat {
             // Closed or minimised with the keys on the desktop (⌘W after a
             // press there): they stay, or the next window's selection would
             // be what the next command takes.
-            keeping(keyboardLayer.flatMap { $0.layer == 0 ? $0 : nil }) { focus(next) }
+            // So too with a menu open over the desktop, whose closing and the
+            // window's may come in either order.
+            let desk = deskBeforeMenu
+            let holder = keyboardLayer.flatMap { $0.layer == 0 || desk != nil ? $0 : nil }
+            keeping(holder) { focus(next) }
+            if holder != nil { deskBeforeMenu = desk }
         } else if compositor.staysInFront(app: t.app) {
             leaveInFront(app: t.app, from: t)
         } else {

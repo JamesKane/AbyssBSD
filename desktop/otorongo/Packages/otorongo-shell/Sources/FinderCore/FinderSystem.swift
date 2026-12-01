@@ -147,16 +147,18 @@ package final class LocalSystem: FinderSystem {
         return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
     }
 
-    /// One operation at a time: two at once could trip over each other.
-    private nonisolated static let working = NSLock()
+    /// One operation at a time, in the order asked: two at once could trip
+    /// over each other, and two places for one icon be kept the wrong way
+    /// round.
+    private let worker = Worker()
 
     package func perform(_ work: @escaping @Sendable () -> FileResult,
                          then: @escaping @MainActor (FileResult) -> Void) {
         if worksAtOnce { return then(work()) }
         nonisolated(unsafe) let loop = RunLoop.current
         nonisolated(unsafe) let then = then
-        Thread.detachNewThread {
-            let result = Self.working.withLock { work() }
+        worker.add {
+            let result = work()
             loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { then(result) }
             }, forMode: .common)
@@ -199,4 +201,33 @@ package final class LocalSystem: FinderSystem {
     package var now: Date { Date() }
     package var calendar: Calendar { Calendar.current }
     package func open(_ item: FileItem) { opener(item) }
+}
+
+/// A thread that does what it is given, one after another.
+private final class Worker: @unchecked Sendable {
+    private let condition = NSCondition()
+    /// Both under `condition`.
+    private var waiting: [@Sendable () -> Void] = []
+    private var started = false
+
+    func add(_ work: @escaping @Sendable () -> Void) {
+        condition.lock()
+        defer { condition.unlock() }
+        waiting.append(work)
+        if !started {
+            started = true
+            Thread.detachNewThread { [self] in run() }
+        }
+        condition.signal()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while waiting.isEmpty { condition.wait() }
+            let next = waiting.removeFirst()
+            condition.unlock()
+            next()
+        }
+    }
 }

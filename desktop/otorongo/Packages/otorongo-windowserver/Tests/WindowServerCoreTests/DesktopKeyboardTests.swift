@@ -97,6 +97,28 @@ extension Wlroots {
         #expect(zip(serials, serials.dropFirst()).allSatisfy { Int32(bitPattern: $1 &- $0) > 0 }, "\(serials)")
     }
 
+    /// Close chosen from the bar's menu: the window may go while the menu is
+    /// still open (the two are on separate connections). The desktop still
+    /// has the keys back after.
+    @Test func aWindowClosedUnderAMenuStillGivesTheKeyboardBackToTheDesktop() throws {
+        let d = try Desk()
+        let (second, _) = try d.h.window(d.app)
+        let (h, app) = (d.h, d.app)
+        #expect(h.spin { tc_keyboard_focus_is(app, second) })
+        d.pressTheDesktop()
+        h.move(to: 50, 10)
+        h.click()
+        let menu = try #require(tc_layer_popup_create(d.bar, 40, 22, 120, 80, grey))
+        #expect(h.spin { tc_keyboard_focus_is(d.shell, d.bar) })
+        let enters = tc_keyboard_enters(app)
+        tc_window_destroy(second)
+        h.spin(frames: 6)
+        #expect(h.seat.focused === d.top && tc_keyboard_enters(app) == enters)
+        tc_window_destroy(menu)
+        #expect(h.spin { tc_keyboard_focus_is(d.shell, d.desktop) })
+        #expect(tc_keyboard_enters(app) == enters)
+    }
+
     @Test func aMenuClosedGivesTheKeyboardBackToTheDesktop() throws {
         let d = try Desk()
         d.pressTheDesktop()

@@ -187,7 +187,8 @@ int oto_memory_is_sealed(int fd);
 /* Where the volumes are mounted: each path with its NUL, one after another,
  * in `buf`. Returns the bytes used (0 for none), or -1. Paths that don't fit
  * are left out. Linux: /proc/self/mounts (getmntent undoes its escapes).
- * FreeBSD: getmntinfo(3), without asking the file systems (MNT_NOWAIT). */
+ * FreeBSD: getfsstat(2), without asking the file systems (MNT_NOWAIT). Safe
+ * from any thread. */
 long oto_mount_points(char *buf, size_t len);
 
 /* ----------------------------------------------- extended attributes */

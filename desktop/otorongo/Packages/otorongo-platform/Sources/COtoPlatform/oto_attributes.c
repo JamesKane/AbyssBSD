@@ -37,7 +37,11 @@ int oto_copy_xattrs(const char *from, const char *to) {
     for (ssize_t at = 0; !result && at < got; at += 1 + list[at]) {
         char name[256];
         size_t n = list[at];
-        if (at + 1 + (ssize_t)n > got) break;
+        /* A list cut short has names that weren't carried. */
+        if (at + 1 + (ssize_t)n > got) {
+            result = EIO;
+            break;
+        }
         memcpy(name, list + at + 1, n);
         name[n] = 0;
         if (strncmp(name, OWN_PREFIX, strlen(OWN_PREFIX)) == 0) continue;
@@ -93,7 +97,11 @@ static int copy_named(const char *from, const char *to, int (*wanted)(const char
         if (!wanted(name)) continue;
         ssize_t length = lgetxattr(from, name, value, VALUE_LIMIT);
         if (length < 0) result = errno;
-        else if (lsetxattr(to, name, value, (size_t)length, 0) != 0) result = errno;
+        else if (lsetxattr(to, name, value, (size_t)length, 0) != 0) {
+            /* An NFSv4 client lists its list for every file, whatever it
+             * says: where none can be kept, that alone isn't a loss. */
+            if (!(strcmp(name, "system.nfs4_acl") == 0 && unsupported(errno))) result = errno;
+        }
     }
     free(list);
     free(value);
