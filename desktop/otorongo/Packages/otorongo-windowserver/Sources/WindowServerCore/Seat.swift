@@ -820,10 +820,11 @@ package final class Seat {
         // Under the lock nothing behind it may take the keyboard (§2.106).
         guard !compositor.locked else { return }
         compositor.raise(t)
+        deskBeforeMenu = nil
         guard focused !== t else {
             // The active window clicked while an on-demand layer (the menu
             // bar) had the keyboard: the keyboard comes back to it.
-            if let l = keyboardLayer, !l.wantsExclusiveKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
+            if keyboardLayer != nil, windowsTakeKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
             return
         }
         // A shell window remembers what was in front; between two of them
@@ -842,8 +843,7 @@ package final class Seat {
         }
         _ = wlr_xdg_toplevel_set_activated(t.xdg, true)
         compositor.refreshArt(t)
-        // An exclusive layer (a lock-like overlay) keeps the keyboard.
-        if !(keyboardLayer?.wantsExclusiveKeyboard ?? false) { keyboardLayer = nil; enterKeyboard(t.surface) }
+        if windowsTakeKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
         compositor.focusChanged()
         compositor.constraints?.refresh()
     }
@@ -865,8 +865,46 @@ package final class Seat {
     /// overlay), if one has it.
     package private(set) weak var keyboardLayer: LayerSurface?
 
+    /// The desktop (a background layer) that had the keyboard when a bar or
+    /// another layer above took it: a menu closed gives it back there.
+    private weak var deskBeforeMenu: LayerSurface?
+
+    private func remember(before l: LayerSurface) {
+        if l.layer == 0 || keyboardLayer == nil {
+            deskBeforeMenu = nil
+        } else if let old = keyboardLayer, old.layer == 0 {
+            deskBeforeMenu = old
+        }
+    }
+
+    /// The desktop with the keyboard, if it is `client`'s.
+    func desktopKeyboard(of client: OpaquePointer?) -> LayerSurface? {
+        guard let l = keyboardLayer, l.layer == 0, wl_resource_get_client(l.surface.pointee.resource) == client
+        else { return nil }
+        return l
+    }
+
+    /// The desktop that keeps the keyboard while a window is made active.
+    private weak var kept: LayerSurface?
+
+    /// Do `work`, which may make a window active, with the keyboard left on
+    /// `desktop` (nil for nothing to keep).
+    func keeping(_ desktop: LayerSurface?, while work: () -> Void) {
+        kept = desktop
+        work()
+        kept = nil
+    }
+
+    /// Whether a window made active is given the keyboard: not from an
+    /// exclusive layer (a lock-like overlay), nor from a desktop kept.
+    private var windowsTakeKeyboard: Bool {
+        guard let l = keyboardLayer else { return true }
+        return !l.wantsExclusiveKeyboard && l !== kept
+    }
+
     package func giveKeyboard(to l: LayerSurface) {
         guard !compositor.locked, keyboardLayer !== l else { return }
+        remember(before: l)
         keyboardLayer = l
         enterKeyboard(l.surface)
     }
@@ -877,6 +915,7 @@ package final class Seat {
     /// ignores the ordinary call.
     func menuOpened(on l: LayerSurface) {
         guard !compositor.locked, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
+        remember(before: l)
         keyboardLayer = l
         enterKeyboardPastGrabs(l.surface)
     }
@@ -886,13 +925,22 @@ package final class Seat {
         // The lock closes menus: the bar must not get the keyboard back
         // when it lifts.
         if compositor.locked {
+            deskBeforeMenu = nil
             if keyboardLayer === l, !l.wantsExclusiveKeyboard { keyboardLayer = nil }
             return
         }
         guard !l.wantsExclusiveKeyboard,
               keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
         keyboardLayer = nil
-        if let t = focused { enterKeyboardPastGrabs(t.surface) } else { wlr_seat_keyboard_clear_focus(seat) }
+        if let desk = deskBeforeMenu, desk.mapped {
+            deskBeforeMenu = nil
+            keyboardLayer = desk
+            enterKeyboardPastGrabs(desk.surface)
+        } else if let t = focused {
+            enterKeyboardPastGrabs(t.surface)
+        } else {
+            wlr_seat_keyboard_clear_focus(seat)
+        }
     }
 
     private func enterKeyboardPastGrabs(_ s: UnsafeMutablePointer<wlr_surface>) {
@@ -902,6 +950,8 @@ package final class Seat {
 
     /// A layer surface went: the keyboard goes back to the active window.
     func layerGone(_ l: LayerSurface) {
+        // A bar gone with its menu open gives nothing back.
+        if keyboardLayer === l || deskBeforeMenu === l { deskBeforeMenu = nil }
         guard keyboardLayer === l else { return }
         keyboardLayer = nil
         if compositor.locked { return }
@@ -970,7 +1020,10 @@ package final class Seat {
     package func focusedWindowLeft(_ t: Toplevel) {
         if compositor.isShellWindow(t) { return shellWindowLeft(t) }
         if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == t.app && $0 !== t }) {
-            focus(next)
+            // Closed or minimised with the keys on the desktop (⌘W after a
+            // press there): they stay, or the next window's selection would
+            // be what the next command takes.
+            keeping(keyboardLayer.flatMap { $0.layer == 0 ? $0 : nil }) { focus(next) }
         } else if compositor.staysInFront(app: t.app) {
             leaveInFront(app: t.app, from: t)
         } else {
@@ -1000,6 +1053,12 @@ package final class Seat {
     func bringForwardWithNoWindow(app: UInt32) {
         guard !compositor.locked else { return }
         compositor.behindShell = 0
+        // A desktop gives the keyboard up, or its keys would be taken for the
+        // application's, whose ⌘ keys go to the bar. Not the one kept.
+        if kept == nil || keyboardLayer !== kept {
+            deskBeforeMenu = nil
+            if keyboardLayer?.layer == 0 { keyboardLayer = nil }
+        }
         leaveInFront(app: app, from: focused)
     }
 

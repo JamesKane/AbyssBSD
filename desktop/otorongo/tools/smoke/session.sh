@@ -223,6 +223,46 @@ shown=$?
 sleep 0.8
 # ⌘W closes it.
 { sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
+echo "--- files: a new folder named, a file dragged to the Dock's Trash, and the Trash emptied"
+# ~/Desktop/Projects again, from the desktop; ⇧⌘N, a name over the
+# folder's, Return.
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 0.8; } | point
+{ sleep 0.4; echo "c 65 49"; sleep 0.5; echo "t Made"; sleep 0.3; echo "k 28"; sleep 0.6; echo "c 64 17"
+  sleep 0.5; } | keys
+made=0
+[ -d "$H/Desktop/Projects/Made" ] && made=1
+# The document, dragged from the desktop to the Trash: the Dock's last tile.
+trash_x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $NF }')
+{ sleep 0.3; printf 'm 951 219\np\n'; sleep 0.2; printf 'm 930 300\n'; sleep 0.2; printf 'm %s 600\n' "$trash_x"
+  sleep 0.2; printf 'm %s 735\n' "$trash_x"; sleep 0.4; printf 'r\n'; sleep 1; } | point
+thrown=0
+[ ! -e "$H/Desktop/zz.log" ] && [ -f "$H/.local/share/Trash/files/zz.log" ] && thrown=1
+# Its tile opens it; ⇧⌘⌫ asks, and Return says yes.
+trash_x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $NF }')
+{ sleep 0.3; printf 'm %s 735\np\nr\n' "$trash_x"; sleep 1; } | point
+{ sleep 0.4; echo "c 65 14"; sleep 0.6; echo "k 28"; sleep 0.8; echo "c 64 17"; sleep 0.5; } | keys
+emptied=0
+[ -z "$(ls -A "$H/.local/share/Trash/files" 2>/dev/null)" ] && [ $thrown -eq 1 ] && emptied=1
+# A folder made on the desktop, which takes the keyboard when clicked, and
+# dragged from there into a window: a drag between the Finder's own two
+# connections. One press brings the Finder forward and leaves the keyboard
+# with the desktop.
+{ sleep 0.3; printf 'm 300 600\np\nr\n'; sleep 0.8; } | point
+{ sleep 0.4; echo "c 65 49"; sleep 0.8; echo "t zz.dir"; sleep 0.3; echo "k 28"; sleep 0.6; } | keys
+named=0
+[ -d "$H/Desktop/zz.dir" ] && named=1
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 1; printf 'm 951 219\np\n'; sleep 0.2; printf 'm 800 300\n'
+  sleep 0.2; printf 'm 520 400\n'; sleep 0.2; printf 'm 512 410\n'; sleep 0.4; printf 'r\n'; sleep 1; } | point
+across=0
+[ -d "$H/Desktop/Projects/zz.dir" ] && [ ! -e "$H/Desktop/zz.dir" ] && across=1
+{ sleep 0.4; echo "c 64 17"; sleep 0.6; } | keys
+# An icon moved about the desktop stays: it is dragged again from where it
+# was put.
+for drag in '951 139 600 300' '600 300 600 450'; do
+	set -- $drag
+	{ sleep 0.3; printf 'm %s %s\np\n' "$1" "$2"; sleep 0.2; printf 'm 700 250\n'; sleep 0.2; printf 'm %s %s\n' "$3" "$4"
+	  sleep 0.3; printf 'r\n'; sleep 0.8; } | point
+done
 # The Finder doesn't quit when asked to.
 XDG_RUNTIME_DIR=$R "$OM" run finder terminate: >/dev/null 2>&1
 sleep 0.4
@@ -291,6 +331,13 @@ grep -qxF "finder: ready" "$R/lw.log" && grep -qxF "finder: desktop Otorongo | P
     { echo "FAIL: browsing in the Finder went '$browsed'"; ok=1; }
 grep -qF "menubar: titles Finder | File | Edit | View | Go | Window | Help" "$R/lw.log" ||
     { echo "FAIL: the bar never showed the Finder's menus"; ok=1; }
+[ $made -eq 1 ] || { echo "FAIL: no new folder, or it was not given its name"; ok=1; }
+[ $thrown -eq 1 ] || { echo "FAIL: a file dragged to the Dock's Trash did not go in it"; ok=1; }
+grep -qxF "finder: window Trash" "$R/lw.log" || { echo "FAIL: the Trash tile did not open the Trash"; ok=1; }
+[ $emptied -eq 1 ] || { echo "FAIL: the Trash was not emptied"; ok=1; }
+[ $named -eq 1 ] || { echo "FAIL: no folder made and named on the desktop"; ok=1; }
+[ $across -eq 1 ] || { echo "FAIL: a folder was not dragged from the desktop into a window"; ok=1; }
+[ "$(grep -cxF "finder: placed Projects" "$R/lw.log")" -eq 2 ] || { echo "FAIL: a desktop icon did not stay where it was put"; ok=1; }
 [ $finder_stayed -eq 1 ] || { echo "FAIL: the Finder quit when asked"; ok=1; }
 grep -q "^dock: tiles Finder\*" "$R/lw.log" || { echo "FAIL: the Dock's first tile is not the running Finder"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }

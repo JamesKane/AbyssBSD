@@ -4,7 +4,9 @@
 // of its own and answers on the run loop that runs the Dock.
 
 import Foundation
+import FinderCore
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 
 @MainActor
 package final class SessionServices: DockServices {
@@ -79,6 +81,36 @@ package final class SessionServices: DockServices {
             if let name = Self.service(of: process) { _ = try? MenuClient.reopen(name) }
             return true
         }, reply: { _ in })
+    }
+
+    /// The person's Trash, with those of the other volumes.
+    private nonisolated static let ownTrash = Trash(
+        environment: ProcessInfo.processInfo.environment,
+        volumes: { Platform.mountPoints().compactMap { FilePath(bytes: $0) } })
+
+    package func showTrash() {
+        ask({
+            guard let finder = MenuClient.finderService(), let folder = Self.ownTrash?.user.appending(".Trash") else {
+                return false
+            }
+            try? Self.ownTrash?.prepare()
+            return (try? MenuClient.open(finder, files: [folder.description])) != nil
+        }, reply: { _ in })
+    }
+
+    package func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void) {
+        ask({
+            guard let trash = Self.ownTrash else { return "there is no home folder" }
+            var problem: String?
+            for path in files {
+                do { try trash.put(path) } catch { problem = problem ?? "\(error)" }
+            }
+            return problem
+        }, reply: reply)
+    }
+
+    package func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void) {
+        ask({ Self.ownTrash?.isEmpty ?? true }, reply: reply)
     }
 
     package func quit(_ process: Int32) {

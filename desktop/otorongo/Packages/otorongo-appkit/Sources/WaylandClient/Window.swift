@@ -52,6 +52,9 @@ public protocol WindowDelegate: AnyObject {
     func pointerAxis(_ window: Window, axis: UInt32, value: Double)
     func keyEvent(_ window: Window, _ event: KeyEvent)
     func keyboardFocusChanged(_ window: Window, focused: Bool)
+    /// The modifier keys held changed. It comes after the key event of a
+    /// modifier, whose own `modifiers` say what was held before it.
+    func keyboardModifiersChanged(_ window: Window, _ modifiers: KeyModifiers)
     /// A frame was shown: advance an animation here (call `setNeedsDisplay`).
     func windowDidRenderFrame(_ window: Window)
     /// The compositor asked the window to close (the close light of a
@@ -70,6 +73,7 @@ public extension WindowDelegate {
     func pointerAxis(_ window: Window, axis: UInt32, value: Double) {}
     func keyEvent(_ window: Window, _ event: KeyEvent) {}
     func keyboardFocusChanged(_ window: Window, focused: Bool) {}
+    func keyboardModifiersChanged(_ window: Window, _ modifiers: KeyModifiers) {}
     func windowDidRenderFrame(_ window: Window) {}
     func windowShouldClose(_ window: Window) {}
     func windowDidConfigure(_ window: Window, change: ConfigureState.Change) {}
@@ -138,6 +142,7 @@ public struct ResizeEdge: OptionSet, Sendable {
 protocol KeyboardOwner: AnyObject {
     func keyEvent(_ event: KeyEvent)
     func keyboardFocusChanged(_ focused: Bool)
+    func keyboardModifiersChanged(_ modifiers: KeyModifiers)
 }
 
 /// How a surface keeps its scale and its frame callbacks: shared by windows

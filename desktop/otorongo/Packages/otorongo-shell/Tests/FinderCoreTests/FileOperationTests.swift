@@ -113,6 +113,63 @@ private func put(_ string: String, _ path: String) {
     }
 }
 
+/// A move to another volume takes away only what it copied.
+@Suite struct CarefulRemovalTests {
+    @Test func whatChangedOrAppearedSinceTheCopyStays() throws {
+        let box = Folder()
+        box.directory("from/sub")
+        put("a", box.string + "/from/a")
+        put("b", box.string + "/from/sub/b")
+        put("c", box.string + "/from/c")
+        let from = FilePath(box.string + "/from")!, to = FilePath(box.string + "/to")!
+        let copied = try FileOperations.copyTree(from, to: to)
+        put("new", box.string + "/from/sub/new")
+        put("changed since", box.string + "/from/c")
+        #expect(throws: FileError.originalLeft(from)) { try FileOperations.removeCopied(copied, of: from) }
+        #expect(text(box.string + "/from/sub/new") == "new")
+        #expect(text(box.string + "/from/c") == "changed since")
+        #expect(text(box.string + "/from/a") == nil && text(box.string + "/from/sub/b") == nil)
+        #expect(text(box.string + "/to/sub/b") == "b")
+    }
+
+    @Test func whatIsAsItWasGoes() throws {
+        let box = Folder()
+        box.directory("from/sub")
+        put("a", box.string + "/from/sub/a")
+        let from = FilePath(box.string + "/from")!
+        let copied = try FileOperations.copyTree(from, to: FilePath(box.string + "/to")!)
+        try FileOperations.removeCopied(copied, of: from)
+        #expect(!FileOperations.exists(from))
+    }
+}
+
+/// A move between two file systems, for real: the test's folder and one in
+/// the session's runtime folder, where that is another.
+@Suite struct AcrossVolumesTests {
+    private static var runtime: String? {
+        guard let path = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"] else { return nil }
+        var a = stat(), b = stat()
+        let own = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        guard stat(path, &a) == 0, stat(own, &b) == 0, a.st_dev != b.st_dev, access(path, W_OK) == 0 else { return nil }
+        return path
+    }
+
+    @Test(.enabled(if: AcrossVolumesTests.runtime != nil))
+    func aFolderMovedAcrossArrivesWholeAndLeavesNothing() throws {
+        let box = Folder()
+        let far = try #require(Self.runtime) + "/oto-across-\(getpid())"
+        #expect(mkdir(far, 0o700) == 0)
+        let there = try #require(FilePath(far))
+        defer { try? FileOperations.remove(there) }
+        box.directory("from/sub")
+        put("a", box.string + "/from/sub/a")
+        #expect(symlink("/nowhere", box.string + "/from/link") == 0)
+        let moved = try FileOperations.move(try #require(FilePath(box.string + "/from")), into: there)
+        #expect(text(far + "/from/sub/a") == "a" && link(far + "/from/link") == "/nowhere")
+        #expect(moved.description == far + "/from" && !FileOperations.exists(FilePath(box.string + "/from")!))
+    }
+}
+
 @Suite struct TrashTests {
     private func trash(_ box: Folder, volumes: [FilePath] = []) -> Trash {
         box.directory("home")
@@ -148,6 +205,10 @@ private func put(_ string: String, _ path: String) {
             #expect(throws: FileError.intoItself, "\(held)") { try t.put(FilePath(box.string + held)!) }
         }
         #expect(throws: FileError.intoItself) { try t.put(box.path) }
+        // By any way to them.
+        #expect(symlink(box.string, box.string + "/way") == 0)
+        #expect(throws: FileError.intoItself) { try t.put(FilePath(box.string + "/way/home")!) }
+        #expect(FileOperations.exists(t.files))
     }
 
     /// Emptying takes only what is in a trash, and never what a link in one

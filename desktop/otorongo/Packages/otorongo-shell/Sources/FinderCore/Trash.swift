@@ -90,16 +90,27 @@ package struct Trash: Sendable {
     @discardableResult
     package func put(_ path: FilePath, now: Date = Date()) throws(FileError) -> FilePath {
         guard path != .root, !isInTrash(path) else { throw .intoItself }
-        // What holds a trash can't go into it.
-        guard !home.isWithin(path), !user.isWithin(path) else { throw .intoItself }
         try prepare()
         var trash = home
         var recorded = path.bytes
-        if let device = device(of: path), device != self.device(of: files),
-           let top = top(of: path), let there = volumeTrash(at: top, making: true) {
+        // Where it really is, whatever links led there: its volume's top is
+        // found from that.
+        let real = path.parent.flatMap(FileOperations.resolved)?.appending(path.name) ?? path
+        // What holds a trash can't go into it, nor what is in one go again:
+        // by the names given, and by where things really are, whatever links
+        // lead to either (a home reached through one).
+        let kept = [home, user].flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        guard !kept.contains(where: { $0.isWithin(path) || $0.isWithin(real) }) else { throw .intoItself }
+        let trashed = folders.flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        guard !trashed.contains(where: { real.isWithin($0) }) else { throw .intoItself }
+        let listed = volumes()
+        // Only a volume that will be listed again takes a trash: a folder
+        // that merely has a device of its own would hide what went in it.
+        if let device = device(of: real), device != self.device(of: files),
+           let top = top(of: real), listed.contains(top), let there = volumeTrash(at: top, making: true) {
             trash = there
             // The specification: on another volume, from the volume's top.
-            recorded = Array(path.bytes.dropFirst(top == .root ? 1 : top.bytes.count + 1))
+            recorded = Array(real.bytes.dropFirst(top == .root ? 1 : top.bytes.count + 1))
             try make(trash.appending("files")!)
             try make(trash.appending("info")!)
         }
@@ -123,9 +134,10 @@ package struct Trash: Sendable {
             close(descriptor)
             do throws(FileError) {
                 guard written == text.count else { throw .system(EIO, note) }
-                try FileOperations.relocate(path, to: target)
+                try FileOperations.relocate(real, to: target)
             } catch {
-                _ = note.withCString { unlink($0) }
+                // With a copy there, its information stays with it.
+                if !FileOperations.exists(target) { _ = note.withCString { unlink($0) } }
                 throw error
             }
             return target
@@ -173,9 +185,12 @@ package struct Trash: Sendable {
     }
 
     /// Whether `path` is a trash's `files`, or in one.
-    package func isInTrash(_ path: FilePath) -> Bool {
-        if path.isWithin(files) || path.isWithin(user.appending(".Trash")!) { return true }
-        return trashes.contains { path.isWithin($0.appending("files")!) }
+    package func isInTrash(_ path: FilePath) -> Bool { folders.contains { path.isWithin($0) } }
+
+    /// The folders whose contents are in the Trash, looked up once: for asking
+    /// of many paths.
+    package var folders: [FilePath] {
+        [files, user.appending(".Trash")!] + trashes.compactMap { $0.appending("files") }
     }
 
     /// What is in the Trash: the things in every trash's `files`.

@@ -199,6 +199,19 @@ struct otorongo_shell_v1_interface {
 	 */
 	void (*take_key_equivalents)(struct wl_client *client,
 				     struct wl_resource *resource);
+	/**
+	 * bring an application forward, but not the keyboard
+	 *
+	 * As activate_app, except that where a background layer surface
+	 * of this client has the keyboard (a desktop, just pressed), it
+	 * keeps it: the window that comes forward is not given the
+	 * keyboard until pressed. For a desktop bringing its own
+	 * application forward. Otherwise it is activate_app.
+	 * @since 3
+	 */
+	void (*activate_app_keeping_desktop)(struct wl_client *client,
+					     struct wl_resource *resource,
+					     uint32_t app);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -292,6 +305,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP_SINCE_VERSION 3
 
 /**
  * @ingroup iface_otorongo_shell_v1

@@ -14,8 +14,15 @@ struct WaylandDragging {
     let clipboard: Clipboard
     let provider: WaylandBackendProvider
 
+    /// One for all the application's connections.
+    private static let mark = "\(Clipboard.markPrefix)\(getpid()).\(UInt64.random(in: .min ... .max))"
+    /// The connection the drag was last heard of on. Between two, one's
+    /// leave may be heard after the other's enter.
+    private static weak var over: Clipboard?
+
     /// Hear of drags over our windows.
     func attach() {
+        clipboard.dragMark = Self.mark
         clipboard.onDrag = { [weak clipboard] event in
             // Dispatched where main-actor code runs.
             nonisolated(unsafe) let event = event
@@ -29,7 +36,9 @@ struct WaylandDragging {
     // MARK: Ours, going out
 
     func start(_ drag: _CarriedDrag) -> Bool {
-        guard let window = (drag.window._backend as? WaylandWindowBackend)?.surface else { return false }
+        // A window's surface, or a layer's (a desktop's).
+        let backend = drag.window._backend as? WaylandWindowBackend
+        guard let window: Surface = backend?.surface ?? backend?.layer else { return false }
         var byName: [String: String] = [:]
         var names: [String] = []
         for type in drag.types {
@@ -91,7 +100,10 @@ struct WaylandDragging {
     }
 
     private static func hear(_ event: DragEvent, from clipboard: Clipboard) -> DragAnswer {
+        if event.kind == .enter { over = clipboard }
         if event.kind == .leave {
+            guard over === clipboard else { return .refusal }
+            over = nil
             _Drag.current?.systemLeft()
             return .refusal
         }
@@ -113,7 +125,10 @@ struct WaylandDragging {
         }
         guard let drag else { return .refusal }
         let window = event.window.flatMap { surface in
-            NSApplication.shared.windows.first { ($0._backend as? WaylandWindowBackend)?.surface === surface }
+            NSApplication.shared.windows.first {
+                guard let backend = $0._backend as? WaylandWindowBackend else { return false }
+                return (backend.surface ?? backend.layer) === surface
+            }
         }
         let point = NSPoint(x: event.x, y: (window?.frame.height ?? 0) - event.y)
         if event.kind == .drop {

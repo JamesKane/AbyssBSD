@@ -382,6 +382,16 @@ extension Compositor {
             guard let ctx else { return }
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
         }
+        hooks.activate_app_keeping_desktop = { ctx, asker, app in
+            guard let ctx else { return }
+            let compositor = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            // The Finder, coming forward for a press on its desktop. The
+            // keyboard never passes through the window: it hears of it on
+            // another connection than the desktop does, in no certain order.
+            compositor.seat?.keeping(compositor.seat?.desktopKeyboard(of: asker)) {
+                compositor.activate(app: app)
+            }
+        }
         hooks.hide_app = { ctx, app in
             guard let ctx else { return }
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().setHidden(app: app, true)

@@ -156,6 +156,24 @@ private final class DropView: NSView {
         #expect(log.filter { $0 != "begins" } == ["t entered", "t perform", "t ended", "ended 0"])
     }
 
+    /// A drag is carried by the connection its window is on.
+    @Test func aWindowOnAnotherBackendCarriesItsOwnDrags() {
+        _ = freshApp()
+        let other = OffscreenBackendProvider()
+        var carriedBy: [String] = []
+        (NSApp._backend as! OffscreenBackendProvider).carriesDrags = { _ in carriedBy.append("app"); return true }
+        other.carriesDrags = { _ in carriedBy.append("other"); return true }
+        let w = window(NSSize(width: 300, height: 200))
+        w._use(other)
+        let source = Source(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+        w.contentView!.addSubview(source)
+        w.makeKeyAndOrderFront(nil)
+        held += [w, source]
+        begin(w)
+        #expect(carriedBy == ["other"])
+        _Drag.current?.end([])
+    }
+
     @Test func escapeCallsTheDragOff() {
         let (w, _) = scene()
         _ = target("t", NSRect(x: 100, y: 0, width: 100, height: 100), in: w.contentView!)
@@ -204,6 +222,24 @@ private final class DropView: NSView {
         #expect(files?.map(\.path) == ["/tmp/a", "/tmp/b c"])
         #expect(pasteboard.pasteboardItems?.count == 2)
         withExtendedLifetime(w) {}
+    }
+
+    /// Each drag from elsewhere has a number of its own and its own files,
+    /// even one after another: a destination may keep what it read by the
+    /// number.
+    @Test func twoDragsFromElsewhereAreTwoDrags() throws {
+        _ = scene()
+        var seen: [(Int, [String])] = []
+        for name in ["one", "two"] {
+            let drag = try #require(_Drag.entered(types: ["public.file-url"], allowing: .copy) { _ in
+                Data("file:///tmp/\(name)\r\n".utf8)
+            })
+            let files = drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+            seen.append((drag.draggingSequenceNumber, files?.map(\.path) ?? []))
+            drag.systemLeft()
+        }
+        #expect(seen[0].0 != seen[1].0)
+        #expect(seen.map(\.1) == [["/tmp/one"], ["/tmp/two"]])
     }
 
     /// And nothing is left of it for the drag after.

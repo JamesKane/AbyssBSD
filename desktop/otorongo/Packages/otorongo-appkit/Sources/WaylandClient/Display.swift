@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 2, "otorongo_shell_v1": 2, "otorongo_workspace_v1": 1,
+        "otorongo_application_v1": 2, "otorongo_shell_v1": 3, "otorongo_workspace_v1": 1,
     ]
 
     let display: OpaquePointer
@@ -632,6 +632,8 @@ public final class Display {
 
     /// The window whose surface `surface` is.
     func window(of surface: OpaquePointer?) -> Window? { owner(of: surface) as? Window }
+    /// A window's surface or a layer's.
+    func anySurface(of surface: OpaquePointer?) -> Surface? { owner(of: surface) as? Surface }
 
     private func owner(of surface: OpaquePointer?) -> SurfaceOwner? {
         guard let surface else { return nil }
@@ -762,8 +764,9 @@ public final class Display {
         }
         kl.modifiers = { data, _, _, dep, lat, lock, group in
             guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
-                .keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
+            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            d.keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
+            if let held = d.keyboardState?.currentModifiers() { d.keyboardOwner?.keyboardModifiersChanged(held) }
         }
         kl.repeat_info = { data, _, rate, delay in
             guard let data else { return }

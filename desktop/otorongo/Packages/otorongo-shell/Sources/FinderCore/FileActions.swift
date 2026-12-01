@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// What the person does to files (PHASE4 S5.6), from the menus, from a
+// dragged file's drop and from a name typed over: all of it comes through
+// here, and is done by FileOperations and Trash.
+//
+// What has no folder of its own to change in is left alone: a disk, and a
+// port among the applications, whose entry is the system's.
+
+import Foundation
+@_spi(Otorongo) import AppKit
+
+/// What a drop would do with what is dragged.
+package enum DropAction: Equatable, Sendable {
+    case move, copy, trash
+
+    package var operation: NSDragOperation {
+        switch self {
+        case .move: .move
+        case .copy: .copy
+        case .trash: .move
+        }
+    }
+}
+
+extension Entry {
+    /// The file this is, if it is one that may be moved, renamed or thrown
+    /// away.
+    package var changeable: FilePath? {
+        guard let item, item.title == nil else { return nil }
+        return item.path
+    }
+}
+
+extension FinderApp {
+    // MARK: What is acted on
+
+    /// The window or desktop last pressed in, which the file commands act on.
+    package var selectedEntries: [Entry] {
+        if desktopIsTarget { return desktop?.selectedEntries ?? [] }
+        return front?.selectedEntries ?? []
+    }
+
+    package var selectedFiles: [FilePath] { selectedEntries.compactMap(\.changeable) }
+
+    var isEditingName: Bool {
+        desktop?.nameEditor != nil
+            || browsers.contains { $0.iconView.nameEditor != nil || $0.listView.nameEditor != nil }
+    }
+
+    /// Where a new folder goes: the folder in front, else the desktop. Nil in
+    /// the computer's window and the Trash.
+    package var targetFolder: FilePath? {
+        guard !desktopIsTarget, let front else { return system.places.desktop }
+        guard case .folder(let path) = front.place, path != system.places.trash, !system.trash.isInTrash(path) else {
+            return nil
+        }
+        return path
+    }
+
+    // MARK: Doing
+
+    /// Do `work` off the thread, then show what changed and say what went
+    /// wrong.
+    private func act(_ work: @escaping @Sendable () -> FileResult,
+                     then done: (@MainActor (FileResult) -> Void)? = nil) {
+        system.perform(work) { [weak self] result in
+            guard let self else { return }
+            self.reloadAll()
+            done?(result)
+            if let problem = result.problem {
+                self.trace("problem \(problem)")
+                self.tell(problem)
+            } else {
+                self.trace("done")
+            }
+        }
+    }
+
+    /// A new folder, selected and ready to be named.
+    package func makeFolder() {
+        guard let folder = targetFolder else { return }
+        let onDesktop = desktopIsTarget || front == nil
+        let window = front
+        act({ FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) { [weak self] result in
+            guard let self, let made = result.made.first else { return }
+            if onDesktop {
+                self.desktop?.select(files: [made])
+                self.desktop?.rename(made)
+            } else {
+                window?.select(files: [made])
+                window?.rename(made)
+            }
+        }
+    }
+
+    package func duplicateSelection() {
+        let files = selectedFiles.filter { !system.trash.isInTrash($0) }
+        guard !files.isEmpty else { return }
+        act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
+    }
+
+    package func trashSelection() { trash(selectedFiles) }
+
+    package func trash(_ files: [FilePath]) {
+        let trash = system.trash
+        let files = files.filter { !trash.isInTrash($0) }
+        guard !files.isEmpty else { return }
+        act { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
+    }
+
+    /// Give `file` the name typed.
+    package func rename(_ file: FilePath, to name: String) {
+        guard name != String(decoding: file.name, as: UTF8.self), !name.isEmpty else { return }
+        // An application is shown without its ".app", and keeps it.
+        let full = system.item(at: file)?.kind == .application && !name.hasSuffix(".app") ? name + ".app" : name
+        guard Array(full.utf8) != file.name else { return }
+        let onDesktop = desktopIsTarget
+        let window = front
+        act({ FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) { result in
+            guard let renamed = result.made.first else { return }
+            if onDesktop { self.desktop?.select(files: [renamed]) } else { window?.select(files: [renamed]) }
+        }
+    }
+
+    // MARK: Dragged files
+
+    /// What dropping `files` onto the folder `folder` would do, given what
+    /// whoever drags them `allowed`; nil for nothing. Where they may only be
+    /// copied (as another application may say), they are never moved.
+    package func dropAction(_ files: [FilePath], onto folder: FilePath,
+                            allowing allowed: NSDragOperation = .every) -> DropAction? {
+        guard let action = wantedAction(files, onto: folder) else { return nil }
+        // Not `.generic`: another application's copy-only drag says that too.
+        let mayMove = !allowed.isDisjoint(with: [.move, .delete])
+        switch action {
+        case .trash: return mayMove ? .trash : nil
+        case .move:
+            if mayMove { return .move }
+            return allowed.contains(.copy) ? .copy : nil
+        case .copy: return allowed.isDisjoint(with: [.copy, .generic]) ? nil : .copy
+        }
+    }
+
+    private func wantedAction(_ files: [FilePath], onto folder: FilePath) -> DropAction? {
+        guard !files.isEmpty else { return nil }
+        let trashed = system.trash.folders
+        func inTrash(_ path: FilePath) -> Bool { trashed.contains { path.isWithin($0) } }
+        // Not into itself, and not where they all are.
+        if files.contains(where: { folder.isWithin($0) }) { return nil }
+        if folder == system.places.trash {
+            return files.contains(where: inTrash) ? nil : .trash
+        }
+        if files.allSatisfy({ $0.parent == folder }) { return nil }
+        // Into a folder that is in the Trash is not how things are thrown
+        // away.
+        if inTrash(folder) { return nil }
+        // On one volume a drag moves; between two it copies.
+        guard let there = system.device(of: folder, following: true) else { return nil }
+        return files.allSatisfy { system.device(of: $0, following: false) == there } ? .move : .copy
+    }
+
+    @discardableResult
+    package func drop(_ files: [FilePath], onto folder: FilePath, at place: IconPlace? = nil,
+                      on surface: IconSurface = .window, allowing allowed: NSDragOperation = .every) -> Bool {
+        guard let action = dropAction(files, onto: folder, allowing: allowed) else { return false }
+        switch action {
+        case .trash:
+            trash(files)
+        case .move:
+            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.move(file, into: folder) } },
+                then: landed(at: place, on: surface))
+        case .copy:
+            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
+                then: landed(at: place, on: surface))
+        }
+        return true
+    }
+
+    /// Put what arrived where it was let go.
+    private func landed(at place: IconPlace?, on surface: IconSurface) -> (@MainActor (FileResult) -> Void)? {
+        guard let place else { return nil }
+        return { [weak self] result in
+            guard let self, result.made.count == 1 else { return }
+            self.place([(result.made[0], place)], on: surface)
+        }
+    }
+
+    /// Remember where icons were put, and show them there.
+    package func place(_ places: [(FilePath, IconPlace)], on surface: IconSurface) {
+        for (file, place) in places { system.setIconPlace(place, of: file, on: surface) }
+        reloadAll()
+        trace("placed \(places.map { String(decoding: $0.0.name, as: UTF8.self) }.joined(separator: ", "))")
+    }
+
+    // MARK: The Trash
+
+    /// Ask, then delete what is in the Trash.
+    package func askToEmptyTrash() {
+        guard !system.trash.isEmpty else { return }
+        ask(Self.question, detail: Self.warning, confirm: "OK") { [weak self] in self?.emptyTrash() }
+    }
+
+    private static let question = "Are you sure you want to remove the items in the Trash permanently?"
+    private static let warning = "You cannot undo this action."
+
+    /// The question's content, drawn (oto-finderscene).
+    package static func emptyTrashQuestion() -> Data? {
+        let alert = FinderAlert(question, detail: warning, confirmed: {}) { _ in }
+        alert.show()
+        alert.panel.display()
+        return (alert.panel._backend as? OffscreenWindowBackend)?.image?.pngData()
+    }
+
+    package func emptyTrash() {
+        let trash = system.trash
+        act { FileResult(made: [], problem: trash.empty().first?.description) }
+    }
+}
+
+/// What an operation made, and the first thing that went wrong.
+package struct FileResult: Sendable, Equatable {
+    package var made: [FilePath]
+    package var problem: String?
+
+    package init(made: [FilePath], problem: String?) {
+        self.made = made
+        self.problem = problem
+    }
+
+    static func of(_ work: () throws(FileError) -> [FilePath]) -> FileResult {
+        do throws(FileError) {
+            return FileResult(made: try work(), problem: nil)
+        } catch {
+            return FileResult(made: [], problem: error.description)
+        }
+    }
+
+    /// Each in turn: one that fails doesn't stop the rest.
+    static func each(_ files: [FilePath], _ work: (FilePath) throws(FileError) -> FilePath) -> FileResult {
+        var result = FileResult(made: [], problem: nil)
+        for file in files {
+            do throws(FileError) {
+                result.made.append(try work(file))
+            } catch {
+                if result.problem == nil { result.problem = error.description }
+            }
+        }
+        return result
+    }
+}

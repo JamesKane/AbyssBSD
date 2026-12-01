@@ -14,6 +14,9 @@ package struct Entry: Equatable, Sendable {
     package var name: String
     package var icon: String
     package var target: Target
+    /// Where its icon was put, where this is shown; nil for a place in the
+    /// order.
+    package var place: IconPlace?
 
     package var item: FileItem? {
         if case .file(let item) = target { return item }
@@ -53,19 +56,23 @@ package struct Content {
             let entries = system.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
             return Content(entries: entries)
         }
+        if path == places.trash {
+            // Every trash's things together: the person's, and each volume's.
+            let items = order.sorted(system.trash.contents.compactMap { system.item(at: $0) })
+            return Content(entries: items.map { Entry(name: $0.displayName, icon: icon($0), target: .file($0)) })
+        }
         do {
             let listing = try system.listing(path)
             var there = places.shown(listing.items, of: path, all: all)
             if path == places.applications { there += ports(beside: there, in: system) }
             let items = order.sorted(there)
+            let put = system.iconPlaces(of: items.map(\.path), in: path, on: .window)
             let entries = items.map {
-                Entry(name: places.name(of: $0), icon: icon($0), target: .file($0))
+                Entry(name: places.name(of: $0), icon: icon($0), target: .file($0), place: put[$0.path])
             }
             return Content(entries: entries, isCut: listing.isCut)
         } catch {
-            // The Trash is made when first something goes in it.
-            let empty = path == places.trash && system.item(at: path) == nil
-            return Content(failure: empty ? nil : "The folder couldn\u{2019}t be read.")
+            return Content(failure: "The folder couldn\u{2019}t be read.")
         }
     }
 

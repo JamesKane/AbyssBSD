@@ -58,20 +58,21 @@ public final class WaylandBackendProvider: WindowBackendProvider {
 
     /// A second connection beside the application's own, for windows only it
     /// can make (the Finder's desktop, on the shell's connection). It draws
-    /// its windows and brings them their input; what is the application's as
-    /// a whole (being hidden or in front, the pasteboard, dragging, the
-    /// listing of what runs) stays with the first. Give it to
+    /// its windows, brings them their input and carries drags from and to
+    /// them; what is the application's as a whole (being hidden or in front,
+    /// the pasteboard, the listing of what runs) stays with the first. Give it to
     /// `NSApplication._addBackend` so that its input is waited for.
     public init(secondary display: Display, appID: String? = nil) {
         self.display = display
         self.appID = appID ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
         fallbackScreen = NSScreen(frame: frame, visibleFrame: frame, backingScaleFactor: 1)
-        isSecondary = true
+        // Dragging is by the connection the surface is on. One drag at a time
+        // in the application, whichever it began on: one carried between its
+        // own two is read from its pasteboard.
+        dragging?.attach()
         serve()
     }
-
-    private var isSecondary = false
 
     /// The general pasteboard goes through `pbs` where the session has one,
     /// else on the Wayland selection; with no data devices either, it stays
@@ -106,7 +107,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     }
 
     public func _startDrag(_ drag: _CarriedDrag) -> Bool {
-        guard !isSecondary, dragging?.start(drag) == true else { return false }
+        guard dragging?.start(drag) == true else { return false }
         // The release goes to the window system's drag, not to the window.
         (drag.window._backend as? WaylandWindowBackend)?.pressTaken()
         return true
@@ -262,6 +263,7 @@ public final class WaylandWindowBackend: WindowBackend {
     private var buttons: NSEvent.ModifierFlags = []
     private var leftDown = false
     private var modifiers: NSEvent.ModifierFlags = []
+    private var lastKeyCode: UInt16 = 0
     private var lastClick: (time: UInt32, count: Int, at: CGPoint) = (0, 0, .zero)
     private lazy var relay = Relay(self)
 
@@ -517,13 +519,8 @@ public final class WaylandWindowBackend: WindowBackend {
     fileprivate func key(_ k: KeyEvent) {
         guard let w = nsWindow else { return }
         let flags = Self.flags(k.modifiers)
-        if flags != modifiers {
-            modifiers = flags
-            send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
-                                  timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
-                                  characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                                  keyCode: KeyCodes.mac(evdev: k.keycode)))
-        }
+        lastKeyCode = KeyCodes.mac(evdev: k.keycode)
+        flagsChanged(to: flags)
         guard let chars = KeyCodes.characters(keysym: k.keysym, text: k.text),
               let plain = KeyCodes.characters(keysym: k.keysym, text: k.unmodifiedText.isEmpty ? k.text : k.unmodifiedText)
         else { return }
@@ -531,6 +528,20 @@ public final class WaylandWindowBackend: WindowBackend {
                               timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
                               characters: chars, charactersIgnoringModifiers: plain, isARepeat: k.isRepeat,
                               keyCode: KeyCodes.mac(evdev: k.keycode)))
+    }
+
+    /// What is held changed, by the window system's word: it comes after a
+    /// modifier's own key event, and without it a click after ⌘ was let go
+    /// would still have ⌘ held.
+    fileprivate func modifiersChanged(_ held: KeyModifiers) { flagsChanged(to: Self.flags(held)) }
+
+    private func flagsChanged(to flags: NSEvent.ModifierFlags) {
+        guard flags != modifiers, let w = nsWindow else { return }
+        modifiers = flags
+        send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
+                              timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
+                              characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                              keyCode: lastKeyCode))
     }
 
     static func flags(_ m: KeyModifiers) -> NSEvent.ModifierFlags {
@@ -545,6 +556,7 @@ public final class WaylandWindowBackend: WindowBackend {
 
     fileprivate func focus(_ focused: Bool) {
         if !focused { modifiers = [] }
+        if focused { nsWindow?._onKeyboardArrived?() }
     }
 
     // MARK: The delegate WaylandClient calls
@@ -578,6 +590,9 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyboardFocusChanged(_ window: WaylandClient.Window, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
         }
+        func keyboardModifiersChanged(_ window: WaylandClient.Window, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
+        }
         func render(_ layer: LayerWindow, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
             MainActor.assumeIsolated { b.render(into: buf) }
@@ -598,6 +613,9 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) { MainActor.assumeIsolated { b.key(event) } }
         func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
+        }
+        func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
         }
         func windowShouldClose(_ window: WaylandClient.Window) { MainActor.assumeIsolated { b.shouldClose() } }
         func windowDidConfigure(_ window: WaylandClient.Window, change: ConfigureState.Change) {

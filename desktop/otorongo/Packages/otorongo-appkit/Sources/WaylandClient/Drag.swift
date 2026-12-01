@@ -35,9 +35,9 @@ public struct DragActions: OptionSet, Sendable {
 public struct DragEvent {
     public enum Kind: Sendable { case enter, motion, leave, drop }
     public let kind: Kind
-    /// The window it is over; nil for a surface that isn't one, and on
+    /// The window's or layer's surface it is over; nil for any other, and on
     /// leaving.
-    public let window: Window?
+    public let window: Surface?
     /// In the surface's coordinates, from its top left.
     public let x, y: Double
     /// The MIME types offered, ours without the mark.
@@ -72,7 +72,7 @@ public struct DragIcon {
 struct IncomingDrag {
     var offer: OpaquePointer
     var serial: UInt32
-    var window: Window?
+    var window: Surface?
     var x = 0.0, y = 0.0
     var types: [String]
     var isOwn: Bool
@@ -110,7 +110,7 @@ extension Clipboard {
     /// Drag `mimes` out of `window`, from the latest press. `provide` gives
     /// the bytes a destination asks for. `ended` hears once what was done:
     /// nothing, when no drop was taken. False when no drag was started.
-    public func startDrag(_ mimes: [String], actions: DragActions, from window: Window, icon: DragIcon?,
+    public func startDrag(_ mimes: [String], actions: DragActions, from window: Surface, icon: DragIcon?,
                           provide: @escaping (String) -> [UInt8]?, ended: @escaping (DragActions) -> Void) -> Bool {
         guard outgoing == nil, !window.tornDown, wl_data_device_manager_get_version(manager) >= 3,
               let source = wl_data_device_manager_create_data_source(manager) else { return false }
@@ -118,7 +118,7 @@ extension Clipboard {
         outgoing = drag
         wcAttach(source, display.listeners.shared("wl_data_source.drag", Self.dragSourceListener),
                  Unmanaged.passUnretained(self).toOpaque())
-        for type in mimes + [mark] { type.withCString { wl_data_source_offer(source, $0) } }
+        for type in mimes + [dragMark] { type.withCString { wl_data_source_offer(source, $0) } }
         wl_data_source_set_actions(source, actions.rawValue)
         if let icon, let compositor = display.compositor { drag.icon = wl_compositor_create_surface(compositor) }
         wl_data_device_start_drag(device, source, window.surface, drag.icon, display.lastPressSerial)
@@ -190,8 +190,8 @@ extension Clipboard {
         }
         dragLeft()
         guard let offer else { return }
-        let own = pendingTypes.contains(mark)
-        incoming = IncomingDrag(offer: offer, serial: serial, window: display.window(of: surface), x: x, y: y,
+        let own = pendingTypes.contains(dragMark)
+        incoming = IncomingDrag(offer: offer, serial: serial, window: display.anySurface(of: surface), x: x, y: y,
                                 types: pendingTypes.filter { !$0.hasPrefix(Self.markPrefix) }, isOwn: own,
                                 sourceActions: DragActions(rawValue: pendingSourceActions))
         apply(tell(.enter))

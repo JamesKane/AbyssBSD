@@ -5,6 +5,7 @@
 // part of the product: the names and dates are the references' own.
 //
 //   oto-finderscene --scene computer|applications|list|outline|trash
+//   oto-finderscene --alert OUT.png     the Empty Trash question's content
 //   oto-finderscene --desktop OUT.png   `empty`'s desktop, 1024 × 768, off
 //                                       screen (no bar, no Dock)
 
@@ -70,6 +71,12 @@ import FinderCore
     }
 
     let ports: [PortApplication] = []
+    /// An empty one, nowhere: the references' Trash holds nothing.
+    let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
+    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {}
+    func device(of path: FilePath, following: Bool) -> UInt64? { nil }
+    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}
     func item(at path: FilePath) -> FileItem? { nil }
     func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }
@@ -130,6 +137,16 @@ import FinderCore
 }
 
 let arguments = CommandLine.arguments
+/// The Empty Trash question's content, as a PNG, off screen.
+@MainActor func shootAlert(_ out: String) -> Int32 {
+    NSApplication.shared._backend = OffscreenBackendProvider()
+    guard let png = FinderApp.emptyTrashQuestion() else { return 1 }
+    return FileManager.default.createFile(atPath: out, contents: png) ? 0 : 1
+}
+
+if arguments.count == 3, arguments[1] == "--alert" {
+    exit(MainActor.assumeIsolated { shootAlert(arguments[2]) })
+}
 if arguments.count == 3, arguments[1] == "--desktop" {
     exit(MainActor.assumeIsolated { shootDesktop(arguments[2]) })
 }

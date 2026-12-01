@@ -5,6 +5,10 @@
 
 import Foundation
 
+#if canImport(Glibc)
+import Glibc
+#endif
+
 /// A disk, or what stands beside the disks in the computer's window.
 package struct Volume: Equatable, Sendable {
     package var name: String
@@ -32,6 +36,15 @@ package struct PortApplication: Equatable, Sendable {
 
 @MainActor
 package protocol FinderSystem: AnyObject {
+    var trash: Trash { get }
+    /// Where those of `files`, all in `folder`, had their icons put.
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
+    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface)
+    /// The volume `path` is on; `following` a link to where it leads.
+    func device(of path: FilePath, following: Bool) -> UInt64?
+    /// Do something to files, off this thread; `then` hears what came of it,
+    /// on it.
+    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void)
     /// The ports, as last learnt.
     var ports: [PortApplication] { get }
     /// Learn them again; `then` is called when they have changed.
@@ -51,6 +64,19 @@ package protocol FinderSystem: AnyObject {
 @MainActor
 package final class LocalSystem: FinderSystem {
     package let places: Places
+    package let trash: Trash
+    private let metadata = Metadata()
+
+    package func iconPlaces(of files: [FilePath], in folder: FilePath,
+                            on surface: IconSurface) -> [FilePath: IconPlace] {
+        metadata.places(of: files, in: folder, on: surface)
+    }
+
+    package func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {
+        metadata.put(file, at: place, on: surface)
+    }
+    /// File work on this thread, at once (tests).
+    package var worksAtOnce = false
     /// What opening does; the Finder gives it.
     package var opener: (FileItem) -> Void = { _ in }
     /// What there is to open that has no bundle; the Finder gives it
@@ -60,7 +86,32 @@ package final class LocalSystem: FinderSystem {
     private var listing = false
     private var waiting: [@MainActor () -> Void] = []
 
-    package init(places: Places) { self.places = places }
+    package init(places: Places, trash: Trash) {
+        self.places = places
+        self.trash = trash
+    }
+
+    package func device(of path: FilePath, following: Bool) -> UInt64? {
+        var s = stat()
+        let found = path.withCString { following ? stat($0, &s) : lstat($0, &s) } == 0
+        return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
+    }
+
+    /// One operation at a time: two at once could trip over each other.
+    private nonisolated static let working = NSLock()
+
+    package func perform(_ work: @escaping @Sendable () -> FileResult,
+                         then: @escaping @MainActor (FileResult) -> Void) {
+        if worksAtOnce { return then(work()) }
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let then = then
+        Thread.detachNewThread {
+            let result = Self.working.withLock { work() }
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { then(result) }
+            }, forMode: .common)
+        }
+    }
 
     package func refreshPorts(then: @escaping @MainActor () -> Void) {
         waiting.append(then)

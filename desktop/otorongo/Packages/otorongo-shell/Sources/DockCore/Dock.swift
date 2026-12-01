@@ -5,6 +5,7 @@
 // from the main thread: a slow `lsd` or application never stops the Dock.
 
 @_spi(Otorongo) import AppKit
+import FinderCore
 @_spi(Otorongo) import OtoIPC
 import WaylandClient
 
@@ -20,6 +21,12 @@ package protocol DockServices: AnyObject {
     func reopen(_ process: Int32)
     /// Ask a running application to quit, as its Quit does.
     func quit(_ process: Int32)
+    /// Have the Finder show the Trash.
+    func showTrash()
+    /// Put files in the Trash; `reply` has why not, or nil.
+    func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void)
+    /// Whether there is anything in the Trash.
+    func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void)
 }
 
 /// What the Dock asks of the WindowServer.
@@ -60,6 +67,7 @@ package final class Dock {
         self.services = services
         self.shell = shell
         self.displayWidth = displayWidth
+        view.onThrownAway = { [weak self] files in self?.thrownAway(files) }
         view.onClick = { [weak self] tile in self?.clicked(tile) }
         view.onMagnify = { [weak self, weak window, weak view] in
             guard let view else { return }
@@ -116,6 +124,11 @@ package final class Dock {
             shell.activate(window: window)
             return
         }
+        if tile.kind == .trash {
+            trace?("open the Trash")
+            services.showTrash()
+            return
+        }
         guard tile.kind == .application else { return }
         if let app = tile.app {
             trace?("activate \(tile.name)")
@@ -127,6 +140,37 @@ package final class Dock {
                 if let why { self?.trace?("launch failed: \(why)") }
             }
         }
+    }
+
+    /// Files were let go on the Trash.
+    private func thrownAway(_ files: [FilePath]) {
+        trace?("throw away \(files.count)")
+        services.trash(files) { [weak self] why in
+            if let why { self?.trace?("not thrown away: \(why)") }
+            self?.lookAtTrash()
+        }
+    }
+
+    /// Whether the Trash holds anything, which its tile's picture shows.
+    package func lookAtTrash() {
+        services.trashIsEmpty { [weak self] empty in
+            guard let self, self.view.trashIsFull == empty else { return }
+            self.view.trashIsFull = !empty
+            self.trace?(empty ? "Trash empty" : "Trash full")
+        }
+    }
+
+    private var watchingTrash: Timer?
+
+    /// Look at the Trash every little while: others put things in it.
+    package func watchTrash(every seconds: TimeInterval = 2) {
+        lookAtTrash()
+        watchingTrash?.invalidate()
+        let timer = Timer(fire: Date(timeIntervalSinceNow: seconds), interval: seconds, repeats: true) {
+            [weak self] _ in MainActor.assumeIsolated { self?.lookAtTrash() }
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        watchingTrash = timer
     }
 
     /// The application in front changed.

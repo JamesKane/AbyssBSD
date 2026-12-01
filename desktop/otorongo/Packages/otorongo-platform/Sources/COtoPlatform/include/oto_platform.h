@@ -190,4 +190,14 @@ int oto_memory_is_sealed(int fd);
  * FreeBSD: getmntinfo(3), without asking the file systems (MNT_NOWAIT). */
 long oto_mount_points(char *buf, size_t len);
 
+/* ----------------------------------------------- extended attributes */
+
+/* The attribute `name` in the user's namespace of `path` itself, a symbolic
+ * link not followed. The bytes read into `buf`, or minus an errno value (a
+ * value longer than `len` is -ERANGE). Linux calls it "user.<name>". */
+long oto_xattr_get(const char *path, const char *name, void *buf, size_t len);
+/* Set it. 0, or an errno value: ENOTSUP or EOPNOTSUPP where the file system
+ * keeps none, and on Linux EPERM for a link or a special file. */
+int oto_xattr_set(const char *path, const char *name, const void *buf, size_t len);
+
 #endif /* OTO_PLATFORM_H */

@@ -63,9 +63,14 @@ public protocol LayerWindowDelegate: AnyObject {
     func pointerButton(_ layer: LayerWindow, button: UInt32, pressed: Bool, time: UInt32)
     func keyEvent(_ layer: LayerWindow, _ event: KeyEvent)
     func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool)
+    func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers)
     func layerScaleChanged(_ layer: LayerWindow)
     /// The compositor took the surface away (its display went).
     func layerClosed(_ layer: LayerWindow)
+}
+
+extension LayerWindowDelegate {
+    public func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers) {}
 }
 
 public final class LayerWindow: Surface, KeyboardOwner {
@@ -181,6 +186,7 @@ public final class LayerWindow: Surface, KeyboardOwner {
     }
     func keyEvent(_ event: KeyEvent) { delegate?.keyEvent(self, event) }
     func keyboardFocusChanged(_ focused: Bool) { delegate?.keyboardFocusChanged(self, focused: focused) }
+    func keyboardModifiersChanged(_ modifiers: KeyModifiers) { delegate?.keyboardModifiersChanged(self, modifiers) }
 
     public func close() {
         guard !tornDown else { return }

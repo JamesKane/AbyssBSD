@@ -198,6 +198,13 @@ public final class ShellClient {
     }
 
     public func activate(app: UInt32) { send { otorongo_shell_v1_activate_app(proxy, app) } }
+    /// As `activate(app:)`, but a desktop of this connection's that has the
+    /// keyboard keeps it. With a WindowServer before version 3, the plain
+    /// activation.
+    public func activateKeepingDesktop(app: UInt32) {
+        guard version >= 3 else { return activate(app: app) }
+        send { otorongo_shell_v1_activate_app_keeping_desktop(proxy, app) }
+    }
     public func hide(app: UInt32) { send { otorongo_shell_v1_hide_app(proxy, app) } }
     public func hideOthers(than app: UInt32) { send { otorongo_shell_v1_hide_others(proxy, app) } }
     public func showAll() { send { otorongo_shell_v1_show_all(proxy) } }
