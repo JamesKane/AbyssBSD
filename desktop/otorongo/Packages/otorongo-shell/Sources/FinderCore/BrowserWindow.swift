@@ -24,7 +24,8 @@ package protocol BrowserWindowOwner: AnyObject {
     func browserWindowBecameKey(_ window: BrowserWindow)
     func browserWindowDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
         allowing allowed: NSDragOperation) -> DropAction?
-    func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+    func browserWindowPlaced(_ window: BrowserWindow, _ places: [(FilePath, IconPlace)])
+    func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath, at place: IconPlace?,
         allowing allowed: NSDragOperation) -> Bool
     func browserWindowRenamed(_ window: BrowserWindow, _ file: FilePath, to name: String)
 }
@@ -338,10 +339,19 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         return owner?.browserWindowDrop(self, files, onto: folder, allowing: allowed) ?? nil
     }
 
-    package func iconViewAcceptDrop(_ view: IconView, _ files: [FilePath], onto entry: Entry?,
+    package func iconViewFolder(_ view: IconView) -> FilePath? {
+        guard case .folder(let path) = place, path != system.places.trash else { return nil }
+        return path
+    }
+
+    package func iconViewPlaced(_ view: IconView, _ places: [(FilePath, IconPlace)]) {
+        owner?.browserWindowPlaced(self, places)
+    }
+
+    package func iconViewAcceptDrop(_ view: IconView, _ files: [FilePath], onto entry: Entry?, at place: IconPlace?,
         allowing allowed: NSDragOperation) -> Bool {
         guard let folder = folder(for: entry) else { return false }
-        return owner?.browserWindowAcceptDrop(self, files, onto: folder, allowing: allowed) ?? false
+        return owner?.browserWindowAcceptDrop(self, files, onto: folder, at: place, allowing: allowed) ?? false
     }
 
     package func listDrop(_ files: [FilePath], onto entry: Entry?,
@@ -350,7 +360,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     }
     package func listAcceptDrop(_ files: [FilePath], onto entry: Entry?,
         allowing allowed: NSDragOperation) -> Bool {
-        iconViewAcceptDrop(iconView, files, onto: entry, allowing: allowed)
+        iconViewAcceptDrop(iconView, files, onto: entry, at: nil, allowing: allowed)
     }
     package func listRename(_ file: FilePath) { rename(file) }
     package func listSelectionDidChange() { owner?.browserWindowPressed(self) }

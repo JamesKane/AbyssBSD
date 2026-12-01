@@ -153,17 +153,36 @@ extension FinderApp {
     }
 
     @discardableResult
-    package func drop(_ files: [FilePath], onto folder: FilePath, allowing allowed: NSDragOperation = .every) -> Bool {
+    package func drop(_ files: [FilePath], onto folder: FilePath, at place: IconPlace? = nil,
+                      on surface: IconSurface = .window, allowing allowed: NSDragOperation = .every) -> Bool {
         guard let action = dropAction(files, onto: folder, allowing: allowed) else { return false }
         switch action {
         case .trash:
             trash(files)
         case .move:
-            act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.move(file, into: folder) } }
+            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.move(file, into: folder) } },
+                then: landed(at: place, on: surface))
         case .copy:
-            act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } }
+            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
+                then: landed(at: place, on: surface))
         }
         return true
+    }
+
+    /// Put what arrived where it was let go.
+    private func landed(at place: IconPlace?, on surface: IconSurface) -> (@MainActor (FileResult) -> Void)? {
+        guard let place else { return nil }
+        return { [weak self] result in
+            guard let self, result.made.count == 1 else { return }
+            self.place([(result.made[0], place)], on: surface)
+        }
+    }
+
+    /// Remember where icons were put, and show them there.
+    package func place(_ places: [(FilePath, IconPlace)], on surface: IconSurface) {
+        for (file, place) in places { system.setIconPlace(place, of: file, on: surface) }
+        reloadAll()
+        trace("placed \(places.map { String(decoding: $0.0.name, as: UTF8.self) }.joined(separator: ", "))")
     }
 
     // MARK: The Trash

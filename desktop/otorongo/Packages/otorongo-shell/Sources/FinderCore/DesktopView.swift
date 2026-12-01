@@ -24,7 +24,10 @@ package protocol DesktopDelegate: AnyObject {
     /// onto the desktop.
     func desktopDrop(_ files: [FilePath], onto entry: Entry?,
         allowing allowed: NSDragOperation) -> DropAction?
-    func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+    /// The folder whose things may be moved about here.
+    var desktopFolder: FilePath { get }
+    func desktopPlaced(_ places: [(FilePath, IconPlace)])
+    func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?, at place: IconPlace?,
         allowing allowed: NSDragOperation) -> Bool
 }
 
@@ -34,6 +37,11 @@ package final class DesktopView: NSView, NSDraggingSource {
     package private(set) var entries: [Entry] = []
     package private(set) var selection = IndexSet() { didSet { if selection != oldValue { needsDisplay = true } } }
     private var images: [String: NSImage] = [:]
+    /// Each picture's middle, as arranged for `arrangedSize`.
+    private var middles: [NSPoint] = []
+    private var arrangedSize = NSSize.zero
+    /// Where the drag going out began.
+    private var dragFrom: NSPoint?
     private var press: NSPoint?
     private var dropIndex: Int? { didSet { if dropIndex != oldValue { needsDisplay = true } } }
     package private(set) var nameEditor: NameEditor?
@@ -88,6 +96,7 @@ package final class DesktopView: NSView, NSDraggingSource {
             item.setDraggingFrame(picture(i), contents: image(entries[i].icon))
             return item
         }
+        dragFrom = from
         if !items.isEmpty { beginDraggingSession(with: items, event: event, source: self) }
     }
 
@@ -114,6 +123,10 @@ package final class DesktopView: NSView, NSDraggingSource {
     }
 
     package override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if rearrangement(sender) != nil {
+            dropIndex = nil
+            return .move
+        }
         let (index, _, action) = drop(sender)
         dropIndex = action == nil ? nil : index
         return action?.operation ?? []
@@ -123,10 +136,16 @@ package final class DesktopView: NSView, NSDraggingSource {
     package override func draggingEnded(_ sender: any NSDraggingInfo) { dropIndex = nil }
 
     package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if let moved = rearrangement(sender) {
+            dropIndex = nil
+            owner?.desktopPlaced(moved)
+            return true
+        }
         let (index, files, action) = drop(sender)
         dropIndex = nil
         guard action != nil else { return false }
-        return owner?.desktopAcceptDrop(files, onto: index.map { entries[$0] },
+        let at = index == nil && files.count == 1 ? place(middle: convert(sender.draggingLocation, from: nil)) : nil
+        return owner?.desktopAcceptDrop(files, onto: index.map { entries[$0] }, at: at,
                                   allowing: sender.draggingSourceOperationMask) ?? false
     }
 
@@ -151,6 +170,7 @@ package final class DesktopView: NSView, NSDraggingSource {
         nameEditor = nil
         let chosen = selection.map { self.entries[$0] }
         self.entries = entries
+        arrangedSize = .zero
         selection = IndexSet(entries.indices.filter { i in chosen.contains { $0.isSame(as: entries[i]) } })
         needsDisplay = true
     }
@@ -159,11 +179,63 @@ package final class DesktopView: NSView, NSDraggingSource {
         max(1, Int((bounds.height - Self.top - Self.bottomMargin) / Self.pitch.height) + 1)
     }
 
+    /// The grid's place `slot`: down the right side, then leftward.
+    private func slot(_ slot: Int) -> NSPoint {
+        NSPoint(x: bounds.width - Self.right - CGFloat(slot / rows) * Self.pitch.width,
+                y: Self.top + CGFloat(slot % rows) * Self.pitch.height)
+    }
+
+    /// Each icon where it was put, kept on the display; the rest in the
+    /// grid's places in turn, passing over those with something put there.
+    private func arrange() {
+        guard arrangedSize != bounds.size || middles.count != entries.count else { return }
+        arrangedSize = bounds.size
+        let half = Self.icon / 2
+        let put: [NSPoint?] = entries.map { entry in
+            entry.place.map {
+                NSPoint(x: min(max(bounds.width - CGFloat($0.x), half), max(bounds.width - half, half)),
+                        y: min(max(CGFloat($0.y), half), max(bounds.height - half, half)))
+            }
+        }
+        var taken: Set<Int> = []
+        for case let middle? in put {
+            let column = Int(((bounds.width - Self.right - middle.x) / Self.pitch.width).rounded())
+            let row = Int(((middle.y - Self.top) / Self.pitch.height).rounded())
+            if column >= 0, row >= 0, row < rows { taken.insert(column * rows + row) }
+        }
+        var next = 0
+        middles = put.map { middle in
+            if let middle { return middle }
+            while taken.contains(next) { next += 1 }
+            next += 1
+            return slot(next - 1)
+        }
+    }
+
     /// Where entry `i`'s picture is.
     package func picture(_ i: Int) -> NSRect {
-        let x = bounds.width - Self.right - CGFloat(i / rows) * Self.pitch.width
-        let y = Self.top + CGFloat(i % rows) * Self.pitch.height
-        return NSRect(x: x - Self.icon / 2, y: y - Self.icon / 2, width: Self.icon, height: Self.icon)
+        arrange()
+        // Past the entries: the grid's place for it.
+        let middle = i < middles.count ? middles[i] : slot(i)
+        return NSRect(x: middle.x - Self.icon / 2, y: middle.y - Self.icon / 2, width: Self.icon, height: Self.icon)
+    }
+
+    private func place(middle: NSPoint) -> IconPlace {
+        IconPlace(x: Int((bounds.width - middle.x).rounded()), y: Int(middle.y.rounded()))
+    }
+
+    /// Where our own drag, let go here, would move its icons; nil when it
+    /// isn't one that moves them about.
+    private func rearrangement(_ sender: any NSDraggingInfo) -> [(FilePath, IconPlace)]? {
+        guard sender.draggingSource as AnyObject === self, let from = dragFrom, let folder = owner?.desktopFolder,
+              sender.draggingSourceOperationMask.contains(.move), drop(sender).index == nil else { return nil }
+        let to = convert(sender.draggingLocation, from: nil)
+        let moved: [(FilePath, IconPlace)] = selection.compactMap { i in
+            guard i < entries.count, let file = entries[i].changeable, file.parent == folder else { return nil }
+            let picture = picture(i)
+            return (file, place(middle: NSPoint(x: picture.midX + to.x - from.x, y: picture.midY + to.y - from.y)))
+        }
+        return moved.isEmpty ? nil : moved
     }
 
     private func name(_ i: Int) -> ShapedRun {

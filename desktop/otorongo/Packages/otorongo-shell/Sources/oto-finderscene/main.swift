@@ -72,6 +72,8 @@ import FinderCore
     let ports: [PortApplication] = []
     /// An empty one, nowhere: the references' Trash holds nothing.
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
+    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {}
     func device(of path: FilePath) -> UInt64? { nil }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}

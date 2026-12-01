@@ -37,6 +37,9 @@ package struct PortApplication: Equatable, Sendable {
 @MainActor
 package protocol FinderSystem: AnyObject {
     var trash: Trash { get }
+    /// Where those of `files`, all in `folder`, had their icons put.
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
+    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface)
     /// The volume `path` is on.
     func device(of path: FilePath) -> UInt64?
     /// Do something to files, off this thread; `then` hears what came of it,
@@ -62,6 +65,16 @@ package protocol FinderSystem: AnyObject {
 package final class LocalSystem: FinderSystem {
     package let places: Places
     package let trash: Trash
+    private let metadata = Metadata()
+
+    package func iconPlaces(of files: [FilePath], in folder: FilePath,
+                            on surface: IconSurface) -> [FilePath: IconPlace] {
+        metadata.places(of: files, in: folder, on: surface)
+    }
+
+    package func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {
+        metadata.put(file, at: place, on: surface)
+    }
     /// File work on this thread, at once (tests).
     package var worksAtOnce = false
     /// What opening does; the Finder gives it.

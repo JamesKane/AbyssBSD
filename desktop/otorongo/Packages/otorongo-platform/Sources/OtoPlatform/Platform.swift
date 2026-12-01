@@ -34,6 +34,30 @@ public enum Platform {
         return buf[0..<Int(used)].split(separator: 0).map { $0.map { UInt8(bitPattern: $0) } }
     }
 
+    /// The extended attribute `name`, in the user's namespace, of the file at
+    /// `path` itself (a link isn't followed); nil when it has none, its file
+    /// system keeps none, or it is longer than `limit`.
+    public static func extendedAttribute(_ name: String, at path: [UInt8], limit: Int) -> [UInt8]? {
+        guard !path.contains(0), limit > 0 else { return nil }
+        var value = [UInt8](repeating: 0, count: limit)
+        let got = unsafe (path + [0]).withUnsafeBufferPointer { bytes in
+            unsafe bytes.withMemoryRebound(to: CChar.self) {
+                unsafe oto_xattr_get($0.baseAddress!, name, &value, value.count)
+            }
+        }
+        return got >= 0 ? Array(value[0..<got]) : nil
+    }
+
+    /// Set it. 0, or the system's error number.
+    public static func setExtendedAttribute(_ name: String, _ value: [UInt8], at path: [UInt8]) -> Int32 {
+        guard !path.contains(0) else { return 22 }
+        return unsafe (path + [0]).withUnsafeBufferPointer { bytes in
+            unsafe bytes.withMemoryRebound(to: CChar.self) {
+                unsafe oto_xattr_set($0.baseAddress!, name, value, value.count)
+            }
+        }
+    }
+
     /// The sound mixer's master volume, 0 to 100; nil without a mixer
     /// (and on Linux, where none is read).
     public static func mixerVolume() -> Int? {

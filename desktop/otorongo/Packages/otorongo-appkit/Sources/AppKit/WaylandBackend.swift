@@ -263,6 +263,7 @@ public final class WaylandWindowBackend: WindowBackend {
     private var buttons: NSEvent.ModifierFlags = []
     private var leftDown = false
     private var modifiers: NSEvent.ModifierFlags = []
+    private var lastKeyCode: UInt16 = 0
     private var lastClick: (time: UInt32, count: Int, at: CGPoint) = (0, 0, .zero)
     private lazy var relay = Relay(self)
 
@@ -518,13 +519,8 @@ public final class WaylandWindowBackend: WindowBackend {
     fileprivate func key(_ k: KeyEvent) {
         guard let w = nsWindow else { return }
         let flags = Self.flags(k.modifiers)
-        if flags != modifiers {
-            modifiers = flags
-            send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
-                                  timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
-                                  characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                                  keyCode: KeyCodes.mac(evdev: k.keycode)))
-        }
+        lastKeyCode = KeyCodes.mac(evdev: k.keycode)
+        flagsChanged(to: flags)
         guard let chars = KeyCodes.characters(keysym: k.keysym, text: k.text),
               let plain = KeyCodes.characters(keysym: k.keysym, text: k.unmodifiedText.isEmpty ? k.text : k.unmodifiedText)
         else { return }
@@ -532,6 +528,20 @@ public final class WaylandWindowBackend: WindowBackend {
                               timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
                               characters: chars, charactersIgnoringModifiers: plain, isARepeat: k.isRepeat,
                               keyCode: KeyCodes.mac(evdev: k.keycode)))
+    }
+
+    /// What is held changed, by the window system's word: it comes after a
+    /// modifier's own key event, and without it a click after ⌘ was let go
+    /// would still have ⌘ held.
+    fileprivate func modifiersChanged(_ held: KeyModifiers) { flagsChanged(to: Self.flags(held)) }
+
+    private func flagsChanged(to flags: NSEvent.ModifierFlags) {
+        guard flags != modifiers, let w = nsWindow else { return }
+        modifiers = flags
+        send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
+                              timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
+                              characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                              keyCode: lastKeyCode))
     }
 
     static func flags(_ m: KeyModifiers) -> NSEvent.ModifierFlags {
@@ -579,6 +589,9 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyboardFocusChanged(_ window: WaylandClient.Window, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
         }
+        func keyboardModifiersChanged(_ window: WaylandClient.Window, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
+        }
         func render(_ layer: LayerWindow, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
             MainActor.assumeIsolated { b.render(into: buf) }
@@ -599,6 +612,9 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) { MainActor.assumeIsolated { b.key(event) } }
         func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
+        }
+        func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
         }
         func windowShouldClose(_ window: WaylandClient.Window) { MainActor.assumeIsolated { b.shouldClose() } }
         func windowDidConfigure(_ window: WaylandClient.Window, change: ConfigureState.Change) {

@@ -764,8 +764,9 @@ public final class Display {
         }
         kl.modifiers = { data, _, _, dep, lat, lock, group in
             guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
-                .keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
+            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            d.keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
+            if let held = d.keyboardState?.currentModifiers() { d.keyboardOwner?.keyboardModifiersChanged(held) }
         }
         kl.repeat_info = { data, _, rate, delay in
             guard let data else { return }

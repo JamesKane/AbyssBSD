@@ -188,6 +188,23 @@ import Testing
         #expect(home.has("work/a.txt") && home.has("work/sub/a.txt"))
     }
 
+    @Test func whereAnIconIsPutIsShownAndKept() throws {
+        let home = Home()
+        let browser = home.work()
+        let a = home.at("work/a.txt")
+        home.finder.browserWindowPlaced(browser, [(a, IconPlace(x: 300, y: 200))])
+        let i = try #require(names(browser).firstIndex(of: "a.txt"))
+        #expect(browser.iconView.cells[i].origin == NSPoint(x: 300, y: 200))
+        // A window opened later finds it there.
+        let again = home.finder.newWindow(.folder(home.at("work")))
+        #expect(again.iconView.cells[i].origin == NSPoint(x: 300, y: 200))
+        home.box.file("home/Desktop/note")
+        home.finder.reloadAll()
+        home.finder.desktopPlaced([(home.at("Desktop/note"), IconPlace(x: 500, y: 300))])
+        let note = try #require(home.desktop.entries.firstIndex { $0.name == "note" })
+        #expect(home.desktop.picture(note).midX == 524 && home.desktop.picture(note).midY == 300)
+    }
+
     @Test func aPortOrADiskIsNeverThrownAwayOrDragged() {
         let port = Entry(name: "Geany", icon: "", target: .file(
             FileItem(path: FilePath("/usr/share/applications/geany.desktop")!, kind: .application, title: "Geany")))

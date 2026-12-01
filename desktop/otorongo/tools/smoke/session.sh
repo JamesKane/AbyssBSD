@@ -255,6 +255,13 @@ named=0
 across=0
 [ -d "$H/Desktop/Projects/zz.dir" ] && [ ! -e "$H/Desktop/zz.dir" ] && across=1
 { sleep 0.4; echo "c 64 17"; sleep 0.6; } | keys
+# An icon moved about the desktop stays: it is dragged again from where it
+# was put.
+for drag in '951 139 600 300' '600 300 600 450'; do
+	set -- $drag
+	{ sleep 0.3; printf 'm %s %s\np\n' "$1" "$2"; sleep 0.2; printf 'm 700 250\n'; sleep 0.2; printf 'm %s %s\n' "$3" "$4"
+	  sleep 0.3; printf 'r\n'; sleep 0.8; } | point
+done
 # The Finder doesn't quit when asked to.
 XDG_RUNTIME_DIR=$R "$OM" run finder terminate: >/dev/null 2>&1
 sleep 0.4
@@ -329,6 +336,7 @@ grep -qxF "finder: window Trash" "$R/lw.log" || { echo "FAIL: the Trash tile did
 [ $emptied -eq 1 ] || { echo "FAIL: the Trash was not emptied"; ok=1; }
 [ $named -eq 1 ] || { echo "FAIL: no folder made and named on the desktop"; ok=1; }
 [ $across -eq 1 ] || { echo "FAIL: a folder was not dragged from the desktop into a window"; ok=1; }
+[ "$(grep -cxF "finder: placed Projects" "$R/lw.log")" -eq 2 ] || { echo "FAIL: a desktop icon did not stay where it was put"; ok=1; }
 [ $finder_stayed -eq 1 ] || { echo "FAIL: the Finder quit when asked"; ok=1; }
 grep -q "^dock: tiles Finder\*" "$R/lw.log" || { echo "FAIL: the Dock's first tile is not the running Finder"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }

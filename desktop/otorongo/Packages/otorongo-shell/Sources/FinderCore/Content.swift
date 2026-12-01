@@ -14,6 +14,9 @@ package struct Entry: Equatable, Sendable {
     package var name: String
     package var icon: String
     package var target: Target
+    /// Where its icon was put, where this is shown; nil for a place in the
+    /// order.
+    package var place: IconPlace?
 
     package var item: FileItem? {
         if case .file(let item) = target { return item }
@@ -63,8 +66,9 @@ package struct Content {
             var there = places.shown(listing.items, of: path, all: all)
             if path == places.applications { there += ports(beside: there, in: system) }
             let items = order.sorted(there)
+            let put = system.iconPlaces(of: items.map(\.path), in: path, on: .window)
             let entries = items.map {
-                Entry(name: places.name(of: $0), icon: icon($0), target: .file($0))
+                Entry(name: places.name(of: $0), icon: icon($0), target: .file($0), place: put[$0.path])
             }
             return Content(entries: entries, isCut: listing.isCut)
         } catch {

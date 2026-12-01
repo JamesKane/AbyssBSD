@@ -158,6 +158,7 @@ public final class Window: Surface, KeyboardOwner {
     override func pointerAxis(_ axis: UInt32, value: Double) { delegate?.pointerAxis(self, axis: axis, value: value) }
     func keyEvent(_ event: KeyEvent) { delegate?.keyEvent(self, event) }
     func keyboardFocusChanged(_ focused: Bool) { delegate?.keyboardFocusChanged(self, focused: focused) }
+    func keyboardModifiersChanged(_ modifiers: KeyModifiers) { delegate?.keyboardModifiersChanged(self, modifiers) }
 
     /// Destroy the window with the destructor requests, never
     /// `wl_proxy_destroy`, or the compositor keeps the surface mapped (ADE

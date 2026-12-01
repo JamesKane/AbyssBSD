@@ -91,10 +91,14 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         dropAction(files, onto: folder, allowing: allowed)
     }
 
-    package func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
+    package func browserWindowPlaced(_ window: BrowserWindow, _ places: [(FilePath, IconPlace)]) {
+        place(places, on: .window)
+    }
+
+    package func browserWindowAcceptDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath, at place: IconPlace?,
         allowing allowed: NSDragOperation)
         -> Bool {
-        drop(files, onto: folder, allowing: allowed)
+        drop(files, onto: folder, at: place, allowing: allowed)
     }
 
     package func browserWindowRenamed(_ window: BrowserWindow, _ file: FilePath, to name: String) {
@@ -128,7 +132,11 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     /// What the desktop holds: the disks, then what is in ~/Desktop.
     package var desktopEntries: [Entry] {
         let disks = system.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
-        return disks + Content.of(.folder(system.places.desktop), in: system, order: SortOrder(), all: false).entries
+        var files = Content.of(.folder(system.places.desktop), in: system, order: SortOrder(), all: false).entries
+        // The desktop's places aren't those of the Desktop folder's window.
+        let put = system.iconPlaces(of: files.compactMap { $0.item?.path }, in: system.places.desktop, on: .desktop)
+        for i in files.indices { files[i].place = files[i].item.flatMap { put[$0.path] } }
+        return disks + files
     }
 
     /// Show the desktop in `view`.
@@ -193,9 +201,15 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         dropAction(files, onto: entry?.item?.path ?? system.places.desktop, allowing: allowed)
     }
 
-    package func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?,
+    package var desktopFolder: FilePath { system.places.desktop }
+
+    package func desktopPlaced(_ places: [(FilePath, IconPlace)]) {
+        place(places, on: .desktop)
+    }
+
+    package func desktopAcceptDrop(_ files: [FilePath], onto entry: Entry?, at place: IconPlace?,
         allowing allowed: NSDragOperation) -> Bool {
-        drop(files, onto: entry?.item?.path ?? system.places.desktop, allowing: allowed)
+        drop(files, onto: entry?.item?.path ?? system.places.desktop, at: place, on: .desktop, allowing: allowed)
     }
 
     package func desktopOpen(_ entries: [Entry]) {
