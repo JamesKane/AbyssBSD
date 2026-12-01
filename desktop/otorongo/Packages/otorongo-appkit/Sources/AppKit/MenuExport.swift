@@ -163,10 +163,14 @@ final class MenuExport: MenuProvider {
     }
 
     nonisolated func applicationOpen(_ files: [String]) -> CommandResult {
-        MainActor.assumeIsolated {
-            _onNextLoopTurn { [app] in app._open(files.map { URL(fileURLWithPath: $0) }) }
-            return .ok(nil)
-        }
+        // In the request, as an action is: the answer is what the delegate
+        // said, and a sender that waits for it learns of a refusal. The
+        // cost: this is a block of the main queue, so a delegate that runs a
+        // modal loop in `application(_:open:)` blocks it (a nested run loop
+        // there never sees main-queue work, `_onNextLoopTurn`'s note) and
+        // the sender waits out its own timeout. The Finder's doesn't; one
+        // that does should put the loop off a turn of its own.
+        MainActor.assumeIsolated { app._open(files.map { URL(fileURLWithPath: $0) }) }
     }
 
     nonisolated func applicationReopen() -> CommandResult {

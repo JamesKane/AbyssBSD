@@ -45,6 +45,17 @@ open class NSCell: NSObject {
     open var representedObject: Any?
     public weak var controlView: NSView?
 
+    /// What the cell is drawn onto (Apple's page: a table drawing a cell in a
+    /// selected row sets it to dark, and a text cell may then draw white
+    /// text). Set by the control that draws the cell.
+    open var backgroundStyle: NSView.BackgroundStyle = .normal {
+        didSet { if backgroundStyle != oldValue { controlView?.needsDisplay = true } }
+    }
+
+    /// What the cell's contents are drawn onto: the same, but for a cell
+    /// with a bezel of its own.
+    open var interiorBackgroundStyle: NSView.BackgroundStyle { backgroundStyle }
+
     public required override init() { super.init() }
 
     public init(textCell string: String) {

@@ -92,6 +92,22 @@ import Testing
         #expect(tree.read("out") == "in=\(tree.root) got=\(out)")
     }
 
+    /// The program is told how many of its trailing arguments are the open
+    /// request's files, which it alone is to take for files; with none
+    /// handed over, a variable inherited from elsewhere is gone.
+    @Test func aBundleIsToldWhichArgumentsAreItsFiles() throws {
+        let tree = Tree()
+        let path = tree.bundle("Applications/Count.app", identifier: "count",
+                               script: "#!/bin/sh\necho \"n=$OTO_OPEN_FILES args=$#\" > \"$(pwd)/out$#\"\n")
+        let app = try #require(Application.bundle(at: path))
+        _ = try Launcher(home: tree.root).launch(app, files: ["/a", "/b"])
+        #expect(tree.read("out2") == "n=2 args=2")
+        setenv(LaunchWire.openFilesVariable, "7", 1)
+        defer { unsetenv(LaunchWire.openFilesVariable) }
+        _ = try Launcher(home: tree.root).launch(app)
+        #expect(tree.read("out0") == "n= args=0")
+    }
+
     @Test func anEntryIsRunAsItsArgumentsSayWithNoShell() throws {
         let tree = Tree()
         tree.write("tool", "#!/bin/sh\nfor a in \"$@\"; do printf '<%s>' \"$a\"; done > out\necho >> out\n",

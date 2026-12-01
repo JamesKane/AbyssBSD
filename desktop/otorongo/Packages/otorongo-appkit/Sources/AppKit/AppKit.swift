@@ -37,6 +37,25 @@ extension NSView {
     public typealias BackgroundStyle = NSBackgroundStyle
 }
 
+extension NSBackgroundStyle {
+    /// Apple's pages: `light` is a light background, which dark content
+    /// contrasts well with; `dark` a dark one, which light content does.
+    /// They are static properties there, and here too. **Unverified:** that
+    /// they are `normal` and `emphasized` (the pages say a table drawing a
+    /// selected row sets a cell's style to dark, and that emphasized is for
+    /// selection; they give no values).
+    public static var light: NSBackgroundStyle { .normal }
+    public static var dark: NSBackgroundStyle { .emphasized }
+}
+
+extension NSWindow {
+    public typealias ButtonType = NSWindowButton
+}
+
+extension NSTableView {
+    public typealias RowSizeStyle = NSTableViewRowSizeStyle
+}
+
 extension NSSegmentedControl {
     public typealias SwitchTracking = NSSegmentSwitchTracking
 }
@@ -47,6 +66,7 @@ extension NSTableView {
 
 extension NSApplication {
     public typealias TerminateReply = NSApplicationTerminateReply
+    public typealias DelegateReply = NSApplicationDelegateReply
     public typealias ActivationOptions = NSApplicationActivationOptions
     public typealias ActivationPolicy = NSApplicationActivationPolicy
 }

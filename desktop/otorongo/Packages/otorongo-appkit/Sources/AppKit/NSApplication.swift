@@ -9,6 +9,11 @@ import CoreFoundation
 // Events are queued by `postEvent(_:atStart:)` and dispatched in order on
 // the next turn of the loop, as Cocoa does.
 
+@_spi(Otorongo) internal import OtoIPC
+#if canImport(Glibc)
+import Glibc
+#endif
+
 /// The app's delegate. Natively the methods have default implementations
 /// instead of being optional (under Objective-C interop they will be
 /// `@objc optional`).
@@ -30,8 +35,21 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool
-    /// Files (or URLs) the application is asked to open.
+    /// URLs the application is asked to open. Apple's page: with this
+    /// implemented, `application(_:openFile:)` and `application(_:openFiles:)`
+    /// aren't called. The default hands the files among them to
+    /// `application(_:openFiles:)`.
     func application(_ application: NSApplication, open urls: [URL])
+    /// The file to open: true if it was opened. Called, before
+    /// `applicationDidFinishLaunching(_:)` if it started the application,
+    /// by the default `application(_:openFiles:)`.
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool
+    /// The files to open. The default calls `application(_:openFile:)` for
+    /// each and replies success if all were opened, else failure. An
+    /// implementation of one's own replies itself, with
+    /// `NSApplication.reply(toOpenOrPrint:)`; one that doesn't reply is taken
+    /// to have opened them.
+    func application(_ sender: NSApplication, openFiles filenames: [String])
 }
 
 extension NSApplicationDelegate {
@@ -51,7 +69,20 @@ extension NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
     public func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
     public func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
-    public func application(_ application: NSApplication, open urls: [URL]) {}
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL).map(\.path)
+        if files.isEmpty {
+            if !urls.isEmpty { application.reply(toOpenOrPrint: .failure) }
+            return
+        }
+        self.application(application, openFiles: files)
+    }
+    public func application(_ sender: NSApplication, openFile filename: String) -> Bool { false }
+    public func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        var all = true
+        for file in filenames where !application(sender, openFile: file) { all = false }
+        sender.reply(toOpenOrPrint: all ? .success : .failure)
+    }
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -129,20 +160,56 @@ open class NSApplication: NSResponder {
         for w in windows { w._backend?.setMenuAddress(address) }
     }
 
-    /// The app was asked to open files: it hears, and comes forward.
-    func _open(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        delegate?.application(self, open: urls)
+    /// What the delegate said, with `reply(toOpenOrPrint:)`, of the files
+    /// it is being asked to open.
+    private var _openReply: DelegateReply?
+
+    /// Tell the application how opening files went (Apple's page: "handles
+    /// errors that might occur when the user attempts to open or print
+    /// files"). Delegates call it from `application(_:openFiles:)`; the
+    /// default one does it for them. Nothing is done with it beyond what the
+    /// request is answered: the requester hears a failure or a cancel as a
+    /// refusal. Not here: printing, and an alert for a failure.
+    open func reply(toOpenOrPrint reply: DelegateReply) { _openReply = reply }
+
+    /// The app was asked to open files: it hears, and comes forward. What
+    /// it says of them is the answer: a refusal when it has no delegate, or
+    /// the delegate replied a failure or a cancel; one that never replies
+    /// has taken them.
+    @discardableResult
+    func _open(_ urls: [URL]) -> CommandResult {
+        guard !urls.isEmpty else { return .refused("nothing was given to open") }
+        guard let delegate else { return .refused("this application opens no files") }
+        _openReply = nil
+        delegate.application(self, open: urls)
+        let reply = _openReply
+        _openReply = nil
         activate()
+        switch reply {
+        case .failure?: return .refused("the application couldn\u{2019}t open them")
+        case .cancel?: return .refused("opening them was cancelled")
+        default: return .ok(nil)
+        }
     }
 
     /// The files a program in a bundle was started with: `lsd` hands them
-    /// over as arguments. Only whole paths to what is there, so that an
-    /// option is never taken for a file.
-    static func _launchFiles(_ arguments: [String], isBundle: Bool) -> [URL] {
-        guard isBundle else { return [] }
-        return arguments.dropFirst().filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
+    /// over as its last `count` arguments and says how many in its
+    /// environment (`LaunchWire.openFilesVariable`), which is where Apple's
+    /// launch passes the files of an open request and no other argument. Only
+    /// whole paths to what is there. No count, no files: a program started
+    /// by hand takes none of its arguments for any.
+    static func _launchFiles(_ arguments: [String], isBundle: Bool, count: Int?) -> [URL] {
+        guard isBundle, let count, count > 0, count < arguments.count else { return [] }
+        return arguments.suffix(count).filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// The count `lsd` set, which is read once and taken out of the
+    /// environment, so that nothing this program starts inherits it.
+    static func _takeLaunchFileCount() -> Int? {
+        let name = LaunchWire.openFilesVariable
+        defer { unsetenv(name) }
+        return getenv(name).flatMap { Int(String(cString: $0)) }
     }
 
     /// The app was opened again (a click on its Dock tile): it is shown if
@@ -299,10 +366,12 @@ open class NSApplication: NSResponder {
         // Launched with files to open, it opens them; with none, an untitled
         // one, if the delegate makes one. (Before "did finish launching":
         // unverified.)
-        let files = Self._launchFiles(CommandLine.arguments,
-                                      isBundle: Bundle.main.bundlePath.hasSuffix(".app"))
+        let files = Self._launchFiles(CommandLine.arguments, isBundle: Bundle.main.bundlePath.hasSuffix(".app"),
+                                      count: Self._takeLaunchFileCount())
         if !files.isEmpty {
+            _openReply = nil
             delegate?.application(self, open: files)
+            _openReply = nil
         } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
             _ = delegate?.applicationOpenUntitledFile(self)
         }

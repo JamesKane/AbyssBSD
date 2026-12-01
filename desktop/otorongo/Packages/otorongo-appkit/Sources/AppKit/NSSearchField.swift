@@ -19,6 +19,13 @@
 open class NSSearchFieldCell: NSTextFieldCell {
     override var _textInset: CGFloat { 11 }
 
+    /// Send the action only when the search button is clicked or Return is
+    /// pressed, not after each keystroke (Apple's page; the field acts on it).
+    open var sendsWholeSearchString = false
+    /// Send the action at each change, without the brief pause that lets the
+    /// person type more first.
+    open var sendsSearchStringImmediately = false
+
     open override var cellSize: NSSize { NSSize(width: super.cellSize.width + 14, height: 20) }
 
     open override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
@@ -45,10 +52,17 @@ open class NSSearchFieldCell: NSTextFieldCell {
 open class NSSearchField: NSTextField {
     open override class var cellClass: AnyClass? { NSSearchFieldCell.self }
 
-    /// Send the action at each change, without waiting for a pause.
-    open var sendsSearchStringImmediately = false
-    /// Send the action only on Return.
-    open var sendsWholeSearchString = false
+    private var searchCell: NSSearchFieldCell? { cell as? NSSearchFieldCell }
+
+    /// The cell's, as Apple's cover methods are.
+    open var sendsSearchStringImmediately: Bool {
+        get { searchCell?.sendsSearchStringImmediately ?? false }
+        set { searchCell?.sendsSearchStringImmediately = newValue }
+    }
+    open var sendsWholeSearchString: Bool {
+        get { searchCell?.sendsWholeSearchString ?? false }
+        set { searchCell?.sendsWholeSearchString = newValue }
+    }
 
     static let pause = 0.3
     private var waiting: Timer?
