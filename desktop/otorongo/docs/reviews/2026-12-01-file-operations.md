@@ -79,6 +79,24 @@ it), then of the fixes for what it found (`a31c86b..6825458`).
 
 **The confirmation found every item closed and no new must-fix.**
 
+## Fifth and sixth passes: the hung-drive work
+
+Fable, read-only, of the loading, scheduling and per-volume Trash work, and
+(its own pass) of the AppKit and opening work that came with it
+([finder-appkit](2026-12-01-finder-appkit.md),
+[opening](2026-12-01-opening.md)). **No must-fix in the Finder's.** Seven
+should-fix, all fixed with tests: the scheduler claimed the home volume for
+every put and went by path prefix; a rename lost an application's ".app" in an
+open list folder; a switched view showed another place's rows; what waits for
+a read was spent on an older one; the volumes learnt for a drag were never
+forgotten; the Dock's tile froze while any volume hung; and, noted, one thread
+for each mount point including those of no real file system, a shut folder
+read at every reload, and one notice for each volume's failure. The AppKit
+pass found two must-fix (a view-based table that redrew for ever; a tall
+selection crashing the older drag) and eight should-fix, fixed on its branch.
+**The fixes to the Finder's findings were confirmed by a further reading only
+where the next section says so.**
+
 ## Every finding left over
 
 Each is fixed with a test, or is a limit decided here with its reason.
@@ -95,23 +113,28 @@ Each is fixed with a test, or is a limit decided here with its reason.
 | An icon's place was written on the main thread, outside the one-at-a-time rule, a file's at a time | One batch, off the thread, in the order asked; what can be kept nowhere is traced |
 | A file dragged out of the Trash left its information | It goes |
 | A trash's own folders could be thrown away | Refused |
-| The move across volumes was tested only where two file systems are | The whole of it runs on both hosts, with the rename answering that it is across. The one real two-file-system test still runs on Linux alone: the jail has one |
+| The move across volumes was tested only where two file systems are | The whole of it runs on both hosts, with the rename answering that it is across. The real two-file-system test (UFS to tmpfs) was run once by hand in the local FreeBSD VM and passed; the jail has one file system, so it skips there |
+| **A hung volume shown in a window stopped the Finder** (listing, the two-second look, icon places, a window's title, a drag's volumes all on the main thread) | Windows, the desktop, a list's open folders, a folder's time and a path's status are read by threads, one in flight for each window and place; items carry their volumes; nothing of the last place stays chosen while the next is read; tests assert the main thread asks no disk |
+| A hung volume left the Trash's picture stale, and a hung operation held up all those after it | Each volume's trash has a look of its own (the Dock's too, `TrashWatch`); file work runs beside other work except where both touch the same files, in the order asked |
+| Reading places was one call a file on the main thread | Part of a window's read |
+| Empty Trash took away what was there when it began, not when it was confirmed | It takes the items seen at the confirmation, by volume, with one notice |
+| An application renamed in an open list folder lost its ".app"; a switched view showed the last place's rows; what waited for a read was spent on an older one; a shut folder was read at every reload; a volume's number was kept for ever | Fixed with tests (fifth and sixth passes below) |
 
 ### Limits
 
 | Finding | Why it stays |
 |---|---|
-| **A hung volume that is being shown stops the Finder:** listing, the two-second look and icon places run on the main thread for a folder in a window | Listing is synchronous. A volume not shown is never touched there. Changing it means listing off the thread, a piece of work of its own |
-| A hung volume leaves the look at the Trash under way, so the Trash's picture goes stale; a hung operation holds up those after it | Starting more would pile up threads stuck on the same disk |
 | A write through a memory map already written to, or within the file clock's step, isn't seen before an original goes; nor a disk mounted on a folder in the instant between a move's look and its listing (the copy is complete and synced first) | As with any copy-then-remove without freezing the file system |
 | A move between volumes drops attributes outside the user's own and the access lists, and a second name outside what is moved | The first belong to the system; the second keeps its own copy of the data. On Linux an NFSv4 list is dropped on a move to a volume that can't hold one |
 | A move of another's file, or of what has a mode or attribute that can't be set, leaves both copies | The safe side |
-| A btrfs subvolume inside a thrown-away folder reads as a mounted disk, and Empty Trash leaves it | It can't be told from one; the message names it |
+| A btrfs subvolume inside a thrown-away folder reads as a mounted disk, and Empty Trash leaves it | **Owner's ruling (2026-12-01): btrfs is not a concern.** Linux only |
+| Two operations on one file named by two paths (one through a link) may run at once; a path through a link to another volume is read as the volume it is shown on | Paths are compared by name, and a link can alias one: resolving them would ask a disk before work can be scheduled. A move between volumes still verifies its copy first |
+| A folder's number on its disk, read in a listing, is as old as the listing: a disk mounted on a child since doesn't change its parent's time | The window is read again when it becomes key; a drop decided by a stale number at worst moves where a copy was due, and a move verifies its copy |
+| A hung volume still holds up work that touches the same files, and a window of it shows nothing | That is the honest answer: it is the thing the person asked for |
 | The mounts are read once for each thing emptied or moved | A bind mount of the same device made during a long emptying is rare |
 | The new shell request doesn't check that the application is the asker's own | Only the shell's privileged clients can ask, and the server can't tie that connection to an application |
 | A Finder with no window, brought forward from the Dock, takes the keys from its own desktop until it is pressed | Its ⌘ keys reach it through the bar, and the commands still act on the desktop. The server can't know whose a desktop is |
 | A Finder still starting, with no menus yet, can't be brought forward, and its desktop keeps keys pressed on it | A moment at login, and what the keys act on is what was just pressed |
-| Reading places is one call for each file, on the main thread | As listing is |
 | Setting a place changes the file's change time | Any attribute does |
 | A folder's metadata file that isn't wholly understood is left, and places aren't kept there | Writing it again would lose what wasn't understood |
 | A temporary left by a crash stays | Removing files by pattern in the person's folders risks theirs |
