@@ -39,6 +39,16 @@ private struct Bundle {
             if link(program, run) != 0 {
                 try FileManager.default.copyItem(atPath: program, toPath: run)
             }
+            // The packages' resources (the theme, the fonts) where a bundle's
+            // program looks for them; without them a program that draws
+            // a window stops on FreeBSD (tools/make-finder-app.sh does this).
+            let beside = (program as NSString).deletingLastPathComponent
+            let resources = contents + "/Resources"
+            try FileManager.default.createDirectory(atPath: resources, withIntermediateDirectories: true)
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: beside)) ?? []
+            where name.contains("_") && (name.hasSuffix(".bundle") || name.hasSuffix(".resources")) {
+                try? FileManager.default.copyItem(atPath: beside + "/" + name, toPath: resources + "/" + name)
+            }
             return
         }
         try Data("#!/bin/sh\nunset OTO_IT_WORKSPACE\nexec '\(program)'\n".utf8)
