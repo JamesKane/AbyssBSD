@@ -39,7 +39,15 @@ package protocol FinderSystem: AnyObject {
     var trash: Trash { get }
     /// Where those of `files`, all in `folder`, had their icons put.
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
-    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface)
+    /// Remember where icons were put, off this thread; `then` hears how many
+    /// could be kept nowhere.
+    func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                       then: @escaping @MainActor (Int) -> Void)
+    /// The Trash as last looked at. Nothing is asked of a disk to read it, so
+    /// that a hung volume can't stop what only asks what is in the Trash.
+    var trashSeen: Trash.Seen { get }
+    /// Look again, off this thread; `then` hears, if it has changed.
+    func lookAtTrash(then: @escaping @MainActor () -> Void)
     /// The volume `path` is on; `following` a link to where it leads.
     func device(of path: FilePath, following: Bool) -> UInt64?
     /// Do something to files, off this thread; `then` hears what came of it,
@@ -72,8 +80,50 @@ package final class LocalSystem: FinderSystem {
         metadata.places(of: files, in: folder, on: surface)
     }
 
-    package func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {
-        metadata.put(file, at: place, on: surface)
+    package func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                               then: @escaping @MainActor (Int) -> Void) {
+        let metadata = metadata
+        perform({ FileResult(made: metadata.put(places, on: surface), problem: nil) }) { then($0.made.count) }
+    }
+
+    private var seen: Trash.Seen?
+    package var trashSeen: Trash.Seen { seen ?? trash.unlooked }
+    /// A look is under way, and another has been asked for since it began. A
+    /// hung volume leaves one under way, and no more are started.
+    private var looking = false, lookAgain = false
+
+    package func lookAtTrash(then: @escaping @MainActor () -> Void) {
+        let trash = trash
+        if worksAtOnce {
+            let found = trash.look()
+            guard found != seen else { return }
+            seen = found
+            return then()
+        }
+        guard !looking else {
+            lookAgain = true
+            return
+        }
+        looking = true
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let heard: @MainActor (Trash.Seen) -> Void = { [weak self] found in
+            guard let self else { return }
+            self.looking = false
+            let changed = found != self.seen
+            self.seen = found
+            if self.lookAgain {
+                self.lookAgain = false
+                self.lookAtTrash(then: then)
+            }
+            if changed { then() }
+        }
+        // Not under the operations' lock: neither waits for the other.
+        Thread.detachNewThread {
+            let found = trash.look()
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { heard(found) }
+            }, forMode: .common)
+        }
     }
     /// File work on this thread, at once (tests).
     package var worksAtOnce = false

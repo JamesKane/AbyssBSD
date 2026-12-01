@@ -49,6 +49,24 @@ import Testing
         withExtendedLifetime(box) {}
     }
 
+    /// Many at once, as one write of the folder's file: and which could be
+    /// kept nowhere is said.
+    @Test func manyAreKeptAtOnceAndWhatCannotBeIsSaid() throws {
+        let (box, d, a) = folder()
+        box.file("d/b")
+        let b = d.appending("b")!
+        let refusing = Metadata(refusingAttributesWith: 95)
+        let places = [(a, IconPlace(x: 1, y: 2)), (b, IconPlace(x: 3, y: 4))]
+        #expect(refusing.put(places, on: .window).isEmpty)
+        #expect(refusing.places(of: [a, b], in: d, on: .window).count == 2)
+        // A file of that name that isn't ours: nowhere to keep them.
+        let file = try #require(d.appending(Metadata.folderFile))
+        #expect(FileManager.default.createFile(atPath: file.description, contents: Data("notes".utf8)))
+        #expect(refusing.put(places, on: .window) == [a, b])
+        #expect(FileManager.default.contents(atPath: file.description) == Data("notes".utf8))
+        withExtendedLifetime(box) {}
+    }
+
     /// A file moved elsewhere has no place there.
     @Test func aPlaceBelongsToItsFolder() throws {
         let (box, d, a) = folder()

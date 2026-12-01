@@ -81,6 +81,22 @@ extension Wlroots {
         #expect(tc_keyboard_focus_is(d.shell, d.desktop) && tc_keyboard_enters(app) == enters)
     }
 
+    /// A client with two connections orders what its surfaces hear by the
+    /// serials: they are one sequence for all the server's clients.
+    @Test func keyboardEntersAreNumberedInOneSequence() throws {
+        let d = try Desk()
+        var serials = [tc_keyboard_enter_serial(d.app)]
+        d.pressTheDesktop()
+        serials.append(tc_keyboard_enter_serial(d.shell))
+        d.h.move(to: Double(d.top.x) + 20, Double(d.top.y) + 20)
+        d.h.click()
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+        serials.append(tc_keyboard_enter_serial(d.app))
+        d.pressTheDesktop()
+        serials.append(tc_keyboard_enter_serial(d.shell))
+        #expect(zip(serials, serials.dropFirst()).allSatisfy { Int32(bitPattern: $1 &- $0) > 0 }, "\(serials)")
+    }
+
     @Test func aMenuClosedGivesTheKeyboardBackToTheDesktop() throws {
         let d = try Desk()
         d.pressTheDesktop()

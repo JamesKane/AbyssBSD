@@ -16,6 +16,8 @@
 // **Not guarded:** another program making the same name between the look and
 // the rename. These run as the person, on their files.
 
+@_spi(Otorongo) import OtoPlatform
+
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Darwin)
@@ -47,7 +49,8 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
         case .cannotCopy(let path): "\(path) can\u{2019}t be copied."
         case .tooDeep: "The folders go too deep."
         case .notInTrash(let path): "\(path) isn\u{2019}t in the Trash."
-        case .originalLeft(let path): "\(path) was copied, but some of the original is still there."
+        case .originalLeft(let path):
+            "\(path) was copied, but not all of it could be taken: some of the original is still there."
         }
     }
 }
@@ -176,10 +179,58 @@ package enum FileOperations {
 
     /// Rename `path` to `target`, which is free; copy and take away when they
     /// are on two volumes.
-    static func relocate(_ path: FilePath, to target: FilePath) throws(FileError) {
-        if path.withCString({ from in target.withCString { to in Glibc.rename(from, to) } }) == 0 { return }
-        guard errno == EXDEV else { throw failure(path) }
-        try removeCopied(try copyTree(path, to: target), of: path)
+    ///
+    /// **Proposed:** the originals go only when the copy has all they had.
+    /// What the other volume can't hold (an attribute, an access list, two
+    /// names for one file) leaves both, and says so.
+    static func relocate(_ path: FilePath, to target: FilePath, by means: Means = .system) throws(FileError) {
+        let error = means.rename(path, target)
+        if error == 0 { return }
+        guard error == EXDEV else { throw .system(error, path) }
+        let tree = try copyTree(path, to: target, by: means)
+        // The folders' entries on the disk too, before any original goes.
+        guard tree.whole, flush(tree, at: target) else { throw .originalLeft(path) }
+        try removeCopied(tree.copied, of: path)
+    }
+
+    /// What a move does it with: the system's, but for a test that must have
+    /// two volumes or one that holds no attributes.
+    struct Means: Sendable {
+        /// 0, or the system's error number.
+        var rename: @Sendable (FilePath, FilePath) -> Int32
+        /// As `Platform.copyExtendedAttributes`.
+        var attributes: @Sendable (FilePath, FilePath) -> Int32
+
+        static let system = Means(
+            rename: { from, to in
+                from.withCString { a in to.withCString { b in Glibc.rename(a, b) == 0 ? 0 : errno } }
+            },
+            attributes: { Platform.copyExtendedAttributes(from: $0.bytes, to: $1.bytes) })
+    }
+
+    /// A copy made.
+    struct Tree {
+        var copied: [Copied] = []
+        /// The copies that are folders.
+        var folders: [FilePath] = []
+        /// All the originals had is in the copy.
+        var whole = true
+        /// Files already copied that have more names than one, by what they
+        /// are: their other names are linked to the copy.
+        var linked: [[UInt64]: FilePath] = [:]
+    }
+
+    /// Have the disk hold the names in the copy's folders, and the copy's own.
+    private static func flush(_ tree: Tree, at target: FilePath) -> Bool {
+        var folders = tree.folders
+        if let parent = target.parent { folders.append(parent) }
+        return folders.allSatisfy { folder in
+            let descriptor = folder.withCString { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            // A file system that can't sync a folder says EINVAL.
+            return fsync(descriptor) == 0 || errno == EINVAL
+        }
     }
 
     /// One thing copied, as it was when it was.
@@ -201,13 +252,25 @@ package enum FileOperations {
             if now.st_mode & S_IFMT == S_IFDIR {
                 // Only an empty one goes.
                 if item.path.withCString({ rmdir($0) }) != 0 { left = true }
-            } else if now.st_size != item.own.st_size || modified(now) != modified(item.own) {
+            } else if now.st_size != item.own.st_size || modified(now) != modified(item.own)
+                || (item.own.st_nlink == 1 && changed(now) != changed(item.own)) {
                 left = true
             } else if item.path.withCString({ unlink($0) }) != 0 {
                 left = true
             }
         }
         if left { throw .originalLeft(whole) }
+    }
+
+    /// When anything about it last changed, its contents written through a
+    /// memory map or an attribute among them. (A file with two names changes
+    /// so when the other goes.)
+    private static func changed(_ own: stat) -> [Int] {
+        #if canImport(Darwin)
+        [Int(own.st_ctimespec.tv_sec), Int(own.st_ctimespec.tv_nsec)]
+        #else
+        [Int(own.st_ctim.tv_sec), Int(own.st_ctim.tv_nsec)]
+        #endif
     }
 
     private static func modified(_ own: stat) -> [Int] {
@@ -221,48 +284,70 @@ package enum FileOperations {
     /// Copy what is at `source` to `target`, which must not be there. What
     /// was made is taken away again if all of it can't be.
     @discardableResult
-    static func copyTree(_ source: FilePath, to target: FilePath) throws(FileError) -> [Copied] {
+    static func copyTree(_ source: FilePath, to target: FilePath,
+                         by means: Means = .system) throws(FileError) -> Tree {
         guard !exists(target) else { throw .exists(target) }
-        var copied: [Copied] = []
+        var tree = Tree()
         do {
-            try copyOne(source, to: target, depth: 0, into: &copied)
+            try copyOne(source, to: target, depth: 0, into: &tree, by: means)
         } catch {
             // Only what this call made: `target` wasn't there before.
             try? remove(target)
             throw error
         }
-        return copied
+        return tree
     }
 
     private static func copyOne(_ source: FilePath, to target: FilePath, depth: Int,
-                                into copied: inout [Copied]) throws(FileError) {
+                                into tree: inout Tree, by means: Means) throws(FileError) {
         guard depth < maxDepth else { throw .tooDeep }
         guard let own = status(source) else { throw failure(source) }
         // A folder before what is in it.
-        copied.append(Copied(path: source, own: own))
-        switch own.st_mode & S_IFMT {
+        tree.copied.append(Copied(path: source, own: own))
+        let kind = own.st_mode & S_IFMT
+        // What the user put on it, before the mode may forbid it; its access
+        // list after, which setting the mode would change.
+        func carry(_ error: Int32) { if error != 0 { tree.whole = false } }
+        switch kind {
         case S_IFDIR:
             guard target.withCString({ mkdir($0, 0o700) }) == 0 else { throw failure(target) }
+            tree.folders.append(target)
             for name in try names(in: source) {
                 guard let from = source.appending(name), let to = target.appending(name) else { throw .badName }
-                try copyOne(from, to: to, depth: depth + 1, into: &copied)
+                try copyOne(from, to: to, depth: depth + 1, into: &tree, by: means)
             }
+            carry(means.attributes(source, target))
             _ = target.withCString { chmod($0, own.st_mode & 0o7777) }
+            carry(Platform.copyAccessList(from: source.bytes, to: target.bytes, isDirectory: true))
         case S_IFLNK:
             var buffer = [CChar](repeating: 0, count: 4097)
             let length = source.withCString { readlink($0, &buffer, 4096) }
             guard length >= 0 else { throw failure(source) }
             buffer[length] = 0
             guard target.withCString({ symlink(buffer, $0) }) == 0 else { throw failure(target) }
+            carry(means.attributes(source, target))
         case S_IFREG:
-            try copyFile(source, to: target, mode: own.st_mode & 0o777)
+            let key = [UInt64(truncatingIfNeeded: own.st_dev), UInt64(truncatingIfNeeded: own.st_ino)]
+            if own.st_nlink > 1 {
+                if let first = tree.linked[key] {
+                    if first.withCString({ a in target.withCString { b in link(a, b) == 0 } }) { return }
+                    // Where there is one name a file, each name has a copy.
+                    tree.whole = false
+                } else {
+                    tree.linked[key] = target
+                }
+            }
+            carry(try copyFile(source, to: target, mode: own.st_mode & 0o777, by: means))
+            carry(Platform.copyAccessList(from: source.bytes, to: target.bytes, isDirectory: false))
         default:
             throw .cannotCopy(source)
         }
         keepTimes(of: own, on: target)
     }
 
-    private static func copyFile(_ source: FilePath, to target: FilePath, mode: mode_t) throws(FileError) {
+    /// The attributes' error number, 0 for all carried.
+    private static func copyFile(_ source: FilePath, to target: FilePath, mode: mode_t,
+                                 by means: Means) throws(FileError) -> Int32 {
         // Not followed and not waited for: it was a plain file a moment ago.
         let input = source.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
         guard input >= 0 else { throw failure(source) }
@@ -291,6 +376,7 @@ package enum FileOperations {
                 written += n
             }
         }
+        let carried = means.attributes(source, target)
         _ = fchmod(output, mode)
         // The file's contents on the disk before any original may be taken
         // away (the folders aren't synced); a failure to write may show only
@@ -298,6 +384,7 @@ package enum FileOperations {
         guard fsync(output) == 0 else { throw failure(target) }
         closed = true
         guard close(output) == 0 else { throw failure(target) }
+        return carried
     }
 
     private static func keepTimes(of own: stat, on target: FilePath) {

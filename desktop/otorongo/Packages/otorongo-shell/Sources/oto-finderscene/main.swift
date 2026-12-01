@@ -74,7 +74,10 @@ import FinderCore
     /// An empty one, nowhere: the references' Trash holds nothing.
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
-    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {}
+    func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                       then: @escaping @MainActor (Int) -> Void) {}
+    var trashSeen: Trash.Seen { trash.unlooked }
+    func lookAtTrash(then: @escaping @MainActor () -> Void) {}
     func device(of path: FilePath, following: Bool) -> UInt64? { nil }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}

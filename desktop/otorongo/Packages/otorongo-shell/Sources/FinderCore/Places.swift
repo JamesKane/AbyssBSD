@@ -63,7 +63,7 @@ package struct Places: Sendable {
     /// at the top of the disk only what a Mac's has.
     package func shown(_ items: [FileItem], of path: FilePath, all: Bool) -> [FileItem] {
         guard !all else { return items }
-        guard path == root else { return items.filter { !$0.isDotFile && !$0.isDesktopEntry } }
+        guard path == root else { return items.filter { !$0.isDotFile && !($0.isDesktopEntry && $0.kind != .folder) } }
         let users = shownUsers
         return items.filter { item in
             Self.atTheTop.contains { Array($0.utf8) == item.path.name } || item.path == users

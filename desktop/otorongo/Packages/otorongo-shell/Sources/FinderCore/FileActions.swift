@@ -52,7 +52,7 @@ extension FinderApp {
     /// the computer's window and the Trash.
     package var targetFolder: FilePath? {
         guard !desktopIsTarget, let front else { return system.places.desktop }
-        guard case .folder(let path) = front.place, path != system.places.trash, !system.trash.isInTrash(path) else {
+        guard case .folder(let path) = front.place, path != system.places.trash, !system.trashSeen.holds(path) else {
             return nil
         }
         return path
@@ -95,7 +95,7 @@ extension FinderApp {
     }
 
     package func duplicateSelection() {
-        let files = selectedFiles.filter { !system.trash.isInTrash($0) }
+        let files = selectedFiles.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
         act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
     }
@@ -104,7 +104,8 @@ extension FinderApp {
 
     package func trash(_ files: [FilePath]) {
         let trash = system.trash
-        let files = files.filter { !trash.isInTrash($0) }
+        // What was seen to be there already; the putting looks again.
+        let files = files.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
         act { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
     }
@@ -144,7 +145,7 @@ extension FinderApp {
 
     private func wantedAction(_ files: [FilePath], onto folder: FilePath) -> DropAction? {
         guard !files.isEmpty else { return nil }
-        let trashed = system.trash.folders
+        let trashed = system.trashSeen.folders
         func inTrash(_ path: FilePath) -> Bool { trashed.contains { path.isWithin($0) } }
         // Not into itself, and not where they all are.
         if files.contains(where: { folder.isWithin($0) }) { return nil }
@@ -168,8 +169,13 @@ extension FinderApp {
         case .trash:
             trash(files)
         case .move:
-            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.move(file, into: folder) } },
-                then: landed(at: place, on: surface))
+            let bin = system.trash
+            act({ FileResult.each(files) { (file) throws(FileError) in
+                let moved = try FileOperations.move(file, into: folder)
+                // Taken out of the Trash, it is nothing the Trash tells of.
+                bin.forget(movedFrom: file)
+                return moved
+            } }, then: landed(at: place, on: surface))
         case .copy:
             act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
                 then: landed(at: place, on: surface))
@@ -188,16 +194,19 @@ extension FinderApp {
 
     /// Remember where icons were put, and show them there.
     package func place(_ places: [(FilePath, IconPlace)], on surface: IconSurface) {
-        for (file, place) in places { system.setIconPlace(place, of: file, on: surface) }
-        reloadAll()
-        trace("placed \(places.map { String(decoding: $0.0.name, as: UTF8.self) }.joined(separator: ", "))")
+        system.setIconPlaces(places, on: surface) { [weak self] refused in
+            guard let self else { return }
+            if refused > 0 { self.trace("\(refused) places not kept") }
+            self.reloadAll()
+            self.trace("placed \(places.map { String(decoding: $0.0.name, as: UTF8.self) }.joined(separator: ", "))")
+        }
     }
 
     // MARK: The Trash
 
     /// Ask, then delete what is in the Trash.
     package func askToEmptyTrash() {
-        guard !system.trash.isEmpty else { return }
+        guard !system.trashSeen.isEmpty else { return }
         ask(Self.question, detail: Self.warning, confirm: "OK") { [weak self] in self?.emptyTrash() }
     }
 

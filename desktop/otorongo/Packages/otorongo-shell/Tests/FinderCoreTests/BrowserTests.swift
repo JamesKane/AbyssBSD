@@ -25,7 +25,10 @@ import Testing
     var opened: [String] = []
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
-    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {}
+    func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                       then: @escaping @MainActor (Int) -> Void) {}
+    var trashSeen: Trash.Seen { trash.unlooked }
+    func lookAtTrash(then: @escaping @MainActor () -> Void) {}
     func device(of path: FilePath, following: Bool) -> UInt64? { 1 }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {
         then(work())

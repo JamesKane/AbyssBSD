@@ -5,6 +5,7 @@
 
 import Foundation
 import Testing
+@_spi(Otorongo) import OtoPlatform
 @testable import FinderCore
 
 #if canImport(Glibc)
@@ -125,7 +126,7 @@ private func put(_ string: String, _ path: String) {
         let copied = try FileOperations.copyTree(from, to: to)
         put("new", box.string + "/from/sub/new")
         put("changed since", box.string + "/from/c")
-        #expect(throws: FileError.originalLeft(from)) { try FileOperations.removeCopied(copied, of: from) }
+        #expect(throws: FileError.originalLeft(from)) { try FileOperations.removeCopied(copied.copied, of: from) }
         #expect(text(box.string + "/from/sub/new") == "new")
         #expect(text(box.string + "/from/c") == "changed since")
         #expect(text(box.string + "/from/a") == nil && text(box.string + "/from/sub/b") == nil)
@@ -138,7 +139,7 @@ private func put(_ string: String, _ path: String) {
         put("a", box.string + "/from/sub/a")
         let from = FilePath(box.string + "/from")!
         let copied = try FileOperations.copyTree(from, to: FilePath(box.string + "/to")!)
-        try FileOperations.removeCopied(copied, of: from)
+        try FileOperations.removeCopied(copied.copied, of: from)
         #expect(!FileOperations.exists(from))
     }
 }
@@ -167,6 +168,114 @@ private func put(_ string: String, _ path: String) {
         let moved = try FileOperations.move(try #require(FilePath(box.string + "/from")), into: there)
         #expect(text(far + "/from/sub/a") == "a" && link(far + "/from/link") == "/nowhere")
         #expect(moved.description == far + "/from" && !FileOperations.exists(FilePath(box.string + "/from")!))
+    }
+}
+
+/// The whole of a move to another volume, on any host: the rename says it is
+/// another.
+@Suite struct MoveAcrossTests {
+    private static func means(attributes: (@Sendable (FilePath, FilePath) -> Int32)? = nil) -> FileOperations.Means {
+        var means = FileOperations.Means.system
+        means.rename = { _, _ in EXDEV }
+        if let attributes { means.attributes = attributes }
+        return means
+    }
+
+    private func tree(_ box: Folder) -> (FilePath, FilePath) {
+        box.directory("from/sub")
+        put("a", box.string + "/from/a")
+        put("b", box.string + "/from/sub/b")
+        #expect(link(box.string + "/from/a", box.string + "/from/sub/a again") == 0)
+        #expect(symlink("a", box.string + "/from/way") == 0)
+        return (FilePath(box.string + "/from")!, FilePath(box.string + "/to")!)
+    }
+
+    private func attribute(_ name: String, _ path: String) -> String? {
+        Platform.extendedAttribute(name, at: Array(path.utf8), limit: 100).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private func set(_ name: String, _ value: String, _ path: String) {
+        #expect(Platform.setExtendedAttribute(name, Array(value.utf8), at: Array(path.utf8)) == 0)
+    }
+
+    private func number(_ path: String) -> [UInt64] {
+        var s = stat()
+        #expect(lstat(path, &s) == 0)
+        return [UInt64(truncatingIfNeeded: s.st_ino), UInt64(truncatingIfNeeded: s.st_nlink)]
+    }
+
+    @Test func attributesAndASecondNameGoWithIt() throws {
+        let box = Folder()
+        let (from, to) = tree(box)
+        set("test.colour", "red", box.string + "/from/a")
+        set("test.folder", "yes", box.string + "/from/sub")
+        set("otorongo.place", "1 2 3", box.string + "/from/sub/b")
+        // Read only: its attributes go on before its mode does.
+        set("test.locked", "kept", box.string + "/from/sub/b")
+        #expect(chmod(box.string + "/from/sub/b", 0o400) == 0)
+        try FileOperations.relocate(from, to: to, by: Self.means())
+        #expect(!FileOperations.exists(from))
+        #expect(attribute("test.colour", box.string + "/to/a") == "red")
+        #expect(attribute("test.folder", box.string + "/to/sub") == "yes")
+        #expect(attribute("test.locked", box.string + "/to/sub/b") == "kept")
+        // The icon's place was the old folder's.
+        #expect(attribute("otorongo.place", box.string + "/to/sub/b") == nil)
+        let one = number(box.string + "/to/a")
+        #expect(one == number(box.string + "/to/sub/a again") && one[1] == 2)
+        #expect(link(box.string + "/to/way") == "a")
+    }
+
+    @Test func whatCannotBeCarriedLeavesTheOriginalToo() throws {
+        let box = Folder()
+        let (from, to) = tree(box)
+        #expect(throws: FileError.originalLeft(from)) {
+            try FileOperations.relocate(from, to: to, by: Self.means(attributes: { _, _ in ENOTSUP }))
+        }
+        #expect(text(box.string + "/from/sub/b") == "b" && text(box.string + "/to/sub/b") == "b")
+        // A plain copy goes on without it.
+        let copy = try FileOperations.copy(from, into: FilePath(box.directory("else").description)!)
+        #expect(FileOperations.exists(copy))
+    }
+
+    private static func run(_ program: String, _ arguments: [String]) -> String? {
+        for folder in ["/usr/bin/", "/bin/"] where access(folder + program, X_OK) == 0 {
+            let process = Process(), out = Pipe()
+            process.executableURL = URL(fileURLWithPath: folder + program)
+            process.arguments = arguments
+            process.standardOutput = out
+            process.standardError = Pipe()
+            guard (try? process.run()) != nil else { return nil }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+        }
+        return nil
+    }
+
+    /// An entry for another user, as this host's file system writes one; nil
+    /// where it takes none.
+    private static var entry: String? {
+        let box = Folder()
+        put("x", box.string + "/probe")
+        for entry in ["u:0:r", "u:0:r::allow"] where run("setfacl", ["-m", entry, box.string + "/probe"]) != nil {
+            return entry
+        }
+        return nil
+    }
+
+    @Test(.enabled(if: MoveAcrossTests.entry != nil))
+    func anAccessListGoesWithIt() throws {
+        let box = Folder()
+        let (from, to) = tree(box)
+        let entry = try #require(Self.entry)
+        #expect(Self.run("setfacl", ["-m", entry, box.string + "/from/sub/b"]) != nil)
+        func list(_ path: String) -> [Substring] {
+            (Self.run("getfacl", [path]) ?? "").split(separator: "\n").filter { !$0.hasPrefix("#") }
+        }
+        let before = list(box.string + "/from/sub/b")
+        #expect(before.count > 3)
+        try FileOperations.relocate(from, to: to, by: Self.means())
+        #expect(list(box.string + "/to/sub/b") == before)
     }
 }
 
@@ -209,6 +318,10 @@ private func put(_ string: String, _ path: String) {
         #expect(symlink(box.string, box.string + "/way") == 0)
         #expect(throws: FileError.intoItself) { try t.put(FilePath(box.string + "/way/home")!) }
         #expect(FileOperations.exists(t.files))
+        // Nor a trash's own folders, the information among them.
+        for own in ["/info", "/files"] {
+            #expect(throws: FileError.intoItself, "\(own)") { try t.put(FilePath(t.home.description + own)!) }
+        }
     }
 
     /// Emptying takes only what is in a trash, and never what a link in one

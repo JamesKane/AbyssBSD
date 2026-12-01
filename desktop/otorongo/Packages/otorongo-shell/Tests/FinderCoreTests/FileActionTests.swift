@@ -193,6 +193,35 @@ import Testing
         #expect(home.finder.selectedFiles == [home.at("Desktop/note")])
     }
 
+    /// The desktop is on one connection and the windows on another, read in
+    /// either order: what is heard late of an earlier time changes nothing.
+    @Test(arguments: [UInt32(10), UInt32.max - 5])
+    func whatIsHeardLateOfAnEarlierTimeChangesNothing(earlier: UInt32) throws {
+        let home = Home()
+        home.box.file("home/Desktop/note")
+        home.finder.reloadAll()
+        let browser = home.work(["b.txt"])
+        let arrived = try #require(browser.window._onKeyboardArrived)
+        let desktopWindow = try #require(home.desktop.window)
+        let back = try #require(desktopWindow._onKeyboardArrived)
+        // The window was pressed first, the desktop after, and the desktop is
+        // heard of first. (The second pair goes round past zero.)
+        desktopWindow._keyboardSerial = earlier &+ 20
+        back()
+        home.finder.desktopPressed()
+        home.desktop.select(files: [home.at("Desktop/note")])
+        browser.window._keyboardSerial = earlier
+        arrived()
+        home.finder.browserWindowPressed(browser)
+        #expect(home.finder.selectedFiles == [home.at("Desktop/note")])
+        // And a later one counts.
+        browser.window._keyboardSerial = earlier &+ 40
+        arrived()
+        #expect(home.finder.selectedFiles == [home.at("work/b.txt")])
+        home.finder.desktopPressed()
+        #expect(home.finder.selectedFiles == [home.at("work/b.txt")], "a press old news too")
+    }
+
     /// Closing an alert hands the keyboard, and the commands, to whatever is
     /// next: nothing is left selected for a command given again to take.
     @Test func anAlertLeavesNothingSelected() throws {
@@ -292,6 +321,24 @@ import Testing
         home.finder.desktopPlaced([(home.at("Desktop/note"), IconPlace(x: 500, y: 300))])
         let note = try #require(home.desktop.entries.firstIndex { $0.name == "note" })
         #expect(home.desktop.picture(note).midX == 524 && home.desktop.picture(note).midY == 300)
+    }
+
+    @Test func whatIsTakenOutOfTheTrashLeavesNoInformationBehind() {
+        let home = Home()
+        home.finder.trash([home.at("work/a.txt")])
+        #expect(home.has("trash/info/a.txt.trashinfo"))
+        let thrown = home.system.trashSeen.contents
+        #expect(home.finder.drop(thrown, onto: home.at("work")))
+        #expect(home.has("work/a.txt") && !home.has("trash/info/a.txt.trashinfo"))
+    }
+
+    /// A folder named like a desktop entry is a folder.
+    @Test func aFolderNamedLikeADesktopEntryShows() {
+        let home = Home()
+        home.box.directory("home/work/notes.desktop")
+        home.box.file("home/work/thing.desktop")
+        let shown = names(home.work())
+        #expect(shown.contains("notes.desktop") && !shown.contains("thing.desktop"))
     }
 
     @Test func aPortOrADiskIsNeverThrownAwayOrDragged() {
