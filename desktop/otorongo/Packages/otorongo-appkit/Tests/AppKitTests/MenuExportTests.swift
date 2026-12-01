@@ -82,8 +82,12 @@ private func verb(_ title: String, _ export: MenuExport) -> String? {
 private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
     guard let command = export.currentModel().command(verb) else { return .refused("no verb \(verb)") }
     let result = export.menuPerform(command, arguments: [:])
-    // The action is done on the next turn of the loop.
-    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+    // The action is done on a turn of the loop: a marker queued after it
+    // says when, not a guess at how long.
+    var done = false
+    _onNextLoopTurn { done = true }
+    let deadline = Date(timeIntervalSinceNow: 0.5)
+    while !done, Date() < deadline { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002)) }
     return result
 }
 
@@ -308,6 +312,8 @@ private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
             #expect(readable(subscription.fd, ms: 0), "no `changed` arrived")
             #expect(try IPC.receive(on: subscription.fd).string("method") == "changed")
             #expect(try answer(MenuClient.beginActivate(name, verb: d.model.commands[1].verb, timeout: 0.5)) == .ok(nil))
+            // Answered at once; the action runs on a turn of the loop.
+            turn { list.chosen == ["Beta"] }
             #expect(list.chosen == ["Beta"])
         }
     }
