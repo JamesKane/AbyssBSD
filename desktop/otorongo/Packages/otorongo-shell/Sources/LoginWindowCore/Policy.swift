@@ -61,14 +61,21 @@ public struct ComponentSpec: Equatable, Sendable {
     /// component may be a shell process, a service or both.
     public let serviceName: String?
 
+    /// A service started when it is first looked up, and again when looked
+    /// up after it exits (PHASE4 S4.4). It has a `serviceName`, and isn't a
+    /// shell process.
+    public let onDemand: Bool
+
     /// Where a service's grant arrives: 3, or 4 for a shell process too,
     /// whose privileged connection is 3.
     public var grantDescriptor: Int? { serviceName == nil ? nil : (privileged ? 4 : 3) }
 
     public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false,
-                serviceName: String? = nil) {
+                serviceName: String? = nil, onDemand: Bool = false) {
+        precondition(!onDemand || (serviceName != nil && !privileged), "only an ordinary service starts on demand")
         self.name = name; self.argv = argv; self.environment = environment; self.privileged = privileged
         self.serviceName = serviceName
+        self.onDemand = onDemand
     }
 }
 

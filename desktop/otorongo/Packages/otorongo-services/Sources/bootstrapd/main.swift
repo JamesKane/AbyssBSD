@@ -3,10 +3,11 @@
 // bootstrapd: the session's name service (PHASE3 P3.7). loginwindow starts it
 // first, with its end of a control connection as descriptor 3:
 //
-//   bootstrapd [--socket PATH] [--control-fd N] [--verbose]
+//   bootstrapd [--socket PATH] [--control-fd N] [--hold SECONDS] [--verbose]
 //
 // The socket defaults to `<runtime dir>/bootstrap.sock`. Without a control
 // connection, only per-process names can be claimed (development and tests).
+// `--hold` is how long a connection waits for a service on its way (tests).
 
 @_spi(Otorongo) import OtoPlatform
 @_spi(Otorongo) import OtoIPC
@@ -25,6 +26,7 @@ func fail(_ s: String) -> Never {
 var socketPath: String?
 var controlFD: Int32?
 var verbose = false
+var hold = Bootstrapd.holdSeconds
 var args = CommandLine.arguments.dropFirst()[...]
 while let a = args.popFirst() {
     switch a {
@@ -37,6 +39,9 @@ while let a = args.popFirst() {
         }
         _ = fcntl(n, F_SETFD, FD_CLOEXEC)
         controlFD = n
+    case "--hold":
+        guard let v = args.popFirst(), let n = Double(v), n > 0, n <= 600 else { fail("--hold needs seconds") }
+        hold = n
     case "--verbose": verbose = true
     default: fail("unknown argument \(a)")
     }
@@ -51,7 +56,7 @@ do { stop = try Platform.signalPipe([SIGTERM, SIGINT, SIGHUP]) } catch { fail("\
 // The daemon lives only inside this scope, so it is released, and its
 // socket unlinked, before the process exits (exit(0) skips deinit).
 do {
-    let daemon = try Bootstrapd(socketPath: socketPath!, control: controlFD, echo: verbose)
+    let daemon = try Bootstrapd(socketPath: socketPath!, control: controlFD, holdFor: hold, echo: verbose)
     daemon.run(stop: stop)
 } catch { fail("\(error)") }
 exit(0)

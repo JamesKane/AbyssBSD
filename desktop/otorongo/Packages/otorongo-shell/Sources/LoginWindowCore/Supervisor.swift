@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // loginwindow's session leader: start bootstrapd, then the WindowServer,
-// then the shell processes and services, then the login items; keep the shell running; end the session
-// in order (PHASE2 P2.14, WINDOWSERVER-AND-SHELL §7.4). From ADE's `anchor`
+// then the shell processes and services, then the login items; keep the shell
+// running; start the services that wait to be looked up when bootstrapd asks
+// (PHASE4 S4.4); end the session in order (PHASE2 P2.14,
+// WINDOWSERVER-AND-SHELL §7.4). From ADE's `anchor`
 // (e329b0c2^, Supervisor.swift), relicensed BSD-2-Clause by the owner, and
 // rebuilt on OtoPlatform and OtoIPC. Dropped from ADE: the bus, the portal,
 // jails, the lock screen and the Setup Assistant.
@@ -31,6 +33,8 @@ public final class Supervisor {
         var starts = 0
         /// Given up on: not running, and not started again this session.
         var isDisabled = false
+        /// On demand, and asked for while the last one was still going.
+        var isWanted = false
         init(_ spec: ComponentSpec) { self.spec = spec }
         var isUp: Bool { descriptor >= 0 }
     }
@@ -129,6 +133,8 @@ public final class Supervisor {
     /// Nil, or why the session could not start.
     private func bringUp() -> String? {
         if let argv = bootstrapdArgv, let why = startBootstrapd(argv) { return why }
+        // Before anything runs that could look one up.
+        for r in components where r.spec.onDemand { declare(r) }
         do {
             let ws = try Spawn.supervised(windowServerArgv, environment: windowServerEnvironment)
             windowServerFD = ws.descriptor
@@ -142,7 +148,7 @@ public final class Supervisor {
         case .gone: return "the WindowServer exited before it accepted a connection"
         case .timedOut: return "the WindowServer did not accept a connection within \(readinessTimeout) s"
         }
-        for r in components {
+        for r in components where !r.spec.onDemand {
             do throws(StartFailure) {
                 try start(r)
             } catch {
@@ -172,7 +178,8 @@ public final class Supervisor {
         if handleSignals {
             signalFD = (try? Platform.signalPipe([SIGTERM, SIGINT, SIGHUP])) ?? -1
         }
-        log("session is up (\(components.filter(\.isUp).count) of \(components.count) component(s) running)")
+        let eager = components.filter { !$0.spec.onDemand }
+        log("session is up (\(eager.filter(\.isUp).count) of \(eager.count) component(s) running)")
         return nil
     }
 
@@ -218,6 +225,65 @@ public final class Supervisor {
             throw .failed("\(name): bootstrapd took no grant: \(error)")
         }
         return OwnedFD(pair.1)
+    }
+
+    // MARK: On demand
+
+    /// Tell bootstrapd something about `name`. Nil when it took it.
+    private func tellBootstrapd(_ method: String, _ name: String) -> String? {
+        guard bootstrapControl >= 0 else { return "there is no bootstrapd" }
+        var m = Msg()
+        m.set("method", method)
+        m.set("name", name)
+        do { try IPC.send(m, on: bootstrapControl) } catch { return "bootstrapd took no \(method): \(error)" }
+        return nil
+    }
+
+    private func declare(_ r: Running) {
+        guard let name = r.spec.serviceName else { return }
+        if let why = tellBootstrapd("declare", name) {
+            disable(r, "\(name): \(why)")
+        } else {
+            log("\(r.spec.name) starts when \(name) is looked up")
+        }
+    }
+
+    /// bootstrapd asks for a service, or has closed its end.
+    private func serveBootstrapd() {
+        var m: Msg
+        do { m = try IPC.receive(on: bootstrapControl) } catch {
+            // Its exit ends the session; until then don't spin on this.
+            close(bootstrapControl)
+            bootstrapControl = -1
+            return
+        }
+        defer { m.closeFDs() }
+        // Only what the session was told to start this way.
+        guard m.string("method") == "start", let name = m.string("name"),
+              let r = components.first(where: { $0.spec.onDemand && $0.spec.serviceName == name }) else {
+            log("bootstrapd asked for something it may not")
+            return
+        }
+        if r.isDisabled {
+            _ = tellBootstrapd("withdraw", name)
+        } else if r.isUp {
+            // The last one has given its name up and hasn't gone yet.
+            r.isWanted = true
+        } else {
+            startOnDemand(r)
+        }
+    }
+
+    private func startOnDemand(_ r: Running) {
+        r.isWanted = false
+        do throws(StartFailure) {
+            try start(r)
+        } catch {
+            switch error {
+            case .windowServerGone: windowServerEnded()
+            case .failed(let why): disable(r, why)
+            }
+        }
     }
 
     private enum Readiness { case ready, gone, timedOut }
@@ -292,6 +358,7 @@ public final class Supervisor {
             var owners: [Int] = []          // an index into `components`, or a negative role
             if windowServerFD >= 0 { fds.append(pollfd(fd: windowServerFD, events: exitEvents, revents: 0)); owners.append(-1) }
             if bootstrapdFD >= 0 { fds.append(pollfd(fd: bootstrapdFD, events: exitEvents, revents: 0)); owners.append(-4) }
+            if bootstrapControl >= 0 { fds.append(pollfd(fd: bootstrapControl, events: Int16(POLLIN), revents: 0)); owners.append(-5) }
             for (i, r) in components.enumerated() where r.isUp {
                 fds.append(pollfd(fd: r.descriptor, events: exitEvents, revents: 0)); owners.append(i)
             }
@@ -311,6 +378,7 @@ public final class Supervisor {
                 case -2: serveControl()
                 case -3: signalArrived()
                 case -4: bootstrapdEnded()
+                case -5: if bootstrapControl >= 0 { serveBootstrapd() }
                 default: componentExited(components[owners[i]])
                 }
             }
@@ -347,6 +415,13 @@ public final class Supervisor {
             disable(r, "\(r.spec.name) failed \(n) times in a row")
         case .restart(let n):
             r.failures = n
+            if r.spec.onDemand {
+                // It starts again when asked for, which may have happened
+                // already.
+                log("\(r.spec.name) exited after \((ran * 10).rounded() / 10) s (\(n)/\(policy.maxConsecutiveFailures))")
+                if r.isWanted { startOnDemand(r) }
+                return
+            }
             log("\(r.spec.name) exited after \((ran * 10).rounded() / 10) s; restarting (\(n)/\(policy.maxConsecutiveFailures))")
             do throws(StartFailure) {
                 try start(r)
@@ -367,6 +442,8 @@ public final class Supervisor {
     private func disable(_ r: Running, _ why: String) {
         r.isDisabled = true
         log("\(why); \(r.spec.name) is disabled")
+        // Look-ups of it fail from now on, and those waiting end.
+        if let name = r.spec.serviceName { _ = tellBootstrapd("withdraw", name) }
     }
 
     private func signalArrived() {
@@ -386,7 +463,7 @@ public final class Supervisor {
             case "status":
                 reply.set("ok", true)
                 reply.set("components", components.map {
-                    "\($0.spec.name)=\($0.isUp ? "up" : $0.isDisabled ? "disabled" : "down")(\(max(0, $0.starts - 1)))"
+                    "\($0.spec.name)=\($0.isUp ? "up" : $0.isDisabled ? "disabled" : $0.spec.onDemand ? "idle" : "down")(\(max(0, $0.starts - 1)))"
                 }.joined(separator: ","))
             case "logout":
                 reply.set("ok", true)

@@ -20,7 +20,7 @@ private final class Harness {
     let control: Int32
     var daemon: Spawn.Child?
 
-    init() throws {
+    init(_ options: [String] = []) throws {
         var template = Array("/tmp/oto-bs-XXXXXX".utf8CString)
         guard let d = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!).map { String(cString: $0) } })
         else { throw SystemError.last("mkdtemp") }
@@ -31,7 +31,7 @@ private final class Harness {
         control = ours
         defer { close(theirs) }
         daemon = try Spawn.supervised([Harness.executable("bootstrapd"), "--socket", Bootstrap.socketPath,
-                                       "--control-fd", "3"], passing: [theirs])
+                                       "--control-fd", "3"] + options, passing: [theirs])
         try waitUntil { Bootstrap.isRunning() }
     }
 
@@ -64,6 +64,27 @@ private final class Harness {
         return forService
     }
 
+    /// `declare` or `withdraw`, as loginwindow says them.
+    func tell(_ method: String, _ name: String) throws {
+        var m = Msg()
+        m.set("method", method)
+        m.set("name", name)
+        try IPC.send(m, on: control)
+    }
+
+    /// The name bootstrapd next asks to have started, if it does within `ms`.
+    func asked(within ms: Int32 = 900) -> String? {
+        guard readable(control, within: ms), var m = try? IPC.receive(on: control) else { return nil }
+        m.closeFDs()
+        return m.string("method") == "start" ? m.string("name") : nil
+    }
+
+    /// Check in as the service loginwindow starts for `name`.
+    func checkIn(_ name: String) throws -> Bootstrap.Registration {
+        setenv(Bootstrap.grantVariable, String(try grant(name)), 1)
+        return try Bootstrap.checkIn(name)
+    }
+
     static func executable(_ name: String) -> String {
         let me = (try? Platform.selfExecutable()) ?? ""
         return URL(fileURLWithPath: me).deletingLastPathComponent().appendingPathComponent(name).path
@@ -84,6 +105,24 @@ private func now() -> Double {
     var ts = timespec()
     clock_gettime(CLOCK_MONOTONIC, &ts)
     return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9
+}
+
+/// Whether the other end of `fd` has gone, within `ms`.
+private func ended(_ fd: Int32, within ms: Int32 = 900) -> Bool {
+    var byte: UInt8 = 0
+    return readable(fd, within: ms) && recv(fd, &byte, 1, 0) == 0
+}
+
+private func text(_ s: String) -> Msg {
+    var m = Msg()
+    m.set("text", s)
+    return m
+}
+
+/// The next connection `r` is given, waiting for it.
+private func next(_ r: Bootstrap.Registration) throws -> Bootstrap.Accepted {
+    try #require(readable(r.fd), "a connection arrives")
+    return try #require(try r.accept())
 }
 
 /// Whether `fd` becomes readable within `ms`.
@@ -145,6 +184,139 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
     @Test func lookingUpANameNobodyHoldsFails() throws {
         let h = try Harness()
         #expect(throws: IPCError.self) { _ = try Bootstrap.lookUp("menus.nobody.1") }
+        withExtendedLifetime(h) {}
+    }
+
+    // MARK: Services on their way (PHASE4 S4.4)
+
+    @Test func aDeclaredServiceIsAskedForOnceAndHearsWhatWasSentBeforeItCame() throws {
+        let h = try Harness()
+        let name = "com.otorongo.test"
+        try h.tell("declare", name)
+        // Answered at once, with nobody to take it.
+        let first = try Bootstrap.lookUp(name)
+        try IPC.send(text("early"), on: first.raw)
+        #expect(h.asked() == name)
+        let second = try Bootstrap.lookUp(name)
+        #expect(!readable(h.control, within: 20), "it is asked for once")
+        #expect(Bootstrap.list(prefix: "com.") == [], "nobody holds it yet")
+
+        let r = try h.checkIn(name)
+        let a = try next(r)
+        defer { close(a.fd) }
+        #expect(a.credentials.pid == getpid())
+        var m = try IPC.receive(on: a.fd)
+        m.closeFDs()
+        #expect(m.string("text") == "early")
+        try IPC.send(text("late"), on: a.fd)
+        var reply = try IPC.receive(on: first.raw)
+        reply.closeFDs()
+        #expect(reply.string("text") == "late")
+        let b = try next(r)
+        close(b.fd)
+        #expect(ended(second.raw))
+
+        // It goes: the next look-up asks for it again, whether or not
+        // bootstrapd has seen it go.
+        r.invalidate()
+        let third = try Bootstrap.lookUp(name)
+        #expect(h.asked() == name)
+        _ = consume third
+        withExtendedLifetime(h) {}
+    }
+
+    /// loginwindow's own services too, from the grant to the check-in: a
+    /// program that looks one up while it starts is not turned away.
+    @Test func aGrantedServiceCanBeLookedUpBeforeItChecksIn() throws {
+        let h = try Harness()
+        let granted = try h.grant("com.otorongo.test")
+        try waitUntil { (try? Bootstrap.lookUp("com.otorongo.test")) != nil }
+        let early = try Bootstrap.lookUp("com.otorongo.test")
+        try IPC.send(text("early"), on: early.raw)
+        #expect(!readable(h.control, within: 20), "it has been started already")
+        setenv(Bootstrap.grantVariable, String(granted), 1)
+        let r = try Bootstrap.checkIn("com.otorongo.test")
+        // The first of the two is `waitUntil`'s, dropped by now.
+        close(try next(r).fd)
+        let a = try next(r)
+        defer { close(a.fd) }
+        var m = try IPC.receive(on: a.fd)
+        m.closeFDs()
+        #expect(m.string("text") == "early")
+        withExtendedLifetime((h, r)) {}
+    }
+
+    @Test func whoWaitsForAServiceThatIsNotComingReadsTheEnd() throws {
+        let h = try Harness()
+        // It ends without checking in.
+        let granted = try h.grant("com.otorongo.dies")
+        try waitUntil { (try? Bootstrap.lookUp("com.otorongo.dies")) != nil }
+        let first = try Bootstrap.lookUp("com.otorongo.dies")
+        close(granted)
+        #expect(ended(first.raw))
+        #expect(throws: IPCError.self) { _ = try Bootstrap.lookUp("com.otorongo.dies") }
+
+        // loginwindow gives it up.
+        try h.tell("declare", "com.otorongo.gone")
+        let second = try Bootstrap.lookUp("com.otorongo.gone")
+        #expect(h.asked() == "com.otorongo.gone")
+        try h.tell("withdraw", "com.otorongo.gone")
+        #expect(ended(second.raw))
+        #expect(throws: IPCError.self) { _ = try Bootstrap.lookUp("com.otorongo.gone") }
+        withExtendedLifetime(h) {}
+    }
+
+    @Test func theWaitForAServiceRunsOutAndItCanBeAskedForAgain() throws {
+        let h = try Harness(["--hold", "0.05"])
+        try h.tell("declare", "com.otorongo.slow")
+        for _ in 0 ..< 2 {
+            let waiting = try Bootstrap.lookUp("com.otorongo.slow")
+            #expect(h.asked() == "com.otorongo.slow")
+            #expect(ended(waiting.raw))
+        }
+        withExtendedLifetime(h) {}
+    }
+
+    /// As many as are held for one name, and no more; and the service's
+    /// check-in connection takes all of them.
+    @Test func onlySoManyAreHeldAndAllOfThemArrive() throws {
+        let h = try Harness()
+        try h.tell("declare", "com.otorongo.test")
+        var waiting: [Int32] = []
+        defer { for fd in waiting { close(fd) } }
+        for _ in 0 ..< 32 { waiting.append(try Bootstrap.lookUp("com.otorongo.test").release()) }
+        #expect(throws: IPCError.self) { _ = try Bootstrap.lookUp("com.otorongo.test") }
+        let r = try h.checkIn("com.otorongo.test")
+        for _ in 0 ..< 32 { close(try next(r).fd) }
+        for fd in waiting { #expect(ended(fd)) }
+        withExtendedLifetime((h, r)) {}
+    }
+
+    /// The case S4.3 left open: a program listens, and another posts, before
+    /// `notifyd` has started.
+    @Test func whatIsSaidToNotifydBeforeItStartsIsHeard() throws {
+        let h = try Harness()
+        try h.tell("declare", NotifyWire.serviceName)
+        let listener = try Bootstrap.lookUp(NotifyWire.serviceName)
+        try IPC.send(try #require(NotifyWire.message("watch", name: "org.example.ping")), on: listener.raw)
+        #expect(h.asked() == NotifyWire.serviceName)
+        let poster = try Bootstrap.lookUp(NotifyWire.serviceName)
+        let note = NotifyWire.Note(name: "org.example.ping", object: "early")
+        try IPC.send(try #require(NotifyWire.message("post", note)), on: poster.raw)
+
+        // The watch is read before the post: `notifyd` serves those it has
+        // before it takes the next, and takes one at a time, in the order
+        // they were held.
+        let granted = try h.grant(NotifyWire.serviceName)
+        let daemon = try Spawn.supervised([Harness.executable("notifyd")],
+                                          environment: [Bootstrap.grantVariable: "3"], passing: [granted])
+        close(granted)
+        #expect(readable(listener.raw), "the listener hears of it")
+        var heard = try IPC.receive(on: listener.raw)
+        heard.closeFDs()
+        #expect(NotifyWire.note(heard)?.object == "early")
+        try daemon.signal(SIGTERM)
+        _ = try daemon.reap()
         withExtendedLifetime(h) {}
     }
 

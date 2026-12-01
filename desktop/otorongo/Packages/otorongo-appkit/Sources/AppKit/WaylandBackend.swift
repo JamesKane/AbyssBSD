@@ -62,7 +62,8 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     private func attachPasteboard(_ d: Display) {
         nonisolated(unsafe) let display = d
         let home = ServingThread()
-        // Looking up a name nobody has fails at once.
+        // A look-up never waits. A name nobody has fails at once; a `pbs`
+        // still starting is given the second the handshake waits.
         if let connection = try? Bootstrap.lookUp(PasteboardService.name),
            let pbs = PbsPasteboard(connection: connection.release(), for: .general, fallback: {
                home.perform { Self.attachSelection(display) }

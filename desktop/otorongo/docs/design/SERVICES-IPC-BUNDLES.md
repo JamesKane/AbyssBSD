@@ -71,10 +71,23 @@ Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
   and `Bootstrap.lookUp` connects there; the service takes credentials from
   the socket. The client library picks the path by whether `bootstrapd`
   answers a connection.
-- **On demand** (Phase 4): services declared in a plist
+- **On demand** (Phase 4, S4.4): services declared in a plist
   (`/usr/local/Otorongo/System/Library/LaunchAgents/*.plist`,
-  `launchd.plist(5)`-shaped keys: `Label`, `ProgramArguments`,
-  `MachServices`, `KeepAlive`) are started on first look-up.
+  `launchd.plist(5)`'s key names: `Label`, `ProgramArguments`,
+  `MachServices`, `KeepAlive`, `Disabled`) are started on first look-up.
+  `loginwindow` reads them, and it alone starts processes: it `declare`s
+  each such name to `bootstrapd`, which sends `start {name}` back when one
+  is looked up. A service that exits is started again at the next look-up,
+  within `loginwindow`'s restart budget; one given up on is `withdraw`n. A
+  kept-alive agent is an ordinary component. None gets the privileged
+  connection.
+- **A service on its way** (granted to a process `loginwindow` has started,
+  or asked for) can be looked up before it checks in. The client has its end
+  at once; `bootstrapd` keeps the service's and hands it over at check-in,
+  so what the client sends meanwhile waits in the socket, as in a Mach port.
+  If the service doesn't come (its grant closes unused, it is withdrawn, or
+  10 s pass) the client reads the end of the connection. At most 32 are held
+  for one name and 128 in all. `list` names only what is held now.
 - **Not a bus**: there are no broadcasts, no name-owner-changed signals, no
   monitoring, and no routing. Distributed notifications are a *service*
   (`notifyd`) that clients subscribe to, with per-name filtering on the
