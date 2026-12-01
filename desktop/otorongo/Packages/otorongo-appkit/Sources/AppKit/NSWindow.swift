@@ -119,6 +119,10 @@ open class NSWindow: NSResponder {
     @_spi(Otorongo) public var _onPointerEnter: ((NSPoint) -> Void)?
 
     private var _contentView: NSView?
+    /// The band under the title bar, a second view tree beside the
+    /// content's; there while the toolbar shows.
+    private(set) var _toolbarView: _ToolbarView?
+    private var pressedToolbarButton = false
     private var backend: (any WindowBackend)?
     private var userFrame: NSRect?
     private var lights: FrameArt.Lights = .normal
@@ -156,12 +160,125 @@ open class NSWindow: NSResponder {
         return r
     }
 
+    /// Unlike the class method, this counts a toolbar that shows: it is in
+    /// the frame and not in the content.
     open func frameRect(forContentRect contentRect: NSRect) -> NSRect {
-        Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+        var r = Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+        r.size.height += _toolbarHeight
+        return r
     }
 
     open func contentRect(forFrameRect frameRect: NSRect) -> NSRect {
-        Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+        var r = Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+        r.size.height = max(0, r.size.height - _toolbarHeight)
+        return r
+    }
+
+    // MARK: The toolbar
+
+    /// On a titled window only. One window to a toolbar: given to another,
+    /// it leaves the first.
+    open var toolbar: NSToolbar? {
+        didSet {
+            guard toolbar !== oldValue else { return }
+            if let old = oldValue, old.window === self { old.window = nil }
+            if let new = toolbar {
+                if let other = new.window, other !== self { other.toolbar = nil }
+                new.window = self
+            }
+            _toolbarSizeChanged()
+        }
+    }
+
+    open var showsToolbarButton = true {
+        didSet { if showsToolbarButton != oldValue { _frameChanged() } }
+    }
+
+    @IBAction open func toggleToolbarShown(_ sender: Any?) {
+        if let toolbar { toolbar.isVisible.toggle() }
+    }
+
+    @IBAction open func runToolbarCustomizationPalette(_ sender: Any?) {
+        toolbar?.runCustomizationPalette(sender)
+    }
+
+    var _toolbarHeight: CGFloat { _toolbarView?.frame.height ?? 0 }
+
+    private var toolbarButtonShows: Bool { toolbar != nil && showsToolbarButton && styleMask.contains(.titled) }
+
+    private var sizingToolbar = false
+    private var validatingToolbar = false
+
+    /// The toolbar came, went, or changed. The content keeps its size and
+    /// the frame grows or shrinks below its top edge; a zoomed window's
+    /// frame stands, and the content gives up the room (**Proposed**; a
+    /// page says only what a frame includes).
+    func _toolbarSizeChanged() {
+        // Asking the delegate for items changes the toolbar as it goes.
+        guard !sizingToolbar else { return }
+        sizingToolbar = true
+        fitToolbar()
+        sizingToolbar = false
+        validateToolbar()
+    }
+
+    private func fitToolbar() {
+        let content = contentLayoutRect.size, before = _toolbarHeight
+        let wanted = styleMask.contains(.titled) && toolbar?.isVisible == true ? toolbar : nil
+        if let old = _toolbarView, old.toolbar !== wanted {
+            if let fr = firstResponder as? NSView, fr.isDescendant(of: old) { firstResponder = self }
+            old._clear()
+            old._setWindow(nil)
+            old.nextResponder = nil
+            _toolbarView = nil
+        }
+        var height: CGFloat = 0
+        if let wanted {
+            wanted._load()
+            let view = _toolbarView ?? _ToolbarView(wanted, width: frame.width)
+            height = view._height
+            if _toolbarView == nil {
+                _toolbarView = view
+                view.nextResponder = self
+                view._setWindow(self)
+            }
+            view.frame = NSRect(x: 0, y: 0, width: frame.width, height: height)
+        }
+        var f = frame
+        if !isZoomed {
+            f.size.height += height - before
+            f.origin.y -= height - before
+        }
+        // The view is placed above the content, whose height is the rest.
+        _placeToolbar(in: f.size)
+        let resized = f.size != frame.size
+        frame = f
+        if resized { backend?.setPlacementHint(f.origin) }
+        if contentLayoutRect.size != content {
+            _contentView?.frame = contentLayoutRect
+            post(Self.didResizeNotification) { $0.windowDidResize($1) }
+        }
+        _toolbarView?._layout()
+        _frameChanged()
+    }
+
+    private func _placeToolbar(in size: NSSize) {
+        guard let view = _toolbarView else { return }
+        let height = view.frame.height
+        view.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - height),
+                            width: size.width, height: height)
+    }
+
+    private func validateToolbar() {
+        // A validation that renames an item lays the toolbar out again, which
+        // must not start another.
+        guard _isOrderedIn, !validatingToolbar else { return }
+        validatingToolbar = true
+        defer { validatingToolbar = false }
+        guard let toolbar else { return }
+        toolbar._validatingAutomatically = true
+        defer { toolbar._validatingAutomatically = false }
+        toolbar.validateVisibleItems()
     }
 
     /// The content area, in base coordinates.
@@ -199,6 +316,7 @@ open class NSWindow: NSResponder {
         frame = frameRect
         backend?.setPlacementHint(frameRect.origin)
         if oldSize != frameRect.size {
+            _placeToolbar(in: frameRect.size)
             _contentView?.frame = contentLayoutRect
             post(Self.didResizeNotification) { $0.windowDidResize($1) }
         }
@@ -257,6 +375,7 @@ open class NSWindow: NSResponder {
         _isClosed = false
         NSApplication.shared._setHeld(self, true)
         backend?.orderFront()
+        validateToolbar()
         display()
     }
 
@@ -510,11 +629,20 @@ open class NSWindow: NSResponder {
     }
 
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        _contentView?.performKeyEquivalent(with: event) ?? false
+        _contentView?.performKeyEquivalent(with: event) == true
+            || _toolbarView?.performKeyEquivalent(with: event) == true
     }
 
     /// Deliver an event that belongs to this window.
     open func sendEvent(_ event: NSEvent) {
+        defer {
+            // What a click or a key did may change what the toolbar's items
+            // can do. Not after those Apple's page leaves out, nor a move.
+            switch event.type {
+            case .leftMouseDragged, .mouseMoved, .mouseEntered, .scrollWheel, .keyDown: break
+            default: validateToolbar()
+            }
+        }
         switch event.type {
         case .keyDown:
             (firstResponder ?? self).keyDown(with: event)
@@ -525,6 +653,7 @@ open class NSWindow: NSResponder {
         case .leftMouseDown:
             mouseDownInWindow(event)
         case .leftMouseDragged:
+            if pressedToolbarButton { break }
             if let b = pressedLight {
                 let over = region(at: event.locationInWindow) == light(b)
                 setLights(over ? .pressed(b) : .hover)
@@ -532,7 +661,10 @@ open class NSWindow: NSResponder {
                 mouseDownView?.mouseDragged(with: event)
             }
         case .leftMouseUp:
-            if let b = pressedLight {
+            if pressedToolbarButton {
+                pressedToolbarButton = false
+                if overToolbarButton(event.locationInWindow) { toggleToolbarShown(nil) }
+            } else if let b = pressedLight {
                 pressedLight = nil
                 let over = region(at: event.locationInWindow) == light(b)
                 setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
@@ -574,7 +706,7 @@ open class NSWindow: NSResponder {
             pressedLight = b
             setLights(.pressed(b))
         case .titleBar:
-            backend?.beginMove()
+            if overToolbarButton(p) { pressedToolbarButton = true } else { backend?.beginMove() }
         case .growBox where styleMask.contains(.resizable):
             backend?.beginResize()
         case .outside:
@@ -591,8 +723,13 @@ open class NSWindow: NSResponder {
     }
 
     private func contentHit(_ event: NSEvent) -> NSView? {
+        if let hit = _toolbarView?.hitTest(event.locationInWindow) { return hit }
         guard let c = _contentView else { return nil }
         return c.hitTest(event.locationInWindow)
+    }
+
+    private func overToolbarButton(_ p: NSPoint) -> Bool {
+        toolbarButtonShows && FrameMetrics.toolbarButton(width: frame.width).contains(topLeft(p))
     }
 
     // MARK: The frame
@@ -654,7 +791,8 @@ open class NSWindow: NSResponder {
     var _frameKey: FrameArt.Key {
         FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
                      scale: backend?.scale ?? 1,
-                     disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }))
+                     disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }),
+                     toolbarButton: toolbarButtonShows)
     }
 
     // MARK: Drawing
@@ -696,10 +834,11 @@ open class NSWindow: NSResponder {
             }
             if styleMask.contains(.titled) {
                 c.saveGState()
-                c.translateBy(x: 0, y: content.height)
+                c.translateBy(x: 0, y: content.height + _toolbarHeight)
                 try? FrameArt.drawTitleBar(_frameKey, width: size.width, in: c)
                 c.restoreGState()
             }
+            _toolbarView?._draw(in: c)
             _contentView?._draw(in: c)
             if styleMask.contains(.titled), styleMask.contains(.resizable) {
                 let g = FrameMetrics.gripSize

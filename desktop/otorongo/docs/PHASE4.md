@@ -1384,6 +1384,33 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   `oto-barshot`'s and `oto-dockshot`'s renders are pixel for pixel what they
   were before views clipped.
 
+**S5.4, built (2026-11-30)** on `phase4/s5-toolbar`.
+
+- **`NSToolbar`, `NSToolbarItem`,** the delegate and item validation
+  protocols, and on `NSWindow` `toolbar`, `toggleToolbarShown(_:)`,
+  `showsToolbarButton` and `runToolbarCustomizationPalette(_:)`. Every method
+  of Apple's delegate protocol is declared.
+- **The toolbar is in the frame and not in the content,** as Apple's page for
+  `frameRect(forContentRect:)` says; the class methods don't count it. The
+  window draws it as a second view tree above the content.
+- **Proposed:** that a toolbar coming or going leaves the content's size and
+  moves the frame's foot, and that a zoomed window's content gives the room;
+  items asked for when the toolbar is on a window or its items are read;
+  validation as events end (not after drags, moves, scrolls or key presses).
+- **Looks,** from `menu-1` and `mail-1` (the header of `NSToolbarView.swift`
+  has the figures). `appkit-toolbar@menu-1` passes
+  ([refcheck/toolbar-appkit.md](../refcheck/toolbar-appkit.md)); the 30
+  earlier scenes pass unchanged.
+- **Stored, not acted on:** the customisation palette, autosaving,
+  `sizeMode`, the selection's highlight (no Jaguar picture shows one),
+  tool tips, `menuFormRepresentation`, `visibilityPriority`. **No overflow
+  menu:** items that don't fit aren't shown, from the end, and can't be
+  reached.
+- **Not there:** toolbars of one identifier sharing items,
+  `NSToolbarItemGroup`, a validation when only the model changes (it comes at
+  the next event), and what macOS added late (`possibleLabels`, `isHidden`,
+  `style`, `badge`, `backgroundTintColor`).
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,

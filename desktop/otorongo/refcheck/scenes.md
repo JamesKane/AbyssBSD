@@ -63,6 +63,7 @@ and `scenes/appkit-*.plist`; a `crop` judges one control.
 | `appkit-textfield-focused@keyboard-1` (selected text, focus halo) | **PASS** | 0 | — |
 | `appkit-scroller-v@filemanager-2` (an `NSScrollView`'s vertical bar, 2026-11-30) | **PASS (with 2 accepted)** | 2, the thumb's ends | `scroller-v` |
 | `appkit-scroller-h@openfile` (its horizontal bar, 2026-11-30) | **PASS (with 2 accepted)** | 2, the thumb's ends | `scroller-h` |
+| `appkit-toolbar@menu-1` (an `NSToolbar` under a title bar with its button, 2026-11-30) | **PASS (with accepted)** | the two lit traffic lights | `gadget.close-active`, `gadget.minimize-active` |
 
 Every control here is pixel-identical (within 1 level) to Phase 1's own part
 render of the same crop; the accepted regions are those parts' recorded

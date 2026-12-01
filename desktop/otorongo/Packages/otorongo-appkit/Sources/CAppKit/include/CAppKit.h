@@ -226,6 +226,20 @@ OTO_ENUM(unsigned long, NSTitlePosition) {
     NSBelowBottom __attribute__((swift_name("belowBottom"))) = 6,
 };
 
+/* NSToolbar.DisplayMode and .SizeMode. The values are unverified. */
+OTO_ENUM(unsigned long, NSToolbarDisplayMode) {
+    NSToolbarDisplayModeDefault = 0,
+    NSToolbarDisplayModeIconAndLabel = 1,
+    NSToolbarDisplayModeIconOnly = 2,
+    NSToolbarDisplayModeLabelOnly = 3,
+};
+
+OTO_ENUM(unsigned long, NSToolbarSizeMode) {
+    NSToolbarSizeModeDefault = 0,
+    NSToolbarSizeModeRegular = 1,
+    NSToolbarSizeModeSmall = 2,
+};
+
 /* NSScroller.Part */
 OTO_ENUM(unsigned long, NSScrollerPart) {
     NSScrollerNoPart = 0,
