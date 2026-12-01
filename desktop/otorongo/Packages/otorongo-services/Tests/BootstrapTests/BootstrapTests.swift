@@ -216,9 +216,9 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
         close(b.fd)
         #expect(ended(second.raw))
 
-        // It goes: the next look-up asks for it again.
+        // It goes: the next look-up asks for it again, whether or not
+        // bootstrapd has seen it go.
         r.invalidate()
-        try waitUntil { Bootstrap.list(prefix: "com.").isEmpty }
         let third = try Bootstrap.lookUp(name)
         #expect(h.asked() == name)
         _ = consume third
@@ -304,6 +304,9 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
         let note = NotifyWire.Note(name: "org.example.ping", object: "early")
         try IPC.send(try #require(NotifyWire.message("post", note)), on: poster.raw)
 
+        // The watch is read before the post: `notifyd` serves those it has
+        // before it takes the next, and takes one at a time, in the order
+        // they were held.
         let granted = try h.grant(NotifyWire.serviceName)
         let daemon = try Spawn.supervised([Harness.executable("notifyd")],
                                           environment: [Bootstrap.grantVariable: "3"], passing: [granted])

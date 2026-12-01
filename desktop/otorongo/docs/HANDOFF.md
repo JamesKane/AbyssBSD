@@ -130,6 +130,11 @@ binary carries an old theme and fails falsely.
   pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
+- **A failed session test hangs `swift test`** (`LoginWindowCoreTests`,
+  seen 2026-11-30): it leaves `FakeWindowServer` running and the command
+  doesn't return, though the test has failed (the likely reason is that the
+  stray process holds the output pipe; not checked). Run with
+  `stdbuf -oL` and a `timeout` to see the failure, then kill the stray.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
   jail, because two roundings of one point were equal on one libm only.
   Compare computed coordinates with a tolerance, or compute them once.

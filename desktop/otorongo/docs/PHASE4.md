@@ -225,7 +225,7 @@ needs, and what can only be tested with a bar waits for S2.
   once AppKit uses `WaylandClient`'s clipboard **[I]**. Try that first in S4:
   it could meet the copy-and-paste exit before `pbs` is complete.
 - `bootstrapd` has no on-demand start **[R]**. The no-`bootstrapd` fallback
-  won't get activation.
+  won't get activation. (On demand: built in S4.4, §12.)
 - File watching differs between inotify and kqueue. ADE's `cpoolwatch` has
   gaps in both (missed events on Linux; silent caps and no in-place edits on
   FreeBSD) **[R]**; `lsd` and the Finder need per-directory watches with
@@ -1292,8 +1292,9 @@ three must-fix findings, fixed; its table and limits).
   each caller's own reply limit covers the start (`pbs`'s handshake 1 s,
   MenuWire 2 s, `lsd` 5 s, its scan included).
 - **`LaunchAgents`:** `loginwindow` reads the system's directory, or those
-  `--agents` names. What the command line names comes first. No directory is
-  installed yet: there is no install step.
+  `--agents` names. A label or service the command line also gives is the
+  command line's; kept-alive agents start before its components. No directory
+  is installed yet: there is no install step.
 - **Proposed:** XML only; an absolute `ProgramArguments[0]`; one name in
   `MachServices` (a process gets one grant); a Boolean `KeepAlive`, true
   meaning started with the session (launchd's other forms are refused); the

@@ -15,8 +15,9 @@
 // in the order given.
 //
 // --agents reads the services declared in DIR's property lists (see
-// LaunchAgents.swift), in place of the system's directory. What the command
-// line names comes first.
+// LaunchAgents.swift), in place of the system's directory. Where an agent has
+// a label or service the command line also gives, the command line's is kept.
+// Kept-alive agents start before its components.
 //
 // bootstrapd is looked for on $PATH unless named; without it the session
 // runs, and services fall back to sockets in the runtime directory.

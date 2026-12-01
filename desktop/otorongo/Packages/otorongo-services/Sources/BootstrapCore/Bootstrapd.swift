@@ -366,6 +366,9 @@ public final class Bootstrapd {
             reply(fd, error: "\(name) is not taking connections")
         case .gone:
             drop(service)
+            // We hadn't heard. If another is coming, or can be asked for,
+            // this look-up is for that one.
+            if hasGrant(name) || declared.contains(name) { return lookUp(fd, name) }
             reply(fd, error: "no service called \(name)")
         }
     }
