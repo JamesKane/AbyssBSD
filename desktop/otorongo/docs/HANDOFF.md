@@ -96,7 +96,8 @@ there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
   has failed now and then, mostly just after a build (2026-11-30: three times
   seen, once failing a full run on Linux; four reruns then passed; with the
   drag tests beside it, twice more in full Linux runs and once in six reruns.
-  Alone it takes 0.27 s, so it is likely load).
+  Alone it takes 0.27 s. A failure showed the bar had said nothing yet, so
+  the 0.6 s was its whole start: now 0.8, as the file's other tests allow).
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
   and tablet routing, and display sleep are deferred (P2.7).
 
