@@ -438,6 +438,9 @@ open class NSApplication: NSResponder {
         waking = timer
     }
 
+    /// The modal loops under way, the innermost last (NSModal.swift).
+    var _modalRuns: [_ModalRun] = []
+
     /// `run()`s under way, and the timer waking the one being stopped.
     private var runs = 0
     private var waking: Timer?
@@ -685,6 +688,12 @@ open class NSApplication: NSResponder {
     open func sendEvent(_ event: NSEvent) {
         // A drag we follow ourselves has the pointer and the keyboard.
         if let drag = _Drag.current, drag.follow(event) { return }
+        // Under a modal loop only its window hears the pointer and keys
+        // (Apple's page for `runModal(for:)`), and the panels that work then.
+        if let modal = modalWindow, _isInput(event.type) {
+            let target = event.window ?? keyWindow
+            if target !== modal, !((target as? NSPanel)?.worksWhenModal ?? false) { return }
+        }
         switch event.type {
         case .keyDown:
             if let t = MenuTracking.current {

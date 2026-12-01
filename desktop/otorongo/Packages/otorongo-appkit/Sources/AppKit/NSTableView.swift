@@ -161,6 +161,17 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     open var rowHeight: CGFloat = 16 { didSet { if rowHeight != oldValue { _columnsChanged() } } }
 
+    /// The feedback shown when the user drags over the table (Apple's page).
+    /// The default is `.regular`. `.none` shows no mark (the drop itself is
+    /// as ever); the others draw the one mark this table has. **Not there:**
+    /// the page's regular (a solid round-rect on a target row) and source
+    /// list (an outline) differing, and `.gap`'s opening of a gap between
+    /// rows; and the page's change to `.sourceList` when the selection
+    /// highlight style is set to it (this table has no such style).
+    open var draggingDestinationFeedbackStyle: NSTableView.DraggingDestinationFeedbackStyle = .regular {
+        didSet { if draggingDestinationFeedbackStyle != oldValue { needsDisplay = true } }
+    }
+
     /// How the rows are sized (Apple's page): by `rowHeight` (custom, the
     /// default), or by a size the system chooses, for a source list. The
     /// default asks for the user's preference, taken as medium here. The
