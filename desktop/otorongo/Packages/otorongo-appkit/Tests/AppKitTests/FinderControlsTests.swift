@@ -67,9 +67,9 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         cell.textField = text
         #expect(cell.textField === text && cell.backgroundStyle == .normal)
         cell.backgroundStyle = .emphasized
-        #expect(text.textCell?._onEmphasis == true)
+        #expect(text.textCell?._shownTextColor == NSColor.white)
         cell.backgroundStyle = .normal
-        #expect(text.textCell?._onEmphasis == false)
+        #expect(text.textCell?._shownTextColor == NSColor.controlTextColor)
     }
 }
 

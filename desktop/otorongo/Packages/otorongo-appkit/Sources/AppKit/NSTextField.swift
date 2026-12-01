@@ -30,8 +30,18 @@ open class NSTextFieldCell: NSActionCell {
     open var drawsBackground = false { didSet { controlView?.needsDisplay = true } }
     open var backgroundColor: NSColor? = .textBackgroundColor
     open var textColor: NSColor? = .controlTextColor
-    /// Drawn on a selected row's colour: the text is white (NSTableCellView).
-    var _onEmphasis = false
+    /// Whether the text takes the colour that shows on a dark background:
+    /// only the default colour does, one the program chose is its own.
+    /// (Black set by hand can't be told from the default.)
+    var _textColorIsDefault: Bool { textColor == nil || textColor == NSColor.controlTextColor }
+
+    /// The colour the text is drawn in (not while it is edited, which is on
+    /// the field's own ground).
+    var _shownTextColor: NSColor {
+        if !isEnabled { return .disabledControlTextColor }
+        if interiorBackgroundStyle == .dark && _textColorIsDefault { return .white }
+        return textColor ?? .controlTextColor
+    }
     /// How far in from the sides edited text is.
     var _textInset: CGFloat { isBezeled ? 4 : 2 }
 
@@ -103,8 +113,7 @@ open class NSTextFieldCell: NSActionCell {
     func drawText(_ text: String, in r: NSRect, inset: CGFloat, font f: NSFont, flipped: Bool, context c: CGContext) {
         guard !text.isEmpty else { return }
         let line = TextLine(text, font: f)
-        let color = !isEnabled ? NSColor.disabledControlTextColor.cgColor
-            : _onEmphasis ? NSColor.white.cgColor : (textColor ?? .controlTextColor).cgColor
+        let color = _shownTextColor.cgColor
         line.draw(at: CGPoint(x: textX(line.width, in: r, inset: inset), y: baseline(in: r, font: f, flipped: flipped)),
                   flipped: flipped, color: color, in: c)
     }

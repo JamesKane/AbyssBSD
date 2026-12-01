@@ -510,6 +510,9 @@ open class NSTableView: NSControl, NSDraggingSource {
     private func retire(_ view: NSView) {
         view.removeFromSuperview()
         if let id = view.identifier, (reuse[id]?.count ?? 0) < Self.reuseLimit {
+            // Not left holding the last row's value for a row that has none.
+            (view as? any NSTableCellValueReceiving)?.objectValue = nil
+            view._receive(backgroundStyle: .normal)
             reuse[id, default: []].append(view)
         }
     }
@@ -557,8 +560,12 @@ open class NSTableView: NSControl, NSDraggingSource {
         _realized[row, default: [:]][key] = CellSlot(view: view)
         if let view {
             view.frame = frame
-            // A cell view is given the row's value (Apple's page).
-            (view as? NSTableCellView)?.objectValue = _objectValue(column, row: row)
+            // A view that takes the row's value is given the data source's,
+            // if it has one: what the delegate set in `viewFor` stands
+            // otherwise (Apple's pages for `objectValue` and `viewFor`).
+            if let receiver = view as? any NSTableCellValueReceiving, let value = _objectValue(column, row: row) {
+                receiver.objectValue = value
+            }
             addSubview(view)
         }
     }
@@ -910,7 +917,7 @@ open class NSTableView: NSControl, NSDraggingSource {
             _drawAdornments(row: row, in: c)
             let emphasized = focused && _selection.contains(row)
             for slot in _realized[row]?.values.map({ $0 }) ?? [] {
-                (slot.view as? NSTableCellView)?.backgroundStyle = emphasized ? .emphasized : .normal
+                slot.view?._receive(backgroundStyle: emphasized ? .emphasized : .normal)
             }
             drawCells(row: row, emphasized: emphasized, dirtyRect, c)
         }
@@ -933,14 +940,14 @@ open class NSTableView: NSControl, NSDraggingSource {
             else { continue }
             cell.objectValue = _objectValue(column, row: row)
             _willDisplay(cell, column, row: row)
-            let text = emphasized ? cell as? NSTextFieldCell : nil
-            let color = text?.textColor
-            text?.textColor = .white
+            cell.backgroundStyle = emphasized ? .emphasized : .normal
             c.saveGState()
             c.clip(to: frame)
             cell.draw(withFrame: frame, in: self)
             c.restoreGState()
-            if let text { text.textColor = color }
+            // A cell is the data cell of a column, or the delegate's, and
+            // may be drawn on another row's ground next.
+            cell.backgroundStyle = .normal
         }
     }
 }
