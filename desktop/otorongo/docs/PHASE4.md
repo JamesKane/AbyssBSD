@@ -1535,6 +1535,40 @@ S5.6.
   found but two. Open there: `SIGTERM` where a polite quit can't be asked,
   and what Mac source would still miss.
 
+**S5.6, the Finder: what finished means.** Ticked as each slice merges.
+
+- [ ] **AppKit groundwork:** `NSTableCellView`, rows dragged from tables and
+  outlines, the toolbar's view switch and search field, an icon in the title
+  bar
+- [ ] **The model:** listing, sorting, history, status text and dates
+- [ ] **Browser windows:** toolbar, status bar, icon view, list view; records
+  for `filemanager-1`–`4` and `trashcan`
+- [ ] **Desktop and session:** the desktop picture and disk icon (record
+  against `empty`), a `Finder.app`, started by `loginwindow`; its Dock tile
+- [ ] **Browse in Finder,** in the smoke run on both hosts: a folder opened
+  from the desktop, down and back
+- [ ] **Opening:** documents by type through `lsd`, folders in the running
+  Finder, ports shown as applications
+- [ ] **File operations and the Trash** (D12, with XDG interoperation), the
+  Dock's Trash tile, files dragged
+- [ ] **Metadata** in extended attributes with the fallback file; icon places
+  remembered
+- [ ] **Records by §5** for what has no reference
+
+**Read as:** "spatial placement" in the row above is remembered icon places;
+spatial windows wait for a reference (D14). Column view's button is disabled
+(D13). The Force Quit window is the Dock's (D4), not part of this.
+
+**How the Finder connects** (**Proposed**). The desktop needs layer shell,
+which only the shell's privileged socket offers, but the WindowServer treats
+its clients as no application: their windows don't take the front, they are
+listed nowhere, and their process is `loginwindow`'s. So the Finder holds
+**two connections**: its windows on the ordinary one, like any application,
+and the desktop's surface and the shell requests (bringing an application,
+itself too, forward) on the privileged one. The other way, a rule in the
+WindowServer that one privileged client is an application, would change
+about ten places that decide what is in front.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,
