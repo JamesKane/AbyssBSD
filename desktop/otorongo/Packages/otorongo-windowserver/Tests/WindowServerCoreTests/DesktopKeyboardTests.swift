@@ -64,6 +64,23 @@ extension Wlroots {
         #expect(tc_shell_key_equivalents(d.shell) == (keeping ? 0 : 1))
     }
 
+    /// The active window closed or minimised while the desktop has the keys
+    /// (⌘W after a press there): the application's next window is made
+    /// active, and the keys stay on the desktop.
+    @Test(arguments: [false, true])
+    func theNextWindowOfAClosedOrMinimisedOneLeavesTheDesktopTheKeys(minimised: Bool) throws {
+        let d = try Desk()
+        let (second, top) = try d.h.window(d.app)
+        let (h, app) = (d.h, d.app)
+        #expect(h.spin { tc_keyboard_focus_is(app, second) })
+        d.pressTheDesktop()
+        let enters = tc_keyboard_enters(app)
+        if minimised { h.compositor.setMinimized(top, true) } else { tc_window_destroy(second) }
+        h.spin(frames: 6)
+        #expect(h.seat.focused === d.top)
+        #expect(tc_keyboard_focus_is(d.shell, d.desktop) && tc_keyboard_enters(app) == enters)
+    }
+
     @Test func aMenuClosedGivesTheKeyboardBackToTheDesktop() throws {
         let d = try Desk()
         d.pressTheDesktop()

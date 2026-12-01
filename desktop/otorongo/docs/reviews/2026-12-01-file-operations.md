@@ -50,7 +50,25 @@ Also fixed: a desktop remembered for a menu outlived a lock or a bar's death;
 the Trash's refusal to take what holds it went by the given path alone; and
 a `.otorongo-folder` not wholly understood could be written over.
 
-**What these fixes are:** tested, and not reviewed again.
+## Third pass, of the second's fixes
+
+Fable, read-only and narrow. A test written on the advice of this session's
+own check had already shown, and fixed, that a windowless application brought
+forward left the keys on the desktop. The pass found **one must-fix,** older
+than those changes: ⌘W (or minimise) with the keys on the desktop gave them
+to the application's next window, whose old selection ⌘⌫ would then take.
+Fixed, with a test; **that last fix was not reviewed.**
+
+It also noted, left open: a window's keyboard enter read after the desktop's
+when the Finder stalls between two presses; a start-up Finder with no menus
+yet can't be brought forward, and its desktop keeps the keys under another's
+menus; the new request doesn't check that the application is the asker's; a
+windowless Finder brought forward from the Dock takes the keys from its own
+desktop until it is pressed again; a trash's `info` folder isn't refused;
+where there are no extended attributes each icon moved rewrites and syncs the
+folder's file on the main thread, and a file not wholly understood stops
+places being remembered there without a word; temporaries left by a crash
+stay.
 
 ## Open
 

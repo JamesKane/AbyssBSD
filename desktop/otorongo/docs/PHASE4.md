@@ -1612,7 +1612,8 @@ pressed in or given the keyboard. For that (**Proposed**),
 `otorongo_shell_v1` version 3 has `activate_app_keeping_desktop`, which
 brings an application forward and leaves the keyboard on the asker's desktop;
 the Finder asks it for a press on its own. The WindowServer also gives the
-keyboard back to a desktop after a menu. Any other activation takes it, one
+keyboard back to a desktop after a menu, and leaves it there when the
+application's active window closes or is minimised. Any other activation takes it, one
 of an application with no window too. An alert clears every selection.
 
 **Metadata, as built** (**Proposed**). Icon places only. Each is an extended

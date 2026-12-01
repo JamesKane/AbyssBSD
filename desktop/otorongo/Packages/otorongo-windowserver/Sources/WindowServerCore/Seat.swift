@@ -1020,7 +1020,10 @@ package final class Seat {
     package func focusedWindowLeft(_ t: Toplevel) {
         if compositor.isShellWindow(t) { return shellWindowLeft(t) }
         if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == t.app && $0 !== t }) {
-            focus(next)
+            // Closed or minimised with the keys on the desktop (⌘W after a
+            // press there): they stay, or the next window's selection would
+            // be what the next command takes.
+            keeping(keyboardLayer.flatMap { $0.layer == 0 ? $0 : nil }) { focus(next) }
         } else if compositor.staysInFront(app: t.app) {
             leaveInFront(app: t.app, from: t)
         } else {
