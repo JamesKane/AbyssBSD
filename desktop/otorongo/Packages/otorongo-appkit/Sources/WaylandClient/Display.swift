@@ -611,6 +611,9 @@ public final class Display {
         popups.append(WeakOwner(p))
     }
 
+    /// The window whose surface `surface` is.
+    func window(of surface: OpaquePointer?) -> Window? { owner(of: surface) as? Window }
+
     private func owner(of surface: OpaquePointer?) -> SurfaceOwner? {
         guard let surface else { return nil }
         return owners.lazy.compactMap { $0.owner }.first { $0.surface == surface }

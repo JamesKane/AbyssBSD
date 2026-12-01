@@ -5,19 +5,29 @@
 // the drag pasteboard are asked, as the pointer crosses them, what a drop
 // would do. The drag pasteboard is the process's own.
 //
-// **Where the window system doesn't carry a drag,** the application follows
-// the pointer itself: it can be dropped only on the application's own
-// windows. That is what is here; the Wayland transport is separate.
+// **The window system carries a drag** where it can (WaylandDragging.swift):
+// then it may be dropped on another application's window, and others' drags
+// come to ours. Where it can't (offscreen), the application follows the
+// pointer itself, over its own windows.
+//
+// A drag of our own is read from the pasteboard here, never back through the
+// window system. Another application's is read when the destination asks, as
+// the selection is: bounded, in time and size.
 //
 // `NSView` and `NSWindow` are destinations, and a view overrides the
 // methods, as Apple's `NSView` conforms. A window passes them to its
 // delegate when that is a destination.
 //
 // **Not there:** file promises, spring loading, dragging formations and
-// the enumeration of a session's items, drag images, modifier keys changing
-// the operation, periodic updates while the pointer rests, and tables' and
-// outlines' own dragging. **Unverified:** the enums' values, and the order a
-// single operation is taken in when a destination answers with several.
+// the enumeration of a session's items, a drag image of more than the first
+// item's, modifier keys changing the operation, periodic updates while the
+// pointer rests, and tables' and outlines' own dragging. A drag carried by
+// the window system tells its source neither where it is nor where it ended
+// (Wayland says neither): `movedTo` isn't sent, and `endedAt` has where it
+// began. **Proposed:** that to the window system a drag copies or moves
+// (`link`, `generic` and `private` travel as a copy, `delete` as a move).
+// **Unverified:** the enums' values, and the order a single operation is
+// taken in when a destination answers with several.
 
 @_spi(Otorongo) internal import OtoPlatform
 
@@ -85,6 +95,40 @@ public protocol NSDraggingSource: AnyObject {
     public func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { false }
 }
 
+/// A drag handed to the window system.
+@_spi(Otorongo)
+@MainActor
+public struct _CarriedDrag {
+    public let window: NSWindow
+    /// The pasteboard types it offers.
+    public let types: [String]
+    public let operations: NSDragOperation
+    public let image: NSImage?
+    public let imageSize: NSSize
+    public let data: @MainActor (String) -> Data?
+    /// Told once, with what was done.
+    public let ended: @MainActor (NSDragOperation) -> Void
+}
+
+/// Another application's data, read through the window system when asked
+/// for, on the thread that serves it.
+private final class _DraggedData: PasteboardSystem, @unchecked Sendable {
+    private let get: @MainActor @Sendable (String) -> Data?
+    /// Which isn't always the process's first (WaylandPasteboard.swift).
+    private let home: ServingThread
+
+    @MainActor init(_ get: @escaping @MainActor @Sendable (String) -> Data?) {
+        self.get = get
+        home = ServingThread()
+    }
+
+    func publish(types: [String], data: @escaping @Sendable (String) -> Data?) {}
+
+    func read(type: String) -> Data? {
+        home.ask(within: 1, abandon: { (_: Data) in }) { [get] in get(type) }
+    }
+}
+
 /// One thing being dragged.
 #if OTO_OBJC
 @objc(NSDraggingItem) @objcMembers
@@ -139,8 +183,15 @@ final class _Drag: NSDraggingInfo {
     private static var number = 0
 
     let session: NSDraggingSession
-    /// Held while the drag lasts.
-    private let source: any NSDraggingSource
+    /// Held while the drag lasts; nil for another application's.
+    private let source: (any NSDraggingSource)?
+    /// Whether the window system follows the pointer.
+    private(set) var carried = false
+    /// What a drop on one of our own windows did, until the window system
+    /// says the drag is over.
+    private var done: NSDragOperation?
+    /// What the source allows another application.
+    private var outsideMask: NSDragOperation = []
     private let image: NSImage?
     let draggingSourceOperationMask: NSDragOperation
     private weak var destination: (NSResponder & NSDraggingDestination)?
@@ -157,11 +208,13 @@ final class _Drag: NSDraggingInfo {
     var draggedImage: NSImage? { image }
     var draggingPasteboard: NSPasteboard { session.draggingPasteboard }
     var draggingSource: Any? { source }
+    var isForeign: Bool { source == nil }
     var draggingSequenceNumber: Int { session.draggingSequenceNumber }
     func slideDraggedImage(to screenPoint: NSPoint) {}
 
     private init(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint) {
         let pasteboard = NSPasteboard(name: .drag)
+        pasteboard._holdForeign([], from: nil)
         pasteboard.clearContents()
         _ = pasteboard.writeObjects(items.map(\._writer))
         Self.number += 1
@@ -170,17 +223,37 @@ final class _Drag: NSDraggingInfo {
         image = items.first?._contents as? NSImage
         numberOfValidItemsForDrop = items.count
         draggingSourceOperationMask = source.draggingSession(session, sourceOperationMaskFor: .withinApplication)
+        outsideMask = source.draggingSession(session, sourceOperationMaskFor: .outsideApplication)
+    }
+
+    /// Another application's, over one of our windows, offering `types`,
+    /// which `read` gets when asked.
+    private init(types: [String], allowing mask: NSDragOperation,
+                 read: @escaping @MainActor @Sendable (String) -> Data?) {
+        let pasteboard = NSPasteboard(name: .drag)
+        // As another program's selection is held: read when asked for, and a
+        // list of URLs read as one item each.
+        pasteboard._holdForeign(types, from: _DraggedData(read))
+        Self.number += 1
+        session = NSDraggingSession(pasteboard: pasteboard, number: Self.number, at: .zero)
+        source = nil
+        image = nil
+        numberOfValidItemsForDrop = types.isEmpty ? 0 : 1
+        draggingSourceOperationMask = mask
+        carried = true
     }
 
     /// Begin one; with another under way, the session returned goes nowhere.
-    static func begin(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint) -> NSDraggingSession {
+    static func begin(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint,
+                      from window: NSWindow?) -> NSDraggingSession {
         let drag = _Drag(items: items, source: source, at: point)
         guard current == nil else { return drag.session }
         current = drag
+        if let window { drag.carry(from: window, items: items) }
         // "The actual drag begins at the next turn of the run loop."
         _onNextLoopTurn { [weak drag] in
             guard let drag, current === drag else { return }
-            drag.source.draggingSession(drag.session, willBeginAt: drag.session.draggingLocation)
+            drag.source?.draggingSession(drag.session, willBeginAt: drag.session.draggingLocation)
         }
         return drag.session
     }
@@ -266,7 +339,74 @@ final class _Drag: NSDraggingInfo {
         Self.current = nil
         destination?.draggingEnded(self)
         destination = nil
-        source.draggingSession(session, endedAt: session.draggingLocation, operation: done)
+        source?.draggingSession(session, endedAt: session.draggingLocation, operation: done)
+    }
+
+    // MARK: Carried by the window system
+
+    /// Ask the window system to carry this drag out of `window`.
+    private func carry(from window: NSWindow, items: [NSDraggingItem]) {
+        let pasteboard = draggingPasteboard
+        carried = NSApplication.shared._backend._startDrag(_CarriedDrag(
+            window: window, types: (pasteboard.types ?? []).map(\.rawValue),
+            // Our own drop needs an action to finish by, whatever others may do.
+            operations: outsideMask.union(draggingSourceOperationMask),
+            image: image, imageSize: items.first?.draggingFrame.size ?? .zero,
+            // What is asked for through the window system is for another
+            // application: our own drop reads the pasteboard.
+            data: { [outsideMask] type in
+                outsideMask.isEmpty ? nil : pasteboard.data(forType: NSPasteboard.PasteboardType(type))
+            },
+            ended: { [weak self] operations in self?.systemEnded(operations) }))
+    }
+
+    /// The window system says our drag is over, and what was done with it.
+    private func systemEnded(_ operations: NSDragOperation) {
+        // A drop of our own knows better which operation it was.
+        end(operations.isEmpty ? [] : done ?? operations)
+    }
+
+    /// The pointer of a carried drag is at `point` of `window`.
+    func systemMoved(to window: NSWindow?, at point: NSPoint) -> NSDragOperation {
+        move(to: window, at: point)
+    }
+
+    /// It left our windows.
+    func systemLeft() {
+        move(to: nil, at: .zero)
+        if isForeign, Self.current === self { forget() }
+    }
+
+    /// It was dropped on one of ours: what was done.
+    func systemDropped() -> NSDragOperation {
+        let result = drop()
+        if isForeign {
+            destination?.draggingEnded(self)
+            if Self.current === self { forget() }
+        } else {
+            done = result
+        }
+        return result
+    }
+
+    private func forget() {
+        // What wasn't read can't be any more.
+        draggingPasteboard._holdForeign([], from: nil)
+        destination = nil
+        Self.current = nil
+    }
+
+    /// Another application's drag came over a window of ours. With one of
+    /// our own under way, that one is it.
+    static func entered(types: [String], allowing mask: NSDragOperation,
+                        read: @escaping @MainActor @Sendable (String) -> Data?) -> _Drag? {
+        if let current {
+            guard current.isForeign else { return nil }
+            current.forget()
+        }
+        let drag = _Drag(types: types, allowing: mask, read: read)
+        current = drag
+        return drag
     }
 
     // MARK: Following the pointer ourselves
@@ -274,6 +414,7 @@ final class _Drag: NSDraggingInfo {
     /// An event while the application follows the drag; true if the drag
     /// took it.
     func follow(_ event: NSEvent) -> Bool {
+        guard !carried else { return false }
         switch event.type {
         case .leftMouseDragged, .leftMouseUp, .mouseMoved:
             guard let from = event.window else { return true }
@@ -287,7 +428,7 @@ final class _Drag: NSDraggingInfo {
             if event.type == .leftMouseUp {
                 end(drop())
             } else {
-                source.draggingSession(session, movedTo: screen)
+                source?.draggingSession(session, movedTo: screen)
             }
             return true
         case .keyDown:

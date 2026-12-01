@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Drag and drop between AppKit and the real WindowServer (PHASE4 S5.5).
+
+import Testing
+
+@Suite(.serialized) struct DragTests {
+    /// The content's top-left, and the drag box's and the drop box's middles.
+    private let ox = Session.windowOrigin.x, oy = Session.windowOrigin.y + 23
+    private var from: (x: Int, y: Int) { (ox + 35, oy + 165) }
+    private var to: (x: Int, y: Int) { (ox + 200, oy + 165) }
+
+    private func session(_ mode: String, text: String = "dragged") throws -> Session? {
+        if let why = Binaries.missing {
+            print("IntegrationTests skipped: \(why)")
+            return nil
+        }
+        let s = try Session(Binaries.windowServer!, Binaries.app!,
+                            appEnvironment: ["OTO_IT_DRAG": mode, "OTO_IT_DRAG_TEXT": text])
+        _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
+        return s
+    }
+
+    private func drag(_ s: Session, from: (x: Int, y: Int), to: (x: Int, y: Int)) throws {
+        try s.pointer(["m \(from.x) \(from.y)", "p", "m \(from.x + 12) \(from.y)", "m \(to.x) \(to.y)",
+                       "m \(to.x + 1) \(to.y)", "r"])
+    }
+
+    @Test func anAppDropsOnItselfAndTheNextDragWorksToo() throws {
+        guard let s = try session("1") else { return }
+        try drag(s, from: from, to: to)
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
+        #expect(s.appLines.contains("drop dragged own"), "\(s.appLines)")
+        // Released over the desktop: nothing, and the drag after it works.
+        try drag(s, from: from, to: (x: 700, y: 600))
+        #expect(s.said("drag ended 0"), "\(s.appLines)")
+        try drag(s, from: from, to: to)
+        #expect(s.said("drag ended 1", times: 2), "\(s.appLines)")
+        // And the keyboard still reaches the window: the connection lives.
+        try s.keys([30])
+        #expect(s.line("key a") != nil, "\(s.appLines)")
+    }
+
+    /// The first item's picture goes with the pointer, its top left there.
+    @Test func theDraggedPictureFollowsThePointer() throws {
+        guard let s = try session("1") else { return }
+        try s.pointer(["m \(from.x) \(from.y)", "p", "m \(from.x + 12) \(from.y)", "m 600 500", "m 601 500"])
+        // The button is still down.
+        let capture = try s.capture(holdingInput: true)
+        let on = capture.pixel(601 + 30, 500 + 30), beside = capture.pixel(601 + 70, 500 + 30)
+        #expect(abs(on.r - 128) <= 3 && abs(on.g - 128) <= 3 && abs(on.b - 128) <= 3, "the picture: \(on)")
+        #expect(beside.b > beside.r + 40, "the desktop beside it: \(beside)")
+    }
+
+    @Test func aRefusedDropDoesNothing() throws {
+        guard let s = try session("refuse") else { return }
+        try drag(s, from: from, to: to)
+        #expect(s.said("drag ended 0"), "\(s.appLines)")
+        #expect(!s.appLines.contains { $0.hasPrefix("drop ") })
+        try s.keys([30])
+        #expect(s.line("key a") != nil, "\(s.appLines)")
+    }
+
+    @Test func oneAppsDragIsDroppedOnAnother() throws {
+        guard let s = try session("1", text: "across") else { return }
+        // The first out of the way: by its title bar, 500 to the right.
+        let title = (x: ox + 200, y: Session.windowOrigin.y + 11)
+        try s.pointer(["m \(title.x) \(title.y)", "p", "m \(title.x + 500) \(title.y)",
+                       "m \(title.x + 500) \(title.y)", "r"])
+        let other = try s.launchHeard(Binaries.app!, with: ["OTO_IT_DRAG": "fill"])
+        #expect(other("frame ", 0.8).contains { $0.hasPrefix("frame ") })
+        // It opens where a window of that name was last, on top of the first:
+        // back to the left with it.
+        try s.pointer(["m \(title.x + 500) \(title.y)", "p", "m \(title.x) \(title.y)", "m \(title.x) \(title.y)", "r"])
+        try drag(s, from: (x: from.x + 500, y: from.y), to: (x: 200, y: 180))
+        let heard = other("drop ", 0.6)
+        #expect(heard.contains("drop across foreign"), "the other said \(heard)")
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
+    }
+}

@@ -15,6 +15,12 @@
 //   heard <object> <n>   (OTO_IT_NOTES=1) the distributed notification
 //                     "org.otorongo.it.ping", with its userInfo's n
 // With OTO_IT_PING=<text> it posts that notification, <text> its object.
+// With OTO_IT_DRAG, a box 10…60 across and up in the content that drags the
+// text OTO_IT_DRAG_TEXT, and a box 150…250 across and 10…60 up that takes
+// text ("refuse": it answers no operation; "fill": the whole content takes
+// it, and nothing is dragged from this app):
+//   drop <text> own|foreign   what was dropped, and whose
+//   drag ended <operation>    the source's end, the operation's raw value
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -25,6 +31,63 @@ import Foundation
 
 @MainActor func report(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
+}
+
+@Responder
+final class DragBox: NSView, NSDraggingSource {
+    var text = "text"
+    private var dragging = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.3, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func mouseDown(with event: NSEvent) { dragging = false }
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging else { return }
+        dragging = true
+        let item = NSDraggingItem(pasteboardWriter: text as NSString)
+        let picture = NSImage(size: bounds.size)
+        picture.lockFocus()
+        NSColor(calibratedWhite: 0.5, alpha: 1).setFill()
+        NSRect(origin: .zero, size: bounds.size).fill()
+        picture.unlockFocus()
+        item.setDraggingFrame(bounds, contents: picture)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        report("drag ended \(operation.rawValue)")
+    }
+}
+
+@Responder
+final class DropBox: NSView {
+    var refuses = false
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.8, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { refuses ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        report("drop \(sender.draggingPasteboard.string(forType: .string) ?? "?") "
+               + (sender.draggingSource == nil ? "foreign" : "own"))
+        return true
+    }
+}
+
+@MainActor func addDragBoxes(to view: NSView) {
+    let environment = ProcessInfo.processInfo.environment
+    guard let mode = environment["OTO_IT_DRAG"] else { return }
+    let drop = DropBox(frame: mode == "fill" ? view.bounds : NSRect(x: 150, y: 10, width: 100, height: 50))
+    drop.refuses = mode == "refuse"
+    drop.registerForDraggedTypes([.string])
+    view.addSubview(drop)
+    guard mode != "fill" else { return }
+    let box = DragBox(frame: NSRect(x: 10, y: 10, width: 50, height: 50))
+    box.text = environment["OTO_IT_DRAG_TEXT"] ?? "dragged"
+    view.addSubview(box)
 }
 
 /// Takes the keyboard and reports keys; "m" opens a menu.
@@ -90,6 +153,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popUp.action = Selector("popUpChose:")
         view.addSubview(popUp)
         self.popUp = popUp
+        addDragBoxes(to: view)
         watchPopUpMenu()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)

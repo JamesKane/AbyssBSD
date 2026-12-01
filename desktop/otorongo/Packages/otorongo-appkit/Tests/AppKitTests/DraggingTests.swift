@@ -3,6 +3,7 @@
 // Drag and drop within the application (PHASE4 S5.5), followed from its own
 // mouse events.
 
+import Foundation
 import Testing
 @_spi(Otorongo) @testable import AppKit
 
@@ -177,6 +178,41 @@ private final class DropView: NSView {
         move(w, 550, 50)
         release(w, 550, 50)
         #expect(log.contains("there perform") && t.got != nil)
+    }
+
+    /// Another application's files come as one `text/uri-list`: each is an
+    /// item, as on the pasteboard.
+    @Test func anothersFilesAreReadAsFiles() throws {
+        let (w, _) = scene()
+        var asked: [String] = []
+        let drag = try #require(_Drag.entered(types: ["public.file-url"], allowing: .copy) { type in
+            asked.append(type)
+            return Data("file:///tmp/a\r\n# no\r\nfile:///tmp/b%20c\r\n".utf8)
+        })
+        defer { drag.systemLeft() }
+        #expect(asked.isEmpty, "nothing is read until it is asked for")
+        let pasteboard = drag.draggingPasteboard
+        #expect(pasteboard.types == [.fileURL] && drag.draggingSource == nil)
+        #expect(pasteboard.string(forType: .fileURL) == "file:///tmp/a")
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+        #expect(files?.map(\.path) == ["/tmp/a", "/tmp/b c"])
+        #expect(pasteboard.pasteboardItems?.count == 2)
+        withExtendedLifetime(w) {}
+    }
+
+    /// And nothing is left of it for the drag after.
+    @Test func anOwnDragAfterAnothersHasItsOwnData() throws {
+        let (w, _) = scene()
+        let other = try #require(_Drag.entered(types: ["public.utf8-plain-text"], allowing: .copy) { _ in
+            Data("theirs".utf8)
+        })
+        #expect(other.draggingPasteboard.string(forType: .string) == "theirs")
+        other.systemLeft()
+        let t = target("t", NSRect(x: 100, y: 0, width: 100, height: 100), in: w.contentView!)
+        begin(w)
+        move(w, 150, 50)
+        release(w, 150, 50)
+        #expect(t.got == "hello")
     }
 
     @Test func aWindowPassesADragToItsDelegate() {

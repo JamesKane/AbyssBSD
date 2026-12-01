@@ -351,7 +351,7 @@ open class NSView: NSResponder, NSUserInterfaceItemIdentification, NSDraggingDes
         let base = event.locationInWindow, origin = window?.frame.origin ?? .zero
         window?._dragBegan()
         return _Drag.begin(items: items, source: source,
-                           at: NSPoint(x: origin.x + base.x, y: origin.y + base.y))
+                           at: NSPoint(x: origin.x + base.x, y: origin.y + base.y), from: window)
     }
 
     /// Whether a click that activates the window also reaches this view.

@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// Drag and drop on the data device (PHASE4 S5.5), by `wayland.xml`'s rules:
+//
+// - A drag starts from the surface and the serial of a press this client was
+//   given; the compositor cancels the source of one that doesn't.
+// - A destination answers `enter` and each `motion` with `accept` (a type,
+//   or none) and `set_actions`. `finish` is sent only after a drop it took,
+//   having accepted a type and been told an action; else the offer is just
+//   destroyed, and the source hears `cancelled`.
+// - A source lives until `dnd_finished` or `cancelled`.
+//
+// A drag of our own is known by the mark among its types. Its data is never
+// read back through a pipe: the one thread would wait on itself.
+
+import Foundation
+import CWaylandProtocols
+@_spi(Otorongo) import OtoPlatform
+
+/// What a drop may do, as `wl_data_device_manager.dnd_action` numbers it.
+public struct DragActions: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let copy = DragActions(rawValue: 1)
+    public static let move = DragActions(rawValue: 2)
+}
+
+/// A drag over one of our surfaces.
+public struct DragEvent {
+    public enum Kind: Sendable { case enter, motion, leave, drop }
+    public let kind: Kind
+    /// The window it is over; nil for a surface that isn't one, and on
+    /// leaving.
+    public let window: Window?
+    /// In the surface's coordinates, from its top left.
+    public let x, y: Double
+    /// The MIME types offered, ours without the mark.
+    public let types: [String]
+    /// Whether this client's own source is being dragged.
+    public let isOwn: Bool
+    public let sourceActions: DragActions
+}
+
+/// What the client says to one. For a drop, `type` non-nil says it was
+/// taken.
+public struct DragAnswer: Sendable {
+    public var type: String?
+    public var actions: DragActions
+    public var preferred: DragActions
+    public init(type: String? = nil, actions: DragActions = [], preferred: DragActions = []) {
+        self.type = type; self.actions = actions; self.preferred = preferred
+    }
+    public static let refusal = DragAnswer()
+}
+
+/// The picture under the pointer: its size in points, and what draws it.
+public struct DragIcon {
+    public var width, height: Int
+    public var draw: (PixelBuffer) -> Void
+    public init(width: Int, height: Int, draw: @escaping (PixelBuffer) -> Void) {
+        self.width = width; self.height = height; self.draw = draw
+    }
+}
+
+/// The destination's side of the drag over us.
+struct IncomingDrag {
+    var offer: OpaquePointer
+    var serial: UInt32
+    var window: Window?
+    var x = 0.0, y = 0.0
+    var types: [String]
+    var isOwn: Bool
+    /// What the compositor last said a drop would do.
+    var action: DragActions = []
+    var sourceActions: DragActions
+    var accepted = false
+}
+
+/// The source's side of the drag we started.
+final class OutgoingDrag {
+    let source: OpaquePointer
+    let provide: (String) -> [UInt8]?
+    let ended: (DragActions) -> Void
+    var action: DragActions = []
+    var icon: OpaquePointer?
+    var buffer: ShmBuffer?
+
+    init(source: OpaquePointer, provide: @escaping (String) -> [UInt8]?, ended: @escaping (DragActions) -> Void) {
+        self.source = source; self.provide = provide; self.ended = ended
+    }
+
+    func destroy() {
+        wl_data_source_destroy(source)
+        if let icon { wl_surface_destroy(icon) }
+        buffer?.destroy()
+        icon = nil
+        buffer = nil
+    }
+}
+
+extension Clipboard {
+    // MARK: The source
+
+    /// Drag `mimes` out of `window`, from the latest press. `provide` gives
+    /// the bytes a destination asks for. `ended` hears once what was done:
+    /// nothing, when no drop was taken. False when no drag was started.
+    public func startDrag(_ mimes: [String], actions: DragActions, from window: Window, icon: DragIcon?,
+                          provide: @escaping (String) -> [UInt8]?, ended: @escaping (DragActions) -> Void) -> Bool {
+        guard outgoing == nil, !window.tornDown,
+              let source = wl_data_device_manager_create_data_source(manager) else { return false }
+        let drag = OutgoingDrag(source: source, provide: provide, ended: ended)
+        outgoing = drag
+        wcAttach(source, display.listeners.shared("wl_data_source.drag", Self.dragSourceListener),
+                 Unmanaged.passUnretained(self).toOpaque())
+        for type in mimes + [mark] { type.withCString { wl_data_source_offer(source, $0) } }
+        if wl_data_source_get_version(source) >= 3 { wl_data_source_set_actions(source, actions.rawValue) }
+        if let icon, let compositor = display.compositor { drag.icon = wl_compositor_create_surface(compositor) }
+        wl_data_device_start_drag(device, source, window.surface, drag.icon, display.lastPointerSerial)
+        // The surface has its role now; its picture follows.
+        if let icon, let surface = drag.icon,
+           let buffer = ShmBuffer(display: display, width: Int32(icon.width), height: Int32(icon.height)) {
+            drag.buffer = buffer
+            icon.draw(PixelBuffer(data: buffer.data, width: buffer.width, height: buffer.height,
+                                  stride: buffer.stride, scale: 1))
+            wl_surface_attach(surface, buffer.wlBuffer, 0, 0)
+            wl_surface_damage(surface, 0, 0, buffer.width, buffer.height)
+            wl_surface_commit(surface)
+        }
+        display.flush()
+        return true
+    }
+
+    private static func dragSourceListener() -> wl_data_source_listener {
+        var l = wl_data_source_listener()
+        l.send = { data, source, mime, fd in
+            guard let data, let mime else { close(fd); return }
+            let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+            guard let drag = c.outgoing, drag.source == source, let bytes = drag.provide(String(cString: mime)) else {
+                close(fd)
+                return
+            }
+            Clipboard.send(bytes, to: fd, timeoutMs: Clipboard.writeTimeoutMs)
+        }
+        l.cancelled = { data, source in
+            guard let data else { return }
+            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().endDrag(source, [])
+        }
+        l.dnd_finished = { data, source in
+            guard let data else { return }
+            let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+            c.endDrag(source, c.outgoing?.action ?? [])
+        }
+        l.action = { data, source, action in
+            guard let data else { return }
+            let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+            if c.outgoing?.source == source { c.outgoing?.action = DragActions(rawValue: action) }
+        }
+        l.target = { _, _, _ in }
+        l.dnd_drop_performed = { _, _ in }
+        return l
+    }
+
+    private func endDrag(_ source: OpaquePointer?, _ done: DragActions) {
+        guard let drag = outgoing, drag.source == source else { return }
+        outgoing = nil
+        drag.destroy()
+        display.flush()
+        drag.ended(done)
+    }
+
+    // MARK: The destination
+
+    func dragEntered(serial: UInt32, surface: OpaquePointer?, x: Double, y: Double, offer: OpaquePointer?) {
+        forgetIncoming()
+        guard let offer else { return }
+        let own = pendingTypes.contains(mark)
+        incoming = IncomingDrag(offer: offer, serial: serial, window: display.window(of: surface), x: x, y: y,
+                                types: pendingTypes.filter { !$0.hasPrefix(Self.markPrefix) }, isOwn: own,
+                                sourceActions: DragActions(rawValue: pendingSourceActions))
+        apply(tell(.enter))
+    }
+
+    func dragMoved(x: Double, y: Double) {
+        guard incoming != nil else { return }
+        incoming?.x = x
+        incoming?.y = y
+        apply(tell(.motion))
+    }
+
+    func dragLeft() {
+        guard incoming != nil else { return }
+        _ = tell(.leave)
+        forgetIncoming()
+    }
+
+    func dragDropped() {
+        guard incoming != nil else { return }
+        let answer = tell(.drop)
+        // What was told of the drop may have ended it.
+        guard let drag = incoming else { return }
+        if answer.type != nil, drag.accepted, !drag.action.isEmpty, wl_data_offer_get_version(drag.offer) >= 3 {
+            wl_data_offer_finish(drag.offer)
+        }
+        forgetIncoming()
+        display.flush()
+    }
+
+    private func tell(_ kind: DragEvent.Kind) -> DragAnswer {
+        guard let drag = incoming else { return .refusal }
+        return onDrag?(DragEvent(kind: kind, window: kind == .leave ? nil : drag.window, x: drag.x, y: drag.y,
+                                 types: drag.types, isOwn: drag.isOwn, sourceActions: drag.sourceActions)) ?? .refusal
+    }
+
+    private func apply(_ answer: DragAnswer) {
+        guard let drag = incoming else { return }
+        incoming?.accepted = answer.type != nil
+        if let type = answer.type {
+            type.withCString { wl_data_offer_accept(drag.offer, drag.serial, $0) }
+        } else {
+            wl_data_offer_accept(drag.offer, drag.serial, nil)
+        }
+        if wl_data_offer_get_version(drag.offer) >= 3 {
+            // Only what the enum has, and the preferred one among them.
+            let actions = answer.actions.intersection([.copy, .move])
+            var preferred = answer.preferred.intersection(actions)
+            if preferred.rawValue.nonzeroBitCount > 1 { preferred = .copy }
+            wl_data_offer_set_actions(drag.offer, actions.rawValue, preferred.rawValue)
+        }
+        display.flush()
+    }
+
+    func forgetIncoming() {
+        guard let drag = incoming else { return }
+        incoming = nil
+        wl_data_offer_destroy(drag.offer)
+    }
+
+    /// Ask the source of the drag over us for `mime`: the end of a pipe to
+    /// read it from, as `receive`. Not for a drag of our own.
+    public func receiveDragged(_ mime: String) -> Int32? {
+        guard let drag = incoming, !drag.isOwn, drag.types.contains(mime),
+              let ends = try? Platform.closeOnExecPipe() else { return nil }
+        mime.withCString { wl_data_offer_receive(drag.offer, $0, ends.write) }
+        display.flush()
+        close(ends.write)
+        return ends.read
+    }
+}
