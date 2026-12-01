@@ -21,24 +21,28 @@ import Testing
         return s
     }
 
-    private func drag(_ s: Session, from: (x: Int, y: Int), to: (x: Int, y: Int)) throws {
+    private func drag(_ s: Session, from: (x: Int, y: Int), to: (x: Int, y: Int), pause: Double = 0.03) throws {
         try s.pointer(["m \(from.x) \(from.y)", "p", "m \(from.x + 12) \(from.y)", "m \(to.x) \(to.y)",
-                       "m \(to.x + 1) \(to.y)", "r"])
+                       "m \(to.x + 1) \(to.y)", "r"], pause: pause)
     }
 
-    @Test func anAppDropsOnItselfAndTheNextDragWorksToo() throws {
+    @Test func anAppDropsOnItself() throws {
         guard let s = try session("1") else { return }
         try drag(s, from: from, to: to)
         #expect(s.said("drag ended 1"), "\(s.appLines)")
         #expect(s.appLines.contains("drop dragged own"), "\(s.appLines)")
-        // Released over the desktop: nothing, and the drag after it works.
-        try drag(s, from: from, to: (x: 700, y: 600))
-        #expect(s.said("drag ended 0"), "\(s.appLines)")
-        try drag(s, from: from, to: to)
-        #expect(s.said("drag ended 1", times: 2), "\(s.appLines)")
         // And the keyboard still reaches the window: the connection lives.
         try s.keys([30])
         #expect(s.line("key a") != nil, "\(s.appLines)")
+    }
+
+    /// Released over the desktop nothing happens, and the drag after works.
+    @Test func theDragAfterOneThatFoundNothingWorks() throws {
+        guard let s = try session("1") else { return }
+        try drag(s, from: from, to: (x: 700, y: 600))
+        #expect(s.said("drag ended 0"), "\(s.appLines)")
+        try drag(s, from: from, to: to)
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
     }
 
     /// The first item's picture goes with the pointer, its top left there.
@@ -76,13 +80,14 @@ import Testing
         // The first out of the way: by its title bar, 500 to the right.
         let title = (x: ox + 200, y: Session.windowOrigin.y + 11)
         try s.pointer(["m \(title.x) \(title.y)", "p", "m \(title.x + 500) \(title.y)",
-                       "m \(title.x + 500) \(title.y)", "r"])
+                       "m \(title.x + 500) \(title.y)", "r"], pause: 0.015)
         let other = try s.launchHeard(Binaries.app!, with: ["OTO_IT_DRAG": "fill"])
         #expect(other("frame ", 0.8).contains { $0.hasPrefix("frame ") })
         // It opens where a window of that name was last, on top of the first:
         // back to the left with it.
-        try s.pointer(["m \(title.x + 500) \(title.y)", "p", "m \(title.x) \(title.y)", "m \(title.x) \(title.y)", "r"])
-        try drag(s, from: (x: from.x + 500, y: from.y), to: (x: 200, y: 180))
+        try s.pointer(["m \(title.x + 500) \(title.y)", "p", "m \(title.x) \(title.y)", "m \(title.x) \(title.y)", "r"],
+                      pause: 0.015)
+        try drag(s, from: (x: from.x + 500, y: from.y), to: (x: 200, y: 180), pause: 0.02)
         let heard = other("drop ", 0.6)
         #expect(heard.contains("drop across foreign"), "the other said \(heard)")
         #expect(s.said("drag ended 1"), "\(s.appLines)")
