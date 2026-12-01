@@ -96,7 +96,8 @@ extension NSTableView {
             unsafe dragImageForRows(with: rows, tableColumns: columns, event: event, offset: $0)
         }
         // Where the image is: from the first row, as big as it came.
-        let first = rows.first.map { rect(ofRow: $0) } ?? .zero
+        // From the row the image starts at, which is the first on show.
+        let first = _imagedRows(of: rows).first.map { rect(ofRow: $0) } ?? .zero
         let frame = NSRect(origin: first.origin, size: image.size)
         let item = NSDraggingItem(pasteboardWriter: _AlreadyWritten())
         item.setDraggingFrame(frame, contents: image)

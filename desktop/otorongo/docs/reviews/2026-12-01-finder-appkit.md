@@ -59,6 +59,16 @@ continuous segmented control's repeating action, and what is marked
 - The test counting file-system lookups counts those of its own thread
   (`whatIsAtAPathIsAskedOncePerQuestion`), not a global other threads add to.
 
+**Third review (2026-12-01), fixed:** the document icon button is there as
+soon as a file is represented, whose icon is still on its way, so the page's
+own recipe (set the URL, then the button's image) works on a window's first
+URL, and the program's picture sticks past the late answers, even with a
+second URL's asking waiting behind the first (the stamp is taken when the URL
+is set: `aCustomIconSetRightAfterTheURLSticks`). A program hiding the button
+now hides the frame's picture too. The older drag's frame starts at the same
+row as its image (the first on show). The deadline-thread test counts its own
+reply's thread, not a process-wide count.
+
 **Unverified values and names added with these rows** (Apple's public pages
 don't give them; each is marked where it is declared): the raw values of
 `NSApplication.DelegateReply`, `NSImageAlignment`, `NSTableView.RowSizeStyle`

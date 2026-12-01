@@ -309,9 +309,10 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         #expect(readableNow(theirs, ms: 500), "the request")
         service.serve(theirs)
         #expect(readableNow(pending.fd, ms: 500))
-        let end = now() + 2
-        while deadlineThreads.load(ordering: .relaxed) > 0, now() < end { _ = poll(nil, 0, 5) }
-        #expect(deadlineThreads.load(ordering: .relaxed) == 0, "a deadline thread is still sleeping (30 s long, if ours)")
+        let end = now() + 0.8
+        while pending.deadlineLive.load(ordering: .acquiring), now() < end { _ = poll(nil, 0, 5) }
+        let live = pending.deadlineLive.load(ordering: .acquiring)
+        #expect(!live, "the 30 s deadline thread is still sleeping")
     }
 
     @Test func anAnswerArrivesThroughTheDescriptor() throws {

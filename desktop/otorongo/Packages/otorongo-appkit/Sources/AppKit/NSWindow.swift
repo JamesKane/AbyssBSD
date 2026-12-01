@@ -89,6 +89,9 @@ open class NSWindow: NSResponder {
                 return
             }
             _iconWanted = url.path
+            // The icon is the answer to this URL only if nothing sets it
+            // between now and then, however late the asking is made.
+            _iconWantedStamp = _titleIconStamp
             _startIconLookup()
         }
     }
@@ -97,7 +100,7 @@ open class NSWindow: NSResponder {
         guard !_iconInFlight, let path = _iconWanted else { return }
         _iconInFlight = true
         let ticket = _iconTicket
-        let stamp = _titleIconStamp
+        let stamp = _iconWantedStamp
         Self._lookUpIconName(path) { [weak self] name in
             guard let self else { return }
             self._iconInFlight = false
@@ -111,6 +114,7 @@ open class NSWindow: NSResponder {
         }
     }
     private var _iconWanted: String?
+    private var _iconWantedStamp = 0
     private var _iconInFlight = false
 
     /// Which request for an icon is the latest, and how often the icon has
@@ -149,18 +153,23 @@ open class NSWindow: NSResponder {
     }
 
     private var _documentIconButton: _DocumentIconButton?
+    /// A program hid the document icon button: the frame doesn't draw it.
+    var _titleIconHidden = false { didSet { if _titleIconHidden != oldValue { _frameChanged() } } }
 
     /// The window's standard buttons that are views: only the document icon
-    /// button, which stands for the picture before the title, and only while
-    /// there is a picture, of a titled window (Apple's page: nil when the
-    /// button isn't in the window's hierarchy; the picture is drawn by the
-    /// frame, so the button stands in no view tree). Its `image` is the
+    /// button, which stands for the picture before the title, of a titled
+    /// window, and only while there is a picture or a file is represented
+    /// (whose picture is on its way): Apple's page for `representedURL` has a
+    /// program set the URL and then the button's image at once. (Apple's page:
+    /// nil when the button isn't in the window's hierarchy; the picture is
+    /// drawn by the frame, so the button stands in no view tree.) Its `image` is the
     /// picture, which a program sets as Apple's page for `representedURL`
     /// shows. **Known difference:** the close, miniaturize, zoom and toolbar
     /// buttons are drawn by the frame, not views, and answer nil, as one that
     /// isn't in the window does: code that customises them finds none.
     open func standardWindowButton(_ b: NSWindow.ButtonType) -> NSButton? {
-        guard b == .documentIconButton, styleMask.contains(.titled), _titleIcon != nil else { return nil }
+        guard b == .documentIconButton, styleMask.contains(.titled),
+              _titleIcon != nil || representedURL?.isFileURL == true else { return nil }
         if let button = _documentIconButton { return button }
         let button = _DocumentIconButton(window: self)
         _documentIconButton = button
@@ -960,7 +969,7 @@ open class NSWindow: NSResponder {
         FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
                      scale: backend?.scale ?? 1,
                      disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }),
-                     toolbarButton: toolbarButtonShows, titleIcon: _titleIcon != nil)
+                     toolbarButton: toolbarButtonShows, titleIcon: _titleIcon != nil && !_titleIconHidden)
     }
 
     // MARK: Drawing
@@ -1005,7 +1014,7 @@ open class NSWindow: NSResponder {
                 c.translateBy(x: 0, y: content.height + _toolbarHeight)
                 let key = _frameKey
                 try? FrameArt.drawTitleBar(key, width: size.width, in: c)
-                if let icon = _titleIcon, let r = FrameArt.titleIconRect(key, width: size.width) {
+                if let icon = _titleIcon, !_titleIconHidden, let r = FrameArt.titleIconRect(key, width: size.width) {
                     // The bar's rectangles run down; this context runs up.
                     let box = NSRect(x: r.minX, y: FrameMetrics.titleBarHeight - r.maxY,
                                      width: r.width, height: r.height)
@@ -1076,9 +1085,8 @@ private final class _DocumentIconButton: NSButton {
         set { owner?._titleIcon = newValue }
     }
 
-    private var hiddenByProgram = false
     override var isHidden: Bool {
-        get { hiddenByProgram || owner?._titleIcon == nil }
-        set { hiddenByProgram = newValue }
+        get { owner?._titleIconHidden == true || owner?._titleIcon == nil }
+        set { owner?._titleIconHidden = newValue }
     }
 }
