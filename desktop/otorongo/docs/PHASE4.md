@@ -1324,6 +1324,66 @@ three must-fix findings, fixed; its table and limits).
 | S5.5 | Dragging (current API: `NSDraggingSession`), the drag pasteboard in process; a `NSWorkspace` subset | Tests |
 | S5.6 | **Finder:** desktop (D14: browser windows), icon view, then list view; spatial placement; Trash (D12); metadata in extended attributes | Reference checks (`filemanager-1`–`4`, `trashcan`) |
 
+**S5.1 and S5.2, built (2026-11-30)** on `phase4/s5-views`, over S3's
+branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
+
+- Views are asked to draw only what shows, and clip to their bounds; scrolling
+  by the clip view's bounds origin; `NSClipView`, `NSScrollView` and
+  `NSScroller`, drawn from the theme's measured scroller parts.
+- **The window still redraws every visible view each frame:** it keeps no
+  backing store, so `setNeedsDisplay(_:)` records a rectangle without
+  narrowing the redraw.
+- **Not checked against a reference:** no recipe was added and refcheck wasn't
+  run. A test compares the horizontal layout with `openfile`'s rectangles.
+  The horizontal scroller is the vertical one turned; the corner between two
+  bars, pressed arrows and the border styles have no Jaguar source.
+- **Unverified:** default scroll amounts, no default border, the flipped
+  scroll view, the two new enums' values, the least thumb length and the
+  repeat timings.
+- Fable's findings A2, A7 and A8 are fixed here, and the wheel scrolls by
+  `scrollingDeltaX/Y`. 716 tests pass on both hosts.
+- `clipsToBounds` is true by default, unlike macOS 14. `trackKnob(with:)`
+  returns at once.
+
+**S5.3, built (2026-11-30)** on `phase4/s5-table`, over `phase4/s5-views`.
+Built on Linux alone; run on FreeBSD before the merge (below).
+
+- `NSTableView`, `NSTableColumn`, `NSTableHeaderView`, `NSTableHeaderCell`
+  and `NSOutlineView`. One row structure: a delegate's nil view means the
+  cell is drawn. Only rows that show have views or are asked for values. A
+  scroll view puts the table's header above its clip view.
+- Outline items are known by their `Hashable` value, else as objects; a value
+  that is neither traps.
+- New parts `outline.disclosure` and `listheader.sortindicator`
+  (`parts/outline.dl`) pass against `filemanager-3` and `-4`. No whole-table
+  recipe was made and no golden frozen.
+- **Not as Apple's:** the outline's data source and delegate protocols refine
+  the table's (Swift can't re-type `dataSource`); `NSSortDescriptor` has key
+  paths only on this Foundation; `NSTableColumn` isn't an
+  `NSUserInterfaceItemIdentification`.
+- **Left out:** editing, row heights, row views, resizing and moving columns,
+  column selection, type select, dragging rows (S5.5).
+- **Unverified:** what the file headers list (selection by modifiers and
+  arrows, default spacing, `indentationPerLevel`, order of sort and click),
+  the blue selection with white text, a selection below the first row or of
+  several rows, the descending sort triangle.
+- `expandItem(_:)` does nothing for an item not yet asked for (under one
+  never expanded, or collapsed since).
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-table-views.md](reviews/2026-11-30-table-views.md)):
+  a click on text in a cell view sent no action, and a reload during an
+  expansion crashed; both fixed, with three smaller faults. Open, and wanted
+  before the Finder: `NSTableCellView`. A dictionary or array as an outline
+  item traps.
+- **S5.1–S5.3 on FreeBSD** (2026-11-30, with `main` merged in): passed.
+- **S5.2's scroller reference checks, made before the merge:**
+  `appkit-scroller-v@filemanager-2` and `appkit-scroller-h@openfile`, live
+  `NSScrollView`s in RefCheckApp. Each bar is compared whole; all that
+  differs is in the thumb's rounded ends, as `scroller-v` and `scroller-h`
+  record, and is accepted citing them. The 28 earlier scenes pass, and
+  `oto-barshot`'s and `oto-dockshot`'s renders are pixel for pixel what they
+  were before views clipped.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,

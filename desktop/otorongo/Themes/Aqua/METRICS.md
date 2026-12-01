@@ -316,6 +316,11 @@ along the line given; the draw lists put a gradient stop at each pixel centre.
 | Header corner | header cell inside a #828282 box, 16 px | tasks-1 x503-518 |
 | Row pitch | 18 px (19 for the first selected row in display-1, which includes the top intercell row) | tasks-1 rules at y93, 111, 129; display-1 y175-193 |
 | Stripes | none in Jaguar's standard lists | tasks-1, display-1, filemanager-3 |
+| Header titles | centred in a table's columns; at the left in the Finder's | tasks-1 y79; filemanager-3 y107 |
+| Finder row pitch | 19 px | filemanager-3 rows from y116 |
+| Outline triangle | 11 x 11 box at 9 px into the column, centred in the row; #737373, antialiased; closed x24-32 y158-168, open x23-33 y160-168 | filemanager-3, filemanager-4 |
+| Outline cell | the icon starts about 32 px into the column; the Finder indents 24 px a level | filemanager-3 x46; filemanager-4 x46, x70 |
+| Sort triangle | 9 x 7, black to 50 %, its box 13 px from the column's end and 3 px down the header | filemanager-3 x331-339 y102-108 |
 | Frame | top #7c7c7c, sides #c3c3c3, bottom #dddddd | display-1 y174, x68/x263, y357 |
 | Unfocused selection | #d4d4d4 | display-1 y175-193 |
 | Browser selection | focused column #bfd8fa; path in columns to the left #d0d0d0 | filemanager-7, filemanager-5, openfile |

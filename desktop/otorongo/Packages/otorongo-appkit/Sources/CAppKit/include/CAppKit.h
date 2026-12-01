@@ -226,6 +226,23 @@ OTO_ENUM(unsigned long, NSTitlePosition) {
     NSBelowBottom __attribute__((swift_name("belowBottom"))) = 6,
 };
 
+/* NSScroller.Part */
+OTO_ENUM(unsigned long, NSScrollerPart) {
+    NSScrollerNoPart = 0,
+    NSScrollerDecrementPage = 1,
+    NSScrollerKnob = 2,
+    NSScrollerIncrementPage = 3,
+    NSScrollerDecrementLine = 4,
+    NSScrollerIncrementLine = 5,
+    NSScrollerKnobSlot = 6,
+};
+
+/* NSScroller.Style (10.7): only legacy is drawn, the one Jaguar had. */
+OTO_ENUM(long, NSScrollerStyle) {
+    NSScrollerStyleLegacy = 0,
+    NSScrollerStyleOverlay = 1,
+};
+
 /* NSBorderType */
 OTO_ENUM(unsigned long, NSBorderType) {
     NSNoBorder __attribute__((swift_name("noBorder"))) = 0,

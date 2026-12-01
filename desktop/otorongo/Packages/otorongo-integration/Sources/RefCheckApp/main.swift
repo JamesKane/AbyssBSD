@@ -16,6 +16,9 @@
 //   font-1        a text field
 //   display-1     checkboxes on a tab pane
 //   power-1       a ticked slider, a checkbox and a push button on a tab pane
+//   scroll-v      an NSScrollView whose vertical bar is filemanager-2's
+//   scroll-h      one whose horizontal bar is openfile's
+//                 (only the bar is judged: PHASE4 S5.2)
 //
 // Rectangles are the references' own (canvas pixels, top-left origin), as in
 // the Phase 1 scene recipes, so a control lands exactly on its reference
@@ -93,8 +96,31 @@ final class PartView: NSView {
     }
 }
 
+/// A scroll view at `r` with one bar, over a document `size` scrolled to
+/// `origin`.
+@MainActor func scroller(_ s: Scene, _ r: [CGFloat], size: NSSize, origin: NSPoint, vertical: Bool) {
+    let scroll = s.add(NSScrollView(frame: .zero), r)
+    scroll.hasVerticalScroller = vertical
+    scroll.hasHorizontalScroller = !vertical
+    scroll.documentView = Canvas(frame: NSRect(origin: .zero, size: size))
+    scroll.contentView.scroll(to: origin)
+    scroll.reflectScrolledClipView(scroll.contentView)
+}
+
 @MainActor func build(_ name: String) -> Scene? {
     switch name {
+    case "scroll-v":
+        // 314 of 602 shows, 13 down: a thumb of 147 six points along 282.
+        let s = Scene("Scroll", frame: [0, 0, 643, 451], style: [.titled])
+        scroller(s, [514, 99, 115, 314], size: NSSize(width: 100, height: 602),
+                 origin: NSPoint(x: 0, y: 13), vertical: true)
+        return s
+    case "scroll-h":
+        // 381 of 985 shows, at the end: a thumb of 135 at the end of 349.
+        let s = Scene("Scroll", frame: [14, 0, 450, 373], style: [.titled])
+        scroller(s, [41, 178, 381, 100], size: NSSize(width: 985, height: 85),
+                 origin: NSPoint(x: 604, y: 0), vertical: false)
+        return s
     case "aboutgui":
         let s = Scene("About This Mac", frame: [14, 0, 287, 337], style: [.titled, .closable], panel: true)
         s.label("Version 10.2", [124, 207, 80, 13], size: 10)

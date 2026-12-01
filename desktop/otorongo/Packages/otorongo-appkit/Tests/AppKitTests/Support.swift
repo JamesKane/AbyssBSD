@@ -42,9 +42,9 @@ func key(_ chars: String, _ flags: NSEvent.ModifierFlags = [], in w: NSWindow) -
 
 /// Click at `p` (window base coordinates).
 @MainActor
-func click(_ p: NSPoint, in w: NSWindow) {
-    NSApp.sendEvent(mouse(.leftMouseDown, p, in: w))
-    NSApp.sendEvent(mouse(.leftMouseUp, p, in: w))
+func click(_ p: NSPoint, in w: NSWindow, clickCount: Int = 1) {
+    NSApp.sendEvent(mouse(.leftMouseDown, p, in: w, clicks: clickCount))
+    NSApp.sendEvent(mouse(.leftMouseUp, p, in: w, clicks: clickCount))
 }
 
 /// Withdraw the published menus, so that the next main menu is published
