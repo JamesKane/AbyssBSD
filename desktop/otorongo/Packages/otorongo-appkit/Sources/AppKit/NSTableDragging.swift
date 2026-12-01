@@ -95,7 +95,9 @@ extension NSTableView {
         let image = unsafe withUnsafeMutablePointer(to: &offset) {
             unsafe dragImageForRows(with: rows, tableColumns: columns, event: event, offset: $0)
         }
-        let frame = rows.map { rect(ofRow: $0) }.reduce(NSRect.null) { $0.union($1) }
+        // Where the image is: from the first row, as big as it came.
+        let first = rows.first.map { rect(ofRow: $0) } ?? .zero
+        let frame = NSRect(origin: first.origin, size: image.size)
         let item = NSDraggingItem(pasteboardWriter: _AlreadyWritten())
         item.setDraggingFrame(frame, contents: image)
         _draggedRows = rows
@@ -108,11 +110,12 @@ extension NSTableView {
     /// view's components, or a text cell's text), stacked as the rows stand,
     /// over `columns`.
     func _defaultDragImage(rows dragRows: IndexSet, columns: [NSTableColumn]) -> NSImage {
-        let frame = dragRows.map { rect(ofRow: $0) }.reduce(NSRect.null) { $0.union($1) }
+        let shown = _imagedRows(of: dragRows)
+        let frame = shown.map { rect(ofRow: $0) }.reduce(NSRect.null) { $0.union($1) }
         guard !frame.isNull, frame.width >= 1, frame.height >= 1 else { return NSImage(size: NSSize(width: 1, height: 1)) }
-        let image = NSImage(size: frame.size)
+        let image = NSImage(size: NSSize(width: min(frame.width, Self._dragImageLimit), height: frame.height))
         image.lockFocus()
-        for row in dragRows {
+        for row in shown {
             for column in columns {
                 // The columns asked for that this table has and shows.
                 guard let c = tableColumns.firstIndex(where: { $0 === column }), !column.isHidden else { continue }
@@ -124,6 +127,30 @@ extension NSTableView {
         }
         image.unlockFocus()
         return image
+    }
+
+    /// The most an image of dragged rows takes either way, well inside what
+    /// an image can be drawn into.
+    static let _dragImageLimit: CGFloat = 4096
+
+    /// The dragged rows that are drawn into the image: those on show, from
+    /// the first, and no more than fit the limit; a selection of thousands is
+    /// not asked of the data source for its picture. With none on show, the
+    /// first.
+    func _imagedRows(of rows: IndexSet) -> [Int] {
+        let visible = self.rows(in: visibleRect)
+        let range = visible.location..<(visible.location + visible.length)
+        var chosen = rows.filter { range.contains($0) }
+        if chosen.isEmpty, let first = rows.first { chosen = [first] }
+        var kept: [Int] = []
+        var top: CGFloat?
+        for row in chosen {
+            let r = rect(ofRow: row)
+            top = top ?? r.minY
+            if r.maxY - (top ?? 0) > Self._dragImageLimit, !kept.isEmpty { break }
+            kept.append(row)
+        }
+        return kept
     }
 
     /// One cell's picture, upright in an image's unflipped drawing.

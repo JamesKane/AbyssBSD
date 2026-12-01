@@ -191,6 +191,31 @@ private func shown(_ source: any NSTableViewDataSource, _ delegate: Maker) -> NS
                 && button.cell?.backgroundStyle == .normal)
     }
 
+    /// Telling the views of each row their ground at every draw must not
+    /// mark them to be drawn again, or the window redraws for ever.
+    @Test func drawingCellViewsDoesNotAskForAnotherDraw() {
+        let makers: [(Int) -> NSView?] = [
+            { _ in NSTextField(labelWithString: "x") },
+            { _ in
+                let plain = NSView(frame: .zero)
+                plain.addSubview(NSTextField(labelWithString: "y"))
+                return plain
+            },
+        ]
+        for make in makers {
+            let table = shown(Source(["a", "b"]), Maker { make($0) })
+            let w = table.window!
+            w.makeKeyAndOrderFront(nil)
+            _ = w.makeFirstResponder(table)
+            w.display()
+            #expect(!w.viewsNeedDisplay)
+            table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            w.display()
+            w.display()
+            #expect(!w.viewsNeedDisplay, "the style is told once, then no more")
+        }
+    }
+
     /// A cell drawn by the table is told the row's ground while it draws,
     /// and set back.
     @Test func aDrawnCellIsToldTheSelectionAndSetBack() {
