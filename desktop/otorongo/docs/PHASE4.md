@@ -1461,6 +1461,30 @@ what runs.
   destination hasn't answered yet, which cuts a slow one off. A window's
   delegate must declare `NSDraggingDestination` to be asked.
 
+**S5.5, the second half: how an application knows what runs** (**Proposed**,
+`phase4/s5-workspace`). The WindowServer knows which applications there are,
+foreign ones too; `lsd` knows what a process is; an ordinary application can't
+bind the shell protocol. The options:
+
+| | Option | Against it |
+|---|---|---|
+| a | `lsd` keeps the list | It would have to be a shell process: it parses files from the user's folders and starts programs, starts on demand (which a shell process can't), and answers one request at a time, with nothing to push over |
+| b | A new shell service (or the Dock) keeps it and serves it | Another privileged process, or one that also draws the Dock; a second copy of the list; each client's subscription to rebuild when it restarts |
+| **c** | **The WindowServer offers every client a cut-down listing;** `lsd` says only what each process is | Any Wayland client of the session learns which applications run (a process of the same user can already, from the process table) |
+
+**(c) is built.** `otorongo-workspace-v1` is read-only: each application's
+number, process, app id, and whether it is hidden or in front. No windows,
+titles or menu addresses, so WINDOWSERVER-AND-SHELL §4.2's rule (an ordinary
+application can't list windows) holds. It is the source of truth, pushed over
+a connection the application has, and nothing is lost when `lsd` restarts.
+
+**The subset** is what the Finder (S5.6) will call: `NSRunningApplication`;
+`NSWorkspace`'s running, front and menu bar applications, their notifications,
+`hideOtherApplications()`, `urlForApplication(withBundleIdentifier:)`,
+`openApplication(at:configuration:)` and `open(_:)` for applications.
+`icon(forFile:)`, `recycle`, `isFilePackage` and opening documents go with
+S5.6.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,
