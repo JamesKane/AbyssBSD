@@ -29,7 +29,6 @@
 //   are kept, not acted on; there is no `appleEvent` or `architecture`.
 
 import Foundation
-import Synchronization
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -38,7 +37,7 @@ import Glibc
 #if OTO_OBJC
 @objc(NSWorkspace) @objcMembers
 #endif
-public final class NSWorkspace: NSObject {
+public final class NSWorkspace: NSObject, @unchecked Sendable {
     public nonisolated(unsafe) static let shared = NSWorkspace(center: .shared)
 
     private let center: _WorkspaceCenter
@@ -163,16 +162,19 @@ public final class NSWorkspace: NSObject {
         return NSImage(themeIcon: name, size: size) ?? NSImage(size: size)
     }
 
-    /// How many times the file system has been asked what a path is (for
-    /// tests).
-    static let _kindLookups = Atomic<Int>(0)
+    /// How many times the file system has been asked what a path is, by this
+    /// thread (for tests, which count their own: other threads ask too).
+    static var _kindLookups: Int {
+        get { (Thread.current.threadDictionary["otoKindLookups"] as? Int) ?? 0 }
+        set { Thread.current.threadDictionary["otoKindLookups"] = newValue }
+    }
 
     private enum FileKind { case volume, folder, package, application, document, special }
 
     /// What is at `path`, from its status alone: nothing is opened (a pipe
     /// would wait for its other end). Links are followed.
     private static func _fileKind(_ path: String) -> FileKind? {
-        Self._kindLookups.add(1, ordering: .relaxed)
+        Self._kindLookups += 1
         if path == "/" { return .volume }
         var status = stat()
         guard stat(path, &status) == 0 else { return nil }
@@ -227,11 +229,11 @@ public final class NSWorkspace: NSObject {
     /// application it was opened in, or why it wasn't, once the application
     /// has answered whether it took the file (the Finder, for a folder).
     /// Callable from any thread; the handler is called on a thread of its
-    /// own. For a folder the application is the Finder's, nil if the list
-    /// doesn't have it yet.
+    /// own. For a folder the application is the Finder, which showed it.
     public func open(_ url: URL, configuration: OpenConfiguration, completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
+        if let why = Self._cannot(configuration) { return done(.failure(why)) }
         guard url.isFileURL else { return done(.failure(_WorkspaceError("only files are opened here"))) }
         center.system.inBackground { [center = self.center] in
             let path = url.path
@@ -244,7 +246,17 @@ public final class NSWorkspace: NSObject {
             case .folder, .volume:
                 switch center.system.showInFinderAndWait([path]) {
                 case .taken:
-                    done(.success(center.running.first { $0.bundleIdentifier == "com.otorongo.finder" }))
+                    // Apple's handler is given the application the URL was
+                    // opened in, which for a folder is the Finder: found as
+                    // the one that took it.
+                    let id = "com.otorongo.finder"
+                    if let process = center.system.finderProcess(), let said = center.system.find(.identifier(id)) {
+                        done(.success(center.application(forProcess: process, as: said)))
+                    } else if let listed = center.running.first(where: { $0.bundleIdentifier == id }) {
+                        done(.success(listed))
+                    } else {
+                        done(.failure(_WorkspaceError("the Finder showed it, but is not known as an application")))
+                    }
                 case .noService:
                     done(.failure(_WorkspaceError("no Finder runs to show a folder")))
                 case .failed(let why):
@@ -265,7 +277,7 @@ public final class NSWorkspace: NSObject {
     }
 
     @discardableResult
-    public func open(_ url: URL, configuration: OpenConfiguration) async throws -> NSRunningApplication {
+    nonisolated(nonsending) public func open(_ url: URL, configuration: OpenConfiguration) async throws -> NSRunningApplication {
         try await Self._await { handler in self.open(url, configuration: configuration, completionHandler: handler) }
     }
 
@@ -277,6 +289,7 @@ public final class NSWorkspace: NSObject {
                      completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
+        if let why = Self._cannot(configuration) { return done(.failure(why)) }
         guard applicationURL.isFileURL else {
             return done(.failure(_WorkspaceError("there is no application there")))
         }
@@ -295,11 +308,20 @@ public final class NSWorkspace: NSObject {
     }
 
     @discardableResult
-    public func open(_ urls: [URL], withApplicationAt applicationURL: URL,
+    nonisolated(nonsending) public func open(_ urls: [URL], withApplicationAt applicationURL: URL,
                      configuration: OpenConfiguration) async throws -> NSRunningApplication {
         try await Self._await { handler in
             self.open(urls, withApplicationAt: applicationURL, configuration: configuration, completionHandler: handler)
         }
+    }
+
+    /// Why a configuration can't be carried out: Apple's pages have its
+    /// `arguments` and `environment` go to the instance started, and `lsd`
+    /// starts an application with the files alone, so asking for either is
+    /// refused rather than dropped.
+    static func _cannot(_ configuration: OpenConfiguration) -> _WorkspaceError? {
+        configuration.arguments.isEmpty && configuration.environment.isEmpty ? nil
+            : _WorkspaceError("launch arguments and environment aren\u{2019}t passed to what is started here")
     }
 
     /// `handler` as one function of a result.
@@ -314,7 +336,7 @@ public final class NSWorkspace: NSObject {
     }
 
     /// The `async` form of a completion-handler call.
-    private static func _await(_ call: (@escaping @Sendable (NSRunningApplication?, (any Error)?) -> Void) -> Void) async throws
+    private nonisolated(nonsending) static func _await(_ call: (@escaping @Sendable (NSRunningApplication?, (any Error)?) -> Void) -> Void) async throws
         -> NSRunningApplication {
         try await withCheckedThrowingContinuation { continuation in
             call { application, error in
@@ -339,6 +361,10 @@ public final class NSWorkspace: NSObject {
     /// thread of its own.
     public func openApplication(at applicationURL: URL, configuration: OpenConfiguration,
                                 completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
+        if let why = Self._cannot(configuration) {
+            completionHandler?(nil, why)
+            return
+        }
         center.open(path: applicationURL.isFileURL ? applicationURL.path : "",
                     another: configuration.createsNewApplicationInstance) { result in
             switch result {
@@ -349,7 +375,7 @@ public final class NSWorkspace: NSObject {
     }
 
     @discardableResult
-    public func openApplication(at applicationURL: URL,
+    nonisolated(nonsending) public func openApplication(at applicationURL: URL,
                                 configuration: OpenConfiguration) async throws -> NSRunningApplication {
         try await withCheckedThrowingContinuation { continuation in
             openApplication(at: applicationURL, configuration: configuration) { application, error in

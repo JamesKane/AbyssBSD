@@ -33,6 +33,7 @@ private final class FakeSystem: @unchecked Sendable {
     var delivered: [String] = []
     /// What the Finder answers when waited for.
     var finderAnswer: _Delivery = .taken
+    var finderPID: Int32? = 700
     var shownByWaiting: [String]?
     var shownInFinder: [String]?
     var finderRuns = true
@@ -73,8 +74,11 @@ private final class FakeSystem: @unchecked Sendable {
                 return known.filter { pids.contains($0.key) }
             },
             find: { [self] target in
-                guard case .path(let path) = target else { return nil }
-                return known.values.first { $0.path == path }
+                switch target {
+                case .path(let path): return known.values.first { $0.path == path }
+                case .identifier(let id): return known.values.first { $0.identifier == id }
+                default: return nil
+                }
             },
             launch: { [self] target, files in
                 launches.append(target)
@@ -91,6 +95,7 @@ private final class FakeSystem: @unchecked Sendable {
                 delivered += files.map { "\(pid) \($0)" }
                 return .taken
             },
+            finderProcess: { [self] in finderPID },
             showInFinder: { [self] folders in
                 guard finderRuns else { return false }
                 shownInFinder = folders
@@ -584,6 +589,7 @@ private final class Heard: @unchecked Sendable {
         let file = URL(fileURLWithPath: root + "/a.txt")
         let system = FakeSystem()
         system.knows(100, "edit")
+        system.knows(300, "com.otorongo.finder")
         system.handlers = ["txt": 100]
         system.first = [listed(1, 100)]
         system.takesFiles = [100]
@@ -631,6 +637,21 @@ private final class Heard: @unchecked Sendable {
         let folder = URL(fileURLWithPath: root + "/Folder")
         done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
         #expect(system.shownByWaiting == [root + "/Folder"] && done.error == nil)
+        // The application is the Finder that took it, so that the `async`
+        // form, whose application isn't optional, has one.
+        #expect(done.application?.bundleIdentifier == "com.otorongo.finder" && done.application?.processIdentifier == 700)
+        // Arguments and environment can't go to what is started here: said, not dropped.
+        let configured = NSWorkspace.OpenConfiguration()
+        configured.arguments = ["-x"]
+        done = opening { workspace.open(file, configuration: configured, completionHandler: $0) }
+        #expect(done.error != nil && system.delivered.isEmpty)
+        let withEnvironment = NSWorkspace.OpenConfiguration()
+        withEnvironment.environment = ["A": "b"]
+        done = opening {
+            workspace.openApplication(at: URL(fileURLWithPath: "/Applications/edit.app"),
+                                      configuration: withEnvironment, completionHandler: $0)
+        }
+        #expect(done.error != nil)
         system.finderAnswer = .failed("busy")
         done = opening { workspace.open(folder, configuration: configuration, completionHandler: $0) }
         #expect(done.error?.localizedDescription.contains("busy") == true)
@@ -662,6 +683,55 @@ private final class Heard: @unchecked Sendable {
         #expect(refused.error != nil && system.pauses == 0)
     }
 
+    /// One that has gone between being listed and being asked said nothing: it
+    /// is started again, as before, and not reported as refusing.
+    @Test func anApplicationThatJustQuitIsStartedAgain() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        system.refusals = [100: "no connection"]
+        system.gone = [100]
+        let (workspace, center) = make(system)
+        _ = workspace
+        let again = Opened()
+        center.open(path: "/Applications/edit.app", files: ["/x"], another: false) { result in
+            again.application = try? result.get()
+        }
+        #expect(again.application != nil && system.launches.count == 1 && system.launchedWith == [["/x"]])
+    }
+
+    /// The `async` forms say what the handlers do.
+    @Test func theAsyncFormsSayWhatTheHandlersDo() async throws {
+        let root = NSTemporaryDirectory() + "oto-async-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try Data().write(to: URL(fileURLWithPath: root + "/a.txt"))
+        let file = URL(fileURLWithPath: root + "/a.txt")
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.handlers = ["txt": 100]
+        system.first = [listed(1, 100)]
+        system.takesFiles = [100]
+        let (workspace, _) = make(system)
+        // Started here, on the thread the fake is for: the calls below may not be.
+        _ = workspace.runningApplications
+        let configuration = NSWorkspace.OpenConfiguration()
+        let app = try await workspace.open(file, configuration: configuration)
+        #expect(app.bundleIdentifier == "edit" && system.delivered == ["100 \(root)/a.txt"])
+        let named = try await workspace.open([file], withApplicationAt: URL(fileURLWithPath: "/Applications/edit.app"),
+                                             configuration: configuration)
+        #expect(named.bundleIdentifier == "edit")
+        system.refusals = [100: "no"]
+        var failures = 0
+        do { _ = try await workspace.open(file, configuration: configuration) } catch { failures += 1 }
+        do {
+            _ = try await workspace.open([URL(string: "https://example.org/")!],
+                                         withApplicationAt: URL(fileURLWithPath: "/Applications/edit.app"),
+                                         configuration: configuration)
+        } catch { failures += 1 }
+        #expect(failures == 2)
+    }
+
     @Test func theOpenConfigurationHasApplesMembersAndCopies() {
         let c = NSWorkspace.OpenConfiguration()
         #expect(c.activates && !c.createsNewApplicationInstance && c.addsToRecentItems && !c.hides && !c.hidesOthers
@@ -683,11 +753,11 @@ private final class Heard: @unchecked Sendable {
         try FileManager.default.createDirectory(atPath: root + "/Some.app", withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: root) }
         let workspace = NSWorkspace.shared
-        let before = NSWorkspace._kindLookups.load(ordering: .relaxed)
+        let before = NSWorkspace._kindLookups
         #expect(workspace.isFilePackage(atPath: root + "/Some.app"))
-        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 1)
+        #expect(NSWorkspace._kindLookups == before + 1)
         _ = workspace.icon(forFile: root + "/Some.app")
-        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 2)
+        #expect(NSWorkspace._kindLookups == before + 2)
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {

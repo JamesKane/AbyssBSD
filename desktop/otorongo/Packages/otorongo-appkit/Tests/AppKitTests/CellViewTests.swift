@@ -164,6 +164,30 @@ private func shown(_ source: any NSTableViewDataSource, _ delegate: Maker) -> NS
         #expect(cell._shownTextColor == NSColor.disabledControlTextColor)
     }
 
+    /// A cell with a bezel of its own, or one that fills its own ground, is
+    /// on that, not on a selected row's (Apple's page for
+    /// `interiorBackgroundStyle`): its text isn't white on white.
+    @Test func aCellWithItsOwnGroundIsNotOnTheRowsGround() {
+        let cell = NSTextFieldCell(textCell: "a")
+        cell.backgroundStyle = .dark
+        #expect(cell.interiorBackgroundStyle == .emphasized && cell._shownTextColor == NSColor.white)
+        cell.isBezeled = true
+        #expect(cell.interiorBackgroundStyle == .normal && cell._shownTextColor == NSColor.controlTextColor)
+        cell.isBezeled = false
+        cell.drawsBackground = true
+        #expect(cell.interiorBackgroundStyle == .normal && cell._shownTextColor == NSColor.controlTextColor)
+        #expect(cell.backgroundStyle == .dark, "what is behind the cell is still told")
+    }
+
+    /// A picture the data source gives is the image view's.
+    @Test func anImageViewAsACellViewShowsTheImageTheDataSourceGives() {
+        let picture = NSImage(size: NSSize(width: 8, height: 8))
+        let table = shown(Source([picture, "not a picture"]), Maker { _ in NSImageView(frame: .zero) })
+        let first = table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? NSImageView
+        #expect(first?.image === picture && first?.objectValue as? NSImage === picture)
+        #expect((table.view(atColumn: 0, row: 1, makeIfNecessary: false) as? NSImageView)?.image == nil)
+    }
+
     /// The cell view passes its style to every control's cell in it, however
     /// deep, and to a cell view in it, which passes it on.
     @Test func aCellViewPassesItsStyleToTheCellsOfTheControlsInIt() {

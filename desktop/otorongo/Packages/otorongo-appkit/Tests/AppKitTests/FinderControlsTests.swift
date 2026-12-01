@@ -271,59 +271,78 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         _ = freshApp()
         let w = window(NSSize(width: 615, height: 300))
         let lookups = Lookups()
-        let before = NSWorkspace._kindLookups.load(ordering: .relaxed)
+        let before = NSWorkspace._kindLookups
         w.representedURL = URL(fileURLWithPath: "/")
-        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before)
+        #expect(NSWorkspace._kindLookups == before)
         #expect(lookups.pending.map(\.path) == ["/"] && w._titleIcon == nil)
         lookups.answer(0)
-        #expect(w._titleIcon != nil && NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 1)
+        #expect(w._titleIcon != nil && NSWorkspace._kindLookups == before + 1)
         // A URL that isn't a file has nothing to ask.
         w.representedURL = URL(string: "https://example.org/")
         #expect(lookups.pending.count == 1 && w._titleIcon == nil)
     }
 
-    /// An answer that comes after the URL changed, or after something else
-    /// set the picture, is not the window's icon.
-    @Test func aLateAnswerDoesNotOverwriteANewerIcon() {
+    /// One asking is out at a time for a window; what is set meanwhile is
+    /// asked when it answers, for the latest only; the old icon stands
+    /// between (no blanking); an answer overtaken by an icon set from outside
+    /// is not used.
+    @Test func oneAskingIsOutAtATimeAndTheLatestIsWhatIsAskedNext() {
         _ = freshApp()
         let w = window(NSSize(width: 615, height: 300))
         let lookups = Lookups()
         w.representedURL = URL(fileURLWithPath: "/tmp/")
+        w.representedURL = URL(fileURLWithPath: "/usr")
         w.representedURL = URL(fileURLWithPath: "/")
-        #expect(lookups.pending.map(\.path) == ["/tmp", "/"])
-        lookups.answer(1)
-        let newer = w._titleIcon
-        #expect(newer != nil)
+        #expect(lookups.pending.map(\.path) == ["/tmp"], "a hung file system costs one thread, not three")
         lookups.answer(0)
-        #expect(w._titleIcon === newer, "the first asking's answer is stale")
-        // Unset, and its answer coming late.
+        #expect(w._titleIcon == nil, "that answer is for a URL that has gone")
+        #expect(lookups.pending.map(\.path) == ["/tmp", "/"], "the latest is asked, not the one between")
+        lookups.answer(1)
+        let first = w._titleIcon
+        #expect(first != nil)
+        // Another file: the icon isn't blanked while it is asked.
+        w.representedURL = URL(fileURLWithPath: "/etc")
+        #expect(w._titleIcon === first && lookups.pending.count == 3)
+        lookups.answer(2)
+        #expect(w._titleIcon != nil && w._titleIcon !== first)
+        // Unset while out, and its answer coming late.
         w.representedURL = URL(fileURLWithPath: "/usr")
         w.representedURL = nil
-        lookups.answer(2)
+        #expect(w._titleIcon == nil)
+        lookups.answer(3)
         #expect(w._titleIcon == nil)
         // Set from outside since the asking.
         w.representedURL = URL(fileURLWithPath: "/etc")
         let mine = NSImage(size: NSSize(width: 16, height: 16))
         w._titleIcon = mine
-        lookups.answer(3)
+        lookups.answer(4)
         #expect(w._titleIcon === mine)
     }
 
-    /// Apple's page for `representedURL`: the document icon button's image
-    /// customises the icon.
-    @Test func theDocumentIconButtonIsTheTitlesPicture() {
+    /// Apple's page for `standardWindowButton`: nil when the button is not in
+    /// the window's hierarchy, which for the picture before the title is when
+    /// there is none; its image customises the icon (the page for
+    /// `representedURL`).
+    @Test func theDocumentIconButtonIsTheTitlesPictureWhileThereIsOne() {
         _ = freshApp()
         let w = window(NSSize(width: 300, height: 200))
+        #expect(w.standardWindowButton(.documentIconButton) == nil, "no picture, no button")
+        w._titleIcon = NSImage(size: NSSize(width: 16, height: 16))
         let button = w.standardWindowButton(.documentIconButton)
-        #expect(button != nil && button === w.standardWindowButton(.documentIconButton) && button?.isHidden == true)
+        #expect(button != nil && button === w.standardWindowButton(.documentIconButton) && button?.isHidden == false)
+        // Known difference: the lights are the frame's, so they answer nil.
         #expect(w.standardWindowButton(.closeButton) == nil && w.standardWindowButton(.zoomButton) == nil)
         let picture = NSImage(size: NSSize(width: 16, height: 16))
         button?.image = picture
-        #expect(w._titleIcon === picture && button?.image === picture && button?.isHidden == false)
+        #expect(w._titleIcon === picture && button?.image === picture)
+        button?.isHidden = true
+        #expect(button?.isHidden == true, "a program may hide it")
+        button?.isHidden = false
         w._titleIcon = nil
-        #expect(button?.image == nil && button?.isHidden == true)
+        #expect(button?.image == nil && button?.isHidden == true && w.standardWindowButton(.documentIconButton) == nil)
         let borderless = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [],
                                   backing: .buffered, defer: false)
+        borderless._titleIcon = NSImage(size: NSSize(width: 16, height: 16))
         #expect(borderless.standardWindowButton(.documentIconButton) == nil)
     }
 
