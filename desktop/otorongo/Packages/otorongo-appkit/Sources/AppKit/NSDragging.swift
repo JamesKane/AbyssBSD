@@ -280,7 +280,10 @@ final class _Drag: NSDraggingInfo {
 
     /// One operation of those both ends allow.
     private func one(of answer: NSDragOperation) -> NSDragOperation {
-        let allowed = answer.intersection(draggingSourceOperationMask)
+        Self.first(of: answer.intersection(draggingSourceOperationMask))
+    }
+
+    private static func first(of allowed: NSDragOperation) -> NSDragOperation {
         let order: [NSDragOperation] = [.copy, .move, .link, .generic, .private, .delete]
         return order.first { allowed.contains($0) } ?? []
     }
@@ -358,7 +361,8 @@ final class _Drag: NSDraggingInfo {
             // What is asked for through the window system is for another
             // application: our own drop reads the pasteboard.
             data: { [outsideMask] type in
-                outsideMask.isEmpty ? nil : pasteboard.data(forType: NSPasteboard.PasteboardType(type))
+                // As the selection gives it: for a URL type, every item's.
+                outsideMask.isEmpty ? nil : pasteboard.dataForOthers(NSPasteboard.PasteboardType(type))
             },
             ended: { [weak self] operations in self?.systemEnded(operations) }))
     }
@@ -369,7 +373,7 @@ final class _Drag: NSDraggingInfo {
         // A drop of our own knows which operation it was. Another's is only
         // what others were let do: a source told `.move` deletes its own.
         let allowed = WaylandDragging.operations(WaylandDragging.actions(outsideMask))
-        end(done ?? operations.intersection(allowed).intersection(outsideMask))
+        end(done ?? Self.first(of: operations.intersection(allowed).intersection(outsideMask)))
     }
 
     /// The pointer of a carried drag is at `point` of `window`.

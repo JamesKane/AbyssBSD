@@ -1362,7 +1362,7 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   paths only on this Foundation; `NSTableColumn` isn't an
   `NSUserInterfaceItemIdentification`.
 - **Left out:** editing, row heights, row views, resizing and moving columns,
-  column selection, type select, dragging rows (S5.5).
+  column selection, type select, dragging rows (moved from S5.5 to S5.6).
 - **Unverified:** what the file headers list (selection by modifiers and
   arrows, default spacing, `indentationPerLevel`, order of sort and click),
   the blue selection with white text, a selection below the first row or of
@@ -1453,8 +1453,13 @@ what runs.
   modifier keys, periodic updates.
 - **Checks:** AppKit's logic off screen; through the real WindowServer, one
   application onto itself (and the drag after), a refusal, the picture, and
-  from one application to another. Not run: a source that stalls or dies part
-  way; a drop from or onto a GTK application.
+  from one application to another, several files among them. **Not run:** a
+  source that stalls or dies part way; a client not ours at either end
+  (`tc_start_drag`'s test client was planned and not used); a drop from or
+  onto a GTK application (to try with `geany` when the Finder drags).
+- **Proposed:** a click in the source's application ends a drag whose
+  destination hasn't answered yet, which cuts a slow one off. A window's
+  delegate must declare `NSDraggingDestination` to be asked.
 
 ### S6. Foreign menus
 

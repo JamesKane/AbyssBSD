@@ -21,6 +21,11 @@
 // it, and nothing is dragged from this app):
 //   drop <text> own|foreign   what was dropped, and whose
 //   drag ended <operation>    the source's end, the operation's raw value
+// With OTO_IT_DRAG_FILES=1 the box drags two files' URLs and lets another
+// application do anything with them, and a "fill" box takes files, saying
+//   files <path> <path>…      what was dropped
+// With OTO_IT_DRAG=late the first drag is begun as the button comes up, too
+// late for the system to carry it.
 //   moved                     the first `mouseMoved`, which no button held
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
@@ -38,6 +43,15 @@ import Foundation
 final class DragBox: NSView, NSDraggingSource {
     var text = "text"
     private var dragging = false
+    var files = false
+    /// Begin the first drag at the release.
+    var late = false
+    override func mouseUp(with event: NSEvent) {
+        if late {
+            late = false
+            begin(event)
+        }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(calibratedWhite: 0.3, alpha: 1).setFill()
@@ -45,8 +59,11 @@ final class DragBox: NSView, NSDraggingSource {
     }
     override func mouseDown(with event: NSEvent) { dragging = false }
     override func mouseDragged(with event: NSEvent) {
-        guard !dragging else { return }
+        guard !dragging, !late else { return }
         dragging = true
+        begin(event)
+    }
+    private func begin(_ event: NSEvent) {
         let item = NSDraggingItem(pasteboardWriter: text as NSString)
         let picture = NSImage(size: bounds.size)
         picture.lockFocus()
@@ -54,10 +71,13 @@ final class DragBox: NSView, NSDraggingSource {
         NSRect(origin: .zero, size: bounds.size).fill()
         picture.unlockFocus()
         item.setDraggingFrame(bounds, contents: picture)
-        beginDraggingSession(with: [item], event: event, source: self)
+        let urls = ["/tmp/one", "/tmp/two words"].map { NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: $0) as NSURL) }
+        beginDraggingSession(with: files ? urls : [item], event: event, source: self)
     }
     func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        files ? .every : .copy
+    }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         report("drag ended \(operation.rawValue)")
     }
@@ -72,6 +92,11 @@ final class DropBox: NSView {
     }
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { refuses ? [] : .copy }
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if sender.draggingPasteboard.availableType(from: [.fileURL]) != nil {
+            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+            report("files " + (urls ?? []).map(\.path).joined(separator: "|"))
+            return true
+        }
         report("drop \(sender.draggingPasteboard.string(forType: .string) ?? "?") "
                + (sender.draggingSource == nil ? "foreign" : "own"))
         return true
@@ -84,11 +109,13 @@ final class DropBox: NSView {
     view.window?.acceptsMouseMovedEvents = true
     let drop = DropBox(frame: mode == "fill" ? view.bounds : NSRect(x: 150, y: 10, width: 100, height: 50))
     drop.refuses = mode == "refuse"
-    drop.registerForDraggedTypes([.string])
+    drop.registerForDraggedTypes([.string, .fileURL])
     view.addSubview(drop)
     guard mode != "fill" else { return }
     let box = DragBox(frame: NSRect(x: 10, y: 10, width: 50, height: 50))
     box.text = environment["OTO_IT_DRAG_TEXT"] ?? "dragged"
+    box.files = environment["OTO_IT_DRAG_FILES"] == "1"
+    box.late = mode == "late"
     view.addSubview(box)
 }
 

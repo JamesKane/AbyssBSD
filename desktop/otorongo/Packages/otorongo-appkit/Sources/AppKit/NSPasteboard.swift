@@ -526,7 +526,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
 
     /// What another program gets for `type`: for a URL type, a list of every
     /// item's.
-    private func dataForOthers(_ type: PasteboardType) -> Data? {
+    func dataForOthers(_ type: PasteboardType) -> Data? {
         let items = locked { board.foreign == nil ? board.items : [] }
         guard type.isURL else { return items.first { $0.types.contains(type) }?.data(forType: type) }
         let uris = items.compactMap { $0.string(forType: type) }

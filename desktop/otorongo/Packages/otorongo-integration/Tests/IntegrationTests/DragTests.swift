@@ -10,13 +10,14 @@ import Testing
     private var from: (x: Int, y: Int) { (ox + 35, oy + 165) }
     private var to: (x: Int, y: Int) { (ox + 200, oy + 165) }
 
-    private func session(_ mode: String, text: String = "dragged") throws -> Session? {
+    private func session(_ mode: String, text: String = "dragged", files: Bool = false) throws -> Session? {
         if let why = Binaries.missing {
             print("IntegrationTests skipped: \(why)")
             return nil
         }
         let s = try Session(Binaries.windowServer!, Binaries.app!,
-                            appEnvironment: ["OTO_IT_DRAG": mode, "OTO_IT_DRAG_TEXT": text])
+                            appEnvironment: ["OTO_IT_DRAG": mode, "OTO_IT_DRAG_TEXT": text,
+                                             "OTO_IT_DRAG_FILES": files ? "1" : "0"])
         _ = try #require(s.shownFrame(), "the app never showed its window: \(s.appLines)")
         return s
     }
@@ -90,6 +91,35 @@ import Testing
         try drag(s, from: (x: from.x + 500, y: from.y), to: (x: 200, y: 180), pause: 0.02)
         let heard = other("drop ", 0.6)
         #expect(heard.contains("drop across foreign"), "the other said \(heard)")
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
+    }
+
+    @Test func everyFileCrossesAndTheSourceHearsOneOperation() throws {
+        guard let s = try session("1", files: true) else { return }
+        // The first out of the way: by its title bar, 500 to the right.
+        let title = (x: ox + 200, y: Session.windowOrigin.y + 11)
+        try s.pointer(["m \(title.x) \(title.y)", "p", "m \(title.x + 500) \(title.y)",
+                       "m \(title.x + 500) \(title.y)", "r"], pause: 0.015)
+        let other = try s.launchHeard(Binaries.app!, with: ["OTO_IT_DRAG": "fill", "OTO_IT_DRAG_FILES": "0"])
+        #expect(other("frame ", 0.8).contains { $0.hasPrefix("frame ") })
+        // It opens where a window of that name was last, on top of the first:
+        // back to the left with it.
+        try s.pointer(["m \(title.x + 500) \(title.y)", "p", "m \(title.x) \(title.y)", "m \(title.x) \(title.y)", "r"],
+                      pause: 0.015)
+        try drag(s, from: (x: from.x + 500, y: from.y), to: (x: 200, y: 180), pause: 0.02)
+        let heard = other("files ", 0.6)
+        #expect(heard.contains("files /tmp/one|/tmp/two words"), "the other said \(heard)")
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
+    }
+
+    /// A drag asked for with no button held isn't carried (Fable's drag
+    /// review, 1): its source hears so, and the next one works.
+    @Test func aDragTooLateToBeCarriedEndsAndTheNextWorks() throws {
+        guard let s = try session("late") else { return }
+        // Pressed, moved and released: the drag is asked for at the release.
+        try s.pointer(["m \(from.x) \(from.y)", "p", "m \(from.x + 12) \(from.y)", "r"])
+        #expect(s.said("drag ended 0"), "\(s.appLines)")
+        try drag(s, from: from, to: to)
         #expect(s.said("drag ended 1"), "\(s.appLines)")
     }
 }
