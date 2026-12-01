@@ -23,6 +23,15 @@ import Testing
     /// When each folder was last changed.
     var changed: [String: Int64] = [:]
     var opened: [String] = []
+    var ports: [PortApplication] = []
+    /// What the next refresh finds.
+    var newPorts: [PortApplication]?
+    func refreshPorts(then: @escaping @MainActor () -> Void) {
+        guard let found = newPorts, found != ports else { return }
+        ports = found
+        newPorts = nil
+        then()
+    }
 
     func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing {
         if unreadable.contains(path.description) { throw .system(13) }
@@ -170,6 +179,25 @@ private func folder(_ path: String) -> Place { .folder(FilePath(path)!) }
         #expect(names(b).isEmpty && b.status.text == "The folder couldn\u{2019}t be read.")
         b.go(.folder(system.places.trash))
         #expect(b.window.title == "Trash" && b.status.text == "0 items")
+    }
+
+    /// Ports stand among the applications under their names; their entries'
+    /// files show only among all files.
+    @Test func portsAreShownAsApplicationsAndNeverAsTheirFiles() {
+        let system = FakeSystem()
+        system.folders["/Applications/Games"] = ["chess.desktop"]
+        system.newPorts = [PortApplication(name: "Geany", path: FilePath("/usr/share/applications/geany.desktop")!),
+                           PortApplication(name: "editor", path: FilePath("/usr/share/applications/ed.desktop")!)]
+        let b = browser(folder("/Applications"), system)
+        // One a bundle is already called after isn't shown twice.
+        #expect(names(b) == ["Editor", "Games", "Geany", "Read Me.txt"])
+        #expect(entry(b, "Geany").item?.kind == .application)
+        b.open(entry(b, "Geany"))
+        #expect(system.opened == ["Geany"])
+        b.open(entry(b, "Games"))
+        #expect(names(b).isEmpty)
+        b.showsAllFiles = true
+        #expect(names(b) == ["chess.desktop"])
     }
 
     @Test func theScrollBarShowsOnlyWhileThereIsMore() {

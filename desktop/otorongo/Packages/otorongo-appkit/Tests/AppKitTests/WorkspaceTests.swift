@@ -23,6 +23,14 @@ private final class FakeSystem: @unchecked Sendable {
     var later: [@Sendable () -> Void] = []
     var holdsWork = false
     var launches: [LaunchWire.Target] = []
+    var launchedWith: [[String]] = []
+    /// What opens a file, by its extension; which processes take files; and
+    /// what the Finder was asked to show.
+    var handlers: [String: Int32] = [:]
+    var takesFiles: Set<Int32> = []
+    var delivered: [String] = []
+    var shownInFinder: [String]?
+    var finderRuns = true
     var nextProcess: Int32 = 900
     var gone: Set<Int32> = []
     var quits: [Int32] = [], reopens: [Int32] = [], kills: [Int32] = []
@@ -60,12 +68,24 @@ private final class FakeSystem: @unchecked Sendable {
                 guard case .path(let path) = target else { return nil }
                 return known.values.first { $0.path == path }
             },
-            launch: { [self] target in
+            launch: { [self] target, files in
                 launches.append(target)
+                launchedWith.append(files)
                 let then = duringLaunch
                 duringLaunch = nil
                 then?()
                 return [nextProcess]
+            },
+            handler: { [self] path in handlers[(path as NSString).pathExtension].flatMap { known[$0] } },
+            deliver: { [self] pid, files in
+                guard takesFiles.contains(pid) else { return false }
+                delivered += files.map { "\(pid) \($0)" }
+                return true
+            },
+            showInFinder: { [self] folders in
+                guard finderRuns else { return false }
+                shownInFinder = folders
+                return true
             },
             executable: { [self] pid in gone.contains(pid) ? nil : programs[pid] ?? "/bin/program\(pid)" },
             processExists: { [self] pid in !gone.contains(pid) },
@@ -448,6 +468,37 @@ private final class Heard: @unchecked Sendable {
         system.changed?([])
         #expect(heard.all.filter { $0.hasPrefix("launch") }.count == 1)
         #expect(heard.all.filter { $0.hasPrefix("terminate") }.count == 1, "\(heard.all)")
+    }
+
+    /// A folder goes to the Finder; a document to what opens its type, given
+    /// to it where it runs and takes files, else started with it.
+    @Test func foldersAndDocumentsGoWhereTheyBelong() throws {
+        let root = NSTemporaryDirectory() + "oto-open-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root + "/Folder", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for name in ["a.txt", "b.xyz"] { try Data().write(to: URL(fileURLWithPath: root + "/" + name)) }
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.handlers = ["txt": 100]
+        let (workspace, _) = make(system)
+        #expect(workspace.open(URL(fileURLWithPath: root + "/Folder")) && system.shownInFinder == [root + "/Folder"])
+        system.finderRuns = false
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/Folder")))
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/b.xyz")))
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/missing.txt")))
+        #expect(system.launches.isEmpty)
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/a.txt"))?.path
+                == "/Applications/edit.app")
+        // Not running: started with the file.
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.launches == [.path("/Applications/edit.app")] && system.launchedWith == [[root + "/a.txt"]])
+        // Running, with a service: handed over.
+        system.takesFiles = [900]
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.delivered == ["900 \(root)/a.txt"] && system.launches.count == 1)
+        // A port takes none that way: started again with it.
+        system.takesFiles = []
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")) && system.launches.count == 2)
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {

@@ -55,7 +55,9 @@ package struct Content {
         }
         do {
             let listing = try system.listing(path)
-            let items = order.sorted(places.shown(listing.items, of: path, all: all))
+            var there = places.shown(listing.items, of: path, all: all)
+            if path == places.applications { there += ports(beside: there, in: system) }
+            let items = order.sorted(there)
             let entries = items.map {
                 Entry(name: places.name(of: $0), icon: icon($0), target: .file($0))
             }
@@ -64,6 +66,16 @@ package struct Content {
             // The Trash is made when first something goes in it.
             let empty = path == places.trash && system.item(at: path) == nil
             return Content(failure: empty ? nil : "The folder couldn\u{2019}t be read.")
+        }
+    }
+
+    /// The ports as applications among `items`: those no bundle there is
+    /// already called after.
+    private static func ports(beside items: [FileItem], in system: any FinderSystem) -> [FileItem] {
+        let taken = Set(items.map { $0.displayName.lowercased() })
+        return system.ports.filter { !taken.contains($0.name.lowercased()) }.map {
+            FileItem(path: $0.path, kind: .application, modified: system.item(at: $0.path)?.modified ?? 0,
+                     title: $0.name)
         }
     }
 

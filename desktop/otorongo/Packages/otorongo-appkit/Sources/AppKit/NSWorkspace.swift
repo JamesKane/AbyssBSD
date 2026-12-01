@@ -5,8 +5,9 @@
 // applications. The WindowServer says what runs (otorongo-workspace-v1) and
 // `lsd` what each is.
 //
-// **Not as on a Mac** (PHASE4 §12, S5.5):
-// - `open(_:)` opens applications only; documents come with the Finder.
+// **Not as on a Mac** (PHASE4 §12, S5.5 and S5.6):
+// - `open(_:)` takes files alone, no other URLs, and tells a document's type
+//   by its name's extension.
 // - an application already running is told it was opened again and doesn't
 //   come forward by itself unless it does so on being told.
 // - `OpenConfiguration.activates` is not acted on: a new application's first
@@ -130,14 +131,35 @@ public final class NSWorkspace: NSObject {
         center.system.find(.identifier(bundleIdentifier)).map { URL(fileURLWithPath: $0.path) }
     }
 
-    /// Open an application: true once there is one at `url` to open, which
-    /// is then started. False for anything else (documents aren't opened
-    /// yet).
+    /// Open what is at `url`: an application is started or told it was
+    /// opened again, a folder is shown in the Finder, and a document goes to
+    /// the application that opens its type. True once there is something to
+    /// open it with, which is then asked. Only files: no other URLs.
     @discardableResult
     public func open(_ url: URL) -> Bool {
-        guard url.isFileURL, center.system.find(.path(url.path)) != nil else { return false }
-        openApplication(at: url, configuration: OpenConfiguration())
+        guard url.isFileURL else { return false }
+        let path = url.path
+        switch _fileKind(path) {
+        case nil:
+            return false
+        case .folder, .volume:
+            return center.system.showInFinder([path])
+        default:
+            break
+        }
+        if center.system.find(.path(path)) != nil {
+            openApplication(at: url, configuration: OpenConfiguration())
+            return true
+        }
+        guard _fileKind(path) != .application, let handler = center.system.handler(path) else { return false }
+        center.open(path: handler.path, files: [path], another: false) { _ in }
         return true
+    }
+
+    /// The application that opens what is at `url`.
+    public func urlForApplication(toOpen url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        return center.system.handler(url.path).map { URL(fileURLWithPath: $0.path) }
     }
 
     /// Open the application at `applicationURL`: one already running is told

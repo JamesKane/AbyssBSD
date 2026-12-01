@@ -30,6 +30,8 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool
+    /// Files (or URLs) the application is asked to open.
+    func application(_ application: NSApplication, open urls: [URL])
 }
 
 extension NSApplicationDelegate {
@@ -49,6 +51,7 @@ extension NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
     public func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
     public func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+    public func application(_ application: NSApplication, open urls: [URL]) {}
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -124,6 +127,22 @@ open class NSApplication: NSResponder {
         let address = _menuExport?.address ?? ""
         _backend._setApplicationMenuAddress(address)
         for w in windows { w._backend?.setMenuAddress(address) }
+    }
+
+    /// The app was asked to open files: it hears, and comes forward.
+    func _open(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        delegate?.application(self, open: urls)
+        activate()
+    }
+
+    /// The files a program in a bundle was started with: `lsd` hands them
+    /// over as arguments. Only whole paths to what is there, so that an
+    /// option is never taken for a file.
+    static func _launchFiles(_ arguments: [String], isBundle: Bool) -> [URL] {
+        guard isBundle else { return [] }
+        return arguments.dropFirst().filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
     }
 
     /// The app was opened again (a click on its Dock tile): it is shown if
@@ -277,9 +296,14 @@ open class NSApplication: NSResponder {
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
         _publishService()
-        // Launched with no document to open: an untitled one, if the
-        // delegate makes one. (Before "did finish launching": unverified.)
-        if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+        // Launched with files to open, it opens them; with none, an untitled
+        // one, if the delegate makes one. (Before "did finish launching":
+        // unverified.)
+        let files = Self._launchFiles(CommandLine.arguments,
+                                      isBundle: Bundle.main.bundlePath.hasSuffix(".app"))
+        if !files.isEmpty {
+            delegate?.application(self, open: files)
+        } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
             _ = delegate?.applicationOpenUntitledFile(self)
         }
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)

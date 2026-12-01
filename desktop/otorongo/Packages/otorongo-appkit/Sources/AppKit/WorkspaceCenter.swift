@@ -87,7 +87,14 @@ struct _WorkspaceSystem: Sendable {
     /// What each process is: nil when `lsd` couldn't be asked in `timeout`.
     var identify: @Sendable ([Int32], Double) -> [Int32: LaunchWire.Application]?
     var find: @Sendable (LaunchWire.Target) -> LaunchWire.Application?
-    var launch: @Sendable (LaunchWire.Target) throws -> [Int32]
+    var launch: @Sendable (LaunchWire.Target, [String]) throws -> [Int32]
+    /// The application that opens the file at a path.
+    var handler: @Sendable (String) -> LaunchWire.Application?
+    /// Hand files to a running application: false when it takes none that
+    /// way (it has no application service, as a port hasn't).
+    var deliver: @Sendable (Int32, [String]) -> Bool
+    /// Have the Finder show these folders: false when none runs.
+    var showInFinder: @Sendable ([String]) -> Bool
     var executable: @Sendable (Int32) -> String?
     var processExists: @Sendable (Int32) -> Bool
     /// Ask the process, running the program named, to quit.
@@ -123,7 +130,16 @@ struct _WorkspaceSystem: Sendable {
         inBackground: { body in Thread.detachNewThread { body() } },
         identify: { pids, timeout in try? LaunchWire.identify(pids: pids, timeout: timeout) },
         find: { target in try? LaunchWire.find(target) },
-        launch: { target in try LaunchWire.launch(target) },
+        launch: { target, files in try LaunchWire.launch(target, files: files) },
+        handler: { path in try? LaunchWire.handler(of: path) },
+        deliver: { pid, files in
+            guard let name = service(of: pid) else { return false }
+            return (try? MenuClient.beginOpen(name, files: files)) != nil
+        },
+        showInFinder: { folders in
+            guard let name = MenuClient.finderService() else { return false }
+            return (try? MenuClient.beginOpen(name, files: folders)) != nil
+        },
         executable: { pid in Platform.executable(of: pid) },
         processExists: { pid in Glibc.kill(pid, 0) == 0 || errno == EPERM },
         quit: { pid, program in
@@ -482,7 +498,8 @@ final class _WorkspaceCenter: @unchecked Sendable {
 
     /// `NSWorkspace.openApplication`: one running is reopened, else one is
     /// started. `done` is called on a thread of its own.
-    func open(path: String, another: Bool, done: @escaping Opening) {
+    /// `files` are for it to open.
+    func open(path: String, files: [String] = [], another: Bool, done: @escaping Opening) {
         start()
         // After the listing has started, which is on the application's thread.
         system.onHome { [self] in
@@ -490,18 +507,28 @@ final class _WorkspaceCenter: @unchecked Sendable {
                 guard !path.isEmpty, let wanted = system.find(.path(path)) else {
                     return done(.failure(_WorkspaceError("there is no application there")))
                 }
-                if another { return done(launch(path, wanted)) }
+                if another { return done(launch(path, wanted, files)) }
                 switch alreadyOpen(wanted, done) {
                 case .own(let application):
-                    system.reopenOwn()
+                    if files.isEmpty { system.reopenOwn() } else { _ = system.deliver(ownProcess, files) }
                     done(.success(application))
                 case .listed(let application, let process):
-                    system.reopen(process)
+                    if files.isEmpty {
+                        system.reopen(process)
+                    } else if !system.deliver(process, files) {
+                        // A port: started again with the files, which it
+                        // hands to the one running if it keeps to one.
+                        if case .failure(let error) = launch(path, wanted, files) { return done(.failure(error)) }
+                    }
                     done(.success(application))
-                case .starting(let application): done(.success(application))
+                case .starting(let application):
+                    if !files.isEmpty, !system.deliver(read { application.record.process }, files) {
+                        if case .failure(let error) = launch(path, wanted, files) { return done(.failure(error)) }
+                    }
+                    done(.success(application))
                 case .underWay: break      // `done` is called with the first's
                 case .no:
-                    let result = launch(path, wanted)
+                    let result = launch(path, wanted, files)
                     let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
                     done(result)
                     for other in waiting { other(result) }
@@ -543,10 +570,10 @@ final class _WorkspaceCenter: @unchecked Sendable {
         }
     }
 
-    private func launch(_ path: String, _ wanted: LaunchWire.Application)
+    private func launch(_ path: String, _ wanted: LaunchWire.Application, _ files: [String])
         -> Result<NSRunningApplication, _WorkspaceError> {
         let processes: [Int32]
-        do { processes = try system.launch(.path(path)) } catch {
+        do { processes = try system.launch(.path(path), files) } catch {
             return .failure(_WorkspaceError("\(error)"))
         }
         guard let process = processes.first else { return .failure(_WorkspaceError("nothing was started")) }

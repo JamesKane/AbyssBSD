@@ -114,6 +114,16 @@ private func middle(_ r: NSRect) -> NSPoint { NSPoint(x: r.midX, y: r.midY) }
         #expect(app.browsers.map(\.window.title) == ["kim"])
     }
 
+    @Test func askedToOpenItShowsAFolderOrTheFileInItsFolder() {
+        let shell = Shell()
+        let app = finder(FakeSystem(), shell)
+        app.application(.shared, open: [URL(fileURLWithPath: "/Applications")])
+        #expect(app.browsers.map(\.window.title) == ["Applications"] && shell.activations == 1)
+        app.application(.shared, open: [URL(fileURLWithPath: "/Applications/Games"),
+                                        URL(fileURLWithPath: "/nowhere"), URL(string: "https://x.org/")!])
+        #expect(app.browsers.count == 2)
+    }
+
     /// `empty`'s menu bar.
     @Test func itsMenusAreTheFinders() {
         let menu = finder().mainMenu()

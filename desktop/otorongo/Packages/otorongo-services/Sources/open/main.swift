@@ -5,9 +5,8 @@
 //     open Some.app [file…]
 //     open -a NAME [file…]
 //     open -b BUNDLE-IDENTIFIER [file…]
-//
-// Opening a file in whatever application handles its type isn't built: that
-// needs the types (S5).
+//     open FOLDER…         shown in the Finder
+//     open DOCUMENT…       in the application that opens its type
 
 import Foundation
 @_spi(Otorongo) import OtoIPC
@@ -17,7 +16,7 @@ func fail(_ line: String, status: Int32 = 1) -> Never {
     exit(status)
 }
 
-let usage = "usage: open Some.app [file…] | open -a name [file…] | open -b identifier [file…]"
+let usage = "usage: open Some.app [file…] | open -a name [file…] | open -b identifier [file…] | open file…"
 var arguments = Array(CommandLine.arguments.dropFirst())
 
 /// A path from here, made whole. A URL stays as it is.
@@ -37,8 +36,43 @@ case let first? where first.hasSuffix(".app") || first.hasSuffix(".app/"):
     if path.hasSuffix("/") { path.removeLast() }
     target = .path(path)
     arguments.removeFirst()
+case let first? where !first.hasPrefix("-"):
+    openThings(arguments.map(absolute))
 default:
     fail(usage, status: 2)
+}
+
+/// Folders and documents, each where it belongs; then done.
+func openThings(_ paths: [String]) -> Never {
+    var folders: [String] = [], failed = false
+    for path in paths {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else {
+            FileHandle.standardError.write(Data("open: \(path): there is nothing there\n".utf8))
+            failed = true
+            continue
+        }
+        if isFolder.boolValue {
+            folders.append(path)
+            continue
+        }
+        do {
+            let handler = try LaunchWire.handler(of: path)
+            _ = try LaunchWire.launch(.identifier(handler.identifier), files: [path])
+        } catch {
+            FileHandle.standardError.write(Data("open: \(path): \(error)\n".utf8))
+            failed = true
+        }
+    }
+    if !folders.isEmpty {
+        guard let finder = MenuClient.finderService() else { fail("no Finder runs to show a folder") }
+        do {
+            guard case .ok = try MenuClient.open(finder, files: folders) else { fail("the Finder refused") }
+        } catch {
+            fail("the Finder: \(error)")
+        }
+    }
+    exit(failed ? 1 : 0)
 }
 
 do {

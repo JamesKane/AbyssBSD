@@ -51,15 +51,19 @@ package struct FileItem: Equatable, Sendable {
     package var size: Int64?
     /// Seconds since 1970.
     package var modified: Int64
+    /// What it is called where its file's name isn't it: a port's
+    /// application, whose file is a desktop entry.
+    package var title: String?
 
     package init(path: FilePath, kind: FileKind, isAlias: Bool = false, isBroken: Bool = false,
-                 size: Int64? = nil, modified: Int64 = 0) {
+                 size: Int64? = nil, modified: Int64 = 0, title: String? = nil) {
         self.path = path; self.kind = kind; self.isAlias = isAlias; self.isBroken = isBroken
-        self.size = size; self.modified = modified
+        self.size = size; self.modified = modified; self.title = title
     }
 
     /// The name shown: an application's without ".app".
     package var displayName: String {
+        if let title { return title }
         var name = path.name
         if kind == .application, name.count > 4 { name.removeLast(4) }
         return String(decoding: name, as: UTF8.self)
@@ -67,6 +71,9 @@ package struct FileItem: Equatable, Sendable {
 
     /// Names that start with a dot aren't shown unless all files are.
     package var isDotFile: Bool { path.name.first == UInt8(ascii: ".") }
+    /// A desktop entry, which the Finder shows only among all files: what it
+    /// stands for is an application (FOREIGN-APPS).
+    package var isDesktopEntry: Bool { path.name.reversed().starts(with: ".desktop".utf8.reversed()) }
 
     /// The status of what is at `path`; nil when nothing is.
     package static func at(_ path: FilePath) -> FileItem? {

@@ -162,6 +162,13 @@ final class MenuExport: MenuProvider {
         }
     }
 
+    nonisolated func applicationOpen(_ files: [String]) -> CommandResult {
+        MainActor.assumeIsolated {
+            _onNextLoopTurn { [app] in app._open(files.map { URL(fileURLWithPath: $0) }) }
+            return .ok(nil)
+        }
+    }
+
     nonisolated func applicationReopen() -> CommandResult {
         MainActor.assumeIsolated {
             _onNextLoopTurn { [app] in app._reopen() }

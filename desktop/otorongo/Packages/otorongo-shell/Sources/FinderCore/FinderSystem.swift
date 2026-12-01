@@ -18,8 +18,24 @@ package struct Volume: Equatable, Sendable {
     }
 }
 
+/// A port's application: it has no bundle, and is shown among the
+/// applications all the same.
+package struct PortApplication: Equatable, Sendable {
+    package var name: String
+    /// Its desktop entry's, which opens it.
+    package var path: FilePath
+
+    package init(name: String, path: FilePath) {
+        self.name = name; self.path = path
+    }
+}
+
 @MainActor
 package protocol FinderSystem: AnyObject {
+    /// The ports, as last learnt.
+    var ports: [PortApplication] { get }
+    /// Learn them again; `then` is called when they have changed.
+    func refreshPorts(then: @escaping @MainActor () -> Void)
     var places: Places { get }
     var volumes: [Volume] { get }
     func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing
@@ -35,10 +51,37 @@ package protocol FinderSystem: AnyObject {
 @MainActor
 package final class LocalSystem: FinderSystem {
     package let places: Places
-    /// What opening does; the Finder gives it (`lsd`).
+    /// What opening does; the Finder gives it.
     package var opener: (FileItem) -> Void = { _ in }
+    /// What there is to open that has no bundle; the Finder gives it
+    /// (`lsd`'s list). Called off the main thread.
+    package var listPorts: @Sendable () -> [PortApplication]? = { nil }
+    package private(set) var ports: [PortApplication] = []
+    private var listing = false
 
     package init(places: Places) { self.places = places }
+
+    package func refreshPorts(then: @escaping @MainActor () -> Void) {
+        guard !listing else { return }
+        listing = true
+        // Off the main thread, which a slow answer mustn't stop; back to
+        // this thread's run loop.
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let then = then
+        let list = listPorts
+        Thread.detachNewThread { [weak self] in
+            let found = list()
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.listing = false
+                    guard let found, found != self.ports else { return }
+                    self.ports = found
+                    then()
+                }
+            }, forMode: .common)
+        }
+    }
 
     package var volumes: [Volume] {
         [Volume(name: places.diskName, icon: "icon.disk", path: places.root)]
