@@ -205,6 +205,10 @@ private func put(_ string: String, _ path: String) {
             #expect(throws: FileError.intoItself, "\(held)") { try t.put(FilePath(box.string + held)!) }
         }
         #expect(throws: FileError.intoItself) { try t.put(box.path) }
+        // By any way to them.
+        #expect(symlink(box.string, box.string + "/way") == 0)
+        #expect(throws: FileError.intoItself) { try t.put(FilePath(box.string + "/way/home")!) }
+        #expect(FileOperations.exists(t.files))
     }
 
     /// Emptying takes only what is in a trash, and never what a link in one

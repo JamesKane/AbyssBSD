@@ -173,9 +173,18 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     }
 
     private func show(_ alert: FinderAlert) {
+        // Closing it gives the keyboard to whichever window is next, and the
+        // file commands with it: with nothing selected anywhere, one given
+        // again does nothing until the person has chosen again.
+        deselectAll()
         alerts.append(alert)
         alert.show()
         shell?.activateFinder()
+    }
+
+    private func deselectAll() {
+        desktop?.deselect()
+        for browser in browsers { browser.deselect() }
     }
 
     /// Read everything shown again.

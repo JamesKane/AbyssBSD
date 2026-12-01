@@ -56,6 +56,8 @@ package final class DesktopView: NSView, NSDraggingSource {
 
     package var selectedEntries: [Entry] { selection.compactMap { $0 < entries.count ? entries[$0] : nil } }
 
+    package func deselect() { selection = [] }
+
     package func select(files: [FilePath]) {
         let wanted = Set(files)
         selection = IndexSet(entries.indices.filter { entries[$0].item.map { wanted.contains($0.path) } == true })

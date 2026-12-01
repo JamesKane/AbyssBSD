@@ -824,7 +824,7 @@ package final class Seat {
         guard focused !== t else {
             // The active window clicked while an on-demand layer (the menu
             // bar) had the keyboard: the keyboard comes back to it.
-            if let l = keyboardLayer, !l.wantsExclusiveKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
+            if keyboardLayer != nil, windowsTakeKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
             return
         }
         // A shell window remembers what was in front; between two of them
@@ -843,8 +843,7 @@ package final class Seat {
         }
         _ = wlr_xdg_toplevel_set_activated(t.xdg, true)
         compositor.refreshArt(t)
-        // An exclusive layer (a lock-like overlay) keeps the keyboard.
-        if !(keyboardLayer?.wantsExclusiveKeyboard ?? false) { keyboardLayer = nil; enterKeyboard(t.surface) }
+        if windowsTakeKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
         compositor.focusChanged()
         compositor.constraints?.refresh()
     }
@@ -871,7 +870,7 @@ package final class Seat {
     private weak var deskBeforeMenu: LayerSurface?
 
     private func remember(before l: LayerSurface) {
-        if l.layer == 0 {
+        if l.layer == 0 || keyboardLayer == nil {
             deskBeforeMenu = nil
         } else if let old = keyboardLayer, old.layer == 0 {
             deskBeforeMenu = old
@@ -885,11 +884,22 @@ package final class Seat {
         return l
     }
 
-    /// Give the keyboard back to `l`, which had it.
-    func keepKeyboard(on l: LayerSurface) {
-        guard !compositor.locked, l.mapped, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
-        keyboardLayer = l
-        enterKeyboard(l.surface)
+    /// The desktop that keeps the keyboard while a window is made active.
+    private weak var kept: LayerSurface?
+
+    /// Do `work`, which may make a window active, with the keyboard left on
+    /// `desktop` (nil for nothing to keep).
+    func keeping(_ desktop: LayerSurface?, while work: () -> Void) {
+        kept = desktop
+        work()
+        kept = nil
+    }
+
+    /// Whether a window made active is given the keyboard: not from an
+    /// exclusive layer (a lock-like overlay), nor from a desktop kept.
+    private var windowsTakeKeyboard: Bool {
+        guard let l = keyboardLayer else { return true }
+        return !l.wantsExclusiveKeyboard && l !== kept
     }
 
     package func giveKeyboard(to l: LayerSurface) {
@@ -915,6 +925,7 @@ package final class Seat {
         // The lock closes menus: the bar must not get the keyboard back
         // when it lifts.
         if compositor.locked {
+            deskBeforeMenu = nil
             if keyboardLayer === l, !l.wantsExclusiveKeyboard { keyboardLayer = nil }
             return
         }
@@ -939,6 +950,8 @@ package final class Seat {
 
     /// A layer surface went: the keyboard goes back to the active window.
     func layerGone(_ l: LayerSurface) {
+        // A bar gone with its menu open gives nothing back.
+        if keyboardLayer === l || deskBeforeMenu === l { deskBeforeMenu = nil }
         guard keyboardLayer === l else { return }
         keyboardLayer = nil
         if compositor.locked { return }

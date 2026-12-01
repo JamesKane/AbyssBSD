@@ -378,15 +378,19 @@ extension Compositor {
             guard let ctx, let shell else { return }
             Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
         }
-        hooks.activate_app = { ctx, asker, app in
+        hooks.activate_app = { ctx, app in
+            guard let ctx else { return }
+            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
+        }
+        hooks.activate_app_keeping_desktop = { ctx, asker, app in
             guard let ctx else { return }
             let compositor = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            // A client bringing an application forward while its own desktop,
-            // just pressed, has the keyboard keeps the keyboard there: the
-            // Finder, coming forward for a press on its desktop.
-            let desktop = compositor.seat?.desktopKeyboard(of: asker)
-            compositor.activate(app: app)
-            if let desktop { compositor.seat?.keepKeyboard(on: desktop) }
+            // The Finder, coming forward for a press on its desktop. The
+            // keyboard never passes through the window: it hears of it on
+            // another connection than the desktop does, in no certain order.
+            compositor.seat?.keeping(compositor.seat?.desktopKeyboard(of: asker)) {
+                compositor.activate(app: app)
+            }
         }
         hooks.hide_app = { ctx, app in
             guard let ctx else { return }

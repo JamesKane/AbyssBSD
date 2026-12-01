@@ -205,6 +205,7 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_WATCH 8
 #define OTORONGO_SHELL_V1_TAKE_SWITCHING 9
 #define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS 10
+#define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP 11
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -287,6 +288,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS_SINCE_VERSION 2
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP_SINCE_VERSION 3
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -453,6 +458,22 @@ otorongo_shell_v1_take_key_equivalents(struct otorongo_shell_v1 *otorongo_shell_
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * As activate_app, except that where a background layer surface of this
+ * client has the keyboard (a desktop, just pressed), it keeps it: the
+ * window that comes forward is not given the keyboard until pressed.
+ * For a desktop bringing its own application forward. Otherwise it is
+ * activate_app.
+ */
+static inline void
+otorongo_shell_v1_activate_app_keeping_desktop(struct otorongo_shell_v1 *otorongo_shell_v1, uint32_t app)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0, app);
 }
 
 #ifdef  __cplusplus

@@ -266,6 +266,11 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     // MARK: Opening
 
     /// Select the entries for these files, and show the first.
+    package func deselect() {
+        iconView.select([])
+        listView.outline.deselectAll(nil)
+    }
+
     package func select(files: [FilePath]) {
         let wanted = Set(files)
         switch viewMode {

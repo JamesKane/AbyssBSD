@@ -27,6 +27,7 @@ extension Wlroots {
             bar = try #require(tc_layer_create(shell, 2, 1 | 4 | 8, 0, 22, 22, 0, grey))
             (window, top) = try h.window(app)
             _ = h.keyboard
+            #expect(tc_shell_bind(shell, tc_global_name(shell, "otorongo_shell_v1")))
             let (h, app, window) = (h, app, window)
             #expect(h.spin { h.compositor.layers.count { $0.mapped } == 2 && tc_keyboard_focus_is(app, window) })
         }
@@ -60,12 +61,22 @@ extension Wlroots {
         #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
     }
 
-    @Test func itsOwnClientBringingAnApplicationForwardLeavesTheKeyboard() throws {
+    /// As the Finder asks when it opens a document from its desktop: the
+    /// application brought forward has the keys.
+    @Test func anOrdinaryActivationTakesTheKeyboardFromTheDesktop() throws {
         let d = try Desk()
-        #expect(tc_shell_bind(d.shell, tc_global_name(d.shell, "otorongo_shell_v1")))
         d.pressTheDesktop()
         tc_shell_activate_app(d.shell, d.top.app)
+        #expect(d.h.spin { tc_keyboard_focus_is(d.app, d.window) })
+    }
+
+    @Test func itsOwnClientBringingAnApplicationForwardLeavesTheKeyboard() throws {
+        let d = try Desk()
+        d.pressTheDesktop()
+        let enters = tc_keyboard_enters(d.app)
+        tc_shell_activate_keeping_desktop(d.shell, d.top.app)
         d.h.spin(frames: 4)
+        #expect(tc_keyboard_enters(d.app) == enters, "the keyboard passed through the window")
         #expect(tc_keyboard_focus_is(d.shell, d.desktop))
         #expect(d.h.seat.focused === d.top, "the window is the active one")
         // A press on the active window, and it has the keys.

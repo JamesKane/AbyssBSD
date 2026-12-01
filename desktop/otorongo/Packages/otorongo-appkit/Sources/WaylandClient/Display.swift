@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 2, "otorongo_shell_v1": 2, "otorongo_workspace_v1": 1,
+        "otorongo_application_v1": 2, "otorongo_shell_v1": 3, "otorongo_workspace_v1": 1,
     ]
 
     let display: OpaquePointer

@@ -292,8 +292,9 @@ package enum FileOperations {
             }
         }
         _ = fchmod(output, mode)
-        // On the disk before any original may be taken away; a failure to
-        // write may show only now.
+        // The file's contents on the disk before any original may be taken
+        // away (the folders aren't synced); a failure to write may show only
+        // now.
         guard fsync(output) == 0 else { throw failure(target) }
         closed = true
         guard close(output) == 0 else { throw failure(target) }

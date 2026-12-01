@@ -94,10 +94,8 @@ func takePrivilegedConnection() -> Int32? {
             wanted = true
             return
         }
-        // Asked from behind, the WindowServer leaves the keyboard with the
-        // desktop just pressed; in front already, there is nothing to ask,
-        // and asking late could take the keyboard from it.
-        if client.front?.app != own { client.activate(app: own) }
+        // The desktop just pressed keeps the keyboard.
+        if client.front?.app != own { client.activateKeepingDesktop(app: own) }
     }
 }
 

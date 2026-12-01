@@ -79,6 +79,9 @@ import Testing
         let junk = Array("w x y a\0w 1 2 ..\0nonsense\0w 9999999999999999999999 1 a\0w 999999999 7 a\0".utf8)
         #expect(FileManager.default.createFile(atPath: file.description, contents: Data(junk)))
         #expect(refusing.places(of: [a], in: d, on: .window) == [a: IconPlace(x: IconPlace.limit, y: 7)])
+        // And not written over: what isn't understood would be lost.
+        #expect(!refusing.put(a, at: IconPlace(x: 1, y: 1), on: .window))
+        #expect(FileManager.default.contents(atPath: file.description) == Data(junk))
     }
 
     @Test func iconsGoWhereTheyWerePutAndTheRestFillRound() {

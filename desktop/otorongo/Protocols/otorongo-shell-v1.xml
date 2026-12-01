@@ -42,7 +42,7 @@
     the WindowServer runs. 0 is no application.
   </description>
 
-  <interface name="otorongo_shell_v1" version="2">
+  <interface name="otorongo_shell_v1" version="3">
     <description summary="the shell's view of applications and windows">
       On bind the WindowServer sends `focused` with the application in front
       now (0 if none).
@@ -206,5 +206,16 @@
       <arg name="keysym" type="uint"/>
       <arg name="modifiers" type="uint"/>
     </event>
+
+    <request name="activate_app_keeping_desktop" since="3">
+      <description summary="bring an application forward, but not the keyboard">
+        As activate_app, except that where a background layer surface of this
+        client has the keyboard (a desktop, just pressed), it keeps it: the
+        window that comes forward is not given the keyboard until pressed.
+        For a desktop bringing its own application forward. Otherwise it is
+        activate_app.
+      </description>
+      <arg name="app" type="uint"/>
+    </request>
   </interface>
 </protocol>

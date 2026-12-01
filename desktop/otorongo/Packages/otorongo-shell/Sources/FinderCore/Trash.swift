@@ -90,15 +90,19 @@ package struct Trash: Sendable {
     @discardableResult
     package func put(_ path: FilePath, now: Date = Date()) throws(FileError) -> FilePath {
         guard path != .root, !isInTrash(path) else { throw .intoItself }
-        // What holds a trash can't go into it.
-        guard !home.isWithin(path), !user.isWithin(path) else { throw .intoItself }
         try prepare()
         var trash = home
         var recorded = path.bytes
         // Where it really is, whatever links led there: its volume's top is
         // found from that.
         let real = path.parent.flatMap(FileOperations.resolved)?.appending(path.name) ?? path
-        guard !isInTrash(real) else { throw .intoItself }
+        // What holds a trash can't go into it, nor what is in one go again:
+        // by the names given, and by where things really are, whatever links
+        // lead to either (a home reached through one).
+        let kept = [home, user].flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        guard !kept.contains(where: { $0.isWithin(path) || $0.isWithin(real) }) else { throw .intoItself }
+        let trashed = folders.flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        guard !trashed.contains(where: { real.isWithin($0) }) else { throw .intoItself }
         let listed = volumes()
         // Only a volume that will be listed again takes a trash: a folder
         // that merely has a device of its own would hide what went in it.

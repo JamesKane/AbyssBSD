@@ -128,10 +128,16 @@ package struct Metadata: Sendable {
 
     /// The folder's records; none when there is no file, or it isn't a plain
     /// one of a reasonable size.
-    private func records(in folder: FilePath) -> [Record] {
+    private func records(in folder: FilePath) -> [Record] { readRecords(folder)?.records ?? [] }
+
+    /// What of the folder's file could be read; `whole` when all of it was
+    /// understood, and it may be written again from the records.
+    private func readRecords(_ folder: FilePath) -> (records: [Record], whole: Bool)? {
         guard let path = folder.appending(Self.folderFile),
-              let bytes = Self.contents(of: path) else { return [] }
-        return bytes.split(separator: 0).prefix(Self.recordLimit).compactMap { Record($0) }
+              let bytes = Self.contents(of: path) else { return nil }
+        let parts = bytes.split(separator: 0)
+        let records = parts.prefix(Self.recordLimit).compactMap { Record($0) }
+        return (records, records.count == parts.count && (bytes.isEmpty || bytes.last == 0))
     }
 
     private static func contents(of path: FilePath) -> [UInt8]? {
@@ -161,14 +167,19 @@ package struct Metadata: Sendable {
         let there = path.withCString { lstat($0, &s) } == 0
         // Something else by that name isn't ours to replace.
         if there, s.st_mode & mode_t(S_IFMT) != mode_t(S_IFREG) { return false }
-        var records = records(in: folder)
+        // Nor one of that name that isn't wholly ours: writing it again would
+        // lose what wasn't understood.
+        let old = readRecords(folder)
+        if there, old?.whole != true { return false }
+        var records = old?.records ?? []
         let before = records.count
         records.removeAll { $0.name == name && $0.surface == surface }
         if adding == nil, records.count == before { return true }
         if let adding { records.append(adding) }
         if records.isEmpty { return path.withCString { unlink($0) } == 0 }
         let bytes = records.suffix(Self.recordLimit).flatMap(\.bytes)
-        guard let temporary = folder.appending("\(Self.folderFile).\(getpid())") else { return false }
+        let unique = "\(getpid()).\(UInt32.random(in: .min ... .max))"
+        guard let temporary = folder.appending("\(Self.folderFile).\(unique)") else { return false }
         let descriptor = temporary.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644) }
         guard descriptor >= 0 else { return false }
         var written = 0
@@ -177,8 +188,10 @@ package struct Metadata: Sendable {
             if n <= 0 { break }
             written += n
         }
+        // On the disk before it takes the old one's place.
+        let kept = fsync(descriptor) == 0
         close(descriptor)
-        let done = written == bytes.count && temporary.withCString { from in
+        let done = kept && written == bytes.count && temporary.withCString { from in
             path.withCString { rename(from, $0) == 0 }
         }
         if !done { _ = temporary.withCString { unlink($0) } }

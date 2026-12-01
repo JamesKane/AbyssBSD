@@ -193,6 +193,25 @@ import Testing
         #expect(home.finder.selectedFiles == [home.at("Desktop/note")])
     }
 
+    /// Closing an alert hands the keyboard, and the commands, to whatever is
+    /// next: nothing is left selected for a command given again to take.
+    @Test func anAlertLeavesNothingSelected() throws {
+        let home = Home()
+        home.box.file("home/Desktop/note")
+        home.finder.reloadAll()
+        let browser = home.work(["b.txt"])
+        home.finder.desktopPressed()
+        home.desktop.select(files: [home.at("Desktop/note")])
+        home.finder.rename(home.at("Desktop/note"), to: "a/b")
+        let alert = try #require(home.finder.alerts.first)
+        #expect(home.desktop.selectedEntries.isEmpty && browser.selectedEntries.isEmpty)
+        alert.accept(nil)
+        let arrived = try #require(browser.window._onKeyboardArrived)
+        arrived()
+        home.finder.trashSelection()
+        #expect(home.has("work/b.txt") && home.has("Desktop/note"))
+    }
+
     /// What is shown being read again chooses nothing: the commands still act
     /// on the desktop.
     @Test func aReloadLeavesTheDesktopActedOn() {

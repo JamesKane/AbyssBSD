@@ -232,9 +232,12 @@ static void shell_list(struct wl_client *client, struct wl_resource *resource) {
         struct tw_privileged *p = shell_of(resource);                                        \
         if (p && p->hooks.name) p->hooks.name(p->hooks.ctx, app);                            \
     }
-static void shell_activate_app(struct wl_client *client, struct wl_resource *resource, uint32_t app) {
+SHELL_APP_REQUEST(activate_app)
+static void shell_activate_app_keeping_desktop(struct wl_client *client, struct wl_resource *resource,
+                                               uint32_t app) {
     struct tw_privileged *p = shell_of(resource);
-    if (p && p->hooks.activate_app) p->hooks.activate_app(p->hooks.ctx, client, app);
+    if (p && p->hooks.activate_app_keeping_desktop)
+        p->hooks.activate_app_keeping_desktop(p->hooks.ctx, client, app);
 }
 SHELL_APP_REQUEST(hide_app)
 SHELL_APP_REQUEST(hide_others)
@@ -273,6 +276,7 @@ static const struct otorongo_shell_v1_interface shell_impl = {
     .watch = shell_watch,
     .take_switching = shell_take_switching,
     .take_key_equivalents = shell_take_key_equivalents,
+    .activate_app_keeping_desktop = shell_activate_app_keeping_desktop,
 };
 
 static void shell_resource_destroyed(struct wl_resource *resource) {
@@ -408,7 +412,7 @@ struct tw_privileged *tw_privileged_create(struct wl_display *display, const str
     p->fd = -1;
     wl_list_init(&p->shells);
     wl_list_init(&p->clients);
-    p->shell_global = wl_global_create(display, &otorongo_shell_v1_interface, 2, p, shell_bind);
+    p->shell_global = wl_global_create(display, &otorongo_shell_v1_interface, 3, p, shell_bind);
     if (!p->shell_global) { free(p); return NULL; }
     wl_display_set_global_filter(display, global_filter, p);
     return p;
