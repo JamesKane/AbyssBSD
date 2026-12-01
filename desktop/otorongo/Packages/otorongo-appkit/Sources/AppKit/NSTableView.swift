@@ -343,6 +343,7 @@ open class NSTableView: NSControl, NSDraggingSource {
     /// Ask for the rows again and draw what shows. The rows selected stay
     /// selected by number, those still there.
     open func reloadData() {
+        _forgetDrop()
         _dropViews()
         _reloadRows()
         _rowCount = _countRows()
@@ -354,6 +355,7 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     /// The number of rows changed at the end; the rest stand.
     open func noteNumberOfRowsChanged() {
+        _forgetDrop()
         _reloadRows()
         _rowCount = _countRows()
         let before = _selection
@@ -410,6 +412,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         dataSource?.tableView(self, acceptDrop: info, row: drop.row, dropOperation: drop.operation) ?? false
     }
     func _forgetDropTarget() {}
+    func _noteDragged(_ rows: IndexSet) {}
     func _shouldSelect(_ row: Int) -> Bool { delegate?.tableView(self, shouldSelectRow: row) ?? true }
     func _selectionShouldChange() -> Bool { delegate?.selectionShouldChange(in: self) ?? true }
     func _postSelectionDidChange() {
@@ -427,7 +430,47 @@ open class NSTableView: NSControl, NSDraggingSource {
         delegate?.tableView(self, didClick: column)
     }
 
-    // MARK: Drops (see NSTableDragging.swift)
+    // MARK: Dragging rows (see NSTableDragging.swift)
+
+    /// What may be done with rows dragged within the application, and out of
+    /// it.
+    open func setDraggingSourceOperationMask(_ mask: NSDragOperation, forLocal isLocal: Bool) {
+        if isLocal { _sourceMaskHere = mask } else { _sourceMaskElsewhere = mask }
+    }
+
+    open func draggingSession(_ session: NSDraggingSession,
+                              sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? _sourceMaskHere : _sourceMaskElsewhere
+    }
+
+    open func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        _dragWillBegin(session, at: screenPoint, rows: _draggedRows)
+    }
+
+    open func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {}
+
+    open func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                              operation: NSDragOperation) {
+        _draggedRows = IndexSet()
+        _dragEnded(session, at: screenPoint, operation: operation)
+    }
+
+    open func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { false }
+
+    /// Say where the drop proposed should go instead.
+    open func setDropRow(_ row: Int, dropOperation: NSTableView.DropOperation) {
+        _retarget = _TableDrop(row: row, operation: dropOperation)
+    }
+
+    // MARK: Drops
+
+    /// Whatever drop was aimed is aimed no longer.
+    func _forgetDrop() {
+        _drop = nil
+        _forgetDropTarget()
+    }
+
+    open override func draggingEnded(_ sender: any NSDraggingInfo) { _forgetDrop() }
 
     func _dragOver(_ sender: any NSDraggingInfo) -> NSDragOperation {
         _retarget = nil
@@ -775,6 +818,11 @@ open class NSTableView: NSControl, NSDraggingSource {
                 return
             }
             self.press?.isSelecting = true
+            // With nothing to drag the press is what it would have been.
+            if press.waits {
+                self.press?.waits = false
+                if press.row < numberOfRows { click(row: press.row, flags: []) }
+            }
         }
         _ = autoscroll(with: event)
         guard numberOfRows > 0, pitch > 0 else { return }
@@ -786,7 +834,8 @@ open class NSTableView: NSControl, NSDraggingSource {
     open override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
-        if press.waits, !press.isSelecting { click(row: press.row, flags: []) }
+        // A reload since the press may have left no such row.
+        if press.waits, !press.isSelecting, press.row < numberOfRows { click(row: press.row, flags: []) }
         // A reload since the press may have left no such row or column.
         send(press.clicks == 2 && doubleAction != nil ? doubleAction : action,
              row: press.row < numberOfRows ? press.row : -1,

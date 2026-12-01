@@ -6,7 +6,9 @@
 //
 // Not here: menus on segments, tool tips, styles, keyboard use and the
 // momentary accelerator's force (it tracks as momentary). An index outside
-// the segments is ignored (Apple's raises).
+// the segments is ignored (Apple's raises). A momentary one sends its action
+// once, at the release (Apple's sends at the press too, and at the release
+// with -1).
 //
 // **Unverified:** the width a segment takes of itself (its label's or
 // picture's, and 12), how a pressed segment looks (as a chosen one), and a
@@ -72,7 +74,7 @@ open class NSSegmentedControl: NSControl {
             let count = max(0, newValue)
             if count < segments.count { segments.removeLast(segments.count - count) }
             while segments.count < count { segments.append(Segment()) }
-            if latest >= count { latest = -1 }
+            if latest >= count { latest = segments.lastIndex(where: \.isSelected) ?? -1 }
             needsDisplay = true
         }
     }
@@ -106,7 +108,9 @@ open class NSSegmentedControl: NSControl {
     open func label(forSegment segment: Int) -> String? { read(segment, nil) { $0.label } }
     open func setImage(_ image: NSImage?, forSegment segment: Int) { change(segment) { $0.image = image } }
     open func image(forSegment segment: Int) -> NSImage? { read(segment, nil) { $0.image } }
-    open func setWidth(_ width: CGFloat, forSegment segment: Int) { change(segment) { $0.width = max(0, width) } }
+    open func setWidth(_ width: CGFloat, forSegment segment: Int) {
+        change(segment) { $0.width = width.isFinite ? max(0, width) : 0 }
+    }
     open func width(forSegment segment: Int) -> CGFloat { read(segment, 0) { $0.width } }
     open func setEnabled(_ enabled: Bool, forSegment segment: Int) { change(segment) { $0.isEnabled = enabled } }
     open func isEnabled(forSegment segment: Int) -> Bool { read(segment, false) { $0.isEnabled } }
@@ -145,7 +149,7 @@ open class NSSegmentedControl: NSControl {
 
     @discardableResult
     open func selectSegment(withTag tag: Int) -> Bool {
-        guard let i = segments.firstIndex(where: { $0.tag == tag }) else { return false }
+        guard !isMomentary, let i = segments.firstIndex(where: { $0.tag == tag }) else { return false }
         setSelected(true, forSegment: i)
         return true
     }
@@ -246,7 +250,6 @@ open class NSSegmentedControl: NSControl {
         case .selectAny: setSelected(!segments[i].isSelected, forSegment: i)
         default: latest = i
         }
-        if trackingMode == .selectAny { latest = i }
         sendAction(action, to: target)
         if isMomentary { latest = -1 }
     }

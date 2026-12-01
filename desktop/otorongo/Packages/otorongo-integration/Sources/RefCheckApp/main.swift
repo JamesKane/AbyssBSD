@@ -146,16 +146,16 @@ final class PartView: NSView {
         s.window.toolbar = toolbar
         return s
     case "scroll-v":
-        // 314 of 602 shows, 13 down: a thumb of 147 six points along 282.
+        // Unscrolled: 314 of 591 shows, a thumb of 147 six points along 282.
         let s = Scene("Scroll", frame: [0, 0, 643, 451], style: [.titled])
-        scroller(s, [514, 99, 115, 314], size: NSSize(width: 100, height: 602),
-                 origin: NSPoint(x: 0, y: 13), vertical: true)
+        scroller(s, [514, 99, 115, 314], size: NSSize(width: 100, height: 591),
+                 origin: .zero, vertical: true)
         return s
     case "scroll-h":
-        // 381 of 985 shows, at the end: a thumb of 135 at the end of 349.
+        // 381 of 968 shows, at the end: a thumb of 135 at the end of 349.
         let s = Scene("Scroll", frame: [14, 0, 450, 373], style: [.titled])
-        scroller(s, [41, 178, 381, 100], size: NSSize(width: 985, height: 85),
-                 origin: NSPoint(x: 604, y: 0), vertical: false)
+        scroller(s, [41, 178, 381, 100], size: NSSize(width: 968, height: 85),
+                 origin: NSPoint(x: 587, y: 0), vertical: false)
         return s
     case "aboutgui":
         let s = Scene("About This Mac", frame: [14, 0, 287, 337], style: [.titled, .closable], panel: true)

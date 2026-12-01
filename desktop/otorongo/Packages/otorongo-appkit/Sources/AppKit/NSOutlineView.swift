@@ -294,17 +294,25 @@ open class NSOutlineView: NSTableView {
         item(atRow: row).flatMap { outlineDataSource?.outlineView(self, pasteboardWriterForItem: $0) }
     }
 
+    /// The items being dragged: those of the rows when the drag began,
+    /// however the rows have moved by the time it is told.
+    private var draggedItems: [Any] = []
+
+    override func _noteDragged(_ rows: IndexSet) {
+        draggedItems = rows.compactMap { item(atRow: $0) }
+    }
+
     override func _dragWillBegin(_ session: NSDraggingSession, at point: NSPoint, rows: IndexSet) {
-        outlineDataSource?.outlineView(self, draggingSession: session, willBeginAt: point,
-                                       forItems: rows.compactMap { item(atRow: $0) })
+        outlineDataSource?.outlineView(self, draggingSession: session, willBeginAt: point, forItems: draggedItems)
     }
 
     override func _dragEnded(_ session: NSDraggingSession, at point: NSPoint, operation: NSDragOperation) {
+        draggedItems = []
         outlineDataSource?.outlineView(self, draggingSession: session, endedAt: point, operation: operation)
     }
 
     /// Say which item and child the drop proposed should go to instead.
-    public func setDropItem(_ item: Any?, dropChildIndex index: Int) {
+    open func setDropItem(_ item: Any?, dropChildIndex index: Int) {
         retargeted = (item, index)
     }
 
@@ -355,11 +363,15 @@ open class NSOutlineView: NSTableView {
                                               childIndex: proposed.index) ?? false
     }
 
-    override func _forgetDropTarget() { proposed = nil }
+    override func _forgetDropTarget() {
+        proposed = nil
+        retargeted = nil
+    }
 
     /// Make the rows again after the tree changed, keeping selected the
     /// items that still have rows; `change` changes it.
     private func rearrange(_ change: () -> Void) {
+        _forgetDrop()
         func nodeAt(_ row: Int) -> Node? { row >= 0 && row < shown.count ? shown[row] : nil }
         let chosen = selectedRowIndexes.compactMap { nodeAt($0) }
         let lead = nodeAt(selectedRow), anchor = nodeAt(_selectionAnchor)

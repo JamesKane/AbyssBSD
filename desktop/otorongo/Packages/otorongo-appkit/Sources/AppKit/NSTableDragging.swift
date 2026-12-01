@@ -40,15 +40,6 @@ struct _TablePress {
 }
 
 extension NSTableView {
-    public func setDraggingSourceOperationMask(_ mask: NSDragOperation, forLocal isLocal: Bool) {
-        if isLocal { _sourceMaskHere = mask } else { _sourceMaskElsewhere = mask }
-    }
-
-    /// Say where the drop proposed should go instead.
-    public func setDropRow(_ row: Int, dropOperation: NSTableView.DropOperation) {
-        _retarget = _TableDrop(row: row, operation: dropOperation)
-    }
-
     // MARK: The source
 
     /// Drag the rows pressed on; false if none of them may be.
@@ -67,6 +58,7 @@ extension NSTableView {
         }
         guard !items.isEmpty else { return false }
         _draggedRows = rows
+        _noteDragged(rows)
         beginDraggingSession(with: items, event: event, source: self)
         return true
     }
@@ -79,21 +71,6 @@ extension NSTableView {
             }
         }
         return nil
-    }
-
-    public func draggingSession(_ session: NSDraggingSession,
-                                sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .withinApplication ? _sourceMaskHere : _sourceMaskElsewhere
-    }
-
-    public func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-        _dragWillBegin(session, at: screenPoint, rows: _draggedRows)
-    }
-
-    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
-                                operation: NSDragOperation) {
-        _draggedRows = IndexSet()
-        _dragEnded(session, at: screenPoint, operation: operation)
     }
 
     // MARK: The destination

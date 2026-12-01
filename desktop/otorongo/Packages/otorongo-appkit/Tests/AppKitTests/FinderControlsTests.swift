@@ -182,6 +182,23 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(receiver.sent == ["search abc"])
     }
 
+    /// The pause is a real one, and leaving the field doesn't lose the
+    /// search.
+    @Test func nothingIsSentBeforeThePauseAndLeavingSendsWhatWaited() {
+        let receiver = Receiver()
+        let (w, field) = field(receiver)
+        type("ab", in: w)
+        for _ in 0..<5 { _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001)) }
+        #expect(receiver.sent.isEmpty)
+        _ = w.makeFirstResponder(nil)
+        #expect(receiver.sent == ["search ab"])
+        _ = w.makeFirstResponder(field)
+        type("c", in: w)
+        _ = field.abortEditing()
+        field._sendWaiting()
+        #expect(receiver.sent == ["search ab"])
+    }
+
     @Test func theWholeStringIsSentOnReturnAlone() {
         let receiver = Receiver()
         let (w, field) = field(receiver)
@@ -370,6 +387,49 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         send(.leftMouseDown, at(from, 45), in: w)
         send(.leftMouseUp, at(from, 45), in: w)
         #expect(from.selectedRowIndexes == IndexSet(integer: 2))
+    }
+
+    @Test func aPressOnOneOfSeveralWithNothingToDragIsAPressThere() {
+        let (w, left, from, _, _) = two()
+        left.writes = false
+        from.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+        send(.leftMouseDown, at(from, 45), in: w)
+        send(.leftMouseDragged, at(from, 50), in: w)
+        send(.leftMouseUp, at(from, 50), in: w)
+        #expect(from.selectedRowIndexes == IndexSet(integer: 2))
+    }
+
+    /// A reload during a press, or under a drag, leaves nothing aimed at
+    /// rows that have gone.
+    @Test func aReloadDuringAPressOrADragForgetsTheOldRows() {
+        let (w, left, from, right, to) = two()
+        from.selectRowIndexes(IndexSet([1, 2]), byExtendingSelection: false)
+        send(.leftMouseDown, at(from, 45), in: w)
+        left.rows = ["a"]
+        from.reloadData()
+        send(.leftMouseUp, at(from, 45), in: w)
+        #expect(from.selectedRowIndexes.allSatisfy { $0 < 1 } && from.selectedRow < 1)
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 30), in: w)
+        send(.leftMouseDragged, at(to, 40), in: w)
+        #expect(to._drop != nil)
+        right.rows = []
+        to.reloadData()
+        #expect(to._drop == nil)
+        // The release asks again, of the table as it now is.
+        send(.leftMouseUp, at(to, 40), in: w)
+        #expect(right.log.last == "accept 0 above a", "\(right.log)")
+    }
+
+    @Test func aSubclassSaysWhatItsDragsMayDo() {
+        final class Gives: NSTableView {
+            override func draggingSession(_ session: NSDraggingSession,
+                                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .link }
+        }
+        let table: any NSDraggingSource = Gives(frame: .zero)
+        let session = _Drag.begin(items: [], source: table, at: .zero, from: nil)
+        #expect(table.draggingSession(session, sourceOperationMaskFor: .outsideApplication) == .link)
+        _Drag.current?.end([])
     }
 
     @Test func rowsWithNothingToWriteAreSelectedByDraggingAsBefore() {

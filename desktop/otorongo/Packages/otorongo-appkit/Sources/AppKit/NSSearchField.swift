@@ -67,7 +67,9 @@ open class NSSearchField: NSTextField {
             send()
             return
         }
-        let timer = Timer(timeInterval: Self.pause, repeats: false) { [weak self] _ in
+        // `Timer(fire:interval:repeats:)`: on these toolchains the shorter
+        // spelling fires at once.
+        let timer = Timer(fire: Date(timeIntervalSinceNow: Self.pause), interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?._sendWaiting() }
         }
         RunLoop.current.add(timer, forMode: .common)
@@ -84,9 +86,19 @@ open class NSSearchField: NSTextField {
 
     private func send() { sendAction(action, to: target) }
 
+    /// Leaving the field sends what was waiting to be sent: what was typed
+    /// is searched for. (Return sends of itself.)
     override func endEditing(movement: NSTextMovement) {
+        let due = waiting != nil && movement != .return
         waiting?.invalidate()
         waiting = nil
         super.endEditing(movement: movement)
+        if due { send() }
+    }
+
+    open override func abortEditing() -> Bool {
+        waiting?.invalidate()
+        waiting = nil
+        return super.abortEditing()
     }
 }
