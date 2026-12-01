@@ -23,8 +23,19 @@ package struct LaunchService: Sendable {
         let request: LaunchWire.Request
         do { request = try LaunchWire.decodeRequest(message) } catch { return LaunchWire.refusal("\(error)") }
         switch request {
+        case .identifyAll(let pids):
+            // The folders are read again once at most, however many are new.
+            var mayScan = true
+            do throws(IPCError) {
+                return try LaunchWire.identified(pids) { pid in
+                    application(runningAs: pid, scanning: &mayScan).map(Self.description)
+                }
+            } catch {
+                return LaunchWire.refusal("\(error)")
+            }
         case .identify(let pid):
-            guard let app = application(runningAs: pid) else { return LaunchWire.refusal("no application is known by it") }
+            var mayScan = true
+            guard let app = application(runningAs: pid, scanning: &mayScan) else { return LaunchWire.refusal("no application is known by it") }
             return LaunchWire.found(Self.description(app))
         case .find(let target):
             guard let app = application(target) else { return LaunchWire.refusal("there is no such application") }
@@ -49,13 +60,15 @@ package struct LaunchService: Sendable {
     /// Which application process `pid` is: by its executable, else by what
     /// was started as it. (A process's number is used again once it has
     /// gone, so the executable comes first.)
-    private mutating func application(runningAs pid: Int32) -> Application? {
+    private mutating func application(runningAs pid: Int32, scanning mayScan: inout Bool) -> Application? {
         guard pid > 0, let executable = Platform.executable(of: pid) else {
             started[pid] = nil
             return nil
         }
         if let app = index.application(executable: executable) { return app }
         if let app = started[pid] { return app }
+        guard mayScan else { return nil }
+        mayScan = false
         index.scan()
         return index.application(executable: executable)
     }

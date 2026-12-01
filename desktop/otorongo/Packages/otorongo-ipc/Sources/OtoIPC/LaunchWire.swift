@@ -8,6 +8,13 @@
 // identifier, its name or its bundle's path, with files (absolute paths or
 // URLs) for it; "find" only says which application that is. A reply is
 // {ok: true, …} or {ok: false, error}.
+//
+// "identify" says which application a running process is, and
+// "identify-all" which each of several are (`NSWorkspace`'s list): one
+// request, since `lsd` answers one client at a time. Its reply holds
+// "app<n>", a packed "found" reply, for each process n it knows, up to
+// "answered": it stops early rather than outgrow a record, and is asked for
+// the rest.
 
 @_spi(Otorongo) import OtoPlatform
 
@@ -21,6 +28,10 @@ public enum LaunchWire {
     /// How many files one request names, and how long each may be.
     public static let maxFiles = 256
     public static let maxTextBytes = 4096
+    /// How many processes one "identify-all" asks about.
+    public static let maxProcesses = 32
+    /// A reply's applications may take this much, leaving room in a record.
+    static let maxIdentifiedBytes = 48 * 1024
 
     /// Which application a request is about.
     public enum Target: Equatable, Sendable {
@@ -42,6 +53,7 @@ public enum LaunchWire {
         case find(Target)
         /// Which application a running process is.
         case identify(pid: Int32)
+        case identifyAll([Int32])
     }
 
     /// What `lsd` knows of an application.
@@ -66,6 +78,10 @@ public enum LaunchWire {
         case .identify(let pid):
             m.set("method", "identify")
             m.set("pid", UInt64(max(pid, 0)))
+        case .identifyAll(let pids):
+            m.set("method", "identify-all")
+            guard !pids.isEmpty, pids.count <= maxProcesses else { throw .tooLarge(pids.count) }
+            for (n, pid) in pids.enumerated() { m.set("pid\(n)", UInt64(max(pid, 0))) }
         case .find(let target):
             m.set("method", "find")
             try set(target, in: &m)
@@ -81,9 +97,19 @@ public enum LaunchWire {
     }
 
     public static func decodeRequest(_ m: Msg) throws(IPCError) -> Request {
-        if m.string("method") == "identify" {
-            guard let pid = m.uint64("pid"), pid > 0, pid <= Int32.max else { throw .malformed("not a process") }
-            return .identify(pid: Int32(pid))
+        func process(_ field: String) throws(IPCError) -> Int32 {
+            guard let pid = m.uint64(field), pid > 0, pid <= Int32.max else { throw .malformed("not a process") }
+            return Int32(pid)
+        }
+        if m.string("method") == "identify" { return .identify(pid: try process("pid")) }
+        if m.string("method") == "identify-all" {
+            var pids: [Int32] = []
+            while m.has("pid\(pids.count)") {
+                guard pids.count < maxProcesses else { throw .tooLarge(pids.count + 1) }
+                pids.append(try process("pid\(pids.count)"))
+            }
+            guard !pids.isEmpty else { throw .malformed("a request about no process") }
+            return .identifyAll(pids)
         }
         let targets: [Target] = [m.string("identifier").map(Target.identifier), m.string("name").map(Target.name),
                                  m.string("path").map(Target.path)].compactMap { $0 }
@@ -143,6 +169,25 @@ public enum LaunchWire {
         return m
     }
 
+    /// The reply to "identify-all": `known` says what each process is, asked
+    /// in order until the reply is full.
+    public static func identified(_ pids: [Int32], by known: (Int32) -> Application?) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        var used = 0, answered = 0
+        for (n, pid) in pids.enumerated() {
+            if let application = known(pid) {
+                let packed = try found(application).pack()
+                if used > 0, used + packed.count > maxIdentifiedBytes { break }
+                used += packed.count
+                m.set("app\(n)", bytes: packed)
+            }
+            answered = n + 1
+        }
+        m.set("answered", UInt64(answered))
+        return m
+    }
+
     // MARK: - Calling
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -181,6 +226,38 @@ public enum LaunchWire {
         try application(try call(.identify(pid: pid)))
     }
 
+    /// What each of `pids` is, leaving out those `lsd` knows no application
+    /// for. The whole of it takes `timeout` seconds at most; a caller that
+    /// waits for it on its main thread says how few.
+    public static func identify(pids: [Int32], timeout: Double = timeout) throws(Failure) -> [Int32: Application] {
+        var known: [Int32: Application] = [:]
+        var rest = pids.filter { $0 > 0 }[...]
+        let deadline = monotonic() + timeout
+        while !rest.isEmpty {
+            let left = deadline - monotonic()
+            guard left > 0 else { throw .unreachable(.system(SystemError("identify", errno: ETIMEDOUT))) }
+            let asked = Array(rest.prefix(maxProcesses))
+            let reply = try call(.identifyAll(asked), timeout: left)
+            guard let answered = reply.uint64("answered"), answered > 0, answered <= asked.count else {
+                throw .unreachable(.malformed("lsd's reply answers nothing"))
+            }
+            for n in 0..<Int(answered) {
+                guard let bytes = reply.bytes("app\(n)") else { continue }
+                let one: Msg
+                do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
+                known[asked[n]] = try application(one)
+            }
+            rest = rest.dropFirst(Int(answered))
+        }
+        return known
+    }
+
+    private static func monotonic() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+
     private static func application(_ reply: Msg) throws(Failure) -> Application {
         guard let identifier = reply.string("identifier"), let name = reply.string("name"),
               let path = reply.string("path") else {
@@ -190,7 +267,7 @@ public enum LaunchWire {
                            isAccessory: reply.bool("accessory") ?? false)
     }
 
-    private static func call(_ request: Request) throws(Failure) -> Msg {
+    private static func call(_ request: Request, timeout: Double = timeout) throws(Failure) -> Msg {
         var reply: Msg
         do throws(IPCError) {
             let message = try encode(request)

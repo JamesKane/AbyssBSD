@@ -142,6 +142,9 @@ import Testing
         let pid = Int32(try #require(reply.uint64("pid0")))
         defer { kill(pid, SIGKILL) }
         #expect(service.reply(to: try LaunchWire.encode(.identify(pid: pid))).string("identifier") == "wait")
+        let all = service.reply(to: try LaunchWire.encode(.identifyAll([0x7FFF_FFF0, pid])))
+        #expect(all.uint64("answered") == 2 && all.bytes("app0") == nil)
+        #expect(try Msg.unpack(#require(all.bytes("app1"))).string("identifier") == "wait")
         #expect(service.reply(to: try LaunchWire.encode(.identify(pid: 0x7FFF_FFF0))).bool("ok") == false)
     }
 }
