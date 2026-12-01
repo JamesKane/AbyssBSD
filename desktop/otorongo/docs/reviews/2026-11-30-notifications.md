@@ -32,6 +32,8 @@ weren't run, and nothing on FreeBSD. This is a summary with what was done.
 - **A listener that starts before `notifyd` has checked in stays deaf** until
   it next observes or posts: the retry follows only a connection that ended.
   S4.4 should settle whether a look-up waits for the service.
+  **Settled by S4.4** for a `notifyd` that has been started or is declared:
+  a look-up is answered at once and what is sent is delivered at check-in.
 
 - **Calls that bypass the class**, with no diagnostic (run): `post` and
   `addObserver(forName:)` with an `object` typed `Any`, `Any?`, `AnyObject?`,

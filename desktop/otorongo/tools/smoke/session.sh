@@ -9,6 +9,7 @@
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
+# lsd is declared in a property list and starts when first looked up (S4.4).
 # The Dock (S3.6) runs in it, magnifying: a click starts an application through lsd, and
 # a GTK one where there is one; `open` starts that one with a file (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
@@ -37,6 +38,15 @@ NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
     >"$H/.local/share/applications/org.otorongo.smoke.desktop"
+# lsd, started when something first looks it up.
+mkdir -p "$R/agents"
+cat >"$R/agents/org.otorongo.lsd.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>org.otorongo.lsd</string>
+<key>ProgramArguments</key><array><string>$LSD</string></array>
+<key>MachServices</key><dict><key>com.otorongo.lsd</key><true/></dict></dict></plist>
+EOF
 GTK=
 command -v geany >/dev/null 2>&1 && GTK=geany
 # What is kept in the Dock: the converter, and the GTK application.
@@ -54,7 +64,7 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
-    --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
+    --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
     --service "com.otorongo.notifyd=$NOTIFYD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.pbs=$PBS" \
@@ -192,6 +202,9 @@ echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked up" "$R/lw.log" &&
+    [ "$(grep -cxF 'loginwindow: org.otorongo.lsd started' "$R/lw.log")" -eq 1 ] ||
+    { echo "FAIL: lsd was not started once, on demand"; ok=1; }
 grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }

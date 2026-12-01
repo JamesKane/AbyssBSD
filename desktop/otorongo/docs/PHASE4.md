@@ -1274,6 +1274,44 @@ three must-fix findings, fixed; its table and limits).
   known**; the product's own threads make no run loops, but a program of a
   person's that runs one on a thread of its own may meet it (not tried).
 
+**S4.4, built (2026-11-30)** on `phase4/s4-ondemand`.
+
+- **`loginwindow` starts, `bootstrapd` asks** (SERVICES-IPC-BUNDLES §2).
+  Restarts, giving up and the order of ending stay in one place, and
+  `bootstrapd` stays a name service (P3.0a). The control connection gained
+  `declare` and `withdraw`, and `start` coming back; `loginwindow` starts
+  only what it declared.
+- **A look-up doesn't wait.** For a service on its way, `bootstrapd` answers
+  at once and holds the service's end until it checks in. This covers
+  `loginwindow`'s own services between their grant and their check-in too,
+  which settles S4.3's open case: a program that listens before `notifyd` is
+  ready hears what is posted. It doesn't cover a component looked up before
+  `loginwindow` reaches it: they start in the order given.
+- **Callers:** a look-up still returns at once, so nothing new blocks in it.
+  What changes is that a connection may now be there before its service:
+  each caller's own reply limit covers the start (`pbs`'s handshake 1 s,
+  MenuWire 2 s, `lsd` 5 s, its scan included).
+- **`LaunchAgents`:** `loginwindow` reads the system's directory, or those
+  `--agents` names. What the command line names comes first. No directory is
+  installed yet: there is no install step.
+- **Proposed:** XML only; an absolute `ProgramArguments[0]`; one name in
+  `MachServices` (a process gets one grant); a Boolean `KeepAlive`, true
+  meaning started with the session (launchd's other forms are refused); the
+  other keys ignored, `EnvironmentVariables` among them; the 10 s wait and
+  the limits of 32 and 128; and that an agent's exits count against the same
+  restart budget as any component's, so one that exits within 5 s of every
+  start is given up on after the sixth.
+- **Not there:** a service that never checks in is left running when its
+  wait runs out; per-user agents; agents without `bootstrapd`.
+- **Checks:** the real `bootstrapd` (held, handed over, given up on, timed
+  out, the limit reached with all 32 delivered, and a listener and a post
+  both sent before the real `notifyd` was started); `loginwindow` with a
+  stand-in (started when asked, again after it exits, asked while it ends,
+  given up on, never what wasn't declared); the plist reader. The smoke runs
+  now declare `lsd`, which the Dock and `open` start by using it. No
+  integration test starts an AppKit listener before `notifyd`: AppKit's side
+  is as it was.
+
 ### S5. Finder
 
 | # | Item | Done when |

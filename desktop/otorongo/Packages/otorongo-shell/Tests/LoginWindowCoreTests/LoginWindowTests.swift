@@ -106,6 +106,73 @@ import Testing
     }
 }
 
+// MARK: - Launch agents
+
+@Suite struct LaunchAgentTests {
+    private func plist(_ body: String) -> Data {
+        Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\(body)</dict></plist>".utf8)
+    }
+    private let program = "<key>ProgramArguments</key><array><string>/bin/echo</string><string>-n</string></array>"
+    private let label = "<key>Label</key><string>org.example.agent</string>"
+    private let service = "<key>MachServices</key><dict><key>org.example.service</key><true/></dict>"
+
+    @Test func anAgentStartsOnDemandUnlessItIsKeptAlive() throws {
+        let lazy = try #require(try LaunchAgent.parse(plist(label + program + service)))
+        #expect(lazy == LaunchAgent(label: "org.example.agent", argv: ["/bin/echo", "-n"],
+                                    serviceName: "org.example.service", keepAlive: false))
+        let kept = try #require(try LaunchAgent.parse(plist(label + program + "<key>KeepAlive</key><true/>")))
+        let made = LaunchAgent.components(for: [lazy, kept], besides: [])
+        // The second has the first's label.
+        #expect(made.components == [ComponentSpec(name: "org.example.agent", argv: ["/bin/echo", "-n"],
+                                                  serviceName: "org.example.service", onDemand: true)])
+        #expect(made.complaints.count == 1)
+        #expect(LaunchAgent.components(for: [kept], besides: []).components.first?.onDemand == false)
+        #expect(try LaunchAgent.parse(plist(label + program + service + "<key>Disabled</key><true/>")) == nil)
+    }
+
+    @Test func theCommandLinesServicesComeBeforeAnAgents() throws {
+        let agent = try #require(try LaunchAgent.parse(plist(label + program + service)))
+        let named = ComponentSpec(name: "other", argv: ["/bin/cat"], serviceName: "org.example.service")
+        #expect(LaunchAgent.components(for: [agent], besides: [named]).components.isEmpty)
+    }
+
+    @Test func whatCantBeStartedAsSaidIsRefused() {
+        let bad = [
+            program + service,                                                    // no label
+            "<key>Label</key><string>a,b</string>" + program + service,
+            label + service,                                                      // no program
+            label + "<key>ProgramArguments</key><array><string>echo</string></array>" + service,
+            label + program,                                                      // nothing starts it
+            label + program + "<key>MachServices</key><dict><key>a.b</key><true/><key>c.d</key><true/></dict>",
+            label + program + "<key>MachServices</key><dict><key>menus.x.42</key><true/></dict>",
+            label + program + service + "<key>KeepAlive</key><dict/>",
+        ]
+        for body in bad {
+            #expect(throws: LaunchAgent.Problem.self, "\(body)") { try LaunchAgent.parse(plist(body)) }
+        }
+        #expect(throws: LaunchAgent.Problem.self) { try LaunchAgent.parse(Data("bplist00".utf8)) }
+        #expect(throws: LaunchAgent.Problem.self) { try LaunchAgent.parse(Data()) }
+        #expect(throws: LaunchAgent.Problem.self) {
+            try LaunchAgent.parse(Data(repeating: 0x20, count: 70_000))
+        }
+    }
+
+    @Test func aDirectorysPlistsAreReadInOrderAndWhatIsWrongIsSaid() throws {
+        let dir = try TempDir()
+        for (file, name) in [("b.plist", "two"), ("a.plist", "one")] {
+            let body = "<key>Label</key><string>\(name)</string>" + program + "<key>KeepAlive</key><true/>"
+            #expect(FileManager.default.createFile(atPath: dir.path + "/" + file, contents: plist(body)))
+        }
+        #expect(FileManager.default.createFile(atPath: dir.path + "/c.plist", contents: Data("no".utf8)))
+        #expect(FileManager.default.createFile(atPath: dir.path + "/notes.txt", contents: Data("no".utf8)))
+        #expect(mkfifo(dir.path + "/d.plist", 0o600) == 0)   // holds nothing up
+        let found = LaunchAgent.load(directory: dir.path)
+        #expect(found.agents.map(\.label) == ["one", "two"])
+        #expect(found.complaints.count == 2)
+        #expect(LaunchAgent.load(directory: dir.path + "/absent").agents.isEmpty)
+    }
+}
+
 // MARK: - Sessions
 
 @Suite(.serialized) struct SessionTests {
@@ -241,6 +308,97 @@ import Testing
         #expect(sup.journal.contains("bootstrapd exited; ending the session"))
     }
 
+    // MARK: On demand (PHASE4 S4.4)
+
+    @Test func aServiceOnDemandStartsWhenAskedForAndAgainWhenAskedAfterItExits() throws {
+        let s = try Harness()
+        // It reports, then goes.
+        let sup = s.supervisor([ComponentSpec(name: "lazy", argv: ["sh", "-c", "echo ran > \(s.fifo)"],
+                                              serviceName: "com.otorongo.lazy", onDemand: true)],
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        #expect(try s.readLines(1) == ["declare com.otorongo.lazy"])
+        try s.waitForStatus("lazy=idle(0)")
+        for restarts in 0 ... 1 {
+            try s.ask("com.otorongo.lazy")
+            #expect(try s.readLines(2).sorted() == ["grant com.otorongo.lazy", "ran"])
+            // It exited, and nobody starts it unasked.
+            try s.waitForStatus("lazy=idle(\(restarts))")
+        }
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.journal.filter { $0 == "lazy started" }.count == 2)
+        #expect(sup.journal.contains("session is up (0 of 0 component(s) running)"))
+    }
+
+    /// Asked for while the last one is still going (its name given up, its
+    /// process not): it starts again once that one has gone, unasked again.
+    @Test func aServiceAskedForWhileItEndsIsStartedAgain() throws {
+        let s = try Harness()
+        let marker = s.dir.path + "/ran-before"
+        // The first run waits for a line from us; the second stays.
+        let gate = s.dir.path + "/gate"
+        #expect(mkfifo(gate, 0o600) == 0)
+        // Both ends ours from the start, so that opening it never waits.
+        let held = open(gate, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        defer { close(held) }
+        let body = "if [ -e \(marker) ]; then echo second > \(s.fifo); exec sleep 5; "
+            + "else : > \(marker); echo first > \(s.fifo); read x < \(gate); fi"
+        let sup = s.supervisor([ComponentSpec(name: "lazy", argv: ["sh", "-c", body],
+                                              serviceName: "com.otorongo.lazy", onDemand: true)],
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        #expect(try s.readLines(1) == ["declare com.otorongo.lazy"])
+        try s.ask("com.otorongo.lazy")
+        #expect(try s.readLines(2).sorted() == ["first", "grant com.otorongo.lazy"])
+        // loginwindow reads what bootstrapd says before its control socket,
+        // so the ask is heard by the time the status is answered.
+        try s.ask("com.otorongo.lazy")
+        try s.waitForStatus("lazy=up(0)")
+        _ = write(held, "go\n", 3)
+        #expect(try s.readLines(2).sorted() == ["grant com.otorongo.lazy", "second"])
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+    }
+
+    @Test func aServiceOnDemandThatKeepsFailingIsDisabledAndWithdrawn() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "lazy", argv: ["false"], serviceName: "com.otorongo.lazy",
+                                              onDemand: true)],
+                               policy: RestartPolicy(maxConsecutiveFailures: 1, healthyRunSeconds: 60),
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        #expect(try s.readLines(1) == ["declare com.otorongo.lazy"])
+        try s.ask("com.otorongo.lazy")
+        #expect(try s.readLines(1) == ["grant com.otorongo.lazy"])
+        try s.waitForStatus("lazy=idle(0)")
+        try s.ask("com.otorongo.lazy")
+        #expect(try s.readLines(2) == ["grant com.otorongo.lazy", "withdraw com.otorongo.lazy"])
+        try s.waitForStatus("lazy=disabled(1)")
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+    }
+
+    /// bootstrapd may ask only for what the session starts that way.
+    @Test func onlyAServiceOnDemandCanBeAskedFor() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "pbs", argv: ["sleep", "5"],   // the fake closes its grant
+                                              serviceName: "com.otorongo.pbs")],
+                               bootstrapd: s.bootstrapd())
+        let done = s.runInBackground(sup)
+        #expect(try s.readLines(1) == ["grant com.otorongo.pbs"])
+        try s.ask("com.otorongo.pbs")
+        try s.ask("com.otorongo.unknown")
+        try s.waitForStatus("pbs=up(0)")
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.journal.filter { $0 == "pbs started" }.count == 1)
+    }
+
     @Test func forceQuitAsksTheHook() throws {
         let s = try Harness()
         let sup = s.supervisor([])
@@ -329,6 +487,17 @@ final class Harness {
                     policy: RestartPolicy = RestartPolicy(), bootstrapd: [String]? = nil) -> Supervisor {
         Supervisor(bootstrapd: bootstrapd, windowServer: windowServer, layout: layout, components: shell, loginItems: loginItems,
                    policy: policy, readinessTimeout: 0.9, controlPath: control, handleSignals: false, echo: false)
+    }
+
+    /// Have the fake bootstrapd ask loginwindow to start `name`.
+    func ask(_ name: String) throws {
+        let connection = try IPC.connect(path: layout.bootstrapSocket)
+        var m = Msg()
+        m.set("ask", name)
+        try IPC.send(m, on: connection.raw)
+        // It closes its end once it has sent the request on.
+        var p = pollfd(fd: connection.raw, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, 900) > 0 else { throw SystemError("ask", errno: ETIMEDOUT) }
     }
 
     /// Ask `status` until the components read `want`, for under a second.

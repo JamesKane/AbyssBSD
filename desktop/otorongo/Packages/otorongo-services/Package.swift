@@ -83,7 +83,7 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
         .testTarget(name: "BootstrapTests", dependencies: [
-            "BootstrapCore", "bootstrapd", "otomenu",
+            "BootstrapCore", "bootstrapd", "otomenu", "notifyd",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
