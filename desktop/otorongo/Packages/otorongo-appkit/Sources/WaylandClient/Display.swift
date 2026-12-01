@@ -120,7 +120,7 @@ public final class Display {
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 2, "otorongo_shell_v1": 2,
+        "otorongo_application_v1": 2, "otorongo_shell_v1": 2, "otorongo_workspace_v1": 1,
     ]
 
     let display: OpaquePointer
@@ -154,6 +154,10 @@ public final class Display {
     /// bound only when asked for (`bindShell`).
     private var shellGlobal: (name: UInt32, version: UInt32)?
     private var shell: ShellClient?
+    /// Where `otorongo_workspace_v1` is; bound only when asked for
+    /// (`watchApplications`).
+    var workspaceGlobal: UInt32?
+    var workspace: WorkspaceListing?
     private var dataDeviceManager: OpaquePointer?
     private var pointer: OpaquePointer?
     private var keyboard: OpaquePointer?
@@ -517,6 +521,8 @@ public final class Display {
             viewporter = wcBind(registry, name, wc_viewporter_iface, 1)
         case "otorongo_menu_manager_v1":
             menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
+        case "otorongo_workspace_v1":
+            workspaceGlobal = name
         case "otorongo_shell_v1":
             shellGlobal = (name, cap(2))
         case "otorongo_application_v1":

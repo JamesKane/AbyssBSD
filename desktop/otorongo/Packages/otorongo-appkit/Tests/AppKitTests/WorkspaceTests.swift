@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSWorkspace and NSRunningApplication (PHASE4 S5.5), over a system the test
+// speaks for: it sends the listings, says what each process is, and decides
+// when that answer comes.
+
+import Foundation
+import Testing
+@_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) @testable import AppKit
+
+/// The system under a center. Everything is on the test's thread.
+private final class FakeSystem: @unchecked Sendable {
+    var changed: (@MainActor ([_ListedApplication]) -> Void)?
+    /// The listing sent as the center starts; nil is a system that lists
+    /// nothing.
+    var first: [_ListedApplication]? = []
+    /// What `lsd` knows, by process.
+    var known: [Int32: LaunchWire.Application] = [:]
+    var lsdAnswers = true
+    var asked: [[Int32]] = []
+    /// Work for other threads, held until the test runs it.
+    var later: [@Sendable () -> Void] = []
+    var holdsWork = false
+    var launches: [LaunchWire.Target] = []
+    var nextProcess: Int32 = 900
+    var gone: Set<Int32> = []
+    var quits: [Int32] = [], reopens: [Int32] = [], kills: [Int32] = []
+
+    var system: _WorkspaceSystem {
+        _WorkspaceSystem(
+            watch: { [self] changed in
+                self.changed = changed
+                guard let first else { return false }
+                changed(first)
+                return true
+            },
+            isHome: { true },
+            onHome: { body in MainActor.assumeIsolated(body) },
+            inBackground: { [self] body in
+                if holdsWork { later.append(body) } else { body() }
+            },
+            identify: { [self] pids, _ in
+                asked.append(pids)
+                guard lsdAnswers else { return nil }
+                return known.filter { pids.contains($0.key) }
+            },
+            find: { [self] target in
+                guard case .path(let path) = target else { return nil }
+                return known.values.first { $0.path == path }
+            },
+            launch: { [self] target in
+                launches.append(target)
+                return [nextProcess]
+            },
+            executable: { pid in "/bin/program\(pid)" },
+            processExists: { [self] pid in !gone.contains(pid) },
+            quit: { [self] pid in quits.append(pid); return true },
+            reopen: { [self] pid in reopens.append(pid) },
+            kill: { [self] pid in kills.append(pid); return true })
+    }
+
+    func runWork() {
+        let work = later
+        later = []
+        for body in work { body() }
+    }
+
+    func knows(_ pid: Int32, _ identifier: String, accessory: Bool = false) {
+        known[pid] = LaunchWire.Application(identifier: identifier, name: identifier.capitalized,
+                                            path: "/Applications/\(identifier).app", isAccessory: accessory)
+    }
+}
+
+private func listed(_ app: UInt32, _ pid: Int32, active: Bool = false, hidden: Bool = false) -> _ListedApplication {
+    _ListedApplication(app: app, processID: pid, appID: "id\(app)", isHidden: hidden, isActive: active)
+}
+
+/// What the center posted, as "launch edit", in order.
+private final class Heard: @unchecked Sendable {
+    var all: [String] = []
+    private var tokens: [any NSObjectProtocol] = []
+    private let center: NotificationCenter
+
+    init(_ center: NotificationCenter) {
+        self.center = center
+        for (name, word) in [(NSWorkspace.didLaunchApplicationNotification, "launch"),
+                             (NSWorkspace.didTerminateApplicationNotification, "terminate"),
+                             (NSWorkspace.didActivateApplicationNotification, "activate"),
+                             (NSWorkspace.didDeactivateApplicationNotification, "deactivate"),
+                             (NSWorkspace.didHideApplicationNotification, "hide"),
+                             (NSWorkspace.didUnhideApplicationNotification, "unhide")] {
+            tokens.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+                let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self?.all.append("\(word) \(application?.bundleIdentifier ?? "?")")
+            })
+        }
+    }
+
+    deinit { for t in tokens { center.removeObserver(t) } }
+
+    func take() -> [String] {
+        defer { all = [] }
+        return all
+    }
+}
+
+@MainActor @Suite struct WorkspaceTests {
+    private func make(_ system: FakeSystem) -> (NSWorkspace, _WorkspaceCenter) {
+        let center = _WorkspaceCenter(system: system.system, ownProcess: 50)
+        return (NSWorkspace(center: center), center)
+    }
+
+    /// Mac code reads a bundle identifier from the first list it is given.
+    @Test func theFirstReadKnowsWhatIsRunningAndTellsNothing() {
+        let system = FakeSystem()
+        system.knows(100, "edit"); system.knows(101, "draw")
+        system.first = [listed(1, 100), listed(2, 101, active: true), listed(3, 50)]
+        let (workspace, center) = make(system)
+        let heard = Heard(center.notifications)
+        let running = workspace.runningApplications
+        #expect(running.map(\.bundleIdentifier).prefix(2) == ["edit", "draw"])
+        #expect(running.map(\.processIdentifier) == [100, 101, 50])
+        #expect(running[0].localizedName == "Edit" && running[0].bundleURL?.path == "/Applications/edit.app")
+        #expect(running[0].executableURL?.path == "/bin/program100")
+        #expect(workspace.frontmostApplication == running[1] && running[1].isActive && running[1].ownsMenuBar)
+        // This application is the one known as itself, and `lsd` isn't asked.
+        #expect(running[2] === center.current)
+        #expect(system.asked == [[100, 101]] && heard.all.isEmpty)
+    }
+
+    @Test func launchingChangingAndQuittingAreToldOnce() {
+        let system = FakeSystem()
+        system.knows(100, "edit"); system.knows(101, "draw")
+        system.first = [listed(1, 100, active: true)]
+        let (workspace, center) = make(system)
+        let edit = workspace.runningApplications[0]
+        let heard = Heard(center.notifications)
+        system.holdsWork = true
+        system.changed?([listed(1, 100), listed(2, 101, active: true)])
+        // Not listed until it is known, and nothing said of it.
+        #expect(workspace.runningApplications == [edit])
+        #expect(heard.take() == ["deactivate edit"])
+        system.runWork()
+        #expect(heard.take() == ["launch draw", "activate draw"])
+        let draw = workspace.runningApplications[1]
+        #expect(draw.bundleIdentifier == "draw" && draw.isActive && draw.isFinishedLaunching)
+
+        system.changed?([listed(1, 100, hidden: true), listed(2, 101, active: true)])
+        #expect(heard.take() == ["hide edit"] && edit.isHidden)
+        system.changed?([listed(1, 100, active: true), listed(2, 101)])
+        #expect(heard.take() == ["deactivate draw", "unhide edit", "activate edit"])
+
+        system.changed?([listed(2, 101, active: true)])
+        #expect(heard.take() == ["deactivate edit", "terminate edit", "activate draw"])
+        #expect(edit.isTerminated && !edit.isActive && !draw.isTerminated)
+        // The object still says what it was.
+        #expect(edit.bundleIdentifier == "edit" && workspace.runningApplications == [draw])
+    }
+
+    /// A process's number is used again; an application's number isn't.
+    @Test func aNewApplicationInAnOldProcessNumberIsAnother() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        let (workspace, _) = make(system)
+        let old = workspace.runningApplications[0]
+        system.changed?([])
+        system.changed?([listed(2, 100)])
+        let new = workspace.runningApplications[0]
+        #expect(old != new && old.isTerminated && !new.isTerminated)
+        #expect(!old.terminate() && !old.forceTerminate() && system.quits.isEmpty && system.kills.isEmpty)
+    }
+
+    @Test func anApplicationThatQuitsBeforeItIsKnownIsNeverTold() {
+        let system = FakeSystem()
+        let (workspace, center) = make(system)
+        #expect(workspace.runningApplications.isEmpty)
+        let heard = Heard(center.notifications)
+        system.knows(100, "brief")
+        system.holdsWork = true
+        system.changed?([listed(1, 100)])
+        system.changed?([])
+        system.runWork()
+        #expect(workspace.runningApplications.isEmpty && heard.all.isEmpty)
+    }
+
+    @Test func withoutLsdItIsListedByItsProgramAndKnownLater() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.lsdAnswers = false
+        system.first = [listed(1, 100)]
+        let (workspace, center) = make(system)
+        let edit = workspace.runningApplications[0]
+        #expect(edit.bundleIdentifier == nil && edit.localizedName == "program100")
+        let heard = Heard(center.notifications)
+        system.lsdAnswers = true
+        system.changed?([listed(1, 100, active: true)])
+        #expect(edit.bundleIdentifier == "edit" && workspace.runningApplications == [edit])
+        // Told at once, without waiting to ask again, and not launched again.
+        #expect(heard.all == ["activate ?"])
+        let asked = system.asked.count
+        system.changed?([listed(1, 100)])
+        #expect(system.asked.count == asked, "once known, not asked again")
+    }
+
+    /// Apple posts no launch or termination for an accessory application.
+    @Test func anAccessoryApplicationComesAndGoesUntold() {
+        let system = FakeSystem()
+        system.knows(100, "extra", accessory: true)
+        let (workspace, center) = make(system)
+        _ = workspace.runningApplications
+        let heard = Heard(center.notifications)
+        system.changed?([listed(1, 100)])
+        #expect(workspace.runningApplications.first?.activationPolicy == .accessory)
+        system.changed?([])
+        #expect(heard.all.isEmpty)
+    }
+
+    @Test func onlyThisApplicationCanBeActivatedOrHiddenFromHere() {
+        let system = FakeSystem()
+        system.knows(100, "edit"); system.knows(1, "init")
+        system.first = [listed(1, 100), listed(2, 1), listed(3, 0)]
+        let (workspace, _) = make(system)
+        let all = workspace.runningApplications
+        let edit = all[0]
+        #expect(!edit.activate() && !edit.hide() && !edit.unhide())
+        #expect(edit.terminate() && system.quits == [100])
+        #expect(edit.forceTerminate() && system.kills == [100])
+        // Never process 1, nor 0, which is a whole group.
+        for other in all.dropFirst() {
+            #expect(!other.terminate() && !other.forceTerminate())
+        }
+        #expect(all[2].processIdentifier == -1 && system.quits == [100] && system.kills == [100])
+    }
+
+    @Test func withNothingToListItOnlyThisApplicationRuns() {
+        let system = FakeSystem()
+        system.first = nil
+        let (workspace, center) = make(system)
+        #expect(workspace.runningApplications == [center.current])
+        #expect(center.current.processIdentifier == 50 && !center.current.isTerminated)
+        #expect(center.application(process: 50) == center.current && center.application(process: 51) == nil)
+    }
+
+    private final class Opened: @unchecked Sendable {
+        var application: NSRunningApplication?
+        var error: (any Error)?
+    }
+
+    private func open(_ workspace: NSWorkspace, _ path: String, another: Bool = false) -> Opened {
+        let result = Opened()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = another
+        workspace.openApplication(at: URL(fileURLWithPath: path), configuration: configuration) {
+            result.application = $0
+            result.error = $1
+        }
+        return result
+    }
+
+    @Test func openingARunningApplicationReopensItAndAnotherIsStarted() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        let (workspace, _) = make(system)
+        let edit = workspace.runningApplications[0]
+        let again = open(workspace, "/Applications/edit.app")
+        #expect(again.application == edit && system.reopens == [100] && system.launches.isEmpty)
+        let second = open(workspace, "/Applications/edit.app", another: true)
+        let started = try #require(second.application)
+        #expect(started != edit && started.processIdentifier == 900 && started.bundleIdentifier == "edit")
+        #expect(system.launches == [.path("/Applications/edit.app")])
+        // What was handed back is what comes to be listed.
+        #expect(!started.isTerminated && !started.isFinishedLaunching)
+        system.knows(900, "edit")
+        system.changed?([listed(1, 100), listed(2, 900)])
+        #expect(workspace.runningApplications[1] == started && started.isFinishedLaunching)
+    }
+
+    @Test func whatWasStartedAndDiedUnlistedHasTerminated() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.known[100] = LaunchWire.Application(identifier: "edit", name: "Edit", path: "/A/edit.app")
+        let (workspace, _) = make(system)
+        let started = try #require(open(workspace, "/A/edit.app").application)
+        #expect(!started.isTerminated)
+        system.gone = [900]
+        #expect(started.isTerminated && !started.terminate())
+    }
+
+    @Test func whatIsNotAnApplicationIsNotOpened() {
+        let system = FakeSystem()
+        let (workspace, _) = make(system)
+        let nothing = open(workspace, "/nowhere.app")
+        #expect(nothing.application == nil && nothing.error != nil && system.launches.isEmpty)
+        #expect(!workspace.open(URL(fileURLWithPath: "/nowhere.app")))
+        #expect(!workspace.open(URL(string: "https://example.org/x.app")!))
+    }
+}
