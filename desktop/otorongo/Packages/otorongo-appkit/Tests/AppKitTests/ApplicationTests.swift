@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
+import Foundation
 import Testing
 #if canImport(Glibc)
 import Glibc
@@ -42,6 +43,22 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         NSApp.run()
         #expect(!NSApp.isRunning)
         #expect(p.log == ["key p", "key p"])
+    }
+
+    /// Foundation fires the timers already due before it waits, and a timer
+    /// doesn't end the wait: a `stop(_:)` from one, whose waking timer is
+    /// fired with it, must still end the loop.
+    @Test(.timeLimit(.minutes(1))) func aStopFromATimerAlreadyDueEndsTheLoop() {
+        _ = freshApp()
+        _onNextLoopTurn {
+            NSApp.stop(nil)
+            usleep(3000)
+        }
+        // The waking timer is due before the first pass is over.
+        _onNextLoopTurn { usleep(3000) }
+        usleep(2000)
+        NSApp.run()
+        #expect(!NSApp.isRunning)
     }
 
     @Test func terminateAsksTheDelegateFirst() {
