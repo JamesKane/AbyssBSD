@@ -20,6 +20,8 @@
 
 import Foundation
 @_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) internal import OtoIPC
+@_spi(Otorongo) internal import OtoPlatform
 import WaylandClient
 
 /// Windows as Wayland toplevels.
@@ -49,26 +51,37 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         d.onApplicationActive = { active in
             MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
         }
+        attachPasteboard(d)
         serve()
+    }
+
+    /// The general pasteboard goes through `pbs` where the session has one,
+    /// else on the Wayland selection; with no data devices either, it stays
+    /// within the process. One of them only: each takes the other's selection
+    /// for another program's.
+    private func attachPasteboard(_ d: Display) {
+        nonisolated(unsafe) let display = d
+        let home = ServingThread()
+        // A look-up never waits. A name nobody has fails at once; a `pbs`
+        // still starting is given the second the handshake waits.
+        if let connection = try? Bootstrap.lookUp(PasteboardService.name),
+           let pbs = PbsPasteboard(connection: connection.release(), for: .general, fallback: {
+               home.perform { Self.attachSelection(display) }
+           }) {
+            NSPasteboard.general._attach(pbs)
+        } else {
+            Self.attachSelection(d)
+        }
+    }
+
+    private static func attachSelection(_ d: Display) {
+        if let clipboard = d.clipboard {
+            NSPasteboard.general._attach(WaylandPasteboard(d, clipboard, of: .general))
+        }
     }
 
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
-
-    /// The Wayland selection. A compositor with no data devices leaves the
-    /// text within the process. What is copied goes when the app quits,
-    /// until `pbs` keeps it (PHASE4 S4.2).
-    private var ownClipboard: String?
-    public var _clipboardHasText: Bool { display.clipboard?.hasText ?? (ownClipboard != nil) }
-
-    public func _readClipboardText() -> String? {
-        guard let clipboard = display.clipboard else { return ownClipboard }
-        return clipboard.readText()
-    }
-
-    public func _writeClipboardText(_ text: String) {
-        if display.clipboard?.writeText(text) != true { ownClipboard = text }
-    }
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
     public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
@@ -78,6 +91,10 @@ public final class WaylandBackendProvider: WindowBackendProvider {
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)
+    }
+
+    public func _readInput() {
+        if source != nil { dispatch() }
     }
 
     private var source: (any DispatchSourceRead)?

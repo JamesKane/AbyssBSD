@@ -9,7 +9,8 @@
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
-# The Dock (S3.6) runs in it: a click starts an application through lsd, and
+# lsd is declared in a property list and starts when first looked up (S4.4).
+# The Dock (S3.6) runs in it, magnifying: a click starts an application through lsd, and
 # a GTK one where there is one; `open` starts that one with a file (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
@@ -31,16 +32,27 @@ BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
+PBS=$WT/Packages/otorongo-services/.build/debug/pbs
+NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 # The converter again, as a port would have it.
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
     >"$H/.local/share/applications/org.otorongo.smoke.desktop"
+# lsd, started when something first looks it up.
+mkdir -p "$R/agents"
+cat >"$R/agents/org.otorongo.lsd.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>org.otorongo.lsd</string>
+<key>ProgramArguments</key><array><string>$LSD</string></array>
+<key>MachServices</key><dict><key>com.otorongo.lsd</key><true/></dict></dict></plist>
+EOF
 GTK=
 command -v geany >/dev/null 2>&1 && GTK=geany
 # What is kept in the Dock: the converter, and the GTK application.
 {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
-    echo '<plist version="1.0"><dict><key>persistent-apps</key><array>'
+    echo '<plist version="1.0"><dict><key>magnification</key><true/><key>persistent-apps</key><array>'
     echo '<string>org.otorongo.smoke</string>'
     [ -z "$GTK" ] || echo "<string>$GTK</string>"
     echo '</array></dict></plist>'
@@ -52,8 +64,10 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
-    --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
+    --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
+    --service "com.otorongo.notifyd=$NOTIFYD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
+    --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
     --shell-service "com.otorongo.Dock=$DOCK" >"$R/lw.log" 2>&1 &
 LW_PID=$!
@@ -90,11 +104,14 @@ XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
 keys() { XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" >/dev/null 2>&1; }
 gtk_pid=
 pasted_into_gtk=
+kept_for_gtk=
 if [ -n "$GTK" ]; then
     echo "--- copy and paste, the converter and $GTK, both ways"
     : >"$R/clip.txt"
-    # Native: type a number, select it and copy it.
-    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4; } | keys
+    # Native: type a number, select it and copy it, twice: the second copy
+    # replaces a selection that is already its own.
+    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4
+      echo "c 64 46"; sleep 0.4; } | keys
     XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip.txt"
     sleep 3
     gtk_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
@@ -112,17 +129,36 @@ if [ -n "$GTK" ]; then
     # It has unsaved text and would ask about it: it is killed.
     [ -z "$gtk_pid" ] || kill -KILL "$gtk_pid" 2>/dev/null
     sleep 1
+    # What it copied is still there (pbs): paste its 42 again, convert at 3.
+    { sleep 0.4; echo "k 15"; sleep 0.2; echo "c 64 30"; sleep 0.2; echo "c 64 47"; sleep 0.4
+      echo "k 15"; sleep 0.2; echo "t 3"; sleep 0.2; echo "k 28"; sleep 0.8; } | keys
+    # And a number of the converter's, for after it has quit.
+    { sleep 0.3; echo "k 15"; sleep 0.2; echo "t 58"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"
+      sleep 0.5; } | keys
 fi
 echo "--- the Dock: hold the converter's tile and choose Quit"
 menu_quit=0
 # The menu comes up while the button is held; it opens upward from the tile,
 # its last row, Quit, just above it.
 x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $5 }')
-{ sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 684\np\nr\n' "$x"
+# Magnified under the pointer, the tile stands 128 high from 6 above the
+# bottom (y634): the menu's last row is just above that.
+{ sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 620\np\nr\n' "$x"
   sleep 0.8; } | point
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || menu_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+if [ -n "$GTK" ]; then
+    echo "--- the converter has quit: paste what it copied into $GTK"
+    : >"$R/clip2.txt"
+    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip2.txt"
+    sleep 3
+    after_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
+    { sleep 0.4; echo "c 4 47"; sleep 0.4; echo "c 4 31"; sleep 1; } | keys
+    kept_for_gtk=$(cat "$R/clip2.txt")
+    [ -z "$after_pid" ] || kill -KILL "$after_pid" 2>/dev/null
+    sleep 1
+fi
 dock_gtk=
 if [ -n "$GTK" ]; then
     echo "--- the Dock: a click starts $GTK"
@@ -166,6 +202,12 @@ echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked up" "$R/lw.log" &&
+    [ "$(grep -cxF 'loginwindow: org.otorongo.lsd started' "$R/lw.log")" -eq 1 ] ||
+    { echo "FAIL: lsd was not started once, on demand"; ok=1; }
+grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
+grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
+grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
     { echo "FAIL: the Dock did not start"; ok=1; }
@@ -175,6 +217,7 @@ grep -qxF "dock: quit Smoke Converter" "$R/lw.log" && [ $menu_quit -eq 1 ] ||
     { echo "FAIL: no tile for the minimised window, or it was not clicked"; ok=1; }
 grep -q "^menubar: key chose Quit" "$R/lw.log" && [ $windowless_quit -eq 1 ] ||
     { echo "FAIL: ⌘Q with no window did not quit the converter"; ok=1; }
+grep -qxF "dock: magnified" "$R/lw.log" || { echo "FAIL: the Dock never magnified"; ok=1; }
 # The login item is known by its program: its tile is the kept one.
 grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
 grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||
@@ -193,6 +236,10 @@ if [ -n "$GTK" ]; then
         { echo "FAIL: ⌘-Tab in the Dock did not go back to the converter"; ok=1; }
     grep -q "^converted 84.00$" "$R/lw.log" ||
         { echo "FAIL: the converter did not paste $GTK's 42"; ok=1; }
+    grep -q "^converted 126.00$" "$R/lw.log" ||
+        { echo "FAIL: $GTK's 42 did not outlive it"; ok=1; }
+    [ "$kept_for_gtk" = "58" ] ||
+        { echo "FAIL: after the converter quit, $GTK pasted '$kept_for_gtk', not its 58"; ok=1; }
 fi
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \

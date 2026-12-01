@@ -13,6 +13,8 @@ let package = Package(
         .package(path: "../otorongo-ipc"),
         .package(path: "../otorongo-appearance"),
         .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-platform"),
+        .package(path: "../otorongo-services"),
     ],
     targets: [
         // An AppKit app the tests run: one window with a view that reports
@@ -33,6 +35,8 @@ let package = Package(
             "IntegrationApp", "RefCheckApp",
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "PasteboardCore", package: "otorongo-services"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

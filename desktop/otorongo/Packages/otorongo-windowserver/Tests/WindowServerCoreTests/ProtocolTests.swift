@@ -21,6 +21,7 @@ private let red: UInt32 = 0xFFFF_0000, blue: UInt32 = 0xFF00_00FF, grey: UInt32 
 private let privilegedInterfaces = [
     "zwlr_layer_shell_v1", "zwlr_screencopy_manager_v1", "zwlr_foreign_toplevel_manager_v1",
     "ext_foreign_toplevel_list_v1", "zwlr_output_manager_v1", "ext_session_lock_manager_v1", "otorongo_shell_v1",
+    "ext_data_control_manager_v1",
 ]
 
 extension Wlroots {

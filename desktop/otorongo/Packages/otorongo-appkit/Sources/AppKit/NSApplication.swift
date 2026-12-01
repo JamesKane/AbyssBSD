@@ -94,6 +94,8 @@ open class NSApplication: NSResponder {
         if let a = _shared { return a }
         let a = NSApplication()
         _shared = a
+        // Where distributed notifications are delivered.
+        DistributedNotificationCenter._deliverOnThisThread()
         return a
     }
 
@@ -168,6 +170,8 @@ open class NSApplication: NSResponder {
     var _lastWaitWasReady = false
     /// What a wait should wake for.
     var _waitDescriptors: [Int32] { _backendStorage?._waitDescriptors ?? [] }
+    /// Have what came on them read now.
+    func _readWindowInput() { _backendStorage?._readInput() }
 
     private var queue: [NSEvent] = []
     private var drainScheduled = false
@@ -297,6 +301,8 @@ open class NSApplication: NSResponder {
         let n = Notification(name: Self.willTerminateNotification, object: self)
         delegate?.applicationWillTerminate(n)
         NotificationCenter.default.post(n)
+        // What was copied here is to be there after.
+        NSPasteboard.general._handOver()
         isRunning = false
         _exit(0)
     }

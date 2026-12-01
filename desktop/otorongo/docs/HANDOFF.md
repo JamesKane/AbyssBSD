@@ -1,4 +1,4 @@
-# Handoff: where Otorongo stands (2026-11-29)
+# Handoff: where Otorongo stands (2026-11-30)
 
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
@@ -8,9 +8,10 @@ working practices) and the phase plans it points to.
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
-shell): **stages S1 (groundwork) and S2 (the menu bar) are done** and on
-local `main`, which is **not pushed** (`origin/main` is at `f48ff8e`, pushed
-2026-11-30, not by an agent; it has the ⌘H regression since fixed). On
+shell): **stages S1 (groundwork), S2 (the menu bar) and S4 (pasteboard and
+services) are done**, and S3 (the Dock) but for what its notes moved on. All
+is on local `main`; compare with `origin/main` before saying what is pushed
+(agents don't push). On
 2026-11-30 the owner set the goal of finishing the phase. Since that day
 benches run in the jail only. Ask before pushing.
 
@@ -33,19 +34,17 @@ owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
 Proposed up to the owner's first ruling that day are accepted, to be reworked
 later if need be.
 
-## 3. Next: Phase 4 stage S3, the Dock and launching
+## 3. Next: Phase 4 stages S4 and S5
 
-S2 is done (PHASE4 §11 has its results). S3 is in progress on
-`phase4/s3-launching`: the work items for S3–S6 and what's done are in
-PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock starts
-native and GTK applications on a click, in the smoke run). S3.0 lacks
-MenuWire's image and about-to-open, the extras wire's additions and `main()`.
-S4.0 is measured (text copies both ways with `geany`). S5.1 and S5.2 are on
-`phase4/s5-views`, which has all of `phase4/s3-launching`. The Dock at rest
-passes its reference checks against `empty` and `full`. Next: the rest of the
-Dock, S3.0's rest, S3.5, S3.7, S3.8. The new API has had Fable's review
-(reviews/2026-11-30-cocoa-compatibility-2.md has what is open). Before S3
-merges to `main`: its exit, and no unchecked screen.
+S1–S4 are on local `main`, with the follow-up from
+`phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
+to where, is at the end of PHASE4 §12's S3 notes. Branches, both now behind
+`main` (merge it in first):
+`phase4/s5-views` has scrolling and the table and outline views (S5.1–S5.3);
+`phase4/s6-dbus` has the D-Bus codec (S6.1). S4.0 is
+measured (text copies both ways with `geany`); S4.1 (`NSPasteboard`) and S4.2
+(`pbs`) are on `main`, S4.3 (`notifyd`) and S4.4 (on-demand services).
+Next: the rest of S5. Open Cocoa findings: reviews/ (five).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
@@ -131,6 +130,11 @@ binary carries an old theme and fails falsely.
   pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
+- **A failed session test hangs `swift test`** (`LoginWindowCoreTests`,
+  seen 2026-11-30): it leaves `FakeWindowServer` running and the command
+  doesn't return, though the test has failed (the likely reason is that the
+  stray process holds the output pipe; not checked). Run with
+  `stdbuf -oL` and a `timeout` to see the failure, then kill the stray.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
   jail, because two roundings of one point were equal on one libm only.
   Compare computed coordinates with a tolerance, or compute them once.

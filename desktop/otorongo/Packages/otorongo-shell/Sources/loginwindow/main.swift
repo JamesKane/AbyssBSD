@@ -8,10 +8,16 @@
 //               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--service NAME=PATH ...]
 //               [--shell-service NAME=PATH ...] [--login-items PLIST]
+//               [--agents DIR ...]
 //
 // --shell starts a shell process, --service a service that may claim the
 // system name NAME, and --shell-service one process that is both. They start
 // in the order given.
+//
+// --agents reads the services declared in DIR's property lists (see
+// LaunchAgents.swift), in place of the system's directory. Where an agent has
+// a label or service the command line also gives, the command line's is kept.
+// Kept-alive agents start before its components.
 //
 // bootstrapd is looked for on $PATH unless named; without it the session
 // runs, and services fall back to sockets in the runtime directory.
@@ -53,6 +59,7 @@ var windowServer = "WindowServer"
 var bootstrapd: String? = "bootstrapd"
 var components: [ComponentSpec] = []
 var loginItemsPlist: String?
+var agentDirectories: [String] = []
 while let a = args.popFirst() {
     switch a {
     case "--autologin": autologin = true
@@ -64,6 +71,7 @@ while let a = args.popFirst() {
     case "--service": components.append(service(a, value(for: a), privileged: false))
     case "--shell-service": components.append(service(a, value(for: a), privileged: true))
     case "--login-items": loginItemsPlist = value(for: a)
+    case "--agents": agentDirectories.append(value(for: a))
     default: fail("unknown argument \(a)")
     }
 }
@@ -91,10 +99,23 @@ if let b = bootstrapd {
     }
 }
 
+if agentDirectories.isEmpty { agentDirectories = [LaunchAgent.systemDirectory] }
+var agents: [LaunchAgent] = []
+var complaints: [String] = []
+for directory in agentDirectories {
+    let found = LaunchAgent.load(directory: directory)
+    agents += found.agents
+    complaints += found.complaints
+}
+let declared = LaunchAgent.components(for: agents, besides: components)
+for complaint in complaints + declared.complaints {
+    FileHandle.standardError.write(Data("loginwindow: \(complaint)\n".utf8))
+}
+
 let supervisor = Supervisor(
     bootstrapd: bootstrapdArgv,
     windowServer: layout.windowServerArguments(executable: wsPath, headless: headless),
     windowServerEnvironment: ["XDG_RUNTIME_DIR": layout.runtimeDir],
-    layout: layout, components: components, loginItems: items,
+    layout: layout, components: declared.components + components, loginItems: items,
     controlPath: layout.socketDir + "/loginwindow.sock")
 exit(supervisor.run())

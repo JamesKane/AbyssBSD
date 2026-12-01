@@ -52,6 +52,22 @@ public enum Platform {
         guard oto_request_realtime(priority) == 0 else { throw SystemError.last("realtime") }
     }
 
+    /// A pipe whose ends nothing this process starts inherits: the read
+    /// end, then the write end.
+    public static func pipe() throws(SystemError) -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [-1, -1]
+        guard unsafe oto_pipe_cloexec(&fds) == 0 else { throw SystemError.last("pipe") }
+        return (fds[0], fds[1])
+    }
+
+    /// A pipe whose ends nothing this process starts inherits: the read
+    /// end, then the write end.
+    public static func closeOnExecPipe() throws(SystemError) -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [-1, -1]
+        guard unsafe oto_pipe_cloexec(&fds) == 0 else { throw SystemError.last("pipe") }
+        return (fds[0], fds[1])
+    }
+
     /// A pipe that receives one byte, the signal number, each time one of
     /// `signals` arrives, so a run loop can watch for signals as for any
     /// other descriptor. Returns the read end, which belongs to the process:

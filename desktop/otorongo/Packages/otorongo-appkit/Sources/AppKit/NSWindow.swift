@@ -114,6 +114,9 @@ open class NSWindow: NSResponder {
     /// The pointer left the window (the shell's views have no tracking areas
     /// to hear it by yet).
     @_spi(Otorongo) public var _onPointerExit: (() -> Void)?
+    /// The pointer came onto the window, at a point in base coordinates:
+    /// one that jumps there moves no further to say where it is.
+    @_spi(Otorongo) public var _onPointerEnter: ((NSPoint) -> Void)?
 
     private var _contentView: NSView?
     private var backend: (any WindowBackend)?
@@ -544,6 +547,7 @@ open class NSWindow: NSResponder {
             if pressedLight == nil, styleMask.contains(.titled) {
                 setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
             }
+            if event.type == .mouseEntered { _onPointerEnter?(event.locationInWindow) }
             if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
         case .mouseExited:
             if pressedLight == nil { setLights(.normal) }

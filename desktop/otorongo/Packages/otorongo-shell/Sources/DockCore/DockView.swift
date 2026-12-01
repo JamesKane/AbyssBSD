@@ -10,8 +10,58 @@
 
 package final class DockView: NSView {
     package var tiles: [DockTile] = [] { didSet { if tiles != oldValue { needsDisplay = true } } }
+    /// The Dock at rest.
     package var layout = DockLayout(applications: 0, others: 1, displayWidth: 1024) {
         didSet { if layout != oldValue { needsDisplay = true } }
+    }
+    /// The side a magnified tile grows to; nil with magnification off.
+    package var largest: CGFloat? { didSet { if largest != oldValue { needsDisplay = true } } }
+    /// Where the pointer is along the shelf at rest, while it is on the Dock.
+    private var pointerX: CGFloat? { didSet { if pointerX != oldValue, largest != nil { magnificationChanged() } } }
+    /// What the pointer takes, or the tiles, changed.
+    package var onMagnify: (() -> Void)?
+
+    private func magnificationChanged() {
+        needsDisplay = true
+        onMagnify?()
+    }
+
+    /// The shelf at rest within the view, centred as the compositor centres
+    /// the surface.
+    package var origin: CGFloat { CGFloat(Int(bounds.width) / 2 - Int(layout.width) / 2) }
+
+    /// The Dock as it is shown: magnified under the pointer, and within the
+    /// view.
+    package var shown: DockLayout {
+        guard let largest, let pointerX else { return layout }
+        let asked = Magnification(at: pointerX, largest: largest, width: bounds.width, of: layout)
+        // Worked out once for each place of the pointer: it is read several
+        // times for one movement of it.
+        if let last, last.asked == asked { return last.layout }
+        let answer = layout.magnified(pointer: pointerX, largest: largest,
+                                      within: -origin ... bounds.width - origin)
+        last = (asked, answer)
+        return answer
+    }
+
+    private struct Magnification: Equatable {
+        let at, largest, width: CGFloat
+        let of: DockLayout
+    }
+    private var last: (asked: Magnification, layout: DockLayout)?
+
+    /// Tile `i` as shown, in the view's coordinates.
+    package func frame(ofTile i: Int) -> CGRect { shown.frames[i].offsetBy(dx: origin, dy: 0) }
+
+    /// What the surface takes the pointer in: the shelf at rest, and while
+    /// magnified the shelf as spread and the room its tiles stand in.
+    package var inputRect: CGRect {
+        guard largest != nil, pointerX != nil else {
+            return CGRect(x: origin, y: 0, width: layout.width, height: layout.height)
+        }
+        let m = shown
+        let top = m.frames.map(\.maxY).max() ?? layout.height
+        return CGRect(x: origin + m.minX, y: 0, width: m.width, height: max(layout.height, top))
     }
     package var onClick: ((DockTile) -> Void)?
     /// The surface above the shelf, where a label shows.
@@ -29,21 +79,40 @@ package final class DockView: NSView {
     private var pressed: Int?
     /// Icons already read, by what names them.
     private var icons: [String: NSImage] = [:]
+    /// Each icon drawn once at each size in pixels it is shown at: a theme's
+    /// icon is a drawing, and 23 of them drawn afresh took 22 ms.
+    private var bitmaps: [String: CGImage] = [:]
+    /// Bitmaps made so far (tests).
+    package private(set) var bitmapsMade = 0
 
     package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     package override var acceptsFirstResponder: Bool { true }
 
-    package override func mouseMoved(with event: NSEvent) { pointed = tile(at: event) }
+    private func follow(_ event: NSEvent) { pointerCame(to: event.locationInWindow) }
+
+    /// The pointer is at `location` (the window's base coordinates).
+    package func pointerCame(to location: NSPoint) {
+        let p = convert(location, from: nil)
+        pointerX = p.x - origin
+        pointed = shown.tile(atX: p.x - origin, y: p.y).flatMap { $0 < tiles.count ? $0 : nil }
+    }
+
+    package override func mouseMoved(with event: NSEvent) { follow(event) }
+
+    package override func mouseDragged(with event: NSEvent) { follow(event) }
 
     /// The pointer left the Dock.
-    package func pointerLeft() { pointed = nil }
+    package func pointerLeft() {
+        pointerX = nil
+        pointed = nil
+    }
 
     /// The tile whose name is to show: the chosen one while switching.
     package var labelled: Int? { (chosen ?? pointed).flatMap { $0 < tiles.count ? $0 : nil } }
 
     private func tile(at event: NSEvent) -> Int? {
         let p = convert(event.locationInWindow, from: nil)
-        return layout.tile(atX: p.x, y: p.y).flatMap { $0 < tiles.count ? $0 : nil }
+        return shown.tile(atX: p.x - origin, y: p.y).flatMap { $0 < tiles.count ? $0 : nil }
     }
 
     package override func mouseDown(with event: NSEvent) {
@@ -78,7 +147,7 @@ package final class DockView: NSView {
 
     private func showMenu(_ i: Int) {
         guard i < tiles.count, i < layout.frames.count else { return }
-        onMenu?(tiles[i], convert(layout.frames[i], to: nil))
+        onMenu?(tiles[i], convert(frame(ofTile: i), to: nil))
     }
 
     package override func mouseUp(with event: NSEvent) {
@@ -91,17 +160,45 @@ package final class DockView: NSView {
         if let was, tile(at: event) == was { onClick?(tiles[was]) }
     }
 
+    private static func key(of tile: DockTile) -> String {
+        // A minimised window shows its application's icon.
+        tile.kind == .trash ? "\u{1}trash" : tile.icon.isEmpty ? tile.identifier : tile.icon
+    }
+
     /// A file the icon names, else the theme's own icon for it.
     private func icon(of tile: DockTile) -> NSImage? {
         let side = NSSize(width: DockLayout.largestTile, height: DockLayout.largestTile)
-        if tile.kind == .trash { return NSImage(themeIcon: "dock.icon.trash", size: side) }
-        // A minimised window shows its application's icon.
-        let key = tile.icon.isEmpty ? tile.identifier : tile.icon
+        let key = Self.key(of: tile)
         if let known = icons[key] { return known }
-        let image = (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
-            ?? NSImage(themeIcon: "dock.icon.genericApp", size: side)
+        let image: NSImage? = tile.kind == .trash
+            ? NSImage(themeIcon: "dock.icon.trash", size: side)
+            : (tile.icon.hasPrefix("/") ? Self.picture(at: tile.icon) : nil)
+                ?? NSImage(themeIcon: "dock.icon.genericApp", size: side)
         icons[key] = image
         return image
+    }
+
+    /// The tile's icon as a bitmap `pixels` square.
+    private func bitmap(of tile: DockTile, pixels: Int) -> CGImage? {
+        let name = "\(pixels) \(Self.key(of: tile))"
+        if let known = bitmaps[name] { return known }
+        guard pixels > 0, let image = icon(of: tile),
+              let c = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                    | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        c.clear(CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        image.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .sourceOver,
+                   fraction: 1)
+        NSGraphicsContext.current = previous
+        let made = c.makeImage()
+        // Sizes go by as tiles shrink: what isn't shown any more goes too.
+        if bitmaps.count >= 256 { bitmaps = [:] }
+        bitmaps[name] = made
+        bitmapsMade += 1
+        return made
     }
 
     /// The largest icon file read: a port's icon is untrusted.
@@ -116,19 +213,38 @@ package final class DockView: NSView {
 
     package override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        let shelf = CGRect(x: 0, y: 0, width: bounds.width, height: layout.height)
+        let m = shown, across = origin
+        let shelf = CGRect(x: across + m.minX, y: 0, width: m.width, height: layout.height)
         try? Appearance.drawPart("dock.shelf", in: shelf, context: c)
         var separator = PartState()
-        separator.parameters = ["x": Double(layout.separatorX)]
+        separator.parameters = ["x": Double(m.separatorX - m.minX)]
         try? Appearance.drawPart("dock.separator", state: separator, in: shelf, context: c)
         let inset = (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
-        for (i, (tile, frame)) in zip(tiles, layout.frames).enumerated() {
+        for (i, (tile, rest)) in zip(tiles, m.frames).enumerated() {
+            let frame = rest.offsetBy(dx: across, dy: 0)
             if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
-            // A pressed tile's icon is dimmed. (No reference shows it.)
-            icon(of: tile)?.draw(in: frame.insetBy(dx: inset, dy: inset), from: .zero, operation: .sourceOver,
-                                 fraction: pressed == i ? 0.6 : 1)
+            let grown = frame.width != layout.tile
+            let box = frame.insetBy(dx: inset * frame.width / layout.tile, dy: inset * frame.width / layout.tile)
+            // The context says how many pixels a point is.
+            // A tile that is growing takes the bitmap of the largest size,
+            // scaled: one for every size on the way would be drawn each move.
+            let side = grown ? (largest ?? box.width) - 2 * inset : box.width
+            let pixels = Int((side * abs(c.ctm.a)).rounded())
+            if let bitmap = bitmap(of: tile, pixels: pixels) {
+                // A pressed tile's icon is dimmed. (No reference shows it.)
+                c.saveGState()
+                c.setAlpha(pressed == i ? 0.6 : 1)
+                c.draw(bitmap, in: box)
+                c.restoreGState()
+            }
             guard tile.isRunning else { continue }
-            try? Appearance.drawPart("dock.running", in: layout.mark(under: i), context: c)
+            try? Appearance.drawPart("dock.running", in: m.mark(under: i).offsetBy(dx: across, dy: 0), context: c)
+        }
+        // The large bitmaps are made before they are wanted: drawing them as
+        // the pointer first arrived took 29 ms.
+        if let largest {
+            let side = largest - 2 * (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
+            for tile in tiles { _ = bitmap(of: tile, pixels: Int((side * abs(c.ctm.a)).rounded())) }
         }
         drawLabel(in: c)
     }
@@ -138,15 +254,16 @@ package final class DockView: NSView {
     /// (refcheck/dock-label.md).
     package static func labelRect(width text: CGFloat, over tile: CGRect, within width: CGFloat,
                                   shelfHeight: CGFloat) -> CGRect {
+        // Above the shelf, or a tile that stands higher.
         let wide = min(width, (text + 16).rounded(.up))
         let x = min(max(0, (tile.midX - wide / 2).rounded()), width - wide)
-        return CGRect(x: x, y: shelfHeight + 4, width: wide, height: 20)
+        return CGRect(x: x, y: max(shelfHeight, tile.maxY) + 4, width: wide, height: 20)
     }
 
     private func drawLabel(in c: CGContext) {
         guard let i = labelled, i < layout.frames.count, bounds.height > layout.height else { return }
         let run = Shaper.shape(tiles[i].name, size: 13, fonts: Appearance.fonts(.interface))
-        let box = Self.labelRect(width: run.width, over: layout.frames[i], within: bounds.width,
+        let box = Self.labelRect(width: run.width, over: frame(ofTile: i), within: bounds.width,
                                  shelfHeight: layout.height)
         try? Appearance.drawPart("dock.label", in: box, context: c)
         c.saveGState()

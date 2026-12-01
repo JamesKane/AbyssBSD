@@ -2,10 +2,12 @@
 //
 // A stand-in bootstrapd for loginwindow's tests. It takes the real one's
 // command line (`--socket P --control-fd N`), listens on P, and writes
-// "grant <name>" to `--report PATH` for every grant loginwindow sends. It
+// "<method> <name>" to `--report PATH` for everything loginwindow sends. A
+// client that sends {ask, name} has it ask loginwindow to start `name`. It
 // exits when the control connection closes, as the real one does, or with
 // `--exit-after-grants N` after N grants.
 
+@_spi(Otorongo) import OtoPlatform
 @_spi(Otorongo) import OtoIPC
 
 #if canImport(Glibc)
@@ -31,19 +33,32 @@ while true {
     var fds = [pollfd(fd: server.fd, events: Int16(POLLIN), revents: 0),
                pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
     if poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; exit(3) }
-    if fds[0].revents != 0, let c = try? server.accept() { _ = consume c }
+    if fds[0].revents != 0, let c = try? server.accept() {
+        // Readiness probes say nothing and close; a test asks.
+        var wait = pollfd(fd: c.raw, events: Int16(POLLIN), revents: 0)
+        if poll(&wait, 1, 100) > 0, var request = try? IPC.receive(on: c.raw) {
+            if let name = request.string("ask") {
+                var start = Msg()
+                start.set("method", "start")
+                start.set("name", name)
+                try? IPC.send(start, on: control)
+            }
+            request.closeFDs()
+        }
+    }
     if fds[1].revents != 0 {
         guard var m = try? IPC.receive(on: control) else { exit(0) }   // loginwindow has gone
-        if m.string("method") == "grant", let name = m.string("name"), !report.isEmpty {
+        let method = m.string("method") ?? ""
+        if let name = m.string("name"), !report.isEmpty {
             let fd = open(report, O_WRONLY | O_NONBLOCK)
             if fd >= 0 {
-                let line = Array("grant \(name)\n".utf8)
+                let line = Array("\(method) \(name)\n".utf8)
                 _ = line.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
                 close(fd)
             }
         }
         m.closeFDs()
-        grants += 1
+        if method == "grant" { grants += 1 }
         if exitAfter >= 0 && grants >= exitAfter { exit(0) }
     }
 }

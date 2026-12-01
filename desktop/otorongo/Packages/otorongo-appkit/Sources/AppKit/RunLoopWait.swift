@@ -10,8 +10,8 @@
 // poll(2) itself and gives the run loop only non-blocking passes:
 // `limitDate(forMode:)`, which runs what is due and drains the main queue.
 //
-// It waits on the window system's descriptor, so input is read at once, and
-// never longer than 10 ms, which is the most anything else handed to the loop
+// It waits on the window system's descriptor and reads it when there is
+// something, so input is handled at once. It waits never longer than 10 ms, which is the most anything else handed to the loop
 // (another thread's timer, a main-queue block) can be late. A hundred wakes a
 // second cost next to nothing.
 //
@@ -42,6 +42,8 @@ extension NSApplication {
     /// Do what there is to do, waiting for it if there is nothing yet, and
     /// come back by `limit` at the latest. Callers loop.
     func _turnLoop(mode: RunLoop.Mode = .default, before limit: Date) {
+        // Whoever turns it runs the main actor now.
+        DistributedNotificationCenter._deliverOnThisThread()
         guard Self._ownsWaiting else {
             _ = RunLoop.current.run(mode: mode, before: limit)
             return
@@ -57,7 +59,13 @@ extension NSApplication {
         var descriptors = _waitDescriptors.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
         let milliseconds = Int32(max(0, (wait * 1000).rounded(.up)))
         let ready = poll(&descriptors, nfds_t(descriptors.count), milliseconds)
-        // Readable twice running: whoever reads it hasn't been handed it yet.
+        // Read it here. The connection's own read source is not to be relied
+        // on there: with data waiting it has been seen not to fire until more
+        // came, over a second later, while this loop found the descriptor
+        // readable every time round (a paste from this app gave GTK nothing).
+        if ready > 0 { _readWindowInput() }
+        // Readable twice running, input coming fast or not taken: don't turn
+        // faster than this.
         if ready > 0 {
             if _lastWaitWasReady { usleep(200) }
             _lastWaitWasReady = true

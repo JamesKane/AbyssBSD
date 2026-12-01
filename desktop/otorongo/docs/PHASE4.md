@@ -225,7 +225,7 @@ needs, and what can only be tested with a bar waits for S2.
   once AppKit uses `WaylandClient`'s clipboard **[I]**. Try that first in S4:
   it could meet the copy-and-paste exit before `pbs` is complete.
 - `bootstrapd` has no on-demand start **[R]**. The no-`bootstrapd` fallback
-  won't get activation.
+  won't get activation. (On demand: built in S4.4, §12.)
 - File watching differs between inotify and kqueue. ADE's `cpoolwatch` has
   gaps in both (missed events on Linux; silent caps and no in-place edits on
   FreeBSD) **[R]**; `lsd` and the Finder need per-directory watches with
@@ -810,7 +810,7 @@ added.
 | Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
 | Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
-| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; `pbs` against a real WindowServer with data-control clients (S4.2): met; the C data-device clients a GTK app would be: only `geany` itself, in the smoke run |
 | GTK menus in the bar | S6: smoke with `geany`, its menus shown and used from the bar |
 
 ### S3. Dock and launching
@@ -825,7 +825,7 @@ added.
 | S3.5 | **`NSWorkspace` and `NSRunningApplication`** (Apple's declarations) over `lsd` | Tests |
 | S3.6 | **Dock:** TOP layer surface (D3) with an input region and resizing; running triangles, separator, minimised windows (D5), click to launch or activate, click-and-hold menu, magnification, `applicationDockMenu` | Reference checks (`applicationmanager-*`, `empty`, `full`); §5 for what has none |
 | S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
-| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
+| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples (built with a second session for these two, leaving the menu's, and so its history, as it was) | Jail bench, shown to fail |
 
 **S3.0, begun (2026-11-30),** on `phase4/s3-launching`; both hosts' tests
 pass (637 in the jail) and the smoke run in the jail.
@@ -1032,6 +1032,51 @@ isn't reproduced by `main` either). The seven live reference records pass
 again. Fable's third review:
 [reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
 
+**Magnification, built (2026-11-30)** on `phase4/s3-followup`, after S3's
+merge.
+
+- **First, icons as bitmaps:** drawing every theme icon afresh took 21.7 ms
+  for `full`'s 23 tiles in the jail (release build); as bitmaps 0.30 ms.
+- **Magnified** (**Proposed** throughout,
+  [refcheck/dock-magnification.md](../refcheck/dock-magnification.md)): the
+  tile under the pointer grows, its neighbours less, the shelf spreading to
+  hold them. A Dock with no room is shrunk and moved to fit, laid out for the
+  point that comes to lie under the pointer; a test crosses a full Dock and
+  finds every tile in turn, the one under the pointer the largest, none off
+  the display. The surface is sized once for the largest state, and takes the
+  pointer above the shelf only while the pointer is on the Dock.
+- `magnification` and `largesize` in `org.otorongo.dock`; off by default.
+- With the pointer sweeping `full`'s tiles in the jail: 2.9 ms median, 3.2 ms
+  p99 a redraw.
+- **Found on the way:** a pointer that arrived on a surface and didn't move
+  got no magnification and no label, since AppKit hears only "entered".
+- The jail and Linux smoke runs keep magnification on: tiles are clicked, and
+  Quit chosen from a menu over a grown tile. 726 tests pass on both hosts, and
+  the Dock's four reference records.
+- **Not done:** no animation as tiles grow.
+
+**S3.8, built (2026-11-30).**
+
+- Each reply the WindowServer times has a kind: menu, switch, pointer. The
+  menu's report lines and history are as they were.
+- **Armed:** for ⌘-Tab, when the key is sent to the shell that draws the
+  switcher, timed from the key; for the pointer, on motion over a layer surface
+  named `dock`. Motion keeps the first unanswered one's time and takes no wait
+  from a key or a press.
+- **The session:** the real Dock, magnifying, with lsd, two presenting
+  applications and C2's load: 12 Tabs with ⌘ held, ended by Esc, then 20
+  pointer places. Every one gives a sample.
+- **In the jail:** p99 2 frames for both (⌘-Tab 19.09 ms, pointer 19.22 ms;
+  medians about 10 ms). The whole lane took 22 of its 30 s.
+- **The samples are the Dock's answers:** under the load it committed nothing
+  for an idle second; with each answer delayed 40 ms in a trial run, the
+  fastest samples rose from about 4 ms to 45.5 ms (⌘-Tab) and 44.1 ms
+  (pointer), 4 frames at p99, and both gates failed.
+- `oto-vkeyboard` gained `h MASK`, to hold ⌘ across key presses.
+- **Lane headroom is small:** about 8 s of 30 remain. Once the new figures are
+  gated, a 2σ rerun of both shell sessions (about 11 s) would fail the lane on
+  time. Shorten the Dock's session, or another bench, before adding one.
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |
@@ -1058,6 +1103,215 @@ both hosts.
   refused (no valid input serial) would still be believed by the app; not seen
   in the runs. A paste blocks the app while the owner sends.
 - **Left to S4.1:** `NSPasteboard`; text is all there is.
+
+**S4.1, built (2026-11-30)** on `phase4/s4-pasteboard`, and reviewed by Fable
+before its merge ([reviews/2026-11-30-pasteboard.md](reviews/2026-11-30-pasteboard.md):
+four must-fix findings, fixed; its table and limits).
+
+- **`NSPasteboard`**, `NSPasteboardItem` and the writing, reading, item
+  provider and type owner protocols, bound to no actor. A name's handles share
+  one board under one lock, never held while calling out; this process's own
+  data, promises included, is answered here.
+- **Beyond the process** the general pasteboard is the Wayland selection,
+  behind `PasteboardSystem`, which `pbs` (S4.2) will implement instead. Types
+  and MIME names, and `text/uri-list` (parsed as bytes), are in `OtoIPC`'s
+  `PasteboardWire` for `pbs` to share. A read off the main thread asks the main
+  thread for the pipe and gives up after 1 s.
+- **Spiked on both hosts:** `as? [URL]` and `as? [String]` work on what
+  `readObjects` returns. A retrofitted `NSURL` can't satisfy
+  `NSPasteboardReading`'s initializer, so `NSString` and `NSURL` are read by
+  the pasteboard and don't conform; classes of an app's own do, as on a Mac.
+- **Proposed:** the types' raw values (Apple's pages give none; these are the
+  uniform type identifiers their type pages give), the option sets' values,
+  the raw values of `NSPasteboard.Name` and `ReadingOptionKey` (none given
+  either), and what an `NSURL` writes.
+- **Not there:** `NSImage` on a pasteboard; `writingOptions` (everything an
+  object writes is asked for at once); the Find, font and ruler pasteboards
+  beyond one process.
+- **Left to S4.2:** what an app copied goes when it quits; named pasteboards
+  stay in the process; `changeCount` is each process's own, and also rises
+  when the compositor sends the same selection again (on regaining the
+  keyboard). A copy the server refuses is believed by the app until another
+  selection is heard of.
+- **A FreeBSD fault found by the smoke run**, which failed every time with
+  this change and passed three times without it: with a paste request waiting
+  on the connection, `WaylandBackendProvider`'s read source didn't fire until
+  other events came 1.4 s later, while AppKit's own wait saw the descriptor
+  readable every time round. `geany` got nothing. AppKit's wait now reads the
+  window system's input itself. Why the source didn't fire is not known, nor
+  why this change brought it out. With the fix the run passed three times in a
+  row. A test covers the wait's part.
+- Checks, after the review's fixes: 745 tests on both hosts and the smoke runs
+  (three in a row in the jail, and again with a second native copy added), text copied both ways
+  with `geany` in the jail. URL and other types between programs are tested
+  against a stand-in, not a GTK app.
+- **The jail bench, since the wait loop changed.** On a build host with other
+  work on it, three lane runs failed or didn't finish before one passed: the
+  menu's 2σ gate twice over (23.6 and 25.8 ms, still 2 frames); a run that ran
+  past 10 minutes, mostly building; and a run that timed 13 of 14 menus. Old
+  and new code in turn, 12 menu sessions each, none failing: median of the
+  medians 13.4 ms old, 10.8 ms new; of the p99s 22.0 and 19.2. So the change
+  doesn't slow the shell's replies; why one menu went untimed is not known. The
+  last run passed everything (menu p99 22.6 ms, ⌘-Tab 20.7, pointer 20.3).
+  The slow runs are in the host's history, which widened the menu's limit from
+  22.0 to 25.0 ms.
+
+**S4.2, built (2026-11-30)** on `phase4/s4-pbs`: `pbs`, for the general
+pasteboard.
+
+- **WindowServer:** `ext-data-control` on the privileged socket alone (it
+  reads and sets the selection with no window and no input). `loginwindow`
+  starts `pbs` as a shell process and the service `com.otorongo.pbs`, before
+  the bar and the Dock.
+- **`pbs`** (`otorongo-services`): the rules (`PasteboardCore`, no I/O), its
+  own transfers, and one `poll(2)` loop with every descriptor non-blocking and
+  no threads, timers or dispatch sources. It hands a reader's pipe to whoever
+  has the data; what it writes itself is only its copy. A client that takes no
+  message is dropped.
+- **What outlives its owner:** another program's selection is read as it is
+  made and put back when the selection goes empty; an application of ours
+  keeps its promises while it runs and gives them over in `terminate`.
+- **AppKit:** with `pbs`, the general pasteboard goes through it
+  (`PbsPasteboard`) and not the Wayland selection; the change count is `pbs`'s,
+  shared by all; what there is, is pushed, so asking it calls nothing. A copy
+  needs no input serial any more. Without `pbs`, or when it goes or says
+  nothing for 1 s, the Wayland selection as in S4.1.
+- **Proposed:** that any process of the user's can read and set the pasteboard
+  through `pbs` without the keyboard, which is what the privileged socket
+  withholds on the Wayland side (a Mac's pasteboard server does allow it); that
+  an app which has fallen back doesn't return to `pbs`; holding an emptied
+  selection back 20 ms, so that a copy is one change of selection; the caps (16
+  MB a type, 64 MB in all, 64 types, 64 transfers, 32 named pasteboards; a transfer gives up after 5 s of nothing or 30 s in all; a
+  quitting app has 2 s to give); putting a copy back when another program
+  empties the selection, which can't be told from its quitting; and not
+  keeping what a password manager marks (`x-kde-passwordManagerHint`).
+- **Limits:** a program that dies, or ends without `terminate`, loses what it
+  had only promised, which for an app of ours is all it copied. Another
+  program's copy is lost if it goes before `pbs` has read it. Two apps each
+  reading the other on their main threads at once would each wait a second and
+  get nothing. A new selection ends nothing already being served.
+- **Checks:** the rules and the transfers (silent, trickling, flooding, unread
+  and departed peers, with time given and not waited for); AppKit's side
+  against a stand-in; the WindowServer's global; and `PasteboardServer` against
+  a real WindowServer (`otorongo-integration`, both hosts): a selection there
+  before `pbs` starts, an owner that goes, sources that say nothing or trickle,
+  a reader that never reads, a hand-over cut short, and clients that send
+  nonsense, take every name or never listen. The smoke runs on both hosts start
+  `pbs`; in the jail `geany`'s copy is pasted after `geany` is killed, and the
+  converter's after it is quit from the Dock's menu. Run without `pbs`, those
+  two checks fail. 777 tests on both hosts; the jail smoke twice in a row. An
+  earlier jail run failed `theClockComesToTheRightEndAndOpens` once (it allows
+  the clock's helper 0.6 s, in the first run after a build); the package's six
+  runs after it, and the last full run, passed.
+- **Found before the merge,** by review and those tests, each with a test:
+  `pbs` crashed on starting when a selection was there already (it read it
+  before it had kept its connection), and on the next copy once other names had
+  filled the table (the general pasteboard counted among them); a paste made
+  while a quit application's data was still arriving came back empty; a
+  hand-over cut short would have been kept as whole.
+- **Not done:** the find, font and ruler pasteboards through `pbs` (the wire
+  carries names; AppKit attaches only the general one); a test with a hostile
+  *Wayland* client of `pbs` beyond the silent and trickling sources (one that
+  floods selections, say).
+
+**S4.3, built (2026-11-30)** on `phase4/s4-notifyd`, and reviewed by Fable
+before its merge
+([reviews/2026-11-30-notifications.md](reviews/2026-11-30-notifications.md):
+three must-fix findings, fixed; its table and limits).
+
+- **`notifyd`** (`otorongo-services`, an ordinary service): filters by name,
+  sends each post to every connection that watches it, the poster's among
+  them; `userInfo` is bytes it doesn't read. One `poll(2)` loop; a connection
+  with no room misses that notification; one that sends nonsense is dropped.
+  The messages are `OtoIPC`'s `NotifyWire`, so a daemon can post without
+  AppKit.
+- **`DistributedNotificationCenter`**, in AppKit, since this Foundation has
+  none. **Spiked on both hosts:** `NotificationCenter`'s methods can't be
+  overridden; its `String?` versions are chosen over the inherited `Any?` ones
+  in ordinary calls, `removeObserver(self)` too; and the inherited centre
+  matches an observed object by identity, so strings are compared here.
+  `@IBAction func changed(_ n: Notification)` works through `@Responder` as it
+  was, so selector observers needed nothing new (closes that point of the
+  Cocoa review). The inherited centre holds the observers, so queues and
+  tokens are its own.
+- **Without `notifyd`** a program hears its own posts; it looks again at each
+  use, and a few times after losing a connection, and asks again for what it
+  watches.
+- **Proposed:** that a poster hears its own notification (Apple's page doesn't
+  say); the option and behaviour values; the caps (a name 255 bytes, an object
+  1024, a property list 48 KiB; 200 posts a second and 400 at once; 1024 names
+  and 256 connections; 64 notifications held for a suspended observer); and
+  that AppKit doesn't suspend delivery while an application is inactive, as
+  Apple's does (the Dock and the bar never are active).
+- **Within the program only:** `post(_:)` with a ready `Notification`, any
+  call through a `NotificationCenter` reference, and calls whose argument types
+  pick the inherited method (the review's list). Code that imports only
+  Foundation doesn't see the class.
+- **Another program's property lists** are read only as XML, here and on the
+  pasteboard.
+- **Not there:** `notify(3)` tokens (D9); other sessions (`postToAllSessions`
+  does nothing).
+- **Found on the way:** the delivery thread was first taken once, when the
+  application was made. With AppKit doing its own waiting (as on FreeBSD), two
+  of four Linux test runs then delivered nothing: under a test runner the main
+  actor's jobs move between threads. It is taken again whenever AppKit turns
+  its loop; 14 runs passed after.
+- **Checks:** `notifyd`'s rules and server (nonsense, too fast, a watcher that
+  never reads); AppKit against a stand-in; two AppKit programs through the real
+  `notifyd` (integration). The smoke runs start it; nothing in them posts.
+  After the review's fixes: 794 tests on both hosts and the jail smoke twice.
+- **A FreeBSD fault in the test harness, older than this stage.** The
+  integration test runner now and then died on an illegal instruction in
+  `libFoundation`, in `__CFRunLoopCreate`, as `Process.run()` or
+  `waitUntilExit()` made the calling thread's run loop: 1 run in 10 on `main`,
+  3 in 10 on this branch, whose new test starts more processes. A dead runner
+  also leaves its apps running. Starting one process at a time didn't stop it
+  (2 in 20). Now one thread starts them all, and `awaitExit` waits without a
+  run loop: the trap wasn't seen in 30 runs. Two of those 30 failed otherwise:
+  `theClockComesToTheRightEndAndOpens` once (its 0.6 s wait, as before), and
+  one runner died while the test library described a Foundation object for a
+  failed expectation, which it didn't report. **Why Foundation traps is not
+  known**; the product's own threads make no run loops, but a program of a
+  person's that runs one on a thread of its own may meet it (not tried).
+
+**S4.4, built (2026-11-30)** on `phase4/s4-ondemand`.
+
+- **`loginwindow` starts, `bootstrapd` asks** (SERVICES-IPC-BUNDLES §2).
+  Restarts, giving up and the order of ending stay in one place, and
+  `bootstrapd` stays a name service (P3.0a). The control connection gained
+  `declare` and `withdraw`, and `start` coming back; `loginwindow` starts
+  only what it declared.
+- **A look-up doesn't wait.** For a service on its way, `bootstrapd` answers
+  at once and holds the service's end until it checks in. This covers
+  `loginwindow`'s own services between their grant and their check-in too,
+  which settles S4.3's open case: a program that listens before `notifyd` is
+  ready hears what is posted. It doesn't cover a component looked up before
+  `loginwindow` reaches it: they start in the order given.
+- **Callers:** a look-up still returns at once, so nothing new blocks in it.
+  What changes is that a connection may now be there before its service:
+  each caller's own reply limit covers the start (`pbs`'s handshake 1 s,
+  MenuWire 2 s, `lsd` 5 s, its scan included).
+- **`LaunchAgents`:** `loginwindow` reads the system's directory, or those
+  `--agents` names. A label or service the command line also gives is the
+  command line's; kept-alive agents start before its components. No directory
+  is installed yet: there is no install step.
+- **Proposed:** XML only; an absolute `ProgramArguments[0]`; one name in
+  `MachServices` (a process gets one grant); a Boolean `KeepAlive`, true
+  meaning started with the session (launchd's other forms are refused); the
+  other keys ignored, `EnvironmentVariables` among them; the 10 s wait and
+  the limits of 32 and 128; and that an agent's exits count against the same
+  restart budget as any component's, so one that exits within 5 s of every
+  start is given up on after the sixth.
+- **Not there:** a service that never checks in is left running when its
+  wait runs out; per-user agents; agents without `bootstrapd`.
+- **Checks:** the real `bootstrapd` (held, handed over, given up on, timed
+  out, the limit reached with all 32 delivered, and a listener and a post
+  both sent before the real `notifyd` was started); `loginwindow` with a
+  stand-in (started when asked, again after it exits, asked while it ends,
+  given up on, never what wasn't declared); the plist reader. The smoke runs
+  now declare `lsd`, which the Dock and `open` start by using it. No
+  integration test starts an AppKit listener before `notifyd`: AppKit's side
+  is as it was.
 
 ### S5. Finder
 

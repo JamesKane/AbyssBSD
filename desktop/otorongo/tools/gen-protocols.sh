@@ -62,6 +62,14 @@ for xml in "$ROOT"/Protocols/clients/*.xml; do
     echo "gen-protocols: $name (client)"
 done
 
+# The pasteboard service's Wayland client (pbs, PHASE4 S4.2).
+SOUT=$ROOT/Packages/otorongo-services/Sources/CPasteboardWayland
+mkdir -p "$SOUT/include"
+xml=$ROOT/Protocols/upstream/ext-data-control-v1.xml
+wayland-scanner client-header "$xml" "$SOUT/include/ext-data-control-v1-client-protocol.h"
+wayland-scanner private-code "$xml" "$SOUT/ext-data-control-v1-protocol.c"
+echo "gen-protocols: ext-data-control-v1 (pbs client)"
+
 # AppKit's Wayland client (WaylandClient, PHASE3 P3.1): client code for the
 # upstream protocols it speaks, from Protocols/upstream, plus
 # Protocols/appkit (copied from wayland-protocols 1.50; MIT), which only

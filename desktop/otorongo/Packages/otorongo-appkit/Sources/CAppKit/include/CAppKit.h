@@ -71,6 +71,30 @@ OTO_OPTIONS(unsigned long long, NSEventMask) {
     NSEventMaskAny = ~0ULL,
 };
 
+/* DistributedNotificationCenter's SuspensionBehavior and Options. Apple's
+ * pages give no values; these are ours (Proposed). */
+OTO_ENUM(unsigned long, NSNotificationSuspensionBehavior) {
+    NSNotificationSuspensionBehaviorDrop __attribute__((swift_name("drop"))) = 1,
+    NSNotificationSuspensionBehaviorCoalesce __attribute__((swift_name("coalesce"))) = 2,
+    NSNotificationSuspensionBehaviorHold __attribute__((swift_name("hold"))) = 3,
+    NSNotificationSuspensionBehaviorDeliverImmediately __attribute__((swift_name("deliverImmediately"))) = 4,
+};
+OTO_OPTIONS(unsigned long, NSDistributedNotificationOptions) {
+    NSDistributedNotificationDeliverImmediately __attribute__((swift_name("deliverImmediately"))) = 1,
+    NSDistributedNotificationPostToAllSessions __attribute__((swift_name("postToAllSessions"))) = 2,
+};
+
+/* NSPasteboard.WritingOptions and ReadingOptions. Apple's pages give no
+ * values; these are ours (Proposed). Reading as data is none of them. */
+OTO_OPTIONS(unsigned long, NSPasteboardWritingOptions) {
+    NSPasteboardWritingPromised __attribute__((swift_name("promised"))) = 512,
+};
+OTO_OPTIONS(unsigned long, NSPasteboardReadingOptions) {
+    NSPasteboardReadingAsString __attribute__((swift_name("asString"))) = 1,
+    NSPasteboardReadingAsPropertyList __attribute__((swift_name("asPropertyList"))) = 2,
+    NSPasteboardReadingAsKeyedArchive __attribute__((swift_name("asKeyedArchive"))) = 4,
+};
+
 /* NSEvent.ModifierFlags */
 OTO_OPTIONS(unsigned long, NSEventModifierFlags) {
     NSEventModifierFlagCapsLock = 1UL << 16,

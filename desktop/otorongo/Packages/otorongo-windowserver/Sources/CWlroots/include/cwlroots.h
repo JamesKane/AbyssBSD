@@ -50,6 +50,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -208,6 +209,9 @@ int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struc
 pid_t tw_client_process(struct wl_client *client);
 /* switch_applications, to the shells that took switching: how many. */
 int tw_shell_send_switch(struct tw_privileged *p, bool forward);
+/* The client the switcher is drawn by: the first that took switching, or
+ * NULL. */
+struct wl_client *tw_shell_switch_client(struct tw_privileged *p);
 /* key_equivalent, to the shells that take them: how many. */
 int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers);
 void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled);
