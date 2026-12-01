@@ -761,6 +761,25 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: y), to: nil), in: w)
     }
 
+    /// Apple's page: the default is regular; none shows nothing.
+    @Test func theFeedbackStyleDefaultsToRegularAndNoneHidesTheMark() {
+        let (_, _, view) = outline()
+        #expect(view.draggingDestinationFeedbackStyle == .regular)
+        func marked() -> Bool {
+            let image = drawn(300, 120, flipped: true) { view._drawDrop($0) }
+            return (0..<120).contains { y in (0..<300).contains { x in image.at(x, y).a != 0 } }
+        }
+        view._drop = _TableDrop(row: 1, operation: .above)
+        #expect(marked())
+        view._drop = _TableDrop(row: 1, operation: .on)
+        for style in [NSTableView.DraggingDestinationFeedbackStyle.regular, .sourceList, .gap] {
+            view.draggingDestinationFeedbackStyle = style
+            #expect(marked(), "\(style)")
+        }
+        view.draggingDestinationFeedbackStyle = .none
+        #expect(!marked() && view._drop != nil, "the drop is still aimed")
+    }
+
     /// The mark is for an operation the source allows.
     @Test func aDropIsMarkedOnlyForWhatTheSourceAllows() {
         let (w, tree, view) = outline()

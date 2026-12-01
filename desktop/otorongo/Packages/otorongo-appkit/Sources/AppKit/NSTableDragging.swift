@@ -17,8 +17,11 @@
 // offset isn't used). `canDragRows(with:at:)` may refuse a drag.
 //
 // **Not there:** scrolling or opening an outline's item while a drag rests,
-// animating rows apart, `draggingDestinationFeedbackStyle`, and a drop into
+// animating rows apart, and a drop into
 // an outline at a level other than the row's below the pointer.
+//
+// `draggingDestinationFeedbackStyle` is kept, and `.none` hides the mark;
+// regular, source list and gap look alike (see the property).
 //
 // **Unverified:** the proportions above, how a drop's place is shown (an
 // outline round a row, a line between rows: no reference has one), and that
@@ -195,7 +198,7 @@ extension NSTableView {
     }
 
     func _drawDrop(_ c: CGContext) {
-        guard let drop = _drop else { return }
+        guard let drop = _drop, draggingDestinationFeedbackStyle != .none else { return }
         let color = NSColor(calibratedRed: 0.22, green: 0.46, blue: 0.84, alpha: 1).cgColor
         c.saveGState()
         defer { c.restoreGState() }

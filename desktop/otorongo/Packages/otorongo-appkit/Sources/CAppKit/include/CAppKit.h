@@ -220,6 +220,15 @@ OTO_ENUM(unsigned long, NSTableViewDropOperation) {
     NSTableViewDropAbove __attribute__((swift_name("above"))) = 1,
 };
 
+/* NSTableView.DraggingDestinationFeedbackStyle. The values are unverified:
+   Apple's public pages name the cases and give no values. */
+OTO_ENUM(long, NSTableViewDraggingDestinationFeedbackStyle) {
+    NSTableViewDraggingDestinationFeedbackStyleNone __attribute__((swift_name("none"))) = -1,
+    NSTableViewDraggingDestinationFeedbackStyleRegular __attribute__((swift_name("regular"))) = 0,
+    NSTableViewDraggingDestinationFeedbackStyleSourceList __attribute__((swift_name("sourceList"))) = 1,
+    NSTableViewDraggingDestinationFeedbackStyleGap __attribute__((swift_name("gap"))) = 2,
+};
+
 /* NSApplication.ActivationOptions */
 OTO_OPTIONS(unsigned long, NSApplicationActivationOptions) {
     NSApplicationActivateAllWindows __attribute__((swift_name("activateAllWindows"))) = 1 << 0,

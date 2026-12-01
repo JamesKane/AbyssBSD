@@ -62,6 +62,7 @@ extension NSSegmentedControl {
 
 extension NSTableView {
     public typealias DropOperation = NSTableViewDropOperation
+    public typealias DraggingDestinationFeedbackStyle = NSTableViewDraggingDestinationFeedbackStyle
 }
 
 extension NSApplication {
