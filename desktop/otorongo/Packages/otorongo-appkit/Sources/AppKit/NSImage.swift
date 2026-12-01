@@ -105,6 +105,19 @@ open class NSImage: NSObject {
         draw(in: NSRect(origin: point, size: extent), from: fromRect, operation: op, fraction: delta)
     }
 
+    /// Draw the whole image the right way up into `rect`, whichever way the
+    /// context's y runs.
+    @MainActor func _draw(upright rect: NSRect, flipped: Bool, fraction: CGFloat = 1) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if flipped {
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+        render(in: rect, from: .zero, mode: .normal, alpha: fraction, context: context)
+    }
+
     // MARK: Drawing into the image
 
     /// Send drawing to the image, over what it holds, until the matching

@@ -124,6 +124,10 @@ open class NSToolbar: NSObject {
     open var isVisible = true {
         didSet { if isVisible != oldValue { window?._toolbarSizeChanged() } }
     }
+    /// Where the first item starts, for a toolbar measured to start
+    /// elsewhere than `menu-1`'s (the Finder's, filemanager-2).
+    @_spi(Otorongo) public var _leadingInset: CGFloat? { didSet { _changed() } }
+
     open var displayMode: DisplayMode = .default {
         didSet { if displayMode != oldValue { _changed() } }
     }
@@ -279,6 +283,10 @@ open class NSToolbarItem: NSObject {
     open var visibilityPriority = VisibilityPriority.standard
     open var menuFormRepresentation: NSMenuItem?
     /// For a view item: the least and most its view is given.
+    /// The item's width in its toolbar, where a reference gives it and the
+    /// rule from its label and picture doesn't (refcheck/toolbar-appkit.md).
+    @_spi(Otorongo) public var _width: CGFloat?
+
     open var minSize = NSSize.zero {
         didSet { if minSize != oldValue { sizeView(); toolbar?._changed() } }
     }

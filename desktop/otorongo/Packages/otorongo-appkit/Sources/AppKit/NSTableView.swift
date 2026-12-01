@@ -31,8 +31,9 @@
 // action alone).
 //
 // Not here yet: editing, rows of different heights, row views, columns
-// resized or moved by dragging, column selection, type select and dragging
-// rows (S5.5).
+// resized or moved by dragging, column selection and type select.
+//
+// **Dragging rows** (S5.6, NSTableDragging.swift).
 
 @_spi(Otorongo) internal import Appearance
 
@@ -42,9 +43,29 @@ public protocol NSTableViewDataSource: AnyObject {
     @MainActor func numberOfRows(in tableView: NSTableView) -> Int
     @MainActor func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any?
     @MainActor func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor])
+    @MainActor func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)?
+    @MainActor func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                              willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet)
+    @MainActor func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                              endedAt screenPoint: NSPoint, operation: NSDragOperation)
+    @MainActor func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                              proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation
+    @MainActor func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                              dropOperation: NSTableView.DropOperation) -> Bool
 }
 
 @MainActor extension NSTableViewDataSource {
+    public func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        nil
+    }
+    public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                          willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {}
+    public func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                          endedAt screenPoint: NSPoint, operation: NSDragOperation) {}
+    public func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                          proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation { [] }
+    public func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                          dropOperation: NSTableView.DropOperation) -> Bool { false }
     public func numberOfRows(in tableView: NSTableView) -> Int { 0 }
     public func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? { nil }
     public func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {}
@@ -79,7 +100,17 @@ public protocol NSTableViewDelegate: NSControlTextEditingDelegate {
 #endif
 @Responder
 @MainActor
-open class NSTableView: NSControl {
+open class NSTableView: NSControl, NSDraggingSource {
+    // Dragging rows (NSTableDragging.swift).
+    var _sourceMaskHere: NSDragOperation = .every
+    var _sourceMaskElsewhere: NSDragOperation = []
+    /// The rows being dragged from here.
+    var _draggedRows = IndexSet()
+    /// Where a drop here would go, while one is over the table.
+    var _drop: _TableDrop? { didSet { if _drop != oldValue { needsDisplay = true } } }
+    /// What the data source said to aim at instead.
+    var _retarget: _TableDrop?
+
     /// The most views of one identifier kept for `makeView` to give back.
     private static let reuseLimit = 64
 
@@ -362,6 +393,23 @@ open class NSTableView: NSControl {
     func _willDisplay(_ cell: NSCell, _ column: NSTableColumn, row: Int) {
         delegate?.tableView(self, willDisplayCell: cell, for: column, row: row)
     }
+    func _pasteboardWriter(row: Int) -> (any NSPasteboardWriting)? {
+        dataSource?.tableView(self, pasteboardWriterForRow: row)
+    }
+    func _dragWillBegin(_ session: NSDraggingSession, at point: NSPoint, rows: IndexSet) {
+        dataSource?.tableView(self, draggingSession: session, willBeginAt: point, forRowIndexes: rows)
+    }
+    func _dragEnded(_ session: NSDraggingSession, at point: NSPoint, operation: NSDragOperation) {
+        dataSource?.tableView(self, draggingSession: session, endedAt: point, operation: operation)
+    }
+    func _validateDrop(_ info: any NSDraggingInfo, _ proposed: _TableDrop) -> NSDragOperation {
+        dataSource?.tableView(self, validateDrop: info, proposedRow: proposed.row,
+                              proposedDropOperation: proposed.operation) ?? []
+    }
+    func _acceptDrop(_ info: any NSDraggingInfo, _ drop: _TableDrop) -> Bool {
+        dataSource?.tableView(self, acceptDrop: info, row: drop.row, dropOperation: drop.operation) ?? false
+    }
+    func _forgetDropTarget() {}
     func _shouldSelect(_ row: Int) -> Bool { delegate?.tableView(self, shouldSelectRow: row) ?? true }
     func _selectionShouldChange() -> Bool { delegate?.selectionShouldChange(in: self) ?? true }
     func _postSelectionDidChange() {
@@ -377,6 +425,31 @@ open class NSTableView: NSControl {
     }
     func _delegateDidClick(_ column: NSTableColumn) {
         delegate?.tableView(self, didClick: column)
+    }
+
+    // MARK: Drops (see NSTableDragging.swift)
+
+    func _dragOver(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        _retarget = nil
+        let proposed = _proposedDrop(at: convert(sender.draggingLocation, from: nil))
+        let operation = _validateDrop(sender, proposed)
+        _drop = operation.isEmpty ? nil : _retarget ?? proposed
+        return operation
+    }
+
+    open override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { _dragOver(sender) }
+    open override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { _dragOver(sender) }
+
+    open override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        _drop = nil
+        _forgetDropTarget()
+    }
+
+    open override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let drop = _drop else { return false }
+        _drop = nil
+        defer { _forgetDropTarget() }
+        return _acceptDrop(sender, drop)
     }
 
     // MARK: Cell views
@@ -441,6 +514,8 @@ open class NSTableView: NSControl {
         _realized[row, default: [:]][key] = CellSlot(view: view)
         if let view {
             view.frame = frame
+            // A cell view is given the row's value (Apple's page).
+            (view as? NSTableCellView)?.objectValue = _objectValue(column, row: row)
             addSubview(view)
         }
     }
@@ -664,7 +739,7 @@ open class NSTableView: NSControl {
 
     /// The press being tracked: where it began, if it may still send an
     /// action.
-    private var press: (row: Int, column: Int, clicks: Int, drags: Bool)?
+    private var press: _TablePress?
 
     /// A press that something else takes (the disclosure triangle); true if
     /// it did.
@@ -678,14 +753,30 @@ open class NSTableView: NSControl {
         let r = row(at: p), c = column(at: p)
         if r >= 0, _takesPress(at: p, row: r, event: event) { return }
         let flags = event.modifierFlags
-        press = (r, c, event.clickCount, !flags.contains(.command))
-        click(row: r, flags: flags)
+        press = _TablePress(row: r, column: c, clicks: event.clickCount, drags: !flags.contains(.command), at: p)
+        // A plain press on one of several selected rows may be the start of
+        // dragging them all: the others are let go at the release.
+        if r >= 0, !flags.contains(.command), !flags.contains(.shift), _selection.count > 1,
+           _selection.contains(r) {
+            press?.waits = true
+        } else {
+            click(row: r, flags: flags)
+        }
     }
 
     open override func mouseDragged(with event: NSEvent) {
         guard let press, press.drags, press.row >= 0 else { return }
-        _ = autoscroll(with: event)
         let p = convert(event.locationInWindow, from: nil)
+        if !press.isSelecting {
+            // Until it has gone a little way it is a click.
+            guard abs(p.x - press.at.x) > 3 || abs(p.y - press.at.y) > 3 else { return }
+            if _beginDragging(from: press.row, event: event) {
+                self.press = nil
+                return
+            }
+            self.press?.isSelecting = true
+        }
+        _ = autoscroll(with: event)
         guard numberOfRows > 0, pitch > 0 else { return }
         let r = min(max(0, rowNumber((p.y / pitch).rounded(.down))), numberOfRows - 1)
         guard r != _lead else { return }
@@ -695,6 +786,7 @@ open class NSTableView: NSControl {
     open override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
+        if press.waits, !press.isSelecting { click(row: press.row, flags: []) }
         // A reload since the press may have left no such row or column.
         send(press.clicks == 2 && doubleAction != nil ? doubleAction : action,
              row: press.row < numberOfRows ? press.row : -1,
@@ -767,8 +859,13 @@ open class NSTableView: NSControl {
         }
         for row in drawnRows {
             _drawAdornments(row: row, in: c)
-            drawCells(row: row, emphasized: focused && _selection.contains(row), dirtyRect, c)
+            let emphasized = focused && _selection.contains(row)
+            for slot in _realized[row]?.values.map({ $0 }) ?? [] {
+                (slot.view as? NSTableCellView)?.backgroundStyle = emphasized ? .emphasized : .normal
+            }
+            drawCells(row: row, emphasized: emphasized, dirtyRect, c)
         }
+        _drawDrop(c)
     }
 
     private func selectionRect(_ row: Int) -> NSRect {

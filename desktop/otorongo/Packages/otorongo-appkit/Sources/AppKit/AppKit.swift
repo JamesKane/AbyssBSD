@@ -34,6 +34,15 @@ extension NSWindow {
 
 extension NSView {
     public typealias AutoresizingMask = NSAutoresizingMaskOptions
+    public typealias BackgroundStyle = NSBackgroundStyle
+}
+
+extension NSSegmentedControl {
+    public typealias SwitchTracking = NSSegmentSwitchTracking
+}
+
+extension NSTableView {
+    public typealias DropOperation = NSTableViewDropOperation
 }
 
 extension NSApplication {

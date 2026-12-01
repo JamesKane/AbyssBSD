@@ -17,6 +17,9 @@
 //   been asked for there.
 
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 @_spi(Otorongo) internal import OtoIPC
 
 #if OTO_OBJC
@@ -82,6 +85,46 @@ public final class NSWorkspace: NSObject {
         /// Start another though one is running.
         public var createsNewApplicationInstance = false
     }
+
+    // MARK: Files
+
+    /// Folder names that are shown as one file.
+    private static let packageExtensions: Set<String> = ["app", "bundle", "framework", "pkg", "rtfd"]
+
+    /// Whether the folder at `fullPath` is shown as one file.
+    public func isFilePackage(atPath fullPath: String) -> Bool {
+        _fileKind(fullPath) == .package || _fileKind(fullPath) == .application
+    }
+
+    /// The picture for the file at `fullPath`, 32 points square: by what it
+    /// is, from the theme. (Not here: a file's own or its type's icon, and an
+    /// application bundle's.)
+    public func icon(forFile fullPath: String) -> NSImage {
+        let name = switch _fileKind(fullPath) {
+        case .volume: "icon.disk"
+        case .folder, .package: "icon.folder"
+        case .application: "icon.application"
+        case .document, nil: "icon.document"
+        }
+        let size = NSSize(width: 32, height: 32)
+        return NSImage(themeIcon: name, size: size) ?? NSImage(size: size)
+    }
+
+    private enum FileKind { case volume, folder, package, application, document }
+
+    /// What is at `path`, from its status alone: nothing is opened (a pipe
+    /// would wait for its other end). Links are followed.
+    private func _fileKind(_ path: String) -> FileKind? {
+        if path == "/" { return .volume }
+        var status = stat()
+        guard stat(path, &status) == 0 else { return nil }
+        guard status.st_mode & S_IFMT == S_IFDIR else { return .document }
+        let suffix = (path as NSString).pathExtension.lowercased()
+        if suffix == "app" { return .application }
+        return Self.packageExtensions.contains(suffix) ? .package : .folder
+    }
+
+    // MARK: Opening
 
     public func urlForApplication(withBundleIdentifier bundleIdentifier: String) -> URL? {
         center.system.find(.identifier(bundleIdentifier)).map { URL(fileURLWithPath: $0.path) }

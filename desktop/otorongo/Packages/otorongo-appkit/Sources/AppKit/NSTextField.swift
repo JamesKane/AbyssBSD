@@ -30,6 +30,10 @@ open class NSTextFieldCell: NSActionCell {
     open var drawsBackground = false { didSet { controlView?.needsDisplay = true } }
     open var backgroundColor: NSColor? = .textBackgroundColor
     open var textColor: NSColor? = .controlTextColor
+    /// Drawn on a selected row's colour: the text is white (NSTableCellView).
+    var _onEmphasis = false
+    /// How far in from the sides edited text is.
+    var _textInset: CGFloat { isBezeled ? 4 : 2 }
 
     public required init() {
         super.init()
@@ -99,14 +103,15 @@ open class NSTextFieldCell: NSActionCell {
     func drawText(_ text: String, in r: NSRect, inset: CGFloat, font f: NSFont, flipped: Bool, context c: CGContext) {
         guard !text.isEmpty else { return }
         let line = TextLine(text, font: f)
-        let color = isEnabled ? (textColor ?? .controlTextColor).cgColor : NSColor.disabledControlTextColor.cgColor
+        let color = !isEnabled ? NSColor.disabledControlTextColor.cgColor
+            : _onEmphasis ? NSColor.white.cgColor : (textColor ?? .controlTextColor).cgColor
         line.draw(at: CGPoint(x: textX(line.width, in: r, inset: inset), y: baseline(in: r, font: f, flipped: flipped)),
                   flipped: flipped, color: color, in: c)
     }
 
     /// The text being edited: the selection behind it, the text, the caret.
     func drawEditing(_ e: FieldEditor, text: String, in r: NSRect, font f: NSFont, flipped: Bool, context c: CGContext) {
-        let inset: CGFloat = isBezeled ? 4 : 2
+        let inset = _textInset
         let line = TextLine(text, font: f)
         let offsets = line.characterOffsets
         let x0 = textX(line.width, in: r, inset: inset)
@@ -479,7 +484,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         let f = tc.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let text = tc.displayText(editor?.model.text ?? stringValue)
         let line = TextLine(text, font: f)
-        let x0 = tc.textX(line.width, in: bounds, inset: tc.isBezeled ? 4 : 2)
+        let x0 = tc.textX(line.width, in: bounds, inset: tc._textInset)
         let offs = line.characterOffsets
         var best = 0
         var bestD = CGFloat.infinity

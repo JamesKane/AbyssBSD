@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// What the Finder needed of AppKit (PHASE4 S5.6): image and cell views, the
+// segmented control, the search field, file icons, the title bar's icon, a
+// toolbar's measured widths, and rows dragged from tables and outlines.
+
+import Foundation
+import Testing
+@_spi(Otorongo) import Appearance
+@_spi(Otorongo) @testable import AppKit
+
+#if canImport(Glibc)
+import Glibc
+#endif
+
+@MainActor private var held: [AnyObject] = []
+
+@Responder
+private final class Receiver: NSObject {
+    var sent: [String] = []
+    @IBAction func chose(_ sender: Any?) {
+        if let control = sender as? NSSegmentedControl { sent.append("segment \(control.selectedSegment)") }
+        if let field = sender as? NSSearchField { sent.append("search \(field.stringValue)") }
+    }
+}
+
+@MainActor private func shown(_ view: NSView, size: NSSize = NSSize(width: 300, height: 200)) -> NSWindow {
+    _ = freshApp()
+    let w = window(size)
+    w.contentView!.addSubview(view)
+    w.makeKeyAndOrderFront(nil)
+    held += [w, view]
+    return w
+}
+
+private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
+    MainActor.assumeIsolated {
+        let w = view.window!
+        view.mouseDown(with: mouse(.leftMouseDown, view.convert(p, to: nil), in: w))
+        if let upAt { view.mouseDragged(with: mouse(.leftMouseDragged, view.convert(upAt, to: nil), in: w)) }
+        view.mouseUp(with: mouse(.leftMouseUp, view.convert(upAt ?? p, to: nil), in: w))
+    }
+}
+
+@MainActor @Suite(.serialized) struct ImageAndCellViewTests {
+    @Test func aPictureIsCentredAndScaledAsSaid() {
+        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 100, height: 40))
+        view.image = NSImage(size: NSSize(width: 20, height: 10))
+        #expect(view._imageRect == NSRect(x: 40, y: 15, width: 20, height: 10))
+        view.imageScaling = .scaleProportionallyUpOrDown
+        #expect(view._imageRect == NSRect(x: 10, y: 0, width: 80, height: 40))
+        view.imageScaling = .scaleAxesIndependently
+        #expect(view._imageRect == view.bounds)
+        view.image = NSImage(size: NSSize(width: 200, height: 100))
+        view.imageScaling = .scaleProportionallyDown
+        #expect(view._imageRect == NSRect(x: 10, y: 0, width: 80, height: 40))
+        view.imageScaling = .scaleNone
+        #expect(view._imageRect.size == NSSize(width: 200, height: 100))
+        view.image = nil
+        #expect(view._imageRect == .zero)
+    }
+
+    @Test func aCellViewSaysItsRowsColourToItsText() {
+        let cell = NSTableCellView(frame: NSRect(x: 0, y: 0, width: 100, height: 18))
+        let text = NSTextField(labelWithString: "a")
+        cell.addSubview(text)
+        cell.textField = text
+        #expect(cell.textField === text && cell.backgroundStyle == .normal)
+        cell.backgroundStyle = .emphasized
+        #expect(text.textCell?._onEmphasis == true)
+        cell.backgroundStyle = .normal
+        #expect(text.textCell?._onEmphasis == false)
+    }
+}
+
+@MainActor @Suite(.serialized) struct SegmentedControlTests {
+    private func control(_ mode: NSSegmentedControl.SwitchTracking, _ receiver: Receiver) -> NSSegmentedControl {
+        let c = NSSegmentedControl(labels: ["One", "Two", "Three"], trackingMode: mode, target: receiver,
+                                   action: Selector("chose:"))
+        for i in 0..<3 { c.setWidth(i == 1 ? 22 : 23, forSegment: i) }
+        c.sizeToFit()
+        return c
+    }
+
+    /// filemanager-2's view switch: 23, 22 and 23 with a point between.
+    @Test func itsWidthIsItsSegmentsAndTheirDividers() {
+        let c = control(.selectOne, Receiver())
+        #expect(c.frame.size == NSSize(width: 70, height: 23))
+        #expect(c._segment(at: NSPoint(x: 22, y: 10)) == 0 && c._segment(at: NSPoint(x: 24, y: 10)) == 1)
+        #expect(c._segment(at: NSPoint(x: 69, y: 10)) == 2 && c._segment(at: NSPoint(x: 70, y: 10)) == nil)
+        c.setWidth(0, forSegment: 0)
+        c.sizeToFit()
+        #expect(c.frame.width > 47 + 12)
+    }
+
+    @Test func aClickChoosesOneAndSends() {
+        let receiver = Receiver()
+        let c = control(.selectOne, receiver)
+        _ = shown(c)
+        #expect(c.selectedSegment == -1)
+        clickView(c, NSPoint(x: 30, y: 10))
+        clickView(c, NSPoint(x: 60, y: 10))
+        #expect(receiver.sent == ["segment 1", "segment 2"])
+        #expect(c.isSelected(forSegment: 2) && !c.isSelected(forSegment: 1))
+        c.selectedSegment = 0
+        #expect(c.isSelected(forSegment: 0) && !c.isSelected(forSegment: 2) && receiver.sent.count == 2)
+        c.selectedSegment = -1
+        #expect(c.selectedSegment == -1 && !c.isSelected(forSegment: 0))
+    }
+
+    @Test func aPressLetGoElsewhereOrOnADisabledSegmentDoesNothing() {
+        let receiver = Receiver()
+        let c = control(.selectOne, receiver)
+        _ = shown(c)
+        c.setEnabled(false, forSegment: 1)
+        clickView(c, NSPoint(x: 30, y: 10))
+        clickView(c, NSPoint(x: 10, y: 10), upAt: NSPoint(x: 60, y: 10))
+        c.isEnabled = false
+        clickView(c, NSPoint(x: 10, y: 10))
+        #expect(receiver.sent.isEmpty && c.selectedSegment == -1)
+    }
+
+    @Test func anyAreToggledAndAMomentaryOneStaysUp() {
+        let receiver = Receiver()
+        let many = control(.selectAny, receiver)
+        _ = shown(many)
+        clickView(many, NSPoint(x: 10, y: 10))
+        clickView(many, NSPoint(x: 60, y: 10))
+        clickView(many, NSPoint(x: 10, y: 10))
+        #expect(!many.isSelected(forSegment: 0) && many.isSelected(forSegment: 2))
+        let button = control(.momentary, receiver)
+        _ = shown(button)
+        receiver.sent = []
+        clickView(button, NSPoint(x: 30, y: 10))
+        // The action hears which; nothing stays chosen.
+        #expect(receiver.sent == ["segment 1"] && button.selectedSegment == -1 && !button.isSelected(forSegment: 1))
+        button.setSelected(true, forSegment: 1)
+        #expect(!button.isSelected(forSegment: 1))
+    }
+
+    @Test func anIndexThatIsNoSegmentIsIgnored() {
+        let c = control(.selectOne, Receiver())
+        c.setLabel("x", forSegment: 9)
+        c.setSelected(true, forSegment: -2)
+        c.selectedSegment = 7
+        #expect(c.label(forSegment: 9) == nil && c.width(forSegment: -1) == 0 && c.selectedSegment == -1)
+        c.selectedSegment = 2
+        c.segmentCount = 2
+        #expect(c.selectedSegment == -1)
+        c.segmentCount = -1
+        #expect(c.segmentCount == 0)
+    }
+}
+
+@MainActor @Suite(.serialized) struct SearchFieldTests {
+    private func field(_ receiver: Receiver) -> (NSWindow, NSSearchField) {
+        let field = NSSearchField(frame: NSRect(x: 10, y: 10, width: 120, height: 20))
+        field.target = receiver
+        field.action = Selector("chose:")
+        let w = shown(field)
+        _ = w.makeFirstResponder(field)
+        return (w, field)
+    }
+
+    private func type(_ text: String, in w: NSWindow) { for ch in text { NSApp.sendEvent(key(String(ch), in: w)) } }
+
+    @Test func atOnceItSendsAtEachChange() {
+        let receiver = Receiver()
+        let (w, field) = field(receiver)
+        field.sendsSearchStringImmediately = true
+        type("ab", in: w)
+        #expect(receiver.sent == ["search a", "search ab"])
+    }
+
+    @Test func otherwiseItSendsOnceAfterAPause() {
+        let receiver = Receiver()
+        let (w, field) = field(receiver)
+        type("abc", in: w)
+        #expect(receiver.sent.isEmpty)
+        field._sendWaiting()
+        field._sendWaiting()
+        #expect(receiver.sent == ["search abc"])
+    }
+
+    @Test func theWholeStringIsSentOnReturnAlone() {
+        let receiver = Receiver()
+        let (w, field) = field(receiver)
+        field.sendsWholeSearchString = true
+        type("ab", in: w)
+        field._sendWaiting()
+        #expect(receiver.sent.isEmpty)
+        type("\r", in: w)
+        #expect(receiver.sent == ["search ab"])
+    }
+}
+
+@MainActor @Suite(.serialized) struct FileIconTests {
+    private func folder() throws -> String {
+        let root = NSTemporaryDirectory() + "oto-icons-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root + "/Folder", withIntermediateDirectories: true)
+        for name in ["Some.app", "Some.bundle"] {
+            try FileManager.default.createDirectory(atPath: root + "/" + name, withIntermediateDirectories: false)
+        }
+        try Data().write(to: URL(fileURLWithPath: root + "/plain"))
+        return root
+    }
+
+    /// By what is there, with nothing opened: a pipe would never answer.
+    @Test func packagesAndKindsAreToldFromTheStatusAlone() throws {
+        let root = try folder()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        #expect(mkfifo(root + "/pipe", 0o600) == 0)
+        let workspace = NSWorkspace.shared
+        for (name, package) in [("Folder", false), ("Some.app", true), ("Some.bundle", true), ("plain", false),
+                                ("pipe", false), ("missing.app", false)] {
+            #expect(workspace.isFilePackage(atPath: root + "/" + name) == package, "\(name)")
+            let icon = workspace.icon(forFile: root + "/" + name)
+            #expect(icon.isValid && icon.size == NSSize(width: 32, height: 32), "\(name)")
+        }
+    }
+
+    @Test func aWindowShowsItsFilesIconBeforeItsTitle() {
+        _ = freshApp()
+        let w = window(NSSize(width: 615, height: 300))
+        w.title = "Applications"
+        let before = FrameArt.titleLayout(w.title, width: 615)
+        #expect(w._titleIcon == nil && !w._frameKey.titleIcon)
+        w.representedURL = URL(fileURLWithPath: "/")
+        #expect(w._titleIcon != nil && w.representedFilename == "/")
+        let key = w._frameKey
+        let icon = FrameArt.titleIconRect(key, width: 615)!
+        let text = FrameArt.titleLayout(w.title, width: 615, leading: 19)
+        let width = FrameArt.titleLayout(w.title, width: 615).centerX
+        // The icon and title are centred together: the title moves right by
+        // half the room the icon takes, and the icon stands 3 before it.
+        #expect(width == before.centerX && abs(text.centerX - before.centerX - 9.5) < 0.01)
+        #expect(icon.size == CGSize(width: 16, height: 16) && icon.minY == 3 && icon.maxX < text.centerX)
+        w.representedFilename = ""
+        #expect(w.representedURL == nil && w._titleIcon == nil)
+        w.representedURL = URL(string: "https://example.org/")
+        #expect(w._titleIcon == nil)
+    }
+}
+
+// MARK: - Rows dragged
+
+/// A drag begins on the run loop's next turn.
+@MainActor private func turn() {
+    for _ in 0..<3 { _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.001)) }
+}
+
+@MainActor private final class Files: NSTableViewDataSource {
+    var rows: [String]
+    var writes = true
+    var answer: NSDragOperation = .move
+    var retarget: (Int, NSTableView.DropOperation)?
+    var log: [String] = []
+    init(_ rows: [String]) { self.rows = rows }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        writes ? rows[row] as NSString : nil
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        log.append("begins \(rowIndexes.map(String.init).joined(separator: ","))")
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                   endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        log.append("ended \(operation.rawValue)")
+    }
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        let line = "propose \(row) \(dropOperation == .on ? "on" : "above")"
+        if log.last != line { log.append(line) }
+        if let retarget { tableView.setDropRow(retarget.0, dropOperation: retarget.1) }
+        return answer
+    }
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        let items = info.draggingPasteboard.pasteboardItems?.compactMap { $0.string(forType: .string) } ?? []
+        log.append("accept \(row) \(dropOperation == .on ? "on" : "above") \(items.joined(separator: "+"))")
+        return true
+    }
+}
+
+@MainActor private func list(_ source: Files, in w: NSWindow, x: CGFloat, outline: Bool = false) -> NSTableView {
+    let t = outline ? NSOutlineView(frame: .zero) : NSTableView(frame: .zero)
+    let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+    c.width = 97
+    t.addTableColumn(c)
+    t.headerView = nil
+    t.allowsMultipleSelection = true
+    t.dataSource = source
+    t.registerForDraggedTypes([.string])
+    let scroll = NSScrollView(frame: NSRect(x: x, y: 0, width: 100, height: 100))
+    scroll.documentView = t
+    w.contentView!.addSubview(scroll)
+    held += [t, source, scroll]
+    return t
+}
+
+/// The window point at `y` down `table`'s first rows (pitch 18).
+@MainActor private func at(_ table: NSTableView, _ y: CGFloat) -> NSPoint { table.convert(NSPoint(x: 20, y: y), to: nil) }
+
+@MainActor private func send(_ type: NSEvent.EventType, _ p: NSPoint, in w: NSWindow) {
+    NSApp.sendEvent(mouse(type, p, in: w))
+}
+
+@MainActor @Suite(.serialized) struct RowDraggingTests {
+    init() { _Drag.current?.end([]) }
+
+    private func two() -> (NSWindow, Files, NSTableView, Files, NSTableView) {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        w.makeKeyAndOrderFront(nil)
+        held.append(w)
+        let left = Files(["a", "b", "c"]), right = Files(["x", "y", "z"])
+        return (w, left, list(left, in: w, x: 0), right, list(right, in: w, x: 150))
+    }
+
+    @Test func aRowDraggedOntoAnotherTableIsProposedAndAccepted() {
+        let (w, left, from, right, to) = two()
+        send(.leftMouseDown, at(from, 27), in: w)
+        send(.leftMouseDragged, at(from, 29), in: w)
+        #expect(_Drag.current == nil, "not far enough yet")
+        send(.leftMouseDragged, at(from, 40), in: w)
+        turn()
+        #expect(_Drag.current != nil && left.log == ["begins 1"])
+        // The middle of a row is on it; its edges are between rows.
+        for y: CGFloat in [27, 20, 34, 70] { send(.leftMouseDragged, at(to, y), in: w) }
+        #expect(right.log == ["propose 1 on", "propose 1 above", "propose 2 above", "propose 3 above"])
+        send(.leftMouseUp, at(to, 70), in: w)
+        #expect(right.log.last == "accept 3 above b" && left.log.last == "ended \(NSDragOperation.move.rawValue)")
+        #expect(to._drop == nil && from._draggedRows.isEmpty)
+    }
+
+    @Test func theDataSourceMayAimTheDropElsewhereOrRefuseIt() {
+        let (w, left, from, right, to) = two()
+        right.retarget = (-1, .on)
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 30), in: w)
+        send(.leftMouseDragged, at(to, 27), in: w)
+        #expect(to._drop == _TableDrop(row: -1, operation: .on))
+        send(.leftMouseUp, at(to, 27), in: w)
+        #expect(right.log.last == "accept -1 on a")
+        right.log = []
+        left.log = []
+        right.retarget = nil
+        right.answer = []
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 30), in: w)
+        send(.leftMouseDragged, at(to, 27), in: w)
+        #expect(to._drop == nil)
+        send(.leftMouseUp, at(to, 27), in: w)
+        #expect(right.log == ["propose 1 on"] && left.log.last == "ended 0")
+    }
+
+    @Test func severalSelectedRowsAreDraggedTogetherAndAClickAloneKeepsOne() {
+        let (w, left, from, right, to) = two()
+        from.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+        send(.leftMouseDown, at(from, 45), in: w)
+        #expect(from.selectedRowIndexes == IndexSet([0, 2]), "kept while it may be a drag")
+        send(.leftMouseDragged, at(from, 60), in: w)
+        turn()
+        send(.leftMouseDragged, at(to, 27), in: w)
+        send(.leftMouseUp, at(to, 27), in: w)
+        #expect(left.log.first == "begins 0,2" && right.log.last == "accept 1 on a+c")
+        #expect(from.selectedRowIndexes == IndexSet([0, 2]))
+        send(.leftMouseDown, at(from, 45), in: w)
+        send(.leftMouseUp, at(from, 45), in: w)
+        #expect(from.selectedRowIndexes == IndexSet(integer: 2))
+    }
+
+    @Test func rowsWithNothingToWriteAreSelectedByDraggingAsBefore() {
+        let (w, left, from, _, _) = two()
+        left.writes = false
+        send(.leftMouseDown, at(from, 9), in: w)
+        send(.leftMouseDragged, at(from, 45), in: w)
+        send(.leftMouseUp, at(from, 45), in: w)
+        #expect(_Drag.current == nil && from.selectedRowIndexes == IndexSet(integersIn: 0...2) && left.log.isEmpty)
+    }
+}
+
+@MainActor private final class Tree: NSOutlineViewDataSource {
+    var log: [String] = []
+    var retarget: (String?, Int)?
+    let children: [String: [String]] = ["": ["folder", "file"], "folder": ["inner", "other"]]
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        children[item as? String ?? ""]?.count ?? 0
+    }
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        children[item as? String ?? ""]![index]
+    }
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        item as? String == "folder"
+    }
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
+        item as! String as NSString
+    }
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                     willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        log.append("begins \(draggedItems.map { "\($0)" }.joined(separator: ","))")
+    }
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?,
+                     proposedChildIndex index: Int) -> NSDragOperation {
+        let line = "propose \(item as? String ?? "root") \(index)"
+        if log.last != line { log.append(line) }
+        if let retarget { outlineView.setDropItem(retarget.0, dropChildIndex: retarget.1) }
+        return .copy
+    }
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?,
+                     childIndex index: Int) -> Bool {
+        log.append("accept \(item as? String ?? "root") \(index)")
+        return true
+    }
+}
+
+@MainActor @Suite(.serialized) struct OutlineDraggingTests {
+    init() { _Drag.current?.end([]) }
+
+    private func outline() -> (NSWindow, Tree, NSOutlineView) {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        w.makeKeyAndOrderFront(nil)
+        let tree = Tree()
+        let view = NSOutlineView(frame: .zero)
+        let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
+        c.width = 200
+        view.addTableColumn(c)
+        view.headerView = nil
+        view.dataSource = tree
+        view.registerForDraggedTypes([.string])
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 150))
+        scroll.documentView = view
+        w.contentView!.addSubview(scroll)
+        held += [w, tree, view, scroll]
+        view.expandItem("folder")
+        return (w, tree, view)
+    }
+
+    /// Rows: folder, inner, other, file.
+    @Test func aPlaceInAnOutlineIsAnItemAndAChildOfIt() {
+        let (w, tree, view) = outline()
+        send(.leftMouseDown, view.convert(NSPoint(x: 150, y: 63), to: nil), in: w)
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: 80), to: nil), in: w)
+        turn()
+        for y: CGFloat in [9, 38, 56, 110] { send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: y), to: nil), in: w) }
+        #expect(tree.log == ["begins file", "propose folder -1", "propose folder 1", "propose root 1",
+                             "propose root 2"], "\(tree.log)")
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 110), to: nil), in: w)
+        #expect(tree.log.last == "accept root 2")
+    }
+
+    @Test func aRetargetedDropIsShownAndAcceptedWhereItWasAimed() {
+        let (w, tree, view) = outline()
+        tree.retarget = ("folder", 2)
+        send(.leftMouseDown, view.convert(NSPoint(x: 150, y: 63), to: nil), in: w)
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: 80), to: nil), in: w)
+        send(.leftMouseDragged, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        // After the folder's last row, which is above "file".
+        #expect(view._drop == _TableDrop(row: 3, operation: .above))
+        send(.leftMouseUp, view.convert(NSPoint(x: 150, y: 9), to: nil), in: w)
+        #expect(tree.log.last == "accept folder 2")
+    }
+}

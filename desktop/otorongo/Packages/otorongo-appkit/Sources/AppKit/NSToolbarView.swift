@@ -72,6 +72,7 @@ final class _ToolbarView: NSView {
     }
 
     private func width(of item: NSToolbarItem) -> CGFloat {
+        if let given = item._width { return given }
         switch item.itemIdentifier {
         case .separator: return ToolbarMetrics.separatorWidth
         case .flexibleSpace: return 0
@@ -103,7 +104,8 @@ final class _ToolbarView: NSView {
 
     private func lay() {
         let items = toolbar.items
-        let room = bounds.width - 2 * ToolbarMetrics.inset
+        let inset = toolbar._leadingInset ?? ToolbarMetrics.inset
+        let room = bounds.width - inset - ToolbarMetrics.inset
         var widths: [CGFloat] = []
         var used: CGFloat = 0
         for item in items {
@@ -120,7 +122,7 @@ final class _ToolbarView: NSView {
         // in would take the keyboard from it.
         let old = itemViews
         itemViews = []
-        var x = ToolbarMetrics.inset
+        var x = inset
         for (item, w) in zip(_visibleItems, widths) {
             let width = item.itemIdentifier == .flexibleSpace ? share.rounded(.down) : w
             let view = old.first { $0.item === item } ?? _ToolbarItemView(item)
