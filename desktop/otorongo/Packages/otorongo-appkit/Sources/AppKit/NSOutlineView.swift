@@ -312,9 +312,19 @@ open class NSOutlineView: NSTableView {
     }
 
     /// Say which item and child the drop proposed should go to instead.
+    /// Apple's page: an item (nil is the outline itself) with its child's
+    /// index, or `NSOutlineViewDropOnItemIndex` for a drop on the item. An
+    /// item that isn't in the outline, or an index past the item's last
+    /// child, is ignored here (unverified: the page says nothing of it), and
+    /// the proposal stands.
     open func setDropItem(_ item: Any?, dropChildIndex index: Int) {
+        guard index >= NSOutlineViewDropOnItemIndex, node(for: item) != nil,
+              index <= numberOfChildren(ofItem: item) else { return }
         retargeted = (item, index)
+        _retarget = nil
     }
+
+    override func _retargetedByRow() { retargeted = nil }
 
     /// A table's place as an item and a child of it: on a row is on its
     /// item; above a row is before it among its siblings.
@@ -343,14 +353,16 @@ open class NSOutlineView: NSTableView {
 
     override func _dragOver(_ sender: any NSDraggingInfo) -> NSDragOperation {
         retargeted = nil
+        _retarget = nil
         let proposal = place(of: _proposedDrop(at: convert(sender.draggingLocation, from: nil)))
         let operation = outlineDataSource?.outlineView(self, validateDrop: sender, proposedItem: proposal.item,
                                                        proposedChildIndex: proposal.index) ?? []
-        if operation.isEmpty {
+        if !_marks(operation, for: sender) {
             proposed = nil
             _drop = nil
         } else {
-            let target = retargeted ?? proposal
+            // By item, or by row as a table's `setDropRow` says.
+            let target = retargeted ?? _retarget.map { place(of: $0) } ?? proposal
             proposed = target
             _drop = shownDrop(of: target)
         }

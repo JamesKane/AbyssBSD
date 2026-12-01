@@ -457,9 +457,31 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     open func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { false }
 
-    /// Say where the drop proposed should go instead.
+    /// Say where the drop proposed should go instead. Apple's page: on a row
+    /// is row 0 to the last (-1 with "on" is the whole table), and above a
+    /// row is 0 to the number of rows (the last being below the last row).
+    /// Anything else is ignored here (unverified: Apple's page says nothing
+    /// of it), and so the proposal stands.
     open func setDropRow(_ row: Int, dropOperation: NSTableView.DropOperation) {
+        let count = numberOfRows
+        if dropOperation == .on {
+            guard row >= -1, row < count else { return }
+        } else if dropOperation == .above {
+            guard row >= 0, row <= count else { return }
+        } else {
+            return
+        }
         _retarget = _TableDrop(row: row, operation: dropOperation)
+        _retargetedByRow()
+    }
+
+    /// An outline's retargeting by item gives way to one by row.
+    func _retargetedByRow() {}
+
+    /// Whether a drop is marked for what the data source answered: only for
+    /// an operation the source allows.
+    func _marks(_ answer: NSDragOperation, for info: any NSDraggingInfo) -> Bool {
+        !answer.intersection(info.draggingSourceOperationMask).isEmpty
     }
 
     // MARK: Drops
@@ -476,7 +498,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         _retarget = nil
         let proposed = _proposedDrop(at: convert(sender.draggingLocation, from: nil))
         let operation = _validateDrop(sender, proposed)
-        _drop = operation.isEmpty ? nil : _retarget ?? proposed
+        _drop = _marks(operation, for: sender) ? _retarget ?? proposed : nil
         return operation
     }
 
