@@ -71,8 +71,14 @@ package struct LaunchService: Sendable {
         }
     }
 
+    /// The most of a name sent: a bundle's or an entry's may be as long as
+    /// its file, and one such would make a reply too big for its record.
+    private static let maxNameCharacters = 256
+
     private static func description(_ app: Application) -> LaunchWire.Application {
-        .init(identifier: app.identifier, name: app.name, path: app.path, icon: app.icon,
+        .init(identifier: String(app.identifier.prefix(maxNameCharacters)),
+              name: String(app.name.prefix(maxNameCharacters)), path: app.path,
+              icon: app.icon.utf8.count <= LaunchWire.maxTextBytes ? app.icon : "",
               isAccessory: app.isAccessory)
     }
 

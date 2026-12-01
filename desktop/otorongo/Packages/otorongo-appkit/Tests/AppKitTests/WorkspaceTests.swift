@@ -31,6 +31,9 @@ private final class FakeSystem: @unchecked Sendable {
     var delivered: [String] = []
     var shownInFinder: [String]?
     var finderRuns = true
+    var pauses = 0
+    /// Done at the next pause: an application finishing its launch.
+    var duringPause: (() -> Void)?
     var nextProcess: Int32 = 900
     var gone: Set<Int32> = []
     var quits: [Int32] = [], reopens: [Int32] = [], kills: [Int32] = []
@@ -86,6 +89,12 @@ private final class FakeSystem: @unchecked Sendable {
                 guard finderRuns else { return false }
                 shownInFinder = folders
                 return true
+            },
+            pause: { [self] _ in
+                pauses += 1
+                let then = duringPause
+                duringPause = nil
+                then?()
             },
             executable: { [self] pid in gone.contains(pid) ? nil : programs[pid] ?? "/bin/program\(pid)" },
             processExists: { [self] pid in !gone.contains(pid) },
@@ -496,9 +505,53 @@ private final class Heard: @unchecked Sendable {
         system.takesFiles = [900]
         #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
         #expect(system.delivered == ["900 \(root)/a.txt"] && system.launches.count == 1)
-        // A port takes none that way: started again with it.
+        // A bundle without its service yet is waited for, not started again.
         system.takesFiles = []
-        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")) && system.launches.count == 2)
+        system.duringPause = { system.takesFiles = [900] }
+        system.delivered = []
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.pauses == 1 && system.delivered.count == 1 && system.launches.count == 1)
+        // A pipe is no document: nothing is given one.
+        #expect(mkfifo(root + "/pipe.txt", 0o600) == 0)
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/pipe.txt")))
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/pipe.txt")) == nil)
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/gone.txt")) == nil)
+        #expect(system.launches.count == 1)
+    }
+
+    /// A port takes no file but as it starts: one running is started again
+    /// with it.
+    @Test func aRunningPortIsStartedAgainWithTheFile() throws {
+        let root = NSTemporaryDirectory() + "oto-port-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try Data().write(to: URL(fileURLWithPath: root + "/a.txt"))
+        let system = FakeSystem()
+        system.known[100] = LaunchWire.Application(identifier: "words", name: "Words", path: "/A/words.desktop")
+        system.handlers = ["txt": 100]
+        let (workspace, _) = make(system)
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.launches.count == 2 && system.pauses == 0)
+    }
+
+    /// Two documents asked for while their application is being started both
+    /// reach it.
+    @Test func aSecondDocumentAskedForWhileStartingIsNotDropped() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        let (workspace, center) = make(system)
+        system.takesFiles = [900]
+        system.duringLaunch = {
+            center.open(path: "/Applications/edit.app", files: ["/two"], another: false) { _ in }
+        }
+        let first = Opened()
+        center.open(path: "/Applications/edit.app", files: ["/one"], another: false) { result in
+            first.application = try? result.get()
+        }
+        _ = workspace
+        #expect(first.application != nil && system.launches.count == 1)
+        #expect(system.launchedWith == [["/one"]] && system.delivered == ["900 /two"])
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {

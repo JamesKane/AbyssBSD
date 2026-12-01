@@ -58,16 +58,17 @@ package final class LocalSystem: FinderSystem {
     package var listPorts: @Sendable () -> [PortApplication]? = { nil }
     package private(set) var ports: [PortApplication] = []
     private var listing = false
+    private var waiting: [@MainActor () -> Void] = []
 
     package init(places: Places) { self.places = places }
 
     package func refreshPorts(then: @escaping @MainActor () -> Void) {
+        waiting.append(then)
         guard !listing else { return }
         listing = true
         // Off the main thread, which a slow answer mustn't stop; back to
         // this thread's run loop.
         nonisolated(unsafe) let loop = RunLoop.current
-        nonisolated(unsafe) let then = then
         let list = listPorts
         Thread.detachNewThread { [weak self] in
             let found = list()
@@ -75,9 +76,11 @@ package final class LocalSystem: FinderSystem {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.listing = false
+                    let waiting = self.waiting
+                    self.waiting = []
                     guard let found, found != self.ports else { return }
                     self.ports = found
-                    then()
+                    for then in waiting { then() }
                 }
             }, forMode: .common)
         }

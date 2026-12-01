@@ -10,6 +10,9 @@
 
 import Foundation
 @_spi(Otorongo) import OtoIPC
+#if canImport(Glibc)
+import Glibc
+#endif
 
 func fail(_ line: String, status: Int32 = 1) -> Never {
     FileHandle.standardError.write(Data("open: \(line)\n".utf8))
@@ -56,9 +59,16 @@ func openThings(_ paths: [String]) -> Never {
             folders.append(path)
             continue
         }
+        // Only a plain file: what opened a pipe could wait for ever.
+        var status = stat()
+        guard stat(path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else {
+            FileHandle.standardError.write(Data("open: \(path): not a document\n".utf8))
+            failed = true
+            continue
+        }
         do {
             let handler = try LaunchWire.handler(of: path)
-            _ = try LaunchWire.launch(.identifier(handler.identifier), files: [path])
+            _ = try LaunchWire.launch(.path(handler.path), files: [path])
         } catch {
             FileHandle.standardError.write(Data("open: \(path): \(error)\n".utf8))
             failed = true

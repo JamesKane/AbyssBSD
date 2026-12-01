@@ -95,6 +95,8 @@ struct _WorkspaceSystem: Sendable {
     var deliver: @Sendable (Int32, [String]) -> Bool
     /// Have the Finder show these folders: false when none runs.
     var showInFinder: @Sendable ([String]) -> Bool
+    /// Wait a moment, on a thread that may.
+    var pause: @Sendable (Double) -> Void
     var executable: @Sendable (Int32) -> String?
     var processExists: @Sendable (Int32) -> Bool
     /// Ask the process, running the program named, to quit.
@@ -140,6 +142,7 @@ struct _WorkspaceSystem: Sendable {
             guard let name = MenuClient.finderService() else { return false }
             return (try? MenuClient.beginOpen(name, files: folders)) != nil
         },
+        pause: { seconds in usleep(useconds_t(seconds * 1_000_000)) },
         executable: { pid in Platform.executable(of: pid) },
         processExists: { pid in Glibc.kill(pid, 0) == 0 || errno == EPERM },
         quit: { pid, program in
@@ -203,7 +206,7 @@ final class _WorkspaceCenter: @unchecked Sendable {
     private static let maxAwaited = 64
     /// Openings under way, by bundle identifier, with who else waits for
     /// each.
-    private var launching: [String: [Opening]] = [:]
+    private var launching: [String: [(files: [String], done: Opening)]] = [:]
     private let ownIdentityGiven: _ApplicationIdentity?
     private lazy var own = _ApplicationRecord(process: ownProcess,
                                               identity: ownIdentityGiven ?? Self.ownIdentity(), isCurrent: true)
@@ -508,33 +511,57 @@ final class _WorkspaceCenter: @unchecked Sendable {
                     return done(.failure(_WorkspaceError("there is no application there")))
                 }
                 if another { return done(launch(path, wanted, files)) }
-                switch alreadyOpen(wanted, done) {
+                switch alreadyOpen(wanted, files, done) {
                 case .own(let application):
                     if files.isEmpty { system.reopenOwn() } else { _ = system.deliver(ownProcess, files) }
                     done(.success(application))
                 case .listed(let application, let process):
-                    if files.isEmpty {
-                        system.reopen(process)
-                    } else if !system.deliver(process, files) {
-                        // A port: started again with the files, which it
-                        // hands to the one running if it keeps to one.
-                        if case .failure(let error) = launch(path, wanted, files) { return done(.failure(error)) }
-                    }
-                    done(.success(application))
+                    if files.isEmpty { system.reopen(process) }
+                    done(handOver(files, to: application, wanted, path))
                 case .starting(let application):
-                    if !files.isEmpty, !system.deliver(read { application.record.process }, files) {
-                        if case .failure(let error) = launch(path, wanted, files) { return done(.failure(error)) }
-                    }
-                    done(.success(application))
-                case .underWay: break      // `done` is called with the first's
+                    done(handOver(files, to: application, wanted, path))
+                case .underWay: break      // answered after the first
                 case .no:
                     let result = launch(path, wanted, files)
                     let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
                     done(result)
-                    for other in waiting { other(result) }
+                    // What was asked for meanwhile: its files too.
+                    for other in waiting {
+                        switch result {
+                        case .success(let application):
+                            other.done(handOver(other.files, to: application, wanted, path))
+                        case .failure:
+                            other.done(result)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// How often, and how many times, an application still starting is tried
+    /// for its service: five seconds in all.
+    private static let handOverPause = 0.05
+    private static let handOverTries = 100
+
+    /// Give `files` to the running `application`. One with no application
+    /// service is a port, and is started again with them, which it hands to
+    /// the one running if it keeps to one. A bundle's service comes up as it
+    /// finishes launching, so it is waited for: starting it again would make
+    /// a second of it.
+    private func handOver(_ files: [String], to application: NSRunningApplication,
+                          _ wanted: LaunchWire.Application, _ path: String)
+        -> Result<NSRunningApplication, _WorkspaceError> {
+        guard !files.isEmpty else { return .success(application) }
+        for _ in 0..<Self.handOverTries {
+            let process = read { application.record.process }
+            if system.deliver(process, files) { return .success(application) }
+            guard wanted.path.hasSuffix(".app"), system.processExists(process) else {
+                return launch(path, wanted, files).map { _ in application }
+            }
+            system.pause(Self.handOverPause)
+        }
+        return .failure(_WorkspaceError("\(wanted.name) didn\u{2019}t take the file"))
     }
 
     private enum AlreadyOpen {
@@ -548,7 +575,8 @@ final class _WorkspaceCenter: @unchecked Sendable {
         case no
     }
 
-    private func alreadyOpen(_ wanted: LaunchWire.Application, _ done: @escaping Opening) -> AlreadyOpen {
+    private func alreadyOpen(_ wanted: LaunchWire.Application, _ files: [String], _ done: @escaping Opening)
+        -> AlreadyOpen {
         read {
             let identifier = wanted.identifier
             if own.identity.bundleIdentifier == identifier { return .own(object(own)) }
@@ -562,7 +590,7 @@ final class _WorkspaceCenter: @unchecked Sendable {
                 return .starting(NSRunningApplication(record: record, center: self))
             }
             if launching[identifier] != nil {
-                launching[identifier]?.append(done)
+                launching[identifier]?.append((files, done))
                 return .underWay
             }
             launching[identifier] = []

@@ -105,13 +105,13 @@ public final class NSWorkspace: NSObject {
         case .volume: "icon.disk"
         case .folder, .package: "icon.folder"
         case .application: "icon.application"
-        case .document, nil: "icon.document"
+        case .document, .special, nil: "icon.document"
         }
         let size = NSSize(width: 32, height: 32)
         return NSImage(themeIcon: name, size: size) ?? NSImage(size: size)
     }
 
-    private enum FileKind { case volume, folder, package, application, document }
+    private enum FileKind { case volume, folder, package, application, document, special }
 
     /// What is at `path`, from its status alone: nothing is opened (a pipe
     /// would wait for its other end). Links are followed.
@@ -119,7 +119,11 @@ public final class NSWorkspace: NSObject {
         if path == "/" { return .volume }
         var status = stat()
         guard stat(path, &status) == 0 else { return nil }
-        guard status.st_mode & S_IFMT == S_IFDIR else { return .document }
+        guard status.st_mode & S_IFMT == S_IFDIR else {
+            // A pipe, a socket or a device is no document: what opened one
+            // could wait for ever.
+            return status.st_mode & S_IFMT == S_IFREG ? .document : .special
+        }
         let suffix = (path as NSString).pathExtension.lowercased()
         if suffix == "app" { return .application }
         return Self.packageExtensions.contains(suffix) ? .package : .folder
@@ -139,26 +143,30 @@ public final class NSWorkspace: NSObject {
     public func open(_ url: URL) -> Bool {
         guard url.isFileURL else { return false }
         let path = url.path
-        switch _fileKind(path) {
-        case nil:
+        let kind = _fileKind(path)
+        switch kind {
+        case nil, .special:
             return false
         case .folder, .volume:
             return center.system.showInFinder([path])
         default:
             break
         }
-        if center.system.find(.path(path)) != nil {
+        // Only a bundle or a port's entry can be an application: `lsd` isn't
+        // asked about any other file's path.
+        if path.hasSuffix(".app") || path.hasSuffix(".desktop"), center.system.find(.path(path)) != nil {
             openApplication(at: url, configuration: OpenConfiguration())
             return true
         }
-        guard _fileKind(path) != .application, let handler = center.system.handler(path) else { return false }
+        guard kind == .document, let handler = center.system.handler(path) else { return false }
         center.open(path: handler.path, files: [path], another: false) { _ in }
         return true
     }
 
-    /// The application that opens what is at `url`.
+    /// The application that opens what is at `url`; nil when there is no
+    /// document there.
     public func urlForApplication(toOpen url: URL) -> URL? {
-        guard url.isFileURL else { return nil }
+        guard url.isFileURL, _fileKind(url.path) == .document else { return nil }
         return center.system.handler(url.path).map { URL(fileURLWithPath: $0.path) }
     }
 
