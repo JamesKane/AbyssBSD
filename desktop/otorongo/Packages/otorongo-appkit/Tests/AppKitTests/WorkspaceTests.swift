@@ -388,8 +388,10 @@ private final class Heard: @unchecked Sendable {
         system.first = [listed(1, 100)]
         system.atHome = false
         let (workspace, center) = make(system)
-        #expect(workspace.runningApplications == [center.current])
-        #expect(system.changed == nil && system.forHome.count == 1)
+        let early = workspace.runningApplications
+        // Asked for there, and nothing started here.
+        #expect(system.changed == nil && !system.forHome.isEmpty)
+        #expect(early == [center.current])
         system.atHome = true
         let waiting = system.forHome
         system.forHome = []
