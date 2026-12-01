@@ -1607,13 +1607,18 @@ to it, and another volume's is its `.Trash-<uid>` (only for a volume the
 system lists; else the home trash takes a copy). Emptying is the only delete.
 A move between volumes takes away only what it copied, after it is on the
 disk. A disk, and a port among the applications, can't be moved or thrown
-away. The commands act on the desktop or a window, whichever was last
+away; **emptying the Trash and a move to another volume stop at a disk
+mounted inside what they act on.** A move to another volume takes the user's
+attributes, access lists and second names with it, and **where it can't,
+leaves the original too** (Proposed). The volumes are asked about off the
+main thread. The commands act on the desktop or a window, whichever was last
 pressed in or given the keyboard. For that (**Proposed**),
 `otorongo_shell_v1` version 3 has `activate_app_keeping_desktop`, which
 brings an application forward and leaves the keyboard on the asker's desktop;
 the Finder asks it for a press on its own. The WindowServer also gives the
 keyboard back to a desktop after a menu, and leaves it there when the
-application's active window closes or is minimised. Any other activation takes it, one
+application's active window closes or is minimised. The two connections are
+put in order by the keyboard's serials. Any other activation takes it, one
 of an application with no window too. An alert clears every selection.
 
 **Metadata, as built** (**Proposed**). Icon places only. Each is an extended
