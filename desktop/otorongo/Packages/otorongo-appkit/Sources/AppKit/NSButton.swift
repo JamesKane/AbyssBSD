@@ -33,6 +33,9 @@ open class NSButtonCell: NSActionCell {
     open var keyEquivalent = "" { didSet { controlView?.needsDisplay = true } }
     open var keyEquivalentModifierMask: NSEvent.ModifierFlags = []
     open var isTransparent = false { didSet { controlView?.needsDisplay = true } }
+    /// The picture the button shows, centred; with one, a button borderless
+    /// shows no title. (Not here: the image's position, and an alternate.)
+    open var image: NSImage? { didSet { controlView?.needsDisplay = true } }
 
     public required init() {
         super.init()
@@ -142,6 +145,7 @@ open class NSButtonCell: NSActionCell {
             return
         }
         guard isBordered else {
+            if image != nil { return drawImage(in: cellFrame, flipped: flipped) }
             drawTitle(in: cellFrame, x: nil, flipped: flipped, context: c)
             return
         }
@@ -152,6 +156,14 @@ open class NSButtonCell: NSActionCell {
         let useDefault = isDefaultButton && isEnabled && !s.contains(.pressed)
         drawPart(useDefault ? "button.default" : "button", state: PartState(s, label: buttonTitle),
                  in: bezelRect(cellFrame), flipped: flipped, context: c)
+    }
+
+    func drawImage(in r: NSRect, flipped: Bool) {
+        guard let image else { return }
+        let size = image.size
+        image._draw(upright: NSRect(x: (r.midX - size.width / 2).rounded(), y: (r.midY - size.height / 2).rounded(),
+                                    width: size.width, height: size.height),
+                    flipped: flipped, fraction: isEnabled ? 1 : 0.5)
     }
 
     /// The title beside a checkbox or radio (`x`), or centred for a
@@ -209,6 +221,11 @@ open class NSButton: NSControl {
     open var title: String {
         get { buttonCell?.title ?? "" }
         set { buttonCell?.title = newValue }
+    }
+
+    open var image: NSImage? {
+        get { buttonCell?.image }
+        set { buttonCell?.image = newValue }
     }
 
     open func setButtonType(_ type: ButtonType) { buttonCell?.setButtonType(type) }

@@ -71,14 +71,44 @@ open class NSWindow: NSResponder {
     open var styleMask: StyleMask { didSet { _frameChanged() } }
     open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
 
-    /// The file the window shows: its icon stands before the title. (Not
-    /// here: the title's menu of the folders above it, and dragging the
-    /// icon.)
+    /// The file the window shows: its icon stands before the title. The file
+    /// system is asked what the file is off the thread, so the icon comes a
+    /// moment after (and not at all if the URL, or the icon, was changed
+    /// meanwhile). (Not here: the title's menu of the folders above it, and
+    /// dragging the icon.)
     open var representedURL: URL? {
         didSet {
             guard representedURL != oldValue else { return }
-            _titleIcon = representedURL.flatMap {
-                $0.isFileURL ? NSWorkspace.shared.icon(forFile: $0.path) : nil
+            _iconTicket += 1
+            let ticket = _iconTicket
+            _titleIcon = nil
+            guard let url = representedURL, url.isFileURL else { return }
+            let stamp = _titleIconStamp
+            Self._lookUpIconName(url.path) { [weak self] name in
+                // Only the answer to the latest asking, and only if nothing
+                // has set the icon since.
+                guard let self, self._iconTicket == ticket, self._titleIconStamp == stamp else { return }
+                self._titleIcon = NSWorkspace._icon(named: name)
+            }
+        }
+    }
+
+    /// Which request for an icon is the latest, and how often the icon has
+    /// been set.
+    private var _iconTicket = 0
+    private var _titleIconStamp = 0
+
+    /// Ask what is at `path` away from the application's thread and deliver
+    /// the theme's icon name there; tests put their own.
+    nonisolated(unsafe) static var _lookUpIconName: (String, @escaping @MainActor @Sendable (String) -> Void) -> Void = {
+        path, deliver in
+        Thread.detachNewThread {
+            let name = NSWorkspace.shared._iconName(forFile: path)
+            let back: @MainActor @Sendable () -> Void = { deliver(name) }
+            if let home = NSApplication._home {
+                home.perform(back)
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated(back) }
             }
         }
     }
@@ -91,7 +121,29 @@ open class NSWindow: NSResponder {
 
     /// The picture before the title. SPI: what shows a place that is no file
     /// (the computer, the Trash) gives its own.
-    @_spi(Otorongo) public var _titleIcon: NSImage? { didSet { _frameChanged() } }
+    @_spi(Otorongo) public var _titleIcon: NSImage? {
+        didSet {
+            _titleIconStamp += 1
+            _frameChanged()
+        }
+    }
+
+    private var _documentIconButton: _DocumentIconButton?
+
+    /// The window's standard buttons that are views: only the document icon
+    /// button, which stands for the picture before the title, for a titled
+    /// window. It is hidden while there is no picture, and its `image` is
+    /// the picture, which a program sets as Apple's page for `representedURL`
+    /// shows. The other buttons are drawn by the frame (they take clicks
+    /// there, and aren't views to hand out), so they answer nil, as Apple's
+    /// does for one that isn't in the window.
+    open func standardWindowButton(_ b: NSWindow.ButtonType) -> NSButton? {
+        guard b == .documentIconButton, styleMask.contains(.titled) else { return nil }
+        if let button = _documentIconButton { return button }
+        let button = _DocumentIconButton(window: self)
+        _documentIconButton = button
+        return button
+    }
     public weak var delegate: (any NSWindowDelegate)?
     public private(set) var windowNumber = 0
     /// Whether the window is on screen: ordered in, and its app not hidden
@@ -982,5 +1034,28 @@ open class NSPanel: NSWindow {
                          defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         isReleasedWhenClosed = false
+    }
+}
+
+/// `standardWindowButton(.documentIconButton)`: the title's picture as a
+/// button, with no view of its own to draw (the frame draws the picture).
+@MainActor
+private final class _DocumentIconButton: NSButton {
+    private weak var owner: NSWindow?
+
+    init(window: NSWindow) {
+        owner = window
+        super.init(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+        isBordered = false
+    }
+
+    override var image: NSImage? {
+        get { owner?._titleIcon }
+        set { owner?._titleIcon = newValue }
+    }
+
+    override var isHidden: Bool {
+        get { owner?._titleIcon == nil }
+        set {}
     }
 }

@@ -251,13 +251,91 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         }
     }
 
+    /// What the window asked to have looked up, and answered by the test.
+    private final class Lookups {
+        var pending: [(path: String, deliver: @MainActor @Sendable (String) -> Void)] = []
+        let saved = NSWindow._lookUpIconName
+        init() { NSWindow._lookUpIconName = { [unowned self] path, deliver in pending.append((path, deliver)) } }
+        deinit { NSWindow._lookUpIconName = saved }
+
+        /// The answer a file system gives for the request at `index`.
+        @MainActor func answer(_ index: Int) {
+            let request = pending[index]
+            request.deliver(NSWorkspace.shared._iconName(forFile: request.path))
+        }
+    }
+
+    /// Setting the URL doesn't ask the file system on the thread that sets
+    /// it; the icon comes with the answer.
+    @Test func settingTheURLAsksNothingOnThisThread() {
+        _ = freshApp()
+        let w = window(NSSize(width: 615, height: 300))
+        let lookups = Lookups()
+        let before = NSWorkspace._kindLookups.load(ordering: .relaxed)
+        w.representedURL = URL(fileURLWithPath: "/")
+        #expect(NSWorkspace._kindLookups.load(ordering: .relaxed) == before)
+        #expect(lookups.pending.map(\.path) == ["/"] && w._titleIcon == nil)
+        lookups.answer(0)
+        #expect(w._titleIcon != nil && NSWorkspace._kindLookups.load(ordering: .relaxed) == before + 1)
+        // A URL that isn't a file has nothing to ask.
+        w.representedURL = URL(string: "https://example.org/")
+        #expect(lookups.pending.count == 1 && w._titleIcon == nil)
+    }
+
+    /// An answer that comes after the URL changed, or after something else
+    /// set the picture, is not the window's icon.
+    @Test func aLateAnswerDoesNotOverwriteANewerIcon() {
+        _ = freshApp()
+        let w = window(NSSize(width: 615, height: 300))
+        let lookups = Lookups()
+        w.representedURL = URL(fileURLWithPath: "/tmp/")
+        w.representedURL = URL(fileURLWithPath: "/")
+        #expect(lookups.pending.map(\.path) == ["/tmp", "/"])
+        lookups.answer(1)
+        let newer = w._titleIcon
+        #expect(newer != nil)
+        lookups.answer(0)
+        #expect(w._titleIcon === newer, "the first asking's answer is stale")
+        // Unset, and its answer coming late.
+        w.representedURL = URL(fileURLWithPath: "/usr")
+        w.representedURL = nil
+        lookups.answer(2)
+        #expect(w._titleIcon == nil)
+        // Set from outside since the asking.
+        w.representedURL = URL(fileURLWithPath: "/etc")
+        let mine = NSImage(size: NSSize(width: 16, height: 16))
+        w._titleIcon = mine
+        lookups.answer(3)
+        #expect(w._titleIcon === mine)
+    }
+
+    /// Apple's page for `representedURL`: the document icon button's image
+    /// customises the icon.
+    @Test func theDocumentIconButtonIsTheTitlesPicture() {
+        _ = freshApp()
+        let w = window(NSSize(width: 300, height: 200))
+        let button = w.standardWindowButton(.documentIconButton)
+        #expect(button != nil && button === w.standardWindowButton(.documentIconButton) && button?.isHidden == true)
+        #expect(w.standardWindowButton(.closeButton) == nil && w.standardWindowButton(.zoomButton) == nil)
+        let picture = NSImage(size: NSSize(width: 16, height: 16))
+        button?.image = picture
+        #expect(w._titleIcon === picture && button?.image === picture && button?.isHidden == false)
+        w._titleIcon = nil
+        #expect(button?.image == nil && button?.isHidden == true)
+        let borderless = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [],
+                                  backing: .buffered, defer: false)
+        #expect(borderless.standardWindowButton(.documentIconButton) == nil)
+    }
+
     @Test func aWindowShowsItsFilesIconBeforeItsTitle() {
         _ = freshApp()
         let w = window(NSSize(width: 615, height: 300))
         w.title = "Applications"
         let before = FrameArt.titleLayout(w.title, width: 615)
         #expect(w._titleIcon == nil && !w._frameKey.titleIcon)
+        let lookups = Lookups()
         w.representedURL = URL(fileURLWithPath: "/")
+        lookups.answer(0)
         #expect(w._titleIcon != nil && w.representedFilename == "/")
         let key = w._frameKey
         let icon = FrameArt.titleIconRect(key, width: 615)!
