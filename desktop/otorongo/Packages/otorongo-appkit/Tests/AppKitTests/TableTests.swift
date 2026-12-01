@@ -226,6 +226,71 @@ private func type(_ view: NSView, _ code: Int, _ flags: NSEvent.ModifierFlags = 
         #expect(t.selectedRow == 1 && w.firstResponder === t)
     }
 
+    /// The press goes to the text in a cell view; what follows it must
+    /// reach the table too (Fable's table review, A1).
+    @Test func aClickOnTextInACellViewSendsTheActions() {
+        let source = Names(count: 5)
+        let watcher = Watcher()
+        watcher.makesViews = true
+        let t = table(source, watcher)
+        let (w, _) = scrolled(t)
+        w.makeKeyAndOrderFront(nil)
+        let target = ClickTarget()
+        t.target = target
+        t.action = "single:"
+        t.doubleAction = "double:"
+        let text = t.view(atColumn: 0, row: 1, makeIfNecessary: false)!
+        let at = text.convert(NSPoint(x: 3, y: text.bounds.midY), to: nil)
+        #expect(w.contentView?.hitTest(at) === text)
+        click(at, in: w)
+        click(at, in: w, clickCount: 2)
+        #expect(target.log == ["single 1 0", "double 1 0"])
+    }
+
+    @Test func aHiddenColumnTakesItsCellViewsWithIt() {
+        let source = Names(count: 3)
+        let watcher = Watcher()
+        watcher.makesViews = true
+        let t = table(source, watcher)
+        scrolled(t)
+        #expect(t.subviews.count == 3)
+        t.tableColumns[0].isHidden = true
+        #expect(t.subviews.isEmpty)
+        t.tableColumns[0].isHidden = false
+        #expect(t.subviews.count == 3)
+    }
+
+    @Test func aRowThatHasGoneByTheReleaseIsNotTheClickedOne() {
+        let source = Names(count: 5)
+        let t = table(source)
+        scrolled(t)
+        let target = ClickTarget()
+        t.target = target
+        t.action = "single:"
+        let w = t.window!, at = t.convert(middle(4), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: 0,
+                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        t.mouseDown(with: event(.leftMouseDown))
+        source.rows = ["one"]
+        t.reloadData()
+        t.mouseUp(with: event(.leftMouseUp))
+        #expect(target.log == ["single -1 0"])
+    }
+
+    @Test func pointsAndRectanglesFarOutsideHaveNoRows() {
+        let t = table(Names(count: 3))
+        scrolled(t)
+        #expect(t.rows(in: .infinite) == NSRange(location: 0, length: 3))
+        #expect(t.rows(in: .null).length == 0)
+        #expect(t.rows(in: NSRect(x: 0, y: 1e300, width: 10, height: 10)).length == 0)
+        #expect(t.rows(in: NSRect(x: 0, y: -1e300, width: 10, height: 10)).length == 0)
+        #expect(t.row(at: NSPoint(x: 5, y: 1e300)) == -1)
+        #expect(t.row(at: NSPoint(x: 5, y: CGFloat.nan)) == -1)
+        #expect(t.row(at: NSPoint(x: 5, y: CGFloat.infinity)) == -1)
+    }
+
     @Test func theMouseSelectsAndSendsTheActions() {
         let source = Names(count: 5)
         let watcher = Watcher()
@@ -436,6 +501,8 @@ private class Tree: NSOutlineViewDataSource {
 private class Follower: NSOutlineViewDelegate {
     var log: [String] = []
     var refused: Set<String> = []
+    var willExpand: (() -> Void)?
+    func outlineViewItemWillExpand(_ notification: Notification) { willExpand?() }
     func outlineView(_ outlineView: NSOutlineView, shouldExpandItem item: Any) -> Bool {
         !refused.contains(item as! String)
     }
@@ -621,6 +688,27 @@ private class Pair: NSOutlineViewDataSource {
         follower.refused = ["dir"]
         type(o, NSRightArrowFunctionKey)
         #expect(!o.isItemExpanded("dir") && !follower.log.contains("a table's"))
+    }
+
+    /// A lazy loader may reload when told an item will expand, part of the
+    /// way through expanding a tree (Fable's table review, A2).
+    @Test func aReloadWhileATreeExpandsLeavesAWholeOutline() {
+        let source = files(), follower = Follower()
+        let o = outline(source, follower)
+        scrolled(o)
+        var reloads = 0
+        follower.willExpand = { reloads += 1; o.reloadData() }
+        o.expandItem(nil, expandChildren: true)
+        #expect(reloads > 0)
+        for row in 0..<o.numberOfRows {
+            let item = o.item(atRow: row)!
+            #expect(o.row(forItem: item) == row)
+            #expect((o.parent(forItem: item) == nil) == (o.level(forRow: row) == 0))
+        }
+        follower.willExpand = nil
+        let whole = items(o)
+        o.reloadData()
+        #expect(items(o) == whole, "what was shown is what a fresh look shows")
     }
 
     @Test func anItemUnderItselfIsNotExpandedForEver() {

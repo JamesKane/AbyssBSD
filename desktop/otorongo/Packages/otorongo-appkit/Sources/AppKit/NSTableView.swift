@@ -238,8 +238,8 @@ open class NSTableView: NSControl {
     /// The rows that `rect` touches.
     open func rows(in rect: NSRect) -> NSRange {
         guard !rect.isEmpty, pitch > 0, numberOfRows > 0 else { return NSRange(location: 0, length: 0) }
-        let first = max(0, Int((rect.minY / pitch).rounded(.down)))
-        let end = min(numberOfRows, Int((rect.maxY / pitch).rounded(.up)))
+        let first = max(0, rowNumber((rect.minY / pitch).rounded(.down)))
+        let end = min(numberOfRows, rowNumber((rect.maxY / pitch).rounded(.up)))
         guard end > first else { return NSRange(location: 0, length: 0) }
         return NSRange(location: first, length: end - first)
     }
@@ -247,8 +247,16 @@ open class NSTableView: NSControl {
     /// The row at `point`, or -1.
     open func row(at point: NSPoint) -> Int {
         guard pitch > 0, point.y >= 0, point.x >= bounds.minX, point.x < bounds.maxX else { return -1 }
-        let row = Int((point.y / pitch).rounded(.down))
-        return row < numberOfRows ? row : -1
+        let row = rowNumber((point.y / pitch).rounded(.down))
+        return row >= 0 && row < numberOfRows ? row : -1
+    }
+
+    /// A whole number of rows as a row number, kept to what there is: one
+    /// before the first, or one past the last, for anything further, and the
+    /// former for what isn't a number. (`Int` of such a value traps.)
+    private func rowNumber(_ value: CGFloat) -> Int {
+        guard value > -1 else { return -1 }
+        return value < CGFloat(numberOfRows) + 1 ? Int(value) : numberOfRows + 1
     }
 
     /// The column at `point`, or -1.
@@ -409,6 +417,12 @@ open class NSTableView: NSControl {
         let shown = rows(in: visibleRect)
         let range = shown.location..<(shown.location + shown.length)
         for row in Array(_realized.keys) where !range.contains(row) { retire(row: row) }
+        for column in tableColumns where column.isHidden {
+            let key = ObjectIdentifier(column)
+            for row in Array(_realized.keys) {
+                if let view = _realized[row]?.removeValue(forKey: key)?.view { retire(view) }
+            }
+        }
         for row in range {
             for (c, column) in tableColumns.enumerated() where !column.isHidden {
                 realize(row: row, column: c, column)
@@ -673,7 +687,7 @@ open class NSTableView: NSControl {
         _ = autoscroll(with: event)
         let p = convert(event.locationInWindow, from: nil)
         guard numberOfRows > 0, pitch > 0 else { return }
-        let r = min(max(0, Int((p.y / pitch).rounded(.down))), numberOfRows - 1)
+        let r = min(max(0, rowNumber((p.y / pitch).rounded(.down))), numberOfRows - 1)
         guard r != _lead else { return }
         if allowsMultipleSelection { extend(to: r) } else { userSelect(IndexSet(integer: r), lead: r, anchor: r) }
     }
@@ -681,7 +695,10 @@ open class NSTableView: NSControl {
     open override func mouseUp(with event: NSEvent) {
         guard let press else { return }
         self.press = nil
-        send(press.clicks == 2 && doubleAction != nil ? doubleAction : action, row: press.row, column: press.column)
+        // A reload since the press may have left no such row or column.
+        send(press.clicks == 2 && doubleAction != nil ? doubleAction : action,
+             row: press.row < numberOfRows ? press.row : -1,
+             column: press.column < numberOfColumns ? press.column : -1)
     }
 
     // MARK: Keys

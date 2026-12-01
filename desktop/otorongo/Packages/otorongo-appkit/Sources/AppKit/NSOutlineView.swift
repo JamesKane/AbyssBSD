@@ -16,7 +16,11 @@
 // change while the outline holds it, and each item should be in the tree
 // once: a second one equal to another shares its expansion, `row(forItem:)`
 // finds the first, and an item under itself isn't expanded. Items that have
-// been expanded are held for as long as they stay so.
+// been expanded are held for as long as they stay so, whether or not the
+// data source still has them.
+//
+// A reload from inside a question or a notification of the outline's starts
+// the tree afresh; what was being made of the old one is dropped.
 //
 // **Appearance:** the triangle is `outline.disclosure` (filemanager-3 closed,
 // filemanager-4 open). Where it is in the column, and where the cell starts
@@ -117,7 +121,8 @@ private enum ItemKey: Hashable {
 private final class Node {
     let item: Any?
     let key: ItemKey?
-    unowned let parent: Node?
+    /// Weak: a reload may drop the tree while a branch of it is being made.
+    weak var parent: Node?
     let level: Int
     var expandable: Bool
     /// Nil until asked for.
@@ -159,6 +164,8 @@ open class NSOutlineView: NSTableView {
     private static let cellInset: CGFloat = 32
 
     private var root = Node(item: nil, key: nil, parent: nil, level: -1, expandable: true)
+    /// How many times the tree has been started afresh.
+    private var generation = 0
     /// The nodes that have rows, in order.
     private var shown: [Node] = []
     /// The first row of each item that has one.
@@ -189,17 +196,23 @@ open class NSOutlineView: NSTableView {
 
     private func children(of node: Node) -> [Node] {
         if let made = node.children { return made }
+        let began = generation
         let count = outlineDataSource?.outlineView(self, numberOfChildrenOfItem: node.item) ?? 0
         var made: [Node] = []
         made.reserveCapacity(max(0, count))
         for i in 0..<max(0, count) {
-            guard let source = outlineDataSource else { break }
+            // Asking may reload: the rest of this branch is nobody's.
+            guard generation == began, let source = outlineDataSource else { break }
             let item = source.outlineView(self, child: i, ofItem: node.item)
+            guard generation == began else { break }
+            let expandable = source.outlineView(self, isItemExpandable: item)
+            guard generation == began else { break }
             let child = Node(item: item, key: ItemKey(item), parent: node, level: node.level + 1,
-                             expandable: source.outlineView(self, isItemExpandable: item))
+                             expandable: expandable)
             made.append(child)
             if nodes[child.key!] == nil { nodes[child.key!] = child }
         }
+        guard generation == began else { return [] }
         node.children = made
         return made
     }
@@ -212,10 +225,13 @@ open class NSOutlineView: NSTableView {
     }
 
     private func flatten() {
+        let began = generation
         shown = []
         rowsByKey = [:]
         func add(_ node: Node) {
             for child in children(of: node) {
+                // A reload on the way has made the rows already.
+                guard generation == began else { return }
                 if rowsByKey[child.key!] == nil { rowsByKey[child.key!] = shown.count }
                 shown.append(child)
                 if opens(child) { add(child) }
@@ -235,6 +251,7 @@ open class NSOutlineView: NSTableView {
     }
 
     override func _reloadRows() {
+        generation += 1
         root = Node(item: nil, key: nil, parent: nil, level: -1, expandable: true)
         nodes = [:]
         flatten()
@@ -334,8 +351,9 @@ open class NSOutlineView: NSTableView {
     /// Expand `item` (nil: the outline's own, so with `expandChildren` the
     /// whole tree); with `expandChildren`, all that is under it too.
     open func expandItem(_ item: Any?, expandChildren: Bool) {
-        guard let start = node(for: item) else { return }
+        guard node(for: item) != nil else { return }
         var opened: [Any] = []
+        var began = generation
         func open(_ node: Node) {
             if let item = node.item, let key = node.key {
                 guard node.expandable, !(node.parent?.isUnder(key) ?? false) else { return }
@@ -346,9 +364,24 @@ open class NSOutlineView: NSTableView {
                     opened.append(item)
                 }
             }
-            if expandChildren { for child in children(of: node) { open(child) } }
+            // After a reload this node is of a tree that has gone.
+            guard expandChildren, generation == began else { return }
+            for child in children(of: node) {
+                guard generation == began else { return }
+                open(child)
+            }
         }
-        rearrange { open(start) }
+        rearrange {
+            // Again from the fresh tree after a reload, for as long as that
+            // gets further: what is expanded already isn't asked about.
+            var before: Int
+            repeat {
+                before = opened.count
+                began = generation
+                guard let start = node(for: item) else { return }
+                open(start)
+            } while generation != began && opened.count > before
+        }
         for item in opened {
             post(Self.itemDidExpandNotification, item) { outlineDelegate?.outlineViewItemDidExpand($0) }
         }

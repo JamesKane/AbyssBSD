@@ -462,12 +462,16 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     }
 
     open override func mouseDragged(with event: NSEvent) {
-        guard let e = editor else { return }
+        // With nothing to edit, the press went on up (`mouseDown`), and so
+        // does what follows it: a table's cell view's, say.
+        guard let e = editor else { super.mouseDragged(with: event); return }
         e.model.setCaret(TextPosition(line: 0, column: column(at: convert(event.locationInWindow, from: nil))), extend: true)
         caretMoved()
     }
 
-    open override func mouseUp(with event: NSEvent) {}
+    open override func mouseUp(with event: NSEvent) {
+        if editor == nil { super.mouseUp(with: event) }
+    }
 
     /// The character boundary nearest `p` (view coordinates).
     func column(at p: NSPoint) -> Int {

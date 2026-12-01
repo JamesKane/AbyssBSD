@@ -38,13 +38,14 @@ later if need be.
 
 S1–S4 are on local `main`, with the follow-up from
 `phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
-to where, is at the end of PHASE4 §12's S3 notes. Branches, both now behind
-`main` (merge it in first):
-`phase4/s5-views` has scrolling and the table and outline views (S5.1–S5.3);
-`phase4/s6-dbus` has the D-Bus codec (S6.1). S4.0 is
-measured (text copies both ways with `geany`); S4.1 (`NSPasteboard`) and S4.2
-(`pbs`) are on `main`, S4.3 (`notifyd`) and S4.4 (on-demand services).
-Next: the rest of S5. Open Cocoa findings: reviews/ (five).
+to where, is at the end of PHASE4 §12's S3 notes. S5.1–S5.3 (scrolling, the
+table and outline views) are on `main`; S5.2's scroller reference check is
+still to be made. `phase4/s6-dbus` has the D-Bus codec (S6.1) and is behind
+`main` (merge it in first). S4.0 is measured (text copies both ways with
+`geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
+(on-demand services) are on `main`.
+Next: S5.4 (toolbar), then the rest of S5; `NSTableCellView` is wanted before
+the Finder. Open Cocoa findings: reviews/ (six).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

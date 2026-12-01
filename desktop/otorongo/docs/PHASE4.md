@@ -1369,6 +1369,14 @@ Linux only: not yet run on FreeBSD.
   several rows, the descending sort triangle.
 - `expandItem(_:)` does nothing for an item not yet asked for (under one
   never expanded, or collapsed since).
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-table-views.md](reviews/2026-11-30-table-views.md)):
+  a click on text in a cell view sent no action, and a reload during an
+  expansion crashed; both fixed, with three smaller faults. Open, and wanted
+  before the Finder: `NSTableCellView`. A dictionary or array as an outline
+  item traps.
+- **S5.1–S5.3 on FreeBSD** (2026-11-30, with `main` merged in): passed.
+  S5.2's scroller reference check is still to be made.
 
 ### S6. Foreign menus
 
