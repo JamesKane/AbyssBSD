@@ -308,6 +308,36 @@ import Testing
         #expect(NSTableCellView(frame: .zero).rowSizeStyle == .custom)
     }
 
+    /// The pictures come out the right way up, where the alignment puts them
+    /// (the cell view is y up, the image view y down), and the label has
+    /// ink, upright.
+    @Test func theDragImageIsMadeOfPicturesTheRightWayUp() throws {
+        let cell = NSTableCellView(frame: NSRect(x: 0, y: 0, width: 24, height: 16))
+        let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 8, height: 16))
+        view.image = try #require(NSImage(data: quartersPNG()))
+        view.imageAlignment = .alignTopLeft
+        cell.addSubview(view)
+        cell.imageView = view
+        let text = NSTextField(labelWithString: "T")
+        text.frame = NSRect(x: 8, y: 0, width: 16, height: 16)
+        cell.addSubview(text)
+        cell.textField = text
+        let parts = cell.draggingImageComponents
+        #expect(parts[0].frame == NSRect(x: 0, y: 8, width: 8, height: 8), "top left of a tall view, y up")
+        let item = NSDraggingItem(pasteboardWriter: "x" as NSString)
+        item.setDraggingFrame(cell.bounds, contents: nil)
+        item.imageComponentsProvider = { cell.draggingImageComponents }
+        let picture = try #require(item._image?.rasterized())
+        // The quarters' top left is red and their bottom left blue, and the
+        // picture stands in the top half.
+        #expect(picture.at(1, 14).isNear(.red) && picture.at(1, 9).isNear(.blue))
+        #expect(picture.at(1, 2).a == 0, "nothing in the bottom half there")
+        // The "T" has more ink in its top half than in its bottom.
+        var top = 0, bottom = 0
+        for y in 0..<16 { for x in 8..<24 where picture.at(x, y).a > 0 { if y >= 8 { top += 1 } else { bottom += 1 } } }
+        #expect(top > 0 && top > bottom, "top \(top) bottom \(bottom)")
+    }
+
     /// Apple's page: up to two, one for the image view and one for the text
     /// field (unless one is nil), where they stand in the cell view; a
     /// subclass may give its own.

@@ -118,6 +118,21 @@ private func shown(_ source: any NSTableViewDataSource, _ delegate: Maker) -> NS
         let reused = table.makeView(withIdentifier: id, owner: nil) as? NSTableCellView
         #expect(reused != nil && reused?.objectValue == nil)
     }
+
+    /// What the delegate set itself in a view it gets back is its own: only
+    /// what the table gave is taken back.
+    @Test func aViewTheDelegateFilledKeepsItsValueWhenGivenBack() {
+        let id = NSUserInterfaceItemIdentifier("cell")
+        let table = shown(Counting(2), Maker { row in
+            let cell = NSTableCellView(frame: .zero)
+            cell.identifier = id
+            cell.objectValue = "mine"
+            return cell
+        })
+        table.reloadData()
+        let reused = table.makeView(withIdentifier: id, owner: nil) as? NSTableCellView
+        #expect(reused?.objectValue as? String == "mine")
+    }
 }
 
 @MainActor @Suite(.serialized) struct BackgroundStyleTests {

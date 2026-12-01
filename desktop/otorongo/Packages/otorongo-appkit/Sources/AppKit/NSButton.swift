@@ -33,8 +33,11 @@ open class NSButtonCell: NSActionCell {
     open var keyEquivalent = "" { didSet { controlView?.needsDisplay = true } }
     open var keyEquivalentModifierMask: NSEvent.ModifierFlags = []
     open var isTransparent = false { didSet { controlView?.needsDisplay = true } }
-    /// The picture the button shows, centred; with one, a button borderless
-    /// shows no title. (Not here: the image's position, and an alternate.)
+    /// The picture the button shows when off (Apple's page: shown on a
+    /// button that doesn't change its contents when highlighted or on).
+    /// Here drawn only on a borderless button, centred, in place of its
+    /// title; a bezelled button doesn't draw it yet. (Not here: its position
+    /// or an alternate.)
     open var image: NSImage? { didSet { controlView?.needsDisplay = true } }
 
     public required init() {

@@ -38,8 +38,12 @@ extension NSView {
 }
 
 extension NSBackgroundStyle {
-    /// Apple's older names for `normal` and `emphasized`: a light background
-    /// takes dark content, a dark one light content.
+    /// Apple's pages: `light` is a light background, which dark content
+    /// contrasts well with; `dark` a dark one, which light content does.
+    /// They are static properties there, and here too. **Unverified:** that
+    /// they are `normal` and `emphasized` (the pages say a table drawing a
+    /// selected row sets a cell's style to dark, and that emphasized is for
+    /// selection; they give no values).
     public static var light: NSBackgroundStyle { .normal }
     public static var dark: NSBackgroundStyle { .emphasized }
 }

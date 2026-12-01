@@ -223,16 +223,13 @@ public final class NSWorkspace: NSObject {
         return true
     }
 
-    /// How a request ended, for the completion-handler forms.
-    public typealias _Completion = @Sendable (NSRunningApplication?, (any Error)?) -> Void
-
     /// Open what is at `url` as `open(_:)` does, and say how it went: the
     /// application it was opened in, or why it wasn't, once the application
     /// has answered whether it took the file (the Finder, for a folder).
     /// Callable from any thread; the handler is called on a thread of its
     /// own. For a folder the application is the Finder's, nil if the list
     /// doesn't have it yet.
-    public func open(_ url: URL, configuration: OpenConfiguration, completionHandler: _Completion? = nil) {
+    public func open(_ url: URL, configuration: OpenConfiguration, completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
         guard url.isFileURL else { return done(.failure(_WorkspaceError("only files are opened here"))) }
@@ -277,7 +274,7 @@ public final class NSWorkspace: NSObject {
     /// else can be handed over. The handler is called when the application
     /// has said whether it took them.
     public func open(_ urls: [URL], withApplicationAt applicationURL: URL, configuration: OpenConfiguration,
-                     completionHandler: _Completion? = nil) {
+                     completionHandler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)? = nil) {
         let another = configuration.createsNewApplicationInstance
         let done = Self._finished(completionHandler)
         guard applicationURL.isFileURL else {
@@ -306,7 +303,7 @@ public final class NSWorkspace: NSObject {
     }
 
     /// `handler` as one function of a result.
-    private static func _finished(_ handler: _Completion?)
+    private static func _finished(_ handler: (@Sendable (NSRunningApplication?, (any Error)?) -> Void)?)
         -> @Sendable (Result<NSRunningApplication?, _WorkspaceError>) -> Void {
         { result in
             switch result {
@@ -317,7 +314,8 @@ public final class NSWorkspace: NSObject {
     }
 
     /// The `async` form of a completion-handler call.
-    private static func _await(_ call: (@escaping _Completion) -> Void) async throws -> NSRunningApplication {
+    private static func _await(_ call: (@escaping @Sendable (NSRunningApplication?, (any Error)?) -> Void) -> Void) async throws
+        -> NSRunningApplication {
         try await withCheckedThrowingContinuation { continuation in
             call { application, error in
                 if let application {

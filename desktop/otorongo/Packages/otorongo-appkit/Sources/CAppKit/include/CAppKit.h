@@ -146,6 +146,10 @@ OTO_ENUM(unsigned long, NSApplicationTerminateReply) {
     NSTerminateLater __attribute__((swift_name("terminateLater"))) = 2,
 };
 
+/* The values of the four enums that follow (NSApplicationDelegateReply,
+   NSImageAlignment, NSTableViewRowSizeStyle, NSWindowButton) are unverified:
+   Apple's public pages name the cases and give no values. */
+
 /* NSApplication.DelegateReply */
 OTO_ENUM(unsigned long, NSApplicationDelegateReply) {
     NSApplicationDelegateReplySuccess __attribute__((swift_name("success"))) = 0,

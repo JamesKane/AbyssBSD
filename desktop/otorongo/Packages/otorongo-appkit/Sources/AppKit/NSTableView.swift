@@ -406,9 +406,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         for row in rowIndexes {
             guard var made = _realized[row] else { continue }
             for c in columnIndexes where c >= 0 && c < numberOfColumns {
-                if let slot = made.removeValue(forKey: ObjectIdentifier(tableColumns[c])), let view = slot.view {
-                    retire(view)
-                }
+                if let slot = made.removeValue(forKey: ObjectIdentifier(tableColumns[c])) { retire(slot) }
             }
             _realized[row] = made
         }
@@ -577,7 +575,12 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     /// What was answered for one cell of a row that shows: its view, or nil
     /// for a drawn cell.
-    private struct CellSlot { var view: NSView? }
+    private struct CellSlot {
+        var view: NSView?
+        /// The table gave the view a value, which it takes back, and only
+        /// that, when the view is given back for reuse.
+        var assigned = false
+    }
     private var _realized: [Int: [ObjectIdentifier: CellSlot]] = [:]
     private var reuse: [NSUserInterfaceItemIdentifier: [NSView]] = [:]
     private var updating = false
@@ -585,11 +588,13 @@ open class NSTableView: NSControl, NSDraggingSource {
     /// The rows anything has been made for (for tests).
     var _realizedRows: [Int] { _realized.keys.sorted() }
 
-    private func retire(_ view: NSView) {
+    private func retire(_ slot: CellSlot) {
+        guard let view = slot.view else { return }
         view.removeFromSuperview()
         if let id = view.identifier, (reuse[id]?.count ?? 0) < Self.reuseLimit {
-            // Not left holding the last row's value for a row that has none.
-            (view as? any NSTableCellValueReceiving)?.objectValue = nil
+            // Not left holding the last row's value for a row that has none:
+            // what the table gave, not what the delegate set itself.
+            if slot.assigned { (view as? any NSTableCellValueReceiving)?.objectValue = nil }
             view._receive(backgroundStyle: .normal)
             reuse[id, default: []].append(view)
         }
@@ -597,7 +602,7 @@ open class NSTableView: NSControl, NSDraggingSource {
 
     private func retire(row: Int) {
         guard let slots = _realized.removeValue(forKey: row) else { return }
-        for slot in slots.values { if let view = slot.view { retire(view) } }
+        for slot in slots.values { retire(slot) }
     }
 
     func _dropViews() {
@@ -617,7 +622,7 @@ open class NSTableView: NSControl, NSDraggingSource {
         for column in tableColumns where column.isHidden {
             let key = ObjectIdentifier(column)
             for row in Array(_realized.keys) {
-                if let view = _realized[row]?.removeValue(forKey: key)?.view { retire(view) }
+                if let slot = _realized[row]?.removeValue(forKey: key) { retire(slot) }
             }
         }
         for row in range {
@@ -644,6 +649,7 @@ open class NSTableView: NSControl, NSDraggingSource {
             // otherwise (Apple's pages for `objectValue` and `viewFor`).
             if let receiver = view as? any NSTableCellValueReceiving, let value = _objectValue(column, row: row) {
                 receiver.objectValue = value
+                _realized[row]?[key]?.assigned = true
             }
             addSubview(view)
         }

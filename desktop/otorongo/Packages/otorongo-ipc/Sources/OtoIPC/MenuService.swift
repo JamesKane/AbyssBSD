@@ -44,7 +44,12 @@ public protocol MenuProvider: AnyObject {
     /// done.
     func applicationQuit() -> CommandResult
     func applicationReopen() -> CommandResult
-    /// And to open files (absolute paths).
+    /// And to open files (absolute paths). Unlike the two above, the answer
+    /// is given once the application has handled them: `.ok` says it took
+    /// them, `.refused` why it didn't, and a sender that waits learns which.
+    /// The application's handler runs inside the request, so one that takes
+    /// long (a modal loop, say) keeps its sender waiting until the sender's
+    /// own timeout.
     func applicationOpen(_ files: [String]) -> CommandResult
     /// The menu at `index` of the vocabulary's menus is about to be shown,
     /// or has been put away. An application that fills a menu as it opens

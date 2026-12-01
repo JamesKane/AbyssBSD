@@ -178,11 +178,14 @@ open class NSDraggingItem: NSObject {
 }
 
 extension NSDraggingItem {
-    /// What names an image component: the keys Apple gives meaning to, or
-    /// one's own.
+    /// What names an image component: the keys Apple gives meaning to
+    /// (`icon`, a picture; `label`, a textual label, a file's name say), or
+    /// one's own. **Unverified:** the strings of the two keys, which the
+    /// pages don't give.
     public struct ImageComponentKey: RawRepresentable, Hashable, Sendable {
         public var rawValue: String
         public init(rawValue: String) { self.rawValue = rawValue }
+        public init(_ rawValue: String) { self.rawValue = rawValue }
         public static let icon = ImageComponentKey(rawValue: "NSDraggingImageComponentIconKey")
         public static let label = ImageComponentKey(rawValue: "NSDraggingImageComponentLabelKey")
     }
