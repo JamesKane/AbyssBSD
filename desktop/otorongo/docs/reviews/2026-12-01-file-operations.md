@@ -94,8 +94,12 @@ for each mount point including those of no real file system, a shut folder
 read at every reload, and one notice for each volume's failure. The AppKit
 pass found two must-fix (a view-based table that redrew for ever; a tall
 selection crashing the older drag) and eight should-fix, fixed on its branch.
-**The fixes to the Finder's findings were confirmed by a further reading only
-where the next section says so.**
+The same two reviewers then confirmed the fixes, by reading only those lines:
+the Finder's (no must-fix; every finding and note closed), and the AppKit's
+in three rounds (the last found the document icon button answering nil right
+after a URL is set, a late icon lookup overwriting a custom icon, and a test
+reading a process-wide counter: all fixed and confirmed). What the
+confirmations left is under "Limits".
 
 ## Every finding left over
 
@@ -131,6 +135,10 @@ Each is fixed with a test, or is a limit decided here with its reason.
 | Two operations on one file named by two paths (one through a link) may run at once; a path through a link to another volume is read as the volume it is shown on | Paths are compared by name, and a link can alias one: resolving them would ask a disk before work can be scheduled. A move between volumes still verifies its copy first |
 | A folder's number on its disk, read in a listing, is as old as the listing: a disk mounted on a child since doesn't change its parent's time | The window is read again when it becomes key; a drop decided by a stale number at worst moves where a copy was due, and a move verifies its copy |
 | A hung volume still holds up work that touches the same files, and a window of it shows nothing | That is the honest answer: it is the thing the person asked for |
+| Empty Trash's one notice waits for every volume: one that hangs delays the others' problems | One notice, not one a volume |
+| The Dock's Trash tile can be told a stale value last by two volumes answering together | The next look, two seconds on, corrects it |
+| A drop on a path known only through the learnt cache is refused if ten seconds pass without the pointer moving | The cache is believed that long, no longer; a disk may be mounted on it since |
+| Two renames to one new name starting in the same instant could overwrite (`rename(2)` replaces) | Each claims its folder, so they run one after the other; across two names for one folder (a link) the aliasing limit above holds |
 | The mounts are read once for each thing emptied or moved | A bind mount of the same device made during a long emptying is rare |
 | The new shell request doesn't check that the application is the asker's own | Only the shell's privileged clients can ask, and the server can't tie that connection to an application |
 | A Finder with no window, brought forward from the Dock, takes the keys from its own desktop until it is pressed | Its ⌘ keys reach it through the bar, and the commands still act on the desktop. The server can't know whose a desktop is |
