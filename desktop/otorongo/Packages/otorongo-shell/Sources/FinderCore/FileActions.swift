@@ -103,7 +103,10 @@ extension FinderApp {
     package func duplicateSelection() {
         let files = selectedFiles.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        act(on: files) { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
+        // What is made is in the folder: that is claimed too.
+        act(on: files + files.compactMap(\.parent)) {
+            FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) }
+        }
     }
 
     package func trashSelection() { trash(selectedFiles) }
@@ -124,7 +127,8 @@ extension FinderApp {
         guard Array(full.utf8) != file.name else { return }
         let onDesktop = desktopIsTarget
         let window = front
-        act(on: [file], { FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) {
+        act(on: [file] + (file.parent.map { [$0] } ?? []),
+            { FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) {
             result in
             guard let renamed = result.made.first else { return }
             if onDesktop {
@@ -212,7 +216,7 @@ extension FinderApp {
     }
 
     /// How long what was asked of a disk is believed: seconds.
-    static let deviceKept: TimeInterval = 2
+    static let deviceKept: TimeInterval = 10
 
     /// Believe none of what was learnt of the volumes.
     package func forgetDevices() { devices = [:] }

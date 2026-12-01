@@ -190,7 +190,9 @@ package final class LocalSystem: FinderSystem {
     package func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
                                then: @escaping @MainActor (Int) -> Void) {
         let metadata = metadata
-        perform(on: places.map { $0.0 }, { FileResult(made: metadata.put(places, on: surface), problem: nil) }) {
+        // The folders too: each one's metadata file is written whole.
+        let touched = places.map { $0.0 } + places.compactMap { $0.0.parent }
+        perform(on: touched, { FileResult(made: metadata.put(places, on: surface), problem: nil) }) {
             then($0.made.count)
         }
     }
