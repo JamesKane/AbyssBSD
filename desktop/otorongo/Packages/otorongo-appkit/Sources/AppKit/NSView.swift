@@ -20,7 +20,7 @@
 #endif
 @Responder
 @MainActor
-open class NSView: NSResponder, NSUserInterfaceItemIdentification {
+open class NSView: NSResponder, NSUserInterfaceItemIdentification, NSDraggingDestination {
     private var _frame: NSRect
     private var _bounds: NSRect
     public private(set) weak var superview: NSView?
@@ -315,6 +315,43 @@ open class NSView: NSResponder, NSUserInterfaceItemIdentification {
             if let hit = v.hitTest(local) { return hit }
         }
         return self
+    }
+
+    // MARK: Dragging destination
+
+    /// What it takes a drop of. A view that registers answers as
+    /// `NSDraggingDestination` says, by overriding these.
+    public private(set) var registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
+
+    open func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        for type in newTypes where !registeredDraggedTypes.contains(type) { registeredDraggedTypes.append(type) }
+    }
+
+    open func unregisterDraggedTypes() { registeredDraggedTypes = [] }
+
+    open func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { [] }
+    open func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        (sender as? _Drag)?.enteredOperation ?? []
+    }
+    open func draggingExited(_ sender: (any NSDraggingInfo)?) {}
+    open func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool { true }
+    open func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { false }
+    open func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {}
+    open func draggingEnded(_ sender: any NSDraggingInfo) {}
+    open func wantsPeriodicDraggingUpdates() -> Bool { true }
+    open func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {}
+
+    // MARK: Dragging source
+
+    /// Begin dragging `items`, from the press or drag `event`. The view
+    /// hears no more of that press.
+    @discardableResult
+    open func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent,
+                                   source: any NSDraggingSource) -> NSDraggingSession {
+        let base = event.locationInWindow, origin = window?.frame.origin ?? .zero
+        window?._dragBegan()
+        return _Drag.begin(items: items, source: source,
+                           at: NSPoint(x: origin.x + base.x, y: origin.y + base.y), from: window)
     }
 
     /// Whether a click that activates the window also reaches this view.

@@ -482,6 +482,14 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
         withExtendedLifetime(old) {}
     }
 
+    /// Hold `types` of another program's, which `source` reads, with no
+    /// system of this pasteboard's own: a drag's. Nil: let them go.
+    func _holdForeign(_ types: [String], from source: (any PasteboardSystem)?) {
+        _attach(nil)
+        _ = replace(owner: nil, items: [], foreign: source == nil ? nil : types)
+        if let source { _attach(source) }
+    }
+
     /// Another program's selection now offers `types`. None is nobody's: if
     /// another program held the pasteboard it is empty now, and otherwise
     /// nothing here changes (the server says so of our own clearing, too).
@@ -518,7 +526,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
 
     /// What another program gets for `type`: for a URL type, a list of every
     /// item's.
-    private func dataForOthers(_ type: PasteboardType) -> Data? {
+    func dataForOthers(_ type: PasteboardType) -> Data? {
         let items = locked { board.foreign == nil ? board.items : [] }
         guard type.isURL else { return items.first { $0.types.contains(type) }?.data(forType: type) }
         let uris = items.compactMap { $0.string(forType: type) }

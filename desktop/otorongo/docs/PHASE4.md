@@ -1362,7 +1362,7 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   paths only on this Foundation; `NSTableColumn` isn't an
   `NSUserInterfaceItemIdentification`.
 - **Left out:** editing, row heights, row views, resizing and moving columns,
-  column selection, type select, dragging rows (S5.5).
+  column selection, type select, dragging rows (moved from S5.5 to S5.6).
 - **Unverified:** what the file headers list (selection by modifiers and
   arrows, default spacing, `indentationPerLevel`, order of sort and click),
   the blue selection with white text, a selection below the first row or of
@@ -1419,6 +1419,47 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   the next press, or by `NSApp.setWindowsNeedUpdate(true)`), and what macOS
   added late (`possibleLabels`, `isHidden`,
   `style`, `badge`, `backgroundTintColor`).
+
+**S5.5, dragging built (2026-11-30)** on `phase4/s5-dragging`. S5.5 is two
+halves; `NSWorkspace` (with S3.5) is the other, and first needs a way to know
+what runs.
+
+- **The API,** `NSDragging.swift`: sessions, items, sources, destinations
+  among views (the toolbar's too) and windows. `NSView`'s destination methods
+  are its own, to override, as Apple's `NSView` conforms.
+- **Carried by Wayland** (`WaylandClient/Drag.swift`,
+  `WaylandDragging.swift`): from the press's serial, by `wayland.xml`'s rules
+  for `accept`, `set_actions` and `finish`; our own drag, known by its mark, is
+  read from the pasteboard, never through a pipe; another's is held as the
+  selection is, read when asked, bounded, a list of URLs as one item each.
+  Without a window system that carries drags, AppKit follows the pointer over
+  its own windows. The WindowServer needed no change.
+- **The picture** is the first item's, its top left at the pointer (not where
+  its frame was taken hold of), at one pixel a point, 256 at most each way.
+- **Proposed:** to the window system a drag copies or moves; what only other
+  applications may be refused is kept from them by giving them no data.
+- **Not as a Mac:** a carried drag says neither where it is nor where it
+  ended (Wayland says neither), so `movedTo` isn't sent; Escape doesn't call
+  a carried drag off (no key reaches an application during one); another
+  application's data can't be read after the drop returns.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-dragging.md](reviews/2026-11-30-dragging.md)): four
+  must-fix faults, fixed (a drag that was never confirmed stopped all later
+  ones; a source could be told of a move that never happened; a second drag
+  emptied the first's pasteboard; the pointer stayed "dragging"), and
+  `NSWindow` no longer declares the destination methods itself.
+- **Not there:** tables' and outlines' own dragging (**moved to S5.6,** with
+  the Finder's), file promises, formations, spring loading, item enumeration,
+  modifier keys, periodic updates.
+- **Checks:** AppKit's logic off screen; through the real WindowServer, one
+  application onto itself (and the drag after), a refusal, the picture, and
+  from one application to another, several files among them. **Not run:** a
+  source that stalls or dies part way; a client not ours at either end
+  (`tc_start_drag`'s test client was planned and not used); a drop from or
+  onto a GTK application (to try with `geany` when the Finder drags).
+- **Proposed:** a click in the source's application ends a drag whose
+  destination hasn't answered yet, which cuts a slow one off. A window's
+  delegate must declare `NSDraggingDestination` to be asked.
 
 ### S6. Foreign menus
 

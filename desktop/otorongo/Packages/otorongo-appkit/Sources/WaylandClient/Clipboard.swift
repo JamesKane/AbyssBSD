@@ -2,36 +2,45 @@
 //
 // The clipboard, client side: the selection, by MIME type (P3.1, S4.1). From
 // ADE's `surface/Clipboard.swift` (381a0bc4), relicensed BSD-2-Clause by the
-// owner; drag and drop comes with NSDragging in Phase 5, and the pasteboard
-// service (`pbs`) in Phase 4. What the types mean is the caller's affair.
+// owner; drag and drop is Drag.swift, and the pasteboard service is `pbs`.
+// What the types mean is the caller's affair.
 //
 // A selection is a promise by its source to write bytes into a descriptor
 // when asked, so a paste is "make a pipe, hand one end over, read the
 // other". Lessons kept: flush before reading and close our write end, or the
 // read never ends; never read a selection we own, which would ask this very
 // thread to answer (ADE P9.1); the serial must be from input we received.
-// Every data-device slot is filled (§2.3); a drag passing over us is
-// refused and its offer destroyed.
+// Every data-device slot is filled (§2.3).
 
 import Foundation
 import CWaylandProtocols
 @_spi(Otorongo) import OtoPlatform
 
 public final class Clipboard {
-    private let manager: OpaquePointer
-    private let device: OpaquePointer
-    private unowned let display: Display
+    let manager: OpaquePointer
+    let device: OpaquePointer
+    unowned let display: Display
 
     private var currentOffer: OpaquePointer?
     private var selectionTypes: [String] = []
-    private var pendingTypes: [String] = []
-    private var dragOffer: OpaquePointer?
+    private(set) var pendingTypes: [String] = []
+    /// The actions the offer being introduced says its source allows.
+    private(set) var pendingSourceActions: UInt32 = 0
+    var incoming: IncomingDrag?
+    var outgoing: OutgoingDrag?
+    var dropping = false
+    /// The most names taken from one offer: another application may send any
+    /// number.
+    static let maxTypes = 256
+    /// Asked as a drag crosses our surfaces and is dropped. With none, every
+    /// drag is refused.
+    public var onDrag: ((DragEvent) -> DragAnswer)?
     private var ownedSource: OpaquePointer?
     private var provide: ((String) -> [UInt8]?)?
     /// A name every offer of ours carries beside its types, so that a
     /// selection is known for ours by what it says, not by our having made a
     /// source: the server may refuse one without a word.
-    private let mark = "\(Clipboard.markPrefix)\(getpid()).\(UInt64.random(in: .min ... .max))"
+    let mark = "\(Clipboard.markPrefix)\(getpid()).\(UInt64.random(in: .min ... .max))"
     public static let markPrefix = "application/x-otorongo-source;"
 
     /// Whether the selection is the one this client set.
@@ -51,7 +60,8 @@ public final class Clipboard {
     deinit {
         if let s = ownedSource { wl_data_source_destroy(s) }
         if let o = currentOffer { wl_data_offer_destroy(o) }
-        if let o = dragOffer { wl_data_offer_destroy(o) }
+        if let drag = incoming { wl_data_offer_destroy(drag.offer) }
+        outgoing?.destroy()
         // `release` exists from data device manager v2.
         if wl_data_device_get_version(device) >= 2 { wl_data_device_release(device) } else { wl_data_device_destroy(device) }
     }
@@ -66,41 +76,54 @@ public final class Clipboard {
             guard let data else { return }
             Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().adoptSelection(offer)
         }
-        // A drag over one of our surfaces: refused for now (Phase 5).
-        l.enter = { data, _, serial, _, _, _, offer in
+        l.enter = { data, _, serial, surface, x, y, offer in
             guard let data else { return }
-            let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-            if let old = c.dragOffer, old != offer { wl_data_offer_destroy(old) }
-            c.dragOffer = offer
-            if let offer { wl_data_offer_accept(offer, serial, nil) }
+            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                .dragEntered(serial: serial, surface: surface, x: wl_fixed_to_double(x), y: wl_fixed_to_double(y),
+                             offer: offer)
         }
         l.leave = { data, _ in
             guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().releaseDrag()
+            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragLeft()
         }
-        l.motion = { _, _, _, _, _ in }
+        l.motion = { data, _, _, x, y in
+            guard let data else { return }
+            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                .dragMoved(x: wl_fixed_to_double(x), y: wl_fixed_to_double(y))
+        }
         l.drop = { data, _ in
             guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().releaseDrag()
+            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragDropped()
         }
         return l
     }
 
-    private func releaseDrag() {
-        if let o = dragOffer { wl_data_offer_destroy(o) }
-        dragOffer = nil
-    }
-
     private func beginOffer(_ offer: OpaquePointer) {
         pendingTypes = []
+        pendingSourceActions = 0
         wcAttach(offer, display.listeners.shared("wl_data_offer") { () -> wl_data_offer_listener in
             var ol = wl_data_offer_listener()
             ol.offer = { data, _, mime in
                 guard let data, let mime else { return }
-                Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().pendingTypes.append(String(cString: mime))
+                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                let name = String(cString: mime)
+                // Our mark is kept however many come before it.
+                if c.pendingTypes.count < Clipboard.maxTypes || name == c.mark { c.pendingTypes.append(name) }
             }
-            ol.source_actions = { _, _, _ in }
-            ol.action = { _, _, _ in }
+            ol.source_actions = { data, offer, actions in
+                guard let data else { return }
+                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                if c.incoming?.offer == offer {
+                    c.incoming?.sourceActions = DragActions(rawValue: actions)
+                } else {
+                    c.pendingSourceActions = actions
+                }
+            }
+            ol.action = { data, offer, action in
+                guard let data else { return }
+                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                if c.incoming?.offer == offer { c.incoming?.action = DragActions(rawValue: action) }
+            }
             return ol
         }, Unmanaged.passUnretained(self).toOpaque())
     }

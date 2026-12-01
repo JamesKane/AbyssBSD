@@ -15,6 +15,18 @@
 //   heard <object> <n>   (OTO_IT_NOTES=1) the distributed notification
 //                     "org.otorongo.it.ping", with its userInfo's n
 // With OTO_IT_PING=<text> it posts that notification, <text> its object.
+// With OTO_IT_DRAG, a box 10…60 across and up in the content that drags the
+// text OTO_IT_DRAG_TEXT, and a box 150…250 across and 10…60 up that takes
+// text ("refuse": it answers no operation; "fill": the whole content takes
+// it, and nothing is dragged from this app):
+//   drop <text> own|foreign   what was dropped, and whose
+//   drag ended <operation>    the source's end, the operation's raw value
+// With OTO_IT_DRAG_FILES=1 the box drags two files' URLs and lets another
+// application do anything with them, and a "fill" box takes files, saying
+//   files <path> <path>…      what was dropped
+// With OTO_IT_DRAG=late the first drag is begun as the button comes up, too
+// late for the system to carry it.
+//   moved                     the first `mouseMoved`, which no button held
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -27,10 +39,95 @@ import Foundation
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
+@Responder
+final class DragBox: NSView, NSDraggingSource {
+    var text = "text"
+    private var dragging = false
+    var files = false
+    /// Begin the first drag at the release.
+    var late = false
+    override func mouseUp(with event: NSEvent) {
+        if late {
+            late = false
+            begin(event)
+        }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.3, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func mouseDown(with event: NSEvent) { dragging = false }
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging, !late else { return }
+        dragging = true
+        begin(event)
+    }
+    private func begin(_ event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: text as NSString)
+        let picture = NSImage(size: bounds.size)
+        picture.lockFocus()
+        NSColor(calibratedWhite: 0.5, alpha: 1).setFill()
+        NSRect(origin: .zero, size: bounds.size).fill()
+        picture.unlockFocus()
+        item.setDraggingFrame(bounds, contents: picture)
+        let urls = ["/tmp/one", "/tmp/two words"].map { NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: $0) as NSURL) }
+        beginDraggingSession(with: files ? urls : [item], event: event, source: self)
+    }
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        files ? .every : .copy
+    }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        report("drag ended \(operation.rawValue)")
+    }
+}
+
+@Responder
+final class DropBox: NSView {
+    var refuses = false
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.8, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { refuses ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if sender.draggingPasteboard.availableType(from: [.fileURL]) != nil {
+            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+            report("files " + (urls ?? []).map(\.path).joined(separator: "|"))
+            return true
+        }
+        report("drop \(sender.draggingPasteboard.string(forType: .string) ?? "?") "
+               + (sender.draggingSource == nil ? "foreign" : "own"))
+        return true
+    }
+}
+
+@MainActor func addDragBoxes(to view: NSView) {
+    let environment = ProcessInfo.processInfo.environment
+    guard let mode = environment["OTO_IT_DRAG"] else { return }
+    view.window?.acceptsMouseMovedEvents = true
+    let drop = DropBox(frame: mode == "fill" ? view.bounds : NSRect(x: 150, y: 10, width: 100, height: 50))
+    drop.refuses = mode == "refuse"
+    drop.registerForDraggedTypes([.string, .fileURL])
+    view.addSubview(drop)
+    guard mode != "fill" else { return }
+    let box = DragBox(frame: NSRect(x: 10, y: 10, width: 50, height: 50))
+    box.text = environment["OTO_IT_DRAG_TEXT"] ?? "dragged"
+    box.files = environment["OTO_IT_DRAG_FILES"] == "1"
+    box.late = mode == "late"
+    view.addSubview(box)
+}
+
 /// Takes the keyboard and reports keys; "m" opens a menu.
 @Responder
 final class KeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
+    private var toldOfMoving = false
+    override func mouseMoved(with event: NSEvent) {
+        if !toldOfMoving { report("moved") }
+        toldOfMoving = true
+    }
     override func keyDown(with event: NSEvent) {
         let chars = event.characters ?? ""
         report("key \(chars)")
@@ -90,6 +187,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popUp.action = Selector("popUpChose:")
         view.addSubview(popUp)
         self.popUp = popUp
+        addDragBoxes(to: view)
         watchPopUpMenu()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)

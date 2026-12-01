@@ -52,6 +52,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
             MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
         }
         attachPasteboard(d)
+        dragging?.attach()
         serve()
     }
 
@@ -82,6 +83,18 @@ public final class WaylandBackendProvider: WindowBackendProvider {
 
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
+
+    private var dragging: WaylandDragging? {
+        display.clipboard.map { WaylandDragging(clipboard: $0, provider: self) }
+    }
+
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool {
+        guard dragging?.start(drag) == true else { return false }
+        // The release goes to the window system's drag, not to the window.
+        (drag.window._backend as? WaylandWindowBackend)?.pressTaken()
+        return true
+    }
+
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
     public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
@@ -411,6 +424,9 @@ public final class WaylandWindowBackend: WindowBackend {
                                   timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
                                   eventNumber: 0, clickCount: clicks, pressure: clicks > 0 ? 1 : 0)
     }
+
+    /// No release of the press there was will come.
+    fileprivate func pressTaken() { leftDown = false }
 
     fileprivate func pointerEntered(x: Double, y: Double) {
         pointer = CGPoint(x: x, y: y)

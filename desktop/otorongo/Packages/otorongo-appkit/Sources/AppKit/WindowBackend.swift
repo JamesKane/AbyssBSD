@@ -46,6 +46,9 @@ public protocol WindowBackendProvider: AnyObject {
     func _requestActivation()
     func _hideOtherApplications()
     func _unhideAllApplications()
+    /// Carry a drag. False when the system can't: AppKit then follows the
+    /// pointer itself, over its own windows.
+    func _startDrag(_ drag: _CarriedDrag) -> Bool
 }
 
 extension WindowBackendProvider {
@@ -56,6 +59,7 @@ extension WindowBackendProvider {
     public func _requestActivation() {}
     public func _hideOtherApplications() {}
     public func _unhideAllApplications() {}
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool { false }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 
@@ -113,6 +117,10 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     /// recorded, and the test answers them.
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
+
+    /// Stand in for a window system that carries drags (tests).
+    public var carriesDrags: ((_CarriedDrag) -> Bool)?
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool { carriesDrags?(drag) ?? false }
 
     /// Stand in for a window system's input (tests).
     public var waitDescriptors: [Int32] = []

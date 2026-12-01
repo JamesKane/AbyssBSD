@@ -557,6 +557,39 @@ open class NSWindow: NSResponder {
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
 
+    // MARK: Dragging destination
+
+    /// What it takes a drop of. A view that registers answers as
+    /// `NSDraggingDestination` says, by overriding these.
+    private(set) var _registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
+
+    open func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        for type in newTypes where !_registeredDraggedTypes.contains(type) { _registeredDraggedTypes.append(type) }
+    }
+
+    open func unregisterDraggedTypes() { _registeredDraggedTypes = [] }
+
+    /// Who answers for the window: a subclass that is a destination, else a
+    /// delegate that is one. As on a Mac, `NSWindow` itself isn't, so a
+    /// subclass writes the methods with no `override`. (Apple's forwards to a
+    /// delegate that has the methods; ours must declare the conformance.)
+    var _draggingDestination: (any NSDraggingDestination)? {
+        (self as AnyObject) as? any NSDraggingDestination ?? delegate as? any NSDraggingDestination
+    }
+
+    /// The press being tracked is the drag's now: no release will come.
+    func _dragBegan() {
+        mouseDownView = nil
+        pressedLight = nil
+        pressedToolbarButton = false
+    }
+
+    /// The deepest view at `point`, in base coordinates, the toolbar's
+    /// among them.
+    func _view(at point: NSPoint) -> NSView? {
+        _toolbarView?.hitTest(point) ?? _contentView?.hitTest(point)
+    }
+
     // MARK: First responder and the key-view loop
 
     /// Make `responder` the first responder (nil: the window itself). False

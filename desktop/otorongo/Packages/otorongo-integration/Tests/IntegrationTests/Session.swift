@@ -228,6 +228,37 @@ final class Session: @unchecked Sendable {
         return p
     }
 
+    /// As `launch`, keeping what it writes: the lines it has written by the
+    /// time `line` is one of them, or `seconds` have gone.
+    func launchHeard(_ path: String, with more: [String: String]) throws -> (_ line: String, _ seconds: Double) -> [String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.environment = environment.merging(more) { _, new in new }
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        try p.start()
+        launched.append(p)
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var text = ""
+        return { line, seconds in
+            var lines: [String] = []
+            _ = Self.wait(seconds) {
+                _ = pipe   // held for its descriptor
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let n = read(fd, &buffer, buffer.count)
+                    guard n > 0 else { break }
+                    text += String(decoding: buffer[0..<n], as: UTF8.self)
+                }
+                lines = text.split(separator: "\n").map(String.init)
+                return lines.contains { $0.hasPrefix(line) }
+            }
+            return lines
+        }
+    }
+
     /// Wait until the app has written `line`, whole, `times` times over.
     func said(_ line: String, times: Int = 1, within seconds: Double = 0.6) -> Bool {
         Self.wait(seconds) { self.appLines.filter { $0 == line }.count >= times }
@@ -420,8 +451,10 @@ final class Session: @unchecked Sendable {
     // MARK: The screen
 
     /// End the WindowServer and read the capture it writes as it goes.
-    func capture() throws -> Capture {
-        for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() }
+    /// `holdingInput` leaves the input devices as they are: closing the
+    /// pointer lets go of its button, which ends a drag.
+    func capture(holdingInput: Bool = false) throws -> Capture {
+        if !holdingInput { for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() } }
         server.terminate()
         server.awaitExit()
         let data = try Data(contentsOf: URL(fileURLWithPath: dir + "/cap.ppm"))
