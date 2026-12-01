@@ -1554,11 +1554,14 @@ S5.6.
 - [x] **Opening:** documents by type through `lsd`, folders in the running
   Finder, ports shown as applications
   ([reviews/2026-12-01-opening.md](reviews/2026-12-01-opening.md))
-- [ ] **File operations and the Trash** (D12, with XDG interoperation), the
+- [x] **File operations and the Trash** (D12, with XDG interoperation), the
   Dock's Trash tile, files dragged
-- [ ] **Metadata** in extended attributes with the fallback file; icon places
+  ([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md))
+- [x] **Metadata** in extended attributes with the fallback file; icon places
   remembered
-- [ ] **Records by §5** for what has no reference
+- [x] **Records by §5** for what has no reference
+  ([refcheck/finder-composed.md](../refcheck/finder-composed.md); composed,
+  no second source or 10.2 capture yet)
 
 **Read as:** "spatial placement" in the row above is remembered icon places;
 spatial windows wait for a reference (D14). Column view's button is disabled
@@ -1594,6 +1597,36 @@ shown by the running Finder, which hears it as MenuWire's `open` and Cocoa's
 by the Finder, over the shell's connection: this is the one place something
 other than the person's choice in the Dock or switcher brings another
 application forward.
+
+**File operations, as built** (**Proposed**). New Folder, Duplicate, Move to
+Trash and Empty Trash (asked first), a name edited with Return in every view,
+and files dragged between windows, the list, the desktop and the Dock's
+Trash. A drag moves within a volume and copies between two; one that may only
+copy never moves. The person's Trash is XDG's home trash, `~/.Trash` a link
+to it, and another volume's is its `.Trash-<uid>` (only for a volume the
+system lists; else the home trash takes a copy). Emptying is the only delete.
+A move between volumes takes away only what it copied, after it is on the
+disk. A disk, and a port among the applications, can't be moved or thrown
+away. The commands act on the desktop or a window by what the person last
+pressed or typed in.
+
+**Metadata, as built** (**Proposed**). Icon places only. Each is an extended
+attribute on the file (`otorongo.place` for windows, `otorongo.desktop`),
+with the folder's inode, so a file moved elsewhere has no place there. Where
+it can't be set (a file system that keeps none; on Linux a link or special
+file) the folder's `.otorongo-folder` keeps it by name, and such a place is
+lost when the file is renamed. A copy has none. View choices and window
+frames aren't remembered.
+
+**What the slices needed of AppKit.** A window on the second connection
+carries its drags by it; drags reach and start from layer surfaces; one mark
+serves all of an application's connections (without it a drag from the
+desktop into a window would wait on itself); and modifier flags follow
+Wayland's own events, so a click after ⌘ was let go is no ⌘-click. The
+desktop takes the keyboard when clicked (`on_demand`).
+
+**Not built:** the list in [finder-composed.md](../refcheck/finder-composed.md);
+file watching; spatial windows (D14); column view (D13).
 
 ### S6. Foreign menus
 

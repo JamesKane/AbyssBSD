@@ -126,7 +126,7 @@ extension FinderApp {
 
     /// What dropping `files` onto the folder `folder` would do, given what
     /// whoever drags them `allowed`; nil for nothing. Where they may only be
-    /// copied (another application's, or with ⌥), they are never moved.
+    /// copied (as another application may say), they are never moved.
     package func dropAction(_ files: [FilePath], onto folder: FilePath,
                             allowing allowed: NSDragOperation = .every) -> DropAction? {
         guard let action = wantedAction(files, onto: folder) else { return nil }

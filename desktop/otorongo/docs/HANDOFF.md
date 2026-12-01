@@ -1,4 +1,4 @@
-# Handoff: where Otorongo stands (2026-11-30)
+# Handoff: where Otorongo stands (2026-12-01)
 
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
@@ -9,7 +9,8 @@ Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
 shell): **stages S1 (groundwork), S2 (the menu bar) and S4 (pasteboard and
-services) are done**, and S3 (the Dock) but for what its notes moved on. All
+services) are done**, S3 (the Dock) but for what its notes moved on, and
+**S5 (the Finder)** to its checklist (PHASE4, end of §12's S5 notes). All
 is on local `main`; compare with `origin/main` before saying what is pushed
 (agents don't push). On
 2026-11-30 the owner set the goal of finishing the phase. Since that day
@@ -34,7 +35,23 @@ owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
 Proposed up to the owner's first ruling that day are accepted, to be reworked
 later if need be.
 
-## 3. Next: Phase 4 stages S4 and S5
+## 3. Next: Phase 4 stage S6 (foreign menus)
+
+`phase4/s6-dbus` has the D-Bus codec (S6.1) and is far behind `main`: merge
+`main` into it first.
+
+**The Finder** was finished on 2026-12-01: browser windows, the desktop,
+opening, file operations and the Trash, dragging, and remembered icon places.
+What it lacks beside a Mac's is listed in
+[refcheck/finder-composed.md](../refcheck/finder-composed.md); its screens
+with no reference are composed and want a second source or a 10.2 capture.
+Left of it: the Force Quit window (the Dock's, D4); file watching (it looks
+every two seconds); spatial windows (D14); column view (D13); a hung network
+mount would stop it
+([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md),
+Open). Its icon places and the modifier-key fix weren't reviewed.
+
+**What follows was written before the Finder.**
 
 S1–S4 are on local `main`, with the follow-up from
 `phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
@@ -44,10 +61,7 @@ table and outline views) are on `main`. `phase4/s6-dbus` has the D-Bus codec (S6
 `geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
 (on-demand services) are on `main`.
 S5.4 (the toolbar) and S5.5 (dragging, and `NSWorkspace` with S3.5) are on
-`main` too. Next: the Finder (S5.6), before which `NSTableCellView` is wanted.
-It will need what `NSWorkspace` can't yet do (PHASE4 §12, S5.5): bring a
-running application forward, be listed itself, and open documents. Open Cocoa
-findings: reviews/ (nine).
+`main` too. Open Cocoa findings: reviews/.
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
