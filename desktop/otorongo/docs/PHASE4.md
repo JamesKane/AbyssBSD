@@ -1397,7 +1397,8 @@ Built on Linux alone; run on FreeBSD before the merge (below).
   moves the frame's foot, and that a zoomed window's content gives the room;
   items asked for when the toolbar is on a window or its items are read;
   validation as presses, releases, key releases and modifier changes end, and
-  as the window's key and main state or first responder change.
+  as the window's key and main state or first responder change; also as a
+  press on an item begins, and after a command from the menu bar.
 - **Reviewed by Fable before the merge**
   ([reviews/2026-11-30-toolbar.md](reviews/2026-11-30-toolbar.md)): three
   must-fix faults, fixed (an item for the responder chain came up disabled

@@ -147,8 +147,10 @@ final class MenuExport: MenuProvider {
             guard let item = items[command.verb], let action = item.action else {
                 return .refused("\(command.title) does nothing")
             }
-            return app.sendAction(action, to: item.target, from: item) ? .ok(nil)
-                : .refused("nothing handles \(action)")
+            let handled = app.sendAction(action, to: item.target, from: item)
+            // No event of ours ends with it, to validate toolbars by.
+            app.updateWindows()
+            return handled ? .ok(nil) : .refused("nothing handles \(action)")
         }
     }
 

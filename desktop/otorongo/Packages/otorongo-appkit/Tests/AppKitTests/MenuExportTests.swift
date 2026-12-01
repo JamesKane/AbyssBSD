@@ -28,6 +28,24 @@ final class WindowList: NSObject, NSMenuItemValidation {
     }
 }
 
+/// A toolbar whose one item can be used until a menu command runs.
+@Responder
+@MainActor
+private class Gate: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
+    var open = true
+    let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("go"))
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [item.itemIdentifier] }
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        item.target = self
+        item.action = "go:"
+        return item
+    }
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { open }
+    @IBAction func go(_ sender: Any?) {}
+    @IBAction func shut(_ sender: Any?) { open = false }
+}
+
 /// A Window menu listing `titles`, every item with the same action.
 @MainActor
 private func windowMenu(_ list: WindowList, _ titles: [String]) -> NSMenu {
@@ -67,6 +85,25 @@ private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
 }
 
 @MainActor @Suite(.serialized) struct MenuExportVerbTests {
+    /// The bar is another program: no event of ours follows its command.
+    @Test func aCommandFromTheBarValidatesTheToolbars() throws {
+        let gate = Gate()
+        let main = windowMenu(WindowList(), [])
+        let shut = main.items[0].submenu!.addItem(withTitle: "Shut", action: "shut:", keyEquivalent: "")
+        shut.target = gate
+        try exporting(main) { export, _ in
+            let w = window()
+            let bar = NSToolbar(identifier: "gated")
+            bar.delegate = gate
+            w.toolbar = bar
+            w.makeKeyAndOrderFront(nil)
+            defer { w.close() }
+            #expect(gate.item.isEnabled)
+            _ = perform(try #require(verb("Shut", export)), export)
+            #expect(!gate.item.isEnabled)
+        }
+    }
+
     @Test func aVerbStaysOnItsItemWhenTheMenuChanges() throws {
         let list = WindowList()
         try exporting(windowMenu(list, ["Alpha", "Beta", "Gamma"])) { export, menu in

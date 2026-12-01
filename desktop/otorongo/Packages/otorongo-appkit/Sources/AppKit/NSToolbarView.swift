@@ -12,8 +12,9 @@
 // - The first item is 6 points in. An item is its label's or its icon's
 //   width, whichever is more, and 12; items touch. The divider's is 16, its
 //   dots (`prefs.toolbar.divider`) in the middle. This puts `menu-1`'s items
-//   where they are, to a point or so; Mail's narrow ones are a few points
-//   wider apart, perhaps by sizes of its own.
+//   where they are, to a point or so. It is fitted to `menu-1` alone: Mail's
+//   items stand 8 to 20 points right of where it puts them
+//   (refcheck/toolbar-appkit.md).
 //
 // **Unverified:** the space item's width (an empty item's), the heights with
 // icons or labels alone, the faded icon's opacity (half), how a pressed item
@@ -85,6 +86,22 @@ final class _ToolbarView: NSView {
     /// Place the items from the left; flexible spaces share what is over.
     /// What doesn't fit is left out, with all after it.
     func _layout() {
+        // A view taken out may resign, and what validates then may change an
+        // item: lay out again after, not within.
+        guard !laying else { layAgain = true; return }
+        laying = true
+        var passes = 0
+        repeat {
+            layAgain = false
+            lay()
+            passes += 1
+        } while layAgain && passes < 4
+        laying = false
+    }
+
+    private var laying = false, layAgain = false
+
+    private func lay() {
         let items = toolbar.items
         let room = bounds.width - 2 * ToolbarMetrics.inset
         var widths: [CGFloat] = []
@@ -224,7 +241,11 @@ final class _ToolbarItemView: NSView {
         isMousePoint(convert(event.locationInWindow, from: nil), in: bounds)
     }
 
-    override func mouseDown(with event: NSEvent) { pressed = isPressable }
+    override func mouseDown(with event: NSEvent) {
+        // What changed with no event may have the item wrong either way.
+        item.toolbar?.window?.update()
+        pressed = isPressable
+    }
 
     override func mouseDragged(with event: NSEvent) { pressed = isPressable && inside(event) }
 

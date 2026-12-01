@@ -322,6 +322,18 @@ private func middle(of item: NSToolbarItem, in w: NSWindow) -> NSPoint {
         #expect(actor.log.isEmpty && !actor.made[.open]!.isEnabled)
     }
 
+    /// The other way: allowed again with no event, the first click counts.
+    @Test func anItemTheValidatorAllowsAgainSendsAtTheFirstClick() {
+        let actor = Actor()
+        actor.refused = ["open"]
+        let (w, _) = shown(actor)
+        #expect(!actor.made[.open]!.isEnabled)
+        actor.log = []
+        actor.refused = []
+        click(middle(of: actor.made[.open]!, in: w), in: w)
+        #expect(actor.log == ["pressed open"])
+    }
+
     @Test func theStandardPrintItemSendsPrintDocument() {
         let actor = Actor()
         actor.defaults = [.print]

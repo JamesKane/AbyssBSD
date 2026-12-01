@@ -91,6 +91,9 @@ there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
   2× display later drawing is in pixels.
 - **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
   (traffic-light hover and press), at the edge of the one-second rule.
+  `theClockComesToTheRightEndAndOpens` allows the clock's helper 0.6 s and
+  has failed now and then, mostly just after a build (2026-11-30: three times
+  seen, once failing a full run on Linux; four reruns then passed).
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
   and tablet routing, and display sleep are deferred (P2.7).
 
