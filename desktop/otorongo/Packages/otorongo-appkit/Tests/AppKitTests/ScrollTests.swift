@@ -253,7 +253,8 @@ private func wheel(_ view: NSView, dx: CGFloat = 0, dy: CGFloat = 0) {
         #expect(bar.rect(for: .knobSlot) == NSRect(x: 0, y: 0, width: 15, height: 68))
         #expect(bar.rect(for: .decrementLine) == NSRect(x: 0, y: 68, width: 15, height: 16))
         #expect(bar.rect(for: .incrementLine) == NSRect(x: 0, y: 84, width: 15, height: 16))
-        #expect(bar.rect(for: .knob) == NSRect(x: 0, y: 0, width: 15, height: 18), "no shorter than 18")
+        // The knob stops 6 short of the channel's start.
+        #expect(bar.rect(for: .knob) == NSRect(x: 0, y: 6, width: 15, height: 18), "no shorter than 18")
         press(bar, at: NSPoint(x: 7, y: 90))
         #expect(y == 10)
         press(bar, at: NSPoint(x: 7, y: 75))
@@ -289,12 +290,22 @@ private func wheel(_ view: NSView, dx: CGFloat = 0, dy: CGFloat = 0) {
     @Test func theLayoutIsTheReferenceRecipes() {
         let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 381, height: 15))
         bar.isEnabled = true
-        bar.knobProportion = 135.0 / 349.0
+        bar.knobProportion = 135.0 / 343.0
         bar.doubleValue = 1
         #expect(bar.rect(for: .knobSlot) == NSRect(x: 0, y: 0, width: 349, height: 15))
         #expect(bar.rect(for: .knob) == NSRect(x: 214, y: 0, width: 135, height: 15))
         #expect(bar.rect(for: .decrementLine) == NSRect(x: 349, y: 0, width: 16, height: 15))
         #expect(bar.rect(for: .incrementLine) == NSRect(x: 365, y: 0, width: 16, height: 15))
+        bar.doubleValue = 0
+        #expect(bar.rect(for: .knob) == NSRect(x: 6, y: 0, width: 135, height: 15))
+    }
+
+    /// filemanager-2: 314 of 595 shows, from the top, in a channel of 282.
+    @Test func theFindersKnobIsWhereTheReferenceHasIt() {
+        let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 15, height: 314))
+        bar.isEnabled = true
+        bar.knobProportion = 314.0 / 595.0
+        #expect(bar.rect(for: .knob) == NSRect(x: 0, y: 6, width: 15, height: 146))
     }
 
     @Test func aScrollViewDrawsItsScrollersAndItsDocument() throws {

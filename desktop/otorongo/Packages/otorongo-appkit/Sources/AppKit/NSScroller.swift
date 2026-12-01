@@ -30,6 +30,10 @@ open class NSScroller: NSControl {
     static let width: CGFloat = 15
     static let arrowLength: CGFloat = 16
     static let minimumKnob: CGFloat = 18
+    /// How far short of the channel's start (the end without arrows) the
+    /// knob stops (filemanager-2, -3 and -4, each at its start). Its length
+    /// is its share of what is left, which gives filemanager-2's to a point.
+    static let knobInset: CGFloat = 6
     static let repeatDelay: TimeInterval = 0.3
     static let repeatInterval: TimeInterval = 0.05
 
@@ -91,12 +95,15 @@ open class NSScroller: NSControl {
             : NSRect(x: start, y: 0, width: size, height: bounds.height)
     }
 
+    /// How far the knob goes: the slot, short of its start by `knobInset`.
+    private var travel: CGFloat { max(0, slotLength - Self.knobInset) }
+
     /// The knob's start and length along its slot.
     private var knob: (start: CGFloat, length: CGFloat)? {
-        let slot = slotLength
-        guard scrolls, slot > Self.minimumKnob else { return nil }
-        let size = min(slot, max(Self.minimumKnob, (slot * knobProportion).rounded()))
-        return (((slot - size) * CGFloat(_value)).rounded(), size)
+        let room = travel
+        guard scrolls, room > Self.minimumKnob else { return nil }
+        let size = min(room, max(Self.minimumKnob, (room * knobProportion).rounded()))
+        return (Self.knobInset + ((room - size) * CGFloat(_value)).rounded(), size)
     }
 
     /// Where `part` is, in the scroller's coordinates; empty if it isn't
@@ -219,9 +226,9 @@ open class NSScroller: NSControl {
 
     open override func mouseDragged(with event: NSEvent) {
         pointer = event.locationInWindow
-        guard let grab, let k = knob, slotLength > k.length else { return }
+        guard let grab, let k = knob, travel > k.length else { return }
         let before = _value
-        doubleValue = Double((offset(convert(pointer, from: nil)) - grab) / (slotLength - k.length))
+        doubleValue = Double((offset(convert(pointer, from: nil)) - grab - Self.knobInset) / (travel - k.length))
         if _value != before { send(.knob) }
     }
 
