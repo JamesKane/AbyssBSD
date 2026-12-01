@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// oto-finderscene: a Finder window showing what a 10.2 reference shows, for
+// otorongo-refcheck's live scenes (PHASE4 S5.6). A development tool, not
+// part of the product: the names and dates are the references' own.
+//
+//   oto-finderscene --scene computer|applications|list|outline|trash
+
+import Foundation
+@_spi(Otorongo) import AppKit
+import FinderCore
+
+/// What the references' Finder was looking at.
+@MainActor final class ReferenceSystem: FinderSystem {
+    let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
+    var volumes: [Volume] {
+        [Volume(name: "Mac OS X", icon: "icon.disk", path: nil), Volume(name: "Network", icon: "icon.globe", path: nil)]
+    }
+
+    var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+
+    private func seconds(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Int64 {
+        let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
+        return Int64(calendar.date(from: parts)!.timeIntervalSince1970)
+    }
+
+    var now: Date { Date(timeIntervalSince1970: TimeInterval(seconds(2002, 8, 20, 12, 0))) }
+
+    private func item(_ folder: FilePath, _ name: String, _ kind: FileKind, _ modified: Int64,
+                      size: Int64? = nil) -> FileItem {
+        FileItem(path: folder.appending(name)!, kind: kind, size: size, modified: modified)
+    }
+
+    func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing {
+        let today = seconds(2002, 8, 20, 8, 3)
+        func old(_ day: Int, _ hour: Int, _ minute: Int) -> Int64 { seconds(2002, 7, day, hour, minute) }
+        let applications = places.applications
+        let script = applications.appending("AppleScript")!
+        var items: [FileItem] = []
+        if path == applications {
+            let apps: [(String, Int64)] = [
+                ("Acrobat Reader 5.0", today), ("Address Book", old(29, 1, 23)), ("Calculator", old(29, 1, 23)),
+                ("Chess", old(29, 1, 7)), ("Clock", old(29, 1, 3)), ("iChat", old(29, 1, 28)),
+                ("Image Capture", old(29, 1, 22)), ("iMovie", today), ("Internet Connect", old(29, 1, 11)),
+                ("Internet Explorer", old(27, 1, 16)), ("iPhoto", today), ("iTunes", today),
+                ("Mail", seconds(2002, 7, 14, 4, 33)), ("Preview", old(29, 1, 26)),
+                ("QuickTime Player", old(29, 1, 18)), ("Sherlock", old(29, 1, 18)), ("Stickies", old(29, 1, 18)),
+                ("System Preferences", old(29, 1, 18)), ("TextEdit", old(29, 1, 18)), ("Utilities", old(29, 1, 18)),
+            ]
+            items = apps.map { item(path, $0.0 + ".app", .application, $0.1) }
+            items.append(item(path, "AppleScript", .folder, old(29, 1, 13)))
+        } else if path == script {
+            var examples = item(path, "Example Scripts", .folder, seconds(1976, 4, 1, 5, 24), size: 4096)
+            examples.isAlias = true
+            items = [examples,
+                     item(path, "Script Editor.app", .application, old(29, 1, 13)),
+                     item(path, "Script Menu.menu", .document, old(27, 1, 34))]
+        }
+        return FolderListing(items: items, isCut: false)
+    }
+
+    func item(at path: FilePath) -> FileItem? { nil }
+    func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }
+    func open(_ item: FileItem) {}
+}
+
+@MainActor final class Scenes: NSObject, NSApplicationDelegate {
+    let name: String
+    private let system = ReferenceSystem()
+    private var browser: BrowserWindow?
+
+    init(_ name: String) { self.name = name }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let browser: BrowserWindow
+        switch name {
+        case "computer": browser = BrowserWindow(system: system, place: .computer)
+        case "trash": browser = BrowserWindow(system: system, place: .folder(system.places.trash))
+        case "applications", "list", "outline":
+            // Reached from elsewhere, so Back is lit (filemanager-2).
+            browser = BrowserWindow(system: system, place: .computer,
+                                    viewMode: name == "applications" ? .icons : .list)
+            browser.go(.folder(system.places.applications))
+        default:
+            FileHandle.standardError.write(Data("oto-finderscene: no scene \(name)\n".utf8))
+            exit(2)
+        }
+        self.browser = browser
+        // The reference's window's top left, below the title bar and toolbar.
+        browser.window.setFrameOrigin(NSPoint(x: 14, y: 23))
+        browser.show()
+        if name == "outline" {
+            // Its person had made the names' column wider.
+            let columns = browser.listView.outline.tableColumns
+            columns[0].width = 351
+            browser.listView.outline.tile()
+            browser.listView.expand(named: "AppleScript")
+        }
+    }
+}
+
+let arguments = CommandLine.arguments
+guard arguments.count == 3, arguments[1] == "--scene" else {
+    FileHandle.standardError.write(Data("usage: oto-finderscene --scene NAME\n".utf8))
+    exit(2)
+}
+MainActor.assumeIsolated {
+    let scenes = Scenes(arguments[2])
+    NSApplication.shared.delegate = scenes
+    withExtendedLifetime(scenes) { NSApplication.shared.run() }
+}

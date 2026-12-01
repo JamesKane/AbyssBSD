@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// A Finder browser window (PHASE4 S5.6, D14): the toolbar, the status bar,
+// and the folder in icon or list view. It goes into folders in place; Back
+// and Forward retrace.
+//
+// The toolbar's item widths are filemanager-2's, measured from its labels'
+// middles: the general rule, fitted to menu-1, puts them elsewhere
+// (refcheck/toolbar-appkit.md).
+
+@_spi(Otorongo) import AppKit
+
+package enum ViewMode: String, Sendable {
+    case icons, list
+}
+
+@MainActor
+package protocol BrowserWindowOwner: AnyObject {
+    func browserWindowClosed(_ window: BrowserWindow)
+}
+
+@MainActor
+package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, IconViewDelegate,
+                                    ListViewDelegate {
+    package let window: NSWindow
+    package let system: any FinderSystem
+    package weak var owner: (any BrowserWindowOwner)?
+    package private(set) var history: History
+    package private(set) var order = SortOrder()
+    package private(set) var viewMode: ViewMode
+    /// Show dot files and the whole of the disk's top.
+    package var showsAllFiles = false { didSet { if showsAllFiles != oldValue { reload() } } }
+    package private(set) var content = Content()
+
+    package let status: StatusBar
+    private let scroll: NSScrollView
+    package let iconView: IconView
+    package let listView: FinderListView
+    package let back: NavigationButton
+    package let forward: NavigationButton
+    package let viewSwitch: NSSegmentedControl
+    package let search = NSSearchField(frame: NSRect(x: 0, y: 0, width: 120, height: 20))
+    /// What the search field holds: only names with it in them are shown.
+    package private(set) var filter = ""
+
+    /// filemanager-2's window is 615 × 428: the title bar's 23, the
+    /// toolbar's 56, and this.
+    package static let size = NSSize(width: 615, height: 349)
+
+    private static var scrollerWidth: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }
+
+    /// What the window's controls send their actions to.
+    private var actions: BrowserActions!
+
+    package init(system: any FinderSystem, place: Place, viewMode: ViewMode = .icons) {
+        self.system = system
+        history = History(place)
+        self.viewMode = viewMode
+        window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 100), size: Self.size),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                          backing: .buffered, defer: false)
+        let content = window.contentView!
+        let below = Self.size.height - StatusBar.height
+        status = StatusBar(frame: NSRect(x: 0, y: below, width: Self.size.width, height: StatusBar.height))
+        status.autoresizingMask = [.width, .minYMargin]
+        scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: Self.size.width, height: below))
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasHorizontalScroller = true
+        iconView = IconView(frame: scroll.bounds)
+        let sys = system
+        listView = FinderListView(now: { sys.now }, calendar: sys.calendar)
+        let actions = BrowserActions()
+        back = NavigationButton(forward: false, target: actions, action: Selector("goBack:"))
+        forward = NavigationButton(forward: true, target: actions, action: Selector("goForward:"))
+        viewSwitch = NSSegmentedControl(images: ViewGlyphs.images, trackingMode: .selectOne, target: nil, action: nil)
+        super.init()
+        actions.browser = self
+        self.actions = actions
+        content.addSubview(status)
+        content.addSubview(scroll)
+        iconView.owner = self
+        listView.owner = self
+        for (i, width) in [23, 22, 23].enumerated() { viewSwitch.setWidth(CGFloat(width), forSegment: i) }
+        viewSwitch.sizeToFit()
+        viewSwitch.setEnabled(false, forSegment: 2)
+        viewSwitch.target = actions
+        viewSwitch.action = Selector("switchView:")
+        search.target = actions
+        search.action = Selector("searched:")
+        let toolbar = NSToolbar(identifier: "org.otorongo.finder.browser")
+        toolbar._leadingInset = Self.toolbarInset
+        toolbar.delegate = self
+        window.toolbar = toolbar
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        showMode()
+    }
+
+    // MARK: Where it is
+
+    package var place: Place { history.current }
+
+    /// Go to `place`.
+    package func go(_ place: Place) {
+        guard history.go(place) else { return }
+        moved()
+    }
+
+    package func goBack(_ sender: Any?) { if history.back() { moved() } }
+    package func goForward(_ sender: Any?) { if history.forward() { moved() } }
+
+    /// Up to the folder holding this one.
+    package func goUp(_ sender: Any?) {
+        if let up = system.places.parent(of: place) { go(up) }
+    }
+
+    package func goComputer(_ sender: Any?) { go(.computer) }
+    package func goHome(_ sender: Any?) { go(.folder(system.places.home)) }
+    package func goFavorites(_ sender: Any?) { go(.folder(system.places.favorites)) }
+    package func goApplications(_ sender: Any?) { go(.folder(system.places.applications)) }
+
+    private func moved() {
+        filter = ""
+        search.stringValue = ""
+        iconView.select([])
+        listView.outline.deselectAll(nil)
+        reload()
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    // MARK: Showing
+
+    private func shownContent(_ place: Place) -> Content {
+        Content.of(place, in: system, order: order, all: showsAllFiles)
+    }
+
+    /// Read the place again and show it.
+    package func reload() {
+        content = shownContent(place)
+        window.title = system.places.title(place)
+        titleIcon()
+        // The two labels grey together, only while neither button can be
+        // used (filemanager-1 against -2).
+        let either = history.canGoBack || history.canGoForward
+        for item in window.toolbar?.items ?? [] where item.view === back || item.view === forward {
+            item.isEnabled = either
+        }
+        back.isEnabled = history.canGoBack
+        forward.isEnabled = history.canGoForward
+        showEntries()
+    }
+
+    private func titleIcon() {
+        let name = switch place {
+        case .computer: "icon.computer"
+        case .folder(let path):
+            path == system.places.trash ? "icon.trash" : path == system.places.root ? "icon.disk" : "icon.folder"
+        }
+        window._titleIcon = NSImage(themeIcon: name, size: NSSize(width: 16, height: 16))
+    }
+
+    private var shownEntries: [Entry] {
+        guard !filter.isEmpty else { return content.entries }
+        let wanted = filter.lowercased()
+        return content.entries.filter { $0.name.lowercased().contains(wanted) }
+    }
+
+    private func showEntries() {
+        switch viewMode {
+        case .icons:
+            iconView.grid = place == .computer ? .large : .small
+            iconView.show(shownEntries)
+        case .list:
+            listView.mark(order)
+            listView.show(shownEntries)
+        }
+        tile()
+        showStatus()
+    }
+
+    /// The status bar counts what shows: in a list, its rows, those in open
+    /// folders too ("24 items", filemanager-4).
+    private func showStatus() {
+        guard content.failure == nil else {
+            status.text = content.failure!
+            return
+        }
+        let count = viewMode == .list ? listView.outline.numberOfRows : shownEntries.count
+        var free: Int64?
+        if filter.isEmpty, case .folder(let path) = place, path != system.places.trash {
+            free = system.freeSpace(at: path)
+        }
+        status.text = Words.status(count: count, free: free, isCut: content.isCut)
+    }
+
+    package func listRowsChanged() {
+        tile()
+        showStatus()
+    }
+
+    /// The vertical scroller shows while there is more than fits; the
+    /// horizontal one's track always does (filemanager-1 to -4).
+    private func tile() {
+        switch viewMode {
+        case .icons:
+            let height = scroll.frame.height - Self.scrollerWidth
+            let rows = iconView.grid.height(count: iconView.entries.count, width: scroll.frame.width - Self.scrollerWidth)
+            scroll.hasVerticalScroller = rows > height
+            iconView.tile()
+        case .list:
+            scroll.hasVerticalScroller = true
+            listView.outline.tile()
+        }
+        scroll.tile()
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    package func setViewMode(_ mode: ViewMode) {
+        guard mode != viewMode else { return }
+        viewMode = mode
+        showMode()
+        reload()
+    }
+
+    private func showMode() {
+        viewSwitch.selectedSegment = viewMode == .icons ? 0 : 1
+        switch viewMode {
+        case .icons:
+            scroll.documentView = iconView
+        case .list:
+            scroll.documentView = listView.outline
+        }
+    }
+
+    package func switchView(_ sender: Any?) {
+        setViewMode(viewSwitch.selectedSegment == 1 ? .list : .icons)
+    }
+
+    package func searched(_ sender: Any?) {
+        filter = search.stringValue
+        showEntries()
+    }
+
+    // MARK: Opening
+
+    package var selectedEntries: [Entry] {
+        viewMode == .icons ? iconView.selectedEntries : listView.selectedEntries
+    }
+
+    /// Open one: a folder here, anything else through the system.
+    package func open(_ entry: Entry) {
+        switch entry.target {
+        case .volume(let volume):
+            // What has no folder (nothing yet) does nothing.
+            if let path = volume.path { go(.folder(path)) }
+        case .file(let item):
+            if item.kind.isBrowsable, !item.isBroken { go(.folder(item.path)) } else { system.open(item) }
+        }
+    }
+
+    /// Open several: the folders among them can't all be gone into, so only a
+    /// folder alone is.
+    package func openAll(_ entries: [Entry]) {
+        if entries.count == 1 { return open(entries[0]) }
+        for entry in entries { if let item = entry.item, !item.kind.isBrowsable { system.open(item) } }
+    }
+
+    package func openSelection(_ sender: Any?) { openAll(selectedEntries) }
+
+    package func iconViewOpen(_ view: IconView, _ entries: [Entry]) { openAll(entries) }
+    package func iconViewSelectionDidChange(_ view: IconView) {}
+
+    package func listEntries(in item: FileItem) -> [Entry] {
+        item.kind.isBrowsable ? shownContent(.folder(item.path)).entries : []
+    }
+    package func listOpen(_ entries: [Entry]) { openAll(entries) }
+    package func listSort(_ order: SortOrder) {
+        self.order = order
+        reload()
+    }
+
+    // MARK: Toolbar
+
+    private enum Item: String {
+        case back, forward, view, computer, home, favorites, applications, search
+
+        var label: String {
+            switch self {
+            case .view: "View"
+            default: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+            }
+        }
+
+        var width: CGFloat {
+            switch self {
+            case .back: 39
+            case .forward: 58
+            case .view: 86
+            case .computer: 66
+            case .home: 48
+            case .favorites: 60
+            case .applications: 81
+            case .search: 139
+            }
+        }
+    }
+
+    static let toolbarInset: CGFloat = 9
+
+    private static var identifiers: [NSToolbarItem.Identifier] {
+        let named: (Item) -> NSToolbarItem.Identifier = { NSToolbarItem.Identifier($0.rawValue) }
+        return [named(.back), named(.forward), named(.view), .separator, named(.computer), named(.home),
+                named(.favorites), named(.applications), named(.search)]
+    }
+
+    package func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Self.identifiers
+    }
+    package func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Self.identifiers
+    }
+
+    package func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                         willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard let kind = Item(rawValue: identifier.rawValue) else { return nil }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = kind.label
+        item._width = kind.width
+        // The buttons are enabled by where the window has been, not by the
+        // toolbar's validation.
+        item.autovalidates = false
+        func place(_ icon: String, _ action: String) {
+            item.image = NSImage(themeIcon: icon, size: NSSize(width: 32, height: 32))
+            item.target = actions
+            item.action = Selector(action)
+        }
+        switch kind {
+        case .back: item.view = back
+        case .forward: item.view = forward
+        case .view: item.view = viewSwitch
+        case .search: item.view = search
+        case .computer: place("icon.computer", "goComputer:")
+        case .home: place("icon.home", "goHome:")
+        case .favorites: place("icon.favorites", "goFavorites:")
+        case .applications: place("icon.applications", "goApplications:")
+        }
+        return item
+    }
+
+    // MARK: Window
+
+    package func windowDidResize(_ notification: Notification) { tile() }
+
+    package func windowWillClose(_ notification: Notification) { owner?.browserWindowClosed(self) }
+
+    /// A window that comes to the front shows what is there now.
+    package func windowDidBecomeKey(_ notification: Notification) { reload() }
+
+    package func show() {
+        reload()
+        window.makeKeyAndOrderFront(nil)
+        _ = window.makeFirstResponder(viewMode == .icons ? iconView : listView.outline)
+    }
+}
+
+/// The targets of a browser window's controls.
+@Responder
+@MainActor
+final class BrowserActions: NSObject {
+    weak var browser: BrowserWindow?
+
+    @IBAction func goBack(_ sender: Any?) { browser?.goBack(sender) }
+    @IBAction func goForward(_ sender: Any?) { browser?.goForward(sender) }
+    @IBAction func goComputer(_ sender: Any?) { browser?.goComputer(sender) }
+    @IBAction func goHome(_ sender: Any?) { browser?.goHome(sender) }
+    @IBAction func goFavorites(_ sender: Any?) { browser?.goFavorites(sender) }
+    @IBAction func goApplications(_ sender: Any?) { browser?.goApplications(sender) }
+    @IBAction func switchView(_ sender: Any?) { browser?.switchView(sender) }
+    @IBAction func searched(_ sender: Any?) { browser?.searched(sender) }
+}

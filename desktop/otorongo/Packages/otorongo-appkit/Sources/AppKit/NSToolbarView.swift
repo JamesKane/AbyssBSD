@@ -222,7 +222,9 @@ final class _ToolbarItemView: NSView {
             return
         }
         guard !item._isSpacer else { return }
-        let enabled = item.view != nil || item.isEnabled
+        // A view item's label greys only where the app says so itself:
+        // validation may find no target for what its view does.
+        let enabled = (item.view != nil && item.autovalidates) || item.isEnabled
         if showsIcons, item.view == nil, let image = item.image {
             let side = ToolbarMetrics.icon
             image.draw(in: NSRect(x: ((bounds.width - side) / 2).rounded(.down),

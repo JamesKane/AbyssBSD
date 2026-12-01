@@ -124,13 +124,17 @@ func liveScene(_ live: SceneRecipe.Live, width: Int, height: Int, desktop: RGB) 
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     if let app = live.app {
-        // The AppKit app, from `OTO_REFCHECK_APPS` (a directory) or the
-        // integration package's debug build.
-        let dir = ProcessInfo.processInfo.environment["OTO_REFCHECK_APPS"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? repoRoot().appendingPathComponent("Packages/otorongo-integration/.build/debug").path
-        let path = dir + "/" + app.product
-        guard FileManager.default.isExecutableFile(atPath: path) else {
-            throw RefCheckError.usage("\(path) is not built (swift build --product \(app.product) in otorongo-integration)")
+        // The AppKit app, from `OTO_REFCHECK_APPS` (a directory), or else
+        // the debug build of the integration package or the shell's (the
+        // Finder's scenes).
+        let given = ProcessInfo.processInfo.environment["OTO_REFCHECK_APPS"].flatMap { $0.isEmpty ? nil : $0 }
+        let directories = given.map { [$0] } ?? ["otorongo-integration", "otorongo-shell"].map {
+            repoRoot().appendingPathComponent("Packages/\($0)/.build/debug").path
+        }
+        guard let path = directories.map({ $0 + "/" + app.product })
+            .first(where: FileManager.default.isExecutableFile(atPath:)) else {
+            throw RefCheckError.usage("\(app.product) is not built (swift build --product \(app.product) "
+                + "in its package)")
         }
         p.arguments = live.arguments(width: width, height: height, desktop: desktop, out: out.path, appPath: path)
     } else {

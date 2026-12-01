@@ -107,7 +107,8 @@ open class NSImage: NSObject {
 
     /// Draw the whole image the right way up into `rect`, whichever way the
     /// context's y runs.
-    @MainActor func _draw(upright rect: NSRect, flipped: Bool, fraction: CGFloat = 1) {
+    @_spi(Otorongo)
+    @MainActor public func _draw(upright rect: NSRect, flipped: Bool, fraction: CGFloat = 1) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
         defer { context.restoreGState() }

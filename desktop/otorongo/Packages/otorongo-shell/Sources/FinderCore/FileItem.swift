@@ -98,6 +98,11 @@ package struct FolderListing: Equatable, Sendable {
     /// More was there than is listed.
     package var isCut: Bool
 
+    package init(items: [FileItem], isCut: Bool) {
+        self.items = items
+        self.isCut = isCut
+    }
+
     /// The most a window lists: past this a folder would stall the Finder.
     package static let limit = 10_000
 
