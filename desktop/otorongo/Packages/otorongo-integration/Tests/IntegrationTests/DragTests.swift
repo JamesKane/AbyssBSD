@@ -52,6 +52,16 @@ import Testing
         #expect(beside.b > beside.r + 40, "the desktop beside it: \(beside)")
     }
 
+    /// The release is the drag's, so what follows with no button is a move
+    /// (Fable's drag review, 4).
+    @Test func afterADragThePointerIsMovedNotDragged() throws {
+        guard let s = try session("1") else { return }
+        try drag(s, from: from, to: to)
+        #expect(s.said("drag ended 1"), "\(s.appLines)")
+        try s.pointer(["m \(from.x + 100) \(from.y - 80)", "m \(from.x + 110) \(from.y - 80)"])
+        #expect(s.said("moved"), "\(s.appLines)")
+    }
+
     @Test func aRefusedDropDoesNothing() throws {
         guard let s = try session("refuse") else { return }
         try drag(s, from: from, to: to)

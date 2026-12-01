@@ -77,7 +77,8 @@ struct WaylandDragging {
 
     static func operations(_ actions: DragActions) -> NSDragOperation {
         var operations: NSDragOperation = []
-        if actions.contains(.copy) { operations.insert(.copy) }
+        // A copy is what `.generic` asks for too.
+        if actions.contains(.copy) { operations.formUnion([.copy, .generic]) }
         if actions.contains(.move) { operations.insert(.move) }
         return operations
     }

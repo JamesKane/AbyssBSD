@@ -1440,7 +1440,14 @@ what runs.
   applications may be refused is kept from them by giving them no data.
 - **Not as a Mac:** a carried drag says neither where it is nor where it
   ended (Wayland says neither), so `movedTo` isn't sent; Escape doesn't call
-  a carried drag off.
+  a carried drag off (no key reaches an application during one); another
+  application's data can't be read after the drop returns.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-dragging.md](reviews/2026-11-30-dragging.md)): four
+  must-fix faults, fixed (a drag that was never confirmed stopped all later
+  ones; a source could be told of a move that never happened; a second drag
+  emptied the first's pasteboard; the pointer stayed "dragging"), and
+  `NSWindow` no longer declares the destination methods itself.
 - **Not there:** tables' and outlines' own dragging (**moved to S5.6,** with
   the Finder's), file promises, formations, spring loading, item enumeration,
   modifier keys, periodic updates.

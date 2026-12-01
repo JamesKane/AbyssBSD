@@ -3,12 +3,18 @@
 // Drag and drop on the data device (PHASE4 S5.5), by `wayland.xml`'s rules:
 //
 // - A drag starts from the surface and the serial of a press this client was
-//   given; the compositor cancels the source of one that doesn't.
+//   given. The XML promises nothing for one that doesn't; our WindowServer
+//   destroys its source, which is cancelled.
 // - A destination answers `enter` and each `motion` with `accept` (a type,
 //   or none) and `set_actions`. `finish` is sent only after a drop it took,
 //   having accepted a type and been told an action; else the offer is just
 //   destroyed, and the source hears `cancelled`.
-// - A source lives until `dnd_finished` or `cancelled`.
+// - A source lives until `dnd_finished` or `cancelled`. Neither need come (a
+//   destination that takes the drop and then says nothing), so a source is
+//   also destroyed, which ends the drag, once a button reaches us again.
+//   Below version 3 neither comes at all, and there is no drag. (No key
+//   reaches a client while a drag is carried: only the compositor could call
+//   one off by Escape.)
 //
 // A drag of our own is known by the mark among its types. Its data is never
 // read back through a pipe: the one thread would wait on itself.
@@ -106,16 +112,16 @@ extension Clipboard {
     /// nothing, when no drop was taken. False when no drag was started.
     public func startDrag(_ mimes: [String], actions: DragActions, from window: Window, icon: DragIcon?,
                           provide: @escaping (String) -> [UInt8]?, ended: @escaping (DragActions) -> Void) -> Bool {
-        guard outgoing == nil, !window.tornDown,
+        guard outgoing == nil, !window.tornDown, wl_data_device_manager_get_version(manager) >= 3,
               let source = wl_data_device_manager_create_data_source(manager) else { return false }
         let drag = OutgoingDrag(source: source, provide: provide, ended: ended)
         outgoing = drag
         wcAttach(source, display.listeners.shared("wl_data_source.drag", Self.dragSourceListener),
                  Unmanaged.passUnretained(self).toOpaque())
         for type in mimes + [mark] { type.withCString { wl_data_source_offer(source, $0) } }
-        if wl_data_source_get_version(source) >= 3 { wl_data_source_set_actions(source, actions.rawValue) }
+        wl_data_source_set_actions(source, actions.rawValue)
         if let icon, let compositor = display.compositor { drag.icon = wl_compositor_create_surface(compositor) }
-        wl_data_device_start_drag(device, source, window.surface, drag.icon, display.lastPointerSerial)
+        wl_data_device_start_drag(device, source, window.surface, drag.icon, display.lastPressSerial)
         // The surface has its role now; its picture follows.
         if let icon, let surface = drag.icon,
            let buffer = ShmBuffer(display: display, width: Int32(icon.width), height: Int32(icon.height)) {
@@ -128,6 +134,12 @@ extension Clipboard {
         }
         display.flush()
         return true
+    }
+
+    /// Call off the drag we started, if there is one: nothing was done.
+    func cancelDrag() {
+        guard let drag = outgoing else { return }
+        endDrag(drag.source, [])
     }
 
     private static func dragSourceListener() -> wl_data_source_listener {
@@ -171,7 +183,12 @@ extension Clipboard {
     // MARK: The destination
 
     func dragEntered(serial: UInt32, surface: OpaquePointer?, x: Double, y: Double, offer: OpaquePointer?) {
-        forgetIncoming()
+        // One at a time: while a drop is being taken, another is refused.
+        if dropping {
+            if let offer { wl_data_offer_destroy(offer) }
+            return
+        }
+        dragLeft()
         guard let offer else { return }
         let own = pendingTypes.contains(mark)
         incoming = IncomingDrag(offer: offer, serial: serial, window: display.window(of: surface), x: x, y: y,
@@ -188,13 +205,17 @@ extension Clipboard {
     }
 
     func dragLeft() {
-        guard incoming != nil else { return }
+        // What is told of a drop may turn the run loop, and a leave come
+        // then: the drop's offer must last until it is answered.
+        guard incoming != nil, !dropping else { return }
         _ = tell(.leave)
         forgetIncoming()
     }
 
     func dragDropped() {
-        guard incoming != nil else { return }
+        guard incoming != nil, !dropping else { return }
+        dropping = true
+        defer { dropping = false }
         let answer = tell(.drop)
         // What was told of the drop may have ended it.
         guard let drag = incoming else { return }

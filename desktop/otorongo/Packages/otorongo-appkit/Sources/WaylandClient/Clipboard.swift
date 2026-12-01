@@ -28,6 +28,10 @@ public final class Clipboard {
     private(set) var pendingSourceActions: UInt32 = 0
     var incoming: IncomingDrag?
     var outgoing: OutgoingDrag?
+    var dropping = false
+    /// The most names taken from one offer: another application may send any
+    /// number.
+    static let maxTypes = 256
     /// Asked as a drag crosses our surfaces and is dropped. With none, every
     /// drag is refused.
     public var onDrag: ((DragEvent) -> DragAnswer)?
@@ -101,7 +105,10 @@ public final class Clipboard {
             var ol = wl_data_offer_listener()
             ol.offer = { data, _, mime in
                 guard let data, let mime else { return }
-                Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().pendingTypes.append(String(cString: mime))
+                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                let name = String(cString: mime)
+                // Our mark is kept however many come before it.
+                if c.pendingTypes.count < Clipboard.maxTypes || name == c.mark { c.pendingTypes.append(name) }
             }
             ol.source_actions = { data, offer, actions in
                 guard let data else { return }

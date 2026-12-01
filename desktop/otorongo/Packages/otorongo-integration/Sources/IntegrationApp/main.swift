@@ -21,6 +21,7 @@
 // it, and nothing is dragged from this app):
 //   drop <text> own|foreign   what was dropped, and whose
 //   drag ended <operation>    the source's end, the operation's raw value
+//   moved                     the first `mouseMoved`, which no button held
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -80,6 +81,7 @@ final class DropBox: NSView {
 @MainActor func addDragBoxes(to view: NSView) {
     let environment = ProcessInfo.processInfo.environment
     guard let mode = environment["OTO_IT_DRAG"] else { return }
+    view.window?.acceptsMouseMovedEvents = true
     let drop = DropBox(frame: mode == "fill" ? view.bounds : NSRect(x: 150, y: 10, width: 100, height: 50))
     drop.refuses = mode == "refuse"
     drop.registerForDraggedTypes([.string])
@@ -94,6 +96,11 @@ final class DropBox: NSView {
 @Responder
 final class KeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
+    private var toldOfMoving = false
+    override func mouseMoved(with event: NSEvent) {
+        if !toldOfMoving { report("moved") }
+        toldOfMoving = true
+    }
     override func keyDown(with event: NSEvent) {
         let chars = event.characters ?? ""
         report("key \(chars)")

@@ -188,6 +188,8 @@ public final class Display {
     /// The most recent pointer serial: a popup grab, a move or resize, and a
     /// drag all need one (the compositor checks them against a press).
     public internal(set) var lastPointerSerial: UInt32 = 0
+    /// The latest button press's, which a drag starts from.
+    private(set) var lastPressSerial: UInt32 = 0
     /// The most recent serial of any input: the clipboard needs one.
     public internal(set) var lastInputSerial: UInt32 = 0
 
@@ -686,6 +688,10 @@ public final class Display {
             let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
             d.lastPointerSerial = serial
             d.lastInputSerial = serial
+            if state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue { d.lastPressSerial = serial }
+            // While a drag of ours is carried no button reaches us: with one
+            // that does, it is over, whether or not we were told.
+            d.clipboard?.cancelDrag()
             d.pointerOwner?.pointerButton(button, pressed: state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue, time: time)
         }
         pl.axis = { data, _, _, axis, value in

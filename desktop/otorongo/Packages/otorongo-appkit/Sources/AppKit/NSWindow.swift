@@ -56,7 +56,7 @@ public protocol NSWindowDelegate: AnyObject {
 #endif
 @Responder
 @MainActor
-open class NSWindow: NSResponder, NSDraggingDestination {
+open class NSWindow: NSResponder {
     public static let didBecomeKeyNotification = Notification.Name("NSWindowDidBecomeKeyNotification")
     public static let didResignKeyNotification = Notification.Name("NSWindowDidResignKeyNotification")
     public static let didBecomeMainNotification = Notification.Name("NSWindowDidBecomeMainNotification")
@@ -569,29 +569,12 @@ open class NSWindow: NSResponder, NSDraggingDestination {
 
     open func unregisterDraggedTypes() { _registeredDraggedTypes = [] }
 
-    private var draggingDelegate: (any NSDraggingDestination)? { delegate as? any NSDraggingDestination }
-
-    // A window's own answers are its delegate's.
-    open func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        draggingDelegate?.draggingEntered(sender) ?? []
-    }
-    open func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        draggingDelegate?.draggingUpdated(sender) ?? (sender as? _Drag)?.enteredOperation ?? []
-    }
-    open func draggingExited(_ sender: (any NSDraggingInfo)?) { draggingDelegate?.draggingExited(sender) }
-    open func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        draggingDelegate?.prepareForDragOperation(sender) ?? true
-    }
-    open func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        draggingDelegate?.performDragOperation(sender) ?? false
-    }
-    open func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
-        draggingDelegate?.concludeDragOperation(sender)
-    }
-    open func draggingEnded(_ sender: any NSDraggingInfo) { draggingDelegate?.draggingEnded(sender) }
-    open func wantsPeriodicDraggingUpdates() -> Bool { draggingDelegate?.wantsPeriodicDraggingUpdates() ?? true }
-    open func updateDraggingItemsForDrag(_ sender: (any NSDraggingInfo)?) {
-        draggingDelegate?.updateDraggingItemsForDrag(sender)
+    /// Who answers for the window: a subclass that is a destination, else a
+    /// delegate that is one. As on a Mac, `NSWindow` itself isn't, so a
+    /// subclass writes the methods with no `override`. (Apple's forwards to a
+    /// delegate that has the methods; ours must declare the conformance.)
+    var _draggingDestination: (any NSDraggingDestination)? {
+        (self as AnyObject) as? any NSDraggingDestination ?? delegate as? any NSDraggingDestination
     }
 
     /// The press being tracked is the drag's now: no release will come.

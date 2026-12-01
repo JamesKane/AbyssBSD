@@ -14,9 +14,9 @@
 // window system. Another application's is read when the destination asks, as
 // the selection is: bounded, in time and size.
 //
-// `NSView` and `NSWindow` are destinations, and a view overrides the
-// methods, as Apple's `NSView` conforms. A window passes them to its
-// delegate when that is a destination.
+// `NSView` is a destination, and a view overrides the methods, as Apple's
+// conforms. `NSWindow` isn't: a registered window is answered for by its
+// subclass or its delegate, whichever is a destination.
 //
 // **Not there:** file promises, spring loading, dragging formations and
 // the enumeration of a session's items, a drag image of more than the first
@@ -194,7 +194,7 @@ final class _Drag: NSDraggingInfo {
     private var outsideMask: NSDragOperation = []
     private let image: NSImage?
     let draggingSourceOperationMask: NSDragOperation
-    private weak var destination: (NSResponder & NSDraggingDestination)?
+    private weak var destination: (any NSDraggingDestination)?
     private(set) var enteredOperation: NSDragOperation = []
     /// What a drop here would do: one operation, or none.
     private(set) var operation: NSDragOperation = []
@@ -246,8 +246,11 @@ final class _Drag: NSDraggingInfo {
     /// Begin one; with another under way, the session returned goes nowhere.
     static func begin(items: [NSDraggingItem], source: any NSDraggingSource, at point: NSPoint,
                       from window: NSWindow?) -> NSDraggingSession {
+        // With one under way nothing is touched: the pasteboard is its.
+        guard current == nil else {
+            return NSDraggingSession(pasteboard: NSPasteboard(name: .drag), number: number, at: point)
+        }
         let drag = _Drag(items: items, source: source, at: point)
-        guard current == nil else { return drag.session }
         current = drag
         if let window { drag.carry(from: window, items: items) }
         // "The actual drag begins at the next turn of the run loop."
@@ -262,13 +265,13 @@ final class _Drag: NSDraggingInfo {
 
     /// The deepest view at `point` registered for something dragged, or
     /// failing one, its window.
-    private func destination(in window: NSWindow, at point: NSPoint) -> (NSResponder & NSDraggingDestination)? {
+    private func destination(in window: NSWindow, at point: NSPoint) -> (any NSDraggingDestination)? {
         var view = window._view(at: point)
         while let candidate = view {
             if takes(candidate.registeredDraggedTypes) { return candidate }
             view = candidate.superview
         }
-        return takes(window._registeredDraggedTypes) ? window : nil
+        return takes(window._registeredDraggedTypes) ? window._draggingDestination : nil
     }
 
     private func takes(_ types: [NSPasteboard.PasteboardType]) -> Bool {
@@ -362,8 +365,11 @@ final class _Drag: NSDraggingInfo {
 
     /// The window system says our drag is over, and what was done with it.
     private func systemEnded(_ operations: NSDragOperation) {
-        // A drop of our own knows better which operation it was.
-        end(operations.isEmpty ? [] : done ?? operations)
+        guard !operations.isEmpty else { return end([]) }
+        // A drop of our own knows which operation it was. Another's is only
+        // what others were let do: a source told `.move` deletes its own.
+        let allowed = WaylandDragging.operations(WaylandDragging.actions(outsideMask))
+        end(done ?? operations.intersection(allowed).intersection(outsideMask))
     }
 
     /// The pointer of a carried drag is at `point` of `window`.
@@ -417,7 +423,14 @@ final class _Drag: NSDraggingInfo {
         guard !carried else { return false }
         switch event.type {
         case .leftMouseDragged, .leftMouseUp, .mouseMoved:
-            guard let from = event.window else { return true }
+            guard let from = event.window else {
+                // Its window has gone, say: a release still ends the drag.
+                if event.type == .leftMouseUp {
+                    leave()
+                    end([])
+                }
+                return true
+            }
             let screen = NSPoint(x: from.frame.minX + event.locationInWindow.x,
                                  y: from.frame.minY + event.locationInWindow.y)
             session.draggingLocation = screen
@@ -437,8 +450,13 @@ final class _Drag: NSDraggingInfo {
                 end([])
             }
             return true
-        case .keyUp, .leftMouseDown:
+        case .keyUp:
             return true
+        case .leftMouseDown:
+            // A new press: the release never reached us, and the drag is over.
+            leave()
+            end([])
+            return false
         default:
             return false
         }

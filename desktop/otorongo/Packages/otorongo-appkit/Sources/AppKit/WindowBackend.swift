@@ -118,6 +118,10 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
 
+    /// Stand in for a window system that carries drags (tests).
+    public var carriesDrags: ((_CarriedDrag) -> Bool)?
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool { carriesDrags?(drag) ?? false }
+
     /// Stand in for a window system's input (tests).
     public var waitDescriptors: [Int32] = []
     public var onInput: (() -> Void)?

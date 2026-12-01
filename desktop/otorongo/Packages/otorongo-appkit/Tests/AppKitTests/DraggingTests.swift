@@ -16,8 +16,14 @@ private class Source: NSView, NSDraggingSource {
     var text = "hello"
     var mask: NSDragOperation = [.copy, .move]
     var session: NSDraggingSession?
+    /// What another application may do, where it differs.
+    var outside: NSDragOperation?
+    var askedForMask = 0
     func draggingSession(_ session: NSDraggingSession,
-                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { mask }
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        askedForMask += 1
+        return context == .outsideApplication ? outside ?? mask : mask
+    }
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) { log.append("begins") }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         log.append("ended \(operation.rawValue)")
@@ -213,6 +219,85 @@ private final class DropView: NSView {
         move(w, 150, 50)
         release(w, 150, 50)
         #expect(t.got == "hello")
+    }
+
+    // Fable's drag review: each failed before its fix.
+
+    /// What another application did is only what it was let do: a source
+    /// told `.move` deletes its own.
+    @Test func aSourceHearsOnlyWhatOthersWereAllowed() throws {
+        for (outside, said, heard) in [([], NSDragOperation.move, 0), (.copy, .move, 0), (.copy, .copy, 1)]
+        as [(NSDragOperation, NSDragOperation, UInt)] {
+            let (w, source) = scene()
+            var carried: _CarriedDrag?
+            (NSApp._backend as! OffscreenBackendProvider).carriesDrags = { carried = $0; return true }
+            source.mask = [.copy, .move]
+            source.outside = outside
+            begin(w)
+            try #require(carried).ended(said)
+            #expect(log.last == "ended \(heard)", "outside \(outside.rawValue), told \(said.rawValue)")
+            #expect(_Drag.current == nil)
+        }
+    }
+
+    @Test func aSecondDragLeavesTheFirstsDataAlone() {
+        let (w, source) = scene()
+        begin(w)
+        let asked = source.askedForMask
+        source.text = "second"
+        _ = source.beginDraggingSession(with: [NSDraggingItem(pasteboardWriter: "x" as NSString)],
+                                        event: mouse(.leftMouseDragged, .zero, in: w), source: source)
+        #expect(NSPasteboard(name: .drag).string(forType: .string) == "hello")
+        #expect(source.askedForMask == asked)
+        release(w, 20, 10)
+        #expect(_Drag.current == nil)
+    }
+
+    @Test func aPressAfterALostReleaseIsAnOrdinaryOne() {
+        let (w, _) = scene()
+        begin(w)
+        log = []
+        click(NSPoint(x: 10, y: 10), in: w)
+        #expect(_Drag.current == nil && log == ["ended 0", "source mouseUp"])
+    }
+
+    /// As on a Mac, `NSWindow` isn't a destination itself: a subclass says
+    /// it is, and writes the methods with no `override`.
+    @Test func aWindowSubclassMayBeADestination() {
+        final class DropWindow: NSWindow, NSDraggingDestination {
+            func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
+            func performDragOperation(_ sender: any NSDraggingInfo) -> Bool { log.append("subclass"); return true }
+        }
+        let (w, _) = scene()
+        let other = DropWindow(contentRect: NSRect(x: 600, y: 100, width: 200, height: 200), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        other.registerForDraggedTypes([.string])
+        other.orderFront(nil)
+        held.append(other)
+        begin(w)
+        move(w, 550, 50)
+        release(w, 550, 50)
+        #expect(log.contains("subclass"))
+    }
+
+    /// `.generic` is a common answer; another application's copy allows it.
+    @Test func anothersCopyAllowsAGenericAnswer() throws {
+        let (w, _) = scene()
+        let t = target("t", NSRect(x: 100, y: 0, width: 100, height: 100), in: w.contentView!)
+        t.answer = .generic
+        let drag = try #require(_Drag.entered(types: ["public.utf8-plain-text"],
+                                              allowing: WaylandDragging.operations(.copy)) { _ in Data("g".utf8) })
+        #expect(drag.systemMoved(to: w, at: NSPoint(x: 150, y: 50)) == .generic)
+        #expect(drag.systemDropped() == .generic)
+        #expect(t.got == "g")
+    }
+
+    @Test func aReleaseInNoWindowStillEndsTheDrag() {
+        let (w, _) = scene()
+        begin(w)
+        NSApp.sendEvent(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+                                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!)
+        #expect(_Drag.current == nil && log.last == "ended 0")
     }
 
     @Test func aWindowPassesADragToItsDelegate() {
