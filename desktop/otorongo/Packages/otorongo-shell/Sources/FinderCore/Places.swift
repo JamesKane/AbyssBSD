@@ -9,6 +9,12 @@
 // all files are; /home is shown as Users where there is no /Users. The paths
 // are never changed.
 
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
 package enum Place: Hashable, Sendable {
     case computer
     case folder(FilePath)
@@ -24,8 +30,13 @@ package struct Places: Sendable {
     /// Who the computer is: "Jim Midnite" gives "Jim Midnite’s Computer".
     package var userName: String
 
+    /// /home, where there is no /Users, as told at the start: what a title
+    /// uses, which is made on the main thread. Listings ask afresh.
+    private let usersShownAs: FilePath?
+
     package init(home: FilePath, applications: FilePath? = nil, root: FilePath = .root,
                  diskName: String = "Otorongo", userName: String) {
+        usersShownAs = FileItem.at(root.appending("Users")!) == nil ? root.appending("home") : nil
         self.home = home
         self.applications = applications ?? root.appending("Applications")!
         self.root = root
@@ -46,15 +57,15 @@ package struct Places: Sendable {
         guard case .folder(let path) = place else { return computerName }
         if path == root { return diskName }
         if path == trash { return "Trash" }
-        if path == shownUsers { return "Users" }
-        return FileItem(path: path, kind: FileItem.at(path)?.kind ?? .folder).displayName
+        if path == usersShownAs { return "Users" }
+        // By its name alone: an application's without ".app".
+        return FileItem(path: path, kind: FileKind.of(mode: S_IFDIR, name: path.name)).displayName
     }
 
     /// The folder shown as Users at the top of the disk, where it isn't
     /// called that.
     private var shownUsers: FilePath? {
-        let users = root.appending("Users")!
-        return FileItem.at(users) == nil ? root.appending("home") : nil
+        FileItem.at(root.appending("Users")!) == nil ? root.appending("home") : nil
     }
 
     private static let atTheTop = ["Applications", "Library", "System", "Users"]

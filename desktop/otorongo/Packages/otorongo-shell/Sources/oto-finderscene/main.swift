@@ -14,15 +14,12 @@ import Foundation
 @_spi(Otorongo) import CoreGraphics
 import FinderCore
 
-/// What the references' Finder was looking at.
-@MainActor final class ReferenceSystem: FinderSystem {
+/// What the references' Finder was reading: the same for any thread.
+struct ReferenceSource: ContentSource {
     let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
     let volumes: [Volume]
-
-    init(disks: [Volume] = [Volume(name: "Mac OS X", icon: "icon.disk", path: nil),
-                            Volume(name: "Network", icon: "icon.globe", path: nil)]) {
-        volumes = disks
-    }
+    var ports: [PortApplication] { [] }
+    var trashContents: [FilePath] { [] }
 
     var calendar: Calendar {
         var c = Calendar(identifier: .gregorian)
@@ -30,12 +27,12 @@ import FinderCore
         return c
     }
 
+    var now: Date { Date(timeIntervalSince1970: TimeInterval(seconds(2002, 8, 20, 12, 0))) }
+
     private func seconds(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Int64 {
         let parts = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
         return Int64(calendar.date(from: parts)!.timeIntervalSince1970)
     }
-
-    var now: Date { Date(timeIntervalSince1970: TimeInterval(seconds(2002, 8, 20, 12, 0))) }
 
     private func item(_ folder: FilePath, _ name: String, _ kind: FileKind, _ modified: Int64,
                       size: Int64? = nil) -> FileItem {
@@ -70,19 +67,35 @@ import FinderCore
         return FolderListing(items: items, isCut: false)
     }
 
+    func item(at path: FilePath) -> FileItem? { nil }
+    func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
+    func device(of path: FilePath, following: Bool) -> UInt64? { nil }
+}
+
+/// What the references' Finder was looking at.
+@MainActor final class ReferenceSystem: FinderSystem {
+    let places = Places(home: FilePath("/Users/jim")!, userName: "Jim Midnite")
+    let volumes: [Volume]
+
+    init(disks: [Volume] = [Volume(name: "Mac OS X", icon: "icon.disk", path: nil),
+                            Volume(name: "Network", icon: "icon.globe", path: nil)]) {
+        volumes = disks
+    }
+
+    var calendar: Calendar { ReferenceSource(volumes: []).calendar }
+    var now: Date { ReferenceSource(volumes: []).now }
+
     let ports: [PortApplication] = []
     /// An empty one, nowhere: the references' Trash holds nothing.
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
-    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
     func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
                        then: @escaping @MainActor (Int) -> Void) {}
     var trashSeen: Trash.Seen { trash.unlooked }
     func lookAtTrash(then: @escaping @MainActor () -> Void) {}
-    func device(of path: FilePath, following: Bool) -> UInt64? { nil }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}
-    func item(at path: FilePath) -> FileItem? { nil }
-    func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }
+    var source: any ContentSource { ReferenceSource(volumes: volumes) }
     func open(_ item: FileItem) {}
 }
 

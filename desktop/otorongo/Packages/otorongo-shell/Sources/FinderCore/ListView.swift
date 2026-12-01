@@ -18,7 +18,9 @@ package final class ListNode {
 @MainActor
 package protocol ListViewDelegate: AnyObject {
     /// What a folder holds, in the window's order.
-    func listEntries(in item: FileItem) -> [Entry]
+    /// What is in an open folder; nil while that is being read, when
+    /// `childrenArrived` tells.
+    func listEntries(in item: FileItem) -> [Entry]?
     func listOpen(_ entries: [Entry])
     func listSort(_ order: SortOrder)
     /// A folder opened or closed.
@@ -141,7 +143,8 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
             guard let node = old.first(where: { $0.entry.isSame(as: entry) }) else { return ListNode(entry) }
             node.entry = entry
             if let children = node.children, let item = entry.item, item.kind.isBrowsable {
-                node.children = merge(children, owner?.listEntries(in: item) ?? [])
+                // Still being read: what was there stays.
+                node.children = owner?.listEntries(in: item).map { merge(children, $0) } ?? children
             } else {
                 node.children = nil
             }
@@ -155,9 +158,38 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
 
     private func children(_ node: ListNode) -> [ListNode] {
         if let made = node.children { return made }
-        let made = node.entry.item.map { owner?.listEntries(in: $0) ?? [] }?.map(ListNode.init) ?? []
+        guard let item = node.entry.item, let entries = owner?.listEntries(in: item) else { return [] }
+        let made = entries.map(ListNode.init)
         node.children = made
         return made
+    }
+
+    /// The folders open in the list, with those open inside them.
+    package var expandedPaths: [FilePath] {
+        var paths: [FilePath] = []
+        func walk(_ nodes: [ListNode]) {
+            for node in nodes where outline.isItemExpanded(node) {
+                if let path = node.entry.item?.path { paths.append(path) }
+                walk(node.children ?? [])
+            }
+        }
+        walk(roots)
+        return paths
+    }
+
+    /// An open folder's contents were read.
+    package func childrenArrived(_ path: FilePath, _ entries: [Entry]) {
+        func find(_ nodes: [ListNode]) -> ListNode? {
+            for node in nodes {
+                if node.entry.item?.path == path { return node }
+                if let found = find(node.children ?? []) { return found }
+            }
+            return nil
+        }
+        guard let node = find(roots) else { return }
+        node.children = merge(node.children ?? [], entries)
+        outline.reloadItem(node, reloadChildren: true)
+        owner?.listRowsChanged()
     }
 
     package func outlineViewItemDidExpand(_ notification: Notification) { owner?.listRowsChanged() }

@@ -19,6 +19,8 @@ package protocol BrowserWindowOwner: AnyObject {
     func browserWindowClosed(_ window: BrowserWindow)
     /// It shows another place.
     func browserWindowMoved(_ window: BrowserWindow)
+    /// What it shows was read, the folder's time as it was before.
+    func browserWindowLoaded(_ window: BrowserWindow, _ loaded: Loaded)
     /// Its things were pressed or selected.
     func browserWindowPressed(_ window: BrowserWindow)
     func browserWindowDrop(_ window: BrowserWindow, _ files: [FilePath], onto folder: FilePath,
@@ -41,6 +43,19 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     /// Show dot files and the whole of the disk's top.
     package var showsAllFiles = false { didSet { if showsAllFiles != oldValue { reload() } } }
     package private(set) var content = Content()
+    /// The room left where it is shown, as read.
+    private var free: Int64?
+    /// What is in the folders open in the list, as last read.
+    private var childCache: [FilePath: [Entry]] = [:]
+    /// The volume of the folder shown, as read.
+    package private(set) var folderDevice: UInt64?
+    /// Reads asked for, in order. One that lands for another place, or after
+    /// a later one has, is dropped: nothing stale is shown, or selectable.
+    private var asked = 0, landed = 0
+    /// What is waiting for what is shown to be read.
+    private var afterLoad: [() -> Void] = []
+    /// What is shown has been read, for this place.
+    package var isLoaded: Bool { asked == landed }
 
     package let status: StatusBar
     private let scroll: NSScrollView
@@ -138,6 +153,14 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         search.stringValue = ""
         iconView.select([])
         listView.outline.deselectAll(nil)
+        // Nothing of the last place stays, to be chosen under this one's name,
+        // while this one is read.
+        content = Content()
+        free = nil
+        childCache = [:]
+        folderDevice = nil
+        afterLoad = []
+        showEntries()
         reload()
         scroll.contentView.scroll(to: .zero)
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -146,13 +169,41 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
 
     // MARK: Showing
 
-    private func shownContent(_ place: Place) -> Content {
-        Content.of(place, in: system, order: order, all: showsAllFiles)
+    /// Run `work` when what is shown has been read: at once if it has been.
+    package func whenShown(_ work: @escaping () -> Void) {
+        if isLoaded { work() } else { afterLoad.append(work) }
     }
 
-    /// Read the place again and show it.
+    /// Read the place again and show it: when it has been read, which is
+    /// off the main thread, as a disk may hang.
     package func reload() {
-        content = shownContent(place)
+        let showing = place
+        asked += 1
+        let mine = asked
+        let request = LoadRequest(place: showing, order: order, all: showsAllFiles,
+                                  expanded: viewMode == .list ? listView.expandedPaths : [])
+        system.load(request, key: ObjectIdentifier(self)) { [weak self] loaded in
+            guard let self, self.place == showing, mine > self.landed else { return }
+            self.landed = mine
+            self.show(loaded)
+        }
+        showChrome()
+    }
+
+    /// What was read is shown.
+    private func show(_ loaded: Loaded) {
+        content = loaded.content
+        free = loaded.free
+        childCache = loaded.children
+        folderDevice = loaded.folderDevice
+        showEntries()
+        owner?.browserWindowLoaded(self, loaded)
+        let waiting = afterLoad
+        afterLoad = []
+        for work in waiting { work() }
+    }
+
+    private func showChrome() {
         window.title = system.places.title(place)
         titleIcon()
         // The two labels grey together, only while neither button can be
@@ -163,7 +214,6 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         }
         back.isEnabled = history.canGoBack
         forward.isEnabled = history.canGoForward
-        showEntries()
         if place == .folder(system.places.applications) {
             system.refreshPorts { [weak self] in
                 guard let self, self.place == .folder(self.system.places.applications) else { return }
@@ -208,11 +258,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
             return
         }
         let count = viewMode == .list ? listView.outline.numberOfRows : shownEntries.count
-        var free: Int64?
-        if filter.isEmpty, case .folder(let path) = place, path != system.places.trash {
-            free = system.freeSpace(at: path)
-        }
-        status.text = Words.status(count: count, free: free, isCut: content.isCut)
+        status.text = Words.status(count: count, free: filter.isEmpty ? free : nil, isCut: content.isCut)
     }
 
     package func listRowsChanged() {
@@ -279,8 +325,8 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
                 iconView.entries[$0].item.map { wanted.contains($0.path) } == true
             })
             iconView.select(indexes)
-            if let first = indexes.first {
-                iconView.scrollToVisible(iconView.grid.cell(first, width: iconView.bounds.width))
+            if let first = indexes.first, first < iconView.cells.count {
+                iconView.scrollToVisible(iconView.cells[first])
             }
         case .list:
             let outline = listView.outline
@@ -375,8 +421,27 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func listRename(_ file: FilePath) { rename(file) }
     package func listPressed() { owner?.browserWindowPressed(self) }
 
-    package func listEntries(in item: FileItem) -> [Entry] {
-        item.kind.isBrowsable ? shownContent(.folder(item.path)).entries : []
+    /// What is in an open folder: nil while it is being read.
+    package func listEntries(in item: FileItem) -> [Entry]? {
+        guard item.kind.isBrowsable else { return [] }
+        if let known = childCache[item.path] { return known }
+        let showing = place, path = item.path
+        let request = LoadRequest(place: .folder(path), order: order, all: showsAllFiles)
+        // Answered at once, where nothing waits for a disk: then it is the
+        // answer here, not a later arrival.
+        let asking = Box(true)
+        system.load(request, key: ObjectIdentifier(self)) { [weak self] loaded in
+            guard let self, self.place == showing else { return }
+            self.childCache[path] = loaded.content.entries
+            if !asking.value { self.listView.childrenArrived(path, loaded.content.entries) }
+        }
+        asking.value = false
+        return childCache[path]
+    }
+
+    private final class Box {
+        var value: Bool
+        init(_ value: Bool) { self.value = value }
     }
     package func listOpen(_ entries: [Entry]) { openAll(entries) }
     package func listSort(_ order: SortOrder) {

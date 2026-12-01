@@ -37,8 +37,20 @@ package struct PortApplication: Equatable, Sendable {
 @MainActor
 package protocol FinderSystem: AnyObject {
     var trash: Trash { get }
-    /// Where those of `files`, all in `folder`, had their icons put.
-    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
+    /// What may be read from any thread: the main thread reads nothing of a
+    /// disk itself, so that one that hangs stops no more than the window
+    /// showing it.
+    var source: any ContentSource { get }
+    /// Read what a window shows, off this thread; `then` hears it, here. A
+    /// second request for the same `key` and place while one is under way
+    /// waits for it: a disk that hangs keeps one thread, not many.
+    func load(_ request: LoadRequest, key: AnyHashable, then: @escaping @MainActor (Loaded) -> Void)
+    /// When a folder was last changed; nil where it can't be told.
+    func time(of folder: FilePath, then: @escaping @MainActor (Int64?) -> Void)
+    /// What is at `path`.
+    func status(of path: FilePath, then: @escaping @MainActor (FileItem?) -> Void)
+    /// The volume `path` is on; `following` a link to where it leads.
+    func lookUpDevice(of path: FilePath, following: Bool, then: @escaping @MainActor (UInt64?) -> Void)
     /// Remember where icons were put, off this thread; `then` hears how many
     /// could be kept nowhere.
     func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
@@ -48,8 +60,6 @@ package protocol FinderSystem: AnyObject {
     var trashSeen: Trash.Seen { get }
     /// Look again, off this thread; `then` hears, if it has changed.
     func lookAtTrash(then: @escaping @MainActor () -> Void)
-    /// The volume `path` is on; `following` a link to where it leads.
-    func device(of path: FilePath, following: Bool) -> UInt64?
     /// Do something to files, off this thread; `then` hears what came of it,
     /// on it.
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void)
@@ -59,13 +69,42 @@ package protocol FinderSystem: AnyObject {
     func refreshPorts(then: @escaping @MainActor () -> Void)
     var places: Places { get }
     var volumes: [Volume] { get }
-    func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing
-    func item(at path: FilePath) -> FileItem?
-    func freeSpace(at path: FilePath) -> Int64?
     var now: Date { get }
     var calendar: Calendar { get }
     /// Open what isn't a folder to look into: an application, a document.
     func open(_ item: FileItem)
+}
+
+/// What the real system reads of disks; a test may speak for it.
+package struct Reads: Sendable {
+    package var listing: @Sendable (FilePath) throws(FolderListing.Failure) -> FolderListing
+    package var item: @Sendable (FilePath) -> FileItem?
+
+    package static let system = Reads(
+        listing: { (path) throws(FolderListing.Failure) in try FolderListing.read(path) },
+        item: { FileItem.at($0) })
+}
+
+/// What the session's system reads, copied: for another thread.
+private struct LocalSource: ContentSource {
+    let places: Places
+    let volumes: [Volume]
+    let ports: [PortApplication]
+    let trashContents: [FilePath]
+    let metadata: Metadata
+    let reads: Reads
+
+    func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing { try reads.listing(path) }
+    func item(at path: FilePath) -> FileItem? { reads.item(path) }
+    func freeSpace(at path: FilePath) -> Int64? { FolderListing.freeSpace(at: path) }
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] {
+        metadata.places(of: files, in: folder, on: surface)
+    }
+    func device(of path: FilePath, following: Bool) -> UInt64? {
+        var s = stat()
+        let found = path.withCString { following ? stat($0, &s) : lstat($0, &s) } == 0
+        return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
+    }
 }
 
 /// The session's own.
@@ -74,10 +113,73 @@ package final class LocalSystem: FinderSystem {
     package let places: Places
     package let trash: Trash
     private let metadata = Metadata()
+    /// What is read of disks: the system's, but for a test that watches it.
+    package var reads = Reads.system
 
-    package func iconPlaces(of files: [FilePath], in folder: FilePath,
-                            on surface: IconSurface) -> [FilePath: IconPlace] {
-        metadata.places(of: files, in: folder, on: surface)
+    package var source: any ContentSource {
+        LocalSource(places: places, volumes: volumes, ports: ports, trashContents: trashSeen.contents,
+                    metadata: metadata, reads: reads)
+    }
+
+    // MARK: Reading, off the thread
+
+    /// A load for a window and a place, and the one asked for since it began.
+    private struct Loading {
+        var next: (request: LoadRequest, then: @MainActor (Loaded) -> Void)?
+    }
+    private struct LoadKey: Hashable {
+        var key: AnyHashable
+        var place: Place
+        var isDesktop: Bool
+    }
+    private var loads: [LoadKey: Loading] = [:]
+
+    package func load(_ request: LoadRequest, key: AnyHashable, then: @escaping @MainActor (Loaded) -> Void) {
+        if worksAtOnce { return then(Loaded.read(request, from: source)) }
+        let at = LoadKey(key: key, place: request.place, isDesktop: request.isDesktop)
+        if loads[at] != nil {
+            // Waits for the one under way; the latest asked for is the one.
+            loads[at]?.next = (request, then)
+            return
+        }
+        loads[at] = Loading()
+        start(request, at, then)
+    }
+
+    private func start(_ request: LoadRequest, _ at: LoadKey, _ then: @escaping @MainActor (Loaded) -> Void) {
+        let source = source
+        OffThread.run({ Loaded.read(request, from: source) }) { [weak self] loaded in
+            guard let self else { return }
+            let next = self.loads[at]?.next
+            self.loads[at] = next == nil ? nil : Loading()
+            then(loaded)
+            if let next { self.start(next.request, at, next.then) }
+        }
+    }
+
+    /// Folders being asked their time: one question each.
+    private var asking: Set<FilePath> = []
+
+    package func time(of folder: FilePath, then: @escaping @MainActor (Int64?) -> Void) {
+        if worksAtOnce { return then(reads.item(folder)?.modified) }
+        guard asking.insert(folder).inserted else { return }
+        let reads = reads
+        OffThread.run({ reads.item(folder)?.modified }) { [weak self] time in
+            self?.asking.remove(folder)
+            then(time)
+        }
+    }
+
+    package func status(of path: FilePath, then: @escaping @MainActor (FileItem?) -> Void) {
+        if worksAtOnce { return then(reads.item(path)) }
+        let reads = reads
+        OffThread.run({ reads.item(path) }, then: then)
+    }
+
+    package func lookUpDevice(of path: FilePath, following: Bool, then: @escaping @MainActor (UInt64?) -> Void) {
+        let source = source
+        if worksAtOnce { return then(source.device(of: path, following: following)) }
+        OffThread.run({ source.device(of: path, following: following) }, then: then)
     }
 
     package func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
@@ -105,8 +207,7 @@ package final class LocalSystem: FinderSystem {
             return
         }
         looking = true
-        nonisolated(unsafe) let loop = RunLoop.current
-        nonisolated(unsafe) let heard: @MainActor (Trash.Seen) -> Void = { [weak self] found in
+        OffThread.run({ trash.look() }) { [weak self] found in
             guard let self else { return }
             self.looking = false
             let changed = found != self.seen
@@ -116,13 +217,6 @@ package final class LocalSystem: FinderSystem {
                 self.lookAtTrash(then: then)
             }
             if changed { then() }
-        }
-        // Not under the operations' lock: neither waits for the other.
-        Thread.detachNewThread {
-            let found = trash.look()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { heard(found) }
-            }, forMode: .common)
         }
     }
     /// File work on this thread, at once (tests).
@@ -139,12 +233,6 @@ package final class LocalSystem: FinderSystem {
     package init(places: Places, trash: Trash) {
         self.places = places
         self.trash = trash
-    }
-
-    package func device(of path: FilePath, following: Bool) -> UInt64? {
-        var s = stat()
-        let found = path.withCString { following ? stat($0, &s) : lstat($0, &s) } == 0
-        return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
     }
 
     /// One operation at a time, in the order asked: two at once could trip
@@ -193,11 +281,6 @@ package final class LocalSystem: FinderSystem {
         [Volume(name: places.diskName, icon: "icon.disk", path: places.root)]
     }
 
-    package func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing {
-        try FolderListing.read(path)
-    }
-    package func item(at path: FilePath) -> FileItem? { FileItem.at(path) }
-    package func freeSpace(at path: FilePath) -> Int64? { FolderListing.freeSpace(at: path) }
     package var now: Date { Date() }
     package var calendar: Calendar { Calendar.current }
     package func open(_ item: FileItem) { opener(item) }

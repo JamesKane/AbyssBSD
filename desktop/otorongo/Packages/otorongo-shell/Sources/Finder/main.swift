@@ -217,9 +217,11 @@ func takePrivilegedConnection() -> Int32? {
         let view = DesktopView(frame: NSRect(origin: .zero, size: size))
         view.autoresizingMask = [.width, .height]
         window.contentView = view
-        finder.show(desktop: view)
         window.orderFront(nil)
-        trace("desktop \(view.entries.map(\.name).joined(separator: " | "))")
+        // Read off this thread: told when it has been.
+        finder.show(desktop: view) {
+            trace("desktop \(view.entries.map(\.name).joined(separator: " | "))")
+        }
     }
     finder.startWatching()
 

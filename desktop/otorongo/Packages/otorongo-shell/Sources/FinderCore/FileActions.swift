@@ -84,12 +84,17 @@ extension FinderApp {
         let window = front
         act({ FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) { [weak self] result in
             guard let self, let made = result.made.first else { return }
+            // When it has been read again, which may be after a disk's wait.
             if onDesktop {
-                self.desktop?.select(files: [made])
-                self.desktop?.rename(made)
+                self.whenDesktopShown {
+                    self.desktop?.select(files: [made])
+                    self.desktop?.rename(made)
+                }
             } else {
-                window?.select(files: [made])
-                window?.rename(made)
+                window?.whenShown {
+                    window?.select(files: [made])
+                    window?.rename(made)
+                }
             }
         }
     }
@@ -114,13 +119,17 @@ extension FinderApp {
     package func rename(_ file: FilePath, to name: String) {
         guard name != String(decoding: file.name, as: UTF8.self), !name.isEmpty else { return }
         // An application is shown without its ".app", and keeps it.
-        let full = system.item(at: file)?.kind == .application && !name.hasSuffix(".app") ? name + ".app" : name
+        let full = knownItem(at: file)?.kind == .application && !name.hasSuffix(".app") ? name + ".app" : name
         guard Array(full.utf8) != file.name else { return }
         let onDesktop = desktopIsTarget
         let window = front
         act({ FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) { result in
             guard let renamed = result.made.first else { return }
-            if onDesktop { self.desktop?.select(files: [renamed]) } else { window?.select(files: [renamed]) }
+            if onDesktop {
+                self.whenDesktopShown { self.desktop?.select(files: [renamed]) }
+            } else {
+                window?.whenShown { window?.select(files: [renamed]) }
+            }
         }
     }
 
@@ -156,9 +165,60 @@ extension FinderApp {
         // Into a folder that is in the Trash is not how things are thrown
         // away.
         if inTrash(folder) { return nil }
-        // On one volume a drag moves; between two it copies.
-        guard let there = system.device(of: folder, following: true) else { return nil }
-        return files.allSatisfy { system.device(of: $0, following: false) == there } ? .move : .copy
+        // On one volume a drag moves; between two it copies. The volumes are
+        // known from what was read; what wasn't is asked for, and the drag is
+        // refused until it is answered: never guessed.
+        var there = knownDevice(of: folder, following: true)
+        var own = files.map { ($0, knownDevice(of: $0, following: false)) }
+        if there == nil || own.contains(where: { $0.1 == nil }) {
+            learnDevices(of: (there == nil ? [(folder, true)] : []) + own.filter { $0.1 == nil }.map { ($0.0, false) })
+            // Answered on the spot where nothing waits for a disk.
+            there = knownDevice(of: folder, following: true)
+            own = files.map { ($0, knownDevice(of: $0, following: false)) }
+        }
+        guard let there, own.allSatisfy({ $0.1 != nil }) else { return nil }
+        return own.allSatisfy { $0.1 == there } ? .move : .copy
+    }
+
+    // MARK: What is known without asking a disk
+
+    /// What is at `path`, if a window or the desktop shows it.
+    package func knownItem(at path: FilePath) -> FileItem? {
+        for browser in browsers {
+            if let item = browser.content.entries.lazy.compactMap(\.item).first(where: { $0.path == path }) {
+                return item
+            }
+        }
+        return desktop?.entries.lazy.compactMap(\.item).first { $0.path == path }
+    }
+
+    /// The volume of `path`, from what was read of it, or of a folder that
+    /// shows it.
+    private func knownDevice(of path: FilePath, following: Bool) -> UInt64? {
+        if let item = knownItem(at: path) { return following ? item.followedDevice : item.device }
+        if following {
+            if path == system.places.desktop, let device = desktopDevice { return device }
+            for browser in browsers where browser.place == .folder(path) {
+                if let device = browser.folderDevice { return device }
+            }
+        }
+        return devices[Device(path: path, following: following)] ?? nil
+    }
+
+    package struct Device: Hashable {
+        var path: FilePath
+        var following: Bool
+    }
+
+    private func learnDevices(of wanted: [(FilePath, Bool)]) {
+        for (path, following) in wanted {
+            let key = Device(path: path, following: following)
+            guard devices[key] == nil, askingDevices.insert(key).inserted else { continue }
+            system.lookUpDevice(of: path, following: following) { [weak self] device in
+                self?.askingDevices.remove(key)
+                self?.devices[key] = .some(device)
+            }
+        }
     }
 
     @discardableResult

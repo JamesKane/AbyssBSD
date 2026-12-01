@@ -41,32 +41,35 @@ package struct Entry: Equatable, Sendable {
     }
 }
 
-@MainActor
-package struct Content {
+package struct Content: Sendable {
     package var entries: [Entry] = []
     /// More was there than is listed.
     package var isCut = false
     /// Why nothing is shown, when the folder couldn't be read.
     package var failure: String?
 
-    /// What `system` has at `place`.
-    package static func of(_ place: Place, in system: any FinderSystem, order: SortOrder, all: Bool) -> Content {
-        let places = system.places
+    package init(entries: [Entry] = [], isCut: Bool = false, failure: String? = nil) {
+        self.entries = entries; self.isCut = isCut; self.failure = failure
+    }
+
+    /// What `source` has at `place`. For any thread: it reads disks.
+    package static func of(_ place: Place, from source: any ContentSource, order: SortOrder, all: Bool) -> Content {
+        let places = source.places
         guard case .folder(let path) = place else {
-            let entries = system.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
+            let entries = source.volumes.map { Entry(name: $0.name, icon: $0.icon, target: .volume($0)) }
             return Content(entries: entries)
         }
         if path == places.trash {
             // Every trash's things together: the person's, and each volume's.
-            let items = order.sorted(system.trashSeen.contents.compactMap { system.item(at: $0) })
+            let items = order.sorted(source.trashContents.compactMap { source.item(at: $0) })
             return Content(entries: items.map { Entry(name: $0.displayName, icon: icon($0), target: .file($0)) })
         }
         do {
-            let listing = try system.listing(path)
+            let listing = try source.listing(path)
             var there = places.shown(listing.items, of: path, all: all)
-            if path == places.applications { there += ports(beside: there, in: system) }
+            if path == places.applications { there += ports(beside: there, from: source) }
             let items = order.sorted(there)
-            let put = system.iconPlaces(of: items.map(\.path), in: path, on: .window)
+            let put = source.iconPlaces(of: items.map(\.path), in: path, on: .window)
             let entries = items.map {
                 Entry(name: places.name(of: $0), icon: icon($0), target: .file($0), place: put[$0.path])
             }
@@ -78,10 +81,10 @@ package struct Content {
 
     /// The ports as applications among `items`: those no bundle there is
     /// already called after.
-    private static func ports(beside items: [FileItem], in system: any FinderSystem) -> [FileItem] {
+    private static func ports(beside items: [FileItem], from source: any ContentSource) -> [FileItem] {
         let taken = Set(items.map { $0.displayName.lowercased() })
-        return system.ports.filter { !taken.contains($0.name.lowercased()) }.map {
-            FileItem(path: $0.path, kind: .application, modified: system.item(at: $0.path)?.modified ?? 0,
+        return source.ports.filter { !taken.contains($0.name.lowercased()) }.map {
+            FileItem(path: $0.path, kind: .application, modified: source.item(at: $0.path)?.modified ?? 0,
                      title: $0.name)
         }
     }

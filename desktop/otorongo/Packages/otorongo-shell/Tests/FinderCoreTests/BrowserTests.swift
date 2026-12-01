@@ -24,12 +24,10 @@ import Testing
     var changed: [String: Int64] = [:]
     var opened: [String] = []
     let trash = Trash(home: FilePath("/nonexistent/Trash")!, user: FilePath("/nonexistent")!, uid: 0)
-    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
     func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
                        then: @escaping @MainActor (Int) -> Void) {}
     var trashSeen: Trash.Seen { trash.unlooked }
     func lookAtTrash(then: @escaping @MainActor () -> Void) {}
-    func device(of path: FilePath, following: Bool) -> UInt64? { 1 }
     func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {
         then(work())
     }
@@ -42,6 +40,36 @@ import Testing
         newPorts = nil
         then()
     }
+
+    /// What threads may read: a copy of what the test has set.
+    var source: any ContentSource {
+        FakeSource(places: places, volumes: volumes, ports: ports, folders: folders, unreadable: unreadable,
+                   changed: changed)
+    }
+
+    /// With loads held back: each lands when the test says, in any order.
+    var holdsLoads = false
+    private(set) var held: [(request: LoadRequest, land: @MainActor () -> Void)] = []
+
+    func load(_ request: LoadRequest, key: AnyHashable, then: @escaping @MainActor (Loaded) -> Void) {
+        let loaded = Loaded.read(request, from: source)
+        if holdsLoads { held.append((request, { then(loaded) })) } else { then(loaded) }
+    }
+
+    var now: Date { Date(timeIntervalSince1970: 0) }
+    var calendar = Calendar(identifier: .gregorian)
+    func open(_ item: FileItem) { opened.append(item.displayName) }
+}
+
+/// A `FakeSystem`'s folders, as a thread may read them.
+struct FakeSource: ContentSource {
+    let places: Places
+    let volumes: [Volume]
+    let ports: [PortApplication]
+    let folders: [String: [String]]
+    let unreadable: Set<String>
+    let changed: [String: Int64]
+    var trashContents: [FilePath] { [] }
 
     func listing(_ path: FilePath) throws(FolderListing.Failure) -> FolderListing {
         if unreadable.contains(path.description) { throw .system(13) }
@@ -60,9 +88,8 @@ import Testing
             ? nil : FileItem(path: path, kind: .folder, modified: changed[path.description] ?? 0)
     }
     func freeSpace(at path: FilePath) -> Int64? { 2 * 1_073_741_824 }
-    var now: Date { Date(timeIntervalSince1970: 0) }
-    var calendar = Calendar(identifier: .gregorian)
-    func open(_ item: FileItem) { opened.append(item.displayName) }
+    func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace] { [:] }
+    func device(of path: FilePath, following: Bool) -> UInt64? { 1 }
 }
 
 @MainActor private var held: [AnyObject] = []
