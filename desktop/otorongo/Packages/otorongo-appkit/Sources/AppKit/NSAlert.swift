@@ -71,7 +71,9 @@ public final class NSAlert: NSObject {
     }
 
     @IBAction func answer(_ sender: Any?) {
-        guard let button = sender as? NSButton else { return }
+        // Only the alert whose loop it is has a loop to end.
+        guard let button = sender as? NSButton, let panel = _panel, NSApplication.shared.modalWindow === panel
+        else { return }
         NSApplication.shared.stopModal(withCode: NSApplication.ModalResponse(rawValue: button.tag))
     }
 

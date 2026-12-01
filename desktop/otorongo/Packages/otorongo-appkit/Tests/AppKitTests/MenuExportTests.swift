@@ -81,7 +81,10 @@ private func verb(_ title: String, _ export: MenuExport) -> String? {
 @MainActor
 private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
     guard let command = export.currentModel().command(verb) else { return .refused("no verb \(verb)") }
-    return export.menuPerform(command, arguments: [:])
+    let result = export.menuPerform(command, arguments: [:])
+    // The action is done on the next turn of the loop.
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.001))
+    return result
 }
 
 @MainActor @Suite(.serialized) struct MenuExportVerbTests {
@@ -308,4 +311,47 @@ private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
             #expect(list.chosen == ["Beta"])
         }
     }
+}
+
+@MainActor @Suite(.serialized) struct MenuExportModalTests {
+    /// An action that runs a dialog is not run inside the service's block of
+    /// the main queue: the request is answered, then it runs.
+    @Test func anAlertFromTheBarRunsOnALoopTurnAndTheBarWaitsWhileItRuns() throws {
+        let alert = NSAlert()
+        alert.messageText = "Sure?"
+        let list = WindowList()
+        let menu = windowMenu(list, ["Ask"])
+        let item = menu.items[0].submenu!.items[0]
+        var response: NSApplication.ModalResponse?
+        let asker = Asker {
+            _onNextLoopTurn {
+                #expect(NSApp.modalWindow === alert.window)
+                // While it runs, the bar's commands are off and refused.
+                let model = NSApp._menuExport!.currentModel()
+                if let command = model.commands.first {
+                    #expect(NSApp._menuExport!.menuValidate(command) != .enabled)
+                    if case .ok = NSApp._menuExport!.menuPerform(command, arguments: [:]) { Issue.record("ran behind a dialog") }
+                }
+                alert.buttons[0].performClick(nil)
+            }
+            response = alert.runModal()
+        }
+        item.target = asker
+        item.action = Selector("ask:")
+        try exporting(menu) { export, _ in
+            let command = try #require(export.currentModel().commands.first { $0.title == "Ask" })
+            let result = export.menuPerform(command, arguments: [:])
+            guard case .ok = result else { Issue.record("\(result)"); return }
+            #expect(response == nil, "answered before the dialog ran")
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.005))
+            #expect(response == .alertFirstButtonReturn)
+        }
+    }
+}
+
+@Responder
+private final class Asker: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @IBAction func ask(_ sender: Any?) { body() }
 }

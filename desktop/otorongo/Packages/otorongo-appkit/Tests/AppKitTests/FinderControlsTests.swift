@@ -186,6 +186,46 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         #expect(receiver.sent.count == total, "nothing is sent after the release")
     }
 
+    @Test func theRepeatStopsWithWhatItServes() {
+        let receiver = Receiver()
+        let c = control(.momentary, receiver)
+        c.isContinuous = true
+        let w = shown(c)
+        let at = c.convert(NSPoint(x: 30, y: 10), to: nil)
+        func press() { c.mouseDown(with: mouse(.leftMouseDown, at, in: w)) }
+        func release() { c.mouseUp(with: mouse(.leftMouseUp, at, in: w)) }
+        // The window ordered out, the control hidden, or disabled.
+        press(); w.orderOut(nil); c._repeat()
+        #expect(!c._isRepeating)
+        release(); w.makeKeyAndOrderFront(nil)
+        press(); c.isHidden = true; c._repeat()
+        #expect(!c._isRepeating)
+        release(); c.isHidden = false
+        press(); c.isEnabled = false; c._repeat()
+        #expect(!c._isRepeating)
+        release(); c.isEnabled = true
+        // The control gone, its timer goes with it.
+        c._repeatDelay = 0.001
+        c._repeatInterval = 0.002
+        var timer: Timer?
+        var gone: NSSegmentedControl? = NSSegmentedControl(labels: ["a"], trackingMode: .momentary, target: receiver,
+                                                          action: Selector("chose:"))
+        gone?.setWidth(40, forSegment: 0)
+        gone?.isContinuous = true
+        gone?._repeatDelay = 0.001
+        gone?._repeatInterval = 0.002
+        let w2 = window()
+        w2.contentView?.addSubview(gone!)
+        w2.makeKeyAndOrderFront(nil)
+        gone?.mouseDown(with: mouse(.leftMouseDown, gone!.convert(NSPoint(x: 10, y: 10), to: nil), in: w2))
+        timer = gone?._repeatTimer
+        #expect(timer?.isValid == true)
+        gone?.removeFromSuperview()
+        gone = nil
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        #expect(timer?.isValid == false)
+    }
+
     @Test func aContinuousSelectingOneAndANonContinuousMomentaryOneDoNotRepeat() {
         let receiver = Receiver()
         let one = control(.selectOne, receiver)

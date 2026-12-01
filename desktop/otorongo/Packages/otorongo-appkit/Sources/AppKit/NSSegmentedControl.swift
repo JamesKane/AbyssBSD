@@ -246,7 +246,8 @@ open class NSSegmentedControl: NSControl {
         if isMomentary {
             latest = i
             sendAction(action, to: target)
-            if isContinuous { startRepeating() }
+            // The action may have run a modal loop, which the release ended.
+            if isContinuous, tracking != nil { startRepeating() }
         }
     }
 
@@ -255,8 +256,10 @@ open class NSSegmentedControl: NSControl {
         // `Timer(fire:interval:repeats:)`: on these toolchains the shorter
         // spelling fires at once.
         let timer = Timer(fire: Date(timeIntervalSinceNow: _repeatDelay), interval: _repeatInterval,
-                          repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?._repeat() }
+                          repeats: true) { [weak self] t in
+            // Whatever it served has gone: so does it.
+            guard let self else { return t.invalidate() }
+            MainActor.assumeIsolated { self._repeat() }
         }
         RunLoop.current.add(timer, forMode: .common)
         repeating = timer
@@ -269,11 +272,14 @@ open class NSSegmentedControl: NSControl {
 
     /// Whether a held segment is repeating (for tests).
     var _isRepeating: Bool { repeating != nil }
+    var _repeatTimer: Timer? { repeating }
 
     /// One repeat of a held momentary segment: it sends while the pointer is
-    /// on it, and a control that left its window stops.
+    /// on it, and a control that left its window, was hidden or disabled, or
+    /// lost the pointer to a modal loop stops.
     func _repeat() {
-        guard tracking != nil, window != nil else { return stopRepeating() }
+        guard tracking != nil, let window, window.isVisible, isEnabled, !isHiddenOrHasHiddenAncestor,
+              NSApplication.shared.modalWindow.map({ $0 === window }) ?? true else { return stopRepeating() }
         if pressed != nil { sendAction(action, to: target) }
     }
 
