@@ -1,8 +1,4 @@
 import CoreFoundation
-@_spi(Otorongo) internal import OtoIPC
-#if canImport(Glibc)
-import Glibc
-#endif
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // NSApplication: the shared application, its run loop, event dispatch and
@@ -12,6 +8,11 @@ import Glibc
 // sockets are DispatchSources on the main queue, which the run loop drains.
 // Events are queued by `postEvent(_:atStart:)` and dispatched in order on
 // the next turn of the loop, as Cocoa does.
+
+@_spi(Otorongo) internal import OtoIPC
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// The app's delegate. Natively the methods have default implementations
 /// instead of being optional (under Objective-C interop they will be
