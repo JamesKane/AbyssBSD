@@ -160,6 +160,10 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         childCache = [:]
         folderDevice = nil
         afterLoad = []
+        // Both views, or the one not showing would show the last place's rows
+        // under this one's name when it is switched to.
+        iconView.show([])
+        listView.show([])
         showEntries()
         reload()
         scroll.contentView.scroll(to: .zero)
@@ -186,6 +190,13 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
             guard let self, self.place == showing, mine > self.landed else { return }
             self.landed = mine
             self.show(loaded)
+            // What waits for the newest read, not for one that another has
+            // overtaken: what it wants may not be in this one.
+            if self.isLoaded {
+                let waiting = self.afterLoad
+                self.afterLoad = []
+                for work in waiting { work() }
+            }
         }
         showChrome()
     }
@@ -198,9 +209,6 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         folderDevice = loaded.folderDevice
         showEntries()
         owner?.browserWindowLoaded(self, loaded)
-        let waiting = afterLoad
-        afterLoad = []
-        for work in waiting { work() }
     }
 
     private func showChrome() {
@@ -287,6 +295,9 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         guard mode != viewMode else { return }
         viewMode = mode
         showMode()
+        // What is held now, which is nothing of another place while that is
+        // read.
+        showEntries()
         reload()
     }
 
@@ -421,21 +432,31 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func listRename(_ file: FilePath) { rename(file) }
     package func listPressed() { owner?.browserWindowPressed(self) }
 
+    /// What is at `path`, if it is in an open folder of the list.
+    package func cachedItem(at path: FilePath) -> FileItem? {
+        for entries in childCache.values {
+            if let item = entries.lazy.compactMap(\.item).first(where: { $0.path == path }) { return item }
+        }
+        return nil
+    }
+
     /// What is in an open folder: nil while it is being read.
     package func listEntries(in item: FileItem) -> [Entry]? {
         guard item.kind.isBrowsable else { return [] }
         if let known = childCache[item.path] { return known }
-        let showing = place, path = item.path
+        let showing = place, path = item.path, asking = order, all = showsAllFiles
         let request = LoadRequest(place: .folder(path), order: order, all: showsAllFiles)
         // Answered at once, where nothing waits for a disk: then it is the
         // answer here, not a later arrival.
-        let asking = Box(true)
+        let inCall = Box(true)
         system.load(request, key: ObjectIdentifier(self)) { [weak self] loaded in
-            guard let self, self.place == showing else { return }
+            // Not for a place left, nor an order or a choice of files since
+            // changed: that read is read again with the next.
+            guard let self, self.place == showing, self.order == asking, self.showsAllFiles == all else { return }
             self.childCache[path] = loaded.content.entries
-            if !asking.value { self.listView.childrenArrived(path, loaded.content.entries) }
+            if !inCall.value { self.listView.childrenArrived(path, loaded.content.entries) }
         }
-        asking.value = false
+        inCall.value = false
         return childCache[path]
     }
 

@@ -153,12 +153,9 @@ package final class Dock {
 
     /// Whether the Trash holds anything, which its tile's picture shows.
     package func lookAtTrash() {
-        // One question at a time: a volume that hangs would leave a thread
-        // for each time it is asked.
-        guard !lookingAtTrash else { return }
-        lookingAtTrash = true
+        // The service asks each trash by itself and tells of each as it is
+        // answered, and starts no look while one is under way.
         services.trashIsEmpty { [weak self] empty in
-            self?.lookingAtTrash = false
             guard let self, self.view.trashIsFull == empty else { return }
             self.view.trashIsFull = !empty
             self.trace?(empty ? "Trash empty" : "Trash full")
@@ -166,7 +163,6 @@ package final class Dock {
     }
 
     private var watchingTrash: Timer?
-    private var lookingAtTrash = false
 
     /// Look at the Trash every little while: others put things in it.
     package func watchTrash(every seconds: TimeInterval = 2) {

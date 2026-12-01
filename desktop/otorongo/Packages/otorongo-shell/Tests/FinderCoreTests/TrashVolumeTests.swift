@@ -84,34 +84,35 @@ private final class Log: @unchecked Sendable {
         #expect(changes >= 2)
     }
 
-    /// Work on a volume that waits keeps back only work on it, and what must
-    /// wait for everything; and it is begun in the order asked.
-    @Test func workOnAVolumeThatHangsKeepsBackOnlyWorkOnIt() throws {
+    /// Work that waits keeps back only work that touches what it does (and
+    /// what must wait for everything), and begins in the order asked.
+    @Test func workThatHangsKeepsBackOnlyWorkThatTouchesWhatItDoes() throws {
         let s = Setup()
-        defer { s.gate.open() }
-        var seen = false
-        s.system.lookAtTrash { seen = true }
-        #expect(spin { s.leaves() == ["mine", "two"] })
         let log = Log()
         let held = Gate()
         func work(_ name: String, wait: Gate? = nil) -> @Sendable () -> FileResult {
             { wait?.wait(); log.add(name); return FileResult(made: [], problem: nil) }
         }
         var told: [String] = []
-        let onA = s.a.appending("x")!, otherOnA = s.a.appending("y")!, onB = s.b.appending("x")!
-        s.system.perform(on: [onA], work("a1", wait: held)) { _ in told.append("a1") }
-        s.system.perform(on: [onB], work("b1")) { _ in told.append("b1") }
-        s.system.perform(on: [otherOnA], work("a2")) { _ in told.append("a2") }
+        let a = s.a.appending("x")!, inA = s.a.appending("x")!.appending("deep")!, b = s.b.appending("x")!
+        let home = s.box.directory("home/h")
+        s.system.perform(on: [a], work("a1", wait: held)) { _ in told.append("a1") }
+        s.system.perform(on: [b], work("b1")) { _ in told.append("b1") }
+        s.system.perform(on: [inA], work("a2")) { _ in told.append("a2") }
+        s.system.perform(on: [home], work("h1")) { _ in told.append("h1") }
         s.system.perform(on: [], work("all")) { _ in told.append("all") }
-        s.system.perform(on: [onB], work("b2")) { _ in told.append("b2") }
-        #expect(spin { told.contains("b1") })
+        s.system.perform(on: [b], work("b2")) { _ in told.append("b2") }
+        #expect(spin { told.contains("b1") && told.contains("h1") })
         _ = spin(until: { false }, seconds: 0.1)
-        #expect(log.all == ["b1"], "\(log.all): b2 is behind the global one, which is behind a2, behind a1")
+        // The hung one holds up what is in it, and the one for everything
+        // behind it, and what is behind that; not the others.
+        #expect(Set(log.all) == ["b1", "h1"], "\(log.all)")
         held.open()
-        #expect(spin { told.count == 5 })
-        #expect(log.all == ["b1", "a1", "a2", "all", "b2"], "\(log.all)")
-        #expect(told == ["b1", "a1", "a2", "all", "b2"] || Set(told).count == 5)
-        _ = seen
+        #expect(spin { told.count == 6 })
+        let order = log.all
+        #expect(order.firstIndex(of: "a1")! < order.firstIndex(of: "a2")!)
+        #expect(order.firstIndex(of: "a2")! < order.firstIndex(of: "all")!)
+        #expect(order.firstIndex(of: "all")! < order.firstIndex(of: "b2")!, "\(order)")
     }
 
     @Test func emptyingTheTrashTakesOneVolumeAtATime() throws {

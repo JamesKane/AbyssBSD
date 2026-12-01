@@ -62,9 +62,10 @@ package protocol FinderSystem: AnyObject {
     func lookAtTrash(then: @escaping @MainActor () -> Void)
     /// Do something to files, off this thread; `then` hears what came of it,
     /// on it. Work is begun in the order asked, and runs beside other work
-    /// except where both touch a volume: `paths` are what it touches, and
-    /// none means it waits for everything and is waited for. A volume that
-    /// hangs holds up only work on it.
+    /// except where both touch the same thing: `paths` are what it touches
+    /// (a folder it adds to counts), and none means it waits for everything
+    /// and is waited for. Work that hangs holds up only work that touches
+    /// what it does.
     func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
                  then: @escaping @MainActor (FileResult) -> Void)
     /// The ports, as last learnt.
@@ -278,54 +279,50 @@ package final class LocalSystem: FinderSystem {
         self.trash = trash
     }
 
-    // MARK: File work, a volume at a time
+    // MARK: File work, a file at a time
 
     /// A piece of work: what it touches (nil for everything), and whom to
     /// tell.
     private struct Work {
         var id: Int
-        var volumes: Set<FilePath>?
+        var touches: [FilePath]?
         var run: @Sendable () -> FileResult
         var then: @MainActor (FileResult) -> Void
     }
     private var waitingWork: [Work] = []
-    private var runningWork: [Int: Set<FilePath>?] = [:]
+    private var runningWork: [Int: [FilePath]?] = [:]
     private var workNumber = 0
 
-    /// The volume `path` is on, by where volumes are mounted: no disk is
-    /// asked.
-    private func volume(of path: FilePath) -> FilePath {
-        mountTops.filter { path.isWithin($0) }.max { $0.bytes.count < $1.bytes.count } ?? .root
-    }
-
-    private static func conflict(_ a: Set<FilePath>?, _ b: Set<FilePath>?) -> Bool {
+    /// Whether two pieces of work touch the same thing: one's path is the
+    /// other's, or in it. By the names given, which a link can alias: two
+    /// ways to one file are two files here.
+    private static func conflict(_ a: [FilePath]?, _ b: [FilePath]?) -> Bool {
         guard let a, let b else { return true }
-        return !a.isDisjoint(with: b)
+        return a.contains { p in b.contains { q in p.isWithin(q) || q.isWithin(p) } }
     }
 
     package func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
                          then: @escaping @MainActor (FileResult) -> Void) {
         if worksAtOnce { return then(work()) }
         workNumber += 1
-        waitingWork.append(Work(id: workNumber, volumes: paths.isEmpty ? nil : Set(paths.map(volume(of:))),
-                                run: work, then: then))
+        waitingWork.append(Work(id: workNumber, touches: paths.isEmpty ? nil : paths, run: work, then: then))
         startWork()
     }
 
     /// Begin what may be begun: in the order asked, and not past what is
-    /// waiting for a volume that is being used, which it too would wait for.
+    /// waiting for what is being worked on, which it too would wait for.
     private func startWork() {
-        var held: [Set<FilePath>?] = []
+        var held: [[FilePath]?] = []
         var i = 0
         while i < waitingWork.count {
             let next = waitingWork[i]
-            if (Array(runningWork.values) + held).contains(where: { Self.conflict($0, next.volumes) }) {
-                held.append(next.volumes)
+            if (Array(runningWork.values) + held).contains(where: { Self.conflict($0, next.touches) }) {
+                held.append(next.touches)
                 i += 1
                 continue
             }
             waitingWork.remove(at: i)
-            runningWork[next.id] = next.volumes
+            runningWork[next.id] = next.touches
             OffThread.run({ next.run() }) { [weak self] result in
                 self?.runningWork[next.id] = nil
                 next.then(result)

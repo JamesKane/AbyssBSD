@@ -52,7 +52,16 @@ import Testing
     var holdsLoads = false
     private(set) var held: [(request: LoadRequest, land: @MainActor () -> Void)] = []
 
+    /// Every place asked to be read.
+    var requested: [Place] = []
+    /// What the next lookups of a volume answer; none left, none.
+    var deviceAnswers: [UInt64?] = []
+    func lookUpDevice(of path: FilePath, following: Bool, then: @escaping @MainActor (UInt64?) -> Void) {
+        then(deviceAnswers.isEmpty ? nil : deviceAnswers.removeFirst())
+    }
+
     func load(_ request: LoadRequest, key: AnyHashable, then: @escaping @MainActor (Loaded) -> Void) {
+        requested.append(request.place)
         let loaded = Loaded.read(request, from: source)
         if holdsLoads { held.append((request, { then(loaded) })) } else { then(loaded) }
     }

@@ -113,8 +113,7 @@ extension FinderApp {
         // What was seen to be there already; the putting looks again.
         let files = files.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        // The home's trash too: what is put there is written in it.
-        act(on: files + [trash.home]) { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
+        act(on: files) { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
     }
 
     /// Give `file` the name typed.
@@ -188,7 +187,8 @@ extension FinderApp {
     /// What is at `path`, if a window or the desktop shows it.
     package func knownItem(at path: FilePath) -> FileItem? {
         for browser in browsers {
-            if let item = browser.content.entries.lazy.compactMap(\.item).first(where: { $0.path == path }) {
+            if let item = browser.content.entries.lazy.compactMap(\.item).first(where: { $0.path == path })
+                ?? browser.cachedItem(at: path) {
                 return item
             }
         }
@@ -205,8 +205,17 @@ extension FinderApp {
                 if let device = browser.folderDevice { return device }
             }
         }
-        return devices[Device(path: path, following: following)] ?? nil
+        // Learnt, and kept only a while: a disk may be mounted on it since.
+        guard let known = devices[Device(path: path, following: following)],
+              Date().timeIntervalSince(known.at) < Self.deviceKept else { return nil }
+        return known.device
     }
+
+    /// How long what was asked of a disk is believed: seconds.
+    static let deviceKept: TimeInterval = 2
+
+    /// Believe none of what was learnt of the volumes.
+    package func forgetDevices() { devices = [:] }
 
     package struct Device: Hashable {
         var path: FilePath
@@ -216,10 +225,11 @@ extension FinderApp {
     private func learnDevices(of wanted: [(FilePath, Bool)]) {
         for (path, following) in wanted {
             let key = Device(path: path, following: following)
-            guard devices[key] == nil, askingDevices.insert(key).inserted else { continue }
+            guard askingDevices.insert(key).inserted else { continue }
             system.lookUpDevice(of: path, following: following) { [weak self] device in
                 self?.askingDevices.remove(key)
-                self?.devices[key] = .some(device)
+                // An answer of none is not kept: it is asked again.
+                if let device { self?.devices[key] = (device, Date()) }
             }
         }
     }
@@ -287,13 +297,43 @@ extension FinderApp {
 
     /// Delete what is in the Trash, each volume's by itself: one that hangs
     /// holds up only its own.
-    package func emptyTrash() {
+    package func emptyTrash() { emptyTrash(items: system.trashSeen.contents) }
+
+    /// Delete these of what is in the Trash, each trash's by itself: nothing
+    /// put there since the question was answered, and one volume that hangs
+    /// holds up only its own. One notice for all that went wrong.
+    package func emptyTrash(items: [FilePath]) {
         let trash = system.trash
-        for folder in system.trashSeen.folders where folder.name == Array("files".utf8) {
-            act(on: [folder]) {
-                FileResult(made: [], problem: trash.empty(filesFolder: folder).first?.description)
+        var byFolder: [FilePath: [FilePath]] = [:]
+        for item in items { if let folder = item.parent { byFolder[folder, default: []].append(item) } }
+        let order = byFolder.keys.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        let told = Told(order.count)
+        for folder in order {
+            let these = byFolder[folder] ?? []
+            system.perform(on: [folder], {
+                FileResult(made: [], problem: trash.empty(filesFolder: folder, only: these).first?.description)
+            }) { [weak self] result in
+                guard let self else { return }
+                self.reloadAll()
+                told.problem = told.problem ?? result.problem
+                told.remaining -= 1
+                if told.remaining == 0 {
+                    if let problem = told.problem {
+                        self.trace("problem \(problem)")
+                        self.tell(problem)
+                    } else {
+                        self.trace("done")
+                    }
+                }
             }
         }
+    }
+
+    /// What is left to hear of, and the first thing that went wrong.
+    private final class Told {
+        var remaining: Int
+        var problem: String?
+        init(_ remaining: Int) { self.remaining = remaining }
     }
 }
 

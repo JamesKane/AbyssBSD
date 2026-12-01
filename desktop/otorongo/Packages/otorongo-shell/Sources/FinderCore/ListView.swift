@@ -142,10 +142,12 @@ package final class FinderListView: NSObject, NSOutlineViewDataSource, NSOutline
         entries.map { entry in
             guard let node = old.first(where: { $0.entry.isSame(as: entry) }) else { return ListNode(entry) }
             node.entry = entry
-            if let children = node.children, let item = entry.item, item.kind.isBrowsable {
+            if let children = node.children, let item = entry.item, item.kind.isBrowsable,
+               outline.isItemExpanded(node) {
                 // Still being read: what was there stays.
                 node.children = owner?.listEntries(in: item).map { merge(children, $0) } ?? children
             } else {
+                // A folder shut is read again when it is opened.
                 node.children = nil
             }
             return node

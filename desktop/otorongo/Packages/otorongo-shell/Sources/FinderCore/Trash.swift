@@ -290,19 +290,25 @@ package struct Trash: Sendable {
     /// is one of this person's (the home's, or its volume's); the others,
     /// and the volumes, are not asked. What couldn't be deleted.
     @discardableResult
-    package func empty(filesFolder folder: FilePath) -> [FileError] {
+    package func empty(filesFolder folder: FilePath, only: [FilePath]? = nil) -> [FileError] {
         guard folder.name == Array("files".utf8), let trash = folder.parent,
               trash == home || (trash.parent.flatMap { volumeTrash(at: $0, making: false) } == trash) else {
             return []
         }
-        return empty(trash: trash)
+        return empty(trash: trash, only: only)
     }
 
-    private func empty(trash: FilePath) -> [FileError] {
+    /// `only` names what to take away, of what is directly in the trash's
+    /// `files`: anything else named is left, and what came since isn't named.
+    private func empty(trash: FilePath, only: [FilePath]? = nil) -> [FileError] {
         var failed: [FileError] = []
         guard let files = trash.appending("files"), Self.isRealFolder(files),
               let info = trash.appending("info"),
-              let names = try? FileOperations.names(in: files) else { return [] }
+              var names = try? FileOperations.names(in: files) else { return [] }
+        if let only {
+            let wanted = Set(only.filter { $0.parent == files }.map(\.name))
+            names = names.filter { wanted.contains($0) }
+        }
         for name in names {
             guard let thing = files.appending(name) else { continue }
             do throws(FileError) {

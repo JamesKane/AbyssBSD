@@ -28,7 +28,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     private var watch: Timer?
     private var seen: [FilePath: Int64] = [:]
     /// Volumes asked after, for what no window shows: nil for none yet.
-    var devices: [Device: UInt64?] = [:]
+    var devices: [Device: (device: UInt64, at: Date)] = [:]
     var askingDevices: Set<Device> = []
     private var cascade = 0
     /// The desktop was pressed in last, not a window: the file commands act
@@ -163,6 +163,8 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
             self.desktopDevice = loaded.folderDevice
             if let time = loaded.folderTime { self.seen[self.system.places.desktop] = time }
             self.desktop?.show(loaded.content.entries)
+            // What waits for the newest read, not one another has overtaken.
+            guard self.desktopAsked == self.desktopLanded else { return }
             let waiting = self.desktopAfterLoad
             self.desktopAfterLoad = []
             for work in waiting { work() }
@@ -245,6 +247,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     }
 
     private func reloadShown() {
+        forgetDevices()
         for browser in browsers { browser.reload() }
         if desktop != nil { reloadDesktop() }
     }

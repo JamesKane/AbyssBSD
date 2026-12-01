@@ -18,6 +18,18 @@
 #include <stdio.h>
 #endif
 
+/* Kinds of file system that hold nothing a person keeps: asking after one
+ * (a trash in it) is a waste, and in an automounter's a mount. */
+static int holds_nothing(const char *type) {
+    static const char *const skipped[] = {
+        "proc", "sysfs", "devtmpfs", "devpts", "devfs", "fdescfs", "procfs", "linprocfs", "linsysfs",
+        "cgroup", "cgroup2", "securityfs", "debugfs", "tracefs", "pstore", "bpf", "configfs", "fusectl",
+        "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "selinuxfs", "efivarfs", "nullfs_none", NULL,
+    };
+    for (int i = 0; skipped[i]; i++) if (strcmp(type, skipped[i]) == 0) return 1;
+    return 0;
+}
+
 static long append(char *buf, size_t len, long used, const char *path) {
     size_t n = strlen(path) + 1;
     if (n > len - (size_t)used) return used;
@@ -38,7 +50,9 @@ long oto_mount_points(char *buf, size_t len) {
     struct statfs *mounts = malloc(room * sizeof(*mounts));
     if (!mounts) return -1;
     count = getfsstat(mounts, (long)(room * sizeof(*mounts)), MNT_NOWAIT);
-    for (int i = 0; i < count; i++) used = append(buf, len, used, mounts[i].f_mntonname);
+    for (int i = 0; i < count; i++) {
+        if (!holds_nothing(mounts[i].f_fstypename)) used = append(buf, len, used, mounts[i].f_mntonname);
+    }
     free(mounts);
     if (count <= 0) return -1;
 #else
@@ -46,7 +60,9 @@ long oto_mount_points(char *buf, size_t len) {
     if (!file) return -1;
     struct mntent entry;
     char line[8192];
-    while (getmntent_r(file, &entry, line, sizeof(line))) used = append(buf, len, used, entry.mnt_dir);
+    while (getmntent_r(file, &entry, line, sizeof(line))) {
+        if (!holds_nothing(entry.mnt_type)) used = append(buf, len, used, entry.mnt_dir);
+    }
     endmntent(file);
 #endif
     return used;
