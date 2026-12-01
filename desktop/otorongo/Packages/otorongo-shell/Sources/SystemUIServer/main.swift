@@ -19,6 +19,9 @@ import WaylandClient
 @_spi(Otorongo) import OtoPlatform
 import MenuBarCore
 
+// Not told which arguments are open-request files (only `lsd` says so).
+unsetenv(LaunchWire.openFilesVariable)
+
 let serviceName = "com.otorongo.SystemUIServer"
 
 func fail(_ why: String) -> Never {

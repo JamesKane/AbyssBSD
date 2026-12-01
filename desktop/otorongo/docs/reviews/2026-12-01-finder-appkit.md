@@ -31,6 +31,34 @@ of `NSTableDragging.swift`, `NSSegmentedControl.swift` and
 continuous segmented control's repeating action, and what is marked
 **unverified** above.
 
+**Second review of the same branch (2026-12-01), fixed:**
+
+- A view-based table redrew for ever: telling the controls in each cell view
+  their row's ground marked them to be drawn at every draw. Only a change
+  marks now (`drawingCellViewsDoesNotAskForAnotherDraw`, for a bare control
+  and for a view holding one).
+- The older drag's image trapped on a tall selection: it is now of the rows
+  on show, within 4096 points either way, and the data source isn't asked
+  for the rest (`aVeryTallSelectionMakesALimitedImage`, 5000 rows selected).
+- A bezelled text cell, or one that draws its own background, is on its own
+  ground in a selected row (`interiorBackgroundStyle`), so its text isn't
+  white on white (`aCellWithItsOwnGroundIsNotOnTheRowsGround`).
+- `representedURL` doesn't blank the icon between two files and keeps one
+  lookup in flight per window, asking for the latest when it answers
+  (`oneAskingIsOutAtATimeAndTheLatestIsWhatIsAskedNext`).
+- `standardWindowButton(.documentIconButton)` is nil without a picture (the
+  button isn't in the window's hierarchy then, which is Apple's nil) and a
+  program's `isHidden` is kept (`theDocumentIconButtonIsTheTitlesPictureWhileThereIsOne`).
+  **Known difference:** the close, miniaturize, zoom and toolbar buttons
+  are the frame's and answer nil, so code that customises them finds none.
+- An `NSImageView` as a cell view takes the data source's image as its
+  `objectValue` (`anImageViewAsACellViewShowsTheImageTheDataSourceGives`);
+  **unverified**, Apple's pages don't say. Every `NSControl` being given the
+  row's value is likewise this port's reading of the pages for `objectValue`
+  and `viewFor`, not stated by them.
+- The test counting file-system lookups counts those of its own thread
+  (`whatIsAtAPathIsAskedOncePerQuestion`), not a global other threads add to.
+
 **Unverified values and names added with these rows** (Apple's public pages
 don't give them; each is marked where it is declared): the raw values of
 `NSApplication.DelegateReply`, `NSImageAlignment`, `NSTableView.RowSizeStyle`

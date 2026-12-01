@@ -87,8 +87,9 @@ extension NSView {
             return
         }
         if let control = self as? NSControl, let cell = control.cell {
-            cell.backgroundStyle = style
-            control.needsDisplay = true
+            // The cell marks its control when the style changes, and only
+            // then: this is asked at every draw, which must not redraw.
+            if cell.backgroundStyle != style { cell.backgroundStyle = style }
         }
         for child in subviews { child._receive(backgroundStyle: style) }
     }

@@ -35,6 +35,14 @@ open class NSTextFieldCell: NSActionCell {
     /// (Black set by hand can't be told from the default.)
     var _textColorIsDefault: Bool { textColor == nil || textColor == NSColor.controlTextColor }
 
+    /// Apple's page for `interiorBackgroundStyle`: a cell with a bezel of its
+    /// own draws its contents on that, not on what is behind the cell. So a
+    /// bezelled field, or one that fills its own background, is on a light
+    /// ground whatever row it stands in (white text would be on white).
+    open override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        isBezeled || drawsBackground ? .normal : backgroundStyle
+    }
+
     /// The colour the text is drawn in (not while it is edited, which is on
     /// the field's own ground).
     var _shownTextColor: NSColor {

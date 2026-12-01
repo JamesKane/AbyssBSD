@@ -106,6 +106,8 @@ struct _WorkspaceSystem: Sendable {
     /// Hand files to a running application and wait for its answer: on a
     /// thread that may wait.
     var deliver: @Sendable (Int32, [String]) -> _Delivery
+    /// The process of the Finder, if one runs.
+    var finderProcess: @Sendable () -> Int32?
     /// Have the Finder show these folders: false when none runs. Doesn't
     /// wait for the Finder, which may be the caller's own application.
     var showInFinder: @Sendable ([String]) -> Bool
@@ -155,6 +157,7 @@ struct _WorkspaceSystem: Sendable {
             guard let name = service(of: pid) else { return .noService }
             return ask(name, files)
         },
+        finderProcess: { MenuClient.finderService().flatMap { Bootstrap.owningPid($0) } },
         showInFinder: { folders in
             guard let name = MenuClient.finderService() else { return false }
             return (try? MenuClient.beginOpen(name, files: folders)) != nil
@@ -262,6 +265,12 @@ final class _WorkspaceCenter: @unchecked Sendable {
     }
 
     typealias Opening = @Sendable (Result<NSRunningApplication, _WorkspaceError>) -> Void
+
+    /// The object for the application at `process`, made known as `said`
+    /// (listed, or awaited as one started from here).
+    func application(forProcess process: Int32, as said: LaunchWire.Application) -> NSRunningApplication {
+        read { await_(process, said) }
+    }
 
     func read<T>(_ body: () -> T) -> T {
         lock.lock()
@@ -609,9 +618,12 @@ final class _WorkspaceCenter: @unchecked Sendable {
             let process = read { application.record.process }
             switch system.deliver(process, files) {
             case .taken: return .success(application)
-            // Said no: asking again would only ask again.
-            case .failed(let why): return .failure(_WorkspaceError("\(wanted.name) didn\u{2019}t take the file: \(why)"))
-            case .noService: break
+            // Said no: asking again would only ask again. But one that has
+            // gone since (it just quit, and its service with it) said
+            // nothing: it is started again, as one with no service is.
+            case .failed(let why) where system.processExists(process):
+                return .failure(_WorkspaceError("\(wanted.name) didn\u{2019}t take the file: \(why)"))
+            case .failed, .noService: break
             }
             guard wanted.path.hasSuffix(".app"), system.processExists(process) else {
                 return launch(path, wanted, files).map { _ in application }

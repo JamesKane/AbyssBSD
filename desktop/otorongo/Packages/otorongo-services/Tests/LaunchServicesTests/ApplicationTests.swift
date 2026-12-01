@@ -102,10 +102,23 @@ import Testing
         let app = try #require(Application.bundle(at: path))
         _ = try Launcher(home: tree.root).launch(app, files: ["/a", "/b"])
         #expect(tree.read("out2") == "n=2 args=2")
-        setenv(LaunchWire.openFilesVariable, "7", 1)
-        defer { unsetenv(LaunchWire.openFilesVariable) }
         _ = try Launcher(home: tree.root).launch(app)
         #expect(tree.read("out0") == "n= args=0")
+    }
+
+    /// What is added and what is taken out, for each kind of program: a
+    /// count only for a bundle's with files, and the variable never passed
+    /// on from what started `lsd` (which the environment given to the
+    /// spawn removes whatever it holds).
+    @Test func theCountIsAddedOnlyForABundlesFilesAndAlwaysTakenOutOtherwise() throws {
+        let tree = Tree()
+        tree.entry("share/applications/tool.desktop", name: "Tool", exec: "\(tree.root)/tool %F")
+        let entry = try #require(tree.index.application(identifier: "tool"))
+        let bundle = try #require(Application.bundle(at: tree.bundle("B.app", identifier: "b")))
+        #expect(Launcher.environment(for: entry.program, files: ["/a"]).isEmpty, "a port is given no count")
+        #expect(Launcher.environment(for: bundle.program, files: []).isEmpty)
+        #expect(Launcher.environment(for: bundle.program, files: ["/a", "/b"]) == [LaunchWire.openFilesVariable: "2"])
+        #expect(Launcher.removed.contains(LaunchWire.openFilesVariable) && Launcher.removed.isSuperset(of: Launcher.withheld))
     }
 
     @Test func anEntryIsRunAsItsArgumentsSayWithNoShell() throws {

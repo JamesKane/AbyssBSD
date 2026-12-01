@@ -130,7 +130,10 @@ open class NSApplication: NSResponder {
     /// The shared application, made on first use.
     public class var shared: NSApplication {
         if let a = _shared { return a }
+        // First of all, before anything is started from here.
+        let count = Self._takeLaunchFileCount()
         let a = NSApplication()
+        a._launchFileCount = count
         _shared = a
         _home = ServingThread()
         // Where distributed notifications are delivered.
@@ -184,33 +187,48 @@ open class NSApplication: NSResponder {
         delegate.application(self, open: urls)
         let reply = _openReply
         _openReply = nil
-        activate()
         switch reply {
         case .failure?: return .refused("the application couldn\u{2019}t open them")
         case .cancel?: return .refused("opening them was cancelled")
-        default: return .ok(nil)
+        default:
+            activate()
+            return .ok(nil)
         }
     }
 
-    /// The files a program in a bundle was started with: `lsd` hands them
-    /// over as its last `count` arguments and says how many in its
+    /// The files a program in a bundle was started with: `lsd` starts it with
+    /// exactly its own path and the files, and says how many files in its
     /// environment (`LaunchWire.openFilesVariable`), which is where Apple's
-    /// launch passes the files of an open request and no other argument. Only
-    /// whole paths to what is there. No count, no files: a program started
-    /// by hand takes none of its arguments for any.
+    /// launch passes the files of an open request and no other argument. So
+    /// the count must be all the arguments after the program's name: a count
+    /// that leaves some over is one inherited from elsewhere, for arguments
+    /// that are not the request's (an option's value, say). Only whole paths
+    /// to what is there. No count, no files: a program started by hand takes
+    /// none of its arguments for any.
     static func _launchFiles(_ arguments: [String], isBundle: Bool, count: Int?) -> [URL] {
-        guard isBundle, let count, count > 0, count < arguments.count else { return [] }
-        return arguments.suffix(count).filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
+        guard isBundle, let count, count > 0, count == arguments.count - 1 else { return [] }
+        return arguments.dropFirst().filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
             .map { URL(fileURLWithPath: $0) }
     }
 
-    /// The count `lsd` set, which is read once and taken out of the
-    /// environment, so that nothing this program starts inherits it.
-    static func _takeLaunchFileCount() -> Int? {
+    /// The count `lsd` set, which is read and taken out of the environment
+    /// when the application is made, so that nothing this program starts
+    /// inherits it. `read` and `remove` are the environment's, which a test
+    /// gives its own.
+    static func _takeLaunchFileCount(
+        read: (String) -> String? = { getenv($0).map { String(cString: $0) } },
+        remove: (String) -> Void = { unsetenv($0) }) -> Int? {
         let name = LaunchWire.openFilesVariable
-        defer { unsetenv(name) }
-        return getenv(name).flatMap { Int(String(cString: $0)) }
+        let value = read(name)
+        remove(name)
+        return value.flatMap { Int($0) }
     }
+
+    /// What the program was started with, and how many of its last arguments
+    /// the open request that started it named, taken when it was made.
+    var _launchArguments = CommandLine.arguments
+    var _launchFileCount: Int?
+    var _launchIsBundle = Bundle.main.bundlePath.hasSuffix(".app")
 
     /// The app was opened again (a click on its Dock tile): it is shown if
     /// hidden, and comes forward. Unless the delegate says it has seen to
@@ -279,7 +297,7 @@ open class NSApplication: NSResponder {
     private var queue: [NSEvent] = []
     private var drainScheduled = false
     private var nextWindowNumber = 1
-    private var launched = false
+    var launched = false
     var _hasLaunched: Bool { launched }
 
     public override init() { super.init() }
@@ -366,8 +384,7 @@ open class NSApplication: NSResponder {
         // Launched with files to open, it opens them; with none, an untitled
         // one, if the delegate makes one. (Before "did finish launching":
         // unverified.)
-        let files = Self._launchFiles(CommandLine.arguments, isBundle: Bundle.main.bundlePath.hasSuffix(".app"),
-                                      count: Self._takeLaunchFileCount())
+        let files = Self._launchFiles(_launchArguments, isBundle: _launchIsBundle, count: _launchFileCount)
         if !files.isEmpty {
             _openReply = nil
             delegate?.application(self, open: files)

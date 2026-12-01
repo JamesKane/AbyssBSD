@@ -73,25 +73,45 @@ open class NSWindow: NSResponder {
 
     /// The file the window shows: its icon stands before the title. The file
     /// system is asked what the file is off the thread, so the icon comes a
-    /// moment after (and not at all if the URL, or the icon, was changed
-    /// meanwhile). (Not here: the title's menu of the folders above it, and
-    /// dragging the icon.)
+    /// moment after; the old one stands till then (it isn't blanked between
+    /// two files). Only one asking is out at a time for a window: what is
+    /// set meanwhile is asked once that answers, so a file system that never
+    /// does costs one thread. An answer that comes after the URL, or the
+    /// icon, was changed is not used. (Not here: the title's menu of the
+    /// folders above it, and dragging the icon.)
     open var representedURL: URL? {
         didSet {
             guard representedURL != oldValue else { return }
             _iconTicket += 1
-            let ticket = _iconTicket
-            _titleIcon = nil
-            guard let url = representedURL, url.isFileURL else { return }
-            let stamp = _titleIconStamp
-            Self._lookUpIconName(url.path) { [weak self] name in
-                // Only the answer to the latest asking, and only if nothing
-                // has set the icon since.
-                guard let self, self._iconTicket == ticket, self._titleIconStamp == stamp else { return }
+            guard let url = representedURL, url.isFileURL else {
+                _iconWanted = nil
+                _titleIcon = nil
+                return
+            }
+            _iconWanted = url.path
+            _startIconLookup()
+        }
+    }
+
+    private func _startIconLookup() {
+        guard !_iconInFlight, let path = _iconWanted else { return }
+        _iconInFlight = true
+        let ticket = _iconTicket
+        let stamp = _titleIconStamp
+        Self._lookUpIconName(path) { [weak self] name in
+            guard let self else { return }
+            self._iconInFlight = false
+            if self._iconTicket != ticket {
+                // The URL changed while it was out: ask for the latest.
+                self._startIconLookup()
+            } else if self._titleIconStamp == stamp {
+                self._iconWanted = nil
                 self._titleIcon = NSWorkspace._icon(named: name)
             }
         }
     }
+    private var _iconWanted: String?
+    private var _iconInFlight = false
 
     /// Which request for an icon is the latest, and how often the icon has
     /// been set.
@@ -131,14 +151,16 @@ open class NSWindow: NSResponder {
     private var _documentIconButton: _DocumentIconButton?
 
     /// The window's standard buttons that are views: only the document icon
-    /// button, which stands for the picture before the title, for a titled
-    /// window. It is hidden while there is no picture, and its `image` is
-    /// the picture, which a program sets as Apple's page for `representedURL`
-    /// shows. The other buttons are drawn by the frame (they take clicks
-    /// there, and aren't views to hand out), so they answer nil, as Apple's
-    /// does for one that isn't in the window.
+    /// button, which stands for the picture before the title, and only while
+    /// there is a picture, of a titled window (Apple's page: nil when the
+    /// button isn't in the window's hierarchy; the picture is drawn by the
+    /// frame, so the button stands in no view tree). Its `image` is the
+    /// picture, which a program sets as Apple's page for `representedURL`
+    /// shows. **Known difference:** the close, miniaturize, zoom and toolbar
+    /// buttons are drawn by the frame, not views, and answer nil, as one that
+    /// isn't in the window does: code that customises them finds none.
     open func standardWindowButton(_ b: NSWindow.ButtonType) -> NSButton? {
-        guard b == .documentIconButton, styleMask.contains(.titled) else { return nil }
+        guard b == .documentIconButton, styleMask.contains(.titled), _titleIcon != nil else { return nil }
         if let button = _documentIconButton { return button }
         let button = _DocumentIconButton(window: self)
         _documentIconButton = button
@@ -1054,8 +1076,9 @@ private final class _DocumentIconButton: NSButton {
         set { owner?._titleIcon = newValue }
     }
 
+    private var hiddenByProgram = false
     override var isHidden: Bool {
-        get { owner?._titleIcon == nil }
-        set {}
+        get { hiddenByProgram || owner?._titleIcon == nil }
+        set { hiddenByProgram = newValue }
     }
 }

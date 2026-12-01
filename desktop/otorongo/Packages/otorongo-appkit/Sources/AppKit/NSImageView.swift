@@ -12,6 +12,14 @@ open class NSImageView: NSControl {
     open var image: NSImage? { didSet { needsDisplay = true } }
     open var imageScaling: NSImageScaling = .scaleProportionallyDown { didSet { needsDisplay = true } }
     /// Where a picture smaller than the view goes in it; centred by default.
+    /// A table gives its cell view the data source's value, which for a
+    /// picture is an image. (**Unverified:** Apple's pages for `NSImageView`
+    /// don't say.)
+    open override var objectValue: Any? {
+        get { image }
+        set { image = newValue as? NSImage }
+    }
+
     open var imageAlignment: NSImageAlignment = .alignCenter { didSet { needsDisplay = true } }
 
     public override init(frame frameRect: NSRect) {

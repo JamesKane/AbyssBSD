@@ -214,6 +214,28 @@ import Testing
     }
 
     /// Without a subclass's image, the older way's is made of the cells.
+    /// Thousands of rows selected: the image is of what shows, within what an
+    /// image can be, and the data source is not asked for the rest.
+    @Test func aVeryTallSelectionMakesALimitedImage() {
+        let source = Legacy()
+        source.rows = (0..<5000).map { "row \($0)" }
+        let from = Spying(frame: .zero)
+        let (w, _, _) = setup(from, source)
+        defer { _Drag.current?.end([]) }
+        from.allowsMultipleSelection = true
+        from.selectAll(nil)
+        var offset = NSPoint.zero
+        let all = IndexSet(integersIn: 0..<5000)
+        let image = from.dragImageForRows(with: all, tableColumns: from.tableColumns,
+                                          event: mouse(.leftMouseDragged, .zero, in: w), offset: &offset)
+        #expect(image.size.height <= 4096 && image.size.height >= 18 && image.size.width <= 4096)
+        // And a whole drag of it by the older way goes ahead.
+        send(.leftMouseDown, at(from, 27), in: w)
+        send(.leftMouseDragged, at(from, 45), in: w)
+        turn()
+        #expect(_Drag.current != nil && source.written.first?.count == 5000)
+    }
+
     @Test func theDefaultImageIsMadeOfTheRowsCells() {
         let source = Legacy()
         let from = Spying(frame: .zero)

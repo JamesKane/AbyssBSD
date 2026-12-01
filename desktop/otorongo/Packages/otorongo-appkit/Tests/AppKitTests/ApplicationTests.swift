@@ -24,6 +24,14 @@ final class AppDelegate: NSApplicationDelegate {
 }
 
 @MainActor
+final class LaunchDelegate: NSApplicationDelegate {
+    var log: [String] = []
+    func application(_ application: NSApplication, open urls: [URL]) { log += urls.map { "open \($0.path)" } }
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { log.append("untitled"); return false }
+    func applicationDidFinishLaunching(_ notification: Notification) { log.append("launched") }
+}
+
+@MainActor
 final class FileDelegate: NSApplicationDelegate {
     var log: [String] = []
     var refuses: Set<String> = []
@@ -91,33 +99,68 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         #expect(!NSApp.isRunning)
     }
 
-    /// Only a program in a bundle takes arguments for files; only as many as
-    /// `lsd` said, from the end, so an option's value is never one; and only
+    /// Only a program in a bundle takes arguments for files; only when the
+    /// count is all its arguments but its name (`lsd` starts it with exactly
+    /// those), so a count inherited from elsewhere claims nothing; and only
     /// whole paths to what is there.
     @Test func theFilesABundleWasStartedWithAreTheOnesThere() {
         let there = CommandLine.arguments[0]
-        let arguments = ["program", "-x", "relative", "/nowhere/at/all", there]
-        #expect(NSApplication._launchFiles(arguments, isBundle: true, count: 2).map(\.path) == [there])
-        #expect(NSApplication._launchFiles(arguments, isBundle: true, count: 1).map(\.path) == [there])
-        #expect(NSApplication._launchFiles(arguments, isBundle: false, count: 2).isEmpty)
+        let given = ["program", there, "/nowhere/at/all", "relative"]
+        #expect(NSApplication._launchFiles(given, isBundle: true, count: 3).map(\.path) == [there])
+        #expect(NSApplication._launchFiles(given, isBundle: false, count: 3).isEmpty)
         #expect(NSApplication._launchFiles([there], isBundle: true, count: 1).isEmpty, "its own name is no file")
-        // An option's value is a whole path to what is there, and no file: it
-        // isn't among the last arguments `lsd` counted.
-        let optioned = ["program", "--config", there, "/nowhere/at/all", there]
-        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 1).map(\.path) == [there])
-        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 2).map(\.path) == [there])
+        // A count that leaves arguments over (an option and its value, which
+        // a program started otherwise has) is not the request's.
+        let optioned = ["program", "--config", there, there]
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 1).isEmpty)
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 2).isEmpty)
+        #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 3).map(\.path) == [there, there])
         #expect(NSApplication._launchFiles(optioned, isBundle: true, count: nil).isEmpty, "none counted, none taken")
         #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 0).isEmpty)
         #expect(NSApplication._launchFiles(optioned, isBundle: true, count: 99).isEmpty)
     }
 
-    /// Read once, and out of the environment after.
+    /// Read once, and out of the environment before anything else is: with
+    /// the environment given, not the process's, which other tests read.
     @Test func theCountOfFilesIsReadOnceAndTakenOutOfTheEnvironment() {
-        setenv(LaunchWire.openFilesVariable, "3", 1)
-        #expect(NSApplication._takeLaunchFileCount() == 3)
-        #expect(getenv(LaunchWire.openFilesVariable) == nil && NSApplication._takeLaunchFileCount() == nil)
-        setenv(LaunchWire.openFilesVariable, "many", 1)
-        #expect(NSApplication._takeLaunchFileCount() == nil && getenv(LaunchWire.openFilesVariable) == nil)
+        var environment = [LaunchWire.openFilesVariable: "3", "OTHER": "x"]
+        var order: [String] = []
+        func take() -> Int? {
+            NSApplication._takeLaunchFileCount(read: { order.append("read"); return environment[$0] },
+                                               remove: { order.append("remove"); environment[$0] = nil })
+        }
+        #expect(take() == 3 && environment == ["OTHER": "x"] && order == ["read", "remove"])
+        #expect(take() == nil)
+        environment[LaunchWire.openFilesVariable] = "many"
+        #expect(take() == nil && environment == ["OTHER": "x"])
+    }
+
+    /// Launched with files, end to end: the delegate gets exactly the files
+    /// the request named, before it is told the launch finished, and a
+    /// count that doesn't fit the arguments gives it none.
+    @Test func aLaunchWithFilesGivesTheDelegateExactlyThem() throws {
+        _ = freshApp()
+        let there = CommandLine.arguments[0]
+        let delegate = LaunchDelegate()
+        NSApp.delegate = delegate
+        NSApp.launched = false
+        NSApp._launchIsBundle = true
+        NSApp._launchArguments = ["program", there, "/nowhere/at/all"]
+        NSApp._launchFileCount = 2
+        NSApp.finishLaunching()
+        #expect(delegate.log == ["open \(there)", "launched"])
+        // Another application of the process: a count inherited from elsewhere.
+        NSApp.launched = false
+        let other = LaunchDelegate()
+        NSApp.delegate = other
+        NSApp._launchIsBundle = true
+        NSApp._launchArguments = ["program", "--config", there]
+        NSApp._launchFileCount = 1
+        NSApp.finishLaunching()
+        #expect(other.log == ["untitled", "launched"] || other.log == ["launched"])
+        NSApp._launchIsBundle = false
+        NSApp._launchArguments = CommandLine.arguments
+        NSApp._launchFileCount = nil
     }
 
     /// With `application(_:open:)` not implemented, the files go to
