@@ -59,11 +59,14 @@ public enum FrameArt {
         /// cannot be minimised or zoomed): drawn grey, and never lit by the
         /// pointer.
         public var disabled: Set<Button>
+        /// The button at the right end that shows and hides a toolbar.
+        public var toolbarButton: Bool
 
         public init(width: CGFloat, title: String, active: Bool, lights: Lights = .normal, scale: CGFloat = 1,
-                    disabled: Set<Button> = []) {
+                    disabled: Set<Button> = [], toolbarButton: Bool = false) {
             self.width = width; self.title = title; self.active = active; self.lights = lights; self.scale = scale
             self.disabled = disabled
+            self.toolbarButton = toolbarButton
         }
     }
 
@@ -89,7 +92,12 @@ public enum FrameArt {
             try Appearance.drawPart(b.part, state: PartState(lightState(b, key)),
                                     in: Art.flipped(b.box, height: h), context: c)
         }
-        let title = titleLayout(key.title, width: w)
+        if key.toolbarButton {
+            try Appearance.drawPart("gadget.pill", state: PartState(bar),
+                                    in: Art.flipped(FrameMetrics.toolbarButton(width: w), height: h), context: c)
+        }
+        let title = titleLayout(key.title, width: w,
+                                rightEnd: key.toolbarButton ? FrameMetrics.toolbarButton(width: w).minX : w)
         guard !title.text.isEmpty else { return }
         try Appearance.drawPart("window.title", state: PartState(label: title.text, parameters: ["x": Double(title.centerX)]),
                                 in: Art.flipped(FrameMetrics.titleBar(width: w), height: h), context: c)
@@ -98,8 +106,9 @@ public enum FrameArt {
     /// Where the title goes, as Jaguar placed it: centred on the title bar,
     /// unless that would run into the lights, then moved right of them; if it
     /// still doesn't fit before the right margin, cut with an ellipsis.
-    public static func titleLayout(_ title: String, width w: CGFloat) -> (text: String, centerX: CGFloat) {
-        let left = Button.zoom.box.maxX + titleGap, right = w - titleGap
+    public static func titleLayout(_ title: String, width w: CGFloat,
+                                   rightEnd: CGFloat? = nil) -> (text: String, centerX: CGFloat) {
+        let left = Button.zoom.box.maxX + titleGap, right = (rightEnd ?? w) - titleGap
         guard right > left else { return ("", w / 2) }
         let room = right - left
         var text = title

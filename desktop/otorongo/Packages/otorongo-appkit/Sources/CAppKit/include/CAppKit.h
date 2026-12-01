@@ -118,6 +118,8 @@ OTO_OPTIONS(unsigned long, NSWindowStyleMask) {
     NSWindowStyleMaskDocModalWindow = 1 << 6,
     NSWindowStyleMaskNonactivatingPanel = 1 << 7,
     NSWindowStyleMaskTexturedBackground = 1 << 8,
+    /* No effect, as Apple's page says; the value is unverified. */
+    NSWindowStyleMaskUnifiedTitleAndToolbar = 1 << 12,
 };
 
 /* NSWindow.BackingStoreType */
@@ -224,6 +226,20 @@ OTO_ENUM(unsigned long, NSTitlePosition) {
     NSAboveBottom __attribute__((swift_name("aboveBottom"))) = 4,
     NSAtBottom __attribute__((swift_name("atBottom"))) = 5,
     NSBelowBottom __attribute__((swift_name("belowBottom"))) = 6,
+};
+
+/* NSToolbar.DisplayMode and .SizeMode. The values are unverified. */
+OTO_ENUM(unsigned long, NSToolbarDisplayMode) {
+    NSToolbarDisplayModeDefault = 0,
+    NSToolbarDisplayModeIconAndLabel = 1,
+    NSToolbarDisplayModeIconOnly = 2,
+    NSToolbarDisplayModeLabelOnly = 3,
+};
+
+OTO_ENUM(unsigned long, NSToolbarSizeMode) {
+    NSToolbarSizeModeDefault = 0,
+    NSToolbarSizeModeRegular = 1,
+    NSToolbarSizeModeSmall = 2,
 };
 
 /* NSScroller.Part */

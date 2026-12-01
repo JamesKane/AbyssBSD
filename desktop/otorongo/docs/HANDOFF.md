@@ -43,8 +43,9 @@ table and outline views) are on `main`. `phase4/s6-dbus` has the D-Bus codec (S6
 `main` (merge it in first). S4.0 is measured (text copies both ways with
 `geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
 (on-demand services) are on `main`.
-Next: S5.4 (toolbar), then the rest of S5; `NSTableCellView` is wanted before
-the Finder. Open Cocoa findings: reviews/ (six).
+S5.4 (the toolbar) is on `main` too. Next: S5.5 (dragging, `NSWorkspace`),
+then the Finder, before which `NSTableCellView` is wanted. Open Cocoa
+findings: reviews/ (seven).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
@@ -90,6 +91,9 @@ there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
   2× display later drawing is in pixels.
 - **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
   (traffic-light hover and press), at the edge of the one-second rule.
+  `theClockComesToTheRightEndAndOpens` allows the clock's helper 0.6 s and
+  has failed now and then, mostly just after a build (2026-11-30: three times
+  seen, once failing a full run on Linux; four reruns then passed).
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
   and tablet routing, and display sleep are deferred (P2.7).
 

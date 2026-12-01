@@ -16,6 +16,8 @@
 //   font-1        a text field
 //   display-1     checkboxes on a tab pane
 //   power-1       a ticked slider, a checkbox and a push button on a tab pane
+//   toolbar       menu-1's toolbar: System Preferences, its items stand-ins
+//                 (icons and labels aren't judged: PHASE4 S5.4)
 //   scroll-v      an NSScrollView whose vertical bar is filemanager-2's
 //   scroll-h      one whose horizontal bar is openfile's
 //                 (only the bar is judged: PHASE4 S5.2)
@@ -52,6 +54,8 @@ final class PartView: NSView {
     let window: NSWindow
     let canvas: Canvas
     let origin: NSPoint
+    /// What the window holds only weakly.
+    var keep: AnyObject?
 
     init(_ title: String, frame f: [CGFloat], style: NSWindow.StyleMask, panel: Bool = false) {
         let content = NSRect(x: 0, y: 0, width: f[2], height: f[3] - 23)
@@ -96,6 +100,29 @@ final class PartView: NSView {
     }
 }
 
+/// `menu-1`'s toolbar items, with blank squares for Apple's icons.
+@MainActor final class Preferences: NSObject, NSToolbarDelegate {
+    static let names = ["Show All", "|", "Displays", "Sound", "Network", "Startup Disk"]
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Self.names.map { $0 == "|" ? .separator : NSToolbarItem.Identifier($0) }
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = identifier.rawValue
+        item.autovalidates = false
+        let image = NSImage(size: NSSize(width: 32, height: 32))
+        image.lockFocus()
+        NSColor(calibratedWhite: 0.5, alpha: 1).setFill()
+        NSRect(x: 2, y: 2, width: 28, height: 28).fill()
+        image.unlockFocus()
+        item.image = image
+        return item
+    }
+}
+
 /// A scroll view at `r` with one bar, over a document `size` scrolled to
 /// `origin`.
 @MainActor func scroller(_ s: Scene, _ r: [CGFloat], size: NSSize, origin: NSPoint, vertical: Bool) {
@@ -109,6 +136,15 @@ final class PartView: NSView {
 
 @MainActor func build(_ name: String) -> Scene? {
     switch name {
+    case "toolbar":
+        // 56 of the frame's height are the toolbar's, added below.
+        let s = Scene("System Preferences", frame: [14, 0, 595, 244], style: [.titled, .closable, .miniaturizable])
+        let delegate = Preferences()
+        let toolbar = NSToolbar(identifier: "preferences")
+        toolbar.delegate = delegate
+        s.keep = delegate
+        s.window.toolbar = toolbar
+        return s
     case "scroll-v":
         // 314 of 602 shows, 13 down: a thumb of 147 six points along 282.
         let s = Scene("Scroll", frame: [0, 0, 643, 451], style: [.titled])

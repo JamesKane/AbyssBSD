@@ -551,6 +551,19 @@ open class NSApplication: NSResponder {
 
     // MARK: Actions
 
+    // MARK: Updating windows
+
+    /// Have the windows brought up to date at the next turn, as one does
+    /// after changing what the toolbar's validation goes by.
+    open func setWindowsNeedUpdate(_ needUpdate: Bool) {
+        guard needUpdate else { return }
+        _onNextLoopTurn { [weak self] in self?.updateWindows() }
+    }
+
+    open func updateWindows() {
+        for window in windows { window.update() }
+    }
+
     /// Send `action` to `target`, or with a nil target to the first object
     /// that has it along the key window's responder chain, the key window's
     /// delegate, the main window's chain and delegate, the application and
