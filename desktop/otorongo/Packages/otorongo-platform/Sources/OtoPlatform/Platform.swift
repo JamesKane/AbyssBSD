@@ -25,6 +25,15 @@ public enum Platform {
         return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Where the volumes are mounted, as the system's bytes; empty when it
+    /// can't say.
+    public static func mountPoints() -> [[UInt8]] {
+        var buf = [CChar](repeating: 0, count: 64 * 1024)
+        let used = unsafe oto_mount_points(&buf, buf.count)
+        guard used > 0 else { return [] }
+        return buf[0..<Int(used)].split(separator: 0).map { $0.map { UInt8(bitPattern: $0) } }
+    }
+
     /// The sound mixer's master volume, 0 to 100; nil without a mixer
     /// (and on Linux, where none is read).
     public static func mixerVolume() -> Int? {

@@ -37,6 +37,17 @@ OPEN=$WT/Packages/otorongo-services/.build/debug/open
 # The Finder, in a bundle as installed, and something on its desktop.
 FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
 mkdir -p "$H/Desktop/Projects/Inner"
+# A document, and what opens plain text: a program that notes what it is
+# given. (Found before any port's in the system's folders.)
+echo hello >"$H/Desktop/zz.log"
+cat >"$R/reader.sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" >>"$R/read.txt"
+EOF
+chmod 755 "$R/reader.sh"
+mkdir -p "$H/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Smoke Reader\nNoDisplay=false\nExec=%s %%f\nMimeType=text/plain;\n' \
+    "$R/reader.sh" >"$H/.local/share/applications/org.otorongo.smoke-reader.desktop"
 PBS=$WT/Packages/otorongo-services/.build/debug/pbs
 NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 # The converter again, as a port would have it.
@@ -204,6 +215,14 @@ echo "--- browse in the Finder: a folder from the desktop, into one, and back"
 browsed=$(grep -E '^finder: (window|shows) ' "$R/lw.log" | sed -E 's/^finder: //' | tr '\n' ';')
 # ⌘W closes it.
 { sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
+echo "--- open: a document from the desktop, and a folder from a shell"
+{ sleep 0.3; printf 'm 951 219\np\nr\np\nr\n'; sleep 1.2; } | point
+document=$(cat "$R/read.txt" 2>/dev/null)
+XDG_RUNTIME_DIR=$R "$OPEN" "$H/Desktop/Projects/Inner"
+shown=$?
+sleep 0.8
+# ⌘W closes it.
+{ sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
 # The Finder doesn't quit when asked to.
 XDG_RUNTIME_DIR=$R "$OM" run finder terminate: >/dev/null 2>&1
 sleep 0.4
@@ -262,7 +281,11 @@ if [ -n "$GTK" ]; then
     [ "$kept_for_gtk" = "58" ] ||
         { echo "FAIL: after the converter quit, $GTK pasted '$kept_for_gtk', not its 58"; ok=1; }
 fi
-grep -qxF "finder: ready" "$R/lw.log" && grep -qxF "finder: desktop Otorongo | Projects" "$R/lw.log" ||
+[ "$document" = "$H/Desktop/zz.log" ] ||
+    { echo "FAIL: a document opened from the desktop reached its reader as '$document'"; ok=1; }
+[ $shown -eq 0 ] && grep -qxF "finder: window Inner" "$R/lw.log" ||
+    { echo "FAIL: open did not show a folder in the running Finder"; ok=1; }
+grep -qxF "finder: ready" "$R/lw.log" && grep -qxF "finder: desktop Otorongo | Projects | zz.log" "$R/lw.log" ||
     { echo "FAIL: the Finder did not start with the desktop"; ok=1; }
 [ "$browsed" = "window Projects;shows Inner;shows Projects;" ] && grep -qxF "finder: closed Projects" "$R/lw.log" ||
     { echo "FAIL: browsing in the Finder went '$browsed'"; ok=1; }

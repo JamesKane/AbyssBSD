@@ -23,6 +23,17 @@ private final class FakeSystem: @unchecked Sendable {
     var later: [@Sendable () -> Void] = []
     var holdsWork = false
     var launches: [LaunchWire.Target] = []
+    var launchedWith: [[String]] = []
+    /// What opens a file, by its extension; which processes take files; and
+    /// what the Finder was asked to show.
+    var handlers: [String: Int32] = [:]
+    var takesFiles: Set<Int32> = []
+    var delivered: [String] = []
+    var shownInFinder: [String]?
+    var finderRuns = true
+    var pauses = 0
+    /// Done at the next pause: an application finishing its launch.
+    var duringPause: (() -> Void)?
     var nextProcess: Int32 = 900
     var gone: Set<Int32> = []
     var quits: [Int32] = [], reopens: [Int32] = [], kills: [Int32] = []
@@ -60,12 +71,30 @@ private final class FakeSystem: @unchecked Sendable {
                 guard case .path(let path) = target else { return nil }
                 return known.values.first { $0.path == path }
             },
-            launch: { [self] target in
+            launch: { [self] target, files in
                 launches.append(target)
+                launchedWith.append(files)
                 let then = duringLaunch
                 duringLaunch = nil
                 then?()
                 return [nextProcess]
+            },
+            handler: { [self] path in handlers[(path as NSString).pathExtension].flatMap { known[$0] } },
+            deliver: { [self] pid, files in
+                guard takesFiles.contains(pid) else { return false }
+                delivered += files.map { "\(pid) \($0)" }
+                return true
+            },
+            showInFinder: { [self] folders in
+                guard finderRuns else { return false }
+                shownInFinder = folders
+                return true
+            },
+            pause: { [self] _ in
+                pauses += 1
+                let then = duringPause
+                duringPause = nil
+                then?()
             },
             executable: { [self] pid in gone.contains(pid) ? nil : programs[pid] ?? "/bin/program\(pid)" },
             processExists: { [self] pid in !gone.contains(pid) },
@@ -448,6 +477,81 @@ private final class Heard: @unchecked Sendable {
         system.changed?([])
         #expect(heard.all.filter { $0.hasPrefix("launch") }.count == 1)
         #expect(heard.all.filter { $0.hasPrefix("terminate") }.count == 1, "\(heard.all)")
+    }
+
+    /// A folder goes to the Finder; a document to what opens its type, given
+    /// to it where it runs and takes files, else started with it.
+    @Test func foldersAndDocumentsGoWhereTheyBelong() throws {
+        let root = NSTemporaryDirectory() + "oto-open-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root + "/Folder", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for name in ["a.txt", "b.xyz"] { try Data().write(to: URL(fileURLWithPath: root + "/" + name)) }
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.handlers = ["txt": 100]
+        let (workspace, _) = make(system)
+        #expect(workspace.open(URL(fileURLWithPath: root + "/Folder")) && system.shownInFinder == [root + "/Folder"])
+        system.finderRuns = false
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/Folder")))
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/b.xyz")))
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/missing.txt")))
+        #expect(system.launches.isEmpty)
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/a.txt"))?.path
+                == "/Applications/edit.app")
+        // Not running: started with the file.
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.launches == [.path("/Applications/edit.app")] && system.launchedWith == [[root + "/a.txt"]])
+        // Running, with a service: handed over.
+        system.takesFiles = [900]
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.delivered == ["900 \(root)/a.txt"] && system.launches.count == 1)
+        // A bundle without its service yet is waited for, not started again.
+        system.takesFiles = []
+        system.duringPause = { system.takesFiles = [900] }
+        system.delivered = []
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.pauses == 1 && system.delivered.count == 1 && system.launches.count == 1)
+        // A pipe is no document: nothing is given one.
+        #expect(mkfifo(root + "/pipe.txt", 0o600) == 0)
+        #expect(!workspace.open(URL(fileURLWithPath: root + "/pipe.txt")))
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/pipe.txt")) == nil)
+        #expect(workspace.urlForApplication(toOpen: URL(fileURLWithPath: root + "/gone.txt")) == nil)
+        #expect(system.launches.count == 1)
+    }
+
+    /// A port takes no file but as it starts: one running is started again
+    /// with it.
+    @Test func aRunningPortIsStartedAgainWithTheFile() throws {
+        let root = NSTemporaryDirectory() + "oto-port-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try Data().write(to: URL(fileURLWithPath: root + "/a.txt"))
+        let system = FakeSystem()
+        system.known[100] = LaunchWire.Application(identifier: "words", name: "Words", path: "/A/words.desktop")
+        system.handlers = ["txt": 100]
+        let (workspace, _) = make(system)
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(workspace.open(URL(fileURLWithPath: root + "/a.txt")))
+        #expect(system.launches.count == 2 && system.pauses == 0)
+    }
+
+    /// Two documents asked for while their application is being started both
+    /// reach it.
+    @Test func aSecondDocumentAskedForWhileStartingIsNotDropped() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        let (workspace, center) = make(system)
+        system.takesFiles = [900]
+        system.duringLaunch = {
+            center.open(path: "/Applications/edit.app", files: ["/two"], another: false) { _ in }
+        }
+        let first = Opened()
+        center.open(path: "/Applications/edit.app", files: ["/one"], another: false) { result in
+            first.application = try? result.get()
+        }
+        _ = workspace
+        #expect(first.application != nil && system.launches.count == 1)
+        #expect(system.launchedWith == [["/one"]] && system.delivered == ["900 /two"])
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {

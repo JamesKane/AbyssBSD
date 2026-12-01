@@ -23,7 +23,7 @@ private func product(_ name: String) -> String {
     @Test func aRequestComesBackAsItWasSent() throws {
         for request: LaunchWire.Request in [.find(.name("Draw")), .launch(.identifier("a.b"), files: []),
                                             .launch(.path("/x.app"), files: ["/a", "file:///b"]),
-                                            .identifyAll([1, 2, 3])] {
+                                            .identifyAll([1, 2, 3]), .handler("/a/b.txt"), .list(offset: 3)] {
             #expect(try LaunchWire.decodeRequest(LaunchWire.encode(request)) == request)
         }
     }
@@ -90,6 +90,49 @@ private func product(_ name: String) -> String {
                 == found.string("identifier"))
         let other = LaunchWire.Target.path(tree.root + "/elsewhere/other.desktop")
         #expect(service.reply(to: try LaunchWire.encode(.find(other))).bool("ok") == false)
+    }
+
+    @Test func aDocumentGoesToWhatSaysItOpensItBundlesFirst() throws {
+        let tree = Tree()
+        tree.entry("share/applications/words.desktop", name: "Words", exec: "/bin/true %f",
+                   extra: "MimeType=text/plain;\n")
+        tree.entry("share/applications/code.desktop", name: "Code", exec: "/bin/true %f",
+                   extra: "MimeType=text/x-csrc;\n")
+        tree.bundle("Applications/Pictures.app", identifier: "pictures", extra: """
+            <key>CFBundleDocumentTypes</key><array><dict>
+            <key>CFBundleTypeExtensions</key><array><string>PNG</string><string>*</string></array>
+            </dict></array>
+            """)
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))
+        func handler(_ file: String) throws -> String? {
+            service.reply(to: try LaunchWire.encode(.handler(file))).string("identifier")
+        }
+        #expect(try handler("/x/notes.TXT") == "words")
+        #expect(try handler("/x/main.c") == "code", "its own type before plain text")
+        #expect(try handler("/x/script.py") == "words", "text goes to what reads text")
+        #expect(try handler("/x/photo.png") == "pictures")
+        // Nothing opens what has no type, or a program; nothing is run for it.
+        for file in ["/x/photo.jpg", "/x/program", "/x/.txt", "/x/x.desktop", "/x/y.unknown"] {
+            #expect(try handler(file) == nil, "\(file)")
+        }
+    }
+
+    @Test func theListComesInPagesThatEachFit() throws {
+        let long = String(repeating: "n", count: LaunchWire.maxTextBytes)
+        let all = (0..<40).map {
+            LaunchWire.Application(identifier: "\($0)", name: long, path: long, icon: long)
+        }
+        var seen = 0, pages = 0, more = true
+        while more, pages < 50 {
+            let reply = try LaunchWire.listed(all, from: seen)
+            #expect(try reply.pack().count <= IPC.maxRecord)
+            var count = 0
+            while reply.bytes("app\(count)") != nil { count += 1 }
+            seen += count
+            pages += 1
+            more = reply.bool("more") == true
+        }
+        #expect(seen == all.count && pages > 1)
     }
 
     @Test func anApplicationInstalledSinceTheLastLookIsFound() throws {

@@ -47,6 +47,8 @@ func takePrivilegedConnection() -> Int32? {
 @MainActor final class ShellLink: FinderShell {
     private let client: ShellClient
     private var own: UInt32?
+    /// The applications by their processes.
+    private var applications: [ShellApplication] = []
     /// The person asked for it before the WindowServer had named it.
     private var wanted = false
 
@@ -61,6 +63,7 @@ func takePrivilegedConnection() -> Int32? {
     }
 
     private func listed(_ applications: [ShellApplication]) {
+        self.applications = applications
         let known = own != nil
         own = applications.first { $0.processID == getpid() }?.app
         guard own != nil else { return }
@@ -77,6 +80,12 @@ func takePrivilegedConnection() -> Int32? {
     /// connection last heard may be old by the time a request arrives.
     private func takeEmptyFront() {
         if (client.front?.app ?? 0) == 0 { NSApplication.shared._backend._requestActivation() }
+    }
+
+    /// Bring the application whose process is `process` forward, if it is
+    /// listed (one just started comes forward with its first window).
+    func activate(process: Int32) {
+        if let there = applications.first(where: { $0.processID == process }) { client.activate(app: there.app) }
     }
 
     func activateFinder() {
@@ -105,19 +114,6 @@ func takePrivilegedConnection() -> Int32? {
     let account = getpwuid(getuid()).map { String(cString: $0.pointee.pw_gecos) } ?? ""
     let name = account.split(separator: ",").first.map(String.init) ?? environment["USER"] ?? ""
     let system = LocalSystem(places: Places(home: home, userName: name))
-    // Applications are started by lsd, never by the Finder; off the main
-    // thread, which a slow lsd mustn't stop.
-    system.opener = { item in
-        guard item.kind == .application, let path = item.path.exactString else {
-            trace("can't open \(item.displayName) yet")
-            return
-        }
-        trace("opens \(item.displayName)")
-        Thread.detachNewThread {
-            do { _ = try LaunchWire.launch(.path(path)) } catch { say("\(path): \(error)") }
-        }
-    }
-
     var link: ShellLink?
     var desktopProvider: WaylandBackendProvider?
     if let privileged {
@@ -132,11 +128,65 @@ func takePrivilegedConnection() -> Int32? {
         link = ShellLink(client)
     }
 
+    // Opening goes through the workspace, which starts nothing itself (lsd
+    // does) and tells an application already running; the shell then brings
+    // that one forward.
+    system.opener = { [weak link] item in
+        guard let path = item.path.exactString else { return say("\(item.displayName): its name isn't text") }
+        // A pipe, a socket or a device is given to nothing.
+        guard item.kind != .special else { return trace("nothing opens \(item.displayName)") }
+        trace("opens \(item.displayName)")
+        // On the Finder's own thread, whose run loop `link` is for.
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) weak let shell = link
+        let forward: @Sendable (Int32) -> Void = { process in
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { shell?.activate(process: process) }
+            }, forMode: .common)
+        }
+        let isApplication = item.kind == .application, name = item.displayName
+        // Off this thread: what asks `lsd` waits for it, and a hung `lsd`
+        // mustn't stop the Finder. (The workspace's listing was started on
+        // it, below.)
+        Thread.detachNewThread {
+            let url = URL(fileURLWithPath: path)
+            let workspace = NSWorkspace.shared
+            if isApplication {
+                workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) {
+                    application, error in
+                    guard let process = application?.processIdentifier else {
+                        return say("\(path): \(error?.localizedDescription ?? "not opened")")
+                    }
+                    forward(process)
+                }
+                return
+            }
+            // What opens it, asked once, to bring it forward if it runs (a
+            // port too, which has no bundle to be known by).
+            let handler = try? LaunchWire.handler(of: path)
+            guard workspace.open(url) else { return trace("nothing opens \(name)") }
+            if let handler, let running = workspace.runningApplications
+                .first(where: { $0.bundleIdentifier == handler.identifier }) {
+                forward(running.processIdentifier)
+            }
+        }
+    }
+    system.listPorts = {
+        guard let all = try? LaunchWire.applications() else { return nil }
+        return all.compactMap { application in
+            guard application.path.hasSuffix(".desktop"), let path = FilePath(application.path) else { return nil }
+            return PortApplication(name: application.name, path: path)
+        }
+    }
+
     let registration: Bootstrap.Registration
     do { registration = try Bootstrap.checkIn(serviceName) } catch {
         say("check in \(serviceName): \(error)")
         exit(1)
     }
+
+    // What runs is listed from the start, on this thread.
+    _ = NSWorkspace.shared.runningApplications
 
     let finder = FinderApp(system: system, shell: link)
     finder.trace = trace

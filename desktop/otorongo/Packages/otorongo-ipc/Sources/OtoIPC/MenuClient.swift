@@ -220,6 +220,30 @@ extension MenuClient {
                   decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
     }
 
+    /// Ask the application to open `files` (`MenuProvider.applicationOpen`).
+    public static func open(_ service: String, files: [String]) throws(MenuWireError) -> CommandResult {
+        let m: Msg
+        do { m = try MenuWire.openRequest(files) } catch { throw .ipc(error) }
+        return try MenuWire.decodeResult(call(service, m))
+    }
+
+    /// `open`, not waiting.
+    public static func beginOpen(_ service: String, files: [String], timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        let m: Msg
+        do throws(IPCError) { m = try MenuWire.openRequest(files) } catch { throw .ipc(error) }
+        return try begin(m, timeout: timeout,
+                         connect: { () throws(MenuWireError) in try connect(service) },
+                         decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    /// The Finder's service, when one runs: its name is its identifier and
+    /// its process.
+    public static func finderService() -> String? {
+        let prefix = "menus.com.otorongo.finder."
+        return Bootstrap.list(prefix: prefix).first { Bootstrap.owningPid($0) != nil }
+    }
+
     /// `quit`, not waiting: what was sent arrives whether or not the reply
     /// is read.
     public static func beginQuit(_ service: String, timeout: Double = timeoutSeconds)

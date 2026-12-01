@@ -61,6 +61,16 @@ final class ActingDelegate: NSObject, NSApplicationDelegate {
         #expect(!NSApp.isRunning)
     }
 
+    /// Only a program in a bundle takes its arguments for files, and only
+    /// whole paths to what is there.
+    @Test func theFilesABundleWasStartedWithAreTheOnesThere() {
+        let there = CommandLine.arguments[0]
+        let arguments = ["program", "-x", "relative", "/nowhere/at/all", there]
+        #expect(NSApplication._launchFiles(arguments, isBundle: true).map(\.path) == [there])
+        #expect(NSApplication._launchFiles(arguments, isBundle: false).isEmpty)
+        #expect(NSApplication._launchFiles([there], isBundle: true).isEmpty, "its own name is no file")
+    }
+
     @Test func terminateAsksTheDelegateFirst() {
         _ = freshApp()
         let d = AppDelegate()

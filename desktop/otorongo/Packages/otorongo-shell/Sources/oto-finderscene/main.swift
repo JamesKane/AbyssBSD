@@ -69,6 +69,8 @@ import FinderCore
         return FolderListing(items: items, isCut: false)
     }
 
+    let ports: [PortApplication] = []
+    func refreshPorts(then: @escaping @MainActor () -> Void) {}
     func item(at path: FilePath) -> FileItem? { nil }
     func freeSpace(at path: FilePath) -> Int64? { 1_084_479_242 }
     func open(_ item: FileItem) {}

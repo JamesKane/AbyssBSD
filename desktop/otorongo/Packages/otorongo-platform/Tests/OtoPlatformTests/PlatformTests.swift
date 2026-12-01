@@ -345,3 +345,12 @@ private let SOCK_STREAM_VALUE = SOCK_STREAM
         #expect(throws: SystemError.self) { try Platform.requestRealtime(priority: 99) }
     }
 }
+
+@Suite struct MountTests {
+    /// The root is always mounted.
+    @Test func theMountedVolumesIncludeTheRoot() {
+        let mounts = Platform.mountPoints()
+        #expect(mounts.contains(Array("/".utf8)))
+        #expect(mounts.allSatisfy { $0.first == UInt8(ascii: "/") && !$0.contains(0) })
+    }
+}

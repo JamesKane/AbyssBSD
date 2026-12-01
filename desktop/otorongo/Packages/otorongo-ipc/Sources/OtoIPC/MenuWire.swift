@@ -339,6 +339,43 @@ public enum MenuWire {
         return out
     }
 
+    /// The most files one "open" names, and the longest a path may be.
+    public static let maxOpenFiles = 256
+    public static let maxOpenPathBytes = 4096
+
+    /// "open": the application is asked to open these files, as when they are
+    /// dropped on it or opened in the Finder.
+    public static func openRequest(_ files: [String]) throws(IPCError) -> Msg {
+        guard !files.isEmpty, files.count <= maxOpenFiles else { throw .tooLarge(files.count) }
+        var list = Msg()
+        for (n, file) in files.enumerated() {
+            guard isOpenPath(file) else { throw .malformed("not a file's path") }
+            list.set(String(n), file)
+        }
+        var m = Msg()
+        m.set("method", "open")
+        m.set("files", bytes: try list.pack())
+        return m
+    }
+
+    /// The files an "open" names.
+    static func openFiles(_ m: Msg) throws(IPCError) -> [String] {
+        guard let bytes = m.bytes("files") else { throw .malformed("an open of no files") }
+        let list = try Msg.unpack(bytes)
+        var files: [String] = []
+        while let file = list.string(String(files.count)) {
+            guard files.count < maxOpenFiles else { throw .tooLarge(files.count) }
+            guard isOpenPath(file) else { throw .malformed("not a file's path") }
+            files.append(file)
+        }
+        guard !files.isEmpty else { throw .malformed("an open of no files") }
+        return files
+    }
+
+    private static func isOpenPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && path.utf8.count <= maxOpenPathBytes && !path.utf8.contains(0)
+    }
+
     public static func activateRequest(verb: String, arguments: [String: String]) throws(IPCError) -> Msg {
         var m = Msg()
         m.set("method", "activate")

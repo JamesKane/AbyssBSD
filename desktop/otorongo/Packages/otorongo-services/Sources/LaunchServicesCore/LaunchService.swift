@@ -33,6 +33,23 @@ package struct LaunchService: Sendable {
             } catch {
                 return LaunchWire.refusal("\(error)")
             }
+        case .handler(let file):
+            if let app = index.application(opening: file), Self.isStillThere(app) {
+                return LaunchWire.found(Self.description(app))
+            }
+            index.scan()
+            guard let app = index.application(opening: file) else {
+                return LaunchWire.refusal("no application opens it")
+            }
+            return LaunchWire.found(Self.description(app))
+        case .list(let offset):
+            // Read afresh at the first page: what has been installed since.
+            if offset == 0 { index.scan() }
+            do throws(IPCError) {
+                return try LaunchWire.listed(index.applications.map(Self.description), from: offset)
+            } catch {
+                return LaunchWire.refusal("\(error)")
+            }
         case .identify(let pid):
             var mayScan = true
             guard let app = application(runningAs: pid, scanning: &mayScan) else { return LaunchWire.refusal("no application is known by it") }
@@ -54,8 +71,14 @@ package struct LaunchService: Sendable {
         }
     }
 
+    /// The most of a name sent: a bundle's or an entry's may be as long as
+    /// its file, and one such would make a reply too big for its record.
+    private static let maxNameCharacters = 256
+
     private static func description(_ app: Application) -> LaunchWire.Application {
-        .init(identifier: app.identifier, name: app.name, path: app.path, icon: app.icon,
+        .init(identifier: String(app.identifier.prefix(maxNameCharacters)),
+              name: String(app.name.prefix(maxNameCharacters)), path: app.path,
+              icon: app.icon.utf8.count <= LaunchWire.maxTextBytes ? app.icon : "",
               isAccessory: app.isAccessory)
     }
 

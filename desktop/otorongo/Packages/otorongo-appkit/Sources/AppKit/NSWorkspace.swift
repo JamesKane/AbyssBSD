@@ -5,8 +5,9 @@
 // applications. The WindowServer says what runs (otorongo-workspace-v1) and
 // `lsd` what each is.
 //
-// **Not as on a Mac** (PHASE4 §12, S5.5):
-// - `open(_:)` opens applications only; documents come with the Finder.
+// **Not as on a Mac** (PHASE4 §12, S5.5 and S5.6):
+// - `open(_:)` takes files alone, no other URLs, and tells a document's type
+//   by its name's extension.
 // - an application already running is told it was opened again and doesn't
 //   come forward by itself unless it does so on being told.
 // - `OpenConfiguration.activates` is not acted on: a new application's first
@@ -104,13 +105,13 @@ public final class NSWorkspace: NSObject {
         case .volume: "icon.disk"
         case .folder, .package: "icon.folder"
         case .application: "icon.application"
-        case .document, nil: "icon.document"
+        case .document, .special, nil: "icon.document"
         }
         let size = NSSize(width: 32, height: 32)
         return NSImage(themeIcon: name, size: size) ?? NSImage(size: size)
     }
 
-    private enum FileKind { case volume, folder, package, application, document }
+    private enum FileKind { case volume, folder, package, application, document, special }
 
     /// What is at `path`, from its status alone: nothing is opened (a pipe
     /// would wait for its other end). Links are followed.
@@ -118,7 +119,11 @@ public final class NSWorkspace: NSObject {
         if path == "/" { return .volume }
         var status = stat()
         guard stat(path, &status) == 0 else { return nil }
-        guard status.st_mode & S_IFMT == S_IFDIR else { return .document }
+        guard status.st_mode & S_IFMT == S_IFDIR else {
+            // A pipe, a socket or a device is no document: what opened one
+            // could wait for ever.
+            return status.st_mode & S_IFMT == S_IFREG ? .document : .special
+        }
         let suffix = (path as NSString).pathExtension.lowercased()
         if suffix == "app" { return .application }
         return Self.packageExtensions.contains(suffix) ? .package : .folder
@@ -130,14 +135,39 @@ public final class NSWorkspace: NSObject {
         center.system.find(.identifier(bundleIdentifier)).map { URL(fileURLWithPath: $0.path) }
     }
 
-    /// Open an application: true once there is one at `url` to open, which
-    /// is then started. False for anything else (documents aren't opened
-    /// yet).
+    /// Open what is at `url`: an application is started or told it was
+    /// opened again, a folder is shown in the Finder, and a document goes to
+    /// the application that opens its type. True once there is something to
+    /// open it with, which is then asked. Only files: no other URLs.
     @discardableResult
     public func open(_ url: URL) -> Bool {
-        guard url.isFileURL, center.system.find(.path(url.path)) != nil else { return false }
-        openApplication(at: url, configuration: OpenConfiguration())
+        guard url.isFileURL else { return false }
+        let path = url.path
+        let kind = _fileKind(path)
+        switch kind {
+        case nil, .special:
+            return false
+        case .folder, .volume:
+            return center.system.showInFinder([path])
+        default:
+            break
+        }
+        // Only a bundle or a port's entry can be an application: `lsd` isn't
+        // asked about any other file's path.
+        if path.hasSuffix(".app") || path.hasSuffix(".desktop"), center.system.find(.path(path)) != nil {
+            openApplication(at: url, configuration: OpenConfiguration())
+            return true
+        }
+        guard kind == .document, let handler = center.system.handler(path) else { return false }
+        center.open(path: handler.path, files: [path], another: false) { _ in }
         return true
+    }
+
+    /// The application that opens what is at `url`; nil when there is no
+    /// document there.
+    public func urlForApplication(toOpen url: URL) -> URL? {
+        guard url.isFileURL, _fileKind(url.path) == .document else { return nil }
+        return center.system.handler(url.path).map { URL(fileURLWithPath: $0.path) }
     }
 
     /// Open the application at `applicationURL`: one already running is told

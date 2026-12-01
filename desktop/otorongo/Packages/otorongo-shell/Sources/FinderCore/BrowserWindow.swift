@@ -152,6 +152,12 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         back.isEnabled = history.canGoBack
         forward.isEnabled = history.canGoForward
         showEntries()
+        if place == .folder(system.places.applications) {
+            system.refreshPorts { [weak self] in
+                guard let self, self.place == .folder(self.system.places.applications) else { return }
+                self.reload()
+            }
+        }
     }
 
     private func titleIcon() {
@@ -246,6 +252,28 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     }
 
     // MARK: Opening
+
+    /// Select the entries for these files, and show the first.
+    package func select(files: [FilePath]) {
+        let wanted = Set(files)
+        switch viewMode {
+        case .icons:
+            let indexes = IndexSet(iconView.entries.indices.filter {
+                iconView.entries[$0].item.map { wanted.contains($0.path) } == true
+            })
+            iconView.select(indexes)
+            if let first = indexes.first {
+                iconView.scrollToVisible(iconView.grid.cell(first, width: iconView.bounds.width))
+            }
+        case .list:
+            let outline = listView.outline
+            let rows = IndexSet((0..<outline.numberOfRows).filter {
+                (outline.item(atRow: $0) as? ListNode)?.entry.item.map { wanted.contains($0.path) } == true
+            })
+            outline.selectRowIndexes(rows, byExtendingSelection: false)
+            if let first = rows.first { outline.scrollRowToVisible(first) }
+        }
+    }
 
     package var selectedEntries: [Entry] {
         viewMode == .icons ? iconView.selectedEntries : listView.selectedEntries

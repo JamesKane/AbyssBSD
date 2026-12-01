@@ -84,6 +84,22 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         note(window.place)
     }
 
+    // MARK: Asked to open
+
+    /// A folder is shown in a window; a file is shown in its folder's,
+    /// selected. Nothing is run for being asked for from outside.
+    package func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.isFileURL {
+            guard let path = FilePath(url.path), let item = system.item(at: path) else { continue }
+            if item.kind.isBrowsable {
+                reveal(.folder(path))
+            } else if let folder = path.parent {
+                reveal(.folder(folder))
+                browsers.first { $0.place == .folder(folder) }?.select(files: [path])
+            }
+        }
+    }
+
     // MARK: The desktop
 
     /// What the desktop holds: the disks, then what is in ~/Desktop.

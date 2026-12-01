@@ -15,6 +15,10 @@
 // "app<n>", a packed "found" reply, for each process n it knows, up to
 // "answered": it stops early rather than outgrow a record, and is asked for
 // the rest.
+//
+// "handler" says which application opens a file, by its name's extension.
+// "list" gives every application there is, from one "offset" on, in the same
+// form as "identify-all", with "more" true while there are others after.
 
 @_spi(Otorongo) import OtoPlatform
 
@@ -30,6 +34,8 @@ public enum LaunchWire {
     public static let maxTextBytes = 4096
     /// How many processes one "identify-all" asks about.
     public static let maxProcesses = 32
+    /// More applications than a "list" ever goes through.
+    public static let maxApplications = 8192
     /// A reply's applications may take this much, leaving room in a record.
     static let maxIdentifiedBytes = 48 * 1024
 
@@ -54,6 +60,9 @@ public enum LaunchWire {
         /// Which application a running process is.
         case identify(pid: Int32)
         case identifyAll([Int32])
+        /// Which application opens the file at this path.
+        case handler(String)
+        case list(offset: Int)
     }
 
     /// What `lsd` knows of an application.
@@ -82,6 +91,12 @@ public enum LaunchWire {
             m.set("method", "identify-all")
             guard !pids.isEmpty, pids.count <= maxProcesses else { throw .tooLarge(pids.count) }
             for (n, pid) in pids.enumerated() { m.set("pid\(n)", UInt64(max(pid, 0))) }
+        case .handler(let file):
+            m.set("method", "handler")
+            m.set("file", try checked(file))
+        case .list(let offset):
+            m.set("method", "list")
+            m.set("offset", UInt64(max(offset, 0)))
         case .find(let target):
             m.set("method", "find")
             try set(target, in: &m)
@@ -110,6 +125,16 @@ public enum LaunchWire {
             }
             guard !pids.isEmpty else { throw .malformed("a request about no process") }
             return .identifyAll(pids)
+        }
+        if m.string("method") == "handler" {
+            guard let file = m.string("file") else { throw .malformed("a request about no file") }
+            return .handler(try checked(file))
+        }
+        if m.string("method") == "list" {
+            guard let offset = m.uint64("offset"), offset <= UInt64(maxApplications) else {
+                throw .malformed("a list from nowhere")
+            }
+            return .list(offset: Int(offset))
         }
         let targets: [Target] = [m.string("identifier").map(Target.identifier), m.string("name").map(Target.name),
                                  m.string("path").map(Target.path)].compactMap { $0 }
@@ -188,6 +213,23 @@ public enum LaunchWire {
         return m
     }
 
+    /// The reply to "list": `applications` from `offset`, until the reply is
+    /// full.
+    public static func listed(_ applications: [Application], from offset: Int) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        var used = 0, count = 0
+        for application in applications.prefix(maxApplications).dropFirst(offset) {
+            let packed = try found(application).pack()
+            if used > 0, used + packed.count > maxIdentifiedBytes { break }
+            used += packed.count
+            m.set("app\(count)", bytes: packed)
+            count += 1
+        }
+        m.set("more", offset + count < min(applications.count, maxApplications))
+        return m
+    }
+
     // MARK: - Calling
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -250,6 +292,29 @@ public enum LaunchWire {
             rest = rest.dropFirst(Int(answered))
         }
         return known
+    }
+
+    /// The application that opens the file at `path`.
+    public static func handler(of path: String) throws(Failure) -> Application {
+        try application(try call(.handler(path)))
+    }
+
+    /// Every application there is to open.
+    public static func applications() throws(Failure) -> [Application] {
+        var all: [Application] = []
+        var more = true
+        while more, all.count < maxApplications {
+            let reply = try call(.list(offset: all.count))
+            var count = 0
+            while let bytes = reply.bytes("app\(count)") {
+                let one: Msg
+                do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
+                all.append(try application(one))
+                count += 1
+            }
+            more = reply.bool("more") == true && count > 0
+        }
+        return all
     }
 
     private static func monotonic() -> Double {
