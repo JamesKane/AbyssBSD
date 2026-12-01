@@ -120,7 +120,13 @@ package final class Compositor {
     /// Heard when each of those clients goes.
     var appClientListeners: [OpaquePointer: UnsafeMutablePointer<tw_listener>] = [:]
     /// What an application was last known by, for when it has no window.
-    var appMemory: [UInt32: (appID: String, menuAddress: String)] = [:]
+    var appMemory: [UInt32: (appID: String, menuAddress: String, process: Int32)] = [:]
+    /// otorongo_workspace_v1 (Workspace.swift).
+    var workspace: OpaquePointer?
+    var workspaceSource: OpaquePointer?
+    var lastWorkspaceListing: [WorkspaceEntry]?
+    /// How many changed listings have been pushed (a witness for the tests).
+    package internal(set) var workspacePushes = 0
     /// The application in front with no window on screen; 0 for none.
     var windowlessFront: UInt32 = 0
     var lastAppNumber: UInt32 = 0
@@ -305,6 +311,7 @@ package final class Compositor {
         try makePrivileged(socket: privilegedSocket)
         makeMenus()
         makeApplications()
+        makeWorkspace()
         if let ls = wlr_layer_shell_v1_create(display, 4) {
             layerShellGlobal = ls.pointee.global
             privilegedOnly(ls.pointee.global)
@@ -357,6 +364,8 @@ package final class Compositor {
         for l in layers { l.teardown() }
         tw_menus_destroy(menus)
         tw_applications_destroy(applicationRequests)
+        if let workspaceSource { wl_event_source_remove(workspaceSource) }
+        tw_workspace_destroy(workspace)
         tw_privileged_destroy(privileged)
     }
 

@@ -79,12 +79,34 @@ extension Compositor {
     /// by another: it outlives the surface that gave it.
     func remember(_ t: Toplevel) {
         guard appNumbers.values.contains(t.app) else { return }
-        var m = appMemory[t.app] ?? ("", "")
+        var m = appMemory[t.app] ?? ("", "", processOfClient(t.client))
         if let id = t.appID, !id.isEmpty { m.appID = id }
         let address = menuAddress(of: t.surface)
         if !address.isEmpty { m.menuAddress = address }
         if appMemory[t.app].map({ $0 != m }) ?? true { listingChanged() }
         appMemory[t.app] = m
+    }
+
+    // A title or an app id is a client's own word, of any length it can
+    // send. A message over libwayland's limit (4096 bytes) would end the
+    // connection of whoever is told, so what is passed on is cut.
+    static let sentAppIDBytes = 255
+    static let sentTitleBytes = 1024
+
+    static func sentAppID(_ appID: String) -> String { cut(appID, to: sentAppIDBytes) }
+
+    /// `text`'s first `limit` bytes, ending between characters.
+    static func cut(_ text: String, to limit: Int) -> String {
+        let bytes = text.utf8
+        guard bytes.count > limit else { return text }
+        var end = bytes.index(bytes.startIndex, offsetBy: limit)
+        // A continuation byte is 10xxxxxx: back up to where its character starts.
+        while end > bytes.startIndex, bytes[end] & 0xC0 == 0x80 { bytes.formIndex(before: &end) }
+        return String(decoding: bytes[..<end], as: UTF8.self)
+    }
+
+    private func processOfClient(_ client: OpaquePointer?) -> Int32 {
+        client.map { Int32(tw_client_process($0)) } ?? 0
     }
 
     /// Whether an application stays in front with no window on screen: only
@@ -283,7 +305,7 @@ extension Compositor {
     /// with no window.
     private func client(_ client: OpaquePointer, saysItsMenusAreAt address: String) {
         let app = applicationNumber(for: client)
-        var memory = appMemory[app] ?? ("", "")
+        var memory = appMemory[app] ?? ("", "", processOfClient(client))
         guard memory.menuAddress != address else { return }
         memory.menuAddress = address
         appMemory[app] = memory
@@ -346,7 +368,7 @@ extension Compositor {
             guard let ctx, let shell else { return }
             let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             let app = c.frontApplication
-            tw_shell_send_focused(shell, app, c.frontAppID, c.frontMenuAddress)
+            tw_shell_send_focused(shell, app, Compositor.sentAppID(c.frontAppID), c.frontMenuAddress)
         }
         hooks.list = { ctx, shell in
             guard let ctx, let shell else { return }
@@ -403,8 +425,10 @@ extension Compositor {
             let wins = windows(ofApp: app).filter(\.mapped)
             guard let first = wins.first, shellsOwn || !isShellWindow(first) else { continue }
             let pid = Int32(tw_client_pid_of(first.xdg.pointee.resource))
-            tw_shell_send_application(shell, app, first.appID ?? "", pid > 0 ? pid : 0, hiddenApps.contains(app))
-            for t in wins { tw_shell_send_window(shell, app, t.id, t.title ?? "", t.minimized) }
+            tw_shell_send_application(shell, app, Self.sentAppID(first.appID ?? ""), pid > 0 ? pid : 0, hiddenApps.contains(app))
+            for t in wins {
+                tw_shell_send_window(shell, app, t.id, Self.cut(t.title ?? "", to: Self.sentTitleBytes), t.minimized)
+            }
         }
     }
 
@@ -425,7 +449,7 @@ extension Compositor {
         where !shown.contains(app) && !memory.menuAddress.isEmpty {
             guard let client = appNumbers.first(where: { $0.value == app })?.key,
                   !(privileged.map { tw_client_is_privileged($0, client) } ?? false) else { continue }
-            tw_shell_send_application(shell, app, memory.appID, Int32(tw_client_process(client)),
+            tw_shell_send_application(shell, app, Self.sentAppID(memory.appID), Int32(tw_client_process(client)),
                                       hiddenApps.contains(app))
         }
         tw_shell_send_changed(shell)
@@ -435,6 +459,7 @@ extension Compositor {
     /// are sent the listing once everything already received has been
     /// handled, so that changes made together are sent as one.
     func listingChanged() {
+        workspaceChanged()
         guard listingSource == nil, let p = privileged, tw_shell_each_watcher(p, nil, nil) > 0 else { return }
         listingSource = wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
             guard let data else { return }
@@ -454,6 +479,7 @@ extension Compositor {
 
     /// Focus moved: tell the shell when the application in front changed.
     func focusChanged() {
+        workspaceChanged()
         let app = frontApplication
         if let t = seat?.focused { updateForeign(t) }
         for t in toplevels where t.foreignHandle != nil && t !== seat?.focused { updateForeign(t) }
@@ -462,7 +488,7 @@ extension Compositor {
         guard app != lastToldFront || address != lastToldAddress, let p = privileged else { return }
         lastToldFront = app
         lastToldAddress = address
-        tw_shell_send_focused_all(p, app, frontAppID, address)
+        tw_shell_send_focused_all(p, app, Self.sentAppID(frontAppID), address)
     }
 
     // MARK: - Menu addresses (otorongo-menu-v1, PHASE3 P3.7)

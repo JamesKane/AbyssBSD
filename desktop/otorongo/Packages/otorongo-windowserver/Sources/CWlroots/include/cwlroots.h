@@ -261,6 +261,21 @@ void tw_applications_destroy(struct tw_applications *a);
 void tw_applications_send_active(struct tw_applications *a, struct wl_client *client, bool active);
 void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
 
+/*
+ * otorongo_workspace_v1 (PHASE4 S5.5, workspace.c): the running
+ * applications, offered to every client. `bound` sends a new object the
+ * listing as it is.
+ */
+struct tw_workspace;
+struct tw_workspace *tw_workspace_create(struct wl_display *display, void *ctx,
+                                         void (*bound)(void *ctx, struct wl_resource *resource));
+void tw_workspace_destroy(struct tw_workspace *w);
+/* Call `each` (when not NULL) for every object bound: how many there are. */
+int tw_workspace_each(struct tw_workspace *w, void (*each)(void *ctx, struct wl_resource *resource), void *ctx);
+void tw_workspace_send_application(struct wl_resource *resource, uint32_t app, int32_t pid, const char *app_id,
+                                   uint32_t state);
+void tw_workspace_send_done(struct wl_resource *resource);
+
 void tw_log_silence(void);
 void tw_log_verbose(void);
 

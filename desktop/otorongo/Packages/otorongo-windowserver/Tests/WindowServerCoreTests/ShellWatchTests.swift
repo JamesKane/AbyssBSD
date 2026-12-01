@@ -101,6 +101,20 @@ extension Wlroots {
         #expect(d.last == (1, 1))
     }
 
+    /// A title and an app id as long as an application can send them don't
+    /// cost the shell its connection.
+    @Test func aVeryLongTitleDoesNotEndTheShellsConnection() throws {
+        let d = try Desk()
+        tc_shell_watch(d.shell)
+        #expect(d.told(0, 0))
+        let app = try d.h.connect()
+        let long = String(repeating: "x", count: 4076)
+        _ = try d.h.window(app, title: long, app: long)
+        #expect(d.told(1, 1))
+        _ = try d.h.window(app, title: "Two", app: long)
+        #expect(d.told(1, 2))
+    }
+
     @Test func aShellThatDidNotAskIsSentNothing() throws {
         let d = try Desk()
         let app = try d.h.connect()
