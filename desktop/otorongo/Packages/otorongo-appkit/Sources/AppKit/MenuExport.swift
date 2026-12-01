@@ -158,6 +158,8 @@ final class MenuExport: MenuProvider {
             // (it would never see the queue's work, and this request would
             // wait for the dialog to end).
             _onNextLoopTurn { [app] in
+                // Another command's dialog may have come up since.
+                guard app.modalWindow == nil else { return }
                 _ = app.sendAction(action, to: item.target, from: item)
                 // No event of ours ends with it, to validate toolbars by.
                 app.updateWindows()

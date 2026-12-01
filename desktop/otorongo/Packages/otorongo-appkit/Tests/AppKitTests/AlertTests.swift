@@ -64,6 +64,20 @@ import Testing
         #expect(NSApp.modalWindow == nil && !alert.window.isVisible)
     }
 
+    /// A countdown alert (Jaguar's logout) changes its words while it runs:
+    /// it must still be answerable.
+    @Test func anAlertChangedWhileItRunsCanStillBeAnswered() {
+        let alert = alert("Log Out", "Cancel")
+        _onNextLoopTurn {
+            alert.informativeText = "Logging out in 4 seconds"
+            alert.messageText = "Are you sure?"
+            _ = alert.addButton(withTitle: "Wait")
+            alert.buttons[1].performClick(nil)
+        }
+        #expect(alert.runModal() == .alertSecondButtonReturn)
+        #expect(NSApp.modalWindow == nil)
+    }
+
     @Test func aClickOnTheSecondOneReturnsTheSecond() {
         let alert = alert("Log Out", "Cancel")
         _onNextLoopTurn { alert.buttons[1].performClick(nil) }

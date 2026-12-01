@@ -72,7 +72,9 @@ public final class NSAlert: NSObject {
 
     @IBAction func answer(_ sender: Any?) {
         // Only the alert whose loop it is has a loop to end.
-        guard let button = sender as? NSButton, let panel = _panel, NSApplication.shared.modalWindow === panel
+        // The panel it runs in, which is kept though the alert is changed
+        // meanwhile (the change shows the next time it is laid out).
+        guard let button = sender as? NSButton, let panel = running, NSApplication.shared.modalWindow === panel
         else { return }
         NSApplication.shared.stopModal(withCode: NSApplication.ModalResponse(rawValue: button.tag))
     }
@@ -132,8 +134,14 @@ public final class NSAlert: NSObject {
     /// stopped the loop another way.
     @discardableResult
     public func runModal() -> NSApplication.ModalResponse {
-        NSApplication.shared.runModal(for: window)
+        let panel = window
+        running = panel
+        defer { running = nil }
+        return NSApplication.shared.runModal(for: panel)
     }
+
+    /// The panel being run, if it is.
+    private weak var running: NSWindow?
 
     // MARK: Layout
 
