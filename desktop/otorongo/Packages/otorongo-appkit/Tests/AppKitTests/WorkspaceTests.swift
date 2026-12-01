@@ -26,6 +26,11 @@ private final class FakeSystem: @unchecked Sendable {
     var nextProcess: Int32 = 900
     var gone: Set<Int32> = []
     var quits: [Int32] = [], reopens: [Int32] = [], kills: [Int32] = []
+    /// Processes now running another program than the fixture's.
+    var programs: [Int32: String] = [:]
+    var ownReopens = 0
+    /// Done while the next launch is under way.
+    var duringLaunch: (() -> Void)?
 
     var system: _WorkspaceSystem {
         _WorkspaceSystem(
@@ -51,12 +56,18 @@ private final class FakeSystem: @unchecked Sendable {
             },
             launch: { [self] target in
                 launches.append(target)
+                let then = duringLaunch
+                duringLaunch = nil
+                then?()
                 return [nextProcess]
             },
-            executable: { pid in "/bin/program\(pid)" },
+            executable: { [self] pid in gone.contains(pid) ? nil : programs[pid] ?? "/bin/program\(pid)" },
             processExists: { [self] pid in !gone.contains(pid) },
             quit: { [self] pid in quits.append(pid); return true },
             reopen: { [self] pid in reopens.append(pid) },
+            reopenOwn: { [self] in ownReopens += 1 },
+            ownState: { nil },
+            later: { body in MainActor.assumeIsolated(body) },
             kill: { [self] pid in kills.append(pid); return true })
     }
 
@@ -287,6 +298,131 @@ private final class Heard: @unchecked Sendable {
         #expect(!started.isTerminated)
         system.gone = [900]
         #expect(started.isTerminated && !started.terminate())
+    }
+
+    /// A listed process can end while its application stays, and its number
+    /// be used again: what isn't the program that was identified is not
+    /// signalled.
+    @Test func aProcessThatIsNoLongerTheApplicationsIsNotSignalled() {
+        let system = FakeSystem()
+        system.knows(100, "edit"); system.knows(101, "draw")
+        system.first = [listed(1, 100), listed(2, 101)]
+        let (workspace, _) = make(system)
+        let all = workspace.runningApplications
+        system.programs[100] = "/usr/bin/somebody-else"
+        system.gone = [101]
+        for application in all {
+            #expect(!application.terminate() && !application.forceTerminate())
+        }
+        #expect(system.quits.isEmpty && system.kills.isEmpty)
+        // And listing it again doesn't take the stranger for it.
+        system.changed?([listed(1, 100, active: true), listed(2, 101)])
+        #expect(all[0].executableURL?.path == "/bin/program100" && !all[0].forceTerminate())
+    }
+
+    @Test func theProcessAnApplicationIsListedByCanChange() {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        system.first = [listed(1, 100)]
+        let (workspace, _) = make(system)
+        let edit = workspace.runningApplications[0]
+        system.changed?([listed(1, 102)])
+        #expect(workspace.runningApplications == [edit] && edit.processIdentifier == 102)
+        #expect(edit.bundleIdentifier == "edit" && edit.executableURL?.path == "/bin/program102")
+        #expect(edit.forceTerminate() && system.kills == [102])
+        // With none left connected that is known, there is nothing to signal.
+        system.changed?([listed(1, 0)])
+        #expect(edit.processIdentifier == -1 && !edit.forceTerminate() && system.kills == [102])
+    }
+
+    /// Something opened that was never listed under its process leaves
+    /// nothing for a later one in that number to be taken for.
+    @Test func whatWasStartedAndGoneIsNotTakenForALaterApplication() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        let (workspace, _) = make(system)
+        let started = try #require(open(workspace, "/Applications/edit.app").application)
+        system.gone = [900]
+        system.changed?([])
+        system.gone = []
+        system.known = [:]
+        system.changed?([listed(4, 900)])
+        let stranger = try #require(workspace.runningApplications.first)
+        #expect(stranger != started && stranger.bundleIdentifier == nil && started.isTerminated)
+    }
+
+    @Test func openingTwiceBeforeItIsListedStartsOne() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        let (workspace, _) = make(system)
+        system.holdsWork = true
+        let first = open(workspace, "/Applications/edit.app")
+        let second = open(workspace, "/Applications/edit.app")
+        system.runWork()
+        system.runWork()
+        #expect(system.launches.count == 1)
+        let started = try #require(first.application)
+        #expect(second.application == started)
+        // And once it has started but isn't listed yet.
+        system.holdsWork = false
+        #expect(open(workspace, "/Applications/edit.app").application == started && system.launches.count == 1)
+        // One that has died is started afresh.
+        system.gone = [900]
+        system.nextProcess = 901
+        #expect(open(workspace, "/Applications/edit.app").application != started && system.launches.count == 2)
+    }
+
+    /// A second connection of this process's (a library's own) is not a
+    /// second application, and its going is not this one's end.
+    @Test func openingWhileItIsBeingStartedWaitsForTheFirst() throws {
+        let system = FakeSystem()
+        system.knows(100, "edit")
+        let (workspace, _) = make(system)
+        var second: Opened?
+        system.duringLaunch = {
+            MainActor.assumeIsolated { second = self.open(workspace, "/Applications/edit.app") }
+            #expect(second?.application == nil && second?.error == nil, "not answered yet")
+        }
+        let first = open(workspace, "/Applications/edit.app")
+        let started = try #require(first.application)
+        #expect(second?.application == started && system.launches.count == 1)
+    }
+
+    @Test func thisApplicationIsListedOnceAndNeverEndsInItsOwnList() {
+        let system = FakeSystem()
+        system.first = [listed(1, 50), listed(2, 50, active: true)]
+        let (workspace, center) = make(system)
+        #expect(workspace.runningApplications == [center.current] && center.current.isActive)
+        let heard = Heard(center.notifications)
+        system.changed?([listed(1, 50, active: true)])
+        system.changed?([listed(2, 50, active: true)])
+        #expect(heard.all.isEmpty && !center.current.isTerminated)
+        #expect(workspace.runningApplications == [center.current])
+    }
+
+    @Test func openingThisApplicationReopensIt() {
+        let system = FakeSystem()
+        system.known[7] = LaunchWire.Application(identifier: "self", name: "Self", path: "/A/self.app")
+        let center = _WorkspaceCenter(system: system.system, ownProcess: 50,
+                                      ownIdentity: _ApplicationIdentity(bundleIdentifier: "self"))
+        let result = open(NSWorkspace(center: center), "/A/self.app")
+        #expect(result.application == center.current && system.ownReopens == 1 && system.launches.isEmpty)
+    }
+
+    /// Whatever was said of a launch is said of its end.
+    @Test func aLaunchToldIsAlwaysToldToEnd() {
+        let system = FakeSystem()
+        system.knows(100, "extra", accessory: true)
+        let (workspace, center) = make(system)
+        _ = workspace.runningApplications
+        let heard = Heard(center.notifications)
+        system.lsdAnswers = false
+        system.changed?([listed(1, 100)])
+        system.lsdAnswers = true
+        system.changed?([listed(1, 100, active: true)])
+        system.changed?([])
+        #expect(heard.all.filter { $0.hasPrefix("launch") }.count == 1)
+        #expect(heard.all.filter { $0.hasPrefix("terminate") }.count == 1, "\(heard.all)")
     }
 
     @Test func whatIsNotAnApplicationIsNotOpened() {

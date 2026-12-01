@@ -22,10 +22,19 @@ extension Compositor {
         let front = frontApplication
         return appMemory.keys.sorted().compactMap { app in
             guard let memory = appMemory[app], !isShellApplication(app) else { return nil }
-            return WorkspaceEntry(app: app, process: memory.process,
+            return WorkspaceEntry(app: app, process: connectedProcess(of: app, first: memory.process),
                                   appID: Self.sentAppID(memory.appID),
                                   hidden: hiddenApps.contains(app), active: app == front)
         }
+    }
+
+    /// The process `app` is listed by: the one it was first known by while a
+    /// connection of that process's remains, else another's. Never one with
+    /// none, whose number may be somebody else's by now.
+    private func connectedProcess(of app: UInt32, first: Int32) -> Int32 {
+        let connected = appNumbers.compactMap { client, n in n == app ? Int32(tw_client_process(client)) : nil }
+            .filter { $0 > 0 }
+        return connected.contains(first) ? first : connected.min() ?? 0
     }
 
     private func isShellApplication(_ app: UInt32) -> Bool {

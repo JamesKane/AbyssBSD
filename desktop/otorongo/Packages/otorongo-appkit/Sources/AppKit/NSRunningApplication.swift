@@ -67,20 +67,29 @@ public final class NSRunningApplication: NSObject, @unchecked Sendable {
     // MARK: How it is
 
     /// In front.
-    public var isActive: Bool { center.read { record.isActive } }
+    public var isActive: Bool {
+        center.unlistedOwnState(record)?.isActive ?? center.read { record.isActive }
+    }
     public var ownsMenuBar: Bool { isActive }
-    public var isHidden: Bool { center.read { record.isHidden } }
+    public var isHidden: Bool {
+        center.unlistedOwnState(record)?.isHidden ?? center.read { record.isHidden }
+    }
     /// An application is listed once it has a window or menus, which is
     /// taken for its having launched.
-    public var isFinishedLaunching: Bool { center.read { record.wasListed } }
+    public var isFinishedLaunching: Bool {
+        center.unlistedOwnState(record)?.hasLaunched ?? center.read { record.wasListed }
+    }
 
     public var isTerminated: Bool {
         center.read {
             if record.isTerminated { return true }
             // One just launched and not yet listed has only its process to
             // go by.
-            guard !record.wasListed, !record.isCurrent, record.process > 0 else { return false }
-            return !center.system.processExists(record.process)
+            guard !record.wasListed, !record.isCurrent, record.process > 0,
+                  !center.system.processExists(record.process) else { return false }
+            // For good: the number comes round again.
+            record.isTerminated = true
+            return true
         }
     }
 
@@ -112,12 +121,14 @@ public final class NSRunningApplication: NSObject, @unchecked Sendable {
     }
 
     /// Ask the application to quit: true when it was asked. It may say no,
-    /// and goes in its own time. One with no application service (a port) is
-    /// sent `SIGTERM`.
+    /// and goes in its own time. One with no application service (a port, or
+    /// one whose service isn't up yet) is sent `SIGTERM`. False when its
+    /// process can't be told to be still running what it was.
     @discardableResult
     public func terminate() -> Bool {
         if record.isCurrent {
-            center.system.onHome { NSApplication.shared.terminate(nil) }
+            // After this returns, as another's would be.
+            center.system.later { NSApplication.shared.terminate(nil) }
             return true
         }
         guard let process = otherProcess() else { return false }
@@ -132,12 +143,8 @@ public final class NSRunningApplication: NSObject, @unchecked Sendable {
         return center.system.kill(process)
     }
 
-    /// The process to signal, while the application runs. Never 0, 1 or a
-    /// group.
     private func otherProcess() -> Int32? {
-        guard !isTerminated else { return nil }
-        let process = center.read { record.process }
-        return process > 1 ? process : nil
+        isTerminated ? nil : center.signalTarget(record)
     }
 
     public override var description: String {

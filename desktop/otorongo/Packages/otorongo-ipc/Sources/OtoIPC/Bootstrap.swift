@@ -122,6 +122,7 @@ public enum Bootstrap {
     /// crash left behind is not a service).
     public static func list(prefix: String) -> [String] {
         if let b = try? IPC.connect(path: socketPath) {
+            applyTimeouts(b.raw, seconds: requestTimeout)
             var request = Msg()
             request.set("method", "list")
             request.set("prefix", prefix)

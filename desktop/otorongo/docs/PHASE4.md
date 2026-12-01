@@ -1485,6 +1485,50 @@ a connection the application has, and nothing is lost when `lsd` restarts.
 `icon(forFile:)`, `recycle`, `isFilePackage` and opening documents go with
 S5.6.
 
+**Built,** as above. How it behaves:
+
+- **The listing** has an application from its first window on screen, or from
+  saying where its menus are, until its last connection ends, so a splash
+  window closing isn't a quit. The shell's processes are left out (**the
+  Finder** will have to be let in, S5.6; a shell process's connection carries
+  `loginwindow`'s credentials, so its process isn't the one listed either).
+- **Bound only on first use,** and the first listing is waited for on an event
+  queue of its own, so a first read inside an event handler dispatches nothing
+  else.
+- **What each is** comes from `lsd` ("identify-all", one request for many,
+  since `lsd` answers one client at a time). An application is listed, and its
+  launch told, once `lsd` has answered or failed. The first read waits up to a
+  second; later ones are asked off the thread. If `lsd` can't be asked, it is
+  listed by its program's name and asked about again with the next listing.
+- **Values change only as the run loop turns,** and may be read from any
+  thread, as Apple says. Off the application's thread, nothing is listed until
+  it has first been asked for there.
+- **A record follows the WindowServer's number,** never the process's.
+  `terminate()` and `forceTerminate()` signal a process only while it still
+  runs the program it was identified by, and answer false otherwise (so also
+  after the program's file is replaced).
+- **Opening** a running application sends it MenuWire's `reopen`; else `lsd`
+  starts it, and the object handed back is the one later listed.
+- **Not as on a Mac:** another application can't be activated, hidden or shown
+  (**false**). The WindowServer lets the one in front hand the front on
+  (S3.0), but nothing carries that to the other, so a running application
+  opened again doesn't come forward by itself: **the Finder will need this.**
+  Also: `forceTerminate()` ends one process (the shell's Force Quit ends them
+  all); a port with no application service gets `SIGTERM` from `terminate()`;
+  `OpenConfiguration.activates` isn't acted on; will-launch is never posted;
+  no key-value observing, `icon`, `launchDate` or `executableArchitecture`;
+  documents aren't opened.
+- **Found on the way, and fixed** (both were on `main`): a title or app id
+  near 4 KB, passed to the shell, made a message over libwayland's limit and
+  ended the Dock's or the bar's connection; and cutting a long title to fit
+  its bar cost the square of its length, stopping the WindowServer for
+  seconds.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-12-01-workspace.md](reviews/2026-12-01-workspace.md)): one
+  must-fix fault, fixed (a signal could reach a stranger), with the others it
+  found but two. Open there: `SIGTERM` where a polite quit can't be asked,
+  and what Mac source would still miss.
+
 ### S6. Foreign menus
 
 P4.0a is decided (ADR-0002, amendments): our own description of `gtk_shell1`,

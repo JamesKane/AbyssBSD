@@ -181,6 +181,7 @@ open class NSApplication: NSResponder {
     private var drainScheduled = false
     private var nextWindowNumber = 1
     private var launched = false
+    var _hasLaunched: Bool { launched }
 
     public override init() { super.init() }
 

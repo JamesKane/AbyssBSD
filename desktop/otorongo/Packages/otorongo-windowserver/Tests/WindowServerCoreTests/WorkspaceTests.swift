@@ -99,6 +99,20 @@ extension Wlroots {
         #expect(w.told([Listed(appID: "org.otorongo.one", active: true)]))
     }
 
+    /// An application can span connections, and the one it was first known
+    /// by can end: its process, whose number may be used again, mustn't be
+    /// listed any longer.
+    @Test func theProcessListedIsOneStillConnected() throws {
+        let w = try Watcher()
+        let app = try w.h.connect()
+        let (_, top) = try w.h.window(app, app: "org.otorongo.one")
+        #expect(w.told([Listed(appID: "org.otorongo.one", active: true)]))
+        // As if the connection it was first known by were another process's,
+        // since ended. (The test's clients are all this process.)
+        w.h.compositor.appMemory[top.app]?.process = 0x7FFF_0000
+        #expect(w.h.compositor.workspaceListing.map(\.process) == [getpid()])
+    }
+
     /// An app id is the client's own word, of any length it can send.
     @Test func aVeryLongAppIDIsCutBetweenCharacters() throws {
         let w = try Watcher()

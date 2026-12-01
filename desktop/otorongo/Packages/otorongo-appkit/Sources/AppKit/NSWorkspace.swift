@@ -56,6 +56,9 @@ public final class NSWorkspace: NSObject {
 
     // MARK: Notifications
 
+    /// Declared for Mac source; never posted.
+    public static let willLaunchApplicationNotification =
+        Notification.Name("NSWorkspaceWillLaunchApplicationNotification")
     public static let didLaunchApplicationNotification =
         Notification.Name("NSWorkspaceDidLaunchApplicationNotification")
     public static let didTerminateApplicationNotification =
@@ -108,6 +111,7 @@ public final class NSWorkspace: NSObject {
         }
     }
 
+    @discardableResult
     public func openApplication(at applicationURL: URL,
                                 configuration: OpenConfiguration) async throws -> NSRunningApplication {
         try await withCheckedThrowingContinuation { continuation in

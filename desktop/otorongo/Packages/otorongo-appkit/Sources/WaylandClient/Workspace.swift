@@ -76,7 +76,8 @@ extension Display {
         _ = wl_display_dispatch_queue_pending(display, queue)
         // From here its events come with all the others.
         wl_proxy_set_queue(proxy, nil)
-        if !answered { roundtrip() }   // which notices the connection's end
-        return true
+        // A connection that failed is noticed by the next read of it, not
+        // from here, which may be inside an event handler.
+        return answered
     }
 }

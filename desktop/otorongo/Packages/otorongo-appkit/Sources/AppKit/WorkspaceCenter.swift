@@ -43,8 +43,12 @@ struct _ApplicationIdentity: Equatable, Sendable {
     var bundleIdentifier: String?
     var name: String?
     var bundleURL: URL?
-    var executableURL: URL?
+    /// The program its process ran when it was identified, as the system
+    /// names it: what a process must still be running to be signalled.
+    var executablePath: String?
     var isAccessory = false
+
+    var executableURL: URL? { executablePath.map { URL(fileURLWithPath: $0) } }
 }
 
 /// One application. Everything but `isCurrent` is under the center's lock.
@@ -56,6 +60,11 @@ final class _ApplicationRecord: @unchecked Sendable {
     var isActive = false
     var isTerminated = false
     var wasListed = false
+    var isListed = false
+    /// `lsd` has said what it is, or that it doesn't know.
+    var identified = false
+    /// It is one whose launch is told, and so its end.
+    var announced = false
     /// The one object handed out while it runs; let go when it ends.
     var object: NSRunningApplication?
 
@@ -83,6 +92,13 @@ struct _WorkspaceSystem: Sendable {
     var processExists: @Sendable (Int32) -> Bool
     var quit: @Sendable (Int32) -> Bool
     var reopen: @Sendable (Int32) -> Void
+    /// This application was opened again.
+    var reopenOwn: @Sendable () -> Void
+    /// This application's own account of itself, where it can be read at
+    /// once.
+    var ownState: @Sendable () -> (isActive: Bool, isHidden: Bool, hasLaunched: Bool)?
+    /// Run on the application's thread on a later turn, even from there.
+    var later: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
     var kill: @Sendable (Int32) -> Bool
 
     /// The session's.
@@ -92,7 +108,16 @@ struct _WorkspaceSystem: Sendable {
         onHome: { body in
             if let home = NSApplication._home { return home.perform(body) }
             if Thread.isMainThread { return MainActor.assumeIsolated(body) }
-            DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+            // The application is made there first, so that its thread is
+            // known: asking again from the block would otherwise find none
+            // known, and post itself again for ever where the main queue
+            // isn't served on the process's first thread.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    _ = NSApplication.shared
+                    body()
+                }
+            }
         },
         inBackground: { body in Thread.detachNewThread { body() } },
         identify: { pids, timeout in try? LaunchWire.identify(pids: pids, timeout: timeout) },
@@ -106,6 +131,20 @@ struct _WorkspaceSystem: Sendable {
         },
         reopen: { pid in
             if let name = service(of: pid) { _ = try? MenuClient.beginReopen(name) }
+        },
+        reopenOwn: {
+            NSApplication._home?.perform { NSApplication.shared._reopen() }
+        },
+        ownState: {
+            guard NSApplication._home?.isCurrent == true else { return nil }
+            return MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                return (app.isActive, app.isHidden, app._hasLaunched)
+            }
+        },
+        later: { body in
+            if let home = NSApplication._home { return home.later { MainActor.assumeIsolated(body) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated(body) }
         },
         kill: { pid in Glibc.kill(pid, SIGKILL) == 0 })
 
@@ -143,12 +182,20 @@ final class _WorkspaceCenter: @unchecked Sendable {
     /// Applications started from here that the system hasn't listed yet.
     private var awaited: [_ApplicationRecord] = []
     private static let maxAwaited = 64
-    private lazy var own = _ApplicationRecord(process: ownProcess, identity: Self.ownIdentity(), isCurrent: true)
+    /// Openings under way, by bundle identifier, with who else waits for
+    /// each.
+    private var launching: [String: [Opening]] = [:]
+    private let ownIdentityGiven: _ApplicationIdentity?
+    private lazy var own = _ApplicationRecord(process: ownProcess,
+                                              identity: ownIdentityGiven ?? Self.ownIdentity(), isCurrent: true)
 
-    init(system: _WorkspaceSystem, ownProcess: Int32 = getpid()) {
+    init(system: _WorkspaceSystem, ownProcess: Int32 = getpid(), ownIdentity: _ApplicationIdentity? = nil) {
         self.system = system
         self.ownProcess = ownProcess
+        ownIdentityGiven = ownIdentity
     }
+
+    typealias Opening = @Sendable (Result<NSRunningApplication, _WorkspaceError>) -> Void
 
     func read<T>(_ body: () -> T) -> T {
         lock.lock()
@@ -213,6 +260,16 @@ final class _WorkspaceCenter: @unchecked Sendable {
 
     /// A listing has come. Called on the application's thread.
     @MainActor private func apply(_ all: [_ListedApplication], initial: Bool) {
+        // This process is one application, whatever connections it has (a
+        // library may open its own): they are folded into one, under a number
+        // no application has.
+        let mine = all.filter { $0.processID == ownProcess }
+        var all = all.filter { $0.processID != ownProcess }
+        if let first = mine.first {
+            all.append(_ListedApplication(app: 0, processID: ownProcess, appID: first.appID,
+                                          isHidden: mine.allSatisfy(\.isHidden),
+                                          isActive: mine.contains(where: \.isActive)))
+        }
         let ask: [_ListedApplication] = read {
             listing = true
             latest = all
@@ -274,23 +331,40 @@ final class _WorkspaceCenter: @unchecked Sendable {
         var came: [NSRunningApplication] = [], hid: [(Notification.Name, NSRunningApplication)] = []
         var activated: [NSRunningApplication] = []
         read {
+            // What was started and has gone must not be taken for whatever
+            // comes in its process's number.
+            awaited.removeAll { record in
+                guard !system.processExists(record.process) else { return false }
+                record.isTerminated = true
+                return true
+            }
             let present = Set(latest.map(\.app))
             for app in order where !present.contains(app) {
                 guard let record = records.removeValue(forKey: app) else { continue }
                 let application = object(record)
                 if record.isActive { deactivated.append(application) }
                 record.isActive = false
+                record.isListed = false
+                // This application goes on, listed or not.
+                guard !record.isCurrent else { continue }
                 record.isTerminated = true
                 record.object = nil
-                if !record.identity.isAccessory { ended.append(application) }
+                if record.announced { ended.append(application) }
             }
             order.removeAll { !present.contains($0) }
             for e in latest {
                 guard let answer = answers[e.app] else { continue }
                 if let record = records[e.app] {
-                    // What `lsd` couldn't say before.
-                    if !record.isCurrent, let answer {
-                        record.identity = identity(e, answer)
+                    if !record.isCurrent {
+                        if record.process != e.processID {
+                            record.process = e.processID
+                            record.identity.executablePath = executable(e.processID)
+                        }
+                        // What `lsd` couldn't say before.
+                        if !record.identified, !unanswered.contains(e.app) {
+                            if let answer { record.identity = identity(e, answer) }
+                            record.identified = true
+                        }
                     }
                     if record.isActive != e.isActive {
                         record.isActive = e.isActive
@@ -305,19 +379,26 @@ final class _WorkspaceCenter: @unchecked Sendable {
                     let record: _ApplicationRecord
                     if e.processID == ownProcess {
                         record = own
-                    } else if let i = awaited.firstIndex(where: { $0.process == e.processID }) {
+                    } else if let i = awaited.firstIndex(where: { isWhatWasStarted($0, e, answer) }) {
                         record = awaited.remove(at: i)
-                        if let answer { record.identity = identity(e, answer) }
+                        if let answer {
+                            record.identity = identity(e, answer)
+                        } else {
+                            record.identity.executablePath = executable(e.processID)
+                        }
                     } else {
                         record = _ApplicationRecord(process: e.processID, identity: identity(e, answer))
                     }
+                    record.identified = !unanswered.contains(e.app)
+                    record.announced = !record.isCurrent && !record.identity.isAccessory
+                    record.isListed = true
                     record.isHidden = e.isHidden
                     record.isActive = e.isActive
                     record.isTerminated = false
                     record.wasListed = true
                     records[e.app] = record
                     order.append(e.app)
-                    if !record.identity.isAccessory { came.append(object(record)) }
+                    if record.announced { came.append(object(record)) }
                     if e.isActive { activated.append(object(record)) }
                 }
             }
@@ -334,16 +415,48 @@ final class _WorkspaceCenter: @unchecked Sendable {
         }
     }
 
+    // Under `lock`. Whether `listed` is the application awaited: its
+    // process, and what `lsd` says of that when it says anything. `lsd` knows
+    // what it started, so knowing nothing of it means this is another.
+    private func isWhatWasStarted(_ record: _ApplicationRecord, _ listed: _ListedApplication,
+                                  _ answer: LaunchWire.Application?) -> Bool {
+        guard record.process == listed.processID else { return false }
+        if unanswered.contains(listed.app) { return true }
+        return answer?.identifier == record.identity.bundleIdentifier
+    }
+
+    /// The process to signal for `record`: one still running what was
+    /// identified. A process can end while its application stays listed (its
+    /// child holding the connection), and its number be somebody else's. Never
+    /// 0, 1 or a group.
+    func signalTarget(_ record: _ApplicationRecord) -> Int32? {
+        let (process, expected) = read { (record.process, record.identity.executablePath) }
+        guard process > 1, let expected, system.executable(process) == expected else { return nil }
+        return process
+    }
+
+    /// This application's state where the listing doesn't have it (not yet,
+    /// or no system lists any).
+    func unlistedOwnState(_ record: _ApplicationRecord)
+        -> (isActive: Bool, isHidden: Bool, hasLaunched: Bool)? {
+        guard record.isCurrent, !read({ record.isListed }) else { return nil }
+        return system.ownState()
+    }
+
     // MARK: - Identity
 
     private func identity(_ listed: _ListedApplication, _ said: LaunchWire.Application?) -> _ApplicationIdentity {
         var identity = said.map(Self.identity) ?? _ApplicationIdentity()
-        identity.executableURL = system.executable(listed.processID).map { URL(fileURLWithPath: $0) }
+        identity.executablePath = executable(listed.processID)
         if identity.name == nil {
             identity.name = identity.executableURL?.lastPathComponent
                 ?? (listed.appID.isEmpty ? nil : listed.appID)
         }
         return identity
+    }
+
+    private func executable(_ process: Int32) -> String? {
+        process > 0 ? system.executable(process) : nil
     }
 
     private static func identity(_ said: LaunchWire.Application) -> _ApplicationIdentity {
@@ -359,15 +472,14 @@ final class _WorkspaceCenter: @unchecked Sendable {
             bundleIdentifier: bundle.bundleIdentifier,
             name: named ?? ProcessInfo.processInfo.processName,
             bundleURL: bundle.bundlePath.hasSuffix(".app") ? bundle.bundleURL : nil,
-            executableURL: bundle.executableURL)
+            executablePath: bundle.executableURL?.path)
     }
 
     // MARK: - Opening
 
     /// `NSWorkspace.openApplication`: one running is reopened, else one is
     /// started. `done` is called on a thread of its own.
-    func open(path: String, another: Bool,
-              done: @escaping @Sendable (Result<NSRunningApplication, _WorkspaceError>) -> Void) {
+    func open(path: String, another: Bool, done: @escaping Opening) {
         start()
         // After the listing has started, which is on the application's thread.
         system.onHome { [self] in
@@ -375,24 +487,67 @@ final class _WorkspaceCenter: @unchecked Sendable {
                 guard !path.isEmpty, let wanted = system.find(.path(path)) else {
                     return done(.failure(_WorkspaceError("there is no application there")))
                 }
-                if !another, let running = read({ () -> NSRunningApplication? in
-                    order.compactMap { records[$0] }
-                        .first { $0.identity.bundleIdentifier == wanted.identifier && !$0.isCurrent }
-                        .map(object)
-                }) {
-                    system.reopen(read { running.record.process })
-                    return done(.success(running))
+                if another { return done(launch(path, wanted)) }
+                switch alreadyOpen(wanted, done) {
+                case .own(let application):
+                    system.reopenOwn()
+                    done(.success(application))
+                case .listed(let application, let process):
+                    system.reopen(process)
+                    done(.success(application))
+                case .starting(let application): done(.success(application))
+                case .underWay: break      // `done` is called with the first's
+                case .no:
+                    let result = launch(path, wanted)
+                    let waiting = read { launching.removeValue(forKey: wanted.identifier) ?? [] }
+                    done(result)
+                    for other in waiting { other(result) }
                 }
-                let processes: [Int32]
-                do { processes = try system.launch(.path(path)) } catch {
-                    return done(.failure(_WorkspaceError("\(error)")))
-                }
-                guard let process = processes.first else {
-                    return done(.failure(_WorkspaceError("nothing was started")))
-                }
-                done(.success(read { await_(process, wanted) }))
             }
         }
+    }
+
+    private enum AlreadyOpen {
+        case own(NSRunningApplication)
+        case listed(NSRunningApplication, process: Int32)
+        /// Started from here and not listed yet.
+        case starting(NSRunningApplication)
+        /// Being started now.
+        case underWay
+        /// Not open: the caller starts it.
+        case no
+    }
+
+    private func alreadyOpen(_ wanted: LaunchWire.Application, _ done: @escaping Opening) -> AlreadyOpen {
+        read {
+            let identifier = wanted.identifier
+            if own.identity.bundleIdentifier == identifier { return .own(object(own)) }
+            if let record = order.compactMap({ records[$0] })
+                .first(where: { $0.identity.bundleIdentifier == identifier }) {
+                return .listed(object(record), process: record.process)
+            }
+            if let record = awaited.first(where: {
+                $0.identity.bundleIdentifier == identifier && system.processExists($0.process)
+            }) {
+                return .starting(NSRunningApplication(record: record, center: self))
+            }
+            if launching[identifier] != nil {
+                launching[identifier]?.append(done)
+                return .underWay
+            }
+            launching[identifier] = []
+            return .no
+        }
+    }
+
+    private func launch(_ path: String, _ wanted: LaunchWire.Application)
+        -> Result<NSRunningApplication, _WorkspaceError> {
+        let processes: [Int32]
+        do { processes = try system.launch(.path(path)) } catch {
+            return .failure(_WorkspaceError("\(error)"))
+        }
+        guard let process = processes.first else { return .failure(_WorkspaceError("nothing was started")) }
+        return .success(read { await_(process, wanted) })
     }
 
     // Under `lock`. The object for a process just started: the listed one,
@@ -402,8 +557,9 @@ final class _WorkspaceCenter: @unchecked Sendable {
             return object(record)
         }
         var identity = Self.identity(said)
-        identity.executableURL = system.executable(process).map { URL(fileURLWithPath: $0) }
+        identity.executablePath = executable(process)
         let record = _ApplicationRecord(process: process, identity: identity)
+        record.identified = true
         awaited.append(record)
         if awaited.count > Self.maxAwaited { awaited.removeFirst() }
         return NSRunningApplication(record: record, center: self)

@@ -43,10 +43,11 @@ table and outline views) are on `main`. `phase4/s6-dbus` has the D-Bus codec (S6
 `main` (merge it in first). S4.0 is measured (text copies both ways with
 `geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
 (on-demand services) are on `main`.
-S5.4 (the toolbar) and S5.5's dragging are on `main` too. Next: S5.5's
-other half (`NSWorkspace`, with S3.5: first, how to know what runs), then the
-Finder, before which `NSTableCellView` is wanted. Open Cocoa findings:
-reviews/ (eight).
+S5.4 (the toolbar) and S5.5 (dragging, and `NSWorkspace` with S3.5) are on
+`main` too. Next: the Finder (S5.6), before which `NSTableCellView` is wanted.
+It will need what `NSWorkspace` can't yet do (PHASE4 §12, S5.5): bring a
+running application forward, be listed itself, and open documents. Open Cocoa
+findings: reviews/ (nine).
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and

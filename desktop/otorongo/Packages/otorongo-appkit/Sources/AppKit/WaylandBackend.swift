@@ -100,6 +100,8 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         let home = ServingThread()
         nonisolated(unsafe) let changed = changed
         var first = true
+        // What comes before this returns: the newest of it is the first.
+        var newest: [_ListedApplication]?
         let watching = display.watchApplications { listing in
             let listed = listing.map {
                 _ListedApplication(app: $0.app, processID: $0.processID, appID: $0.appID,
@@ -108,12 +110,13 @@ public final class WaylandBackendProvider: WindowBackendProvider {
             // Apple: what these say changes only when the run loop turns, and
             // a round trip made elsewhere may be what read this.
             if first {
-                MainActor.assumeIsolated { changed(listed) }
+                newest = listed
             } else {
                 home.later { MainActor.assumeIsolated { changed(listed) } }
             }
         }
         first = false
+        if watching, let newest { changed(newest) }
         return watching
     }
 

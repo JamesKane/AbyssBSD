@@ -43,6 +43,8 @@ package struct LaunchService: Sendable {
         case .launch(let target, let files):
             guard let app = application(target) else { return LaunchWire.refusal("there is no such application") }
             do {
+                // What has ended is forgotten: its number comes round again.
+                started = started.filter { Platform.executable(of: $0.key) != nil }
                 let pids = try launcher.launch(app, files: files)
                 for pid in pids { started[pid] = app }
                 return LaunchWire.launched(pids)
