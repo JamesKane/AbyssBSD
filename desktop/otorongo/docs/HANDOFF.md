@@ -59,6 +59,10 @@ The two-program workspace test (`oneProgramOpensAnotherHearsItComeAndQuitsIt`)
 takes 0.73–0.76 s in an idle jail, near the limit; if it crosses 1 s, take
 out its second opening.
 
+The menu bar's clock test (`theClockComesToTheRightEndAndOpens`) fails now
+and then on the first full run after a rebuild on the Linux box: its 0.8 s
+covers a newly linked bar's first start. It passes (0.27 s) when run again.
+
 **Load tests:** don't run `tools/dev bench` on the Linux box (owner,
 2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
 `TMPDIR=~/.cache/otorongo-tmp`.

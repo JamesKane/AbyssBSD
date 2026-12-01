@@ -1551,8 +1551,9 @@ S5.6.
   Dock tile, first, which can't be removed or quit
 - [x] **Browse in Finder,** in the smoke run on both hosts: a folder opened
   from the desktop, down and back
-- [ ] **Opening:** documents by type through `lsd`, folders in the running
+- [x] **Opening:** documents by type through `lsd`, folders in the running
   Finder, ports shown as applications
+  ([reviews/2026-12-01-opening.md](reviews/2026-12-01-opening.md))
 - [ ] **File operations and the Trash** (D12, with XDG interoperation), the
   Dock's Trash tile, files dragged
 - [ ] **Metadata** in extended attributes with the fallback file; icon places
@@ -1582,6 +1583,17 @@ front from an application that had just come to it. The bar's stand-in
 shows every two seconds, by their times (**no file watching yet**). It
 refuses to quit. Where `Finder.app` is installed is the packaging's to say:
 `lsd` must index its folder.
+
+**Opening, as built** (**Proposed**). A document's type is told by its name's
+extension, from a table of our own; no file is opened to guess, and nothing is
+ever run for being opened. A bundle that declares the extension or type comes
+before a port; text goes to what opens plain text. There is no choosing a
+default application. A folder opened from elsewhere, and a file's folder, are
+shown by the running Finder, which hears it as MenuWire's `open` and Cocoa's
+`application(_:open:)`. A running application opened again is brought forward
+by the Finder, over the shell's connection: this is the one place something
+other than the person's choice in the Dock or switcher brings another
+application forward.
 
 ### S6. Foreign menus
 
