@@ -80,6 +80,7 @@ struct tc_client {
     char shell_address[80];
     struct otorongo_menu_manager_v1 *menus;
     int keyboard_enters;
+    uint32_t keyboard_enter_serial;
     struct otorongo_application_v1 *application;
     int application_active;
     int application_hidden, application_events;
@@ -230,7 +231,8 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
     close(fd);
 }
 static void kb_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
-    (void)k; (void)serial; (void)keys;
+    (void)k; (void)keys;
+    ((struct tc_client *)data)->keyboard_enter_serial = serial;
     ((struct tc_client *)data)->keyboard_focus = s;
     ((struct tc_client *)data)->keyboard_enters++;
 }
@@ -693,6 +695,7 @@ uint32_t tc_shell_focused(struct tc_client *c) { return c->shell_focused; }
 const char *tc_shell_focused_address(struct tc_client *c) { return c->shell_address; }
 
 int tc_keyboard_enters(struct tc_client *c) { return c->keyboard_enters; }
+uint32_t tc_keyboard_enter_serial(struct tc_client *c) { return c->keyboard_enter_serial; }
 
 /* MARK: - otorongo_workspace_v1 */
 

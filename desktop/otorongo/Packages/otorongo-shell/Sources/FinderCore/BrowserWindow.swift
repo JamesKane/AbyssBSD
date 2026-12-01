@@ -325,7 +325,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
 
     /// Edit the name of `file` where it shows.
     package func rename(_ file: FilePath) {
-        guard !system.trash.isInTrash(file) else { return }
+        guard !system.trashSeen.holds(file) else { return }
         let done: (FilePath, String) -> Void = { [weak self] file, name in
             guard let self else { return }
             self.owner?.browserWindowRenamed(self, file, to: name)

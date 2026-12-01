@@ -150,6 +150,10 @@ open class NSWindow: NSResponder {
     /// becoming key, which is the window being activated: an active window
     /// loses the keyboard to a bar or a desktop and gets it back.
     @_spi(Otorongo) public var _onKeyboardArrived: (() -> Void)?
+    /// When the keyboard last came, by the window system's own numbering,
+    /// which orders it among the application's connections; nil where there
+    /// is no such number.
+    @_spi(Otorongo) public var _keyboardSerial: UInt32?
 
     /// The provider the window was put on, if not the application's.
     private(set) var _ownProvider: (any WindowBackendProvider)?

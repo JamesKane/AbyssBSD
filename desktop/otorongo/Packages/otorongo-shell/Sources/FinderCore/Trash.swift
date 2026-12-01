@@ -101,7 +101,8 @@ package struct Trash: Sendable {
         // lead to either (a home reached through one).
         let kept = [home, user].flatMap { [$0, FileOperations.resolved($0) ?? $0] }
         guard !kept.contains(where: { $0.isWithin(path) || $0.isWithin(real) }) else { throw .intoItself }
-        let trashed = folders.flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        // A trash's own folders too, its information among them.
+        let trashed = (folders + trashes).flatMap { [$0, FileOperations.resolved($0) ?? $0] }
         guard !trashed.contains(where: { real.isWithin($0) }) else { throw .intoItself }
         let listed = volumes()
         // Only a volume that will be listed again takes a trash: a folder
@@ -130,7 +131,9 @@ package struct Trash: Sendable {
                 throw .system(errno, note)
             }
             let text = Array(Self.information(path: recorded, deleted: now).utf8)
-            let written = text.withUnsafeBytes { write(descriptor, $0.baseAddress, text.count) }
+            var written = text.withUnsafeBytes { write(descriptor, $0.baseAddress, text.count) }
+            // On the disk before what it tells of is moved.
+            if fsync(descriptor) != 0 { written = -1 }
             close(descriptor)
             do throws(FileError) {
                 guard written == text.count else { throw .system(EIO, note) }
@@ -191,6 +194,44 @@ package struct Trash: Sendable {
     /// of many paths.
     package var folders: [FilePath] {
         [files, user.appending(".Trash")!] + trashes.compactMap { $0.appending("files") }
+    }
+
+    /// Something was taken out of a trash by hand: its information goes. A
+    /// no-op for anything that wasn't directly in one.
+    package func forget(movedFrom path: FilePath) {
+        guard !FileOperations.exists(path), var folder = path.parent else { return }
+        // `~/.Trash` leads to the home's.
+        if folder == user.appending(".Trash") { folder = files }
+        // By its name first: any other move asks nothing of any volume, and
+        // this one of its own alone.
+        guard folder.name == Array("files".utf8), let trash = folder.parent,
+              trash == home || (trash.parent.flatMap { volumeTrash(at: $0, making: false) } == trash),
+              let note = trash.appending("info")?.appending(path.name + Array(".trashinfo".utf8)) else { return }
+        _ = note.withCString { unlink($0) }
+    }
+
+    /// What was in the Trash when looked.
+    package struct Seen: Equatable, Sendable {
+        /// The folders whose contents are in the Trash.
+        package var folders: [FilePath]
+        package var contents: [FilePath]
+
+        package init(folders: [FilePath], contents: [FilePath] = []) {
+            self.folders = folders
+            self.contents = contents
+        }
+
+        package var isEmpty: Bool { contents.isEmpty }
+        package func holds(_ path: FilePath) -> Bool { folders.contains { path.isWithin($0) } }
+    }
+
+    /// Look at every trash. It asks after each mounted volume, and a hung one
+    /// makes it wait: not for the main thread.
+    package func look() -> Seen { Seen(folders: folders, contents: contents) }
+
+    /// The home's alone, with nothing asked of any disk.
+    package var unlooked: Seen {
+        Seen(folders: [files, user.appending(".Trash")!])
     }
 
     /// What is in the Trash: the things in every trash's `files`.

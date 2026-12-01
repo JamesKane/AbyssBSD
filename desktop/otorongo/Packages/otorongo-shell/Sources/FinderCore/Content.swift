@@ -58,7 +58,7 @@ package struct Content {
         }
         if path == places.trash {
             // Every trash's things together: the person's, and each volume's.
-            let items = order.sorted(system.trash.contents.compactMap { system.item(at: $0) })
+            let items = order.sorted(system.trashSeen.contents.compactMap { system.item(at: $0) })
             return Content(entries: items.map { Entry(name: $0.displayName, icon: icon($0), target: .file($0)) })
         }
         do {

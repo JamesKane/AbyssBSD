@@ -39,7 +39,15 @@ package protocol FinderSystem: AnyObject {
     var trash: Trash { get }
     /// Where those of `files`, all in `folder`, had their icons put.
     func iconPlaces(of files: [FilePath], in folder: FilePath, on surface: IconSurface) -> [FilePath: IconPlace]
-    func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface)
+    /// Remember where icons were put, off this thread; `then` hears how many
+    /// could be kept nowhere.
+    func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                       then: @escaping @MainActor (Int) -> Void)
+    /// The Trash as last looked at. Nothing is asked of a disk to read it, so
+    /// that a hung volume can't stop what only asks what is in the Trash.
+    var trashSeen: Trash.Seen { get }
+    /// Look again, off this thread; `then` hears, if it has changed.
+    func lookAtTrash(then: @escaping @MainActor () -> Void)
     /// The volume `path` is on; `following` a link to where it leads.
     func device(of path: FilePath, following: Bool) -> UInt64?
     /// Do something to files, off this thread; `then` hears what came of it,
@@ -72,8 +80,50 @@ package final class LocalSystem: FinderSystem {
         metadata.places(of: files, in: folder, on: surface)
     }
 
-    package func setIconPlace(_ place: IconPlace, of file: FilePath, on surface: IconSurface) {
-        metadata.put(file, at: place, on: surface)
+    package func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
+                               then: @escaping @MainActor (Int) -> Void) {
+        let metadata = metadata
+        perform({ FileResult(made: metadata.put(places, on: surface), problem: nil) }) { then($0.made.count) }
+    }
+
+    private var seen: Trash.Seen?
+    package var trashSeen: Trash.Seen { seen ?? trash.unlooked }
+    /// A look is under way, and another has been asked for since it began. A
+    /// hung volume leaves one under way, and no more are started.
+    private var looking = false, lookAgain = false
+
+    package func lookAtTrash(then: @escaping @MainActor () -> Void) {
+        let trash = trash
+        if worksAtOnce {
+            let found = trash.look()
+            guard found != seen else { return }
+            seen = found
+            return then()
+        }
+        guard !looking else {
+            lookAgain = true
+            return
+        }
+        looking = true
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let heard: @MainActor (Trash.Seen) -> Void = { [weak self] found in
+            guard let self else { return }
+            self.looking = false
+            let changed = found != self.seen
+            self.seen = found
+            if self.lookAgain {
+                self.lookAgain = false
+                self.lookAtTrash(then: then)
+            }
+            if changed { then() }
+        }
+        // Not under the operations' lock: neither waits for the other.
+        Thread.detachNewThread {
+            let found = trash.look()
+            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { heard(found) }
+            }, forMode: .common)
+        }
     }
     /// File work on this thread, at once (tests).
     package var worksAtOnce = false
@@ -97,16 +147,18 @@ package final class LocalSystem: FinderSystem {
         return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
     }
 
-    /// One operation at a time: two at once could trip over each other.
-    private nonisolated static let working = NSLock()
+    /// One operation at a time, in the order asked: two at once could trip
+    /// over each other, and two places for one icon be kept the wrong way
+    /// round.
+    private let worker = Worker()
 
     package func perform(_ work: @escaping @Sendable () -> FileResult,
                          then: @escaping @MainActor (FileResult) -> Void) {
         if worksAtOnce { return then(work()) }
         nonisolated(unsafe) let loop = RunLoop.current
         nonisolated(unsafe) let then = then
-        Thread.detachNewThread {
-            let result = Self.working.withLock { work() }
+        worker.add {
+            let result = work()
             loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { then(result) }
             }, forMode: .common)
@@ -149,4 +201,33 @@ package final class LocalSystem: FinderSystem {
     package var now: Date { Date() }
     package var calendar: Calendar { Calendar.current }
     package func open(_ item: FileItem) { opener(item) }
+}
+
+/// A thread that does what it is given, one after another.
+private final class Worker: @unchecked Sendable {
+    private let condition = NSCondition()
+    /// Both under `condition`.
+    private var waiting: [@Sendable () -> Void] = []
+    private var started = false
+
+    func add(_ work: @escaping @Sendable () -> Void) {
+        condition.lock()
+        defer { condition.unlock() }
+        waiting.append(work)
+        if !started {
+            started = true
+            Thread.detachNewThread { [self] in run() }
+        }
+        condition.signal()
+    }
+
+    private func run() {
+        while true {
+            condition.lock()
+            while waiting.isEmpty { condition.wait() }
+            let next = waiting.removeFirst()
+            condition.unlock()
+            next()
+        }
+    }
 }

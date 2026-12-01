@@ -23,6 +23,9 @@ it built and ran nothing.
 | 12 | Members on Apple's pages that are absent | **Open:** `NSSearchFieldCell`'s two search flags, `BackgroundStyle.light`/`.dark`, `rowSizeStyle`, `draggingImageComponents`, `imageAlignment`, `indexOfSelectedItem`, `canDragRows`, `dragImageForRows`, `writeRowsWith` (compiles in a data source and is never called), `standardWindowButton(.documentIconButton)` |
 | 13 | Smaller: a cell view whitens only text fields, whatever their colour; `icon(forFile:)` asks the system twice; setting `representedURL` asks on the main thread | **Open** |
 
+The rows still **Open** are members and behaviours of AppKit that the Finder
+doesn't use: they are left with AppKit's other gaps, not the Finder's.
+
 **Found consistent:** the data source signatures and which protocol each is
 in, `NSDraggingSource`, the drop constants, retargeting, the title icon's
 rules, `icon(forFile:)`, and non-finite coordinates.

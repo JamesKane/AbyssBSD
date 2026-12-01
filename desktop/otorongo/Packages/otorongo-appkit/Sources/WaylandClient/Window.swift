@@ -161,6 +161,10 @@ public class Surface: SurfaceOwner {
     var framePending = false
     var frameCallback: OpaquePointer?
     var tornDown = false
+    /// The serial of the last time the keyboard came here; nil if never. The
+    /// WindowServer numbers its events in one sequence for all its clients,
+    /// so two connections' surfaces can be put in order by it.
+    public internal(set) var keyboardEnterSerial: UInt32?
     var logicalWidth: Int32
     var logicalHeight: Int32
     /// How many times this surface has drawn (tests).

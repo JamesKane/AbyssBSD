@@ -16,6 +16,8 @@
 // **Not guarded:** another program making the same name between the look and
 // the rename. These run as the person, on their files.
 
+@_spi(Otorongo) import OtoPlatform
+
 #if canImport(Glibc)
 import Glibc
 #elseif canImport(Darwin)
@@ -37,6 +39,8 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
     /// Copied to another volume, but some of the original changed while it
     /// was, or wouldn't go.
     case originalLeft(FilePath)
+    /// A disk is mounted here: it is not deleted or moved with what holds it.
+    case mounted(FilePath)
 
     package var description: String {
         switch self {
@@ -47,7 +51,9 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
         case .cannotCopy(let path): "\(path) can\u{2019}t be copied."
         case .tooDeep: "The folders go too deep."
         case .notInTrash(let path): "\(path) isn\u{2019}t in the Trash."
-        case .originalLeft(let path): "\(path) was copied, but some of the original is still there."
+        case .mounted(let path): "A disk is mounted at \(path), which is left alone."
+        case .originalLeft(let path):
+            "\(path) was copied, but not all of it could be taken: some of the original is still there."
         }
     }
 }
@@ -65,6 +71,26 @@ package enum FileOperations {
     package static func exists(_ path: FilePath) -> Bool { status(path) != nil }
 
     private static func failure(_ path: FilePath) -> FileError { .system(errno, path) }
+
+    // MARK: Mounted disks
+
+    /// Whether the folder at a path, of one device in a folder of another's,
+    /// has a disk mounted at it.
+    typealias Boundary = @Sendable (_ path: FilePath, _ device: UInt64, _ parent: UInt64) -> Bool
+
+    static func isMounted(_ path: FilePath, device: UInt64, parent: UInt64, mounts: Set<[UInt8]>) -> Bool {
+        // Its own device, or listed: a folder bound over another is on the
+        // same one.
+        device != parent || mounts.contains(path.bytes)
+    }
+
+    /// As the system has them now.
+    static func systemBoundary() -> Boundary {
+        let mounts = Set(Platform.mountPoints())
+        return { isMounted($0, device: $1, parent: $2, mounts: mounts) }
+    }
+
+    private static func device(_ own: stat) -> UInt64 { UInt64(truncatingIfNeeded: own.st_dev) }
 
     // MARK: Names
 
@@ -176,10 +202,64 @@ package enum FileOperations {
 
     /// Rename `path` to `target`, which is free; copy and take away when they
     /// are on two volumes.
-    static func relocate(_ path: FilePath, to target: FilePath) throws(FileError) {
-        if path.withCString({ from in target.withCString { to in Glibc.rename(from, to) } }) == 0 { return }
-        guard errno == EXDEV else { throw failure(path) }
-        try removeCopied(try copyTree(path, to: target), of: path)
+    ///
+    /// **Proposed:** the originals go only when the copy has all they had.
+    /// What the other volume can't hold (an attribute, an access list, two
+    /// names for one file) leaves both, and says so.
+    static func relocate(_ path: FilePath, to target: FilePath, by means: Means = .system) throws(FileError) {
+        let error = means.rename(path, target)
+        if error == 0 { return }
+        guard error == EXDEV else { throw .system(error, path) }
+        // Mount points are listed with no link in them.
+        let real = path.parent.flatMap(resolved)?.appending(path.name) ?? path
+        let tree = try copyTree(real, to: target, moving: true, by: means)
+        // The folders' entries on the disk too, before any original goes.
+        guard tree.whole, flush(tree, at: target) else { throw .originalLeft(path) }
+        try removeCopied(tree.copied, of: path)
+    }
+
+    /// What a move does it with: the system's, but for a test that must have
+    /// two volumes or one that holds no attributes.
+    struct Means: Sendable {
+        /// 0, or the system's error number.
+        var rename: @Sendable (FilePath, FilePath) -> Int32
+        /// As `Platform.copyExtendedAttributes`.
+        var attributes: @Sendable (FilePath, FilePath) -> Int32
+        /// What is mounted where: asked of the system at each move.
+        var boundary: Boundary
+
+        static var system: Means { Means(
+            rename: { from, to in
+                from.withCString { a in to.withCString { b in Glibc.rename(a, b) == 0 ? 0 : errno } }
+            },
+            attributes: { Platform.copyExtendedAttributes(from: $0.bytes, to: $1.bytes) },
+            boundary: systemBoundary()) }
+    }
+
+    /// A copy made.
+    struct Tree {
+        var copied: [Copied] = []
+        /// The copies that are folders.
+        var folders: [FilePath] = []
+        var stoppingAtMounts = false
+        /// All the originals had is in the copy.
+        var whole = true
+        /// Files already copied that have more names than one, by what they
+        /// are: their other names are linked to the copy.
+        var linked: [[UInt64]: FilePath] = [:]
+    }
+
+    /// Have the disk hold the names in the copy's folders, and the copy's own.
+    private static func flush(_ tree: Tree, at target: FilePath) -> Bool {
+        var folders = tree.folders
+        if let parent = target.parent { folders.append(parent) }
+        return folders.allSatisfy { folder in
+            let descriptor = folder.withCString { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            // A file system that can't sync a folder says EINVAL.
+            return fsync(descriptor) == 0 || errno == EINVAL
+        }
     }
 
     /// One thing copied, as it was when it was.
@@ -201,13 +281,25 @@ package enum FileOperations {
             if now.st_mode & S_IFMT == S_IFDIR {
                 // Only an empty one goes.
                 if item.path.withCString({ rmdir($0) }) != 0 { left = true }
-            } else if now.st_size != item.own.st_size || modified(now) != modified(item.own) {
+            } else if now.st_size != item.own.st_size || modified(now) != modified(item.own)
+                || (item.own.st_nlink == 1 && changed(now) != changed(item.own)) {
                 left = true
             } else if item.path.withCString({ unlink($0) }) != 0 {
                 left = true
             }
         }
         if left { throw .originalLeft(whole) }
+    }
+
+    /// When anything about it last changed, its contents written through a
+    /// memory map or an attribute among them. (A file with two names changes
+    /// so when the other goes.)
+    private static func changed(_ own: stat) -> [Int] {
+        #if canImport(Darwin)
+        [Int(own.st_ctimespec.tv_sec), Int(own.st_ctimespec.tv_nsec)]
+        #else
+        [Int(own.st_ctim.tv_sec), Int(own.st_ctim.tv_nsec)]
+        #endif
     }
 
     private static func modified(_ own: stat) -> [Int] {
@@ -221,48 +313,79 @@ package enum FileOperations {
     /// Copy what is at `source` to `target`, which must not be there. What
     /// was made is taken away again if all of it can't be.
     @discardableResult
-    static func copyTree(_ source: FilePath, to target: FilePath) throws(FileError) -> [Copied] {
+    static func copyTree(_ source: FilePath, to target: FilePath, moving: Bool = false,
+                         by means: Means = .system) throws(FileError) -> Tree {
         guard !exists(target) else { throw .exists(target) }
-        var copied: [Copied] = []
+        var tree = Tree()
+        // A move's originals go afterwards: nothing on a disk mounted in
+        // them may be among them.
+        tree.stoppingAtMounts = moving
         do {
-            try copyOne(source, to: target, depth: 0, into: &copied)
+            try copyOne(source, to: target, depth: 0, into: &tree, by: means)
         } catch {
             // Only what this call made: `target` wasn't there before.
             try? remove(target)
             throw error
         }
-        return copied
+        return tree
     }
 
     private static func copyOne(_ source: FilePath, to target: FilePath, depth: Int,
-                                into copied: inout [Copied]) throws(FileError) {
+                                into tree: inout Tree, by means: Means) throws(FileError) {
         guard depth < maxDepth else { throw .tooDeep }
         guard let own = status(source) else { throw failure(source) }
+        if tree.stoppingAtMounts, own.st_mode & S_IFMT == S_IFDIR, let above = source.parent.flatMap(status),
+           means.boundary(source, device(own), device(above)) {
+            throw .mounted(source)
+        }
         // A folder before what is in it.
-        copied.append(Copied(path: source, own: own))
-        switch own.st_mode & S_IFMT {
+        tree.copied.append(Copied(path: source, own: own))
+        let kind = own.st_mode & S_IFMT
+        // A copy is the person's own: another's file would change hands.
+        if own.st_uid != getuid() { tree.whole = false }
+        // What the user put on it, before the mode may forbid it; its access
+        // list after, which setting the mode would change.
+        func carry(_ error: Int32) { if error != 0 { tree.whole = false } }
+        switch kind {
         case S_IFDIR:
             guard target.withCString({ mkdir($0, 0o700) }) == 0 else { throw failure(target) }
+            tree.folders.append(target)
             for name in try names(in: source) {
                 guard let from = source.appending(name), let to = target.appending(name) else { throw .badName }
-                try copyOne(from, to: to, depth: depth + 1, into: &copied)
+                try copyOne(from, to: to, depth: depth + 1, into: &tree, by: means)
             }
-            _ = target.withCString { chmod($0, own.st_mode & 0o7777) }
+            carry(means.attributes(source, target))
+            if target.withCString({ chmod($0, own.st_mode & 0o7777) }) != 0 { tree.whole = false }
+            carry(Platform.copyAccessList(from: source.bytes, to: target.bytes, isDirectory: true))
         case S_IFLNK:
             var buffer = [CChar](repeating: 0, count: 4097)
             let length = source.withCString { readlink($0, &buffer, 4096) }
             guard length >= 0 else { throw failure(source) }
             buffer[length] = 0
             guard target.withCString({ symlink(buffer, $0) }) == 0 else { throw failure(target) }
+            carry(means.attributes(source, target))
         case S_IFREG:
-            try copyFile(source, to: target, mode: own.st_mode & 0o777)
+            let key = [UInt64(truncatingIfNeeded: own.st_dev), UInt64(truncatingIfNeeded: own.st_ino)]
+            if own.st_nlink > 1 {
+                if let first = tree.linked[key] {
+                    if first.withCString({ a in target.withCString { b in link(a, b) == 0 } }) { return }
+                    // Where there is one name a file, each name has a copy.
+                    tree.whole = false
+                } else {
+                    tree.linked[key] = target
+                }
+            }
+            carry(try copyFile(source, to: target, mode: own.st_mode & 0o777, by: means))
+            carry(Platform.copyAccessList(from: source.bytes, to: target.bytes, isDirectory: false))
         default:
             throw .cannotCopy(source)
         }
         keepTimes(of: own, on: target)
     }
 
-    private static func copyFile(_ source: FilePath, to target: FilePath, mode: mode_t) throws(FileError) {
+    /// The attributes' error number, 0 for all carried.
+    private static func copyFile(_ source: FilePath, to target: FilePath, mode: mode_t,
+                                 by means: Means) throws(FileError) -> Int32 {
         // Not followed and not waited for: it was a plain file a moment ago.
         let input = source.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
         guard input >= 0 else { throw failure(source) }
@@ -291,13 +414,15 @@ package enum FileOperations {
                 written += n
             }
         }
-        _ = fchmod(output, mode)
+        var carried = means.attributes(source, target)
+        if fchmod(output, mode) != 0, carried == 0 { carried = errno }
         // The file's contents on the disk before any original may be taken
         // away (the folders aren't synced); a failure to write may show only
         // now.
         guard fsync(output) == 0 else { throw failure(target) }
         closed = true
         guard close(output) == 0 else { throw failure(target) }
+        return carried
     }
 
     private static func keepTimes(of own: stat, on target: FilePath) {
@@ -326,18 +451,21 @@ package enum FileOperations {
     /// Take away what is at `path` and all in it, following no link. Private
     /// to the two that may: a failed copy, of what it made, and the Trash's
     /// emptying.
-    static func remove(_ path: FilePath) throws(FileError) {
+    static func remove(_ path: FilePath, at boundary: Boundary? = nil) throws(FileError) {
         guard let parent = path.parent else { throw .badName }
+        // Mount points are listed with no link in them.
+        let real = resolved(parent)?.appending(path.name) ?? path
         let folder = parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
         guard folder >= 0 else { throw failure(parent) }
         defer { close(folder) }
-        try remove(named: path.name, in: folder, path: path, depth: 0)
+        try remove(named: path.name, in: folder, path: real, depth: 0, at: boundary ?? systemBoundary())
     }
 
     /// Each step is taken from the open folder above it, never by a path, so
-    /// that nothing swapped for a link on the way leads outside.
-    private static func remove(named name: [UInt8], in folder: Int32, path: FilePath, depth: Int)
-        throws(FileError) {
+    /// that nothing swapped for a link on the way leads outside. It stops at
+    /// a mounted disk, whose files aren't part of what holds it.
+    private static func remove(named name: [UInt8], in folder: Int32, path: FilePath, depth: Int,
+                               at boundary: Boundary) throws(FileError) {
         guard depth < maxDepth else { throw .tooDeep }
         let cName = name.map { CChar(bitPattern: $0) } + [0]
         var own = stat()
@@ -346,8 +474,17 @@ package enum FileOperations {
             guard unlinkat(folder, cName, 0) == 0 else { throw failure(path) }
             return
         }
+        var above = stat()
+        guard fstat(folder, &above) == 0 else { throw failure(path) }
+        guard !boundary(path, device(own), device(above)) else { throw .mounted(path) }
         let inner = openat(folder, cName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard inner >= 0 else { throw failure(path) }
+        // What was opened is what was looked at, not a disk mounted since.
+        var opened = stat()
+        guard fstat(inner, &opened) == 0, opened.st_dev == own.st_dev, opened.st_ino == own.st_ino else {
+            close(inner)
+            throw .mounted(path)
+        }
         // `closedir` closes the descriptor it is given: it gets a copy.
         let listed = dup(inner)
         guard listed >= 0, let directory = fdopendir(listed) else {
@@ -364,7 +501,7 @@ package enum FileOperations {
         defer { close(inner) }
         for name in names {
             guard let child = path.appending(name) else { throw .badName }
-            try remove(named: name, in: inner, path: child, depth: depth + 1)
+            try remove(named: name, in: inner, path: child, depth: depth + 1, at: boundary)
         }
         guard unlinkat(folder, cName, AT_REMOVEDIR) == 0 else { throw failure(path) }
     }

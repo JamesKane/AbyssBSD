@@ -143,21 +143,42 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     package func show(desktop view: DesktopView) {
         desktop = view
         view.owner = self
-        view.window?._onKeyboardArrived = { [weak self] in self?.desktopIsTarget = true }
+        view.window?._onKeyboardArrived = { [weak self] in self?.desktopChosen() }
         note(.folder(system.places.desktop))
         view.show(desktopEntries)
     }
 
     // What the file commands act on is the desktop or a window as the person
     // last had it: pressed in, or given the keyboard (a window by its title
-    // bar, which only the window server sees).
+    // bar, which only the window server sees). The desktop and the windows
+    // are on two connections, read in no certain order, so each is weighed by
+    // when the keyboard came to it: what is heard late of an earlier time
+    // changes nothing.
+
+    /// When what is acted on was given the keyboard.
+    private var chosenAt: UInt32?
+
+    private func choose(desktop: Bool, keyboardAt serial: UInt32?) {
+        if let serial {
+            // Serials go round: later by less than half the circle.
+            if let chosenAt, Int32(bitPattern: serial &- chosenAt) < 0 { return }
+            chosenAt = serial
+        }
+        desktopIsTarget = desktop
+    }
+
+    private func desktopChosen() {
+        choose(desktop: true, keyboardAt: desktop?.window?._keyboardSerial)
+    }
 
     package func desktopPressed() {
-        desktopIsTarget = true
+        desktopChosen()
         shell?.activateFinder()
     }
 
-    package func browserWindowPressed(_ window: BrowserWindow) { desktopIsTarget = false }
+    package func browserWindowPressed(_ window: BrowserWindow) {
+        choose(desktop: false, keyboardAt: window.window._keyboardSerial)
+    }
 
     // MARK: Questions
 
@@ -187,8 +208,13 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         for browser in browsers { browser.deselect() }
     }
 
-    /// Read everything shown again.
+    /// Read everything shown again, and look at the Trash.
     func reloadAll() {
+        reloadShown()
+        system.lookAtTrash { [weak self] in self?.reloadShown() }
+    }
+
+    private func reloadShown() {
         for browser in browsers { browser.reload() }
         desktop?.show(desktopEntries)
         for path in shownFolders { note(.folder(path)) }
@@ -274,11 +300,19 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     }
 
     /// Look at what shows every little while.
+    private func lookAtTrash() {
+        system.lookAtTrash { [weak self] in self?.reloadShown() }
+    }
+
     package func startWatching() {
+        lookAtTrash()
         watch?.invalidate()
         let timer = Timer(fire: Date(timeIntervalSinceNow: Self.watchInterval), interval: Self.watchInterval,
                           repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkForChanges() }
+            MainActor.assumeIsolated {
+                self?.checkForChanges()
+                self?.lookAtTrash()
+            }
         }
         RunLoop.current.add(timer, forMode: .common)
         watch = timer
@@ -419,11 +453,11 @@ final class FinderActions: NSObject, NSMenuItemValidation {
         let action = item.action?.description ?? ""
         switch action {
         case "newFinderWindow:", "goComputer:", "goHome:", "goFavorites:", "goApplications:": return true
-        case "emptyTrash:": return finder.map { !$0.system.trash.isEmpty } ?? false
+        case "emptyTrash:": return finder.map { !$0.system.trashSeen.isEmpty } ?? false
         case "newFolder:": return finder?.targetFolder != nil
         case "duplicate:", "moveToTrash:":
             guard let finder, !finder.isEditingName else { return false }
-            return finder.selectedFiles.contains { !finder.system.trash.isInTrash($0) }
+            return finder.selectedFiles.contains { !finder.system.trashSeen.holds($0) }
         case "openSelection:": return finder.map { !$0.selectedEntries.isEmpty } ?? false
         default: break
         }

@@ -58,6 +58,27 @@ public enum Platform {
         }
     }
 
+    /// Give `to` the user's attributes of `from`: 0 when all were carried,
+    /// else the system's error number.
+    public static func copyExtendedAttributes(from: [UInt8], to: [UInt8]) -> Int32 {
+        withPaths(from, to) { unsafe oto_copy_xattrs($0, $1) }
+    }
+
+    /// Give `to` the access list of `from`, where it says more than the mode:
+    /// 0, or the system's error number. After the mode is set; not for a link.
+    public static func copyAccessList(from: [UInt8], to: [UInt8], isDirectory: Bool) -> Int32 {
+        withPaths(from, to) { unsafe oto_copy_acl($0, $1, isDirectory ? 1 : 0) }
+    }
+
+    private static func withPaths(_ a: [UInt8], _ b: [UInt8],
+                                  _ body: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32) -> Int32 {
+        guard !a.contains(0), !b.contains(0) else { return 22 }
+        let first = a.map { CChar(bitPattern: $0) } + [0], second = b.map { CChar(bitPattern: $0) } + [0]
+        return unsafe first.withUnsafeBufferPointer { x in
+            unsafe second.withUnsafeBufferPointer { y in unsafe body(x.baseAddress!, y.baseAddress!) }
+        }
+    }
+
     /// The sound mixer's master volume, 0 to 100; nil without a mixer
     /// (and on Linux, where none is read).
     public static func mixerVolume() -> Int? {

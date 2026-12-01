@@ -781,6 +781,7 @@ public final class Display {
         lastInputSerial = serial
         let k = owner(of: surface) as? KeyboardOwner
         keyboardOwner = k
+        (k as? Surface)?.keyboardEnterSerial = serial
         k?.keyboardFocusChanged(true)
     }
 

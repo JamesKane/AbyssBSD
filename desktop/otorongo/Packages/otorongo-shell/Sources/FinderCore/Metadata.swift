@@ -83,17 +83,40 @@ package struct Metadata: Sendable {
     /// Remember where `file` was put. False when nowhere would take it.
     @discardableResult
     package func put(_ file: FilePath, at place: IconPlace, on surface: IconSurface) -> Bool {
-        guard let folder = file.parent, let parent = Self.number(of: folder) else { return false }
-        let value = Array("\(place.x) \(place.y) \(parent)".utf8)
-        let error = setAttribute(surface.attribute, value, file)
-        if error == 0 {
-            // What the folder's file said before is out of date.
-            rewrite(folder, without: file.name, surface: surface.letter, adding: nil)
-            return true
+        put([(file, place)], on: surface).isEmpty
+    }
+
+    /// Remember where each was put: those nowhere would take. Each folder's
+    /// file is written once however many are kept in it.
+    package func put(_ places: [(FilePath, IconPlace)], on surface: IconSurface) -> [FilePath] {
+        var refused: [FilePath] = []
+        /// By folder: the names whose old records go, and the new ones.
+        var changes: [FilePath: (names: Set<[UInt8]>, adding: [Record], files: [FilePath])] = [:]
+        for (file, place) in places {
+            guard let folder = file.parent, let parent = Self.number(of: folder) else {
+                refused.append(file)
+                continue
+            }
+            let value = Array("\(place.x) \(place.y) \(parent)".utf8)
+            let error = setAttribute(surface.attribute, value, file)
+            if error == ENOENT {
+                refused.append(file)
+                continue
+            }
+            // What the folder's file said before is out of date either way.
+            changes[folder, default: ([], [], [])].names.insert(file.name)
+            if error != 0 {
+                changes[folder]!.adding.append(Record(surface: surface.letter, place: place, name: file.name))
+                changes[folder]!.files.append(file)
+            }
         }
-        if error == ENOENT { return false }
-        return rewrite(folder, without: file.name, surface: surface.letter,
-                       adding: Record(surface: surface.letter, place: place, name: file.name))
+        for (folder, change) in changes {
+            if !rewrite(folder, without: change.names, surface: surface.letter, adding: change.adding) {
+                // Those the attributes took are kept all the same.
+                refused += change.files
+            }
+        }
+        return refused
     }
 
     // MARK: The folder's file
@@ -161,7 +184,8 @@ package struct Metadata: Sendable {
 
     /// Write the folder's file again, whole, in place of the old.
     @discardableResult
-    private func rewrite(_ folder: FilePath, without name: [UInt8], surface: UInt8, adding: Record?) -> Bool {
+    private func rewrite(_ folder: FilePath, without names: Set<[UInt8]>, surface: UInt8,
+                         adding: [Record]) -> Bool {
         guard let path = folder.appending(Self.folderFile) else { return false }
         var s = stat()
         let there = path.withCString { lstat($0, &s) } == 0
@@ -173,9 +197,9 @@ package struct Metadata: Sendable {
         if there, old?.whole != true { return false }
         var records = old?.records ?? []
         let before = records.count
-        records.removeAll { $0.name == name && $0.surface == surface }
-        if adding == nil, records.count == before { return true }
-        if let adding { records.append(adding) }
+        records.removeAll { names.contains($0.name) && $0.surface == surface }
+        if adding.isEmpty, records.count == before { return true }
+        records += adding
         if records.isEmpty { return path.withCString { unlink($0) } == 0 }
         let bytes = records.suffix(Self.recordLimit).flatMap(\.bytes)
         let unique = "\(getpid()).\(UInt32.random(in: .min ... .max))"
