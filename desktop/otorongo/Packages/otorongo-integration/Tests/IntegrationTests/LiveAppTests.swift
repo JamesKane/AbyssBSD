@@ -26,8 +26,8 @@ import Testing
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = ["--width", "315", "--height", "360", "--out", out.path, "--desktop", "#ffffff",
                        "--window", "14,0,287,337,#ffffff,About This Mac", "--app", app, "--scene", "aboutgui"]
-        try p.run()
-        p.waitUntilExit()
+        try p.start()
+        p.awaitExit()
         #expect(p.terminationStatus == 0)
         let image = try #require(CGImage.decodePNG(try Data(contentsOf: out)))
         #expect(image.width == 315 && image.height == 360)

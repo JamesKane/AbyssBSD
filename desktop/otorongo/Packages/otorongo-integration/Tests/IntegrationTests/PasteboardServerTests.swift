@@ -40,14 +40,14 @@ private final class Compositor {
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        try process.run()
+        try process.start()
         let socket = dir + "/w0"
         guard Session.wait(0.8, { Session.accepts(socket) && FileManager.default.fileExists(atPath: self.privileged) })
         else { throw SessionError("the WindowServer never listened") }
     }
 
     deinit {
-        if process.isRunning { kill(process.processIdentifier, SIGKILL); process.waitUntilExit() }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL); process.awaitExit() }
         try? FileManager.default.removeItem(atPath: dir)
     }
 }

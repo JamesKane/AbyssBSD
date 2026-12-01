@@ -32,6 +32,7 @@ DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
 PBS=$WT/Packages/otorongo-services/.build/debug/pbs
+NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 # The converter again, as a port would have it.
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
@@ -54,6 +55,7 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 EOF
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
+    --service "com.otorongo.notifyd=$NOTIFYD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
@@ -190,6 +192,7 @@ echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }

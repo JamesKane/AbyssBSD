@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "BootstrapCore", targets: ["BootstrapCore"]),
         .executable(name: "lsd", targets: ["lsd"]),
         .executable(name: "pbs", targets: ["pbs"]),
+        .executable(name: "notifyd", targets: ["notifyd"]),
         // For the integration tests, which run `pbs`'s server beside a real
         // WindowServer.
         .library(name: "PasteboardCore", targets: ["PasteboardCore", "CPasteboardWayland"]),
@@ -56,6 +57,18 @@ let package = Package(
         .testTarget(name: "PasteboardTests", dependencies: [
             "PasteboardCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        // Distributed notifications (PHASE4 S4.3).
+        .target(name: "NotifyCore", dependencies: [
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .executableTarget(name: "notifyd", dependencies: [
+            "NotifyCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
+        .testTarget(name: "NotifyTests", dependencies: [
+            "NotifyCore", "notifyd", .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
         .target(name: "BootstrapCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),

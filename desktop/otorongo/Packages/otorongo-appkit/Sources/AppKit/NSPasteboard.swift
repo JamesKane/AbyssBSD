@@ -85,6 +85,11 @@ extension NSPasteboardReadingOptions {
     public static var asData: NSPasteboardReadingOptions { [] }
 }
 
+/// What a property list from elsewhere is told by.
+enum PropertyList {
+    static func isXML(_ bytes: [UInt8]) -> Bool { bytes.starts(with: "<?xml".utf8) }
+}
+
 // MARK: - Protocols
 
 /// An object that can be put on a pasteboard.
@@ -337,12 +342,15 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
 
     /// The first item's data for `type`. From another program this waits for
     /// it, up to a second while nothing comes.
-    public func data(forType type: PasteboardType) -> Data? {
+    public func data(forType type: PasteboardType) -> Data? { lookUp(type).data }
+
+    /// The data, and whether it is this program's own, as of one moment.
+    private func lookUp(_ type: PasteboardType) -> (data: Data?, ours: Bool) {
         let (foreign, items, system) = locked { (board.foreign, board.items, board.system) }
-        guard let foreign else { return items.first { $0.types.contains(type) }?.data(forType: type) }
-        guard foreign.contains(type.rawValue), let system else { return nil }
-        guard type.isURL else { return system.read(type: type.rawValue) }
-        return Self.uris(system.read(type: type.rawValue), as: type).first.map { Data($0.utf8) }
+        guard let foreign else { return (items.first { $0.types.contains(type) }?.data(forType: type), true) }
+        guard foreign.contains(type.rawValue), let system else { return (nil, false) }
+        guard type.isURL else { return (system.read(type: type.rawValue), false) }
+        return (Self.uris(system.read(type: type.rawValue), as: type).first.map { Data($0.utf8) }, false)
     }
 
     public func string(forType type: PasteboardType) -> String? {
@@ -350,7 +358,8 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     }
 
     public func propertyList(forType type: PasteboardType) -> Any? {
-        data(forType: type).map(Self.propertyList(of:))
+        let found = lookUp(type)
+        return found.data.map { Self.propertyList(of: $0, binary: found.ours) }
     }
 
     /// The items. Another program's selection is one, or one for each URL it
@@ -424,7 +433,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
         let value: Any = if how.contains(.asString) {
             String(decoding: data, as: UTF8.self)
         } else if how.contains(.asPropertyList) {
-            Self.propertyList(of: data)
+            Self.propertyList(of: data, binary: false)
         } else {
             data
         }
@@ -451,9 +460,10 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     }
 
     /// The property list `data` is, if it begins as one; else its string.
-    fileprivate static func propertyList(of data: Data) -> Any {
-        let starts = { (mark: String) in data.starts(with: mark.utf8) }
-        if starts("<?xml") || starts("bplist"),
+    /// A binary one only of this program's own (`binary`): another's may take
+    /// seconds and hundreds of megabytes to read from a hundred bytes.
+    fileprivate static func propertyList(of data: Data, binary: Bool) -> Any {
+        if PropertyList.isXML(Array(data.prefix(5))) || (binary && data.starts(with: "bplist".utf8)),
            let list = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             return list
         }
@@ -656,7 +666,8 @@ public final class NSPasteboardItem: NSObject, NSPasteboardWriting, NSPasteboard
     }
 
     public func propertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-        data(forType: type).map(NSPasteboard.propertyList(of:))
+        // An item doesn't say whose it is.
+        data(forType: type).map { NSPasteboard.propertyList(of: $0, binary: false) }
     }
 }
 

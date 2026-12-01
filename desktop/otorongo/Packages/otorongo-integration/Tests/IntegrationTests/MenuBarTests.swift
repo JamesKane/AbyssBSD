@@ -120,9 +120,9 @@ import Foundation
             p.executableURL = URL(fileURLWithPath: "/bin/ps")
             p.arguments = ["-o", "time=", "-p", "\(s.appPID)"]
             p.standardOutput = out
-            guard (try? p.run()) != nil else { return 0 }
+            guard (try? p.start()) != nil else { return 0 }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            p.waitUntilExit()
+            p.awaitExit()
             // [[hh:]mm:]ss[.cc]
             return text.split(separator: ":").reduce(0) {
                 $0 * 60 + (Double($1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)
