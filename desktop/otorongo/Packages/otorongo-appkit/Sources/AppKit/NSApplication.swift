@@ -424,6 +424,9 @@ open class NSApplication: NSResponder {
     /// Stop the main loop after the current event. Called from outside an
     /// event, it wakes the loop so the stop takes effect.
     @IBAction open func stop(_ sender: Any?) {
+        // From within a modal loop it ends that loop, not the main one
+        // (Apple's page for `stop(_:)`).
+        if !_modalRuns.isEmpty { return stopModal() }
         isRunning = false
         guard runs > 0 else { return _onNextLoopTurn {} }
         guard waking == nil else { return }
@@ -690,7 +693,9 @@ open class NSApplication: NSResponder {
         if let drag = _Drag.current, drag.follow(event) { return }
         // Under a modal loop only its window hears the pointer and keys
         // (Apple's page for `runModal(for:)`), and the panels that work then.
-        if let modal = modalWindow, _isInput(event.type) {
+        // A release is let through, so that a press made before the loop
+        // began (whose action began it) is ended in its own window.
+        if let modal = modalWindow, _isInput(event.type), !_isRelease(event.type) {
             let target = event.window ?? keyWindow
             if target !== modal, !((target as? NSPanel)?.worksWhenModal ?? false) { return }
         }
@@ -702,7 +707,8 @@ open class NSApplication: NSResponder {
             }
             if event.modifierFlags.contains(.command) {
                 if let k = keyWindow, k.performKeyEquivalent(with: event) { return }
-                if let m = mainMenu, m.performKeyEquivalent(with: event) { return }
+                // The menu bar's keys are not the modal window's.
+                if modalWindow == nil, let m = mainMenu, m.performKeyEquivalent(with: event) { return }
             }
             (event.window ?? keyWindow)?.sendEvent(event)
         case .keyUp, .flagsChanged:

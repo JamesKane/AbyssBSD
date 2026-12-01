@@ -121,6 +121,105 @@ import Testing
         #expect(alert.runModal() == .abort)
     }
 
+    /// Apple's page for `stop(_:)`: inside a modal loop it ends that loop.
+    @Test func stopInsideAModalLoopEndsThatLoopAndNotTheMainOne() {
+        let alert = alert("OK")
+        _onNextLoopTurn { NSApp.stop(nil) }
+        #expect(alert.runModal() == .stop)
+        #expect(NSApp.modalWindow == nil)
+        // Nested: the inner one is the one stopped.
+        let outer = self.alert("Outer")
+        let inner = self.alert("Inner")
+        var innerResponse: NSApplication.ModalResponse?
+        _onNextLoopTurn {
+            _onNextLoopTurn { NSApp.stop(nil) }
+            innerResponse = inner.runModal()
+            #expect(NSApp.modalWindow === outer.window)
+            outer.buttons[0].performClick(nil)
+        }
+        #expect(outer.runModal() == .alertFirstButtonReturn && innerResponse == .stop)
+    }
+
+    @Test func aClickOnAnAlertNotRunningStopsNoOtherLoop() {
+        let running = alert("A")
+        let idle = self.alert("B")
+        _onNextLoopTurn {
+            idle.buttons[0].performClick(nil)
+            #expect(NSApp.modalWindow === running.window, "the loop of another goes on")
+            running.buttons[0].performClick(nil)
+        }
+        #expect(running.runModal() == .alertFirstButtonReturn)
+    }
+
+    @Test func aModalWindowClosedEndsItsLoopAborted() {
+        _ = freshApp()
+        let closable = window()
+        _onNextLoopTurn { closable.close() }
+        #expect(NSApp.runModal(for: closable) == .abort)
+        #expect(NSApp.modalWindow == nil)
+    }
+
+    @Test func aHiddenApplicationIsShownToRunAModalLoop() {
+        let alert = alert("OK")
+        NSApp.hide(nil)
+        #expect(NSApp.isHidden)
+        _onNextLoopTurn { alert.buttons[0].performClick(nil) }
+        alert.runModal()
+        #expect(!NSApp.isHidden)
+    }
+
+    /// A key equivalent of the menu bar is not the modal window's.
+    @Test func theMenuBarsKeysWaitWhileAModalWindowRuns() {
+        let alert = alert("OK")
+        let list = WindowList()
+        let main = NSMenu(title: "Main")
+        let menu = NSMenu(title: "File")
+        menu.addItem(withTitle: "Go", action: "bringForward:", keyEquivalent: "g").target = list
+        let top = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+        top.submenu = menu
+        main.addItem(top)
+        NSApp.mainMenu = main
+        defer { NSApp.mainMenu = nil }
+        let panel = alert.window
+        _onNextLoopTurn {
+            NSApp.sendEvent(key("g", .command, in: panel))
+            #expect(list.chosen.isEmpty, "not while the dialog runs")
+            alert.buttons[0].performClick(nil)
+        }
+        alert.runModal()
+        NSApp.sendEvent(key("g", .command, in: panel))
+        #expect(list.chosen == ["Go"], "and again after")
+    }
+
+    @Test func aPressWhoseActionRunsAnAlertGetsItsReleaseAndDoesNotRepeatAfter() {
+        let alert = alert("OK")
+        let opener = Opener()
+        let c = NSSegmentedControl(labels: ["One"], trackingMode: .momentary, target: opener, action: Selector("open:"))
+        c.setWidth(60, forSegment: 0)
+        c.isContinuous = true
+        c._repeatDelay = 0.001
+        c._repeatInterval = 0.002
+        let w = window()
+        w.contentView?.addSubview(c)
+        w.makeKeyAndOrderFront(nil)
+        let at = c.convert(NSPoint(x: 20, y: 10), to: nil)
+        opener.body = {
+            opener.count += 1
+            guard opener.count == 1 else { return }
+            _onNextLoopTurn {
+                // The release comes while the dialog runs, as the pointer's does.
+                NSApp.sendEvent(mouse(.leftMouseUp, at, in: w))
+                alert.buttons[0].performClick(nil)
+            }
+            alert.runModal()
+        }
+        NSApp.sendEvent(mouse(.leftMouseDown, at, in: w))
+        #expect(!c._isRepeating, "the release has been heard")
+        let count = opener.count
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        #expect(opener.count == count && count >= 1)
+    }
+
     @Test func stoppingWithNoLoopIsNothing() {
         _ = freshApp()
         NSApp.stopModal()
@@ -134,4 +233,11 @@ private final class Counter: NSObject {
     let body: () -> Void
     init(_ body: @escaping () -> Void) { self.body = body }
     @IBAction func hit(_ sender: Any?) { body() }
+}
+
+@Responder
+private final class Opener: NSObject {
+    var count = 0
+    var body: () -> Void = {}
+    @IBAction func open(_ sender: Any?) { body() }
 }

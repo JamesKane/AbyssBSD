@@ -49,6 +49,10 @@ extension NSApplication {
     /// The window of the modal loop under way, or nil.
     public var modalWindow: NSWindow? { _modalRuns.last?.window }
 
+    func _isRelease(_ type: NSEvent.EventType) -> Bool {
+        type == .leftMouseUp || type == .rightMouseUp || type == .otherMouseUp
+    }
+
     func _isInput(_ type: NSEvent.EventType) -> Bool {
         switch type {
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
@@ -66,8 +70,18 @@ extension NSApplication {
     public func runModal(for window: NSWindow) -> NSApplication.ModalResponse {
         let run = _ModalRun(window: window)
         _modalRuns.append(run)
+        // A hidden application shows what it asks, or the loop would swallow
+        // the input of windows no one can see.
+        if isHidden { unhide(nil) }
         window.makeKeyAndOrderFront(nil)
+        // A window closed under the loop ends it: nothing else could. The
+        // pages say nothing of it; `abort` is this port's choice.
+        let closing = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: nil) { [weak self, weak run] _ in
+            MainActor.assumeIsolated { if let self, let run { self._end(run, .abort) } }
+        }
         defer {
+            NotificationCenter.default.removeObserver(closing)
             run.waking?.invalidate()
             _modalRuns.removeAll { $0 === run }
             window.orderOut(nil)
@@ -85,7 +99,12 @@ extension NSApplication {
     public func abortModal() { _end(.abort) }
 
     private func _end(_ response: NSApplication.ModalResponse) {
-        guard let run = _modalRuns.last, run.response == nil else { return }
+        guard let run = _modalRuns.last else { return }
+        _end(run, response)
+    }
+
+    private func _end(_ run: _ModalRun, _ response: NSApplication.ModalResponse) {
+        guard run.response == nil else { return }
         run.response = response
         guard run.waking == nil else { return }
         // As `stop(_:)`: a timer firing doesn't end Foundation's wait, so

@@ -100,3 +100,6 @@ switch to source list with the highlight style isn't there; the raw values are
 **unverified**). Detail in `2026-12-01-opening.md`, which also records `NSAlert`
 and its modal loop, the alert on a failed open (not done: the pages don't
 say there is one) and the test of the real open path through `lsd`.
+
+The second review of that branch (modal loop, alert, continuous segment) is
+answered in `2026-12-01-opening.md`.
