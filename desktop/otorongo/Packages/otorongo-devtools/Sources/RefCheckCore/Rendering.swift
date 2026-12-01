@@ -110,7 +110,7 @@ package enum Render {
 ///       active    Int      the active window's index (default: the last)
 ///       app       Dict     optional { product: String, scene: String }: the
 ///                          windows are a real AppKit app's (PHASE3 P3.10),
-///                          the `otorongo-integration` executable `product`
+///                          `otorongo-integration`'s or `otorongo-shell`'s executable `product`
 ///                          run with `--scene`; each window is found by title
 ///                          and its colour is ignored
 ///                          The background colour is the desktop's.

@@ -1,3 +1,4 @@
+import CoreFoundation
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // NSApplication: the shared application, its run loop, event dispatch and
@@ -286,7 +287,13 @@ open class NSApplication: NSResponder {
         // waiting (`RunLoopWait.swift`) it isn't needed.
         let keepAlive = Timer(timeInterval: 1e9, repeats: false) { _ in }
         RunLoop.current.add(keepAlive, forMode: .default)
-        defer { keepAlive.invalidate() }
+        runs += 1
+        defer {
+            keepAlive.invalidate()
+            waking?.invalidate()
+            waking = nil
+            runs -= 1
+        }
         while isRunning {
             _turnLoop(before: .distantFuture)
         }
@@ -296,8 +303,22 @@ open class NSApplication: NSResponder {
     /// event, it wakes the loop so the stop takes effect.
     @IBAction open func stop(_ sender: Any?) {
         isRunning = false
-        _onNextLoopTurn {}
+        guard runs > 0 else { return _onNextLoopTurn {} }
+        guard waking == nil else { return }
+        // A timer firing doesn't end Foundation's wait, and one fired
+        // before the wait begins leaves it waiting for ever. So this one
+        // stops whatever wait it fires in, again and again until `run` has
+        // returned: a stopped wait may be one nested in `run`'s.
+        let timer = Timer(fire: Date(), interval: 0.01, repeats: true) { _ in
+            CFRunLoopStop(CFRunLoopGetCurrent())
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        waking = timer
     }
+
+    /// `run()`s under way, and the timer waking the one being stopped.
+    private var runs = 0
+    private var waking: Timer?
 
     /// Ask the delegate, then end the app.
     @IBAction open func terminate(_ sender: Any?) {

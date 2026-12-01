@@ -70,6 +70,28 @@ open class NSWindow: NSResponder {
     public private(set) var frame: NSRect
     open var styleMask: StyleMask { didSet { _frameChanged() } }
     open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
+
+    /// The file the window shows: its icon stands before the title. (Not
+    /// here: the title's menu of the folders above it, and dragging the
+    /// icon.)
+    open var representedURL: URL? {
+        didSet {
+            guard representedURL != oldValue else { return }
+            _titleIcon = representedURL.flatMap {
+                $0.isFileURL ? NSWorkspace.shared.icon(forFile: $0.path) : nil
+            }
+        }
+    }
+
+    /// `representedURL` as a path; "" for none.
+    open var representedFilename: String {
+        get { representedURL.flatMap { $0.isFileURL ? $0.path : nil } ?? "" }
+        set { representedURL = newValue.isEmpty ? nil : URL(fileURLWithPath: newValue) }
+    }
+
+    /// The picture before the title. SPI: what shows a place that is no file
+    /// (the computer, the Trash) gives its own.
+    @_spi(Otorongo) public var _titleIcon: NSImage? { didSet { _frameChanged() } }
     public weak var delegate: (any NSWindowDelegate)?
     public private(set) var windowNumber = 0
     /// Whether the window is on screen: ordered in, and its app not hidden
@@ -845,7 +867,7 @@ open class NSWindow: NSResponder {
         FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
                      scale: backend?.scale ?? 1,
                      disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }),
-                     toolbarButton: toolbarButtonShows)
+                     toolbarButton: toolbarButtonShows, titleIcon: _titleIcon != nil)
     }
 
     // MARK: Drawing
@@ -888,7 +910,17 @@ open class NSWindow: NSResponder {
             if styleMask.contains(.titled) {
                 c.saveGState()
                 c.translateBy(x: 0, y: content.height + _toolbarHeight)
-                try? FrameArt.drawTitleBar(_frameKey, width: size.width, in: c)
+                let key = _frameKey
+                try? FrameArt.drawTitleBar(key, width: size.width, in: c)
+                if let icon = _titleIcon, let r = FrameArt.titleIconRect(key, width: size.width) {
+                    // The bar's rectangles run down; this context runs up.
+                    let box = NSRect(x: r.minX, y: FrameMetrics.titleBarHeight - r.maxY,
+                                     width: r.width, height: r.height)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+                    icon._draw(upright: box, flipped: false, fraction: key.active ? 1 : 0.5)
+                    NSGraphicsContext.restoreGraphicsState()
+                }
                 c.restoreGState()
             }
             _toolbarView?._draw(in: c)

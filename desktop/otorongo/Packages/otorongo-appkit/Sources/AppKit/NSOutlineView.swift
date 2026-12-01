@@ -34,6 +34,9 @@
 
 @_spi(Otorongo) internal import Appearance
 
+/// The child index of a drop on an item itself, not between its children.
+public let NSOutlineViewDropOnItemIndex = -1
+
 /// Where an outline view gets its tree. Apple's protocol doesn't refine the
 /// table's; this one does, since Swift can't give `NSOutlineView.dataSource`
 /// a type of its own. So a table's data source can be given to an outline
@@ -45,9 +48,29 @@ public protocol NSOutlineViewDataSource: NSTableViewDataSource {
     @MainActor func outlineView(_ outlineView: NSOutlineView, objectValueFor tableColumn: NSTableColumn?,
                                 byItem item: Any?) -> Any?
     @MainActor func outlineView(_ outlineView: NSOutlineView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor])
+    @MainActor func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
+        -> (any NSPasteboardWriting)?
+    @MainActor func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                                willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any])
+    @MainActor func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                                endedAt screenPoint: NSPoint, operation: NSDragOperation)
+    @MainActor func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
+                                proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation
+    @MainActor func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?,
+                                childIndex index: Int) -> Bool
 }
 
 @MainActor extension NSOutlineViewDataSource {
+    public func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any)
+        -> (any NSPasteboardWriting)? { nil }
+    public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                            willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {}
+    public func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+                            endedAt screenPoint: NSPoint, operation: NSDragOperation) {}
+    public func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
+                            proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation { [] }
+    public func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?,
+                            childIndex index: Int) -> Bool { false }
     public func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int { 0 }
     public func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         preconditionFailure("a data source with children must give them: outlineView(_:child:ofItem:)")
@@ -163,6 +186,12 @@ open class NSOutlineView: NSTableView {
     private static let markerSize: CGFloat = 11
     private static let cellInset: CGFloat = 32
 
+    /// The item and child index a drop would go to, while one is over the
+    /// outline: what the data source is told when it is let go.
+    private var proposed: (item: Any?, index: Int)?
+    /// What it said to aim at instead.
+    private var retargeted: (item: Any?, index: Int)?
+
     private var root = Node(item: nil, key: nil, parent: nil, level: -1, expandable: true)
     /// How many times the tree has been started afresh.
     private var generation = 0
@@ -259,9 +288,90 @@ open class NSOutlineView: NSTableView {
 
     override func _countRows() -> Int { shown.count }
 
+    // MARK: Dragging rows
+
+    override func _pasteboardWriter(row: Int) -> (any NSPasteboardWriting)? {
+        item(atRow: row).flatMap { outlineDataSource?.outlineView(self, pasteboardWriterForItem: $0) }
+    }
+
+    /// The items being dragged: those of the rows when the drag began,
+    /// however the rows have moved by the time it is told.
+    private var draggedItems: [Any] = []
+
+    override func _noteDragged(_ rows: IndexSet) {
+        draggedItems = rows.compactMap { item(atRow: $0) }
+    }
+
+    override func _dragWillBegin(_ session: NSDraggingSession, at point: NSPoint, rows: IndexSet) {
+        outlineDataSource?.outlineView(self, draggingSession: session, willBeginAt: point, forItems: draggedItems)
+    }
+
+    override func _dragEnded(_ session: NSDraggingSession, at point: NSPoint, operation: NSDragOperation) {
+        draggedItems = []
+        outlineDataSource?.outlineView(self, draggingSession: session, endedAt: point, operation: operation)
+    }
+
+    /// Say which item and child the drop proposed should go to instead.
+    open func setDropItem(_ item: Any?, dropChildIndex index: Int) {
+        retargeted = (item, index)
+    }
+
+    /// A table's place as an item and a child of it: on a row is on its
+    /// item; above a row is before it among its siblings.
+    private func place(of drop: _TableDrop) -> (item: Any?, index: Int) {
+        if drop.operation == .on { return (item(atRow: drop.row), NSOutlineViewDropOnItemIndex) }
+        guard let below = item(atRow: drop.row) else { return (nil, numberOfChildren(ofItem: nil)) }
+        return (parent(forItem: below), childIndex(forItem: below))
+    }
+
+    /// Where `place` shows: nil for a place with no row to show it by.
+    private func shownDrop(of place: (item: Any?, index: Int)) -> _TableDrop {
+        if place.index == NSOutlineViewDropOnItemIndex {
+            return _TableDrop(row: place.item == nil ? -1 : row(forItem: place.item), operation: .on)
+        }
+        if let child = child(place.index, ofItem: place.item), row(forItem: child) >= 0 {
+            return _TableDrop(row: row(forItem: child), operation: .above)
+        }
+        // After the item's last row.
+        guard place.item != nil else { return _TableDrop(row: numberOfRows, operation: .above) }
+        var end = row(forItem: place.item)
+        guard end >= 0 else { return _TableDrop(row: -1, operation: .on) }
+        let level = level(forRow: end)
+        repeat { end += 1 } while end < numberOfRows && self.level(forRow: end) > level
+        return _TableDrop(row: end, operation: .above)
+    }
+
+    override func _dragOver(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        retargeted = nil
+        let proposal = place(of: _proposedDrop(at: convert(sender.draggingLocation, from: nil)))
+        let operation = outlineDataSource?.outlineView(self, validateDrop: sender, proposedItem: proposal.item,
+                                                       proposedChildIndex: proposal.index) ?? []
+        if operation.isEmpty {
+            proposed = nil
+            _drop = nil
+        } else {
+            let target = retargeted ?? proposal
+            proposed = target
+            _drop = shownDrop(of: target)
+        }
+        return operation
+    }
+
+    override func _acceptDrop(_ info: any NSDraggingInfo, _ drop: _TableDrop) -> Bool {
+        guard let proposed else { return false }
+        return outlineDataSource?.outlineView(self, acceptDrop: info, item: proposed.item,
+                                              childIndex: proposed.index) ?? false
+    }
+
+    override func _forgetDropTarget() {
+        proposed = nil
+        retargeted = nil
+    }
+
     /// Make the rows again after the tree changed, keeping selected the
     /// items that still have rows; `change` changes it.
     private func rearrange(_ change: () -> Void) {
+        _forgetDrop()
         func nodeAt(_ row: Int) -> Node? { row >= 0 && row < shown.count ? shown[row] : nil }
         let chosen = selectedRowIndexes.compactMap { nodeAt($0) }
         let lead = nodeAt(selectedRow), anchor = nodeAt(_selectionAnchor)

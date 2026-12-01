@@ -1,0 +1,32 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+
+# Fable review: what the Finder needed of AppKit (2026-12-01)
+
+Fable reviewed the commit adding `NSImageView`, `NSTableCellView`,
+`NSSegmentedControl`, `NSSearchField`, the title bar's icon, file icons and
+rows dragged from tables and outlines, from the code and Apple's public pages;
+it built and ran nothing.
+
+| # | Finding | State |
+|---|---|---|
+| 1 | A reload during a press could select a row that had gone | **Fixed**, with a test |
+| 2 | A reload under a resting drag left its target at the old rows | **Fixed**, with a test |
+| 3 | The search field's pause was probably none, and leaving the field dropped a waiting search | **Fixed:** the other spelling of `Timer`; leaving sends, `abortEditing` doesn't; tested |
+| 4 | With nothing to drag, a press on one of several selected rows no longer selected as before | **Fixed**, with a test |
+| 5 | A table subclass couldn't override the dragging source's methods | **Fixed:** all `open` in the class, with the retargeting ones; tested |
+| 6 | A momentary segment sends once, where Apple's sends at the press and again at the release | **Open** (named in the header) |
+| 7 | Only an `NSTableCellView` is given the row's value, and one set in `viewFor` is then replaced | **Open** |
+| 8 | Drop marks and targets left after some ends of a drag | **Fixed** (`draggingEnded`, and the outline's retarget); a dummy session still leaves the dragged rows noted |
+| 9 | `willBeginAt` named an outline's items by rows that may have moved | **Fixed** for the outline: the items are noted at the press. A table's row numbers can still be stale |
+| 10 | Drop targets: the mark shows for an operation the source disallows; `setDropRow` takes any row, and an outline ignores it | **Open** |
+| 11 | Smaller faults of the segmented control | **Fixed** |
+| 12 | Members on Apple's pages that are absent | **Open:** `NSSearchFieldCell`'s two search flags, `BackgroundStyle.light`/`.dark`, `rowSizeStyle`, `draggingImageComponents`, `imageAlignment`, `indexOfSelectedItem`, `canDragRows`, `dragImageForRows`, `writeRowsWith` (compiles in a data source and is never called), `standardWindowButton(.documentIconButton)` |
+| 13 | Smaller: a cell view whitens only text fields, whatever their colour; `icon(forFile:)` asks the system twice; setting `representedURL` asks on the main thread | **Open** |
+
+**Found consistent:** the data source signatures and which protocol each is
+in, `NSDraggingSource`, the drop constants, retargeting, the title icon's
+rules, `icon(forFile:)`, and non-finite coordinates.
+
+**Found beside the review:** `stop(_:)` called from a timer already due left
+`run()` waiting for ever (two test processes were found so). Fixed, with a
+test.

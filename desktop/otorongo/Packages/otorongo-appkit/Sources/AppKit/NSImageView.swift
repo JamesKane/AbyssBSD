@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// NSImageView (PHASE4 S5.6), from Apple's public documentation: a picture
+// in a frame. Not here: editing it by dragging, cut and paste, frame styles
+// and animation. A click goes to the view behind, as nothing here takes it.
+
+#if OTO_OBJC
+@objc(NSImageView) @objcMembers
+#endif
+@MainActor
+open class NSImageView: NSControl {
+    open var image: NSImage? { didSet { needsDisplay = true } }
+    open var imageScaling: NSImageScaling = .scaleProportionallyDown { didSet { needsDisplay = true } }
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+    }
+
+    /// A view of `image`, its size.
+    public convenience init(image: NSImage) {
+        self.init(frame: NSRect(origin: .zero, size: image.size))
+        self.image = image
+    }
+
+    /// Where the picture goes: centred, scaled as `imageScaling` says.
+    var _imageRect: NSRect {
+        guard let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
+        var drawn = size
+        let across = bounds.width / size.width, down = bounds.height / size.height
+        switch imageScaling {
+        case .scaleAxesIndependently:
+            drawn = bounds.size
+        case .scaleProportionallyUpOrDown, .scaleProportionallyDown:
+            var by = min(across, down)
+            if imageScaling == .scaleProportionallyDown { by = min(by, 1) }
+            drawn = NSSize(width: size.width * by, height: size.height * by)
+        default:
+            break
+        }
+        return NSRect(x: ((bounds.width - drawn.width) / 2).rounded(.down),
+                      y: ((bounds.height - drawn.height) / 2).rounded(.down),
+                      width: drawn.width, height: drawn.height)
+    }
+
+    open override func draw(_ dirtyRect: NSRect) {
+        guard let image, !_imageRect.isEmpty else { return }
+        image._draw(upright: _imageRect, flipped: isFlipped, fraction: isEnabled ? 1 : 0.5)
+    }
+
+    open override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

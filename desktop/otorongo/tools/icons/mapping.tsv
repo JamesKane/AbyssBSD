@@ -4,6 +4,13 @@ icon.document	finder	mimetypes/text-x-generic.svg
 icon.document.small	finder	mimetypes/text-x-generic.svg
 icon.application	finder	mimetypes/application-x-executable.svg
 icon.disk	finder	devices/drive-harddisk.svg
+icon.computer	finder	devices/computer.svg
+icon.home	finder	places/user-home.svg
+icon.favorites	finder	emblems/emblem-favorite.svg
+icon.applications	finder	categories/applications-other.svg
+icon.globe	finder	categories/applications-internet.svg
+icon.trash	finder	places/user-trash.svg
+icon.trash.full	finder	status/user-trash-full.svg
 icon.showAll	prefs	categories/preferences-system.svg
 icon.desktop	prefs	apps/preferences-desktop-wallpaper.svg
 icon.dock	prefs	apps/preferences-system-windows.svg

@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>the round Back button, as its record has it</string>
+			<key>record</key>
+			<string>finder-toolbar</string>
+			<key>rect</key>
+			<array><integer>14</integer><integer>30</integer><integer>27</integer><integer>27</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the round Forward button, as its record has it</string>
+			<key>record</key>
+			<string>finder-toolbar</string>
+			<key>rect</key>
+			<array><integer>63</integer><integer>30</integer><integer>27</integer><integer>27</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the close light, as its record has it</string>
+			<key>record</key>
+			<string>gadget.close-active</string>
+			<key>rect</key>
+			<array><integer>9</integer><integer>3</integer><integer>14</integer><integer>18</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the minimise light, as its record has it</string>
+			<key>record</key>
+			<string>gadget.minimize-active</string>
+			<key>rect</key>
+			<array><integer>30</integer><integer>3</integer><integer>15</integer><integer>18</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the zoom light, as its record has it</string>
+			<key>record</key>
+			<string>gadget.zoom-active</string>
+			<key>rect</key>
+			<array><integer>51</integer><integer>3</integer><integer>15</integer><integer>18</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the toolbar button, as its record has it</string>
+			<key>record</key>
+			<string>gadget.pill</string>
+			<key>rect</key>
+			<array><integer>580</integer><integer>3</integer><integer>30</integer><integer>18</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the view switch's ends and corners, as its record has them</string>
+			<key>record</key>
+			<string>segmented</string>
+			<key>rect</key>
+			<array><integer>113</integer><integer>33</integer><integer>74</integer><integer>24</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the search field's rim, as its record has it</string>
+			<key>record</key>
+			<string>searchfield@filemanager-2</string>
+			<key>rect</key>
+			<array><integer>472</integer><integer>33</integer><integer>124</integer><integer>23</integer></array>
+		</dict>
+	</array>
+	<key>background</key>
+	<string>#ffffff</string>
+	<key>columns</key>
+	<array><integer>300</integer></array>
+	<key>crop</key>
+	<array><integer>14</integer><integer>0</integer><integer>615</integer><integer>428</integer></array>
+	<key>live</key>
+	<dict>
+		<key>app</key>
+		<dict>
+			<key>product</key>
+			<string>oto-finderscene</string>
+			<key>scene</key>
+			<string>computer</string>
+		</dict>
+		<key>windows</key>
+		<array>
+			<dict>
+				<key>frame</key>
+				<array><integer>14</integer><integer>0</integer><integer>615</integer><integer>428</integer></array>
+				<key>title</key>
+				<string>Jim Midnite’s Computer</string>
+			</dict>
+		</array>
+	</dict>
+	<key>masks</key>
+	<array>
+		<array><integer>215</integer><integer>3</integer><integer>185</integer><integer>18</integer></array>
+		<array><integer>223</integer><integer>28</integer><integer>38</integer><integer>33</integer></array>
+		<array><integer>279</integer><integer>28</integer><integer>38</integer><integer>33</integer></array>
+		<array><integer>334</integer><integer>28</integer><integer>36</integer><integer>33</integer></array>
+		<array><integer>404</integer><integer>28</integer><integer>38</integer><integer>33</integer></array>
+		<array><integer>10</integer><integer>60</integer><integer>590</integer><integer>17</integer></array>
+		<array><integer>117</integer><integer>39</integer><integer>62</integer><integer>12</integer></array>
+		<array><integer>180</integer><integer>82</integer><integer>260</integer><integer>14</integer></array>
+		<array><integer>4</integer><integer>81</integer><integer>40</integer><integer>16</integer></array>
+		<array><integer>44</integer><integer>104</integer><integer>72</integer><integer>66</integer></array>
+		<array><integer>204</integer><integer>104</integer><integer>72</integer><integer>66</integer></array>
+		<array><integer>30</integer><integer>171</integer><integer>100</integer><integer>16</integer></array>
+		<array><integer>190</integer><integer>171</integer><integer>100</integer><integer>16</integer></array>
+	</array>
+	<key>reference</key>
+	<string>filemanager-1</string>
+	<key>samples</key>
+	<array>
+		<array><integer>450</integer><integer>24</integer></array>
+		<array><integer>450</integer><integer>60</integer></array>
+		<array><integer>450</integer><integer>78</integer></array>
+		<array><integer>450</integer><integer>90</integer></array>
+		<array><integer>450</integer><integer>98</integer></array>
+	</array>
+</dict>
+</plist>

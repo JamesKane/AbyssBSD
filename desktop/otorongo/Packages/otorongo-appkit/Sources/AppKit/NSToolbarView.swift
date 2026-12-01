@@ -72,6 +72,7 @@ final class _ToolbarView: NSView {
     }
 
     private func width(of item: NSToolbarItem) -> CGFloat {
+        if let given = item._width { return given }
         switch item.itemIdentifier {
         case .separator: return ToolbarMetrics.separatorWidth
         case .flexibleSpace: return 0
@@ -103,7 +104,8 @@ final class _ToolbarView: NSView {
 
     private func lay() {
         let items = toolbar.items
-        let room = bounds.width - 2 * ToolbarMetrics.inset
+        let inset = toolbar._leadingInset ?? ToolbarMetrics.inset
+        let room = bounds.width - inset - ToolbarMetrics.inset
         var widths: [CGFloat] = []
         var used: CGFloat = 0
         for item in items {
@@ -120,7 +122,7 @@ final class _ToolbarView: NSView {
         // in would take the keyboard from it.
         let old = itemViews
         itemViews = []
-        var x = ToolbarMetrics.inset
+        var x = inset
         for (item, w) in zip(_visibleItems, widths) {
             let width = item.itemIdentifier == .flexibleSpace ? share.rounded(.down) : w
             let view = old.first { $0.item === item } ?? _ToolbarItemView(item)
@@ -220,7 +222,9 @@ final class _ToolbarItemView: NSView {
             return
         }
         guard !item._isSpacer else { return }
-        let enabled = item.view != nil || item.isEnabled
+        // A view item's label greys only where the app says so itself:
+        // validation may find no target for what its view does.
+        let enabled = (item.view != nil && item.autovalidates) || item.isEnabled
         if showsIcons, item.view == nil, let image = item.image {
             let side = ToolbarMetrics.icon
             image.draw(in: NSRect(x: ((bounds.width - side) / 2).rounded(.down),

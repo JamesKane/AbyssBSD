@@ -43,6 +43,10 @@ open class NSTableHeaderCell: NSTextFieldCell {
         font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
     }
 
+    /// How far in from its side a title aligned to one starts, where a
+    /// reference puts it elsewhere (the Finder's "Name", filemanager-3).
+    @_spi(Otorongo) public var _titleInset: CGFloat?
+
     /// The column is the one sorted by, while the header draws it.
     var _isSorted = false
 
@@ -55,7 +59,7 @@ open class NSTableHeaderCell: NSTextFieldCell {
 
     open override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        drawText(stringValue, in: cellFrame, inset: 4,
+        drawText(stringValue, in: cellFrame, inset: _titleInset ?? 4,
                  font: font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                  flipped: controlView.isFlipped, context: c)
     }

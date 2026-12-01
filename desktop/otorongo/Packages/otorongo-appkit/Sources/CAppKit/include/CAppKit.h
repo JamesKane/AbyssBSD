@@ -146,6 +146,36 @@ OTO_ENUM(unsigned long, NSApplicationTerminateReply) {
     NSTerminateLater __attribute__((swift_name("terminateLater"))) = 2,
 };
 
+/* NSImageScaling */
+OTO_ENUM(unsigned long, NSImageScaling) {
+    NSImageScaleProportionallyDown __attribute__((swift_name("scaleProportionallyDown"))) = 0,
+    NSImageScaleAxesIndependently __attribute__((swift_name("scaleAxesIndependently"))) = 1,
+    NSImageScaleNone __attribute__((swift_name("scaleNone"))) = 2,
+    NSImageScaleProportionallyUpOrDown __attribute__((swift_name("scaleProportionallyUpOrDown"))) = 3,
+};
+
+/* NSSegmentedControl.SwitchTracking */
+OTO_ENUM(unsigned long, NSSegmentSwitchTracking) {
+    NSSegmentSwitchTrackingSelectOne __attribute__((swift_name("selectOne"))) = 0,
+    NSSegmentSwitchTrackingSelectAny __attribute__((swift_name("selectAny"))) = 1,
+    NSSegmentSwitchTrackingMomentary __attribute__((swift_name("momentary"))) = 2,
+    NSSegmentSwitchTrackingMomentaryAccelerator __attribute__((swift_name("momentaryAccelerator"))) = 3,
+};
+
+/* NSView.BackgroundStyle */
+OTO_ENUM(long, NSBackgroundStyle) {
+    NSBackgroundStyleNormal __attribute__((swift_name("normal"))) = 0,
+    NSBackgroundStyleEmphasized __attribute__((swift_name("emphasized"))) = 1,
+    NSBackgroundStyleRaised __attribute__((swift_name("raised"))) = 2,
+    NSBackgroundStyleLowered __attribute__((swift_name("lowered"))) = 3,
+};
+
+/* NSTableView.DropOperation */
+OTO_ENUM(unsigned long, NSTableViewDropOperation) {
+    NSTableViewDropOn __attribute__((swift_name("on"))) = 0,
+    NSTableViewDropAbove __attribute__((swift_name("above"))) = 1,
+};
+
 /* NSApplication.ActivationOptions */
 OTO_OPTIONS(unsigned long, NSApplicationActivationOptions) {
     NSApplicationActivateAllWindows __attribute__((swift_name("activateAllWindows"))) = 1 << 0,
