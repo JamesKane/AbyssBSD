@@ -93,7 +93,8 @@ struct ReferenceSource: ContentSource {
                        then: @escaping @MainActor (Int) -> Void) {}
     var trashSeen: Trash.Seen { trash.unlooked }
     func lookAtTrash(then: @escaping @MainActor () -> Void) {}
-    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {}
+    func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
+                 then: @escaping @MainActor (FileResult) -> Void) {}
     func refreshPorts(then: @escaping @MainActor () -> Void) {}
     var source: any ContentSource { ReferenceSource(volumes: volumes) }
     func open(_ item: FileItem) {}

@@ -89,7 +89,7 @@ package struct Trash: Sendable {
     /// Put what is at `path` in the Trash: where it is now.
     @discardableResult
     package func put(_ path: FilePath, now: Date = Date()) throws(FileError) -> FilePath {
-        guard path != .root, !isInTrash(path) else { throw .intoItself }
+        guard path != .root else { throw .intoItself }
         try prepare()
         var trash = home
         var recorded = path.bytes
@@ -101,10 +101,14 @@ package struct Trash: Sendable {
         // lead to either (a home reached through one).
         let kept = [home, user].flatMap { [$0, FileOperations.resolved($0) ?? $0] }
         guard !kept.contains(where: { $0.isWithin(path) || $0.isWithin(real) }) else { throw .intoItself }
-        // A trash's own folders too, its information among them.
-        let trashed = (folders + trashes).flatMap { [$0, FileOperations.resolved($0) ?? $0] }
-        guard !trashed.contains(where: { real.isWithin($0) }) else { throw .intoItself }
+        // A trash's own folders too, its information among them: the home's,
+        // and that of the volume it is on. No other volume is asked about,
+        // which a hung one would make this wait for.
         let listed = volumes()
+        let onVolume = top(of: real).flatMap { listed.contains($0) ? volumeTrash(at: $0, making: false) : nil }
+        let trashed = ([home, user.appending(".Trash")!, files] + (onVolume.map { [$0] } ?? []))
+            .flatMap { [$0, FileOperations.resolved($0) ?? $0] }
+        guard !trashed.contains(where: { path.isWithin($0) || real.isWithin($0) }) else { throw .intoItself }
         // Only a volume that will be listed again takes a trash: a folder
         // that merely has a device of its own would hide what went in it.
         if let device = device(of: real), device != self.device(of: files),
@@ -210,6 +214,31 @@ package struct Trash: Sendable {
         _ = note.withCString { unlink($0) }
     }
 
+    /// What one trash held when looked at.
+    package struct Part: Equatable, Sendable {
+        /// The folder its things are in; nil where there is none.
+        package var folder: FilePath?
+        package var contents: [FilePath]
+
+        package init(folder: FilePath?, contents: [FilePath]) {
+            self.folder = folder
+            self.contents = contents
+        }
+    }
+
+    private func part(of trash: FilePath?) -> Part {
+        guard let trash, let folder = trash.appending("files"), Self.isRealFolder(folder),
+              let names = try? FileOperations.names(in: folder) else { return Part(folder: nil, contents: []) }
+        return Part(folder: folder, contents: names.compactMap { folder.appending($0) })
+    }
+
+    /// What the home's trash holds: asks nothing of any other volume.
+    package func lookAtHome() -> Part { part(of: home) }
+
+    /// What the trash on the volume mounted at `top` holds: asks that volume
+    /// alone, so that each can be asked by a thread of its own.
+    package func lookAtVolume(_ top: FilePath) -> Part { part(of: volumeTrash(at: top, making: false)) }
+
     /// What was in the Trash when looked.
     package struct Seen: Equatable, Sendable {
         /// The folders whose contents are in the Trash.
@@ -254,19 +283,33 @@ package struct Trash: Sendable {
     /// Delete everything in the Trash for good: what couldn't be.
     @discardableResult
     package func empty() -> [FileError] {
+        trashes.flatMap { empty(trash: $0) }
+    }
+
+    /// Delete what is in the trash whose `files` folder is `folder`, if it
+    /// is one of this person's (the home's, or its volume's); the others,
+    /// and the volumes, are not asked. What couldn't be deleted.
+    @discardableResult
+    package func empty(filesFolder folder: FilePath) -> [FileError] {
+        guard folder.name == Array("files".utf8), let trash = folder.parent,
+              trash == home || (trash.parent.flatMap { volumeTrash(at: $0, making: false) } == trash) else {
+            return []
+        }
+        return empty(trash: trash)
+    }
+
+    private func empty(trash: FilePath) -> [FileError] {
         var failed: [FileError] = []
-        for trash in trashes {
-            guard let files = trash.appending("files"), Self.isRealFolder(files),
-                  let info = trash.appending("info"),
-                  let names = try? FileOperations.names(in: files) else { continue }
-            for name in names {
-                guard let thing = files.appending(name) else { continue }
-                do throws(FileError) {
-                    try FileOperations.remove(thing)
-                    if let note = info.appending(name + Array(".trashinfo".utf8)) { _ = note.withCString { unlink($0) } }
-                } catch {
-                    failed.append(error)
-                }
+        guard let files = trash.appending("files"), Self.isRealFolder(files),
+              let info = trash.appending("info"),
+              let names = try? FileOperations.names(in: files) else { return [] }
+        for name in names {
+            guard let thing = files.appending(name) else { continue }
+            do throws(FileError) {
+                try FileOperations.remove(thing)
+                if let note = info.appending(name + Array(".trashinfo".utf8)) { _ = note.withCString { unlink($0) } }
+            } catch {
+                failed.append(error)
             }
         }
         return failed

@@ -62,9 +62,9 @@ extension FinderApp {
 
     /// Do `work` off the thread, then show what changed and say what went
     /// wrong.
-    private func act(_ work: @escaping @Sendable () -> FileResult,
+    private func act(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
                      then done: (@MainActor (FileResult) -> Void)? = nil) {
-        system.perform(work) { [weak self] result in
+        system.perform(on: paths, work) { [weak self] result in
             guard let self else { return }
             self.reloadAll()
             done?(result)
@@ -82,7 +82,8 @@ extension FinderApp {
         guard let folder = targetFolder else { return }
         let onDesktop = desktopIsTarget || front == nil
         let window = front
-        act({ FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) { [weak self] result in
+        act(on: [folder], { FileResult.of { () throws(FileError) in [try FileOperations.makeFolder(in: folder)] } }) {
+            [weak self] result in
             guard let self, let made = result.made.first else { return }
             // When it has been read again, which may be after a disk's wait.
             if onDesktop {
@@ -102,7 +103,7 @@ extension FinderApp {
     package func duplicateSelection() {
         let files = selectedFiles.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        act { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
+        act(on: files) { FileResult.each(files) { (file) throws(FileError) in try FileOperations.duplicate(file) } }
     }
 
     package func trashSelection() { trash(selectedFiles) }
@@ -112,7 +113,8 @@ extension FinderApp {
         // What was seen to be there already; the putting looks again.
         let files = files.filter { !system.trashSeen.holds($0) }
         guard !files.isEmpty else { return }
-        act { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
+        // The home's trash too: what is put there is written in it.
+        act(on: files + [trash.home]) { FileResult.each(files) { (file) throws(FileError) in try trash.put(file) } }
     }
 
     /// Give `file` the name typed.
@@ -123,7 +125,8 @@ extension FinderApp {
         guard Array(full.utf8) != file.name else { return }
         let onDesktop = desktopIsTarget
         let window = front
-        act({ FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) { result in
+        act(on: [file], { FileResult.of { () throws(FileError) in [try FileOperations.rename(file, to: full)] } }) {
+            result in
             guard let renamed = result.made.first else { return }
             if onDesktop {
                 self.whenDesktopShown { self.desktop?.select(files: [renamed]) }
@@ -230,14 +233,15 @@ extension FinderApp {
             trash(files)
         case .move:
             let bin = system.trash
-            act({ FileResult.each(files) { (file) throws(FileError) in
+            act(on: files + [folder], { FileResult.each(files) { (file) throws(FileError) in
                 let moved = try FileOperations.move(file, into: folder)
                 // Taken out of the Trash, it is nothing the Trash tells of.
                 bin.forget(movedFrom: file)
                 return moved
             } }, then: landed(at: place, on: surface))
         case .copy:
-            act({ FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
+            act(on: files + [folder],
+                { FileResult.each(files) { (file) throws(FileError) in try FileOperations.copy(file, into: folder) } },
                 then: landed(at: place, on: surface))
         }
         return true
@@ -281,9 +285,15 @@ extension FinderApp {
         return (alert.panel._backend as? OffscreenWindowBackend)?.image?.pngData()
     }
 
+    /// Delete what is in the Trash, each volume's by itself: one that hangs
+    /// holds up only its own.
     package func emptyTrash() {
         let trash = system.trash
-        act { FileResult(made: [], problem: trash.empty().first?.description) }
+        for folder in system.trashSeen.folders where folder.name == Array("files".utf8) {
+            act(on: [folder]) {
+                FileResult(made: [], problem: trash.empty(filesFolder: folder).first?.description)
+            }
+        }
     }
 }
 

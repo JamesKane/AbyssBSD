@@ -28,7 +28,8 @@ import Testing
                        then: @escaping @MainActor (Int) -> Void) {}
     var trashSeen: Trash.Seen { trash.unlooked }
     func lookAtTrash(then: @escaping @MainActor () -> Void) {}
-    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void) {
+    func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
+                 then: @escaping @MainActor (FileResult) -> Void) {
         then(work())
     }
     var ports: [PortApplication] = []

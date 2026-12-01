@@ -61,8 +61,12 @@ package protocol FinderSystem: AnyObject {
     /// Look again, off this thread; `then` hears, if it has changed.
     func lookAtTrash(then: @escaping @MainActor () -> Void)
     /// Do something to files, off this thread; `then` hears what came of it,
-    /// on it.
-    func perform(_ work: @escaping @Sendable () -> FileResult, then: @escaping @MainActor (FileResult) -> Void)
+    /// on it. Work is begun in the order asked, and runs beside other work
+    /// except where both touch a volume: `paths` are what it touches, and
+    /// none means it waits for everything and is waited for. A volume that
+    /// hangs holds up only work on it.
+    func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
+                 then: @escaping @MainActor (FileResult) -> Void)
     /// The ports, as last learnt.
     var ports: [PortApplication] { get }
     /// Learn them again; `then` is called when they have changed.
@@ -185,40 +189,79 @@ package final class LocalSystem: FinderSystem {
     package func setIconPlaces(_ places: [(FilePath, IconPlace)], on surface: IconSurface,
                                then: @escaping @MainActor (Int) -> Void) {
         let metadata = metadata
-        perform({ FileResult(made: metadata.put(places, on: surface), problem: nil) }) { then($0.made.count) }
+        perform(on: places.map { $0.0 }, { FileResult(made: metadata.put(places, on: surface), problem: nil) }) {
+            then($0.made.count)
+        }
     }
+
+    // MARK: The Trash, a volume at a time
 
     private var seen: Trash.Seen?
     package var trashSeen: Trash.Seen { seen ?? trash.unlooked }
-    /// A look is under way, and another has been asked for since it began. A
-    /// hung volume leaves one under way, and no more are started.
-    private var looking = false, lookAgain = false
+    private var homePart: Trash.Part?
+    private var volumeParts: [FilePath: Trash.Part] = [:]
+    /// Where the volumes are mounted, as last listed.
+    private var mountTops: [FilePath] = [.root]
+    private var lookingAtHome = false, lookAgain = false
+    private var lookingAt: Set<FilePath> = []
+    /// What looking at a volume's trash does; a test may make it wait.
+    package var lookAtVolume: @Sendable (Trash, FilePath) -> Trash.Part = { $0.lookAtVolume($1) }
 
+    /// The Trash as the parts look, told if it changed.
+    private func assembled(_ then: @MainActor () -> Void) {
+        let home = trash.unlooked
+        var folders = home.folders, contents = homePart?.contents ?? []
+        for top in volumeParts.keys.sorted(by: { $0.bytes.lexicographicallyPrecedes($1.bytes) }) {
+            guard let part = volumeParts[top] else { continue }
+            if let folder = part.folder { folders.append(folder) }
+            contents += part.contents
+        }
+        let found = Trash.Seen(folders: folders, contents: contents)
+        guard found != seen else { return }
+        seen = found
+        then()
+    }
+
+    /// Look at each trash with a thread of its own: the home's, and the
+    /// volumes', so that one that hangs leaves the others to be seen. A look
+    /// of a volume under way is waited for, not started again.
     package func lookAtTrash(then: @escaping @MainActor () -> Void) {
         let trash = trash
+        let lookAt = lookAtVolume
         if worksAtOnce {
-            let found = trash.look()
-            guard found != seen else { return }
-            seen = found
-            return then()
+            homePart = trash.lookAtHome()
+            mountTops = trash.volumes()
+            volumeParts = [:]
+            for top in mountTops { volumeParts[top] = lookAt(trash, top) }
+            return assembled(then)
         }
-        guard !looking else {
+        guard !lookingAtHome else {
             lookAgain = true
             return
         }
-        looking = true
-        OffThread.run({ trash.look() }) { [weak self] found in
+        lookingAtHome = true
+        OffThread.run({ (trash.lookAtHome(), trash.volumes()) }) { [weak self] found in
             guard let self else { return }
-            self.looking = false
-            let changed = found != self.seen
-            self.seen = found
+            self.lookingAtHome = false
+            self.homePart = found.0
+            self.mountTops = found.1.isEmpty ? [.root] : found.1
+            self.volumeParts = self.volumeParts.filter { self.mountTops.contains($0.key) }
+            for top in self.mountTops where self.lookingAt.insert(top).inserted {
+                OffThread.run({ lookAt(trash, top) }) { [weak self] part in
+                    guard let self else { return }
+                    self.lookingAt.remove(top)
+                    self.volumeParts[top] = part
+                    self.assembled(then)
+                }
+            }
+            self.assembled(then)
             if self.lookAgain {
                 self.lookAgain = false
                 self.lookAtTrash(then: then)
             }
-            if changed { then() }
         }
     }
+
     /// File work on this thread, at once (tests).
     package var worksAtOnce = false
     /// What opening does; the Finder gives it.
@@ -235,21 +278,59 @@ package final class LocalSystem: FinderSystem {
         self.trash = trash
     }
 
-    /// One operation at a time, in the order asked: two at once could trip
-    /// over each other, and two places for one icon be kept the wrong way
-    /// round.
-    private let worker = Worker()
+    // MARK: File work, a volume at a time
 
-    package func perform(_ work: @escaping @Sendable () -> FileResult,
+    /// A piece of work: what it touches (nil for everything), and whom to
+    /// tell.
+    private struct Work {
+        var id: Int
+        var volumes: Set<FilePath>?
+        var run: @Sendable () -> FileResult
+        var then: @MainActor (FileResult) -> Void
+    }
+    private var waitingWork: [Work] = []
+    private var runningWork: [Int: Set<FilePath>?] = [:]
+    private var workNumber = 0
+
+    /// The volume `path` is on, by where volumes are mounted: no disk is
+    /// asked.
+    private func volume(of path: FilePath) -> FilePath {
+        mountTops.filter { path.isWithin($0) }.max { $0.bytes.count < $1.bytes.count } ?? .root
+    }
+
+    private static func conflict(_ a: Set<FilePath>?, _ b: Set<FilePath>?) -> Bool {
+        guard let a, let b else { return true }
+        return !a.isDisjoint(with: b)
+    }
+
+    package func perform(on paths: [FilePath], _ work: @escaping @Sendable () -> FileResult,
                          then: @escaping @MainActor (FileResult) -> Void) {
         if worksAtOnce { return then(work()) }
-        nonisolated(unsafe) let loop = RunLoop.current
-        nonisolated(unsafe) let then = then
-        worker.add {
-            let result = work()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { then(result) }
-            }, forMode: .common)
+        workNumber += 1
+        waitingWork.append(Work(id: workNumber, volumes: paths.isEmpty ? nil : Set(paths.map(volume(of:))),
+                                run: work, then: then))
+        startWork()
+    }
+
+    /// Begin what may be begun: in the order asked, and not past what is
+    /// waiting for a volume that is being used, which it too would wait for.
+    private func startWork() {
+        var held: [Set<FilePath>?] = []
+        var i = 0
+        while i < waitingWork.count {
+            let next = waitingWork[i]
+            if (Array(runningWork.values) + held).contains(where: { Self.conflict($0, next.volumes) }) {
+                held.append(next.volumes)
+                i += 1
+                continue
+            }
+            waitingWork.remove(at: i)
+            runningWork[next.id] = next.volumes
+            OffThread.run({ next.run() }) { [weak self] result in
+                self?.runningWork[next.id] = nil
+                next.then(result)
+                self?.startWork()
+            }
         }
     }
 
@@ -284,33 +365,4 @@ package final class LocalSystem: FinderSystem {
     package var now: Date { Date() }
     package var calendar: Calendar { Calendar.current }
     package func open(_ item: FileItem) { opener(item) }
-}
-
-/// A thread that does what it is given, one after another.
-private final class Worker: @unchecked Sendable {
-    private let condition = NSCondition()
-    /// Both under `condition`.
-    private var waiting: [@Sendable () -> Void] = []
-    private var started = false
-
-    func add(_ work: @escaping @Sendable () -> Void) {
-        condition.lock()
-        defer { condition.unlock() }
-        waiting.append(work)
-        if !started {
-            started = true
-            Thread.detachNewThread { [self] in run() }
-        }
-        condition.signal()
-    }
-
-    private func run() {
-        while true {
-            condition.lock()
-            while waiting.isEmpty { condition.wait() }
-            let next = waiting.removeFirst()
-            condition.unlock()
-            next()
-        }
-    }
 }
