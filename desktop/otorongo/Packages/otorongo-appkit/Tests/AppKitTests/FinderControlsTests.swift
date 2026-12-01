@@ -132,8 +132,23 @@ private func clickView(_ view: NSView, _ p: NSPoint, upAt: NSPoint? = nil) {
         _ = shown(button)
         receiver.sent = []
         clickView(button, NSPoint(x: 30, y: 10))
-        // The action hears which; nothing stays chosen.
-        #expect(receiver.sent == ["segment 1"] && button.selectedSegment == -1 && !button.isSelected(forSegment: 1))
+        // The action hears which at the press, and -1 at the release (Apple's
+        // page for `momentary`); nothing stays chosen.
+        #expect(receiver.sent == ["segment 1", "segment -1"] && button.selectedSegment == -1
+                && !button.isSelected(forSegment: 1) && button.indexOfSelectedItem == -1)
+        // Let go elsewhere: the press's action is still ended.
+        receiver.sent = []
+        clickView(button, NSPoint(x: 30, y: 10), upAt: NSPoint(x: 500, y: 10))
+        #expect(receiver.sent == ["segment 1", "segment -1"])
+        // While it is held, it is the one selected.
+        receiver.sent = []
+        MainActor.assumeIsolated {
+            let w = button.window!
+            button.mouseDown(with: mouse(.leftMouseDown, button.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+            #expect(button.selectedSegment == 1 && button.indexOfSelectedItem == 1 && receiver.sent == ["segment 1"])
+            button.mouseUp(with: mouse(.leftMouseUp, button.convert(NSPoint(x: 30, y: 10), to: nil), in: w))
+        }
+        #expect(button.selectedSegment == -1)
         button.setSelected(true, forSegment: 1)
         #expect(!button.isSelected(forSegment: 1))
     }

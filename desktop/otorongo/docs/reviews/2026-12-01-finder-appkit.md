@@ -14,7 +14,7 @@ it built and ran nothing.
 | 3 | The search field's pause was probably none, and leaving the field dropped a waiting search | **Fixed:** the other spelling of `Timer`; leaving sends, `abortEditing` doesn't; tested |
 | 4 | With nothing to drag, a press on one of several selected rows no longer selected as before | **Fixed**, with a test |
 | 5 | A table subclass couldn't override the dragging source's methods | **Fixed:** all `open` in the class, with the retargeting ones; tested |
-| 6 | A momentary segment sends once, where Apple's sends at the press and again at the release | **Open** (named in the header) |
+| 6 | A momentary segment sends once, where Apple's sends at the press and again at the release | **Fixed:** it sends at the press (`selectedSegment` the one pressed) and again at the release (-1), wherever the pointer let go, as the page for `momentary` says; `indexOfSelectedItem` too. Test: `anyAreToggledAndAMomentaryOneStaysUp`. Unverified: what Apple's sends when the pointer left the segment first; the repeating actions of a continuous one aren't there |
 | 7 | Only an `NSTableCellView` is given the row's value, and one set in `viewFor` is then replaced | **Open** |
 | 8 | Drop marks and targets left after some ends of a drag | **Fixed** (`draggingEnded`, and the outline's retarget); a dummy session still leaves the dragged rows noted |
 | 9 | `willBeginAt` named an outline's items by rows that may have moved | **Fixed** for the outline: the items are noted at the press. A table's row numbers can still be stale |
