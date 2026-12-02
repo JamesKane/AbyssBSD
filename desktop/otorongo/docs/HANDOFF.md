@@ -54,7 +54,7 @@ two file systems is tested only where `XDG_RUNTIME_DIR` is on another than
 every two seconds); spatial windows (D14); column view (D13). Its review
 findings are all fixed or decided limits
 ([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md),
-"Every finding left over"); **the limits are Proposed.** A window on a hung
+"Every finding left over"); **the limits were accepted by the owner on 2026-12-01.** A window on a hung
 volume shows nothing until it answers, and the rest of the Finder goes on.
 The AppKit and opening gaps its reviews listed are fixed too, in three rounds
 of review ([finder-appkit](reviews/2026-12-01-finder-appkit.md),

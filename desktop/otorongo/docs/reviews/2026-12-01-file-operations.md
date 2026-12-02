@@ -104,7 +104,14 @@ confirmations left is under "Limits".
 ## Every finding left over
 
 Each is fixed with a test, or is a limit decided here with its reason.
-**The limits are Proposed:** the owner may want any of them otherwise.
+**Accepted by the owner, 2026-12-01** (asked once, at the end of the Finder
+work): two operations on one file named by two paths (one through a link)
+running at once; a move to another volume that can't carry everything keeping
+the original too; the new `NSAlert` having no sheets and no alert for a failed
+open (Apple's pages don't say one is shown); and the pasteboard test that
+fails about one run in twenty under load. The rest of the limits below were
+decided the same day and are covered by the ruling that everything but btrfs
+was to be fixed; they stand unless the owner says otherwise.
 
 ### Fixed
 
