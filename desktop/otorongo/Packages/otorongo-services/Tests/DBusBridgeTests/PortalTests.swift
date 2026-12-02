@@ -605,3 +605,19 @@ struct LaunchServicesBackendTests {
         #expect(lsd.ends.count == 1)
     }
 }
+
+
+/// GDBus proxies call the owner's unique name, not the well-known one, so a
+/// service must claim its objects' paths (found live with `notify-send`).
+struct UniqueNameCallTests {
+    @Test func theDesktopAndTheFileManagerAnswerACallToTheBridgesUniqueName() throws {
+        let p = try PortalRig()
+        let a = try p.rig.app()
+        let portal = p.call(a, "org.freedesktop.DBus.Peer", "Ping", to: ":1.0")
+        let files = p.call(a, "org.freedesktop.DBus.Peer", "Ping", path: "/org/freedesktop/FileManager1", to: ":1.0")
+        let stray = p.call(a, "org.freedesktop.DBus.Peer", "Ping", path: "/elsewhere", to: ":1.0")
+        #expect(portal?.type == .methodReturn)
+        #expect(files?.type == .methodReturn)
+        #expect(stray?.errorName == ascii(Driver.Error.unknownObject))
+    }
+}

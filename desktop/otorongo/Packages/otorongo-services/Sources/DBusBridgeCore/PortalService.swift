@@ -36,6 +36,7 @@ public final class PortalService: BusService {
     static let openURIVersion: UInt32 = 4
 
     public let names = [Array(PortalService.name.utf8)]
+    public var paths: [[UInt8]] { [Array(Self.objectPath.utf8)] }
     private let backend: PortalBackend
     private let limits: PortalLimits
     private let machineID: [UInt8]

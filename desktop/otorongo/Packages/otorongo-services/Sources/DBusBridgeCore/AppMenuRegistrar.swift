@@ -35,6 +35,7 @@ public final class AppMenuRegistrar: BusService {
     public static let maxTotal = 1024
 
     public let names = [Array(AppMenuRegistrar.name.utf8)]
+    public var paths: [[UInt8]] { [Array(Self.objectPath.utf8)] }
 
     /// What a registration says: a window id of the application's, and the
     /// object path of its dbusmenu on the registering connection.
