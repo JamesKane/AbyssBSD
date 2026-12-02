@@ -1651,7 +1651,7 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
 | # | Item | Done when |
 |---|---|---|
 | S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
-| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
+| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with a GTK application that exports a `GMenuModel` (`gtkmenu`; not `geany`, which draws a `GtkMenuBar`) |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
 **S6.2, the WindowServer's side (built).** `Protocols/gtk-shell1.xml` is our
@@ -1761,19 +1761,32 @@ a GDBus client sends `SCM_CREDS` with its first byte; a control buffer with
 room for descriptors only came back `MSG_CTRUNC`, and the bridge dropped every
 connection ("descriptors cut short"). `oto_recvmsg_fds` now has room for other
 control data and keeps only `SCM_RIGHTS`. Linux could not show this. (3) In a
-test, a C string made from a literal inside `#require(...)` reached the server
-as a title that was not UTF-8, on FreeBSD; use variables.
+test, C strings made from literals inside `#require(...)` reached the server
+garbled on FreeBSD (a title that was not UTF-8, which ended the client; an
+older test had been sending a title of `tc_window_create(` unseen); the
+mechanism isn't established, variables cure it. (4) **Killing the bridge
+kills every GTK application on it**: GDBus exits when its bus closes, as if
+`dbus-daemon` had died (observed in the jail), and `loginwindow` restarts the
+bridge (1/5). So a resync after a restart would serve nothing, and the old
+note on it is withdrawn.
 
-**Not built:** the bridge keeps no state, so after it restarts the windows it
-was told of are not served until each sends its properties again (the
-WindowServer retries only on a change; a resync is needed before the bridge is
-restarted by a supervisor under load). Menus only: portals and
+**Not built:** Menus only: portals and
 `org.freedesktop.Notifications` (later in Phase 4 or after); Qt's
 `com.canonical.dbusmenu` (out of Phase 4); `NameOwnerChanged` and match rules
 (an application hears no one but the driver); key equivalents GTK keeps out of
 the menu model; an app-menu-only window (the capability says only "global menu
 bar"). The strip has no hover highlight (Jaguar's bar has none) and was not
 tried with a pointer on a foreign compositor.
+
+**Decisions for the owner (Proposed, built as written):** bootstrapd lets the
+granted connection of `com.otorongo.dbus-bridge` claim names of the foreign
+shape (the grant is made by `loginwindow` over a private channel; no pid is
+knowable); `gtkmenu` replaces `geany` as the exit's GTK application;
+`DBUS_SESSION_BUS_ADDRESS` is given to every session process; the strip's
+dimmed-title grey (`menubar.inactiveText`); the shell advertises only the
+"global menu bar" capability (no app menu); `tools/smoke/gtkmenu.c` is ADE's
+test program, which this tree takes to be relicensed BSD-2-Clause as the rest
+of the imports were (the owner's earlier ruling), to be confirmed.
 
 ## 13. Exit checklist
 

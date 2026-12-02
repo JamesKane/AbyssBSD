@@ -196,7 +196,10 @@ extension Wlroots {
     @Test func aWindowZoomedBeforeItAskedForAFrameIsRefitted() throws {
         let h = try Harness()
         let c = try h.connect()
-        let w = try #require(tc_window_create(c, 300, 200, "Zoomed", "org.otorongo.test", TC_DECORATION_DONT_ASK, red))
+        // Variables: C strings made from literals inside `#require(...)` reach
+        // the server garbled on FreeBSD (a title of "tc_window_create(").
+        let title = "Zoomed", appID = "org.otorongo.test"
+        let w = try #require(tc_window_create(c, 300, 200, title, appID, TC_DECORATION_DONT_ASK, red))
         tc_window_request_maximized(w, true)
         tc_window_request_decoration(w, TC_DECORATION_SERVER)
         var found: Toplevel?

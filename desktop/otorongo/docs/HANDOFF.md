@@ -42,8 +42,8 @@ later if need be.
 **S6 (foreign menus) is finished** (2026-12-01): the D-Bus codec, our own
 `gtk_shell1`, `dbus-bridge`, and the in-window menu strip; verified on both
 hosts by the session smoke with a real GTK application
-([PHASE4 S6](PHASE4.md)). Left from it: a resync after the bridge restarts,
-and the Qt/portals/notifications work that is not in Phase 4.
+([PHASE4 S6](PHASE4.md)). Left from it: the Qt, portals and notifications work that is not in
+Phase 4, and the owner's decisions listed at the end of PHASE4 S6.
 
 **The Finder** was finished on 2026-12-01: browser windows, the desktop,
 opening, file operations and the Trash, dragging, and remembered icon places.

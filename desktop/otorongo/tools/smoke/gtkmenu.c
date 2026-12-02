@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  *
  * Otorongo smoke: a stock GtkApplication with a GMenuModel menubar (PHASE4 S6.2).
- * From ADE's tests/gtkmenu.c (ours, relicensed BSD-2-Clause by the owner).
+ * From ADE's tests/gtkmenu.c (our own code; the licence is BSD-2-Clause as for the other imports).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>

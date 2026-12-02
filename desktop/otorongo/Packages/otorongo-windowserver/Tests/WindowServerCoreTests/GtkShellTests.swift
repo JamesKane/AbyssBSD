@@ -173,9 +173,9 @@ extension Wlroots {
         let other = try h.connect()
         let (_, to) = try h.window(other, title: "other", app: "org.otorongo.other")
         let before = Set(h.compositor.toplevels.map { ObjectIdentifier($0) })
-        // Variables, not literals inside `#require(...)`: a C string made
-        // there is not the one the call was given by the time it is sent
-        // (the server saw a title that wasn't UTF-8, on FreeBSD).
+        // Variables, not literals inside `#require(...)`: C strings made
+        // there reach the server garbled on FreeBSD (a title that isn't
+        // UTF-8, which ended the client).
         let title = "gedit", appID = "org.gnome.gedit"
         let created = tc_window_create(app, 300, 200, title, appID, TC_DECORATION_SERVER, 0xFFFF_0000)
         let w = try #require(created)
