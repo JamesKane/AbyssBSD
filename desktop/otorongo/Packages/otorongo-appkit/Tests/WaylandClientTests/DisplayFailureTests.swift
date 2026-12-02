@@ -5,6 +5,9 @@
 
 import Foundation
 import Testing
+#if canImport(CoreFoundation)
+import CoreFoundation
+#endif
 @testable import WaylandClient
 
 #if canImport(Glibc)
@@ -77,12 +80,19 @@ private final class HangUp: @unchecked Sendable {
     func anAttachedDisplayIsFreedWithItsLastReference() throws {
         let server = try #require(RunningWindowServer())
         weak var gone: Display?
+        var observer: AnyObject?
         do {
             let display = try #require(Display(socket: server.socketPath))
             display.attachToMainRunLoop()
             gone = display
+            observer = display.observerForTesting
             #expect(gone != nil)
         }
         #expect(gone == nil, "the run loop's source or observer kept it alive")
+        #if canImport(CoreFoundation)
+        if let observer {
+            #expect(!CFRunLoopObserverIsValid(unsafeBitCast(observer, to: CFRunLoopObserver.self)), "the observer outlived its display")
+        }
+        #endif
     }
 }

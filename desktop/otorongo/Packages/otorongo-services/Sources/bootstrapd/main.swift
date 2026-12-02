@@ -19,7 +19,7 @@ import Glibc
 
 func fail(_ s: String) -> Never {
     let b = Array("bootstrapd: \(s)\n".utf8)
-    _ = b.withUnsafeBufferPointer { write(2, $0.baseAddress, $0.count) }
+    _ = unsafe b.withUnsafeBufferPointer { unsafe write(2, $0.baseAddress, $0.count) }
     exit(2)
 }
 

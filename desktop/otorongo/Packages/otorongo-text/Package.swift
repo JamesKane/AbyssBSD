@@ -26,7 +26,7 @@ let package = Package(
         ], swiftSettings: [.strictMemorySafety()]),
         // The editing model: pure, no fonts (imported from ADE's textmodel).
         // It has no unsafe code, and strict memory safety keeps it that way.
-        .target(name: "OtoTextModel", swiftSettings: [.strictMemorySafety()]),
+        .target(name: "OtoTextModel", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "OtoTextTests", dependencies: ["OtoText"], resources: [.copy("Fonts")],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "OtoTextModelTests", dependencies: ["OtoTextModel"]),

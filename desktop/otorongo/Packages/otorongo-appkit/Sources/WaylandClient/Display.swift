@@ -223,6 +223,8 @@ public final class Display {
     // Run-loop integration.
     private var readSource: DispatchSourceRead?
     private var observer: AnyObject?
+    /// The run-loop observer, for the tests (that it goes with the display).
+    var observerForTesting: AnyObject? { observer }
     private var flushScheduled = false
     /// How requests made outside an event handler reach the compositor on
     /// this Foundation (P3.1's run-loop finding): an observer before the run
@@ -277,6 +279,7 @@ public final class Display {
     deinit {
         readSource?.cancel()
         repeatTimer?.cancel()
+        if let observer { Self.removeObserver(observer) }
         // Objects that destroy proxies go before the connection does: a
         // request on a disconnected display is a use after free.
         clipboard = nil
@@ -440,7 +443,13 @@ public final class Display {
     /// happens without the hook.
     public func attachToMainRunLoop(useObserver: Bool = true) {
         guard readSource == nil else { return }
-        let src = DispatchSource.makeReadSource(fileDescriptor: fileDescriptor, queue: .main)
+        // The source has a descriptor of its own, closed when its cancel has
+        // run: cancelling is asynchronous, and the connection's descriptor is
+        // closed (and may be reused) by `wl_display_disconnect` at once.
+        let sourceFD = fcntl(fileDescriptor, F_DUPFD_CLOEXEC, 0)
+        guard sourceFD >= 0 else { return }
+        let src = DispatchSource.makeReadSource(fileDescriptor: sourceFD, queue: .main)
+        src.setCancelHandler { _ = close(sourceFD) }
         // Weakly: the source and the observer are this object's, and a strong
         // capture is a cycle that keeps it, and its connection, for ever.
         nonisolated(unsafe) weak var me: Display? = self

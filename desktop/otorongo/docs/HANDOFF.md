@@ -61,7 +61,7 @@ of review ([finder-appkit](reviews/2026-12-01-finder-appkit.md),
 [opening](reviews/2026-12-01-opening.md)); what was not done is listed in the
 opening review.
 
-**Code review of the whole tree (2026-12-01):** all 11 findings verified and
+**Code review of the whole tree (2026-12-01):** all 10 findings verified and
 fixed ([reviews/2026-12-01-code-review.md](reviews/2026-12-01-code-review.md)).
 Strict memory safety is now on for every Swift target that can have it, and
 the build fails on an unmarked unsafe use. Left: 58 types with unsafe storage

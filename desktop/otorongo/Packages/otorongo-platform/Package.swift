@@ -10,10 +10,10 @@ let package = Package(
         // and everything that runs between fork and exec.
         .target(name: "COtoPlatform"),
         .target(name: "OtoPlatform", dependencies: ["COtoPlatform"],
-                swiftSettings: [.strictMemorySafety(), .enableUpcomingFeature("MemberImportVisibility")]),
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .enableUpcomingFeature("MemberImportVisibility")]),
         // A helper for the descriptor-passing test, which needs a process
         // that owns its descriptor numbers.
-        .executableTarget(name: "FDCollider", dependencies: ["OtoPlatform"]),
+        .executableTarget(name: "FDCollider", dependencies: ["OtoPlatform"], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "OtoPlatformTests", dependencies: ["OtoPlatform", "FDCollider"]),
     ]
 )

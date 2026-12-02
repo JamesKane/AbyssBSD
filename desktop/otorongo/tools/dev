@@ -34,7 +34,8 @@ pkgs() {
 }
 
 # A build, which also fails on an unmarked use of unsafe code: with strict
-# memory safety on (Swift 6.2) those are only warnings, and would pass. (The
+# memory safety on (Swift 6.2) those are only warnings in the modules that
+# have not been audited for @safe/@unsafe, and would pass. (The
 # types that "have storage involving unsafe types" are warnings too, until
 # each has been audited for @safe or @unsafe.)
 checked_build() {
