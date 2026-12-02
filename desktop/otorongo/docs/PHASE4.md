@@ -1829,10 +1829,9 @@ final full run below is the check.
 - [x] Library evolution and the 36 reference scenes, Linux, after S7
   (2026-12-02): evolution ok; 36 of 36 PASS (the scenes with accepted
   regions keep their recorded ones)
-- [ ] An independent review (Fable) of S6 and S7: neither added public AppKit
-  API, so none was required; the new wire protocols and the bridge's
-  surface towards applications (bounded input, no descriptors forwarded)
-  have not had one
+- [x] An independent review (Fable) of S6 and S7: not required (no new
+  public AppKit API), and the owner declined one of the bridge and its wire
+  protocols (2026-12-02)
 
 ### Open, for the owner
 
