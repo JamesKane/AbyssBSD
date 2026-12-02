@@ -36,7 +36,7 @@ public protocol MenuPublisher: AnyObject {
 public final class DBusBridge {
     public let server: DBusServer
     private let publisher: MenuPublisher
-    private var windows: [UInt64: WindowMenus] = [:]
+    private var windows: [UInt64: ForeignWindowMenus] = [:]
     private var waiting: [UInt64: (properties: ForeignMenuWire.Properties, deadline: Double)] = [:]
     private var controls: [Int32] = []
 
@@ -124,7 +124,11 @@ public final class DBusBridge {
               windows.values.filter({ $0.connection == id }).count < Self.maxWindowsPerConnection else {
             return say("too many windows; window \(p.window)'s menus are not served")
         }
-        let w = WindowMenus(properties: p, connection: id, server: server)
+        let w: ForeignWindowMenus
+        switch p.kind {
+        case .gtk: w = WindowMenus(properties: p, connection: id, server: server)
+        case .dbusmenu: w = DbusMenuWindow(properties: p, connection: id, server: server)
+        }
         guard publisher.publish(p.address, w) else { return say("can't serve \(p.address)") }
         windows[p.window] = w
         let name = p.address

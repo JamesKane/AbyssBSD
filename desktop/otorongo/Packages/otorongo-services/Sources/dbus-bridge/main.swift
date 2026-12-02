@@ -68,6 +68,11 @@ let host = MenuServiceHost(registration: registration)
 host.say = say
 let bridge = DBusBridge(server: server, publisher: host)
 bridge.say = say
+// Owned from the start: Qt decides at its own start whether a global menu
+// exists (PHASE4 S7.Q).
+let registrar = AppMenuRegistrar(uniqueName: { [server] in server.uniqueName(of: $0) })
+registrar.say = say
+server.register(registrar)
 host.onControl = { bridge.adoptControl($0) }
 // Stopped by a signal, it lets every application go (`End`) and removes its
 // socket.

@@ -12,6 +12,12 @@
 //                       `address(appID:pid:window:)`
 //   clear  {window}    that window is gone, or no longer exports menus
 //
+// A `set` may carry `kind`: "gtk" (org.gtk.Menus, the default, and what a
+// `set` with no `kind` is) or "dbusmenu" (a Qt window's
+// com.canonical.dbusmenu, PHASE4 S7.Q), where `menubar` is the object path of
+// the menu, `unique-name` the connection it is on, and the other paths are
+// empty.
+//
 // `window` is the WindowServer's own number for the surface; `pid` is the
 // client's process. The names the bridge serves and the WindowServer hands
 // the menu bar are the same function of the same three values, so no reply
@@ -25,7 +31,14 @@ public enum ForeignMenuWire {
     /// The most any one string may be: a D-Bus name or object path.
     public static let stringBytes = 255
 
+    /// What kind of menu the application exports.
+    public enum Kind: String, Sendable {
+        case gtk
+        case dbusmenu
+    }
+
     public struct Properties: Equatable, Sendable {
+        public var kind: Kind
         public var window: UInt64
         public var pid: Int32
         public var appID: String
@@ -37,7 +50,8 @@ public enum ForeignMenuWire {
 
         public init(window: UInt64, pid: Int32, appID: String = "", uniqueName: String,
                     appMenuPath: String = "", menuBarPath: String = "",
-                    windowPath: String = "", applicationPath: String = "") {
+                    windowPath: String = "", applicationPath: String = "", kind: Kind = .gtk) {
+            self.kind = kind
             self.window = window
             self.pid = pid
             self.appID = appID
@@ -107,6 +121,9 @@ public enum ForeignMenuWire {
         m.set("menubar", bytes: Array(p.menuBarPath.utf8))
         m.set("window-path", bytes: Array(p.windowPath.utf8))
         m.set("app-path", bytes: Array(p.applicationPath.utf8))
+        // Only a kind that isn't GTK's is said, so GTK's messages are as
+        // they were.
+        if p.kind != .gtk { m.set("kind", bytes: Array(p.kind.rawValue.utf8)) }
         return m
     }
 
@@ -126,9 +143,15 @@ public enum ForeignMenuWire {
               let appMenu = text(m, "app-menu"), let menuBar = text(m, "menubar"),
               let windowPath = text(m, "window-path"), let appPath = text(m, "app-path"),
               !unique.isEmpty, !menuBar.isEmpty else { return nil }
+        var kind = Kind.gtk
+        if let said = m.bytes("kind") {
+            guard let k = Kind(rawValue: String(decoding: said, as: UTF8.self)),
+                  Array(k.rawValue.utf8) == said else { return nil }
+            kind = k
+        }
         return Properties(window: window, pid: pid, appID: appID, uniqueName: unique,
                           appMenuPath: appMenu, menuBarPath: menuBar,
-                          windowPath: windowPath, applicationPath: appPath)
+                          windowPath: windowPath, applicationPath: appPath, kind: kind)
     }
 
     /// The window a `clear` names.

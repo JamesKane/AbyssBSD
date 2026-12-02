@@ -30,6 +30,7 @@
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "gtk-shell1-client-protocol.h"
+#include "org-kde-appmenu-client-protocol.h"
 
 #define TC_MAX_GLOBALS 96
 
@@ -74,6 +75,7 @@ struct tc_client {
     struct ext_foreign_toplevel_list_v1 *toplevel_list;
     int foreign_toplevels;
     struct gtk_shell1 *gtk;
+    struct org_kde_kwin_appmenu_manager *kde;
     int gtk_capability_events;
     uint32_t gtk_capabilities;
     struct otorongo_shell_v1 *shell;
@@ -1170,3 +1172,25 @@ void tc_gtk_ignored_requests(struct tc_gtk_surface *s) {
     gtk_shell1_system_bell(c->gtk, NULL);
     gtk_shell1_notify_launch(c->gtk, "x");
 }
+
+/* MARK: - org_kde_kwin_appmenu_manager */
+
+bool tc_kde_bind(struct tc_client *c) {
+    if (c->kde) return true;
+    uint32_t name = tc_global_name(c, "org_kde_kwin_appmenu_manager");
+    if (!name) return false;
+    c->kde = wl_registry_bind(c->registry, name, &org_kde_kwin_appmenu_manager_interface, 1);
+    return true;
+}
+
+struct tc_kde_appmenu *tc_kde_appmenu(struct tc_window *w) {
+    struct tc_client *c = w->c;
+    if (!c->kde) return NULL;
+    return (struct tc_kde_appmenu *)org_kde_kwin_appmenu_manager_create(c->kde, w->surface);
+}
+
+void tc_kde_set_address(struct tc_kde_appmenu *a, const char *service_name, const char *object_path) {
+    org_kde_kwin_appmenu_set_address((struct org_kde_kwin_appmenu *)a, service_name, object_path);
+}
+
+void tc_kde_release(struct tc_kde_appmenu *a) { org_kde_kwin_appmenu_release((struct org_kde_kwin_appmenu *)a); }

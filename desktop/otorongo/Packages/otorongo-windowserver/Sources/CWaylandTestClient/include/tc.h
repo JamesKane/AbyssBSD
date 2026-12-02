@@ -214,4 +214,13 @@ void tc_gtk_release(struct tc_gtk_surface *s);
 /* Every request the server accepts and ignores, once. */
 void tc_gtk_ignored_requests(struct tc_gtk_surface *s);
 
+/* org_kde_kwin_appmenu_manager, as Qt binds it (false while the desktop runs
+ * no menu bar: the global isn't there). One appmenu object per window; it
+ * outlives the window until released. */
+bool tc_kde_bind(struct tc_client *c);
+struct tc_kde_appmenu;
+struct tc_kde_appmenu *tc_kde_appmenu(struct tc_window *w);
+void tc_kde_set_address(struct tc_kde_appmenu *a, const char *service_name, const char *object_path);
+void tc_kde_release(struct tc_kde_appmenu *a);
+
 #endif
