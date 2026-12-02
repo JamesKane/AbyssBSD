@@ -43,7 +43,13 @@ call, 4 undefined: the oldest of an application that has too many) and
   `file://` is stripped), `resident`, `category`, `desktop-entry`. `transient`
   is read as nothing, there being no history. A hint of the wrong type, or a
   variant in a variant, is ignored.
-- A connection that ends has its notifications taken down (the banner is told).
+- **A notification outlives the connection that sent it** (a change from the
+  brief, found live: `notify-send` and `gdbus call` post and exit, so taking a
+  notification down with its connection made every one of them vanish at
+  once). It becomes an orphan: nobody hears its signals, and it ends by its
+  clock or by the person. Orphans don't count against a connection's share, and
+  the oldest orphan is the first to go when all 64 places are taken (so a flood
+  of one-shot processes can't lock the others out); only then is a call refused.
 - **A click on a card** with a `default` action invokes it, then dismisses (2);
   a button invokes its action and the bridge then closes the notification unless
   it is `resident`.
@@ -53,6 +59,16 @@ banner → bridge `hello`, `invoked {id, action}`, `dismissed {id}`; bridge →
 banner `post {id, app, summary, body, icon, image?, urgency, actions, expire,
 resident, category, entry}` and `close {id}`. Text as bytes, refused if not
 UTF-8; every limit is checked on both ends.
+
+**A seam change (`BusService.paths`, `DBusServer.route`, additive):** GDBus's
+proxies (libnotify's, so `notify-send`) look up the owner of a well-known name
+and then send calls to its **unique name**, which is the bridge's `:1.0`; the
+bridge used to answer those "the bridge exports no objects". A service may now
+declare the object paths it has (`paths`, default none), and a call to the
+bridge's unique name at such a path (or under it) goes to that service.
+**The portals' and the Qt services don't declare paths yet**: a GDBus proxy to
+`org.freedesktop.portal.Desktop` would meet the same wall. Their owner should
+add `paths` (a one-line property each).
 
 **Direction (Proposed):** the **banner connects to the bridge**, not the
 other way: it looks up `com.otorongo.dbus-bridge` (the name the WindowServer's
@@ -95,11 +111,48 @@ answers; prints `notifications: ok|skipped|failed`. Skipped only without
 
 ## Verified
 
-VERIFIED-PLACEHOLDER
+On Linux, with private build directories, nothing in the FreeBSD jail:
+
+- `swift test` of `otorongo-ipc` (66 tests, 0.30 s), `otorongo-services` (243
+  tests, 0.54 s; the notification suite has 18 tests, each a few ms, against a
+  recording banner and real D-Bus bytes from `FakeApp`) and
+  `BannerCoreTests` in the shell (11 tests, 0.1 s, including the golden);
+  `tools/dev check` ok.
+- **`tools/smoke/session.sh`, a real `loginwindow` session** with the real
+  bootstrapd, WindowServer (headless), dbus-bridge, SystemUIServer, Dock, Finder
+  and `NotificationBanner`, run on the tree merged with the portals and Qt
+  branch: `notifications: ok` (and `gtk menus: ok`, `portals: ok`, the Qt
+  check skipped for want of `kcalc`; `session smoke: ok`). That run is real
+  `gdbus call ... Notify` and real `notify-send -u critical`: the banner's trace
+  says it showed each; a notification with a 1200 ms timeout is closed by the
+  bridge's clock and the banner removes it; a notification with no timeout stays
+  until the virtual pointer clicks it on the card (so the layer surface takes
+  the pointer on the real WindowServer), the banner reports `dismissed`, and
+  `GetServerInformation` answers `('Otorongo', 'Otorongo', '0.1', '1.2')`.
+- `oto-bannershot stack` rendered and looked at by eye (see the composed
+  record); the golden freezes that, it does not judge it.
+
+Only against fakes: the signals the application hears (`NotificationClosed`,
+`ActionInvoked`) are checked in the service tests against `FakeApp`, not by a
+real client listening (a one-shot `gdbus call` isn't there to hear); a button
+click was tested against `Banner` offscreen, not with the real pointer.
 
 ## Found
 
-FOUND-PLACEHOLDER
+1. **`notify-send` first failed** with `UnknownObject: the bridge exports no
+   objects`: GDBus proxies send to the owner's unique name (see the seam
+   change above). Fixed with `BusService.paths`; `gdbus call`, which sends to
+   the well-known name, had hidden it.
+2. **A one-shot sender must not take its notifications with it** (above).
+   Both came from the live run; the first plan and its tests were the other
+   way about.
+3. The banner appears in `otomenu list` as an application with menus
+   (`menus.notificationbanner.<pid>`), as the Dock does: AppKit's default main
+   menu is published. Harmless; not changed.
+4. **Not established:** whether the layer surface is placed *under* the menu
+   bar's exclusive zone by the WindowServer (the smoke's click at y = 50 hits a
+   card either way). Look at it with a real display before calling the
+   placement done.
 
 ## Not built
 
