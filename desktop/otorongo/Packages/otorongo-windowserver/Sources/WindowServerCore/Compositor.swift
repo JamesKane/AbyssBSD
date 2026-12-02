@@ -119,6 +119,9 @@ package final class Compositor {
     var gtkMenus: [OpaquePointer: GtkMenus] = unsafe [:]
     /// The capabilities gtk_shell1 last sent to every binding.
     var gtkCapabilitiesTold: UInt32 = 0
+    /// org_kde_kwin_appmenu_manager (C, kde_appmenu.c), and what its surfaces said (KdeAppMenu.swift).
+    var kdeAppMenu: OpaquePointer?
+    var kdeMenus: [OpaquePointer: DbusMenuSurface] = unsafe [:]
     /// Where messages for dbus-bridge go: the tests' sink, or else the
     /// sender, made when first needed.
     package var bridgeSink: ((Msg) -> Void)?
@@ -322,6 +325,7 @@ package final class Compositor {
         try makePrivileged(socket: privilegedSocket)
         makeMenus()
         makeGtkShell()
+        makeKdeAppMenu()
         makeApplications()
         makeWorkspace()
         if let ls = unsafe wlr_layer_shell_v1_create(display, 4) {
@@ -376,6 +380,7 @@ package final class Compositor {
         for l in layers { l.teardown() }
         unsafe tw_menus_destroy(menus)
         unsafe tw_gtk_shell_destroy(gtkShell)
+        unsafe tw_kde_appmenu_destroy(kdeAppMenu)
         bridgeSender?.stop()
         unsafe tw_applications_destroy(applicationRequests)
         if let workspaceSource = unsafe workspaceSource { unsafe wl_event_source_remove(workspaceSource) }

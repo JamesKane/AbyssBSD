@@ -316,6 +316,29 @@ void tw_gtk_shell_send_capabilities(struct tw_gtk_shell *g, uint32_t capabilitie
 /* gtk_surface1 objects that still speak for a surface. */
 int tw_gtk_surface_count(struct tw_gtk_shell *g);
 
+/*
+ * org_kde_kwin_appmenu_manager (PHASE4 S7.Q, kde_appmenu.c): Qt's menus.
+ * The global exists only while `tw_kde_appmenu_set_offered(m, true)` holds
+ * (a menu bar runs). `address` carries set_address; `gone` is called once
+ * when an object stops speaking for its surface (the object or the surface
+ * went, or a newer object replaced it). No hook is called from
+ * tw_kde_appmenu_destroy.
+ */
+struct tw_kde_appmenu;
+struct tw_kde_appmenu_hooks {
+    void *ctx;
+    void (*address)(void *ctx, struct wl_client *client, struct wlr_surface *surface,
+                    const char *service_name, const char *object_path);
+    void (*gone)(void *ctx, struct wlr_surface *surface);
+};
+struct tw_kde_appmenu *tw_kde_appmenu_create(struct wl_display *display, const struct tw_kde_appmenu_hooks *hooks);
+/* Whether the global is there afterwards equals `offered`. */
+bool tw_kde_appmenu_set_offered(struct tw_kde_appmenu *m, bool offered);
+bool tw_kde_appmenu_is_offered(struct tw_kde_appmenu *m);
+void tw_kde_appmenu_destroy(struct tw_kde_appmenu *m);
+/* Objects that still speak for a surface. */
+int tw_kde_appmenu_object_count(struct tw_kde_appmenu *m);
+
 void tw_log_silence(void);
 void tw_log_verbose(void);
 

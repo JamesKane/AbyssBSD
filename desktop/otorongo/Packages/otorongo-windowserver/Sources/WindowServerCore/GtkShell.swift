@@ -88,6 +88,7 @@ extension Compositor {
 
     /// A menu bar came or went: tell every gtk_shell1 bound, once per change.
     func menuBarChanged() {
+        kdeOffer()
         let now = gtkCapabilities
         guard now != gtkCapabilitiesTold else { return }
         gtkCapabilitiesTold = now
@@ -153,6 +154,7 @@ extension Compositor {
 
     /// A toplevel was made or destroyed: a surface's window number is its.
     func gtkToplevelChanged(_ t: Toplevel) {
+        kdeToplevelChanged(t)
         guard unsafe gtkMenus[OpaquePointer(t.surface)] != nil else { return }
         unsafe gtkApply(t.surface)
     }

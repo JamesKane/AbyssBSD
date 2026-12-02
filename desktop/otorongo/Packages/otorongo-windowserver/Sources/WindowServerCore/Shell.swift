@@ -524,7 +524,9 @@ extension Compositor {
     /// otorongo_menu_manager_v1, else its GTK menus' (GtkShell.swift).
     package func menuAddress(of surface: UnsafeMutablePointer<wlr_surface>) -> String {
         let own = unsafe explicitMenuAddress(of: surface)
-        return unsafe own.isEmpty ? gtkMenuAddress(of: surface) : own
+        if !own.isEmpty { return own }
+        let gtk = unsafe gtkMenuAddress(of: surface)
+        return unsafe gtk.isEmpty ? kdeMenuAddress(of: surface) : gtk
     }
 
     /// The address `surface` set through otorongo_menu_manager_v1, or "".
