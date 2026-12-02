@@ -1826,8 +1826,9 @@ final full run below is the check.
   ok on both; `qt menus` ok on Linux, skipped in the jail
 - [x] The jail bench (23 s of 30), C1, allocations, C2 and C6
 - [x] `tools/dev check` (SPDX headers, no `/tmp` in tests)
-- [ ] Library evolution and the 36 reference scenes were last run on Linux at
-  S6's merge, not after S7; run them again before tagging the phase
+- [x] Library evolution and the 36 reference scenes, Linux, after S7
+  (2026-12-02): evolution ok; 36 of 36 PASS (the scenes with accepted
+  regions keep their recorded ones)
 - [ ] An independent review (Fable) of S6 and S7: neither added public AppKit
   API, so none was required; the new wire protocols and the bridge's
   surface towards applications (bounded input, no descriptors forwarded)
