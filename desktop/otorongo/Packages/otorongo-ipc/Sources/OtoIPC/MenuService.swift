@@ -108,6 +108,19 @@ public final class MenuService {
         registration = nil
     }
 
+    /// Served under `name` by a process that holds the name itself and hands
+    /// over each connection with `serve(connection:)`: `dbus-bridge`, which
+    /// holds many names on one registration (Bootstrap.Registration.claim).
+    /// `fd` is -1; watch `waitingConnections`.
+    public init(hosting name: String, provider: MenuProvider) {
+        self.name = name
+        self.provider = provider
+        registration = nil
+    }
+
+    /// A client's connection to `name`, which the service now owns.
+    public func serve(connection c: Int32) { serve(c) }
+
     deinit {
         for s in subscribers { close(s) }
         for w in waiting { close(w.fd) }

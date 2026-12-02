@@ -185,6 +185,9 @@ public enum Bootstrap {
     public struct Accepted: Sendable {
         public let fd: Int32
         public let credentials: UnixSocket.PeerCredentials
+        /// The name the client looked up: the registration's own, or one it
+        /// `claim`ed besides.
+        public let name: String
     }
 
     /// A checked-in name. Watch `fd` in the run loop; when it is readable,
@@ -200,6 +203,10 @@ public enum Bootstrap {
 
         /// The descriptor to watch.
         public var fd: Int32 { server?.fd ?? connection }
+
+        /// Told how each `claim` went: the name, and why it was refused, or
+        /// nil when it was granted. Called from `accept`.
+        public var claimAnswered: ((String, String?) -> Void)?
 
         init(name: String, bootstrap c: consuming OwnedFD, timeout: Double = Bootstrap.requestTimeout) throws(IPCError) {
             self.name = name
@@ -245,6 +252,31 @@ public enum Bootstrap {
             server = nil
         }
 
+        /// Ask to hold `name` too, on this connection. Only `bootstrapd`'s
+        /// foreign-menu rule allows it (Bootstrapd.swift). The answer comes
+        /// to `claimAnswered`, from `accept`; clients of the name arrive
+        /// through `accept` with it as their `name`. It is held until
+        /// `release`, or until this registration ends.
+        public func claim(_ name: String) throws(IPCError) {
+            try request("check-in", name)
+        }
+
+        /// Give up a name `claim` got. Nothing is answered.
+        public func release(_ name: String) throws(IPCError) {
+            try request("release", name)
+        }
+
+        private func request(_ method: String, _ name: String) throws(IPCError) {
+            guard connection >= 0, server == nil else {
+                throw .malformed("only a name held through bootstrapd can hold others")
+            }
+            guard Bootstrap.isValid(name) else { throw .malformed("not a service name: \(name)") }
+            var m = Msg()
+            m.set("method", method)
+            m.set("name", name)
+            try IPC.send(m, on: connection)
+        }
+
         /// The next client, or nil if there is none waiting. Throws `.closed`
         /// when `bootstrapd` has gone, which takes the name with it.
         public func accept() throws(IPCError) -> Accepted? {
@@ -256,13 +288,19 @@ public enum Bootstrap {
                 }
                 let creds: UnixSocket.PeerCredentials
                 do { creds = try UnixSocket.peerCredentials(c.raw) } catch { throw .system(error) }
-                return Accepted(fd: c.release(), credentials: creds)
+                return Accepted(fd: c.release(), credentials: creds, name: name)
             }
             guard connection >= 0 else { throw .closed }
             var m: Msg
-            do { m = try IPC.receive(on: connection) } catch {
-                if case .system(let e) = error, e.errno == EAGAIN || e.errno == EWOULDBLOCK { return nil }
-                throw error
+            while true {
+                do { m = try IPC.receive(on: connection) } catch {
+                    if case .system(let e) = error, e.errno == EAGAIN || e.errno == EWOULDBLOCK { return nil }
+                    throw error
+                }
+                guard m.string("method") == "claimed" else { break }
+                m.closeFDs()
+                guard let claimed = m.string("name") else { throw .malformed("a claim answered with no name") }
+                claimAnswered?(claimed, m.bool("ok") == true ? nil : (m.string("error") ?? "refused"))
             }
             guard m.string("method") == "connect", let fd = m.takeFD("connection"),
                   let uid = m.uint64("uid"), let gid = m.uint64("gid") else {
@@ -274,7 +312,8 @@ public enum Bootstrap {
             Bootstrap.applyTimeouts(fd, seconds: Bootstrap.requestTimeout)
             return Accepted(fd: fd, credentials: UnixSocket.PeerCredentials(uid: UInt32(truncatingIfNeeded: uid),
                                                                            gid: UInt32(truncatingIfNeeded: gid),
-                                                                           pid: pid))
+                                                                           pid: pid),
+                            name: m.string("name") ?? name)
         }
     }
 

@@ -18,6 +18,7 @@ let package = Package(
         // WindowServer.
         .library(name: "PasteboardCore", targets: ["PasteboardCore", "CPasteboardWayland"]),
         .executable(name: "open", targets: ["open"]),
+        .executable(name: "dbus-bridge", targets: ["dbus-bridge"]),
     ],
     dependencies: [
         .package(path: "../otorongo-platform"),
@@ -26,8 +27,27 @@ let package = Package(
     targets: [
         // The D-Bus wire format and nothing else (PHASE4 S6.1), for the
         // `dbus-bridge` to come: a codec, never a bus (ADR-0005).
-        .target(name: "DBusWire"),
+        .target(name: "DBusWire",
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "DBusWireTests", dependencies: ["DBusWire"]),
+        // `dbus-bridge` (PHASE4 S6.2): an application's session "bus", which
+        // answers only for what Otorongo implements, and serves GTK windows'
+        // menus as MenuWire.
+        .target(name: "DBusBridgeCore", dependencies: [
+            "DBusWire",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "dbus-bridge", dependencies: [
+            "DBusBridgeCore", "DBusWire",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .testTarget(name: "DBusBridgeTests", dependencies: [
+            "DBusBridgeCore", "DBusWire",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
         // What can be launched and how (PHASE4 S3): `lsd` is built on it.
         .target(name: "LaunchServicesCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -87,7 +107,7 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "BootstrapTests", dependencies: [
-            "BootstrapCore", "bootstrapd", "otomenu", "notifyd",
+            "BootstrapCore", "bootstrapd", "otomenu", "notifyd", "DBusBridgeCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),

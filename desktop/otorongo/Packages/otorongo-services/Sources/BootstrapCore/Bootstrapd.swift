@@ -15,8 +15,11 @@
 //   check-in  {name}         on a connection the service keeps; the name is
 //                            released when that connection closes
 //   look-up   {name}         → {ok, connection: fd}; the service gets
-//                            {method: connect, uid, gid, pid, connection: fd}
+//                            {method: connect, name, uid, gid, pid, connection: fd}
 //   list      {prefix}       → {ok, names}, the names held now
+// On a connection that holds a name already (see "Foreign menus" below):
+//   check-in  {name}         → {method: claimed, name, ok[, error]}
+//   release   {name}         a name so claimed is given up; not answered
 // From loginwindow, on the control connection only:
 //   grant     {name, connection: fd}
 //                            that connection may claim exactly `name`, a
@@ -106,6 +109,8 @@ public final class Bootstrapd {
     private var control: Int32
     private var roles: [Int32: Role] = [:]
     private var names: [String: Int32] = [:]
+    /// The foreign menu names each connection holds besides its own.
+    private var foreign: [Int32: Set<String>] = [:]
     private let echo: Bool
 
     /// What happened, in order, for the tests and the log.
@@ -249,6 +254,7 @@ public final class Bootstrapd {
         case "check-in": checkIn(fd, m.string("name") ?? "")
         case "look-up": lookUp(fd, m.string("name") ?? "")
         case "list": list(fd, prefix: m.string("prefix") ?? "")
+        case "release": release(fd, m.string("name") ?? "")
         default:
             reply(fd, error: "unknown method")
         }
@@ -257,6 +263,10 @@ public final class Bootstrapd {
     private func drop(_ fd: Int32) {
         let role = roles.removeValue(forKey: fd)
         close(fd)
+        for name in foreign.removeValue(forKey: fd) ?? [] where names[name] == fd {
+            names[name] = nil
+            log("released \(name)")
+        }
         switch role {
         case .registered(let name)? where names[name] == fd:
             names[name] = nil
@@ -310,9 +320,11 @@ public final class Bootstrapd {
 
     /// Give `service`, which holds a name, its end of a connection to
     /// `client`. The caller still owns `end`.
-    private func introduce(_ end: Int32, _ client: UnixSocket.PeerCredentials, to service: Int32) -> Introduction {
+    private func introduce(_ end: Int32, _ client: UnixSocket.PeerCredentials, to service: Int32,
+                           as name: String) -> Introduction {
         var connect = Msg()
         connect.set("method", "connect")
+        connect.set("name", name)
         connect.set("uid", UInt64(client.uid))
         connect.set("gid", UInt64(client.gid))
         if let pid = client.pid { connect.set("pid", UInt64(UInt32(bitPattern: pid))) }
@@ -343,7 +355,7 @@ public final class Bootstrapd {
         case .granted(let granted)?:
             guard name == granted else { return refuse(fd, "this connection was granted \(granted), not \(name)") }
         case .registered(let held)?:
-            return reply(fd, error: "this connection already holds \(held)")
+            return claim(fd, name, holder: held)
         case nil:
             return
         }
@@ -357,7 +369,7 @@ public final class Bootstrapd {
         var gone = false
         for h in waiting {
             if !gone {
-                switch introduce(h.service, h.client, to: fd) {
+                switch introduce(h.service, h.client, to: fd, as: name) {
                 case .sent: log("introduced \(h.client.pid.map(String.init) ?? "?") to \(name)")
                 case .busy: log("\(name) had no room for a held connection")
                 case .gone: gone = true
@@ -366,6 +378,60 @@ public final class Bootstrapd {
             close(h.service)
         }
         if gone { drop(fd) }
+    }
+
+    // MARK: - Foreign menus (PHASE4 S6.2)
+    //
+    // `dbus-bridge` serves each GTK window's menus as a MenuWire service
+    // under `ForeignMenuWire.address`, which ends in the GTK application's
+    // pid, not the bridge's: the per-process rule would refuse it. So the
+    // connection holding the system name `ForeignMenuWire.serviceName` may
+    // claim names of that shape too (`ForeignMenuWire.isAddress`), and no
+    // others. No pid is compared: the trust is in the channel. A system name
+    // is held only through the connection loginwindow granted for it, the
+    // end of a socket pair it handed privately to the process it started for
+    // that name, so a request on it comes from that process. (The pid can't
+    // be learnt anyway: a socket pair's peer credentials are its maker's,
+    // loginwindow's.) Such a name is the bridge's like its own: refused if
+    // someone holds it, released by `release` or when the connection closes.
+    // No application's own MenuWire name has that shape, so the bridge can't
+    // take one; and a client claiming one meets the per-process rule.
+
+    /// The most names the bridge may hold besides its own.
+    static let maxForeignNames = 256
+
+    /// Every other check-in on a connection that holds `holder`: answered
+    /// `claimed`, never closed, so a refusal costs the holder nothing.
+    private func claim(_ fd: Int32, _ name: String, holder: String) {
+        var m = Msg()
+        m.set("method", "claimed")
+        m.set("name", name)
+        func refuse(_ why: String) {
+            log("refused \(holder): \(why)")
+            m.set("ok", false)
+            m.set("error", why)
+        }
+        if holder != ForeignMenuWire.serviceName {
+            refuse("this connection already holds \(holder)")
+        } else if !ForeignMenuWire.isAddress(name) {
+            refuse("\(name) is not a foreign menu name")
+        } else if let owner = names[name], owner != fd {
+            refuse("\(name) is taken")
+        } else if foreign[fd, default: []].count >= Self.maxForeignNames, foreign[fd]?.contains(name) != true {
+            refuse("\(holder) holds too many names")
+        } else {
+            names[name] = fd
+            foreign[fd, default: []].insert(name)
+            m.set("ok", true)
+            log("\(holder) checked in \(name)")
+        }
+        if (try? IPC.send(m, on: fd)) == nil { drop(fd) }
+    }
+
+    private func release(_ fd: Int32, _ name: String) {
+        guard foreign[fd]?.remove(name) != nil, names[name] == fd else { return }
+        names[name] = nil
+        log("released \(name)")
     }
 
     private func lookUp(_ fd: Int32, _ name: String) {
@@ -403,7 +469,7 @@ public final class Bootstrapd {
             return reply(fd, ok: ok)
         }
         defer { close(pair.0) }
-        switch introduce(pair.0, creds, to: service) {
+        switch introduce(pair.0, creds, to: service, as: name) {
         case .sent:
             reply(fd, ok: ok)
             log("introduced \(creds.pid.map(String.init) ?? "?") to \(name)")

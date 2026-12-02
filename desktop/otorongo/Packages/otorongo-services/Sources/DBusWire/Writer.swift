@@ -21,7 +21,8 @@ struct Writer {
 
     mutating func fixed<T: FixedWidthInteger & UnsignedInteger>(_ value: T) {
         align(MemoryLayout<T>.size)
-        withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
+        // Least significant byte first, by arithmetic: no raw memory.
+        for i in 0..<MemoryLayout<T>.size { bytes.append(UInt8(truncatingIfNeeded: value >> (i * 8))) }
     }
 
     private func checkRoom(for count: Int) throws(DBusError) {
@@ -126,8 +127,6 @@ struct Writer {
         try body(&self)
         let length = bytes.count - start
         guard length <= Limits.specArrayLength else { throw .arrayTooLong(length) }
-        withUnsafeBytes(of: UInt32(length).littleEndian) {
-            bytes.replaceSubrange(lengthAt..<lengthAt + 4, with: $0)
-        }
+        for i in 0..<4 { bytes[lengthAt + i] = UInt8(truncatingIfNeeded: UInt32(length) >> (i * 8)) }
     }
 }

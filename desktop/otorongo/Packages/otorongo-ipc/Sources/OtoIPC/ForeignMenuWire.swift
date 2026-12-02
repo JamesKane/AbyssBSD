@@ -52,19 +52,43 @@ public enum ForeignMenuWire {
         public var address: String { ForeignMenuWire.address(appID: appID, pid: pid, window: window) }
     }
 
-    /// `menus.<app>-w<window>.<pid>`: a MenuWire name (at most 64 bytes of
-    /// [a-z0-9.-]). An application with no id is called "gtk".
+    /// `menus.<app>_w<window>.<pid>`: a MenuWire name of at most 64 bytes.
+    /// An application with no id is called "gtk". The underscore is a byte
+    /// `MenuWire.slug` never makes, so no application's own MenuWire name
+    /// (`menus.<app>.<pid>`) has this shape (`isAddress`).
     public static func address(appID: String, pid: Int32, window: UInt64) -> String {
         let slug = MenuWire.slug(appID.isEmpty ? "gtk" : appID)
         // Keep the name inside 64 bytes: the window and pid are what tell
         // two apart, so the id is what gives way.
-        let tail = "-w\(window)"
+        let tail = "_w\(window)"
         let fixed = MenuWire.servicePrefix.utf8.count + tail.utf8.count + 1 + String(pid).utf8.count
         let room = max(1, 64 - fixed)
         var name = String(decoding: Array(slug.utf8.prefix(room)), as: UTF8.self)
         while name.last == "." { name.removeLast() }
         if name.isEmpty { name = "gtk" }
-        return MenuWire.serviceName(app: name + tail, pid: pid)
+        // Not `MenuWire.serviceName`, whose slug would make the "_" a "-".
+        return MenuWire.servicePrefix + name + tail + ".\(pid)"
+    }
+
+    /// Whether `name` has the shape `address` makes: `menus.`, a slug of
+    /// [a-z0-9.-], `_w`, the window's digits, `.`, the pid's digits.
+    ///
+    /// bootstrapd lets the holder of `serviceName` claim such names for other
+    /// processes (Bootstrapd.swift, "Foreign menus"). No application's own
+    /// MenuWire name matches, since its slug has no underscore, so that
+    /// leave can never take an application's name from it.
+    public static func isAddress(_ name: String) -> Bool {
+        guard Bootstrap.isValid(name), Bootstrap.owningPid(name) != nil else { return false }
+        let b = Array(name.utf8)
+        let prefix = Array(MenuWire.servicePrefix.utf8)
+        guard b.starts(with: prefix), let lastDot = b.lastIndex(of: 0x2E) else { return false }
+        let middle = b[prefix.count..<lastDot]
+        guard let underscore = middle.lastIndex(of: 0x5F) else { return false }
+        let slug = middle[..<underscore], window = middle[(underscore + 1)...]
+        let slugByte = { (c: UInt8) in (0x61...0x7A).contains(c) || (0x30...0x39).contains(c) || c == 0x2E || c == 0x2D }
+        return !slug.isEmpty && slug.allSatisfy(slugByte)
+            && window.count >= 2 && window.first == 0x77
+            && window.dropFirst().allSatisfy { (0x30...0x39).contains($0) }
     }
 
     /// Nil when a string is too long, the unique name is empty, or
