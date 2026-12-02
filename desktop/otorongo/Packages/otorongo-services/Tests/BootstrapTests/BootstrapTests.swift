@@ -423,3 +423,78 @@ extension BootstrapdTests {
         #expect(Bootstrapd.acceptDecision(errno: EBADF) == .done)
     }
 }
+
+/// Foreign menus (PHASE4 S6.2): the holder of `com.otorongo.dbus-bridge`
+/// serves GTK windows' menus under names that end in the GTK application's
+/// pid, not its own. (In the serialized suite, for the same reason.)
+extension BootstrapdTests {
+    /// The answers `r` has had to its claims, waiting for `count` of them.
+    private func answers(_ r: Bootstrap.Registration, _ count: Int) throws -> [String: String?] {
+        var got: [String: String?] = [:]
+        r.claimAnswered = { name, why in got[name] = .some(why) }
+        defer { r.claimAnswered = nil }
+        let deadline = now() + 0.9
+        while got.count < count, now() < deadline {
+            if readable(r.fd, within: 50), let a = try r.accept() { close(a.fd) }
+        }
+        return got
+    }
+
+    @Test func theBridgeClaimsForeignMenuNamesAndReachesTheirClients() throws {
+        let h = try Harness()
+        let r = try h.checkIn(ForeignMenuWire.serviceName)
+        let foreign = ForeignMenuWire.address(appID: "org.example.Editor", pid: 1, window: 3)
+        try r.claim(foreign)
+        #expect(try answers(r, 1) == [foreign: String?.none])
+        #expect(Bootstrap.list(prefix: "menus.") == [foreign])
+
+        // A client of that name reaches the bridge, which is told the name.
+        let client = try Bootstrap.lookUp(foreign)
+        let a = try next(r)
+        close(a.fd)
+        #expect(a.name == foreign)
+        #expect(a.credentials.pid == getpid())
+        _ = consume client
+
+        // Released when asked, and again when the bridge goes.
+        try r.release(foreign)
+        try waitUntil { Bootstrap.list(prefix: "menus.").isEmpty }
+        try r.claim(foreign)
+        #expect(try answers(r, 1) == [foreign: String?.none])
+        r.invalidate()
+        try waitUntil { Bootstrap.list(prefix: "menus.").isEmpty }
+        withExtendedLifetime(h) {}
+    }
+
+    @Test func theBridgeClaimsNothingButForeignMenuNames() throws {
+        let h = try Harness()
+        let r = try h.checkIn(ForeignMenuWire.serviceName)
+        let native = MenuWire.serviceName(app: "org.example.Editor", pid: 1)
+        try r.claim(native)
+        try r.claim("com.otorongo.pbs")
+        let got = try answers(r, 2)
+        #expect(got.count == 2 && got.values.allSatisfy { $0 != nil }, "\(got)")
+        // A name someone else holds stays theirs.
+        let mine = ForeignMenuWire.address(appID: "x", pid: getpid(), window: 2)
+        let other = try Bootstrap.checkIn(mine)
+        try r.claim(mine)
+        #expect(try answers(r, 1)[mine] != .some(nil))
+        // Refusals cost the bridge nothing: it keeps its own name.
+        #expect(Bootstrap.list(prefix: "com.otorongo.") == [ForeignMenuWire.serviceName])
+        withExtendedLifetime((h, r, other)) {}
+    }
+
+    @Test func noOtherServiceAndNoStrangerMayClaimForeignMenuNames() throws {
+        let h = try Harness()
+        let foreign = ForeignMenuWire.address(appID: "x", pid: 1, window: 2)
+        // A stranger meets the per-process rule: not pid 1's name, but its own.
+        #expect(throws: IPCError.self) { try Bootstrap.checkIn(foreign) }
+        let own = try Bootstrap.checkIn(ForeignMenuWire.address(appID: "x", pid: getpid(), window: 2))
+        // Another system service may not claim it.
+        let r = try h.checkIn("com.otorongo.test")
+        try r.claim(foreign)
+        #expect(try answers(r, 1)[foreign] != .some(nil))
+        #expect(!Bootstrap.list(prefix: "menus.").contains(foreign))
+        withExtendedLifetime((h, r, own)) {}
+    }
+}

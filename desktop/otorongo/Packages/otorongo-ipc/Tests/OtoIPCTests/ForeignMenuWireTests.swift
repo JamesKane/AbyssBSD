@@ -52,6 +52,21 @@ import Testing
         }
     }
 
+    @Test func onlyTheBridgesNamesHaveTheAddressShape() {
+        for app in ["", "org.example.Editor", String(repeating: "x", count: 300), "A b/c\u{1F30A}", "foo_w3"] {
+            let a = ForeignMenuWire.address(appID: app, pid: 77, window: 12)
+            #expect(ForeignMenuWire.isAddress(a), "\(a)")
+        }
+        // An application's own MenuWire name never has it, whatever the app.
+        for app in ["org.example.Editor", "foo_w3", "foo-w3", "x_w1"] {
+            #expect(!ForeignMenuWire.isAddress(MenuWire.serviceName(app: app, pid: 77)))
+        }
+        for name in ["menus._w1.2", "menus.a_w.2", "menus.a_x1.2", "menus.a_w1", "menus.A_w1.2",
+                     "other.a_w1.2", "menus.a_w1x.2", "menus.a_w1.02", "menus.a_b_w1.2"] {
+            #expect(!ForeignMenuWire.isAddress(name), "\(name)")
+        }
+    }
+
     @Test func twoWindowsOfOneProgramHaveTwoAddresses() {
         #expect(ForeignMenuWire.address(appID: "a", pid: 5, window: 1) != ForeignMenuWire.address(appID: "a", pid: 5, window: 2))
     }
