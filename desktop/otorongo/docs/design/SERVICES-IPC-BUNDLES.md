@@ -57,9 +57,23 @@ Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
   nothing the service starts inherits the grant. `bootstrapd` exits when
   the control connection closes; `loginwindow` ends the session if
   `bootstrapd` exits.
+- **Foreign menus** (PHASE4 S6.2): one exception to the per-process rule.
+  `dbus-bridge` serves each GTK window's menus under
+  `menus.<app>_w<window>.<pid>`, where the pid is the GTK application's
+  (`ForeignMenuWire.address`; the `_` never occurs in an application's own
+  MenuWire name). The connection holding the system name
+  `com.otorongo.dbus-bridge` may send more `check-in`s for names of exactly
+  that shape (`ForeignMenuWire.isAddress`) and no other; each is answered
+  `claimed {name, ok}`, refused if someone else holds the name, and released
+  by `release {name}` or when that connection closes. The trust is the
+  channel's, not a pid's: that connection is the end of the private socket
+  pair `loginwindow` granted to the process it started for the name (whose
+  pid `bootstrapd` can't learn anyway, since a socket pair's peer
+  credentials are its maker's). A client claiming such a name still meets
+  the per-process rule. `connect` says which name a client looked up.
 - **Look-up**: a client sends `look-up {name}`. `bootstrapd` makes a socket
   pair, sends one end to the service down its check-in connection as
-  `connect {uid, gid, pid, connection}`, with the credentials read from
+  `connect {name, uid, gid, pid, connection}`, with the credentials read from
   **the client's own connection to `bootstrapd`** (the only place they are
   true: a descriptor passed on carries the credentials of whoever made it),
   and returns the other end to the client. A service that isn't reading is

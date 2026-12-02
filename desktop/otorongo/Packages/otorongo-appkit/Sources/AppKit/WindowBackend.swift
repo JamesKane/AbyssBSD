@@ -53,6 +53,12 @@ public protocol WindowBackendProvider: AnyObject {
     /// this returns, and again, on a later turn of the run loop, after each
     /// change. False when the system lists none. Asked once.
     func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool
+    /// Whether a menu bar shows the application's menus: under Wayland, the
+    /// compositor offers `otorongo_menu_manager_v1` (Otorongo's
+    /// WindowServer, whose bar is SystemUIServer's). Where none does, each
+    /// document window shows them in a strip of its own (ADR-0004,
+    /// MenuStrip.swift).
+    var _showsMenuBar: Bool { get }
 }
 
 extension WindowBackendProvider {
@@ -66,6 +72,7 @@ extension WindowBackendProvider {
     public func _startDrag(_ drag: _CarriedDrag) -> Bool { false }
     public func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool { false }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
+    public var _showsMenuBar: Bool { true }
 }
 
 /// One window's surface on the system.
@@ -132,6 +139,11 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     public var onInput: (() -> Void)?
     public var _waitDescriptors: [Int32] { waitDescriptors }
     public func _readInput() { onInput?() }
+
+    /// Stand in for a system with a menu bar (the default), or with none,
+    /// where windows show menu strips (tests).
+    public var showsMenuBar = true
+    public var _showsMenuBar: Bool { showsMenuBar }
 
     /// Stand in for a system that says when the app is active (tests).
     public var reportsApplicationActive = false

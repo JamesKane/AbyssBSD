@@ -48,6 +48,14 @@ import Testing
         #expect(env["WAYLAND_SOCKET"] == nil)
     }
 
+    /// GTK finds its session "bus" here: `dbus-bridge` listens at this path,
+    /// which is in the same directory as the other sockets (S6.2).
+    @Test func everyChildIsToldWhereTheBridgeListensAsItsSessionBus() {
+        #expect(layout.dbusSocket == "/run/user/1000/otorongo/bus")
+        let env = layout.environment(for: ComponentSpec(name: "app", argv: ["true"]))
+        #expect(env["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/run/user/1000/otorongo/bus")
+    }
+
     @Test func onlyAShellProcessGetsThePrivilegedConnectionAndNeverItsPath() {
         let env = layout.environment(for: ComponentSpec(name: "Dock", argv: ["true"], privileged: true))
         #expect(env["WAYLAND_SOCKET"] == "3")

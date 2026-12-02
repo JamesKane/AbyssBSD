@@ -29,6 +29,7 @@
 #include "text-input-unstable-v3-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
+#include "gtk-shell1-client-protocol.h"
 
 #define TC_MAX_GLOBALS 96
 
@@ -72,6 +73,9 @@ struct tc_client {
     int output_succeeded, output_failed, output_cancelled;
     struct ext_foreign_toplevel_list_v1 *toplevel_list;
     int foreign_toplevels;
+    struct gtk_shell1 *gtk;
+    int gtk_capability_events;
+    uint32_t gtk_capabilities;
     struct otorongo_shell_v1 *shell;
     struct otorongo_workspace_v1 *workspace;
     struct { uint32_t app; int32_t pid; uint32_t state; char app_id[512]; } running[16], building[16];
@@ -1110,3 +1114,59 @@ bool tc_toplevel_list_bind(struct tc_client *c) {
 }
 
 int tc_foreign_toplevels(struct tc_client *c) { return c->foreign_toplevels; }
+
+/* MARK: - gtk_shell1 */
+
+static void gtk_capabilities(void *data, struct gtk_shell1 *shell, uint32_t capabilities) {
+    (void)shell;
+    struct tc_client *c = data;
+    c->gtk_capability_events++;
+    c->gtk_capabilities = capabilities;
+}
+static const struct gtk_shell1_listener gtk_listener = { .capabilities = gtk_capabilities };
+
+bool tc_gtk_bind(struct tc_client *c, uint32_t version) {
+    if (c->gtk) return true;
+    uint32_t name = tc_global_name(c, "gtk_shell1");
+    if (!name) return false;
+    c->gtk = wl_registry_bind(c->registry, name, &gtk_shell1_interface, version);
+    gtk_shell1_add_listener(c->gtk, &gtk_listener, c);
+    return true;
+}
+int tc_gtk_capability_events(struct tc_client *c) { return c->gtk_capability_events; }
+uint32_t tc_gtk_capabilities(struct tc_client *c) { return c->gtk_capabilities; }
+
+static void gs_configure(void *d, struct gtk_surface1 *s, struct wl_array *a) { (void)d; (void)s; (void)a; }
+static void gs_configure_edges(void *d, struct gtk_surface1 *s, struct wl_array *a) { (void)d; (void)s; (void)a; }
+static const struct gtk_surface1_listener gs_listener = { .configure = gs_configure, .configure_edges = gs_configure_edges };
+
+struct tc_gtk_surface *tc_gtk_surface(struct tc_window *w) {
+    struct tc_client *c = w->c;
+    if (!c->gtk) return NULL;
+    struct gtk_surface1 *s = gtk_shell1_get_gtk_surface(c->gtk, w->surface);
+    gtk_surface1_add_listener(s, &gs_listener, c);
+    return (struct tc_gtk_surface *)s;
+}
+
+void tc_gtk_set_dbus_properties(struct tc_gtk_surface *s, const char *application_id, const char *app_menu_path,
+                                const char *menubar_path, const char *window_object_path,
+                                const char *application_object_path, const char *unique_bus_name) {
+    gtk_surface1_set_dbus_properties((struct gtk_surface1 *)s, application_id, app_menu_path, menubar_path,
+                                     window_object_path, application_object_path, unique_bus_name);
+}
+
+void tc_gtk_release(struct tc_gtk_surface *s) { gtk_surface1_release((struct gtk_surface1 *)s); }
+
+void tc_gtk_ignored_requests(struct tc_gtk_surface *s) {
+    struct gtk_surface1 *g = (struct gtk_surface1 *)s;
+    struct tc_client *c = gtk_surface1_get_user_data(g);
+    gtk_surface1_set_modal(g);
+    gtk_surface1_unset_modal(g);
+    gtk_surface1_present(g, 0);
+    gtk_surface1_request_focus(g, NULL);
+    if (c->seat) gtk_surface1_titlebar_gesture(g, 0, c->seat, 1);
+    gtk_shell1_set_startup_id(c->gtk, NULL);
+    gtk_shell1_system_bell(c->gtk, g);
+    gtk_shell1_system_bell(c->gtk, NULL);
+    gtk_shell1_notify_launch(c->gtk, "x");
+}

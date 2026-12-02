@@ -212,6 +212,9 @@ package final class MenuBar {
         let now = "titles " + titles.joined(separator: " | ")
         if now != traced {
             traced = now
+            // Where to click each (the smoke's pointer has no eyes); before
+            // the titles, which a reader waits for.
+            trace?("title-centres " + out.dropFirst().map { String(Int($0.frame.midX)) }.joined(separator: " "))
             trace?(now)
         }
         let extrasNow = "extras " + right.map { $0.picture == nil ? $0.text : "[picture]" }.joined(separator: " | ")

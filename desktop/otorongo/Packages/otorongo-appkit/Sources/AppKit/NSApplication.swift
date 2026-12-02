@@ -151,12 +151,19 @@ open class NSApplication: NSResponder {
     public weak var delegate: (any NSApplicationDelegate)?
 
     /// The menus: shown by the menu bar (Phase 4), published over MenuWire
-    /// (MenuExport.swift), and searched for key equivalents.
+    /// (MenuExport.swift), and searched for key equivalents. Where no bar
+    /// shows them, document windows show them in a strip (MenuStrip.swift).
     open var mainMenu: NSMenu? {
         didSet {
             if mainMenu != nil { _publishService() }
             _menuExport?.menusChanged()
+            _menuStripsChanged()
         }
+    }
+
+    /// Have every window's menu strip come, go or read the menus again.
+    func _menuStripsChanged() {
+        for w in windows { w._updateMenuStrip() }
     }
 
     var _menuExport: MenuExport?
@@ -263,7 +270,9 @@ open class NSApplication: NSResponder {
 
     /// A menu changed; if it is the main menu (or under it), tell MenuWire.
     func _menuChanged(_ root: NSMenu) {
-        if root === mainMenu { _menuExport?.menusChanged() }
+        guard root === mainMenu else { return }
+        _menuExport?.menusChanged()
+        _menuStripsChanged()
     }
     public private(set) var isRunning = false
     public var windows: [NSWindow] { windowList.compactMap(\.window) }
@@ -496,6 +505,12 @@ open class NSApplication: NSResponder {
             if active { $0.applicationWillBecomeActive($1) } else { $0.applicationWillResignActive($1) }
         }
         isActive = active
+        // The strips are drawn dimmed behind, and a menu open from one goes.
+        for w in windows {
+            guard let strip = w._menuStrip else { continue }
+            if !active { strip.close() }
+            strip.needsDisplay = true
+        }
         post(active ? Self.didBecomeActiveNotification : Self.didResignActiveNotification) {
             if active { $0.applicationDidBecomeActive($1) } else { $0.applicationDidResignActive($1) }
         }

@@ -1651,8 +1651,142 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
 | # | Item | Done when |
 |---|---|---|
 | S6.1 | A D-Bus codec on bytes, with SALVAGE §3's fixes (needs no licence decision) | Tests with hostile input |
-| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
+| S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with a GTK application that exports a `GMenuModel` (`gtkmenu`; not `geany`, which draws a `GtkMenuBar`) |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
+
+**S6.2, the WindowServer's side (built).** `Protocols/gtk-shell1.xml` is our
+own BSD-2-Clause description of `gtk_shell1` (v5) and `gtk_surface1`, written
+from the interface's facts: the requests, events and argument types were
+read from the `wl_interface` tables compiled into the installed libgdk-3 and
+libgtk-4, and they match ours exactly. The wire side is `CWlroots/gtk_shell.c`,
+the policy `WindowServerCore/GtkShell.swift`:
+
+- `capabilities` is `global_menu_bar` (2) only while a menu bar runs (a
+  shell binding took key equivalents: SystemUIServer), else 0; sent on bind
+  and to every binding when the bar comes or goes. Not `global_app_menu`:
+  ForeignMenuWire carries no window without a menu bar path, so an
+  app-menu-only window would lose its menu.
+- `set_dbus_properties` → ForeignMenuWire `set` (window = the toplevel's
+  number, pid from the client's credentials), and the surface's menu
+  address becomes `Properties.address`, which `otorongo_shell_v1.focused`
+  carries. An `otorongo_menu_manager_v1` address on the same surface wins.
+  The address is the window's alone: it never stands for a windowless
+  application. Withdrawn (nulls, no menu bar path or bus name, a string
+  that isn't printable ASCII of at most 255 bytes) → `clear`; not a
+  protocol error. A second `gtk_surface1` for one surface is
+  (`surface_exists`); the other requests are accepted and ignored.
+- `clear` when the toplevel, the surface, the `gtk_surface1` or the client
+  goes: exactly one per `set`.
+- `BridgeSender` sends off the compositor's thread (one worker, woken by a
+  pipe; bootstrapd look-up, one message per connection), keeping only the
+  latest message per window; what can't be delivered is tried again at the
+  next change. Tests use a sink instead (`GtkShellTests`).
+
+Not yet: `dbus-bridge` itself (another branch), the smoke with `geany`.
+
+**S6.3 built (2026-12-01, Linux only).** Where the compositor offers no
+`otorongo_menu_manager_v1` (`WindowBackendProvider._showsMenuBar`; the
+offscreen backend's `showsMenuBar`, true unless a test says not), every
+titled window that can be main shows the main menu in a strip under its
+title bar (`MenuStrip.swift`): not panels (alerts, About), not layer
+surfaces; this AppKit has no sheets. The content keeps its size and the
+frame grows, as for a toolbar, which goes under the strip. It is the bar's
+look from the theme (`menubar`, `menubar.highlight`, `tokens/menubar.plist`),
+the application's name bold first, no Apple menu; titles grey when the
+window or the application is behind (a choice). The bar's tracking rules
+are ported, since AppKit can't import MenuBarCore: press opens and again
+closes, sliding with or without the button, ← → round the ends, Escape or a
+press away closes; the strip passes the opening press's drag and release on
+to the menu. Menus are MenuTracking's, so validation and key equivalents are
+unchanged; the strip follows `mainMenu` and its changes. With the manager
+present nothing changes. Record: [menu-strip-composed.md](../refcheck/menu-strip-composed.md);
+golden `appkit/menu-strip.png`. Under a headless sway 1.11 the
+CurrencyConverter sample showed its strip as the offscreen render does.
+**Not verified:** FreeBSD; and the pointer on a foreign compositor (a
+headless sway has no pointer device), so click, slide, press-drag-release
+and click-away there are untried.
+
+**S6.2, `dbus-bridge` (built).** `Packages/otorongo-services`:
+`DBusBridgeCore` and the `dbus-bridge` executable, on `DBusWire`. One
+`poll(2)` loop, no thread per client, nothing waits for anybody.
+
+- *The peer side* (`DBusServer`, `SASL`, `Driver`): a stream socket
+  (`--listen PATH`, by default `<runtime dir>/bus`) that the session names in
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=…`. SASL EXTERNAL for the socket's own
+  uid only, and NEGOTIATE_UNIX_FD. The bridge answers `org.freedesktop.DBus`
+  per connection: Hello (`:1.N`; the bridge is `:1.0`), RequestName (always
+  granted; nobody else sees it), ReleaseName, GetNameOwner, NameHasOwner and
+  ListNames (own names, the driver's and the bridge's), AddMatch and
+  RemoveMatch (kept, never acted on), GetId, and the Peer and
+  credentials calls about itself. Every other destination gets ServiceUnknown
+  at once, so nothing waits on a portal. A call to the connection's own name
+  comes back to it. Bounded: message size, queued output (a peer that stops
+  reading is dropped), descriptors (each message's are closed once read;
+  none is ever forwarded), connections, names, rules, pending calls.
+  Checked against real `gdbus`, `dbus-send` and `busctl` clients.
+- *GTK menus* (`GtkMenus`, `WindowMenus`): for each ForeignMenuWire `set`,
+  the bridge `Start`s the menubar (and app menu), follows `org.gtk.Menus`
+  `Changed`, and reads `org.gtk.Actions` (DescribeAll at the application
+  path for `app.*`, at the window path for `win.*`, and `Changed`). It keeps
+  a copy, so the menu bar reads the copy: `validate` reflects enabled flags,
+  checks and radios become command state, and `activate` sends `Activate`
+  without waiting. Targeted items are bridged with their target (verbs
+  `app.x::value`, or `app.x#n` for a non-string target). A call not answered
+  in 2 s leaves the window's menus empty until the application speaks again (a signal, or the late answer).
+  `clear`, or the connection ending, withdraws them; `clear` also `End`s.
+  A window is served only from the connection of the process the
+  WindowServer names, and a `set` that comes before its connection's Hello
+  waits up to 5 s for it.
+- *Serving*: a `MenuService` (new `init(hosting:)`) per window under
+  `ForeignMenuWire.address`, now `menus.<app>_w<window>.<pid>`. bootstrapd
+  lets the holder of `com.otorongo.dbus-bridge` claim names of exactly that
+  shape on its granted connection (SERVICES-IPC-BUNDLES §2, "Foreign
+  menus"). Without bootstrapd each is a socket in the runtime directory. On SIGTERM the bridge `End`s what it holds and removes its sockets.
+
+**S6 verified (2026-12-01), both hosts.** The session smoke (`tools/smoke/session.sh`)
+starts `dbus-bridge` as a session service (`--service`), the session environment
+carries `DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime dir>/otorongo/bus`
+(`SessionLayout.dbusSocket`), and `tools/smoke/gtkmenu.c` (a stock
+`GtkApplication` with a `GMenuModel` menubar, loaded at run time, from ADE's
+`gtkmenu.c`) runs against the real WindowServer: GTK says
+`gtk-shell-shows-menubar=1` (it heard our `gtk_shell1`, and hides its own
+menubar), the bridge serves its File and Edit menus as MenuWire, Paste is shown
+disabled because GTK disabled it, and `otomenu run … app.open` runs the action in
+GTK's own process. The smoke fails if any of it does not.
+
+**What the live run found.** (1) **`geany` can't be the smoke's GTK
+application:** it draws a `GtkMenuBar`, not a `GMenuModel`, so there is nothing
+for GTK to export; the plan's "smoke with `geany`" is `gtkmenu`. (2) On FreeBSD
+a GDBus client sends `SCM_CREDS` with its first byte; a control buffer with
+room for descriptors only came back `MSG_CTRUNC`, and the bridge dropped every
+connection ("descriptors cut short"). `oto_recvmsg_fds` now has room for other
+control data and keeps only `SCM_RIGHTS`. Linux could not show this. (3) In a
+test, C strings made from literals inside `#require(...)` reached the server
+garbled on FreeBSD (a title that was not UTF-8, which ended the client; an
+older test had been sending a title of `tc_window_create(` unseen); the
+mechanism isn't established, variables cure it. (4) **Killing the bridge
+kills every GTK application on it**: GDBus exits when its bus closes, as if
+`dbus-daemon` had died (observed in the jail), and `loginwindow` restarts the
+bridge (1/5). So a resync after a restart would serve nothing, and the old
+note on it is withdrawn.
+
+**Not built:** Menus only: portals and
+`org.freedesktop.Notifications` (later in Phase 4 or after); Qt's
+`com.canonical.dbusmenu` (out of Phase 4); `NameOwnerChanged` and match rules
+(an application hears no one but the driver); key equivalents GTK keeps out of
+the menu model; an app-menu-only window (the capability says only "global menu
+bar"). The strip has no hover highlight (Jaguar's bar has none) and was not
+tried with a pointer on a foreign compositor.
+
+**Decisions for the owner (Proposed, built as written):** bootstrapd lets the
+granted connection of `com.otorongo.dbus-bridge` claim names of the foreign
+shape (the grant is made by `loginwindow` over a private channel; no pid is
+knowable); `gtkmenu` replaces `geany` as the exit's GTK application;
+`DBUS_SESSION_BUS_ADDRESS` is given to every session process; the strip's
+dimmed-title grey (`menubar.inactiveText`); the shell advertises only the
+"global menu bar" capability (no app menu); `tools/smoke/gtkmenu.c` is ADE's
+test program, which this tree takes to be relicensed BSD-2-Clause as the rest
+of the imports were (the owner's earlier ruling), to be confirmed.
 
 ## 13. Exit checklist
 

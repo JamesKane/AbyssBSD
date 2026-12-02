@@ -33,6 +33,7 @@ PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
 BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
+BRIDGE=$WT/Packages/otorongo-services/.build/debug/dbus-bridge
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
 # The Finder, in a bundle as installed, and something on its desktop.
 FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
@@ -83,6 +84,7 @@ env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_
     OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
     --service "com.otorongo.notifyd=$NOTIFYD" \
+    --service "com.otorongo.dbus-bridge=$BRIDGE" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
@@ -191,6 +193,57 @@ if [ -n "$GTK" ]; then
         sleep 1
     fi
 fi
+# S6.2: a GTK application's menus, read by dbus-bridge from the application
+# (org.gtk.Menus / org.gtk.Actions on the session "bus" that is the bridge) and
+# served as MenuWire: `gtkmenu` is a stock GtkApplication with a GMenuModel
+# menubar, which geany (a GtkMenuBar) is not. Choosing File > Open runs the
+# action in GTK's own process, which says so.
+# The skip is only for a machine with no GTK 3 runtime (the program's status
+# 77); the check prints how it went every time.
+gtk_menus=failed
+if ! cc -O0 "$WT/tools/smoke/gtkmenu.c" -ldl -o "$R/gtkmenu" 2>"$R/gtkmenu.cc"; then
+    echo "--- a GTK application's menus: could not build the test program"; cat "$R/gtkmenu.cc"
+else
+    echo "--- a GTK application's menus through dbus-bridge and the bar"
+    env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 GDK_BACKEND=wayland \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus "$R/gtkmenu" >"$R/gtkmenu.out" 2>&1 &
+    gtk_pid=$!
+    i=0; while [ $i -lt 30 ] && ! grep -q '^ready' "$R/gtkmenu.out" 2>/dev/null && kill -0 $gtk_pid 2>/dev/null; do
+        sleep 0.2; i=$((i + 1))
+    done
+    if grep -q '^ready' "$R/gtkmenu.out"; then
+        grep -v dbind "$R/gtkmenu.out"
+        sleep 1.5
+        # 1. The bar: it was told whose menus are in front, asked the bridge for
+        # them, and shows GTK's titles.
+        grep '^menubar: titles .*File.*Edit' "$R/lw.log" | tail -1
+        centres=$(grep '^menubar: title-centres ' "$R/lw.log" | tail -1 | cut -d' ' -f3-)
+        file_x=$(echo "$centres" | cut -d' ' -f2)
+        # 2. Through the menu service, as a script would.
+        gtk_name=$(XDG_RUNTIME_DIR=$R "$OM" list 2>&1 | grep -i -- '_w[0-9]' | head -1 | cut -f2)
+        echo "service: $gtk_name"
+        [ -z "$gtk_name" ] || XDG_RUNTIME_DIR=$R "$OM" describe "$gtk_name" 2>&1 | tee "$R/gtk-menus.txt" | head -14
+        XDG_RUNTIME_DIR=$R "$OM" run "$gtk_name" app.open 2>&1 | head -2
+        sleep 0.5
+        # 3. With the pointer, on the bar: File, then its first item (New).
+        # The menu opens below the bar; its first row is about 14 below it.
+        if [ -n "$file_x" ]; then
+            { sleep 0.3; printf 'm %s 10\np\nr\n' "$file_x"; sleep 0.5; printf 'm %s 34\np\nr\n' "$((file_x + 8))"; sleep 0.5; } | point
+        fi
+        sleep 0.5
+        grep '^activated=' "$R/gtkmenu.out"
+        grep -q '^menubar: titles .*File.*Edit' "$R/lw.log" && grep -q '^activated=open' "$R/gtkmenu.out" &&
+            grep -q '^activated=new' "$R/gtkmenu.out" && grep -qi 'file' "$R/gtk-menus.txt" && gtk_menus=ok
+    elif kill -0 $gtk_pid 2>/dev/null; then
+        cat "$R/gtkmenu.out"
+    else
+        wait $gtk_pid 2>/dev/null; st=$?
+        if [ $st -eq 77 ]; then gtk_menus=skipped; echo "(skipped: no GTK 3 runtime: $(head -1 "$R/gtkmenu.out"))"
+        else cat "$R/gtkmenu.out"; fi
+    fi
+    kill $gtk_pid 2>/dev/null
+fi
+echo "gtk menus: $gtk_menus"
 echo "--- no window: ⌘M, then ⌘Q goes through the bar"
 windowless_quit=0
 XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke
@@ -286,6 +339,13 @@ grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked 
     [ "$(grep -cxF 'loginwindow: org.otorongo.lsd started' "$R/lw.log")" -eq 1 ] ||
     { echo "FAIL: lsd was not started once, on demand"; ok=1; }
 grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
+grep -q "^dbus-bridge: ready" "$R/lw.log" || { echo "FAIL: dbus-bridge did not start"; ok=1; }
+[ "$gtk_menus" != failed ] ||
+    { echo "FAIL: a GTK application's menus did not reach the bar and back (through dbus-bridge)"; ok=1; }
+# Where GTK 3 is installed (FreeBSD's CI jail), skipping is a failure too.
+if [ "$gtk_menus" = skipped ] && { [ "$(uname -s)" = FreeBSD ] || [ -n "${OTO_SMOKE_REQUIRE_GTK:-}" ]; }; then
+    echo "FAIL: the GTK menu check was skipped where GTK 3 is required"; ok=1
+fi
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }

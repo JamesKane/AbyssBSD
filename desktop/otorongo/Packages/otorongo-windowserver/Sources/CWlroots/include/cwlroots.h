@@ -180,6 +180,9 @@ struct tw_shell_hooks {
     /* A shell asked for the listing to be pushed: send it one now, ended
      * with tw_shell_send_changed. */
     void (*watch)(void *ctx, struct wl_resource *shell);
+    /* tw_shell_has_menu_bar may have changed: a shell took key
+     * equivalents, or one that had went. */
+    void (*menu_bar_changed)(void *ctx);
 };
 
 /* Creates otorongo_shell_v1's global and installs the global filter. */
@@ -219,6 +222,9 @@ int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint3
 void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled);
 void tw_shell_send_force_quit_requested_all(struct tw_privileged *p, uint32_t app);
 int tw_shell_count(struct tw_privileged *p);
+/* Whether a menu bar is running: some shell binding took key equivalents,
+ * which only the menu bar does (it has the application's menus). */
+bool tw_shell_has_menu_bar(struct tw_privileged *p);
 
 /*
  * otorongo_menu_manager_v1 (PHASE3 P3.7, menu.c): which MenuWire service a
@@ -277,6 +283,38 @@ int tw_workspace_each(struct tw_workspace *w, void (*each)(void *ctx, struct wl_
 void tw_workspace_send_application(struct wl_resource *resource, uint32_t app, int32_t pid, const char *app_id,
                                    uint32_t state);
 void tw_workspace_send_done(struct wl_resource *resource);
+
+/*
+ * gtk_shell1 (PHASE4 S6.2, gtk_shell.c): GTK's menus. Offered to every
+ * client. `capabilities` answers a bind; `properties` carries
+ * set_dbus_properties (its strings in GTK's order, each possibly NULL);
+ * `gone` is called once when a surface's gtk_surface1 stops speaking for
+ * it (the object or the surface went). No hook is called from
+ * tw_gtk_shell_destroy.
+ */
+#define TW_GTK_PROPERTIES 6
+enum tw_gtk_property {
+    TW_GTK_APPLICATION_ID = 0,
+    TW_GTK_APP_MENU_PATH = 1,
+    TW_GTK_MENUBAR_PATH = 2,
+    TW_GTK_WINDOW_OBJECT_PATH = 3,
+    TW_GTK_APPLICATION_OBJECT_PATH = 4,
+    TW_GTK_UNIQUE_BUS_NAME = 5,
+};
+struct tw_gtk_shell;
+struct tw_gtk_shell_hooks {
+    void *ctx;
+    uint32_t (*capabilities)(void *ctx);
+    void (*properties)(void *ctx, struct wl_client *client, struct wlr_surface *surface,
+                       const char *const *strings);
+    void (*gone)(void *ctx, struct wlr_surface *surface);
+};
+struct tw_gtk_shell *tw_gtk_shell_create(struct wl_display *display, const struct tw_gtk_shell_hooks *hooks);
+void tw_gtk_shell_destroy(struct tw_gtk_shell *g);
+/* Send `capabilities` to every bound gtk_shell1. */
+void tw_gtk_shell_send_capabilities(struct tw_gtk_shell *g, uint32_t capabilities);
+/* gtk_surface1 objects that still speak for a surface. */
+int tw_gtk_surface_count(struct tw_gtk_shell *g);
 
 void tw_log_silence(void);
 void tw_log_verbose(void);
