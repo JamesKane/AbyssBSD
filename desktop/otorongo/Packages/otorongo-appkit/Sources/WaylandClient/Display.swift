@@ -123,6 +123,13 @@ public final class Display {
         "otorongo_application_v1": 2, "otorongo_shell_v1": 3, "otorongo_workspace_v1": 1,
     ]
 
+    /// The version to bind `interface` at, offered `offered`: the lower of the
+    /// two, so never above what this client handles; one not in the table is
+    /// bound at 1.
+    public static func versionToBind(_ interface: String, offered: UInt32) -> UInt32 {
+        min(offered, versionCaps[interface] ?? 1)
+    }
+
     let display: OpaquePointer
     let registry: OpaquePointer
     let listeners = Listeners()
@@ -262,10 +269,9 @@ public final class Display {
         // keymap, output properties).
         wl_display_roundtrip(d)
         wl_display_roundtrip(d)
-        guard compositor != nil, shm != nil, wmBase != nil else {
-            wl_display_disconnect(d)
-            return nil
-        }
+        // Everything is set by now, so a failure from here runs `deinit`,
+        // which takes the connection down: not here too, or it is freed twice.
+        guard compositor != nil, shm != nil, wmBase != nil else { return nil }
     }
 
     deinit {
@@ -435,11 +441,13 @@ public final class Display {
     public func attachToMainRunLoop(useObserver: Bool = true) {
         guard readSource == nil else { return }
         let src = DispatchSource.makeReadSource(fileDescriptor: fileDescriptor, queue: .main)
-        nonisolated(unsafe) let me = self
-        src.setEventHandler { me.readAvailable() }
+        // Weakly: the source and the observer are this object's, and a strong
+        // capture is a cycle that keeps it, and its connection, for ever.
+        nonisolated(unsafe) weak var me: Display? = self
+        src.setEventHandler { me?.readAvailable() }
         src.resume()
         readSource = src
-        observer = useObserver ? Self.makeBeforeWaitingObserver { me.dispatchPendingAndFlush() } : nil
+        observer = useObserver ? Self.makeBeforeWaitingObserver { me?.dispatchPendingAndFlush() } : nil
         flushMechanism = observer != nil ? "run-loop observer (before waiting)" : "main-queue flush after each request"
         dispatchPendingAndFlush()
     }
@@ -485,19 +493,19 @@ public final class Display {
     // MARK: - Globals
 
     private func global(name: UInt32, interface: String, version: UInt32) {
-        func cap(_ v: UInt32) -> UInt32 { min(version, Self.versionCaps[interface] ?? 1) }
+        func cap() -> UInt32 { Self.versionToBind(interface, offered: version) }
         let me = Unmanaged.passUnretained(self).toOpaque()
         switch interface {
         case "wl_compositor":
-            compositorVersion = cap(6)
+            compositorVersion = cap()
             compositor = wcBind(registry, name, wc_compositor_iface, compositorVersion)
         case "wl_shm":
             shm = wcBind(registry, name, wc_shm_iface, 1)
         case "wl_data_device_manager":
-            dataDeviceManager = wcBind(registry, name, wc_data_device_manager_iface, cap(3))
+            dataDeviceManager = wcBind(registry, name, wc_data_device_manager_iface, cap())
             attachClipboardIfReady()
         case "wl_seat":
-            guard let s = wcBind(registry, name, wc_seat_iface, cap(5)) else { return }
+            guard let s = wcBind(registry, name, wc_seat_iface, cap()) else { return }
             seat = s
             let l = listeners.shared("wl_seat") { () -> wl_seat_listener in
                 var sl = wl_seat_listener()
@@ -511,7 +519,7 @@ public final class Display {
             wcAttach(s, l, me)
             attachClipboardIfReady()
         case "xdg_wm_base":
-            guard let b = wcBind(registry, name, wc_xdg_wm_base_iface, cap(6)) else { return }
+            guard let b = wcBind(registry, name, wc_xdg_wm_base_iface, cap()) else { return }
             wmBase = b
             let l = listeners.shared("xdg_wm_base") { () -> xdg_wm_base_listener in
                 var bl = xdg_wm_base_listener()
@@ -520,7 +528,7 @@ public final class Display {
             }
             wcAttach(b, l, me)
         case "zwlr_layer_shell_v1":
-            layerShellVersion = cap(4)
+            layerShellVersion = cap()
             layerShell = wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
         case "xdg_activation_v1":
             activation = wcBind(registry, name, wc_xdg_activation_iface, 1)
@@ -535,9 +543,9 @@ public final class Display {
         case "otorongo_workspace_v1":
             workspaceGlobal = name
         case "otorongo_shell_v1":
-            shellGlobal = (name, cap(2))
+            shellGlobal = (name, cap())
         case "otorongo_application_v1":
-            guard let a = wcBind(registry, name, wc_application_iface, cap(2)) else { return }
+            guard let a = wcBind(registry, name, wc_application_iface, cap()) else { return }
             application = a
             let l = listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
                 var al = otorongo_application_v1_listener()
@@ -558,7 +566,7 @@ public final class Display {
             cursorShapeManager = wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
             attachCursorShapeIfReady()
         case "wl_output":
-            guard let o = wcBind(registry, name, wc_output_iface, cap(4)) else { return }
+            guard let o = wcBind(registry, name, wc_output_iface, cap()) else { return }
             outputs.append(OutputInfo(name: name, proxy: o))
             let l = listeners.shared("wl_output") { () -> wl_output_listener in
                 var ol = wl_output_listener()
@@ -828,9 +836,10 @@ public final class Display {
         repeatTimer?.cancel(); repeatTimer = nil
         guard let ms = keyRepeat.timeoutMs(nowMs: Self.nowMs()) else { return }
         let t = DispatchSource.makeTimerSource(queue: .main)
-        nonisolated(unsafe) let me = self
-        t.schedule(deadline: .now() + .milliseconds(Int(ms)), repeating: .milliseconds(Int(me.keyRepeat.intervalMs)))
+        nonisolated(unsafe) weak var weakMe: Display? = self
+        t.schedule(deadline: .now() + .milliseconds(Int(ms)), repeating: .milliseconds(Int(keyRepeat.intervalMs)))
         t.setEventHandler {
+            guard let me = weakMe else { return }
             guard me.repeatEvent != nil else { me.repeatTimer?.cancel(); me.repeatTimer = nil; return }
             me.fireDueRepeats()
             me.flush()

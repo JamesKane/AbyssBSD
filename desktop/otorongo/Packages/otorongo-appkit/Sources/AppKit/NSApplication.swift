@@ -124,8 +124,15 @@ open class NSApplication: NSResponder {
 
     private static var _shared: NSApplication?
     /// The thread the shared application was made on, for what isn't
-    /// isolated to the main actor (NSWorkspace). Set once, with `_shared`.
-    nonisolated(unsafe) static var _home: ServingThread?
+    /// isolated to the main actor (NSWorkspace). Set once, with `_shared`;
+    /// read from any thread, so under a lock, which also orders what the
+    /// thread's own state was set to before it can be seen.
+    nonisolated static var _home: ServingThread? {
+        get { homeLock.withLock { homeStorage } }
+        set { homeLock.withLock { homeStorage = newValue } }
+    }
+    nonisolated private static let homeLock = NSLock()
+    nonisolated(unsafe) private static var homeStorage: ServingThread?
 
     /// The shared application, made on first use.
     public class var shared: NSApplication {
