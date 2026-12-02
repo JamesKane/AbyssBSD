@@ -134,6 +134,8 @@ final class MenuExport: MenuProvider {
         MainActor.assumeIsolated {
             _ = currentModel()
             guard let item = items[command.verb] else { return .disabled("no such item") }
+            // A modal window has the application: the bar's commands wait.
+            if app.modalWindow != nil { return .disabled("a dialog is open") }
             // This item only: `NSMenu.update()` would ask every item of its
             // menu again for each command.
             let ok = item.menu?.autoenablesItems == false ? item.isEnabled : item._validated()
@@ -147,10 +149,22 @@ final class MenuExport: MenuProvider {
             guard let item = items[command.verb], let action = item.action else {
                 return .refused("\(command.title) does nothing")
             }
-            let handled = app.sendAction(action, to: item.target, from: item)
-            // No event of ours ends with it, to validate toolbars by.
-            app.updateWindows()
-            return handled ? .ok(nil) : .refused("nothing handles \(action)")
+            if app.modalWindow != nil { return .refused("a dialog is open") }
+            guard app.target(forAction: action, to: item.target, from: item) != nil else {
+                return .refused("nothing handles \(action)")
+            }
+            // On a turn of the loop, as `applicationQuit` does: the action
+            // may run a modal loop, which a block of the main queue can't
+            // (it would never see the queue's work, and this request would
+            // wait for the dialog to end).
+            _onNextLoopTurn { [app] in
+                // Another command's dialog may have come up since.
+                guard app.modalWindow == nil else { return }
+                _ = app.sendAction(action, to: item.target, from: item)
+                // No event of ours ends with it, to validate toolbars by.
+                app.updateWindows()
+            }
+            return .ok(nil)
         }
     }
 

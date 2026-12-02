@@ -31,7 +31,7 @@ private final class Compositor {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         privileged = dir + "/wp"
-        var env = ProcessInfo.processInfo.environment
+        var env = Session.inheritedEnvironment()
         env["XDG_RUNTIME_DIR"] = dir
         env["HOME"] = dir
         env["XDG_CONFIG_HOME"] = dir

@@ -8,8 +8,12 @@
 // momentary accelerator's force (it tracks as momentary). An index outside
 // the segments is ignored (Apple's raises). A momentary one sends its action
 // at the press, with `selectedSegment` the one pressed, and again at the
-// release, with -1 (Apple's page for `momentary`). Not here: the repeating
-// actions of a continuous one, and the accelerator's force.
+// release, with -1 (Apple's page for `momentary`). A continuous momentary one
+// also sends at repeating intervals while the pointer is held on the pressed
+// segment (the same page), between those two. Not here: the accelerator's
+// force and its pressure-scaled interval (it repeats at the plain pace).
+// The pages give no delay or interval, and none for the select modes, which
+// don't repeat here (the repeating is only described for momentary ones).
 //
 // **Unverified:** the width a segment takes of itself (its label's or
 // picture's, and 12), how a pressed segment looks (as a chosen one), and a
@@ -39,6 +43,10 @@ open class NSSegmentedControl: NSControl {
     /// The segment under a press, while the pointer is on it.
     private var pressed: Int? { didSet { if pressed != oldValue { needsDisplay = true } } }
     private var tracking: Int?
+    private var repeating: Timer?
+    /// **Unverified:** Apple's pages give no pace; these are the scroller's.
+    var _repeatDelay: TimeInterval = 0.3
+    var _repeatInterval: TimeInterval = 0.05
 
     private static let height: CGFloat = 23
     private static let padding: CGFloat = 12
@@ -238,7 +246,41 @@ open class NSSegmentedControl: NSControl {
         if isMomentary {
             latest = i
             sendAction(action, to: target)
+            // The action may have run a modal loop, which the release ended.
+            if isContinuous, tracking != nil { startRepeating() }
         }
+    }
+
+    private func startRepeating() {
+        stopRepeating()
+        // `Timer(fire:interval:repeats:)`: on these toolchains the shorter
+        // spelling fires at once.
+        let timer = Timer(fire: Date(timeIntervalSinceNow: _repeatDelay), interval: _repeatInterval,
+                          repeats: true) { [weak self] t in
+            // Whatever it served has gone: so does it.
+            guard let self else { return t.invalidate() }
+            MainActor.assumeIsolated { self._repeat() }
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        repeating = timer
+    }
+
+    private func stopRepeating() {
+        repeating?.invalidate()
+        repeating = nil
+    }
+
+    /// Whether a held segment is repeating (for tests).
+    var _isRepeating: Bool { repeating != nil }
+    var _repeatTimer: Timer? { repeating }
+
+    /// One repeat of a held momentary segment: it sends while the pointer is
+    /// on it, and a control that left its window, was hidden or disabled, or
+    /// lost the pointer to a modal loop stops.
+    func _repeat() {
+        guard tracking != nil, let window, window.isVisible, isEnabled, !isHiddenOrHasHiddenAncestor,
+              NSApplication.shared.modalWindow.map({ $0 === window }) ?? true else { return stopRepeating() }
+        if pressed != nil { sendAction(action, to: target) }
     }
 
     open override func mouseDragged(with event: NSEvent) {
@@ -250,6 +292,7 @@ open class NSSegmentedControl: NSControl {
         guard let i = tracking else { return }
         tracking = nil
         pressed = nil
+        stopRepeating()
         if isMomentary {
             // The final action, with none selected, wherever the pointer
             // let go: the press sent one that has to be ended. (Unverified:

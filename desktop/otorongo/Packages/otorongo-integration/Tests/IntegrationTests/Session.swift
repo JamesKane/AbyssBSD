@@ -143,6 +143,17 @@ final class Session: @unchecked Sendable {
     /// cascade origin below the menu bar strip (Compositor.cascadeOrigin).
     static let windowOrigin = (x: 20, y: 22 + 8)
 
+    /// This process's environment, for a program a test starts. Not
+    /// `OTO_RUNTIME_DIR`: a test sets it for this process's own client for a
+    /// moment, and a program started then would look for its sockets in
+    /// another session's directory, which is removed when that one ends (the
+    /// menu bar then stopped at once, "mkdir …: No such file or directory").
+    static func inheritedEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: "OTO_RUNTIME_DIR")
+        return env
+    }
+
     /// With `privileged`, the WindowServer also serves its privileged
     /// socket, which only this process (its parent) may connect to (P2.8).
     /// With `shellApp`, the app is a shell process: its connection is one
@@ -162,7 +173,7 @@ final class Session: @unchecked Sendable {
         privilegedSocket = privileged ? dir + "/wp" : nil
         // HOME and XDG_CONFIG_HOME are private, so the WindowServer's
         // remembered window places never touch the person's own.
-        var env = ProcessInfo.processInfo.environment
+        var env = Session.inheritedEnvironment()
         env["XDG_RUNTIME_DIR"] = dir
         env["HOME"] = dir + "/home"
         env["XDG_CONFIG_HOME"] = dir + "/home"
@@ -441,7 +452,7 @@ final class Session: @unchecked Sendable {
         let p = Process(), input = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
-        var env = ProcessInfo.processInfo.environment
+        var env = Session.inheritedEnvironment()
         env["XDG_RUNTIME_DIR"] = dir
         env["WAYLAND_DISPLAY"] = socket
         p.environment = env

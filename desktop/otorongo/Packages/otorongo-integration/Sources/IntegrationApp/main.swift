@@ -34,6 +34,11 @@
 //   ws <what> <identifier or name> <pid>   each notification: launch,
 //                     activate, deactivate, terminate
 //   ws ended <isTerminated> <count>   after the termination, and how many run
+// With OTO_IT_WORKSPACE_FILES=<file>:<file> the first opening hands over the
+// first file (the application is started with it) and the second the other
+// (it is running by then). An application started with OTO_IT_OPENLOG=<path>
+// appends what its delegate is asked to open there, a line to each request:
+//   open <path> <path>…
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -176,6 +181,20 @@ final class KeyView: NSView {
 @Responder
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
+
+    /// What the delegate is asked to open goes to `OTO_IT_OPENLOG`.
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        guard let path = ProcessInfo.processInfo.environment["OTO_IT_OPENLOG"] else { return }
+        let line = Data(("open " + filenames.joined(separator: " ") + "\n").utf8)
+        if let log = FileHandle(forWritingAtPath: path) {
+            _ = try? log.seekToEnd()
+            try? log.write(contentsOf: line)
+            try? log.close()
+        } else {
+            _ = FileManager.default.createFile(atPath: path, contents: line)
+        }
+        sender.reply(toOpenOrPrint: .success)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
@@ -401,13 +420,25 @@ final class WorkspaceReporter {
         open()
     }
 
+    /// The files of the first and of the second opening, if asked for.
+    private let files = ProcessInfo.processInfo.environment["OTO_IT_WORKSPACE_FILES"]
+        .map { $0.split(separator: ":").map { URL(fileURLWithPath: String($0)) } } ?? []
+    private var openings = 0
+
     private func open() {
-        NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration()) {
-            application, error in
+        let handler: @Sendable (NSRunningApplication?, (any Error)?) -> Void = { application, error in
             // On a thread of its own: back to the application's.
             RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { [weak self] in self?.opened(application, error) }
             }, forMode: .common)
+        }
+        openings += 1
+        if openings <= files.count {
+            NSWorkspace.shared.open([files[openings - 1]], withApplicationAt: bundle,
+                                    configuration: NSWorkspace.OpenConfiguration(), completionHandler: handler)
+        } else {
+            NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration(),
+                                               completionHandler: handler)
         }
     }
 
