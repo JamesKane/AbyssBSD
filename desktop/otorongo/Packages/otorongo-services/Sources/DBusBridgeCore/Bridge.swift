@@ -195,10 +195,10 @@ public final class DBusBridge {
     /// is something to do) and serve what there is. Returns the `extra`
     /// descriptors that are ready, for the caller to serve.
     @discardableResult
-    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1) -> [pollfd] {
+    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1, wakeAt: Double? = nil) -> [pollfd] {
         var fds = extra + watched
         var wait = ms
-        if let deadline = nextDeadline {
+        if let deadline = [nextDeadline, wakeAt].compactMap({ $0 }).min() {
             let until = Int32(max(0, min((deadline - server.now()) * 1000 + 1, 60_000)))
             wait = wait < 0 ? until : min(wait, until)
         }

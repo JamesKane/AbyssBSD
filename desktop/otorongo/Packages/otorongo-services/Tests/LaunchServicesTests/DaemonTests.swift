@@ -23,7 +23,7 @@ private func product(_ name: String) -> String {
     @Test func aRequestComesBackAsItWasSent() throws {
         for request: LaunchWire.Request in [.find(.name("Draw")), .launch(.identifier("a.b"), files: []),
                                             .launch(.path("/x.app"), files: ["/a", "file:///b"]),
-                                            .identifyAll([1, 2, 3]), .handler("/a/b.txt"), .list(offset: 3)] {
+                                            .identifyAll([1, 2, 3]), .handler("/a/b.txt"), .list(offset: 3), .scheme("https")] {
             #expect(try LaunchWire.decodeRequest(LaunchWire.encode(request)) == request)
         }
     }
@@ -114,6 +114,21 @@ private func product(_ name: String) -> String {
         // Nothing opens what has no type, or a program; nothing is run for it.
         for file in ["/x/photo.jpg", "/x/program", "/x/.txt", "/x/x.desktop", "/x/y.unknown"] {
             #expect(try handler(file) == nil, "\(file)")
+        }
+    }
+
+    @Test func aSchemeGoesToWhatSaysItHandlesIt() throws {
+        let tree = Tree()
+        tree.entry("share/applications/web.desktop", name: "Web", exec: "/bin/true %u",
+                   extra: "MimeType=x-scheme-handler/http;x-scheme-handler/https;\n")
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: tree.root))
+        func handler(_ scheme: String) throws -> String? {
+            service.reply(to: try LaunchWire.encode(.scheme(scheme))).string("identifier")
+        }
+        #expect(try handler("https") == "web")
+        #expect(try handler("mailto") == nil)
+        for bad in ["", "Http", "1a", "a b", String(repeating: "a", count: 33)] {
+            #expect(throws: IPCError.self) { try LaunchWire.encode(.scheme(bad)) }
         }
     }
 

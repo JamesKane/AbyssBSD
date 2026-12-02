@@ -17,6 +17,9 @@
 // the rest.
 //
 // "handler" says which application opens a file, by its name's extension.
+// "scheme" says which application opens URLs of a scheme (`http`, `mailto`),
+// by the `x-scheme-handler/<scheme>` type it says it handles; the dbus-bridge's
+// portals ask it.
 // "list" gives every application there is, from one "offset" on, in the same
 // form as "identify-all", with "more" true while there are others after.
 
@@ -70,6 +73,8 @@ public enum LaunchWire {
         /// Which application opens the file at this path.
         case handler(String)
         case list(offset: Int)
+        /// Which application opens URLs of this scheme (lower case).
+        case scheme(String)
     }
 
     /// What `lsd` knows of an application.
@@ -101,6 +106,9 @@ public enum LaunchWire {
         case .handler(let file):
             m.set("method", "handler")
             m.set("file", try checked(file))
+        case .scheme(let scheme):
+            m.set("method", "scheme")
+            m.set("scheme", try checkedScheme(scheme))
         case .list(let offset):
             m.set("method", "list")
             m.set("offset", UInt64(max(offset, 0)))
@@ -137,6 +145,10 @@ public enum LaunchWire {
             guard let file = m.string("file") else { throw .malformed("a request about no file") }
             return .handler(try checked(file))
         }
+        if m.string("method") == "scheme" {
+            guard let scheme = m.string("scheme") else { throw .malformed("a request about no scheme") }
+            return .scheme(try checkedScheme(scheme))
+        }
         if m.string("method") == "list" {
             guard let offset = m.uint64("offset"), offset <= UInt64(maxApplications) else {
                 throw .malformed("a list from nowhere")
@@ -165,6 +177,15 @@ public enum LaunchWire {
     private static func set(_ target: Target, in m: inout Msg) throws(IPCError) {
         let (name, value) = target.field
         m.set(name, try checked(value))
+    }
+
+    /// A URI scheme as RFC 3986 has it, up to 32 bytes, in lower case.
+    private static func checkedScheme(_ s: String) throws(IPCError) -> String {
+        let b = Array(s.utf8)
+        guard (1...32).contains(b.count), (0x61...0x7A).contains(b[0]),
+              b.allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2B || $0 == 0x2D || $0 == 0x2E })
+        else { throw .malformed("not a scheme") }
+        return s
     }
 
     private static func checked(_ s: String) throws(IPCError) -> String {
@@ -304,6 +325,11 @@ public enum LaunchWire {
     /// The application that opens the file at `path`.
     public static func handler(of path: String) throws(Failure) -> Application {
         try application(try call(.handler(path)))
+    }
+
+    /// The application that opens URLs of `scheme`.
+    public static func handler(ofScheme scheme: String) throws(Failure) -> Application {
+        try application(try call(.scheme(scheme)))
     }
 
     /// Every application there is to open.
