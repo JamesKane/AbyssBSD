@@ -7,7 +7,8 @@
 #
 # Protocols/upstream/ holds XML copied from wayland-protocols (the version in
 # tools/ci/packages.lock), Protocols/wlr/ from wlr-protocols, and Protocols/
-# itself Otorongo's own (MIT). All of it is permissively licensed
+# itself Otorongo's own (MIT; gtk-shell1.xml is BSD-2-Clause, our own
+# description of GTK's interface, ADR-0002). All of it is permissively licensed
 # (LICENSES.md). The output is committed, so builds need no wayland-scanner.
 #
 # - Protocols/wlr and Otorongo's own (Protocols/*.xml): a server header in
