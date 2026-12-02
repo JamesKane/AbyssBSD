@@ -381,7 +381,7 @@ import Glibc
                 if !wasGreeted && c.driver.greeted { onGreeted(c.id) }
             } else if toSelf {
                 queueEncoded(c, m)
-            } else if let service = m.destination.flatMap({ serviceNames[$0] }) {
+            } else if let service = m.destination.flatMap({ serviceNames[$0] }) ?? servicing(m) {
                 dispatch(m, to: service, from: c)
             } else if !quiet {
                 let (name, text) = m.destination == Self.bridgeName
@@ -413,6 +413,15 @@ import Glibc
             }
         default:
             break   // a type of a later version: read, and ignored
+        }
+    }
+
+    /// The service with the object a call to the bridge's own unique name is
+    /// for (`BusService.paths`), if any.
+    private func servicing(_ m: Message) -> BusService? {
+        guard m.destination == Self.bridgeName, let path = m.path else { return nil }
+        return services.first { service in
+            service.paths.contains { path == $0 || path.starts(with: $0 + [UInt8(ascii: "/")]) }
         }
     }
 

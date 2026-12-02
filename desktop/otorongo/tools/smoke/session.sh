@@ -35,6 +35,7 @@ DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 BRIDGE=$WT/Packages/otorongo-services/.build/debug/dbus-bridge
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
+BANNER=$WT/Packages/otorongo-shell/.build/debug/NotificationBanner
 # The Finder, in a bundle as installed, and something on its desktop.
 FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
 mkdir -p "$H/Desktop/Projects/Inner"
@@ -81,7 +82,7 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
 env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 \
-    OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
+    OTO_FINDER_TRACE=1 OTO_BANNER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
     --service "com.otorongo.notifyd=$NOTIFYD" \
     --service "com.otorongo.dbus-bridge=$BRIDGE" \
@@ -89,6 +90,7 @@ env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_
     --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
     --shell-service "com.otorongo.Dock=$DOCK" \
+    --shell-service "com.otorongo.notifications=$BANNER" \
     --shell-service "com.otorongo.Finder=$FINDER" >"$R/lw.log" 2>&1 &
 LW_PID=$!
 echo "$LW_PID" >"$R/lw.pid"
@@ -244,6 +246,59 @@ else
     kill $gtk_pid 2>/dev/null
 fi
 echo "gtk menus: $gtk_menus"
+# S7.N: a notification, as any application sends it to the session "bus"
+# (dbus-bridge answers org.freedesktop.Notifications), shown by the banner
+# (NotificationBanner, a layer surface under the bar). The banner's trace says
+# what it showed: one that expires by itself (the bridge's clock, over
+# NotificationWire), and one that a click on the card dismisses.
+# Skipped only where there is no gdbus to speak D-Bus with.
+notifications=failed
+if ! command -v gdbus >/dev/null 2>&1; then
+    notifications=skipped
+    echo "--- notifications: (skipped: no gdbus)"
+else
+    echo "--- a notification through dbus-bridge and the banner"
+    bus="unix:path=$R/otorongo/bus"
+    notify() {
+        DBUS_SESSION_BUS_ADDRESS=$bus gdbus call --session \
+            --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.Notify smoke 0 '' "$1" 'Said by gdbus' '[]' '{}' "$2" 2>&1
+    }
+    notify 'Smoke expiring' 1200 | tee "$R/notify1.txt"
+    sleep 0.6
+    shown_one=0
+    grep -q '^banner: show [0-9]* Smoke expiring' "$R/lw.log" && shown_one=1
+    sleep 2
+    expired=0
+    id1=$(sed -n 's/^banner: show \([0-9]*\) Smoke expiring.*/\1/p' "$R/lw.log" | head -1)
+    [ -n "$id1" ] && grep -qx "banner: close $id1" "$R/lw.log" && expired=1
+    # One that stays until clicked: its card is at the top right, under the bar.
+    notify 'Smoke sticky' 0 >/dev/null
+    sleep 0.6
+    id2=$(sed -n 's/^banner: show \([0-9]*\) Smoke sticky.*/\1/p' "$R/lw.log" | head -1)
+    { sleep 0.3; printf 'm 900 50\np\nr\n'; sleep 0.6; } | point
+    clicked=0
+    [ -n "$id2" ] && grep -qx "banner: dismissed $id2" "$R/lw.log" && clicked=1
+    # libnotify's own client, where there is one: it posts and exits.
+    sent_by_tool=1
+    if command -v notify-send >/dev/null 2>&1; then
+        sent_by_tool=0
+        DBUS_SESSION_BUS_ADDRESS=$bus notify-send -a smoke -t 3000 -u critical 'Smoke notify-send' 'Posted and gone' \
+            >"$R/notify-send.txt" 2>&1
+        sleep 0.6
+        grep -q '^banner: show [0-9]* Smoke notify-send' "$R/lw.log" && sent_by_tool=1
+        echo "notify-send: $sent_by_tool $(cat "$R/notify-send.txt")"
+    fi
+    info=$(DBUS_SESSION_BUS_ADDRESS=$bus gdbus call --session \
+        --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+        --method org.freedesktop.Notifications.GetServerInformation 2>&1)
+    echo "server: $info"
+    if [ $shown_one -eq 1 ] && [ $expired -eq 1 ] && [ $clicked -eq 1 ] && [ $sent_by_tool -eq 1 ]; then
+        case "$info" in *Otorongo*) notifications=ok ;; esac
+    fi
+    echo "banner lines:"; grep '^banner: ' "$R/lw.log" | tail -12
+fi
+echo "notifications: $notifications"
 echo "--- no window: ⌘M, then ⌘Q goes through the bar"
 windowless_quit=0
 XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke
@@ -346,6 +401,13 @@ grep -q "^dbus-bridge: ready" "$R/lw.log" || { echo "FAIL: dbus-bridge did not s
 if [ "$gtk_menus" = skipped ] && { [ "$(uname -s)" = FreeBSD ] || [ -n "${OTO_SMOKE_REQUIRE_GTK:-}" ]; }; then
     echo "FAIL: the GTK menu check was skipped where GTK 3 is required"; ok=1
 fi
+[ "$notifications" != failed ] ||
+    { echo "FAIL: a notification did not reach the banner, expire, or take a click (through dbus-bridge)"; ok=1; }
+# Where gdbus is installed (FreeBSD's CI jail), skipping is a failure too.
+if [ "$notifications" = skipped ] && { [ "$(uname -s)" = FreeBSD ] || [ -n "${OTO_SMOKE_REQUIRE_GDBUS:-}" ]; }; then
+    echo "FAIL: the notification check was skipped where gdbus is required"; ok=1
+fi
+grep -qxF "banner: ready" "$R/lw.log" || { echo "FAIL: the notification banner did not start"; ok=1; }
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }

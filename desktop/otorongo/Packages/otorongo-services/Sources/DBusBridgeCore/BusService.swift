@@ -33,10 +33,17 @@ import DBusWire
     func handle(_ call: Message, from: ConnectionID, respond: @escaping (ServiceReply) -> Void)
     /// A connection has ended: forget what it held.
     func closed(_ id: ConnectionID)
+    /// The object paths the service has objects at (each also covers what is
+    /// under it). A call addressed to the bridge's own unique name, which is
+    /// what GDBus's proxies send once they have found the owner of a
+    /// well-known name (`libnotify` does), goes to the service that has the
+    /// call's path. Without any, only calls to its names reach a service.
+    var paths: [[UInt8]] { get }
 }
 
 extension BusService {
     public func closed(_ id: ConnectionID) {}
+    public var paths: [[UInt8]] { [] }
 }
 
 /// The answers every object gives alike.

@@ -13,10 +13,14 @@
 //
 // An application sees its own notifications and nobody's else: the ids are
 // the service's to give (`replaces_id` is honoured only for the caller's
-// own), the signals go to the owner alone, and a connection that ends has
-// its notifications taken down. Nothing here waits: with no banner a
-// notification is held (bounded) until it expires or a banner comes, and
-// the application is answered the same either way.
+// own) and the signals go to the owner alone. **A notification outlives the
+// connection that sent it**: `notify-send` and `gdbus call` post and exit, and
+// their notifications must still show. It is then an orphan: nobody hears its
+// signals, it ends by its own clock or by the person, and it is the first
+// to go when there is no room (orphans don't count against a connection's
+// share). Nothing here waits: with no banner a notification is held (bounded)
+// until it expires or a banner comes, and the application is answered the
+// same either way.
 
 import DBusWire
 @_spi(Otorongo) import OtoIPC
@@ -48,10 +52,12 @@ public struct NotificationLimits: Sendable {
     public static let path = "/org/freedesktop/Notifications"
     public static let interface = "org.freedesktop.Notifications"
     public let names = [Array("org.freedesktop.Notifications".utf8)]
+    public var paths: [[UInt8]] { [Array(Self.path.utf8)] }
 
     private struct Entry {
         var post: NotificationWire.Post
-        var owner: ConnectionID
+        /// The connection that sent it; nil once that has ended (an orphan).
+        var owner: ConnectionID?
         /// When it ends by itself; nil for never.
         var deadline: Double?
         /// The order they came in: the oldest goes first.
@@ -123,11 +129,9 @@ public struct NotificationLimits: Sendable {
 
     // MARK: BusService
 
+    /// The connection ended: what it posted stays, with no one to tell.
     public func closed(_ id: ConnectionID) {
-        for e in entries.values.sorted(by: { $0.order < $1.order }) where e.owner == id {
-            entries[e.post.id] = nil
-            display?.hide(e.post.id)
-        }
+        for (key, e) in entries where e.owner == id { entries[key]?.owner = nil }
     }
 
     public func handle(_ call: Message, from: ConnectionID, respond: @escaping (ServiceReply) -> Void) {
@@ -223,6 +227,11 @@ public struct NotificationLimits: Sendable {
             if mine.count >= limits.perConnection, let oldest = mine.min(by: { $0.order < $1.order }) {
                 finish(oldest.post.id, .undefined)
             }
+            // No room: the oldest orphan goes, else the call is refused.
+            if entries.count >= limits.total,
+               let orphan = entries.values.filter({ $0.owner == nil }).min(by: { $0.order < $1.order }) {
+                finish(orphan.post.id, .undefined)
+            }
             guard entries.count < limits.total else {
                 return .error(Driver.Error.limitsExceeded, "there are too many notifications")
             }
@@ -259,7 +268,8 @@ public struct NotificationLimits: Sendable {
         emit(e.owner, "NotificationClosed", [.uint32(id), .uint32(reason.rawValue)])
     }
 
-    private func emit(_ to: ConnectionID, _ member: String, _ body: [DBusValue]) {
+    private func emit(_ to: ConnectionID?, _ member: String, _ body: [DBusValue]) {
+        guard let to else { return }
         send(to, Message(type: .signal, serial: 1, path: Self.path, interface: Self.interface, member: member,
                          body: body))
     }

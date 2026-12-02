@@ -151,6 +151,24 @@ struct NotificationTests {
         #expect(a.reply(to: nomethod)?.errorName == ascii("org.freedesktop.DBus.Error.UnknownMethod"))
     }
 
+    /// GDBus proxies (libnotify's) address calls to the owner's unique name,
+    /// which is the bridge's.
+    @Test func aCallToTheBridgesUniqueNameReachesTheServiceThatHasThePath() throws {
+        let w = try World()
+        let a = try w.rig.app()
+        func call(_ path: String, _ member: String) -> UInt32 {
+            let s = a.nextSerial()
+            a.send(Message(type: .methodCall, serial: s, path: path, interface: Self.target, member: member,
+                           destination: String(decoding: DBusServer.bridgeName, as: UTF8.self)))
+            return s
+        }
+        let info = call("/org/freedesktop/Notifications", "GetServerInformation")
+        let elsewhere = call("/org/freedesktop/other", "GetServerInformation")
+        w.rig.settle()
+        #expect(a.reply(to: info)?.body.count == 4)
+        #expect(a.reply(to: elsewhere)?.errorName == ascii("org.freedesktop.DBus.Error.UnknownObject"))
+    }
+
     // MARK: time
 
     @Test func theDefaultIsFiveSecondsAnUrgentOneStaysAndZeroIsForever() throws {
@@ -261,19 +279,49 @@ struct NotificationTests {
         #expect(banner.fd >= 0)
     }
 
-    @Test func aConnectionThatEndsHasItsNotificationsTakenDown() throws {
+    /// `notify-send` and `gdbus call` post and exit: what they posted shows.
+    @Test func aNotificationOutlivesTheConnectionThatSentItAndNobodyHearsItsEnd() throws {
         let w = try World()
         let a = try w.rig.app(), b = try w.rig.app()
         let banner = try FakeBanner(hub: w.hub)
-        let gone = try #require(Self.notify(w, a, Self.notifyBody()).id)
-        let kept = try #require(Self.notify(w, b, Self.notifyBody()).id)
+        let orphan = try #require(Self.notify(w, a, Self.notifyBody(summary: "one-shot", timeout: 2000)).id)
+        let kept = try #require(Self.notify(w, b, Self.notifyBody(timeout: 0)).id)
         a.hangUp()
-        w.rig.settleUntilHungUp { w.hub.service.count == 1 }
+        w.rig.settleUntilHungUp { w.rig.server.connectionCount == 1 }
+        #expect(w.hub.service.count == 2, "it stays")
+        banner.read()
+        #expect(banner.closes.isEmpty)
+        // Its end is by its clock, and the dead hear nothing (nor does b).
+        w.rig.clock.now += 3
+        w.hub.expire()
         #expect(w.hub.service.count == 1)
         banner.read()
-        #expect(banner.closes == [gone])
-        _ = kept
-        #expect(w.hub.nextDeadline != nil)
+        #expect(banner.closes == [orphan])
+        #expect(Self.signals(b, "NotificationClosed").isEmpty)
+        // The person can still act on one: the signals go nowhere, and nothing breaks.
+        w.hub.service.report(.dismissed(id: kept))
+        #expect(Self.signals(b, "NotificationClosed") == [[.uint32(kept), .uint32(2)]])
+    }
+
+    @Test func whenThereIsNoRoomTheOldestOrphanGoesFirst() throws {
+        let w = try World()
+        var posted: [UInt32] = []
+        // Four connections of 16 that post what never expires and go; the
+        // fifth finds the room full of orphans.
+        for _ in 0..<4 {
+            let x = try w.rig.app()
+            for _ in 0..<16 { posted.append(try #require(Self.notify(w, x, Self.notifyBody(timeout: 0)).id)) }
+            x.hangUp()
+            w.rig.settleUntilHungUp { w.rig.server.connectionCount == 0 }
+        }
+        #expect(w.hub.service.count == NotificationLimits().total)
+        let banner = try FakeBanner(hub: w.hub)
+        banner.read()
+        let live = try w.rig.app()
+        let fresh = try #require(Self.notify(w, live, Self.notifyBody(summary: "fresh", timeout: 0)).id)
+        banner.read()
+        #expect(banner.closes == [posted[0]], "the oldest orphan made room")
+        #expect(fresh != 0 && w.hub.service.count == NotificationLimits().total)
     }
 
     // MARK: bounds
