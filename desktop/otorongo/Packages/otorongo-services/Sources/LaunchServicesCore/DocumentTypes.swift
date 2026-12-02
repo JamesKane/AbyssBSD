@@ -76,4 +76,12 @@ extension ApplicationIndex {
         }
         return nil
     }
+
+    /// The application that says it opens URLs of `scheme`
+    /// (`x-scheme-handler/<scheme>`): a bundle before a port's entry.
+    package func application(handlingScheme scheme: String) -> Application? {
+        let type = "x-scheme-handler/" + scheme
+        let handlers = applications.filter { $0.documentTypes.contains(type) }
+        return handlers.first(where: { $0.path.hasSuffix(".app") }) ?? handlers.first
+    }
 }

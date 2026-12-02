@@ -12,6 +12,7 @@ let package = Package(
         .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .executable(name: "Dock", targets: ["Dock"]),
         .executable(name: "Finder", targets: ["Finder"]),
+        .executable(name: "NotificationBanner", targets: ["NotificationBanner"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -62,6 +63,36 @@ let package = Package(
         .testTarget(name: "DockCoreTests", dependencies: [
             "DockCore", "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // The notification banners (PHASE4 S7.N): the cards' layout and state,
+        // their view, and the link to dbus-bridge; then the shell process.
+        .target(name: "BannerCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "NotificationBanner", dependencies: [
+            "BannerCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // The banners as a picture (the composed look's record).
+        .executableTarget(name: "oto-bannershot", dependencies: [
+            "BannerCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "BannerCoreTests", dependencies: [
+            "BannerCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The Finder: its model, windows and views (S5.6).
         .target(name: "FinderCore", dependencies: [

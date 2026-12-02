@@ -30,7 +30,7 @@ struct Rig {
     func settle(_ apps: FakeApp...) {
         for _ in 0..<6 {
             bridge.turn(waitingAtMost: 0)
-            for case let g as FakeGtk in apps { g.serve() }
+            for case let g as ServesCalls in apps { g.serve() }
         }
     }
 

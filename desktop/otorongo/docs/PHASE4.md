@@ -1791,3 +1791,43 @@ of the imports were (the owner's earlier ruling), to be confirmed.
 ## 13. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1.
+
+### S7: portals, notifications and Qt menus (built 2026-12-02)
+
+The rest of what `dbus-bridge` answers for foreign applications. Each part has
+its own notes (built, verified, found, not built, decisions for the owner
+marked Proposed): [portals](phase4-s7-portals.md),
+[Qt menus](phase4-s7-qt.md), [notifications](phase4-s7-notifications.md).
+
+- **The seam, `BusService`** (`DBusBridgeCore/BusService.swift`): the bridge
+  owns well-known names for the desktop. An application sees them owned by
+  the bridge (`:1.0`, also the sender of every reply and signal), can't
+  take them (RequestName says "exists"), and is never routed to another
+  application (ADR-0005). A service answers now or later and never blocks. A
+  service also claims its object `paths`: GDBus proxies (libnotify, GTK's
+  portal calls) address the owner's unique name, not the well-known one,
+  which the live `notify-send` run found.
+- **Portals:** `org.freedesktop.portal.Desktop` (Settings 2: colour scheme,
+  accent, fonts from a table checked against `Theme.plist`; OpenURI 4 into
+  Launch Services, with the Request/Response protocol) and
+  `org.freedesktop.FileManager1` (reveal in the Finder). Not built: FileChooser and
+  Screenshot (no open panel or capture UI yet, and an absent interface makes
+  the application use its own dialogs), `OpenFile`/`OpenDirectory` (a
+  descriptor is never forwarded).
+- **Notifications:** `org.freedesktop.Notifications`, the `NotificationWire`
+  to a banner process in the shell (`BannerCore`, `NotificationBanner`), a
+  layer-shell stack at the top right, composed from existing parts
+  ([notification-banner-composed.md](../refcheck/notification-banner-composed.md):
+  Jaguar had no banners, so there is no reference). Orphaned notifications
+  (sender gone) live out their clock.
+- **Qt menus:** our own `Protocols/org-kde-appmenu.xml` (written from the
+  interface's facts, as `gtk_shell1` was), `com.canonical.AppMenu.Registrar`
+  as a `BusService`, and a `com.canonical.dbusmenu` reader serving MenuWire
+  like the GTK one. Real: stock `kcalc` through plasma-integration, File
+  ▸ Edit ▸ Undo clicked from the bar. Not built: Qt without KDE's
+  integration (a registration names no surface; the notes propose a
+  per-window announcement), Qt 5 (none installed), `GetGroupProperties`, icons.
+
+**Verified:** Linux, every package's tests and the session smoke with
+`gtk menus`, `qt menus`, `portals` and `notifications` all `ok`.
+

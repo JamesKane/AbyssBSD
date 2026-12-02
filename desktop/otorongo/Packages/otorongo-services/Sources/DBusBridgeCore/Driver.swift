@@ -60,7 +60,8 @@ enum Driver {
     /// sends). `bridge` is the bridge's own unique name, which an
     /// application may ask about because the bridge calls it.
     static func answer(_ call: Message, peer: inout DriverPeer, bridge: [UInt8], guid: [UInt8],
-                       bridgeUID: UInt32, bridgePID: Int32) -> [Message] {
+                       bridgeUID: UInt32, bridgePID: Int32,
+                       services: [[UInt8]] = []) -> [Message] {
         guard call.type == .methodCall else { return [] }
         let quiet = call.flags.contains(.noReplyExpected)
         var signals: [Message] = []
@@ -88,6 +89,7 @@ enum Driver {
                   name != Driver.name else {
                 return fail(Error.invalidArgs, "not a name that can be owned")
             }
+            if services.contains(name) { return ok([.uint32(3)]) }      // exists: the desktop's
             if peer.names.contains(name) { return ok([.uint32(4)]) }   // already the owner
             guard peer.names.count < maxNames else {
                 return fail(Error.limitsExceeded, "a connection may own \(maxNames) names here")
@@ -105,18 +107,18 @@ enum Driver {
             return ok([.uint32(1)])
         case (Self.interface, "GetNameOwner"):
             guard let name = text(0) else { return fail(Error.invalidArgs, "no name") }
-            guard let owner = owner(of: name, peer, bridge) else {
+            guard let owner = owner(of: name, peer, bridge, services) else {
                 return fail(Error.nameHasNoOwner, "\(String(decoding: name, as: UTF8.self)) has no owner here")
             }
             return ok([.string(owner)])
         case (Self.interface, "NameHasOwner"):
             guard let name = text(0) else { return fail(Error.invalidArgs, "no name") }
-            return ok([.boolean(owner(of: name, peer, bridge) != nil)])
+            return ok([.boolean(owner(of: name, peer, bridge, services) != nil)])
         case (Self.interface, "ListNames"):
-            let names = [Driver.name, bridge, peer.unique] + peer.names
+            let names = [Driver.name, bridge, peer.unique] + services + peer.names
             return ok([.array(.string, names.map { .string($0) })])
         case (Self.interface, "ListActivatableNames"):
-            return ok([.array(.string, [.string(Driver.name)])])
+            return ok([.array(.string, ([Driver.name] + services).map { .string($0) })])
         case (Self.interface, "StartServiceByName"):
             return fail(Error.serviceUnknown, "the bridge starts nothing by name")
         case (Self.interface, "UpdateActivationEnvironment"):
@@ -141,10 +143,10 @@ enum Driver {
         case (Self.interface, "GetConnectionUnixUser"), (Self.interface, "GetConnectionUnixProcessID"),
              (Self.interface, "GetConnectionCredentials"):
             // About itself, or about the bridge, which calls it.
-            guard let name = text(0), owner(of: name, peer, bridge) != nil, name != Driver.name else {
+            guard let name = text(0), owner(of: name, peer, bridge, services) != nil, name != Driver.name else {
                 return fail(Error.nameHasNoOwner, "no connection you may ask about")
             }
-            let (uid, pid) = name == bridge ? (bridgeUID, Optional(bridgePID)) : (peer.uid, peer.pid)
+            let (uid, pid) = owner(of: name, peer, bridge, services) == bridge ? (bridgeUID, Optional(bridgePID)) : (peer.uid, peer.pid)
             switch member {
             case "GetConnectionUnixUser": return ok([.uint32(uid)])
             case "GetConnectionUnixProcessID":
@@ -177,9 +179,9 @@ enum Driver {
 
     /// Who owns `name`, as this connection may know: itself, the bridge, or
     /// the driver. Every other connection is invisible.
-    static func owner(of name: [UInt8], _ peer: DriverPeer, _ bridge: [UInt8]) -> [UInt8]? {
+    static func owner(of name: [UInt8], _ peer: DriverPeer, _ bridge: [UInt8], _ services: [[UInt8]] = []) -> [UInt8]? {
         if name == Driver.name { return Driver.name }
-        if name == bridge { return bridge }
+        if name == bridge || services.contains(name) { return bridge }
         return peer.owns(name) ? peer.unique : nil
     }
 

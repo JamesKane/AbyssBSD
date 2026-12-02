@@ -118,6 +118,24 @@ import Glibc
     /// A connection has ended. Its calls have been told `.closed` already.
     public var onClosed: (ConnectionID) -> Void = { _ in }
 
+    private var services: [BusService] = []
+    private var serviceNames: [[UInt8]: BusService] = [:]
+
+    /// Answer for `service`'s names from now on. A name already taken by
+    /// another service is not taken again; false then.
+    @discardableResult
+    public func register(_ service: BusService) -> Bool {
+        guard service.names.allSatisfy({ serviceNames[$0] == nil && DBusText.isValidBusName($0) && $0.first != UInt8(ascii: ":") }) else {
+            return false
+        }
+        services.append(service)
+        for n in service.names { serviceNames[n] = service }
+        return true
+    }
+
+    /// The names the bridge answers for, in order of registration.
+    public var serviceNameList: [[UInt8]] { services.flatMap(\.names) }
+
     /// Listen at `path` (mode 0600, the socket a session names in
     /// `DBUS_SESSION_BUS_ADDRESS`); nil listens nowhere, for connections
     /// handed in with `adopt`.
@@ -198,6 +216,7 @@ import Glibc
         let calls = c.calls
         c.calls = [:]
         for serial in calls.keys.sorted() { calls[serial]?.done(.closed) }
+        for service in services { service.closed(id) }
         onClosed(id)
     }
 
@@ -357,11 +376,13 @@ import Glibc
             if m.destination == Driver.name {
                 let wasGreeted = c.driver.greeted
                 let answers = Driver.answer(m, peer: &c.driver, bridge: Self.bridgeName, guid: guid,
-                                            bridgeUID: uid, bridgePID: pid)
+                                            bridgeUID: uid, bridgePID: pid, services: serviceNameList)
                 for a in answers { send(a, on: c) }
                 if !wasGreeted && c.driver.greeted { onGreeted(c.id) }
             } else if toSelf {
                 queueEncoded(c, m)
+            } else if let service = m.destination.flatMap({ serviceNames[$0] }) ?? servicing(m) {
+                dispatch(m, to: service, from: c)
             } else if !quiet {
                 let (name, text) = m.destination == Self.bridgeName
                     ? (Driver.Error.unknownObject, "the bridge exports no objects")
@@ -392,6 +413,37 @@ import Glibc
             }
         default:
             break   // a type of a later version: read, and ignored
+        }
+    }
+
+    /// The service with the object a call to the bridge's own unique name is
+    /// for (`BusService.paths`), if any.
+    private func servicing(_ m: Message) -> BusService? {
+        guard m.destination == Self.bridgeName, let path = m.path else { return nil }
+        return services.first { service in
+            service.paths.contains { path == $0 || path.starts(with: $0 + [UInt8(ascii: "/")]) }
+        }
+    }
+
+    /// A call for a service: answered through `respond`, which is spent
+    /// after one use and ignored if the connection is gone by then.
+    private func dispatch(_ call: Message, to service: BusService, from c: Connection) {
+        let id = c.id
+        let quiet = call.flags.contains(.noReplyExpected)
+        var spent = false
+        service.handle(call, from: id) { [weak self] reply in
+            guard !spent else { return }
+            spent = true
+            guard !quiet, let self, let c = self.connections[id] else { return }
+            var m: Message
+            switch reply {
+            case .reply(let body):
+                m = Message(type: .methodReturn, serial: 1, replySerial: call.serial, body: body)
+            case .error(let name, let text):
+                m = Message(type: .error, serial: 1, errorName: name, replySerial: call.serial,
+                            body: [.string(Array(text.utf8))])
+            }
+            self.send(m, on: c, from: Self.bridgeName)
         }
     }
 

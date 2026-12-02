@@ -17,6 +17,27 @@ import Testing
         #expect(ForeignMenuWire.properties(back) == full)
     }
 
+    @Test func aDbusmenuSetSurvivesTheWireAndAGtkOneSaysNoKind() throws {
+        let q = ForeignMenuWire.Properties(window: 8, pid: 99, appID: "kcalc", uniqueName: ":1.9",
+                                           menuBarPath: "/MenuBar/1", kind: .dbusmenu)
+        let m = try #require(ForeignMenuWire.message(set: q))
+        let back = try Msg.unpack(m.pack())
+        #expect(ForeignMenuWire.properties(back) == q)
+        #expect(ForeignMenuWire.properties(back)?.kind == .dbusmenu)
+        // A GTK `set` is what it was: no kind on the wire, and none read as GTK.
+        let g = try #require(ForeignMenuWire.message(set: full))
+        #expect(g.bytes("kind") == nil)
+        #expect(ForeignMenuWire.properties(try Msg.unpack(g.pack()))?.kind == .gtk)
+    }
+
+    @Test func anUnknownOrBadKindIsRefused() throws {
+        for bad: [UInt8] in [Array("qt".utf8), [], [0xFF], Array("dbusmenu\0".utf8), Array("GTK".utf8)] {
+            var m = try #require(ForeignMenuWire.message(set: full))
+            m.set("kind", bytes: bad)
+            #expect(ForeignMenuWire.properties(m) == nil, "\(bad)")
+        }
+    }
+
     @Test func aClearNamesTheWindow() throws {
         let back = try Msg.unpack(ForeignMenuWire.message(clear: 9).pack())
         #expect(ForeignMenuWire.cleared(back) == 9)

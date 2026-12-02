@@ -68,7 +68,23 @@ let host = MenuServiceHost(registration: registration)
 host.say = say
 let bridge = DBusBridge(server: server, publisher: host)
 bridge.say = say
+// org.freedesktop.Notifications, shown by the banner (PHASE4 S7.N).
+if let hub = NotificationHub(server: server) {
+    hub.say = say
+    bridge.notifications = hub
+} else {
+    say("can't serve org.freedesktop.Notifications")
+}
+// Owned from the start: Qt decides at its own start whether a global menu
+// exists (PHASE4 S7.Q).
+let registrar = AppMenuRegistrar(uniqueName: { [server] in server.uniqueName(of: $0) })
+registrar.say = say
+server.register(registrar)
 host.onControl = { bridge.adoptControl($0) }
+// The portals and FileManager1 (PHASE4 S7): answered here, done through lsd
+// and the Finder without ever waiting for either.
+let portalBackend = LaunchServicesBackend()
+if !Portals.install(on: server, backend: portalBackend, say: say) { say("can't answer for the portals") }
 // Stopped by a signal, it lets every application go (`End`) and removes its
 // socket.
 let stop: Int32
@@ -77,10 +93,12 @@ say("ready: unix:path=\(listenPath)")
 
 var stopping = false
 while !host.gone && !stopping {
-    let ready = bridge.turn(extra: [pollfd(fd: stop, events: Int16(POLLIN), revents: 0)] + host.watched)
+    let ready = bridge.turn(extra: [pollfd(fd: stop, events: Int16(POLLIN), revents: 0)] + host.watched
+                                + portalBackend.watched, wakeAt: portalBackend.nextDeadline)
     for p in ready {
-        if p.fd == stop { stopping = true } else { host.ready(p.fd) }
+        if p.fd == stop { stopping = true } else if !portalBackend.ready(p.fd) { host.ready(p.fd) }
     }
+    portalBackend.expire()
 }
 // What is queued for the applications (the `End`s) goes now, while their
 // sockets have room; nothing waits for one that has none.

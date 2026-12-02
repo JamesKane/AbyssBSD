@@ -36,7 +36,7 @@ public protocol MenuPublisher: AnyObject {
 public final class DBusBridge {
     public let server: DBusServer
     private let publisher: MenuPublisher
-    private var windows: [UInt64: WindowMenus] = [:]
+    private var windows: [UInt64: ForeignWindowMenus] = [:]
     private var waiting: [UInt64: (properties: ForeignMenuWire.Properties, deadline: Double)] = [:]
     private var controls: [Int32] = []
 
@@ -50,6 +50,8 @@ public final class DBusBridge {
     static let maxMessagesPerTurn = 64
 
     public var say: (String) -> Void = { _ in }
+    /// The notification service and the banner's connection (S7.N), if served.
+    public var notifications: NotificationHub?
 
     public init(server: DBusServer, publisher: MenuPublisher) {
         self.server = server
@@ -101,6 +103,13 @@ public final class DBusBridge {
                 return
             }
             m.closeFDs()
+            // The banner says hello on the same service the WindowServer's
+            // connections arrive at; its connection is the hub's from then on.
+            if NotificationWire.isHello(m) {
+                controls.removeAll { $0 == fd }
+                notifications?.adopt(fd) ?? { close(fd) }()
+                return
+            }
             handle(m)
         }
     }
@@ -124,7 +133,11 @@ public final class DBusBridge {
               windows.values.filter({ $0.connection == id }).count < Self.maxWindowsPerConnection else {
             return say("too many windows; window \(p.window)'s menus are not served")
         }
-        let w = WindowMenus(properties: p, connection: id, server: server)
+        let w: ForeignWindowMenus
+        switch p.kind {
+        case .gtk: w = WindowMenus(properties: p, connection: id, server: server)
+        case .dbusmenu: w = DbusMenuWindow(properties: p, connection: id, server: server)
+        }
         guard publisher.publish(p.address, w) else { return say("can't serve \(p.address)") }
         windows[p.window] = w
         let name = p.address
@@ -169,20 +182,27 @@ public final class DBusBridge {
     // MARK: - The loop
 
     public var watched: [pollfd] {
-        server.watched + controls.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+        server.watched + controls.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) } + (notifications?.watched ?? [])
     }
 
     public var nextDeadline: Double? {
-        ([server.nextDeadline].compactMap { $0 } + waiting.values.map(\.deadline)).min()
+        ([server.nextDeadline, notifications?.nextDeadline].compactMap { $0 } + waiting.values.map(\.deadline)).min()
     }
 
     public func ready(_ fd: Int32, _ revents: Int16) {
-        if controls.contains(fd) { readControl(fd) } else { server.ready(fd, revents) }
+        if controls.contains(fd) {
+            readControl(fd)
+        } else if notifications?.owns(fd) == true {
+            notifications?.ready(fd)
+        } else {
+            server.ready(fd, revents)
+        }
     }
 
     /// Time has passed: calls and waits that are over are ended.
     public func expire() {
         server.expire()
+        notifications?.expire()
         let t = server.now()
         for (window, entry) in waiting where entry.deadline <= t {
             waiting[window] = nil
@@ -195,10 +215,10 @@ public final class DBusBridge {
     /// is something to do) and serve what there is. Returns the `extra`
     /// descriptors that are ready, for the caller to serve.
     @discardableResult
-    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1) -> [pollfd] {
+    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1, wakeAt: Double? = nil) -> [pollfd] {
         var fds = extra + watched
         var wait = ms
-        if let deadline = nextDeadline {
+        if let deadline = [nextDeadline, wakeAt].compactMap({ $0 }).min() {
             let until = Int32(max(0, min((deadline - server.now()) * 1000 + 1, 60_000)))
             wait = wait < 0 ? until : min(wait, until)
         }
@@ -216,6 +236,7 @@ public final class DBusBridge {
     /// The bridge is stopping: let every application go.
     public func shutdown() {
         for window in windows.keys.sorted() { remove(window, end: true) }
+        notifications?.shutdown()
         server.shutdown()
     }
 }
