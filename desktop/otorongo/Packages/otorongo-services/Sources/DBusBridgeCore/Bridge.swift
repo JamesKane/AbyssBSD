@@ -50,6 +50,8 @@ public final class DBusBridge {
     static let maxMessagesPerTurn = 64
 
     public var say: (String) -> Void = { _ in }
+    /// The notification service and the banner's connection (S7.N), if served.
+    public var notifications: NotificationHub?
 
     public init(server: DBusServer, publisher: MenuPublisher) {
         self.server = server
@@ -101,6 +103,13 @@ public final class DBusBridge {
                 return
             }
             m.closeFDs()
+            // The banner says hello on the same service the WindowServer's
+            // connections arrive at; its connection is the hub's from then on.
+            if NotificationWire.isHello(m) {
+                controls.removeAll { $0 == fd }
+                notifications?.adopt(fd) ?? { close(fd) }()
+                return
+            }
             handle(m)
         }
     }
@@ -173,20 +182,27 @@ public final class DBusBridge {
     // MARK: - The loop
 
     public var watched: [pollfd] {
-        server.watched + controls.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+        server.watched + controls.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) } + (notifications?.watched ?? [])
     }
 
     public var nextDeadline: Double? {
-        ([server.nextDeadline].compactMap { $0 } + waiting.values.map(\.deadline)).min()
+        ([server.nextDeadline, notifications?.nextDeadline].compactMap { $0 } + waiting.values.map(\.deadline)).min()
     }
 
     public func ready(_ fd: Int32, _ revents: Int16) {
-        if controls.contains(fd) { readControl(fd) } else { server.ready(fd, revents) }
+        if controls.contains(fd) {
+            readControl(fd)
+        } else if notifications?.owns(fd) == true {
+            notifications?.ready(fd)
+        } else {
+            server.ready(fd, revents)
+        }
     }
 
     /// Time has passed: calls and waits that are over are ended.
     public func expire() {
         server.expire()
+        notifications?.expire()
         let t = server.now()
         for (window, entry) in waiting where entry.deadline <= t {
             waiting[window] = nil
@@ -220,6 +236,7 @@ public final class DBusBridge {
     /// The bridge is stopping: let every application go.
     public func shutdown() {
         for window in windows.keys.sorted() { remove(window, end: true) }
+        notifications?.shutdown()
         server.shutdown()
     }
 }

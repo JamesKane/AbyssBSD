@@ -68,6 +68,13 @@ let host = MenuServiceHost(registration: registration)
 host.say = say
 let bridge = DBusBridge(server: server, publisher: host)
 bridge.say = say
+// org.freedesktop.Notifications, shown by the banner (PHASE4 S7.N).
+if let hub = NotificationHub(server: server) {
+    hub.say = say
+    bridge.notifications = hub
+} else {
+    say("can't serve org.freedesktop.Notifications")
+}
 // Owned from the start: Qt decides at its own start whether a global menu
 // exists (PHASE4 S7.Q).
 let registrar = AppMenuRegistrar(uniqueName: { [server] in server.uniqueName(of: $0) })
