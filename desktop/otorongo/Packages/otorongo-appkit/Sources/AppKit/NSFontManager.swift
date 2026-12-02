@@ -145,10 +145,11 @@ open class NSFontManager: NSObject {
         case .biggerBy(let d): return convert(font, toSize: max(1, font.pointSize + d))
         case .weight(let up): return convertWeight(up, of: font)
         case .family(let f): return convert(font, toFamily: f)
+        case .face(let b, let i): return font.varying(bold: b, italic: i)
         }
     }
 
-    private enum Request { case none, addTrait(NSFontTraitMask), removeTrait(NSFontTraitMask), size(CGFloat), biggerBy(CGFloat), weight(Bool), family(String) }
+    private enum Request { case none, addTrait(NSFontTraitMask), removeTrait(NSFontTraitMask), size(CGFloat), biggerBy(CGFloat), weight(Bool), family(String), face(bold: Bool, italic: Bool) }
     private var pending = Request.none
 
     // MARK: Menu actions: each says how to convert, then asks the first responder
@@ -182,7 +183,16 @@ open class NSFontManager: NSObject {
         }
     }
     open func setSize(_ size: CGFloat) { request(.size(size)) }
+
+    /// Format ▸ Font ▸ Show Fonts.
+    @IBAction open func orderFrontFontPanel(_ sender: Any?) {
+        let panel = NSFontPanel.shared
+        if let f = selectedFont { panel.setPanelFont(f, isMultiple: isMultiple) }
+        panel.orderFront(sender)
+    }
     open func setFamily(_ family: String) { request(.family(family)) }
+    /// Ask for the face (Regular, Bold, Italic or Bold Italic) of the font's own family.
+    open func setFace(bold: Bool, italic: Bool) { request(.face(bold: bold, italic: italic)) }
 }
 
 extension NSFontTraitMask {

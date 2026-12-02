@@ -109,6 +109,10 @@ bool tc_application_bind(struct tc_client *c);
 void tc_application_hide(struct tc_client *c);
 void tc_application_unhide(struct tc_client *c, bool activate);
 int tc_application_hidden(struct tc_client *c);
+/* otorongo_window_v1: hang `sheet` from `parent` at an edge (1 top, 2 left, 3 right). */
+bool tc_window_attach(struct tc_window *sheet, struct tc_window *parent, uint32_t edge, int32_t offset);
+void tc_window_set_attachment_offset(struct tc_window *sheet, int32_t offset);
+void tc_window_detach(struct tc_window *sheet);
 void tc_application_hide_others(struct tc_client *c);
 void tc_application_unhide_all(struct tc_client *c);
 /* The last `active` event, 0 before any. */

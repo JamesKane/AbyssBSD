@@ -9,6 +9,15 @@ layout manager, `NSTextView`, `NSFontManager`, the field editor on it, text-inpu
 v3): see PHASE5 §10 for what it does, what was left out and what was run. It is
 in the working tree, uncommitted and unpushed.
 
+**Update 2026-12-02 (later):** T2 is committed (`6170141`). **T3, documents,
+panels and sheets, is built and uncommitted** ([PHASE5 §10](PHASE5.md), T3):
+sheets and drawers, `otorongo-window-v1` (XML, server, client), the Open and
+Save panels (the Open one checked against `openfile`, with masks), the
+`NSDocument` family, the colour and font panels, and the portal FileChooser
+with its `oto-filechooser` program. **Not verified:** sheets, drawers, the colour
+and font panels have no reference; `oto-filechooser` must be on `PATH` or named by
+`OTO_FILECHOOSER`.
+
 ## 1. State in one paragraph
 
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and

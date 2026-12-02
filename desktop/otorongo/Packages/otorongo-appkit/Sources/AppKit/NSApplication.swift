@@ -724,6 +724,10 @@ open class NSApplication: NSResponder {
             let target = event.window ?? keyWindow
             if target !== modal, !((target as? NSPanel)?.worksWhenModal ?? false) { return }
         }
+        // A window with a sheet hanging from it hears nothing (the sheet has the keys).
+        if _isInput(event.type), !_isRelease(event.type), let target = event.window ?? keyWindow, target.attachedSheet != nil {
+            return
+        }
         switch event.type {
         case .keyDown:
             if let t = MenuTracking.current {

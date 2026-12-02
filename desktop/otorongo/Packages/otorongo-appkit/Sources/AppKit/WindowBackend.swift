@@ -110,9 +110,18 @@ public protocol WindowBackend: AnyObject {
     /// Tell the input method what this window's focused text field is
     /// editing, or (nil) that it is editing nothing.
     func setTextInput(_ request: _TextInputRequest?)
+    /// This window is a sheet of `parent`'s: the system keeps it hanging from
+    /// the parent's title bar, centred, in front of it and moving with it
+    /// (`otorongo_window_v1`). False where the system can't, and AppKit
+    /// places it by hints then.
+    func attachAsSheet(to parent: any WindowBackend) -> Bool
+    /// The window is a sheet no more.
+    func detachSheet()
 }
 
 extension WindowBackend {
+    public func attachAsSheet(to parent: any WindowBackend) -> Bool { false }
+    public func detachSheet() {}
     public func activate() {}
     /// A backend with nowhere to say it ignores it.
     public func setMenuAddress(_ address: String) {}
@@ -205,6 +214,15 @@ public final class OffscreenWindowBackend: WindowBackend {
     public private(set) var resizes = 0
     public private(set) var placementHint: NSPoint?
     public private(set) var menuAddress: String?
+    /// The window this one hangs from, when it is a sheet and the "system" keeps it so (tests).
+    public private(set) var sheetParentBackend: (any WindowBackend)?
+    public var keepsSheets = false
+    public func attachAsSheet(to parent: any WindowBackend) -> Bool {
+        guard keepsSheets else { return false }
+        sheetParentBackend = parent
+        return true
+    }
+    public func detachSheet() { sheetParentBackend = nil }
     /// What the window's focused text field told the input method, in order (tests).
     public private(set) var textInputRequests: [_TextInputRequest?] = []
     public var lastTextInput: _TextInputRequest? { textInputRequests.last ?? nil }

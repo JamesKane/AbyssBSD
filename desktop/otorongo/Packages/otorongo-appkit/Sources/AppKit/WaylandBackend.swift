@@ -283,6 +283,23 @@ public final class WaylandWindowBackend: WindowBackend {
     private var lastClick: (time: UInt32, count: Int, at: CGPoint) = (0, 0, .zero)
     private lazy var relay = Relay(self)
 
+    /// The window this one is a sheet of (`otorongo-window-v1`), held until both toplevels exist.
+    private weak var sheetParent: WaylandWindowBackend?
+    public func attachAsSheet(to parent: any WindowBackend) -> Bool {
+        guard provider.display.offersWindowAttachments, let p = parent as? WaylandWindowBackend else { return false }
+        sheetParent = p
+        attachToParent()
+        return true
+    }
+    public func detachSheet() {
+        sheetParent = nil
+        surface?.detach()
+    }
+    private func attachToParent() {
+        guard let s = surface, let p = sheetParent?.surface, let w = nsWindow, let parent = w.sheetParent else { return }
+        s.attach(to: p, edge: w._attachEdge, offset: Int32((parent._sheetOffset + w._attachLeading).rounded()))
+    }
+
     public func setTextInput(_ request: _TextInputRequest?) {
         guard let t = provider.display.textInput else { return }
         guard let r = request else { if t.isEnabled { t.disable() }; return }
@@ -359,6 +376,7 @@ public final class WaylandWindowBackend: WindowBackend {
                                        width: Int32(max(1, size.width.rounded())),
                                        height: Int32(max(1, size.height.rounded())), delegate: relay)
         if !menuAddress.isEmpty { surface?.setMenuAddress(menuAddress) }
+        attachToParent()
         applySizeLimits(size)
     }
 

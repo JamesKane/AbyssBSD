@@ -242,6 +242,19 @@ open class NSWindow: NSResponder {
     @_spi(Otorongo) public var _onPointerEnter: ((NSPoint) -> Void)?
 
     private var _contentView: NSView?
+    /// The sheet hanging from this window, if one is (NSSheet.swift).
+    public internal(set) weak var attachedSheet: NSWindow?
+    /// The window this one hangs from while it is a sheet.
+    public internal(set) weak var sheetParent: NSWindow?
+    var _sheetCompletion: ((NSApplication.ModalResponse) -> Void)?
+    /// Where it hangs on the parent: 1 the top (a sheet), 2 and 3 the sides (a drawer).
+    var _attachEdge: UInt32 = 1
+    /// The drawers hanging from this window (NSDrawer.swift).
+    var _drawers: [NSDrawer] = []
+    /// A sheet has no title bar, whatever its style says.
+    var _hasTitleBar: Bool { styleMask.contains(.titled) && sheetParent == nil }
+    public var isSheet: Bool { sheetParent != nil }
+    var _waitingSheets: [(NSWindow, ((NSApplication.ModalResponse) -> Void)?)] = []
     /// The band under the title bar, a second view tree beside the
     /// content's; there while the toolbar shows.
     private(set) var _toolbarView: _ToolbarView?
@@ -292,14 +305,14 @@ open class NSWindow: NSResponder {
     public class func frameRect(forContentRect cRect: NSRect, styleMask style: StyleMask) -> NSRect {
         guard style.contains(.titled) else { return cRect }
         var r = cRect
-        r.size.height += FrameMetrics.titleBarHeight
+        r.size.height += style.contains(.utilityWindow) ? FrameMetrics.utilityTitleBarHeight : FrameMetrics.titleBarHeight
         return r
     }
 
     public class func contentRect(forFrameRect fRect: NSRect, styleMask style: StyleMask) -> NSRect {
         guard style.contains(.titled) else { return fRect }
         var r = fRect
-        r.size.height = max(0, r.size.height - FrameMetrics.titleBarHeight)
+        r.size.height = max(0, r.size.height - (style.contains(.utilityWindow) ? FrameMetrics.utilityTitleBarHeight : FrameMetrics.titleBarHeight))
         return r
     }
 
@@ -307,13 +320,13 @@ open class NSWindow: NSResponder {
     /// the frame and not in the content.
     /// The menu strip, where there is one, is counted as the toolbar is.
     open func frameRect(forContentRect contentRect: NSRect) -> NSRect {
-        var r = Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+        var r = Self.frameRect(forContentRect: contentRect, styleMask: _hasTitleBar ? styleMask : [])
         r.size.height += _toolbarHeight + _menuStripHeight
         return r
     }
 
     open func contentRect(forFrameRect frameRect: NSRect) -> NSRect {
-        var r = Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+        var r = Self.contentRect(forFrameRect: frameRect, styleMask: _hasTitleBar ? styleMask : [])
         r.size.height = max(0, r.size.height - _toolbarHeight - _menuStripHeight)
         return r
     }
@@ -328,7 +341,7 @@ open class NSWindow: NSResponder {
     /// window that can be main (not a panel, nor the shell's layer
     /// surface), and the application has menus.
     private var wantsMenuStrip: Bool {
-        guard styleMask.contains(.titled), !(self is NSPanel), canBecomeMain, _layerPlacement == nil,
+        guard _hasTitleBar, !(self is NSPanel), canBecomeMain, _layerPlacement == nil,
               !(_ownProvider ?? NSApplication.shared._backend)._showsMenuBar else { return false }
         return !_MenuStripView.menus(of: NSApplication.shared.mainMenu).isEmpty
     }
@@ -375,7 +388,7 @@ open class NSWindow: NSResponder {
     /// The strip under the title bar, and the toolbar under it.
     private func _placeBands(in size: NSSize) {
         if let strip = _menuStrip {
-            strip.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - strip.frame.height),
+            strip.frame = NSRect(x: 0, y: max(0, size.height - _titleBarHeight - strip.frame.height),
                                  width: size.width, height: strip.frame.height)
         }
         _placeToolbar(in: size)
@@ -411,7 +424,7 @@ open class NSWindow: NSResponder {
 
     var _toolbarHeight: CGFloat { _toolbarView?.frame.height ?? 0 }
 
-    private var toolbarButtonShows: Bool { toolbar != nil && showsToolbarButton && styleMask.contains(.titled) }
+    private var toolbarButtonShows: Bool { toolbar != nil && showsToolbarButton && _hasTitleBar }
 
     private var sizingToolbar = false
     private var toolbarChangedAgain = false
@@ -439,7 +452,7 @@ open class NSWindow: NSResponder {
 
     private func fitToolbar() {
         let content = contentLayoutRect.size, before = _toolbarHeight
-        let wanted = styleMask.contains(.titled) && toolbar?.isVisible == true ? toolbar : nil
+        let wanted = _hasTitleBar && toolbar?.isVisible == true ? toolbar : nil
         if let old = _toolbarView, old.toolbar !== wanted {
             // A view that leaves resigns, which ends what is being edited.
             old._clear()
@@ -480,7 +493,7 @@ open class NSWindow: NSResponder {
     private func _placeToolbar(in size: NSSize) {
         guard let view = _toolbarView else { return }
         let height = view.frame.height
-        view.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - _menuStripHeight - height),
+        view.frame = NSRect(x: 0, y: max(0, size.height - _titleBarHeight - _menuStripHeight - height),
                             width: size.width, height: height)
     }
 
@@ -533,6 +546,8 @@ open class NSWindow: NSResponder {
         let oldSize = frame.size
         frame = frameRect
         backend?.setPlacementHint(frameRect.origin)
+        if let sheet = attachedSheet { _positionSheet(sheet) }
+        for d in _drawers { d._reposition() }
         if oldSize != frameRect.size {
             _placeBands(in: frameRect.size)
             _contentView?.frame = contentLayoutRect
@@ -545,6 +560,8 @@ open class NSWindow: NSResponder {
     open func setFrameOrigin(_ point: NSPoint) {
         frame.origin = point
         backend?.setPlacementHint(point)
+        if let sheet = attachedSheet { _positionSheet(sheet) }
+        for d in _drawers { d._reposition() }
     }
 
     open func setContentSize(_ size: NSSize) {
@@ -607,7 +624,7 @@ open class NSWindow: NSResponder {
     }
 
     /// A window with a title bar or a grow box can be key (Cocoa's rule).
-    open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) }
+    open var canBecomeKey: Bool { styleMask.contains(.titled) || styleMask.contains(.resizable) || isSheet }
     open var canBecomeMain: Bool { canBecomeKey }
 
     open func makeKey() {
@@ -675,6 +692,9 @@ open class NSWindow: NSResponder {
     /// findable by its number, while something else holds it. Either works
     /// again when ordered front.
     open func close() {
+        // A sheet goes with the window it hangs from, and ends when closed.
+        if let sheet = attachedSheet { endSheet(sheet) }
+        if let parent = sheetParent { parent.endSheet(self) }
         post(Self.willCloseNotification) { $0.windowWillClose($1) }
         orderOut(nil)
         let wasOpen = !_isClosed
@@ -934,7 +954,7 @@ open class NSWindow: NSResponder {
             } else if let b = pressedLight {
                 pressedLight = nil
                 let over = region(at: event.locationInWindow) == light(b)
-                setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
+                setLights(overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
                 if over { perform(b) }
             } else {
                 mouseDownView?.mouseUp(with: event)
@@ -947,8 +967,8 @@ open class NSWindow: NSResponder {
         case .mouseMoved, .mouseEntered:
             // Entering carries a position too: a pointer that arrives straight
             // over the lights shows their symbols without moving first.
-            if pressedLight == nil, styleMask.contains(.titled) {
-                setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
+            if pressedLight == nil, _hasTitleBar {
+                setLights(overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
             }
             if event.type == .mouseEntered { _onPointerEnter?(event.locationInWindow) }
             if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
@@ -1011,10 +1031,11 @@ open class NSWindow: NSResponder {
     private func topLeft(_ p: NSPoint) -> CGPoint { CGPoint(x: p.x, y: frame.height - p.y) }
 
     private func region(at p: NSPoint) -> FrameMetrics.Region {
-        guard styleMask.contains(.titled) else {
+        guard _hasTitleBar else {
             return NSRect(origin: .zero, size: frame.size).contains(p) ? .content : .outside
         }
-        let r = FrameMetrics.region(at: topLeft(p), frameSize: frame.size)
+        let r = styleMask.contains(.utilityWindow) ? FrameMetrics.utilityRegion(at: topLeft(p), frameSize: frame.size)
+                                                    : FrameMetrics.region(at: topLeft(p), frameSize: frame.size)
         if r == .growBox, !styleMask.contains(.resizable) { return .content }
         return r
     }
@@ -1062,11 +1083,25 @@ open class NSWindow: NSResponder {
     }
 
     /// The frame's art for the current state.
+    /// A dialog whose title bar has no lights (the Open and Save panels').
+    var _hidesLights = false
+    /// A drawer's panel: drawn as `drawer.frame`, mirrored for one on the left.
+    var _drawerFrame = false
+    /// How far below the parent's bar an attached drawer starts.
+    var _attachLeading: CGFloat = 0
+    private func overLights(_ p: CGPoint) -> Bool {
+        styleMask.contains(.utilityWindow) ? FrameMetrics.utilityCloseBox.union(FrameMetrics.utilityZoomBox).contains(p) : FrameMetrics.overLights(p)
+    }
+    var _titleBarHeight: CGFloat { styleMask.contains(.utilityWindow) ? FrameMetrics.utilityTitleBarHeight : FrameMetrics.titleBarHeight }
+
     var _frameKey: FrameArt.Key {
-        FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
+        var k = FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
                      scale: backend?.scale ?? 1,
                      disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }),
                      toolbarButton: toolbarButtonShows, titleIcon: _titleIcon != nil && !_titleIconHidden)
+        k.noLights = _hidesLights
+        k.utility = styleMask.contains(.utilityWindow)
+        return k
     }
 
     // MARK: Drawing
@@ -1099,21 +1134,31 @@ open class NSWindow: NSResponder {
         let content = contentLayoutRect
         backend.present(size: size) { c in
             c.clear(CGRect(origin: .zero, size: size))
-            if styleMask.contains(.titled) {
-                try? Appearance.drawPart("window", in: CGRect(origin: .zero, size: size), context: c)
+            if _drawerFrame {
+                c.saveGState()
+                if _attachEdge == 2 { c.translateBy(x: size.width, y: 0); c.scaleBy(x: -1, y: 1) }
+                try? Appearance.drawPart("drawer.frame", in: CGRect(origin: .zero, size: size), context: c)
+                c.restoreGState()
+            } else if _hasTitleBar {
+                // A dialog's pinstripe runs one row above a document window's (openfile against
+                // aboutgui: white on rows 0 mod 4, not 1; refcheck/appkit-openpanel.md).
+                let lift: CGFloat = _hidesLights ? 1 : 0
+                try? Appearance.drawPart("window", in: CGRect(x: 0, y: 0, width: size.width, height: size.height + lift),
+                                         context: c)
             }
+            if isSheet, !_drawerFrame { _drawSheetBackground(size: size, in: c) }
             if let bg = _background {
                 c.setFillColor(bg.cgColor)
                 c.fill(content)
             }
-            if styleMask.contains(.titled) {
+            if _hasTitleBar {
                 c.saveGState()
                 c.translateBy(x: 0, y: content.height + _toolbarHeight + _menuStripHeight)
                 let key = _frameKey
                 try? FrameArt.drawTitleBar(key, width: size.width, in: c)
                 if let icon = _titleIcon, !_titleIconHidden, let r = FrameArt.titleIconRect(key, width: size.width) {
                     // The bar's rectangles run down; this context runs up.
-                    let box = NSRect(x: r.minX, y: FrameMetrics.titleBarHeight - r.maxY,
+                    let box = NSRect(x: r.minX, y: _titleBarHeight - r.maxY,
                                      width: r.width, height: r.height)
                     NSGraphicsContext.saveGraphicsState()
                     NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
@@ -1125,7 +1170,7 @@ open class NSWindow: NSResponder {
             _menuStrip?._draw(in: c)
             _toolbarView?._draw(in: c)
             _contentView?._draw(in: c)
-            if styleMask.contains(.titled), styleMask.contains(.resizable) {
+            if _hasTitleBar, styleMask.contains(.resizable) {
                 let g = FrameMetrics.gripSize
                 try? Appearance.drawPart("window.grip",
                                          in: CGRect(x: size.width - g.width, y: 0, width: g.width, height: g.height),

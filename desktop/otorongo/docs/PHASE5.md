@@ -400,3 +400,101 @@ screen in T2 needs it.
 - **Tests:** `ContainersControlsTests` (14, AppKit), the Finder's column
   test; AppKit 532, shell 204, integration 53 green on Linux; library
   evolution and `tools/dev check` ok.
+
+### T3. Documents, panels, sheets (2026-12-02)
+
+Built in `otorongo-appkit`, `otorongo-windowserver`, `otorongo-services` and
+`otorongo-shell`; **not committed** when written.
+
+- **Sheets** (`NSSheet.swift`). `beginSheet(_:completionHandler:)`,
+  `endSheet(_:returnCode:)`, queued sheets (a second waits for the first), the
+  sheet's title bar's room dropped while it hangs and given back after, input
+  to the parent dropped but for releases, closing the parent ends its sheet
+  with Cancel, `NSAlert.beginSheetModal(for:)`. The sheet is drawn with the
+  pinstripe and rims at its sides and foot. **No slide animation** (Phase 6).
+- **`otorongo-window-v1`** (`Protocols/otorongo-window-v1.xml`, own, MIT as
+  the other own protocols; ADR-0004 optional). `attach(surface, parent, edge,
+  offset)` makes an `otorongo_attachment_v1`; edge top is a sheet, left and
+  right a drawer. The WindowServer (`Sheets.swift`, `window.c`) puts the
+  window centred (or at the side) `offset` points below the top of the
+  parent's geometry, raises it with the parent, moves it with it (also under a
+  drag), and a click on the parent gives the sheet the keyboard
+  (`Seat.focus`). An attachment ends with its object or either window; a window
+  of another application, or its own sheet's parent, is a protocol error.
+  Client: `Display` binds it, `Window.attach(to:edge:offset:)`,
+  `WaylandWindowBackend.attachAsSheet` (attached when both toplevels exist;
+  without the protocol AppKit places by hint, as before). Minimising a parent
+  minimises its sheets and restores them with it (an app's hiding already takes
+  all its windows). **Live:** `LiveAppTests.aSheetHangsUnderItsParentsTitleBar`
+  runs an `NSAlert` sheet from `RefCheckApp --scene sheet` under the real
+  WindowServer: it hangs centred under the title bar, in front. `Bench` not run (the
+  frame path did not change; `relayout` gained a lookup in a list as long as
+  the sheets).
+- **`NSSavePanel`, `NSOpenPanel`** (`NSSavePanel.swift`). Jaguar's Open
+  layout over `NSBrowser` (183-pt columns, 19-pt rows, blank channels, a 1-px
+  list frame, `Go to:` field, `Add to Favorites` that does nothing); the save
+  panel's name field and Where pop-up; file types grey out what they don't
+  take; a path typed in `Go to:` goes there or is chosen; run modally, or as a
+  sheet. Packages are files. **Not built:** accessory views, a file-type
+  pop-up, the hidden-files option, a delegate, alias resolution, the
+  Favorites list, creating folders (the button is not drawn).
+  **Reference check:** `appkit-openpanel@openfile` passes with the list's
+  rows, the pop-up, the horizontal scroller and its arrows masked
+  (`refcheck/appkit-openpanel.md`): icons and names differ in kind (theme
+  icons, Noto), and the scroller's thumb is sized by proportion, not as in the
+  reference. The window has no lights (`FrameArt.Key.noLights`), as the
+  reference. The save panel and the sheet form have **no reference**.
+- **`NSDocument`, `NSWindowController`, `NSDocumentController`**
+  (`NSDocument.swift`). Read and write by `Data` or by URL, the change count
+  fed by the document's own `UndoManager` (any undo counts as a change; it
+  does not know when it is back at the saved state), the dot in the close
+  light, Save and Save As through a sheet, revert, "Do you want to save the
+  changes…" on close and (`reviewUnsavedDocuments`) on quit, one window per
+  controller, open and new from code-registered types (no Info.plist
+  `CFBundleDocumentTypes`: a Mac developer's app registers its types in
+  `NSDocumentController.registerDocumentType`; **deviation**). **Left out:**
+  autosave, versions, printing, file wrappers. **The exit criterion holds in
+  tests:** an app opens through the Open panel as a sheet and saves through
+  the Save panel as a sheet (`DocumentTests`).
+- **`NSColorPanel`** (RGB sliders and fields, a hexadecimal field, the
+  swatch; `changeColor:` or the target, the notification, an active
+  `NSColorWell` takes it, and activating a well shows the panel) and
+  **`NSFontPanel`** (families, faces, sizes, a size field, a preview;
+  converts through `NSFontManager`, `orderFrontFontPanel:`). Both
+  **unverified**: Jaguar's colour panel (the wheel, the crayons) and its font
+  panel (`font-1`: collections, an action pop-up) are not copied, and no
+  reference check was run for either.
+- **`NSDrawer`**: opens at the left or right of its parent, follows it, the
+  delegate may refuse, leading offset; the sheet's mechanism at a side. No
+  slide animation, no reference (unverified).
+- **Portal FileChooser** (`PortalFileChooser.swift`, `PortalBackend`,
+  `oto-filechooser`). `OpenFile` and `SaveFile` (version 4) answer a request
+  object, then `Response` with `uris` (percent-encoded from the path's bytes);
+  cancel is 1, a failure 2. The backend runs `oto-filechooser` (an AppKit
+  program in `otorongo-shell`, `FileChooserCore`; found on `PATH` or at
+  `OTO_FILECHOOSER`) with the request on its command line and reads its
+  standard output (`ok` or `cancel`, NUL, then the paths, each ended by a NUL)
+  without blocking the bridge, for up to 30 minutes. **Left out:** SaveFiles
+  (answered NotSupported), choices, `current_filter` in the answer, MIME-type
+  filters (glob filters become file types; there is no filter pop-up), the
+  parent window (the panel is a window of its own). **Font panel:** rebuilt to `font-1` (a `.utilityWindow`: 17-row bar, 11-pt lights, `FrameMetrics.utility…`; pull-down Extras…); `refcheck/scenes/appkit-fontpanel@font-1.plist` and `@font-2` (sample pane open) pass with the list contents masked (`refcheck/appkit-fontpanel.md`). A dialog's body pinstripe is lifted a row (`appkit-openpanel.md`), which also made `appkit-button-disabled@openfile` pass against the real panel. Drawers have one (`mail-1`): the new `drawer.frame` part passes `drawer-1` and the live `NSDrawer` passes `appkit-drawer@mail-1` (interior, corners and the parent-side edge masked). The colour panel, sheets and the Save-panel form have no gallery reference: the owner ruled (2026-12-02) to build them by inference from verified components and capture references later from real hardware (`refcheck/appkit-sheets.md`). T3 is complete on that basis. **Run:** `tools/smoke/gtkchooser.sh` starts the headless session
+  (WindowServer, bootstrapd, dbus-bridge) and a stock GTK 3 application whose
+  `GtkFileChooserNative` goes through the portal (`GTK_USE_PORTAL=1`). The bridge
+  runs the real `oto-filechooser`; its Open panel is driven with the virtual
+  keyboard (the path typed into Go to:, Return), and GTK reports
+  `chose=/etc/passwd` (`gtk chooser: ok`), on Linux and in the FreeBSD jail (`tools/dev freebsd tools/smoke/gtkchooser.sh`; the virtual keyboard starts before the panel, and the file is one both systems have). `tools/smoke/session.sh` passes in the jail too (its portals check now expects FileChooser). With the program missing the run
+  fails (a control), so the panel is what answered; `OTO_SMOKE_STANDIN=1` uses a
+  script instead. **Installing it:** it must be on `loginwindow`'s `PATH`
+  or named by `OTO_FILECHOOSER`; the ports overlay (Phase 7) is where it goes.
+- **Tests:** `SheetTests`, `PanelTests`, `DrawerTests`, `DocumentTests`,
+  `ColorPanelTests`, `FontPanelTests` (AppKit); `SheetTests` with the C test
+  client (WindowServer); `FileChooserPortalTests`, `FileChooserPanelProgramTests`
+  (services); `ArgumentTests`, `PanelTests` (shell's `FileChooserCoreTests`).
+  Each runs in a fraction of a second.
+- **Run (2026-12-02):** Linux: `otorongo-appkit` 564, `otorongo-windowserver` 195,
+  `otorongo-shell` 211, `otorongo-services` 259 + the new ones, `otorongo-appearance` 40,
+  `otorongo-integration` 53, all green; the scene checks of every `appkit-*` and
+  `finder-columns` scene pass (including `appkit-openpanel@openfile`); library evolution
+  and `tools/dev check` ok. The jail ran `otorongo-appkit`, `otorongo-shell`,
+  `otorongo-services` and `otorongo-windowserver` green, each test well under a second
+  (the slowest, a drawer's, 0.8 s). The benches were not run.

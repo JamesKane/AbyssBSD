@@ -8,10 +8,12 @@
 //   OpenURI   a link, or a plain file, in what opens it; a folder in the
 //             Finder.
 //
-// FileChooser and Screenshot are not here and are not advertised: they need
-// an open panel and a capture UI that the desktop doesn't have, and an
-// application that finds no such interface draws its own dialog. Inhibit,
-// Notification and the rest are not here either.
+//   FileChooser  OpenFile and SaveFile, answered with Otorongo's own panels
+//             (PortalFileChooser.swift, PHASE5 T3).
+//
+// Screenshot is not here and is not advertised: it needs a capture UI that
+// the desktop doesn't have, and an application that finds no such interface
+// does without. Inhibit, Notification and the rest are not here either.
 //
 // A call that starts something answers with a Request object (the path the
 // spec names, `…/request/<sender>/<token>`), then says `Response(u, a{sv})`
@@ -37,13 +39,13 @@ public final class PortalService: BusService {
 
     public let names = [Array(PortalService.name.utf8)]
     public var paths: [[UInt8]] { [Array(Self.objectPath.utf8)] }
-    private let backend: PortalBackend
-    private let limits: PortalLimits
+    let backend: PortalBackend
+    let limits: PortalLimits
     private let machineID: [UInt8]
     private let send: (Message, ConnectionID) -> Void
     private var settings: PortalSettings
     private var listeners: Set<ConnectionID> = []
-    private var requests: [String: ConnectionID] = [:]
+    var requests: [String: ConnectionID] = [:]
     private var counter: UInt64 = 0
     private let fileKind: (String) -> PortalFileKind?
     public var say: (String) -> Void = { _ in }
@@ -77,6 +79,7 @@ public final class PortalService: BusService {
             switch c.interface {
             case Self.settingsInterface: return settingsCall(c, id, respond)
             case Self.openURIInterface: return openURICall(c, id, respond)
+            case Self.fileChooserInterface: return fileChooserCall(c, id, respond)
             default: return respond(.error(PortalError.unknownInterface, "no such interface"))
             }
         }
@@ -177,7 +180,7 @@ public final class PortalService: BusService {
     }
 
     /// The request's object path; or an error is sent and this is nil.
-    private func newRequest(for id: ConnectionID, _ options: [String: DBusValue],
+    func newRequest(for id: ConnectionID, _ options: [String: DBusValue],
                             _ respond: (ServiceReply) -> Void) -> String? {
         var token: String
         if let t = options["handle_token"] {
@@ -230,12 +233,12 @@ public final class PortalService: BusService {
 
     /// `Response` on the request, once; then the object goes. Nothing is
     /// said for one that was closed or whose connection has gone.
-    private func respondToRequest(_ path: String, _ id: ConnectionID, _ code: UInt32) {
+    func respondToRequest(_ path: String, _ id: ConnectionID, _ code: UInt32, results: [DBusValue] = []) {
         guard requests[path] == id else { return }
         requests[path] = nil
         send(Message(type: .signal, serial: 1, path: path, interface: Self.requestInterface, member: "Response",
                      destination: ":1.\(id)",
-                     body: [.uint32(code), .array(PortalSettings.entryType, [])]), id)
+                     body: [.uint32(code), .array(PortalSettings.entryType, results)]), id)
     }
 
     // MARK: - Introspection
@@ -244,6 +247,7 @@ public final class PortalService: BusService {
         switch interface {
         case settingsInterface: ["version": .uint32(settingsVersion)]
         case openURIInterface: ["version": .uint32(openURIVersion)]
+        case fileChooserInterface: ["version": .uint32(fileChooserVersion)]
         default: nil
         }
     }
@@ -279,6 +283,12 @@ public final class PortalService: BusService {
         <method name="OpenFile"><arg type="s" name="parent_window" direction="in"/><arg type="h" name="fd" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
         <method name="OpenDirectory"><arg type="s" name="parent_window" direction="in"/><arg type="h" name="fd" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
         <method name="SchemeSupported"><arg type="s" name="scheme" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="b" name="supported" direction="out"/></method>
+        <property name="version" type="u" access="read"><annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/></property>
+      </interface>
+      <interface name="org.freedesktop.portal.FileChooser">
+        <method name="OpenFile"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
+        <method name="SaveFile"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
+        <method name="SaveFiles"><arg type="s" name="parent_window" direction="in"/><arg type="s" name="title" direction="in"/><arg type="a{sv}" name="options" direction="in"/><arg type="o" name="handle" direction="out"/></method>
         <property name="version" type="u" access="read"><annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/></property>
       </interface>
     </node>

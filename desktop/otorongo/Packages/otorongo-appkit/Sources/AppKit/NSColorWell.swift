@@ -35,6 +35,7 @@ open class NSColorWell: NSControl {
     open func activate(_ exclusive: Bool) {
         if exclusive { for w in window?.contentView?._allSubviews.compactMap({ $0 as? NSColorWell }) ?? [] where w !== self { w.deactivate() } }
         isActive = true
+        _showPanel()
     }
 
     open func deactivate() { isActive = false }

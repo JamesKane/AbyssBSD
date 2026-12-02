@@ -14,8 +14,7 @@
 // being the responses, 1000 on), `window` (an NSPanel), `layout()` and
 // `runModal()`.
 //
-// **Not there**, and so recorded: `beginSheetModal` (this AppKit has no
-// sheets), `init(error:)`, `accessoryView`, the suppression button, the help
+// **Not there**, and so recorded: `init(error:)`, `accessoryView`, the suppression button, the help
 // button and `delegate`. The three styles look alike (the page says
 // informational and warning do; critical's difference is **unverified**).
 // With no icon set, the picture is the generic application's: this AppKit
@@ -74,9 +73,11 @@ public final class NSAlert: NSObject {
         // Only the alert whose loop it is has a loop to end.
         // The panel it runs in, which is kept though the alert is changed
         // meanwhile (the change shows the next time it is laid out).
-        guard let button = sender as? NSButton, let panel = running, NSApplication.shared.modalWindow === panel
-        else { return }
-        NSApplication.shared.stopModal(withCode: NSApplication.ModalResponse(rawValue: button.tag))
+        guard let button = sender as? NSButton, let panel = running else { return }
+        let response = NSApplication.ModalResponse(rawValue: button.tag)
+        if let parent = panel.sheetParent { return parent.endSheet(panel, returnCode: response) }
+        guard NSApplication.shared.modalWindow === panel else { return }
+        NSApplication.shared.stopModal(withCode: response)
     }
 
     /// The alert's panel, laid out.
@@ -138,6 +139,17 @@ public final class NSAlert: NSObject {
         running = panel
         defer { running = nil }
         return NSApplication.shared.runModal(for: panel)
+    }
+
+    /// Show the alert as a sheet hanging from `window`; `handler` hears the response of the
+    /// button pressed.
+    public func beginSheetModal(for window: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        let panel = self.window
+        running = panel
+        window.beginSheet(panel) { [weak self] response in
+            self?.running = nil
+            handler?(response)
+        }
     }
 
     /// The panel being run, if it is.

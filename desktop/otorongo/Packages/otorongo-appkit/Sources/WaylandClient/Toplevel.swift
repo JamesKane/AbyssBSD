@@ -11,6 +11,7 @@ public final class Window: Surface, KeyboardOwner {
     private(set) var xdgSurface: OpaquePointer!
     private(set) var xdgToplevel: OpaquePointer!
     private var decoration: OpaquePointer?
+    private var attachment: OpaquePointer?
     public weak var delegate: WindowDelegate?
 
     public private(set) var configure: ConfigureState
@@ -168,6 +169,7 @@ public final class Window: Surface, KeyboardOwner {
         tornDown = true
         display.unregister(self)
         teardownSurface()
+        detach()
         if let d = unsafe decoration { unsafe zxdg_toplevel_decoration_v1_destroy(d); unsafe decoration = nil }
         if let tl = unsafe xdgToplevel { unsafe xdg_toplevel_destroy(tl) }
         if let xs = unsafe xdgSurface { unsafe xdg_surface_destroy(xs) }
@@ -187,6 +189,27 @@ public final class Window: Surface, KeyboardOwner {
         unsafe address.withCString { unsafe otorongo_menu_manager_v1_set_address(m, surface, $0) }
         display.requestsQueued()
         return true
+    }
+
+    /// Hang this window from `parent` for as long as it is attached (`otorongo-window-v1`): `edge`
+    /// 1 a sheet under the parent's top, 2 and 3 a drawer at its left and right, `offset` points
+    /// below the top of the parent's window geometry. False when the compositor doesn't offer it.
+    @discardableResult
+    public func attach(to parent: Window, edge: UInt32, offset: Int32) -> Bool {
+        guard !tornDown, !parent.tornDown, let m = unsafe display.windowManager else { return false }
+        detach()
+        unsafe attachment = unsafe otorongo_window_v1_attach(m, surface, parent.surface, edge, offset)
+        display.requestsQueued()
+        return unsafe attachment != nil
+    }
+
+    /// Let go: the window is a window of its own again, where it is.
+    public func detach() {
+        if let a = unsafe attachment { unsafe otorongo_attachment_v1_destroy(a); unsafe attachment = nil }
+    }
+
+    public func setAttachmentOffset(_ offset: Int32) {
+        if let a = unsafe attachment { unsafe otorongo_attachment_v1_set_offset(a, offset); display.requestsQueued() }
     }
 
     public func setTitle(_ title: String) {

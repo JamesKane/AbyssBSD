@@ -25,11 +25,15 @@ public protocol NSBrowserDelegate: AnyObject {
     /// What a chosen leaf shows in a column of its own, to the right of the
     /// others (Jaguar's preview: a picture and the file's facts); nil for none.
     @MainActor func browser(_ browser: NSBrowser, previewViewForItem item: Any?) -> NSView?
+    /// Whether an item may be chosen: a disabled one is shown grey and can't be (an extension,
+    /// for the Open panel's files of other types).
+    @MainActor func browser(_ browser: NSBrowser, isEnabledItem item: Any?) -> Bool
 }
 
 @MainActor extension NSBrowserDelegate {
     public func browser(_ browser: NSBrowser, imageForItem item: Any?) -> NSImage? { nil }
     public func browser(_ browser: NSBrowser, previewViewForItem item: Any?) -> NSView? { nil }
+    public func browser(_ browser: NSBrowser, isEnabledItem item: Any?) -> Bool { true }
 }
 
 /// A column's scroll view: its scroller stops 16 px short of the foot, which
@@ -48,6 +52,7 @@ final class _BrowserColumnScroll: NSScrollView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let c = NSGraphicsContext.current?.cgContext else { return }
+        guard (superview as? NSBrowser)?.showsColumnChannels ?? true else { return }
         let channel = NSRect(x: bounds.width - NSBrowser.channel, y: 0, width: NSBrowser.channel, height: bounds.height)
         drawPart("scrolltrack.disabled", state: PartState(.disabled), in: channel, flipped: true, context: c)
         drawPart("browser.grip", in: channel, flipped: true, context: c)
@@ -71,7 +76,7 @@ final class _BrowserColumnView: NSView {
         c.fill(bounds)
         let col = browser.columns[index]
         let focused = index == browser.selectedColumn && (browser.window?.firstResponder === browser)
-        let h = NSBrowser.rowHeight
+        let h = browser.rowHeight
         let first = max(0, Int(dirtyRect.minY / h)), last = min(col.items.count - 1, Int(dirtyRect.maxY / h))
         guard first <= last else { return }
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -92,7 +97,9 @@ final class _BrowserColumnView: NSView {
             let text = browser.title(of: item)
             let maxW = bounds.width - x - 14
             let shown = Self.fit(text, to: maxW, font: font)
-            TextLine(shown, font: font).draw(at: CGPoint(x: x, y: r.minY + 13), flipped: true, color: NSColor.black.cgColor, in: c)
+            let enabled = browser.delegate?.browser(browser, isEnabledItem: item) ?? true
+            let ink = enabled ? NSColor.black : NSColor.disabledControlTextColor
+            TextLine(shown, font: font).draw(at: CGPoint(x: x, y: r.minY + 13), flipped: true, color: ink.cgColor, in: c)
             if !browser.isLeaf(item) {
                 var s: DrawState = []
                 if selected { s.insert(.selected); if index == browser.selectedColumn { s.insert(.focused) } }
@@ -111,9 +118,10 @@ final class _BrowserColumnView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
-        let row = Int(p.y / NSBrowser.rowHeight)
+        let row = Int(p.y / browser.rowHeight)
         _ = window?.makeFirstResponder(browser)
         guard row >= 0, row < browser.columns[index].items.count else { return }
+        guard browser.delegate?.browser(browser, isEnabledItem: browser.columns[index].items[row]) ?? true else { return }
         browser.selectRow(row, inColumn: index)
         browser.sendAction(browser.action, to: browser.target)
         if event.clickCount == 2, let d = browser.doubleAction { browser.sendAction(d, to: browser.target) }
@@ -126,7 +134,11 @@ final class _BrowserColumnView: NSView {
 @Responder
 @MainActor
 open class NSBrowser: NSControl {
-    static let rowHeight: CGFloat = 18
+    /// A row's height: 18 in the Finder's columns (filemanager-7), 19 in the Open panel's (openfile).
+    open var rowHeight: CGFloat = 18 { didSet { layoutColumns(); for c in columns { c.list.needsDisplay = true } } }
+    /// Whether a list frame (`listview.frame`, 1 px) goes round the columns (the Open panel's).
+    open var hasFrame = false { didSet { layoutColumns() } }
+    var inset: CGFloat { hasFrame ? 1 : 0 }
     /// The list's width, and the scroller channel at its right.
     open var columnWidth: CGFloat = 190 { didSet { layoutColumns() } }
     static let channel: CGFloat = 15
@@ -141,6 +153,9 @@ open class NSBrowser: NSControl {
     var columns: [Column] = []
     open weak var delegate: (any NSBrowserDelegate)?
     open var doubleAction: Selector?
+    /// Whether each column has a disabled scroller channel with the resize grip (the Finder's
+    /// columns, filemanager-7) or a blank one (the Open panel's, openfile).
+    open var showsColumnChannels = true
     open var pathSeparator = "/"
     open private(set) var firstVisibleColumn = 0
     /// The preview of a chosen leaf, in the column after the last.
@@ -149,7 +164,7 @@ open class NSBrowser: NSControl {
     /// Over the columns' foot: it moves them a column at a time.
     private let hScroller = NSScroller(frame: .zero)
     /// What the columns' lists have of the height: the scroller takes the foot.
-    var listHeight: CGFloat { max(0, bounds.height - Self.channel) }
+    var listHeight: CGFloat { max(0, bounds.height - Self.channel - 2 * inset) }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -216,10 +231,11 @@ open class NSBrowser: NSControl {
         let items = children(of: parent)
         let scroll = _BrowserColumnScroll(frame: NSRect(x: 0, y: 0, width: pitch, height: listHeight))
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = !showsColumnChannels
         scroll.drawsBackground = true
         scroll.backgroundColor = .white
-        scroll.verticalLineScroll = Self.rowHeight
-        let list = _BrowserColumnView(browser: self, index: i, frame: NSRect(x: 0, y: 0, width: columnWidth, height: max(CGFloat(items.count) * Self.rowHeight, listHeight)))
+        scroll.verticalLineScroll = rowHeight
+        let list = _BrowserColumnView(browser: self, index: i, frame: NSRect(x: 0, y: 0, width: columnWidth, height: max(CGFloat(items.count) * rowHeight, listHeight)))
         scroll.documentView = list
         addSubview(scroll)
         columns.append(Column(parent: parent, items: items, selected: nil, scroll: scroll, list: list))
@@ -227,7 +243,7 @@ open class NSBrowser: NSControl {
     }
 
     private func resize(_ i: Int) {
-        let h = max(CGFloat(columns[i].items.count) * Self.rowHeight, listHeight)
+        let h = max(CGFloat(columns[i].items.count) * rowHeight, listHeight)
         columns[i].list.setFrameSize(NSSize(width: columnWidth, height: h))
     }
 
@@ -243,16 +259,16 @@ open class NSBrowser: NSControl {
 
     func layoutColumns() {
         if let preview {
-            let x = CGFloat(columns.count - firstVisibleColumn) * pitch
-            preview.frame = NSRect(x: x, y: 0, width: max(0, bounds.width - x - Self.channel), height: listHeight)
+            let x = inset + CGFloat(columns.count - firstVisibleColumn) * pitch
+            preview.frame = NSRect(x: x, y: inset, width: max(0, bounds.width - inset - x - Self.channel), height: listHeight)
             preview.isHidden = preview.frame.width <= 0
         }
         for (i, c) in columns.enumerated() {
-            let x = CGFloat(i - firstVisibleColumn) * pitch
-            c.scroll.frame = NSRect(x: x, y: 0, width: pitch, height: listHeight)
-            c.scroll.isHidden = x + pitch <= 0 || x >= bounds.width
+            let x = inset + CGFloat(i - firstVisibleColumn) * pitch
+            c.scroll.frame = NSRect(x: x, y: inset, width: pitch, height: listHeight)
+            c.scroll.isHidden = x + pitch <= inset || x >= bounds.width - inset
         }
-        hScroller.frame = NSRect(x: 0, y: listHeight, width: bounds.width, height: Self.channel)
+        hScroller.frame = NSRect(x: inset, y: listHeight + inset, width: bounds.width - 2 * inset, height: Self.channel)
         let total = columns.count + (preview == nil ? 0 : 1)
         let visible = numberOfVisibleColumns
         hScroller.knobProportion = total > 0 ? min(1, CGFloat(visible) / CGFloat(total)) : 1
@@ -275,7 +291,10 @@ open class NSBrowser: NSControl {
     open var lastColumn: Int { columns.count - 1 }
     /// Whether a leaf's preview shows after the last column.
     open var hasPreview: Bool { preview != nil }
-    open var numberOfVisibleColumns: Int { max(1, Int((bounds.width / pitch).rounded(.down))) }
+    /// Columns that fit whole. Where the channels are blank the last column's isn't needed.
+    open var numberOfVisibleColumns: Int {
+        max(1, Int(((bounds.width - 2 * inset + (showsColumnChannels ? 0 : Self.channel)) / pitch).rounded(.down)))
+    }
     open var lastVisibleColumn: Int { min(lastColumn, firstVisibleColumn + numberOfVisibleColumns - 1) }
     /// The last column with a selected row, or -1.
     open var selectedColumn: Int { columns.lastIndex { $0.selected != nil } ?? -1 }
@@ -360,7 +379,7 @@ open class NSBrowser: NSControl {
 
     open func scrollRowToVisible(_ row: Int, inColumn column: Int) {
         guard columns.indices.contains(column) else { return }
-        columns[column].list.scrollToVisible(NSRect(x: 0, y: CGFloat(row) * Self.rowHeight, width: columnWidth, height: Self.rowHeight))
+        columns[column].list.scrollToVisible(NSRect(x: 0, y: CGFloat(row) * rowHeight, width: columnWidth, height: rowHeight))
     }
 
     // MARK: Keys
@@ -400,8 +419,9 @@ open class NSBrowser: NSControl {
         c.setFillColor(NSColor.white.cgColor)
         c.fill(bounds)
         // A preview has a channel of its own at its right, with the grip.
-        if let preview, !preview.isHidden {
-            let channel = NSRect(x: preview.frame.maxX, y: 0, width: Self.channel, height: listHeight)
+        if hasFrame { drawPart("listview.frame", in: bounds, flipped: true, context: c) }
+        if showsColumnChannels, let preview, !preview.isHidden {
+            let channel = NSRect(x: preview.frame.maxX, y: inset, width: Self.channel, height: listHeight)
             drawPart("scrolltrack.disabled", state: PartState(.disabled), in: channel, flipped: true, context: c)
             drawPart("browser.grip", in: channel, flipped: true, context: c)
         }

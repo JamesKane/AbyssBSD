@@ -35,6 +35,7 @@ deviations; ◻️ no gallery reference (REFERENCE-SCREENS §5).
 | `window.titlebar` | active | `menu-1` 14,0,595,23 (gadgets, pill and title masked) | ⚠️ the corner ring is within 1 px; all 22 row colours, the sheen and the edge match | `window.titlebar-active.md` |
 | `window.titlebar` | inactive (75 % opaque) | `full` (Mail window), scene `part-titlebar-inactive` on #3567a2 | ✅ | `window.titlebar-inactive.md` |
 | `window.titlebar.utility` | — | `font-1` 6,0,300,17 | ✅ | `window.titlebar.utility.md` |
+| `drawer.frame` | right edge (mirrored for the left) | scene `drawer-1` on `mail-1` 625,26,196,472 (left edge, corners, list rows masked) | ✅ | `drawer-1.md` |
 | `window` (body) | — | `menu-1` 14,0,595,473 on white, left strip | ✅ | `window.md` |
 | `window.title`, `.bold` | label, $x | `menu-1` 14,0,595,23 | ⚠️ substitute font: ink box within 1–2 px (judged by placement) | `window.title.md` |
 | `window.frame` | — | drawn inside `window.titlebar`'s check (the top edge) | ✅ (via titlebar) | `window.titlebar-active.md` |

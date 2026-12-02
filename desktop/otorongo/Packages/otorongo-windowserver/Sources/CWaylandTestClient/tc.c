@@ -20,6 +20,7 @@
 #include "otorongo-workspace-v1-client-protocol.h"
 #include "otorongo-menu-v1-client-protocol.h"
 #include "otorongo-application-v1-client-protocol.h"
+#include "otorongo-window-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "idle-inhibit-unstable-v1-client-protocol.h"
@@ -88,6 +89,7 @@ struct tc_client {
     int keyboard_enters;
     uint32_t keyboard_enter_serial;
     struct otorongo_application_v1 *application;
+    struct otorongo_window_v1 *window_manager;
     int application_active;
     int application_hidden, application_events;
     int shell_focus_events, shell_apps, shell_windows, shell_dones, shell_switches, shell_force_quit_requests;
@@ -128,6 +130,7 @@ struct tc_window {
     struct zwlr_layer_surface_v1 *layer;
     struct ext_session_lock_surface_v1 *lock_surface;
     struct wl_subsurface *subsurface;
+    struct otorongo_attachment_v1 *attachment;
 };
 
 /* MARK: - Buffers */
@@ -501,6 +504,7 @@ void tc_window_set_input_region(struct tc_window *w, int x, int y, int width, in
 void tc_window_destroy(struct tc_window *w) {
     if (!w) return;
     if (w->frame) wl_callback_destroy(w->frame);
+    if (w->attachment) otorongo_attachment_v1_destroy(w->attachment);
     if (w->decoration) zxdg_toplevel_decoration_v1_destroy(w->decoration);
     if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
     if (w->popup) xdg_popup_destroy(w->popup);
@@ -1194,3 +1198,26 @@ void tc_kde_set_address(struct tc_kde_appmenu *a, const char *service_name, cons
 }
 
 void tc_kde_release(struct tc_kde_appmenu *a) { org_kde_kwin_appmenu_release((struct org_kde_kwin_appmenu *)a); }
+
+/* MARK: - otorongo_window_v1 */
+
+bool tc_window_attach(struct tc_window *sheet, struct tc_window *parent, uint32_t edge, int32_t offset) {
+    struct tc_client *c = sheet->c;
+    if (!c->window_manager) {
+        uint32_t name = tc_global_name(c, "otorongo_window_v1");
+        if (!name) return false;
+        c->window_manager = wl_registry_bind(c->registry, name, &otorongo_window_v1_interface, 1);
+    }
+    sheet->attachment = otorongo_window_v1_attach(c->window_manager, sheet->surface, parent->surface, edge, offset);
+    return sheet->attachment != NULL;
+}
+
+void tc_window_set_attachment_offset(struct tc_window *sheet, int32_t offset) {
+    if (sheet->attachment) otorongo_attachment_v1_set_offset(sheet->attachment, offset);
+}
+
+void tc_window_detach(struct tc_window *sheet) {
+    if (!sheet->attachment) return;
+    otorongo_attachment_v1_destroy(sheet->attachment);
+    sheet->attachment = NULL;
+}

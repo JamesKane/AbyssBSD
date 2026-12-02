@@ -36,6 +36,12 @@ import Foundation
 /// as they are.
 final class Canvas: NSView {
     override var isFlipped: Bool { true }
+    var wantsWhite = false
+    override func draw(_ dirtyRect: NSRect) {
+        guard wantsWhite, let c = NSGraphicsContext.current?.cgContext else { return }
+        c.setFillColor(NSColor.white.cgColor)
+        c.fill(bounds)
+    }
 }
 
 /// A stand-in background: one Appearance part over its whole frame.
@@ -56,6 +62,15 @@ final class PartView: NSView {
     let origin: NSPoint
     /// What the window holds only weakly.
     var keep: AnyObject?
+    /// Run once the window is on screen.
+    var afterShown: (() -> Void)?
+
+    /// A scene whose one window is made already (a real panel), at `frame`.
+    init(window: NSWindow, frame f: [CGFloat]) {
+        self.window = window
+        canvas = Canvas(frame: .zero)
+        origin = NSPoint(x: f[0], y: f[1] + 23)
+    }
 
     init(_ title: String, frame f: [CGFloat], style: NSWindow.StyleMask, panel: Bool = false) {
         let content = NSRect(x: 0, y: 0, width: f[2], height: f[3] - 23)
@@ -200,13 +215,61 @@ final class PartView: NSView {
         popup.addItems(withTitles: ["Blue", "Graphite"])
         s.add(popup, [248, 95, 138, 23])
         return s
+    case "fontpanel2":
+        let panel = NSFontPanel()
+        panel._showsPreview = true
+        let s = Scene(window: panel, frame: [6, 0, 300, 222])
+        s.keep = panel
+        return s
+    case "fontpanel":
+        let panel = NSFontPanel()
+        let s = Scene(window: panel, frame: [6, 0, 300, 222])
+        s.keep = panel
+        return s
+    case "drawer":
+        // mail-1: a document window with a drawer open on its right, 3 rows below the title bar.
+        let s = Scene("In", frame: [14, 0, 611, 517], style: [.titled, .closable, .miniaturizable, .resizable])
+        s.canvas.wantsWhite = true
+        let drawer = NSDrawer(contentSize: NSSize(width: 191, height: 461), preferredEdge: .maxX)
+        let list = NSScrollView(frame: .zero)
+        list.borderType = .bezelBorder
+        list.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 170, height: 10))
+        drawer.contentView = list
+        drawer.parentWindow = s.window
+        drawer.leadingOffset = 3
+        s.keep = drawer
+        s.afterShown = { drawer.open() }
+        return s
+    case "sheet":
+        // A white window with an alert hanging from it as a sheet: under the real WindowServer
+        // `otorongo-window-v1` keeps it centred under the title bar.
+        let s = Scene("Document", frame: [14, 0, 500, 323], style: [.titled, .closable, .resizable])
+        s.canvas.wantsWhite = true
+        let alert = NSAlert()
+        alert.messageText = "Save changes?"
+        _ = alert.addButton(withTitle: "Save")
+        s.keep = alert
+        s.afterShown = { [weak s] in
+            guard let s else { return }
+            alert.beginSheetModal(for: s.window) { _ in }
+        }
+        return s
     case "openfile":
-        let s = Scene("Open", frame: [14, 0, 450, 373], style: [.titled, .closable, .resizable], panel: true)
-        s.add(PartView("pinstripe.panel", frame: .zero), [14, 23, 450, 350])
-        s.button("Cancel", [272, 333, 82, 23])
-        s.button("Open", [366, 333, 74, 23], enabled: false)
-        let field = s.add(NSTextField(frame: .zero), [102, 298, 326, 22])
-        s.window.initialFirstResponder = field
+        // The real Open panel, over the reference's own folders: Documents chosen in the home
+        // folder, one file there that the panel won't take (Send Registration).
+        let root = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent(".cache/otorongo-tmp/openfile-fixture/Home", isDirectory: true)
+        let fm = FileManager.default
+        for d in ["Desktop", "Documents/Acrobat User Data", "Library", "Movies", "Music", "Pictures", "Public", "Sites"] {
+            try? fm.createDirectory(at: root.appendingPathComponent(d), withIntermediateDirectories: true)
+        }
+        fm.createFile(atPath: root.appendingPathComponent("Send Registration").path, contents: Data())
+        let panel = NSOpenPanel()
+        panel.allowedFileTypes = ["txt"]
+        panel.directoryURL = root.appendingPathComponent("Documents")
+        panel._layout()
+        let s = Scene(window: panel, frame: [14, 0, 450, 373])
+        s.keep = panel
         return s
     case "keyboard-1":
         // A focused field with its text selected, and the focus halo.
@@ -254,6 +317,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         scene = s
         s.window.makeKeyAndOrderFront(nil)
         if let r = s.window.initialFirstResponder { _ = s.window.makeFirstResponder(r) }
+        s.afterShown?()
     }
 }
 

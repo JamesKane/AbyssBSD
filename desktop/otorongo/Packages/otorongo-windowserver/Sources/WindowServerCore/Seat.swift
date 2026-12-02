@@ -819,6 +819,8 @@ package final class Seat {
     package func focus(_ t: Toplevel) {
         // Under the lock nothing behind it may take the keyboard (§2.106).
         guard !compositor.locked else { return }
+        // A window with a sheet hanging from it is modal to it: the sheet gets what it would have.
+        if let sheet = compositor.sheet(of: t), sheet !== t { focus(sheet); return }
         compositor.raise(t)
         deskBeforeMenu = nil
         guard focused !== t else {

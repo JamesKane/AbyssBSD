@@ -270,6 +270,24 @@ void tw_applications_send_active(struct tw_applications *a, struct wl_client *cl
 void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
 
 /*
+ * otorongo_window_v1 (PHASE5 T3, window.c): sheets and drawers. `attach` says
+ * `surface` hangs from `parent` at `edge` (1 top, 2 left, 3 right), `offset`
+ * points below the parent's geometry top, as `attachment` for as long as that
+ * object lives; false when either is not an xdg_toplevel of `client`. `detach`
+ * is called once when the object goes.
+ */
+struct tw_windows;
+struct tw_window_hooks {
+    void *ctx;
+    bool (*attach)(void *ctx, struct wl_client *client, struct wl_resource *attachment,
+                   struct wl_resource *surface, struct wl_resource *parent, uint32_t edge, int32_t offset);
+    void (*set_offset)(void *ctx, struct wl_resource *attachment, int32_t offset);
+    void (*detach)(void *ctx, struct wl_resource *attachment);
+};
+struct tw_windows *tw_windows_create(struct wl_display *display, const struct tw_window_hooks *hooks);
+void tw_windows_destroy(struct tw_windows *w);
+
+/*
  * otorongo_workspace_v1 (PHASE4 S5.5, workspace.c): the running
  * applications, offered to every client. `bound` sends a new object the
  * listing as it is.

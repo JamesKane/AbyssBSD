@@ -26,6 +26,7 @@ final class FakeBackend: PortalBackend {
     var held: [(Bool, String) -> Void] = []
     var cancelled: [ConnectionID] = []
     var answer: (Bool, String)?
+    var choosers: [(request: FileChooserRequest, done: (FileChooserResult?, String) -> Void)] = []
 
     private func take(_ ask: Ask, _ owner: ConnectionID, _ done: @escaping (Bool, String) -> Void) {
         asked.append(ask)
@@ -40,6 +41,10 @@ final class FakeBackend: PortalBackend {
     }
     func reveal(_ paths: [String], owner: ConnectionID, done: @escaping (Bool, String) -> Void) {
         take(.reveal(paths), owner, done)
+    }
+    func chooseFiles(_ request: FileChooserRequest, owner: ConnectionID, done: @escaping (FileChooserResult?, String) -> Void) {
+        owners.append(owner)
+        choosers.append((request, done))
     }
     func cancel(owner: ConnectionID) { cancelled.append(owner) }
 }
@@ -210,8 +215,8 @@ struct PortalObjectTests {
             Issue.record("no XML"); return
         }
         let text = String(decoding: xml, as: UTF8.self)
-        for want in ["portal.Settings", "portal.OpenURI", "ReadOne", "SettingChanged"] { #expect(text.contains(want)) }
-        for absent in ["FileChooser", "Screenshot", "Inhibit", "Notification"] {
+        for want in ["portal.Settings", "portal.OpenURI", "portal.FileChooser", "ReadOne", "SettingChanged"] { #expect(text.contains(want)) }
+        for absent in ["Screenshot", "Inhibit", "Notification"] {
             #expect(!text.contains(absent), "\(absent) is not advertised")
         }
         #expect(p.call(a, "org.freedesktop.DBus.Properties", "Get", [str("org.freedesktop.portal.Settings"), str("version")])?.body
@@ -222,7 +227,9 @@ struct PortalObjectTests {
         #expect(all?.body == [.array(PortalSettings.entryType, [.dictEntry(key: str("version"), value: .variant(.uint32(4)))])])
         #expect(p.call(a, "org.freedesktop.DBus.Properties", "Get", [str("org.freedesktop.portal.OpenURI"), str("nope")])?.errorName
                 == ascii("org.freedesktop.DBus.Error.UnknownProperty"))
-        #expect(p.call(a, "org.freedesktop.DBus.Properties", "Get", [str("org.freedesktop.portal.FileChooser"), str("version")])?.errorName
+        #expect(p.call(a, "org.freedesktop.DBus.Properties", "Get", [str("org.freedesktop.portal.FileChooser"), str("version")])?.body
+                == [.variant(.uint32(4))])
+        #expect(p.call(a, "org.freedesktop.DBus.Properties", "Get", [str("org.freedesktop.portal.Screenshot"), str("version")])?.errorName
                 == ascii("org.freedesktop.DBus.Error.UnknownInterface"))
         #expect(p.call(a, "org.freedesktop.DBus.Properties", "Set", [str("org.freedesktop.portal.OpenURI"), str("version"), .variant(.uint32(9))])?.errorName
                 == ascii("org.freedesktop.DBus.Error.PropertyReadOnly"))
@@ -231,7 +238,7 @@ struct PortalObjectTests {
     @Test func otherInterfacesAndObjectsAreNotThere() throws {
         let p = try PortalRig()
         let a = try p.rig.app()
-        #expect(p.call(a, "org.freedesktop.portal.FileChooser", "OpenFile", [])?.errorName
+        #expect(p.call(a, "org.freedesktop.portal.Screenshot", "Screenshot", [])?.errorName
                 == ascii("org.freedesktop.DBus.Error.UnknownInterface"))
         #expect(p.call(a, "org.freedesktop.portal.Settings", "ReadOne", [], path: "/other")?.errorName
                 == ascii("org.freedesktop.DBus.Error.UnknownObject"))

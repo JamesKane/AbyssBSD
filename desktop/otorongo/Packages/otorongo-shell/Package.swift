@@ -13,6 +13,7 @@ let package = Package(
         .executable(name: "Dock", targets: ["Dock"]),
         .executable(name: "Finder", targets: ["Finder"]),
         .executable(name: "NotificationBanner", targets: ["NotificationBanner"]),
+        .executable(name: "oto-filechooser", targets: ["oto-filechooser"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -93,6 +94,17 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // The file chooser a foreign application gets from the FileChooser portal (PHASE5 T3).
+        .target(name: "FileChooserCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "oto-filechooser", dependencies: [
+            "FileChooserCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "FileChooserCoreTests", dependencies: [
+            "FileChooserCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The Finder: its model, windows and views (S5.6).
         .target(name: "FinderCore", dependencies: [

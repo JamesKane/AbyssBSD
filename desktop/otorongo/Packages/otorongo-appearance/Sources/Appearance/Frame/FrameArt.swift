@@ -37,6 +37,14 @@ public enum FrameArt {
             }
         }
 
+        public var utilityBox: CGRect {
+            switch self {
+            case .close: FrameMetrics.utilityCloseBox
+            case .minimize: FrameMetrics.utilityMinimizeBox
+            case .zoom: FrameMetrics.utilityZoomBox
+            }
+        }
+
         public var box: CGRect {
             switch self {
             case .close: FrameMetrics.closeBox
@@ -64,6 +72,10 @@ public enum FrameArt {
         /// Room is left before the title for the icon of what the window
         /// shows (`titleIconRect`), which whoever asked draws.
         public var titleIcon: Bool
+        /// A dialog's bar (the Open panel's, openfile): the title alone, with no lights.
+        public var noLights = false
+        /// A utility window's bar: 17 rows, small lights.
+        public var utility = false
 
         public init(width: CGFloat, title: String, active: Bool, lights: Lights = .normal, scale: CGFloat = 1,
                     disabled: Set<Button> = [], toolbarButton: Bool = false, titleIcon: Bool = false) {
@@ -88,13 +100,15 @@ public enum FrameArt {
     /// title bars with this, straight into the window's context; the tests
     /// compare it against the same parts drawn by hand.
     public static func drawTitleBar(_ key: Key, width w: CGFloat, in c: CGContext) throws(UnknownPart) {
-        let h = FrameMetrics.titleBarHeight
+        let h = key.utility ? FrameMetrics.utilityTitleBarHeight : FrameMetrics.titleBarHeight
         let bar: DrawState = key.active ? [] : .inactive
-        try Appearance.drawPart("window.titlebar", state: PartState(bar),
-                                in: Art.flipped(FrameMetrics.titleBar(width: w), height: h), context: c)
-        for b in Button.allCases {
-            try Appearance.drawPart(b.part, state: PartState(lightState(b, key)),
-                                    in: Art.flipped(b.box, height: h), context: c)
+        let barRect = CGRect(x: 0, y: 0, width: w, height: h)
+        try Appearance.drawPart(key.utility ? "window.titlebar.utility" : "window.titlebar", state: PartState(bar),
+                                in: Art.flipped(barRect, height: h), context: c)
+        for b in Button.allCases where !key.noLights {
+            let box = key.utility ? b.utilityBox : b.box
+            try Appearance.drawPart(key.utility ? b.part.replacingOccurrences(of: "gadget.", with: "gadget.utility.") : b.part,
+                                    state: PartState(lightState(b, key)), in: Art.flipped(box, height: h), context: c)
         }
         if key.toolbarButton {
             try Appearance.drawPart("gadget.pill", state: PartState(bar),

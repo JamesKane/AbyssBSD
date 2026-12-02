@@ -112,6 +112,10 @@ package final class Compositor {
     package var listingsPushed = 0
     /// otorongo_application_v1 (C, application.c).
     var applicationRequests: OpaquePointer?
+    /// otorongo_window_v1 (C, window.c), and the windows hanging from others (Sheets.swift).
+    var windowRequests: OpaquePointer?
+    var attachments: [Attachment] = []
+    package var sheetsAttached = 0
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
     var menus: OpaquePointer?
     /// gtk_shell1 (C, gtk_shell.c), and what its surfaces said (GtkShell.swift).
@@ -327,6 +331,7 @@ package final class Compositor {
         makeGtkShell()
         makeKdeAppMenu()
         makeApplications()
+        makeWindowRequests()
         makeWorkspace()
         if let ls = unsafe wlr_layer_shell_v1_create(display, 4) {
             unsafe layerShellGlobal = unsafe ls.pointee.global
@@ -383,6 +388,7 @@ package final class Compositor {
         unsafe tw_kde_appmenu_destroy(kdeAppMenu)
         bridgeSender?.stop()
         unsafe tw_applications_destroy(applicationRequests)
+        unsafe tw_windows_destroy(windowRequests)
         if let workspaceSource = unsafe workspaceSource { unsafe wl_event_source_remove(workspaceSource) }
         unsafe tw_workspace_destroy(workspace)
         unsafe tw_privileged_destroy(privileged)
@@ -444,6 +450,7 @@ package final class Compositor {
         t.teardown()
         destroyTitleTexture(t)
         toplevels.removeAll { $0 === t }
+        dropAttachments(of: t)
         seat?.toplevelGone(t)
         gtkToplevelChanged(t)
     }
@@ -506,10 +513,12 @@ package final class Compositor {
     /// Put every node of `t` where its geometry says, and its art up to date.
     package func relayout(_ t: Toplevel) {
         guard t.mapped else { return }
+        positionAsSheet(t)
         if let n = t.surfaceNode { stage.move(n, x: t.surfaceX, y: t.surfaceY) }
         refreshArt(t)
         for p in popups where p.mapped && p.rootToplevel === t { place(p) }
         updateSurfaceOutputs(t)
+        relayoutSheets(of: t)
     }
 
     /// Redraw what changed of `t`'s frame and shadow, and place them.
@@ -566,6 +575,7 @@ package final class Compositor {
             toplevels.remove(at: i)
             toplevels.append(t)
         }
+        raiseSheets(of: t)
         for p in popups where p.mapped { if let n = p.node { stage.raise(n) } }
     }
 
@@ -779,6 +789,8 @@ package final class Compositor {
     package func setMinimized(_ t: Toplevel, _ on: Bool) {
         guard t.minimized != on else { return }
         t.minimized = on
+        // What hangs from a window goes and comes with it.
+        for a in attachments where a.parent === t { if let sheet = a.sheet { setMinimized(sheet, on) } }
         listingChanged()
         if unsafe t.xdg.pointee.base.pointee.initialized {
             _ = unsafe wlr_xdg_toplevel_set_suspended(t.xdg, on)

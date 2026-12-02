@@ -308,6 +308,49 @@ list window.titlebar.utility
   stroke chrome.utilityLine 1
 end
 
+# A drawer's panel, for one that opens on the right (mail-1: the visible
+# part x625-820, y26-497; its left edge is under the window). A 1 px outer
+# line (#767676 on top, #b8b8b8 right, #cfcfcf below) and a band round the
+# white list: 6 rows above (#a3a3a3 #c2c2c2 #dbdbdb #dfdfdf #dcdcdc #e8e8e8),
+# 4 columns at the right (#e6e6e6 #eaeaea #ececec #ececec), 3 rows below
+# (#ececec #f0f0f0 #e6e6e6). The list's own frame is `listview.frame`.
+list drawer.frame
+  rect 0 0 w h
+  fill #ffffff
+  rect 0 0 w 1
+  fill #767676
+  rect 0 1 w 1
+  fill #a3a3a3
+  rect 0 2 w 1
+  fill #c2c2c2
+  rect 0 3 w 1
+  fill #dbdbdb
+  rect 0 4 w 1
+  fill #dfdfdf
+  rect 0 5 w 1
+  fill #dcdcdc
+  rect 0 6 w 1
+  fill #e8e8e8
+  rect 0 h-4 w 1
+  fill #ececec
+  rect 0 h-3 w 1
+  fill #f0f0f0
+  rect 0 h-2 w 1
+  fill #e6e6e6
+  rect 0 h-1 w 1
+  fill #cfcfcf
+  rect w-5 6 1 h-10
+  fill #e6e6e6
+  rect w-4 6 1 h-10
+  fill #eaeaea
+  rect w-3 6 1 h-10
+  fill #ececec
+  rect w-2 6 1 h-10
+  fill #ececec
+  rect w-1 0 1 h
+  fill #b8b8b8
+end
+
 # System Preferences' toolbar band: the band pinstripe with a #a3a3a3 line
 # along its foot (menu-1 y23–78).
 list prefs.toolbar

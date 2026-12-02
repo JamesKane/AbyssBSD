@@ -84,7 +84,7 @@ open class NSPopUpButtonCell: NSButtonCell {
         if !isEnabled { s.insert(.disabled) }
         if isHighlighted { s.insert(.pressed) }
         let part = controlSize == .regular ? "popup" : "popup.small"
-        drawPart(part, state: PartState(s, label: model.displayedTitle), in: bezelRect(cellFrame),
+        drawPart(part, state: PartState(s, label: model.displayedTitle, parameters: model.pullsDown ? ["pulldown": 1] : [:]), in: bezelRect(cellFrame),
                  flipped: controlView.isFlipped, context: c)
     }
 }

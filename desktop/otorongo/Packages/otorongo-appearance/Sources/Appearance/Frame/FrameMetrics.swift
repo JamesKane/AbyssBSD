@@ -20,6 +20,21 @@
 @_spi(Otorongo)
 public enum FrameMetrics {
     public static let titleBarHeight: CGFloat = 23
+    /// A utility window's bar (font-1): 17 rows, with 11 × 11 lights at x 7, 25 and 43, y 3.
+    public static let utilityTitleBarHeight: CGFloat = 17
+    public static let utilityCloseBox = CGRect(x: 7, y: 3, width: 11, height: 11)
+    public static let utilityMinimizeBox = CGRect(x: 25, y: 3, width: 11, height: 11)
+    public static let utilityZoomBox = CGRect(x: 43, y: 3, width: 11, height: 11)
+    /// The region at `point` in a utility window's frame: its lights, its bar, then the rest.
+    public static func utilityRegion(at point: CGPoint, frameSize size: CGSize) -> Region {
+        guard CGRect(origin: .zero, size: size).contains(point) else { return .outside }
+        if utilityCloseBox.contains(point) { return .close }
+        if utilityMinimizeBox.contains(point) { return .minimize }
+        if utilityZoomBox.contains(point) { return .zoom }
+        if point.y < utilityTitleBarHeight { return .titleBar }
+        if growBox(frameSize: size).contains(point) { return .growBox }
+        return .content
+    }
     /// The toolbar button's box, in a frame `width` wide, from its top left
     /// (`menu-1`: 20 × 10, 6 down, 9 in from the right).
     public static func toolbarButton(width: CGFloat) -> CGRect {

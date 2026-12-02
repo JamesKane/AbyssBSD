@@ -302,6 +302,7 @@ echo "notifications: $notifications"
 # The portals (PHASE4 S7): the session's bridge answers org.freedesktop.portal.Desktop
 # (Settings, OpenURI) and org.freedesktop.FileManager1. A real GDBus client reads
 # Aqua's colour scheme and the interfaces' versions and introspects the object.
+# FileChooser is there too (PHASE5 T3).
 # Nothing is opened: OpenURI would start an application.
 portals=failed
 if ! command -v gdbus >/dev/null 2>&1; then
@@ -319,7 +320,7 @@ else
     echo "color-scheme: $p_scheme"; echo "OpenURI version: $p_version"
     if [ "$p_scheme" = "(<uint32 2>,)" ] && [ "$p_version" = "(<uint32 4>,)" ] &&
         echo "$p_xml" | grep -q "ReadOne" && echo "$p_xml" | grep -q "OpenURI" &&
-        ! echo "$p_xml" | grep -q "FileChooser" && echo "$p_files" | grep -q "ShowItems"; then
+        echo "$p_xml" | grep -q "FileChooser" && echo "$p_files" | grep -q "ShowItems"; then
         portals=ok
     else
         echo "$p_xml" | head -5

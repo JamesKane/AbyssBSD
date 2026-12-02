@@ -32,8 +32,18 @@ public protocol PortalBackend: AnyObject {
     func openDocument(_ path: String, owner: ConnectionID, done: @escaping (Bool, String) -> Void)
     /// Show these folders (and files, in their folders) in the Finder.
     func reveal(_ paths: [String], owner: ConnectionID, done: @escaping (Bool, String) -> Void)
+    /// Put an Open or Save panel to the person. `done` has the choice, or nil with why (an empty
+    /// why for a cancel).
+    func chooseFiles(_ request: FileChooserRequest, owner: ConnectionID, done: @escaping (FileChooserResult?, String) -> Void)
     /// `owner` has gone: forget what it was waiting for.
     func cancel(owner: ConnectionID)
+}
+
+extension PortalBackend {
+    public func chooseFiles(_ request: FileChooserRequest, owner: ConnectionID,
+                            done: @escaping (FileChooserResult?, String) -> Void) {
+        done(nil, "this desktop has no file chooser")
+    }
 }
 
 @_spi(Otorongo)
@@ -55,12 +65,49 @@ public final class LaunchServicesBackend: PortalBackend {
         public var beginFinderOpen: (String, [String]) throws -> PendingReply<CommandResult> = { service, files in
             try MenuClient.beginOpen(service, files: files, timeout: LaunchServicesBackend.stepTimeout)
         }
+        /// Run the panel program for a request. Its answer comes on the returned descriptor, which
+        /// is non-blocking and ends when the program does.
+        public var beginChooser: (FileChooserRequest) throws -> ChooserHandle = { request in
+            try ChooserHandle.spawn(arguments: PortalFileChooser.arguments(request))
+        }
         public init() {}
+    }
+
+    /// A running panel program: its end of the pipe the answer comes on. Dropping it closes the
+    /// pipe and kills the program, if it still runs.
+    public final class ChooserHandle {
+        public let fd: Int32
+        private var child: Spawn.Child?
+        public init(fd: Int32, child: consuming Spawn.Child?) { self.fd = fd; self.child = child }
+        deinit { close(fd) }
+
+        /// `oto-filechooser` with `arguments`, found on `PATH` (or at `OTO_FILECHOOSER`).
+        public static func spawn(arguments: [String]) throws -> ChooserHandle {
+            let command = unsafe getenv("OTO_FILECHOOSER").map { unsafe String(cString: $0) } ?? "oto-filechooser"
+            guard let path = Spawn.resolveExecutable(command) else {
+                throw SystemError("the file chooser program (\(command)) is not installed", errno: ENOENT)
+            }
+            var ends: [Int32] = [0, 0]
+            guard unsafe pipe(&ends) == 0 else { throw SystemError.last("pipe") }
+            let flags = fcntl(ends[0], F_GETFL, 0)
+            _ = fcntl(ends[0], F_SETFD, FD_CLOEXEC)
+            _ = fcntl(ends[0], F_SETFL, flags | O_NONBLOCK)
+            _ = fcntl(ends[1], F_SETFD, FD_CLOEXEC)
+            defer { close(ends[1]) }
+            do {
+                let child = try Spawn.supervised([path] + arguments, output: ends[1])
+                return ChooserHandle(fd: ends[0], child: child)
+            } catch {
+                close(ends[0])
+                throw error
+            }
+        }
     }
 
     private enum Waiting {
         case lsd(fd: Int32, then: (Msg?, String) -> Void)
         case finder(PendingReply<CommandResult>, then: (Bool, String) -> Void)
+        case chooser(ChooserHandle, then: (FileChooserResult?, String) -> Void)
     }
 
     private final class Job {
@@ -69,6 +116,8 @@ public final class LaunchServicesBackend: PortalBackend {
         var waiting: Waiting?
         var deadline = 0.0
         var done: ((Bool, String) -> Void)?
+        /// The bytes a panel program has said so far.
+        var heard: [UInt8] = []
         init(id: UInt64, owner: ConnectionID) { self.id = id; self.owner = owner }
         var isWaiting: Bool { waiting != nil }
 
@@ -122,6 +171,27 @@ public final class LaunchServicesBackend: PortalBackend {
             poll(job)
         } catch {
             finish(job, false, "the Finder: \(error)")
+        }
+    }
+
+    /// How long a person may take over a panel.
+    public static let chooserTimeout = 30.0 * 60
+
+    public func chooseFiles(_ request: FileChooserRequest, owner: ConnectionID,
+                            done: @escaping (FileChooserResult?, String) -> Void) {
+        guard let job = begin(owner, { _, _ in }) else { return done(nil, "too many requests under way") }
+        job.done = nil
+        do {
+            let handle = try hooks.beginChooser(request)
+            job.waiting = .chooser(handle, then: { [self] result, why in
+                jobs[job.id] = nil
+                done(result, why)
+            })
+            job.deadline = now() + Self.chooserTimeout
+            poll(job)
+        } catch {
+            jobs[job.id] = nil
+            done(nil, "the file chooser: \(error)")
         }
     }
 
@@ -206,10 +276,32 @@ public final class LaunchServicesBackend: PortalBackend {
             case .success(.refused(let why)): then(false, "the Finder refused: \(why)")
             case .failure(let error): then(false, "the Finder: \(error)")
             }
+        case .chooser(let handle, let then)?:
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = unsafe buffer.withUnsafeMutableBytes { unsafe read(handle.fd, $0.baseAddress, $0.count) }
+                if n > 0 {
+                    job.heard += buffer[..<n]
+                    if job.heard.count > Self.maxChooserAnswer {
+                        job.drop()
+                        return then(nil, "the file chooser said too much")
+                    }
+                    continue
+                }
+                if n < 0, errno == EAGAIN || errno == EWOULDBLOCK { return }
+                if n < 0, errno == EINTR { continue }
+                // The end: the program has gone, and what it said is all there is.
+                let answer = job.heard
+                job.drop()
+                if let result = PortalFileChooser.parse(answer) { return then(result, "") }
+                return then(nil, answer.starts(with: Array("cancel".utf8)) ? "" : "the file chooser gave no answer")
+            }
         case nil:
             return
         }
     }
+
+    static let maxChooserAnswer = 1 << 20
 
     // MARK: - The loop
 
@@ -218,6 +310,7 @@ public final class LaunchServicesBackend: PortalBackend {
             switch jobs[id]?.waiting {
             case .lsd(let fd, _)?: return pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             case .finder(let pending, _)?: return pollfd(fd: pending.fd, events: Int16(POLLIN), revents: 0)
+            case .chooser(let handle, _)?: return pollfd(fd: handle.fd, events: Int16(POLLIN), revents: 0)
             case nil: return nil
             }
         }
@@ -233,6 +326,7 @@ public final class LaunchServicesBackend: PortalBackend {
             switch job.waiting {
             case .lsd(let mine, _)? where mine == fd: poll(job); return true
             case .finder(let pending, _)? where pending.fd == fd: poll(job); return true
+            case .chooser(let handle, _)? where handle.fd == fd: poll(job); return true
             default: continue
             }
         }
@@ -244,6 +338,12 @@ public final class LaunchServicesBackend: PortalBackend {
         let t = now()
         for id in jobs.keys.sorted() {
             guard let job = jobs[id], job.isWaiting, job.deadline <= t else { continue }
+            if case .chooser(_, let then)? = job.waiting {
+                jobs[id] = nil
+                job.drop()
+                then(nil, "no answer in time")
+                continue
+            }
             finish(job, false, "no answer in time")
         }
     }
