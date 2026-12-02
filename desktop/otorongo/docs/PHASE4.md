@@ -1743,14 +1743,37 @@ and click-away there are untried.
   shape on its granted connection (SERVICES-IPC-BUNDLES §2, "Foreign
   menus"). Without bootstrapd each is a socket in the runtime directory. On SIGTERM the bridge `End`s what it holds and removes its sockets.
 
-**Not built:** the `geany` smoke, which needs the WindowServer's
-`gtk_shell1` side and the sender of ForeignMenuWire. Also not built:
-`loginwindow` starting the bridge, and the session exporting
-`DBUS_SESSION_BUS_ADDRESS`;
-portals and `org.freedesktop.Notifications` (later in Phase 4 or after);
-Qt's `com.canonical.dbusmenu` (out of Phase 4); `NameOwnerChanged` and match
-rules (an application hears no one but the driver); key equivalents GTK
-keeps out of the menu model.
+**S6 verified (2026-12-01), both hosts.** The session smoke (`tools/smoke/session.sh`)
+starts `dbus-bridge` as a session service (`--service`), the session environment
+carries `DBUS_SESSION_BUS_ADDRESS=unix:path=<runtime dir>/otorongo/bus`
+(`SessionLayout.dbusSocket`), and `tools/smoke/gtkmenu.c` (a stock
+`GtkApplication` with a `GMenuModel` menubar, loaded at run time, from ADE's
+`gtkmenu.c`) runs against the real WindowServer: GTK says
+`gtk-shell-shows-menubar=1` (it heard our `gtk_shell1`, and hides its own
+menubar), the bridge serves its File and Edit menus as MenuWire, Paste is shown
+disabled because GTK disabled it, and `otomenu run … app.open` runs the action in
+GTK's own process. The smoke fails if any of it does not.
+
+**What the live run found.** (1) **`geany` can't be the smoke's GTK
+application:** it draws a `GtkMenuBar`, not a `GMenuModel`, so there is nothing
+for GTK to export; the plan's "smoke with `geany`" is `gtkmenu`. (2) On FreeBSD
+a GDBus client sends `SCM_CREDS` with its first byte; a control buffer with
+room for descriptors only came back `MSG_CTRUNC`, and the bridge dropped every
+connection ("descriptors cut short"). `oto_recvmsg_fds` now has room for other
+control data and keeps only `SCM_RIGHTS`. Linux could not show this. (3) In a
+test, a C string made from a literal inside `#require(...)` reached the server
+as a title that was not UTF-8, on FreeBSD; use variables.
+
+**Not built:** the bridge keeps no state, so after it restarts the windows it
+was told of are not served until each sends its properties again (the
+WindowServer retries only on a change; a resync is needed before the bridge is
+restarted by a supervisor under load). Menus only: portals and
+`org.freedesktop.Notifications` (later in Phase 4 or after); Qt's
+`com.canonical.dbusmenu` (out of Phase 4); `NameOwnerChanged` and match rules
+(an application hears no one but the driver); key equivalents GTK keeps out of
+the menu model; an app-menu-only window (the capability says only "global menu
+bar"). The strip has no hover highlight (Jaguar's bar has none) and was not
+tried with a pointer on a foreign compositor.
 
 ## 13. Exit checklist
 

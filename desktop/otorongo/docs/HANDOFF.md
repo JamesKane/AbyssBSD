@@ -37,10 +37,13 @@ owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
 Proposed up to the owner's first ruling that day are accepted, to be reworked
 later if need be.
 
-## 3. Next: Phase 4 stage S6 (foreign menus)
+## 3. Next: after S6
 
-`phase4/s6-dbus` has the D-Bus codec (S6.1) and is far behind `main`: merge
-`main` into it first.
+**S6 (foreign menus) is finished** (2026-12-01): the D-Bus codec, our own
+`gtk_shell1`, `dbus-bridge`, and the in-window menu strip; verified on both
+hosts by the session smoke with a real GTK application
+([PHASE4 S6](PHASE4.md)). Left from it: a resync after the bridge restarts,
+and the Qt/portals/notifications work that is not in Phase 4.
 
 **The Finder** was finished on 2026-12-01: browser windows, the desktop,
 opening, file operations and the Trash, dragging, and remembered icon places.
