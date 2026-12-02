@@ -11,7 +11,7 @@
 @_spi(Otorongo) import AppKit
 
 package enum ViewMode: String, Sendable {
-    case icons, list
+    case icons, list, columns
 }
 
 @MainActor
@@ -61,6 +61,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     private let scroll: NSScrollView
     package let iconView: IconView
     package let listView: FinderListView
+    package private(set) var columns: FinderColumns!
     package let back: NavigationButton
     package let forward: NavigationButton
     package let viewSwitch: NSSegmentedControl
@@ -101,13 +102,28 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         super.init()
         actions.browser = self
         self.actions = actions
+        // The columns follow the window's order and its choice of files.
+        columns = FinderColumns(frame: scroll.frame) { [weak self] path in
+            guard let self else { return [] }
+            return Content.of(.folder(path), from: self.system.source, order: self.order, all: self.showsAllFiles).entries
+        }
+        columns.system = system
+        content.addSubview(columns.browser)
+        columns.onOpen = { [weak self] entry in
+            // A folder is gone into by its column; a file opens.
+            if let item = entry.item, !item.kind.isBrowsable { self?.system.open(item) }
+        }
+        columns.onSelect = { [weak self] in
+            guard let self else { return }
+            self.showStatus()
+            self.owner?.browserWindowPressed(self)
+        }
         content.addSubview(status)
         content.addSubview(scroll)
         iconView.owner = self
         listView.owner = self
         for (i, width) in [23, 22, 23].enumerated() { viewSwitch.setWidth(CGFloat(width), forSegment: i) }
         viewSwitch.sizeToFit()
-        viewSwitch.setEnabled(false, forSegment: 2)
         viewSwitch.target = actions
         viewSwitch.action = Selector("switchView:")
         search.target = actions
@@ -253,6 +269,8 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         case .list:
             listView.mark(order)
             listView.show(shownEntries)
+        case .columns:
+            columns.show(shownEntries, at: place)
         }
         tile()
         showStatus()
@@ -266,7 +284,9 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
             return
         }
         let count = viewMode == .list ? listView.outline.numberOfRows : shownEntries.count
-        status.text = Words.status(count: count, free: filter.isEmpty ? free : nil, isCut: content.isCut)
+        // The column view tells what is chosen in the folder it shows last.
+        let chosen = viewMode == .columns ? columns.chosenInShownFolder : 0
+        status.text = Words.status(count: count, free: filter.isEmpty ? free : nil, isCut: content.isCut, selected: chosen)
     }
 
     package func listRowsChanged() {
@@ -286,6 +306,8 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         case .list:
             scroll.hasVerticalScroller = true
             listView.outline.tile()
+        case .columns:
+            return
         }
         scroll.tile()
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -302,17 +324,21 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     }
 
     private func showMode() {
-        viewSwitch.selectedSegment = viewMode == .icons ? 0 : 1
+        viewSwitch.selectedSegment = [.icons: 0, .list: 1, .columns: 2][viewMode]!
+        scroll.isHidden = viewMode == .columns
+        columns.browser.isHidden = viewMode != .columns
         switch viewMode {
         case .icons:
             scroll.documentView = iconView
         case .list:
             scroll.documentView = listView.outline
+        case .columns:
+            break
         }
     }
 
     package func switchView(_ sender: Any?) {
-        setViewMode(viewSwitch.selectedSegment == 1 ? .list : .icons)
+        setViewMode([ViewMode.icons, .list, .columns][max(0, min(2, viewSwitch.selectedSegment))])
     }
 
     package func searched(_ sender: Any?) {
@@ -326,6 +352,7 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
     package func deselect() {
         iconView.select([])
         listView.outline.deselectAll(nil)
+        if viewMode == .columns { columns.show(shownEntries, at: place) }
     }
 
     package func select(files: [FilePath]) {
@@ -346,11 +373,17 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
             })
             outline.selectRowIndexes(rows, byExtendingSelection: false)
             if let first = rows.first { outline.scrollRowToVisible(first) }
+        case .columns:
+            columns.select(files: files)
         }
     }
 
     package var selectedEntries: [Entry] {
-        viewMode == .icons ? iconView.selectedEntries : listView.selectedEntries
+        switch viewMode {
+        case .icons: iconView.selectedEntries
+        case .list: listView.selectedEntries
+        case .columns: columns.selectedEntries
+        }
     }
 
     /// Open one: a folder here, anything else through the system.
@@ -390,6 +423,8 @@ package final class BrowserWindow: NSObject, NSWindowDelegate, NSToolbarDelegate
         switch viewMode {
         case .icons: iconView.rename(file, done: done)
         case .list: listView.rename(file, done: done)
+        // Not built in columns: the name is not edited where it shows.
+        case .columns: break
         }
     }
 

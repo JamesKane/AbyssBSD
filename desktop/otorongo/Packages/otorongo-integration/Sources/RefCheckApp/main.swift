@@ -134,8 +134,31 @@ final class PartView: NSView {
     scroll.reflectScrolledClipView(scroll.contentView)
 }
 
+/// A tab view at `r` (its tabs' row included) with items called `labels`.
+@MainActor @discardableResult func tabs(_ s: Scene, _ r: [CGFloat], _ labels: [String]) -> NSTabView {
+    let tv = s.add(NSTabView(frame: .zero), r)
+    for l in labels {
+        let item = NSTabViewItem()
+        item.label = l
+        tv.addTabViewItem(item)
+    }
+    return tv
+}
+
 @MainActor func build(_ name: String) -> Scene? {
     switch name {
+    case "timedate-1":
+        let s = Scene("Date & Time", frame: [14, 0, 595, 527], style: [.titled, .closable, .miniaturizable])
+        tabs(s, [34, 86, 553, 365], ["Date & Time", "Time Zone", "Network Time", "Menu Bar Clock"])
+        let stepper = s.add(NSStepper(frame: .zero), [464, 154, 15, 24])
+        stepper.autorepeat = false
+        return s
+    case "copying-1":
+        // The installer's window: its progress bar, empty, 16 px of a 19-px part.
+        let s = Scene("Install Mac OS X", frame: [90, 50, 620, 440], style: [.titled, .closable, .miniaturizable])
+        let bar = s.add(NSProgressIndicator(frame: .zero), [276, 255, 405, 19])
+        bar.doubleValue = 0
+        return s
     case "toolbar":
         // 56 of the frame's height are the toolbar's, added below.
         let s = Scene("System Preferences", frame: [14, 0, 595, 244], style: [.titled, .closable, .miniaturizable])
@@ -188,7 +211,7 @@ final class PartView: NSView {
     case "keyboard-1":
         // A focused field with its text selected, and the focus halo.
         let s = Scene("Keyboard", frame: [14, 0, 595, 545], style: [.titled, .closable, .miniaturizable])
-        s.add(PartView("tabpane", frame: .zero), [29, 114, 568, 416])
+        tabs(s, [29, 91, 568, 439], ["Settings", "Full Keyboard Access"])
         let field = s.add(NSTextField(frame: .zero), [225, 245, 173, 22])
         field.stringValue = "Type here to test settings"
         s.window.initialFirstResponder = field
@@ -199,13 +222,13 @@ final class PartView: NSView {
         return s
     case "display-1":
         let s = Scene("Displays", frame: [14, 0, 595, 411], style: [.titled, .closable, .miniaturizable])
-        s.add(PartView("tabpane", frame: .zero), [33, 117, 558, 280])
+        tabs(s, [33, 94, 558, 303], ["Display", "Color"])
         s.box("checkbox", [276, 238, 18, 18], on: true)
         s.box("checkbox", [276, 301, 18, 18], on: false)
         return s
     case "power-1":
         let s = Scene("Energy Saver", frame: [14, 0, 595, 437], style: [.titled, .closable, .miniaturizable])
-        s.add(PartView("tabpane", frame: .zero), [29, 115, 567, 276])
+        tabs(s, [29, 92, 567, 299], ["Sleep", "Options"])
         let slider = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: nil, action: nil)
         slider.numberOfTickMarks = 16
         s.add(slider, [147, 168, 347, 25])

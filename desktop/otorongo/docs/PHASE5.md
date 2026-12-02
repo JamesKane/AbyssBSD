@@ -351,3 +351,52 @@ benches were not run (the frame path did not change).
   attachments, spell checking, one text container per layout manager, and
   glyph indices equal to UTF-16 indices (so `NSGlyph` APIs see characters).
 
+
+### T2. Containers and controls (2026-12-02)
+
+Built in `otorongo-appkit`: `NSProgressIndicator` (determinate bar, verified
+`progress`; the barber pole `progress.indeterminate` animates its `$phase`,
+unverified), `NSStepper` (`stepper`, press and hold repeat, wrap and clamp),
+`NSColorWell` (composed from the push button's bezel: **unverified**, no
+reference; the colour panel is T3), `NSTabView`/`NSTabViewItem` (`tabpane`,
+`tab`, `tab.merge`; delegate, selection by click and by API; top tabs only),
+`NSSplitView` (thin and thick dividers, drag, delegate constraints, collapse;
+the thick divider is composed and **unverified**) and `NSBrowser` (item-based
+delegate; 18-px rows, focused and path selections, the arrow, the channel
+with its grip, keys, a horizontal scroller, a preview column for a chosen
+leaf, scroll offsets kept across resizes). `NSMatrix` is **not** built: no
+screen in T2 needs it.
+
+- **Finder column view (D13 ends).** `ViewMode.columns`, `FinderColumns`
+  (an `NSBrowser` whose columns are folders, read with `Content.of` on the
+  main thread when a column opens), the third segment of the view switch is
+  enabled, View ▸ as Columns (⌘3), and the status line says "1 of 21 items
+  selected". The columns start at the disk's root and open down to the
+  window's place, as `filemanager-7` shows, and a chosen file shows a preview.
+- **Reference checks (all pass).** `finder-columns@filemanager-7` passes with
+  25 accepted regions (the toolbar's, as the list scene's, and the thumb's two
+  caps, citing `scroller-v`). It masks the icons and names (as the list scenes
+  do), the preview's *Created* and *Modified* and *Version* lines (the file
+  model has neither Created nor Version, and its picture is a generic icon),
+  and the horizontal scroller at the foot (the reference's thumb is long where
+  ours, with every column fitting, shows none: **unverified**). Each column's
+  scroller stops 15 px short of the foot, where `browser.grip` sits, and the
+  preview has its own disabled channel with the grip, as the reference does.
+  The Preferences scenes' parts now go through real controls:
+  `appkit-tabview@power-1`, `@display-1` and `@timedate-1` (the `NSTabView`'s
+  pane, band and edges; `power-1`, `display-1` and `keyboard-1` use it in
+  place of the stand-in), `appkit-stepper@timedate-1` and
+  `appkit-progress@copying-1` all pass. **Deviation, tabs:** a tab is its
+  13-pt label's width plus 12 px each side, which the references fit to a
+  pixel; with Noto's metrics instead of Lucida Grande's the tabs come out 1–3
+  px off, so those scenes mask the tab row and the two band rows it opens
+  into (the `tab` and `tab.merge` parts keep their own passing records at
+  exact rectangles). The other AppKit and Finder scenes still pass.
+- **Left out, recorded:** renaming in the column view, keeping the open path
+  when the window reloads (it is rebuilt from the place), multiple selection,
+  drag in the column view, column titles and resizing, the matrix-based
+  delegate, spinning progress indicators, keyboard selection of tabs, drag
+  of the colour well, and autosaved split positions.
+- **Tests:** `ContainersControlsTests` (14, AppKit), the Finder's column
+  test; AppKit 532, shell 204, integration 53 green on Linux; library
+  evolution and `tools/dev check` ok.

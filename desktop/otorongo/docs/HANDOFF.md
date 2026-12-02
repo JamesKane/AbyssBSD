@@ -61,7 +61,7 @@ One test (`theFoldersFileTakesAnyNameAndGoesWhenNotNeeded`) needs user
 extended attributes where the tests' temporary files are; the move across
 two file systems is tested only where `XDG_RUNTIME_DIR` is on another than
 `TMPDIR` (its path through a test's hook runs on both hosts). Left of it: the Force Quit window (the Dock's, D4); file watching (it looks
-every two seconds); spatial windows (D14); column view (D13). Its review
+every two seconds); spatial windows (D14); column view (D13, built in Phase 5 T2: see PHASE5 §10). Its review
 findings are all fixed or decided limits
 ([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md),
 "Every finding left over"); **the limits were accepted by the owner on 2026-12-01.** A window on a hung

@@ -4,7 +4,7 @@
 // otorongo-refcheck's live scenes (PHASE4 S5.6). A development tool, not
 // part of the product: the names and dates are the references' own.
 //
-//   oto-finderscene --scene computer|applications|list|outline|trash
+//   oto-finderscene --scene computer|applications|list|outline|columns|trash
 //   oto-finderscene --alert OUT.png     the Empty Trash question's content
 //   oto-finderscene --desktop OUT.png   `empty`'s desktop, 1024 × 768, off
 //                                       screen (no bar, no Dock)
@@ -45,7 +45,10 @@ struct ReferenceSource: ContentSource {
         let applications = places.applications
         let script = applications.appending("AppleScript")!
         var items: [FileItem] = []
-        if path == applications {
+        if path == .root {
+            // filemanager-7's first column.
+            items = ["Applications", "Library", "System", "Users"].map { item(path, $0, .folder, old(29, 1, 13)) }
+        } else if path == applications {
             let apps: [(String, Int64)] = [
                 ("Acrobat Reader 5.0", today), ("Address Book", old(29, 1, 23)), ("Calculator", old(29, 1, 23)),
                 ("Chess", old(29, 1, 7)), ("Clock", old(29, 1, 3)), ("iChat", old(29, 1, 28)),
@@ -55,7 +58,7 @@ struct ReferenceSource: ContentSource {
                 ("QuickTime Player", old(29, 1, 18)), ("Sherlock", old(29, 1, 18)), ("Stickies", old(29, 1, 18)),
                 ("System Preferences", old(29, 1, 18)), ("TextEdit", old(29, 1, 18)), ("Utilities", old(29, 1, 18)),
             ]
-            items = apps.map { item(path, $0.0 + ".app", .application, $0.1) }
+            items = apps.map { item(path, $0.0 + ".app", .application, $0.1, size: $0.0 == "iTunes" ? 19_608_000 : nil) }
             items.append(item(path, "AppleScript", .folder, old(29, 1, 13)))
         } else if path == script {
             var examples = item(path, "Example Scripts", .folder, seconds(1976, 4, 1, 5, 24), size: 4096)
@@ -112,6 +115,9 @@ struct ReferenceSource: ContentSource {
         switch name {
         case "computer": browser = BrowserWindow(system: system, place: .computer)
         case "trash": browser = BrowserWindow(system: system, place: .folder(system.places.trash))
+        case "columns":
+            browser = BrowserWindow(system: system, place: .computer, viewMode: .columns)
+            browser.go(.folder(system.places.applications))
         case "applications", "list", "outline":
             // Reached from elsewhere, so Back is lit (filemanager-2).
             browser = BrowserWindow(system: system, place: .computer,
@@ -125,6 +131,13 @@ struct ReferenceSource: ContentSource {
         // The reference's window's top left, below the title bar and toolbar.
         browser.window.setFrameOrigin(NSPoint(x: 14, y: 23))
         browser.show()
+        if name == "columns" {
+            // filemanager-7 has iTunes chosen: its preview shows.
+            // Once what it shows is read: the choice is made on it.
+            browser.columns.reveal = system.places.applications.appending("iTunes.app")
+            // Its person had scrolled the list: Calculator's row is cut at the top.
+            browser.columns.startOffsets[1] = 64
+        }
         if name == "outline" {
             // Its person had made the names' column wider.
             let columns = browser.listView.outline.tableColumns

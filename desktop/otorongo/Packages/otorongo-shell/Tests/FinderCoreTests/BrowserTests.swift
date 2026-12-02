@@ -125,6 +125,10 @@ private func folder(_ path: String) -> Place { .folder(FilePath(path)!) }
         (0..<browser.listView.outline.numberOfRows).compactMap {
             (browser.listView.outline.item(atRow: $0) as? ListNode)?.entry.name
         }
+    case .columns:
+        (0..<browser.columns.browser.numberOfRows(inColumn: browser.columns.browser.lastColumn)).compactMap {
+            browser.columns.browser.item(atRow: $0, inColumn: browser.columns.browser.lastColumn).flatMap { ($0 as? ColumnNode)?.entry.name }
+        }
     }
 }
 
@@ -193,9 +197,29 @@ private func folder(_ path: String) -> Place { .folder(FilePath(path)!) }
         #expect(b.place == .computer)
     }
 
+    @Test func theColumnViewOpensFoldersIntoColumns() {
+        let b = browser(folder("/Applications"))
+        b.viewSwitch.selectedSegment = 2
+        b.switchView(nil)
+        #expect(b.viewMode == .columns)
+        let columns = b.columns.browser
+        // Jaguar's columns start at the disk's root and open down to the place.
+        #expect(columns.lastColumn == 1 && columns.path() == "/Applications")
+        #expect((0..<columns.numberOfRows(inColumn: 1)).compactMap {
+            (columns.item(atRow: $0, inColumn: 1) as? ColumnNode)?.entry.name
+        } == ["Editor", "Games", "Read Me.txt"])
+        columns.selectRow(1, inColumn: 1)               // Games: a folder
+        #expect(columns.lastColumn == 2 && b.selectedEntries.map(\.name) == ["Games"])
+        columns.selectRow(0, inColumn: 2)               // a file in it: a preview, no column
+        #expect(columns.lastColumn == 2 && columns.hasPreview)
+        #expect(b.selectedEntries.map(\.name) == ["Chess"])
+        b.setViewMode(.icons)
+        #expect(b.columns.browser.isHidden)
+    }
+
     @Test func theViewSwitchShowsAListWhoseFoldersOpenInPlace() {
         let b = browser(folder("/Applications"))
-        #expect(!b.viewSwitch.isEnabled(forSegment: 2), "no column view yet (D13)")
+        #expect(b.viewSwitch.isEnabled(forSegment: 2), "the column view works (D13 ended in T2)")
         b.viewSwitch.selectedSegment = 1
         b.switchView(nil)
         #expect(b.viewMode == .list && names(b) == ["Editor", "Games", "Read Me.txt"])

@@ -61,8 +61,10 @@ package enum Words {
 
     /// The status bar: "21 items, 1.01 GB available" (filemanager-2), or the
     /// count alone where no space is told (filemanager-1, trashcan).
-    package static func status(count: Int, free: Int64?, isCut: Bool = false) -> String {
-        var line = isCut ? "first \(count) items" : count == 1 ? "1 item" : "\(count) items"
+    package static func status(count: Int, free: Int64?, isCut: Bool = false, selected: Int = 0) -> String {
+        // "1 of 21 items selected" (filemanager-7, the column view's).
+        var line = selected > 0 ? "\(selected) of \(count) item\(count == 1 ? "" : "s") selected"
+            : isCut ? "first \(count) items" : count == 1 ? "1 item" : "\(count) items"
         if let free {
             let room = free < 1_048_576 ? "\(max(0, free) / 1024) KB" : large(free, megabyteDigits: 1)
             line += ", \(room) available"

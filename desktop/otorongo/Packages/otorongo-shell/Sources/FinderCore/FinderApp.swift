@@ -402,7 +402,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
             .app("Cut", "cut:", "x"), .app("Copy", "copy:", "c"), .app("Paste", "paste:", "v"),
             .app("Select All", "selectAll:", "a"),
         ])
-        menu("View", [.finder("as Icons", "viewAsIcons:", "1"), .finder("as List", "viewAsList:", "2"), .line,
+        menu("View", [.finder("as Icons", "viewAsIcons:", "1"), .finder("as List", "viewAsList:", "2"), .finder("as Columns", "viewAsColumns:", "3"), .line,
                       .finder("Show All Files", "toggleAllFiles:", ".", [.command, .shift])])
         menu("Go", [
             .finder("Back", "goBack:", "["), .finder("Forward", "goForward:", "]"),
@@ -459,6 +459,7 @@ final class FinderActions: NSObject, NSMenuItemValidation {
     @IBAction func closeWindow(_ sender: Any?) { finder?.front?.window.performClose(sender) }
     @IBAction func viewAsIcons(_ sender: Any?) { finder?.front?.setViewMode(.icons) }
     @IBAction func viewAsList(_ sender: Any?) { finder?.front?.setViewMode(.list) }
+    @IBAction func viewAsColumns(_ sender: Any?) { finder?.front?.setViewMode(.columns) }
     @IBAction func toggleAllFiles(_ sender: Any?) { finder?.front?.showsAllFiles.toggle() }
     @IBAction func goBack(_ sender: Any?) { finder?.front?.goBack(sender) }
     @IBAction func goForward(_ sender: Any?) { finder?.front?.goForward(sender) }
@@ -494,6 +495,8 @@ final class FinderActions: NSObject, NSMenuItemValidation {
             item.state = front.viewMode == .icons ? .on : .off
         case "viewAsList:":
             item.state = front.viewMode == .list ? .on : .off
+        case "viewAsColumns:":
+            item.state = front.viewMode == .columns ? .on : .off
         case "toggleAllFiles:":
             item.state = front.showsAllFiles ? .on : .off
         default: break
