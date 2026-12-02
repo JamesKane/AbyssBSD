@@ -27,10 +27,23 @@ bar's verified parts, as SystemUIServer draws the bar.
 | Where | under the title bar, above a toolbar; the content keeps its size and the frame grows | a choice (the toolbar's rule) |
 
 The metrics are the theme's (`tokens/menubar.plist`), the same values as
-MenuBarCore's `MenuBarMetrics`. Compared by eye on the renders
-`OTO_STRIP_PNG=<prefix> swift test --filter MenuStripTests` writes; the
-golden is `Tests/AppKitTests/Goldens/appkit/menu-strip.png` (the title bar
-and the strip, active).
+MenuBarCore's `MenuBarMetrics`. Every record cited above is a PASS.
+
+## Reviewed against `full`
+
+A strip with `full`'s titles (Address Book, File, Edit, View, Card, Window,
+Help; Address Book open), rendered offscreen 475 wide, was stacked by eye
+under `full`'s bar from x=45 (where Address Book begins, after the Apple
+menu), 22 rows each. The band, its two rules, the open title's blue and its
+white bold words, the baseline and the weights agree. The titles' places
+differ by a few pixels either way (Address Book is 115 wide here and 117 in
+`full`; Help begins about 4 px later): the substitute font's widths, which
+the bar has too
+([menubar-title-live@full.md](menubar-title-live@full.md)). Nothing moved, so
+the golden stands. The renders: `OTO_STRIP_PNG=<prefix> swift test --filter
+MenuStripTests` writes the open, menu and inactive states; the golden is
+`Tests/AppKitTests/Goldens/appkit/menu-strip.png` (the title bar and the
+strip, active).
 
 ## Deviations (deliberate, or not yet done)
 

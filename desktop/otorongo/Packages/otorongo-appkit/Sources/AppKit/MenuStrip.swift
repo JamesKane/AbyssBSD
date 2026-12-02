@@ -152,19 +152,18 @@ final class _MenuStripView: NSView {
     // MARK: Pointer
 
     /// What the window does with a press while a menu of the strip is open:
-    /// one away from the strip and the menu closes it, and goes no further.
+    /// one away from the strip closes it, and goes no further. (A press on
+    /// the menu is the popup's, on its own surface: the window never has
+    /// it, even where the compositor moved the menu over the content.)
     /// True when the press was taken so.
     func pressAway(at windowPoint: NSPoint) -> Bool {
-        guard tracker != nil else { return false }
-        if bounds.contains(convert(windowPoint, from: nil)) { return false }
-        if menuRect?.contains(windowPoint) == true { return false }
+        guard tracker != nil, !bounds.contains(convert(windowPoint, from: nil)) else { return false }
         close()
         return true
     }
 
     override func mouseDown(with event: NSEvent) {
         let p = event.locationInWindow
-        if let r = menuRect, r.contains(p) { return forward(p, release: false) }
         guard NSApplication.shared.modalWindow == nil, let i = title(at: p) else { return close() }
         if i == openIndex { return close() }
         open(i)
