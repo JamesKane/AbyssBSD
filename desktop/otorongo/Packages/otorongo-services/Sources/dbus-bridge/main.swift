@@ -68,6 +68,13 @@ let host = MenuServiceHost(registration: registration)
 host.say = say
 let bridge = DBusBridge(server: server, publisher: host)
 bridge.say = say
+// org.freedesktop.Notifications, shown by the banner (PHASE4 S7.N).
+if let hub = NotificationHub(server: server) {
+    hub.say = say
+    bridge.notifications = hub
+} else {
+    say("can't serve org.freedesktop.Notifications")
+}
 host.onControl = { bridge.adoptControl($0) }
 // Stopped by a signal, it lets every application go (`End`) and removes its
 // socket.
