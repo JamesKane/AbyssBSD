@@ -244,6 +244,33 @@ else
     kill $gtk_pid 2>/dev/null
 fi
 echo "gtk menus: $gtk_menus"
+# The portals (PHASE4 S7): the session's bridge answers org.freedesktop.portal.Desktop
+# (Settings, OpenURI) and org.freedesktop.FileManager1. A real GDBus client reads
+# Aqua's colour scheme and the interfaces' versions and introspects the object.
+# Nothing is opened: OpenURI would start an application.
+portals=failed
+if ! command -v gdbus >/dev/null 2>&1; then
+    portals=skipped; echo "(skipped: no gdbus)"
+else
+    portal_bus="unix:path=$R/otorongo/bus"
+    portal_call() { DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus call --session --timeout 5 \
+        --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method "$@" 2>&1; }
+    p_scheme=$(portal_call org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance color-scheme)
+    p_version=$(portal_call org.freedesktop.DBus.Properties.Get org.freedesktop.portal.OpenURI version)
+    p_xml=$(DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus introspect --session \
+        --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop 2>&1)
+    p_files=$(DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus introspect --session \
+        --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 2>&1)
+    echo "color-scheme: $p_scheme"; echo "OpenURI version: $p_version"
+    if [ "$p_scheme" = "(<uint32 2>,)" ] && [ "$p_version" = "(<uint32 4>,)" ] &&
+        echo "$p_xml" | grep -q "ReadOne" && echo "$p_xml" | grep -q "OpenURI" &&
+        ! echo "$p_xml" | grep -q "FileChooser" && echo "$p_files" | grep -q "ShowItems"; then
+        portals=ok
+    else
+        echo "$p_xml" | head -5
+    fi
+fi
+echo "portals: $portals"
 echo "--- no window: ⌘M, then ⌘Q goes through the bar"
 windowless_quit=0
 XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke
@@ -345,6 +372,10 @@ grep -q "^dbus-bridge: ready" "$R/lw.log" || { echo "FAIL: dbus-bridge did not s
 # Where GTK 3 is installed (FreeBSD's CI jail), skipping is a failure too.
 if [ "$gtk_menus" = skipped ] && { [ "$(uname -s)" = FreeBSD ] || [ -n "${OTO_SMOKE_REQUIRE_GTK:-}" ]; }; then
     echo "FAIL: the GTK menu check was skipped where GTK 3 is required"; ok=1
+fi
+[ "$portals" != failed ] || { echo "FAIL: the portals did not answer through dbus-bridge"; ok=1; }
+if [ "$portals" = skipped ] && [ "$(uname -s)" = FreeBSD ]; then
+    echo "FAIL: the portals check was skipped where gdbus is required"; ok=1
 fi
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }

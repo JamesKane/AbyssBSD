@@ -42,6 +42,15 @@ package struct LaunchService: Sendable {
                 return LaunchWire.refusal("no application opens it")
             }
             return LaunchWire.found(Self.description(app))
+        case .scheme(let scheme):
+            if let app = index.application(handlingScheme: scheme), Self.isStillThere(app) {
+                return LaunchWire.found(Self.description(app))
+            }
+            index.scan()
+            guard let app = index.application(handlingScheme: scheme) else {
+                return LaunchWire.refusal("no application opens \(scheme): links")
+            }
+            return LaunchWire.found(Self.description(app))
         case .list(let offset):
             // Read afresh at the first page: what has been installed since.
             if offset == 0 { index.scan() }
