@@ -261,7 +261,9 @@ static void shell_take_switching(struct wl_client *client, struct wl_resource *r
 static void shell_take_key_equivalents(struct wl_client *client, struct wl_resource *resource) {
     (void)client;
     struct shell_binding *b = wl_resource_get_user_data(resource);
+    if (b->keys) return;
     b->keys = true;
+    if (b->p && b->p->hooks.menu_bar_changed) b->p->hooks.menu_bar_changed(b->p->hooks.ctx);
 }
 
 static const struct otorongo_shell_v1_interface shell_impl = {
@@ -280,9 +282,14 @@ static const struct otorongo_shell_v1_interface shell_impl = {
 };
 
 static void shell_resource_destroyed(struct wl_resource *resource) {
-    /* Safe after tw_privileged_destroy too: it re-initialises every link. */
+    /* Safe after tw_privileged_destroy too: it re-initialises every link,
+     * and leaves no `p` to call. */
     wl_list_remove(wl_resource_get_link(resource));
-    free(wl_resource_get_user_data(resource));
+    struct shell_binding *b = wl_resource_get_user_data(resource);
+    struct tw_privileged *p = b->p;
+    bool was_menu_bar = b->keys;
+    free(b);
+    if (was_menu_bar && p && p->hooks.menu_bar_changed) p->hooks.menu_bar_changed(p->hooks.ctx);
 }
 
 static void shell_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
@@ -401,6 +408,16 @@ pid_t tw_client_process(struct wl_client *client) {
 }
 
 int tw_shell_count(struct tw_privileged *p) { return p ? wl_list_length(&p->shells) : 0; }
+
+bool tw_shell_has_menu_bar(struct tw_privileged *p) {
+    if (!p) return false;
+    struct wl_resource *r;
+    wl_resource_for_each(r, &p->shells) {
+        struct shell_binding *b = wl_resource_get_user_data(r);
+        if (b->keys) return true;
+    }
+    return false;
+}
 
 /* MARK: - Setup */
 

@@ -1654,6 +1654,36 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
 | S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
+**S6.2, the WindowServer's side (built).** `Protocols/gtk-shell1.xml` is our
+own BSD-2-Clause description of `gtk_shell1` (v5) and `gtk_surface1`, written
+from the interface's facts: the requests, events and argument types were
+read from the `wl_interface` tables compiled into the installed libgdk-3 and
+libgtk-4, and they match ours exactly. The wire side is `CWlroots/gtk_shell.c`,
+the policy `WindowServerCore/GtkShell.swift`:
+
+- `capabilities` is `global_menu_bar` (2) only while a menu bar runs (a
+  shell binding took key equivalents: SystemUIServer), else 0; sent on bind
+  and to every binding when the bar comes or goes. Not `global_app_menu`:
+  ForeignMenuWire carries no window without a menu bar path, so an
+  app-menu-only window would lose its menu.
+- `set_dbus_properties` → ForeignMenuWire `set` (window = the toplevel's
+  number, pid from the client's credentials), and the surface's menu
+  address becomes `Properties.address`, which `otorongo_shell_v1.focused`
+  carries. An `otorongo_menu_manager_v1` address on the same surface wins.
+  The address is the window's alone: it never stands for a windowless
+  application. Withdrawn (nulls, no menu bar path or bus name, a string
+  that isn't printable ASCII of at most 255 bytes) → `clear`; not a
+  protocol error. A second `gtk_surface1` for one surface is
+  (`surface_exists`); the other requests are accepted and ignored.
+- `clear` when the toplevel, the surface, the `gtk_surface1` or the client
+  goes: exactly one per `set`.
+- `BridgeSender` sends off the compositor's thread (one worker, woken by a
+  pipe; bootstrapd look-up, one message per connection), keeping only the
+  latest message per window; what can't be delivered is tried again at the
+  next change. Tests use a sink instead (`GtkShellTests`).
+
+Not yet: `dbus-bridge` itself (another branch), the smoke with `geany`.
+
 ## 13. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1.

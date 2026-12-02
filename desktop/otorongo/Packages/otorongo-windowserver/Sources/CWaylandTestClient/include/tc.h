@@ -198,4 +198,20 @@ int tc_output_failed(struct tc_client *c);
 bool tc_toplevel_list_bind(struct tc_client *c);
 int tc_foreign_toplevels(struct tc_client *c);
 
+/* gtk_shell1, as GTK binds it: at `version`, once. The capabilities events
+ * heard, and the last one's value. */
+bool tc_gtk_bind(struct tc_client *c, uint32_t version);
+int tc_gtk_capability_events(struct tc_client *c);
+uint32_t tc_gtk_capabilities(struct tc_client *c);
+/* A gtk_surface1 for the window's surface (NULL before tc_gtk_bind). It
+ * outlives the window until released. */
+struct tc_gtk_surface;
+struct tc_gtk_surface *tc_gtk_surface(struct tc_window *w);
+void tc_gtk_set_dbus_properties(struct tc_gtk_surface *s, const char *application_id, const char *app_menu_path,
+                                const char *menubar_path, const char *window_object_path,
+                                const char *application_object_path, const char *unique_bus_name);
+void tc_gtk_release(struct tc_gtk_surface *s);
+/* Every request the server accepts and ignores, once. */
+void tc_gtk_ignored_requests(struct tc_gtk_surface *s);
+
 #endif
