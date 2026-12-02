@@ -60,3 +60,12 @@ public indirect enum DBusValue: Equatable, Sendable {
         }
     }
 }
+
+extension DBusValue {
+    /// The signature of the value's type, as a variant would carry it.
+    public func signature() throws(DBusError) -> [UInt8] {
+        var codes: [UInt8] = []
+        try type().appendCodes(to: &codes)
+        return codes
+    }
+}
