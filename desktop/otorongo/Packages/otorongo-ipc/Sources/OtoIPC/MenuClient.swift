@@ -348,11 +348,11 @@ private func detachThread(_ body: @escaping @Sendable () -> Void) -> Bool {
     let context = unsafe Unmanaged.passRetained(Work(body)).toOpaque()
     #if os(FreeBSD)
     var thread: pthread_t?
-    let made = pthread_create(&thread, nil, { context in
-        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+    let made = unsafe pthread_create(&thread, nil, { context in
+        unsafe Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
         return nil
-    }, context)
-    if made == 0, let thread { _ = pthread_detach(thread) }
+    }, unsafe context)
+    if made == 0, let thread = unsafe thread { _ = unsafe pthread_detach(thread) }
     #else
     var thread = pthread_t()
     let made = unsafe pthread_create(&thread, nil, { context in

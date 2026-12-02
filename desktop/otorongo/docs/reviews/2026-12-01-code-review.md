@@ -34,6 +34,9 @@ what it did not mention.
   that build, so a warm build proves nothing about files it did not touch.
   This also found that `OtoIPC` and `OtoPlatform`, strict already, had
   collected warnings from recent work; they are clean again.
+- FreeBSD compiles code Linux does not (`#if os(FreeBSD)`): it found five
+  unmarked sites in `MenuClient.swift` that the Linux pass could not see. Run
+  the jail build after any such pass.
 - **Done:** `NSEvent`'s scroll deltas are `let`s; `NSEvent`, `NSFont`,
   `NSColor`, `NSWorkspace` and `NSPasteboard` each say why they are
   `@unchecked Sendable`. The open ones (as Cocoa's are subclassed) say that a
