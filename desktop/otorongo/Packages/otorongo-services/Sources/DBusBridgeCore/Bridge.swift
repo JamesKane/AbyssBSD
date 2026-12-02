@@ -36,7 +36,7 @@ public protocol MenuPublisher: AnyObject {
 public final class DBusBridge {
     public let server: DBusServer
     private let publisher: MenuPublisher
-    private var windows: [UInt64: WindowMenus] = [:]
+    private var windows: [UInt64: ForeignWindowMenus] = [:]
     private var waiting: [UInt64: (properties: ForeignMenuWire.Properties, deadline: Double)] = [:]
     private var controls: [Int32] = []
 
@@ -133,7 +133,11 @@ public final class DBusBridge {
               windows.values.filter({ $0.connection == id }).count < Self.maxWindowsPerConnection else {
             return say("too many windows; window \(p.window)'s menus are not served")
         }
-        let w = WindowMenus(properties: p, connection: id, server: server)
+        let w: ForeignWindowMenus
+        switch p.kind {
+        case .gtk: w = WindowMenus(properties: p, connection: id, server: server)
+        case .dbusmenu: w = DbusMenuWindow(properties: p, connection: id, server: server)
+        }
         guard publisher.publish(p.address, w) else { return say("can't serve \(p.address)") }
         windows[p.window] = w
         let name = p.address
@@ -211,10 +215,10 @@ public final class DBusBridge {
     /// is something to do) and serve what there is. Returns the `extra`
     /// descriptors that are ready, for the caller to serve.
     @discardableResult
-    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1) -> [pollfd] {
+    public func turn(extra: [pollfd] = [], waitingAtMost ms: Int32 = -1, wakeAt: Double? = nil) -> [pollfd] {
         var fds = extra + watched
         var wait = ms
-        if let deadline = nextDeadline {
+        if let deadline = [nextDeadline, wakeAt].compactMap({ $0 }).min() {
             let until = Int32(max(0, min((deadline - server.now()) * 1000 + 1, 60_000)))
             wait = wait < 0 ? until : min(wait, until)
         }

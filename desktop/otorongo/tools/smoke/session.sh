@@ -299,6 +299,94 @@ else
     echo "banner lines:"; grep '^banner: ' "$R/lw.log" | tail -12
 fi
 echo "notifications: $notifications"
+# The portals (PHASE4 S7): the session's bridge answers org.freedesktop.portal.Desktop
+# (Settings, OpenURI) and org.freedesktop.FileManager1. A real GDBus client reads
+# Aqua's colour scheme and the interfaces' versions and introspects the object.
+# Nothing is opened: OpenURI would start an application.
+portals=failed
+if ! command -v gdbus >/dev/null 2>&1; then
+    portals=skipped; echo "(skipped: no gdbus)"
+else
+    portal_bus="unix:path=$R/otorongo/bus"
+    portal_call() { DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus call --session --timeout 5 \
+        --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method "$@" 2>&1; }
+    p_scheme=$(portal_call org.freedesktop.portal.Settings.ReadOne org.freedesktop.appearance color-scheme)
+    p_version=$(portal_call org.freedesktop.DBus.Properties.Get org.freedesktop.portal.OpenURI version)
+    p_xml=$(DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus introspect --session \
+        --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop 2>&1)
+    p_files=$(DBUS_SESSION_BUS_ADDRESS=$portal_bus gdbus introspect --session \
+        --dest org.freedesktop.FileManager1 --object-path /org/freedesktop/FileManager1 2>&1)
+    echo "color-scheme: $p_scheme"; echo "OpenURI version: $p_version"
+    if [ "$p_scheme" = "(<uint32 2>,)" ] && [ "$p_version" = "(<uint32 4>,)" ] &&
+        echo "$p_xml" | grep -q "ReadOne" && echo "$p_xml" | grep -q "OpenURI" &&
+        ! echo "$p_xml" | grep -q "FileChooser" && echo "$p_files" | grep -q "ShowItems"; then
+        portals=ok
+    else
+        echo "$p_xml" | head -5
+    fi
+fi
+echo "portals: $portals"
+# S7.Q: a Qt application's menus. Stock `kcalc` (KDE's calculator) with KDE's
+# platform integration: the bridge owns com.canonical.AppMenu.Registrar so
+# Qt exports its menu bar as com.canonical.dbusmenu, the WindowServer's
+# org_kde_kwin_appmenu_manager (offered while the bar runs) says where, and the
+# bridge serves it as MenuWire. The check: the bar shows kcalc's File and
+# Edit, the menu service has them, and choosing a toggle through
+# MenuWire switches it in kcalc (its own layout then says so, and describe
+# marks it checked). Skipped where there is no kcalc or no Qt/KDE platform
+# plugin (the program exits, or never shows a window).
+qt_menus=skipped
+if command -v kcalc >/dev/null 2>&1; then
+    qt_menus=failed
+    echo "--- a Qt application's menus through dbus-bridge and the bar"
+    mkdir -p "$R/qtcfg"
+    env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 QT_QPA_PLATFORM=wayland \
+        QT_QPA_PLATFORMTHEME=kde XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true HOME=$H \
+        XDG_CONFIG_HOME=$R/qtcfg DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus \
+        kcalc >"$R/kcalc.out" 2>&1 &
+    qt_pid=$!
+    i=0; while [ $i -lt 75 ] && ! grep -q '^menubar: titles kcalc | File' "$R/lw.log" 2>/dev/null && kill -0 $qt_pid 2>/dev/null; do
+        sleep 0.2; i=$((i + 1))
+    done
+    if grep -q '^menubar: titles kcalc | File' "$R/lw.log"; then
+        sleep 1
+        grep '^menubar: titles kcalc' "$R/lw.log" | tail -1
+        qt_name=$(XDG_RUNTIME_DIR=$R "$OM" list 2>&1 | grep -- '^kcalc' | head -1 | cut -f2)
+        echo "service: $qt_name"
+        [ -z "$qt_name" ] || XDG_RUNTIME_DIR=$R "$OM" describe "$qt_name" >"$R/qt-menus.txt" 2>&1
+        head -14 "$R/qt-menus.txt"
+        # Settings > Science Mode, a radio item of kcalc's own, chosen through
+        # MenuWire: kcalc switches mode and says so (ItemsPropertiesUpdated or
+        # a new layout), so the service then describes it as checked.
+        grep -q 'settings.science-mode.*checked' "$R/qt-menus.txt" && echo "FAIL (setup): Science Mode was on already"
+        XDG_RUNTIME_DIR=$R "$OM" run "$qt_name" settings.science-mode 2>&1 | head -2
+        i=0; while [ $i -lt 25 ]; do
+            XDG_RUNTIME_DIR=$R "$OM" describe "$qt_name" 2>&1 | grep -q 'settings.science-mode.*checked' && break
+            sleep 0.2; i=$((i + 1))
+        done
+        XDG_RUNTIME_DIR=$R "$OM" describe "$qt_name" 2>&1 | grep 'science-mode\|simple-mode'
+        # And with the pointer on the bar: Edit, then its first item (Undo,
+        # which does nothing to an empty calculator); the bar says it chose it.
+        qt_centres=$(grep '^menubar: title-centres ' "$R/lw.log" | tail -1 | cut -d' ' -f3-)
+        edit_x=$(echo "$qt_centres" | cut -d' ' -f3)
+        if [ -n "$edit_x" ]; then
+            { sleep 0.3; printf 'm %s 10\np\nr\n' "$edit_x"; sleep 0.5; printf 'm %s 34\np\nr\n' "$((edit_x + 8))"; sleep 0.5; } | point
+        fi
+        sleep 0.3
+        grep '^menubar: chose Undo' "$R/lw.log" | tail -1
+        grep -q '^menubar: titles kcalc | File | Edit | Settings' "$R/lw.log" && grep -q 'file.quit' "$R/qt-menus.txt" &&
+            grep -q '^menubar: chose Undo' "$R/lw.log" &&
+            ! grep -q 'settings.science-mode.*checked' "$R/qt-menus.txt" && [ $i -lt 25 ] && qt_menus=ok
+    elif kill -0 $qt_pid 2>/dev/null; then
+        cat "$R/kcalc.out"
+    else
+        wait $qt_pid 2>/dev/null; echo "(kcalc ended: $(head -3 "$R/kcalc.out"))"
+        # No Qt Wayland platform plugin (or no KDE one): nothing of ours to judge.
+        grep -qi 'platform plugin\|could not load\|cannot connect' "$R/kcalc.out" && qt_menus=skipped
+    fi
+    kill $qt_pid 2>/dev/null
+fi
+echo "qt menus: $qt_menus"
 echo "--- no window: ⌘M, then ⌘Q goes through the bar"
 windowless_quit=0
 XDG_RUNTIME_DIR=$R "$OPEN" -b org.otorongo.smoke
@@ -408,6 +496,19 @@ if [ "$notifications" = skipped ] && { [ "$(uname -s)" = FreeBSD ] || [ -n "${OT
     echo "FAIL: the notification check was skipped where gdbus is required"; ok=1
 fi
 grep -qxF "banner: ready" "$R/lw.log" || { echo "FAIL: the notification banner did not start"; ok=1; }
+[ "$portals" != failed ] || { echo "FAIL: the portals did not answer through dbus-bridge"; ok=1; }
+if [ "$portals" = skipped ] && [ "$(uname -s)" = FreeBSD ]; then
+    echo "FAIL: the portals check was skipped where gdbus is required"; ok=1
+fi
+[ "$qt_menus" != failed ] ||
+    { echo "FAIL: a Qt application's menus did not reach the bar and back (through dbus-bridge)"; ok=1; }
+# Skipping is allowed where no Qt application is installed; on request (a
+# machine known to have kcalc), or where the owner has established Qt is there,
+# it is a failure too. FreeBSD is not listed: whether kcalc and KDE's platform
+# plugin are in the CI jail isn't established.
+if [ "$qt_menus" = skipped ] && [ -n "${OTO_SMOKE_REQUIRE_QT:-}" ]; then
+    echo "FAIL: the Qt menu check was skipped where Qt is required"; ok=1
+fi
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
