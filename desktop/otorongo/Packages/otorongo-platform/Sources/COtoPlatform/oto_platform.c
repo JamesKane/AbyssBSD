@@ -212,9 +212,14 @@ long oto_recvmsg_fds(int sock, void *buf, size_t len, int *fds, int max_fds,
         return -1;
     }
     struct iovec iov = { .iov_base = buf, .iov_len = len };
+    /* Room for descriptors, and for other control data a peer may send with
+     * them: on FreeBSD a D-Bus client sends SCM_CREDS (a struct cmsgcred, over
+     * 80 bytes) with its first byte, and a buffer with room for descriptors
+     * only comes back MSG_CTRUNC, which would end the connection. Those
+     * messages are skipped below; only SCM_RIGHTS is kept. */
     union {
         struct cmsghdr align;
-        char buf[CMSG_SPACE(sizeof(int) * OTO_MAX_FDS)];
+        char buf[CMSG_SPACE(sizeof(int) * OTO_MAX_FDS) + 1024];
     } control;
     memset(&control, 0, sizeof control);
 

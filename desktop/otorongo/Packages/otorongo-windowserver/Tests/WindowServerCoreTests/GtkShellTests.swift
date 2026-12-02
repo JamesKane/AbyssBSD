@@ -172,12 +172,18 @@ extension Wlroots {
         let (h, bridge, shell, app) = try setUp()
         let other = try h.connect()
         let (_, to) = try h.window(other, title: "other", app: "org.otorongo.other")
-        let w = try #require(tc_window_create(app, 300, 200, "gedit", "org.gnome.gedit", TC_DECORATION_SERVER, 0xFFFF_0000))
+        let before = Set(h.compositor.toplevels.map { ObjectIdentifier($0) })
+        // Variables, not literals inside `#require(...)`: a C string made
+        // there is not the one the call was given by the time it is sent
+        // (the server saw a title that wasn't UTF-8, on FreeBSD).
+        let title = "gedit", appID = "org.gnome.gedit"
+        let created = tc_window_create(app, 300, 200, title, appID, TC_DECORATION_SERVER, 0xFFFF_0000)
+        let w = try #require(created)
         let s = try #require(tc_gtk_surface(w))
         gedit(s)
         var t: Toplevel?
         #expect(h.spin {
-            t = h.compositor.toplevels.first { $0.appID == "org.gnome.gedit" && $0.mapped }
+            t = h.compositor.toplevels.first { !before.contains(ObjectIdentifier($0)) && $0.mapped }
             return t != nil
         })
         let mapped = try #require(t)

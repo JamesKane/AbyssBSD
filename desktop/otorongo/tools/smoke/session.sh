@@ -189,15 +189,42 @@ if [ -n "$GTK" ]; then
     if [ "$(grep -c '^lsd: started pid ' "$R/lw.log")" -gt "$started" ]; then
         dock_gtk=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
         ps -p "$dock_gtk" -o pid= -o command=
-        # S6.2: its menus, which `dbus-bridge` read from it, are served as a
-        # MenuWire service the bar can ask: a title of GTK's own is there.
-        echo "--- $GTK's menus through dbus-bridge"
-        gtk_list=$(XDG_RUNTIME_DIR=$R "$OM" list 2>&1); echo "$gtk_list"
-        gtk_name=$(echo "$gtk_list" | grep -i -- '-w[0-9]' | head -1 | cut -f1)
-        [ -z "$gtk_name" ] || { XDG_RUNTIME_DIR=$R "$OM" describe "$gtk_name" 2>&1 | head -12 | tee "$R/gtk-menus.txt"; }
         kill -TERM "$dock_gtk" 2>/dev/null
         sleep 1
     fi
+fi
+# S6.2: a GTK application's menus, read by dbus-bridge from the application
+# (org.gtk.Menus / org.gtk.Actions on the session "bus" that is the bridge) and
+# served as MenuWire: `gtkmenu` is a stock GtkApplication with a GMenuModel
+# menubar, which geany (a GtkMenuBar) is not. Choosing File > Open runs the
+# action in GTK's own process, which says so.
+gtk_menus=skipped
+if cc -O0 "$WT/tools/smoke/gtkmenu.c" -ldl -o "$R/gtkmenu" 2>/dev/null; then
+    echo "--- a GTK application's menus through dbus-bridge"
+    env XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 GDK_BACKEND=wayland \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=$R/otorongo/bus "$R/gtkmenu" >"$R/gtkmenu.out" 2>&1 &
+    gtk_pid=$!
+    i=0; while [ $i -lt 30 ] && ! grep -q '^ready' "$R/gtkmenu.out" 2>/dev/null && kill -0 $gtk_pid 2>/dev/null; do
+        sleep 0.2; i=$((i + 1))
+    done
+    if grep -q '^ready' "$R/gtkmenu.out"; then
+        gtk_menus=failed
+        cat "$R/gtkmenu.out"
+        sleep 1
+        gtk_name=$(XDG_RUNTIME_DIR=$R "$OM" list 2>&1 | grep -i -- '_w[0-9]' | head -1 | cut -f2)
+        echo "service: $gtk_name"
+        if [ -n "$gtk_name" ]; then
+            XDG_RUNTIME_DIR=$R "$OM" describe "$gtk_name" 2>&1 | tee "$R/gtk-menus.txt" | head -14
+            XDG_RUNTIME_DIR=$R "$OM" run "$gtk_name" app.open 2>&1 | head -2
+            sleep 0.5
+            grep -q '^activated=open' "$R/gtkmenu.out" && grep -qi 'file' "$R/gtk-menus.txt" && gtk_menus=ok
+        fi
+    elif [ "$(wc -c <"$R/gtkmenu.out")" -gt 0 ] && ! kill -0 $gtk_pid 2>/dev/null; then
+        echo "(no GTK 3 runtime: $(head -1 "$R/gtkmenu.out"))"
+    else
+        gtk_menus=failed; cat "$R/gtkmenu.out"
+    fi
+    kill $gtk_pid 2>/dev/null
 fi
 echo "--- no window: ⌘M, then ⌘Q goes through the bar"
 windowless_quit=0
@@ -295,10 +322,8 @@ grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked 
     { echo "FAIL: lsd was not started once, on demand"; ok=1; }
 grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
 grep -q "^dbus-bridge: ready" "$R/lw.log" || { echo "FAIL: dbus-bridge did not start"; ok=1; }
-if [ -n "$GTK" ]; then
-    grep -qi "file" "$R/gtk-menus.txt" 2>/dev/null ||
-        { echo "FAIL: $GTK's menus did not reach the menu service (through dbus-bridge)"; ok=1; }
-fi
+[ "$gtk_menus" != failed ] ||
+    { echo "FAIL: a GTK application's menus did not reach the menu service and back (through dbus-bridge)"; ok=1; }
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
