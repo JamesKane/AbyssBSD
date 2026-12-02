@@ -34,10 +34,10 @@ func listenOn(_ path: String) -> Int32 {
     var addr = sockaddr_un()
     addr.sun_family = sa_family_t(AF_UNIX)
     let bytes = Array(path.utf8)
-    withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() where i < raw.count - 1 { raw[i] = b } }
-    unlink(path)
-    let ok = withUnsafePointer(to: &addr) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    unsafe withUnsafeMutableBytes(of: &addr.sun_path) { raw in for (i, b) in bytes.enumerated() where i < raw.count - 1 { unsafe raw[i] = b } }
+    unsafe unlink(path)
+    let ok = unsafe withUnsafePointer(to: &addr) {
+        unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
     guard fd >= 0, ok == 0, listen(fd, 16) == 0 else { exit(2) }
     return fd
@@ -49,7 +49,7 @@ var privilegedCount = 0
 while true {
     var fds = [pollfd(fd: ordinary, events: Int16(POLLIN), revents: 0),
                pollfd(fd: privileged, events: Int16(POLLIN), revents: 0)]
-    if poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; exit(3) }
+    if unsafe poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; exit(3) }
     if fds[0].revents != 0 { let c = accept(ordinary, nil, nil); if c >= 0 { close(c) } }
     if fds[1].revents != 0 {
         let c = accept(privileged, nil, nil)

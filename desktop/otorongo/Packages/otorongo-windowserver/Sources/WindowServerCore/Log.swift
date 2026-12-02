@@ -11,6 +11,6 @@ import Glibc
 package enum ServerLog {
     package static func say(_ s: String) {
         var line = Array("WindowServer: \(s)\n".utf8)
-        _ = line.withUnsafeMutableBufferPointer { write(2, $0.baseAddress, $0.count) }
+        _ = unsafe line.withUnsafeMutableBufferPointer { unsafe write(2, $0.baseAddress, $0.count) }
     }
 }

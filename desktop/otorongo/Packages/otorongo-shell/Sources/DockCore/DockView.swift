@@ -237,7 +237,7 @@ package final class DockView: NSView {
         let name = "\(pixels) \(key(of: tile))"
         if let known = bitmaps[name] { return known }
         guard pixels > 0, let image = icon(of: tile),
-              let c = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+              let c = unsafe CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
@@ -260,7 +260,7 @@ package final class DockView: NSView {
 
     private static func picture(at path: String) -> NSImage? {
         var info = stat()
-        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= largestIconFile
+        guard unsafe stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= largestIconFile
         else { return nil }
         return NSImage(contentsOfFile: path)
     }

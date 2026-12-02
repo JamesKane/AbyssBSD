@@ -68,7 +68,7 @@ final class MenuExport: MenuProvider {
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }
             src.suspend()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { box.export?.serve() }
                 box.source?.resume()
             }, forMode: .common)
@@ -260,18 +260,18 @@ final class MenuExport: MenuProvider {
         let points = NSSize(width: size.width * fit, height: size.height * fit)
         let width = max(1, Int((points.width * CGFloat(scale)).rounded()))
         let height = max(1, Int((points.height * CGFloat(scale)).rounded()))
-        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        guard let c = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                 bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue),
-              let data = c.data else { return nil }
+              let data = unsafe c.data else { return nil }
         c.clear(CGRect(x: 0, y: 0, width: width, height: height))
         c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         let previous = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
         image.draw(in: NSRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.current = previous
-        let pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
+        let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
                                                count: width * height * 4))
         return MenuExtraImage(width: width, height: height, scale: scale, pixels: pixels)
     }

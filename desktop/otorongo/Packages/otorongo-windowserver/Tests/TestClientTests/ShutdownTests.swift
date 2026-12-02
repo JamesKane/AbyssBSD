@@ -44,7 +44,7 @@ private func accepts(_ path: String) -> Bool {
         try #require(FileManager.default.isExecutableFile(atPath: exe.path),
                      "WindowServer is not built; run `swift build` (tools/dev test does)")
         // Short: a socket path must fit in sun_path.
-        let dir = "/tmp/otows-\(getpid())"
+        let dir = "\(scratchBase)/otows-\(getpid())"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(atPath: dir) }

@@ -45,28 +45,28 @@ public final class PasteboardServer {
                 transferLimits: TransferLimits = .init()) throws(Failure) {
         core = PasteboardCore(limits: limits)
         transfers = Transfers(limits: transferLimits)
-        var hooks = pw_hooks()
-        hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
-        hooks.selection = { ctx, offer, mimes, n in
-            let server = PasteboardServer.of(ctx)
-            let names = (0..<Int(n)).compactMap { mimes?[$0].map { String(cString: $0) } }
+        var hooks = unsafe pw_hooks()
+        unsafe hooks.ctx = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe hooks.selection = { ctx, offer, mimes, n in
+            let server = unsafe PasteboardServer.of(ctx)
+            let names = (0..<Int(n)).compactMap { unsafe mimes?[$0].map { unsafe String(cString: $0) } }
             server.emptyDue = nil
             server.perform(server.core.selectionOffered(Int(offer), mimes: names))
         }
-        hooks.emptied = { ctx in
-            let server = PasteboardServer.of(ctx)
+        unsafe hooks.emptied = { ctx in
+            let server = unsafe PasteboardServer.of(ctx)
             server.perform(server.core.selectionEmptied())
         }
-        hooks.send = { ctx, mime, fd in
-            let server = PasteboardServer.of(ctx)
-            guard let mime else { close(fd); return }
-            server.perform(server.core.selectionWanted(mime: String(cString: mime), fd: fd))
+        unsafe hooks.send = { ctx, mime, fd in
+            let server = unsafe PasteboardServer.of(ctx)
+            guard let mime = unsafe mime else { close(fd); return }
+            unsafe server.perform(server.core.selectionWanted(mime: String(cString: mime), fd: fd))
         }
         var why: UnsafePointer<CChar>?
-        wayland = pw_new(display, &hooks, &why)
-        guard wayland != nil else { throw Failure(why: why.map { String(cString: $0) } ?? "?") }
+        unsafe wayland = unsafe pw_new(display, &hooks, &why)
+        guard unsafe wayland != nil else { throw unsafe Failure(why: why.map { unsafe String(cString: $0) } ?? "?") }
         // Only now: what there is to read already is read through `wayland`.
-        guard pw_start(wayland) else { throw Failure(why: "the server went") }
+        guard unsafe pw_start(wayland) else { throw Failure(why: "the server went") }
     }
 
     public struct Failure: Error {
@@ -74,12 +74,12 @@ public final class PasteboardServer {
     }
 
     deinit {
-        pw_destroy(wayland)
+        unsafe pw_destroy(wayland)
         for client in clients.values { drop(client) }
     }
 
     private static func of(_ ctx: UnsafeMutableRawPointer?) -> PasteboardServer {
-        Unmanaged<PasteboardServer>.fromOpaque(ctx!).takeUnretainedValue()
+        unsafe Unmanaged<PasteboardServer>.fromOpaque(ctx!).takeUnretainedValue()
     }
 
     /// A new connection, which is this server's to close.
@@ -115,11 +115,11 @@ public final class PasteboardServer {
             emptyDue = nil
             setSelection([])
         }
-        let flushed = pw_flush(wayland)
+        let flushed = unsafe pw_flush(wayland)
         guard flushed >= 0 else { return false }
 
         let waylandEvents = Int16(POLLIN) | (flushed == 0 ? Int16(POLLOUT) : 0)
-        var polled = [pollfd(fd: pw_fd(wayland), events: waylandEvents, revents: 0)]
+        var polled = unsafe [pollfd(fd: pw_fd(wayland), events: waylandEvents, revents: 0)]
         if let listener { polled.append(pollfd(fd: listener, events: Int16(POLLIN), revents: 0)) }
         let clientsFrom = polled.count
         let ids = clients.keys.sorted()
@@ -133,7 +133,7 @@ public final class PasteboardServer {
             wait = Int32(clamping: max(0, left.seconds * 1000 + left.attoseconds / 1_000_000_000_000_000 + 1))
         }
         if let waitingAtMost { wait = wait < 0 ? waitingAtMost : min(wait, waitingAtMost) }
-        let ready = poll(&polled, nfds_t(polled.count), wait)
+        let ready = unsafe poll(&polled, nfds_t(polled.count), wait)
         if ready < 0 { return errno == EINTR }
 
         // Transfers first: what ends frees a descriptor's number only after
@@ -144,7 +144,7 @@ public final class PasteboardServer {
         }
         results += transfers.expire()
         for done in results { perform(core.collected(done.key, done.bytes)) }
-        if polled[0].revents != 0, !pw_dispatch(wayland) { return false }
+        if polled[0].revents != 0, unsafe !pw_dispatch(wayland) { return false }
         for (i, id) in ids.enumerated() where polled[clientsFrom + i].revents != 0 {
             for _ in 0..<Self.mostMessages {
                 serve(id)
@@ -156,10 +156,10 @@ public final class PasteboardServer {
     }
 
     private func setSelection(_ names: [String]) {
-        let copies = names.map { strdup($0) }
-        defer { for copy in copies { free(copy) } }
-        var pointers = copies.map { UnsafePointer($0) }
-        pw_set_selection(wayland, &pointers, Int32(names.count), mark)
+        let copies = unsafe names.map { unsafe strdup($0) }
+        defer { for unsafe copy in unsafe copies { unsafe free(copy) } }
+        var pointers = unsafe copies.map { unsafe UnsafePointer($0) }
+        unsafe pw_set_selection(wayland, &pointers, Int32(names.count), mark)
     }
 
     /// One message from a client.
@@ -227,7 +227,7 @@ public final class PasteboardServer {
                 tell(owner, m)
                 close(fd)       // the message carried its own
             case .receive(let offer, let mime, let fd):
-                _ = pw_receive(wayland, UInt32(offer), mime, fd)
+                _ = unsafe pw_receive(wayland, UInt32(offer), mime, fd)
                 close(fd)
             case .serve(let bytes, let fd):
                 transfers.write(bytes, to: fd)
@@ -236,7 +236,7 @@ public final class PasteboardServer {
                     perform(core.collected(key, nil))
                     continue
                 }
-                let asked = pw_receive(wayland, UInt32(offer), mime, ends.write)
+                let asked = unsafe pw_receive(wayland, UInt32(offer), mime, ends.write)
                 close(ends.write)
                 if !asked {
                     close(ends.read)
@@ -254,7 +254,7 @@ public final class PasteboardServer {
 
     private static func readable(_ fd: Int32) -> Bool {
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        return poll(&p, 1, 0) > 0
+        return unsafe poll(&p, 1, 0) > 0
     }
 
     private func setNonBlocking(_ fd: Int32) -> Bool {

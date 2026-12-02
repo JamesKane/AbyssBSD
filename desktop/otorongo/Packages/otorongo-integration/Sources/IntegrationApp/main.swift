@@ -170,7 +170,7 @@ final class KeyView: NSView {
             nonisolated(unsafe) let timer = t
             MainActor.assumeIsolated {
                 guard let p = s.popup?.placement else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("menu at \(p.x) \(p.y)")
             }
         }
@@ -256,7 +256,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let s = (NSApp._backend as? WaylandBackendProvider)?.lastMenu,
                       let p = s.popup?.placement else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("popup menu at \(p.x) \(p.y)")
             }
         }
@@ -270,7 +270,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self, let w = self.window,
                       let b = w._backend as? WaylandWindowBackend, let s = b.surface, s.frameCount > 0 else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("frame \(Int(w.frame.width)) \(Int(w.frame.height))")
                 if let bundle = ProcessInfo.processInfo.environment["OTO_IT_WORKSPACE"] {
                     self.workspace = WorkspaceReporter(bundle: bundle)
@@ -356,7 +356,7 @@ final class StripView: NSView {
         nonisolated(unsafe) let timer = t
         MainActor.assumeIsolated {
             guard let p = s.popup?.placement else { return }
-            timer.invalidate()
+            unsafe timer.invalidate()
             report("menu at \(p.x) \(p.y)")
         }
     }
@@ -382,7 +382,7 @@ final class StripView: NSView {
             MainActor.assumeIsolated {
                 guard let w = self?.window, let l = (w._backend as? WaylandWindowBackend)?.layer,
                       l.frameCount > 0, w.frame.width > 100 else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("layer \(Int(w.frame.width)) \(Int(w.frame.height))")
             }
         }
@@ -400,7 +400,7 @@ final class WorkspaceReporter {
 
     init(bundle: String) {
         self.bundle = URL(fileURLWithPath: bundle)
-        let workspace = NSWorkspace.shared
+        let workspace = unsafe NSWorkspace.shared
         for (name, word) in [(NSWorkspace.didLaunchApplicationNotification, "launch"),
                              (NSWorkspace.didActivateApplicationNotification, "activate"),
                              (NSWorkspace.didDeactivateApplicationNotification, "deactivate"),
@@ -434,10 +434,10 @@ final class WorkspaceReporter {
         }
         openings += 1
         if openings <= files.count {
-            NSWorkspace.shared.open([files[openings - 1]], withApplicationAt: bundle,
+            unsafe NSWorkspace.shared.open([files[openings - 1]], withApplicationAt: bundle,
                                     configuration: NSWorkspace.OpenConfiguration(), completionHandler: handler)
         } else {
-            NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration(),
+            unsafe NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration(),
                                                completionHandler: handler)
         }
     }
@@ -461,7 +461,7 @@ final class WorkspaceReporter {
             open()
         }
         if word == "terminate" {
-            report("ws ended \(application.isTerminated) \(NSWorkspace.shared.runningApplications.count)")
+            report(unsafe "ws ended \(application.isTerminated) \(NSWorkspace.shared.runningApplications.count)")
         }
     }
 }

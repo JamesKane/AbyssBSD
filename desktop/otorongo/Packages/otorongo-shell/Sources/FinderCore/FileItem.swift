@@ -84,13 +84,13 @@ package struct FileItem: Equatable, Sendable {
     /// The status of what is at `path`; nil when nothing is.
     package static func at(_ path: FilePath) -> FileItem? {
         var status = stat()
-        guard path.withCString({ lstat($0, &status) }) == 0 else { return nil }
+        guard unsafe path.withCString({ unsafe lstat($0, &status) }) == 0 else { return nil }
         let own = UInt64(truncatingIfNeeded: status.st_dev)
         var isAlias = false, isBroken = false
         if status.st_mode & S_IFMT == S_IFLNK {
             isAlias = true
             var target = stat()
-            if path.withCString({ stat($0, &target) }) == 0 {
+            if unsafe path.withCString({ unsafe stat($0, &target) }) == 0 {
                 status = target
             } else {
                 isBroken = true
@@ -128,13 +128,13 @@ package struct FolderListing: Equatable, Sendable {
 
     /// What is in the folder at `path`, in no order, without "." and "..".
     package static func read(_ path: FilePath, limit: Int = limit) throws(Failure) -> FolderListing {
-        guard let directory = path.withCString({ opendir($0) }) else { throw .system(errno) }
-        defer { closedir(directory) }
+        guard let directory = unsafe path.withCString({ unsafe opendir($0) }) else { throw .system(errno) }
+        defer { unsafe closedir(directory) }
         var items: [FileItem] = []
         var isCut = false
-        while let entry = readdir(directory) {
-            let name: [UInt8] = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                Array(raw.prefix(while: { $0 != 0 }))
+        while let entry = unsafe readdir(directory) {
+            let name: [UInt8] = unsafe withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                unsafe Array(raw.prefix(while: { $0 != 0 }))
             }
             guard let child = path.appending(name) else { continue }
             if items.count >= limit {
@@ -150,7 +150,7 @@ package struct FolderListing: Equatable, Sendable {
     /// The room free to this user where `path` is, in bytes.
     package static func freeSpace(at path: FilePath) -> Int64? {
         var status = statvfs()
-        guard path.withCString({ statvfs($0, &status) }) == 0 else { return nil }
+        guard unsafe path.withCString({ unsafe statvfs($0, &status) }) == 0 else { return nil }
         let blocks = UInt64(status.f_bavail), size = UInt64(status.f_frsize)
         let (bytes, overflow) = blocks.multipliedReportingOverflow(by: size)
         return overflow || bytes > UInt64(Int64.max) ? Int64.max : Int64(bytes)

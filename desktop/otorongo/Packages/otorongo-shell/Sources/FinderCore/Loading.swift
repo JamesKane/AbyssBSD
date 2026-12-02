@@ -93,8 +93,8 @@ enum OffThread {
         nonisolated(unsafe) let then = then
         Thread.detachNewThread {
             let result = work()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { then(result) }
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe then(result) }
             }, forMode: .common)
         }
     }

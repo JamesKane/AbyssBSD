@@ -61,7 +61,7 @@ private func windowMenu(_ list: WindowList, _ titles: [String]) -> NSMenu {
 /// A fresh app showing `menu`, published in a runtime directory of its own.
 @MainActor
 private func exporting(_ menu: NSMenu, _ body: (MenuExport, NSMenu) throws -> Void) throws {
-    var template = Array("/tmp/oto-mx-XXXXXX".utf8CString)
+    var template = Array("\(scratchBase)/oto-mx-XXXXXX".utf8CString)
     let dir = try #require(template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }.map { String(cString: $0) })
     setenv("OTO_RUNTIME_DIR", dir, 1)
     defer { unsetenv("OTO_RUNTIME_DIR"); try? FileManager.default.removeItem(atPath: dir) }

@@ -10,7 +10,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "OtoIPC", dependencies: [.product(name: "OtoPlatform", package: "otorongo-platform")],
-                swiftSettings: [.strictMemorySafety(), .enableUpcomingFeature("MemberImportVisibility")]),
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .enableUpcomingFeature("MemberImportVisibility")]),
         .testTarget(name: "OtoIPCTests",
                     dependencies: ["OtoIPC", .product(name: "OtoPlatform", package: "otorongo-platform")],
                     exclude: ["Fixtures"]),

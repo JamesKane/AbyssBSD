@@ -34,7 +34,7 @@ package final class ArtTextures {
         package let textures: [UnsafeMutablePointer<wlr_texture>?]
     }
     private var shadows: [ShadowKey: ShadowPieces] = [:]
-    private var grips: [CGFloat: UnsafeMutablePointer<wlr_texture>] = [:]
+    private var grips: [CGFloat: UnsafeMutablePointer<wlr_texture>] = unsafe [:]
     package struct Pointer {
         package let texture: UnsafeMutablePointer<wlr_texture>
         /// Its size and hotspot in layout points.
@@ -45,12 +45,12 @@ package final class ArtTextures {
     /// Uploads made, all told: the cache's witness.
     package private(set) var uploads = 0
 
-    package init(renderer: UnsafeMutablePointer<wlr_renderer>) { self.renderer = renderer }
+    package init(renderer: UnsafeMutablePointer<wlr_renderer>) { unsafe self.renderer = unsafe renderer }
 
     deinit {
-        for p in shadows.values { for t in p.textures { if let t { wlr_texture_destroy(t) } } }
-        for t in grips.values { wlr_texture_destroy(t) }
-        for p in pointers.values { wlr_texture_destroy(p.texture) }
+        for p in shadows.values { for unsafe t in unsafe p.textures { if let t = unsafe t { unsafe wlr_texture_destroy(t) } } }
+        for unsafe t in unsafe grips.values { unsafe wlr_texture_destroy(t) }
+        for p in pointers.values { unsafe wlr_texture_destroy(p.texture) }
     }
 
     /// A texture of `bitmap`, or of the `w` × `h` pixels at (`x`, `y`) in it.
@@ -60,8 +60,8 @@ package final class ArtTextures {
         guard w > 0, h > 0, x >= 0, y >= 0, x + w <= bitmap.width, y + h <= bitmap.height else { return nil }
         uploads += 1
         if x == 0 && y == 0 && w == bitmap.width && h == bitmap.height {
-            return bitmap.bytes.withUnsafeBytes { raw in
-                wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(bitmap.stride), UInt32(w), UInt32(h),
+            return unsafe bitmap.bytes.withUnsafeBytes { raw in
+                unsafe wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(bitmap.stride), UInt32(w), UInt32(h),
                                         raw.baseAddress!)
             }
         }
@@ -73,8 +73,8 @@ package final class ArtTextures {
             let src = (y + row) * bitmap.stride + x * 4
             piece.replaceSubrange(row * w * 4..<(row + 1) * w * 4, with: bitmap.bytes[src..<src + w * 4])
         }
-        return piece.withUnsafeBytes { raw in
-            wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(w * 4), UInt32(w), UInt32(h), raw.baseAddress!)
+        return unsafe piece.withUnsafeBytes { raw in
+            unsafe wlr_texture_from_pixels(renderer, ArtBitmap.drmFormat, UInt32(w * 4), UInt32(w), UInt32(h), raw.baseAddress!)
         }
     }
 
@@ -87,11 +87,11 @@ package final class ArtTextures {
         let b = sl.bitmap
         let xs = [0, sl.left, b.width - sl.right], ws = [sl.left, b.width - sl.left - sl.right, sl.right]
         let ys = [0, sl.top, b.height - sl.bottom], hs = [sl.top, b.height - sl.top - sl.bottom, sl.bottom]
-        var textures: [UnsafeMutablePointer<wlr_texture>?] = []
+        var textures: [UnsafeMutablePointer<wlr_texture>?] = unsafe []
         for r in 0..<3 {
-            for c in 0..<3 { textures.append(upload(b, x: xs[c], y: ys[r], width: ws[c], height: hs[r])) }
+            for c in 0..<3 { unsafe textures.append(upload(b, x: xs[c], y: ys[r], width: ws[c], height: hs[r])) }
         }
-        let p = ShadowPieces(slices: sl, textures: textures)
+        let p = unsafe ShadowPieces(slices: sl, textures: textures)
         shadows[key] = p
         return p
     }
@@ -119,17 +119,17 @@ package final class ArtTextures {
     // MARK: - Grip and pointers
 
     package func grip(scale: CGFloat) -> UnsafeMutablePointer<wlr_texture>? {
-        if let t = grips[scale] { return t }
-        guard let b = try? FrameArt.grip(scale: scale), let t = upload(b) else { return nil }
-        grips[scale] = t
-        return t
+        if let t = unsafe grips[scale] { return unsafe t }
+        guard let b = try? FrameArt.grip(scale: scale), let t = unsafe upload(b) else { return nil }
+        unsafe grips[scale] = unsafe t
+        return unsafe t
     }
 
     package func pointer(_ shape: PointerArt.Shape, scale: CGFloat) -> Pointer? {
         let key = PointerKey(shape: shape, scale: scale)
         if let p = pointers[key] { return p }
-        guard let img = try? PointerArt.image(shape, scale: scale), let t = upload(img.bitmap) else { return nil }
-        let p = Pointer(texture: t, size: Int32(PointerArt.size),
+        guard let img = try? PointerArt.image(shape, scale: scale), let t = unsafe upload(img.bitmap) else { return nil }
+        let p = unsafe Pointer(texture: t, size: Int32(PointerArt.size),
                         hotX: Int32((CGFloat(img.hotspotX) / scale).rounded(.down)),
                         hotY: Int32((CGFloat(img.hotspotY) / scale).rounded(.down)))
         pointers[key] = p

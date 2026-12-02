@@ -56,15 +56,15 @@ package final class FlightRecorder {
     package init(capacity: Int = 4096) {
         precondition(capacity > 0)
         self.capacity = capacity
-        slots = .allocate(capacity: capacity)
-        slots.initialize(repeating: FrameRecord())
-        scratch = .allocate(capacity: capacity)
-        scratch.initialize(repeating: 0)
+        unsafe slots = .allocate(capacity: capacity)
+        unsafe slots.initialize(repeating: FrameRecord())
+        unsafe scratch = .allocate(capacity: capacity)
+        unsafe scratch.initialize(repeating: 0)
     }
 
     deinit {
-        slots.deallocate()
-        scratch.deallocate()
+        unsafe slots.deallocate()
+        unsafe scratch.deallocate()
     }
 
     /// Record one frame: allocation-free, lock-free, wait-free. When the ring
@@ -72,7 +72,7 @@ package final class FlightRecorder {
     @inline(__always)
     package func record(_ r: FrameRecord) {
         let n = published.load(ordering: .relaxed)
-        slots[Int(n % UInt64(capacity))] = r
+        unsafe slots[Int(n % UInt64(capacity))] = r
         published.store(n &+ 1, ordering: .releasing)
     }
 
@@ -86,7 +86,7 @@ package final class FlightRecorder {
         let first = max(start, end > UInt64(capacity) ? end - UInt64(capacity) : 0)
         guard end > first else { return (0, 0) }
         var missed = 0
-        for n in first..<end where slots[Int(n % UInt64(capacity))].missed { missed += 1 }
+        for n in first..<end where unsafe slots[Int(n % UInt64(capacity))].missed { missed += 1 }
         return (Int(end - first), missed)
     }
 
@@ -97,7 +97,7 @@ package final class FlightRecorder {
     package func retainedRecord(_ i: Int) -> FrameRecord {
         let n = count
         let first = n > UInt64(capacity) ? n &- UInt64(capacity) : 0
-        return slots[Int((first &+ UInt64(i)) % UInt64(capacity))]
+        return unsafe slots[Int((first &+ UInt64(i)) % UInt64(capacity))]
     }
 
     // MARK: - Queries (off the present path)
@@ -124,10 +124,10 @@ package final class FlightRecorder {
     package func percentile(_ p: Double, _ field: (FrameRecord) -> UInt64) -> UInt64 {
         let n = retained
         guard n > 0 else { return 0 }
-        for i in 0..<n { scratch[i] = field(retainedRecord(i)) }
-        var view = UnsafeMutableBufferPointer(rebasing: scratch[0..<n])
-        view.sort()
+        for i in 0..<n { unsafe scratch[i] = field(retainedRecord(i)) }
+        var view = unsafe UnsafeMutableBufferPointer(rebasing: scratch[0..<n])
+        unsafe view.sort()
         let rank = max(0.0, min(100.0, p)) / 100.0 * Double(n - 1)
-        return view[Int(rank.rounded())]
+        return unsafe view[Int(rank.rounded())]
     }
 }

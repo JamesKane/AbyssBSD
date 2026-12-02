@@ -32,47 +32,47 @@ package final class PopupSurface {
     /// The nine pieces of its menu shadow, below the popup in the band.
     var shadowNodes: [StageNode] = []
     private unowned let compositor: Compositor
-    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
 
     init(_ popup: UnsafeMutablePointer<wlr_xdg_popup>, compositor: Compositor) {
-        self.popup = popup
-        self.surface = popup.pointee.base.pointee.surface
+        unsafe self.popup = unsafe popup
+        unsafe self.surface = unsafe popup.pointee.base.pointee.surface
         self.compositor = compositor
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        listeners.append(tw_listen(&surface.pointee.events.commit, { ctx, _ in
-            guard let ctx else { return }
-            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe listeners.append(tw_listen(&surface.pointee.events.commit, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let p = unsafe Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
             // Keep a menu on its display: the positioner's constraints are
             // the compositor's to apply, on the first commit.
-            if p.popup.pointee.base.pointee.initial_commit {
+            if unsafe p.popup.pointee.base.pointee.initial_commit {
                 p.unconstrain()
                 p.compositor.popupFirstCommit(p)
             }
             p.compositor.place(p)
-        }, me))
-        listeners.append(tw_listen(&surface.pointee.events.map, { ctx, _ in
-            guard let ctx else { return }
-            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&surface.pointee.events.map, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let p = unsafe Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
             p.mapped = true
             p.compositor.popupMapped(p)
-        }, me))
-        listeners.append(tw_listen(&surface.pointee.events.unmap, { ctx, _ in
-            guard let ctx else { return }
-            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&surface.pointee.events.unmap, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let p = unsafe Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
             p.mapped = false
             p.compositor.popupUnmapped(p)
-        }, me))
-        listeners.append(tw_listen(&popup.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let p = Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&popup.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let p = unsafe Unmanaged<PopupSurface>.fromOpaque(ctx).takeUnretainedValue()
             p.mapped = false
             p.compositor.forgetPopup(p)
-        }, me))
+        }, unsafe me))
     }
 
     func teardown() {
-        for l in listeners { tw_listener_free(l) }
-        listeners.removeAll()
+        for unsafe l in unsafe listeners { unsafe tw_listener_free(l) }
+        unsafe listeners.removeAll()
     }
 
     deinit { teardown() }
@@ -80,25 +80,25 @@ package final class PopupSurface {
     /// The popup's window (its geometry, or the whole surface) in layout
     /// points, given its surface origin.
     func windowRect(origin o: (x: Int32, y: Int32)) -> Rect {
-        let g = popup.pointee.base.pointee.current.geometry
+        let g = unsafe popup.pointee.base.pointee.current.geometry
         if g.width > 0 && g.height > 0 { return Rect(x: o.x + g.x, y: o.y + g.y, width: g.width, height: g.height) }
-        return Rect(x: o.x, y: o.y, width: surface.pointee.current.width, height: surface.pointee.current.height)
+        return unsafe Rect(x: o.x, y: o.y, width: surface.pointee.current.width, height: surface.pointee.current.height)
     }
 
     /// The parent's surface origin and window-geometry offset, whoever the
     /// parent is: a toplevel or another popup.
     private var parentFrame: (x: Int32, y: Int32, gx: Int32, gy: Int32)? {
-        guard let parent = popup.pointee.parent else { return nil }
-        if let t = compositor.toplevels.first(where: { $0.surface == parent }) {
+        guard let parent = unsafe popup.pointee.parent else { return nil }
+        if let t = compositor.toplevels.first(where: { unsafe $0.surface == parent }) {
             let g = t.geometry
             return (t.surfaceX, t.surfaceY, g.x, g.y)
         }
-        if let p = compositor.popups.first(where: { $0.surface == parent }), let o = p.origin {
-            let g = p.popup.pointee.base.pointee.current.geometry
+        if let p = compositor.popups.first(where: { unsafe $0.surface == parent }), let o = p.origin {
+            let g = unsafe p.popup.pointee.base.pointee.current.geometry
             return (o.x, o.y, g.x, g.y)
         }
         // A layer surface's popup (the menu bar's menus, Phase 4).
-        if let l = compositor.layers.first(where: { $0.surface == parent && $0.mapped }) {
+        if let l = compositor.layers.first(where: { unsafe $0.surface == parent && $0.mapped }) {
             return (l.rect.x, l.rect.y, 0, 0)
         }
         return nil
@@ -107,22 +107,22 @@ package final class PopupSurface {
     /// The popup surface's top-left in the layout, once its parent is known.
     package var origin: (x: Int32, y: Int32)? {
         guard let f = parentFrame else { return nil }
-        let pos = popup.pointee.current.geometry
-        let own = popup.pointee.base.pointee.current.geometry
+        let pos = unsafe popup.pointee.current.geometry
+        let own = unsafe popup.pointee.base.pointee.current.geometry
         return PopupGeometry.surfaceOrigin(parentSurfaceX: f.x, parentSurfaceY: f.y, parentGeometry: (f.gx, f.gy),
                                            popupPosition: (pos.x, pos.y), popupGeometry: (own.x, own.y))
     }
 
-    package var width: Int32 { surface.pointee.current.width }
-    package var height: Int32 { surface.pointee.current.height }
+    package var width: Int32 { unsafe surface.pointee.current.width }
+    package var height: Int32 { unsafe surface.pointee.current.height }
 
     /// The toplevel at the root of this popup's chain, if any.
     package var rootToplevel: Toplevel? {
         var p = self
         for _ in 0..<16 {
-            guard let parent = p.popup.pointee.parent else { return nil }
-            if let t = compositor.toplevels.first(where: { $0.surface == parent }) { return t }
-            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            guard let parent = unsafe p.popup.pointee.parent else { return nil }
+            if let t = compositor.toplevels.first(where: { unsafe $0.surface == parent }) { return t }
+            guard let up = compositor.popups.first(where: { unsafe $0.surface == parent }) else { return nil }
             p = up
         }
         return nil
@@ -132,9 +132,9 @@ package final class PopupSurface {
     var rootLayer: LayerSurface? {
         var p = self
         for _ in 0..<16 {
-            guard let parent = p.popup.pointee.parent else { return nil }
-            if let l = compositor.layers.first(where: { $0.surface == parent }) { return l }
-            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            guard let parent = unsafe p.popup.pointee.parent else { return nil }
+            if let l = compositor.layers.first(where: { unsafe $0.surface == parent }) { return l }
+            guard let up = compositor.popups.first(where: { unsafe $0.surface == parent }) else { return nil }
             p = up
         }
         return nil
@@ -148,7 +148,7 @@ package final class PopupSurface {
         // wlroots wants the box in the root parent's surface coordinates,
         // for a submenu as much as for a menu (wlr_xdg_shell.h).
         var box = wlr_box(x: d.x &- root.x, y: d.y &- root.y, width: d.width, height: d.height)
-        wlr_xdg_popup_unconstrain_from_box(popup, &box)
+        unsafe wlr_xdg_popup_unconstrain_from_box(popup, &box)
     }
 
     /// The layout position of the surface at the root of this popup's chain:
@@ -156,12 +156,12 @@ package final class PopupSurface {
     private var rootSurfaceOrigin: (x: Int32, y: Int32)? {
         var p = self
         for _ in 0..<16 {
-            guard let parent = p.popup.pointee.parent else { return nil }
-            if let t = compositor.toplevels.first(where: { $0.surface == parent }) { return (t.surfaceX, t.surfaceY) }
-            if let l = compositor.layers.first(where: { $0.surface == parent && $0.mapped }) {
+            guard let parent = unsafe p.popup.pointee.parent else { return nil }
+            if let t = compositor.toplevels.first(where: { unsafe $0.surface == parent }) { return (t.surfaceX, t.surfaceY) }
+            if let l = compositor.layers.first(where: { unsafe $0.surface == parent && $0.mapped }) {
                 return (l.rect.x, l.rect.y)
             }
-            guard let up = compositor.popups.first(where: { $0.surface == parent }) else { return nil }
+            guard let up = compositor.popups.first(where: { unsafe $0.surface == parent }) else { return nil }
             p = up
         }
         return nil

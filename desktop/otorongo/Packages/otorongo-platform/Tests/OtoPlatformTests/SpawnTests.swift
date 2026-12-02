@@ -21,7 +21,7 @@ final class SpawnTests: XCTestCase {
     private var dir = ""
 
     override func setUp() {
-        var template = Array("/tmp/oto-spawn-XXXXXX".utf8CString)
+        var template = Array("\(scratchBase)/oto-spawn-XXXXXX".utf8CString)
         dir = template.withUnsafeMutableBufferPointer { String(cString: mkdtemp($0.baseAddress!)) }
     }
 

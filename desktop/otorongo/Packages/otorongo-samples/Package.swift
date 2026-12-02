@@ -28,7 +28,7 @@ let package = Package(
     products: [.executable(name: "CurrencyConverter", targets: ["CurrencyConverter"])],
     dependencies: dependencies,
     targets: [
-        .executableTarget(name: "CurrencyConverter", dependencies: appKit),
+        .executableTarget(name: "CurrencyConverter", dependencies: appKit, swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "CurrencyConverterTests", dependencies: ["CurrencyConverter"] + appKit,
                     swiftSettings: testSettings),
     ]

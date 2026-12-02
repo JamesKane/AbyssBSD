@@ -160,7 +160,7 @@ open class NSImage: NSObject {
     private static func bitmapContext(width: CGFloat, height: CGFloat) -> CGContext? {
         let w = width.rounded(.up), h = height.rounded(.up)
         guard w >= 1, h >= 1, w <= 16384, h <= 16384 else { return nil }
-        return CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
+        return unsafe CGContext(data: nil, width: Int(w), height: Int(h), bitsPerComponent: 8, bytesPerRow: 0,
                          space: CGColorSpaceCreateDeviceRGB(),
                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                              | CGBitmapInfo.byteOrder32Little.rawValue)

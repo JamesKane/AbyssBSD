@@ -101,7 +101,7 @@ open class NSWindow: NSResponder {
         _iconInFlight = true
         let ticket = _iconTicket
         let stamp = _iconWantedStamp
-        Self._lookUpIconName(path) { [weak self] name in
+        unsafe Self._lookUpIconName(path) { [weak self] name in
             guard let self else { return }
             self._iconInFlight = false
             if self._iconTicket != ticket {
@@ -127,7 +127,7 @@ open class NSWindow: NSResponder {
     nonisolated(unsafe) static var _lookUpIconName: (String, @escaping @MainActor @Sendable (String) -> Void) -> Void = {
         path, deliver in
         Thread.detachNewThread {
-            let name = NSWorkspace.shared._iconName(forFile: path)
+            let name = unsafe NSWorkspace.shared._iconName(forFile: path)
             let back: @MainActor @Sendable () -> Void = { deliver(name) }
             if let home = NSApplication._home {
                 home.perform(back)

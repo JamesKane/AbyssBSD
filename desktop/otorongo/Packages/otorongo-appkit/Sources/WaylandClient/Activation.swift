@@ -17,14 +17,14 @@ final class ActivationRequest {
     let target: OpaquePointer
 
     init(display: Display, token: OpaquePointer, target: OpaquePointer) {
-        self.display = display; self.token = token; self.target = target
+        self.display = display; unsafe self.token = unsafe token; unsafe self.target = unsafe target
     }
 
     func finish(_ string: UnsafePointer<CChar>?) {
-        if let string, let activation = display.activation {
-            xdg_activation_v1_activate(activation, string, target)
+        if let string = unsafe string, let activation = unsafe display.activation {
+            unsafe xdg_activation_v1_activate(activation, string, target)
         }
-        xdg_activation_token_v1_destroy(token)
+        unsafe xdg_activation_token_v1_destroy(token)
         display.flush()
     }
 }
@@ -32,22 +32,22 @@ final class ActivationRequest {
 extension Display {
     /// Ask the compositor to raise `surface`. False without xdg-activation.
     func activate(surface: OpaquePointer) -> Bool {
-        guard let activation, let token = xdg_activation_v1_get_activation_token(activation) else { return false }
+        guard let activation = unsafe activation, let token = unsafe xdg_activation_v1_get_activation_token(activation) else { return false }
         // Only a real one: a token naming a serial no input ever had is
         // refused.
-        if let seat, lastInputSerial != 0 { xdg_activation_token_v1_set_serial(token, lastInputSerial, seat) }
-        if let from = keyWindow?.surface { xdg_activation_token_v1_set_surface(token, from) }
-        let request = ActivationRequest(display: self, token: token, target: surface)
-        let l = listeners.shared("xdg_activation_token_v1") { () -> xdg_activation_token_v1_listener in
+        if let seat = unsafe seat, lastInputSerial != 0 { unsafe xdg_activation_token_v1_set_serial(token, lastInputSerial, seat) }
+        if let from = unsafe keyWindow?.surface { unsafe xdg_activation_token_v1_set_surface(token, from) }
+        let request = unsafe ActivationRequest(display: self, token: token, target: surface)
+        let l = unsafe listeners.shared("xdg_activation_token_v1") { () -> xdg_activation_token_v1_listener in
             var tl = xdg_activation_token_v1_listener()
-            tl.done = { data, _, string in
-                guard let data else { return }
-                Unmanaged<ActivationRequest>.fromOpaque(data).takeRetainedValue().finish(string)
+            unsafe tl.done = { data, _, string in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<ActivationRequest>.fromOpaque(data).takeRetainedValue().finish(string)
             }
             return tl
         }
-        wcAttach(token, l, Unmanaged.passRetained(request).toOpaque())
-        xdg_activation_token_v1_commit(token)
+        unsafe wcAttach(token, l, Unmanaged.passRetained(request).toOpaque())
+        unsafe xdg_activation_token_v1_commit(token)
         flush()
         return true
     }

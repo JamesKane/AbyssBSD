@@ -74,8 +74,8 @@ package struct FilePath: Hashable, Sendable, CustomStringConvertible {
 
     /// Run `body` with the path as C has it.
     package func withCString<T>(_ body: (UnsafePointer<CChar>) throws -> T) rethrows -> T {
-        try (bytes + [0]).withUnsafeBufferPointer { buffer in
-            try buffer.withMemoryRebound(to: CChar.self) { try body($0.baseAddress!) }
+        unsafe try (bytes + [0]).withUnsafeBufferPointer { buffer in
+            unsafe try buffer.withMemoryRebound(to: CChar.self) { unsafe try body($0.baseAddress!) }
         }
     }
 }

@@ -62,6 +62,26 @@ public final class Bootstrapd {
     public static let holdSeconds = 10.0
     public static let maxHeldPerName = 32
     public static let maxHeld = 128
+    /// How many connections it keeps at once (clients, and the connections
+    /// granted to services): past that, one is closed as it is accepted.
+    public static let maxClientConnections = 256
+    /// How long it stops taking connections when it has no room for one.
+    static let pauseSeconds = 0.1
+
+    /// What an error of `accept` means for the loop that takes connections.
+    enum AcceptDecision: Equatable { case done, skip, pause }
+
+    static func acceptDecision(errno code: Int32) -> AcceptDecision {
+        switch code {
+        // One that went away before it was taken: the next.
+        case ECONNABORTED, EPROTO: .skip
+        // No room for it. The listener stays readable, so polling it again
+        // would spin: leave it a while.
+        case EMFILE, ENFILE, ENOBUFS, ENOMEM: .pause
+        // Nothing more to take (EAGAIN), or the listener is gone.
+        default: .done
+        }
+    }
 
     /// The service's end of a connection made before it checked in, and who
     /// asked for it.
@@ -75,6 +95,9 @@ public final class Bootstrapd {
 
     private let listener: IPC.Server
     private let holdFor: Double
+    private let maxClients: Int
+    /// Until when (monotonic seconds) it takes no connection, out of room.
+    private var acceptPausedUntil = 0.0
     /// Names loginwindow starts when asked.
     private var declared: Set<String> = []
     /// Declared names we have asked for, until the grant comes.
@@ -92,8 +115,9 @@ public final class Bootstrapd {
     /// pair, or nil when nobody may grant system names; when it closes,
     /// loginwindow is gone and so is the session, and `run` returns.
     public init(socketPath: String, control: Int32?, holdFor: Double = Bootstrapd.holdSeconds,
-                echo: Bool = false) throws(IPCError) {
+                maxClients: Int = Bootstrapd.maxClientConnections, echo: Bool = false) throws(IPCError) {
         self.holdFor = holdFor
+        self.maxClients = max(1, maxClients)
         listener = try IPC.Server(path: socketPath, mode: 0o600)
         try listener.setNonBlocking(true)
         self.control = control ?? -1
@@ -118,12 +142,19 @@ public final class Bootstrapd {
         while true {
             if hadControl && control < 0 { log("loginwindow has gone; exiting"); return }
             hadControl = control >= 0
-            var fds = [pollfd(fd: listener.fd, events: Int16(POLLIN), revents: 0)]
+            // Not listened to while it has no room: it would be readable at
+            // once, again and again.
+            let paused = monotonic() < acceptPausedUntil
+            var fds = [pollfd(fd: listener.fd, events: paused ? 0 : Int16(POLLIN), revents: 0)]
             if control >= 0 { fds.append(pollfd(fd: control, events: Int16(POLLIN), revents: 0)) }
             if stop >= 0 { fds.append(pollfd(fd: stop, events: Int16(POLLIN), revents: 0)) }
             let fixed = fds.count
             for fd in roles.keys { fds.append(pollfd(fd: fd, events: Int16(POLLIN), revents: 0)) }
-            let wait = millisecondsToDeadline()
+            var wait = millisecondsToDeadline()
+            if paused {
+                let resume = Int32(max(1, (acceptPausedUntil - monotonic()) * 1000 + 1))
+                wait = wait < 0 ? resume : min(wait, resume)
+            }
             let n = unsafe fds.withUnsafeMutableBufferPointer { unsafe poll($0.baseAddress, nfds_t($0.count), wait) }
             if n < 0 {
                 if errno == EINTR { continue }
@@ -145,7 +176,21 @@ public final class Bootstrapd {
     private func acceptClients() {
         while true {
             let c: OwnedFD
-            do { c = try UnixSocket.accept(listener.fd) } catch { return }   // EAGAIN: no more
+            do { c = try UnixSocket.accept(listener.fd) } catch {
+                switch Self.acceptDecision(errno: error.errno) {
+                case .done: return                       // EAGAIN: no more
+                case .skip: continue
+                case .pause:
+                    log("out of descriptors; not taking connections for \(Self.pauseSeconds) s")
+                    acceptPausedUntil = monotonic() + Self.pauseSeconds
+                    return
+                }
+            }
+            // Over the limit: closed, as it falls out of scope, not kept.
+            guard roles.count < maxClients else {
+                log("too many connections; closed one")
+                continue
+            }
             guard let creds = try? UnixSocket.peerCredentials(c.raw) else { continue }
             try? UnixSocket.disableSIGPIPE(c.raw)
             let fd = c.release()

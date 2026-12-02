@@ -107,7 +107,7 @@ private struct LocalSource: ContentSource {
     }
     func device(of path: FilePath, following: Bool) -> UInt64? {
         var s = stat()
-        let found = path.withCString { following ? stat($0, &s) : lstat($0, &s) } == 0
+        let found = unsafe path.withCString { unsafe following ? stat($0, &s) : lstat($0, &s) } == 0
         return found ? UInt64(truncatingIfNeeded: s.st_dev) : nil
     }
 }
@@ -343,7 +343,7 @@ package final class LocalSystem: FinderSystem {
         let list = listPorts
         Thread.detachNewThread { [weak self] in
             let found = list()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.listing = false

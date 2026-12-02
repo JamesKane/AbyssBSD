@@ -20,9 +20,9 @@ package struct ComputerInfo: Equatable, Sendable {
 
     package static func current() -> ComputerInfo {
         var name = utsname()
-        _ = uname(&name)
+        _ = unsafe uname(&name)
         func text<T>(_ field: T) -> String {
-            withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            unsafe withUnsafeBytes(of: field) { unsafe String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         }
         let pages = sysconf(Int32(_SC_PHYS_PAGES)), size = sysconf(Int32(_SC_PAGESIZE))
         return ComputerInfo(system: system(name: text(name.sysname), release: text(name.release)),

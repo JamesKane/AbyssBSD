@@ -8,6 +8,7 @@ import Foundation
 import Testing
 @_spi(Otorongo) import OtoPlatform
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) @testable import BootstrapCore
 
 #if canImport(Glibc)
 import Glibc
@@ -21,7 +22,7 @@ private final class Harness {
     var daemon: Spawn.Child?
 
     init(_ options: [String] = []) throws {
-        var template = Array("/tmp/oto-bs-XXXXXX".utf8CString)
+        var template = Array("\(scratchBase)/oto-bs-XXXXXX".utf8CString)
         guard let d = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!).map { String(cString: $0) } })
         else { throw SystemError.last("mkdtemp") }
         dir = d
@@ -384,5 +385,41 @@ private func readable(_ fd: Int32, within ms: Int32 = 900) -> Bool {
         let n = read(out.0, &buf, buf.count)
         #expect(String(decoding: buf[0..<max(0, n)], as: UTF8.self) == "ok\n")
         withExtendedLifetime(h) {}
+    }
+}
+
+/// What the daemon does at the edges of its descriptors: not spin when it
+/// has none left, and not take more connections than it is told to. (In the
+/// serialized suite: the harness sets an environment variable, the whole
+/// process's.)
+extension BootstrapdTests {
+    @Test func connectionsPastTheLimitAreClosedNotKept() throws {
+        let h = try Harness(["--max-clients", "5"])
+        let first = try IPC.connect(path: Bootstrap.socketPath)
+        let second = try IPC.connect(path: Bootstrap.socketPath)
+        #expect(!ended(first.raw, within: 100), "within the limit it is kept")
+        // Then more than there is room for, as many as can be told apart
+        // from the probes the harness itself made: some are closed.
+        var more: [Int32] = []
+        defer { for fd in more { close(fd) } }
+        for _ in 0..<12 { more.append(try IPC.connect(path: Bootstrap.socketPath).release()) }
+        var closed = 0
+        for fd in more where ended(fd, within: 50) { closed += 1 }
+        #expect(closed >= 6, "\(closed) closed")
+        #expect(!ended(first.raw, within: 10) && !ended(second.raw, within: 10), "those first made are kept")
+        withExtendedLifetime(h) {}
+    }
+
+    /// An error of `accept` is one of three things: nothing more to take,
+    /// one that went away (take the next), or no room (stop for a while:
+    /// the listener stays readable, and polling it again spins).
+    @Test func whatAnAcceptErrorMeansForTheLoop() {
+        #expect(Bootstrapd.acceptDecision(errno: EAGAIN) == .done)
+        #expect(Bootstrapd.acceptDecision(errno: ECONNABORTED) == .skip)
+        #expect(Bootstrapd.acceptDecision(errno: EPROTO) == .skip)
+        for full in [EMFILE, ENFILE, ENOBUFS, ENOMEM] {
+            #expect(Bootstrapd.acceptDecision(errno: full) == .pause, "\(full)")
+        }
+        #expect(Bootstrapd.acceptDecision(errno: EBADF) == .done)
     }
 }

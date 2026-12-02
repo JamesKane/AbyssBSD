@@ -31,7 +31,7 @@ final class Harness {
     init(width: Int32 = 1024, height: Int32 = 768, privileged: Bool = false) throws {
         Self.counter += 1
         // Short: a Unix socket's path has room for about 100 bytes.
-        dir = "/tmp/ows-\(getpid())-\(Self.counter)"
+        dir = "\(scratchBase)/ows-\(getpid())-\(Self.counter)"
         mkdir(dir, 0o700)
         server = try Server(.headless(sizes: [.init(width, height)], refreshMilliHz: 1_000_000),
                             socket: dir + "/w", privilegedSocket: privileged ? dir + "/p" : nil, places: places)

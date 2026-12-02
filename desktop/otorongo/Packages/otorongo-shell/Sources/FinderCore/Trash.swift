@@ -44,7 +44,7 @@ package struct Trash: Sendable {
 
     private func device(of path: FilePath) -> dev_t? {
         var s = stat()
-        return path.withCString { lstat($0, &s) } == 0 ? s.st_dev : nil
+        return unsafe path.withCString { unsafe lstat($0, &s) } == 0 ? s.st_dev : nil
     }
 
     /// Make a folder and those above it that are missing, for this person
@@ -52,7 +52,7 @@ package struct Trash: Sendable {
     private func make(_ path: FilePath) throws(FileError) {
         if FileOperations.exists(path) { return }
         if let parent = path.parent { try make(parent) }
-        guard path.withCString({ mkdir($0, 0o700) }) == 0 || errno == EEXIST else { throw .system(errno, path) }
+        guard unsafe path.withCString({ unsafe mkdir($0, 0o700) }) == 0 || errno == EEXIST else { throw .system(errno, path) }
     }
 
     /// Make the home trash, and `~/.Trash` leading to it where there is
@@ -62,7 +62,7 @@ package struct Trash: Sendable {
         try make(home.appending("info")!)
         let link = user.appending(".Trash")!
         if !FileOperations.exists(link) {
-            _ = files.withCString { target in link.withCString { symlink(target, $0) } }
+            _ = unsafe files.withCString { target in unsafe link.withCString { unsafe symlink(target, $0) } }
         }
     }
 
@@ -70,9 +70,9 @@ package struct Trash: Sendable {
     /// folder of this person's, not a link someone else put there.
     private func volumeTrash(at top: FilePath, making: Bool) -> FilePath? {
         guard let path = top.appending(".Trash-\(uid)") else { return nil }
-        if making { _ = path.withCString { mkdir($0, 0o700) } }
+        if making { _ = unsafe path.withCString { unsafe mkdir($0, 0o700) } }
         var s = stat()
-        guard path.withCString({ lstat($0, &s) }) == 0, s.st_mode & S_IFMT == S_IFDIR, s.st_uid == uid else {
+        guard unsafe path.withCString({ unsafe lstat($0, &s) }) == 0, s.st_mode & S_IFMT == S_IFDIR, s.st_uid == uid else {
             return nil
         }
         return path
@@ -129,13 +129,13 @@ package struct Trash: Sendable {
                 throw .badName
             }
             if FileOperations.exists(target) { continue }
-            let descriptor = note.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
+            let descriptor = unsafe note.withCString { unsafe open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
             if descriptor < 0 {
                 if errno == EEXIST { continue }
                 throw .system(errno, note)
             }
             let text = Array(Self.information(path: recorded, deleted: now).utf8)
-            var written = text.withUnsafeBytes { write(descriptor, $0.baseAddress, text.count) }
+            var written = unsafe text.withUnsafeBytes { unsafe write(descriptor, $0.baseAddress, text.count) }
             // On the disk before what it tells of is moved.
             if fsync(descriptor) != 0 { written = -1 }
             close(descriptor)
@@ -144,7 +144,7 @@ package struct Trash: Sendable {
                 try FileOperations.relocate(real, to: target)
             } catch {
                 // With a copy there, its information stays with it.
-                if !FileOperations.exists(target) { _ = note.withCString { unlink($0) } }
+                if !FileOperations.exists(target) { _ = unsafe note.withCString { unsafe unlink($0) } }
                 throw error
             }
             return target
@@ -178,10 +178,10 @@ package struct Trash: Sendable {
             }
         }
         var time = time_t(deleted.timeIntervalSince1970)
-        var parts = tm()
-        localtime_r(&time, &parts)
+        var parts = unsafe tm()
+        unsafe localtime_r(&time, &parts)
         func two(_ n: Int32) -> String { n < 10 ? "0\(n)" : "\(n)" }
-        let date = "\(parts.tm_year + 1900)-\(two(parts.tm_mon + 1))-\(two(parts.tm_mday))T"
+        let date = unsafe "\(parts.tm_year + 1900)-\(two(parts.tm_mon + 1))-\(two(parts.tm_mday))T"
             + "\(two(parts.tm_hour)):\(two(parts.tm_min)):\(two(parts.tm_sec))"
         return "[Trash Info]\nPath=\(encoded)\nDeletionDate=\(date)\n"
     }
@@ -211,7 +211,7 @@ package struct Trash: Sendable {
         guard folder.name == Array("files".utf8), let trash = folder.parent,
               trash == home || (trash.parent.flatMap { volumeTrash(at: $0, making: false) } == trash),
               let note = trash.appending("info")?.appending(path.name + Array(".trashinfo".utf8)) else { return }
-        _ = note.withCString { unlink($0) }
+        _ = unsafe note.withCString { unsafe unlink($0) }
     }
 
     /// What one trash held when looked at.
@@ -275,7 +275,7 @@ package struct Trash: Sendable {
     /// A folder itself, not a link to one.
     private static func isRealFolder(_ path: FilePath) -> Bool {
         var s = stat()
-        return path.withCString { lstat($0, &s) } == 0 && s.st_mode & S_IFMT == S_IFDIR
+        return unsafe path.withCString { unsafe lstat($0, &s) } == 0 && s.st_mode & S_IFMT == S_IFDIR
     }
 
     package var isEmpty: Bool { contents.isEmpty }
@@ -313,7 +313,7 @@ package struct Trash: Sendable {
             guard let thing = files.appending(name) else { continue }
             do throws(FileError) {
                 try FileOperations.remove(thing)
-                if let note = info.appending(name + Array(".trashinfo".utf8)) { _ = note.withCString { unlink($0) } }
+                if let note = info.appending(name + Array(".trashinfo".utf8)) { _ = unsafe note.withCString { unsafe unlink($0) } }
             } catch {
                 failed.append(error)
             }

@@ -248,7 +248,7 @@ private func handlerAddress(_ sa: sigaction) -> UInt {
         defer { close(l) }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let path = "/tmp/oto-accept-\(getpid()).sock"
+        let path = "\(scratchBase)/oto-accept-\(getpid()).sock"
         unlink(path)
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
         let len = socklen_t(MemoryLayout<sockaddr_un>.size)

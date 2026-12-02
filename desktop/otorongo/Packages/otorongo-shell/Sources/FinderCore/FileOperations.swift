@@ -44,7 +44,7 @@ package enum FileError: Error, Equatable, CustomStringConvertible {
 
     package var description: String {
         switch self {
-        case .system(let code, let path): "\(path): \(String(cString: strerror(code)))"
+        case .system(let code, let path): unsafe "\(path): \(String(cString: strerror(code)))"
         case .exists(let path): "There is already something called \u{201C}\(String(decoding: path.name, as: UTF8.self))\u{201D}."
         case .badName: "That name can\u{2019}t be used."
         case .intoItself: "A folder can\u{2019}t be put into itself."
@@ -65,7 +65,7 @@ package enum FileOperations {
 
     private static func status(_ path: FilePath) -> stat? {
         var status = stat()
-        return path.withCString { lstat($0, &status) } == 0 ? status : nil
+        return unsafe path.withCString { unsafe lstat($0, &status) } == 0 ? status : nil
     }
 
     package static func exists(_ path: FilePath) -> Bool { status(path) != nil }
@@ -124,7 +124,7 @@ package enum FileOperations {
     /// A new folder in `folder`, "untitled folder" or the next free.
     package static func makeFolder(in folder: FilePath) throws(FileError) -> FilePath {
         let path = try free(Array("untitled folder".utf8), in: folder)
-        guard path.withCString({ mkdir($0, 0o777) }) == 0 else { throw failure(path) }
+        guard unsafe path.withCString({ unsafe mkdir($0, 0o777) }) == 0 else { throw failure(path) }
         return path
     }
 
@@ -141,7 +141,7 @@ package enum FileOperations {
            there.st_dev != own.st_dev || there.st_ino != own.st_ino {
             throw .exists(target)
         }
-        guard path.withCString({ from in target.withCString { to in Glibc.rename(from, to) } }) == 0 else {
+        guard unsafe path.withCString({ from in unsafe target.withCString { to in unsafe Glibc.rename(from, to) } }) == 0 else {
             throw failure(path)
         }
         return target
@@ -172,7 +172,7 @@ package enum FileOperations {
             var steps = 0
             while let here = at, steps < maxDepth {
                 var s = stat()
-                if here.withCString({ stat($0, &s) }) == 0, s.st_dev == own.st_dev, s.st_ino == own.st_ino {
+                if unsafe here.withCString({ unsafe stat($0, &s) }) == 0, s.st_dev == own.st_dev, s.st_ino == own.st_ino {
                     throw .intoItself
                 }
                 at = resolved(here)?.parent
@@ -186,8 +186,8 @@ package enum FileOperations {
     /// `path` with no link in it; nil when it can't be told.
     static func resolved(_ path: FilePath) -> FilePath? {
         var buffer = [CChar](repeating: 0, count: 4096)
-        return path.withCString { raw in
-            guard realpath(raw, &buffer) != nil else { return nil }
+        return unsafe path.withCString { raw in
+            guard unsafe realpath(raw, &buffer) != nil else { return nil }
             return FilePath(bytes: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) })
         }
     }
@@ -230,7 +230,7 @@ package enum FileOperations {
 
         static var system: Means { Means(
             rename: { from, to in
-                from.withCString { a in to.withCString { b in Glibc.rename(a, b) == 0 ? 0 : errno } }
+                unsafe from.withCString { a in unsafe to.withCString { b in unsafe Glibc.rename(a, b) == 0 ? 0 : errno } }
             },
             attributes: { Platform.copyExtendedAttributes(from: $0.bytes, to: $1.bytes) },
             boundary: systemBoundary()) }
@@ -254,7 +254,7 @@ package enum FileOperations {
         var folders = tree.folders
         if let parent = target.parent { folders.append(parent) }
         return folders.allSatisfy { folder in
-            let descriptor = folder.withCString { open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+            let descriptor = unsafe folder.withCString { unsafe open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
             guard descriptor >= 0 else { return false }
             defer { close(descriptor) }
             // A file system that can't sync a folder says EINVAL.
@@ -280,11 +280,11 @@ package enum FileOperations {
             }
             if now.st_mode & S_IFMT == S_IFDIR {
                 // Only an empty one goes.
-                if item.path.withCString({ rmdir($0) }) != 0 { left = true }
+                if unsafe item.path.withCString({ unsafe rmdir($0) }) != 0 { left = true }
             } else if now.st_size != item.own.st_size || modified(now) != modified(item.own)
                 || (item.own.st_nlink == 1 && changed(now) != changed(item.own)) {
                 left = true
-            } else if item.path.withCString({ unlink($0) }) != 0 {
+            } else if unsafe item.path.withCString({ unsafe unlink($0) }) != 0 {
                 left = true
             }
         }
@@ -348,27 +348,27 @@ package enum FileOperations {
         func carry(_ error: Int32) { if error != 0 { tree.whole = false } }
         switch kind {
         case S_IFDIR:
-            guard target.withCString({ mkdir($0, 0o700) }) == 0 else { throw failure(target) }
+            guard unsafe target.withCString({ unsafe mkdir($0, 0o700) }) == 0 else { throw failure(target) }
             tree.folders.append(target)
             for name in try names(in: source) {
                 guard let from = source.appending(name), let to = target.appending(name) else { throw .badName }
                 try copyOne(from, to: to, depth: depth + 1, into: &tree, by: means)
             }
             carry(means.attributes(source, target))
-            if target.withCString({ chmod($0, own.st_mode & 0o7777) }) != 0 { tree.whole = false }
+            if unsafe target.withCString({ unsafe chmod($0, own.st_mode & 0o7777) }) != 0 { tree.whole = false }
             carry(Platform.copyAccessList(from: source.bytes, to: target.bytes, isDirectory: true))
         case S_IFLNK:
             var buffer = [CChar](repeating: 0, count: 4097)
-            let length = source.withCString { readlink($0, &buffer, 4096) }
+            let length = unsafe source.withCString { unsafe readlink($0, &buffer, 4096) }
             guard length >= 0 else { throw failure(source) }
             buffer[length] = 0
-            guard target.withCString({ symlink(buffer, $0) }) == 0 else { throw failure(target) }
+            guard unsafe target.withCString({ unsafe symlink(buffer, $0) }) == 0 else { throw failure(target) }
             carry(means.attributes(source, target))
         case S_IFREG:
             let key = [UInt64(truncatingIfNeeded: own.st_dev), UInt64(truncatingIfNeeded: own.st_ino)]
             if own.st_nlink > 1 {
                 if let first = tree.linked[key] {
-                    if first.withCString({ a in target.withCString { b in link(a, b) == 0 } }) { return }
+                    if unsafe first.withCString({ a in unsafe target.withCString { b in unsafe link(a, b) == 0 } }) { return }
                     // Where there is one name a file, each name has a copy.
                     tree.whole = false
                 } else {
@@ -387,18 +387,18 @@ package enum FileOperations {
     private static func copyFile(_ source: FilePath, to target: FilePath, mode: mode_t,
                                  by means: Means) throws(FileError) -> Int32 {
         // Not followed and not waited for: it was a plain file a moment ago.
-        let input = source.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+        let input = unsafe source.withCString { unsafe open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
         guard input >= 0 else { throw failure(source) }
         defer { close(input) }
         var opened = stat()
-        guard fstat(input, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else { throw .cannotCopy(source) }
-        let output = target.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
+        guard unsafe fstat(input, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else { throw .cannotCopy(source) }
+        let output = unsafe target.withCString { unsafe open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600) }
         guard output >= 0 else { throw failure(target) }
         var closed = false
         defer { if !closed { close(output) } }
         var buffer = [UInt8](repeating: 0, count: 256 * 1024)
         while true {
-            let count = read(input, &buffer, buffer.count)
+            let count = unsafe read(input, &buffer, buffer.count)
             if count == 0 { break }
             if count < 0 {
                 if errno == EINTR { continue }
@@ -406,7 +406,7 @@ package enum FileOperations {
             }
             var written = 0
             while written < count {
-                let n = buffer.withUnsafeBytes { write(output, $0.baseAddress! + written, count - written) }
+                let n = unsafe buffer.withUnsafeBytes { unsafe write(output, $0.baseAddress! + written, count - written) }
                 if n < 0 {
                     if errno == EINTR { continue }
                     throw failure(target)
@@ -431,16 +431,16 @@ package enum FileOperations {
         #else
         let times = [own.st_atim, own.st_mtim]
         #endif
-        _ = target.withCString { utimensat(AT_FDCWD, $0, times, AT_SYMLINK_NOFOLLOW) }
+        _ = unsafe target.withCString { unsafe utimensat(AT_FDCWD, $0, times, AT_SYMLINK_NOFOLLOW) }
     }
 
     /// The names in a folder, without "." and "..".
     package static func names(in folder: FilePath) throws(FileError) -> [[UInt8]] {
-        guard let directory = folder.withCString({ opendir($0) }) else { throw failure(folder) }
-        defer { closedir(directory) }
+        guard let directory = unsafe folder.withCString({ unsafe opendir($0) }) else { throw failure(folder) }
+        defer { unsafe closedir(directory) }
         var names: [[UInt8]] = []
-        while let entry = readdir(directory) {
-            let name: [UInt8] = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix { $0 != 0 }) }
+        while let entry = unsafe readdir(directory) {
+            let name: [UInt8] = unsafe withUnsafeBytes(of: entry.pointee.d_name) { unsafe Array($0.prefix { $0 != 0 }) }
             if FilePath.isName(name) { names.append(name) }
         }
         return names
@@ -455,7 +455,7 @@ package enum FileOperations {
         guard let parent = path.parent else { throw .badName }
         // Mount points are listed with no link in them.
         let real = resolved(parent)?.appending(path.name) ?? path
-        let folder = parent.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
+        let folder = unsafe parent.withCString { unsafe open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
         guard folder >= 0 else { throw failure(parent) }
         defer { close(folder) }
         try remove(named: path.name, in: folder, path: real, depth: 0, at: boundary ?? systemBoundary())
@@ -469,40 +469,40 @@ package enum FileOperations {
         guard depth < maxDepth else { throw .tooDeep }
         let cName = name.map { CChar(bitPattern: $0) } + [0]
         var own = stat()
-        guard fstatat(folder, cName, &own, AT_SYMLINK_NOFOLLOW) == 0 else { throw failure(path) }
+        guard unsafe fstatat(folder, cName, &own, AT_SYMLINK_NOFOLLOW) == 0 else { throw failure(path) }
         guard own.st_mode & S_IFMT == S_IFDIR else {
-            guard unlinkat(folder, cName, 0) == 0 else { throw failure(path) }
+            guard unsafe unlinkat(folder, cName, 0) == 0 else { throw failure(path) }
             return
         }
         var above = stat()
-        guard fstat(folder, &above) == 0 else { throw failure(path) }
+        guard unsafe fstat(folder, &above) == 0 else { throw failure(path) }
         guard !boundary(path, device(own), device(above)) else { throw .mounted(path) }
-        let inner = openat(folder, cName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let inner = unsafe openat(folder, cName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard inner >= 0 else { throw failure(path) }
         // What was opened is what was looked at, not a disk mounted since.
         var opened = stat()
-        guard fstat(inner, &opened) == 0, opened.st_dev == own.st_dev, opened.st_ino == own.st_ino else {
+        guard unsafe fstat(inner, &opened) == 0, opened.st_dev == own.st_dev, opened.st_ino == own.st_ino else {
             close(inner)
             throw .mounted(path)
         }
         // `closedir` closes the descriptor it is given: it gets a copy.
         let listed = dup(inner)
-        guard listed >= 0, let directory = fdopendir(listed) else {
+        guard listed >= 0, let directory = unsafe fdopendir(listed) else {
             if listed >= 0 { close(listed) }
             close(inner)
             throw failure(path)
         }
         var names: [[UInt8]] = []
-        while let entry = readdir(directory) {
-            let name: [UInt8] = withUnsafeBytes(of: entry.pointee.d_name) { Array($0.prefix { $0 != 0 }) }
+        while let entry = unsafe readdir(directory) {
+            let name: [UInt8] = unsafe withUnsafeBytes(of: entry.pointee.d_name) { unsafe Array($0.prefix { $0 != 0 }) }
             if FilePath.isName(name) { names.append(name) }
         }
-        closedir(directory)
+        unsafe closedir(directory)
         defer { close(inner) }
         for name in names {
             guard let child = path.appending(name) else { throw .badName }
             try remove(named: name, in: inner, path: child, depth: depth + 1, at: boundary)
         }
-        guard unlinkat(folder, cName, AT_REMOVEDIR) == 0 else { throw failure(path) }
+        guard unsafe unlinkat(folder, cName, AT_REMOVEDIR) == 0 else { throw failure(path) }
     }
 }

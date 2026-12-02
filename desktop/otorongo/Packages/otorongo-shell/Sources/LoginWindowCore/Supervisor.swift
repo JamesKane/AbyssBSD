@@ -113,7 +113,7 @@ public final class Supervisor {
         journal.append(msg)
         guard echo else { return }
         let b = Array("loginwindow: \(msg)\n".utf8)
-        _ = b.withUnsafeBufferPointer { write(2, $0.baseAddress, $0.count) }
+        _ = unsafe b.withUnsafeBufferPointer { unsafe write(2, $0.baseAddress, $0.count) }
     }
 
     // MARK: - Running the session
@@ -202,7 +202,7 @@ public final class Supervisor {
         let deadline = monotonicSeconds() + readinessTimeout
         while !socketAccepts(layout.bootstrapSocket, transport: .seqpacket) {
             var p = pollfd(fd: bootstrapdFD, events: Spawn.Child.exitEvents, revents: 0)
-            if poll(&p, 1, 5) > 0 { return "bootstrapd exited before it accepted a connection" }
+            if unsafe poll(&p, 1, 5) > 0 { return "bootstrapd exited before it accepted a connection" }
             if monotonicSeconds() >= deadline { return "bootstrapd did not accept a connection within \(readinessTimeout) s" }
         }
         log("bootstrapd is accepting connections")
@@ -305,7 +305,7 @@ public final class Supervisor {
     private func windowServerExited(waitingMilliseconds ms: Int32 = 0) -> Bool {
         guard windowServerFD >= 0 else { return true }
         var p = pollfd(fd: windowServerFD, events: Spawn.Child.exitEvents, revents: 0)
-        let n = poll(&p, 1, ms)
+        let n = unsafe poll(&p, 1, ms)
         return n > 0
     }
 
@@ -365,7 +365,7 @@ public final class Supervisor {
             if let c = control { fds.append(pollfd(fd: c.fd, events: Int16(POLLIN), revents: 0)); owners.append(-2) }
             if signalFD >= 0 { fds.append(pollfd(fd: signalFD, events: Int16(POLLIN), revents: 0)); owners.append(-3) }
 
-            let n = fds.withUnsafeMutableBufferPointer { poll($0.baseAddress, nfds_t($0.count), -1) }
+            let n = unsafe fds.withUnsafeMutableBufferPointer { unsafe poll($0.baseAddress, nfds_t($0.count), -1) }
             if n < 0 {
                 if errno == EINTR { continue }
                 log("poll failed: \(SystemError.text(errno))")
@@ -448,7 +448,7 @@ public final class Supervisor {
 
     private func signalArrived() {
         var b: UInt8 = 0
-        guard read(signalFD, &b, 1) == 1 else { return }
+        guard unsafe read(signalFD, &b, 1) == 1 else { return }
         log("signal \(b): logging out")
         stopping = true
     }
@@ -521,7 +521,7 @@ public final class Supervisor {
         try? child.signal(SIGTERM)
         var p = pollfd(fd: child.descriptor, events: Spawn.Child.exitEvents, revents: 0)
         var n: Int32
-        repeat { n = poll(&p, 1, Self.graceMilliseconds) } while n < 0 && errno == EINTR
+        repeat { n = unsafe poll(&p, 1, Self.graceMilliseconds) } while n < 0 && errno == EINTR
         if n == 0 { try? child.signal(SIGKILL) }
         _ = try? child.reap()
     }

@@ -171,13 +171,13 @@ package final class MenuBar {
 
     private static func picture(of item: MenuExtraItem) -> Picture? {
         func image(_ i: MenuExtraImage) -> CGImage? {
-            guard let c = CGContext(data: nil, width: i.width, height: i.height, bitsPerComponent: 8,
+            guard let c = unsafe CGContext(data: nil, width: i.width, height: i.height, bitsPerComponent: 8,
                                     bytesPerRow: i.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                         | CGBitmapInfo.byteOrder32Little.rawValue),
-                  let data = c.data else { return nil }
-            i.pixels.withUnsafeBytes { raw in
-                if let from = raw.baseAddress { data.copyMemory(from: from, byteCount: raw.count) }
+                  let data = unsafe c.data else { return nil }
+            unsafe i.pixels.withUnsafeBytes { raw in
+                if let from = raw.baseAddress { unsafe data.copyMemory(from: from, byteCount: raw.count) }
             }
             return c.makeImage()
         }

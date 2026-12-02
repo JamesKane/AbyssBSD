@@ -73,13 +73,13 @@ package final class ReplyWatch {
 
     package init() {}
 
-    package var isArmed: Bool { surface != nil }
+    package var isArmed: Bool { unsafe surface != nil }
 
     /// Wait for `surface` to commit new content, answering the input at
     /// `inputAt`. Replaces any earlier wait. Whoever arms it also reports
     /// the surface's commits and its end (`Stage` does).
     package func arm(_ surface: UnsafeMutablePointer<wlr_surface>, kind: ReplyKind = .menu, inputAt: UInt64) {
-        self.surface = surface; self.kind = kind; self.inputAt = inputAt; replied = false
+        unsafe self.surface = unsafe surface; self.kind = kind; self.inputAt = inputAt; replied = false
     }
 
     /// Whether the pointer's motion at `now` may start a wait. Motion comes
@@ -91,7 +91,7 @@ package final class ReplyWatch {
         !isArmed || (kind == .pointer && now &- inputAt > 1_000_000_000)
     }
 
-    package func disarm() { surface = nil }
+    package func disarm() { unsafe surface = nil }
 
     /// The watched surface committed. Only a commit that attaches a buffer
     /// can show anything new: clients also commit bare, to ask for a frame
@@ -102,8 +102,8 @@ package final class ReplyWatch {
     /// which ends the wait; else 0. Allocation-free.
     @inline(__always)
     func take(_ s: UnsafeMutablePointer<wlr_surface>) -> UInt64 {
-        guard replied, s == surface else { return 0 }
-        surface = nil
+        guard replied, unsafe s == surface else { return 0 }
+        unsafe surface = nil
         return inputAt
     }
 }

@@ -13,32 +13,32 @@ struct CairoSurface: ~Copyable {
 
     /// Take ownership of `s`; nil (and `s` destroyed) unless it is usable.
     init?(_ s: OpaquePointer?) {
-        guard let s else { return nil }
-        guard cairo_surface_status(s) == CAIRO_STATUS_SUCCESS else { cairo_surface_destroy(s); return nil }
-        raw = s
+        guard let s = unsafe s else { return nil }
+        guard unsafe cairo_surface_status(s) == CAIRO_STATUS_SUCCESS else { unsafe cairo_surface_destroy(s); return nil }
+        unsafe raw = unsafe s
     }
 
     /// A new image surface, cleared to transparent.
     init?(format: cairo_format_t, width: Int, height: Int) {
         guard width > 0, height > 0, width <= Int(Int32.max), height <= Int(Int32.max) else { return nil }
-        self.init(cairo_image_surface_create(format, Int32(width), Int32(height)))
+        unsafe self.init(cairo_image_surface_create(format, Int32(width), Int32(height)))
     }
 
-    deinit { cairo_surface_destroy(raw) }
+    deinit { unsafe cairo_surface_destroy(raw) }
 
     /// The image surface's pixels (after a flush), and its stride.
-    var data: UnsafeMutablePointer<UInt8> { cairo_surface_flush(raw); return cairo_image_surface_get_data(raw)! }
-    var stride: Int { Int(cairo_image_surface_get_stride(raw)) }
+    var data: UnsafeMutablePointer<UInt8> { unsafe cairo_surface_flush(raw); return unsafe cairo_image_surface_get_data(raw)! }
+    var stride: Int { unsafe Int(cairo_image_surface_get_stride(raw)) }
 }
 
 struct CairoPattern: ~Copyable {
     let raw: OpaquePointer
 
     init?(_ p: OpaquePointer?) {
-        guard let p else { return nil }
-        guard cairo_pattern_status(p) == CAIRO_STATUS_SUCCESS else { cairo_pattern_destroy(p); return nil }
-        raw = p
+        guard let p = unsafe p else { return nil }
+        guard unsafe cairo_pattern_status(p) == CAIRO_STATUS_SUCCESS else { unsafe cairo_pattern_destroy(p); return nil }
+        unsafe raw = unsafe p
     }
 
-    deinit { cairo_pattern_destroy(raw) }
+    deinit { unsafe cairo_pattern_destroy(raw) }
 }

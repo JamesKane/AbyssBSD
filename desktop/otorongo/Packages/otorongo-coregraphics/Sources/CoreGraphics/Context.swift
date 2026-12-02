@@ -137,54 +137,54 @@ public final class CGContext {
             && rowBytes >= cairoStride
 
         if direct {
-            let mem = data ?? UnsafeMutableRawPointer.allocate(byteCount: rowBytes * height, alignment: 16)
-            if data == nil { memset(mem, 0, rowBytes * height) }
-            native = mem; ownsNative = data == nil; nativeStride = rowBytes
-            mirror = nil; ownsMirror = false
+            let mem = unsafe data ?? UnsafeMutableRawPointer.allocate(byteCount: rowBytes * height, alignment: 16)
+            if unsafe data == nil { unsafe memset(mem, 0, rowBytes * height) }
+            unsafe native = unsafe mem; ownsNative = unsafe data == nil; nativeStride = rowBytes
+            unsafe mirror = nil; ownsMirror = false
         } else {
             nativeStride = cairoStride
             let nat = UnsafeMutableRawPointer.allocate(byteCount: cairoStride * height, alignment: 16)
-            native = nat
+            unsafe native = unsafe nat
             ownsNative = true
-            let m = data ?? UnsafeMutableRawPointer.allocate(byteCount: rowBytes * height, alignment: 16)
-            if data == nil { memset(m, 0, rowBytes * height) }
-            mirror = m; ownsMirror = data == nil
+            let m = unsafe data ?? UnsafeMutableRawPointer.allocate(byteCount: rowBytes * height, alignment: 16)
+            if unsafe data == nil { unsafe memset(m, 0, rowBytes * height) }
+            unsafe mirror = unsafe m; ownsMirror = unsafe data == nil
             // Start from what the caller's memory holds.
-            let src = UnsafeBufferPointer(start: m.assumingMemoryBound(to: UInt8.self), count: rowBytes * height)
-            let conv = layout.toNative(src.span, width: width, height: height, stride: rowBytes, nativeStride: cairoStride)
-            conv.withUnsafeBytes { _ = memcpy(nat, $0.baseAddress!, min(conv.count, cairoStride * height)) }
+            let src = unsafe UnsafeBufferPointer(start: m.assumingMemoryBound(to: UInt8.self), count: rowBytes * height)
+            let conv = unsafe layout.toNative(src.span, width: width, height: height, stride: rowBytes, nativeStride: cairoStride)
+            unsafe conv.withUnsafeBytes { _ = unsafe memcpy(nat, $0.baseAddress!, min(conv.count, cairoStride * height)) }
         }
-        guard let s = cairo_image_surface_create_for_data(native.assumingMemoryBound(to: UInt8.self), fmt,
+        guard let s = unsafe cairo_image_surface_create_for_data(native.assumingMemoryBound(to: UInt8.self), fmt,
                                                           Int32(width), Int32(height), Int32(nativeStride)),
-              cairo_surface_status(s) == CAIRO_STATUS_SUCCESS, let c = cairo_create(s),
-              cairo_status(c) == CAIRO_STATUS_SUCCESS else {
-            if ownsNative { native.deallocate() }
-            if ownsMirror { mirror?.deallocate() }
+              unsafe cairo_surface_status(s) == CAIRO_STATUS_SUCCESS, let c = unsafe cairo_create(s),
+              unsafe cairo_status(c) == CAIRO_STATUS_SUCCESS else {
+            if ownsNative { unsafe native.deallocate() }
+            if ownsMirror { unsafe mirror?.deallocate() }
             return nil
         }
-        surface = s; cr = c
+        unsafe surface = unsafe s; unsafe cr = unsafe c
         applyStroke()
     }
 
     deinit {
-        cairo_destroy(cr)
-        cairo_surface_destroy(surface)
-        if ownsNative { native.deallocate() }
-        if ownsMirror { mirror?.deallocate() }
+        unsafe cairo_destroy(cr)
+        unsafe cairo_surface_destroy(surface)
+        if ownsNative { unsafe native.deallocate() }
+        if ownsMirror { unsafe mirror?.deallocate() }
     }
 
     /// The caller-visible pixels, in the layout the context was created with.
-    public var data: UnsafeMutableRawPointer? { mirror ?? native }
+    public var data: UnsafeMutableRawPointer? { unsafe mirror ?? native }
 
-    public func flush() { cairo_surface_flush(surface); syncMirror(whole: true) }
+    public func flush() { unsafe cairo_surface_flush(surface); syncMirror(whole: true) }
 
     /// A copy of the context's pixels, in its colour space and layout.
     public func makeImage() -> CGImage? {
-        cairo_surface_flush(surface)
-        guard let m = mirror, let space = colorSpace else { return CGImage(surface: surface, space: colorSpace) }
+        unsafe cairo_surface_flush(surface)
+        guard let m = unsafe mirror, let space = colorSpace else { return unsafe CGImage(surface: surface, space: colorSpace) }
         syncMirror(whole: true)
-        let bytes = [UInt8](UnsafeRawBufferPointer(start: m, count: bytesPerRow * height))
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: bitsPerPixel,
+        let bytes = unsafe [UInt8](UnsafeRawBufferPointer(start: m, count: bytesPerRow * height))
+        return unsafe CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: bitsPerPixel,
                        bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo,
                        provider: CGDataProvider(bytes: bytes), decode: nil, shouldInterpolate: true,
                        intent: .defaultIntent)
@@ -192,14 +192,14 @@ public final class CGContext {
 
     // MARK: - Graphics state
 
-    public func saveGState() { stack.append(gs); cairo_save(cr) }
+    public func saveGState() { stack.append(gs); unsafe cairo_save(cr) }
 
     /// Pops the last save. A restore with no save to match (or, inside a
     /// transparency layer, none made inside the layer) does nothing.
     public func restoreGState() {
         guard stack.count > (frames.last?.floor ?? 0), let g = stack.popLast() else { return }
         gs = g
-        cairo_restore(cr)       // cairo's state includes the stroke style
+        unsafe cairo_restore(cr)       // cairo's state includes the stroke style
     }
 
     public var ctm: CGAffineTransform { gs.ctm }
@@ -308,17 +308,17 @@ public final class CGContext {
         render {
             if let rule = fill {
                 replay(els)
-                cairo_set_fill_rule(cr, Self.cairoRule(rule))
+                unsafe cairo_set_fill_rule(cr, Self.cairoRule(rule))
                 setSource(gs.fill)
-                cairo_fill(cr)
-                cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
+                unsafe cairo_fill(cr)
+                unsafe cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
             }
             if stroke {
                 replay(els)
                 setSource(gs.stroke)
                 // The line width is in user space; a CTM that cannot be inverted strokes nothing.
-                if setMatrix(gs.ctm.concatenating(flip)) { cairo_stroke(cr) } else { cairo_new_path(cr) }
-                cairo_identity_matrix(cr)
+                if setMatrix(gs.ctm.concatenating(flip)) { unsafe cairo_stroke(cr) } else { unsafe cairo_new_path(cr) }
+                unsafe cairo_identity_matrix(cr)
             }
         }
     }
@@ -341,12 +341,12 @@ public final class CGContext {
     /// Paint `rect` transparent, ignoring alpha, shadow, mask and blend mode.
     public func clear(_ rect: CGRect) {
         let els = CGMutablePath(); els.addRect(rect, transform: gs.ctm)
-        cairo_save(cr)
-        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR)
+        unsafe cairo_save(cr)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR)
         replay(els.elements)
-        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
-        cairo_fill(cr)
-        cairo_restore(cr)
+        unsafe cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
+        unsafe cairo_fill(cr)
+        unsafe cairo_restore(cr)
         syncMirror()
     }
 
@@ -371,9 +371,9 @@ public final class CGContext {
 
     private func clip(_ els: [CGPath.Element], _ rule: CGPathFillRule) {
         replay(els)
-        cairo_set_fill_rule(cr, Self.cairoRule(rule))
-        cairo_clip(cr)
-        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
+        unsafe cairo_set_fill_rule(cr, Self.cairoRule(rule))
+        unsafe cairo_clip(cr)
+        unsafe cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING)
     }
 
     /// Soft mask: `mask`'s samples (an image mask's inverse, a gray image's
@@ -381,37 +381,37 @@ public final class CGContext {
     /// outside `rect` nothing paints.
     public func clip(to rect: CGRect, mask image: CGImage) {
         guard let a8 = CairoSurface(format: CAIRO_FORMAT_A8, width: width, height: height),
-              let m = cairo_create(a8.raw) else { return }
-        defer { cairo_destroy(m) }
+              let m = unsafe cairo_create(a8.raw) else { return }
+        defer { unsafe cairo_destroy(m) }
         if let old = gs.mask {
-            cairo_set_source_surface(m, old.surface.raw, 0, 0)
-            cairo_set_operator(m, CAIRO_OPERATOR_SOURCE)
+            unsafe cairo_set_source_surface(m, old.surface.raw, 0, 0)
+            unsafe cairo_set_operator(m, CAIRO_OPERATOR_SOURCE)
         } else {
-            cairo_set_source_rgba(m, 0, 0, 0, 1)
+            unsafe cairo_set_source_rgba(m, 0, 0, 0, 1)
         }
-        cairo_paint(m)
+        unsafe cairo_paint(m)
         // An empty rectangle (or a CTM that cannot be inverted) leaves nothing to paint through.
-        let placed = withMaskSurface(for: image) { src in
-            cairo_set_operator(m, CAIRO_OPERATOR_IN)
-            guard Self.drawable(rect), placeImage(m, image, in: rect) else { return false }
-            cairo_set_source_surface(m, src, 0, 0)
-            cairo_pattern_set_filter(cairo_get_source(m), filter)
-            cairo_paint(m)
-            cairo_set_source_rgba(m, 0, 0, 0, 0)
+        let placed = unsafe withMaskSurface(for: image) { src in
+            unsafe cairo_set_operator(m, CAIRO_OPERATOR_IN)
+            guard Self.drawable(rect), unsafe placeImage(m, image, in: rect) else { return false }
+            unsafe cairo_set_source_surface(m, src, 0, 0)
+            unsafe cairo_pattern_set_filter(cairo_get_source(m), filter)
+            unsafe cairo_paint(m)
+            unsafe cairo_set_source_rgba(m, 0, 0, 0, 0)
             return true
         } ?? false
         if !placed {
-            cairo_identity_matrix(m)
-            cairo_set_operator(m, CAIRO_OPERATOR_CLEAR)
-            cairo_paint(m)
+            unsafe cairo_identity_matrix(m)
+            unsafe cairo_set_operator(m, CAIRO_OPERATOR_CLEAR)
+            unsafe cairo_paint(m)
         }
-        guard cairo_status(m) == CAIRO_STATUS_SUCCESS else { return }
+        guard unsafe cairo_status(m) == CAIRO_STATUS_SUCCESS else { return }
         gs.mask = Mask(a8)
     }
 
     public var boundingBoxOfClipPath: CGRect {
         var x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0
-        cairo_clip_extents(cr, &x1, &y1, &x2, &y2)
+        unsafe cairo_clip_extents(cr, &x1, &y1, &x2, &y2)
         let device = CGRect(x: x1, y: y1, width: x2 - x1, height: y2 - y1)
         return device.applying(flip).applying(gs.ctm.inverted())
     }
@@ -422,67 +422,67 @@ public final class CGContext {
     /// fill colour where the mask allows. An empty `rect` draws nothing.
     public func draw(_ image: CGImage, in rect: CGRect) {
         guard Self.drawable(rect) else { return }
-        _ = image.withSurface { s in
+        _ = unsafe image.withSurface { s in
             render {
-                defer { cairo_identity_matrix(cr) }
-                guard placeImage(cr, image, in: rect) else { return }
+                defer { unsafe cairo_identity_matrix(cr) }
+                guard unsafe placeImage(cr, image, in: rect) else { return }
                 if image.isMask || image.planeIsA8 {
                     setSource(gs.fill)
-                    cairo_mask_surface(cr, s, 0, 0)
+                    unsafe cairo_mask_surface(cr, s, 0, 0)
                 } else if shapeOnly {
-                    cairo_set_source_rgba(cr, 1, 1, 1, 1)
-                    cairo_rectangle(cr, 0, 0, Double(image.width), Double(image.height))
-                    cairo_fill(cr)
+                    unsafe cairo_set_source_rgba(cr, 1, 1, 1, 1)
+                    unsafe cairo_rectangle(cr, 0, 0, Double(image.width), Double(image.height))
+                    unsafe cairo_fill(cr)
                 } else {
-                    cairo_set_source_surface(cr, s, 0, 0)
-                    let pat = cairo_get_source(cr)
-                    cairo_pattern_set_filter(pat, image.shouldInterpolate ? filter : CAIRO_FILTER_NEAREST)
-                    cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD)
-                    cairo_rectangle(cr, 0, 0, Double(image.width), Double(image.height))
-                    cairo_fill(cr)
+                    unsafe cairo_set_source_surface(cr, s, 0, 0)
+                    let pat = unsafe cairo_get_source(cr)
+                    unsafe cairo_pattern_set_filter(pat, image.shouldInterpolate ? filter : CAIRO_FILTER_NEAREST)
+                    unsafe cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD)
+                    unsafe cairo_rectangle(cr, 0, 0, Double(image.width), Double(image.height))
+                    unsafe cairo_fill(cr)
                     // The image's pixels live only for this call.
-                    cairo_set_source_rgba(cr, 0, 0, 0, 0)
+                    unsafe cairo_set_source_rgba(cr, 0, 0, 0, 0)
                 }
             }
         }
     }
 
     public func drawLinearGradient(_ g: CGGradient, start: CGPoint, end: CGPoint, options: CGGradientDrawingOptions) {
-        guard let pat = CairoPattern(cairo_pattern_create_linear(Double(start.x), Double(start.y),
+        guard let pat = unsafe CairoPattern(cairo_pattern_create_linear(Double(start.x), Double(start.y),
                                                                  Double(end.x), Double(end.y))) else { return }
-        addStops(g, pat.raw)
+        unsafe addStops(g, pat.raw)
         let before = options.contains(.drawsBeforeStartLocation), after = options.contains(.drawsAfterEndLocation)
-        cairo_pattern_set_extend(pat.raw, before || after ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE)
-        let p = pat.raw
+        unsafe cairo_pattern_set_extend(pat.raw, before || after ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE)
+        let p = unsafe pat.raw
         render {
             // The half-plane clip is for this gradient only.
-            cairo_save(cr)
-            defer { cairo_restore(cr); cairo_identity_matrix(cr) }
+            unsafe cairo_save(cr)
+            defer { unsafe cairo_restore(cr); unsafe cairo_identity_matrix(cr) }
             guard setMatrix(gs.ctm.concatenating(flip)) else { return }
             if before != after { clipHalfPlane(start: start, end: end, keepBeforeStart: before) }
-            setSource(pattern: p)
-            cairo_paint(cr)
+            unsafe setSource(pattern: p)
+            unsafe cairo_paint(cr)
         }
     }
 
     public func drawRadialGradient(_ g: CGGradient, startCenter: CGPoint, startRadius: CGFloat,
                                    endCenter: CGPoint, endRadius: CGFloat, options: CGGradientDrawingOptions) {
-        guard let pat = CairoPattern(cairo_pattern_create_radial(
+        guard let pat = unsafe CairoPattern(cairo_pattern_create_radial(
             Double(startCenter.x), Double(startCenter.y), Double(startRadius),
             Double(endCenter.x), Double(endCenter.y), Double(endRadius))) else { return }
-        addStops(g, pat.raw)
+        unsafe addStops(g, pat.raw)
         let before = options.contains(.drawsBeforeStartLocation), after = options.contains(.drawsAfterEndLocation)
         if before != after {
             Unsupported.note("radial gradient extended on one side only", instead: "extended on both")
         }
-        cairo_pattern_set_extend(pat.raw, before || after ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE)
-        let p = pat.raw
+        unsafe cairo_pattern_set_extend(pat.raw, before || after ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE)
+        let p = unsafe pat.raw
         render {
-            defer { cairo_identity_matrix(cr) }
+            defer { unsafe cairo_identity_matrix(cr) }
             guard setMatrix(gs.ctm.concatenating(flip)) else { return }
-            setSource(pattern: p)
-            cairo_paint(cr)
-            cairo_set_source_rgba(cr, 0, 0, 0, 0)
+            unsafe setSource(pattern: p)
+            unsafe cairo_paint(cr)
+            unsafe cairo_set_source_rgba(cr, 0, 0, 0, 0)
         }
     }
 
@@ -491,7 +491,7 @@ public final class CGContext {
     public func beginTransparencyLayer(auxiliaryInfo: [String: Any]? = nil) {
         saveGState()
         frames.append((.layer, stack.count))
-        cairo_push_group(cr)
+        unsafe cairo_push_group(cr)
         gs.alpha = 1; gs.shadow = nil; gs.mask = nil; gs.blend = .normal
     }
 
@@ -504,7 +504,7 @@ public final class CGContext {
         guard let top = frames.last, top.kind == .layer else { return }
         while stack.count > top.floor { restoreGState() }   // saves left open inside the layer
         frames.removeLast()
-        let group = CairoPattern(cairo_pop_group(cr))
+        let group = unsafe CairoPattern(cairo_pop_group(cr))
         restoreGState()                                 // the layer's own save
         if let group { composite(group, with: gs) }
         syncMirror()
@@ -521,10 +521,10 @@ public final class CGContext {
     public func _withBackend(_ body: (OpaquePointer, CGAffineTransform) -> Void) {
         render {
             let m = gs.ctm.concatenating(flip)
-            defer { cairo_identity_matrix(cr) }
+            defer { unsafe cairo_identity_matrix(cr) }
             guard setMatrix(m) else { return }
             setSource(gs.fill)
-            body(cr, m)
+            unsafe body(cr, m)
         }
     }
 
@@ -536,7 +536,7 @@ public final class CGContext {
     /// Appearance (draw lists' `glow`, `shadow` and text `halo`).
     @_spi(Otorongo)
     public func _drawBlurred(blur: CGFloat, color: CGColor, offset: CGSize = .zero, _ body: () -> Void) {
-        cairo_push_group(cr)
+        unsafe cairo_push_group(cr)
         let saved = gs
         gs.alpha = 1; gs.shadow = nil; gs.mask = nil; gs.blend = .normal
         frames.append((.blur, stack.count))
@@ -546,14 +546,14 @@ public final class CGContext {
         while frames.last?.kind == .layer { endTransparencyLayer() }
         frames.removeLast()
         gs = saved
-        guard let group = CairoPattern(cairo_pop_group(cr)),
+        guard let group = unsafe CairoPattern(cairo_pop_group(cr)),
               let blurred = blurredAlpha(of: group, sigma: Double(blur) / 2) else { return }
         // The offset, user space → device (y down).
         let d = offset.applying(gs.ctm.concatenating(flip))
-        let a8 = blurred.surface.raw, x = Double(blurred.x) + Double(d.width), y = Double(blurred.y) + Double(d.height)
+        let a8 = unsafe blurred.surface.raw, x = Double(blurred.x) + Double(d.width), y = Double(blurred.y) + Double(d.height)
         render {
             setSource(color)
-            cairo_mask_surface(cr, a8, x, y)
+            unsafe cairo_mask_surface(cr, a8, x, y)
         }
     }
 
@@ -580,14 +580,14 @@ public final class CGContext {
     /// Set the matrix, unless cairo would refuse it (not invertible, not
     /// finite): then leave it and return false.
     @discardableResult
-    private func setMatrix(_ t: CGAffineTransform) -> Bool { setMatrix(cr, t) }
+    private func setMatrix(_ t: CGAffineTransform) -> Bool { unsafe setMatrix(cr, t) }
     @discardableResult
     private func setMatrix(_ c: OpaquePointer, _ t: CGAffineTransform) -> Bool {
         let det = t.a * t.d - t.b * t.c
         guard det != 0, det.isFinite, t.tx.isFinite, t.ty.isFinite else { return false }
         var m = cairo_matrix_t(xx: Double(t.a), yx: Double(t.b), xy: Double(t.c), yy: Double(t.d),
                                x0: Double(t.tx), y0: Double(t.ty))
-        cairo_set_matrix(c, &m)
+        unsafe cairo_set_matrix(c, &m)
         return true
     }
 
@@ -596,37 +596,37 @@ public final class CGContext {
     private func placeImage(_ c: OpaquePointer, _ image: CGImage, in rect: CGRect) -> Bool {
         let t = CGAffineTransform(a: rect.width / CGFloat(image.width), b: 0, c: 0,
                                   d: -rect.height / CGFloat(image.height), tx: rect.minX, ty: rect.maxY)
-        return setMatrix(c, t.concatenating(gs.ctm).concatenating(flip))
+        return unsafe setMatrix(c, t.concatenating(gs.ctm).concatenating(flip))
     }
 
     private func setSource(_ c: CGColor) {
-        if shapeOnly { cairo_set_source_rgba(cr, 1, 1, 1, 1); return }
+        if shapeOnly { unsafe cairo_set_source_rgba(cr, 1, 1, 1, 1); return }
         let v = c.srgba
-        cairo_set_source_rgba(cr, v.r, v.g, v.b, v.a)
+        unsafe cairo_set_source_rgba(cr, v.r, v.g, v.b, v.a)
     }
 
     /// Set `pattern` as the source, or, when drawing coverage, an opaque
     /// pattern of the same geometry and extend.
     private func setSource(pattern p: OpaquePointer) {
-        guard shapeOnly else { cairo_set_source(cr, p); return }
+        guard shapeOnly else { unsafe cairo_set_source(cr, p); return }
         var x0 = 0.0, y0 = 0.0, r0 = 0.0, x1 = 0.0, y1 = 0.0, r1 = 0.0
         let white: CairoPattern?
-        if cairo_pattern_get_type(p) == CAIRO_PATTERN_TYPE_RADIAL {
-            cairo_pattern_get_radial_circles(p, &x0, &y0, &r0, &x1, &y1, &r1)
-            white = CairoPattern(cairo_pattern_create_radial(x0, y0, r0, x1, y1, r1))
+        if unsafe cairo_pattern_get_type(p) == CAIRO_PATTERN_TYPE_RADIAL {
+            unsafe cairo_pattern_get_radial_circles(p, &x0, &y0, &r0, &x1, &y1, &r1)
+            white = unsafe CairoPattern(cairo_pattern_create_radial(x0, y0, r0, x1, y1, r1))
         } else {
-            cairo_pattern_get_linear_points(p, &x0, &y0, &x1, &y1)
-            white = CairoPattern(cairo_pattern_create_linear(x0, y0, x1, y1))
+            unsafe cairo_pattern_get_linear_points(p, &x0, &y0, &x1, &y1)
+            white = unsafe CairoPattern(cairo_pattern_create_linear(x0, y0, x1, y1))
         }
         guard let white else { return }
-        cairo_pattern_add_color_stop_rgba(white.raw, 0, 1, 1, 1, 1)
-        cairo_pattern_add_color_stop_rgba(white.raw, 1, 1, 1, 1, 1)
-        cairo_pattern_set_extend(white.raw, cairo_pattern_get_extend(p))
-        cairo_set_source(cr, white.raw)
+        unsafe cairo_pattern_add_color_stop_rgba(white.raw, 0, 1, 1, 1, 1)
+        unsafe cairo_pattern_add_color_stop_rgba(white.raw, 1, 1, 1, 1, 1)
+        unsafe cairo_pattern_set_extend(white.raw, cairo_pattern_get_extend(p))
+        unsafe cairo_set_source(cr, white.raw)
     }
 
     private func applyStroke() {
-        cairo_set_line_width(cr, Double(gs.lineWidth))
+        unsafe cairo_set_line_width(cr, Double(gs.lineWidth))
         let cap: cairo_line_cap_t = switch gs.lineCap {
         case .butt: CAIRO_LINE_CAP_BUTT
         case .round: CAIRO_LINE_CAP_ROUND
@@ -637,9 +637,9 @@ public final class CGContext {
         case .round: CAIRO_LINE_JOIN_ROUND
         case .bevel: CAIRO_LINE_JOIN_BEVEL
         }
-        cairo_set_line_cap(cr, cap)
-        cairo_set_line_join(cr, join)
-        cairo_set_miter_limit(cr, Double(gs.miterLimit))
+        unsafe cairo_set_line_cap(cr, cap)
+        unsafe cairo_set_line_join(cr, join)
+        unsafe cairo_set_miter_limit(cr, Double(gs.miterLimit))
         let d = gs.dashLengths.map(Double.init)
         let valid = d.allSatisfy { $0 >= 0 && $0.isFinite } && d.contains { $0 > 0 } && gs.dashPhase.isFinite
         if !d.isEmpty && !valid {
@@ -647,9 +647,9 @@ public final class CGContext {
                              instead: "a solid line")
         }
         if valid {
-            d.withUnsafeBufferPointer { cairo_set_dash(cr, $0.baseAddress, Int32($0.count), Double(gs.dashPhase)) }
+            unsafe d.withUnsafeBufferPointer { unsafe cairo_set_dash(cr, $0.baseAddress, Int32($0.count), Double(gs.dashPhase)) }
         } else {
-            cairo_set_dash(cr, nil, 0, 0)
+            unsafe cairo_set_dash(cr, nil, 0, 0)
         }
     }
 
@@ -659,25 +659,25 @@ public final class CGContext {
 
     /// Add base-space elements to cairo's path (in device space).
     private func replay(_ els: [CGPath.Element]) {
-        cairo_new_path(cr)
+        unsafe cairo_new_path(cr)
         setMatrix(flip)
         for e in els {
             switch e {
-            case .move(let p): cairo_move_to(cr, Double(p.x), Double(p.y))
-            case .line(let p): cairo_line_to(cr, Double(p.x), Double(p.y))
+            case .move(let p): unsafe cairo_move_to(cr, Double(p.x), Double(p.y))
+            case .line(let p): unsafe cairo_line_to(cr, Double(p.x), Double(p.y))
             case .quad(let c, let p):
                 var x0 = 0.0, y0 = 0.0
-                cairo_get_current_point(cr, &x0, &y0)
+                unsafe cairo_get_current_point(cr, &x0, &y0)
                 let cur = CGPoint(x: x0, y: y0)      // in base space: the matrix is `flip` here
                 let c1 = CGPoint(x: cur.x + 2 / 3 * (c.x - cur.x), y: cur.y + 2 / 3 * (c.y - cur.y))
                 let c2 = CGPoint(x: p.x + 2 / 3 * (c.x - p.x), y: p.y + 2 / 3 * (c.y - p.y))
-                cairo_curve_to(cr, Double(c1.x), Double(c1.y), Double(c2.x), Double(c2.y), Double(p.x), Double(p.y))
+                unsafe cairo_curve_to(cr, Double(c1.x), Double(c1.y), Double(c2.x), Double(c2.y), Double(p.x), Double(p.y))
             case .curve(let a, let b, let p):
-                cairo_curve_to(cr, Double(a.x), Double(a.y), Double(b.x), Double(b.y), Double(p.x), Double(p.y))
-            case .close: cairo_close_path(cr)
+                unsafe cairo_curve_to(cr, Double(a.x), Double(a.y), Double(b.x), Double(b.y), Double(p.x), Double(p.y))
+            case .close: unsafe cairo_close_path(cr)
             }
         }
-        cairo_identity_matrix(cr)
+        unsafe cairo_identity_matrix(cr)
     }
 
     private func clipHalfPlane(start: CGPoint, end: CGPoint, keepBeforeStart: Bool) {
@@ -693,15 +693,15 @@ public final class CGContext {
                    CGPoint(x: o.x - n.dx * big, y: o.y - n.dy * big),
                    CGPoint(x: o.x - n.dx * big + dir * u.dx * big, y: o.y - n.dy * big + dir * u.dy * big),
                    CGPoint(x: o.x + n.dx * big + dir * u.dx * big, y: o.y + n.dy * big + dir * u.dy * big)]
-        cairo_new_path(cr)
-        cairo_move_to(cr, Double(pts[0].x), Double(pts[0].y))
-        for p in pts.dropFirst() { cairo_line_to(cr, Double(p.x), Double(p.y)) }
-        cairo_close_path(cr)
-        cairo_clip(cr)
+        unsafe cairo_new_path(cr)
+        unsafe cairo_move_to(cr, Double(pts[0].x), Double(pts[0].y))
+        for p in pts.dropFirst() { unsafe cairo_line_to(cr, Double(p.x), Double(p.y)) }
+        unsafe cairo_close_path(cr)
+        unsafe cairo_clip(cr)
     }
 
     private func addStops(_ g: CGGradient, _ pat: OpaquePointer) {
-        for s in g.stops { cairo_pattern_add_color_stop_rgba(pat, s.0, s.1, s.2, s.3, s.4) }
+        for s in g.stops { unsafe cairo_pattern_add_color_stop_rgba(pat, s.0, s.1, s.2, s.3, s.4) }
     }
 
     private func antialias() -> cairo_antialias_t {
@@ -745,18 +745,18 @@ public final class CGContext {
 
     /// Draw with `body`, honouring the whole state.
     private func render(_ body: () -> Void) {
-        cairo_set_antialias(cr, antialias())
+        unsafe cairo_set_antialias(cr, antialias())
         if Self.clearsOutside(gs.blend) { renderBounded(body); syncMirror(); return }
         let simple = gs.shadow == nil && gs.mask == nil && gs.alpha >= 1
         if simple {
-            cairo_set_operator(cr, Self.cairoOperator(gs.blend))
+            unsafe cairo_set_operator(cr, Self.cairoOperator(gs.blend))
             body()
-            cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+            unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
         } else {
-            cairo_push_group(cr)
-            cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+            unsafe cairo_push_group(cr)
+            unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
             body()
-            if let group = CairoPattern(cairo_pop_group(cr)) { composite(group, with: gs) }
+            if let group = unsafe CairoPattern(cairo_pop_group(cr)) { composite(group, with: gs) }
         }
         syncMirror()
     }
@@ -771,37 +771,37 @@ public final class CGContext {
     /// unbounded modes act over all of it, in Quartz as here. Drawing
     /// primitives with those modes goes through `renderBounded`.)
     private func composite(_ group: borrowing CairoPattern, with state: GState) {
-        cairo_identity_matrix(cr)
+        unsafe cairo_identity_matrix(cr)
         let op = Self.cairoOperator(state.blend)
         let alpha = Double(state.alpha)
         if state.blend == .copy || state.blend == .clear {
             if let sh = state.shadow, let shadow = shadowGroup(of: group, sh) {
-                replace(through: shadow.raw, clear: state.blend == .clear, alpha: alpha, mask: state.mask)
+                unsafe replace(through: shadow.raw, clear: state.blend == .clear, alpha: alpha, mask: state.mask)
             }
-            replace(through: group.raw, clear: state.blend == .clear, alpha: alpha, mask: state.mask)
+            unsafe replace(through: group.raw, clear: state.blend == .clear, alpha: alpha, mask: state.mask)
             return
         }
         let masked = state.mask != nil
-        if masked { cairo_push_group(cr) }
+        if masked { unsafe cairo_push_group(cr) }
         let layOp = masked ? CAIRO_OPERATOR_OVER : op
         if let sh = state.shadow, let blurred = blurredAlpha(of: group, sigma: Double(sh.blur) / 2) {
             let c = sh.color.srgba
-            cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a * alpha)
-            cairo_set_operator(cr, layOp)
+            unsafe cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a * alpha)
+            unsafe cairo_set_operator(cr, layOp)
             // Shadow offsets are in base space, y up; the device is y down.
-            cairo_mask_surface(cr, blurred.surface.raw, Double(blurred.x) + Double(sh.offset.width),
+            unsafe cairo_mask_surface(cr, blurred.surface.raw, Double(blurred.x) + Double(sh.offset.width),
                                Double(blurred.y) - Double(sh.offset.height))
         }
-        cairo_set_source(cr, group.raw)
-        cairo_set_operator(cr, layOp)
-        cairo_paint_with_alpha(cr, alpha)
-        if masked, let inner = CairoPattern(cairo_pop_group(cr)), let mask = state.mask {
-            cairo_set_source(cr, inner.raw)
-            cairo_set_operator(cr, op)
-            cairo_mask_surface(cr, mask.surface.raw, 0, 0)
+        unsafe cairo_set_source(cr, group.raw)
+        unsafe cairo_set_operator(cr, layOp)
+        unsafe cairo_paint_with_alpha(cr, alpha)
+        if masked, let inner = unsafe CairoPattern(cairo_pop_group(cr)), let mask = state.mask {
+            unsafe cairo_set_source(cr, inner.raw)
+            unsafe cairo_set_operator(cr, op)
+            unsafe cairo_mask_surface(cr, mask.surface.raw, 0, 0)
         }
-        cairo_set_source_rgba(cr, 0, 0, 0, 0)
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        unsafe cairo_set_source_rgba(cr, 0, 0, 0, 0)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
     }
 
     /// The Porter-Duff modes cairo applies outside the source's shape.
@@ -821,52 +821,52 @@ public final class CGContext {
     /// mask limits the coverage.
     private func renderBounded(_ body: () -> Void) {
         let op = Self.cairoOperator(gs.blend)
-        cairo_push_group(cr)
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        unsafe cairo_push_group(cr)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
         body()
-        guard let colour = CairoPattern(cairo_pop_group(cr)) else { return }
-        cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA)
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        guard let colour = unsafe CairoPattern(cairo_pop_group(cr)) else { return }
+        unsafe cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
         shapeOnly = true
         body()
         shapeOnly = false
         if let mask = gs.mask {
-            cairo_set_source_surface(cr, mask.surface.raw, 0, 0)
-            cairo_set_operator(cr, CAIRO_OPERATOR_IN)
-            cairo_paint(cr)
+            unsafe cairo_set_source_surface(cr, mask.surface.raw, 0, 0)
+            unsafe cairo_set_operator(cr, CAIRO_OPERATOR_IN)
+            unsafe cairo_paint(cr)
         }
-        guard let shape = CairoPattern(cairo_pop_group(cr)) else { return }
+        guard let shape = unsafe CairoPattern(cairo_pop_group(cr)) else { return }
         var plain = gs
         plain.blend = .normal; plain.mask = nil
-        cairo_push_group(cr)
+        unsafe cairo_push_group(cr)
         composite(colour, with: plain)
-        guard let drawn = CairoPattern(cairo_pop_group(cr)), let target = cairo_get_group_target(cr) else { return }
-        cairo_identity_matrix(cr)
-        cairo_push_group(cr)
-        cairo_set_source_surface(cr, target, 0, 0)
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
-        cairo_paint(cr)
-        cairo_set_source(cr, drawn.raw)
-        cairo_set_operator(cr, op)
-        cairo_paint(cr)
-        guard let result = CairoPattern(cairo_pop_group(cr)) else { return }
-        cairo_set_source(cr, result.raw)
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
-        cairo_mask(cr, shape.raw)
-        cairo_set_source_rgba(cr, 0, 0, 0, 0)
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        guard let drawn = unsafe CairoPattern(cairo_pop_group(cr)), let target = unsafe cairo_get_group_target(cr) else { return }
+        unsafe cairo_identity_matrix(cr)
+        unsafe cairo_push_group(cr)
+        unsafe cairo_set_source_surface(cr, target, 0, 0)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        unsafe cairo_paint(cr)
+        unsafe cairo_set_source(cr, drawn.raw)
+        unsafe cairo_set_operator(cr, op)
+        unsafe cairo_paint(cr)
+        guard let result = unsafe CairoPattern(cairo_pop_group(cr)) else { return }
+        unsafe cairo_set_source(cr, result.raw)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        unsafe cairo_mask(cr, shape.raw)
+        unsafe cairo_set_source_rgba(cr, 0, 0, 0, 0)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
     }
 
     /// `group`'s shadow (blurred, offset, in the shadow colour) as a group of
     /// its own.
     private func shadowGroup(of group: borrowing CairoPattern, _ sh: Shadow) -> CairoPattern? {
         guard let blurred = blurredAlpha(of: group, sigma: Double(sh.blur) / 2) else { return nil }
-        cairo_push_group(cr)
+        unsafe cairo_push_group(cr)
         let c = sh.color.srgba
-        cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
-        cairo_mask_surface(cr, blurred.surface.raw, Double(blurred.x) + Double(sh.offset.width),
+        unsafe cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+        unsafe cairo_mask_surface(cr, blurred.surface.raw, Double(blurred.x) + Double(sh.offset.width),
                            Double(blurred.y) - Double(sh.offset.height))
-        return CairoPattern(cairo_pop_group(cr))
+        return unsafe CairoPattern(cairo_pop_group(cr))
     }
 
     /// Copy `source` (or, with `clear`, transparency) onto the destination
@@ -874,23 +874,23 @@ public final class CGContext {
     /// soft mask. The coverage is the group's alpha, so a translucent source
     /// replaces partly, where Quartz would replace by the shape alone.
     private func replace(through source: OpaquePointer, clear: Bool, alpha: Double, mask: Mask?) {
-        cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA)
-        cairo_set_source(cr, source)
-        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
-        cairo_paint_with_alpha(cr, alpha)
+        unsafe cairo_push_group_with_content(cr, CAIRO_CONTENT_ALPHA)
+        unsafe cairo_set_source(cr, source)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        unsafe cairo_paint_with_alpha(cr, alpha)
         if let mask {
-            cairo_set_source_surface(cr, mask.surface.raw, 0, 0)
-            cairo_set_operator(cr, CAIRO_OPERATOR_IN)
-            cairo_paint(cr)
+            unsafe cairo_set_source_surface(cr, mask.surface.raw, 0, 0)
+            unsafe cairo_set_operator(cr, CAIRO_OPERATOR_IN)
+            unsafe cairo_paint(cr)
         }
-        guard let coverage = CairoPattern(cairo_pop_group(cr)) else { return }
-        if clear { cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR) } else {
-            cairo_set_source(cr, source)
-            cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
+        guard let coverage = unsafe CairoPattern(cairo_pop_group(cr)) else { return }
+        if clear { unsafe cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR) } else {
+            unsafe cairo_set_source(cr, source)
+            unsafe cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE)
         }
-        cairo_mask(cr, coverage.raw)        // both operators are bounded by the mask
-        cairo_set_source_rgba(cr, 0, 0, 0, 0)
-        cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
+        unsafe cairo_mask(cr, coverage.raw)        // both operators are bounded by the mask
+        unsafe cairo_set_source_rgba(cr, 0, 0, 0, 0)
+        unsafe cairo_set_operator(cr, CAIRO_OPERATOR_OVER)
     }
 
     /// An A8 plane whose pixel (0, 0) sits at device (`x`, `y`).
@@ -911,31 +911,31 @@ public final class CGContext {
         guard !xs.isEmpty, !ys.isEmpty,
               let flat = CairoSurface(format: CAIRO_FORMAT_ARGB32, width: xs.count, height: ys.count),
               let a8 = CairoSurface(format: CAIRO_FORMAT_A8, width: xs.count, height: ys.count) else { return nil }
-        cairo_surface_set_device_offset(flat.raw, -Double(xs.lowerBound), -Double(ys.lowerBound))
-        guard let c = cairo_create(flat.raw) else { return nil }
-        cairo_set_source(c, group.raw)
-        cairo_paint(c)
-        let ok = cairo_status(c) == CAIRO_STATUS_SUCCESS
-        cairo_destroy(c)
+        unsafe cairo_surface_set_device_offset(flat.raw, -Double(xs.lowerBound), -Double(ys.lowerBound))
+        guard let c = unsafe cairo_create(flat.raw) else { return nil }
+        unsafe cairo_set_source(c, group.raw)
+        unsafe cairo_paint(c)
+        let ok = unsafe cairo_status(c) == CAIRO_STATUS_SUCCESS
+        unsafe cairo_destroy(c)
         guard ok else { return nil }
         let w = Int32(xs.count), h = Int32(ys.count), stride = a8.stride
-        let plane = a8.data
-        cgb_extract_alpha(flat.data, Int32(flat.stride), plane, Int32(stride), w, h)
+        let plane = unsafe a8.data
+        unsafe cgb_extract_alpha(flat.data, Int32(flat.stride), plane, Int32(stride), w, h)
         var x0: Int32 = 0, y0: Int32 = 0, x1: Int32 = 0, y1: Int32 = 0
-        guard cgb_alpha_bounds(plane, Int32(stride), w, h, &x0, &y0, &x1, &y1) == 1 else { return nil }
+        guard unsafe cgb_alpha_bounds(plane, Int32(stride), w, h, &x0, &y0, &x1, &y1) == 1 else { return nil }
         // Blur only the ink and its reach; the rest stays zero either way.
         let bx0 = max(0, Int(x0) - pad), by0 = max(0, Int(y0) - pad)
         let bx1 = min(xs.count, Int(x1) + pad), by1 = min(ys.count, Int(y1) + pad)
-        _ = cgb_blur_a8(plane + by0 * stride + bx0, Int32(bx1 - bx0), Int32(by1 - by0), Int32(stride), sigma)
-        cairo_surface_mark_dirty(a8.raw)
+        _ = unsafe cgb_blur_a8(plane + by0 * stride + bx0, Int32(bx1 - bx0), Int32(by1 - by0), Int32(stride), sigma)
+        unsafe cairo_surface_mark_dirty(a8.raw)
         return PlacedAlpha(surface: a8, x: xs.lowerBound, y: ys.lowerBound)
     }
 
     /// The clip's extents in device pixels, rounded out, within the device.
     private func deviceClipBox() -> (xs: Range<Int>, ys: Range<Int>) {
-        cairo_identity_matrix(cr)
+        unsafe cairo_identity_matrix(cr)
         var x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0
-        cairo_clip_extents(cr, &x1, &y1, &x2, &y2)
+        unsafe cairo_clip_extents(cr, &x1, &y1, &x2, &y2)
         guard x1.isFinite, y1.isFinite, x2.isFinite, y2.isFinite else { return (0..<width, 0..<height) }
         let lx = max(0, min(width, Int(x1.rounded(.down)))), hx = max(lx, min(width, Int(x2.rounded(.up))))
         let ly = max(0, min(height, Int(y1.rounded(.down)))), hy = max(ly, min(height, Int(y2.rounded(.up))))
@@ -944,18 +944,18 @@ public final class CGContext {
 
     /// Run `body` with the alpha a mask image contributes, as an A8 surface.
     private func withMaskSurface<R>(for image: CGImage, _ body: (OpaquePointer) -> R) -> R? {
-        if image.planeIsA8 { return image.withSurface(body) }
+        if image.planeIsA8 { return unsafe image.withSurface(body) }
         guard let s = CairoSurface(format: CAIRO_FORMAT_A8, width: image.width, height: image.height) else { return nil }
-        let d = s.data, ds = s.stride
+        let d = unsafe s.data, ds = s.stride
         for y in 0..<image.height {
             for x in 0..<image.width {
                 let p = image.pixel(x: x, y: y)
                 // Luminance of the (premultiplied, over black) sample.
-                d[y * ds + x] = ColorMath.luma8(p.r, p.g, p.b)
+                unsafe d[y * ds + x] = ColorMath.luma8(p.r, p.g, p.b)
             }
         }
-        cairo_surface_mark_dirty(s.raw)
-        return body(s.raw)
+        unsafe cairo_surface_mark_dirty(s.raw)
+        return unsafe body(s.raw)
     }
 
     /// Copy what drawing changed into the caller's memory, when it is in a
@@ -963,14 +963,14 @@ public final class CGContext {
     /// the clip, so only those are converted; inside a layer or a blurred
     /// body nothing reaches the device until the group is laid down.
     private func syncMirror(whole: Bool = false) {
-        guard let m = mirror else { return }
+        guard let m = unsafe mirror else { return }
         guard whole || frames.isEmpty else { return }
-        cairo_surface_flush(surface)
+        unsafe cairo_surface_flush(surface)
         let box = whole ? (xs: 0..<width, ys: 0..<height) : deviceClipBox()
         guard !box.xs.isEmpty, !box.ys.isEmpty else { return }
-        let src = UnsafeBufferPointer(start: native.assumingMemoryBound(to: UInt8.self), count: nativeStride * height)
-        let dst = UnsafeMutableBufferPointer(start: m.assumingMemoryBound(to: UInt8.self), count: bytesPerRow * height)
-        var out = dst.mutableSpan
-        layout.fromNative(src.span, nativeStride: nativeStride, into: &out, stride: bytesPerRow, xs: box.xs, ys: box.ys)
+        let src = unsafe UnsafeBufferPointer(start: native.assumingMemoryBound(to: UInt8.self), count: nativeStride * height)
+        let dst = unsafe UnsafeMutableBufferPointer(start: m.assumingMemoryBound(to: UInt8.self), count: bytesPerRow * height)
+        var out = unsafe dst.mutableSpan
+        unsafe layout.fromNative(src.span, nativeStride: nativeStride, into: &out, stride: bytesPerRow, xs: box.xs, ys: box.ys)
     }
 }

@@ -63,7 +63,7 @@ private func roundTrips(_ path: String) -> Bool {
         try #require(FileManager.default.isExecutableFile(atPath: exe.path)
                      && FileManager.default.isExecutableFile(atPath: probe.path),
                      "WindowServer and oto-present are not built; run `swift build` (tools/dev test does)")
-        let dir = "/tmp/otopp-\(getpid())"
+        let dir = "\(scratchBase)/otopp-\(getpid())"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(atPath: dir) }

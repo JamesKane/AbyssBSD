@@ -30,7 +30,7 @@ let package = Package(
         ]),
         // `Selector` and action tables: the lowest module AppKit's classes see.
         .target(name: "OtoRuntime", dependencies: ["AppKitMacros"],
-                swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]),
+                swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-enable-library-evolution"])]),
         // AppKit's enums and option sets, in C (ADR-0003, Phase 0 amendment).
         .target(name: "CAppKit"),
         // libwayland-client through pkg-config.
@@ -44,10 +44,10 @@ let package = Package(
         .target(name: "WaylandClient", dependencies: [
             "CWaylandClient", "CWaylandProtocols", "CXkb",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         // The run-loop proof (P3.1): one Foundation main run loop serving
         // Wayland, a socket and a timer. Run by WaylandClientTests.
-        .executableTarget(name: "wc-runloop-probe", dependencies: ["WaylandClient", "CWaylandProtocols"]),
+        .executableTarget(name: "wc-runloop-probe", dependencies: ["WaylandClient", "CWaylandProtocols"], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .target(name: "AppKit", dependencies: [
             "OtoRuntime", "CAppKit", "WaylandClient",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -60,7 +60,7 @@ let package = Package(
         // The interface imports CAppKit, a C module of this package that the
         // verifier cannot see from SwiftPM (a client gets its module map with
         // the interface), so only the verification step is off.
-        swiftSettings: [.unsafeFlags(["-enable-library-evolution", "-no-verify-emitted-module-interface"])]),
+        swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-enable-library-evolution", "-no-verify-emitted-module-interface"])]),
         .testTarget(name: "OtoRuntimeTests", dependencies: ["OtoRuntime"]),
         .testTarget(name: "WaylandClientTests", dependencies: ["WaylandClient", "CWaylandClient", "CWaylandProtocols", "CXkb"]),
         .testTarget(name: "AppKitTests", dependencies: [

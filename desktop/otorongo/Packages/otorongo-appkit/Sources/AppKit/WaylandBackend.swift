@@ -85,7 +85,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         // still starting is given the second the handshake waits.
         if let connection = try? Bootstrap.lookUp(PasteboardService.name),
            let pbs = PbsPasteboard(connection: connection.release(), for: .general, fallback: {
-               home.perform { Self.attachSelection(display) }
+               home.perform { unsafe Self.attachSelection(display) }
            }) {
             NSPasteboard.general._attach(pbs)
         } else {
@@ -130,11 +130,11 @@ public final class WaylandBackendProvider: WindowBackendProvider {
             if first {
                 newest = listed
             } else {
-                home.later { MainActor.assumeIsolated { changed(listed) } }
+                home.later { MainActor.assumeIsolated { unsafe changed(listed) } }
             }
         }
         first = false
-        if watching, let newest { changed(newest) }
+        if watching, let newest { unsafe changed(newest) }
         return watching
     }
 
@@ -167,7 +167,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }
             src.suspend()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { box.provider?.dispatch() }
                 box.source?.resume()
             }, forMode: .common)
@@ -279,7 +279,7 @@ public final class WaylandWindowBackend: WindowBackend {
     public func present(size: NSSize, _ body: (CGContext) -> Void) {
         let s = scale
         let w = max(1, Int((size.width * s).rounded(.up))), h = max(1, Int((size.height * s).rounded(.up)))
-        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        guard let c = unsafe CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
@@ -399,7 +399,7 @@ public final class WaylandWindowBackend: WindowBackend {
     // MARK: From WaylandClient
 
     fileprivate func render(into buffer: PixelBuffer) {
-        guard let c = CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
+        guard let c = unsafe CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
                                 bitsPerComponent: 8, bytesPerRow: Int(buffer.stride),
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -572,7 +572,7 @@ public final class WaylandWindowBackend: WindowBackend {
         init(_ b: WaylandWindowBackend) { self.b = b }
         func render(_ window: WaylandClient.Window, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { b.render(into: buf) }
+            MainActor.assumeIsolated { unsafe b.render(into: buf) }
         }
         func pointerEntered(_ window: WaylandClient.Window, x: Double, y: Double) {
             MainActor.assumeIsolated { b.pointerEntered(x: x, y: y) }
@@ -598,7 +598,7 @@ public final class WaylandWindowBackend: WindowBackend {
         }
         func render(_ layer: LayerWindow, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { b.render(into: buf) }
+            MainActor.assumeIsolated { unsafe b.render(into: buf) }
         }
         func layerDidConfigure(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerConfigured() } }
         func layerClosed(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerGone() } }
@@ -732,7 +732,7 @@ public final class WaylandMenuSurface: MenuSurface {
     }
 
     fileprivate func render(into buffer: PixelBuffer) {
-        guard let c = CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
+        guard let c = unsafe CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
                                 bitsPerComponent: 8, bytesPerRow: Int(buffer.stride),
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -750,7 +750,7 @@ public final class WaylandMenuSurface: MenuSurface {
         init(_ s: WaylandMenuSurface) { self.s = s }
         func render(_ popup: Popup, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { s.render(into: buf) }
+            MainActor.assumeIsolated { unsafe s.render(into: buf) }
         }
         func pointerMoved(_ popup: Popup, x: Double, y: Double) {
             MainActor.assumeIsolated { s.tracker.pointerMoved(x: CGFloat(x), y: CGFloat(y)) }

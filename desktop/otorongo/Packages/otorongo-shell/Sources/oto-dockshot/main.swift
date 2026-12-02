@@ -43,7 +43,7 @@ import DockCore
     window.orderFront(nil)
     window.display()
     guard let image = (window._backend as? OffscreenWindowBackend)?.image,
-          let canvas = CGContext(data: nil, width: 1024, height: 768, bitsPerComponent: 8, bytesPerRow: 0,
+          let canvas = unsafe CGContext(data: nil, width: 1024, height: 768, bitsPerComponent: 8, bytesPerRow: 0,
                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                      | CGBitmapInfo.byteOrder32Little.rawValue) else { return 1 }

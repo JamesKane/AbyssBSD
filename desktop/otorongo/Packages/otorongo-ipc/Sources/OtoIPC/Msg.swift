@@ -237,21 +237,26 @@ public struct Msg: Sendable {
         var m = Msg()
         // Field positions by name, so a frame of many distinct names costs
         // linear time, not quadratic (a hostile peer can send 65535).
-        var position: [String: Int] = [:]
+        var position: [[UInt8]: Int] = [:]
         var fdUsed = [Bool](repeating: false, count: fds.count)
+        var nameBytes: [UInt8] = []
         func set(_ name: String, _ value: Value) {
-            if let i = position[name] {
+            if let i = position[nameBytes] {
                 m.fields[i] = (name, value)
             } else {
-                position[name] = m.fields.count
+                position[nameBytes] = m.fields.count
                 m.fields.append((name, value))
             }
         }
         for _ in 0..<count {
             let nameLen = Int(try r.u16())
-            // Lenient: invalid UTF-8 becomes replacement characters. A
-            // mojibake key just won't match what a reader asks for.
-            let name = String(decoding: try r.take(nameLen), as: UTF8.self)
+            nameBytes = try r.take(nameLen)
+            // Lenient: invalid UTF-8 becomes replacement characters (the wire
+            // fixtures say so). But fields are told apart by the name's bytes,
+            // not by the String: two different invalid sequences are both
+            // U+FFFD, and two spellings of é are one String, and a later field
+            // must not replace an earlier one the frame kept apart.
+            let name = String(decoding: nameBytes, as: UTF8.self)
             guard let kind = Kind(rawValue: try r.u8()) else {
                 throw .malformed("unknown field kind for '\(name)'")
             }

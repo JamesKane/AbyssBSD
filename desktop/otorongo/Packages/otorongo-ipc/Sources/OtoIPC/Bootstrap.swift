@@ -201,7 +201,7 @@ public enum Bootstrap {
         /// The descriptor to watch.
         public var fd: Int32 { server?.fd ?? connection }
 
-        init(name: String, bootstrap c: consuming OwnedFD) throws(IPCError) {
+        init(name: String, bootstrap c: consuming OwnedFD, timeout: Double = Bootstrap.requestTimeout) throws(IPCError) {
             self.name = name
             viaBootstrap = true
             let raw = c.release()
@@ -209,6 +209,9 @@ public enum Bootstrap {
             var request = Msg()
             request.set("method", "check-in")
             request.set("name", name)
+            // Never for ever: a `bootstrapd` that has stopped answering costs
+            // a service its start, not its life (as `lookUp` does it).
+            Bootstrap.applyTimeouts(raw, seconds: timeout)
             do throws(IPCError) {
                 try IPC.send(request, on: raw)
                 var reply = try IPC.receive(on: raw)

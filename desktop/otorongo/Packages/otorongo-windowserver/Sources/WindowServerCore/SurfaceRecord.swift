@@ -36,59 +36,59 @@ package final class SurfaceRecord {
 
     private init(_ c: Compositor, _ s: UnsafeMutablePointer<wlr_surface>) {
         compositor = c
-        surface = s
-        damage = .allocate(capacity: 1)
-        pixman_region32_init(damage)
+        unsafe surface = unsafe s
+        unsafe damage = .allocate(capacity: 1)
+        unsafe pixman_region32_init(damage)
     }
 
     /// Keep a record for `surface`, in its `data`, until it is destroyed.
     static func watch(_ surface: UnsafeMutablePointer<wlr_surface>, for c: Compositor) {
-        let record = SurfaceRecord(c, surface)
-        let me = Unmanaged.passRetained(record).toOpaque()
-        surface.pointee.data = me
-        record.commit = tw_listen(&surface.pointee.events.commit, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<SurfaceRecord>.fromOpaque(ctx).takeUnretainedValue().committed()
-        }, me)
-        record.destroy = tw_listen(&surface.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<SurfaceRecord>.fromOpaque(ctx).takeRetainedValue().destroyed()
-        }, me)
+        let record = unsafe SurfaceRecord(c, surface)
+        let me = unsafe Unmanaged.passRetained(record).toOpaque()
+        unsafe surface.pointee.data = unsafe me
+        unsafe record.commit = unsafe tw_listen(&surface.pointee.events.commit, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<SurfaceRecord>.fromOpaque(ctx).takeUnretainedValue().committed()
+        }, unsafe me)
+        unsafe record.destroy = unsafe tw_listen(&surface.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<SurfaceRecord>.fromOpaque(ctx).takeRetainedValue().destroyed()
+        }, unsafe me)
     }
 
     /// The commit event is the one moment wlroots still holds the buffer.
     private func committed() {
         compositor.clientCommits += 1
-        let s = surface.pointee
-        if s.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
-            let next = s.current.buffer
-            if let next { _ = wlr_buffer_lock(next) }
-            if let held { wlr_buffer_unlock(held) }
-            if let next, let held, next.pointee.width != held.pointee.width || next.pointee.height != held.pointee.height {
+        let s = unsafe surface.pointee
+        if unsafe s.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
+            let next = unsafe s.current.buffer
+            if let next = unsafe next { _ = unsafe wlr_buffer_lock(next) }
+            if let held = unsafe held { unsafe wlr_buffer_unlock(held) }
+            if let next = unsafe next, let held = unsafe held, unsafe next.pointee.width != held.pointee.width || next.pointee.height != held.pointee.height {
                 dropTexture()
             }
-            held = next
-            if next == nil { dropTexture() }
+            unsafe held = unsafe next
+            if unsafe next == nil { dropTexture() }
         }
-        guard held != nil else { return }
-        pixman_region32_union(damage, damage, &surface.pointee.buffer_damage)
+        guard unsafe held != nil else { return }
+        unsafe pixman_region32_union(damage, damage, &surface.pointee.buffer_damage)
         dirty = true
     }
 
     private func destroyed() {
         dropTexture()
-        if let held { wlr_buffer_unlock(held) }
-        held = nil
-        pixman_region32_fini(damage)
-        damage.deallocate()
-        tw_listener_free(commit)
-        tw_listener_free(destroy)
-        surface.pointee.data = nil
+        if let held = unsafe held { unsafe wlr_buffer_unlock(held) }
+        unsafe held = nil
+        unsafe pixman_region32_fini(damage)
+        unsafe damage.deallocate()
+        unsafe tw_listener_free(commit)
+        unsafe tw_listener_free(destroy)
+        unsafe surface.pointee.data = nil
     }
 
     private func dropTexture() {
-        if let t = texture { wlr_texture_destroy(t) }
-        texture = nil
+        if let t = unsafe texture { unsafe wlr_texture_destroy(t) }
+        unsafe texture = nil
     }
 
     /// The texture to draw `surface` with now, made or brought up to date
@@ -97,19 +97,19 @@ package final class SurfaceRecord {
     @inline(__always)
     package static func texture(of surface: UnsafeMutablePointer<wlr_surface>,
                                 renderer: UnsafeMutablePointer<wlr_renderer>?) -> UnsafeMutablePointer<wlr_texture>? {
-        guard let d = surface.pointee.data, let renderer else { return wlr_surface_get_texture(surface) }
-        return Unmanaged<SurfaceRecord>.fromOpaque(d).takeUnretainedValue().current(renderer)
+        guard let d = unsafe surface.pointee.data, let renderer = unsafe renderer else { return unsafe wlr_surface_get_texture(surface) }
+        return unsafe Unmanaged<SurfaceRecord>.fromOpaque(d).takeUnretainedValue().current(renderer)
     }
 
     private func current(_ renderer: UnsafeMutablePointer<wlr_renderer>) -> UnsafeMutablePointer<wlr_texture>? {
-        guard let buf = held else { return nil }
-        if let t = texture, !dirty { return t }
-        defer { pixman_region32_clear(damage); dirty = false }
+        guard let buf = unsafe held else { return nil }
+        if let t = unsafe texture, !dirty { return unsafe t }
+        defer { unsafe pixman_region32_clear(damage); dirty = false }
         // Up to date where the renderer can (an shm upload of only what
         // changed); otherwise made anew (dmabufs, pixman, a first draw).
-        if let t = texture, wlr_texture_update_from_buffer(t, buf, damage) { return t }
+        if let t = unsafe texture, unsafe wlr_texture_update_from_buffer(t, buf, damage) { return unsafe t }
         dropTexture()
-        texture = wlr_texture_from_buffer(renderer, buf)
-        return texture
+        unsafe texture = unsafe wlr_texture_from_buffer(renderer, buf)
+        return unsafe texture
     }
 }

@@ -273,3 +273,16 @@ private let KEY_CAPSLOCK: UInt32 = 58
     }
 }
 
+
+
+@Suite struct VersionTests {
+    @Test func aGlobalIsBoundAtTheLowerOfWhatIsOfferedAndWhatIsHandled() {
+        #expect(Display.versionToBind("otorongo_shell_v1", offered: 99) == 3)
+        #expect(Display.versionToBind("otorongo_shell_v1", offered: 2) == 2)
+        #expect(Display.versionToBind("wl_seat", offered: 9) == 5)
+        // What isn't in the table is bound at the first version.
+        #expect(Display.versionToBind("zzz_unknown_v1", offered: 7) == 1)
+        // Every cap is at least 1, so nothing is bound at none.
+        #expect(Display.versionCaps.values.allSatisfy { $0 >= 1 })
+    }
+}

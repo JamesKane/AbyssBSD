@@ -16,7 +16,7 @@ import Glibc
 #endif
 
 func fail(_ why: String) -> Never {
-    _ = why.withCString { write(2, $0, strlen($0)) }
+    _ = unsafe why.withCString { unsafe write(2, $0, strlen($0)) }
     exit(1)
 }
 
@@ -24,9 +24,9 @@ let count: Int32 = 6                      // 3...8: sh reads single digits only
 var readEnds: [Int32] = []
 for n in 3..<(3 + count) {
     var ends: [Int32] = [-1, -1]
-    guard pipe(&ends) == 0 else { fail("pipe") }
+    guard unsafe pipe(&ends) == 0 else { fail("pipe") }
     let line = "fd\(n)\n"
-    _ = line.withCString { write(ends[1], $0, strlen($0)) }
+    _ = unsafe line.withCString { unsafe write(ends[1], $0, strlen($0)) }
     close(ends[1])
     // Out of the way first, so no later dup2 lands on a pipe still needed.
     let high = fcntl(ends[0], F_DUPFD, 100)

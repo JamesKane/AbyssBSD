@@ -54,51 +54,51 @@ public final class Clipboard {
     public var onChange: (() -> Void)?
 
     init?(display: Display, manager: OpaquePointer, seat: OpaquePointer) {
-        guard let d = wl_data_device_manager_get_data_device(manager, seat) else { return nil }
+        guard let d = unsafe wl_data_device_manager_get_data_device(manager, seat) else { return nil }
         self.display = display
-        self.manager = manager
-        device = d
-        wcAttach(d, display.listeners.shared("wl_data_device", Self.deviceListener),
-                 Unmanaged.passUnretained(self).toOpaque())
+        unsafe self.manager = unsafe manager
+        unsafe device = unsafe d
+        unsafe wcAttach(d, display.listeners.shared("wl_data_device", Self.deviceListener),
+                 unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit {
-        if let s = ownedSource { wl_data_source_destroy(s) }
-        if let o = currentOffer { wl_data_offer_destroy(o) }
-        if let drag = incoming { wl_data_offer_destroy(drag.offer) }
+        if let s = unsafe ownedSource { unsafe wl_data_source_destroy(s) }
+        if let o = unsafe currentOffer { unsafe wl_data_offer_destroy(o) }
+        if let drag = incoming { unsafe wl_data_offer_destroy(drag.offer) }
         outgoing?.destroy()
         // `release` exists from data device manager v2.
-        if wl_data_device_get_version(device) >= 2 { wl_data_device_release(device) } else { wl_data_device_destroy(device) }
+        if unsafe wl_data_device_get_version(device) >= 2 { unsafe wl_data_device_release(device) } else { unsafe wl_data_device_destroy(device) }
     }
 
     private static func deviceListener() -> wl_data_device_listener {
         var l = wl_data_device_listener()
-        l.data_offer = { data, _, offer in
-            guard let data, let offer else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().beginOffer(offer)
+        unsafe l.data_offer = { data, _, offer in
+            guard let data = unsafe data, let offer = unsafe offer else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().beginOffer(offer)
         }
-        l.selection = { data, _, offer in
-            guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().adoptSelection(offer)
+        unsafe l.selection = { data, _, offer in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().adoptSelection(offer)
         }
-        l.enter = { data, _, serial, surface, x, y, offer in
-            guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+        unsafe l.enter = { data, _, serial, surface, x, y, offer in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
                 .dragEntered(serial: serial, surface: surface, x: wl_fixed_to_double(x), y: wl_fixed_to_double(y),
                              offer: offer)
         }
-        l.leave = { data, _ in
-            guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragLeft()
+        unsafe l.leave = { data, _ in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragLeft()
         }
-        l.motion = { data, _, _, x, y in
-            guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+        unsafe l.motion = { data, _, _, x, y in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
                 .dragMoved(x: wl_fixed_to_double(x), y: wl_fixed_to_double(y))
         }
-        l.drop = { data, _ in
-            guard let data else { return }
-            Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragDropped()
+        unsafe l.drop = { data, _ in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue().dragDropped()
         }
         return l
     }
@@ -106,46 +106,46 @@ public final class Clipboard {
     private func beginOffer(_ offer: OpaquePointer) {
         pendingTypes = []
         pendingSourceActions = 0
-        wcAttach(offer, display.listeners.shared("wl_data_offer") { () -> wl_data_offer_listener in
+        unsafe wcAttach(offer, display.listeners.shared("wl_data_offer") { () -> wl_data_offer_listener in
             var ol = wl_data_offer_listener()
-            ol.offer = { data, _, mime in
-                guard let data, let mime else { return }
-                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                let name = String(cString: mime)
+            unsafe ol.offer = { data, _, mime in
+                guard let data = unsafe data, let mime = unsafe mime else { return }
+                let c = unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                let name = unsafe String(cString: mime)
                 // Our mark is kept however many come before it.
                 if c.pendingTypes.count < Clipboard.maxTypes || name == c.mark || name == c.dragMark {
                     c.pendingTypes.append(name)
                 }
             }
-            ol.source_actions = { data, offer, actions in
-                guard let data else { return }
-                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                if c.incoming?.offer == offer {
+            unsafe ol.source_actions = { data, offer, actions in
+                guard let data = unsafe data else { return }
+                let c = unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                if unsafe c.incoming?.offer == offer {
                     c.incoming?.sourceActions = DragActions(rawValue: actions)
                 } else {
                     c.pendingSourceActions = actions
                 }
             }
-            ol.action = { data, offer, action in
-                guard let data else { return }
-                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                if c.incoming?.offer == offer { c.incoming?.action = DragActions(rawValue: action) }
+            unsafe ol.action = { data, offer, action in
+                guard let data = unsafe data else { return }
+                let c = unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                if unsafe c.incoming?.offer == offer { c.incoming?.action = DragActions(rawValue: action) }
             }
             return ol
-        }, Unmanaged.passUnretained(self).toOpaque())
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     private func adoptSelection(_ offer: OpaquePointer?) {
-        if let old = currentOffer, old != offer { wl_data_offer_destroy(old) }
-        currentOffer = offer
-        let types = offer == nil ? [] : pendingTypes
-        ownsSelection = ownedSource != nil && types.contains(mark)
+        if let old = unsafe currentOffer, unsafe old != offer { unsafe wl_data_offer_destroy(old) }
+        unsafe currentOffer = unsafe offer
+        let types = unsafe offer == nil ? [] : pendingTypes
+        ownsSelection = unsafe ownedSource != nil && types.contains(mark)
         selectionTypes = types.filter { !$0.hasPrefix(Self.markPrefix) }
         onChange?()
     }
 
     /// The names the selection is offered under: none with no selection.
-    public var offeredTypes: [String] { currentOffer == nil ? [] : selectionTypes }
+    public var offeredTypes: [String] { unsafe currentOffer == nil ? [] : selectionTypes }
 
     /// How long a read waits for an owner that stops sending, and how much
     /// it takes from one: another application may be stalled or hostile.
@@ -161,11 +161,11 @@ public final class Clipboard {
     /// from (and close), nil with no selection. Not for a selection this
     /// client owns, which it would have to answer while waiting.
     public func receive(_ mime: String) -> Int32? {
-        guard !ownsSelection, let offer = currentOffer else { return nil }
+        guard !ownsSelection, let offer = unsafe currentOffer else { return nil }
         // Close-on-exec: something started meanwhile with the write end would
         // keep the read from ending.
         guard let ends = try? Platform.closeOnExecPipe() else { return nil }
-        mime.withCString { wl_data_offer_receive(offer, $0, ends.write) }
+        unsafe mime.withCString { unsafe wl_data_offer_receive(offer, $0, ends.write) }
         display.flush()
         close(ends.write)
         return ends.read
@@ -185,10 +185,10 @@ public final class Clipboard {
         var buf = [UInt8](repeating: 0, count: 4096)
         while true {
             var wait = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&wait, 1, timeoutMs)
+            let ready = unsafe poll(&wait, 1, timeoutMs)
             if ready < 0, errno == EINTR { continue }
             if ready <= 0 || ContinuousClock.now >= end { return nil }
-            let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let n = unsafe buf.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, $0.count) }
             if n < 0, errno == EINTR || errno == EAGAIN { continue }
             if n < 0 { return nil }
             if n == 0 { return out }
@@ -210,18 +210,18 @@ public final class Clipboard {
     static func send(_ bytes: [UInt8], to fd: Int32, timeoutMs: Int32, done: (@Sendable () -> Void)? = nil) {
         Thread.detachNewThread {
             var pipes = sigset_t()
-            sigemptyset(&pipes)
-            sigaddset(&pipes, SIGPIPE)
-            pthread_sigmask(SIG_BLOCK, &pipes, nil)
+            unsafe sigemptyset(&pipes)
+            unsafe sigaddset(&pipes, SIGPIPE)
+            unsafe pthread_sigmask(SIG_BLOCK, &pipes, nil)
             let flags = fcntl(fd, F_GETFL, 0)
             if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
             var off = 0
             while off < bytes.count {
                 var wait = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                let ready = poll(&wait, 1, timeoutMs)
+                let ready = unsafe poll(&wait, 1, timeoutMs)
                 if ready < 0, errno == EINTR { continue }
                 if ready <= 0 { break }
-                let n = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + off, $0.count - off) }
+                let n = unsafe bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress! + off, $0.count - off) }
                 if n < 0, errno == EINTR || errno == EAGAIN { continue }
                 if n <= 0 { break }
                 off += n
@@ -237,56 +237,56 @@ public final class Clipboard {
     /// when the compositor refuses a source.
     @discardableResult
     public func offer(_ mimes: [String], provide: @escaping (String) -> [UInt8]?) -> Bool {
-        guard let source = wl_data_device_manager_create_data_source(manager) else { return false }
-        if let old = ownedSource { wl_data_source_destroy(old) }
-        ownedSource = source
+        guard let source = unsafe wl_data_device_manager_create_data_source(manager) else { return false }
+        if let old = unsafe ownedSource { unsafe wl_data_source_destroy(old) }
+        unsafe ownedSource = unsafe source
         self.provide = provide
         ownsSelection = true
-        wcAttach(source, display.listeners.shared("wl_data_source") { () -> wl_data_source_listener in
+        unsafe wcAttach(source, display.listeners.shared("wl_data_source") { () -> wl_data_source_listener in
             var sl = wl_data_source_listener()
-            sl.send = { data, source, mime, fd in
-                guard let data, let mime else { close(fd); return }
-                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
-                guard c.ownedSource == source, let bytes = c.provide?(String(cString: mime)) else { close(fd); return }
+            unsafe sl.send = { data, source, mime, fd in
+                guard let data = unsafe data, let mime = unsafe mime else { close(fd); return }
+                let c = unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+                guard unsafe c.ownedSource == source, let bytes = unsafe c.provide?(String(cString: mime)) else { close(fd); return }
                 Clipboard.send(bytes, to: fd, timeoutMs: Clipboard.writeTimeoutMs)
             }
-            sl.cancelled = { data, source in
-                guard let data, let source else { return }
-                let c = Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
+            unsafe sl.cancelled = { data, source in
+                guard let data = unsafe data, let source = unsafe source else { return }
+                let c = unsafe Unmanaged<Clipboard>.fromOpaque(data).takeUnretainedValue()
                 // Only the current source; an older one may be cancelled late.
-                guard c.ownedSource == source else { wl_data_source_destroy(source); return }
-                wl_data_source_destroy(source)
-                c.ownedSource = nil
+                guard unsafe c.ownedSource == source else { unsafe wl_data_source_destroy(source); return }
+                unsafe wl_data_source_destroy(source)
+                unsafe c.ownedSource = nil
                 c.provide = nil
                 if c.ownsSelection {
                     // What we know of is that source's own offer, now dead.
                     // The selection that took its place comes after this, if
                     // we are to hear of it now.
-                    if let o = c.currentOffer { wl_data_offer_destroy(o) }
-                    c.currentOffer = nil
+                    if let o = unsafe c.currentOffer { unsafe wl_data_offer_destroy(o) }
+                    unsafe c.currentOffer = nil
                     c.selectionTypes = []
                     c.ownsSelection = false
                     c.onChange?()
                 }
             }
-            sl.target = { _, _, _ in }
-            sl.dnd_drop_performed = { _, _ in }
-            sl.dnd_finished = { _, _ in }
-            sl.action = { _, _, _ in }
+            unsafe sl.target = { _, _, _ in }
+            unsafe sl.dnd_drop_performed = { _, _ in }
+            unsafe sl.dnd_finished = { _, _ in }
+            unsafe sl.action = { _, _, _ in }
             return sl
-        }, Unmanaged.passUnretained(self).toOpaque())
-        for t in mimes + [mark] { t.withCString { wl_data_source_offer(source, $0) } }
-        wl_data_device_set_selection(device, source, display.lastInputSerial)
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
+        for t in mimes + [mark] { unsafe t.withCString { unsafe wl_data_source_offer(source, $0) } }
+        unsafe wl_data_device_set_selection(device, source, display.lastInputSerial)
         display.flush()
         return true
     }
 
     /// Leave nothing on the selection, if it is this client's.
     public func relinquish() {
-        guard let source = ownedSource else { return }
-        wl_data_device_set_selection(device, nil, display.lastInputSerial)
-        wl_data_source_destroy(source)
-        ownedSource = nil
+        guard let source = unsafe ownedSource else { return }
+        unsafe wl_data_device_set_selection(device, nil, display.lastInputSerial)
+        unsafe wl_data_source_destroy(source)
+        unsafe ownedSource = nil
         provide = nil
         ownsSelection = false
         display.flush()

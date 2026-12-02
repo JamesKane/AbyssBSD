@@ -208,7 +208,7 @@ struct _WorkspaceSystem: Sendable {
         }
         // The deadline answers if nothing else does.
         var waiting = pollfd(fd: pending.fd, events: Int16(POLLIN), revents: 0)
-        while pending.result() == nil { _ = poll(&waiting, 1, 100) }
+        while pending.result() == nil { _ = unsafe poll(&waiting, 1, 100) }
         switch pending.result() {
         case .success(.ok)?: return .taken
         case .success(.refused(let why))?: return .failed(why)
@@ -485,7 +485,7 @@ final class _WorkspaceCenter: @unchecked Sendable {
         told += hid
         told += activated.map { (NSWorkspace.didActivateApplicationNotification, $0) }
         for (name, application) in told {
-            notifications.post(name: name, object: NSWorkspace.shared,
+            unsafe notifications.post(name: name, object: NSWorkspace.shared,
                                userInfo: [NSWorkspace.applicationUserInfoKey: application])
         }
     }

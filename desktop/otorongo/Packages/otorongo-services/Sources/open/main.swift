@@ -50,7 +50,7 @@ func openThings(_ paths: [String]) -> Never {
     var folders: [String] = [], failed = false
     for path in paths {
         var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else {
+        guard unsafe FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else {
             FileHandle.standardError.write(Data("open: \(path): there is nothing there\n".utf8))
             failed = true
             continue
@@ -61,7 +61,7 @@ func openThings(_ paths: [String]) -> Never {
         }
         // Only a plain file: what opened a pipe could wait for ever.
         var status = stat()
-        guard stat(path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else {
+        guard unsafe stat(path, &status) == 0, status.st_mode & S_IFMT == S_IFREG else {
             FileHandle.standardError.write(Data("open: \(path): not a document\n".utf8))
             failed = true
             continue
