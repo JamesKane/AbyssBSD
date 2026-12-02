@@ -69,10 +69,22 @@ host.say = say
 let bridge = DBusBridge(server: server, publisher: host)
 bridge.say = say
 host.onControl = { bridge.adoptControl($0) }
+// Stopped by a signal, it lets every application go (`End`) and removes its
+// socket.
+let stop: Int32
+do { stop = try Platform.signalPipe([SIGTERM, SIGINT, SIGHUP]) } catch { fail("\(error)") }
 say("ready: unix:path=\(listenPath)")
 
-while !host.gone {
-    for p in bridge.turn(extra: host.watched) { host.ready(p.fd) }
+var stopping = false
+while !host.gone && !stopping {
+    let ready = bridge.turn(extra: [pollfd(fd: stop, events: Int16(POLLIN), revents: 0)] + host.watched)
+    for p in ready {
+        if p.fd == stop { stopping = true } else { host.ready(p.fd) }
+    }
 }
+// What is queued for the applications (the `End`s) goes now, while their
+// sockets have room; nothing waits for one that has none.
 bridge.shutdown()
-exit(1)
+for _ in 0..<4 { bridge.turn(waitingAtMost: 0) }
+host.shutdown()
+exit(stopping ? 0 : 1)

@@ -107,7 +107,7 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "BootstrapTests", dependencies: [
-            "BootstrapCore", "bootstrapd", "otomenu", "notifyd",
+            "BootstrapCore", "bootstrapd", "otomenu", "notifyd", "DBusBridgeCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),

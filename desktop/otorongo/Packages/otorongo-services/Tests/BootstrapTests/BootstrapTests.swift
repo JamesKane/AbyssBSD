@@ -9,6 +9,7 @@ import Testing
 @_spi(Otorongo) import OtoPlatform
 @_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) @testable import BootstrapCore
+@_spi(Otorongo) import DBusBridgeCore
 
 #if canImport(Glibc)
 import Glibc
@@ -496,5 +497,51 @@ extension BootstrapdTests {
         #expect(try answers(r, 1)[foreign] != .some(nil))
         #expect(!Bootstrap.list(prefix: "menus.").contains(foreign))
         withExtendedLifetime((h, r, own)) {}
+    }
+
+    /// dbus-bridge's own serving path, end to end: a window's menus claimed
+    /// on the bridge's registration and run by `otomenu`, and the
+    /// WindowServer's messages reaching the bridge on the same registration.
+    @Test func theBridgesHostServesAWindowAndHearsTheWindowServer() throws {
+        let h = try Harness()
+        let r = try h.checkIn(ForeignMenuWire.serviceName)
+        let host = MenuServiceHost(registration: r)
+        var controls: [Int32] = []
+        host.onControl = { controls.append($0) }
+        defer { for fd in controls { close(fd) } }
+        let app = App()
+        let name = ForeignMenuWire.address(appID: "com.example.Converter", pid: 1, window: 4)
+        #expect(host.publish(name, app))
+        try waitUntil { Bootstrap.list(prefix: "menus.") == [name] }
+
+        let out = try IPC.socketPair(transport: .stream)
+        defer { close(out.0) }
+        let client = try Spawn.supervised([Harness.executable("otomenu"), "run", name, "edit.copy"], output: out.1)
+        close(out.1)
+        let deadline = now() + 0.9
+        while app.copies == 0 && now() < deadline {
+            var fds = host.watched
+            if poll(&fds, nfds_t(fds.count), 5) > 0 {
+                for p in fds where p.revents != 0 { host.ready(p.fd) }
+            }
+        }
+        #expect(app.copies == 1)
+        #expect(try client.reap() == 0)
+
+        // The WindowServer's connection to the bridge's own name.
+        let ws = try Bootstrap.lookUp(ForeignMenuWire.serviceName)
+        try IPC.send(ForeignMenuWire.message(clear: 4), on: ws.raw)
+        try waitUntil {
+            if readable(r.fd, within: 5) { host.ready(r.fd) }
+            return !controls.isEmpty
+        }
+        var m = try IPC.receive(on: controls[0])
+        m.closeFDs()
+        #expect(ForeignMenuWire.cleared(m) == 4)
+
+        host.withdraw(name)
+        try waitUntil { Bootstrap.list(prefix: "menus.").isEmpty }
+        _ = consume ws
+        withExtendedLifetime((h, r)) {}
     }
 }

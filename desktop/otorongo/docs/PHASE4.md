@@ -1680,7 +1680,7 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
   checks and radios become command state, and `activate` sends `Activate`
   without waiting. Targeted items are bridged with their target (verbs
   `app.x::value`, or `app.x#n` for a non-string target). A call not answered
-  in 2 s leaves the window's menus empty until the application speaks again.
+  in 2 s leaves the window's menus empty until the application speaks again (a signal, or the late answer).
   `clear`, or the connection ending, withdraws them; `clear` also `End`s.
   A window is served only from the connection of the process the
   WindowServer names, and a `set` that comes before its connection's Hello
@@ -1689,7 +1689,7 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
   `ForeignMenuWire.address`, now `menus.<app>_w<window>.<pid>`. bootstrapd
   lets the holder of `com.otorongo.dbus-bridge` claim names of exactly that
   shape on its granted connection (SERVICES-IPC-BUNDLES §2, "Foreign
-  menus"). Without bootstrapd each is a socket in the runtime directory.
+  menus"). Without bootstrapd each is a socket in the runtime directory. On SIGTERM the bridge `End`s what it holds and removes its sockets.
 
 **Not built:** the `geany` smoke, which needs the WindowServer's
 `gtk_shell1` side and the sender of ForeignMenuWire. Also not built:

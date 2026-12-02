@@ -65,6 +65,16 @@ struct SASLTests {
         #expect(s.agreedUnixFDs)
     }
 
+    /// A client may send its first messages in the same write as BEGIN:
+    /// those bytes are the stream's, not the conversation's, and don't count
+    /// against its bound.
+    @Test func messagesSentWithBeginAreNotCountedAsTalk() {
+        var s = SASLServer(uid: 5, guid: guid)
+        let stream = [UInt8](repeating: 0x6C, count: 4096)
+        let (_, outcome) = s.feed([0] + Array("AUTH EXTERNAL \(hex("5"))\r\nBEGIN\r\n".utf8) + stream)
+        #expect(outcome == .begun(rest: stream))
+    }
+
     @Test func externalWithItsDataLaterOrNone() {
         var s = SASLServer(uid: 7, guid: guid)
         #expect(run(&s, "\0AUTH EXTERNAL\r\n").0 == "DATA\r\n")

@@ -101,6 +101,21 @@ struct GtkTranslationTests {
                                      hasApplicationPath: true).isEnabled, "win.* only through the window")
     }
 
+    @Test func verbsAreShortWhateverTheModelSays() {
+        let root = MenuRef(group: 0, menu: 0)
+        let long = String(repeating: "x", count: 4000)
+        let tree: [MenuRef: [GMenuItem]] = [
+            root: items([FakeGtk.item("M", submenu: (0, 1))]),
+            MenuRef(group: 0, menu: 1): items([
+                FakeGtk.item("Long", action: "app." + long),
+                FakeGtk.item("Far", action: "app.open", target: .string(ascii(long))),
+            ]),
+        ]
+        let built = GtkMenus.build(appName: "X", menubar: tree, appMenu: [:], actions: [:])
+        #expect(built.model.commands.map(\.verb) == ["app.open#1"])
+        #expect(built.verbs["app.open#1"]?.target == .string(ascii(long)), "the target itself is kept")
+    }
+
     @Test func aChangeThatDoesNotFitIsRefused() {
         var list = items([FakeGtk.item("a"), FakeGtk.item("b")])
         let menu = MenuRef(group: 0, menu: 0)
@@ -240,6 +255,22 @@ struct GtkBridgeTests {
         // It speaks again: everything is asked for again.
         r.gtk.silent = false
         r.gtk.windowActionsChanged(enabled: [:])
+        r.rig.settle(r.gtk)
+        #expect(p.menuModel.menus.map(\.title) == ["Editor", "File", "View"])
+    }
+
+    /// Busy past the timeout as it starts, then answering: the late answers
+    /// are the application speaking, and it is asked everything again.
+    @Test func anApplicationThatAnswersLateIsAskedAgain() throws {
+        let r = try GtkRig()
+        r.gtk.holding = true
+        try r.set()
+        let p = try #require(r.provider)
+        r.rig.clock.now += WindowMenus.timeout + 0.1
+        r.rig.settle(r.gtk)
+        #expect(p.menuModel.menus.map(\.items.isEmpty) == [true])
+        r.gtk.holding = false
+        r.gtk.answerHeld()
         r.rig.settle(r.gtk)
         #expect(p.menuModel.menus.map(\.title) == ["Editor", "File", "View"])
     }

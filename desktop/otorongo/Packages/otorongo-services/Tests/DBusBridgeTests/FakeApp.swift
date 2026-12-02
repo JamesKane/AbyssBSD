@@ -152,6 +152,15 @@ final class FakeGtk: FakeApp {
     var activations: [(path: String, name: String, parameter: [DBusValue])] = []
     /// Ignore calls, as an application that has hung.
     var silent = false
+    /// Keep calls unanswered until `answerHeld`, as a busy application.
+    var holding = false
+    private var held: [Message] = []
+
+    func answerHeld() {
+        let calls = held
+        held = []
+        for m in calls { answer(m) }
+    }
 
     static let menubar = "/app/menus/menubar"
     static let appPath = "/app"
@@ -197,6 +206,10 @@ final class FakeGtk: FakeApp {
         let calls = inbox.filter { $0.type == .methodCall }
         inbox.removeAll { $0.type == .methodCall }
         guard !silent else { return }
+        if holding {
+            held += calls
+            return
+        }
         for m in calls { answer(m) }
     }
 

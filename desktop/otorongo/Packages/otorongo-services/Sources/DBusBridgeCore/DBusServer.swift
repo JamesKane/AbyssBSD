@@ -113,6 +113,8 @@ import Glibc
     public var onGreeted: (ConnectionID) -> Void = { _ in }
     /// A signal for the bridge (broadcast, or sent to it).
     public var onSignal: (ConnectionID, Message) -> Void = { _, _ in }
+    /// A reply came to a call that had already timed out.
+    public var onLateReply: (ConnectionID) -> Void = { _ in }
     /// A connection has ended. Its calls have been told `.closed` already.
     public var onClosed: (ConnectionID) -> Void = { _ in }
 
@@ -375,6 +377,10 @@ import Glibc
                 } else {
                     call.done(.reply(m))
                 }
+            } else if m.destination == Self.bridgeName {
+                // An answer to a call that timed out: the application has
+                // woken up.
+                onLateReply(c.id)
             } else if toSelf {
                 queueEncoded(c, m)
             }

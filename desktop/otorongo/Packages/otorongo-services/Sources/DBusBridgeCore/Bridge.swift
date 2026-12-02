@@ -57,6 +57,7 @@ public final class DBusBridge {
         server.onGreeted = { [weak self] id in self?.greeted(id) }
         server.onClosed = { [weak self] id in self?.closed(id) }
         server.onSignal = { [weak self] id, m in self?.signal(id, m) }
+        server.onLateReply = { [weak self] id in self?.heard(id) }
     }
 
     deinit {
@@ -149,6 +150,13 @@ public final class DBusBridge {
 
     private func closed(_ id: ConnectionID) {
         for (window, w) in windows where w.connection == id { remove(window, end: false) }
+    }
+
+    private func heard(_ id: ConnectionID) {
+        for window in windows.keys.sorted() {
+            guard let w = windows[window], w.connection == id else { continue }
+            w.heard()
+        }
     }
 
     private func signal(_ id: ConnectionID, _ m: Message) {
@@ -252,6 +260,12 @@ public final class MenuServiceHost: MenuPublisher {
     }
 
     public func changed(_ name: String) { services[name]?.changed() }
+
+    /// Give every name up, the bridge's own too.
+    public func shutdown() {
+        for name in services.keys.sorted() { withdraw(name) }
+        registration.invalidate()
+    }
 
     public func withdraw(_ name: String) {
         guard services.removeValue(forKey: name) != nil else { return }

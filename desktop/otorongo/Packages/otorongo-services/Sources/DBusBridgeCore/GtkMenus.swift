@@ -71,6 +71,9 @@ enum GtkMenus {
     static let maxCommands = 2000
     static let maxItemsPerMenu = 512
     static let maxLabelBytes = 256
+    static let maxActionBytes = 128
+    /// A string target longer than this is named by number in its verb.
+    static let maxTargetBytes = 128
 
     // MARK: reading replies and signals
 
@@ -317,7 +320,11 @@ enum GtkMenus {
         }
 
         mutating func command(_ item: GMenuItem) -> Command? {
-            guard let actionBytes = item.text("action") else { return nil }
+            // A GAction's name is short; a long one is hostile, and a verb
+            // made of it would swell `describe` past what MenuWire carries.
+            guard let actionBytes = item.text("action"), actionBytes.count <= GtkMenus.maxActionBytes else {
+                return nil
+            }
             let action = String(decoding: actionBytes, as: UTF8.self)
             let known = actions[action]
             switch item.text("hidden-when").map({ String(decoding: $0, as: UTF8.self) }) {
@@ -329,7 +336,7 @@ enum GtkMenus {
             let target = item.attributes["target"]
             var verb = action
             if let target {
-                if case .string(let s) = target {
+                if case .string(let s) = target, s.count <= GtkMenus.maxTargetBytes {
                     verb += "::" + String(decoding: s, as: UTF8.self)
                 } else {
                     ordinals[action, default: 0] += 1

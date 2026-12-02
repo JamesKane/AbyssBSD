@@ -171,15 +171,21 @@ final class WindowMenus: MenuProvider {
         built = nil
     }
 
-    /// A signal from the window's connection. Anything heard from an
-    /// application that had stopped answering asks it everything again.
+    /// The application said something: a signal, or the late answer to a
+    /// call that timed out. One that had stopped answering is asked
+    /// everything again.
+    func heard() {
+        guard unresponsive else { return }
+        unresponsive = false
+        built = nil
+        start()
+    }
+
+    /// A signal from the window's connection.
     func signal(_ m: Message) {
         let path = m.path.map { String(decoding: $0, as: UTF8.self) } ?? ""
         let interface = m.interface.map { String(decoding: $0, as: UTF8.self) } ?? ""
-        if unresponsive {
-            unresponsive = false
-            start()
-        }
+        heard()
         guard m.member == Array("Changed".utf8) else { return }
         switch interface {
         case "org.gtk.Menus":

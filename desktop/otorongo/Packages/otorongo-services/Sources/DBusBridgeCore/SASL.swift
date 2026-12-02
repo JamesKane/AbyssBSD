@@ -48,8 +48,6 @@ struct SASLServer {
 
     /// Take `bytes`; returns what to send back, and what happens next.
     mutating func feed(_ bytes: [UInt8]) -> (reply: [UInt8], outcome: Outcome) {
-        seen += bytes.count
-        guard seen <= Self.maxBytes else { return ([], .refused("too much before BEGIN")) }
         buffer += bytes
         var reply: [UInt8] = []
         if state == .awaitingNul {
@@ -58,9 +56,11 @@ struct SASLServer {
             buffer.removeFirst()
             state = .awaitingAuth
         }
-        while let newline = buffer.firstIndex(of: 0x0A) {
+        // Only the conversation counts: what follows BEGIN is the stream's.
+        while let newline = buffer.firstIndex(of: 0x0A), seen + newline < Self.maxBytes {
             var line = Array(buffer[..<newline])
             buffer.removeFirst(newline + 1)
+            seen += newline + 1
             if line.last == 0x0D { line.removeLast() }
             commands += 1
             guard commands <= Self.maxCommands else { return (reply, .refused("too many commands")) }
@@ -70,6 +70,8 @@ struct SASLServer {
             case .refuse(let why): return (reply, .refused(why))
             }
         }
+        // No BEGIN yet: what is waiting is talk, and bounded, line or not.
+        guard seen + buffer.count <= Self.maxBytes else { return (reply, .refused("too much before BEGIN")) }
         return (reply, .more)
     }
 
