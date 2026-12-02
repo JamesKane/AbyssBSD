@@ -90,7 +90,7 @@ public struct Transfers {
             var buffer = [UInt8](repeating: 0, count: 65536)
             // A flood is taken a piece at a time: the others wait no longer
             // than that.
-            let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            let n = unsafe buffer.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, $0.count) }
             if n < 0, errno == EAGAIN || errno == EINTR { return nil }
             if n < 0 || transfer.bytes.count + max(n, 0) > limits.bytes {
                 return end(fd, Collected(key: key, bytes: nil))
@@ -100,8 +100,8 @@ public struct Transfers {
         } else {
             let left = transfer.bytes.count - transfer.offset
             if left > 0 {
-                let n = transfer.bytes.withUnsafeBytes {
-                    Glibc.write(fd, $0.baseAddress! + transfer.offset, left)
+                let n = unsafe transfer.bytes.withUnsafeBytes {
+                    unsafe Glibc.write(fd, $0.baseAddress! + transfer.offset, left)
                 }
                 if n < 0, errno == EAGAIN || errno == EINTR { return nil }
                 if n <= 0 { return end(fd, nil) }

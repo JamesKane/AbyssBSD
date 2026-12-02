@@ -44,38 +44,38 @@ extension Display {
     /// handler.
     public func watchApplications(_ onListing: @escaping ([WorkspaceApplication]) -> Void) -> Bool {
         guard isConnected, workspace == nil, let name = workspaceGlobal,
-              let queue = wl_display_create_queue(display) else { return false }
-        defer { wl_event_queue_destroy(queue) }
-        guard let wrapper = wl_proxy_create_wrapper(UnsafeMutableRawPointer(registry)) else { return false }
-        wl_proxy_set_queue(OpaquePointer(wrapper), queue)
-        let bound = wcBind(OpaquePointer(wrapper), name, wc_workspace_iface, 1)
-        wl_proxy_wrapper_destroy(wrapper)
-        guard let proxy = bound else { return false }
+              let queue = unsafe wl_display_create_queue(display) else { return false }
+        defer { unsafe wl_event_queue_destroy(queue) }
+        guard let wrapper = unsafe wl_proxy_create_wrapper(UnsafeMutableRawPointer(registry)) else { return false }
+        unsafe wl_proxy_set_queue(OpaquePointer(wrapper), queue)
+        let bound = unsafe wcBind(OpaquePointer(wrapper), name, wc_workspace_iface, 1)
+        unsafe wl_proxy_wrapper_destroy(wrapper)
+        guard let proxy = unsafe bound else { return false }
         let listing = WorkspaceListing(onListing)
-        listing.proxy = proxy
+        unsafe listing.proxy = unsafe proxy
         workspace = listing
-        let l = listeners.shared("otorongo_workspace_v1") { () -> otorongo_workspace_v1_listener in
+        let l = unsafe listeners.shared("otorongo_workspace_v1") { () -> otorongo_workspace_v1_listener in
             var wl = otorongo_workspace_v1_listener()
-            wl.application = { data, _, app, pid, appID, state in
-                guard let data, let appID else { return }
-                Unmanaged<WorkspaceListing>.fromOpaque(data).takeUnretainedValue().building.append(
+            unsafe wl.application = { data, _, app, pid, appID, state in
+                guard let data = unsafe data, let appID = unsafe appID else { return }
+                unsafe Unmanaged<WorkspaceListing>.fromOpaque(data).takeUnretainedValue().building.append(
                     WorkspaceApplication(app: app, processID: pid, appID: String(cString: appID),
                                          isHidden: state & 1 != 0, isActive: state & 2 != 0))
             }
-            wl.done = { data, _ in
-                guard let data else { return }
-                let me = Unmanaged<WorkspaceListing>.fromOpaque(data).takeUnretainedValue()
+            unsafe wl.done = { data, _ in
+                guard let data = unsafe data else { return }
+                let me = unsafe Unmanaged<WorkspaceListing>.fromOpaque(data).takeUnretainedValue()
                 let all = me.building
                 me.building = []
                 me.onListing(all)
             }
             return wl
         }
-        wcAttach(proxy, l, Unmanaged.passUnretained(listing).toOpaque())
-        let answered = wl_display_roundtrip_queue(display, queue) >= 0
-        _ = wl_display_dispatch_queue_pending(display, queue)
+        unsafe wcAttach(proxy, l, Unmanaged.passUnretained(listing).toOpaque())
+        let answered = unsafe wl_display_roundtrip_queue(display, queue) >= 0
+        _ = unsafe wl_display_dispatch_queue_pending(display, queue)
         // From here its events come with all the others.
-        wl_proxy_set_queue(proxy, nil)
+        unsafe wl_proxy_set_queue(proxy, nil)
         // A connection that failed is noticed by the next read of it, not
         // from here, which may be inside an event handler.
         return answered

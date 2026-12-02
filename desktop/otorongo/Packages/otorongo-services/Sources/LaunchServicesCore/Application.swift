@@ -52,7 +52,7 @@ package struct Application: Equatable, Sendable {
     package static func bundle(at path: String) -> Application? {
         guard path.hasPrefix("/"), path.hasSuffix(".app"),
               let data = contents(of: path + "/Contents/Info.plist", limit: maxPlistBytes),
-              let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let plist = unsafe (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               let executableName = plist["CFBundleExecutable"] as? String, isFileName(executableName)
         else { return nil }
         let candidates = [platformDirectory, "MacOS"].map { "\(path)/Contents/\($0)/\(executableName)" }
@@ -91,7 +91,7 @@ package struct Application: Equatable, Sendable {
     /// bigger, or anything else (a FIFO would wait for a writer).
     static func contents(of path: String, limit: Int) -> Data? {
         var info = stat()
-        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
+        guard unsafe stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
               let file = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? file.close() }
         let data = (try? file.read(upToCount: limit + 1)) ?? Data()
@@ -104,6 +104,6 @@ package struct Application: Equatable, Sendable {
 
     static func isExecutableFile(_ path: String) -> Bool {
         var info = stat()
-        return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
+        return unsafe stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
     }
 }

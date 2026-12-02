@@ -50,7 +50,7 @@ public final class NotifyServer {
         let from = polled.count
         let ids = clients.keys.sorted()
         polled += ids.map { pollfd(fd: clients[$0]!, events: Int16(POLLIN), revents: 0) }
-        if poll(&polled, nfds_t(polled.count), waitingAtMost) < 0 { return errno == EINTR }
+        if unsafe poll(&polled, nfds_t(polled.count), waitingAtMost) < 0 { return errno == EINTR }
         for (i, id) in ids.enumerated() where polled[from + i].revents != 0 {
             for _ in 0..<Self.mostMessages {
                 serve(id)
@@ -63,7 +63,7 @@ public final class NotifyServer {
 
     private static func readable(_ fd: Int32) -> Bool {
         var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        return poll(&p, 1, 0) > 0
+        return unsafe poll(&p, 1, 0) > 0
     }
 
     private func serve(_ id: ClientID) {

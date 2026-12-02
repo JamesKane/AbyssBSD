@@ -98,7 +98,7 @@ extension NSApplicationDelegate {
 /// run-loop block, which does not wake a sleeping loop.
 func _onNextLoopTurn(_ body: @escaping @MainActor () -> Void) {
     nonisolated(unsafe) let b = body
-    RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { b() } }, forMode: .common)
+    RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { unsafe b() } }, forMode: .common)
 }
 
 /// The shared application (Cocoa's global `NSApp`).
@@ -128,8 +128,8 @@ open class NSApplication: NSResponder {
     /// read from any thread, so under a lock, which also orders what the
     /// thread's own state was set to before it can be seen.
     nonisolated static var _home: ServingThread? {
-        get { homeLock.withLock { homeStorage } }
-        set { homeLock.withLock { homeStorage = newValue } }
+        get { homeLock.withLock { unsafe homeStorage } }
+        set { homeLock.withLock { unsafe homeStorage = newValue } }
     }
     nonisolated private static let homeLock = NSLock()
     nonisolated(unsafe) private static var homeStorage: ServingThread?
@@ -223,8 +223,8 @@ open class NSApplication: NSResponder {
     /// inherits it. `read` and `remove` are the environment's, which a test
     /// gives its own.
     static func _takeLaunchFileCount(
-        read: (String) -> String? = { getenv($0).map { String(cString: $0) } },
-        remove: (String) -> Void = { unsetenv($0) }) -> Int? {
+        read: (String) -> String? = { unsafe getenv($0).map { unsafe String(cString: $0) } },
+        remove: (String) -> Void = { unsafe unsetenv($0) }) -> Int? {
         let name = LaunchWire.openFilesVariable
         let value = read(name)
         remove(name)

@@ -99,13 +99,13 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     @MainActor static func _deliverOnThisThread() {
         homeLock.lock()
         defer { homeLock.unlock() }
-        if home?.isCurrent != true { home = ServingThread() }
+        if unsafe home?.isCurrent != true { unsafe home = ServingThread() }
     }
 
     private static var servingThread: ServingThread? {
         homeLock.lock()
         defer { homeLock.unlock() }
-        return home
+        return unsafe home
     }
 
     private static let shared = DistributedNotificationCenter()
@@ -273,7 +273,7 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     /// seconds and hundreds of megabytes to read.
     private static func decode(_ bytes: [UInt8]) -> [String: Any]? {
         guard PropertyList.isXML(bytes) else { return nil }
-        let list = try? PropertyListSerialization.propertyList(from: Data(bytes), options: [], format: nil)
+        let list = unsafe try? PropertyListSerialization.propertyList(from: Data(bytes), options: [], format: nil)
         return list as? [String: Any]
     }
 
@@ -296,7 +296,7 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
             guard let self else { return }
             let before = Thread.current.threadDictionary[Self.immediateKey]
             Thread.current.threadDictionary[Self.immediateKey] = note.immediately
-            self.post(notification)
+            unsafe self.post(notification)
             Thread.current.threadDictionary[Self.immediateKey] = before
         }
         if let home = Self.servingThread {
@@ -333,9 +333,9 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
     private func run(_ registration: Registration, _ notification: Notification) {
         nonisolated(unsafe) let notification = notification
         if let queue = registration.queue {
-            queue.addOperation { [weak self] in self?.call(registration, notification) }
+            queue.addOperation { [weak self] in unsafe self?.call(registration, notification) }
         } else {
-            call(registration, notification)
+            unsafe call(registration, notification)
         }
     }
 
@@ -349,7 +349,7 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
                 return
             }
             // As Cocoa does, an observer without the method is a bug.
-            Actions.send(selector, to: target, from: sent)
+            unsafe Actions.send(selector, to: target, from: sent)
         }
         if let home = Self.servingThread {
             home.perform(perform)
@@ -413,7 +413,7 @@ open class DistributedNotificationCenter: NotificationCenter, @unchecked Sendabl
         guard let fd = connector() else { return false }
         // A `notifyd` that stops reading holds a poster no longer than this.
         var limit = timeval(tv_sec: 1, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        _ = unsafe setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
         for name in wanted.keys {
             // One that can't be sent is one nobody can post.
             guard let message = NotifyWire.message("watch", name: name) else { continue }

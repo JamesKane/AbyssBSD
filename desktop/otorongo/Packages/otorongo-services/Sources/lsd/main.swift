@@ -34,9 +34,9 @@ say("ready, \(service.index.applications.count) applications")
 
 while true {
     var waiting = pollfd(fd: registration.fd, events: Int16(POLLIN), revents: 0)
-    if poll(&waiting, 1, -1) < 0 {
+    if unsafe poll(&waiting, 1, -1) < 0 {
         if errno == EINTR { continue }
-        say("poll: \(String(cString: strerror(errno)))")
+        say(unsafe "poll: \(String(cString: strerror(errno)))")
         exit(1)
     }
     let client: Bootstrap.Accepted

@@ -26,7 +26,7 @@ public enum FontLibrary {
     /// Make the fonts in `directory` available to matching (a theme's fonts).
     @discardableResult
     public static func addDirectory(_ directory: String) -> Bool {
-        oto_text_add_font_dir(directory) != 0
+        unsafe oto_text_add_font_dir(directory) != 0
     }
 }
 
@@ -42,18 +42,18 @@ public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible 
     public let style: String
 
     public init?(path: String, index: Int = 0) {
-        guard let h = oto_font_open(path, Int32(index)) else { return nil }
-        handle = h
+        guard let h = unsafe oto_font_open(path, Int32(index)) else { return nil }
+        unsafe handle = unsafe h
         self.path = path
         self.index = index
         var buf = [CChar](repeating: 0, count: 256)
-        oto_font_family(h, &buf, buf.count)
+        unsafe oto_font_family(h, &buf, buf.count)
         family = string(fromC: buf)
-        oto_font_style(h, &buf, buf.count)
+        unsafe oto_font_style(h, &buf, buf.count)
         style = string(fromC: buf)
     }
 
-    deinit { oto_font_close(handle) }
+    deinit { unsafe oto_font_close(handle) }
 
     public enum Weight: Int32, Sendable { case regular = 80, bold = 200 }
 
@@ -63,12 +63,12 @@ public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible 
                                 exactFamily: Bool = true) -> Font? {
         var path = [CChar](repeating: 0, count: 4096)
         var index: Int32 = 0, exact: Int32 = 0
-        guard oto_text_match(family, weight.rawValue, italic ? 100 : 0, &path, path.count, &index, &exact) != 0,
+        guard unsafe oto_text_match(family, weight.rawValue, italic ? 100 : 0, &path, path.count, &index, &exact) != 0,
               !exactFamily || exact != 0 else { return nil }
         return Font(path: string(fromC: path), index: Int(index))
     }
 
-    public func hasGlyph(for scalar: Unicode.Scalar) -> Bool { oto_font_has_glyph(handle, scalar.value) != 0 }
+    public func hasGlyph(for scalar: Unicode.Scalar) -> Bool { unsafe oto_font_has_glyph(handle, scalar.value) != 0 }
 
     public struct Metrics: Equatable, Sendable {
         public var unitsPerEm: CGFloat
@@ -83,7 +83,7 @@ public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible 
 
     public func metrics(size: CGFloat) -> Metrics {
         var m = oto_font_metrics()
-        oto_font_get_metrics(handle, Double(size), &m)
+        unsafe oto_font_get_metrics(handle, Double(size), &m)
         return Metrics(unitsPerEm: CGFloat(m.units_per_em), ascent: CGFloat(m.ascent), descent: CGFloat(m.descent),
                        leading: CGFloat(m.leading), xHeight: CGFloat(m.x_height), capHeight: CGFloat(m.cap_height))
     }
@@ -179,10 +179,10 @@ public enum Shaper {
             // glyphs than that is shaped again into the size it asked for.
             func shapeInto(_ cap: Int) -> (Int32, [oto_glyph]) {
                 var n: Int32 = 0
-                let buf = [oto_glyph](unsafeUninitializedCapacity: cap) { out, count in
-                    n = slice.withUnsafeBufferPointer { s in
-                        s.withMemoryRebound(to: CChar.self) {
-                            oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size),
+                let buf = unsafe [oto_glyph](unsafeUninitializedCapacity: cap) { out, count in
+                    n = unsafe slice.withUnsafeBufferPointer { s in
+                        unsafe s.withMemoryRebound(to: CChar.self) {
+                            unsafe oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size),
                                            out.baseAddress, Int32(cap))
                         }
                     }
@@ -259,7 +259,7 @@ extension CGContext {
     @_spi(Otorongo)
     public func draw(_ run: ShapedRun, at origin: CGPoint, rendering: TextRendering = .jaguar) {
         guard !run.glyphs.isEmpty else { return }
-        _withBackend { cr, _ in
+        unsafe _withBackend { cr, _ in
             // One draw call per consecutive glyphs of one font.
             var start = 0
             var penX = origin.x
@@ -275,7 +275,7 @@ extension CGContext {
                     penX += g.advance.width
                     end += 1
                 }
-                oto_font_draw(UnsafeMutableRawPointer(cr), run.fonts[f].handle, Double(run.size), ids, xs, ys,
+                unsafe oto_font_draw(UnsafeMutableRawPointer(cr), run.fonts[f].handle, Double(run.size), ids, xs, ys,
                               Int32(ids.count), rendering.antialias ? 1 : 0, rendering.hinting ? 1 : 0)
                 start = end
             }

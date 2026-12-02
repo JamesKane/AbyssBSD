@@ -14,7 +14,7 @@ let package = Package(
         .target(
             name: "CoreGraphics",
             dependencies: ["CCairo", "CGBackend"],
-            swiftSettings: [.unsafeFlags(["-enable-library-evolution"])]
+            swiftSettings: [.strictMemorySafety(), .unsafeFlags(["-enable-library-evolution"])]
         ),
         // swift-testing declares a cross-import overlay for a module named
         // CoreGraphics (_Testing_CoreGraphics) that exists only on Apple

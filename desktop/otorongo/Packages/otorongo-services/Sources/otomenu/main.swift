@@ -23,7 +23,7 @@ import Glibc
 
 func emit(_ fd: Int32, _ s: String) {
     let b = Array((s + "\n").utf8)
-    _ = b.withUnsafeBufferPointer { write(fd, $0.baseAddress, b.count) }
+    _ = unsafe b.withUnsafeBufferPointer { unsafe write(fd, $0.baseAddress, b.count) }
 }
 func fail(_ s: String, code: Int32 = 2) -> Never { emit(2, "otomenu: \(s)"); exit(code) }
 

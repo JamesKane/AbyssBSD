@@ -23,7 +23,7 @@ let package = Package(
         .target(name: "OtoText", dependencies: [
             "COtoText",
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         // The editing model: pure, no fonts (imported from ADE's textmodel).
         // It has no unsafe code, and strict memory safety keeps it that way.
         .target(name: "OtoTextModel", swiftSettings: [.strictMemorySafety()]),

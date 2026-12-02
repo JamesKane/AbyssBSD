@@ -50,7 +50,7 @@ public final class CGImage: Sendable {
         }
         guard Self.fits(provider.bytes.count, width: width, height: height, bytesPerRow: bytesPerRow,
                         bytesPerPixel: conv.bytesPerPixel) else { return nil }
-        Self.noteIgnored(decode: decode, intent: intent)
+        unsafe Self.noteIgnored(decode: decode, intent: intent)
         self.width = width; self.height = height
         self.bitsPerComponent = 8; self.bitsPerPixel = bitsPerPixel; self.bytesPerRow = bytesPerRow
         self.colorSpace = space; self.bitmapInfo = bitmapInfo; self.isMask = false
@@ -72,7 +72,7 @@ public final class CGImage: Sendable {
     }
 
     static func noteIgnored(decode: UnsafePointer<CGFloat>?, intent: CGColorRenderingIntent) {
-        if decode != nil { Unsupported.note("CGImage decode arrays", instead: "samples used as given") }
+        if unsafe decode != nil { Unsupported.note("CGImage decode arrays", instead: "samples used as given") }
         if intent != .defaultIntent && intent != .perceptual {
             Unsupported.note("rendering intent \(intent)", instead: "the default intent (the backend is sRGB only)")
         }
@@ -84,7 +84,7 @@ public final class CGImage: Sendable {
         guard width > 0, height > 0, bitsPerComponent == 8, bitsPerPixel == 8,
               Self.fits(provider.bytes.count, width: width, height: height, bytesPerRow: bytesPerRow,
                         bytesPerPixel: 1) else { return nil }
-        Self.noteIgnored(decode: decode, intent: .defaultIntent)
+        unsafe Self.noteIgnored(decode: decode, intent: .defaultIntent)
         self.width = width; self.height = height; self.bitsPerComponent = 8; self.bitsPerPixel = 8
         self.bytesPerRow = bytesPerRow; colorSpace = nil; bitmapInfo = CGBitmapInfo(alphaInfo: .alphaOnly)
         isMask = true; self.shouldInterpolate = shouldInterpolate
@@ -136,12 +136,12 @@ public final class CGImage: Sendable {
     /// before returning.
     func withSurface<R>(_ body: (OpaquePointer) -> R) -> R? {
         let fmt = planeIsA8 ? CAIRO_FORMAT_A8 : CAIRO_FORMAT_ARGB32
-        return plane.withUnsafeBytes { buf -> R? in
+        return unsafe plane.withUnsafeBytes { buf -> R? in
             guard let base = buf.baseAddress,
-                  let s = CairoSurface(cairo_image_surface_create_for_data(
+                  let s = unsafe CairoSurface(cairo_image_surface_create_for_data(
                       UnsafeMutablePointer(mutating: base.assumingMemoryBound(to: UInt8.self)), fmt,
                       Int32(width), Int32(height), Int32(planeStride))) else { return nil }
-            return body(s.raw)
+            return unsafe body(s.raw)
         }
     }
 }
@@ -248,30 +248,30 @@ extension CGImage {
     public static func decodePNG(_ data: Data) -> CGImage? {
         final class Reader { var bytes: [UInt8]; var pos = 0; init(_ b: [UInt8]) { bytes = b } }
         let reader = Reader([UInt8](data))
-        let box = Unmanaged.passRetained(reader)
-        defer { box.release() }
-        guard let s = cairo_image_surface_create_from_png_stream({ closure, buf, len in
-            let r = Unmanaged<Reader>.fromOpaque(closure!).takeUnretainedValue()
+        let box = unsafe Unmanaged.passRetained(reader)
+        defer { unsafe box.release() }
+        guard let s = unsafe cairo_image_surface_create_from_png_stream({ closure, buf, len in
+            let r = unsafe Unmanaged<Reader>.fromOpaque(closure!).takeUnretainedValue()
             let n = Int(len)
             guard r.pos + n <= r.bytes.count else { return CAIRO_STATUS_READ_ERROR }
-            r.bytes.withUnsafeBytes { memcpy(buf!, $0.baseAddress! + r.pos, n) }
+            unsafe r.bytes.withUnsafeBytes { unsafe memcpy(buf!, $0.baseAddress! + r.pos, n) }
             r.pos += n
             return CAIRO_STATUS_SUCCESS
-        }, box.toOpaque()) else { return nil }
-        defer { cairo_surface_destroy(s) }
-        guard cairo_surface_status(s) == CAIRO_STATUS_SUCCESS else { return nil }
-        return CGImage(surface: s)
+        }, unsafe box.toOpaque()) else { return nil }
+        defer { unsafe cairo_surface_destroy(s) }
+        guard unsafe cairo_surface_status(s) == CAIRO_STATUS_SUCCESS else { return nil }
+        return unsafe CGImage(surface: s)
     }
 
     /// Copy a cairo image surface (ARGB32, RGB24 or A8) into a CGImage, in
     /// `space` (sRGB when nil).
     convenience init?(surface s: OpaquePointer, space: CGColorSpace? = nil) {
-        cairo_surface_flush(s)
-        let fmt = cairo_image_surface_get_format(s)
-        let w = Int(cairo_image_surface_get_width(s)), h = Int(cairo_image_surface_get_height(s))
-        let stride = Int(cairo_image_surface_get_stride(s))
-        guard w > 0, h > 0, let p = cairo_image_surface_get_data(s) else { return nil }
-        let bytes = Array(UnsafeBufferPointer(start: p, count: stride * h))
+        unsafe cairo_surface_flush(s)
+        let fmt = unsafe cairo_image_surface_get_format(s)
+        let w = unsafe Int(cairo_image_surface_get_width(s)), h = unsafe Int(cairo_image_surface_get_height(s))
+        let stride = unsafe Int(cairo_image_surface_get_stride(s))
+        guard w > 0, h > 0, let p = unsafe cairo_image_surface_get_data(s) else { return nil }
+        let bytes = unsafe Array(UnsafeBufferPointer(start: p, count: stride * h))
         switch fmt {
         case CAIRO_FORMAT_ARGB32:
             self.init(nativeARGB: bytes, width: w, height: h, stride: stride, opaque: false, space: space)
@@ -289,14 +289,14 @@ extension CGImage {
     public func pngData() -> Data? {
         final class Writer { var bytes: [UInt8] = [] }
         let w = Writer()
-        let box = Unmanaged.passRetained(w)
-        defer { box.release() }
-        let st = withSurface { s in
-            cairo_surface_write_to_png_stream(s, { closure, buf, len in
-                let wr = Unmanaged<Writer>.fromOpaque(closure!).takeUnretainedValue()
-                wr.bytes.append(contentsOf: UnsafeBufferPointer(start: buf, count: Int(len)))
+        let box = unsafe Unmanaged.passRetained(w)
+        defer { unsafe box.release() }
+        let st = unsafe withSurface { s in
+            unsafe cairo_surface_write_to_png_stream(s, { closure, buf, len in
+                let wr = unsafe Unmanaged<Writer>.fromOpaque(closure!).takeUnretainedValue()
+                unsafe wr.bytes.append(contentsOf: UnsafeBufferPointer(start: buf, count: Int(len)))
                 return CAIRO_STATUS_SUCCESS
-            }, box.toOpaque())
+            }, unsafe box.toOpaque())
         }
         return st == CAIRO_STATUS_SUCCESS ? Data(w.bytes) : nil
     }

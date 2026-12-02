@@ -58,7 +58,7 @@ extension NSApplication {
         if let next { wait = min(wait, next.timeIntervalSince(now)) }
         var descriptors = _waitDescriptors.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
         let milliseconds = Int32(max(0, (wait * 1000).rounded(.up)))
-        let ready = poll(&descriptors, nfds_t(descriptors.count), milliseconds)
+        let ready = unsafe poll(&descriptors, nfds_t(descriptors.count), milliseconds)
         // Read it here. The connection's own read source is not to be relied
         // on there: with data waiting it has been seen not to fire until more
         // came, over a second later, while this loop found the descriptor

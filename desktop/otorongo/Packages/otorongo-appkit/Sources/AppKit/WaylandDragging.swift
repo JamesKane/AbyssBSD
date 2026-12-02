@@ -28,7 +28,7 @@ struct WaylandDragging {
             nonisolated(unsafe) let event = event
             return MainActor.assumeIsolated {
                 guard let clipboard else { return .refusal }
-                return Self.hear(event, from: clipboard)
+                return unsafe Self.hear(event, from: clipboard)
             }
         }
     }
@@ -65,7 +65,7 @@ struct WaylandDragging {
         let height = Int(min(max(size.height.rounded(.up), 1), 256))
         guard let picture = image.rasterized() else { return nil }
         return DragIcon(width: width, height: height) { buffer in
-            guard let context = CGContext(
+            guard let context = unsafe CGContext(
                 data: buffer.data, width: Int(buffer.width), height: Int(buffer.height), bitsPerComponent: 8,
                 bytesPerRow: Int(buffer.stride), space: CGColorSpace(name: CGColorSpace.sRGB)!,
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)

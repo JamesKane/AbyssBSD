@@ -28,15 +28,15 @@ let package = Package(
         .target(name: "LaunchServicesCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .executableTarget(name: "lsd", dependencies: [
             "LaunchServicesCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .executableTarget(name: "open", dependencies: [
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .testTarget(name: "LaunchServicesTests", dependencies: [
             "LaunchServicesCore", "lsd", "open",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -53,7 +53,7 @@ let package = Package(
             "CPasteboardWayland",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .testTarget(name: "PasteboardTests", dependencies: [
             "PasteboardCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -61,7 +61,7 @@ let package = Package(
         // Distributed notifications (PHASE4 S4.3).
         .target(name: "NotifyCore", dependencies: [
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .executableTarget(name: "notifyd", dependencies: [
             "NotifyCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -81,7 +81,7 @@ let package = Package(
         ]),
         .executableTarget(name: "otomenu", dependencies: [
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         .testTarget(name: "BootstrapTests", dependencies: [
             "BootstrapCore", "bootstrapd", "otomenu", "notifyd",
             .product(name: "OtoPlatform", package: "otorongo-platform"),

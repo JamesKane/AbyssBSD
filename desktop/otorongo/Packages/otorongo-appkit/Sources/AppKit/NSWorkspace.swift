@@ -37,6 +37,9 @@ import Glibc
 #if OTO_OBJC
 @objc(NSWorkspace) @objcMembers
 #endif
+/// `@unchecked Sendable`: `final`, and its one stored property is the
+/// workspace centre, which guards its own state with a lock (it is called
+/// from background threads, as `NSWorkspace` documents).
 public final class NSWorkspace: NSObject, @unchecked Sendable {
     public nonisolated(unsafe) static let shared = NSWorkspace(center: .shared)
 
@@ -177,7 +180,7 @@ public final class NSWorkspace: NSObject, @unchecked Sendable {
         Self._kindLookups += 1
         if path == "/" { return .volume }
         var status = stat()
-        guard stat(path, &status) == 0 else { return nil }
+        guard unsafe stat(path, &status) == 0 else { return nil }
         guard status.st_mode & S_IFMT == S_IFDIR else {
             // A pipe, a socket or a device is no document: what opened one
             // could wait for ever.

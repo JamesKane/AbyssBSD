@@ -34,7 +34,7 @@ import CXkb
 @inline(__always)
 func wcBind(_ registry: OpaquePointer, _ name: UInt32, _ interface: UnsafePointer<wl_interface>,
             _ version: UInt32) -> OpaquePointer? {
-    wl_registry_bind(registry, name, interface, version).map(OpaquePointer.init)
+    unsafe wl_registry_bind(registry, name, interface, version).map(OpaquePointer.init)
 }
 
 /// A bound `wl_output`. Its properties take effect on `done`.
@@ -43,7 +43,7 @@ final class OutputInfo {
     let proxy: OpaquePointer
     var scale: Int32 = 1
     var pendingScale: Int32 = 1
-    init(name: UInt32, proxy: OpaquePointer) { self.name = name; self.proxy = proxy }
+    init(name: UInt32, proxy: OpaquePointer) { self.name = name; unsafe self.proxy = unsafe proxy }
 }
 
 /// What the client does with the Wayland connection's events. Every surface
@@ -66,28 +66,28 @@ private final class WeakOwner {
 /// Heap-allocated listener structs, one per listener type, kept for the
 /// connection's life.
 final class Listeners {
-    private var table: [ObjectIdentifier: UnsafeMutableRawPointer] = [:]
-    private var keyed: [String: UnsafeMutableRawPointer] = [:]
+    private var table: [ObjectIdentifier: UnsafeMutableRawPointer] = unsafe [:]
+    private var keyed: [String: UnsafeMutableRawPointer] = unsafe [:]
     private(set) var allocations = 0
 
     /// The one listener of type `L` filed under `key`, made on first use.
     func shared<L>(_ key: String, _ make: () -> L) -> UnsafeMutableRawPointer {
-        if let p = keyed[key] { return p }
+        if let p = unsafe keyed[key] { return unsafe p }
         let p = UnsafeMutablePointer<L>.allocate(capacity: 1)
-        p.initialize(to: make())
+        unsafe p.initialize(to: make())
         let raw = UnsafeMutableRawPointer(p)
-        keyed[key] = raw
+        unsafe keyed[key] = unsafe raw
         allocations += 1
-        return raw
+        return unsafe raw
     }
 
-    deinit { for p in keyed.values { p.deallocate() } }
+    deinit { for p in unsafe keyed.values { unsafe p.deallocate() } }
 }
 
 /// Register `listener` on `proxy` with `data`.
 @inline(__always)
 func wcAttach(_ proxy: OpaquePointer, _ listener: UnsafeMutableRawPointer, _ data: UnsafeMutableRawPointer?) {
-    _ = wl_proxy_add_listener(proxy, listener.assumingMemoryBound(to: (@convention(c) () -> Void)?.self), data)
+    _ = unsafe wl_proxy_add_listener(proxy, listener.assumingMemoryBound(to: (@convention(c) () -> Void)?.self), data)
 }
 
 /// The shapes `wp_cursor_shape_v1` offers (the WindowServer draws them in
@@ -172,13 +172,13 @@ public final class Display {
 
     /// Whether surfaces scale fractionally (`wp_fractional_scale_v1` with
     /// `wp_viewporter`), rather than by an integer buffer scale.
-    public var fractionalScaling: Bool { fractionalScaleManager != nil && viewporter != nil }
+    public var fractionalScaling: Bool { unsafe fractionalScaleManager != nil && viewporter != nil }
     /// Whether the compositor lets a client ask to draw its own frame.
-    public var offersDecorationChoice: Bool { decorationManager != nil }
-    public var canActivate: Bool { activation != nil }
+    public var offersDecorationChoice: Bool { unsafe decorationManager != nil }
+    public var canActivate: Bool { unsafe activation != nil }
     /// Whether the compositor takes a surface's menu address
     /// (`otorongo-menu-v1`, an optional Otorongo protocol, ADR-0004).
-    public var offersMenuAddresses: Bool { menuManager != nil }
+    public var offersMenuAddresses: Bool { unsafe menuManager != nil }
 
     private var outputs: [OutputInfo] = []
     public let keyboardState: KeyboardState?
@@ -233,45 +233,45 @@ public final class Display {
     /// path), or to `$WAYLAND_DISPLAY` when nil. Nil when there is no
     /// compositor, or it lacks `wl_compositor`, `wl_shm` or `xdg_wm_base`.
     public convenience init?(socket: String? = nil) {
-        let d: OpaquePointer? = socket.map { s in s.withCString { wl_display_connect($0) } } ?? wl_display_connect(nil)
-        guard let d else { return nil }
-        self.init(connection: d)
+        let d: OpaquePointer? = unsafe socket.map { s in unsafe s.withCString { unsafe wl_display_connect($0) } } ?? wl_display_connect(nil)
+        guard let d = unsafe d else { return nil }
+        unsafe self.init(connection: d)
     }
 
     /// Talk over a connection already made, as a shell process is handed its
     /// privileged one. The connection is this object's from here.
     public convenience init?(fileDescriptor: Int32) {
-        guard let d = wl_display_connect_to_fd(fileDescriptor) else { return nil }
-        self.init(connection: d)
+        guard let d = unsafe wl_display_connect_to_fd(fileDescriptor) else { return nil }
+        unsafe self.init(connection: d)
     }
 
     private init?(connection d: OpaquePointer) {
-        guard let reg = wl_display_get_registry(d) else { wl_display_disconnect(d); return nil }
-        display = d
-        registry = reg
+        guard let reg = unsafe wl_display_get_registry(d) else { unsafe wl_display_disconnect(d); return nil }
+        unsafe display = unsafe d
+        unsafe registry = unsafe reg
         keyboardState = KeyboardState()
 
-        let l = listeners.shared("wl_registry") { () -> wl_registry_listener in
+        let l = unsafe listeners.shared("wl_registry") { () -> wl_registry_listener in
             var rl = wl_registry_listener()
-            rl.global = { data, _, name, iface, version in
-                guard let data, let iface else { return }
-                Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+            unsafe rl.global = { data, _, name, iface, version in
+                guard let data = unsafe data, let iface = unsafe iface else { return }
+                unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                     .global(name: name, interface: String(cString: iface), version: version)
             }
-            rl.global_remove = { data, _, name in
-                guard let data else { return }
-                Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().globalRemoved(name)
+            unsafe rl.global_remove = { data, _, name in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().globalRemoved(name)
             }
             return rl
         }
-        wcAttach(reg, l, Unmanaged.passUnretained(self).toOpaque())
+        unsafe wcAttach(reg, l, Unmanaged.passUnretained(self).toOpaque())
         // Globals, then what binding them provoked (seat capabilities, the
         // keymap, output properties).
-        wl_display_roundtrip(d)
-        wl_display_roundtrip(d)
+        unsafe wl_display_roundtrip(d)
+        unsafe wl_display_roundtrip(d)
         // Everything is set by now, so a failure from here runs `deinit`,
         // which takes the connection down: not here too, or it is freed twice.
-        guard compositor != nil, shm != nil, wmBase != nil else { return nil }
+        guard unsafe compositor != nil, unsafe shm != nil, unsafe wmBase != nil else { return nil }
     }
 
     deinit {
@@ -280,22 +280,22 @@ public final class Display {
         // Objects that destroy proxies go before the connection does: a
         // request on a disconnected display is a use after free.
         clipboard = nil
-        if let d = cursorShapeDevice { wp_cursor_shape_device_v1_destroy(d) }
-        wl_display_disconnect(display)
+        if let d = unsafe cursorShapeDevice { unsafe wp_cursor_shape_device_v1_destroy(d) }
+        unsafe wl_display_disconnect(display)
     }
 
     // MARK: - Requests and events
 
     /// Send queued requests now.
-    public func flush() { _ = wl_display_flush(display) }
+    public func flush() { _ = unsafe wl_display_flush(display) }
 
     /// Send everything and wait until the compositor has answered it.
     public func roundtrip() {
-        if wl_display_roundtrip(display) < 0 { disconnected() }
+        if unsafe wl_display_roundtrip(display) < 0 { disconnected() }
     }
 
     /// The connection's descriptor, for a caller with its own loop.
-    public var fileDescriptor: Int32 { wl_display_get_fd(display) }
+    public var fileDescriptor: Int32 { unsafe wl_display_get_fd(display) }
 
     // MARK: The shell's view (otorongo-shell-v1)
 
@@ -307,8 +307,8 @@ public final class Display {
     public func bindShell() -> ShellClient? {
         if let shell { return shell }
         guard isConnected, let global = shellGlobal,
-              let proxy = wcBind(registry, global.name, wc_shell_iface, global.version) else { return nil }
-        let s = ShellClient(display: self, proxy: proxy, version: global.version, listeners: listeners)
+              let proxy = unsafe wcBind(registry, global.name, wc_shell_iface, global.version) else { return nil }
+        let s = unsafe ShellClient(display: self, proxy: proxy, version: global.version, listeners: listeners)
         shell = s
         requestsQueued()
         return s
@@ -320,22 +320,22 @@ public final class Display {
     /// the compositor can't.
     @discardableResult
     public func hideOtherApplications() -> Bool {
-        applicationRequestFromVersion2 { otorongo_application_v1_hide_others($0) }
+        unsafe applicationRequestFromVersion2 { unsafe otorongo_application_v1_hide_others($0) }
     }
 
     /// Show every hidden application. Like `hideOtherApplications`, heard
     /// only from the application in front.
     @discardableResult
     public func unhideAllApplications() -> Bool {
-        applicationRequestFromVersion2 { otorongo_application_v1_unhide_all($0) }
+        unsafe applicationRequestFromVersion2 { unsafe otorongo_application_v1_unhide_all($0) }
     }
 
     /// Say where this application's menus are, whether or not it has a
     /// window ("" takes it back). False when the compositor can't.
     @discardableResult
     public func setApplicationMenuAddress(_ address: String) -> Bool {
-        applicationRequestFromVersion2 { application in
-            address.withCString { otorongo_application_v1_set_menu_address(application, $0) }
+        unsafe applicationRequestFromVersion2 { application in
+            unsafe address.withCString { unsafe otorongo_application_v1_set_menu_address(application, $0) }
         }
     }
 
@@ -343,13 +343,13 @@ public final class Display {
     /// only when none is.
     @discardableResult
     public func requestApplicationActivation() -> Bool {
-        applicationRequestFromVersion2 { otorongo_application_v1_activate($0) }
+        unsafe applicationRequestFromVersion2 { unsafe otorongo_application_v1_activate($0) }
     }
 
     private func applicationRequestFromVersion2(_ request: (OpaquePointer) -> Void) -> Bool {
         // The bound version says `active` exactly when it takes these.
-        guard isConnected, let application, isApplicationActive != nil else { return false }
-        request(application)
+        guard isConnected, let application = unsafe application, isApplicationActive != nil else { return false }
+        unsafe request(application)
         requestsQueued()
         return true
     }
@@ -360,11 +360,11 @@ public final class Display {
     /// protocol.
     @discardableResult
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
-        guard isConnected, let application else { return false }
+        guard isConnected, let application = unsafe application else { return false }
         if hidden {
-            otorongo_application_v1_hide(application)
+            unsafe otorongo_application_v1_hide(application)
         } else {
-            otorongo_application_v1_unhide(application, activate ? 1 : 0)
+            unsafe otorongo_application_v1_unhide(application, activate ? 1 : 0)
         }
         requestsQueued()
         return true
@@ -381,7 +381,7 @@ public final class Display {
         flushSoonScheduled = true
         nonisolated(unsafe) weak let me = self
         RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in
-            guard let me else { return }
+            guard let me = unsafe me else { return }
             me.flushSoonScheduled = false
             if me.isConnected { me.flush() }
         }, forMode: .common)
@@ -394,8 +394,8 @@ public final class Display {
         flushScheduled = true
         nonisolated(unsafe) let me = self
         DispatchQueue.main.async {
-            me.flushScheduled = false
-            me.dispatchPendingAndFlush()
+            unsafe me.flushScheduled = false
+            unsafe me.dispatchPendingAndFlush()
         }
     }
 
@@ -405,8 +405,8 @@ public final class Display {
     @discardableResult
     public func pump(timeoutMs: Int32) -> Bool {
         guard isConnected else { return false }
-        while wl_display_prepare_read(display) != 0 {
-            if wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
+        while unsafe wl_display_prepare_read(display) != 0 {
+            if unsafe wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
         }
         flush()
         var timeout = timeoutMs
@@ -414,14 +414,14 @@ public final class Display {
             timeout = timeout < 0 ? Int32(min(r, 1000)) : min(timeout, Int32(min(r, 1000)))
         }
         var pfd = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
-        let n = poll(&pfd, 1, timeout)
+        let n = unsafe poll(&pfd, 1, timeout)
         if n > 0, pfd.revents & Int16(POLLIN) != 0 {
-            if wl_display_read_events(display) < 0 { disconnected(); return false }
+            if unsafe wl_display_read_events(display) < 0 { disconnected(); return false }
         } else {
-            wl_display_cancel_read(display)
+            unsafe wl_display_cancel_read(display)
             if n > 0, pfd.revents & Int16(POLLHUP | POLLERR) != 0 { disconnected(); return false }
         }
-        if wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
+        if unsafe wl_display_dispatch_pending(display) < 0 { disconnected(); return false }
         fireDueRepeats()
         flush()
         return isConnected
@@ -444,10 +444,10 @@ public final class Display {
         // Weakly: the source and the observer are this object's, and a strong
         // capture is a cycle that keeps it, and its connection, for ever.
         nonisolated(unsafe) weak var me: Display? = self
-        src.setEventHandler { me?.readAvailable() }
+        src.setEventHandler { unsafe me?.readAvailable() }
         src.resume()
         readSource = src
-        observer = useObserver ? Self.makeBeforeWaitingObserver { me?.dispatchPendingAndFlush() } : nil
+        observer = useObserver ? Self.makeBeforeWaitingObserver { unsafe me?.dispatchPendingAndFlush() } : nil
         flushMechanism = observer != nil ? "run-loop observer (before waiting)" : "main-queue flush after each request"
         dispatchPendingAndFlush()
     }
@@ -467,18 +467,18 @@ public final class Display {
     private func readAvailable() {
         guard isConnected else { return }
         if readWakeups.count < 64 { readWakeups.append(Self.nowMs()) }
-        while wl_display_prepare_read(display) != 0 {
-            if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        while unsafe wl_display_prepare_read(display) != 0 {
+            if unsafe wl_display_dispatch_pending(display) < 0 { disconnected(); return }
         }
         flush()
-        if wl_display_read_events(display) < 0 { disconnected(); return }
-        if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        if unsafe wl_display_read_events(display) < 0 { disconnected(); return }
+        if unsafe wl_display_dispatch_pending(display) < 0 { disconnected(); return }
         flush()
     }
 
     func dispatchPendingAndFlush() {
         guard isConnected else { return }
-        if wl_display_dispatch_pending(display) < 0 { disconnected(); return }
+        if unsafe wl_display_dispatch_pending(display) < 0 { disconnected(); return }
         flush()
     }
 
@@ -494,97 +494,97 @@ public final class Display {
 
     private func global(name: UInt32, interface: String, version: UInt32) {
         func cap() -> UInt32 { Self.versionToBind(interface, offered: version) }
-        let me = Unmanaged.passUnretained(self).toOpaque()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
         switch interface {
         case "wl_compositor":
             compositorVersion = cap()
-            compositor = wcBind(registry, name, wc_compositor_iface, compositorVersion)
+            unsafe compositor = unsafe wcBind(registry, name, wc_compositor_iface, compositorVersion)
         case "wl_shm":
-            shm = wcBind(registry, name, wc_shm_iface, 1)
+            unsafe shm = unsafe wcBind(registry, name, wc_shm_iface, 1)
         case "wl_data_device_manager":
-            dataDeviceManager = wcBind(registry, name, wc_data_device_manager_iface, cap())
+            unsafe dataDeviceManager = unsafe wcBind(registry, name, wc_data_device_manager_iface, cap())
             attachClipboardIfReady()
         case "wl_seat":
-            guard let s = wcBind(registry, name, wc_seat_iface, cap()) else { return }
-            seat = s
-            let l = listeners.shared("wl_seat") { () -> wl_seat_listener in
+            guard let s = unsafe wcBind(registry, name, wc_seat_iface, cap()) else { return }
+            unsafe seat = unsafe s
+            let l = unsafe listeners.shared("wl_seat") { () -> wl_seat_listener in
                 var sl = wl_seat_listener()
-                sl.capabilities = { data, _, caps in
-                    guard let data else { return }
-                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().seatCapabilities(caps)
+                unsafe sl.capabilities = { data, _, caps in
+                    guard let data = unsafe data else { return }
+                    unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().seatCapabilities(caps)
                 }
-                sl.name = { _, _, _ in }
+                unsafe sl.name = { _, _, _ in }
                 return sl
             }
-            wcAttach(s, l, me)
+            unsafe wcAttach(s, l, me)
             attachClipboardIfReady()
         case "xdg_wm_base":
-            guard let b = wcBind(registry, name, wc_xdg_wm_base_iface, cap()) else { return }
-            wmBase = b
-            let l = listeners.shared("xdg_wm_base") { () -> xdg_wm_base_listener in
+            guard let b = unsafe wcBind(registry, name, wc_xdg_wm_base_iface, cap()) else { return }
+            unsafe wmBase = unsafe b
+            let l = unsafe listeners.shared("xdg_wm_base") { () -> xdg_wm_base_listener in
                 var bl = xdg_wm_base_listener()
-                bl.ping = { _, base, serial in if let base { xdg_wm_base_pong(base, serial) } }
+                unsafe bl.ping = { _, base, serial in if let base = unsafe base { unsafe xdg_wm_base_pong(base, serial) } }
                 return bl
             }
-            wcAttach(b, l, me)
+            unsafe wcAttach(b, l, me)
         case "zwlr_layer_shell_v1":
             layerShellVersion = cap()
-            layerShell = wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
+            unsafe layerShell = unsafe wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
         case "xdg_activation_v1":
-            activation = wcBind(registry, name, wc_xdg_activation_iface, 1)
+            unsafe activation = unsafe wcBind(registry, name, wc_xdg_activation_iface, 1)
         case "zxdg_decoration_manager_v1":
-            decorationManager = wcBind(registry, name, wc_decoration_manager_iface, 1)
+            unsafe decorationManager = unsafe wcBind(registry, name, wc_decoration_manager_iface, 1)
         case "wp_fractional_scale_manager_v1":
-            fractionalScaleManager = wcBind(registry, name, wc_fractional_scale_manager_iface, 1)
+            unsafe fractionalScaleManager = unsafe wcBind(registry, name, wc_fractional_scale_manager_iface, 1)
         case "wp_viewporter":
-            viewporter = wcBind(registry, name, wc_viewporter_iface, 1)
+            unsafe viewporter = unsafe wcBind(registry, name, wc_viewporter_iface, 1)
         case "otorongo_menu_manager_v1":
-            menuManager = wcBind(registry, name, wc_menu_manager_iface, 1)
+            unsafe menuManager = unsafe wcBind(registry, name, wc_menu_manager_iface, 1)
         case "otorongo_workspace_v1":
             workspaceGlobal = name
         case "otorongo_shell_v1":
             shellGlobal = (name, cap())
         case "otorongo_application_v1":
-            guard let a = wcBind(registry, name, wc_application_iface, cap()) else { return }
-            application = a
-            let l = listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
+            guard let a = unsafe wcBind(registry, name, wc_application_iface, cap()) else { return }
+            unsafe application = unsafe a
+            let l = unsafe listeners.shared("otorongo_application_v1") { () -> otorongo_application_v1_listener in
                 var al = otorongo_application_v1_listener()
-                al.hidden = { data, _, hidden in
-                    guard let data else { return }
-                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().onApplicationHidden?(hidden != 0)
+                unsafe al.hidden = { data, _, hidden in
+                    guard let data = unsafe data else { return }
+                    unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().onApplicationHidden?(hidden != 0)
                 }
-                al.active = { data, _, active in
-                    guard let data else { return }
-                    let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+                unsafe al.active = { data, _, active in
+                    guard let data = unsafe data else { return }
+                    let d = unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                     d.isApplicationActive = active != 0
                     d.onApplicationActive?(active != 0)
                 }
                 return al
             }
-            wcAttach(a, l, me)
+            unsafe wcAttach(a, l, me)
         case "wp_cursor_shape_manager_v1":
-            cursorShapeManager = wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
+            unsafe cursorShapeManager = unsafe wcBind(registry, name, wc_cursor_shape_manager_iface, 1)
             attachCursorShapeIfReady()
         case "wl_output":
-            guard let o = wcBind(registry, name, wc_output_iface, cap()) else { return }
-            outputs.append(OutputInfo(name: name, proxy: o))
-            let l = listeners.shared("wl_output") { () -> wl_output_listener in
+            guard let o = unsafe wcBind(registry, name, wc_output_iface, cap()) else { return }
+            unsafe outputs.append(OutputInfo(name: name, proxy: o))
+            let l = unsafe listeners.shared("wl_output") { () -> wl_output_listener in
                 var ol = wl_output_listener()
-                ol.geometry = { _, _, _, _, _, _, _, _, _, _ in }
-                ol.mode = { _, _, _, _, _, _ in }
-                ol.done = { data, output in
-                    guard let data, let output else { return }
-                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputDone(output)
+                unsafe ol.geometry = { _, _, _, _, _, _, _, _, _, _ in }
+                unsafe ol.mode = { _, _, _, _, _, _ in }
+                unsafe ol.done = { data, output in
+                    guard let data = unsafe data, let output = unsafe output else { return }
+                    unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputDone(output)
                 }
-                ol.scale = { data, output, factor in
-                    guard let data, let output else { return }
-                    Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputScale(output, factor)
+                unsafe ol.scale = { data, output, factor in
+                    guard let data = unsafe data, let output = unsafe output else { return }
+                    unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().outputScale(output, factor)
                 }
-                ol.name = { _, _, _ in }
-                ol.description = { _, _, _ in }
+                unsafe ol.name = { _, _, _ in }
+                unsafe ol.description = { _, _, _ in }
                 return ol
             }
-            wcAttach(o, l, me)
+            unsafe wcAttach(o, l, me)
         default:
             break
         }
@@ -592,19 +592,19 @@ public final class Display {
 
     private func globalRemoved(_ name: UInt32) {
         guard let i = outputs.firstIndex(where: { $0.name == name }) else { return }
-        let proxy = outputs[i].proxy
+        let proxy = unsafe outputs[i].proxy
         outputs.remove(at: i)
-        if wl_output_get_version(proxy) >= 3 { wl_output_release(proxy) } else { wl_output_destroy(proxy) }
+        if unsafe wl_output_get_version(proxy) >= 3 { unsafe wl_output_release(proxy) } else { unsafe wl_output_destroy(proxy) }
         everySurface { $0.outputsChanged() }
     }
 
     private func outputScale(_ proxy: OpaquePointer, _ factor: Int32) {
-        for o in outputs where o.proxy == proxy { o.pendingScale = max(1, factor) }
+        for o in outputs where unsafe o.proxy == proxy { o.pendingScale = max(1, factor) }
     }
 
     private func outputDone(_ proxy: OpaquePointer) {
         var changed = false
-        for o in outputs where o.proxy == proxy && o.scale != o.pendingScale {
+        for o in outputs where unsafe o.proxy == proxy && o.scale != o.pendingScale {
             o.scale = o.pendingScale
             changed = true
         }
@@ -614,7 +614,7 @@ public final class Display {
 
     /// The integer scale of a bound output (1 if unknown).
     func scale(ofOutput proxy: OpaquePointer) -> Int32 {
-        outputs.first { $0.proxy == proxy }?.scale ?? 1
+        outputs.first { unsafe $0.proxy == proxy }?.scale ?? 1
     }
 
     public var outputCount: Int { outputs.count }
@@ -629,7 +629,7 @@ public final class Display {
     func unregister(_ owner: SurfaceOwner) {
         owners.removeAll { $0.owner == nil || $0.owner === owner }
         popups.removeAll { $0.owner == nil || $0.owner === owner }
-        if pointerOwner === owner { pointerOwner = nil; pointerSurface = nil }
+        if pointerOwner === owner { pointerOwner = nil; unsafe pointerSurface = nil }
         if let k = owner as? KeyboardOwner, keyboardOwner === k { keyboardOwner = nil; stopRepeat() }
     }
 
@@ -639,13 +639,13 @@ public final class Display {
     }
 
     /// The window whose surface `surface` is.
-    func window(of surface: OpaquePointer?) -> Window? { owner(of: surface) as? Window }
+    func window(of surface: OpaquePointer?) -> Window? { unsafe owner(of: surface) as? Window }
     /// A window's surface or a layer's.
-    func anySurface(of surface: OpaquePointer?) -> Surface? { owner(of: surface) as? Surface }
+    func anySurface(of surface: OpaquePointer?) -> Surface? { unsafe owner(of: surface) as? Surface }
 
     private func owner(of surface: OpaquePointer?) -> SurfaceOwner? {
-        guard let surface else { return nil }
-        return owners.lazy.compactMap { $0.owner }.first { $0.surface == surface }
+        guard let surface = unsafe surface else { return nil }
+        return owners.lazy.compactMap { $0.owner }.first { unsafe $0.surface == surface }
     }
 
     private func everySurface(_ body: (SurfaceOwner) -> Void) {
@@ -656,63 +656,63 @@ public final class Display {
     public var keyWindow: Window? { keyboardOwner as? Window }
 
     /// Whether this connection may make layer surfaces: a shell process's.
-    public var hasLayerShell: Bool { layerShell != nil }
+    public var hasLayerShell: Bool { unsafe layerShell != nil }
 
     // MARK: - Seat
 
     private func attachClipboardIfReady() {
-        guard clipboard == nil, let m = dataDeviceManager, let s = seat else { return }
-        clipboard = Clipboard(display: self, manager: m, seat: s)
+        guard clipboard == nil, let m = unsafe dataDeviceManager, let s = unsafe seat else { return }
+        clipboard = unsafe Clipboard(display: self, manager: m, seat: s)
     }
 
     private func attachCursorShapeIfReady() {
-        guard cursorShapeDevice == nil, let m = cursorShapeManager, let p = pointer else { return }
-        cursorShapeDevice = wp_cursor_shape_manager_v1_get_pointer(m, p)
+        guard unsafe cursorShapeDevice == nil, let m = unsafe cursorShapeManager, let p = unsafe pointer else { return }
+        unsafe cursorShapeDevice = unsafe wp_cursor_shape_manager_v1_get_pointer(m, p)
     }
 
     /// The pointer shape over this client's surfaces. The WindowServer draws
     /// it; nothing happens on a compositor without cursor-shape.
     public func setCursor(_ shape: CursorShape) {
         cursorShape = shape
-        guard let d = cursorShapeDevice, pointerSurface != nil else { return }
-        wp_cursor_shape_device_v1_set_shape(d, pointerEnterSerial, shape.rawValue)
+        guard let d = unsafe cursorShapeDevice, unsafe pointerSurface != nil else { return }
+        unsafe wp_cursor_shape_device_v1_set_shape(d, pointerEnterSerial, shape.rawValue)
         requestsQueued()
     }
 
     private func seatCapabilities(_ caps: UInt32) {
-        guard let seat else { return }
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        if caps & WL_SEAT_CAPABILITY_KEYBOARD.rawValue != 0, keyboard == nil, let k = wl_seat_get_keyboard(seat) {
-            keyboard = k
-            wcAttach(k, listeners.shared("wl_keyboard", Self.keyboardListener), me)
+        guard let seat = unsafe seat else { return }
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        if caps & WL_SEAT_CAPABILITY_KEYBOARD.rawValue != 0, unsafe keyboard == nil, let k = unsafe wl_seat_get_keyboard(seat) {
+            unsafe keyboard = unsafe k
+            unsafe wcAttach(k, listeners.shared("wl_keyboard", Self.keyboardListener), unsafe me)
         }
-        if caps & WL_SEAT_CAPABILITY_POINTER.rawValue != 0, pointer == nil, let p = wl_seat_get_pointer(seat) {
-            pointer = p
-            wcAttach(p, listeners.shared("wl_pointer", Self.pointerListener), me)
+        if caps & WL_SEAT_CAPABILITY_POINTER.rawValue != 0, unsafe pointer == nil, let p = unsafe wl_seat_get_pointer(seat) {
+            unsafe pointer = unsafe p
+            unsafe wcAttach(p, listeners.shared("wl_pointer", Self.pointerListener), unsafe me)
             attachCursorShapeIfReady()
         }
     }
 
     private static func pointerListener() -> wl_pointer_listener {
         var pl = wl_pointer_listener()
-        pl.enter = { data, _, serial, surface, sx, sy in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe pl.enter = { data, _, serial, surface, sx, sy in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                 .pointerEnter(serial: serial, surface: surface, x: wl_fixed_to_double(sx), y: wl_fixed_to_double(sy))
         }
-        pl.leave = { data, _, serial, surface in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().pointerLeave(surface)
+        unsafe pl.leave = { data, _, serial, surface in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().pointerLeave(surface)
             _ = serial
         }
-        pl.motion = { data, _, _, sx, sy in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe pl.motion = { data, _, _, sx, sy in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                 .pointerOwner?.pointerMoved(x: wl_fixed_to_double(sx), y: wl_fixed_to_double(sy))
         }
-        pl.button = { data, _, serial, time, button, state in
-            guard let data else { return }
-            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe pl.button = { data, _, serial, time, button, state in
+            guard let data = unsafe data else { return }
+            let d = unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
             d.lastPointerSerial = serial
             d.lastInputSerial = serial
             if state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue { d.lastPressSerial = serial }
@@ -721,16 +721,16 @@ public final class Display {
             d.clipboard?.cancelDrag()
             d.pointerOwner?.pointerButton(button, pressed: state == WL_POINTER_BUTTON_STATE_PRESSED.rawValue, time: time)
         }
-        pl.axis = { data, _, _, axis, value in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe pl.axis = { data, _, _, axis, value in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                 .pointerOwner?.pointerAxis(axis, value: wl_fixed_to_double(value))
         }
         // Bound at v5: every slot filled (§2.3).
-        pl.frame = { _, _ in }
-        pl.axis_source = { _, _, _ in }
-        pl.axis_stop = { _, _, _, _ in }
-        pl.axis_discrete = { _, _, _, _ in }
+        unsafe pl.frame = { _, _ in }
+        unsafe pl.axis_source = { _, _, _ in }
+        unsafe pl.axis_stop = { _, _, _, _ in }
+        unsafe pl.axis_discrete = { _, _, _, _ in }
         return pl
     }
 
@@ -738,47 +738,47 @@ public final class Display {
         pointerEnterSerial = serial
         lastPointerSerial = serial
         lastInputSerial = serial
-        pointerSurface = surface
-        pointerOwner = owner(of: surface)
-        if let d = cursorShapeDevice { wp_cursor_shape_device_v1_set_shape(d, serial, cursorShape.rawValue) }
+        unsafe pointerSurface = unsafe surface
+        pointerOwner = unsafe owner(of: surface)
+        if let d = unsafe cursorShapeDevice { unsafe wp_cursor_shape_device_v1_set_shape(d, serial, cursorShape.rawValue) }
         pointerOwner?.pointerEntered(x: x, y: y)
     }
 
     private func pointerLeave(_ surface: OpaquePointer?) {
-        if let o = pointerOwner, surface == nil || o.surface == surface { o.pointerLeft() }
+        if let o = pointerOwner, unsafe surface == nil || o.surface == surface { o.pointerLeft() }
         pointerOwner = nil
-        pointerSurface = nil
+        unsafe pointerSurface = nil
     }
 
     private static func keyboardListener() -> wl_keyboard_listener {
         var kl = wl_keyboard_listener()
-        kl.keymap = { data, _, format, fd, size in
-            guard let data else { close(fd); return }
-            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe kl.keymap = { data, _, format, fd, size in
+            guard let data = unsafe data else { close(fd); return }
+            let d = unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
             if let ks = d.keyboardState { ks.loadKeymap(fd: fd, size: size, format: format) } else { close(fd) }
         }
-        kl.enter = { data, _, serial, surface, _ in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardEnter(serial: serial, surface: surface)
+        unsafe kl.enter = { data, _, serial, surface, _ in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardEnter(serial: serial, surface: surface)
         }
-        kl.leave = { data, _, _, surface in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardLeave(surface)
+        unsafe kl.leave = { data, _, _, surface in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue().keyboardLeave(surface)
         }
-        kl.key = { data, _, serial, _, key, state in
-            guard let data else { return }
-            Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe kl.key = { data, _, serial, _, key, state in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
                 .key(serial: serial, evdev: key, pressed: state == WL_KEYBOARD_KEY_STATE_PRESSED.rawValue)
         }
-        kl.modifiers = { data, _, _, dep, lat, lock, group in
-            guard let data else { return }
-            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe kl.modifiers = { data, _, _, dep, lat, lock, group in
+            guard let data = unsafe data else { return }
+            let d = unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
             d.keyboardState?.updateModifiers(depressed: dep, latched: lat, locked: lock, group: group)
             if let held = d.keyboardState?.currentModifiers() { d.keyboardOwner?.keyboardModifiersChanged(held) }
         }
-        kl.repeat_info = { data, _, rate, delay in
-            guard let data else { return }
-            let d = Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
+        unsafe kl.repeat_info = { data, _, rate, delay in
+            guard let data = unsafe data else { return }
+            let d = unsafe Unmanaged<Display>.fromOpaque(data).takeUnretainedValue()
             d.keyRepeat.rate = rate
             d.keyRepeat.delayMs = delay
         }
@@ -787,7 +787,7 @@ public final class Display {
 
     private func keyboardEnter(serial: UInt32, surface: OpaquePointer?) {
         lastInputSerial = serial
-        let k = owner(of: surface) as? KeyboardOwner
+        let k = unsafe owner(of: surface) as? KeyboardOwner
         keyboardOwner = k
         (k as? Surface)?.keyboardEnterSerial = serial
         k?.keyboardFocusChanged(true)
@@ -795,7 +795,7 @@ public final class Display {
 
     private func keyboardLeave(_ surface: OpaquePointer?) {
         stopRepeat()
-        if let k = keyboardOwner, surface == nil || (k as? SurfaceOwner)?.surface == surface {
+        if let k = keyboardOwner, unsafe surface == nil || (k as? SurfaceOwner)?.surface == surface {
             keyboardOwner = nil
             k.keyboardFocusChanged(false)
         }
@@ -839,7 +839,7 @@ public final class Display {
         nonisolated(unsafe) weak var weakMe: Display? = self
         t.schedule(deadline: .now() + .milliseconds(Int(ms)), repeating: .milliseconds(Int(keyRepeat.intervalMs)))
         t.setEventHandler {
-            guard let me = weakMe else { return }
+            guard let me = unsafe weakMe else { return }
             guard me.repeatEvent != nil else { me.repeatTimer?.cancel(); me.repeatTimer = nil; return }
             me.fireDueRepeats()
             me.flush()
@@ -850,7 +850,7 @@ public final class Display {
 
     static func nowMs() -> Int64 {
         var ts = timespec()
-        clock_gettime(CLOCK_MONOTONIC, &ts)
+        unsafe clock_gettime(CLOCK_MONOTONIC, &ts)
         return Int64(ts.tv_sec) * 1000 + Int64(ts.tv_nsec) / 1_000_000
     }
 }

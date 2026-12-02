@@ -69,7 +69,7 @@ let package = Package(
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety()]),
         // The Finder itself: installed as `Finder.app`.
         .executableTarget(name: "Finder", dependencies: [
             "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),

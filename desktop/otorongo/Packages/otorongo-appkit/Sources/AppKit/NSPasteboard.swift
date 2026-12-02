@@ -72,9 +72,9 @@ private final class Board: @unchecked Sendable {
 
     static func named(_ name: String) -> Board {
         locked {
-            if let board = byName[name] { return board }
+            if let board = unsafe byName[name] { return board }
             let board = Board()
-            byName[name] = board
+            unsafe byName[name] = board
             return board
         }
     }
@@ -141,6 +141,9 @@ extension NSPasteboardTypeOwner {
 #if OTO_OBJC
 @objc(NSPasteboard) @objcMembers
 #endif
+/// `@unchecked Sendable`: `final`, and the contents it hands out are kept in
+/// the `Board`, which guards them with a lock; what else it holds is set once
+/// at its making.
 public final class NSPasteboard: NSObject, @unchecked Sendable {
     public struct Name: RawRepresentable, Hashable, Sendable {
         public let rawValue: String
@@ -464,7 +467,7 @@ public final class NSPasteboard: NSObject, @unchecked Sendable {
     /// seconds and hundreds of megabytes to read from a hundred bytes.
     fileprivate static func propertyList(of data: Data, binary: Bool) -> Any {
         if PropertyList.isXML(Array(data.prefix(5))) || (binary && data.starts(with: "bplist".utf8)),
-           let list = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
+           let list = unsafe try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
             return list
         }
         return String(decoding: data, as: UTF8.self)

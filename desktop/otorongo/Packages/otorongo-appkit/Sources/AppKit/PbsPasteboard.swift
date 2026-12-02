@@ -113,7 +113,7 @@ final class PbsPasteboard: PasteboardSystem, @unchecked Sendable {
             guard news else { return }
             pasteboard._systemReplaced(types: types, count: Int(clamping: count)) { [home] tell in
                 nonisolated(unsafe) let tell = tell
-                home.perform { tell() }
+                home.perform { unsafe tell() }
             }
         case "send":
             guard let type = message.string("type"), let fd = message.takeFD("into") else { return }

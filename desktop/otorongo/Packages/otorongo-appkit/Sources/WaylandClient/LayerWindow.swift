@@ -90,24 +90,24 @@ public final class LayerWindow: Surface, KeyboardOwner {
         super.init(display: display, width: width, height: height)
         let stretchesX = placement.edges.contains([.left, .right])
         let stretchesY = placement.edges.contains([.top, .bottom])
-        guard let shell = display.layerShell,
-              let ls = placement.name.withCString({
-                  zwlr_layer_shell_v1_get_layer_surface(shell, surface, nil, placement.level.rawValue, $0)
+        guard let shell = unsafe display.layerShell,
+              let ls = unsafe placement.name.withCString({
+                  unsafe zwlr_layer_shell_v1_get_layer_surface(shell, surface, nil, placement.level.rawValue, $0)
               }) else {
             teardownSurface()
-            wl_surface_destroy(surface)
+            unsafe wl_surface_destroy(surface)
             return nil
         }
-        layerSurface = ls
-        zwlr_layer_surface_v1_set_size(ls, UInt32(stretchesX ? 0 : max(1, width)),
+        unsafe layerSurface = unsafe ls
+        unsafe zwlr_layer_surface_v1_set_size(ls, UInt32(stretchesX ? 0 : max(1, width)),
                                        UInt32(stretchesY ? 0 : max(1, height)))
-        zwlr_layer_surface_v1_set_anchor(ls, placement.edges.rawValue)
-        zwlr_layer_surface_v1_set_exclusive_zone(ls, placement.exclusiveZone)
-        zwlr_layer_surface_v1_set_keyboard_interactivity(ls, placement.keyboard.rawValue)
-        wcAttach(ls, display.listeners.shared("zwlr_layer_surface_v1", Self.listener),
-                 Unmanaged.passUnretained(self).toOpaque())
+        unsafe zwlr_layer_surface_v1_set_anchor(ls, placement.edges.rawValue)
+        unsafe zwlr_layer_surface_v1_set_exclusive_zone(ls, placement.exclusiveZone)
+        unsafe zwlr_layer_surface_v1_set_keyboard_interactivity(ls, placement.keyboard.rawValue)
+        unsafe wcAttach(ls, display.listeners.shared("zwlr_layer_surface_v1", Self.listener),
+                 unsafe Unmanaged.passUnretained(self).toOpaque())
         display.register(self)
-        wl_surface_commit(surface)          // asks for the first configure
+        unsafe wl_surface_commit(surface)          // asks for the first configure
         display.requestsQueued()
     }
 
@@ -115,14 +115,14 @@ public final class LayerWindow: Surface, KeyboardOwner {
 
     private static func listener() -> zwlr_layer_surface_v1_listener {
         var l = zwlr_layer_surface_v1_listener()
-        l.configure = { data, ls, serial, width, height in
-            guard let data else { return }
-            Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
+        unsafe l.configure = { data, ls, serial, width, height in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
                 .configured(serial: serial, width: Int32(bitPattern: width), height: Int32(bitPattern: height))
         }
-        l.closed = { data, _ in
-            guard let data else { return }
-            let me = Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
+        unsafe l.closed = { data, _ in
+            guard let data = unsafe data else { return }
+            let me = unsafe Unmanaged<LayerWindow>.fromOpaque(data).takeUnretainedValue()
             me.close()
             me.delegate?.layerClosed(me)
         }
@@ -136,7 +136,7 @@ public final class LayerWindow: Surface, KeyboardOwner {
             logicalHeight = h
             allocateBuffers()
         }
-        zwlr_layer_surface_v1_ack_configure(layerSurface, serial)
+        unsafe zwlr_layer_surface_v1_ack_configure(layerSurface, serial)
         delegate?.layerDidConfigure(self)
         needsRedraw = true
         if !framePending { renderAndCommit() }
@@ -147,9 +147,9 @@ public final class LayerWindow: Surface, KeyboardOwner {
     /// with the next configure.
     public func setSize(width: Int32, height: Int32) {
         guard !tornDown else { return }
-        zwlr_layer_surface_v1_set_size(layerSurface, edges.contains([.left, .right]) ? 0 : UInt32(max(1, width)),
+        unsafe zwlr_layer_surface_v1_set_size(layerSurface, edges.contains([.left, .right]) ? 0 : UInt32(max(1, width)),
                                        edges.contains([.top, .bottom]) ? 0 : UInt32(max(1, height)))
-        wl_surface_commit(surface)
+        unsafe wl_surface_commit(surface)
         display.requestsQueued()
     }
 
@@ -159,20 +159,20 @@ public final class LayerWindow: Surface, KeyboardOwner {
     /// its top left); the rest lets it through to what is below.
     public func setInputRegion(x: Int32, y: Int32, width: Int32, height: Int32) {
         let wanted = [x, y, width, height]
-        guard !tornDown, wanted != inputRegion, let compositor = display.compositor,
-              let region = wl_compositor_create_region(compositor) else { return }
+        guard !tornDown, wanted != inputRegion, let compositor = unsafe display.compositor,
+              let region = unsafe wl_compositor_create_region(compositor) else { return }
         inputRegion = wanted
-        wl_region_add(region, x, y, width, height)
-        wl_surface_set_input_region(surface, region)
-        wl_region_destroy(region)
-        wl_surface_commit(surface)
+        unsafe wl_region_add(region, x, y, width, height)
+        unsafe wl_surface_set_input_region(surface, region)
+        unsafe wl_region_destroy(region)
+        unsafe wl_surface_commit(surface)
         display.requestsQueued()
     }
 
     /// A menu hanging from this surface.
     public func openPopup(anchor: PopupAnchor, width: Int32, height: Int32, delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }
-        return Popup(parent: .layer(layerSurface), display: display, anchor: anchor, scaling: scaling,
+        return unsafe Popup(parent: .layer(layerSurface), display: display, anchor: anchor, scaling: scaling,
                      width: width, height: height, delegate: delegate)
     }
 
@@ -193,8 +193,8 @@ public final class LayerWindow: Surface, KeyboardOwner {
         tornDown = true
         display.unregister(self)
         teardownSurface()
-        if let ls = layerSurface { zwlr_layer_surface_v1_destroy(ls) }
-        wl_surface_destroy(surface)
+        if let ls = unsafe layerSurface { unsafe zwlr_layer_surface_v1_destroy(ls) }
+        unsafe wl_surface_destroy(surface)
         display.flush()
     }
 }

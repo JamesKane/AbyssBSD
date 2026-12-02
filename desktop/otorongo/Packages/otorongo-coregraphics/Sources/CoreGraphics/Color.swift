@@ -72,7 +72,7 @@ public final class CGColor: Sendable, Equatable {
     public init?(colorSpace space: CGColorSpace, components: UnsafePointer<CGFloat>) {
         let n = space.numberOfComponents + 1
         self.colorSpace = space
-        self.components = Array(UnsafeBufferPointer(start: components, count: n))
+        self.components = unsafe Array(UnsafeBufferPointer(start: components, count: n))
     }
 
     init(space: CGColorSpace, comps: [CGFloat]) {

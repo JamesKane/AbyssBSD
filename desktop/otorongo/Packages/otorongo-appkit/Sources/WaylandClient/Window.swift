@@ -33,7 +33,7 @@ public struct PixelBuffer {
     public let scale: Double
 
     public init(data: UnsafeMutableRawPointer, width: Int32, height: Int32, stride: Int32, scale: Double) {
-        self.data = data; self.width = width; self.height = height; self.stride = stride; self.scale = scale
+        unsafe self.data = unsafe data; self.width = width; self.height = height; self.stride = stride; self.scale = scale
     }
 }
 
@@ -93,36 +93,36 @@ final class ShmBuffer {
     weak var owner: Surface?
 
     init?(display: Display, width: Int32, height: Int32) {
-        guard let shm = display.shm, width > 0, height > 0 else { return nil }
+        guard let shm = unsafe display.shm, width > 0, height > 0 else { return nil }
         let stride = width * 4
         let length = Int(stride) * Int(height)
         let fd = wc_create_shm(length)
         guard fd >= 0 else { return nil }
         defer { close(fd) }                 // the compositor keeps its own mapping
-        guard let map = mmap(nil, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0),
-              map != UnsafeMutableRawPointer(bitPattern: -1) else { return nil }
-        guard let pool = wl_shm_create_pool(shm, fd, Int32(length)) else { munmap(map, length); return nil }
-        defer { wl_shm_pool_destroy(pool) }
-        guard let buf = wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888.rawValue)
-        else { munmap(map, length); return nil }
-        wlBuffer = buf; data = map; self.length = length
+        guard let map = unsafe mmap(nil, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0),
+              unsafe map != UnsafeMutableRawPointer(bitPattern: -1) else { return nil }
+        guard let pool = unsafe wl_shm_create_pool(shm, fd, Int32(length)) else { unsafe munmap(map, length); return nil }
+        defer { unsafe wl_shm_pool_destroy(pool) }
+        guard let buf = unsafe wl_shm_pool_create_buffer(pool, 0, width, height, stride, WL_SHM_FORMAT_ARGB8888.rawValue)
+        else { unsafe munmap(map, length); return nil }
+        unsafe wlBuffer = unsafe buf; unsafe data = unsafe map; self.length = length
         self.width = width; self.height = height; self.stride = stride
-        let l = display.listeners.shared("wl_buffer") { () -> wl_buffer_listener in
+        let l = unsafe display.listeners.shared("wl_buffer") { () -> wl_buffer_listener in
             var bl = wl_buffer_listener()
-            bl.release = { data, _ in
-                guard let data else { return }
-                let b = Unmanaged<ShmBuffer>.fromOpaque(data).takeUnretainedValue()
+            unsafe bl.release = { data, _ in
+                guard let data = unsafe data else { return }
+                let b = unsafe Unmanaged<ShmBuffer>.fromOpaque(data).takeUnretainedValue()
                 b.busy = false
                 if let o = b.owner, o.needsRedraw, !o.framePending, !o.tornDown { o.renderAndCommit() }
             }
             return bl
         }
-        wcAttach(buf, l, Unmanaged.passUnretained(self).toOpaque())
+        unsafe wcAttach(buf, l, Unmanaged.passUnretained(self).toOpaque())
     }
 
     func destroy() {
-        wl_buffer_destroy(wlBuffer)
-        munmap(data, length)
+        unsafe wl_buffer_destroy(wlBuffer)
+        unsafe munmap(data, length)
     }
 }
 
@@ -153,7 +153,7 @@ public class Surface: SurfaceOwner {
     private(set) var scaling: SurfaceScale
     private var fractional: OpaquePointer?
     private var viewport: OpaquePointer?
-    private var enteredOutputs: [OpaquePointer] = []
+    private var enteredOutputs: [OpaquePointer] = unsafe []
     private var preferredInteger: Int32?
 
     var buffers: [ShmBuffer] = []
@@ -171,54 +171,54 @@ public class Surface: SurfaceOwner {
     private(set) var framesDrawn = 0
 
     init?(display: Display, width: Int32, height: Int32) {
-        guard let compositor = display.compositor, let s = wl_compositor_create_surface(compositor) else { return nil }
+        guard let compositor = unsafe display.compositor, let s = unsafe wl_compositor_create_surface(compositor) else { return nil }
         self.display = display
-        surface = s
+        unsafe surface = unsafe s
         logicalWidth = max(1, width); logicalHeight = max(1, height)
         scaling = SurfaceScale(fractional: display.fractionalScaling)
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        wcAttach(s, display.listeners.shared("wl_surface", Self.surfaceListener), me)
-        if display.fractionalScaling, let m = display.fractionalScaleManager, let v = display.viewporter {
-            fractional = wp_fractional_scale_manager_v1_get_fractional_scale(m, s)
-            viewport = wp_viewporter_get_viewport(v, s)
-            if let f = fractional {
-                let l = display.listeners.shared("wp_fractional_scale_v1") { () -> wp_fractional_scale_v1_listener in
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe wcAttach(s, display.listeners.shared("wl_surface", Self.surfaceListener), unsafe me)
+        if display.fractionalScaling, let m = unsafe display.fractionalScaleManager, let v = unsafe display.viewporter {
+            unsafe fractional = unsafe wp_fractional_scale_manager_v1_get_fractional_scale(m, s)
+            unsafe viewport = unsafe wp_viewporter_get_viewport(v, s)
+            if let f = unsafe fractional {
+                let l = unsafe display.listeners.shared("wp_fractional_scale_v1") { () -> wp_fractional_scale_v1_listener in
                     var fl = wp_fractional_scale_v1_listener()
-                    fl.preferred_scale = { data, _, s120 in
-                        guard let data else { return }
-                        let me = Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
+                    unsafe fl.preferred_scale = { data, _, s120 in
+                        guard let data = unsafe data else { return }
+                        let me = unsafe Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
                         if me.scaling.preferred120(Int32(bitPattern: s120)) { me.scaleChanged() }
                     }
                     return fl
                 }
-                wcAttach(f, l, me)
+                unsafe wcAttach(f, l, me)
             }
         }
     }
 
     private static func surfaceListener() -> wl_surface_listener {
         var sl = wl_surface_listener()
-        sl.enter = { data, _, output in
-            guard let data, let output else { return }
-            let me = Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
-            if !me.enteredOutputs.contains(output) { me.enteredOutputs.append(output) }
+        unsafe sl.enter = { data, _, output in
+            guard let data = unsafe data, let output = unsafe output else { return }
+            let me = unsafe Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
+            if unsafe !me.enteredOutputs.contains(output) { unsafe me.enteredOutputs.append(output) }
             me.outputsChanged()
         }
-        sl.leave = { data, _, output in
-            guard let data, let output else { return }
-            let me = Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
-            me.enteredOutputs.removeAll { $0 == output }
+        unsafe sl.leave = { data, _, output in
+            guard let data = unsafe data, let output = unsafe output else { return }
+            let me = unsafe Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
+            unsafe me.enteredOutputs.removeAll { $0 == output }
             me.outputsChanged()
         }
         // wl_surface v6: the compositor's own answer, preferred over guessing
         // from the outputs.
-        sl.preferred_buffer_scale = { data, _, factor in
-            guard let data else { return }
-            let me = Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
+        unsafe sl.preferred_buffer_scale = { data, _, factor in
+            guard let data = unsafe data else { return }
+            let me = unsafe Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
             me.preferredInteger = factor
             if me.scaling.integer(factor) { me.scaleChanged() }
         }
-        sl.preferred_buffer_transform = { _, _, _ in }
+        unsafe sl.preferred_buffer_transform = { _, _, _ in }
         return sl
     }
 
@@ -226,7 +226,7 @@ public class Surface: SurfaceOwner {
     func outputsChanged() {
         guard !scaling.fractional, preferredInteger == nil else { return }
         var s: Int32 = 1
-        for o in enteredOutputs { s = max(s, display.scale(ofOutput: o)) }
+        for o in unsafe enteredOutputs { s = unsafe max(s, display.scale(ofOutput: o)) }
         if scaling.integer(s) { scaleChanged() }
     }
 
@@ -274,33 +274,33 @@ public class Surface: SurfaceOwner {
         guard !tornDown, !buffers.isEmpty else { return }
         if holdsDrawing {
             needsRedraw = true
-            wl_surface_commit(surface)
+            unsafe wl_surface_commit(surface)
             display.requestsQueued()
             return
         }
         guard let buf = buffers.first(where: { !$0.busy }) else { needsRedraw = true; return }
-        draw(into: PixelBuffer(data: buf.data, width: buf.width, height: buf.height, stride: buf.stride,
+        unsafe draw(into: PixelBuffer(data: buf.data, width: buf.width, height: buf.height, stride: buf.stride,
                                scale: scaling.scale))
         framesDrawn += 1
         buf.busy = true
-        wl_surface_attach(surface, buf.wlBuffer, 0, 0)
-        if let viewport {
-            wl_surface_set_buffer_scale(surface, 1)
-            wp_viewport_set_destination(viewport, logicalWidth, logicalHeight)
+        unsafe wl_surface_attach(surface, buf.wlBuffer, 0, 0)
+        if let viewport = unsafe viewport {
+            unsafe wl_surface_set_buffer_scale(surface, 1)
+            unsafe wp_viewport_set_destination(viewport, logicalWidth, logicalHeight)
         } else {
-            wl_surface_set_buffer_scale(surface, scaling.bufferScale)
+            unsafe wl_surface_set_buffer_scale(surface, scaling.bufferScale)
         }
-        wl_surface_damage_buffer(surface, 0, 0, buf.width, buf.height)
-        if let cb = wl_surface_frame(surface) {
-            frameCallback = cb
+        unsafe wl_surface_damage_buffer(surface, 0, 0, buf.width, buf.height)
+        if let cb = unsafe wl_surface_frame(surface) {
+            unsafe frameCallback = unsafe cb
             // One listener for every frame callback (ADE allocated one per frame).
-            let l = display.listeners.shared("wl_callback.frame") { () -> wl_callback_listener in
+            let l = unsafe display.listeners.shared("wl_callback.frame") { () -> wl_callback_listener in
                 var cl = wl_callback_listener()
-                cl.done = { data, cb, _ in
-                    if let cb { wl_callback_destroy(cb) }
-                    guard let data else { return }
-                    let me = Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
-                    me.frameCallback = nil
+                unsafe cl.done = { data, cb, _ in
+                    if let cb = unsafe cb { unsafe wl_callback_destroy(cb) }
+                    guard let data = unsafe data else { return }
+                    let me = unsafe Unmanaged<Surface>.fromOpaque(data).takeUnretainedValue()
+                    unsafe me.frameCallback = nil
                     me.framePending = false
                     guard !me.tornDown else { return }
                     me.frameShown()
@@ -308,23 +308,23 @@ public class Surface: SurfaceOwner {
                 }
                 return cl
             }
-            wcAttach(cb, l, Unmanaged.passUnretained(self).toOpaque())
+            unsafe wcAttach(cb, l, Unmanaged.passUnretained(self).toOpaque())
             framePending = true
         }
         needsRedraw = false
         beforeCommit()
-        wl_surface_commit(surface)
+        unsafe wl_surface_commit(surface)
         display.requestsQueued()
     }
 
     /// Tear the surface's own objects down: the pending frame callback first
     /// (its data is this object, unretained; ADE P15.6), then the rest.
     func teardownSurface() {
-        if let c = frameCallback { wl_callback_destroy(c); frameCallback = nil }
+        if let c = unsafe frameCallback { unsafe wl_callback_destroy(c); unsafe frameCallback = nil }
         for b in buffers { b.destroy() }
         buffers.removeAll()
-        if let f = fractional { wp_fractional_scale_v1_destroy(f); fractional = nil }
-        if let v = viewport { wp_viewport_destroy(v); viewport = nil }
+        if let f = unsafe fractional { unsafe wp_fractional_scale_v1_destroy(f); unsafe fractional = nil }
+        if let v = unsafe viewport { unsafe wp_viewport_destroy(v); unsafe viewport = nil }
     }
 
     // Input: overridden by Window and Popup.

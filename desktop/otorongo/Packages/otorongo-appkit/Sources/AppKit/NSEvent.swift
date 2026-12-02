@@ -7,6 +7,10 @@
 #if OTO_OBJC
 @objc(NSEvent) @objcMembers
 #endif
+/// `@unchecked Sendable`: every stored property is a `let`, so an event is
+/// immutable once made and may cross threads. The class is `open` (Cocoa's
+/// is subclassed) and the conformance is inherited: a subclass that adds
+/// mutable state must guard it itself.
 open class NSEvent: NSObject, @unchecked Sendable {
     public let type: EventType
     public let modifierFlags: ModifierFlags
@@ -26,8 +30,8 @@ open class NSEvent: NSObject, @unchecked Sendable {
     /// A scroll event's movement in points. Wayland gives it so, so it is
     /// always precise; `deltaX` and `deltaY` are about a line for each ten
     /// (**unverified** against a Mac).
-    public private(set) var scrollingDeltaX: CGFloat = 0
-    public private(set) var scrollingDeltaY: CGFloat = 0
+    public let scrollingDeltaX: CGFloat
+    public let scrollingDeltaY: CGFloat
     public var hasPreciseScrollingDeltas: Bool { type == .scrollWheel }
     public let subtype: Int16
     public let data1: Int
@@ -36,7 +40,9 @@ open class NSEvent: NSObject, @unchecked Sendable {
     init(type: EventType, location: NSPoint, modifierFlags: ModifierFlags, timestamp: TimeInterval,
          windowNumber: Int, clickCount: Int = 0, pressure: Float = 0, characters: String? = nil,
          charactersIgnoringModifiers: String? = nil, isARepeat: Bool = false, keyCode: UInt16 = 0,
-         deltaX: CGFloat = 0, deltaY: CGFloat = 0, subtype: Int16 = 0, data1: Int = 0, data2: Int = 0) {
+         deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0,
+         subtype: Int16 = 0, data1: Int = 0, data2: Int = 0) {
+        self.scrollingDeltaX = scrollingDeltaX; self.scrollingDeltaY = scrollingDeltaY
         self.type = type; self.locationInWindow = location; self.modifierFlags = modifierFlags
         self.timestamp = timestamp; self.windowNumber = windowNumber; self.clickCount = clickCount
         self.pressure = pressure; self._characters = characters
@@ -96,11 +102,9 @@ open class NSEvent: NSObject, @unchecked Sendable {
     @_spi(Otorongo)
     public class func _scrollEvent(location: NSPoint, deltaX: CGFloat, deltaY: CGFloat, modifierFlags: ModifierFlags,
                                    timestamp: TimeInterval, windowNumber: Int) -> NSEvent {
-        let event = NSEvent(type: .scrollWheel, location: location, modifierFlags: modifierFlags, timestamp: timestamp,
-                windowNumber: windowNumber, deltaX: deltaX / 10, deltaY: deltaY / 10)
-        event.scrollingDeltaX = deltaX
-        event.scrollingDeltaY = deltaY
-        return event
+        NSEvent(type: .scrollWheel, location: location, modifierFlags: modifierFlags, timestamp: timestamp,
+                windowNumber: windowNumber, deltaX: deltaX / 10, deltaY: deltaY / 10,
+                scrollingDeltaX: deltaX, scrollingDeltaY: deltaY)
     }
 
     /// Seconds since the system started, as event timestamps count.

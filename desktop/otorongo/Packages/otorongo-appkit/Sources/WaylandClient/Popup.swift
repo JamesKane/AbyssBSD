@@ -60,71 +60,71 @@ public final class Popup: Surface {
         self.delegate = delegate
         super.init(display: display, width: width, height: height)
         adoptScale(scaling)
-        guard let wmBase = display.wmBase, let seat = display.seat,
-              let xs = xdg_wm_base_get_xdg_surface(wmBase, surface),
-              let pos = xdg_wm_base_create_positioner(wmBase) else {
-            teardownSurface(); wl_surface_destroy(surface); return nil
+        guard let wmBase = unsafe display.wmBase, let seat = unsafe display.seat,
+              let xs = unsafe xdg_wm_base_get_xdg_surface(wmBase, surface),
+              let pos = unsafe xdg_wm_base_create_positioner(wmBase) else {
+            teardownSurface(); unsafe wl_surface_destroy(surface); return nil
         }
-        xdg_positioner_set_size(pos, width, height)
-        xdg_positioner_set_anchor_rect(pos, anchor.x, anchor.y, max(1, anchor.width), max(1, anchor.height))
+        unsafe xdg_positioner_set_size(pos, width, height)
+        unsafe xdg_positioner_set_anchor_rect(pos, anchor.x, anchor.y, max(1, anchor.width), max(1, anchor.height))
         if let offsetY = submenu {
             // A submenu: beside its row, first item level with it, flipped to
             // the left when the screen's edge is in the way.
-            xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_RIGHT.rawValue)
-            xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT.rawValue)
-            xdg_positioner_set_offset(pos, 0, -offsetY)
-            xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X.rawValue
+            unsafe xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_RIGHT.rawValue)
+            unsafe xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT.rawValue)
+            unsafe xdg_positioner_set_offset(pos, 0, -offsetY)
+            unsafe xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X.rawValue
                                                      | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y.rawValue)
         } else {
             // A menu: below the anchor, left-aligned, kept on screen.
-            xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT.rawValue)
-            xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT.rawValue)
-            xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X.rawValue
+            unsafe xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT.rawValue)
+            unsafe xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT.rawValue)
+            unsafe xdg_positioner_set_constraint_adjustment(pos, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X.rawValue
                                                      | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y.rawValue
                                                      | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y.rawValue)
         }
-        let xdgParent: OpaquePointer? = if case .xdg(let p) = parent { p } else { nil }
-        let pop = xdg_surface_get_popup(xs, xdgParent, pos)
-        xdg_positioner_destroy(pos)
-        guard let pop else {
-            xdg_surface_destroy(xs); teardownSurface(); wl_surface_destroy(surface); return nil
+        let xdgParent: OpaquePointer? = if case .xdg(let p) = parent { unsafe p } else { nil }
+        let pop = unsafe xdg_surface_get_popup(xs, xdgParent, pos)
+        unsafe xdg_positioner_destroy(pos)
+        guard let pop = unsafe pop else {
+            unsafe xdg_surface_destroy(xs); teardownSurface(); unsafe wl_surface_destroy(surface); return nil
         }
-        xdgSurface = xs
-        xdgPopup = pop
+        unsafe xdgSurface = unsafe xs
+        unsafe xdgPopup = unsafe pop
         // Before the first commit and the grab.
-        if case .layer(let layer) = parent { zwlr_layer_surface_v1_get_popup(layer, pop) }
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        wcAttach(xs, display.listeners.shared("xdg_surface.popup") { () -> xdg_surface_listener in
+        if case .layer(let layer) = parent { unsafe zwlr_layer_surface_v1_get_popup(layer, pop) }
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe wcAttach(xs, display.listeners.shared("xdg_surface.popup") { () -> xdg_surface_listener in
             var l = xdg_surface_listener()
-            l.configure = { data, xs, serial in
-                guard let data else { return }
-                let p = Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue()
+            unsafe l.configure = { data, xs, serial in
+                guard let data = unsafe data else { return }
+                let p = unsafe Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue()
                 if p.buffers.isEmpty { p.allocateBuffers() }
-                if let xs { xdg_surface_ack_configure(xs, serial) }
+                if let xs = unsafe xs { unsafe xdg_surface_ack_configure(xs, serial) }
                 p.needsRedraw = true
                 if !p.framePending { p.renderAndCommit() }
             }
             return l
-        }, me)
-        wcAttach(pop, display.listeners.shared("xdg_popup") { () -> xdg_popup_listener in
+        }, unsafe me)
+        unsafe wcAttach(pop, display.listeners.shared("xdg_popup") { () -> xdg_popup_listener in
             var l = xdg_popup_listener()
-            l.configure = { data, _, x, y, w, h in
-                guard let data else { return }
-                Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue().placement = PopupAnchor(x: x, y: y, width: w, height: h)
+            unsafe l.configure = { data, _, x, y, w, h in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue().placement = PopupAnchor(x: x, y: y, width: w, height: h)
             }
-            l.popup_done = { data, _ in
-                guard let data else { return }
-                Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue().dismissed()
+            unsafe l.popup_done = { data, _ in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<Popup>.fromOpaque(data).takeUnretainedValue().dismissed()
             }
-            l.repositioned = { _, _, _ in }
+            unsafe l.repositioned = { _, _, _ in }
             return l
-        }, me)
+        }, unsafe me)
         // The grab quotes the press that opened the menu, so the compositor
         // dismisses on a click outside.
-        xdg_popup_grab(pop, seat, display.lastPointerSerial)
+        unsafe xdg_popup_grab(pop, seat, display.lastPointerSerial)
         display.register(self)
         display.popupOpened(self)
-        wl_surface_commit(surface)
+        unsafe wl_surface_commit(surface)
         display.requestsQueued()
     }
 
@@ -133,7 +133,7 @@ public final class Popup: Surface {
     public func openSubmenu(rowY: Int32, rowHeight: Int32, offsetY: Int32, width: Int32, height: Int32,
                             delegate: PopupDelegate) -> Popup? {
         guard !tornDown else { return nil }
-        return Popup(parent: .xdg(xdgSurface), display: display,
+        return unsafe Popup(parent: .xdg(xdgSurface), display: display,
                      anchor: PopupAnchor(x: 0, y: rowY, width: logicalWidth, height: rowHeight),
                      scaling: scaling, width: width, height: height, submenu: offsetY, delegate: delegate)
     }
@@ -166,9 +166,9 @@ public final class Popup: Surface {
         tornDown = true
         display.unregister(self)
         teardownSurface()
-        if let p = xdgPopup { xdg_popup_destroy(p) }
-        if let xs = xdgSurface { xdg_surface_destroy(xs) }
-        wl_surface_destroy(surface)
+        if let p = unsafe xdgPopup { unsafe xdg_popup_destroy(p) }
+        if let xs = unsafe xdgSurface { unsafe xdg_surface_destroy(xs) }
+        unsafe wl_surface_destroy(surface)
         display.flushSoon()
     }
 }

@@ -165,16 +165,16 @@ package struct Metadata: Sendable {
 
     private static func contents(of path: FilePath) -> [UInt8]? {
         // Never waited on, and never through a link.
-        let descriptor = path.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+        let descriptor = unsafe path.withCString { unsafe open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
         var s = stat()
-        guard fstat(descriptor, &s) == 0, s.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+        guard unsafe fstat(descriptor, &s) == 0, s.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
               s.st_size <= folderFileLimit else { return nil }
         var bytes: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 8192)
         while bytes.count <= folderFileLimit {
-            let n = read(descriptor, &chunk, chunk.count)
+            let n = unsafe read(descriptor, &chunk, chunk.count)
             if n < 0 { return nil }
             if n == 0 { break }
             bytes += chunk[0..<n]
@@ -188,7 +188,7 @@ package struct Metadata: Sendable {
                          adding: [Record]) -> Bool {
         guard let path = folder.appending(Self.folderFile) else { return false }
         var s = stat()
-        let there = path.withCString { lstat($0, &s) } == 0
+        let there = unsafe path.withCString { unsafe lstat($0, &s) } == 0
         // Something else by that name isn't ours to replace.
         if there, s.st_mode & mode_t(S_IFMT) != mode_t(S_IFREG) { return false }
         // Nor one of that name that isn't wholly ours: writing it again would
@@ -200,25 +200,25 @@ package struct Metadata: Sendable {
         records.removeAll { names.contains($0.name) && $0.surface == surface }
         if adding.isEmpty, records.count == before { return true }
         records += adding
-        if records.isEmpty { return path.withCString { unlink($0) } == 0 }
+        if records.isEmpty { return unsafe path.withCString { unsafe unlink($0) } == 0 }
         let bytes = records.suffix(Self.recordLimit).flatMap(\.bytes)
         let unique = "\(getpid()).\(UInt32.random(in: .min ... .max))"
         guard let temporary = folder.appending("\(Self.folderFile).\(unique)") else { return false }
-        let descriptor = temporary.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644) }
+        let descriptor = unsafe temporary.withCString { unsafe open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644) }
         guard descriptor >= 0 else { return false }
         var written = 0
         while written < bytes.count {
-            let n = bytes.withUnsafeBytes { write(descriptor, $0.baseAddress! + written, bytes.count - written) }
+            let n = unsafe bytes.withUnsafeBytes { unsafe write(descriptor, $0.baseAddress! + written, bytes.count - written) }
             if n <= 0 { break }
             written += n
         }
         // On the disk before it takes the old one's place.
         let kept = fsync(descriptor) == 0
         close(descriptor)
-        let done = kept && written == bytes.count && temporary.withCString { from in
-            path.withCString { rename(from, $0) == 0 }
+        let done = unsafe kept && written == bytes.count && temporary.withCString { from in
+            unsafe path.withCString { unsafe rename(from, $0) == 0 }
         }
-        if !done { _ = temporary.withCString { unlink($0) } }
+        if !done { _ = unsafe temporary.withCString { unsafe unlink($0) } }
         return done
     }
 
@@ -248,6 +248,6 @@ package struct Metadata: Sendable {
     /// The folder's number on its volume, which stays when it is renamed.
     private static func number(of folder: FilePath) -> UInt64? {
         var s = stat()
-        return folder.withCString { stat($0, &s) } == 0 ? UInt64(truncatingIfNeeded: s.st_ino) : nil
+        return unsafe folder.withCString { unsafe stat($0, &s) } == 0 ? UInt64(truncatingIfNeeded: s.st_ino) : nil
     }
 }
