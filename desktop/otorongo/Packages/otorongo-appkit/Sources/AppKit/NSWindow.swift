@@ -68,7 +68,7 @@ open class NSWindow: NSResponder {
     public static let didDeminiaturizeNotification = Notification.Name("NSWindowDidDeminiaturizeNotification")
 
     public private(set) var frame: NSRect
-    open var styleMask: StyleMask { didSet { _frameChanged() } }
+    open var styleMask: StyleMask { didSet { _updateMenuStrip(); _frameChanged() } }
     open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
 
     /// The file the window shows: its icon stands before the title. The file
@@ -267,6 +267,7 @@ open class NSWindow: NSResponder {
         backend = NSApplication.shared._backend.makeBackend(for: self)
         if let address = NSApplication.shared._menuAddress { backend?.setMenuAddress(address) }
         contentView = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+        _updateMenuStrip()
     }
 
     /// The frame around a content rectangle for a style.
@@ -286,16 +287,80 @@ open class NSWindow: NSResponder {
 
     /// Unlike the class method, this counts a toolbar that shows: it is in
     /// the frame and not in the content.
+    /// The menu strip, where there is one, is counted as the toolbar is.
     open func frameRect(forContentRect contentRect: NSRect) -> NSRect {
         var r = Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
-        r.size.height += _toolbarHeight
+        r.size.height += _toolbarHeight + _menuStripHeight
         return r
     }
 
     open func contentRect(forFrameRect frameRect: NSRect) -> NSRect {
         var r = Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
-        r.size.height = max(0, r.size.height - _toolbarHeight)
+        r.size.height = max(0, r.size.height - _toolbarHeight - _menuStripHeight)
         return r
+    }
+
+    // MARK: The menu strip (MenuStrip.swift)
+
+    /// The application's menus across the top, where no bar shows them.
+    private(set) var _menuStrip: _MenuStripView?
+    var _menuStripHeight: CGFloat { _menuStrip?.frame.height ?? 0 }
+
+    /// Whether this window shows the menus: no bar does, it is a titled
+    /// window that can be main (not a panel, nor the shell's layer
+    /// surface), and the application has menus.
+    private var wantsMenuStrip: Bool {
+        guard styleMask.contains(.titled), !(self is NSPanel), canBecomeMain, _layerPlacement == nil,
+              !(_ownProvider ?? NSApplication.shared._backend)._showsMenuBar else { return false }
+        return !_MenuStripView.menus(of: NSApplication.shared.mainMenu).isEmpty
+    }
+
+    /// The main menu, or what decides whether there is a strip, changed:
+    /// the strip comes, goes, or reads its titles again. As for the
+    /// toolbar, the content keeps its size and the frame grows or shrinks
+    /// below its top edge; a zoomed window's frame stands.
+    func _updateMenuStrip() {
+        let wanted = wantsMenuStrip
+        guard wanted || _menuStrip != nil else { return }
+        let content = contentLayoutRect.size, before = _menuStripHeight
+        if wanted, _menuStrip == nil {
+            let strip = _MenuStripView(width: frame.width)
+            strip.nextResponder = self
+            strip._setWindow(self)
+            _menuStrip = strip
+        } else if !wanted, let strip = _menuStrip {
+            strip.close()
+            strip._setWindow(nil)
+            strip.nextResponder = nil
+            _menuStrip = nil
+            if mouseDownView === strip { mouseDownView = nil }
+        }
+        _menuStrip?.reload()
+        let height = _menuStripHeight
+        guard height != before else { return }
+        var f = frame
+        if !isZoomed {
+            f.size.height += height - before
+            f.origin.y -= height - before
+        }
+        _placeBands(in: f.size)
+        let resized = f.size != frame.size
+        frame = f
+        if resized { backend?.setPlacementHint(f.origin) }
+        if contentLayoutRect.size != content {
+            _contentView?.frame = contentLayoutRect
+            post(Self.didResizeNotification) { $0.windowDidResize($1) }
+        }
+        _frameChanged()
+    }
+
+    /// The strip under the title bar, and the toolbar under it.
+    private func _placeBands(in size: NSSize) {
+        if let strip = _menuStrip {
+            strip.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - strip.frame.height),
+                                 width: size.width, height: strip.frame.height)
+        }
+        _placeToolbar(in: size)
     }
 
     // MARK: The toolbar
@@ -382,7 +447,7 @@ open class NSWindow: NSResponder {
             f.origin.y -= height - before
         }
         // The view is placed above the content, whose height is the rest.
-        _placeToolbar(in: f.size)
+        _placeBands(in: f.size)
         let resized = f.size != frame.size
         frame = f
         if resized { backend?.setPlacementHint(f.origin) }
@@ -397,7 +462,7 @@ open class NSWindow: NSResponder {
     private func _placeToolbar(in size: NSSize) {
         guard let view = _toolbarView else { return }
         let height = view.frame.height
-        view.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - height),
+        view.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - _menuStripHeight - height),
                             width: size.width, height: height)
     }
 
@@ -451,7 +516,7 @@ open class NSWindow: NSResponder {
         frame = frameRect
         backend?.setPlacementHint(frameRect.origin)
         if oldSize != frameRect.size {
-            _placeToolbar(in: frameRect.size)
+            _placeBands(in: frameRect.size)
             _contentView?.frame = contentLayoutRect
             post(Self.didResizeNotification) { $0.windowDidResize($1) }
         }
@@ -517,6 +582,7 @@ open class NSWindow: NSResponder {
     @IBAction open func orderOut(_ sender: Any?) {
         guard _isOrderedIn else { return }
         _isOrderedIn = false
+        _menuStrip?.close()
         backend?.orderOut()
         if isKeyWindow { resignKey() }
         if isMainWindow { resignMain() }
@@ -542,6 +608,9 @@ open class NSWindow: NSResponder {
 
     open func becomeKey() {
         isKeyWindow = true
+        // A menu open from another window's strip goes as this one comes
+        // forward.
+        for w in NSApplication.shared.windows where w !== self { w._menuStrip?.close() }
         if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
         _frameChanged()
         post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
@@ -711,7 +780,7 @@ open class NSWindow: NSResponder {
     /// The deepest view at `point`, in base coordinates, the toolbar's
     /// among them.
     func _view(at point: NSPoint) -> NSView? {
-        _toolbarView?.hitTest(point) ?? _contentView?.hitTest(point)
+        _menuStrip?.hitTest(point) ?? _toolbarView?.hitTest(point) ?? _contentView?.hitTest(point)
     }
 
     // MARK: First responder and the key-view loop
@@ -850,6 +919,10 @@ open class NSWindow: NSResponder {
                 mouseDownView?.mouseUp(with: event)
                 mouseDownView = nil
             }
+        case .mouseMoved where _menuStrip?.tracker != nil:
+            // Click, then point: the strip follows the pointer to another
+            // title, or into its menu.
+            _menuStrip?.pointerMoved(event.locationInWindow)
         case .mouseMoved, .mouseEntered:
             // Entering carries a position too: a pointer that arrives straight
             // over the lights shows their symbols without moving first.
@@ -874,6 +947,8 @@ open class NSWindow: NSResponder {
 
     private func mouseDownInWindow(_ event: NSEvent) {
         let p = event.locationInWindow
+        // A press away from an open menu of the strip only closes it.
+        if _menuStrip?.pressAway(at: p) == true { return }
         let wasKey = isKeyWindow
         if !wasKey, canBecomeKey { makeKeyAndOrderFront(nil) }
         switch region(at: p) {
@@ -900,6 +975,7 @@ open class NSWindow: NSResponder {
     }
 
     private func contentHit(_ event: NSEvent) -> NSView? {
+        if let hit = _menuStrip?.hitTest(event.locationInWindow) { return hit }
         if let hit = _toolbarView?.hitTest(event.locationInWindow) { return hit }
         guard let c = _contentView else { return nil }
         return c.hitTest(event.locationInWindow)
@@ -1011,7 +1087,7 @@ open class NSWindow: NSResponder {
             }
             if styleMask.contains(.titled) {
                 c.saveGState()
-                c.translateBy(x: 0, y: content.height + _toolbarHeight)
+                c.translateBy(x: 0, y: content.height + _toolbarHeight + _menuStripHeight)
                 let key = _frameKey
                 try? FrameArt.drawTitleBar(key, width: size.width, in: c)
                 if let icon = _titleIcon, !_titleIconHidden, let r = FrameArt.titleIconRect(key, width: size.width) {
@@ -1025,6 +1101,7 @@ open class NSWindow: NSResponder {
                 }
                 c.restoreGState()
             }
+            _menuStrip?._draw(in: c)
             _toolbarView?._draw(in: c)
             _contentView?._draw(in: c)
             if styleMask.contains(.titled), styleMask.contains(.resizable) {
