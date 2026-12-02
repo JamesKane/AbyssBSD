@@ -10,6 +10,7 @@ import CoreFoundation
 // the next turn of the loop, as Cocoa does.
 
 @_spi(Otorongo) internal import OtoIPC
+@_spi(Otorongo) internal import OtoUndo
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -711,6 +712,8 @@ open class NSApplication: NSResponder {
     }
 
     open func sendEvent(_ event: NSEvent) {
+        // Cocoa's run loop ends an undo event group after each event.
+        defer { (event.window ?? keyWindow)?._undoManagerIfMade?.closeEventGroup() }
         // A drag we follow ourselves has the pointer and the keyboard.
         if let drag = _Drag.current, drag.follow(event) { return }
         // Under a modal loop only its window hears the pointer and keys

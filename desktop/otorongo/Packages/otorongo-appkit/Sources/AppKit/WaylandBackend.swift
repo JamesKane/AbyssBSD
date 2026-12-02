@@ -52,6 +52,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
             MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
         }
         attachPasteboard(d)
+        attachTextInput(d)
         dragging?.attach()
         serve()
     }
@@ -67,11 +68,23 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         self.appID = appID ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
         fallbackScreen = NSScreen(frame: frame, visibleFrame: frame, backingScaleFactor: 1)
+        attachTextInput(display)
         // Dragging is by the connection the surface is on. One drag at a time
         // in the application, whichever it began on: one carried between its
         // own two is read from its pasteboard.
         dragging?.attach()
         serve()
+    }
+
+    /// The input method's answers go to the key window's text field.
+    private func attachTextInput(_ d: Display) {
+        d.textInput?.onBatch = { b in
+            MainActor.assumeIsolated {
+                NSApplication.shared._textInputBatch(_TextInputBatch(
+                    commit: b.commit, deleteBefore: Int(b.deleteBefore), deleteAfter: Int(b.deleteAfter), preedit: b.preedit,
+                    cursorBegin: Int(b.cursorBegin), cursorEnd: Int(b.cursorEnd), isCurrent: b.isCurrent))
+            }
+        }
     }
 
     /// The general pasteboard goes through `pbs` where the session has one,
@@ -269,6 +282,21 @@ public final class WaylandWindowBackend: WindowBackend {
     private var lastKeyCode: UInt16 = 0
     private var lastClick: (time: UInt32, count: Int, at: CGPoint) = (0, 0, .zero)
     private lazy var relay = Relay(self)
+
+    public func setTextInput(_ request: _TextInputRequest?) {
+        guard let t = provider.display.textInput else { return }
+        guard let r = request else { if t.isEnabled { t.disable() }; return }
+        let h = nsWindow?.frame.height ?? 0
+        // The window's base coordinates run up; the surface's down.
+        let rect = CGRect(x: r.cursorRect.minX, y: h - r.cursorRect.maxY, width: r.cursorRect.width, height: r.cursorRect.height)
+        let content: TextInputContent = switch r.purpose {
+        case .normal: .normal
+        case .multiline: .multiline
+        case .password: .password
+        }
+        let state = TextInputState(surrounding: r.surrounding, cursor: Int32(r.cursor), anchor: Int32(r.anchor), cursorRect: rect, content: content)
+        if t.isEnabled { t.update(state) } else { t.enable(state) }
+    }
 
     init(provider: WaylandBackendProvider, window: NSWindow) {
         self.provider = provider

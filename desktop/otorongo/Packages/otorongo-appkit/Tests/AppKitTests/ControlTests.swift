@@ -370,11 +370,11 @@ final class Target: NSObject {
         _ = w.makeFirstResponder(f)
         NSApp.sendEvent(key("\u{f703}", in: w))           // → collapses to the end
         NSApp.sendEvent(key("\u{f702}", .shift, in: w))   // ⇧← selects "c"
-        #expect(f.editor?.model.selectedText == "c")
+        #expect(f.editor.map { ($0.string as NSString).substring(with: $0.selectedRange) } == "c")
         type("Z", in: w)
         #expect(f.stringValue == "abZ")
         NSApp.sendEvent(key("a", .command, in: w))
-        #expect(f.editor?.model.selectedText == "abZ")
+        #expect(f.editor.map { ($0.string as NSString).substring(with: $0.selectedRange) } == "abZ")
     }
 
     @Test func copyAndPasteWorkWithinTheApp() {
@@ -399,7 +399,7 @@ final class Target: NSObject {
         // responder and the caret goes before the first character.
         click(NSPoint(x: 24, y: 110), in: w)
         #expect(w.firstResponder === f)
-        #expect(f.editor?.model.selection.isEmpty == true && f.editor?.model.caret.column == 0)
+        #expect(f.editor?.selectedRange == NSRange(location: 0, length: 0))
     }
 
     /// The caret blinks on a repeating timer at Jaguar's rate; each tick

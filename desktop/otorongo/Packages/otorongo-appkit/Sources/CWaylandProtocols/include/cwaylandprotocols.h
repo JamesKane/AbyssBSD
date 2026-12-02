@@ -20,6 +20,7 @@
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "cursor-shape-v1-client-protocol.h"
@@ -40,6 +41,7 @@ static const struct wl_interface *const wc_data_device_manager_iface = &wl_data_
 static const struct wl_interface *const wc_xdg_wm_base_iface = &xdg_wm_base_interface;
 static const struct wl_interface *const wc_layer_shell_iface = &zwlr_layer_shell_v1_interface;
 static const struct wl_interface *const wc_xdg_activation_iface = &xdg_activation_v1_interface;
+static const struct wl_interface *const wc_text_input_manager_iface = &zwp_text_input_manager_v3_interface;
 static const struct wl_interface *const wc_decoration_manager_iface = &zxdg_decoration_manager_v1_interface;
 static const struct wl_interface *const wc_fractional_scale_manager_iface = &wp_fractional_scale_manager_v1_interface;
 static const struct wl_interface *const wc_viewporter_iface = &wp_viewporter_interface;

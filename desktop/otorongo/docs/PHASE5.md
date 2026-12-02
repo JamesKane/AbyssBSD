@@ -1,0 +1,353 @@
+# Phase 5: real apps
+
+- Status: **Scope settled by the owner, 2026-12-02: every recommendation in §3 is accepted (P5.0a–i).** Later rulings are recorded in §3.
+- Date: 2026-12-02
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 5
+- Depends on: [PHASE4](PHASE4.md) (shell, pasteboard, scrolling, tables,
+  outline, toolbar, dragging, `NSWorkspace`, `dbus-bridge`),
+  [PHASE3](PHASE3.md) (AppKit core, field editor), [FRAMEWORKS](design/FRAMEWORKS.md)
+
+**Evidence marks** as in PHASE4: **[V]** checked for this draft by reading or
+searching the tree, **[R]** reported or recorded in another doc and not
+re-checked, **[I]** inferred. Nothing here was established by running it.
+
+## 1. Goal
+
+The roadmap's exit: **TextEdit edits, saves and undoes RTF and plain text;
+Terminal runs a shell; a Services round trip of the "Make New Sticky Note"
+class works.** Preview and Activity Monitor are named apps in the row but not
+in the exit sentence; §3 P5.0c and P5.0d ask how far they go.
+
+The phase also pays what Phase 4 pushed here: column view and `NSBrowser`
+(D13), the text system, panels and sheets, the portal FileChooser and
+Screenshot that S7 left out, and Services.
+
+Every new screen passes its reference check, or takes the
+[REFERENCE-SCREENS §5](REFERENCE-SCREENS.md) route with its own record.
+The Jaguar line is visual only: features are unlimited, styles stop at Aqua.
+
+## 2. Scope and size
+
+What the tree has and lacks, found by searching the class names in
+`Packages/*/Sources` **[V]**:
+
+- **Present:** `NSScrollView`, `NSClipView`, `NSScroller`, `NSTableView`,
+  `NSOutlineView`, `NSToolbar`, `NSSearchField`, `NSImage`, `NSImageView`,
+  `NSBezierPath`, `NSAlert` (modal only), `NSPanel`, dragging, `NSPasteboard`,
+  `NSWorkspace`, the field editor on `OtoTextModel`.
+- **Absent:** `NSTextView`, `NSTextStorage`, `NSLayoutManager`,
+  `NSTextContainer`, `NSParagraphStyle`, `NSFontManager`, `NSDocument` (and
+  its controllers), `NSSavePanel`, `NSOpenPanel`, `NSColorPanel`, `NSFontPanel`,
+  `NSBrowser`, `NSDrawer`, `NSTabView`, `NSSplitView`, `NSProgressIndicator`,
+  `NSStepper`, `NSColorWell`, `NSMatrix`, sheets (`NSAlert.swift` says so),
+  Services. `NSAttributedString`, `NSUndoManager`, `NSBundle` and
+  `NSUserDefaults` are Foundation's names; whether the FreeBSD toolchain's
+  Foundation has each in a usable form is not checked **[I]**.
+- **Engine:** `OtoText` shapes and rasterises; `OtoTextModel` (504 lines) has
+  caret, selection, undo, find and grapheme-aware wrap on plain storage.
+  Bidi and UAX #14 line breaking are not built; right-to-left text is
+  reported once and laid out left to right (FRAMEWORKS) **[R]**.
+- **Protocols:** there is no `otorongo-window-v1` in `Protocols/` **[V]**.
+  `text-input-unstable-v3.xml` is vendored and WindowServer serves it, but
+  `WaylandClient` has no client for it **[V]**. `oto_spawn.c` already calls
+  `posix_openpt` **[V]** (what for is not read).
+
+Six stages, in dependency order. Each ends in something a person can run.
+
+| Stage | Contents | Ends when | Size [I] |
+|---|---|---|---|
+| **T1. Text system** | Attributed storage, layout manager and container over `OtoText`; `NSTextView` with the field editor moved onto it; paragraph styles; bidi and UAX #14; text-input v3 client; `NSFontManager` | A text view edits styled text, scrolls, finds, and the Phase 3 fields still pass | XL |
+| **T2. Containers and controls** | `NSTabView`, `NSSplitView`, `NSProgressIndicator`, `NSStepper`, `NSColorWell`, `NSMatrix` if needed; `NSBrowser`; Finder column view | Finder's column button works (D13); the Preferences scenes' parts exist | L |
+| **T3. Documents, panels, sheets** | `NSUndoManager` check, `NSDocument` family; `otorongo-window-v1`; sheets, drawers; `NSOpenPanel`/`NSSavePanel`; `NSColorPanel`, `NSFontPanel`; portal FileChooser | An app opens and saves through a sheet; a foreign GTK app uses our file chooser | XL |
+| **T4. TextEdit** | RTF reader and writer (bytes), plain text, ruler-lite, Font and Format menus, Find | **TextEdit edits, saves and undoes RTF and plain text** | L |
+| **T5. Terminal** | pty, a terminal emulator engine, a grid view, scrollback, the Terminal app | **Terminal runs a shell** | L |
+| **T6. Services** | Provider API, the Services menu, a registry, a round trip | **A Services round trip works** | M |
+| **T7. Preview, Activity Monitor** | Image view and (P5.0c) PDF; process listing, three views | As far as P5.0c and P5.0d say | M–L each |
+
+T1 blocks T3 (panels have text fields) and T4. T2 runs beside T1, and
+T5, T6 and the process-listing half of T7 touch no text-system code and can
+run beside everything. T3's sheet protocol should be settled early: the
+sheet and Open/Save screens need it, and the Finder's file operations may
+want to adopt it.
+
+**Out (Phase 6 or later):** System Preferences and panes, the greeter and
+lock screen, Exposé, genie, Graphite, IME and CJK composition (post-1.0,
+FRAMEWORKS), printing, a GPU backend, AppleScript, spell checking, and
+Spotlight. Hardware and the Mac halves of Phases 2 and 3 stay the owner's
+([HANDOFF §2](HANDOFF.md)).
+
+## 3. Decisions wanted
+
+**Accepted 2026-12-02 (owner): all recommendations below, as written.** In
+short: P5.0a Foundation's `NSAttributedString` after a spike (own type only if
+it fails); P5.0b our own small `otorongo-window-v1` for sheets and drawers;
+P5.0c Preview is images only, PDF deferred; P5.0d Activity Monitor reads real
+data in all three views, and may slip to the phase's end; P5.0e the Services
+exit uses a TextEdit provider; P5.0f xterm subset, `TERM=xterm-256color`;
+P5.0g in-tree UAX #14, bidi from a licence-checked library or moved to Phase 6
+(no silent stub); P5.0h the field editor moves onto `NSTextView` in one change
+at the end of T1; P5.0i Force Quit rides with Activity Monitor, the `@safe`
+audit runs as background work, the other Phase 4 leftovers wait for Phase 6.
+As Phase 4's were, these may be reworked later if need be.
+
+**P5.0a spike result (2026-12-02): it fails for the stock type as it is, and
+the fallback is not clean.** A Swift-defined attribute value that isn't the
+same instance crashes Foundation's run array on both hosts; a subclass's
+derived mutators skip its overrides; `UndoManager` doesn't exist. An own
+`NSAttributedString` can't take Foundation's name (the name is ambiguous in a
+file that imports both: first reported as working, then corrected). Found
+instead: a value class whose base is `NSDate` works. **Decided (owner, 2026-12-02):** keep the
+stock type, give AppKit's value classes a private CF-registered base, have
+`NSTextStorage` override every mutator; known limit, an app's own value class
+as an attribute value still crashes. **Also decided:** an own `UndoManager` in
+`otorongo-text`, its own target. [Spike report](spikes/P5-0a-attributed-text.md).
+Reporting the crash upstream is still open.
+
+**P5.0a: where attributed text comes from.** Foundation's `NSAttributedString`
+(stock, as for the rest of Foundation: spike A, decided 2026-11-27) with
+AppKit's attribute keys added as an extension, or our own type.
+*Recommendation:* Foundation's, after a spike that builds and round-trips
+attributes on both hosts. Our own only if the spike fails. **The spike failed;
+the own type proved unworkable, and the stock one has a workaround: see the
+result below.**
+
+**P5.0b: the sheet and drawer protocol.** PHASE3 reserved
+`otorongo-window-v1` for sheets and drawers. Options: (a) our own protocol
+that parents a sheet to its window and tells WindowServer to keep it attached
+and modal to that window only; (b) xdg-dialog plus a parented `xdg_toplevel`,
+with the slide animation drawn by the client. (b) follows ADR-0004 (standard
+protocols first) but cannot place a sheet on the title bar's edge or keep it
+there when the parent moves, which every compositor leaves to the client or
+ignores. *Recommendation:* (a), written from our own facts as ever, small:
+parent, edge, size. Sheets have no gallery reference, so the look comes from
+the second-source route.
+
+**P5.0c: Preview's scope.** Images only (PNG, JPEG, GIF, TIFF) is a decode
+library question; PDF is a licence question: poppler is GPL and mupdf is AGPL,
+which the repo's rule forbids consulting or linking; pdfium is BSD-3 but large.
+*Recommendation:* the phase ends with Preview as an **image** viewer with the
+zoom and rotate it needs, decoders chosen by a licence note first (libpng,
+libjpeg-turbo and giflib are permissive). PDF becomes its own decision after
+1.0, or Phase 7's. This also means no PDF context in `CoreGraphics`.
+
+**P5.0d: Activity Monitor's scope.** Reference `tasks-1`–`3` are Process
+Listing's three views **[R]**. *Recommendation:* all three views read real
+data (FreeBSD `sysctl kern.proc` / `kinfo_proc`; Linux `/proc`, for the dev
+box), with Quit and Force Quit through `NSRunningApplication` and the signal
+path the Dock's Force Quit already needs (D4). Not in the exit sentence, so
+it may slip to the end of the phase without failing it.
+
+**P5.0e: what the Services round trip uses.** The roadmap names "Make New
+Sticky Note", whose provider is Stickies, an app we don't have. Options:
+(a) a small **Stickies** (a floating note window) as the first provider;
+(b) TextEdit's "New Window Containing Selection" style item as the provider.
+*Recommendation:* (b) for the exit, since TextEdit is built anyway, then
+(a) only if time is left. Either needs a service registry: where
+`NSServices` entries in `Info.plist` are read (`lsd` already indexes
+bundles **[R]**) and how a provider is started on demand (`bootstrapd`'s
+on-demand start, S4.4 **[V from PHASE4]**).
+
+**P5.0f: Terminal's emulation level.** *Recommendation:* the xterm subset
+that a modern shell, `vi`, `top` and `less` need (VT100/ANSI, 256 colours,
+alternate screen, bracketed paste, the mouse modes off), published as
+`TERM=xterm-256color` and checked against `vttest`-style fixtures written as
+bytes. Jaguar's Terminal was `xterm-color`; the look is Jaguar's (the
+`commandprompt` reference) and the behaviour is what people use today.
+The emulator is parsed from **bytes**, never `String` (CLAUDE.md), and runs
+in its own library target so its tests need no window.
+
+**P5.0g: bidi and line breaking.** The text engine promised both in Phase 5.
+Options: an in-tree UAX #9 and #14, or a permissively licensed library after
+a licence check. *Recommendation:* in-tree UAX #14 (the tables are small and
+Unicode's own data files are free to use), and bidi from a library only if
+one passes the licence check; otherwise right-to-left stays reported-once and
+moves to Phase 6, **not** a silent stub.
+
+**P5.0h: the field editor.** Jaguar's is a shared `NSTextView`. Moving ours
+onto the new view in T1 makes every Phase 3 and Phase 4 field depend on it.
+*Recommendation:* do it, behind the existing field tests and reference
+checks, in one step at the end of T1, with the old path deleted in the same
+change.
+
+**P5.0i: leftovers from Phase 4.** Do any ride along? The candidates are the
+Dock's launch bounce, tile dragging and `applicationDockMenu`; the Force Quit
+window; file watching in place of the two-second poll; spatial Finder windows
+(D14, still no reference); the 58 types awaiting `@safe`/`@unsafe` ([HANDOFF §3](HANDOFF.md)).
+*Recommendation:* Force Quit with Activity Monitor (they share the signal
+path), the `@safe` audit as a background task for an idle agent, and the
+rest wait for Phase 6.
+
+## 4. Inherited debt
+
+| Item | Stage | Detail |
+|---|---|---|
+| **Column view** | T2 | The Finder's button is disabled (D13); `filemanager-5`–`7` are its references **[R]** |
+| **Field editor is private** | T1 | P5.0h |
+| **Portal FileChooser, Screenshot** | T3 | Left out of S7 ([PHASE4 §13](PHASE4.md)): they need a panel and a capture UI. An absent interface makes the application use its own dialogs, so adding it changes behaviour for GTK apps: test it with `gtkmenu`'s sibling, not by hand |
+| **`NSAlert` is modal only** | T3 | `beginSheetModal` is recorded as absent (`NSAlert.swift:17`) **[V]** |
+| **Text types over `Character`** | T1 | PHASE4 and CLAUDE.md say wire and file formats are bytes. RTF is a file format: its reader works on `[UInt8]`, and only the decoded run text becomes `String` |
+| **Clipboard types beyond text** | T4 | Only text was exercised against GTK (§13). RTF on the pasteboard needs the type tested both ways |
+| **Mac half of the two-SDK test** | owner | Unchanged ([HANDOFF §2](HANDOFF.md)). The Phase 5 classes' spellings are checked against Apple's public documentation as before |
+| **ABI** | all | Library evolution covers CoreGraphics only; AppKit's interface is unverified. A text-system API is the likeliest to be wrong in a way that is hard to change |
+
+## 5. References per screen
+
+From [REFERENCE-SCREENS](REFERENCE-SCREENS.md) §4 **[R]**:
+
+| Screen | Reference | Notes |
+|---|---|---|
+| TextEdit | `texteditor` 503×496 | window, ruler and toolbar-less layout |
+| Terminal | `commandprompt` 531×388 | |
+| Activity Monitor | `tasks-1`, `-2`, `-3` | three views, not two |
+| Open panel | `openfile` 478×396 | the Save panel and the sheet form have none |
+| Font panel | `font-1`, `-2` | |
+| Column view | `filemanager-5`–`7` | |
+| Drawer | `mail-1` (one drawer) | |
+| Preview | none; `mediaplayer` for layout only | brushed metal in the reference: excluded |
+| Sheets, colour panel, indeterminate progress bar | none | §5 route: a second Jaguar source (Aqua HIG 2002), then a 10.2.8 capture |
+| Services menu, Terminal's inspector, TextEdit's Font menu | none | composed, recorded in `refcheck/*-composed.md` as the Finder's were |
+
+Screens without a reference stay "composed, unverified" in their records
+until a source turns up; they are listed for the owner as in HANDOFF §2.
+
+## 6. Where the code comes from
+
+- Text: ADE's Swift commit `e329b0c2^` has text work; the text model is
+  already imported (SALVAGE). What remains of ADE's is read only through
+  SALVAGE's rules. **Never** GNUstep's `NSTextView` or Darling's
+  (ADR-0002); `NSTextView`'s behaviour comes from Apple's public
+  documentation and observation of a Mac.
+- Terminal: our own emulator; no code from xterm, st, libvterm or any GPL
+  terminal. A permissive library (libtsm is MIT) is a choice for P5.0f's
+  note, not assumed.
+- RTF: the published specification only.
+- ADE's Rust tree may hold a terminal or file panel worth reading; if so it
+  goes through SALVAGE like the rest.
+
+## 7. Rules for the work
+
+Phase 4's rules stand: BSD-2 with SPDX headers; every test under a second
+with no stress or race tests; green on Linux and FreeBSD; parse formats as
+bytes; ask before pushing; benches in the jail only; one agent at a time uses
+the jail. Added for this phase:
+
+- Text layout and the terminal grid have **fixtures as bytes**, kept next to
+  the model tests, in the style of `TextModelFixtureTests`.
+- A document-based app is tested without a window first (the model and
+  `NSDocument` subclasses), then with one.
+- Check each new class's spelling against Apple's public documentation before
+  it is public; the text system's has the most overloads to get wrong.
+- No `/tmp`; use `~/.cache/otorongo-tmp`. A terminal test that starts a shell
+  starts it with `Spawn`'s rules (nothing new called after the fork).
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| The text system is the largest single API in AppKit and everything in T3–T4 waits on it | T1 first and alone at the start; cut `NSTextView` to what TextEdit needs and list the rest, as Phase 4 did for its classes |
+| Moving the field editor breaks fields everywhere (P5.0h) | One change, behind the existing reference checks and goldens |
+| Foundation's attributed string or undo manager is incomplete on FreeBSD | The P5.0a spike comes before T1's design |
+| Sheet protocol design blocks T3 | Settle P5.0b in the first week; the sheet's look has no reference, so don't wait for one |
+| The pty and a shell in a test is slow or flaky (the jail's fork rules, the toolchain's spins) | The emulator is tested on bytes with no process; one live test only, and its time measured in the jail |
+| PDF drags Preview into a licence problem | P5.0c: images only |
+| Phase size: this is as large as Phase 4 | Stage exits are separate, T7 can slip, and T5 and T6 run in parallel with T1–T4 |
+
+## 9. Exit checklist (to be ticked)
+
+- [ ] **TextEdit** opens, edits, saves and reopens plain text and RTF, with
+  undo and redo across a save; its window passes the `texteditor` check
+- [ ] **Terminal** runs the user's shell, `vi` and `top` draw correctly, and
+  copy and paste work; its window passes `commandprompt`
+- [ ] **A Services round trip** works from one application to another
+- [ ] Open and Save panels used by TextEdit, and by a GTK app through the
+  portal; sheets for Save changes? and Save
+- [ ] Column view in the Finder
+- [ ] Preview and Activity Monitor as P5.0c and P5.0d decide
+- [ ] Every package's tests on Linux and FreeBSD, each under a second; the
+  session smoke; the jail bench; library evolution; every reference scene
+- [ ] The Phase 4 owner items that ride along (P5.0i), or recorded as moved
+
+## 10. Progress
+
+**T1.1 `UndoManager` (2026-12-02).** `OtoUndo`, its own target and library of
+`otorongo-text` (`Sources/OtoUndo/UndoManager.swift`). Groups, nesting, redo,
+action names and menu titles, levels, disable and enable, removal by target,
+the eight notifications; `closeEventGroup()` (SPI) is the application's hook
+for `groupsByEvent`, with no run loop. 18 tests, 13 ms on Linux and 31 ms in
+the jail; `tools/dev check` ok. Deviations are listed in the file's header
+(nested groups merge into their parent; no `prepare(withInvocationTarget:)` or
+selector registration; misuse stops with a precondition). **Not yet:** AppKit
+re-exporting `OtoUndo` (so `import AppKit` gives `UndoManager`),
+`NSResponder.undoManager`, `NSWindow.undoManager`, and Edit-menu validation;
+those come with the text view. The full `otorongo-text` suite was not re-run.
+
+**T1.2 to T1.9, the rest of the text system (2026-12-02).** T1's exit holds on
+Linux (a text view edits styled text, scrolls, finds, and the Phase 3 fields
+pass on it). Run 2026-12-02: Linux `otorongo-text` 50, `otorongo-appkit` 517 (with
+WaylandClient's 41, one of them live against the headless WindowServer),
+`otorongo-shell` 203, `otorongo-integration` 53; the jail ran `otorongo-text` and
+`otorongo-appkit` green (471 AppKit tests and WaylandClient's 41), none a second
+long; `tools/dev check` ok; the field scenes `appkit-textfield@font-1` and
+`appkit-textfield-focused@keyboard-1` and `appkit-toolbar@menu-1` still pass. The
+benches were not run (the frame path did not change).
+
+- **Storage, container, layout manager** (`NSTextStorage`, `NSTextContainer`,
+  `NSLayoutManager`, `TextLayoutEngine`): eager, incremental layout per
+  paragraph, equal to a fresh layout after any edit (a test replays seven
+  edits and compares every insertion point). UAX #14 breaks
+  (`OtoTextModel.LineBreaker`), indents, tab stops, alignment, line height by
+  the tallest font, hit testing, selection rectangles, up/down by column.
+  `NSTextStorage` reads dictionaries per key (`attributes(at:)`,
+  `enumerateAttributes`, `attributedSubstring`) because Foundation's own turn
+  an `NSDate`-based value into a `Date`, and stores `init(string:attributes:)`
+  through `setAttributes` for the same reason (the spike's "what the limit is").
+  `OtoAttributeValue.copy(with:)` returns self.
+- **`NSText`, `NSTextView`**: typing, the arrows by character, word, line and
+  document (Shift extends), Home/End/Page keys, Control-A/E/B/F/P/N/D/H/K,
+  delete by character, word and line, selection by click, double click
+  (word), triple click (paragraph), Shift-click and drag with autoscroll;
+  copy, cut, paste (plain text); `allowsUndo` with typing coalesced into one
+  undo until the caret moves, names for Typing, Cut, Paste, Delete, Set Font and
+  Replace All, composed text kept out of the history; find on the find
+  pasteboard (`performFindPanelAction:` with Cocoa's tags, `findNext`,
+  `replaceAll` as one undo); `changeFont:` through `NSFontManager`; marked
+  text; scrolling in an `NSScrollView` with `scrollRangeToVisible`; the
+  container follows the view's width and the view grows with the text; the
+  delegate (`NSTextViewDelegate`) can refuse a change, take a command over
+  or move the selection. `UndoManager` is re-exported by `import AppKit`;
+  `NSResponder.undoManager`, `NSWindow.undoManager` (with
+  `windowWillReturnUndoManager`), Edit-menu validation of Undo and Redo with
+  titles, and `closeEventGroup()` after each event in `sendEvent`.
+- **`NSFontManager`**: traits, size, family, weight, `availableFontFamilies`,
+  `addFontTrait:` and `modifyFont:` sending `changeFont:` up the chain. The
+  theme has two families (Lucida Grande, Monaco) in regular and bold; italic
+  is a 0.2126 skew the text system applies.
+- **P5.0h, the field editor** moved in one change: `FieldEditor` and its use of
+  `TextModel` are deleted; a field makes a single-line `NSTextView` when it
+  begins editing (`isFieldEditor`, no padding, no wrap) and forwards keys and
+  mouse to it, so ⌘Z now works in a field. The field still draws the editing
+  state itself, through the editor's layout for positions, so the goldens and
+  the reference checks did not move. **Deviations from Cocoa:** the editor is
+  per session, not shared per window; the field stays the first responder
+  (Cocoa's is the editor), which keeps Phase 3's `firstResponder === field`
+  contract; a secure field lays out one bullet per UTF-16 unit.
+- **Text input v3** (P5.0 text-input): `WaylandClient.TextInput` (enable,
+  surrounding text with the 4000-byte limit and UTF-8 offsets, cursor
+  rectangle in surface coordinates, content type, `done` batching with the
+  serial check, destroyed before the connection), bound with the seat in
+  `Display`; the AppKit seam (`_TextInputRequest`, `_TextInputBatch`,
+  `WindowBackend.setTextInput`) is told on every focus, key-window, selection
+  and text change and applies a batch in the protocol's order. Tested
+  offscreen (commit, preedit, delete around, stale batches, secure and
+  read-only fields) and live against the headless WindowServer (enable,
+  update, disable, no protocol error). **Not run:** an input method driving
+  it end to end.
+- **Bidi (P5.0g):** no licence-checked library was adopted, so right-to-left
+  text is laid out left to right and **said once** on stderr by the first
+  layout that meets it; it moves to Phase 6. UAX #14 is built.
+- **Left out, recorded:** a find panel (Phase 5's panels; the find actions
+  work without one), RTF on the pasteboard (TextEdit), drag of selected text,
+  justified text, right, centre and decimal tab stops (act as left), text
+  attachments, spell checking, one text container per layout manager, and
+  glyph indices equal to UTF-16 indices (so `NSGlyph` APIs see characters).
+

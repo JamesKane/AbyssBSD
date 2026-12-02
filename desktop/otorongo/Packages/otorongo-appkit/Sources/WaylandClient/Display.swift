@@ -117,7 +117,7 @@ public final class Display {
     /// The versions bound, capped to what this client handles (§2.117).
     public static let versionCaps: [String: UInt32] = [
         "wl_compositor": 6, "wl_shm": 1, "wl_seat": 5, "wl_output": 4,
-        "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1,
+        "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1, "zwp_text_input_manager_v3": 1,
         "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
         "otorongo_application_v1": 2, "otorongo_shell_v1": 3, "otorongo_workspace_v1": 1,
@@ -140,6 +140,9 @@ public final class Display {
     var seat: OpaquePointer?
     var wmBase: OpaquePointer?
     var activation: OpaquePointer?
+    private var textInputManager: OpaquePointer?
+    /// The seat's text input, once the compositor offers the manager and the seat.
+    public private(set) var textInput: TextInput?
     var decorationManager: OpaquePointer?
     var fractionalScaleManager: OpaquePointer?
     var viewporter: OpaquePointer?
@@ -283,6 +286,8 @@ public final class Display {
         // Objects that destroy proxies go before the connection does: a
         // request on a disconnected display is a use after free.
         clipboard = nil
+        textInput = nil
+        if let m = unsafe textInputManager { unsafe zwp_text_input_manager_v3_destroy(m) }
         if let d = unsafe cursorShapeDevice { unsafe wp_cursor_shape_device_v1_destroy(d) }
         unsafe wl_display_disconnect(display)
     }
@@ -527,6 +532,7 @@ public final class Display {
             }
             unsafe wcAttach(s, l, me)
             attachClipboardIfReady()
+            attachTextInputIfReady()
         case "xdg_wm_base":
             guard let b = unsafe wcBind(registry, name, wc_xdg_wm_base_iface, cap()) else { return }
             unsafe wmBase = unsafe b
@@ -541,6 +547,9 @@ public final class Display {
             unsafe layerShell = unsafe wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
         case "xdg_activation_v1":
             unsafe activation = unsafe wcBind(registry, name, wc_xdg_activation_iface, 1)
+        case "zwp_text_input_manager_v3":
+            unsafe textInputManager = unsafe wcBind(registry, name, wc_text_input_manager_iface, 1)
+            attachTextInputIfReady()
         case "zxdg_decoration_manager_v1":
             unsafe decorationManager = unsafe wcBind(registry, name, wc_decoration_manager_iface, 1)
         case "wp_fractional_scale_manager_v1":
@@ -672,6 +681,11 @@ public final class Display {
     private func attachClipboardIfReady() {
         guard clipboard == nil, let m = unsafe dataDeviceManager, let s = unsafe seat else { return }
         clipboard = unsafe Clipboard(display: self, manager: m, seat: s)
+    }
+
+    private func attachTextInputIfReady() {
+        guard textInput == nil, let m = unsafe textInputManager, let s = unsafe seat else { return }
+        textInput = unsafe TextInput(display: self, manager: m, seat: s)
     }
 
     private func attachCursorShapeIfReady() {

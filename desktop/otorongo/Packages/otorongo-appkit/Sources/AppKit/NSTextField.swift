@@ -2,9 +2,10 @@
 //
 // NSTextField, NSTextFieldCell and NSSecureTextField (PHASE3 P3.5).
 //
-// Editing uses a field editor on OtoTextModel (Jaguar's field editor is a
-// shared NSTextView; NSTextView is Phase 5, so the editor here is AppKit's
-// own and internal). The bezel is Appearance's `textfield` part, the
+// Editing uses a field editor: an NSTextView (Phase 5 T1; Jaguar's is a
+// shared one, here each editing session makes its own, and the field stays
+// the first responder and forwards to it: PHASE5 §10). It is AppKit's
+// own. The bezel is Appearance's `textfield` part, the
 // selection `textfield.selection`, and the keyboard focus halo `focusring`,
 // all verified in Phase 1 (keyboard-1, tasks-1, font-1); the caret is drawn
 // where the part draws it (x 4.5 + the text before it, rows 3 to h-3).
@@ -75,7 +76,7 @@ open class NSTextFieldCell: NSActionCell {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let field = controlView as? NSTextField
         let editor = field?.editor
-        let text = editor.map { displayText($0.model.text) } ?? displayText(stringValue)
+        let text = editor.map { displayText($0.string) } ?? displayText(stringValue)
         let f = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let flipped = controlView.isFlipped
         if isBezeled {
@@ -145,27 +146,29 @@ open class NSTextFieldCell: NSActionCell {
     }
 
     /// The text being edited: the selection behind it, the text, the caret.
-    func drawEditing(_ e: FieldEditor, text: String, in r: NSRect, font f: NSFont, flipped: Bool, context c: CGContext) {
+    /// Where things are comes from the editor's layout (one line, no padding).
+    func drawEditing(_ e: NSTextView, text: String, in r: NSRect, font f: NSFont, flipped: Bool, context c: CGContext) {
         let inset = _textInset
-        let line = TextLine(text, font: f)
-        let offsets = line.characterOffsets
-        let x0 = textX(line.width, in: r, inset: inset)
-        let sel = e.model.selection
+        let lm = e.layoutManager!
+        let width = e.textContainer.map { lm.usedRect(for: $0).width } ?? 0
+        func offset(_ i: Int) -> CGFloat { lm.insertionPoint(forCharacterIndex: i).x }
+        let x0 = textX(width, in: r, inset: inset)
+        let sel = e.selectedRange
         // Rows 3 to h-2 of a 22-px field (keyboard-1: 17 px at y+3).
         let top: CGFloat = 3, height = max(0, r.height - 5)
-        if !sel.isEmpty {
-            let a = x0 + offsets[min(sel.start.column, offsets.count - 1)]
-            let b = x0 + offsets[min(sel.end.column, offsets.count - 1)]
+        if sel.length > 0 {
+            let a = x0 + offset(sel.location)
+            let b = x0 + offset(NSMaxRange(sel))
             let y = flipped ? r.minY + top : r.maxY - top - height
             drawPart("textfield.selection", in: NSRect(x: a, y: y, width: b - a, height: height),
                      flipped: flipped, context: c)
         }
         if !text.isEmpty {
             let color = (textColor ?? .controlTextColor).cgColor
-            line.draw(at: CGPoint(x: x0, y: baseline(in: r, font: f, flipped: flipped)), flipped: flipped, color: color, in: c)
+            TextLine(text, font: f).draw(at: CGPoint(x: x0, y: baseline(in: r, font: f, flipped: flipped)), flipped: flipped, color: color, in: c)
         }
-        if sel.isEmpty, e.caretVisible {
-            let x = (x0 + offsets[min(e.model.caret.column, offsets.count - 1)]).rounded(.down) + 0.5
+        if sel.length == 0, e.caretVisible {
+            let x = (x0 + offset(sel.location)).rounded(.down) + 0.5
             let y0 = flipped ? r.minY + 3 : r.maxY - 3, y1 = flipped ? r.maxY - 3 : r.minY + 3
             c.saveGState()
             c.setStrokeColor((textColor ?? .controlTextColor).cgColor)
@@ -193,8 +196,10 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     var textCell: NSTextFieldCell? { cell as? NSTextFieldCell }
     public weak var delegate: (any NSTextFieldDelegate)?
 
-    /// The editing session while this field is first responder.
-    var editor: FieldEditor?
+    /// The field editor, while this field is first responder.
+    var editor: NSTextView?
+    /// Whether textDidBeginEditing has been posted (on the first change).
+    var began = false
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -258,20 +263,20 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     /// While editing, the editor's text is the value.
     open override var stringValue: String {
-        get { editor?.model.text ?? super.stringValue }
+        get { editor?.string ?? super.stringValue }
         set {
             super.stringValue = newValue
-            if let e = editor { e.model = TextModel(Self.oneLine(newValue)); e.model.selectAll() }
+            if let e = editor { e.string = Self.oneLine(newValue); e.selectAll(nil) }
         }
     }
 
     open override var objectValue: Any? {
-        get { editor.map { $0.model.text } ?? super.objectValue }
+        get { editor.map { $0.string } ?? super.objectValue }
         set { super.objectValue = newValue }
     }
 
     open override var doubleValue: Double {
-        get { editor.map { NSCell.leadingNumber($0.model.text) } ?? super.doubleValue }
+        get { editor.map { NSCell.leadingNumber($0.string) } ?? super.doubleValue }
         set { super.doubleValue = newValue }
     }
 
@@ -294,17 +299,36 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     /// Select all the text, starting an editing session if needed.
     open func selectText(_ sender: Any?) {
         if editor == nil, let w = window { _ = w.makeFirstResponder(self) }
-        editor?.model.selectAll()
+        editor?.selectAll(nil)
         needsDisplay = true
     }
+
+    override var _textInputClient: NSTextView? { editor }
 
     /// The editor, while editing (Cocoa's `currentEditor()`).
     open func currentEditor() -> AnyObject? { editor }
 
     func beginEditing() {
         guard editor == nil else { return }
-        let e = FieldEditor(text: Self.oneLine(super.stringValue), owner: self)
-        e.model.selectAll()
+        began = false
+        let e = NSTextView(frame: NSRect(x: 0, y: 0, width: 10_000, height: 100))
+        e.isFieldEditor = true
+        e.fieldOwner = self
+        e.isEditable = isEditable
+        e.isSelectable = true
+        e.drawsBackground = false
+        e.isVerticallyResizable = false
+        if let tc = e.textContainer {
+            tc.widthTracksTextView = false
+            tc.lineFragmentPadding = 0
+            tc.size = NSSize(width: 10_000_000, height: 10_000_000)
+        }
+        e.layoutManager?.secure = self is NSSecureTextField
+        let f = textCell?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        e.typingAttributes = [.font: f, .foregroundColor: textColor ?? NSColor.controlTextColor]
+        e.string = Self.oneLine(super.stringValue)
+        e.allowsUndo = true
+        e.selectAll(nil)
         editor = e
         e.startBlinking()
         needsDisplay = true
@@ -315,9 +339,10 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     func endEditing(movement: NSTextMovement) {
         guard let e = editor else { return }
         e.stopBlinking()
+        window?.undoManager?.removeAllActions(withTarget: e)
         editor = nil
-        super.stringValue = e.model.text
-        if e.began {
+        super.stringValue = e.string
+        if began {
             post(NSControl.textDidEndEditingNotification, movement: movement) { $0.controlTextDidEndEditing($1) }
         }
         needsDisplay = true
@@ -327,12 +352,13 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     /// Commit the edit and leave the field (Cocoa's `validateEditing`/
     /// `abortEditing` live on the field editor; this is the common path).
     open func validateEditing() {
-        if let e = editor { super.stringValue = e.model.text }
+        if let e = editor { super.stringValue = e.string }
     }
 
     open func abortEditing() -> Bool {
         guard let e = editor else { return false }
         e.stopBlinking()
+        window?.undoManager?.removeAllActions(withTarget: e)
         editor = nil
         needsDisplay = true
         return true
@@ -347,8 +373,8 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     func edited() {
         guard let e = editor else { return }
-        if !e.began {
-            e.began = true
+        if !began {
+            began = true
             post(NSControl.textDidBeginEditingNotification, movement: nil) { $0.controlTextDidBeginEditing($1) }
         }
         post(NSControl.textDidChangeNotification, movement: nil) { $0.controlTextDidChange($1) }
@@ -367,12 +393,13 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     // MARK: Keys
 
+    /// A key goes to the editor, but for the ones the field itself acts on:
+    /// Return, Tab and Escape.
     open override func keyDown(with event: NSEvent) {
         guard let e = editor else { super.keyDown(with: event); return }
         let chars = event.charactersIgnoringModifiers ?? ""
-        let typed = event.characters ?? ""
         let flags = event.modifierFlags
-        let shift = flags.contains(.shift), option = flags.contains(.option), command = flags.contains(.command)
+        let shift = flags.contains(.shift), command = flags.contains(.command)
         switch chars {
         case "\r", "\u{3}":
             endEditing(movement: .return)
@@ -393,91 +420,77 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         case "\u{1b}":
             super.keyDown(with: event)
             return
-        case "\u{7f}", "\u{8}":
-            if e.model.selection.isEmpty { e.model.deleteBackward(word: option) } else { e.model.insert("", kind: .deleting) }
-            edited(); return
-        case "\u{f728}":
-            if e.model.selection.isEmpty { e.model.deleteForward(word: option) } else { e.model.insert("", kind: .deleting) }
-            edited(); return
-        case "\u{f702}":
-            if !shift, !e.model.selection.isEmpty { e.model.setCaret(e.model.selection.start) }
-            else { e.model.move(command ? .lineStart : option ? .wordLeft : .left, extend: shift) }
-            caretMoved(); return
-        case "\u{f703}":
-            if !shift, !e.model.selection.isEmpty { e.model.setCaret(e.model.selection.end) }
-            else { e.model.move(command ? .lineEnd : option ? .wordRight : .right, extend: shift) }
-            caretMoved(); return
-        case "\u{f700}", "\u{f729}":
-            e.model.move(.lineStart, extend: shift); caretMoved(); return
-        case "\u{f701}", "\u{f72b}":
-            e.model.move(.lineEnd, extend: shift); caretMoved(); return
         default:
             break
         }
         if command {
             switch chars.lowercased() {
-            case "a": selectAll(nil); return
-            case "c": copy(nil); return
-            case "x": cut(nil); return
-            case "v": paste(nil); return
-            default: super.keyDown(with: event); return
+            case "a": selectAll(nil)
+            case "c": copy(nil)
+            case "x": cut(nil)
+            case "v": paste(nil)
+            case "z": if shift { redo(nil) } else { undo(nil) }
+            default: super.keyDown(with: event)
             }
+            return
         }
-        // Printable text (function keys are in the private-use area).
-        let text = Self.oneLine(typed).unicodeScalars.filter { $0.value >= 0x20 && !(0xF700...0xF8FF).contains($0.value) && $0.value != 0x7F }
-        guard !text.isEmpty, isEditable else { super.keyDown(with: event); return }
-        e.model.insert(String(String.UnicodeScalarView(text)))
-        edited()
+        // Text a read-only field does not take goes on up the chain.
+        if !isEditable, NSTextView.command(for: event) == nil || chars == "\u{7f}" || chars == "\u{8}" || chars == "\u{f728}" {
+            super.keyDown(with: event); return
+        }
+        e.keyDown(with: event)
     }
 
-    private func caretMoved() {
-        editor?.caretVisible = true
-        needsDisplay = true
+    /// The editor changed the text (typing, deleting, pasting, undo).
+    func textViewDidChange(_ view: NSTextView) { edited() }
+
+    /// The editor was asked to end the session (a command that ends a field editor's).
+    func textViewEnded(_ view: NSTextView, movement: NSTextMovement) {
+        endEditing(movement: movement)
+        switch movement {
+        case .tab: window?.selectNextKeyView(nil)
+        case .backtab: window?.selectPreviousKeyView(nil)
+        default: break
+        }
     }
 
     // MARK: Edit actions (sent up the responder chain by the Edit menu)
 
     @IBAction open func selectAll(_ sender: Any?) {
         if editor == nil { selectText(sender); return }
-        editor?.model.selectAll()
+        editor?.selectAll(nil)
         needsDisplay = true
     }
 
     @IBAction open func copy(_ sender: Any?) {
-        guard let e = editor, !e.model.selection.isEmpty, !(self is NSSecureTextField) else { return }
-        Self.put(e.model.selectedText)
-    }
-
-    private static func put(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        guard let e = editor, e.selectedRange.length > 0, !(self is NSSecureTextField) else { return }
+        e.copy(sender)
     }
 
     @IBAction open func cut(_ sender: Any?) {
-        guard let e = editor, !e.model.selection.isEmpty, isEditable, !(self is NSSecureTextField) else { return }
-        Self.put(e.model.selectedText)
-        e.model.insert("", kind: .cut)
-        edited()
+        guard let e = editor, e.selectedRange.length > 0, isEditable, !(self is NSSecureTextField) else { return }
+        e.cut(sender)
     }
 
     @IBAction open func paste(_ sender: Any?) {
-        guard let e = editor, isEditable, let s = NSPasteboard.general.string(forType: .string) else { return }
-        e.model.insert(Self.oneLine(s), kind: .paste)
-        edited()
+        guard let e = editor, isEditable else { return }
+        e.paste(sender)
     }
 
     @IBAction open func delete(_ sender: Any?) {
-        guard let e = editor, isEditable, !e.model.selection.isEmpty else { return }
-        e.model.insert("", kind: .deleting)
-        edited()
+        guard let e = editor, isEditable, e.selectedRange.length > 0 else { return }
+        e.delete(sender)
     }
+
+    @IBAction open func undo(_ sender: Any?) { if isEditable { editor?.undo(sender) } }
+    @IBAction open func redo(_ sender: Any?) { if isEditable { editor?.redo(sender) } }
 
     /// The Edit menu's items, as Cocoa's field editor enables them: Cut and
     /// Copy only with a selection (and never in a secure field), Delete with
     /// a selection in an editable field, Paste with text on the clipboard,
-    /// Select All with any text.
+    /// Select All with any text, Undo and Redo as the editor can.
     open func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        let selected = editor.map { !$0.model.selection.isEmpty } ?? false
+        let selected = editor.map { $0.selectedRange.length > 0 } ?? false
         let secure = self is NSSecureTextField
         switch menuItem.action?.name {
         case "copy:": return selected && !secure
@@ -485,6 +498,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         case "delete:": return selected && isEditable
         case "paste:": return isEditable && editor != nil && NSPasteboard.general.availableType(from: [.string]) != nil
         case "selectAll:": return !stringValue.isEmpty
+        case "undo:", "redo:": return isEditable && (editor?.validateMenuItem(menuItem) ?? false)
         default: return true
         }
     }
@@ -493,11 +507,8 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     open override func mouseDown(with event: NSEvent) {
         guard let e = editor else { super.mouseDown(with: event); return }
-        let col = column(at: convert(event.locationInWindow, from: nil))
-        let p = TextPosition(line: 0, column: col)
-        if event.clickCount >= 3 { e.model.selectAll() }
-        else if event.clickCount == 2 { e.model.select(e.model.wordRange(at: p)) }
-        else { e.model.setCaret(p, extend: event.modifierFlags.contains(.shift)) }
+        e.beginSelection(at: index(at: convert(event.locationInWindow, from: nil)), clickCount: event.clickCount,
+                         extend: event.modifierFlags.contains(.shift))
         caretMoved()
     }
 
@@ -505,7 +516,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         // With nothing to edit, the press went on up (`mouseDown`), and so
         // does what follows it: a table's cell view's, say.
         guard let e = editor else { super.mouseDragged(with: event); return }
-        e.model.setCaret(TextPosition(line: 0, column: column(at: convert(event.locationInWindow, from: nil))), extend: true)
+        e.dragSelection(to: index(at: convert(event.locationInWindow, from: nil)))
         caretMoved()
     }
 
@@ -513,21 +524,17 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         if editor == nil { super.mouseUp(with: event) }
     }
 
+    private func caretMoved() {
+        editor?.caretVisible = true
+        needsDisplay = true
+    }
+
     /// The character boundary nearest `p` (view coordinates).
-    func column(at p: NSPoint) -> Int {
-        guard let tc = textCell else { return 0 }
-        let f = tc.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let text = tc.displayText(editor?.model.text ?? stringValue)
-        let line = TextLine(text, font: f)
-        let x0 = tc.textX(line.width, in: bounds, inset: tc._textInset)
-        let offs = line.characterOffsets
-        var best = 0
-        var bestD = CGFloat.infinity
-        for (i, o) in offs.enumerated() {
-            let d = abs(x0 + o - p.x)
-            if d < bestD { bestD = d; best = i }
-        }
-        return best
+    func index(at p: NSPoint) -> Int {
+        guard let tc = textCell, let e = editor, let lm = e.layoutManager, let c = e.textContainer else { return 0 }
+        let width = lm.usedRect(for: c).width
+        let x0 = tc.textX(width, in: bounds, inset: tc._textInset)
+        return lm.glyphIndex(for: NSPoint(x: p.x - x0, y: 1), in: c)
     }
 }
 
@@ -549,48 +556,3 @@ open class NSSecureTextFieldCell: NSTextFieldCell {
     override func displayText(_ s: String) -> String { String(repeating: "\u{2022}", count: s.count) }
 }
 
-/// One field's editing session: the text model and the blinking caret.
-@MainActor
-final class FieldEditor {
-    var model: TextModel
-    weak var owner: NSTextField?
-    /// Whether textDidBeginEditing has been posted (on the first change).
-    var began = false
-    var caretVisible = true
-    private var timer: Timer?
-
-    /// Jaguar's caret blink: on and off about twice a second. No reference
-    /// shows motion; refcheck/caret-blink.md.
-    static let blinkInterval: TimeInterval = 0.53
-
-    init(text: String, owner: NSTextField) {
-        model = TextModel(text)
-        self.owner = owner
-    }
-
-    func startBlinking() {
-        stopBlinking()
-        caretVisible = true
-        // Not Timer(timeInterval:repeats:block:), which fires at once on
-        // this Foundation (PHASE3 P3.1): Timer(fire:interval:repeats:block:).
-        let t = Timer(fire: Date(timeIntervalSinceNow: Self.blinkInterval), interval: Self.blinkInterval,
-                      repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.blink() }
-        }
-        RunLoop.current.add(t, forMode: .common)
-        timer = t
-    }
-
-    func stopBlinking() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    /// One blink: show or hide the caret (only when nothing is selected).
-    func blink() {
-        caretVisible.toggle()
-        if model.selection.isEmpty { owner?.needsDisplay = true }
-    }
-
-    var isBlinking: Bool { timer?.isValid == true }
-}

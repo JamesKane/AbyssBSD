@@ -78,7 +78,7 @@ echo "gen-protocols: ext-data-control-v1 (pbs client)"
 AOUT=$ROOT/Packages/otorongo-appkit/Sources/CWaylandProtocols
 mkdir -p "$AOUT/include"
 for xml in "$ROOT"/Protocols/upstream/xdg-shell.xml "$ROOT"/Protocols/upstream/xdg-decoration-unstable-v1.xml \
-           "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/appkit/*.xml \
+           "$ROOT"/Protocols/upstream/xdg-activation-v1.xml "$ROOT"/Protocols/upstream/text-input-unstable-v3.xml "$ROOT"/Protocols/appkit/*.xml \
            "$ROOT"/Protocols/otorongo-menu-v1.xml "$ROOT"/Protocols/otorongo-application-v1.xml \
            "$ROOT"/Protocols/otorongo-shell-v1.xml "$ROOT"/Protocols/otorongo-workspace-v1.xml \
            "$ROOT"/Protocols/wlr/wlr-layer-shell-unstable-v1.xml; do

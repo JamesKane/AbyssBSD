@@ -102,6 +102,24 @@ struct LiveTests {
     }
 
     /// The Dock's surface changes width as its tiles come and go.
+    /// The compositor offers text-input v3: the client enables, updates and
+    /// disables it, and the connection is still good (no protocol error).
+    @Test func theSeatsTextInputTakesItsStateWithoutAProtocolError() throws {
+        let server = try #require(RunningWindowServer())
+        let d = try #require(Display(socket: server.socketPath))
+        let t = try #require(d.textInput, "the compositor offers zwp_text_input_manager_v3")
+        let state = TextInputState(surrounding: "héllo", cursor: 3, anchor: 3, cursorRect: CGRect(x: 10, y: 20, width: 1, height: 14), content: .multiline)
+        t.enable(state)
+        d.roundtrip()
+        var moved = state; moved.cursor = 4; moved.anchor = 4
+        t.update(moved)
+        t.update(moved)   // unchanged: nothing sent
+        d.roundtrip()
+        t.disable()
+        d.roundtrip()
+        #expect(d.isConnected && !t.isEnabled)
+    }
+
     @Test func aLayerSurfaceTakesAnotherSize() throws {
         let server = try #require(RunningWindowServer(privileged: true))
         let d = try #require(Display(socket: server.privilegedPath))

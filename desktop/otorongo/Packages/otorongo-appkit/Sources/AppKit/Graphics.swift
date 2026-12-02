@@ -39,10 +39,14 @@ open class NSGraphicsContext: NSObject {
 /// `@unchecked Sendable`: a colour holds one immutable `CGColor` and nothing
 /// else. `open` as Cocoa's is; a subclass adding mutable state must guard it
 /// itself (the conformance is inherited).
-open class NSColor: NSObject, @unchecked Sendable {
+open class NSColor: OtoAttributeValue, @unchecked Sendable {
     public let cgColor: CGColor        // 10.8 spelling
 
     public init(cgColor: CGColor) { self.cgColor = cgColor; super.init() }
+
+    // The base's required initialisers (OtoAttributeValue's header says why).
+    public required init(timeIntervalSinceReferenceDate ti: TimeInterval) { fatalError("a colour is not a date") }
+    public required init?(coder: NSCoder) { fatalError("a colour is not coded") }
 
     public convenience init(calibratedRed red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
         self.init(cgColor: CGColor(red: red, green: green, blue: blue, alpha: alpha))
@@ -77,6 +81,11 @@ open class NSColor: NSObject, @unchecked Sendable {
     open override func isEqual(_ object: Any?) -> Bool {
         guard let o = object as? NSColor else { return false }
         return o.cgColor == cgColor
+    }
+    open override var hash: Int {
+        var h = 17
+        for c in cgColor.components ?? [] { h = h &* 31 &+ Int(c * 255) }
+        return h
     }
 }
 

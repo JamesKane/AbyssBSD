@@ -20,6 +20,7 @@
 
 @_spi(Otorongo) internal import Appearance
 @_spi(Otorongo) import WaylandClient
+public import OtoUndo
 
 /// The window's delegate (default implementations natively; `@objc
 /// optional` under Objective-C interop).
@@ -35,9 +36,12 @@ public protocol NSWindowDelegate: AnyObject {
     @MainActor func windowDidMiniaturize(_ notification: Notification)
     @MainActor func windowDidDeminiaturize(_ notification: Notification)
     @MainActor func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool
+    /// The undo manager the window's responders use; nil for the window's own.
+    @MainActor func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager?
 }
 
 @MainActor extension NSWindowDelegate {
+    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { nil }
     public func windowShouldClose(_ sender: NSWindow) -> Bool { true }
     public func windowWillClose(_ notification: Notification) {}
     public func windowDidBecomeKey(_ notification: Notification) {}
@@ -176,6 +180,20 @@ open class NSWindow: NSResponder {
         return button
     }
     public weak var delegate: (any NSWindowDelegate)?
+
+    func _sendTextInput(_ request: _TextInputRequest?) { backend?.setTextInput(request) }
+
+    private var ownUndoManager: UndoManager?
+    /// The window's undo manager: the delegate's if it gives one, else a
+    /// manager made when first asked (Cocoa's `NSWindow.undoManager`).
+    /// The text views of the window register their edits with it.
+    open override var undoManager: UndoManager? {
+        if let u = delegate?.windowWillReturnUndoManager(self) { return u }
+        if ownUndoManager == nil { ownUndoManager = UndoManager() }
+        return ownUndoManager
+    }
+    /// The one made already, without making it (the run loop closes its event group).
+    var _undoManagerIfMade: UndoManager? { ownUndoManager }
     public private(set) var windowNumber = 0
     /// Whether the window is on screen: ordered in, and its app not hidden
     /// by the system. That a hidden app's windows aren't visible is
@@ -608,6 +626,7 @@ open class NSWindow: NSResponder {
 
     open func becomeKey() {
         isKeyWindow = true
+        defer { _syncTextInput() }
         // A menu open from another window's strip goes as this one comes
         // forward.
         for w in NSApplication.shared.windows where w !== self { w._menuStrip?.close() }
@@ -620,6 +639,7 @@ open class NSWindow: NSResponder {
 
     open func resignKey() {
         isKeyWindow = false
+        defer { _syncTextInput() }
         if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
         _frameChanged()
         post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
@@ -789,6 +809,7 @@ open class NSWindow: NSResponder {
     /// if the current one won't resign or the new one won't accept.
     open func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if responder === firstResponder { return true }
+        defer { _syncTextInput() }
         if let current = firstResponder, current !== self, !current.resignFirstResponder() { return false }
         let target = responder ?? self
         if target !== self, !target.acceptsFirstResponder || !target.becomeFirstResponder() {

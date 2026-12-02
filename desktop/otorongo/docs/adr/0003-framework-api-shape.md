@@ -100,3 +100,29 @@ clean-room rules are unchanged: public documentation only.
 
 (An earlier amendment the same day allowed API of the PowerPC era. This one
 replaces it.)
+
+## Amendment: attributed strings and undo (owner, 2026-12-02)
+
+Evidence: [spike P5.0a](../spikes/P5-0a-attributed-text.md), run on Linux
+(Swift 6.3.1) and the FreeBSD jail (6.4.0).
+
+- **Facts.** The toolchain's `NSAttributedString` crashes when two runs hold
+  different instances of a Swift-defined attribute value, unless the value's
+  base class is a CoreFoundation-registered one (for example `NSDate`); a
+  subclass's derived mutators skip its overrides; and `UndoManager` does not
+  exist.
+- **Decided (owner, 2026-12-02):** `UndoManager` is ours, in its own target of
+  `otorongo-text`. Foundation has none, so the name doesn't clash.
+- **A type that shares Foundation's name can't shadow it** without breaking
+  Cocoa source: with `import Foundation` and our module both imported, the name
+  is ambiguous (checked on both hosts). So an own `NSAttributedString` is
+  ruled out by the same-spelling goal. An earlier version of this amendment
+  said otherwise, on a test that didn't exercise the type name; it was wrong.
+- **Decided (owner, 2026-12-02):** keep the stock `NSAttributedString` and
+  give AppKit's attribute value classes a private CoreFoundation-registered
+  base class, with `NSTextStorage` overriding every mutator (spike report,
+  "What follows", option A). Its known limit: an application's own value
+  class used as an attribute value still crashes the stock run array.
+- Nothing from Apple's or GNUstep's source is consulted (ADR-0002).
+- **Open:** the personality's ObjC face (Phase 8), where the real Foundation's
+  type is used and the base-class workaround isn't needed.

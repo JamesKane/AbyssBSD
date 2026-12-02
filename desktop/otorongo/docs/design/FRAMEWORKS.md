@@ -63,6 +63,12 @@ The toolchain's Foundation already supplies `URL`, `Data`, `Date`,
   (preferred where upstream will take them, for example run-loop fd sources);
   (2) a patched Foundation built from source with Otorongo; or (3)
   Otorongo-owned replacements in a module that shadows those types;
+- **adds** `UndoManager`, which the toolchain's Foundation lacks, in its own
+  target of `otorongo-text` (amendment of 2026-12-02, [spike
+  P5.0a](../spikes/P5-0a-attributed-text.md), [ADR-0003](../adr/0003-framework-api-shape.md)).
+  `NSAttributedString` stays stock: an own type with its name can't shadow it
+  without making the name ambiguous (option (3) fails for it); how AppKit's
+  attribute values avoid the stock crash is decided in the ADR (a private CF-registered base class);
 - **adds** what Foundation lacks: `NSDistributedNotificationCenter` (over
   `notifyd`) and the service IPC client (`ServiceConnection`, see
   [SERVICES-IPC-BUNDLES](SERVICES-IPC-BUNDLES.md)).

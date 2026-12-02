@@ -410,4 +410,7 @@ static const NSTextMovement NSTextMovementCancel = 0x17;
 /* ---- Drawing (PHASE4 S1.3) ---- */
 #include "CAppKitDrawing.h"
 
+/* ---- Text (PHASE5 T1) ---- */
+#include "CAppKitText.h"
+
 #endif /* OTO_CAPPKIT_H */

@@ -31,7 +31,7 @@ open class NSSearchFieldCell: NSTextFieldCell {
     open override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let editor = (controlView as? NSTextField)?.editor
-        let text = editor.map { displayText($0.model.text) } ?? displayText(stringValue)
+        let text = editor.map { displayText($0.string) } ?? displayText(stringValue)
         var state: DrawState = []
         if !isEnabled { state.insert(.disabled) }
         drawPart("searchfield",

@@ -4,6 +4,8 @@
 // the root of the action tables `@Responder` writes (OtoRuntime), so its
 // subclasses' `@IBAction` methods are reachable by selector.
 
+public import OtoUndo
+
 #if OTO_OBJC
 @objc(NSResponder) @objcMembers
 #endif
@@ -62,6 +64,13 @@ open class NSResponder: NSObject, ActionTarget {
         }
         return false
     }
+
+    /// The text view an input method types into while this responder is first: itself, or a field's editor.
+    var _textInputClient: NSTextView? { nil }
+
+    /// The undo manager of this responder or the next one up the chain that
+    /// has one (a window's, in the end).
+    open var undoManager: UndoManager? { nextResponder?.undoManager }
 
     /// Escape, and ⌘-period: Cocoa sends this up the chain.
     open func cancelOperation(_ sender: Any?) {

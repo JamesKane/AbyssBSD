@@ -7,6 +7,8 @@ let package = Package(
     products: [
         .library(name: "OtoText", targets: ["OtoText"]),
         .library(name: "OtoTextModel", targets: ["OtoTextModel"]),
+        .library(name: "OtoUndo", targets: ["OtoUndo"]),
+        .library(name: "OtoAttributeValue", targets: ["OtoAttributeValue"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -27,8 +29,16 @@ let package = Package(
         // The editing model: pure, no fonts (imported from ADE's textmodel).
         // It has no unsafe code, and strict memory safety keeps it that way.
         .target(name: "OtoTextModel", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // UndoManager: the toolchain's Foundation has none (spike P5.0a). No
+        // dependency but Foundation, no run loop.
+        .target(name: "OtoUndo", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // The base class of AppKit's attribute values (NSFont, NSColor, ...), so
+        // Foundation's NSAttributedString can hold them (spike P5.0a).
+        .target(name: "OtoAttributeValue", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "OtoTextTests", dependencies: ["OtoText"], resources: [.copy("Fonts")],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "OtoTextModelTests", dependencies: ["OtoTextModel"]),
+        .testTarget(name: "OtoUndoTests", dependencies: ["OtoUndo"]),
+        .testTarget(name: "OtoAttributeValueTests", dependencies: ["OtoAttributeValue"]),
     ]
 )

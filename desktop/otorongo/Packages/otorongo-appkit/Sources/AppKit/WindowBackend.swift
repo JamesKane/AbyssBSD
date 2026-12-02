@@ -107,12 +107,16 @@ public protocol WindowBackend: AnyObject {
     /// Where the app's menus are published (a MenuWire service name), for
     /// the WindowServer (`otorongo-menu-v1`); "" withdraws it.
     func setMenuAddress(_ address: String)
+    /// Tell the input method what this window's focused text field is
+    /// editing, or (nil) that it is editing nothing.
+    func setTextInput(_ request: _TextInputRequest?)
 }
 
 extension WindowBackend {
     public func activate() {}
     /// A backend with nowhere to say it ignores it.
     public func setMenuAddress(_ address: String) {}
+    public func setTextInput(_ request: _TextInputRequest?) {}
 }
 
 // MARK: - Offscreen
@@ -201,6 +205,12 @@ public final class OffscreenWindowBackend: WindowBackend {
     public private(set) var resizes = 0
     public private(set) var placementHint: NSPoint?
     public private(set) var menuAddress: String?
+    /// What the window's focused text field told the input method, in order (tests).
+    public private(set) var textInputRequests: [_TextInputRequest?] = []
+    public var lastTextInput: _TextInputRequest? { textInputRequests.last ?? nil }
+    public func setTextInput(_ request: _TextInputRequest?) {
+        if textInputRequests.last != .some(request) { textInputRequests.append(request) }
+    }
 
     init(window: NSWindow, scale: CGFloat) { self.window = window; self.scale = scale }
 

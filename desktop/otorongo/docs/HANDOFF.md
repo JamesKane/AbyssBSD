@@ -3,6 +3,12 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-02:** Phase 5 has begun. Its scope is ruled ([PHASE5](PHASE5.md))
+and **T1, the text system, is built** (`UndoManager`, attributed storage,
+layout manager, `NSTextView`, `NSFontManager`, the field editor on it, text-input
+v3): see PHASE5 §10 for what it does, what was left out and what was run. It is
+in the working tree, uncommitted and unpushed.
+
 ## 1. State in one paragraph
 
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
