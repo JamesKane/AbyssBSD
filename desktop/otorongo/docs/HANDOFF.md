@@ -83,9 +83,22 @@ The two-program workspace test (`oneProgramOpensAnotherHearsItComeAndQuitsIt`)
 takes 0.73–0.76 s in an idle jail, near the limit; if it crosses 1 s, take
 out its second opening.
 
-The menu bar's clock test (`theClockComesToTheRightEndAndOpens`) fails now
-and then on the first full run after a rebuild on the Linux box: its 0.8 s
-covers a newly linked bar's first start. It passes (0.27 s) when run again.
+The menu bar's clock test (`theClockComesToTheRightEndAndOpens`) failed now
+and then (about one run in ten, with the other integration suites beside it).
+It was not a slow start, as was thought: `SampleTests` sets `OTO_RUNTIME_DIR`
+in the test process for a moment, a session started then copied it into its
+program's environment, and the program (the bar) looked for its sockets in the
+other test's directory, which was removed. Sessions no longer pass it on
+(`Session.inheritedEnvironment`); the test hasn't failed since in 40 runs of
+the package.
+
+**Still flaky, found while chasing that, not caused by it** (**Proposed:**
+leave): `PasteboardServerTests.takesTheSelectionThereIsAndKeepsItWhenItsOwnerGoes`
+failed twice in 40 runs of the whole integration package (a pipe read from
+`pbs` came back empty, though the copy was read first), never in 40 runs of its
+suite alone. It uses `pbs`, which the Finder work doesn't touch. A copy kept
+after its owner goes may be lost under load: worth a look when S4 is next
+touched.
 
 **Load tests:** don't run `tools/dev bench` on the Linux box (owner,
 2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
