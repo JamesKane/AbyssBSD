@@ -422,9 +422,10 @@ struct NotificationTests {
         // 2 × 1, RGBA with a row stride of 12 (padding after the 8 bytes).
         let rgba = DBusValue.structure([.int32(2), .int32(1), .int32(12), .boolean(true), .int32(8), .int32(4),
                                         .bytes([200, 100, 50, 128, 0, 255, 0, 255, 9, 9, 9, 9])])
-        // 200 × 200 RGB, to be made 64 × 64.
-        let big = DBusValue.structure([.int32(200), .int32(200), .int32(600), .boolean(false), .int32(8), .int32(3),
-                                       .bytes(.init(repeating: 77, count: 600 * 200))])
+        // 120 × 120 RGB, to be made 64 × 64. Kept under what one write to a
+        // socket takes on FreeBSD (64 KiB): the fake app doesn't wait for room.
+        let big = DBusValue.structure([.int32(120), .int32(120), .int32(360), .boolean(false), .int32(8), .int32(3),
+                                       .bytes(.init(repeating: 77, count: 360 * 120))])
         _ = Self.notify(w, a, Self.notifyBody(summary: "small", hints: [Self.hint("image-data", rgba)]))
         _ = Self.notify(w, a, Self.notifyBody(summary: "big", hints: [Self.hint("image-data", big)]))
         banner.read()
