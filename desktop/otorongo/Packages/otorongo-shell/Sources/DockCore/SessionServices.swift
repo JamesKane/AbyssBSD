@@ -4,7 +4,9 @@
 // of its own and answers on the run loop that runs the Dock.
 
 import Foundation
+import FinderCore
 @_spi(Otorongo) import OtoIPC
+@_spi(Otorongo) import OtoPlatform
 
 @MainActor
 package final class SessionServices: DockServices {
@@ -17,8 +19,8 @@ package final class SessionServices: DockServices {
         nonisolated(unsafe) let reply = reply
         Thread.detachNewThread {
             let result = call()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { reply(result) }
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe reply(result) }
             }, forMode: .common)
         }
     }
@@ -79,6 +81,47 @@ package final class SessionServices: DockServices {
             if let name = Self.service(of: process) { _ = try? MenuClient.reopen(name) }
             return true
         }, reply: { _ in })
+    }
+
+    /// The person's Trash, with those of the other volumes.
+    private nonisolated static let ownTrash = Trash(
+        environment: ProcessInfo.processInfo.environment,
+        volumes: { Platform.mountPoints().compactMap { FilePath(bytes: $0) } })
+
+    package func showTrash() {
+        ask({
+            guard let finder = MenuClient.finderService(), let folder = Self.ownTrash?.user.appending(".Trash") else {
+                return false
+            }
+            try? Self.ownTrash?.prepare()
+            return (try? MenuClient.open(finder, files: [folder.description])) != nil
+        }, reply: { _ in })
+    }
+
+    package func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void) {
+        ask({
+            guard let trash = Self.ownTrash else { return "there is no home folder" }
+            var problem: String?
+            for path in files {
+                do { try trash.put(path) } catch { problem = problem ?? "\(error)" }
+            }
+            return problem
+        }, reply: reply)
+    }
+
+    private nonisolated static let trashWatch = SessionServices.ownTrash.map { TrashWatch(trash: $0) }
+
+    /// Told what the Trash holds, more than once as each volume answers: a
+    /// volume that hangs leaves the others to be told of.
+    package func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void) {
+        guard let watch = Self.trashWatch else { return reply(true) }
+        nonisolated(unsafe) let loop = RunLoop.current
+        nonisolated(unsafe) let reply = reply
+        watch.look { empty in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe reply(empty) }
+            }, forMode: .common)
+        }
     }
 
     package func quit(_ process: Int32) {

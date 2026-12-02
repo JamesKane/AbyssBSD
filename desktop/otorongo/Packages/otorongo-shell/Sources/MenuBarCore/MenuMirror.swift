@@ -89,12 +89,12 @@ enum MenuMirror {
     /// checked for size by MenuWire.
     private static func picture(_ sent: MenuExtraImage) -> NSImage? {
         guard sent.pixels.count == sent.width * sent.height * 4, sent.scale > 0,
-              let c = CGContext(data: nil, width: sent.width, height: sent.height, bitsPerComponent: 8,
+              let c = unsafe CGContext(data: nil, width: sent.width, height: sent.height, bitsPerComponent: 8,
                                 bytesPerRow: sent.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue),
-              let data = c.data else { return nil }
-        sent.pixels.withUnsafeBytes { data.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+              let data = unsafe c.data else { return nil }
+        unsafe sent.pixels.withUnsafeBytes { unsafe data.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
         guard let image = c.makeImage() else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: CGFloat(sent.width) / CGFloat(sent.scale),
                                                     height: CGFloat(sent.height) / CGFloat(sent.scale)))

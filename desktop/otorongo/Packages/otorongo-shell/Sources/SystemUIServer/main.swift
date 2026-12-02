@@ -19,6 +19,9 @@ import WaylandClient
 @_spi(Otorongo) import OtoPlatform
 import MenuBarCore
 
+// Not told which arguments are open-request files (only `lsd` says so).
+unsafe unsetenv(LaunchWire.openFilesVariable)
+
 let serviceName = "com.otorongo.SystemUIServer"
 
 func fail(_ why: String) -> Never {
@@ -89,7 +92,7 @@ func startExtras() {
         // Posted where windows live, on the main actor.
         nonisolated(unsafe) let object = note.object
         MainActor.assumeIsolated {
-            if let panel = object as? NSPanel { trace("key \(panel.title)") }
+            if let panel = unsafe object as? NSPanel { trace("key \(panel.title)") }
         }
     }
     window.orderFront(nil)

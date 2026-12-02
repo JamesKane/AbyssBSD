@@ -152,6 +152,8 @@ public final class PendingReply<Value: Sendable>: Sendable {
     public let fd: Int32
     private let signal: Int32
     private let value = Mutex<Result<Value, MenuWireError>?>(nil)
+    /// Whether its deadline thread is still sleeping (for tests).
+    let deadlineLive = Atomic<Bool>(false)
 
     init() throws(MenuWireError) {
         do throws(IPCError) { (fd, signal) = try IPC.socketPair() } catch { throw .ipc(error) }
@@ -220,6 +222,47 @@ extension MenuClient {
                   decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
     }
 
+    /// Ask the application to open `files` (`MenuProvider.applicationOpen`).
+    public static func open(_ service: String, files: [String]) throws(MenuWireError) -> CommandResult {
+        let m: Msg
+        do { m = try MenuWire.openRequest(files) } catch { throw .ipc(error) }
+        return try MenuWire.decodeResult(call(service, m))
+    }
+
+    /// `open`, not waiting.
+    public static func beginOpen(_ service: String, files: [String], timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        let m: Msg
+        do throws(IPCError) { m = try MenuWire.openRequest(files) } catch { throw .ipc(error) }
+        return try begin(m, timeout: timeout,
+                         connect: { () throws(MenuWireError) in try connect(service) },
+                         decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    /// The Finder's service, when one runs: its name is its identifier and
+    /// its process.
+    public static func finderService() -> String? {
+        let prefix = "menus.com.otorongo.finder."
+        return Bootstrap.list(prefix: prefix).first { Bootstrap.owningPid($0) != nil }
+    }
+
+    /// `quit`, not waiting: what was sent arrives whether or not the reply
+    /// is read.
+    public static func beginQuit(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        try begin(request("quit"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
+    /// `reopen`, not waiting.
+    public static func beginReopen(_ service: String, timeout: Double = timeoutSeconds)
+        throws(MenuWireError) -> PendingReply<CommandResult> {
+        try begin(request("reopen"), timeout: timeout,
+                  connect: { () throws(MenuWireError) in try connect(service) },
+                  decode: { (m) throws(MenuWireError) in try MenuWire.decodeResult(m) })
+    }
+
     public static func beginSubscribe(_ service: String, timeout: Double = timeoutSeconds)
         throws(MenuWireError) -> PendingReply<MenuSubscription> {
         try start(request("subscribe"), timeout: timeout,
@@ -269,10 +312,23 @@ extension MenuClient {
         }
         // A thread that sleeps, not `asyncAfter`: a pending libdispatch
         // timer keeps a processor busy on FreeBSD (PHASE4 §11).
+        pending.deadlineLive.store(true, ordering: .releasing)
         let bounded = detachThread {
-            var left = timespec(tv_sec: Int(timeout), tv_nsec: Int((timeout - Double(Int(timeout))) * 1_000_000_000))
-            var rest = timespec()
-            while nanosleep(&left, &rest) != 0, errno == EINTR { left = rest }
+            defer { pending.deadlineLive.store(false, ordering: .releasing) }
+            // Sleeping in slices that grow to a quarter of a second, so that
+            // an answer that wins frees the thread, and the descriptors it
+            // holds, soon, not at the deadline (30 s for a call that waits
+            // long for an application to say whether it took a file).
+            var left = timeout
+            var slice = 0.01
+            while left > 0, pending.result() == nil {
+                let now = min(slice, left)
+                var span = timespec(tv_sec: Int(now), tv_nsec: Int((now - Double(Int(now))) * 1_000_000_000))
+                var rest = timespec()
+                while unsafe nanosleep(&span, &rest) != 0, errno == EINTR { span = rest }
+                left -= now
+                slice = min(slice * 2, 0.25)
+            }
             pending.finish(.failure(.ipc(.system(SystemError("no reply from the application", errno: ETIMEDOUT)))))
         }
         guard began, bounded else {
@@ -289,22 +345,22 @@ private func detachThread(_ body: @escaping @Sendable () -> Void) -> Bool {
         let body: @Sendable () -> Void
         init(_ body: @escaping @Sendable () -> Void) { self.body = body }
     }
-    let context = Unmanaged.passRetained(Work(body)).toOpaque()
+    let context = unsafe Unmanaged.passRetained(Work(body)).toOpaque()
     #if os(FreeBSD)
     var thread: pthread_t?
-    let made = pthread_create(&thread, nil, { context in
-        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+    let made = unsafe pthread_create(&thread, nil, { context in
+        unsafe Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
         return nil
-    }, context)
-    if made == 0, let thread { _ = pthread_detach(thread) }
+    }, unsafe context)
+    if made == 0, let thread = unsafe thread { _ = unsafe pthread_detach(thread) }
     #else
     var thread = pthread_t()
-    let made = pthread_create(&thread, nil, { context in
-        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+    let made = unsafe pthread_create(&thread, nil, { context in
+        unsafe Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
         return nil
-    }, context)
+    }, unsafe context)
     if made == 0 { _ = pthread_detach(thread) }
     #endif
-    if made != 0 { Unmanaged<Work>.fromOpaque(context).release() }
+    if made != 0 { unsafe Unmanaged<Work>.fromOpaque(context).release() }
     return made == 0
 }

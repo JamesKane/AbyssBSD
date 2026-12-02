@@ -225,7 +225,7 @@ needs, and what can only be tested with a bar waits for S2.
   once AppKit uses `WaylandClient`'s clipboard **[I]**. Try that first in S4:
   it could meet the copy-and-paste exit before `pbs` is complete.
 - `bootstrapd` has no on-demand start **[R]**. The no-`bootstrapd` fallback
-  won't get activation.
+  won't get activation. (On demand: built in S4.4, §12.)
 - File watching differs between inotify and kqueue. ADE's `cpoolwatch` has
   gaps in both (missed events on Linux; silent caps and no in-place edits on
   FreeBSD) **[R]**; `lsd` and the Finder need per-directory watches with
@@ -810,7 +810,7 @@ added.
 | Log in | The smoke run: `loginwindow --autologin --headless` with the real shell, both hosts |
 | Launch from the Dock, native and GTK | Smoke: a click on a Dock icon starts a native app and a GTK one (jail: `geany`), seen in the shell's list: **met, 2026-11-30**. Tests drive the Dock with stand-ins |
 | Browse in Finder | Smoke: open a folder from the desktop, go down and back. Tests of the views offscreen |
-| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; tests with C clients through `pbs`: not yet |
+| Copy and paste, native ↔ GTK | Smoke, both ways, with a GTK app (jail: `geany`): **met for text, 2026-11-30**; `pbs` against a real WindowServer with data-control clients (S4.2): met; the C data-device clients a GTK app would be: only `geany` itself, in the smoke run |
 | GTK menus in the bar | S6: smoke with `geany`, its menus shown and used from the bar |
 
 ### S3. Dock and launching
@@ -825,7 +825,7 @@ added.
 | S3.5 | **`NSWorkspace` and `NSRunningApplication`** (Apple's declarations) over `lsd` | Tests |
 | S3.6 | **Dock:** TOP layer surface (D3) with an input region and resizing; running triangles, separator, minimised windows (D5), click to launch or activate, click-and-hold menu, magnification, `applicationDockMenu` | Reference checks (`applicationmanager-*`, `empty`, `full`); §5 for what has none |
 | S3.7 | **⌘-Tab and Force Quit** in the Dock (D4); the bar's ⌘-Tab stand-in goes when the Dock binds; keys for a windowless front app | Tests; §5 records. Search once for a second Jaguar source before drawing the switcher |
-| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples, one session for all three scenarios (the lane has about 14 s left) | Jail bench, shown to fail |
+| S3.8 | **C6** for ⌘-Tab and magnification: labelled samples (built with a second session for these two, leaving the menu's, and so its history, as it was) | Jail bench, shown to fail |
 
 **S3.0, begun (2026-11-30),** on `phase4/s3-launching`; both hosts' tests
 pass (637 in the jail) and the smoke run in the jail.
@@ -1032,6 +1032,51 @@ isn't reproduced by `main` either). The seven live reference records pass
 again. Fable's third review:
 [reviews/2026-11-30-cocoa-compatibility-3.md](reviews/2026-11-30-cocoa-compatibility-3.md).
 
+**Magnification, built (2026-11-30)** on `phase4/s3-followup`, after S3's
+merge.
+
+- **First, icons as bitmaps:** drawing every theme icon afresh took 21.7 ms
+  for `full`'s 23 tiles in the jail (release build); as bitmaps 0.30 ms.
+- **Magnified** (**Proposed** throughout,
+  [refcheck/dock-magnification.md](../refcheck/dock-magnification.md)): the
+  tile under the pointer grows, its neighbours less, the shelf spreading to
+  hold them. A Dock with no room is shrunk and moved to fit, laid out for the
+  point that comes to lie under the pointer; a test crosses a full Dock and
+  finds every tile in turn, the one under the pointer the largest, none off
+  the display. The surface is sized once for the largest state, and takes the
+  pointer above the shelf only while the pointer is on the Dock.
+- `magnification` and `largesize` in `org.otorongo.dock`; off by default.
+- With the pointer sweeping `full`'s tiles in the jail: 2.9 ms median, 3.2 ms
+  p99 a redraw.
+- **Found on the way:** a pointer that arrived on a surface and didn't move
+  got no magnification and no label, since AppKit hears only "entered".
+- The jail and Linux smoke runs keep magnification on: tiles are clicked, and
+  Quit chosen from a menu over a grown tile. 726 tests pass on both hosts, and
+  the Dock's four reference records.
+- **Not done:** no animation as tiles grow.
+
+**S3.8, built (2026-11-30).**
+
+- Each reply the WindowServer times has a kind: menu, switch, pointer. The
+  menu's report lines and history are as they were.
+- **Armed:** for ⌘-Tab, when the key is sent to the shell that draws the
+  switcher, timed from the key; for the pointer, on motion over a layer surface
+  named `dock`. Motion keeps the first unanswered one's time and takes no wait
+  from a key or a press.
+- **The session:** the real Dock, magnifying, with lsd, two presenting
+  applications and C2's load: 12 Tabs with ⌘ held, ended by Esc, then 20
+  pointer places. Every one gives a sample.
+- **In the jail:** p99 2 frames for both (⌘-Tab 19.09 ms, pointer 19.22 ms;
+  medians about 10 ms). The whole lane took 22 of its 30 s.
+- **The samples are the Dock's answers:** under the load it committed nothing
+  for an idle second; with each answer delayed 40 ms in a trial run, the
+  fastest samples rose from about 4 ms to 45.5 ms (⌘-Tab) and 44.1 ms
+  (pointer), 4 frames at p99, and both gates failed.
+- `oto-vkeyboard` gained `h MASK`, to hold ⌘ across key presses.
+- **Lane headroom is small:** about 8 s of 30 remain. Once the new figures are
+  gated, a 2σ rerun of both shell sessions (about 11 s) would fail the lane on
+  time. Shorten the Dock's session, or another bench, before adding one.
+
 ### S4. Pasteboard and services
 
 | # | Item | Done when |
@@ -1059,6 +1104,215 @@ both hosts.
   in the runs. A paste blocks the app while the owner sends.
 - **Left to S4.1:** `NSPasteboard`; text is all there is.
 
+**S4.1, built (2026-11-30)** on `phase4/s4-pasteboard`, and reviewed by Fable
+before its merge ([reviews/2026-11-30-pasteboard.md](reviews/2026-11-30-pasteboard.md):
+four must-fix findings, fixed; its table and limits).
+
+- **`NSPasteboard`**, `NSPasteboardItem` and the writing, reading, item
+  provider and type owner protocols, bound to no actor. A name's handles share
+  one board under one lock, never held while calling out; this process's own
+  data, promises included, is answered here.
+- **Beyond the process** the general pasteboard is the Wayland selection,
+  behind `PasteboardSystem`, which `pbs` (S4.2) will implement instead. Types
+  and MIME names, and `text/uri-list` (parsed as bytes), are in `OtoIPC`'s
+  `PasteboardWire` for `pbs` to share. A read off the main thread asks the main
+  thread for the pipe and gives up after 1 s.
+- **Spiked on both hosts:** `as? [URL]` and `as? [String]` work on what
+  `readObjects` returns. A retrofitted `NSURL` can't satisfy
+  `NSPasteboardReading`'s initializer, so `NSString` and `NSURL` are read by
+  the pasteboard and don't conform; classes of an app's own do, as on a Mac.
+- **Proposed:** the types' raw values (Apple's pages give none; these are the
+  uniform type identifiers their type pages give), the option sets' values,
+  the raw values of `NSPasteboard.Name` and `ReadingOptionKey` (none given
+  either), and what an `NSURL` writes.
+- **Not there:** `NSImage` on a pasteboard; `writingOptions` (everything an
+  object writes is asked for at once); the Find, font and ruler pasteboards
+  beyond one process.
+- **Left to S4.2:** what an app copied goes when it quits; named pasteboards
+  stay in the process; `changeCount` is each process's own, and also rises
+  when the compositor sends the same selection again (on regaining the
+  keyboard). A copy the server refuses is believed by the app until another
+  selection is heard of.
+- **A FreeBSD fault found by the smoke run**, which failed every time with
+  this change and passed three times without it: with a paste request waiting
+  on the connection, `WaylandBackendProvider`'s read source didn't fire until
+  other events came 1.4 s later, while AppKit's own wait saw the descriptor
+  readable every time round. `geany` got nothing. AppKit's wait now reads the
+  window system's input itself. Why the source didn't fire is not known, nor
+  why this change brought it out. With the fix the run passed three times in a
+  row. A test covers the wait's part.
+- Checks, after the review's fixes: 745 tests on both hosts and the smoke runs
+  (three in a row in the jail, and again with a second native copy added), text copied both ways
+  with `geany` in the jail. URL and other types between programs are tested
+  against a stand-in, not a GTK app.
+- **The jail bench, since the wait loop changed.** On a build host with other
+  work on it, three lane runs failed or didn't finish before one passed: the
+  menu's 2σ gate twice over (23.6 and 25.8 ms, still 2 frames); a run that ran
+  past 10 minutes, mostly building; and a run that timed 13 of 14 menus. Old
+  and new code in turn, 12 menu sessions each, none failing: median of the
+  medians 13.4 ms old, 10.8 ms new; of the p99s 22.0 and 19.2. So the change
+  doesn't slow the shell's replies; why one menu went untimed is not known. The
+  last run passed everything (menu p99 22.6 ms, ⌘-Tab 20.7, pointer 20.3).
+  The slow runs are in the host's history, which widened the menu's limit from
+  22.0 to 25.0 ms.
+
+**S4.2, built (2026-11-30)** on `phase4/s4-pbs`: `pbs`, for the general
+pasteboard.
+
+- **WindowServer:** `ext-data-control` on the privileged socket alone (it
+  reads and sets the selection with no window and no input). `loginwindow`
+  starts `pbs` as a shell process and the service `com.otorongo.pbs`, before
+  the bar and the Dock.
+- **`pbs`** (`otorongo-services`): the rules (`PasteboardCore`, no I/O), its
+  own transfers, and one `poll(2)` loop with every descriptor non-blocking and
+  no threads, timers or dispatch sources. It hands a reader's pipe to whoever
+  has the data; what it writes itself is only its copy. A client that takes no
+  message is dropped.
+- **What outlives its owner:** another program's selection is read as it is
+  made and put back when the selection goes empty; an application of ours
+  keeps its promises while it runs and gives them over in `terminate`.
+- **AppKit:** with `pbs`, the general pasteboard goes through it
+  (`PbsPasteboard`) and not the Wayland selection; the change count is `pbs`'s,
+  shared by all; what there is, is pushed, so asking it calls nothing. A copy
+  needs no input serial any more. Without `pbs`, or when it goes or says
+  nothing for 1 s, the Wayland selection as in S4.1.
+- **Proposed:** that any process of the user's can read and set the pasteboard
+  through `pbs` without the keyboard, which is what the privileged socket
+  withholds on the Wayland side (a Mac's pasteboard server does allow it); that
+  an app which has fallen back doesn't return to `pbs`; holding an emptied
+  selection back 20 ms, so that a copy is one change of selection; the caps (16
+  MB a type, 64 MB in all, 64 types, 64 transfers, 32 named pasteboards; a transfer gives up after 5 s of nothing or 30 s in all; a
+  quitting app has 2 s to give); putting a copy back when another program
+  empties the selection, which can't be told from its quitting; and not
+  keeping what a password manager marks (`x-kde-passwordManagerHint`).
+- **Limits:** a program that dies, or ends without `terminate`, loses what it
+  had only promised, which for an app of ours is all it copied. Another
+  program's copy is lost if it goes before `pbs` has read it. Two apps each
+  reading the other on their main threads at once would each wait a second and
+  get nothing. A new selection ends nothing already being served.
+- **Checks:** the rules and the transfers (silent, trickling, flooding, unread
+  and departed peers, with time given and not waited for); AppKit's side
+  against a stand-in; the WindowServer's global; and `PasteboardServer` against
+  a real WindowServer (`otorongo-integration`, both hosts): a selection there
+  before `pbs` starts, an owner that goes, sources that say nothing or trickle,
+  a reader that never reads, a hand-over cut short, and clients that send
+  nonsense, take every name or never listen. The smoke runs on both hosts start
+  `pbs`; in the jail `geany`'s copy is pasted after `geany` is killed, and the
+  converter's after it is quit from the Dock's menu. Run without `pbs`, those
+  two checks fail. 777 tests on both hosts; the jail smoke twice in a row. An
+  earlier jail run failed `theClockComesToTheRightEndAndOpens` once (it allows
+  the clock's helper 0.6 s, in the first run after a build); the package's six
+  runs after it, and the last full run, passed.
+- **Found before the merge,** by review and those tests, each with a test:
+  `pbs` crashed on starting when a selection was there already (it read it
+  before it had kept its connection), and on the next copy once other names had
+  filled the table (the general pasteboard counted among them); a paste made
+  while a quit application's data was still arriving came back empty; a
+  hand-over cut short would have been kept as whole.
+- **Not done:** the find, font and ruler pasteboards through `pbs` (the wire
+  carries names; AppKit attaches only the general one); a test with a hostile
+  *Wayland* client of `pbs` beyond the silent and trickling sources (one that
+  floods selections, say).
+
+**S4.3, built (2026-11-30)** on `phase4/s4-notifyd`, and reviewed by Fable
+before its merge
+([reviews/2026-11-30-notifications.md](reviews/2026-11-30-notifications.md):
+three must-fix findings, fixed; its table and limits).
+
+- **`notifyd`** (`otorongo-services`, an ordinary service): filters by name,
+  sends each post to every connection that watches it, the poster's among
+  them; `userInfo` is bytes it doesn't read. One `poll(2)` loop; a connection
+  with no room misses that notification; one that sends nonsense is dropped.
+  The messages are `OtoIPC`'s `NotifyWire`, so a daemon can post without
+  AppKit.
+- **`DistributedNotificationCenter`**, in AppKit, since this Foundation has
+  none. **Spiked on both hosts:** `NotificationCenter`'s methods can't be
+  overridden; its `String?` versions are chosen over the inherited `Any?` ones
+  in ordinary calls, `removeObserver(self)` too; and the inherited centre
+  matches an observed object by identity, so strings are compared here.
+  `@IBAction func changed(_ n: Notification)` works through `@Responder` as it
+  was, so selector observers needed nothing new (closes that point of the
+  Cocoa review). The inherited centre holds the observers, so queues and
+  tokens are its own.
+- **Without `notifyd`** a program hears its own posts; it looks again at each
+  use, and a few times after losing a connection, and asks again for what it
+  watches.
+- **Proposed:** that a poster hears its own notification (Apple's page doesn't
+  say); the option and behaviour values; the caps (a name 255 bytes, an object
+  1024, a property list 48 KiB; 200 posts a second and 400 at once; 1024 names
+  and 256 connections; 64 notifications held for a suspended observer); and
+  that AppKit doesn't suspend delivery while an application is inactive, as
+  Apple's does (the Dock and the bar never are active).
+- **Within the program only:** `post(_:)` with a ready `Notification`, any
+  call through a `NotificationCenter` reference, and calls whose argument types
+  pick the inherited method (the review's list). Code that imports only
+  Foundation doesn't see the class.
+- **Another program's property lists** are read only as XML, here and on the
+  pasteboard.
+- **Not there:** `notify(3)` tokens (D9); other sessions (`postToAllSessions`
+  does nothing).
+- **Found on the way:** the delivery thread was first taken once, when the
+  application was made. With AppKit doing its own waiting (as on FreeBSD), two
+  of four Linux test runs then delivered nothing: under a test runner the main
+  actor's jobs move between threads. It is taken again whenever AppKit turns
+  its loop; 14 runs passed after.
+- **Checks:** `notifyd`'s rules and server (nonsense, too fast, a watcher that
+  never reads); AppKit against a stand-in; two AppKit programs through the real
+  `notifyd` (integration). The smoke runs start it; nothing in them posts.
+  After the review's fixes: 794 tests on both hosts and the jail smoke twice.
+- **A FreeBSD fault in the test harness, older than this stage.** The
+  integration test runner now and then died on an illegal instruction in
+  `libFoundation`, in `__CFRunLoopCreate`, as `Process.run()` or
+  `waitUntilExit()` made the calling thread's run loop: 1 run in 10 on `main`,
+  3 in 10 on this branch, whose new test starts more processes. A dead runner
+  also leaves its apps running. Starting one process at a time didn't stop it
+  (2 in 20). Now one thread starts them all, and `awaitExit` waits without a
+  run loop: the trap wasn't seen in 30 runs. Two of those 30 failed otherwise:
+  `theClockComesToTheRightEndAndOpens` once (its 0.6 s wait, as before), and
+  one runner died while the test library described a Foundation object for a
+  failed expectation, which it didn't report. **Why Foundation traps is not
+  known**; the product's own threads make no run loops, but a program of a
+  person's that runs one on a thread of its own may meet it (not tried).
+
+**S4.4, built (2026-11-30)** on `phase4/s4-ondemand`.
+
+- **`loginwindow` starts, `bootstrapd` asks** (SERVICES-IPC-BUNDLES §2).
+  Restarts, giving up and the order of ending stay in one place, and
+  `bootstrapd` stays a name service (P3.0a). The control connection gained
+  `declare` and `withdraw`, and `start` coming back; `loginwindow` starts
+  only what it declared.
+- **A look-up doesn't wait.** For a service on its way, `bootstrapd` answers
+  at once and holds the service's end until it checks in. This covers
+  `loginwindow`'s own services between their grant and their check-in too,
+  which settles S4.3's open case: a program that listens before `notifyd` is
+  ready hears what is posted. It doesn't cover a component looked up before
+  `loginwindow` reaches it: they start in the order given.
+- **Callers:** a look-up still returns at once, so nothing new blocks in it.
+  What changes is that a connection may now be there before its service:
+  each caller's own reply limit covers the start (`pbs`'s handshake 1 s,
+  MenuWire 2 s, `lsd` 5 s, its scan included).
+- **`LaunchAgents`:** `loginwindow` reads the system's directory, or those
+  `--agents` names. A label or service the command line also gives is the
+  command line's; kept-alive agents start before its components. No directory
+  is installed yet: there is no install step.
+- **Proposed:** XML only; an absolute `ProgramArguments[0]`; one name in
+  `MachServices` (a process gets one grant); a Boolean `KeepAlive`, true
+  meaning started with the session (launchd's other forms are refused); the
+  other keys ignored, `EnvironmentVariables` among them; the 10 s wait and
+  the limits of 32 and 128; and that an agent's exits count against the same
+  restart budget as any component's, so one that exits within 5 s of every
+  start is given up on after the sixth.
+- **Not there:** a service that never checks in is left running when its
+  wait runs out; per-user agents; agents without `bootstrapd`.
+- **Checks:** the real `bootstrapd` (held, handed over, given up on, timed
+  out, the limit reached with all 32 delivered, and a listener and a post
+  both sent before the real `notifyd` was started); `loginwindow` with a
+  stand-in (started when asked, again after it exits, asked while it ends,
+  given up on, never what wasn't declared); the plist reader. The smoke runs
+  now declare `lsd`, which the Dock and `open` start by using it. No
+  integration test starts an AppKit listener before `notifyd`: AppKit's side
+  is as it was.
+
 ### S5. Finder
 
 | # | Item | Done when |
@@ -1069,6 +1323,325 @@ both hosts.
 | S5.4 | `NSToolbar`, `NSToolbarItem` | Tests |
 | S5.5 | Dragging (current API: `NSDraggingSession`), the drag pasteboard in process; a `NSWorkspace` subset | Tests |
 | S5.6 | **Finder:** desktop (D14: browser windows), icon view, then list view; spatial placement; Trash (D12); metadata in extended attributes | Reference checks (`filemanager-1`–`4`, `trashcan`) |
+
+**S5.1 and S5.2, built (2026-11-30)** on `phase4/s5-views`, over S3's
+branch. Both hosts pass: 697 tests and the smoke run; goldens unchanged.
+
+- Views are asked to draw only what shows, and clip to their bounds; scrolling
+  by the clip view's bounds origin; `NSClipView`, `NSScrollView` and
+  `NSScroller`, drawn from the theme's measured scroller parts.
+- **The window still redraws every visible view each frame:** it keeps no
+  backing store, so `setNeedsDisplay(_:)` records a rectangle without
+  narrowing the redraw.
+- **Not checked against a reference:** no recipe was added and refcheck wasn't
+  run. A test compares the horizontal layout with `openfile`'s rectangles.
+  The horizontal scroller is the vertical one turned; the corner between two
+  bars, pressed arrows and the border styles have no Jaguar source.
+- **Unverified:** default scroll amounts, no default border, the flipped
+  scroll view, the two new enums' values, the least thumb length and the
+  repeat timings.
+- Fable's findings A2, A7 and A8 are fixed here, and the wheel scrolls by
+  `scrollingDeltaX/Y`. 716 tests pass on both hosts.
+- `clipsToBounds` is true by default, unlike macOS 14. `trackKnob(with:)`
+  returns at once.
+
+**S5.3, built (2026-11-30)** on `phase4/s5-table`, over `phase4/s5-views`.
+Built on Linux alone; run on FreeBSD before the merge (below).
+
+- `NSTableView`, `NSTableColumn`, `NSTableHeaderView`, `NSTableHeaderCell`
+  and `NSOutlineView`. One row structure: a delegate's nil view means the
+  cell is drawn. Only rows that show have views or are asked for values. A
+  scroll view puts the table's header above its clip view.
+- Outline items are known by their `Hashable` value, else as objects; a value
+  that is neither traps.
+- New parts `outline.disclosure` and `listheader.sortindicator`
+  (`parts/outline.dl`) pass against `filemanager-3` and `-4`. No whole-table
+  recipe was made and no golden frozen.
+- **Not as Apple's:** the outline's data source and delegate protocols refine
+  the table's (Swift can't re-type `dataSource`); `NSSortDescriptor` has key
+  paths only on this Foundation; `NSTableColumn` isn't an
+  `NSUserInterfaceItemIdentification`.
+- **Left out:** editing, row heights, row views, resizing and moving columns,
+  column selection, type select, dragging rows (moved from S5.5 to S5.6).
+- **Unverified:** what the file headers list (selection by modifiers and
+  arrows, default spacing, `indentationPerLevel`, order of sort and click),
+  the blue selection with white text, a selection below the first row or of
+  several rows, the descending sort triangle.
+- `expandItem(_:)` does nothing for an item not yet asked for (under one
+  never expanded, or collapsed since).
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-table-views.md](reviews/2026-11-30-table-views.md)):
+  a click on text in a cell view sent no action, and a reload during an
+  expansion crashed; both fixed, with three smaller faults. Open, and wanted
+  before the Finder: `NSTableCellView`. A dictionary or array as an outline
+  item traps.
+- **S5.1–S5.3 on FreeBSD** (2026-11-30, with `main` merged in): passed.
+- **S5.2's scroller reference checks, made before the merge:**
+  `appkit-scroller-v@filemanager-2` and `appkit-scroller-h@openfile`, live
+  `NSScrollView`s in RefCheckApp. Each bar is compared whole; all that
+  differs is in the thumb's rounded ends, as `scroller-v` and `scroller-h`
+  record, and is accepted citing them. The 28 earlier scenes pass, and
+  `oto-barshot`'s and `oto-dockshot`'s renders are pixel for pixel what they
+  were before views clipped.
+
+**S5.4, built (2026-11-30)** on `phase4/s5-toolbar`.
+
+- **`NSToolbar`, `NSToolbarItem`,** the delegate and item validation
+  protocols, and on `NSWindow` `toolbar`, `toggleToolbarShown(_:)`,
+  `showsToolbarButton` and `runToolbarCustomizationPalette(_:)`. Every method
+  of Apple's delegate protocol is declared.
+- **The toolbar is in the frame and not in the content,** as Apple's page for
+  `frameRect(forContentRect:)` says; the class methods don't count it. The
+  window draws it as a second view tree above the content.
+- **Proposed:** that a toolbar coming or going leaves the content's size and
+  moves the frame's foot, and that a zoomed window's content gives the room;
+  items asked for when the toolbar is on a window or its items are read;
+  validation as presses, releases, key releases and modifier changes end, and
+  as the window's key and main state or first responder change; also as a
+  press on an item begins, and after a command from the menu bar.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-toolbar.md](reviews/2026-11-30-toolbar.md)): three
+  must-fix faults, fixed (an item for the responder chain came up disabled
+  and lost its first click; one just refused still fired; the print item's
+  action), with several smaller. Open there: `NSUserInterfaceValidations`
+  among others.
+- **Looks,** from `menu-1` and `mail-1` (the header of `NSToolbarView.swift`
+  has the figures). `appkit-toolbar@menu-1` passes
+  ([refcheck/toolbar-appkit.md](../refcheck/toolbar-appkit.md)); the 30
+  earlier scenes pass unchanged.
+- **Stored, not acted on:** the customisation palette, autosaving,
+  `sizeMode`, the selection's highlight (no Jaguar picture shows one),
+  tool tips, `menuFormRepresentation`, `visibilityPriority`. **No overflow
+  menu:** items that don't fit aren't shown, from the end, and can't be
+  reached.
+- **Not there:** toolbars of one identifier sharing items,
+  `NSToolbarItemGroup`, a validation when only the model changes (it comes at
+  the next press, or by `NSApp.setWindowsNeedUpdate(true)`), and what macOS
+  added late (`possibleLabels`, `isHidden`,
+  `style`, `badge`, `backgroundTintColor`).
+
+**S5.5, dragging built (2026-11-30)** on `phase4/s5-dragging`. S5.5 is two
+halves; `NSWorkspace` (with S3.5) is the other, and first needs a way to know
+what runs.
+
+- **The API,** `NSDragging.swift`: sessions, items, sources, destinations
+  among views (the toolbar's too) and windows. `NSView`'s destination methods
+  are its own, to override, as Apple's `NSView` conforms.
+- **Carried by Wayland** (`WaylandClient/Drag.swift`,
+  `WaylandDragging.swift`): from the press's serial, by `wayland.xml`'s rules
+  for `accept`, `set_actions` and `finish`; our own drag, known by its mark, is
+  read from the pasteboard, never through a pipe; another's is held as the
+  selection is, read when asked, bounded, a list of URLs as one item each.
+  Without a window system that carries drags, AppKit follows the pointer over
+  its own windows. The WindowServer needed no change.
+- **The picture** is the first item's, its top left at the pointer (not where
+  its frame was taken hold of), at one pixel a point, 256 at most each way.
+- **Proposed:** to the window system a drag copies or moves; what only other
+  applications may be refused is kept from them by giving them no data.
+- **Not as a Mac:** a carried drag says neither where it is nor where it
+  ended (Wayland says neither), so `movedTo` isn't sent; Escape doesn't call
+  a carried drag off (no key reaches an application during one); another
+  application's data can't be read after the drop returns.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-11-30-dragging.md](reviews/2026-11-30-dragging.md)): four
+  must-fix faults, fixed (a drag that was never confirmed stopped all later
+  ones; a source could be told of a move that never happened; a second drag
+  emptied the first's pasteboard; the pointer stayed "dragging"), and
+  `NSWindow` no longer declares the destination methods itself.
+- **Not there:** tables' and outlines' own dragging (**moved to S5.6,** with
+  the Finder's), file promises, formations, spring loading, item enumeration,
+  modifier keys, periodic updates.
+- **Checks:** AppKit's logic off screen; through the real WindowServer, one
+  application onto itself (and the drag after), a refusal, the picture, and
+  from one application to another, several files among them. **Not run:** a
+  source that stalls or dies part way; a client not ours at either end
+  (`tc_start_drag`'s test client was planned and not used); a drop from or
+  onto a GTK application (to try with `geany` when the Finder drags).
+- **Proposed:** a click in the source's application ends a drag whose
+  destination hasn't answered yet, which cuts a slow one off. A window's
+  delegate must declare `NSDraggingDestination` to be asked.
+
+**S5.5, the second half: how an application knows what runs** (**Proposed**,
+`phase4/s5-workspace`). The WindowServer knows which applications there are,
+foreign ones too; `lsd` knows what a process is; an ordinary application can't
+bind the shell protocol. The options:
+
+| | Option | Against it |
+|---|---|---|
+| a | `lsd` keeps the list | It would have to be a shell process: it parses files from the user's folders and starts programs, starts on demand (which a shell process can't), and answers one request at a time, with nothing to push over |
+| b | A new shell service (or the Dock) keeps it and serves it | Another privileged process, or one that also draws the Dock; a second copy of the list; each client's subscription to rebuild when it restarts |
+| **c** | **The WindowServer offers every client a cut-down listing;** `lsd` says only what each process is | Any Wayland client of the session learns which applications run (a process of the same user can already, from the process table) |
+
+**(c) is built.** `otorongo-workspace-v1` is read-only: each application's
+number, process, app id, and whether it is hidden or in front. No windows,
+titles or menu addresses, so WINDOWSERVER-AND-SHELL §4.2's rule (an ordinary
+application can't list windows) holds. It is the source of truth, pushed over
+a connection the application has, and nothing is lost when `lsd` restarts.
+
+**The subset** is what the Finder (S5.6) will call: `NSRunningApplication`;
+`NSWorkspace`'s running, front and menu bar applications, their notifications,
+`hideOtherApplications()`, `urlForApplication(withBundleIdentifier:)`,
+`openApplication(at:configuration:)` and `open(_:)` for applications.
+`icon(forFile:)`, `recycle`, `isFilePackage` and opening documents go with
+S5.6.
+
+**Built,** as above. How it behaves:
+
+- **The listing** has an application from its first window on screen, or from
+  saying where its menus are, until its last connection ends, so a splash
+  window closing isn't a quit. The shell's processes are left out (**the
+  Finder** will have to be let in, S5.6; a shell process's connection carries
+  `loginwindow`'s credentials, so its process isn't the one listed either).
+- **Bound only on first use,** and the first listing is waited for on an event
+  queue of its own, so a first read inside an event handler dispatches nothing
+  else.
+- **What each is** comes from `lsd` ("identify-all", one request for many,
+  since `lsd` answers one client at a time). An application is listed, and its
+  launch told, once `lsd` has answered or failed. The first read waits up to a
+  second; later ones are asked off the thread. If `lsd` can't be asked, it is
+  listed by its program's name and asked about again with the next listing.
+  So where `lsd`, started on demand, takes longer than that second to start,
+  the first read has no bundle identifiers until something next changes. (The
+  tests start it first.)
+- **Who sees it** (**Proposed**): every client, a sandboxed one
+  (`security_context_v1`) too, which may well not see the process table. To
+  settle with sandboxing.
+- **Values change only as the run loop turns,** and may be read from any
+  thread, as Apple says. Off the application's thread, nothing is listed until
+  it has first been asked for there.
+- **A record follows the WindowServer's number,** never the process's.
+  `terminate()` and `forceTerminate()` signal a process only while it still
+  runs the program it was identified by, and answer false otherwise (so also
+  after the program's file is replaced).
+- **Opening** a running application sends it MenuWire's `reopen`; else `lsd`
+  starts it, and the object handed back is the one later listed.
+- **Not as on a Mac:** another application can't be activated, hidden or shown
+  (**false**). The WindowServer lets the one in front hand the front on
+  (S3.0), but nothing carries that to the other, so a running application
+  opened again doesn't come forward by itself: **the Finder will need this.**
+  Also: `forceTerminate()` ends one process (the shell's Force Quit ends them
+  all); a port with no application service gets `SIGTERM` from `terminate()`;
+  `OpenConfiguration.activates` isn't acted on; will-launch is never posted;
+  no key-value observing, `icon`, `launchDate` or `executableArchitecture`;
+  documents aren't opened.
+- **Found on the way, and fixed** (both were on `main`): a title or app id
+  near 4 KB, passed to the shell, made a message over libwayland's limit and
+  ended the Dock's or the bar's connection; and cutting a long title to fit
+  its bar cost the square of its length, stopping the WindowServer for
+  seconds.
+- **Reviewed by Fable before the merge**
+  ([reviews/2026-12-01-workspace.md](reviews/2026-12-01-workspace.md)): one
+  must-fix fault, fixed (a signal could reach a stranger), with the others it
+  found but two. Open there: `SIGTERM` where a polite quit can't be asked,
+  and what Mac source would still miss.
+
+**S5.6, the Finder: what finished means.** Ticked as each slice merges.
+
+- [x] **AppKit groundwork:** `NSTableCellView`, rows dragged from tables and
+  outlines, the toolbar's view switch and search field, an icon in the title
+  bar ([reviews/2026-12-01-finder-appkit.md](reviews/2026-12-01-finder-appkit.md))
+- [x] **The model:** listing, sorting, history, status text and dates
+  (`FinderCore`)
+- [x] **Browser windows:** toolbar, status bar, icon view, list view; records
+  for `filemanager-1`–`4` and `trashcan`
+  ([refcheck/finder-window.md](../refcheck/finder-window.md))
+- [x] **Desktop and session:** the desktop picture and disk icon (record
+  against `empty`, [refcheck/finder-desktop.md](../refcheck/finder-desktop.md)),
+  a `Finder.app` (`tools/make-finder-app.sh`), started by `loginwindow`; its
+  Dock tile, first, which can't be removed or quit
+- [x] **Browse in Finder,** in the smoke run on both hosts: a folder opened
+  from the desktop, down and back
+- [x] **Opening:** documents by type through `lsd`, folders in the running
+  Finder, ports shown as applications
+  ([reviews/2026-12-01-opening.md](reviews/2026-12-01-opening.md))
+- [x] **File operations and the Trash** (D12, with XDG interoperation), the
+  Dock's Trash tile, files dragged
+  ([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md))
+- [x] **Metadata** in extended attributes with the fallback file; icon places
+  remembered
+- [x] **Records by §5** for what has no reference
+  ([refcheck/finder-composed.md](../refcheck/finder-composed.md); composed,
+  no second source or 10.2 capture yet)
+
+**Read as:** "spatial placement" in the row above is remembered icon places;
+spatial windows wait for a reference (D14). Column view's button is disabled
+(D13). The Force Quit window is the Dock's (D4), not part of this.
+
+**How the Finder connects** (**Proposed**). The desktop needs layer shell,
+which only the shell's privileged socket offers, but the WindowServer treats
+its clients as no application: their windows don't take the front, they are
+listed nowhere, and their process is `loginwindow`'s. So the Finder holds
+**two connections**: its windows on the ordinary one, like any application,
+and the desktop's surface and the shell requests (bringing an application,
+itself too, forward) on the privileged one. The other way, a rule in the
+WindowServer that one privileged client is an application, would change
+about ten places that decide what is in front.
+
+**As built.** AppKit's `NSApplication` takes a second backend (SPI) for the
+desktop's window, which wires nothing of the application's own. With nothing
+in front the Finder asks as any application does, which the WindowServer
+grants only while nothing is: asking over the shell's connection took the
+front from an application that had just come to it. The bar's stand-in
+"Finder" shows only when no Finder runs. It looks again at the folders it
+shows every two seconds, by their times (**no file watching yet**). It
+refuses to quit. Where `Finder.app` is installed is the packaging's to say:
+`lsd` must index its folder.
+
+**Opening, as built** (**Proposed**). A document's type is told by its name's
+extension, from a table of our own; no file is opened to guess, and nothing is
+ever run for being opened. A bundle that declares the extension or type comes
+before a port; text goes to what opens plain text. There is no choosing a
+default application. A folder opened from elsewhere, and a file's folder, are
+shown by the running Finder, which hears it as MenuWire's `open` and Cocoa's
+`application(_:open:)`. A running application opened again is brought forward
+by the Finder, over the shell's connection: this is the one place something
+other than the person's choice in the Dock or switcher brings another
+application forward.
+
+**File operations, as built** (**Proposed**). New Folder, Duplicate, Move to
+Trash and Empty Trash (asked first), a name edited with Return in every view,
+and files dragged between windows, the list, the desktop and the Dock's
+Trash. A drag moves within a volume and copies between two; one that may only
+copy never moves. The person's Trash is XDG's home trash, `~/.Trash` a link
+to it, and another volume's is its `.Trash-<uid>` (only for a volume the
+system lists; else the home trash takes a copy). Emptying is the only delete.
+A move between volumes takes away only what it copied, after it is on the
+disk. A disk, and a port among the applications, can't be moved or thrown
+away; **emptying the Trash and a move to another volume stop at a disk
+mounted inside what they act on.** A move to another volume takes the user's
+attributes, access lists and second names with it, and **where it can't,
+leaves the original too** (Proposed). The volumes are asked about off the
+main thread: a window, the desktop, a list's open folders, a folder's time
+and a path's status are read by threads (one in flight for each window and
+place, the latest waiting), so a hung disk stops only the window showing it;
+each volume's Trash is looked at by a thread of its own (the Dock's too); and
+file work runs beside other work except where both touch the same files. The commands act on the desktop or a window, whichever was last
+pressed in or given the keyboard. For that (**Proposed**),
+`otorongo_shell_v1` version 3 has `activate_app_keeping_desktop`, which
+brings an application forward and leaves the keyboard on the asker's desktop;
+the Finder asks it for a press on its own. The WindowServer also gives the
+keyboard back to a desktop after a menu, and leaves it there when the
+application's active window closes or is minimised. The two connections are
+put in order by the keyboard's serials. Any other activation takes it, one
+of an application with no window too. An alert clears every selection.
+
+**Metadata, as built** (**Proposed**). Icon places only. Each is an extended
+attribute on the file (`otorongo.place` for windows, `otorongo.desktop`),
+with the folder's inode, so a file moved elsewhere has no place there. Where
+it can't be set (a file system that keeps none; on Linux a link or special
+file) the folder's `.otorongo-folder` keeps it by name, and such a place is
+lost when the file is renamed. A copy has none. View choices and window
+frames aren't remembered.
+
+**What the slices needed of AppKit.** A window on the second connection
+carries its drags by it; drags reach and start from layer surfaces; one mark
+serves all of an application's connections (without it a drag from the
+desktop into a window would wait on itself); and modifier flags follow
+Wayland's own events, so a click after ⌘ was let go is no ⌘-click. The
+desktop takes the keyboard when clicked (`on_demand`).
+
+**Not built:** the list in [finder-composed.md](../refcheck/finder-composed.md);
+file watching; spatial windows (D14); column view (D13).
 
 ### S6. Foreign menus
 

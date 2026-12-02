@@ -59,11 +59,18 @@ public enum FrameArt {
         /// cannot be minimised or zoomed): drawn grey, and never lit by the
         /// pointer.
         public var disabled: Set<Button>
+        /// The button at the right end that shows and hides a toolbar.
+        public var toolbarButton: Bool
+        /// Room is left before the title for the icon of what the window
+        /// shows (`titleIconRect`), which whoever asked draws.
+        public var titleIcon: Bool
 
         public init(width: CGFloat, title: String, active: Bool, lights: Lights = .normal, scale: CGFloat = 1,
-                    disabled: Set<Button> = []) {
+                    disabled: Set<Button> = [], toolbarButton: Bool = false, titleIcon: Bool = false) {
+            self.titleIcon = titleIcon
             self.width = width; self.title = title; self.active = active; self.lights = lights; self.scale = scale
             self.disabled = disabled
+            self.toolbarButton = toolbarButton
         }
     }
 
@@ -89,35 +96,73 @@ public enum FrameArt {
             try Appearance.drawPart(b.part, state: PartState(lightState(b, key)),
                                     in: Art.flipped(b.box, height: h), context: c)
         }
-        let title = titleLayout(key.title, width: w)
+        if key.toolbarButton {
+            try Appearance.drawPart("gadget.pill", state: PartState(bar),
+                                    in: Art.flipped(FrameMetrics.toolbarButton(width: w), height: h), context: c)
+        }
+        let title = titleLayout(key, width: w)
         guard !title.text.isEmpty else { return }
         try Appearance.drawPart("window.title", state: PartState(label: title.text, parameters: ["x": Double(title.centerX)]),
                                 in: Art.flipped(FrameMetrics.titleBar(width: w), height: h), context: c)
     }
 
+    /// The title's place in `key`'s title bar, `w` wide.
+    static func titleLayout(_ key: Key, width w: CGFloat) -> (text: String, centerX: CGFloat) {
+        titleLayout(key.title, width: w,
+                    rightEnd: key.toolbarButton ? FrameMetrics.toolbarButton(width: w).minX : w,
+                    leading: key.titleIcon ? titleIconSize + titleIconGap : 0)
+    }
+
+    /// Where the title bar's icon goes (filemanager-2: 16 points square, 3
+    /// down, 3 before the title), in the bar's coordinates, top left; nil
+    /// with no icon, or no title to stand by.
+    public static func titleIconRect(_ key: Key, width w: CGFloat) -> CGRect? {
+        guard key.titleIcon else { return nil }
+        let title = titleLayout(key, width: w)
+        guard !title.text.isEmpty else { return nil }
+        let left = title.centerX - titleWidth(title.text) / 2 - titleIconGap - titleIconSize
+        return CGRect(x: left.rounded(), y: 3, width: titleIconSize, height: titleIconSize)
+    }
+
+    static let titleIconSize: CGFloat = 16
+    static let titleIconGap: CGFloat = 3
+
     /// Where the title goes, as Jaguar placed it: centred on the title bar,
     /// unless that would run into the lights, then moved right of them; if it
     /// still doesn't fit before the right margin, cut with an ellipsis.
-    public static func titleLayout(_ title: String, width w: CGFloat) -> (text: String, centerX: CGFloat) {
-        let left = Button.zoom.box.maxX + titleGap, right = w - titleGap
+    ///
+    /// `leading` is room kept before the text and centred with it (an icon's).
+    public static func titleLayout(_ title: String, width w: CGFloat, rightEnd: CGFloat? = nil,
+                                   leading: CGFloat = 0) -> (text: String, centerX: CGFloat) {
+        let left = Button.zoom.box.maxX + titleGap + leading, right = (rightEnd ?? w) - titleGap
         guard right > left else { return ("", w / 2) }
         let room = right - left
-        var text = title
+        var text = String(title.prefix(titleCharacters))
         var width = titleWidth(text)
         if width > room {
-            // Drop characters from the end until the rest and "…" fit.
-            var chars = Array(title)
-            repeat {
-                chars.removeLast()
-                text = String(chars).trimmingCharacters(in: .whitespaces) + "\u{2026}"
-                width = titleWidth(text)
-            } while width > room && !chars.isEmpty
+            // The most characters that fit with "…" after them, found by
+            // halving: a client's title may be thousands long, and this runs
+            // in the WindowServer, so each measurement counts.
+            let chars = Array(title.prefix(titleCharacters))
+            func cut(_ n: Int) -> String {
+                String(chars.prefix(n)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
+            }
+            var fits = 0, over = chars.count + 1
+            while over - fits > 1 {
+                let middle = (fits + over) / 2
+                if titleWidth(cut(middle)) <= room { fits = middle } else { over = middle }
+            }
+            text = cut(fits)
+            width = titleWidth(text)
             if width > room { return ("", w / 2) }
         }
-        let centred = w / 2
+        let centred = w / 2 + leading / 2
         let x = centred - width / 2 >= left ? centred : left + width / 2
         return (text, x)
     }
+
+    /// More characters than any title bar has room for.
+    static let titleCharacters = 1024
 
     /// The space Jaguar keeps between the lights and the title, and at the
     /// right end of the bar.

@@ -43,39 +43,40 @@ package final class Stage {
 
     /// The next new content `surface` commits, once a display draws it,
     /// answers the input at `inputAt` (C6). Off the present path.
-    package func expectReply(from surface: UnsafeMutablePointer<wlr_surface>, inputAt: UInt64) {
+    package func expectReply(from surface: UnsafeMutablePointer<wlr_surface>, kind: ReplyKind = .menu,
+                             inputAt: UInt64) {
         stopListeningForReply()
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        replyCommit = tw_listen(&surface.pointee.events.commit, { ctx, data in
-            guard let ctx, let data else { return }
-            let committed = data.assumingMemoryBound(to: wlr_surface.self).pointee.current.committed
-            Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue().replyWatch
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe replyCommit = unsafe tw_listen(&surface.pointee.events.commit, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let committed = unsafe data.assumingMemoryBound(to: wlr_surface.self).pointee.current.committed
+            unsafe Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue().replyWatch
                 .committed(newContent: committed & WLR_SURFACE_STATE_BUFFER.rawValue != 0)
-        }, me)
-        replyDestroy = tw_listen(&surface.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let stage = Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me)
+        unsafe replyDestroy = unsafe tw_listen(&surface.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let stage = unsafe Unmanaged<Stage>.fromOpaque(ctx).takeUnretainedValue()
             stage.replyWatch.disarm()
             stage.stopListeningForReply()
-        }, me)
-        replyWatch.arm(surface, inputAt: inputAt)
+        }, unsafe me)
+        unsafe replyWatch.arm(surface, kind: kind, inputAt: inputAt)
     }
 
     private func stopListeningForReply() {
-        if let replyCommit { tw_listener_free(replyCommit) }
-        if let replyDestroy { tw_listener_free(replyDestroy) }
-        replyCommit = nil; replyDestroy = nil
+        if let replyCommit = unsafe replyCommit { unsafe tw_listener_free(replyCommit) }
+        if let replyDestroy = unsafe replyDestroy { unsafe tw_listener_free(replyDestroy) }
+        unsafe replyCommit = nil; unsafe replyDestroy = nil
     }
 
     /// A new output's scene: it gets every node there already is, in order.
     /// Each surface's acquire point under explicit sync, for every scene
     /// adopted now or later (nil without it).
     package var acquire: ((UnsafeMutablePointer<wlr_surface>) -> (UnsafeMutablePointer<wlr_drm_syncobj_timeline>?, UInt64))? {
-        didSet { for s in scenes { s.acquire = acquire } }
+        didSet { for s in scenes { unsafe s.acquire = unsafe acquire } }
     }
 
     package func adopt(_ scene: SurfaceScene) {
-        scene.acquire = acquire
+        unsafe scene.acquire = unsafe acquire
         scene.replyWatch = replyWatch
         scenes.append(scene)
         for band in SceneBand.allCases {

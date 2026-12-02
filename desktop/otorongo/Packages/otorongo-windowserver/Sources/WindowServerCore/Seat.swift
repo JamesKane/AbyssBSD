@@ -26,10 +26,10 @@ import Glibc
 package final class Seat {
     package let seat: UnsafeMutablePointer<wlr_seat>
     private unowned let compositor: Compositor
-    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     /// Listeners that belong to one input device: freed when it goes, or
     /// wlroots asserts on a destroy signal still listened to (ADE §2.41).
-    private var deviceListeners: [UnsafeMutableRawPointer: [UnsafeMutablePointer<tw_listener>?]] = [:]
+    private var deviceListeners: [UnsafeMutableRawPointer: [UnsafeMutablePointer<tw_listener>?]] = unsafe [:]
     private var capabilities: UInt32 = 0
     private let keyboardDefaults: UserDefaults?
 
@@ -70,7 +70,7 @@ package final class Seat {
     package private(set) var cursorImage: CursorImage = .shape(.default)
     package private(set) var cursorSurface: UnsafeMutablePointer<wlr_surface>?
     private var cursorHotX: Int32 = 0, cursorHotY: Int32 = 0
-    private var cursorSurfaceListeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var cursorSurfaceListeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     private var cursorNode: StageNode?
     private var dragIconNode: StageNode?
     private var dragIconListener: UnsafeMutablePointer<tw_listener>?
@@ -87,8 +87,8 @@ package final class Seat {
     /// Where each touch point's surface sits, so motion is in its coordinates.
     private var touchOrigins: [Int32: (x: Double, y: Double)] = [:]
 
-    private var standInPointers: [UnsafeMutablePointer<wlr_pointer>] = []
-    private var standInKeyboards: [UnsafeMutablePointer<wlr_keyboard>] = []
+    private var standInPointers: [UnsafeMutablePointer<wlr_pointer>] = unsafe []
+    private var standInKeyboards: [UnsafeMutablePointer<wlr_keyboard>] = unsafe []
 
     // Witnesses.
     package private(set) var selectionsAccepted = 0
@@ -104,9 +104,9 @@ package final class Seat {
         let m = compositor.layout.main ?? DisplayBox(name: "", x: 0, y: 0, width: 2, height: 2)
         cursorX = Double(m.x) + Double(m.width) / 2
         cursorY = Double(m.y) + Double(m.height) / 2
-        let display = compositor.session.display
-        guard let s = wlr_seat_create(display, "seat0") else { throw .noGlobal("wl_seat") }
-        seat = s
+        let display = unsafe compositor.session.display
+        guard let s = unsafe wlr_seat_create(display, "seat0") else { throw .noGlobal("wl_seat") }
+        unsafe seat = unsafe s
         compositor.seat = self
         // A Jaguar machine always has a keyboard and a mouse: offer both from
         // the start, so every client binds wl_pointer and wl_keyboard as it
@@ -116,113 +116,113 @@ package final class Seat {
         // wl_keyboard, and be lost (PHASE3 P3.9: the jail's sample tests).
         addCapability(UInt32(WL_SEAT_CAPABILITY_POINTER.rawValue) | UInt32(WL_SEAT_CAPABILITY_KEYBOARD.rawValue))
 
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        listeners.append(tw_listen(&compositor.session.backend.pointee.events.new_input, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(device: data.assumingMemoryBound(to: wlr_input_device.self))
-        }, me))
-        for d in compositor.session.takeStartupInputs() { attach(device: d) }
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe listeners.append(tw_listen(&compositor.session.backend.pointee.events.new_input, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(device: data.assumingMemoryBound(to: wlr_input_device.self))
+        }, unsafe me))
+        for unsafe d in unsafe compositor.session.takeStartupInputs() { unsafe attach(device: d) }
 
         // Virtual devices: how a test harness or an on-screen keyboard drives
         // the seat as a person would.
-        guard let vp = wlr_virtual_pointer_manager_v1_create(display) else { throw .noGlobal("zwlr_virtual_pointer_manager_v1") }
-        listeners.append(tw_listen(&vp.pointee.events.new_virtual_pointer, { ctx, data in
-            guard let ctx, let data else { return }
-            let ev = data.assumingMemoryBound(to: wlr_virtual_pointer_v1_new_pointer_event.self)
-            guard let p = ev.pointee.new_pointer else { return }
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(pointer: &p.pointee.pointer)
-        }, me))
-        guard let vk = wlr_virtual_keyboard_manager_v1_create(display) else { throw .noGlobal("zwp_virtual_keyboard_manager_v1") }
-        listeners.append(tw_listen(&vk.pointee.events.new_virtual_keyboard, { ctx, data in
-            guard let ctx, let data else { return }
-            let k = data.assumingMemoryBound(to: wlr_virtual_keyboard_v1.self)
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(keyboard: &k.pointee.keyboard)
-        }, me))
+        guard let vp = unsafe wlr_virtual_pointer_manager_v1_create(display) else { throw .noGlobal("zwlr_virtual_pointer_manager_v1") }
+        unsafe listeners.append(tw_listen(&vp.pointee.events.new_virtual_pointer, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let ev = unsafe data.assumingMemoryBound(to: wlr_virtual_pointer_v1_new_pointer_event.self)
+            guard let p = unsafe ev.pointee.new_pointer else { return }
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(pointer: &p.pointee.pointer)
+        }, unsafe me))
+        guard let vk = unsafe wlr_virtual_keyboard_manager_v1_create(display) else { throw .noGlobal("zwp_virtual_keyboard_manager_v1") }
+        unsafe listeners.append(tw_listen(&vk.pointee.events.new_virtual_keyboard, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let k = unsafe data.assumingMemoryBound(to: wlr_virtual_keyboard_v1.self)
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().attach(keyboard: &k.pointee.keyboard)
+        }, unsafe me))
 
         // The clipboard and the primary selection: wlroots checks the serial;
         // the compositor has to accept, or every copy goes nowhere.
-        listeners.append(tw_listen(&s.pointee.events.request_set_selection, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_seat_request_set_selection_event.self)
-            wlr_seat_set_selection(seat.seat, ev.pointee.source, ev.pointee.serial)
+        unsafe listeners.append(tw_listen(&s.pointee.events.request_set_selection, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_seat_request_set_selection_event.self)
+            unsafe wlr_seat_set_selection(seat.seat, ev.pointee.source, ev.pointee.serial)
             seat.selectionsAccepted += 1
-        }, me))
-        listeners.append(tw_listen(&s.pointee.events.request_set_primary_selection, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_seat_request_set_primary_selection_event.self)
-            wlr_seat_set_primary_selection(seat.seat, ev.pointee.source, ev.pointee.serial)
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&s.pointee.events.request_set_primary_selection, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_seat_request_set_primary_selection_event.self)
+            unsafe wlr_seat_set_primary_selection(seat.seat, ev.pointee.source, ev.pointee.serial)
             seat.primarySelectionsAccepted += 1
-        }, me))
+        }, unsafe me))
         // Drag and drop: only from a press the client really received.
-        listeners.append(tw_listen(&s.pointee.events.request_start_drag, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_seat_request_start_drag_event.self)
-            guard let drag = ev.pointee.drag else { return }
-            if wlr_seat_validate_pointer_grab_serial(seat.seat, ev.pointee.origin, ev.pointee.serial) {
-                wlr_seat_start_pointer_drag(seat.seat, drag, ev.pointee.serial)
-            } else if let src = drag.pointee.source {
-                wlr_data_source_destroy(src)
+        unsafe listeners.append(tw_listen(&s.pointee.events.request_start_drag, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_seat_request_start_drag_event.self)
+            guard let drag = unsafe ev.pointee.drag else { return }
+            if unsafe wlr_seat_validate_pointer_grab_serial(seat.seat, ev.pointee.origin, ev.pointee.serial) {
+                unsafe wlr_seat_start_pointer_drag(seat.seat, drag, ev.pointee.serial)
+            } else if let src = unsafe drag.pointee.source {
+                unsafe wlr_data_source_destroy(src)
             }
-        }, me))
-        listeners.append(tw_listen(&s.pointee.events.start_drag, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&s.pointee.events.start_drag, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             seat.dragsStarted += 1
-            seat.startDragIcon(data.assumingMemoryBound(to: wlr_drag.self).pointee.icon)
-        }, me))
+            unsafe seat.startDragIcon(data.assumingMemoryBound(to: wlr_drag.self).pointee.icon)
+        }, unsafe me))
         // The pointer's picture: a client may set it only while it has the
         // pointer, or a window behind could change the cursor over another.
-        listeners.append(tw_listen(&s.pointee.events.request_set_cursor, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_seat_pointer_request_set_cursor_event.self)
-            guard ev.pointee.seat_client == seat.seat.pointee.pointer_state.focused_client else {
+        unsafe listeners.append(tw_listen(&s.pointee.events.request_set_cursor, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_seat_pointer_request_set_cursor_event.self)
+            guard unsafe ev.pointee.seat_client == seat.seat.pointee.pointer_state.focused_client else {
                 seat.cursorRefused += 1
                 return
             }
             seat.cursorRequests += 1
-            if let surface = ev.pointee.surface {
-                seat.setCursor(surface: surface, hotX: ev.pointee.hotspot_x, hotY: ev.pointee.hotspot_y)
+            if let surface = unsafe ev.pointee.surface {
+                unsafe seat.setCursor(surface: surface, hotX: ev.pointee.hotspot_x, hotY: ev.pointee.hotspot_y)
             } else {
                 seat.setCursor(.hidden)
             }
-        }, me))
-        if let shapes = wlr_cursor_shape_manager_v1_create(display, 1) {
-            listeners.append(tw_listen(&shapes.pointee.events.request_set_shape, { ctx, data in
-                guard let ctx, let data else { return }
-                let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-                let ev = data.assumingMemoryBound(to: wlr_cursor_shape_manager_v1_request_set_shape_event.self)
-                guard ev.pointee.device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER,
-                      ev.pointee.seat_client == seat.seat.pointee.pointer_state.focused_client,
-                      let name = wlr_cursor_shape_v1_name(ev.pointee.shape) else {
+        }, unsafe me))
+        if let shapes = unsafe wlr_cursor_shape_manager_v1_create(display, 1) {
+            unsafe listeners.append(tw_listen(&shapes.pointee.events.request_set_shape, { ctx, data in
+                guard let ctx = unsafe ctx, let data = unsafe data else { return }
+                let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+                let ev = unsafe data.assumingMemoryBound(to: wlr_cursor_shape_manager_v1_request_set_shape_event.self)
+                guard unsafe ev.pointee.device_type == WLR_CURSOR_SHAPE_MANAGER_V1_DEVICE_TYPE_POINTER,
+                      unsafe ev.pointee.seat_client == seat.seat.pointee.pointer_state.focused_client,
+                      let name = unsafe wlr_cursor_shape_v1_name(ev.pointee.shape) else {
                     seat.cursorRefused += 1
                     return
                 }
                 seat.cursorRequests += 1
                 // A shape the theme doesn't draw shows the arrow.
-                seat.setCursor(.shape(PointerArt.Shape(rawValue: String(cString: name)) ?? .default))
-            }, me))
+                unsafe seat.setCursor(.shape(PointerArt.Shape(rawValue: String(cString: name)) ?? .default))
+            }, unsafe me))
         }
-        listeners.append(tw_listen(&s.pointee.pointer_state.events.focus_change, { ctx, data in
-            guard let ctx, let data else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_seat_pointer_focus_change_event.self)
-            if ev.pointee.old_surface != ev.pointee.new_surface { seat.setCursor(.shape(.default)) }
-        }, me))
+        unsafe listeners.append(tw_listen(&s.pointee.pointer_state.events.focus_change, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_seat_pointer_focus_change_event.self)
+            if unsafe ev.pointee.old_surface != ev.pointee.new_surface { seat.setCursor(.shape(.default)) }
+        }, unsafe me))
         updateCursorNode()
     }
 
     deinit {
-        for l in listeners { tw_listener_free(l) }
-        for l in cursorSurfaceListeners { tw_listener_free(l) }
-        tw_listener_free(dragIconListener)
-        for group in deviceListeners.values { for l in group { tw_listener_free(l) } }
-        deviceListeners = [:]
-        for p in standInPointers { tw_stand_in_pointer_destroy(p) }
-        for k in standInKeyboards { tw_stand_in_keyboard_destroy(k) }
+        for unsafe l in unsafe listeners { unsafe tw_listener_free(l) }
+        for unsafe l in unsafe cursorSurfaceListeners { unsafe tw_listener_free(l) }
+        unsafe tw_listener_free(dragIconListener)
+        for unsafe group in unsafe deviceListeners.values { for unsafe l in unsafe group { unsafe tw_listener_free(l) } }
+        unsafe deviceListeners = unsafe [:]
+        for unsafe p in unsafe standInPointers { unsafe tw_stand_in_pointer_destroy(p) }
+        for unsafe k in unsafe standInKeyboards { unsafe tw_stand_in_keyboard_destroy(k) }
     }
 
     private static func ms() -> UInt32 { UInt32(truncatingIfNeeded: Mono.now() / 1_000_000) }
@@ -230,152 +230,152 @@ package final class Seat {
     // MARK: - Devices
 
     private func forget(device: UnsafeMutableRawPointer) {
-        guard let group = deviceListeners.removeValue(forKey: device) else { return }
-        for l in group { tw_listener_free(l) }
+        guard let group = unsafe deviceListeners.removeValue(forKey: device) else { return }
+        for unsafe l in unsafe group { unsafe tw_listener_free(l) }
     }
 
     private func attach(device: UnsafeMutablePointer<wlr_input_device>) {
-        switch device.pointee.type {
+        switch unsafe device.pointee.type {
         case WLR_INPUT_DEVICE_POINTER:
-            if let p = wlr_pointer_from_input_device(device) { attach(pointer: p) }
+            if let p = unsafe wlr_pointer_from_input_device(device) { unsafe attach(pointer: p) }
         case WLR_INPUT_DEVICE_KEYBOARD:
-            if let k = wlr_keyboard_from_input_device(device) {
+            if let k = unsafe wlr_keyboard_from_input_device(device) {
                 // Before attaching: setting the seat's keyboard is what sends
                 // clients the keymap.
-                giveKeymap(to: k)
-                attach(keyboard: k)
+                unsafe giveKeymap(to: k)
+                unsafe attach(keyboard: k)
             }
         case WLR_INPUT_DEVICE_TOUCH:
-            if let t = wlr_touch_from_input_device(device) { attach(touch: t) }
+            if let t = unsafe wlr_touch_from_input_device(device) { unsafe attach(touch: t) }
         default:
             break
         }
     }
 
     private func attach(pointer: UnsafeMutablePointer<wlr_pointer>) {
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        var group: [UnsafeMutablePointer<tw_listener>?] = []
-        group.append(tw_listen(&pointer.pointee.events.motion_absolute, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_pointer_motion_absolute_event.self)
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        var group: [UnsafeMutablePointer<tw_listener>?] = unsafe []
+        unsafe group.append(tw_listen(&pointer.pointee.events.motion_absolute, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_pointer_motion_absolute_event.self)
             // Absolute devices span the whole layout, 0…1.
             let b = s.compositor.layout.bounds
-            s.moveCursor(to: Double(b.x) + e.pointee.x * Double(b.width), Double(b.y) + e.pointee.y * Double(b.height),
+            unsafe s.moveCursor(to: Double(b.x) + e.pointee.x * Double(b.width), Double(b.y) + e.pointee.y * Double(b.height),
                          timeMsec: e.pointee.time_msec)
-        }, me))
-        group.append(tw_listen(&pointer.pointee.events.motion, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_pointer_motion_event.self)
-            s.relativeMotion(e)
-        }, me))
-        group.append(tw_listen(&pointer.pointee.events.button, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_pointer_button_event.self)
-            s.button(e.pointee.button, state: e.pointee.state, timeMsec: e.pointee.time_msec)
-        }, me))
-        group.append(tw_listen(&pointer.pointee.events.axis, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_pointer_axis_event.self)
-            wlr_seat_pointer_notify_axis(s.seat, e.pointee.time_msec, e.pointee.orientation, e.pointee.delta,
+        }, unsafe me))
+        unsafe group.append(tw_listen(&pointer.pointee.events.motion, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_pointer_motion_event.self)
+            unsafe s.relativeMotion(e)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&pointer.pointee.events.button, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_pointer_button_event.self)
+            unsafe s.button(e.pointee.button, state: e.pointee.state, timeMsec: e.pointee.time_msec)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&pointer.pointee.events.axis, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_pointer_axis_event.self)
+            unsafe wlr_seat_pointer_notify_axis(s.seat, e.pointee.time_msec, e.pointee.orientation, e.pointee.delta,
                                          e.pointee.delta_discrete, e.pointee.source, e.pointee.relative_direction)
-        }, me))
-        group.append(tw_listen(&pointer.pointee.events.frame, { ctx, _ in
-            guard let ctx else { return }
-            wlr_seat_pointer_notify_frame(Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().seat)
-        }, me))
-        group.append(tw_listen(&pointer.pointee.base.events.destroy, { ctx, data in
-            guard let ctx, let data else { return }
-            guard let p = wlr_pointer_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(p))
-        }, me))
-        deviceListeners[UnsafeMutableRawPointer(pointer)] = group
+        }, unsafe me))
+        unsafe group.append(tw_listen(&pointer.pointee.events.frame, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe wlr_seat_pointer_notify_frame(Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().seat)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&pointer.pointee.base.events.destroy, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            guard let p = unsafe wlr_pointer_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(p))
+        }, unsafe me))
+        unsafe deviceListeners[UnsafeMutableRawPointer(pointer)] = unsafe group
         addCapability(UInt32(WL_SEAT_CAPABILITY_POINTER.rawValue))
     }
 
     private func attach(keyboard: UnsafeMutablePointer<wlr_keyboard>) {
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        var group: [UnsafeMutablePointer<tw_listener>?] = []
-        group.append(tw_listen(&keyboard.pointee.events.key, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_keyboard_key_event.self)
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        var group: [UnsafeMutablePointer<tw_listener>?] = unsafe []
+        unsafe group.append(tw_listen(&keyboard.pointee.events.key, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_keyboard_key_event.self)
             s.compositor.stage.noteInput(at: Mono.now())
-            if e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED { s.unansweredInputAt = Mono.now() }
-            s.compositor.idle?.activity(seat: s.seat)
+            if unsafe e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED { s.unansweredInputAt = Mono.now() }
+            unsafe s.compositor.idle?.activity(seat: s.seat)
             // The WindowServer hears it first: after this line the focused
             // client has it and the WindowServer never sees it again.
-            if let kbd = wlr_seat_get_keyboard(s.seat), s.intercept(e, keyboard: kbd) { return }
-            wlr_seat_keyboard_notify_key(s.seat, e.pointee.time_msec, e.pointee.keycode, UInt32(e.pointee.state.rawValue))
-        }, me))
-        group.append(tw_listen(&keyboard.pointee.events.modifiers, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let kbd = data.assumingMemoryBound(to: wlr_keyboard.self)
-            if wlr_keyboard_get_modifiers(kbd) & Seat.modLogo == 0 { s.endSwitching(cancelled: false) }
-            wlr_seat_keyboard_notify_modifiers(s.seat, &kbd.pointee.modifiers)
-        }, me))
-        group.append(tw_listen(&keyboard.pointee.base.events.destroy, { ctx, data in
-            guard let ctx, let data else { return }
-            guard let k = wlr_keyboard_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(k))
-        }, me))
-        deviceListeners[UnsafeMutableRawPointer(keyboard)] = group
-        wlr_seat_set_keyboard(seat, keyboard)
+            if let kbd = unsafe wlr_seat_get_keyboard(s.seat), unsafe s.intercept(e, keyboard: kbd) { return }
+            unsafe wlr_seat_keyboard_notify_key(s.seat, e.pointee.time_msec, e.pointee.keycode, UInt32(e.pointee.state.rawValue))
+        }, unsafe me))
+        unsafe group.append(tw_listen(&keyboard.pointee.events.modifiers, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let kbd = unsafe data.assumingMemoryBound(to: wlr_keyboard.self)
+            if unsafe wlr_keyboard_get_modifiers(kbd) & Seat.modLogo == 0 { s.endSwitching(cancelled: false) }
+            unsafe wlr_seat_keyboard_notify_modifiers(s.seat, &kbd.pointee.modifiers)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&keyboard.pointee.base.events.destroy, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            guard let k = unsafe wlr_keyboard_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(k))
+        }, unsafe me))
+        unsafe deviceListeners[UnsafeMutableRawPointer(keyboard)] = unsafe group
+        unsafe wlr_seat_set_keyboard(seat, keyboard)
         addCapability(UInt32(WL_SEAT_CAPABILITY_KEYBOARD.rawValue))
         // Whoever was to have the keys before any keyboard existed is told
         // now (ADE P9.2): a layer surface with an open menu, else the window.
-        if let l = keyboardLayer { enterKeyboardPastGrabs(l.surface) } else if let t = focused { enterKeyboard(t.surface) }
+        if let l = keyboardLayer { unsafe enterKeyboardPastGrabs(l.surface) } else if let t = focused { unsafe enterKeyboard(t.surface) }
     }
 
     private func attach(touch: UnsafeMutablePointer<wlr_touch>) {
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        var group: [UnsafeMutablePointer<tw_listener>?] = []
-        group.append(tw_listen(&touch.pointee.events.down, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_touch_down_event.self)
-            let (x, y) = s.layoutPoint(e.pointee.x, e.pointee.y)
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        var group: [UnsafeMutablePointer<tw_listener>?] = unsafe []
+        unsafe group.append(tw_listen(&touch.pointee.events.down, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_touch_down_event.self)
+            let (x, y) = unsafe s.layoutPoint(e.pointee.x, e.pointee.y)
             guard case .surface(let surface, let sx, let sy, let owner)? = s.target(at: x, y) else { return }
             if case .window(let t) = owner { s.focus(t) }
-            s.touchOrigins[e.pointee.touch_id] = (x - sx, y - sy)
-            _ = wlr_seat_touch_notify_down(s.seat, surface, e.pointee.time_msec, e.pointee.touch_id, sx, sy)
-        }, me))
-        group.append(tw_listen(&touch.pointee.events.motion, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_touch_motion_event.self)
-            guard let o = s.touchOrigins[e.pointee.touch_id] else { return }
-            let (x, y) = s.layoutPoint(e.pointee.x, e.pointee.y)
-            wlr_seat_touch_notify_motion(s.seat, e.pointee.time_msec, e.pointee.touch_id, x - o.x, y - o.y)
-        }, me))
-        group.append(tw_listen(&touch.pointee.events.up, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_touch_up_event.self)
-            guard s.touchOrigins.removeValue(forKey: e.pointee.touch_id) != nil else { return }
-            _ = wlr_seat_touch_notify_up(s.seat, e.pointee.time_msec, e.pointee.touch_id)
-        }, me))
-        group.append(tw_listen(&touch.pointee.events.cancel, { ctx, data in
-            guard let ctx, let data else { return }
-            let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-            let e = data.assumingMemoryBound(to: wlr_touch_cancel_event.self)
-            guard s.touchOrigins.removeValue(forKey: e.pointee.touch_id) != nil else { return }
-            wlr_seat_touch_notify_clear_focus(s.seat, e.pointee.time_msec, e.pointee.touch_id)
-        }, me))
-        group.append(tw_listen(&touch.pointee.events.frame, { ctx, _ in
-            guard let ctx else { return }
-            wlr_seat_touch_notify_frame(Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().seat)
-        }, me))
-        group.append(tw_listen(&touch.pointee.base.events.destroy, { ctx, data in
-            guard let ctx, let data else { return }
-            guard let t = wlr_touch_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
-            Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(t))
-        }, me))
-        deviceListeners[UnsafeMutableRawPointer(touch)] = group
+            unsafe s.touchOrigins[e.pointee.touch_id] = (x - sx, y - sy)
+            _ = unsafe wlr_seat_touch_notify_down(s.seat, surface, e.pointee.time_msec, e.pointee.touch_id, sx, sy)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&touch.pointee.events.motion, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_touch_motion_event.self)
+            guard let o = unsafe s.touchOrigins[e.pointee.touch_id] else { return }
+            let (x, y) = unsafe s.layoutPoint(e.pointee.x, e.pointee.y)
+            unsafe wlr_seat_touch_notify_motion(s.seat, e.pointee.time_msec, e.pointee.touch_id, x - o.x, y - o.y)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&touch.pointee.events.up, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_touch_up_event.self)
+            guard unsafe s.touchOrigins.removeValue(forKey: e.pointee.touch_id) != nil else { return }
+            _ = unsafe wlr_seat_touch_notify_up(s.seat, e.pointee.time_msec, e.pointee.touch_id)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&touch.pointee.events.cancel, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+            let e = unsafe data.assumingMemoryBound(to: wlr_touch_cancel_event.self)
+            guard unsafe s.touchOrigins.removeValue(forKey: e.pointee.touch_id) != nil else { return }
+            unsafe wlr_seat_touch_notify_clear_focus(s.seat, e.pointee.time_msec, e.pointee.touch_id)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&touch.pointee.events.frame, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe wlr_seat_touch_notify_frame(Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().seat)
+        }, unsafe me))
+        unsafe group.append(tw_listen(&touch.pointee.base.events.destroy, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            guard let t = unsafe wlr_touch_from_input_device(data.assumingMemoryBound(to: wlr_input_device.self)) else { return }
+            unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().forget(device: UnsafeMutableRawPointer(t))
+        }, unsafe me))
+        unsafe deviceListeners[UnsafeMutableRawPointer(touch)] = unsafe group
         addCapability(UInt32(WL_SEAT_CAPABILITY_TOUCH.rawValue))
     }
 
@@ -386,7 +386,7 @@ package final class Seat {
 
     private func addCapability(_ cap: UInt32) {
         capabilities |= cap
-        wlr_seat_set_capabilities(seat, capabilities)
+        unsafe wlr_seat_set_capabilities(seat, capabilities)
     }
 
     // MARK: - Stand-in devices (tests; what libinput hands a compositor)
@@ -394,20 +394,20 @@ package final class Seat {
     /// A pointer the WindowServer owns. Move it with `tw_stand_in_pointer_move`
     /// (0…1 of the layout) and press with `tw_stand_in_pointer_button`.
     package func addStandInPointer() -> UnsafeMutablePointer<wlr_pointer>? {
-        guard let p = tw_stand_in_pointer_create() else { return nil }
-        standInPointers.append(p)
-        attach(pointer: p)
-        return p
+        guard let p = unsafe tw_stand_in_pointer_create() else { return nil }
+        unsafe standInPointers.append(p)
+        unsafe attach(pointer: p)
+        return unsafe p
     }
 
     /// A keyboard with no keymap of its own, as libinput's arrive: it gets
     /// the session's.
     package func addStandInKeyboard() -> UnsafeMutablePointer<wlr_keyboard>? {
-        guard let k = tw_stand_in_keyboard_create() else { return nil }
-        standInKeyboards.append(k)
-        giveKeymap(to: k)
-        attach(keyboard: k)
-        return k
+        guard let k = unsafe tw_stand_in_keyboard_create() else { return nil }
+        unsafe standInKeyboards.append(k)
+        unsafe giveKeymap(to: k)
+        unsafe attach(keyboard: k)
+        return unsafe k
     }
 
     // MARK: - Keymap
@@ -415,34 +415,34 @@ package final class Seat {
     /// A keyboard that arrived without a keymap (libinput's never have one)
     /// gets one, or keys reach clients as codes nobody can read (ADE §2.70).
     private func giveKeymap(to keyboard: UnsafeMutablePointer<wlr_keyboard>) {
-        guard keyboard.pointee.keymap == nil, let keymap = Self.compileKeymap(defaults: keyboardDefaults) else { return }
-        defer { xkb_keymap_unref(keymap) }
-        _ = wlr_keyboard_set_keymap(keyboard, keymap)
-        wlr_keyboard_set_repeat_info(keyboard, 25, 600)
+        guard unsafe keyboard.pointee.keymap == nil, let keymap = unsafe Self.compileKeymap(defaults: keyboardDefaults) else { return }
+        defer { unsafe xkb_keymap_unref(keymap) }
+        _ = unsafe wlr_keyboard_set_keymap(keyboard, keymap)
+        unsafe wlr_keyboard_set_repeat_info(keyboard, 25, 600)
     }
 
     /// The session's layout: `XKB_DEFAULT_*` in the environment wins
     /// (xkbcommon reads it); else `XKBLayout`, `XKBVariant` and `XKBOptions`
     /// in the WindowServer's preferences domain; else xkbcommon's default.
     package static func compileKeymap(defaults: UserDefaults?) -> OpaquePointer? {
-        guard let ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS) else { return nil }
-        defer { xkb_context_unref(ctx) }
-        if getenv("XKB_DEFAULT_LAYOUT") == nil, let layout = defaults?.string(forKey: "XKBLayout"), !layout.isEmpty {
+        guard let ctx = unsafe xkb_context_new(XKB_CONTEXT_NO_FLAGS) else { return nil }
+        defer { unsafe xkb_context_unref(ctx) }
+        if unsafe getenv("XKB_DEFAULT_LAYOUT") == nil, let layout = defaults?.string(forKey: "XKBLayout"), !layout.isEmpty {
             let variant = defaults?.string(forKey: "XKBVariant") ?? "", options = defaults?.string(forKey: "XKBOptions") ?? ""
-            let km = layout.withCString { l in
-                variant.withCString { v in
-                    options.withCString { o in
-                        var names = xkb_rule_names(rules: nil, model: nil, layout: l,
+            let km = unsafe layout.withCString { l in
+                unsafe variant.withCString { v in
+                    unsafe options.withCString { o in
+                        var names = unsafe xkb_rule_names(rules: nil, model: nil, layout: l,
                                                    variant: variant.isEmpty ? nil : v,
                                                    options: options.isEmpty ? nil : o)
-                        return xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)
+                        return unsafe xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)
                     }
                 }
             }
-            if let km { return km }
+            if let km = unsafe km { return unsafe km }
             ServerLog.say("keyboard: layout \(layout) does not compile; using the default")
         }
-        return xkb_keymap_new_from_names(ctx, nil, XKB_KEYMAP_COMPILE_NO_FLAGS)
+        return unsafe xkb_keymap_new_from_names(ctx, nil, XKB_KEYMAP_COMPILE_NO_FLAGS)
     }
 
     // MARK: - Key bindings (the WindowServer's own few)
@@ -456,15 +456,15 @@ package final class Seat {
     /// press: a client must never see a key come up it never saw go down.
     private func intercept(_ e: UnsafeMutablePointer<wlr_keyboard_key_event>,
                            keyboard: UnsafeMutablePointer<wlr_keyboard>) -> Bool {
-        let code = e.pointee.keycode
-        guard e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED else { return consumedKeys.remove(code) != nil }
-        guard let state = keyboard.pointee.xkb_state else { return false }
+        let code = unsafe e.pointee.keycode
+        guard unsafe e.pointee.state == WL_KEYBOARD_KEY_STATE_PRESSED else { return consumedKeys.remove(code) != nil }
+        guard let state = unsafe keyboard.pointee.xkb_state else { return false }
         var syms: UnsafePointer<xkb_keysym_t>?
-        let n = xkb_state_key_get_syms(state, code + 8, &syms)
-        guard n > 0, let syms else { return false }
-        let mods = wlr_keyboard_get_modifiers(keyboard)
+        let n = unsafe xkb_state_key_get_syms(state, code + 8, &syms)
+        guard n > 0, let syms = unsafe syms else { return false }
+        let mods = unsafe wlr_keyboard_get_modifiers(keyboard)
         for i in 0..<Int(n) {
-            let sym = syms[i]
+            let sym = unsafe syms[i]
             // Ctrl-Alt-F1…F12 (xkb's XF86Switch_VT_n): a text console. Only
             // with a session to switch; otherwise the key goes on.
             if sym >= Self.symVT1 && sym < Self.symVT1 + 12, compositor.session.changeVT(sym - Self.symVT1 + 1) {
@@ -472,8 +472,8 @@ package final class Seat {
             }
             // ⌥⌘-Esc: Force Quit.
             if sym == Self.symEscape, mods & Self.modAlt != 0, mods & Self.modLogo != 0 {
-                let app = focused?.client
-                if let onForceQuit { onForceQuit(app) } else { ServerLog.say("Force Quit asked for; no shell to ask yet") }
+                let app = unsafe focused?.client
+                if let onForceQuit = unsafe onForceQuit { unsafe onForceQuit(app) } else { ServerLog.say("Force Quit asked for; no shell to ask yet") }
                 return consume(code)
             }
             // Esc calls a switching off.
@@ -528,13 +528,13 @@ package final class Seat {
     package func target(at x: Double, _ y: Double) -> PointerTarget? {
         // Locked: lock surfaces and nothing else.
         if compositor.locked {
-            guard let (s, sx, sy) = compositor.lock?.surface(at: x, y) else { return nil }
-            return .surface(s, sx, sy, .lock)
+            guard let (s, sx, sy) = unsafe compositor.lock?.surface(at: x, y) else { return nil }
+            return unsafe .surface(s, sx, sy, .lock)
         }
         for p in compositor.visiblePopupsFrontToBack {
             guard let o = p.origin else { continue }
-            if let leaf = Self.leaf(of: p.surface, x - Double(o.x), y - Double(o.y)) {
-                return .surface(leaf.surface, leaf.x, leaf.y, .popup(p))
+            if let leaf = unsafe Self.leaf(of: p.surface, x - Double(o.x), y - Double(o.y)) {
+                return unsafe .surface(leaf.surface, leaf.x, leaf.y, .popup(p))
             }
         }
         if let hit = layerTarget(at: x, y, in: [.overlay, .top]) { return hit }
@@ -547,13 +547,13 @@ package final class Seat {
                 switch region {
                 case .outside: break
                 case .content:
-                    if let leaf = Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
-                        return .surface(leaf.surface, leaf.x, leaf.y, .window(t))
+                    if let leaf = unsafe Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
+                        return unsafe .surface(leaf.surface, leaf.x, leaf.y, .window(t))
                     }
                     return .frame(t, .content, fx, fy)
                 case .growBox where t.maximized:
-                    if let leaf = Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
-                        return .surface(leaf.surface, leaf.x, leaf.y, .window(t))
+                    if let leaf = unsafe Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
+                        return unsafe .surface(leaf.surface, leaf.x, leaf.y, .window(t))
                     }
                 default:
                     return .frame(t, region, fx, fy)
@@ -561,8 +561,8 @@ package final class Seat {
                 // Beyond the title bar but inside the surface (a client's
                 // own shadow or popover margin): the surface decides.
             }
-            if let leaf = Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
-                return .surface(leaf.surface, leaf.x, leaf.y, .window(t))
+            if let leaf = unsafe Self.leaf(of: t.surface, x - Double(t.surfaceX), y - Double(t.surfaceY)) {
+                return unsafe .surface(leaf.surface, leaf.x, leaf.y, .window(t))
             }
         }
         return layerTarget(at: x, y, in: [.bottom, .background])
@@ -570,8 +570,8 @@ package final class Seat {
 
     private func layerTarget(at x: Double, _ y: Double, in bands: [SceneBand]) -> PointerTarget? {
         for l in compositor.visibleLayers(in: bands) {
-            if let leaf = Self.leaf(of: l.surface, x - Double(l.rect.x), y - Double(l.rect.y)) {
-                return .surface(leaf.surface, leaf.x, leaf.y, .layer(l))
+            if let leaf = unsafe Self.leaf(of: l.surface, x - Double(l.rect.x), y - Double(l.rect.y)) {
+                return unsafe .surface(leaf.surface, leaf.x, leaf.y, .layer(l))
             }
         }
         return nil
@@ -582,8 +582,8 @@ package final class Seat {
     static func leaf(of root: UnsafeMutablePointer<wlr_surface>, _ lx: Double, _ ly: Double)
         -> (surface: UnsafeMutablePointer<wlr_surface>, x: Double, y: Double)? {
         var sx = 0.0, sy = 0.0
-        guard let s = wlr_surface_surface_at(root, lx, ly, &sx, &sy) else { return nil }
-        return (s, sx, sy)
+        guard let s = unsafe wlr_surface_surface_at(root, lx, ly, &sx, &sy) else { return nil }
+        return unsafe (s, sx, sy)
     }
 
     // MARK: - Pointer
@@ -592,26 +592,26 @@ package final class Seat {
     /// pointer (relative-pointer), then a constraint decides where the
     /// pointer itself goes.
     private func relativeMotion(_ e: UnsafeMutablePointer<wlr_pointer_motion_event>) {
-        let ev = e.pointee
-        compositor.constraints?.sendRelative(dx: ev.delta_x, dy: ev.delta_y, unaccelDX: ev.unaccel_dx,
+        let ev = unsafe e.pointee
+        unsafe compositor.constraints?.sendRelative(dx: ev.delta_x, dy: ev.delta_y, unaccelDX: ev.unaccel_dx,
                                              unaccelDY: ev.unaccel_dy, timeMsec: ev.time_msec)
-        let toX = cursorX + ev.delta_x, toY = cursorY + ev.delta_y
+        let toX = unsafe cursorX + ev.delta_x, toY = unsafe cursorY + ev.delta_y
         if compositor.moving == nil, compositor.resizing == nil, let c = compositor.constraints {
             guard let (x, y) = c.constrain(fromX: cursorX, fromY: cursorY, toX: toX, toY: toY) else {
-                compositor.idle?.activity(seat: seat)
-                wlr_seat_pointer_notify_frame(seat)
+                unsafe compositor.idle?.activity(seat: seat)
+                unsafe wlr_seat_pointer_notify_frame(seat)
                 return
             }
-            moveCursor(to: x, y, timeMsec: ev.time_msec)
+            unsafe moveCursor(to: x, y, timeMsec: ev.time_msec)
         } else {
-            moveCursor(to: toX, toY, timeMsec: ev.time_msec)
+            unsafe moveCursor(to: toX, toY, timeMsec: ev.time_msec)
         }
     }
 
     private func moveCursor(to x: Double, _ y: Double, timeMsec: UInt32) {
         (cursorX, cursorY) = compositor.layout.clamp(x, y)
         compositor.stage.noteInput(at: Mono.now())
-        compositor.idle?.activity(seat: seat)
+        unsafe compositor.idle?.activity(seat: seat)
         defer { compositor.constraints?.refresh() }
         updateCursorNode()
         // A move or resize owns the pointer: no client hears the motion.
@@ -627,6 +627,13 @@ package final class Seat {
         if moveHeld(hit, timeMsec: timeMsec) { return }
         updateHover(hit)
         point(at: hit, timeMsec: timeMsec)
+        // C6: what the Dock next draws answers this motion over it.
+        if case .surface(let s, _, _, .layer(let l))? = hit, l.isDock {
+            let now = Mono.now()
+            if compositor.stage.replyWatch.mayAwaitPointer(now: now) {
+                unsafe compositor.stage.expectReply(from: s, kind: .pointer, inputAt: now)
+            }
+        }
     }
 
     /// Motion while a client holds the pointer; false when none does.
@@ -640,16 +647,16 @@ package final class Seat {
     /// pointer. A drag and drop runs under wlroots' grab, and a lock ends
     /// the hold.
     private func moveHeld(_ hit: PointerTarget?, timeMsec: UInt32) -> Bool {
-        guard let held, seat.pointee.pointer_state.button_count > 0, seat.pointee.drag == nil,
+        guard let held = unsafe held, unsafe seat.pointee.pointer_state.button_count > 0, unsafe seat.pointee.drag == nil,
               !compositor.locked else { return false }
-        let state = seat.pointee.pointer_state
-        if state.grab == state.default_grab, state.focused_surface == held.surface {
-            wlr_seat_pointer_notify_motion(seat, timeMsec, cursorX - held.x, cursorY - held.y)
-        } else if case .surface(let s, let sx, let sy, _)? = hit, wl_resource_get_client(s.pointee.resource) == held.client {
-            wlr_seat_pointer_enter(seat, s, sx, sy)
-            wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy)
+        let state = unsafe seat.pointee.pointer_state
+        if unsafe state.grab == state.default_grab, unsafe state.focused_surface == held.surface {
+            unsafe wlr_seat_pointer_notify_motion(seat, timeMsec, cursorX - held.x, cursorY - held.y)
+        } else if case .surface(let s, let sx, let sy, _)? = hit, unsafe wl_resource_get_client(s.pointee.resource) == held.client {
+            unsafe wlr_seat_pointer_enter(seat, s, sx, sy)
+            unsafe wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy)
         } else {
-            wlr_seat_pointer_clear_focus(seat)
+            unsafe wlr_seat_pointer_clear_focus(seat)
         }
         return true
     }
@@ -660,14 +667,14 @@ package final class Seat {
         case .surface(let s, let sx, let sy, _)?:
             // `notify_enter` sends enter only when the surface changes: this
             // is the whole of enter and leave, between subsurfaces too.
-            wlr_seat_pointer_notify_enter(seat, s, sx, sy)
-            wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy)
+            unsafe wlr_seat_pointer_notify_enter(seat, s, sx, sy)
+            unsafe wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy)
         case .frame(_, let region, _, _)?:
             // No client owns a frame: whoever had the pointer is told it left.
-            wlr_seat_pointer_clear_focus(seat)
+            unsafe wlr_seat_pointer_clear_focus(seat)
             setCursor(.shape(region == .growBox ? .nwseResize : .default))
         case nil:
-            wlr_seat_pointer_clear_focus(seat)
+            unsafe wlr_seat_pointer_clear_focus(seat)
             setCursor(.shape(.default))
         }
     }
@@ -698,8 +705,8 @@ package final class Seat {
     /// The last button came up: the pointer goes to what it is over now,
     /// without waiting for it to move.
     private func endHold(timeMsec: UInt32) {
-        guard seat.pointee.pointer_state.button_count == 0 else { return }
-        held = nil
+        guard unsafe seat.pointee.pointer_state.button_count == 0 else { return }
+        unsafe held = nil
         let hit = target(at: cursorX, cursorY)
         updateHover(hit)
         point(at: hit, timeMsec: timeMsec)
@@ -721,13 +728,13 @@ package final class Seat {
 
     private func button(_ button: UInt32, state: wl_pointer_button_state, timeMsec: UInt32) {
         compositor.stage.noteInput(at: Mono.now())
-        compositor.idle?.activity(seat: seat)
+        unsafe compositor.idle?.activity(seat: seat)
         let pressed = state == WL_POINTER_BUTTON_STATE_PRESSED
         if pressed { unansweredInputAt = Mono.now() }
         if !pressed, compositor.moving != nil || compositor.resizing != nil {
             compositor.endMove()
             compositor.endResize()
-            _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
+            _ = unsafe wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
             endHold(timeMsec: timeMsec)
             return
         }
@@ -745,8 +752,8 @@ package final class Seat {
         // over a frame or nothing too: no window moves under a held button
         // (under a popup's grab, a release over no surface of the client's
         // dismisses its popups).
-        if held != nil, seat.pointee.pointer_state.button_count > 0 {
-            _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
+        if unsafe held != nil, unsafe seat.pointee.pointer_state.button_count > 0 {
+            _ = unsafe wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
             endHold(timeMsec: timeMsec)
             return
         }
@@ -755,8 +762,8 @@ package final class Seat {
             guard pressed else { return }
             // With a menu open, a press outside it only dismisses it. No
             // client owns a frame, so the popup's grab never hears this one.
-            if seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab, seat.pointee.drag == nil {
-                wlr_seat_pointer_end_grab(seat)
+            if unsafe seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab, unsafe seat.pointee.drag == nil {
+                unsafe wlr_seat_pointer_end_grab(seat)
                 return
             }
             frameClicks += 1
@@ -777,7 +784,7 @@ package final class Seat {
             // Outside the client whose menu is open the grab holds the
             // pointer off every surface: the press only dismisses the menu
             // (wlroots ends the grab), as on a frame. Nothing comes forward.
-            let dismissing = seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab
+            let dismissing = unsafe seat.pointee.pointer_state.grab != seat.pointee.pointer_state.default_grab
                 && seat.pointee.pointer_state.focused_surface == nil
             // Focus first, so the client gets the press already active.
             if pressed, !dismissing {
@@ -787,19 +794,19 @@ package final class Seat {
                 default: break
                 }
             }
-            _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
-            if pressed, seat.pointee.pointer_state.button_count == 1,
-               seat.pointee.pointer_state.focused_surface == surface {
-                held = (wl_resource_get_client(surface.pointee.resource), surface, cursorX - sx, cursorY - sy)
+            _ = unsafe wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
+            if pressed, unsafe seat.pointee.pointer_state.button_count == 1,
+               unsafe seat.pointee.pointer_state.focused_surface == surface {
+                unsafe held = unsafe (wl_resource_get_client(surface.pointee.resource), surface, cursorX - sx, cursorY - sy)
             }
         case nil:
-            _ = wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
+            _ = unsafe wlr_seat_pointer_notify_button(seat, timeMsec, button, state)
         }
     }
 
     private func perform(_ b: FrameArt.Button, on t: Toplevel) {
         switch b {
-        case .close: wlr_xdg_toplevel_send_close(t.xdg)
+        case .close: unsafe wlr_xdg_toplevel_send_close(t.xdg)
         case .minimize: compositor.setMinimized(t, true)
         case .zoom: compositor.setMaximized(t, !t.maximized)
         }
@@ -813,10 +820,11 @@ package final class Seat {
         // Under the lock nothing behind it may take the keyboard (§2.106).
         guard !compositor.locked else { return }
         compositor.raise(t)
+        deskBeforeMenu = nil
         guard focused !== t else {
             // The active window clicked while an on-demand layer (the menu
             // bar) had the keyboard: the keyboard comes back to it.
-            if let l = keyboardLayer, !l.wantsExclusiveKeyboard { keyboardLayer = nil; enterKeyboard(t.surface) }
+            if keyboardLayer != nil, windowsTakeKeyboard { keyboardLayer = nil; unsafe enterKeyboard(t.surface) }
             return
         }
         // A shell window remembers what was in front; between two of them
@@ -830,13 +838,12 @@ package final class Seat {
         focused = t
         compositor.windowlessFront = 0
         if let old {
-            _ = wlr_xdg_toplevel_set_activated(old.xdg, false)
+            _ = unsafe wlr_xdg_toplevel_set_activated(old.xdg, false)
             compositor.refreshArt(old)
         }
-        _ = wlr_xdg_toplevel_set_activated(t.xdg, true)
+        _ = unsafe wlr_xdg_toplevel_set_activated(t.xdg, true)
         compositor.refreshArt(t)
-        // An exclusive layer (a lock-like overlay) keeps the keyboard.
-        if !(keyboardLayer?.wantsExclusiveKeyboard ?? false) { keyboardLayer = nil; enterKeyboard(t.surface) }
+        if windowsTakeKeyboard { keyboardLayer = nil; unsafe enterKeyboard(t.surface) }
         compositor.focusChanged()
         compositor.constraints?.refresh()
     }
@@ -858,10 +865,48 @@ package final class Seat {
     /// overlay), if one has it.
     package private(set) weak var keyboardLayer: LayerSurface?
 
+    /// The desktop (a background layer) that had the keyboard when a bar or
+    /// another layer above took it: a menu closed gives it back there.
+    private weak var deskBeforeMenu: LayerSurface?
+
+    private func remember(before l: LayerSurface) {
+        if l.layer == 0 || keyboardLayer == nil {
+            deskBeforeMenu = nil
+        } else if let old = keyboardLayer, old.layer == 0 {
+            deskBeforeMenu = old
+        }
+    }
+
+    /// The desktop with the keyboard, if it is `client`'s.
+    func desktopKeyboard(of client: OpaquePointer?) -> LayerSurface? {
+        guard let l = keyboardLayer, l.layer == 0, unsafe wl_resource_get_client(l.surface.pointee.resource) == client
+        else { return nil }
+        return l
+    }
+
+    /// The desktop that keeps the keyboard while a window is made active.
+    private weak var kept: LayerSurface?
+
+    /// Do `work`, which may make a window active, with the keyboard left on
+    /// `desktop` (nil for nothing to keep).
+    func keeping(_ desktop: LayerSurface?, while work: () -> Void) {
+        kept = desktop
+        work()
+        kept = nil
+    }
+
+    /// Whether a window made active is given the keyboard: not from an
+    /// exclusive layer (a lock-like overlay), nor from a desktop kept.
+    private var windowsTakeKeyboard: Bool {
+        guard let l = keyboardLayer else { return true }
+        return !l.wantsExclusiveKeyboard && l !== kept
+    }
+
     package func giveKeyboard(to l: LayerSurface) {
         guard !compositor.locked, keyboardLayer !== l else { return }
+        remember(before: l)
         keyboardLayer = l
-        enterKeyboard(l.surface)
+        unsafe enterKeyboard(l.surface)
     }
 
     /// A layer surface opened a menu (a popup with a grab): it has the
@@ -870,8 +915,9 @@ package final class Seat {
     /// ignores the ordinary call.
     func menuOpened(on l: LayerSurface) {
         guard !compositor.locked, !(keyboardLayer?.wantsExclusiveKeyboard ?? false) else { return }
+        remember(before: l)
         keyboardLayer = l
-        enterKeyboardPastGrabs(l.surface)
+        unsafe enterKeyboardPastGrabs(l.surface)
     }
 
     /// Its last menu went: the keyboard goes back to the active window.
@@ -879,26 +925,37 @@ package final class Seat {
         // The lock closes menus: the bar must not get the keyboard back
         // when it lifts.
         if compositor.locked {
+            deskBeforeMenu = nil
             if keyboardLayer === l, !l.wantsExclusiveKeyboard { keyboardLayer = nil }
             return
         }
         guard !l.wantsExclusiveKeyboard,
-              keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
+              unsafe keyboardLayer === l || seat.pointee.keyboard_state.focused_surface == l.surface else { return }
         keyboardLayer = nil
-        if let t = focused { enterKeyboardPastGrabs(t.surface) } else { wlr_seat_keyboard_clear_focus(seat) }
+        if let desk = deskBeforeMenu, desk.mapped {
+            deskBeforeMenu = nil
+            keyboardLayer = desk
+            unsafe enterKeyboardPastGrabs(desk.surface)
+        } else if let t = focused {
+            unsafe enterKeyboardPastGrabs(t.surface)
+        } else {
+            unsafe wlr_seat_keyboard_clear_focus(seat)
+        }
     }
 
     private func enterKeyboardPastGrabs(_ s: UnsafeMutablePointer<wlr_surface>) {
-        guard let kbd = wlr_seat_get_keyboard(seat) else { return }
-        wlr_seat_keyboard_enter(seat, s, &kbd.pointee.keycodes.0, kbd.pointee.num_keycodes, &kbd.pointee.modifiers)
+        guard let kbd = unsafe wlr_seat_get_keyboard(seat) else { return }
+        unsafe wlr_seat_keyboard_enter(seat, s, &kbd.pointee.keycodes.0, kbd.pointee.num_keycodes, &kbd.pointee.modifiers)
     }
 
     /// A layer surface went: the keyboard goes back to the active window.
     func layerGone(_ l: LayerSurface) {
+        // A bar gone with its menu open gives nothing back.
+        if keyboardLayer === l || deskBeforeMenu === l { deskBeforeMenu = nil }
         guard keyboardLayer === l else { return }
         keyboardLayer = nil
         if compositor.locked { return }
-        if let t = focused { enterKeyboard(t.surface) } else { wlr_seat_keyboard_notify_clear_focus(seat) }
+        if let t = focused { unsafe enterKeyboard(t.surface) } else { unsafe wlr_seat_keyboard_notify_clear_focus(seat) }
     }
 
     /// Locked: nobody behind the lock keeps the pointer or the keys.
@@ -906,35 +963,35 @@ package final class Seat {
         endSwitching(cancelled: true)
         pressedLight = nil
         hoveredFrame = nil
-        held = nil
-        wlr_seat_pointer_clear_focus(seat)
-        wlr_seat_keyboard_notify_clear_focus(seat)
-        if let s = compositor.lock?.firstMapped { enterKeyboard(s) }
+        unsafe held = nil
+        unsafe wlr_seat_pointer_clear_focus(seat)
+        unsafe wlr_seat_keyboard_notify_clear_focus(seat)
+        if let s = unsafe compositor.lock?.firstMapped { unsafe enterKeyboard(s) }
     }
 
     /// A lock surface drew: it gets the keyboard if no lock surface has it.
     func lockSurfaceCommitted(_ s: UnsafeMutablePointer<wlr_surface>) {
         guard compositor.locked else { return }
-        let has = seat.pointee.keyboard_state.focused_surface
-        if has == nil || has.map({ f in !(compositor.lock?.surfaces.contains { $0.surface == f } ?? false) }) == true {
-            enterKeyboard(s)
+        let has = unsafe seat.pointee.keyboard_state.focused_surface
+        if unsafe has == nil || has.map({ f in !(compositor.lock?.surfaces.contains { unsafe $0.surface == f } ?? false) }) == true {
+            unsafe enterKeyboard(s)
         }
-        if seat.pointee.pointer_state.focused_surface == nil, let (ls, sx, sy) = compositor.lock?.surface(at: cursorX, cursorY) {
-            wlr_seat_pointer_notify_enter(seat, ls, sx, sy)
+        if unsafe seat.pointee.pointer_state.focused_surface == nil, let (ls, sx, sy) = unsafe compositor.lock?.surface(at: cursorX, cursorY) {
+            unsafe wlr_seat_pointer_notify_enter(seat, ls, sx, sy)
         }
     }
 
     /// Unlocked: the keyboard goes back where it was.
     func sessionUnlocked() {
-        wlr_seat_pointer_clear_focus(seat)
-        if let l = keyboardLayer { enterKeyboard(l.surface) } else if let t = focused { enterKeyboard(t.surface) } else {
-            wlr_seat_keyboard_notify_clear_focus(seat)
+        unsafe wlr_seat_pointer_clear_focus(seat)
+        if let l = keyboardLayer { unsafe enterKeyboard(l.surface) } else if let t = focused { unsafe enterKeyboard(t.surface) } else {
+            unsafe wlr_seat_keyboard_notify_clear_focus(seat)
         }
     }
 
     private func enterKeyboard(_ s: UnsafeMutablePointer<wlr_surface>) {
-        guard let kbd = wlr_seat_get_keyboard(seat) else { return }
-        wlr_seat_keyboard_notify_enter(seat, s, &kbd.pointee.keycodes.0, kbd.pointee.num_keycodes, &kbd.pointee.modifiers)
+        guard let kbd = unsafe wlr_seat_get_keyboard(seat) else { return }
+        unsafe wlr_seat_keyboard_notify_enter(seat, s, &kbd.pointee.keycodes.0, kbd.pointee.num_keycodes, &kbd.pointee.modifiers)
     }
 
     /// The topmost visible window, or nobody.
@@ -949,10 +1006,10 @@ package final class Seat {
             compositor.behindShell = 0
             if let old = focused {
                 focused = nil
-                _ = wlr_xdg_toplevel_set_activated(old.xdg, false)
+                _ = unsafe wlr_xdg_toplevel_set_activated(old.xdg, false)
                 compositor.refreshArt(old)
             }
-            if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
+            if keyboardLayer == nil, !compositor.locked { unsafe wlr_seat_keyboard_notify_clear_focus(seat) }
             compositor.focusChanged()
         }
     }
@@ -963,7 +1020,15 @@ package final class Seat {
     package func focusedWindowLeft(_ t: Toplevel) {
         if compositor.isShellWindow(t) { return shellWindowLeft(t) }
         if let next = compositor.visibleToplevelsFrontToBack.first(where: { $0.app == t.app && $0 !== t }) {
-            focus(next)
+            // Closed or minimised with the keys on the desktop (⌘W after a
+            // press there): they stay, or the next window's selection would
+            // be what the next command takes.
+            // So too with a menu open over the desktop, whose closing and the
+            // window's may come in either order.
+            let desk = deskBeforeMenu
+            let holder = keyboardLayer.flatMap { $0.layer == 0 || desk != nil ? $0 : nil }
+            keeping(holder) { focus(next) }
+            if holder != nil { deskBeforeMenu = desk }
         } else if compositor.staysInFront(app: t.app) {
             leaveInFront(app: t.app, from: t)
         } else {
@@ -993,18 +1058,24 @@ package final class Seat {
     func bringForwardWithNoWindow(app: UInt32) {
         guard !compositor.locked else { return }
         compositor.behindShell = 0
+        // A desktop gives the keyboard up, or its keys would be taken for the
+        // application's, whose ⌘ keys go to the bar. Not the one kept.
+        if kept == nil || keyboardLayer !== kept {
+            deskBeforeMenu = nil
+            if keyboardLayer?.layer == 0 { keyboardLayer = nil }
+        }
         leaveInFront(app: app, from: focused)
     }
 
     /// `app` is in front with no window active; `t` was.
     private func leaveInFront(app: UInt32, from t: Toplevel?) {
         if let t, focused === t {
-            _ = wlr_xdg_toplevel_set_activated(t.xdg, false)
+            _ = unsafe wlr_xdg_toplevel_set_activated(t.xdg, false)
             compositor.refreshArt(t)
         }
         focused = nil
         compositor.windowlessFront = app
-        if keyboardLayer == nil, !compositor.locked { wlr_seat_keyboard_notify_clear_focus(seat) }
+        if keyboardLayer == nil, !compositor.locked { unsafe wlr_seat_keyboard_notify_clear_focus(seat) }
         compositor.focusChanged()
     }
 
@@ -1028,23 +1099,23 @@ package final class Seat {
     }
 
     private func setCursor(surface: UnsafeMutablePointer<wlr_surface>, hotX: Int32, hotY: Int32) {
-        if surface != cursorSurface {
+        if unsafe surface != cursorSurface {
             dropCursorSurface()
-            cursorSurface = surface
-            let me = Unmanaged.passUnretained(self).toOpaque()
-            cursorSurfaceListeners.append(tw_listen(&surface.pointee.events.destroy, { ctx, _ in
-                guard let ctx else { return }
-                Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().setCursor(.shape(.default))
-            }, me))
+            unsafe cursorSurface = unsafe surface
+            let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+            unsafe cursorSurfaceListeners.append(tw_listen(&surface.pointee.events.destroy, { ctx, _ in
+                guard let ctx = unsafe ctx else { return }
+                unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue().setCursor(.shape(.default))
+            }, unsafe me))
             // An attach offset moves the hotspot the other way.
-            cursorSurfaceListeners.append(tw_listen(&surface.pointee.events.commit, { ctx, _ in
-                guard let ctx else { return }
-                let s = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
-                guard let cs = s.cursorSurface else { return }
-                s.cursorHotX -= cs.pointee.current.dx
-                s.cursorHotY -= cs.pointee.current.dy
+            unsafe cursorSurfaceListeners.append(tw_listen(&surface.pointee.events.commit, { ctx, _ in
+                guard let ctx = unsafe ctx else { return }
+                let s = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+                guard let cs = unsafe s.cursorSurface else { return }
+                unsafe s.cursorHotX -= cs.pointee.current.dx
+                unsafe s.cursorHotY -= cs.pointee.current.dy
                 s.updateCursorNode()
-            }, me))
+            }, unsafe me))
         }
         cursorHotX = hotX; cursorHotY = hotY
         cursorImage = .client
@@ -1052,9 +1123,9 @@ package final class Seat {
     }
 
     private func dropCursorSurface() {
-        for l in cursorSurfaceListeners { tw_listener_free(l) }
-        cursorSurfaceListeners = []
-        cursorSurface = nil
+        for unsafe l in unsafe cursorSurfaceListeners { unsafe tw_listener_free(l) }
+        unsafe cursorSurfaceListeners = unsafe []
+        unsafe cursorSurface = nil
     }
 
     /// The pointer node: the theme's picture, the client's surface, or none,
@@ -1067,10 +1138,10 @@ package final class Seat {
             switch cursorImage {
             case .hidden: break
             case .client:
-                if let s = cursorSurface { cursorNode = stage.add(.surface(s), band: .cursor, x: 0, y: 0) }
+                if let s = unsafe cursorSurface { cursorNode = unsafe stage.add(.surface(s), band: .cursor, x: 0, y: 0) }
             case .shape(let shape):
                 if let p = compositor.art.pointer(shape, scale: compositor.scale) {
-                    cursorNode = stage.add(.texture(p.texture), band: .cursor, x: 0, y: 0, width: p.size, height: p.size)
+                    cursorNode = unsafe stage.add(.texture(p.texture), band: .cursor, x: 0, y: 0, width: p.size, height: p.size)
                 }
             }
         }
@@ -1086,16 +1157,16 @@ package final class Seat {
     }
 
     private func startDragIcon(_ icon: UnsafeMutablePointer<wlr_drag_icon>?) {
-        guard let icon, let s = icon.pointee.surface else { return }
+        guard let icon = unsafe icon, let s = unsafe icon.pointee.surface else { return }
         let cx = Int32(cursorX.rounded(.down)), cy = Int32(cursorY.rounded(.down))
-        dragIconNode = compositor.stage.add(.surface(s), band: .cursor, x: cx, y: cy)
-        dragIconListener = tw_listen(&icon.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let seat = Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
+        dragIconNode = unsafe compositor.stage.add(.surface(s), band: .cursor, x: cx, y: cy)
+        unsafe dragIconListener = unsafe tw_listen(&icon.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let seat = unsafe Unmanaged<Seat>.fromOpaque(ctx).takeUnretainedValue()
             if let n = seat.dragIconNode { seat.compositor.stage.remove(n) }
             seat.dragIconNode = nil
-            tw_listener_free(seat.dragIconListener)
-            seat.dragIconListener = nil
-        }, Unmanaged.passUnretained(self).toOpaque())
+            unsafe tw_listener_free(seat.dragIconListener)
+            unsafe seat.dragIconListener = nil
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 }

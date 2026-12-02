@@ -44,6 +44,13 @@ public protocol MenuProvider: AnyObject {
     /// done.
     func applicationQuit() -> CommandResult
     func applicationReopen() -> CommandResult
+    /// And to open files (absolute paths). Unlike the two above, the answer
+    /// is given once the application has handled them: `.ok` says it took
+    /// them, `.refused` why it didn't, and a sender that waits learns which.
+    /// The application's handler runs inside the request, so one that takes
+    /// long (a modal loop, say) keeps its sender waiting until the sender's
+    /// own timeout.
+    func applicationOpen(_ files: [String]) -> CommandResult
     /// The menu at `index` of the vocabulary's menus is about to be shown,
     /// or has been put away. An application that fills a menu as it opens
     /// does it now, and says `changed`.
@@ -53,6 +60,7 @@ public protocol MenuProvider: AnyObject {
 extension MenuProvider {
     public func applicationQuit() -> CommandResult { .refused("this application takes no quit request") }
     public func applicationReopen() -> CommandResult { .refused("this application takes no reopen request") }
+    public func applicationOpen(_ files: [String]) -> CommandResult { .refused("this application opens no files") }
     public func menu(_ index: Int, willBeShown shown: Bool) {}
 }
 
@@ -199,6 +207,12 @@ public final class MenuService {
         switch request.string("method") {
         case "quit": return MenuWire.resultReply(p.applicationQuit())
         case "reopen": return MenuWire.resultReply(p.applicationReopen())
+        case "open":
+            do throws(IPCError) {
+                return MenuWire.resultReply(p.applicationOpen(try MenuWire.openFiles(request)))
+            } catch {
+                return MenuWire.errorReply("\(error)")
+            }
         case "opening", "closed":
             guard let index = request.uint64("menu"), index < UInt64(p.menuModel.menus.count) else {
                 return MenuWire.errorReply("there is no such menu")

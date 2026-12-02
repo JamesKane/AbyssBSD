@@ -90,9 +90,9 @@ package final class WlrootsSession {
 
     /// The renderer wlroots chose (`WLR_RENDERER` may ask for one).
     package var rendererName: String {
-        if wlr_renderer_is_gles2(renderer) { return "gles2" }
-        if wlr_renderer_is_pixman(renderer) { return "pixman" }
-        if wlr_renderer_is_vk(renderer) { return "vulkan" }
+        if unsafe wlr_renderer_is_gles2(renderer) { return "gles2" }
+        if unsafe wlr_renderer_is_pixman(renderer) { return "pixman" }
+        if unsafe wlr_renderer_is_vk(renderer) { return "vulkan" }
         return "unknown"
     }
 
@@ -114,9 +114,9 @@ package final class WlrootsSession {
     package let kind: Kind
 
     /// Outputs the backend has announced and that still exist, in order.
-    package private(set) var outputs: [UnsafeMutablePointer<wlr_output>] = []
+    package private(set) var outputs: [UnsafeMutablePointer<wlr_output>] = unsafe []
     private var newOutputListener: UnsafeMutablePointer<tw_listener>?
-    private var outputDestroyListeners: [UInt: UnsafeMutablePointer<tw_listener>] = [:]
+    private var outputDestroyListeners: [UInt: UnsafeMutablePointer<tw_listener>] = unsafe [:]
     /// Set once the outputs found at start are configured; later arrivals
     /// are configured as they arrive.
     private var started = false
@@ -136,7 +136,7 @@ package final class WlrootsSession {
     /// that handles input existed: libinput announces every device present at
     /// start from inside `wlr_backend_start` (ADE PHASE4 §5.11, a dead
     /// keyboard on the first metal boot). The seat adopts them.
-    private var startupInputs: [UnsafeMutablePointer<wlr_input_device>] = []
+    private var startupInputs: [UnsafeMutablePointer<wlr_input_device>] = unsafe []
     private var startupInputListener: UnsafeMutablePointer<tw_listener>?
 
     /// The libseat session, when the backend needed one (DRM). It owns the VT
@@ -155,59 +155,59 @@ package final class WlrootsSession {
         // Software rendering for headless only, so its buffers are
         // CPU-readable (captures, goldens) and every headless run takes one
         // path. WLR_RENDERER from the environment still wins.
-        if case .headless = kind { setenv("WLR_RENDERER", "pixman", 0) }
+        if case .headless = kind { unsafe setenv("WLR_RENDERER", "pixman", 0) }
 
-        guard let d = wl_display_create() else { throw .noDisplay }
-        display = d
-        eventLoop = wl_display_get_event_loop(d)
+        guard let d = unsafe wl_display_create() else { throw .noDisplay }
+        unsafe display = unsafe d
+        unsafe eventLoop = unsafe wl_display_get_event_loop(d)
 
         let b: UnsafeMutablePointer<wlr_backend>
         switch kind {
         case .headless:
-            guard let hb = wlr_headless_backend_create(eventLoop) else { wl_display_destroy(d); throw .noBackend }
-            b = hb
+            guard let hb = unsafe wlr_headless_backend_create(eventLoop) else { unsafe wl_display_destroy(d); throw .noBackend }
+            unsafe b = unsafe hb
         case .auto:
             var sess: UnsafeMutablePointer<wlr_session>?
-            guard let ab = wlr_backend_autocreate(eventLoop, &sess) else { wl_display_destroy(d); throw .noBackend }
-            b = ab
-            session = sess
+            guard let ab = unsafe wlr_backend_autocreate(eventLoop, &sess) else { unsafe wl_display_destroy(d); throw .noBackend }
+            unsafe b = unsafe ab
+            unsafe session = unsafe sess
         }
-        backend = b
-        guard let r = wlr_renderer_autocreate(b) else { wl_display_destroy(d); throw .noRenderer }
-        renderer = r
-        guard let a = wlr_allocator_autocreate(b, r) else { wl_display_destroy(d); throw .noAllocator }
-        allocator = a
+        unsafe backend = unsafe b
+        guard let r = unsafe wlr_renderer_autocreate(b) else { unsafe wl_display_destroy(d); throw .noRenderer }
+        unsafe renderer = unsafe r
+        guard let a = unsafe wlr_allocator_autocreate(b, r) else { unsafe wl_display_destroy(d); throw .noAllocator }
+        unsafe allocator = unsafe a
 
         // Listen before the backend starts, or its announcements arrive with
         // nobody listening.
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        newOutputListener = tw_listen(&b.pointee.events.new_output, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe newOutputListener = unsafe tw_listen(&b.pointee.events.new_output, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
                 .adopt(data.assumingMemoryBound(to: wlr_output.self))
-        }, me)
-        startupInputListener = tw_listen(&b.pointee.events.new_input, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me)
+        unsafe startupInputListener = unsafe tw_listen(&b.pointee.events.new_input, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
                 .startupInputs.append(data.assumingMemoryBound(to: wlr_input_device.self))
-        }, me)
+        }, unsafe me)
 
         // Every stored property is set: from here a throw runs deinit, which
         // unhooks the listeners and then destroys the display. Destroying it
         // here as well asserted in wlr_backend_finish (ADE, 2026-10-02).
-        guard wlr_backend_start(b) else { throw .noBackend }
+        guard unsafe wlr_backend_start(b) else { throw .noBackend }
         if case .headless(let sizes, _) = kind {
-            for sz in sizes { _ = wlr_headless_add_output(b, UInt32(sz.width), UInt32(sz.height)) }
+            for sz in sizes { _ = unsafe wlr_headless_add_output(b, UInt32(sz.width), UInt32(sz.height)) }
         } else {
             // DRM enumerates connectors and a nested backend round-trips to
             // its host: give the loop a moment to deliver them.
-            for _ in 0..<50 where outputs.isEmpty {
-                wl_display_flush_clients(display)
-                _ = wl_event_loop_dispatch(eventLoop, 20)
+            for _ in 0..<50 where unsafe outputs.isEmpty {
+                unsafe wl_display_flush_clients(display)
+                _ = unsafe wl_event_loop_dispatch(eventLoop, 20)
             }
         }
-        guard !outputs.isEmpty else { throw .noOutput }
-        for (index, out) in outputs.enumerated() { try configure(out, index: index) }
+        guard unsafe !outputs.isEmpty else { throw .noOutput }
+        for unsafe (index, out) in unsafe outputs.enumerated() { unsafe try configure(out, index: index) }
         started = true
     }
 
@@ -215,60 +215,60 @@ package final class WlrootsSession {
     /// that arrives later.
     private func configure(_ out: UnsafeMutablePointer<wlr_output>, index: Int,
                            size: HeadlessSize? = nil) throws(BackendError) {
-        guard wlr_output_init_render(out, allocator, renderer) else { throw .renderInitFailed }
-        var state = wlr_output_state()
-        wlr_output_state_init(&state)
-        wlr_output_state_set_enabled(&state, true)
+        guard unsafe wlr_output_init_render(out, allocator, renderer) else { throw .renderInitFailed }
+        var state = unsafe wlr_output_state()
+        unsafe wlr_output_state_init(&state)
+        unsafe wlr_output_state_set_enabled(&state, true)
         switch kind {
         case .headless(let sizes, let hz):
             let sz = size ?? sizes[min(index, sizes.count - 1)]
-            wlr_output_state_set_custom_mode(&state, sz.width, sz.height, hz)
+            unsafe wlr_output_state_set_custom_mode(&state, sz.width, sz.height, hz)
         case .auto:
             // The display's own preferred mode: a panel has a native size and
             // rate, and a custom mode asks it to scale. A connector with no
             // modes still gets enabled.
-            if let mode = wlr_output_preferred_mode(out) { wlr_output_state_set_mode(&state, mode) }
+            if let mode = unsafe wlr_output_preferred_mode(out) { unsafe wlr_output_state_set_mode(&state, mode) }
         }
-        let ok = wlr_output_commit_state(out, &state)
-        wlr_output_state_finish(&state)
+        let ok = unsafe wlr_output_commit_state(out, &state)
+        unsafe wlr_output_state_finish(&state)
         guard ok else { throw .modeRejected }
         // Without the global, clients see no wl_output at all: screencopy and
         // per-output scale break while ordinary windows never notice.
-        wlr_output_create_global(out, display)
+        unsafe wlr_output_create_global(out, display)
     }
 
     private func adopt(_ out: UnsafeMutablePointer<wlr_output>) {
-        outputs.append(out)
-        outputDestroyListeners[UInt(bitPattern: out)] = tw_listen(&out.pointee.events.destroy, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe outputs.append(out)
+        unsafe outputDestroyListeners[UInt(bitPattern: out)] = unsafe tw_listen(&out.pointee.events.destroy, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<WlrootsSession>.fromOpaque(ctx).takeUnretainedValue()
                 .lose(data.assumingMemoryBound(to: wlr_output.self))
-        }, Unmanaged.passUnretained(self).toOpaque())
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
         guard started else { return }
         // The stand-in VT's way back: the same name and size as before, as a
         // DRM connector has when its session resumes.
         var size: HeadlessSize? = nil
         if !standInReturning.isEmpty {
             let r = standInReturning.removeFirst()
-            r.name.withCString { wlr_output_set_name(out, $0) }
+            unsafe r.name.withCString { unsafe wlr_output_set_name(out, $0) }
             size = r.size
         }
         do {
-            try configure(out, index: outputs.count - 1, size: size)
+            unsafe try configure(out, index: outputs.count - 1, size: size)
         } catch {
-            ServerLog.say("output \(String(cString: out.pointee.name)) arrived and could not be configured: \(error)")
+            ServerLog.say(unsafe "output \(String(cString: out.pointee.name)) arrived and could not be configured: \(error)")
             return
         }
         outputsReturned &+= 1
-        onOutputAdded?(out)
+        unsafe onOutputAdded?(out)
     }
 
     /// Inside wlroots' destroy signal, which lets a listener remove itself.
     private func lose(_ out: UnsafeMutablePointer<wlr_output>) {
         outputsLost &+= 1
-        onOutputRemoved?(out)
-        outputs.removeAll { $0 == out }
-        if let l = outputDestroyListeners.removeValue(forKey: UInt(bitPattern: out)) { tw_listener_free(l) }
+        unsafe onOutputRemoved?(out)
+        unsafe outputs.removeAll { unsafe $0 == out }
+        if let l = unsafe outputDestroyListeners.removeValue(forKey: UInt(bitPattern: out)) { unsafe tw_listener_free(l) }
     }
 
     // MARK: - The stand-in VT (headless tests of a session pause)
@@ -282,9 +282,9 @@ package final class WlrootsSession {
     @discardableResult
     package func standInVTAway() -> Bool {
         guard case .headless = kind, standInAway.isEmpty else { return false }
-        standInAway = outputs.map { (String(cString: $0.pointee.name), HeadlessSize($0.pointee.width, $0.pointee.height)) }
+        standInAway = unsafe outputs.map { unsafe (String(cString: $0.pointee.name), HeadlessSize($0.pointee.width, $0.pointee.height)) }
         ServerLog.say("stand-in VT: away; every output destroyed, as DRM's are")
-        for o in outputs { wlr_output_destroy(o) }
+        for unsafe o in unsafe outputs { unsafe wlr_output_destroy(o) }
         return true
     }
 
@@ -295,39 +295,39 @@ package final class WlrootsSession {
         ServerLog.say("stand-in VT: back; the outputs announced again")
         standInReturning = standInAway
         standInAway = []
-        for r in standInReturning { _ = wlr_headless_add_output(backend, UInt32(r.size.width), UInt32(r.size.height)) }
+        for r in standInReturning { _ = unsafe wlr_headless_add_output(backend, UInt32(r.size.width), UInt32(r.size.height)) }
         return true
     }
 
     /// The devices announced before the seat existed, handed over once; from
     /// then on the seat's own `new_input` listener sees every device.
     package func takeStartupInputs() -> [UnsafeMutablePointer<wlr_input_device>] {
-        tw_listener_free(startupInputListener)
-        startupInputListener = nil
-        defer { startupInputs = [] }
-        return startupInputs
+        unsafe tw_listener_free(startupInputListener)
+        unsafe startupInputListener = nil
+        defer { unsafe startupInputs = unsafe [] }
+        return unsafe startupInputs
     }
 
     deinit {
-        tw_listener_free(startupInputListener)
-        tw_listener_free(newOutputListener)
-        for l in outputDestroyListeners.values { tw_listener_free(l) }
-        outputDestroyListeners = [:]
-        wl_display_destroy(display)
+        unsafe tw_listener_free(startupInputListener)
+        unsafe tw_listener_free(newOutputListener)
+        for unsafe l in unsafe outputDestroyListeners.values { unsafe tw_listener_free(l) }
+        unsafe outputDestroyListeners = unsafe [:]
+        unsafe wl_display_destroy(display)
     }
 
     /// Switch to virtual terminal `vt`. False without a session (headless or
     /// nested), so the key is left to the client there.
     @discardableResult
     package func changeVT(_ vt: UInt32) -> Bool {
-        guard let session else { return false }
-        return wlr_session_change_vt(session, vt)
+        guard let session = unsafe session else { return false }
+        return unsafe wlr_session_change_vt(session, vt)
     }
 
     package func output(named name: String) -> UnsafeMutablePointer<wlr_output>? {
         // Compared as C strings: no String made per output (the commit path
         // asks this for every window).
-        name.withCString { n in outputs.first { strcmp($0.pointee.name, n) == 0 } }
+        unsafe name.withCString { n in unsafe outputs.first { unsafe strcmp($0.pointee.name, n) == 0 } }
     }
 
     /// Dispatch pending events without blocking.
@@ -339,8 +339,8 @@ package final class WlrootsSession {
     /// client could cost a whole frame, and a menu takes several to open
     /// (PHASE4 S2.8).
     package func dispatch(timeoutMs: Int32) {
-        wl_event_loop_dispatch(eventLoop, timeoutMs)
-        wl_display_flush_clients(display)
+        unsafe wl_event_loop_dispatch(eventLoop, timeoutMs)
+        unsafe wl_display_flush_clients(display)
     }
 }
 
@@ -413,45 +413,45 @@ package final class WlrootsOutput: Output {
     private var presented: UnsafeMutablePointer<wlr_buffer>?
 
     package init(_ output: UnsafeMutablePointer<wlr_output>, session: WlrootsSession) {
-        damageRing = .allocate(capacity: 1)
-        wlr_damage_ring_init(damageRing)
-        bufferDamage = .allocate(capacity: 1)
-        pixman_region32_init(bufferDamage)
-        self.output = output
-        name = String(cString: output.pointee.name)
-        lastWidth = output.pointee.width
-        lastHeight = output.pointee.height
+        unsafe damageRing = .allocate(capacity: 1)
+        unsafe wlr_damage_ring_init(damageRing)
+        unsafe bufferDamage = .allocate(capacity: 1)
+        unsafe pixman_region32_init(bufferDamage)
+        unsafe self.output = unsafe output
+        name = unsafe String(cString: output.pointee.name)
+        lastWidth = unsafe output.pointee.width
+        lastHeight = unsafe output.pointee.height
         self.session = session
         // wlroots reports mHz; an output with no mode reports 0, and 60 Hz is
         // the honest guess. The predictor measures the truth anyway.
-        let mHz = output.pointee.refresh
+        let mHz = unsafe output.pointee.refresh
         periodHintNs = mHz > 0 ? UInt64(1_000_000_000_000 / Int64(mHz)) : 16_666_666
-        listen(to: output)
+        unsafe listen(to: output)
     }
 
     deinit {
         releasePresented()
-        tw_listener_free(presentListener)
-        tw_listener_free(needsFrameListener)
-        wlr_damage_ring_finish(damageRing)
-        damageRing.deallocate()
-        pixman_region32_fini(bufferDamage)
-        bufferDamage.deallocate()
+        unsafe tw_listener_free(presentListener)
+        unsafe tw_listener_free(needsFrameListener)
+        unsafe wlr_damage_ring_finish(damageRing)
+        unsafe damageRing.deallocate()
+        unsafe pixman_region32_fini(bufferDamage)
+        unsafe bufferDamage.deallocate()
     }
 
-    package func isBound(to o: UnsafeMutablePointer<wlr_output>) -> Bool { output == o }
-    package var attached: Bool { output != nil }
-    package var width: Int32 { output?.pointee.width ?? lastWidth }
-    package var height: Int32 { output?.pointee.height ?? lastHeight }
+    package func isBound(to o: UnsafeMutablePointer<wlr_output>) -> Bool { unsafe output == o }
+    package var attached: Bool { unsafe output != nil }
+    package var width: Int32 { unsafe output?.pointee.width ?? lastWidth }
+    package var height: Int32 { unsafe output?.pointee.height ?? lastHeight }
 
     /// Its output is being destroyed (inside wlroots' destroy signal): let go
     /// of it, and of flips it will never report.
     package func detach() {
-        tw_listener_free(presentListener)
-        presentListener = nil
-        tw_listener_free(needsFrameListener)
-        needsFrameListener = nil
-        output = nil
+        unsafe tw_listener_free(presentListener)
+        unsafe presentListener = nil
+        unsafe tw_listener_free(needsFrameListener)
+        unsafe needsFrameListener = nil
+        unsafe output = nil
         refusedPending = 0
         events.clear()
     }
@@ -459,32 +459,32 @@ package final class WlrootsOutput: Output {
     /// One of the same name is back: draw on it. If the displays were asleep
     /// when it went, it goes back to sleep.
     package func attach(_ o: UnsafeMutablePointer<wlr_output>) {
-        output = o
-        lastWidth = o.pointee.width
-        lastHeight = o.pointee.height
+        unsafe output = unsafe o
+        lastWidth = unsafe o.pointee.width
+        lastHeight = unsafe o.pointee.height
         gridEpoch = 0
-        listen(to: o)
+        unsafe listen(to: o)
         scene?.invalidate()
         refreshPeriod()
         if asleep { asleep = false; setAsleep(true) }
     }
 
     private func listen(to output: UnsafeMutablePointer<wlr_output>) {
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        needsFrameListener = tw_listen(&output.pointee.events.needs_frame, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<WlrootsOutput>.fromOpaque(ctx).takeUnretainedValue().scene?.invalidate()
-        }, me)
-        presentListener = tw_listen(&output.pointee.events.present, { ctx, data in
-            guard let ctx, let data else { return }
-            let o = Unmanaged<WlrootsOutput>.fromOpaque(ctx).takeUnretainedValue()
-            let ev = data.assumingMemoryBound(to: wlr_output_event_present.self)
-            let whenNs = UInt64(ev.pointee.when.tv_sec) &* 1_000_000_000 &+ UInt64(ev.pointee.when.tv_nsec)
-            let hw = ev.pointee.flags & UInt32(WLR_OUTPUT_PRESENT_HW_CLOCK.rawValue) != 0
-            o.events.push(PresentEvent(commitSeq: ev.pointee.commit_seq, whenNs: whenNs,
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe needsFrameListener = unsafe tw_listen(&output.pointee.events.needs_frame, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<WlrootsOutput>.fromOpaque(ctx).takeUnretainedValue().scene?.invalidate()
+        }, unsafe me)
+        unsafe presentListener = unsafe tw_listen(&output.pointee.events.present, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let o = unsafe Unmanaged<WlrootsOutput>.fromOpaque(ctx).takeUnretainedValue()
+            let ev = unsafe data.assumingMemoryBound(to: wlr_output_event_present.self)
+            let whenNs = unsafe UInt64(ev.pointee.when.tv_sec) &* 1_000_000_000 &+ UInt64(ev.pointee.when.tv_nsec)
+            let hw = unsafe ev.pointee.flags & UInt32(WLR_OUTPUT_PRESENT_HW_CLOCK.rawValue) != 0
+            unsafe o.events.push(PresentEvent(commitSeq: ev.pointee.commit_seq, whenNs: whenNs,
                                        presented: ev.pointee.presented, hardwareClock: hw))
             if hw { o.noteDelivery(Mono.since(whenNs, Mono.now())) }
-        }, me)
+        }, unsafe me)
     }
 
     private func noteDelivery(_ ns: UInt64) {
@@ -497,8 +497,8 @@ package final class WlrootsOutput: Output {
     /// Read the refresh rate again after a mode change; whether it changed.
     @discardableResult
     package func refreshPeriod() -> Bool {
-        guard let output else { return false }
-        let mHz = output.pointee.refresh
+        guard let output = unsafe output else { return false }
+        let mHz = unsafe output.pointee.refresh
         let p = mHz > 0 ? UInt64(1_000_000_000_000 / Int64(mHz)) : periodHintNs
         defer { periodHintNs = p }
         return p != periodHintNs
@@ -507,11 +507,11 @@ package final class WlrootsOutput: Output {
     /// Turn the output off (the CRTC, on metal) or on again.
     package func setAsleep(_ on: Bool) {
         guard on != asleep else { return }
-        var state = wlr_output_state()
-        wlr_output_state_init(&state)
-        defer { wlr_output_state_finish(&state) }
-        wlr_output_state_set_enabled(&state, !on)
-        if let output, !wlr_output_commit_state(output, &state) {
+        var state = unsafe wlr_output_state()
+        unsafe wlr_output_state_init(&state)
+        defer { unsafe wlr_output_state_finish(&state) }
+        unsafe wlr_output_state_set_enabled(&state, !on)
+        if let output = unsafe output, unsafe !wlr_output_commit_state(output, &state) {
             ServerLog.say("\(name): could not turn \(on ? "off" : "on")")
         }
         asleep = on
@@ -523,10 +523,10 @@ package final class WlrootsOutput: Output {
     /// timestamps, so its hardware clock is real and its numbers mean nothing
     /// for this compositor (ADE HANDOFF §2.48).
     package var backendName: String {
-        guard let output else { return "gone" }
-        if wlr_output_is_drm(output) { return "drm" }
-        if wlr_output_is_wl(output) { return "nested-wayland" }
-        if wlr_output_is_headless(output) { return "headless" }
+        guard let output = unsafe output else { return "gone" }
+        if unsafe wlr_output_is_drm(output) { return "drm" }
+        if unsafe wlr_output_is_wl(output) { return "nested-wayland" }
+        if unsafe wlr_output_is_headless(output) { return "headless" }
         return "unknown"
     }
 
@@ -540,32 +540,32 @@ package final class WlrootsOutput: Output {
     /// frame's cost: a full 1024 × 768 redraw took 2 ms in pixman on FreeBSD,
     /// and its occasional 4–6 ms spikes made frames miss (P2.13).
     package func submit(target: UInt64, at now: UInt64) {
-        guard !asleep, let output else { return }
-        var state = wlr_output_state()
-        wlr_output_state_init(&state)
-        defer { wlr_output_state_finish(&state) }
+        guard !asleep, let output = unsafe output else { return }
+        var state = unsafe wlr_output_state()
+        unsafe wlr_output_state_init(&state)
+        defer { unsafe wlr_output_state_finish(&state) }
         if let scene {
-            guard drawDamaged(scene, on: output, into: &state) else { return }
+            guard unsafe drawDamaged(scene, on: output, into: &state) else { return }
         } else {
-            guard let pass = wlr_output_begin_render_pass(output, &state, nil) else { return }
+            guard let pass = unsafe wlr_output_begin_render_pass(output, &state, nil) else { return }
             patternColour += 0.013
             if patternColour > 1 { patternColour -= 1 }
-            var opts = wlr_render_rect_options()
-            opts.box = wlr_box(x: 0, y: 0, width: output.pointee.width, height: output.pointee.height)
-            opts.color = wlr_render_color(r: patternColour, g: 0.25, b: 1 - patternColour, a: 1)
-            opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE
-            wlr_render_pass_add_rect(pass, &opts)
-            _ = wlr_render_pass_submit(pass)
+            var opts = unsafe wlr_render_rect_options()
+            unsafe opts.box = unsafe wlr_box(x: 0, y: 0, width: output.pointee.width, height: output.pointee.height)
+            unsafe opts.color = wlr_render_color(r: patternColour, g: 0.25, b: 1 - patternColour, a: 1)
+            unsafe opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE
+            unsafe wlr_render_pass_add_rect(pass, &opts)
+            _ = unsafe wlr_render_pass_submit(pass)
         }
 
-        guard wlr_output_commit_state(output, &state) else {
+        guard unsafe wlr_output_commit_state(output, &state) else {
             // Refused: on DRM most often "a page-flip is already pending". No
             // present event will come, so the loop is told here, and the next
             // frame draws whether or not anything changed.
             commitsRefused &+= 1
-            if let d = drawn { wlr_buffer_unlock(d); drawn = nil }
+            if let d = unsafe drawn { unsafe wlr_buffer_unlock(d); unsafe drawn = nil }
             scene?.invalidate()
-            wlr_damage_ring_add_whole(damageRing)
+            unsafe wlr_damage_ring_add_whole(damageRing)
             if refusedPending < refused.count {
                 refused[(refusedHead &+ refusedPending) % refused.count] = target
                 refusedPending &+= 1
@@ -573,11 +573,11 @@ package final class WlrootsOutput: Output {
             return
         }
         commitsMade &+= 1
-        if let d = drawn {
-            if let p = presented { wlr_buffer_unlock(p) }
-            presented = d; drawn = nil
+        if let d = unsafe drawn {
+            if let p = unsafe presented { unsafe wlr_buffer_unlock(p) }
+            unsafe presented = unsafe d; unsafe drawn = nil
         }
-        targets[targetSlot] = Pending(seq: output.pointee.commit_seq, target: target, committed: Mono.now())
+        targets[targetSlot] = unsafe Pending(seq: output.pointee.commit_seq, target: target, committed: Mono.now())
         targetSlot = (targetSlot &+ 1) % targets.count
     }
 
@@ -586,26 +586,26 @@ package final class WlrootsOutput: Output {
     /// no buffer to draw into.
     private func drawDamaged(_ scene: SurfaceScene, on output: UnsafeMutablePointer<wlr_output>,
                              into state: inout wlr_output_state) -> Bool {
-        let damage = scene.damage
-        if scene.damageWhole { wlr_damage_ring_add_whole(damageRing) } else { wlr_damage_ring_add(damageRing, damage) }
-        guard wlr_output_configure_primary_swapchain(output, &state, &output.pointee.swapchain),
-              let swapchain = output.pointee.swapchain, let buffer = wlr_swapchain_acquire(swapchain) else {
-            wlr_damage_ring_add_whole(damageRing)
+        let damage = unsafe scene.damage
+        if scene.damageWhole { unsafe wlr_damage_ring_add_whole(damageRing) } else { unsafe wlr_damage_ring_add(damageRing, damage) }
+        guard unsafe wlr_output_configure_primary_swapchain(output, &state, &output.pointee.swapchain),
+              let swapchain = unsafe output.pointee.swapchain, let buffer = unsafe wlr_swapchain_acquire(swapchain) else {
+            unsafe wlr_damage_ring_add_whole(damageRing)
             return false
         }
-        defer { wlr_buffer_unlock(buffer) }
-        wlr_damage_ring_rotate_buffer(damageRing, buffer, bufferDamage)
-        guard let pass = wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else {
-            wlr_damage_ring_add_whole(damageRing)
+        defer { unsafe wlr_buffer_unlock(buffer) }
+        unsafe wlr_damage_ring_rotate_buffer(damageRing, buffer, bufferDamage)
+        guard let pass = unsafe wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else {
+            unsafe wlr_damage_ring_add_whole(damageRing)
             return false
         }
-        scene.render(into: pass, background: background, clip: bufferDamage)
-        scene.markPresented(on: output)
-        _ = wlr_render_pass_submit(pass)
-        wlr_output_state_set_buffer(&state, buffer)
-        if keepPresented { drawn = wlr_buffer_lock(buffer) }
+        unsafe scene.render(into: pass, background: background, clip: bufferDamage)
+        unsafe scene.markPresented(on: output)
+        _ = unsafe wlr_render_pass_submit(pass)
+        unsafe wlr_output_state_set_buffer(&state, buffer)
+        if keepPresented { unsafe drawn = unsafe wlr_buffer_lock(buffer) }
         // No damage set means the whole buffer, which a whole frame is.
-        if !scene.damageWhole { wlr_output_state_set_damage(&state, damage) }
+        if !scene.damageWhole { unsafe wlr_output_state_set_damage(&state, damage) }
         return true
     }
 
@@ -697,11 +697,11 @@ package final class WlrootsOutput: Output {
     /// next real frame is drawn whole: otherwise what changed between the
     /// last frame and the capture would never reach the screen.
     package func captureRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
-        guard let output else { ServerLog.say("capture: the output is gone"); return nil }
-        var state = wlr_output_state()
-        wlr_output_state_init(&state)
-        defer { wlr_output_state_finish(&state) }
-        guard let pass = wlr_output_begin_render_pass(output, &state, nil) else {
+        guard let output = unsafe output else { ServerLog.say("capture: the output is gone"); return nil }
+        var state = unsafe wlr_output_state()
+        unsafe wlr_output_state_init(&state)
+        defer { unsafe wlr_output_state_finish(&state) }
+        guard let pass = unsafe wlr_output_begin_render_pass(output, &state, nil) else {
             ServerLog.say("capture: the output refused a render pass")
             return nil
         }
@@ -710,71 +710,71 @@ package final class WlrootsOutput: Output {
             // client has replaced since (ADE HANDOFF §2.79).
             let now = Mono.now()
             _ = scene.latchAndComposite(now: now, target: now)
-            scene.render(into: pass, background: background)
+            unsafe scene.render(into: pass, background: background)
             scene.invalidate()
-            wlr_damage_ring_add_whole(damageRing)
+            unsafe wlr_damage_ring_add_whole(damageRing)
         }
-        guard wlr_render_pass_submit(pass), let buffer = state.buffer else {
+        guard unsafe wlr_render_pass_submit(pass), let buffer = unsafe state.buffer else {
             ServerLog.say("capture: the render pass failed")
             return nil
         }
-        return readRGB(buffer, on: output)
+        return unsafe readRGB(buffer, on: output)
     }
 
     /// The last buffer this output committed, as packed RGB rows: what
     /// damage-limited drawing left on screen. Needs `keepPresented`.
     package func capturePresentedRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
-        guard let output, let presented else { return nil }
-        return readRGB(presented, on: output)
+        guard let output = unsafe output, let presented = unsafe presented else { return nil }
+        return unsafe readRGB(presented, on: output)
     }
 
     /// The scene as last latched, drawn whole into a buffer of its own,
     /// without touching the latch or the damage: what the presented buffer
     /// must equal.
     package func renderWholeRGB() -> (width: Int, height: Int, rgb: [UInt8])? {
-        guard let output, let scene, let swapchain = output.pointee.swapchain,
-              let buffer = wlr_allocator_create_buffer(output.pointee.allocator, swapchain.pointee.width,
+        guard let output = unsafe output, let scene, let swapchain = unsafe output.pointee.swapchain,
+              let buffer = unsafe wlr_allocator_create_buffer(output.pointee.allocator, swapchain.pointee.width,
                                                        swapchain.pointee.height, &swapchain.pointee.format)
         else { return nil }
-        defer { wlr_buffer_drop(buffer) }
-        guard let pass = wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else { return nil }
-        scene.render(into: pass, background: background)
-        guard wlr_render_pass_submit(pass) else { return nil }
-        return readRGB(buffer, on: output)
+        defer { unsafe wlr_buffer_drop(buffer) }
+        guard let pass = unsafe wlr_renderer_begin_buffer_pass(output.pointee.renderer, buffer, nil) else { return nil }
+        unsafe scene.render(into: pass, background: background)
+        guard unsafe wlr_render_pass_submit(pass) else { return nil }
+        return unsafe readRGB(buffer, on: output)
     }
 
     private func readRGB(_ buffer: UnsafeMutablePointer<wlr_buffer>,
                          on output: UnsafeMutablePointer<wlr_output>) -> (width: Int, height: Int, rgb: [UInt8])? {
-        Self.readRGB(buffer, renderer: output.pointee.renderer)
+        unsafe Self.readRGB(buffer, renderer: output.pointee.renderer)
     }
 
     /// Read `buffer` as packed RGB: directly when it is CPU-readable
     /// (pixman), otherwise through a texture (GLES, Vulkan).
     package static func readRGB(_ buffer: UnsafeMutablePointer<wlr_buffer>,
                                 renderer: UnsafeMutablePointer<wlr_renderer>) -> (width: Int, height: Int, rgb: [UInt8])? {
-        let w = Int(buffer.pointee.width), h = Int(buffer.pointee.height)
+        let w = unsafe Int(buffer.pointee.width), h = unsafe Int(buffer.pointee.height)
         var data: UnsafeMutableRawPointer?
         var fmt: UInt32 = 0
         var stride = 0
-        if wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
+        if unsafe wlr_buffer_begin_data_ptr_access(buffer, UInt32(WLR_BUFFER_DATA_PTR_ACCESS_READ.rawValue),
                                             &data, &fmt, &stride) {
-            defer { wlr_buffer_end_data_ptr_access(buffer) }
-            guard let src = data else { return nil }
-            return (w, h, Self.packRGB(src.assumingMemoryBound(to: UInt8.self), width: w, height: h, stride: stride))
+            defer { unsafe wlr_buffer_end_data_ptr_access(buffer) }
+            guard let src = unsafe data else { return nil }
+            return unsafe (w, h, Self.packRGB(src.assumingMemoryBound(to: UInt8.self), width: w, height: h, stride: stride))
         }
-        guard let texture = wlr_texture_from_buffer(renderer, buffer) else {
+        guard let texture = unsafe wlr_texture_from_buffer(renderer, buffer) else {
             ServerLog.say("capture: the buffer is neither CPU-readable nor a texture")
             return nil
         }
-        defer { wlr_texture_destroy(texture) }
+        defer { unsafe wlr_texture_destroy(texture) }
         var bgrx = [UInt8](repeating: 0, count: w * h * 4)
-        let ok = bgrx.withUnsafeMutableBytes { raw in
-            var opts = wlr_texture_read_pixels_options(data: raw.baseAddress, format: Self.drmXRGB8888,
+        let ok = unsafe bgrx.withUnsafeMutableBytes { raw in
+            var opts = unsafe wlr_texture_read_pixels_options(data: raw.baseAddress, format: Self.drmXRGB8888,
                                                        stride: UInt32(w * 4), dst_x: 0, dst_y: 0, src_box: wlr_box())
-            return wlr_texture_read_pixels(texture, &opts)
+            return unsafe wlr_texture_read_pixels(texture, &opts)
         }
         guard ok else { ServerLog.say("capture: the renderer could not read the pixels back"); return nil }
-        return bgrx.withUnsafeBufferPointer { (w, h, Self.packRGB($0.baseAddress!, width: w, height: h, stride: w * 4)) }
+        return unsafe bgrx.withUnsafeBufferPointer { unsafe (w, h, Self.packRGB($0.baseAddress!, width: w, height: h, stride: w * 4)) }
     }
 
     /// DRM_FORMAT_XRGB8888 ('XR24').
@@ -782,13 +782,13 @@ package final class WlrootsOutput: Output {
 
     /// XRGB/ARGB8888 little-endian rows (B, G, R, X in memory) → packed RGB.
     private static func packRGB(_ base: UnsafePointer<UInt8>, width w: Int, height h: Int, stride: Int) -> [UInt8] {
-        [UInt8](unsafeUninitializedCapacity: w * h * 3) { out, n in
+        unsafe [UInt8](unsafeUninitializedCapacity: w * h * 3) { out, n in
             var k = 0
             for row in 0..<h {
-                let line = base + row * stride
+                let line = unsafe base + row * stride
                 for col in 0..<w {
-                    let p = line + col * 4
-                    out[k] = p[2]; out[k + 1] = p[1]; out[k + 2] = p[0]
+                    let p = unsafe line + col * 4
+                    unsafe out[k] = unsafe p[2]; unsafe out[k + 1] = unsafe p[1]; unsafe out[k + 2] = unsafe p[0]
                     k += 3
                 }
             }
@@ -797,7 +797,7 @@ package final class WlrootsOutput: Output {
     }
 
     private func releasePresented() {
-        if let d = drawn { wlr_buffer_unlock(d); drawn = nil }
-        if let p = presented { wlr_buffer_unlock(p); presented = nil }
+        if let d = unsafe drawn { unsafe wlr_buffer_unlock(d); unsafe drawn = nil }
+        if let p = unsafe presented { unsafe wlr_buffer_unlock(p); unsafe presented = nil }
     }
 }

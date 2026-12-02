@@ -13,6 +13,8 @@ let package = Package(
         .package(path: "../otorongo-ipc"),
         .package(path: "../otorongo-appearance"),
         .package(path: "../otorongo-coregraphics"),
+        .package(path: "../otorongo-platform"),
+        .package(path: "../otorongo-services"),
     ],
     targets: [
         // An AppKit app the tests run: one window with a view that reports
@@ -20,19 +22,21 @@ let package = Package(
         .executableTarget(name: "IntegrationApp", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
-        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Real AppKit windows for the live reference checks (PHASE3 P3.10),
         // placed and captured by the WindowServer's `oto-livescene --app`.
         .executableTarget(name: "RefCheckApp", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "Appearance", package: "otorongo-appearance"),
-        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // OtoIPC: the tests' stand-in menu bar talks MenuWire to the apps;
         // CoreGraphics: to read `oto-livescene`'s PNG captures.
         .testTarget(name: "IntegrationTests", dependencies: [
             "IntegrationApp", "RefCheckApp",
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "PasteboardCore", package: "otorongo-services"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

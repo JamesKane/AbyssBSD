@@ -7,6 +7,7 @@
 // child, and the variables below, which would name one, are taken out of its
 // environment. Nothing here goes near a shell.
 
+@_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) import OtoPlatform
 
 package enum LaunchError: Error, Equatable, CustomStringConvertible {
@@ -27,15 +28,33 @@ package struct Launcher: Sendable {
     /// connection and `loginwindow`'s grant of a service name.
     package static let withheld: Set<String> = ["WAYLAND_SOCKET", "OTO_BOOTSTRAP_FD"]
 
+    /// Withheld too, and set only where files are handed to a bundle's
+    /// program: one inherited from whatever started `lsd` would claim
+    /// arguments as files that nobody opened.
+    private static let filesVariable = LaunchWire.openFilesVariable
+
     /// Where applications start, unless they say otherwise.
     package var home: String
 
     package init(home: String) { self.home = home }
 
+    /// What is added to the environment of what is started: for a bundle's
+    /// program with files, how many there are, its arguments being exactly
+    /// its own path and them (the program checks that, so a count inherited
+    /// from elsewhere claims nothing); nothing otherwise.
+    package static func environment(for program: Application.Program, files: [String]) -> [String: String] {
+        if case .executable = program, !files.isEmpty { return [filesVariable: String(files.count)] }
+        return [:]
+    }
+
+    /// What is taken out of it, for everything started.
+    package static let removed = withheld.union([filesVariable])
+
     /// Start `application` with `files` (absolute paths or URLs): the pid of
     /// each process started (one for each file when it takes one at a time).
     package func launch(_ application: Application, files: [String] = []) throws(LaunchError) -> [Int32] {
         let launches: [[String]]
+        let environment = Self.environment(for: application.program, files: files)
         var directory = home
         switch application.program {
         case .executable(let path):
@@ -51,7 +70,9 @@ package struct Launcher: Sendable {
         var pids: [Int32] = []
         for argv in launches {
             do {
-                pids.append(try Spawn.detached(argv, removing: Self.withheld, directory: directory))
+                pids.append(try Spawn.detached(argv, environment: environment,
+                                                  removing: Self.removed,
+                                                  directory: directory))
             } catch {
                 throw .failed("\(error)")
             }

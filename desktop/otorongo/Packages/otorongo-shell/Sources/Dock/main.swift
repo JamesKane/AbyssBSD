@@ -4,7 +4,8 @@
 // service (`--shell-service com.otorongo.Dock=PATH`).
 //
 // What is kept in it is `persistent-apps`, a list of bundle identifiers, in
-// the preferences domain `org.otorongo.dock`.
+// the preferences domain `org.otorongo.dock`, which also has `magnification`
+// and `largesize`.
 //
 // It exits if it can't be the Dock, and when the WindowServer goes. With
 // OTO_DOCK_TRACE=1 it writes a line to standard output for each change of
@@ -73,7 +74,14 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
         preferences?.set(identifiers, forKey: "persistent-apps")
         preferences?.synchronize()
     }
+    // `magnification` and `largesize`, the Mac's names for them. Off unless
+    // set (Jaguar's default as remembered, unverified).
+    if preferences?.bool(forKey: "magnification") == true {
+        let side = preferences?.integer(forKey: "largesize") ?? 0
+        dock.largest = CGFloat(side == 0 ? 128 : min(max(side, 64), 128))
+    }
     dock.keep(preferences?.stringArray(forKey: "persistent-apps") ?? [])
+    dock.watchTrash()
     trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
     withExtendedLifetime((registration, dock, view, window, shell)) { app.run() }

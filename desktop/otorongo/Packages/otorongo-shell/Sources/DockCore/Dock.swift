@@ -5,6 +5,7 @@
 // from the main thread: a slow `lsd` or application never stops the Dock.
 
 @_spi(Otorongo) import AppKit
+import FinderCore
 @_spi(Otorongo) import OtoIPC
 import WaylandClient
 
@@ -20,6 +21,12 @@ package protocol DockServices: AnyObject {
     func reopen(_ process: Int32)
     /// Ask a running application to quit, as its Quit does.
     func quit(_ process: Int32)
+    /// Have the Finder show the Trash.
+    func showTrash()
+    /// Put files in the Trash; `reply` has why not, or nil.
+    func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void)
+    /// Whether there is anything in the Trash.
+    func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void)
 }
 
 /// What the Dock asks of the WindowServer.
@@ -40,6 +47,13 @@ package final class Dock {
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
+    /// The side magnified tiles grow to, nil for none: the person's setting.
+    package var largest: CGFloat? {
+        didSet {
+            view.largest = largest
+            show()
+        }
+    }
     private var switcher = Switcher()
     /// What is kept changed, by the person: to be remembered.
     package var onKeptChange: (([String]) -> Void)?
@@ -53,10 +67,17 @@ package final class Dock {
         self.services = services
         self.shell = shell
         self.displayWidth = displayWidth
+        view.onThrownAway = { [weak self] files in self?.thrownAway(files) }
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        view.onMagnify = { [weak self, weak window, weak view] in
+            guard let view else { return }
+            window?._layerInputRect = view.inputRect
+            self?.saidMagnified(view.shown != view.layout)
+        }
         window.acceptsMouseMovedEvents = true
         _ = window.makeFirstResponder(view)
         window._onPointerExit = { [weak view] in view?.pointerLeft() }
+        window._onPointerEnter = { [weak view] location in view?.pointerCame(to: location) }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         show()
     }
@@ -67,6 +88,8 @@ package final class Dock {
     /// Keep these applications in the Dock, in this order. One that `lsd`
     /// doesn't know is left out.
     package func keep(_ identifiers: [String]) {
+        // The Finder comes first whatever was kept.
+        let identifiers = [finderIdentifier] + identifiers.filter { $0 != finderIdentifier }
         var found: [String: DockApplication] = [:]
         var waiting = identifiers.count
         for identifier in identifiers {
@@ -101,6 +124,11 @@ package final class Dock {
             shell.activate(window: window)
             return
         }
+        if tile.kind == .trash {
+            trace?("open the Trash")
+            services.showTrash()
+            return
+        }
         guard tile.kind == .application else { return }
         if let app = tile.app {
             trace?("activate \(tile.name)")
@@ -112,6 +140,39 @@ package final class Dock {
                 if let why { self?.trace?("launch failed: \(why)") }
             }
         }
+    }
+
+    /// Files were let go on the Trash.
+    private func thrownAway(_ files: [FilePath]) {
+        trace?("throw away \(files.count)")
+        services.trash(files) { [weak self] why in
+            if let why { self?.trace?("not thrown away: \(why)") }
+            self?.lookAtTrash()
+        }
+    }
+
+    /// Whether the Trash holds anything, which its tile's picture shows.
+    package func lookAtTrash() {
+        // The service asks each trash by itself and tells of each as it is
+        // answered, and starts no look while one is under way.
+        services.trashIsEmpty { [weak self] empty in
+            guard let self, self.view.trashIsFull == empty else { return }
+            self.view.trashIsFull = !empty
+            self.trace?(empty ? "Trash empty" : "Trash full")
+        }
+    }
+
+    private var watchingTrash: Timer?
+
+    /// Look at the Trash every little while: others put things in it.
+    package func watchTrash(every seconds: TimeInterval = 2) {
+        lookAtTrash()
+        watchingTrash?.invalidate()
+        let timer = Timer(fire: Date(timeIntervalSinceNow: seconds), interval: seconds, repeats: true) {
+            [weak self] _ in MainActor.assumeIsolated { self?.lookAtTrash() }
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        watchingTrash = timer
     }
 
     /// The application in front changed.
@@ -136,6 +197,14 @@ package final class Dock {
 
     private func mark() {
         view.chosen = switcher.selection.flatMap { app in view.tiles.firstIndex { $0.app == app } }
+    }
+
+    private var magnified = false
+
+    private func saidMagnified(_ now: Bool) {
+        guard now != magnified else { return }
+        magnified = now
+        trace?(now ? "magnified" : "at rest")
     }
 
     private func showMenu(_ tile: DockTile, at frame: NSRect) {
@@ -179,9 +248,13 @@ package final class Dock {
         mark()
         // Taller than the shelf by the labels' room, which lets the pointer
         // through.
-        window._layerInputRect = NSRect(x: 0, y: 0, width: layout.width, height: layout.height)
-        let size = NSSize(width: layout.width, height: layout.height + DockView.labelRoom)
+        // The surface is sized for the tiles at their largest, so that the
+        // pointer's moving never resizes it.
+        let tall = max(layout.height, layout.frames.first.map { $0.minY + (largest ?? 0) } ?? 0)
+        let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
+        let size = NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
+        window._layerInputRect = view.inputRect
         let line = "tiles " + tiles.map { tile in
             if case .minimized = tile.kind { return "[\(tile.name)]" }
             return tile.name + (tile.isRunning ? "*" : "")

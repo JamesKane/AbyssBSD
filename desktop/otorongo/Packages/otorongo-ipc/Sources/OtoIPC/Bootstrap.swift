@@ -13,6 +13,10 @@
 //   credentials it read from the client's *own* connection (the only place
 //   they are true: a descriptor passed on carries its maker's credentials),
 //   and handed the other end back.
+// - **On demand** (PHASE4 S4.4): a service `loginwindow` has started but
+//   that hasn't checked in, or one it starts when first asked for, can be
+//   looked up already. The client has its end at once; what it sends waits
+//   there. If the service never comes, the connection ends.
 // - **Two name spaces.** A name whose last dot-separated part is a decimal
 //   number (`menus.com.example.converter.4242`) is **per-process**: only the
 //   process with that pid may claim it. Every other name is a **system
@@ -90,7 +94,10 @@ public enum Bootstrap {
     }
 
     /// A connection to the service called `name`. Through `bootstrapd` when
-    /// it runs; otherwise straight to `<runtime dir>/<name>.sock`.
+    /// it runs; otherwise straight to `<runtime dir>/<name>.sock`. It never
+    /// waits for the service: a name nobody holds or is about to fails at
+    /// once, and one on its way is answered at once, the connection ending
+    /// if the service doesn't come. So bound the reply you wait for.
     public static func lookUp(_ name: String) throws(IPCError) -> OwnedFD {
         guard isValid(name) else { throw .malformed("not a service name: \(name)") }
         guard let b = try? IPC.connect(path: socketPath) else {
@@ -115,6 +122,7 @@ public enum Bootstrap {
     /// crash left behind is not a service).
     public static func list(prefix: String) -> [String] {
         if let b = try? IPC.connect(path: socketPath) {
+            applyTimeouts(b.raw, seconds: requestTimeout)
             var request = Msg()
             request.set("method", "list")
             request.set("prefix", prefix)
@@ -193,7 +201,7 @@ public enum Bootstrap {
         /// The descriptor to watch.
         public var fd: Int32 { server?.fd ?? connection }
 
-        init(name: String, bootstrap c: consuming OwnedFD) throws(IPCError) {
+        init(name: String, bootstrap c: consuming OwnedFD, timeout: Double = Bootstrap.requestTimeout) throws(IPCError) {
             self.name = name
             viaBootstrap = true
             let raw = c.release()
@@ -201,6 +209,9 @@ public enum Bootstrap {
             var request = Msg()
             request.set("method", "check-in")
             request.set("name", name)
+            // Never for ever: a `bootstrapd` that has stopped answering costs
+            // a service its start, not its life (as `lookUp` does it).
+            Bootstrap.applyTimeouts(raw, seconds: timeout)
             do throws(IPCError) {
                 try IPC.send(request, on: raw)
                 var reply = try IPC.receive(on: raw)

@@ -20,6 +20,8 @@
 
 import Foundation
 @_spi(Otorongo) import CoreGraphics
+@_spi(Otorongo) internal import OtoIPC
+@_spi(Otorongo) internal import OtoPlatform
 import WaylandClient
 
 /// Windows as Wayland toplevels.
@@ -49,25 +51,91 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         d.onApplicationActive = { active in
             MainActor.assumeIsolated { NSApplication.shared._systemActivatedApplication(active) }
         }
+        attachPasteboard(d)
+        dragging?.attach()
         serve()
+    }
+
+    /// A second connection beside the application's own, for windows only it
+    /// can make (the Finder's desktop, on the shell's connection). It draws
+    /// its windows, brings them their input and carries drags from and to
+    /// them; what is the application's as a whole (being hidden or in front,
+    /// the pasteboard, the listing of what runs) stays with the first. Give it to
+    /// `NSApplication._addBackend` so that its input is waited for.
+    public init(secondary display: Display, appID: String? = nil) {
+        self.display = display
+        self.appID = appID ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        let frame = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        fallbackScreen = NSScreen(frame: frame, visibleFrame: frame, backingScaleFactor: 1)
+        // Dragging is by the connection the surface is on. One drag at a time
+        // in the application, whichever it began on: one carried between its
+        // own two is read from its pasteboard.
+        dragging?.attach()
+        serve()
+    }
+
+    /// The general pasteboard goes through `pbs` where the session has one,
+    /// else on the Wayland selection; with no data devices either, it stays
+    /// within the process. One of them only: each takes the other's selection
+    /// for another program's.
+    private func attachPasteboard(_ d: Display) {
+        nonisolated(unsafe) let display = d
+        let home = ServingThread()
+        // A look-up never waits. A name nobody has fails at once; a `pbs`
+        // still starting is given the second the handshake waits.
+        if let connection = try? Bootstrap.lookUp(PasteboardService.name),
+           let pbs = PbsPasteboard(connection: connection.release(), for: .general, fallback: {
+               home.perform { unsafe Self.attachSelection(display) }
+           }) {
+            NSPasteboard.general._attach(pbs)
+        } else {
+            Self.attachSelection(d)
+        }
+    }
+
+    private static func attachSelection(_ d: Display) {
+        if let clipboard = d.clipboard {
+            NSPasteboard.general._attach(WaylandPasteboard(d, clipboard, of: .general))
+        }
     }
 
     /// None once the connection has gone: it would be readable for ever.
     public var _waitDescriptors: [Int32] { display.isConnected ? [display.fileDescriptor] : [] }
 
-    /// The Wayland selection. A compositor with no data devices leaves the
-    /// text within the process. What is copied goes when the app quits,
-    /// until `pbs` keeps it (PHASE4 S4.2).
-    private var ownClipboard: String?
-    public var _clipboardHasText: Bool { display.clipboard?.hasText ?? (ownClipboard != nil) }
-
-    public func _readClipboardText() -> String? {
-        guard let clipboard = display.clipboard else { return ownClipboard }
-        return clipboard.readText()
+    private var dragging: WaylandDragging? {
+        display.clipboard.map { WaylandDragging(clipboard: $0, provider: self) }
     }
 
-    public func _writeClipboardText(_ text: String) {
-        if display.clipboard?.writeText(text) != true { ownClipboard = text }
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool {
+        guard dragging?.start(drag) == true else { return false }
+        // The release goes to the window system's drag, not to the window.
+        (drag.window._backend as? WaylandWindowBackend)?.pressTaken()
+        return true
+    }
+
+
+    public func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool {
+        let home = ServingThread()
+        nonisolated(unsafe) let changed = changed
+        var first = true
+        // What comes before this returns: the newest of it is the first.
+        var newest: [_ListedApplication]?
+        let watching = display.watchApplications { listing in
+            let listed = listing.map {
+                _ListedApplication(app: $0.app, processID: $0.processID, appID: $0.appID,
+                                   isHidden: $0.isHidden, isActive: $0.isActive)
+            }
+            // Apple: what these say changes only when the run loop turns, and
+            // a round trip made elsewhere may be what read this.
+            if first {
+                newest = listed
+            } else {
+                home.later { MainActor.assumeIsolated { unsafe changed(listed) } }
+            }
+        }
+        first = false
+        if watching, let newest { unsafe changed(newest) }
+        return watching
     }
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
@@ -78,6 +146,10 @@ public final class WaylandBackendProvider: WindowBackendProvider {
 
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool {
         display.setApplicationHidden(hidden, activate: activate)
+    }
+
+    public func _readInput() {
+        if source != nil { dispatch() }
     }
 
     private var source: (any DispatchSourceRead)?
@@ -95,7 +167,7 @@ public final class WaylandBackendProvider: WindowBackendProvider {
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }
             src.suspend()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { box.provider?.dispatch() }
                 box.source?.resume()
             }, forMode: .common)
@@ -191,6 +263,7 @@ public final class WaylandWindowBackend: WindowBackend {
     private var buttons: NSEvent.ModifierFlags = []
     private var leftDown = false
     private var modifiers: NSEvent.ModifierFlags = []
+    private var lastKeyCode: UInt16 = 0
     private var lastClick: (time: UInt32, count: Int, at: CGPoint) = (0, 0, .zero)
     private lazy var relay = Relay(self)
 
@@ -206,7 +279,7 @@ public final class WaylandWindowBackend: WindowBackend {
     public func present(size: NSSize, _ body: (CGContext) -> Void) {
         let s = scale
         let w = max(1, Int((size.width * s).rounded(.up))), h = max(1, Int((size.height * s).rounded(.up)))
-        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        guard let c = unsafe CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
@@ -326,7 +399,7 @@ public final class WaylandWindowBackend: WindowBackend {
     // MARK: From WaylandClient
 
     fileprivate func render(into buffer: PixelBuffer) {
-        guard let c = CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
+        guard let c = unsafe CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
                                 bitsPerComponent: 8, bytesPerRow: Int(buffer.stride),
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -395,6 +468,9 @@ public final class WaylandWindowBackend: WindowBackend {
                                   eventNumber: 0, clickCount: clicks, pressure: clicks > 0 ? 1 : 0)
     }
 
+    /// No release of the press there was will come.
+    fileprivate func pressTaken() { leftDown = false }
+
     fileprivate func pointerEntered(x: Double, y: Double) {
         pointer = CGPoint(x: x, y: y)
         send(mouse(.mouseEntered))
@@ -443,13 +519,8 @@ public final class WaylandWindowBackend: WindowBackend {
     fileprivate func key(_ k: KeyEvent) {
         guard let w = nsWindow else { return }
         let flags = Self.flags(k.modifiers)
-        if flags != modifiers {
-            modifiers = flags
-            send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
-                                  timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
-                                  characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                                  keyCode: KeyCodes.mac(evdev: k.keycode)))
-        }
+        lastKeyCode = KeyCodes.mac(evdev: k.keycode)
+        flagsChanged(to: flags)
         guard let chars = KeyCodes.characters(keysym: k.keysym, text: k.text),
               let plain = KeyCodes.characters(keysym: k.keysym, text: k.unmodifiedText.isEmpty ? k.text : k.unmodifiedText)
         else { return }
@@ -457,6 +528,20 @@ public final class WaylandWindowBackend: WindowBackend {
                               timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
                               characters: chars, charactersIgnoringModifiers: plain, isARepeat: k.isRepeat,
                               keyCode: KeyCodes.mac(evdev: k.keycode)))
+    }
+
+    /// What is held changed, by the window system's word: it comes after a
+    /// modifier's own key event, and without it a click after ⌘ was let go
+    /// would still have ⌘ held.
+    fileprivate func modifiersChanged(_ held: KeyModifiers) { flagsChanged(to: Self.flags(held)) }
+
+    private func flagsChanged(to flags: NSEvent.ModifierFlags) {
+        guard flags != modifiers, let w = nsWindow else { return }
+        modifiers = flags
+        send(NSEvent.keyEvent(with: .flagsChanged, location: location(pointer), modifierFlags: flags,
+                              timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
+                              characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                              keyCode: lastKeyCode))
     }
 
     static func flags(_ m: KeyModifiers) -> NSEvent.ModifierFlags {
@@ -471,6 +556,10 @@ public final class WaylandWindowBackend: WindowBackend {
 
     fileprivate func focus(_ focused: Bool) {
         if !focused { modifiers = [] }
+        if focused, let window = nsWindow {
+            window._keyboardSerial = (surface ?? layer as Surface?)?.keyboardEnterSerial
+            window._onKeyboardArrived?()
+        }
     }
 
     // MARK: The delegate WaylandClient calls
@@ -483,7 +572,7 @@ public final class WaylandWindowBackend: WindowBackend {
         init(_ b: WaylandWindowBackend) { self.b = b }
         func render(_ window: WaylandClient.Window, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { b.render(into: buf) }
+            MainActor.assumeIsolated { unsafe b.render(into: buf) }
         }
         func pointerEntered(_ window: WaylandClient.Window, x: Double, y: Double) {
             MainActor.assumeIsolated { b.pointerEntered(x: x, y: y) }
@@ -504,9 +593,12 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyboardFocusChanged(_ window: WaylandClient.Window, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
         }
+        func keyboardModifiersChanged(_ window: WaylandClient.Window, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
+        }
         func render(_ layer: LayerWindow, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { b.render(into: buf) }
+            MainActor.assumeIsolated { unsafe b.render(into: buf) }
         }
         func layerDidConfigure(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerConfigured() } }
         func layerClosed(_ layer: LayerWindow) { MainActor.assumeIsolated { b.layerGone() } }
@@ -524,6 +616,9 @@ public final class WaylandWindowBackend: WindowBackend {
         func keyEvent(_ layer: LayerWindow, _ event: KeyEvent) { MainActor.assumeIsolated { b.key(event) } }
         func keyboardFocusChanged(_ layer: LayerWindow, focused: Bool) {
             MainActor.assumeIsolated { b.focus(focused) }
+        }
+        func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers) {
+            MainActor.assumeIsolated { b.modifiersChanged(modifiers) }
         }
         func windowShouldClose(_ window: WaylandClient.Window) { MainActor.assumeIsolated { b.shouldClose() } }
         func windowDidConfigure(_ window: WaylandClient.Window, change: ConfigureState.Change) {
@@ -637,7 +732,7 @@ public final class WaylandMenuSurface: MenuSurface {
     }
 
     fileprivate func render(into buffer: PixelBuffer) {
-        guard let c = CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
+        guard let c = unsafe CGContext(data: buffer.data, width: Int(buffer.width), height: Int(buffer.height),
                                 bitsPerComponent: 8, bytesPerRow: Int(buffer.stride),
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -655,7 +750,7 @@ public final class WaylandMenuSurface: MenuSurface {
         init(_ s: WaylandMenuSurface) { self.s = s }
         func render(_ popup: Popup, into buffer: PixelBuffer) {
             nonisolated(unsafe) let buf = buffer
-            MainActor.assumeIsolated { s.render(into: buf) }
+            MainActor.assumeIsolated { unsafe s.render(into: buf) }
         }
         func pointerMoved(_ popup: Popup, x: Double, y: Double) {
             MainActor.assumeIsolated { s.tracker.pointerMoved(x: CGFloat(x), y: CGFloat(y)) }

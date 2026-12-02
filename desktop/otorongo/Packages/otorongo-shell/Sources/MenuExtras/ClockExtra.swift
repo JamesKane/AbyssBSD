@@ -41,9 +41,9 @@ package struct ClockExtra: ExtraSource {
 
     package mutating func item() -> MenuExtraItem {
         var seconds = time_t(now())
-        var t = tm()
+        var t = unsafe tm()
         _ = unsafe localtime_r(&seconds, &t)
-        let today = Self.date(weekday: Int(t.tm_wday), month: Int(t.tm_mon), day: Int(t.tm_mday),
+        let today = unsafe Self.date(weekday: Int(t.tm_wday), month: Int(t.tm_mon), day: Int(t.tm_mday),
                               year: Int(t.tm_year) + 1900)
         let later = "not built yet"
         let menu = Menu("Clock", [
@@ -54,7 +54,7 @@ package struct ClockExtra: ExtraSource {
             .separator,
             .command(Command("clock.preferences", "Open Date & Time\u{2026}", summary: "The clock's settings")),
         ])
-        return MenuExtraItem(order: Self.order,
+        return unsafe MenuExtraItem(order: Self.order,
                              title: Self.title(weekday: Int(t.tm_wday), hour: Int(t.tm_hour), minute: Int(t.tm_min)),
                              menu: menu,
                              enablement: Dictionary(uniqueKeysWithValues: menu.commands.map {

@@ -30,6 +30,13 @@ package struct Application: Equatable, Sendable {
     package var icon: String
     /// `LSUIElement`: no Dock tile and no menu bar.
     package var isAccessory = false
+    /// The media types it says it opens, and for a bundle the file name
+    /// extensions.
+    package var documentTypes: Set<String> = []
+    package var documentExtensions: Set<String> = []
+
+    /// The most types and extensions read from one application.
+    private static let maxDocumentTypes = 512
 
     /// More than any Info.plist; a bigger one is refused.
     package static let maxPlistBytes = 1 << 20
@@ -45,7 +52,7 @@ package struct Application: Equatable, Sendable {
     package static func bundle(at path: String) -> Application? {
         guard path.hasPrefix("/"), path.hasSuffix(".app"),
               let data = contents(of: path + "/Contents/Info.plist", limit: maxPlistBytes),
-              let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let plist = unsafe (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               let executableName = plist["CFBundleExecutable"] as? String, isFileName(executableName)
         else { return nil }
         let candidates = [platformDirectory, "MacOS"].map { "\(path)/Contents/\($0)/\(executableName)" }
@@ -60,6 +67,12 @@ package struct Application: Equatable, Sendable {
         var app = Application(identifier: plist["CFBundleIdentifier"] as? String ?? "", name: name, path: path,
                               program: .executable(executable), icon: icon)
         app.isAccessory = plist["LSUIElement"] as? Bool ?? false
+        for kind in (plist["CFBundleDocumentTypes"] as? [[String: Any]] ?? []).prefix(maxDocumentTypes) {
+            let extensions = (kind["CFBundleTypeExtensions"] as? [String] ?? []).prefix(maxDocumentTypes)
+            // "*" would take every file.
+            app.documentExtensions.formUnion(extensions.map { $0.lowercased() }.filter { $0 != "*" && !$0.isEmpty })
+            app.documentTypes.formUnion((kind["CFBundleTypeMIMETypes"] as? [String] ?? []).prefix(maxDocumentTypes))
+        }
         return app
     }
 
@@ -68,15 +81,17 @@ package struct Application: Equatable, Sendable {
     package static func entry(_ entry: DesktopEntry, id: String, path: String) -> Application? {
         guard entry.skipReason() == nil, entry.launches(location: path) != nil else { return nil }
         let identifier = id.hasSuffix(".desktop") ? String(id.dropLast(8)) : id
-        return Application(identifier: identifier, name: entry.name, path: path, program: .entry(entry),
-                           icon: entry.icon)
+        var app = Application(identifier: identifier, name: entry.name, path: path, program: .entry(entry),
+                              icon: entry.icon)
+        app.documentTypes = Set(entry.mimeTypes.prefix(maxDocumentTypes))
+        return app
     }
 
     /// A regular file's bytes, no more than `limit` of them: nil when it is
     /// bigger, or anything else (a FIFO would wait for a writer).
     static func contents(of path: String, limit: Int) -> Data? {
         var info = stat()
-        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
+        guard unsafe stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
               let file = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? file.close() }
         let data = (try? file.read(upToCount: limit + 1)) ?? Data()
@@ -89,6 +104,6 @@ package struct Application: Equatable, Sendable {
 
     static func isExecutableFile(_ path: String) -> Bool {
         var info = stat()
-        return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
+        return unsafe stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0
     }
 }

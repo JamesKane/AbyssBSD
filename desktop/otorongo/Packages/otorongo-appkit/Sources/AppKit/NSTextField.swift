@@ -16,8 +16,7 @@
 // and Shift-Tab end editing and move along the key-view loop. Escape goes
 // to the window (the cancel button).
 //
-// Cut, Copy and Paste use the system clipboard, through the window backend:
-// text only; `NSPasteboard` is Phase 4's (S4.1).
+// Cut, Copy and Paste use `NSPasteboard.general`: text only.
 
 @_spi(Otorongo) internal import Appearance
 internal import OtoTextModel
@@ -31,6 +30,28 @@ open class NSTextFieldCell: NSActionCell {
     open var drawsBackground = false { didSet { controlView?.needsDisplay = true } }
     open var backgroundColor: NSColor? = .textBackgroundColor
     open var textColor: NSColor? = .controlTextColor
+    /// Whether the text takes the colour that shows on a dark background:
+    /// only the default colour does, one the program chose is its own.
+    /// (Black set by hand can't be told from the default.)
+    var _textColorIsDefault: Bool { textColor == nil || textColor == NSColor.controlTextColor }
+
+    /// Apple's page for `interiorBackgroundStyle`: a cell with a bezel of its
+    /// own draws its contents on that, not on what is behind the cell. So a
+    /// bezelled field, or one that fills its own background, is on a light
+    /// ground whatever row it stands in (white text would be on white).
+    open override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        isBezeled || drawsBackground ? .normal : backgroundStyle
+    }
+
+    /// The colour the text is drawn in (not while it is edited, which is on
+    /// the field's own ground).
+    var _shownTextColor: NSColor {
+        if !isEnabled { return .disabledControlTextColor }
+        if interiorBackgroundStyle == .dark && _textColorIsDefault { return .white }
+        return textColor ?? .controlTextColor
+    }
+    /// How far in from the sides edited text is.
+    var _textInset: CGFloat { isBezeled ? 4 : 2 }
 
     public required init() {
         super.init()
@@ -100,14 +121,32 @@ open class NSTextFieldCell: NSActionCell {
     func drawText(_ text: String, in r: NSRect, inset: CGFloat, font f: NSFont, flipped: Bool, context c: CGContext) {
         guard !text.isEmpty else { return }
         let line = TextLine(text, font: f)
-        let color = isEnabled ? (textColor ?? .controlTextColor).cgColor : NSColor.disabledControlTextColor.cgColor
+        let color = _shownTextColor.cgColor
         line.draw(at: CGPoint(x: textX(line.width, in: r, inset: inset), y: baseline(in: r, font: f, flipped: flipped)),
                   flipped: flipped, color: color, in: c)
     }
 
+    /// The text as a picture of `size`, upright and in the normal colour, for
+    /// a drag; nil when there is none or no room.
+    func _labelImage(size: NSSize) -> NSImage? {
+        let text = displayText(stringValue)
+        guard !text.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
+        let style = backgroundStyle
+        backgroundStyle = .normal
+        defer { backgroundStyle = style }
+        let image = NSImage(size: size)
+        image.lockFocus()
+        if let c = NSGraphicsContext.current?.cgContext {
+            drawText(text, in: NSRect(origin: .zero, size: size), inset: 2,
+                     font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize), flipped: false, context: c)
+        }
+        image.unlockFocus()
+        return image
+    }
+
     /// The text being edited: the selection behind it, the text, the caret.
     func drawEditing(_ e: FieldEditor, text: String, in r: NSRect, font f: NSFont, flipped: Bool, context c: CGContext) {
-        let inset: CGFloat = isBezeled ? 4 : 2
+        let inset = _textInset
         let line = TextLine(text, font: f)
         let offsets = line.characterOffsets
         let x0 = textX(line.width, in: r, inset: inset)
@@ -406,18 +445,23 @@ open class NSTextField: NSControl, NSMenuItemValidation {
 
     @IBAction open func copy(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, !(self is NSSecureTextField) else { return }
-        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
+        Self.put(e.model.selectedText)
+    }
+
+    private static func put(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @IBAction open func cut(_ sender: Any?) {
         guard let e = editor, !e.model.selection.isEmpty, isEditable, !(self is NSSecureTextField) else { return }
-        NSApplication.shared._backend._writeClipboardText(e.model.selectedText)
+        Self.put(e.model.selectedText)
         e.model.insert("", kind: .cut)
         edited()
     }
 
     @IBAction open func paste(_ sender: Any?) {
-        guard let e = editor, isEditable, let s = NSApplication.shared._backend._readClipboardText() else { return }
+        guard let e = editor, isEditable, let s = NSPasteboard.general.string(forType: .string) else { return }
         e.model.insert(Self.oneLine(s), kind: .paste)
         edited()
     }
@@ -439,7 +483,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         case "copy:": return selected && !secure
         case "cut:": return selected && isEditable && !secure
         case "delete:": return selected && isEditable
-        case "paste:": return isEditable && editor != nil && NSApplication.shared._backend._clipboardHasText
+        case "paste:": return isEditable && editor != nil && NSPasteboard.general.availableType(from: [.string]) != nil
         case "selectAll:": return !stringValue.isEmpty
         default: return true
         }
@@ -458,12 +502,16 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     }
 
     open override func mouseDragged(with event: NSEvent) {
-        guard let e = editor else { return }
+        // With nothing to edit, the press went on up (`mouseDown`), and so
+        // does what follows it: a table's cell view's, say.
+        guard let e = editor else { super.mouseDragged(with: event); return }
         e.model.setCaret(TextPosition(line: 0, column: column(at: convert(event.locationInWindow, from: nil))), extend: true)
         caretMoved()
     }
 
-    open override func mouseUp(with event: NSEvent) {}
+    open override func mouseUp(with event: NSEvent) {
+        if editor == nil { super.mouseUp(with: event) }
+    }
 
     /// The character boundary nearest `p` (view coordinates).
     func column(at p: NSPoint) -> Int {
@@ -471,7 +519,7 @@ open class NSTextField: NSControl, NSMenuItemValidation {
         let f = tc.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let text = tc.displayText(editor?.model.text ?? stringValue)
         let line = TextLine(text, font: f)
-        let x0 = tc.textX(line.width, in: bounds, inset: tc.isBezeled ? 4 : 2)
+        let x0 = tc.textX(line.width, in: bounds, inset: tc._textInset)
         let offs = line.characterOffsets
         var best = 0
         var bestD = CGFloat.infinity

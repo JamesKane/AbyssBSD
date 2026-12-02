@@ -248,7 +248,7 @@ private func handlerAddress(_ sa: sigaction) -> UInt {
         defer { close(l) }
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let path = "/tmp/oto-accept-\(getpid()).sock"
+        let path = "\(scratchBase)/oto-accept-\(getpid()).sock"
         unlink(path)
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
         let len = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -343,5 +343,14 @@ private let SOCK_STREAM_VALUE = SOCK_STREAM
     @Test func realtimeIsRefusedOrGrantedNeverCrashes() {
         do { try Platform.requestRealtime(priority: 31) } catch { #expect(error.errno == EPERM || error.errno == EINVAL) }
         #expect(throws: SystemError.self) { try Platform.requestRealtime(priority: 99) }
+    }
+}
+
+@Suite struct MountTests {
+    /// The root is always mounted.
+    @Test func theMountedVolumesIncludeTheRoot() {
+        let mounts = Platform.mountPoints()
+        #expect(mounts.contains(Array("/".utf8)))
+        #expect(mounts.allSatisfy { $0.first == UInt8(ascii: "/") && !$0.contains(0) })
     }
 }

@@ -34,7 +34,9 @@ extension Display {
 
     static func removeObserver(_ observer: AnyObject) {
         #if canImport(CoreFoundation)
-        CFRunLoopObserverInvalidate((observer as! CFRunLoopObserver))
+        // `as!` doesn't bridge CF types back on Linux; this object is the one
+        // `makeBeforeWaitingObserver` made.
+        CFRunLoopObserverInvalidate(unsafe unsafeBitCast(observer, to: CFRunLoopObserver.self))
         #endif
     }
 }

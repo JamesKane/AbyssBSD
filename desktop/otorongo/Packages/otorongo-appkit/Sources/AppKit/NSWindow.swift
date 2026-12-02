@@ -70,6 +70,111 @@ open class NSWindow: NSResponder {
     public private(set) var frame: NSRect
     open var styleMask: StyleMask { didSet { _frameChanged() } }
     open var title: String = "" { didSet { backend?.setTitle(title); _frameChanged() } }
+
+    /// The file the window shows: its icon stands before the title. The file
+    /// system is asked what the file is off the thread, so the icon comes a
+    /// moment after; the old one stands till then (it isn't blanked between
+    /// two files). Only one asking is out at a time for a window: what is
+    /// set meanwhile is asked once that answers, so a file system that never
+    /// does costs one thread. An answer that comes after the URL, or the
+    /// icon, was changed is not used. (Not here: the title's menu of the
+    /// folders above it, and dragging the icon.)
+    open var representedURL: URL? {
+        didSet {
+            guard representedURL != oldValue else { return }
+            _iconTicket += 1
+            guard let url = representedURL, url.isFileURL else {
+                _iconWanted = nil
+                _titleIcon = nil
+                return
+            }
+            _iconWanted = url.path
+            // The icon is the answer to this URL only if nothing sets it
+            // between now and then, however late the asking is made.
+            _iconWantedStamp = _titleIconStamp
+            _startIconLookup()
+        }
+    }
+
+    private func _startIconLookup() {
+        guard !_iconInFlight, let path = _iconWanted else { return }
+        _iconInFlight = true
+        let ticket = _iconTicket
+        let stamp = _iconWantedStamp
+        unsafe Self._lookUpIconName(path) { [weak self] name in
+            guard let self else { return }
+            self._iconInFlight = false
+            if self._iconTicket != ticket {
+                // The URL changed while it was out: ask for the latest.
+                self._startIconLookup()
+            } else if self._titleIconStamp == stamp {
+                self._iconWanted = nil
+                self._titleIcon = NSWorkspace._icon(named: name)
+            }
+        }
+    }
+    private var _iconWanted: String?
+    private var _iconWantedStamp = 0
+    private var _iconInFlight = false
+
+    /// Which request for an icon is the latest, and how often the icon has
+    /// been set.
+    private var _iconTicket = 0
+    private var _titleIconStamp = 0
+
+    /// Ask what is at `path` away from the application's thread and deliver
+    /// the theme's icon name there; tests put their own.
+    nonisolated(unsafe) static var _lookUpIconName: (String, @escaping @MainActor @Sendable (String) -> Void) -> Void = {
+        path, deliver in
+        Thread.detachNewThread {
+            let name = unsafe NSWorkspace.shared._iconName(forFile: path)
+            let back: @MainActor @Sendable () -> Void = { deliver(name) }
+            if let home = NSApplication._home {
+                home.perform(back)
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated(back) }
+            }
+        }
+    }
+
+    /// `representedURL` as a path; "" for none.
+    open var representedFilename: String {
+        get { representedURL.flatMap { $0.isFileURL ? $0.path : nil } ?? "" }
+        set { representedURL = newValue.isEmpty ? nil : URL(fileURLWithPath: newValue) }
+    }
+
+    /// The picture before the title. SPI: what shows a place that is no file
+    /// (the computer, the Trash) gives its own.
+    @_spi(Otorongo) public var _titleIcon: NSImage? {
+        didSet {
+            _titleIconStamp += 1
+            _frameChanged()
+        }
+    }
+
+    private var _documentIconButton: _DocumentIconButton?
+    /// A program hid the document icon button: the frame doesn't draw it.
+    var _titleIconHidden = false { didSet { if _titleIconHidden != oldValue { _frameChanged() } } }
+
+    /// The window's standard buttons that are views: only the document icon
+    /// button, which stands for the picture before the title, of a titled
+    /// window, and only while there is a picture or a file is represented
+    /// (whose picture is on its way): Apple's page for `representedURL` has a
+    /// program set the URL and then the button's image at once. (Apple's page:
+    /// nil when the button isn't in the window's hierarchy; the picture is
+    /// drawn by the frame, so the button stands in no view tree.) Its `image` is the
+    /// picture, which a program sets as Apple's page for `representedURL`
+    /// shows. **Known difference:** the close, miniaturize, zoom and toolbar
+    /// buttons are drawn by the frame, not views, and answer nil, as one that
+    /// isn't in the window does: code that customises them finds none.
+    open func standardWindowButton(_ b: NSWindow.ButtonType) -> NSButton? {
+        guard b == .documentIconButton, styleMask.contains(.titled),
+              _titleIcon != nil || representedURL?.isFileURL == true else { return nil }
+        if let button = _documentIconButton { return button }
+        let button = _DocumentIconButton(window: self)
+        _documentIconButton = button
+        return button
+    }
     public weak var delegate: (any NSWindowDelegate)?
     public private(set) var windowNumber = 0
     /// Whether the window is on screen: ordered in, and its app not hidden
@@ -114,9 +219,35 @@ open class NSWindow: NSResponder {
     /// The pointer left the window (the shell's views have no tracking areas
     /// to hear it by yet).
     @_spi(Otorongo) public var _onPointerExit: (() -> Void)?
+    /// The pointer came onto the window, at a point in base coordinates:
+    /// one that jumps there moves no further to say where it is.
+    @_spi(Otorongo) public var _onPointerEnter: ((NSPoint) -> Void)?
 
     private var _contentView: NSView?
+    /// The band under the title bar, a second view tree beside the
+    /// content's; there while the toolbar shows.
+    private(set) var _toolbarView: _ToolbarView?
+    private var pressedToolbarButton = false
     private var backend: (any WindowBackend)?
+    /// Hears the keyboard come to this window's surface. Not the same as
+    /// becoming key, which is the window being activated: an active window
+    /// loses the keyboard to a bar or a desktop and gets it back.
+    @_spi(Otorongo) public var _onKeyboardArrived: (() -> Void)?
+    /// When the keyboard last came, by the window system's own numbering,
+    /// which orders it among the application's connections; nil where there
+    /// is no such number.
+    @_spi(Otorongo) public var _keyboardSerial: UInt32?
+
+    /// The provider the window was put on, if not the application's.
+    private(set) var _ownProvider: (any WindowBackendProvider)?
+    /// Put the window on another backend than the application's (SPI: a
+    /// shell program's desktop), before it is first shown.
+    @_spi(Otorongo) public func _use(_ provider: any WindowBackendProvider) {
+        precondition(!_isOrderedIn, "a window changes backend only while it is out")
+        backend?.close()
+        _ownProvider = provider
+        backend = provider.makeBackend(for: self)
+    }
     private var userFrame: NSRect?
     private var lights: FrameArt.Lights = .normal
     private var pressedLight: FrameArt.Button?
@@ -153,16 +284,140 @@ open class NSWindow: NSResponder {
         return r
     }
 
+    /// Unlike the class method, this counts a toolbar that shows: it is in
+    /// the frame and not in the content.
     open func frameRect(forContentRect contentRect: NSRect) -> NSRect {
-        Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+        var r = Self.frameRect(forContentRect: contentRect, styleMask: styleMask)
+        r.size.height += _toolbarHeight
+        return r
     }
 
     open func contentRect(forFrameRect frameRect: NSRect) -> NSRect {
-        Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+        var r = Self.contentRect(forFrameRect: frameRect, styleMask: styleMask)
+        r.size.height = max(0, r.size.height - _toolbarHeight)
+        return r
+    }
+
+    // MARK: The toolbar
+
+    /// On a titled window only. One window to a toolbar: given to another,
+    /// it leaves the first.
+    open var toolbar: NSToolbar? {
+        didSet {
+            guard toolbar !== oldValue else { return }
+            if let old = oldValue, old.window === self { old.window = nil }
+            if let new = toolbar {
+                if let other = new.window, other !== self { other.toolbar = nil }
+                new.window = self
+            }
+            _toolbarSizeChanged()
+        }
+    }
+
+    open var showsToolbarButton = true {
+        didSet { if showsToolbarButton != oldValue { _frameChanged() } }
+    }
+
+    @IBAction open func toggleToolbarShown(_ sender: Any?) {
+        if let toolbar { toolbar.isVisible.toggle() }
+    }
+
+    @IBAction open func runToolbarCustomizationPalette(_ sender: Any?) {
+        toolbar?.runCustomizationPalette(sender)
+    }
+
+    var _toolbarHeight: CGFloat { _toolbarView?.frame.height ?? 0 }
+
+    private var toolbarButtonShows: Bool { toolbar != nil && showsToolbarButton && styleMask.contains(.titled) }
+
+    private var sizingToolbar = false
+    private var toolbarChangedAgain = false
+    private var validatingToolbar = false
+
+    /// The toolbar came, went, or changed. The content keeps its size and
+    /// the frame grows or shrinks below its top edge; a zoomed window's
+    /// frame stands, and the content gives up the room (**Proposed**; a
+    /// page says only what a frame includes).
+    func _toolbarSizeChanged() {
+        // Asking the delegate for items changes the toolbar as it goes.
+        guard !sizingToolbar else { toolbarChangedAgain = true; return }
+        sizingToolbar = true
+        // What changed while it was being fitted is fitted again; a toolbar
+        // that changes every time is left after a few.
+        var passes = 0
+        repeat {
+            toolbarChangedAgain = false
+            fitToolbar()
+            passes += 1
+        } while toolbarChangedAgain && passes < 4
+        sizingToolbar = false
+        validateToolbar()
+    }
+
+    private func fitToolbar() {
+        let content = contentLayoutRect.size, before = _toolbarHeight
+        let wanted = styleMask.contains(.titled) && toolbar?.isVisible == true ? toolbar : nil
+        if let old = _toolbarView, old.toolbar !== wanted {
+            // A view that leaves resigns, which ends what is being edited.
+            old._clear()
+            old._setWindow(nil)
+            old.nextResponder = nil
+            _toolbarView = nil
+        }
+        var height: CGFloat = 0
+        if let wanted {
+            wanted._load()
+            let view = _toolbarView ?? _ToolbarView(wanted, width: frame.width)
+            height = view._height
+            if _toolbarView == nil {
+                _toolbarView = view
+                view.nextResponder = self
+                view._setWindow(self)
+            }
+            view.frame = NSRect(x: 0, y: 0, width: frame.width, height: height)
+        }
+        var f = frame
+        if !isZoomed {
+            f.size.height += height - before
+            f.origin.y -= height - before
+        }
+        // The view is placed above the content, whose height is the rest.
+        _placeToolbar(in: f.size)
+        let resized = f.size != frame.size
+        frame = f
+        if resized { backend?.setPlacementHint(f.origin) }
+        if contentLayoutRect.size != content {
+            _contentView?.frame = contentLayoutRect
+            post(Self.didResizeNotification) { $0.windowDidResize($1) }
+        }
+        _toolbarView?._layout()
+        _frameChanged()
+    }
+
+    private func _placeToolbar(in size: NSSize) {
+        guard let view = _toolbarView else { return }
+        let height = view.frame.height
+        view.frame = NSRect(x: 0, y: max(0, size.height - FrameMetrics.titleBarHeight - height),
+                            width: size.width, height: height)
+    }
+
+    /// Brought up to date: the toolbar's items are validated.
+    open func update() { validateToolbar() }
+
+    private func validateToolbar() {
+        // A validation that renames an item lays the toolbar out again, which
+        // must not start another.
+        guard _isOrderedIn, !validatingToolbar else { return }
+        validatingToolbar = true
+        defer { validatingToolbar = false }
+        guard let toolbar else { return }
+        toolbar._validatingAutomatically = true
+        defer { toolbar._validatingAutomatically = false }
+        toolbar.validateVisibleItems()
     }
 
     /// The content area, in base coordinates.
-    var contentLayoutRect: NSRect {
+    open var contentLayoutRect: NSRect {
         NSRect(origin: .zero, size: contentRect(forFrameRect: frame).size)
     }
 
@@ -196,6 +451,7 @@ open class NSWindow: NSResponder {
         frame = frameRect
         backend?.setPlacementHint(frameRect.origin)
         if oldSize != frameRect.size {
+            _placeToolbar(in: frameRect.size)
             _contentView?.frame = contentLayoutRect
             post(Self.didResizeNotification) { $0.windowDidResize($1) }
         }
@@ -254,6 +510,7 @@ open class NSWindow: NSResponder {
         _isClosed = false
         NSApplication.shared._setHeld(self, true)
         backend?.orderFront()
+        validateToolbar()
         display()
     }
 
@@ -288,6 +545,8 @@ open class NSWindow: NSResponder {
         if firstResponder === self, let v = initialFirstResponder { _ = makeFirstResponder(v) }
         _frameChanged()
         post(Self.didBecomeKeyNotification) { $0.windowDidBecomeKey($1) }
+        // The responder chain actions go along starts at the key window.
+        validateToolbar()
     }
 
     open func resignKey() {
@@ -295,12 +554,14 @@ open class NSWindow: NSResponder {
         if NSApplication.shared.keyWindow === self { NSApplication.shared._setKey(nil) }
         _frameChanged()
         post(Self.didResignKeyNotification) { $0.windowDidResignKey($1) }
+        validateToolbar()
     }
 
     open func becomeMain() {
         isMainWindow = true
         _frameChanged()
         post(Self.didBecomeMainNotification) { $0.windowDidBecomeMain($1) }
+        validateToolbar()
     }
 
     open func resignMain() {
@@ -308,6 +569,7 @@ open class NSWindow: NSResponder {
         if NSApplication.shared.mainWindow === self { NSApplication.shared._setMain(nil) }
         _frameChanged()
         post(Self.didResignMainNotification) { $0.windowDidResignMain($1) }
+        validateToolbar()
     }
 
     // MARK: Closing, minimising, zooming
@@ -419,6 +681,39 @@ open class NSWindow: NSResponder {
 
     @_spi(Otorongo) public var _backend: (any WindowBackend)? { backend }
 
+    // MARK: Dragging destination
+
+    /// What it takes a drop of. A view that registers answers as
+    /// `NSDraggingDestination` says, by overriding these.
+    private(set) var _registeredDraggedTypes: [NSPasteboard.PasteboardType] = []
+
+    open func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {
+        for type in newTypes where !_registeredDraggedTypes.contains(type) { _registeredDraggedTypes.append(type) }
+    }
+
+    open func unregisterDraggedTypes() { _registeredDraggedTypes = [] }
+
+    /// Who answers for the window: a subclass that is a destination, else a
+    /// delegate that is one. As on a Mac, `NSWindow` itself isn't, so a
+    /// subclass writes the methods with no `override`. (Apple's forwards to a
+    /// delegate that has the methods; ours must declare the conformance.)
+    var _draggingDestination: (any NSDraggingDestination)? {
+        (self as AnyObject) as? any NSDraggingDestination ?? delegate as? any NSDraggingDestination
+    }
+
+    /// The press being tracked is the drag's now: no release will come.
+    func _dragBegan() {
+        mouseDownView = nil
+        pressedLight = nil
+        pressedToolbarButton = false
+    }
+
+    /// The deepest view at `point`, in base coordinates, the toolbar's
+    /// among them.
+    func _view(at point: NSPoint) -> NSView? {
+        _toolbarView?.hitTest(point) ?? _contentView?.hitTest(point)
+    }
+
     // MARK: First responder and the key-view loop
 
     /// Make `responder` the first responder (nil: the window itself). False
@@ -432,6 +727,7 @@ open class NSWindow: NSResponder {
             return false
         }
         firstResponder = target
+        validateToolbar()
         return true
     }
 
@@ -507,11 +803,23 @@ open class NSWindow: NSResponder {
     }
 
     open override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        _contentView?.performKeyEquivalent(with: event) ?? false
+        _contentView?.performKeyEquivalent(with: event) == true
+            || _toolbarView?.performKeyEquivalent(with: event) == true
     }
 
     /// Deliver an event that belongs to this window.
     open func sendEvent(_ event: NSEvent) {
+        defer {
+            // What a click or a key did may change what the toolbar's items
+            // can do. Apple's page leaves drags, the pointer's comings and
+            // goings, the wheel and a key's press out; a key's release it
+            // puts off a while, which we don't.
+            switch event.type {
+            case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .keyUp, .flagsChanged:
+                validateToolbar()
+            default: break
+            }
+        }
         switch event.type {
         case .keyDown:
             (firstResponder ?? self).keyDown(with: event)
@@ -522,6 +830,7 @@ open class NSWindow: NSResponder {
         case .leftMouseDown:
             mouseDownInWindow(event)
         case .leftMouseDragged:
+            if pressedToolbarButton { break }
             if let b = pressedLight {
                 let over = region(at: event.locationInWindow) == light(b)
                 setLights(over ? .pressed(b) : .hover)
@@ -529,7 +838,10 @@ open class NSWindow: NSResponder {
                 mouseDownView?.mouseDragged(with: event)
             }
         case .leftMouseUp:
-            if let b = pressedLight {
+            if pressedToolbarButton {
+                pressedToolbarButton = false
+                if overToolbarButton(event.locationInWindow) { toggleToolbarShown(nil) }
+            } else if let b = pressedLight {
                 pressedLight = nil
                 let over = region(at: event.locationInWindow) == light(b)
                 setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
@@ -544,6 +856,7 @@ open class NSWindow: NSResponder {
             if pressedLight == nil, styleMask.contains(.titled) {
                 setLights(FrameMetrics.overLights(topLeft(event.locationInWindow)) ? .hover : .normal)
             }
+            if event.type == .mouseEntered { _onPointerEnter?(event.locationInWindow) }
             if event.type == .mouseMoved, acceptsMouseMovedEvents { (firstResponder ?? self).mouseMoved(with: event) }
         case .mouseExited:
             if pressedLight == nil { setLights(.normal) }
@@ -570,7 +883,7 @@ open class NSWindow: NSResponder {
             pressedLight = b
             setLights(.pressed(b))
         case .titleBar:
-            backend?.beginMove()
+            if overToolbarButton(p) { pressedToolbarButton = true } else { backend?.beginMove() }
         case .growBox where styleMask.contains(.resizable):
             backend?.beginResize()
         case .outside:
@@ -587,8 +900,13 @@ open class NSWindow: NSResponder {
     }
 
     private func contentHit(_ event: NSEvent) -> NSView? {
+        if let hit = _toolbarView?.hitTest(event.locationInWindow) { return hit }
         guard let c = _contentView else { return nil }
         return c.hitTest(event.locationInWindow)
+    }
+
+    private func overToolbarButton(_ p: NSPoint) -> Bool {
+        toolbarButtonShows && FrameMetrics.toolbarButton(width: frame.width).contains(topLeft(p))
     }
 
     // MARK: The frame
@@ -650,7 +968,8 @@ open class NSWindow: NSResponder {
     var _frameKey: FrameArt.Key {
         FrameArt.Key(width: frame.width, title: title, active: isKeyWindow || isMainWindow, lights: lights,
                      scale: backend?.scale ?? 1,
-                     disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }))
+                     disabled: Set(FrameArt.Button.allCases.filter { !isEnabled($0) }),
+                     toolbarButton: toolbarButtonShows, titleIcon: _titleIcon != nil && !_titleIconHidden)
     }
 
     // MARK: Drawing
@@ -692,10 +1011,21 @@ open class NSWindow: NSResponder {
             }
             if styleMask.contains(.titled) {
                 c.saveGState()
-                c.translateBy(x: 0, y: content.height)
-                try? FrameArt.drawTitleBar(_frameKey, width: size.width, in: c)
+                c.translateBy(x: 0, y: content.height + _toolbarHeight)
+                let key = _frameKey
+                try? FrameArt.drawTitleBar(key, width: size.width, in: c)
+                if let icon = _titleIcon, !_titleIconHidden, let r = FrameArt.titleIconRect(key, width: size.width) {
+                    // The bar's rectangles run down; this context runs up.
+                    let box = NSRect(x: r.minX, y: FrameMetrics.titleBarHeight - r.maxY,
+                                     width: r.width, height: r.height)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+                    icon._draw(upright: box, flipped: false, fraction: key.active ? 1 : 0.5)
+                    NSGraphicsContext.restoreGraphicsState()
+                }
                 c.restoreGState()
             }
+            _toolbarView?._draw(in: c)
             _contentView?._draw(in: c)
             if styleMask.contains(.titled), styleMask.contains(.resizable) {
                 let g = FrameMetrics.gripSize
@@ -735,5 +1065,28 @@ open class NSPanel: NSWindow {
                          defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         isReleasedWhenClosed = false
+    }
+}
+
+/// `standardWindowButton(.documentIconButton)`: the title's picture as a
+/// button, with no view of its own to draw (the frame draws the picture).
+@MainActor
+private final class _DocumentIconButton: NSButton {
+    private weak var owner: NSWindow?
+
+    init(window: NSWindow) {
+        owner = window
+        super.init(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+        isBordered = false
+    }
+
+    override var image: NSImage? {
+        get { owner?._titleIcon }
+        set { owner?._titleIcon = newValue }
+    }
+
+    override var isHidden: Bool {
+        get { owner?._titleIconHidden == true || owner?._titleIcon == nil }
+        set { owner?._titleIconHidden = newValue }
     }
 }

@@ -130,7 +130,15 @@ void oto_font_style(const oto_font *f, char *buf, size_t len) {
 }
 
 int oto_font_has_glyph(const oto_font *f, uint32_t cp) {
-    return f && FT_Get_Char_Index(f->shape_face, cp) != 0;
+    if (!f) return 0;
+    /* Under the shaping lock: a character map keeps state in the face (the
+     * last range looked up), and FreeType faces aren't safe for two threads.
+     * (The face's other fields read here and in the metrics don't change
+     * once it is open.) */
+    pthread_mutex_lock((pthread_mutex_t *)&f->lock);
+    int has = FT_Get_Char_Index(f->shape_face, cp) != 0;
+    pthread_mutex_unlock((pthread_mutex_t *)&f->lock);
+    return has;
 }
 
 /* The top of a glyph's outline in font units, or 0. For fonts whose OS/2

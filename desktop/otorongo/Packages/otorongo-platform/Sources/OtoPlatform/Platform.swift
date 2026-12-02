@@ -25,6 +25,60 @@ public enum Platform {
         return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// Where the volumes are mounted, as the system's bytes; empty when it
+    /// can't say.
+    public static func mountPoints() -> [[UInt8]] {
+        var buf = [CChar](repeating: 0, count: 64 * 1024)
+        let used = unsafe oto_mount_points(&buf, buf.count)
+        guard used > 0 else { return [] }
+        return buf[0..<Int(used)].split(separator: 0).map { $0.map { UInt8(bitPattern: $0) } }
+    }
+
+    /// The extended attribute `name`, in the user's namespace, of the file at
+    /// `path` itself (a link isn't followed); nil when it has none, its file
+    /// system keeps none, or it is longer than `limit`.
+    public static func extendedAttribute(_ name: String, at path: [UInt8], limit: Int) -> [UInt8]? {
+        guard !path.contains(0), limit > 0 else { return nil }
+        var value = [UInt8](repeating: 0, count: limit)
+        let got = unsafe (path + [0]).withUnsafeBufferPointer { bytes in
+            unsafe bytes.withMemoryRebound(to: CChar.self) {
+                unsafe oto_xattr_get($0.baseAddress!, name, &value, value.count)
+            }
+        }
+        return got >= 0 ? Array(value[0..<got]) : nil
+    }
+
+    /// Set it. 0, or the system's error number.
+    public static func setExtendedAttribute(_ name: String, _ value: [UInt8], at path: [UInt8]) -> Int32 {
+        guard !path.contains(0) else { return 22 }
+        return unsafe (path + [0]).withUnsafeBufferPointer { bytes in
+            unsafe bytes.withMemoryRebound(to: CChar.self) {
+                unsafe oto_xattr_set($0.baseAddress!, name, value, value.count)
+            }
+        }
+    }
+
+    /// Give `to` the user's attributes of `from`: 0 when all were carried,
+    /// else the system's error number.
+    public static func copyExtendedAttributes(from: [UInt8], to: [UInt8]) -> Int32 {
+        unsafe withPaths(from, to) { unsafe oto_copy_xattrs($0, $1) }
+    }
+
+    /// Give `to` the access list of `from`, where it says more than the mode:
+    /// 0, or the system's error number. After the mode is set; not for a link.
+    public static func copyAccessList(from: [UInt8], to: [UInt8], isDirectory: Bool) -> Int32 {
+        unsafe withPaths(from, to) { unsafe oto_copy_acl($0, $1, isDirectory ? 1 : 0) }
+    }
+
+    private static func withPaths(_ a: [UInt8], _ b: [UInt8],
+                                  _ body: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32) -> Int32 {
+        guard !a.contains(0), !b.contains(0) else { return 22 }
+        let first = a.map { CChar(bitPattern: $0) } + [0], second = b.map { CChar(bitPattern: $0) } + [0]
+        return unsafe first.withUnsafeBufferPointer { x in
+            unsafe second.withUnsafeBufferPointer { y in unsafe body(x.baseAddress!, y.baseAddress!) }
+        }
+    }
+
     /// The sound mixer's master volume, 0 to 100; nil without a mixer
     /// (and on Linux, where none is read).
     public static func mixerVolume() -> Int? {
@@ -50,6 +104,22 @@ public enum Platform {
     /// with mac_priority(4); Linux: CAP_SYS_NICE).
     public static func requestRealtime(priority: Int32) throws(SystemError) {
         guard oto_request_realtime(priority) == 0 else { throw SystemError.last("realtime") }
+    }
+
+    /// A pipe whose ends nothing this process starts inherits: the read
+    /// end, then the write end.
+    public static func pipe() throws(SystemError) -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [-1, -1]
+        guard unsafe oto_pipe_cloexec(&fds) == 0 else { throw SystemError.last("pipe") }
+        return (fds[0], fds[1])
+    }
+
+    /// A pipe whose ends nothing this process starts inherits: the read
+    /// end, then the write end.
+    public static func closeOnExecPipe() throws(SystemError) -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [-1, -1]
+        guard unsafe oto_pipe_cloexec(&fds) == 0 else { throw SystemError.last("pipe") }
+        return (fds[0], fds[1])
     }
 
     /// A pipe that receives one byte, the signal number, each time one of

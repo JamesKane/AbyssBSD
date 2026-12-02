@@ -92,12 +92,12 @@ public struct SessionLayout: Equatable, Sendable {
     /// Make `dir` (mode 0700) if it is missing, then check it is a directory,
     /// ours, and 0700. `lstat`: a symbolic link planted there is refused.
     static func makePrivateDirectory(_ dir: String) throws(SystemError) {
-        if mkdir(dir, 0o700) != 0 && errno != EEXIST { throw .last("mkdir \(dir)") }
+        if unsafe mkdir(dir, 0o700) != 0 && errno != EEXIST { throw .last("mkdir \(dir)") }
         var st = stat()
-        guard lstat(dir, &st) == 0 else { throw .last("lstat \(dir)") }
+        guard unsafe lstat(dir, &st) == 0 else { throw .last("lstat \(dir)") }
         guard st.st_mode & S_IFMT == S_IFDIR else { throw SystemError("\(dir)", errno: ENOTDIR) }
         guard st.st_uid == geteuid() else { throw SystemError("\(dir) is not ours", errno: EPERM) }
-        if st.st_mode & 0o777 != 0o700, chmod(dir, 0o700) != 0 { throw .last("chmod 0700 \(dir)") }
+        if st.st_mode & 0o777 != 0o700, unsafe chmod(dir, 0o700) != 0 { throw .last("chmod 0700 \(dir)") }
     }
 }
 
@@ -131,7 +131,7 @@ public enum LoginItems {
     /// missing or isn't the expected shape.
     public static func paths(fromPlistAt path: String) -> [String] {
         guard let data = FileManager.default.contents(atPath: path),
-              let root = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let root = unsafe try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let items = root["AutoLaunchedApplicationDictionary"] as? [[String: Any]] else { return [] }
         return items.compactMap { $0["Path"] as? String }.filter { !$0.isEmpty }
     }

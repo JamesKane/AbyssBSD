@@ -20,14 +20,14 @@ import CWlroots
 
 final class LockSurfaceEntry {
     let lockSurface: UnsafeMutablePointer<wlr_session_lock_surface_v1>
-    var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     weak var owner: SessionLock?
     var node: StageNode?
-    init(_ s: UnsafeMutablePointer<wlr_session_lock_surface_v1>) { lockSurface = s }
-    deinit { for l in listeners { tw_listener_free(l) } }
+    init(_ s: UnsafeMutablePointer<wlr_session_lock_surface_v1>) { unsafe lockSurface = unsafe s }
+    deinit { for unsafe l in unsafe listeners { unsafe tw_listener_free(l) } }
 
-    var surface: UnsafeMutablePointer<wlr_surface> { lockSurface.pointee.surface }
-    var outputName: String { lockSurface.pointee.output.map { String(cString: $0.pointee.name) } ?? "" }
+    var surface: UnsafeMutablePointer<wlr_surface> { unsafe lockSurface.pointee.surface }
+    var outputName: String { unsafe lockSurface.pointee.output.map { unsafe String(cString: $0.pointee.name) } ?? "" }
 }
 
 package final class SessionLock {
@@ -35,86 +35,86 @@ package final class SessionLock {
     private var managerListener: UnsafeMutablePointer<tw_listener>?
     package let global: OpaquePointer?
     private var lock: UnsafeMutablePointer<wlr_session_lock_v1>?
-    private var lockListeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var lockListeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     private(set) var surfaces: [LockSurfaceEntry] = []
     private var lockedOwed = false
 
     /// Locked: held, or abandoned by a client that died.
     package private(set) var locked = false
-    package var abandoned: Bool { locked && lock == nil }
+    package var abandoned: Bool { unsafe locked && lock == nil }
     package private(set) var locks = 0, unlocks = 0, refused = 0, abandonments = 0
 
     init?(compositor: Compositor) {
-        guard let m = wlr_session_lock_manager_v1_create(compositor.session.display) else { return nil }
+        guard let m = unsafe wlr_session_lock_manager_v1_create(compositor.session.display) else { return nil }
         self.compositor = compositor
-        global = m.pointee.global
-        managerListener = tw_listen(&m.pointee.events.new_lock, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe global = unsafe m.pointee.global
+        unsafe managerListener = unsafe tw_listen(&m.pointee.events.new_lock, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue()
                 .newLock(data.assumingMemoryBound(to: wlr_session_lock_v1.self))
-        }, Unmanaged.passUnretained(self).toOpaque())
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit {
-        tw_listener_free(managerListener)
-        for l in lockListeners { tw_listener_free(l) }
+        unsafe tw_listener_free(managerListener)
+        for unsafe l in unsafe lockListeners { unsafe tw_listener_free(l) }
     }
 
     private func newLock(_ l: UnsafeMutablePointer<wlr_session_lock_v1>) {
-        guard lock == nil else {
+        guard unsafe lock == nil else {
             refused += 1
             ServerLog.say("session lock refused: another client holds the lock")
-            wlr_session_lock_v1_destroy(l)
+            unsafe wlr_session_lock_v1_destroy(l)
             return
         }
         let takeover = abandoned
-        lock = l
+        unsafe lock = unsafe l
         locked = true
         locks += 1
         lockedOwed = true
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        lockListeners.append(tw_listen(&l.pointee.events.new_surface, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe lockListeners.append(tw_listen(&l.pointee.events.new_surface, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue()
                 .newSurface(data.assumingMemoryBound(to: wlr_session_lock_surface_v1.self))
-        }, me))
-        lockListeners.append(tw_listen(&l.pointee.events.unlock, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue().unlocked()
-        }, me))
-        lockListeners.append(tw_listen(&l.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue().lockGone()
-        }, me))
+        }, unsafe me))
+        unsafe lockListeners.append(tw_listen(&l.pointee.events.unlock, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue().unlocked()
+        }, unsafe me))
+        unsafe lockListeners.append(tw_listen(&l.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<SessionLock>.fromOpaque(ctx).takeUnretainedValue().lockGone()
+        }, unsafe me))
         ServerLog.say(takeover ? "session locked again, taking over an abandoned lock" : "session locked")
         compositor.sessionLocked()
     }
 
     private func newSurface(_ s: UnsafeMutablePointer<wlr_session_lock_surface_v1>) {
-        let e = LockSurfaceEntry(s)
+        let e = unsafe LockSurfaceEntry(s)
         e.owner = self
-        let ctx = Unmanaged.passUnretained(e).toOpaque()
-        e.listeners.append(tw_listen(&s.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let e = Unmanaged<LockSurfaceEntry>.fromOpaque(ctx).takeUnretainedValue()
+        let ctx = unsafe Unmanaged.passUnretained(e).toOpaque()
+        unsafe e.listeners.append(tw_listen(&s.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let e = unsafe Unmanaged<LockSurfaceEntry>.fromOpaque(ctx).takeUnretainedValue()
             e.owner?.surfaceGone(e)
-        }, ctx))
-        e.listeners.append(tw_listen(&s.pointee.surface.pointee.events.commit, { ctx, _ in
-            guard let ctx else { return }
-            let e = Unmanaged<LockSurfaceEntry>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe ctx))
+        unsafe e.listeners.append(tw_listen(&s.pointee.surface.pointee.events.commit, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let e = unsafe Unmanaged<LockSurfaceEntry>.fromOpaque(ctx).takeUnretainedValue()
             e.owner?.committed(e)
-        }, ctx))
+        }, unsafe ctx))
         surfaces.append(e)
         let box = compositor.layout.displays.first { $0.name == e.outputName }
-        _ = wlr_session_lock_surface_v1_configure(s, UInt32(box?.width ?? 0), UInt32(box?.height ?? 0))
+        _ = unsafe wlr_session_lock_surface_v1_configure(s, UInt32(box?.width ?? 0), UInt32(box?.height ?? 0))
     }
 
     private func committed(_ e: LockSurfaceEntry) {
-        guard wlr_surface_has_buffer(e.surface) else { return }
+        guard unsafe wlr_surface_has_buffer(e.surface) else { return }
         if e.node == nil, let d = compositor.layout.displays.first(where: { $0.name == e.outputName }) {
-            e.node = compositor.stage.add(.surface(e.surface), band: .lock, x: d.x, y: d.y)
+            e.node = unsafe compositor.stage.add(.surface(e.surface), band: .lock, x: d.x, y: d.y)
         }
-        compositor.seat?.lockSurfaceCommitted(e.surface)
+        unsafe compositor.seat?.lockSurfaceCommitted(e.surface)
     }
 
     private func surfaceGone(_ e: LockSurfaceEntry) {
@@ -127,7 +127,7 @@ package final class SessionLock {
     private func unlocked() {
         locked = false
         unlocks += 1
-        lock = nil
+        unsafe lock = nil
         for e in surfaces { if let n = e.node { compositor.stage.remove(n) }; e.node = nil }
         surfaces.removeAll()
         ServerLog.say("session unlocked")
@@ -137,10 +137,10 @@ package final class SessionLock {
     /// The lock object went: after `unlock` that is the end of it; without,
     /// the client died holding the lock and the session stays locked.
     private func lockGone() {
-        for l in lockListeners { tw_listener_free(l) }
-        lockListeners = []
-        guard lock != nil else { return }
-        lock = nil
+        for unsafe l in unsafe lockListeners { unsafe tw_listener_free(l) }
+        unsafe lockListeners = unsafe []
+        guard unsafe lock != nil else { return }
+        unsafe lock = nil
         lockedOwed = false
         abandonments += 1
         ServerLog.say("the lock client went without unlocking: the session stays locked")
@@ -148,19 +148,19 @@ package final class SessionLock {
 
     /// After a frame has been drawn under the lock: say so to its client.
     func frameDrawn() {
-        guard lockedOwed, let l = lock else { return }
+        guard lockedOwed, let l = unsafe lock else { return }
         lockedOwed = false
-        wlr_session_lock_v1_send_locked(l)
+        unsafe wlr_session_lock_v1_send_locked(l)
     }
 
     /// The lock surface under a layout point, in its own coordinates.
     func surface(at x: Double, _ y: Double) -> (UnsafeMutablePointer<wlr_surface>, Double, Double)? {
-        for e in surfaces where wlr_surface_has_buffer(e.surface) {
+        for e in surfaces where unsafe wlr_surface_has_buffer(e.surface) {
             guard let d = compositor.layout.displays.first(where: { $0.name == e.outputName }) else { continue }
             let lx = x - Double(d.x), ly = y - Double(d.y)
             if lx >= 0, ly >= 0, lx < Double(d.width), ly < Double(d.height),
-               let leaf = Seat.leaf(of: e.surface, lx, ly) {
-                return (leaf.surface, leaf.x, leaf.y)
+               let leaf = unsafe Seat.leaf(of: e.surface, lx, ly) {
+                return unsafe (leaf.surface, leaf.x, leaf.y)
             }
         }
         return nil
@@ -168,12 +168,12 @@ package final class SessionLock {
 
     /// A lock surface with a buffer, for the keyboard.
     var firstMapped: UnsafeMutablePointer<wlr_surface>? {
-        surfaces.first { wlr_surface_has_buffer($0.surface) }?.surface
+        unsafe surfaces.first { unsafe wlr_surface_has_buffer($0.surface) }?.surface
     }
 
     /// Frame callbacks for every lock surface: they need the clock too
     /// (ADE §2.102).
     func frameDone(_ now: UnsafeMutablePointer<timespec>) {
-        for e in surfaces { Compositor.frameDone(tree: e.surface, now) }
+        for e in surfaces { unsafe Compositor.frameDone(tree: e.surface, now) }
     }
 }

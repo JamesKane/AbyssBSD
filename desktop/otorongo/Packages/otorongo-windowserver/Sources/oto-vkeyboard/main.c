@@ -34,6 +34,8 @@
 //   c <mask> <code>...  press+release each keycode with the xkb modifier <mask>
 //                   held (Shift=1, Ctrl=4, Alt=8, Logo/Command=64) — how the
 //                   Finder's ⌘-shortcuts are driven
+//   h <mask>       hold the xkb modifiers <mask> until the next h (0 lets go):
+//                   for a session the modifiers hold open, as ⌘-Tab's
 //   q              quit (also on EOF)
 
 #define _GNU_SOURCE  /* memfd_create */
@@ -185,6 +187,11 @@ int main(int argc, char **argv) {
                 zwp_virtual_keyboard_v1_key(vk, t + 1, code, KEY_RELEASED);
             }
             zwp_virtual_keyboard_v1_modifiers(vk, 0, 0, 0, 0);
+            wl_display_flush(dpy);
+            continue;
+        }
+        if (line[0] == 'h' && line[1] == ' ') {
+            zwp_virtual_keyboard_v1_modifiers(vk, (uint32_t)strtoul(line + 2, NULL, 10), 0, 0, 0);
             wl_display_flush(dpy);
             continue;
         }

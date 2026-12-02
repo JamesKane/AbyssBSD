@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>accepted</key>
+	<array>
+		<dict>
+			<key>because</key>
+			<string>the thumb's left cap</string>
+			<key>record</key>
+			<string>scroller-h</string>
+			<key>rect</key>
+			<array><integer>216</integer><integer>2</integer><integer>4</integer><integer>4</integer></array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the thumb's right cap</string>
+			<key>record</key>
+			<string>scroller-h</string>
+			<key>rect</key>
+			<array><integer>343</integer><integer>2</integer><integer>6</integer><integer>4</integer></array>
+		</dict>
+	</array>
+	<key>background</key>
+	<string>#ffffff</string>
+	<key>crop</key>
+	<array><integer>41</integer><integer>263</integer><integer>381</integer><integer>15</integer></array>
+	<key>live</key>
+	<dict>
+		<key>app</key>
+		<dict>
+			<key>product</key>
+			<string>RefCheckApp</string>
+			<key>scene</key>
+			<string>scroll-h</string>
+		</dict>
+		<key>windows</key>
+		<array>
+			<dict>
+				<key>frame</key>
+				<array><integer>14</integer><integer>0</integer><integer>450</integer><integer>373</integer></array>
+				<key>title</key>
+				<string>Scroll</string>
+			</dict>
+		</array>
+	</dict>
+	<key>reference</key>
+	<string>openfile</string>
+</dict>
+</plist>

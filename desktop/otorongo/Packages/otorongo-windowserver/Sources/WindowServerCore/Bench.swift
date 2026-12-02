@@ -73,8 +73,8 @@ package enum Bench {
             let band = bands[i % bands.count]
             let x = Int32((i &* 37) % 900), y = Int32((i &* 53) % 600)
             let node: SceneNode?
-            if i % 2 == 0, let t = session.solidTexture(width: 8, height: 8, argb: 0xFF80_8080 | UInt32(i & 0xFF)) {
-                node = scene.add(.texture(t), band: band, x: x, y: y, width: 160, height: 120)
+            if i % 2 == 0, let t = unsafe session.solidTexture(width: 8, height: 8, argb: 0xFF80_8080 | UInt32(i & 0xFF)) {
+                node = unsafe scene.add(.texture(t), band: band, x: x, y: y, width: 160, height: 120)
             } else {
                 node = scene.add(.fill(wlr_render_color(r: 0.5, g: 0.5, b: Float(i % 7) / 7, a: 1)),
                                  band: band, x: x, y: y, width: 160, height: 120)
@@ -152,7 +152,7 @@ package enum Bench {
             r.fail("\(error)")
             return r
         }
-        var output = WlrootsOutput(session.outputs[0], session: session)
+        var output = unsafe WlrootsOutput(session.outputs[0], session: session)
         let scene = SurfaceScene(display: DisplayBox(name: output.name, x: 0, y: 0, width: width, height: height))
         let placed = populate(scene, session: session, nodes: nodes)
         output.scene = scene
@@ -198,9 +198,9 @@ extension WlrootsSession {
     /// this session's renderer.
     package func solidTexture(width: Int32, height: Int32, argb: UInt32) -> UnsafeMutablePointer<wlr_texture>? {
         let pixels = [UInt32](repeating: argb, count: Int(width * height))
-        return pixels.withUnsafeBytes {
+        return unsafe pixels.withUnsafeBytes {
             // DRM_FORMAT_ARGB8888 ('AR24'); the fourcc macro doesn't import.
-            wlr_texture_from_pixels(renderer, 0x3432_5241, UInt32(width * 4), UInt32(width), UInt32(height),
+            unsafe wlr_texture_from_pixels(renderer, 0x3432_5241, UInt32(width * 4), UInt32(width), UInt32(height),
                                     $0.baseAddress)
         }
     }

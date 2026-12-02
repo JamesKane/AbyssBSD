@@ -22,26 +22,26 @@ extension Compositor {
 
     /// The application number for windows of `client`.
     func applicationNumber(for client: OpaquePointer?) -> UInt32 {
-        guard let client else { return 0 }
-        if let n = appNumbers[client] { return n }
+        guard let client = unsafe client else { return 0 }
+        if let n = unsafe appNumbers[client] { return n }
         lastAppNumber &+= 1
-        appNumbers[client] = lastAppNumber
-        appClientListeners[client] = tw_listen_client_destroy(client, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().clientGone(OpaquePointer(data))
-        }, Unmanaged.passUnretained(self).toOpaque())
+        unsafe appNumbers[client] = lastAppNumber
+        unsafe appClientListeners[client] = unsafe tw_listen_client_destroy(client, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().clientGone(OpaquePointer(data))
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
         return lastAppNumber
     }
 
     /// `client`'s windows join `app` (activation by a token another
     /// application asked for).
     func join(client: OpaquePointer?, to app: UInt32) {
-        guard let client, app != 0, appNumbers[client] != app else { return }
-        let was = appNumbers.updateValue(app, forKey: client)
+        guard let client = unsafe client, app != 0, unsafe appNumbers[client] != app else { return }
+        let was = unsafe appNumbers.updateValue(app, forKey: client)
         let wasHidden = was.map(hiddenApps.contains) ?? false
         if let was { forgetIfUnused(app: was) }
-        if hiddenApps.contains(app) != wasHidden { tellHidden(client) }
-        for t in toplevels where t.client == client {
+        if hiddenApps.contains(app) != wasHidden { unsafe tellHidden(client) }
+        for t in toplevels where unsafe t.client == client {
             t.app = app
             t.hidden = hiddenApps.contains(app)
             if t.mapped { remember(t) }
@@ -54,15 +54,15 @@ extension Compositor {
     /// the same memory inherits nothing, and an application with no client
     /// left leaves the front.
     private func clientGone(_ client: OpaquePointer) {
-        tw_listener_free(appClientListeners.removeValue(forKey: client))
-        toldActive.remove(client)
-        guard let app = appNumbers.removeValue(forKey: client) else { return }
+        unsafe tw_listener_free(appClientListeners.removeValue(forKey: client))
+        unsafe toldActive.remove(client)
+        guard let app = unsafe appNumbers.removeValue(forKey: client) else { return }
         forgetIfUnused(app: app)
         listingChanged()
     }
 
     private func forgetIfUnused(app: UInt32) {
-        guard !appNumbers.values.contains(app) else { return }
+        guard unsafe !appNumbers.values.contains(app) else { return }
         hiddenApps.remove(app)
         appMemory[app] = nil
         if behindShell == app {
@@ -78,13 +78,35 @@ extension Compositor {
     /// Keep what `t` says of its application. An address is only replaced
     /// by another: it outlives the surface that gave it.
     func remember(_ t: Toplevel) {
-        guard appNumbers.values.contains(t.app) else { return }
-        var m = appMemory[t.app] ?? ("", "")
+        guard unsafe appNumbers.values.contains(t.app) else { return }
+        var m = unsafe appMemory[t.app] ?? ("", "", processOfClient(t.client))
         if let id = t.appID, !id.isEmpty { m.appID = id }
-        let address = menuAddress(of: t.surface)
+        let address = unsafe menuAddress(of: t.surface)
         if !address.isEmpty { m.menuAddress = address }
         if appMemory[t.app].map({ $0 != m }) ?? true { listingChanged() }
         appMemory[t.app] = m
+    }
+
+    // A title or an app id is a client's own word, of any length it can
+    // send. A message over libwayland's limit (4096 bytes) would end the
+    // connection of whoever is told, so what is passed on is cut.
+    static let sentAppIDBytes = 255
+    static let sentTitleBytes = 1024
+
+    static func sentAppID(_ appID: String) -> String { cut(appID, to: sentAppIDBytes) }
+
+    /// `text`'s first `limit` bytes, ending between characters.
+    static func cut(_ text: String, to limit: Int) -> String {
+        let bytes = text.utf8
+        guard bytes.count > limit else { return text }
+        var end = bytes.index(bytes.startIndex, offsetBy: limit)
+        // A continuation byte is 10xxxxxx: back up to where its character starts.
+        while end > bytes.startIndex, bytes[end] & 0xC0 == 0x80 { bytes.formIndex(before: &end) }
+        return String(decoding: bytes[..<end], as: UTF8.self)
+    }
+
+    private func processOfClient(_ client: OpaquePointer?) -> Int32 {
+        unsafe client.map { unsafe Int32(tw_client_process($0)) } ?? 0
     }
 
     /// Whether an application stays in front with no window on screen: only
@@ -102,7 +124,7 @@ extension Compositor {
     }
 
     /// Clients that have an application number (a witness for the tests).
-    package var knownClients: Int { appNumbers.count }
+    package var knownClients: Int { unsafe appNumbers.count }
 
     package func windows(ofApp app: UInt32) -> [Toplevel] { toplevels.filter { $0.app == app } }
 
@@ -117,8 +139,8 @@ extension Compositor {
 
     /// Whether `t` is a window of a shell process.
     func isShellWindow(_ t: Toplevel) -> Bool {
-        guard let privileged, let client = t.client else { return false }
-        return tw_client_is_privileged(privileged, client)
+        guard let privileged = unsafe privileged, let client = unsafe t.client else { return false }
+        return unsafe tw_client_is_privileged(privileged, client)
     }
 
     /// The application an active shell window is in front of: the one it came
@@ -151,12 +173,12 @@ extension Compositor {
     func mayActivate(_ t: Toplevel, with token: UnsafeMutablePointer<wlr_xdg_activation_token_v1>?) -> Bool {
         let front = frontApplication
         if front == 0 || t.app == front { return true }
-        guard let token else { return false }
-        if token.pointee.seat != nil { return true }
-        guard let surface = token.pointee.surface?.pointee.resource,
-              let asker = wl_resource_get_client(surface) else { return false }
-        if let privileged, tw_client_is_privileged(privileged, asker) { return true }
-        return appNumbers[asker] == front
+        guard let token = unsafe token else { return false }
+        if unsafe token.pointee.seat != nil { return true }
+        guard let surface = unsafe token.pointee.surface?.pointee.resource,
+              let asker = unsafe wl_resource_get_client(surface) else { return false }
+        if let privileged = unsafe privileged, unsafe tw_client_is_privileged(privileged, asker) { return true }
+        return unsafe appNumbers[asker] == front
     }
 
     /// Bring an application forward: shown if hidden, all its windows up,
@@ -165,7 +187,7 @@ extension Compositor {
         if hiddenApps.contains(app) { setHidden(app: app, false) }
         guard let front = toplevels.last(where: { $0.app == app && $0.visible })
                 ?? toplevels.last(where: { $0.app == app && $0.mapped }) else {
-            if appNumbers.values.contains(app), staysInFront(app: app) { seat?.bringForwardWithNoWindow(app: app) }
+            if unsafe appNumbers.values.contains(app), staysInFront(app: app) { seat?.bringForwardWithNoWindow(app: app) }
             return
         }
         for w in toplevels where w.app == app && w.minimized && w.mapped { setMinimized(w, false) }
@@ -191,7 +213,7 @@ extension Compositor {
             if t.mapped { relayout(t) }
         }
         if on, frontApplication == app { seat?.focusTopmost() }
-        for (client, n) in appNumbers where n == app { tellHidden(client) }
+        for unsafe (client, n) in unsafe appNumbers where n == app { unsafe tellHidden(client) }
         listingChanged()
         idle?.refresh()
     }
@@ -215,7 +237,7 @@ extension Compositor {
     package func forceQuit(app: UInt32) -> Int {
         var pids: [Int32] = []
         for t in toplevels where t.app == app {
-            let pid = Int32(tw_client_pid_of(t.xdg.pointee.resource))
+            let pid = unsafe Int32(tw_client_pid_of(t.xdg.pointee.resource))
             if pid > 0, pid != getpid(), !pids.contains(pid) { pids.append(pid) }
         }
         for pid in pids { kill(pid, SIGKILL) }
@@ -228,62 +250,62 @@ extension Compositor {
 
     /// Offer otorongo_application_v1 to every client.
     func makeApplications() {
-        var hooks = tw_application_hooks()
-        hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
+        var hooks = unsafe tw_application_hooks()
+        unsafe hooks.ctx = unsafe Unmanaged.passUnretained(self).toOpaque()
         // Asked as the global is bound, first: an application is one from
         // then, whether or not it ever has a window.
-        hooks.is_hidden = { ctx, client in
-            guard let ctx, let client else { return false }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            _ = c.applicationNumber(for: client)
-            return c.isHidden(client)
+        unsafe hooks.is_hidden = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return false }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            _ = unsafe c.applicationNumber(for: client)
+            return unsafe c.isHidden(client)
         }
-        hooks.set_menu_address = { ctx, client, address in
-            guard let ctx, let client, let address else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe hooks.set_menu_address = { ctx, client, address in
+            guard let ctx = unsafe ctx, let client = unsafe client, let address = unsafe address else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 .client(client, saysItsMenusAreAt: String(cString: address))
         }
-        hooks.activate = { ctx, client in
-            guard let ctx, let client else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().asksToBeInFront(client)
+        unsafe hooks.activate = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().asksToBeInFront(client)
         }
-        hooks.hide = { ctx, client in
-            guard let ctx, let client else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().client(client, asksHidden: true)
+        unsafe hooks.hide = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().client(client, asksHidden: true)
         }
-        hooks.unhide = { ctx, client, activate in
-            guard let ctx, let client else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe hooks.unhide = { ctx, client, activate in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 .client(client, asksHidden: false, activate: activate)
         }
-        hooks.is_active = { ctx, client in
-            guard let ctx, let client else { return false }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            let active = c.isActive(client)
+        unsafe hooks.is_active = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return false }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            let active = unsafe c.isActive(client)
             // What it is told now is what a change is measured from.
-            if active { c.toldActive.insert(client) } else { c.toldActive.remove(client) }
+            if active { unsafe c.toldActive.insert(client) } else { unsafe c.toldActive.remove(client) }
             return active
         }
         // Both reach other applications: only the one in front may.
-        hooks.hide_others = { ctx, client in
-            guard let ctx, let client else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            if c.isActive(client) { c.hideOthers(than: c.frontApplication) }
+        unsafe hooks.hide_others = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if unsafe c.isActive(client) { c.hideOthers(than: c.frontApplication) }
         }
-        hooks.unhide_all = { ctx, client in
-            guard let ctx, let client else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            if c.isActive(client) { c.showAll() }
+        unsafe hooks.unhide_all = { ctx, client in
+            guard let ctx = unsafe ctx, let client = unsafe client else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if unsafe c.isActive(client) { c.showAll() }
         }
-        applicationRequests = withUnsafePointer(to: &hooks) { tw_applications_create(session.display, $0) }
-        if applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
+        unsafe applicationRequests = unsafe withUnsafePointer(to: &hooks) { unsafe tw_applications_create(session.display, $0) }
+        if unsafe applicationRequests == nil { ServerLog.say("otorongo_application_v1: could not create the global") }
     }
 
     /// The application's own word on where its menus are, which stands
     /// with no window.
     private func client(_ client: OpaquePointer, saysItsMenusAreAt address: String) {
-        let app = applicationNumber(for: client)
-        var memory = appMemory[app] ?? ("", "")
+        let app = unsafe applicationNumber(for: client)
+        var memory = unsafe appMemory[app] ?? ("", "", processOfClient(client))
         guard memory.menuAddress != address else { return }
         memory.menuAddress = address
         appMemory[app] = memory
@@ -295,38 +317,38 @@ extension Compositor {
 
     /// An application asks to be in front: only into an empty place.
     private func asksToBeInFront(_ client: OpaquePointer) {
-        guard frontApplication == 0, let app = appNumbers[client] else { return }
+        guard frontApplication == 0, let app = unsafe appNumbers[client] else { return }
         activate(app: app)
     }
 
     private func isActive(_ client: OpaquePointer) -> Bool {
         let front = frontApplication
-        return front != 0 && appNumbers[client] == front
+        return unsafe front != 0 && appNumbers[client] == front
     }
 
     /// Tell each application whose being in front has changed.
     private func tellActive() {
-        for client in appNumbers.keys {
-            let active = isActive(client)
-            guard active != toldActive.contains(client) else { continue }
-            if active { toldActive.insert(client) } else { toldActive.remove(client) }
-            tw_applications_send_active(applicationRequests, client, active)
+        for unsafe client in unsafe appNumbers.keys {
+            let active = unsafe isActive(client)
+            guard unsafe active != toldActive.contains(client) else { continue }
+            if active { unsafe toldActive.insert(client) } else { unsafe toldActive.remove(client) }
+            unsafe tw_applications_send_active(applicationRequests, client, active)
         }
     }
 
     private func isHidden(_ client: OpaquePointer) -> Bool {
-        appNumbers[client].map(hiddenApps.contains) ?? false
+        unsafe appNumbers[client].map(hiddenApps.contains) ?? false
     }
 
     private func tellHidden(_ client: OpaquePointer) {
-        tw_applications_send_hidden(applicationRequests, client, isHidden(client))
+        unsafe tw_applications_send_hidden(applicationRequests, client, isHidden(client))
     }
 
     /// `client` hides its own application, or shows it again. It is always
     /// answered: setHidden tells it of a change, and this of none.
     private func client(_ client: OpaquePointer, asksHidden hide: Bool, activate: Bool = false) {
-        let app = applicationNumber(for: client)
-        guard hiddenApps.contains(app) != hide else { return tellHidden(client) }
+        let app = unsafe applicationNumber(for: client)
+        guard hiddenApps.contains(app) != hide else { return unsafe tellHidden(client) }
         setHidden(app: app, hide)
         // Forward, but with its minimised windows left where they are.
         if !hide, activate, let front = toplevels.last(where: { $0.app == app && $0.visible }) {
@@ -340,77 +362,89 @@ extension Compositor {
     /// Create the privileged side: the filter, otorongo_shell_v1, and the
     /// socket when one is named.
     func makePrivileged(socket path: String?) throws(CompositorError) {
-        var hooks = tw_shell_hooks()
-        hooks.ctx = Unmanaged.passUnretained(self).toOpaque()
-        hooks.bound = { ctx, shell in
-            guard let ctx, let shell else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        var hooks = unsafe tw_shell_hooks()
+        unsafe hooks.ctx = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe hooks.bound = { ctx, shell in
+            guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             let app = c.frontApplication
-            tw_shell_send_focused(shell, app, c.frontAppID, c.frontMenuAddress)
+            unsafe tw_shell_send_focused(shell, app, Compositor.sentAppID(c.frontAppID), c.frontMenuAddress)
         }
-        hooks.list = { ctx, shell in
-            guard let ctx, let shell else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().answerList(shell)
+        unsafe hooks.list = { ctx, shell in
+            guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().answerList(shell)
         }
-        hooks.watch = { ctx, shell in
-            guard let ctx, let shell else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
+        unsafe hooks.watch = { ctx, shell in
+            guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
         }
-        hooks.activate_app = { ctx, app in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
+        unsafe hooks.activate_app = { ctx, app in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().activate(app: app)
         }
-        hooks.hide_app = { ctx, app in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().setHidden(app: app, true)
+        unsafe hooks.activate_app_keeping_desktop = { ctx, asker, app in
+            guard let ctx = unsafe ctx else { return }
+            let compositor = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            // The Finder, coming forward for a press on its desktop. The
+            // keyboard never passes through the window: it hears of it on
+            // another connection than the desktop does, in no certain order.
+            unsafe compositor.seat?.keeping(compositor.seat?.desktopKeyboard(of: asker)) {
+                compositor.activate(app: app)
+            }
         }
-        hooks.hide_others = { ctx, app in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().hideOthers(than: app)
+        unsafe hooks.hide_app = { ctx, app in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().setHidden(app: app, true)
         }
-        hooks.show_all = { ctx in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().showAll()
+        unsafe hooks.hide_others = { ctx, app in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().hideOthers(than: app)
         }
-        hooks.activate_window = { ctx, id in
-            guard let ctx else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe hooks.show_all = { ctx in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().showAll()
+        }
+        unsafe hooks.activate_window = { ctx, id in
+            guard let ctx = unsafe ctx else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             if let t = c.toplevels.first(where: { $0.id == id && $0.mapped }) { c.activate(window: t) }
         }
-        hooks.force_quit = { ctx, app in
-            guard let ctx else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().forceQuit(app: app)
+        unsafe hooks.force_quit = { ctx, app in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().forceQuit(app: app)
         }
-        guard let p = withUnsafePointer(to: &hooks, { tw_privileged_create(session.display, $0) }) else {
+        guard let p = unsafe withUnsafePointer(to: &hooks, { unsafe tw_privileged_create(session.display, $0) }) else {
             throw .noGlobal("otorongo_shell_v1")
         }
-        privileged = p
+        unsafe privileged = unsafe p
         if let path {
-            let r = path.withCString { tw_privileged_socket_add(p, $0) }
-            guard r == 0 else { throw .socket("\(path) (\(String(cString: strerror(-r))))") }
+            let r = unsafe path.withCString { unsafe tw_privileged_socket_add(p, $0) }
+            guard r == 0 else { throw .socket(unsafe "\(path) (\(String(cString: strerror(-r))))") }
             privilegedSocketPath = path
         }
     }
 
     /// Offer `global` only on the privileged socket.
     func privilegedOnly(_ global: OpaquePointer?) {
-        guard let p = privileged, let global else { return }
-        _ = tw_privileged_add_global(p, global)
+        guard let p = unsafe privileged, let global = unsafe global else { return }
+        _ = unsafe tw_privileged_add_global(p, global)
     }
 
     private func sendApplications(to shell: UnsafeMutablePointer<wl_resource>, shellsOwn: Bool = true) {
         for app in applicationNumbers {
             let wins = windows(ofApp: app).filter(\.mapped)
             guard let first = wins.first, shellsOwn || !isShellWindow(first) else { continue }
-            let pid = Int32(tw_client_pid_of(first.xdg.pointee.resource))
-            tw_shell_send_application(shell, app, first.appID ?? "", pid > 0 ? pid : 0, hiddenApps.contains(app))
-            for t in wins { tw_shell_send_window(shell, app, t.id, t.title ?? "", t.minimized) }
+            let pid = unsafe Int32(tw_client_pid_of(first.xdg.pointee.resource))
+            unsafe tw_shell_send_application(shell, app, Self.sentAppID(first.appID ?? ""), pid > 0 ? pid : 0, hiddenApps.contains(app))
+            for t in wins {
+                unsafe tw_shell_send_window(shell, app, t.id, Self.cut(t.title ?? "", to: Self.sentTitleBytes), t.minimized)
+            }
         }
     }
 
     private func answerList(_ shell: UnsafeMutablePointer<wl_resource>) {
-        sendApplications(to: shell)
-        tw_shell_send_done(shell)
+        unsafe sendApplications(to: shell)
+        unsafe tw_shell_send_done(shell)
     }
 
     /// The pushed listing (`watch`): `list`'s without the shell processes,
@@ -419,50 +453,52 @@ extension Compositor {
     /// running. (A Finder that is a shell process will have to be let in:
     /// S5.)
     private func pushList(_ shell: UnsafeMutablePointer<wl_resource>) {
-        sendApplications(to: shell, shellsOwn: false)
+        unsafe sendApplications(to: shell, shellsOwn: false)
         let shown = Set(applicationNumbers)
         for (app, memory) in appMemory.sorted(by: { $0.key < $1.key })
         where !shown.contains(app) && !memory.menuAddress.isEmpty {
-            guard let client = appNumbers.first(where: { $0.value == app })?.key,
-                  !(privileged.map { tw_client_is_privileged($0, client) } ?? false) else { continue }
-            tw_shell_send_application(shell, app, memory.appID, Int32(tw_client_process(client)),
+            guard let client = unsafe appNumbers.first(where: { unsafe $0.value == app })?.key,
+                  unsafe !(privileged.map { unsafe tw_client_is_privileged($0, client) } ?? false) else { continue }
+            unsafe tw_shell_send_application(shell, app, Self.sentAppID(memory.appID), Int32(tw_client_process(client)),
                                       hiddenApps.contains(app))
         }
-        tw_shell_send_changed(shell)
+        unsafe tw_shell_send_changed(shell)
     }
 
     /// The applications or their windows may have changed. Watching shells
     /// are sent the listing once everything already received has been
     /// handled, so that changes made together are sent as one.
     func listingChanged() {
-        guard listingSource == nil, let p = privileged, tw_shell_each_watcher(p, nil, nil) > 0 else { return }
-        listingSource = wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
-            guard let data else { return }
-            Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().pushListing()
-        }, Unmanaged.passUnretained(self).toOpaque())
+        workspaceChanged()
+        guard unsafe listingSource == nil, let p = unsafe privileged, unsafe tw_shell_each_watcher(p, nil, nil) > 0 else { return }
+        unsafe listingSource = unsafe wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().pushListing()
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     private func pushListing() {
-        listingSource = nil          // an idle source goes once it has run
-        guard let p = privileged else { return }
-        _ = tw_shell_each_watcher(p, { ctx, shell in
-            guard let ctx, let shell else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
-        }, Unmanaged.passUnretained(self).toOpaque())
+        unsafe listingSource = nil          // an idle source goes once it has run
+        guard let p = unsafe privileged else { return }
+        _ = unsafe tw_shell_each_watcher(p, { ctx, shell in
+            guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
         listingsPushed += 1
     }
 
     /// Focus moved: tell the shell when the application in front changed.
     func focusChanged() {
+        workspaceChanged()
         let app = frontApplication
         if let t = seat?.focused { updateForeign(t) }
         for t in toplevels where t.foreignHandle != nil && t !== seat?.focused { updateForeign(t) }
         tellActive()
         let address = frontMenuAddress
-        guard app != lastToldFront || address != lastToldAddress, let p = privileged else { return }
+        guard app != lastToldFront || address != lastToldAddress, let p = unsafe privileged else { return }
         lastToldFront = app
         lastToldAddress = address
-        tw_shell_send_focused_all(p, app, frontAppID, address)
+        unsafe tw_shell_send_focused_all(p, app, Self.sentAppID(frontAppID), address)
     }
 
     // MARK: - Menu addresses (otorongo-menu-v1, PHASE3 P3.7)
@@ -470,19 +506,19 @@ extension Compositor {
     /// Offer otorongo_menu_manager_v1 to every client. When an address
     /// changes, the shell hears it if it is the front application's.
     func makeMenus() {
-        menus = tw_menus_create(session.display, Unmanaged.passUnretained(self).toOpaque()) { ctx, surface in
-            guard let ctx else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            if let t = c.toplevels.first(where: { $0.surface == surface }) { c.remember(t) }
+        unsafe menus = unsafe tw_menus_create(session.display, Unmanaged.passUnretained(self).toOpaque()) { ctx, surface in
+            guard let ctx = unsafe ctx else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            if let t = c.toplevels.first(where: { unsafe $0.surface == surface }) { c.remember(t) }
             c.focusChanged()
         }
-        if menus == nil { ServerLog.say("otorongo_menu_manager_v1: could not create the global") }
+        if unsafe menus == nil { ServerLog.say("otorongo_menu_manager_v1: could not create the global") }
     }
 
     /// The menu address of `surface`, or "".
     package func menuAddress(of surface: UnsafeMutablePointer<wlr_surface>) -> String {
-        guard let menus, let a = tw_menu_address(menus, surface) else { return "" }
-        return String(cString: a)
+        guard let menus = unsafe menus, let a = unsafe tw_menu_address(menus, surface) else { return "" }
+        return unsafe String(cString: a)
     }
 
     /// Where the front application's menus live: its active window's
@@ -493,11 +529,11 @@ extension Compositor {
         guard app != 0 else { return "" }
         let active = seat?.focused.flatMap { $0.app == app ? $0 : nil }
         if let active {
-            let own = menuAddress(of: active.surface)
+            let own = unsafe menuAddress(of: active.surface)
             if !own.isEmpty { return own }
         }
         for t in toplevels.reversed() where t.app == app && t.mapped {
-            let a = menuAddress(of: t.surface)
+            let a = unsafe menuAddress(of: t.surface)
             if !a.isEmpty { return a }
         }
         // With no window active, what the application last said.
@@ -505,32 +541,40 @@ extension Compositor {
     }
 
     /// Surfaces that have a menu address now (a witness for the tests).
-    package var menuAddressCount: Int { menus.map { Int(tw_menu_record_count($0)) } ?? 0 }
+    package var menuAddressCount: Int { unsafe menus.map { unsafe Int(tw_menu_record_count($0)) } ?? 0 }
 
     /// Wire the seat's keys to the shell: ⌥⌘-Esc asks it for the Force Quit
     /// window; ⌘-Tab asks it for the switcher (or cycles here when no shell
     /// listens).
     func wireSeat(_ s: Seat) {
-        s.onForceQuit = { [unowned self] _ in
-            guard let p = privileged, tw_shell_count(p) > 0 else {
+        unsafe s.onForceQuit = { [unowned self] _ in
+            guard let p = unsafe privileged, unsafe tw_shell_count(p) > 0 else {
                 ServerLog.say("Force Quit asked for; no shell is listening yet")
                 return
             }
-            tw_shell_send_force_quit_requested_all(p, frontApplication)
+            unsafe tw_shell_send_force_quit_requested_all(p, frontApplication)
         }
         // ⌘-Tab is the shell's that took switching; with none, cycled here.
-        s.onApplicationSwitch = { [unowned self] forward in
-            if let p = privileged, tw_shell_send_switch(p, forward) > 0 { return true }
+        s.onApplicationSwitch = { [unowned self, unowned s] forward in
+            if let p = unsafe privileged, unsafe tw_shell_send_switch(p, forward) > 0 {
+                // C6: the switcher's next picture answers this key.
+                if let drawer = unsafe tw_shell_switch_client(p),
+                   let layer = layers.first(where: { unsafe $0.mapped && wl_resource_get_client($0.surface.pointee.resource) == drawer }),
+                   let at = s.takeUnansweredInput() {
+                    unsafe stage.expectReply(from: layer.surface, kind: .switching, inputAt: at)
+                }
+                return true
+            }
             cycleApplications(forward: forward)
             return false
         }
         // ⌘ keys of a front application with no window.
         s.onWindowlessKey = { [unowned self] keysym, modifiers in
-            guard let privileged, windowlessFront != 0, frontApplication == windowlessFront else { return false }
-            return tw_shell_send_key_equivalent(privileged, keysym, modifiers) > 0
+            guard let privileged = unsafe privileged, windowlessFront != 0, frontApplication == windowlessFront else { return false }
+            return unsafe tw_shell_send_key_equivalent(privileged, keysym, modifiers) > 0
         }
         s.onSwitchEnded = { [unowned self] cancelled in
-            if let privileged { tw_shell_send_switch_ended(privileged, cancelled) }
+            if let privileged = unsafe privileged { unsafe tw_shell_send_switch_ended(privileged, cancelled) }
         }
     }
 
@@ -542,7 +586,7 @@ extension Compositor {
         if moving != nil { endMove() }
         if resizing != nil { endResize() }
         // Popup grabs end: menus close under the lock (ADE §2.101).
-        for p in popups where p.mapped { wlr_xdg_popup_destroy(p.popup) }
+        for p in popups where p.mapped { unsafe wlr_xdg_popup_destroy(p.popup) }
         seat?.sessionLocked()
     }
 

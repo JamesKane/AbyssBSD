@@ -38,8 +38,8 @@ let package = Package(
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
-        ]),
-        .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"]),
+        ], swiftSettings: [.strictMemorySafety()]),
+        .executableTarget(name: "WindowServer", dependencies: ["WindowServerCore", "CAllocProbe"], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // A Wayland client the tests drive as an application would (P2.5).
         .systemLibrary(name: "CWaylandClient", pkgConfig: "wayland-client"),
         .target(name: "CWaylandTestClient", dependencies: ["CWaylandClient"]),
@@ -61,13 +61,13 @@ let package = Package(
         // One process that is a shell client and a service, for tools/smoke.
         .executableTarget(name: "oto-shellprobe", dependencies: [
             "CWaylandTestClient", "CWlroots", .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // A screen made by the real WindowServer, for refcheck's live scenes
         // (P2.12): the server and the test client in one process.
         .executableTarget(name: "oto-livescene", dependencies: [
             "WindowServerCore", "CWaylandTestClient", "CWlroots",
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "TestClientTests", dependencies: [
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),

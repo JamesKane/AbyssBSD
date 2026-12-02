@@ -49,11 +49,11 @@ package struct VolumeExtra<Feed: VolumeFeed>: ExtraSource {
     /// `part` drawn in its 22 × 18 box.
     static func picture(_ part: String, selected: Bool) -> MenuExtraImage? {
         let width = 22, height = 18
-        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        guard let c = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue),
-              let data = c.data else { return nil }
+              let data = unsafe c.data else { return nil }
         c.clear(CGRect(x: 0, y: 0, width: width, height: height))
         do {
             try Appearance.drawPart(part, state: PartState(selected ? .selected : []),
@@ -61,8 +61,8 @@ package struct VolumeExtra<Feed: VolumeFeed>: ExtraSource {
         } catch {
             return nil
         }
-        let pixels = [UInt8](unsafeUninitializedCapacity: width * height * 4) { buffer, count in
-            UnsafeMutableRawBufferPointer(buffer).copyMemory(
+        let pixels = unsafe [UInt8](unsafeUninitializedCapacity: width * height * 4) { buffer, count in
+            unsafe UnsafeMutableRawBufferPointer(buffer).copyMemory(
                 from: UnsafeRawBufferPointer(start: data, count: width * height * 4))
             count = width * height * 4
         }

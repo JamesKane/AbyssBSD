@@ -12,6 +12,11 @@ let package = Package(
         .executable(name: "otomenu", targets: ["otomenu"]),
         .library(name: "BootstrapCore", targets: ["BootstrapCore"]),
         .executable(name: "lsd", targets: ["lsd"]),
+        .executable(name: "pbs", targets: ["pbs"]),
+        .executable(name: "notifyd", targets: ["notifyd"]),
+        // For the integration tests, which run `pbs`'s server beside a real
+        // WindowServer.
+        .library(name: "PasteboardCore", targets: ["PasteboardCore", "CPasteboardWayland"]),
         .executable(name: "open", targets: ["open"]),
     ],
     dependencies: [
@@ -27,34 +32,62 @@ let package = Package(
         .target(name: "LaunchServicesCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "lsd", dependencies: [
             "LaunchServicesCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "open", dependencies: [
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "LaunchServicesTests", dependencies: [
             "LaunchServicesCore", "lsd", "open",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),
+        // The pasteboard service's rules and its transfers (PHASE4 S4.2).
+        .systemLibrary(name: "CPbsWaylandSys", pkgConfig: "wayland-client"),
+        .target(name: "CPasteboardWayland", dependencies: ["CPbsWaylandSys"]),
+        .executableTarget(name: "pbs", dependencies: [
+            "PasteboardCore", .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .target(name: "PasteboardCore", dependencies: [
+            "CPasteboardWayland",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety()]),
+        .testTarget(name: "PasteboardTests", dependencies: [
+            "PasteboardCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ]),
+        // Distributed notifications (PHASE4 S4.3).
+        .target(name: "NotifyCore", dependencies: [
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "notifyd", dependencies: [
+            "NotifyCore",
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .testTarget(name: "NotifyTests", dependencies: [
+            "NotifyCore", "notifyd", .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ]),
         .target(name: "BootstrapCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "bootstrapd", dependencies: [
             "BootstrapCore",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "otomenu", dependencies: [
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "BootstrapTests", dependencies: [
-            "BootstrapCore", "bootstrapd", "otomenu",
+            "BootstrapCore", "bootstrapd", "otomenu", "notifyd",
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
         ]),

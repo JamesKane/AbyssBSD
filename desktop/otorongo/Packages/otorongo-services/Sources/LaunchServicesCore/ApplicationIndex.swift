@@ -87,7 +87,7 @@ package struct ApplicationIndex: Sendable {
                     out.append(path)
                 } else if depth < maxDepth {
                     var isDirectory: ObjCBool = false
-                    if FileManager.default.fileExists(atPath: root + "/" + path, isDirectory: &isDirectory),
+                    if unsafe FileManager.default.fileExists(atPath: root + "/" + path, isDirectory: &isDirectory),
                        isDirectory.boolValue {
                         walk(path, depth: depth + 1)
                     }

@@ -29,6 +29,8 @@ enum Binaries {
     static let currencyConverter = find("otorongo-samples", "CurrencyConverter")
     static let shellWatch = find("otorongo-windowserver", "oto-shellwatch")
     static let menuBar = find("otorongo-shell", "SystemUIServer")
+    static let notifyd = find("otorongo-services", "notifyd")
+    static let lsd = find("otorongo-services", "lsd")
     /// A small C client with one window, quick to start.
     static let present = find("otorongo-windowserver", "oto-present")
 
@@ -38,6 +40,52 @@ enum Binaries {
                     ("IntegrationApp", app)]
         let gone = need.filter { $0.1 == nil }.map(\.0)
         return gone.isEmpty ? nil : "not built: \(gone.joined(separator: ", ")) (build otorongo-windowserver first)"
+    }
+}
+
+/// The one thread these tests start processes on, and `awaitExit` is how they
+/// wait for them. On FreeBSD (swift6 6.4.0) the test runner now and then ends,
+/// trapped in Foundation as it makes a thread's run loop (`__CFRunLoopCreate`),
+/// which `Process.run()` and `waitUntilExit()` each do for the calling thread;
+/// tests run on many, and starting one at a time did not stop it. This thread
+/// makes its run loop once.
+private final class Starter: @unchecked Sendable {
+    static let shared = Starter()
+    private let lock = NSLock()
+    private let asked = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+    private var process: Process?
+    private var failure: (any Error)?
+
+    private init() {
+        Thread.detachNewThread { [self] in
+            _ = RunLoop.current
+            while true {
+                asked.wait()
+                do { try process!.run() } catch { failure = error }
+                done.signal()
+            }
+        }
+    }
+
+    func start(_ p: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        process = p
+        failure = nil
+        asked.signal()
+        done.wait()
+        process = nil
+        if let failure { throw failure }
+    }
+}
+
+extension Process {
+    /// `run()`, on `Starter`'s thread: use this in these tests.
+    func start() throws { try Starter.shared.start(self) }
+
+    /// Wait for it to end, for no more than a second, with no run loop.
+    func awaitExit() {
+        for _ in 0..<1000 where isRunning { usleep(1000) }
     }
 }
 
@@ -95,13 +143,28 @@ final class Session: @unchecked Sendable {
     /// cascade origin below the menu bar strip (Compositor.cascadeOrigin).
     static let windowOrigin = (x: 20, y: 22 + 8)
 
+    /// This process's environment, for a program a test starts. Not
+    /// `OTO_RUNTIME_DIR`: a test sets it for this process's own client for a
+    /// moment, and a program started then would look for its sockets in
+    /// another session's directory, which is removed when that one ends (the
+    /// menu bar then stopped at once, "mkdir …: No such file or directory").
+    static func inheritedEnvironment() -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: "OTO_RUNTIME_DIR")
+        return env
+    }
+
     /// With `privileged`, the WindowServer also serves its privileged
     /// socket, which only this process (its parent) may connect to (P2.8).
     /// With `shellApp`, the app is a shell process: its connection is one
     /// this process made to the privileged socket, handed over as standard
     /// input and named by `WAYLAND_SOCKET`, as loginwindow does it.
+    /// `services` are started, with the session's environment, before the
+    /// app; each claims a name, which is waited for as its socket.
+    /// `sessionEnvironment` is every process's; `appEnvironment` the app's.
     init(_ ws: String, _ appPath: String, appEnvironment: [String: String] = [:], privileged: Bool = false,
-         shellApp: Bool = false) throws {
+         shellApp: Bool = false, services: [(path: String, name: String)] = [],
+         sessionEnvironment: [String: String] = [:]) throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         dir = "\(base)/oto-it-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
         try FileManager.default.createDirectory(atPath: dir + "/home", withIntermediateDirectories: true,
@@ -110,18 +173,19 @@ final class Session: @unchecked Sendable {
         privilegedSocket = privileged ? dir + "/wp" : nil
         // HOME and XDG_CONFIG_HOME are private, so the WindowServer's
         // remembered window places never touch the person's own.
-        var env = ProcessInfo.processInfo.environment
+        var env = Session.inheritedEnvironment()
         env["XDG_RUNTIME_DIR"] = dir
         env["HOME"] = dir + "/home"
         env["XDG_CONFIG_HOME"] = dir + "/home"
         env.removeValue(forKey: "WAYLAND_DISPLAY")
+        env.merge(sessionEnvironment) { _, new in new }
         server.executableURL = URL(fileURLWithPath: ws)
         server.arguments = ["headless", "--hz", "240", "--socket", socket, "--capture", dir + "/cap.ppm"]
             + (privilegedSocket.map { ["--privileged-socket", $0] } ?? [])
         server.environment = env
         server.standardOutput = FileHandle.nullDevice
         server.standardError = FileHandle.nullDevice
-        try server.run()
+        try server.start()
         guard Self.wait(1.0, { Self.accepts(self.socket) }) else { throw SessionError("the WindowServer never listened") }
         if let p = privilegedSocket, !Self.wait(1.0, { FileManager.default.fileExists(atPath: p) }) {
             throw SessionError("the WindowServer never made its privileged socket")
@@ -130,6 +194,13 @@ final class Session: @unchecked Sendable {
         env["WAYLAND_DISPLAY"] = socket
         env["OTO_APPKIT_BACKEND"] = "wayland"
         environment = env
+        for service in services {
+            try launch(service.path)
+            let socket = "\(dir)/otorongo/\(service.name).sock"
+            guard Self.wait(0.6, { FileManager.default.fileExists(atPath: socket) }) else {
+                throw SessionError("\(service.name) never listened")
+            }
+        }
         env.merge(appEnvironment) { _, new in new }
         app.executableURL = URL(fileURLWithPath: appPath)
         if shellApp {
@@ -142,7 +213,7 @@ final class Session: @unchecked Sendable {
         app.environment = env
         app.standardOutput = appOut
         app.standardError = FileHandle.nullDevice
-        try app.run()
+        try app.start()
         let flags = fcntl(appOut.fileHandleForReading.fileDescriptor, F_GETFL)
         _ = fcntl(appOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
     }
@@ -152,7 +223,7 @@ final class Session: @unchecked Sendable {
         // SIGTERM (Foundation's Process doesn't reset the signal mask), and
         // nothing here needs a clean exit.
         for p in [pointer?.0, keyboard?.0, watcher].compactMap({ $0 }) + launched + [app, server] where p.isRunning {
-            kill(p.processIdentifier, SIGKILL); p.waitUntilExit()
+            kill(p.processIdentifier, SIGKILL); p.awaitExit()
         }
         try? FileManager.default.removeItem(atPath: dir)
     }
@@ -160,16 +231,47 @@ final class Session: @unchecked Sendable {
     /// Start another application on the ordinary socket. Its output is
     /// dropped.
     @discardableResult
-    func launch(_ path: String, _ arguments: [String] = []) throws -> Process {
+    func launch(_ path: String, _ arguments: [String] = [], with more: [String: String] = [:]) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = arguments
-        p.environment = environment
+        p.environment = environment.merging(more) { _, new in new }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        try p.start()
         launched.append(p)
         return p
+    }
+
+    /// As `launch`, keeping what it writes: the lines it has written by the
+    /// time `line` is one of them, or `seconds` have gone.
+    func launchHeard(_ path: String, with more: [String: String]) throws -> (_ line: String, _ seconds: Double) -> [String] {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.environment = environment.merging(more) { _, new in new }
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        try p.start()
+        launched.append(p)
+        let fd = pipe.fileHandleForReading.fileDescriptor
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        var text = ""
+        return { line, seconds in
+            var lines: [String] = []
+            _ = Self.wait(seconds) {
+                _ = pipe   // held for its descriptor
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let n = read(fd, &buffer, buffer.count)
+                    guard n > 0 else { break }
+                    text += String(decoding: buffer[0..<n], as: UTF8.self)
+                }
+                lines = text.split(separator: "\n").map(String.init)
+                return lines.contains { $0.hasPrefix(line) }
+            }
+            return lines
+        }
     }
 
     /// Wait until the app has written `line`, whole, `times` times over.
@@ -225,7 +327,7 @@ final class Session: @unchecked Sendable {
         p.standardInput = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         p.standardOutput = watcherOut
         p.standardError = FileHandle.nullDevice
-        try p.run()
+        try p.start()
         watcher = p
         let flags = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_GETFL)
         _ = fcntl(watcherOut.fileHandleForReading.fileDescriptor, F_SETFL, flags | O_NONBLOCK)
@@ -350,24 +452,26 @@ final class Session: @unchecked Sendable {
         let p = Process(), input = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
-        var env = ProcessInfo.processInfo.environment
+        var env = Session.inheritedEnvironment()
         env["XDG_RUNTIME_DIR"] = dir
         env["WAYLAND_DISPLAY"] = socket
         p.environment = env
         p.standardInput = input
         p.standardOutput = FileHandle.nullDevice
         p.standardError = standardError ?? FileHandle.nullDevice
-        try p.run()
+        try p.start()
         return (p, input.fileHandleForWriting)
     }
 
     // MARK: The screen
 
     /// End the WindowServer and read the capture it writes as it goes.
-    func capture() throws -> Capture {
-        for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() }
+    /// `holdingInput` leaves the input devices as they are: closing the
+    /// pointer lets go of its button, which ends a drag.
+    func capture(holdingInput: Bool = false) throws -> Capture {
+        if !holdingInput { for h in [pointer?.1, keyboard?.1].compactMap({ $0 }) { try? h.close() } }
         server.terminate()
-        server.waitUntilExit()
+        server.awaitExit()
         let data = try Data(contentsOf: URL(fileURLWithPath: dir + "/cap.ppm"))
         guard let c = Capture(ppm: data) else { throw SessionError("the capture is not a PPM") }
         return c

@@ -97,59 +97,59 @@ public final class ShellClient {
     init(display: Display, proxy: OpaquePointer, version: UInt32, listeners: Listeners) {
         self.version = version
         self.display = display
-        self.proxy = proxy
+        unsafe self.proxy = unsafe proxy
         // Every event has a handler: libwayland aborts on a missing one.
-        let l = listeners.shared("otorongo_shell_v1") { () -> otorongo_shell_v1_listener in
+        let l = unsafe listeners.shared("otorongo_shell_v1") { () -> otorongo_shell_v1_listener in
             var sl = otorongo_shell_v1_listener()
-            sl.focused = { data, _, app, appID, address in
-                guard let data, let appID, let address else { return }
-                let me = Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
-                let focus = ShellFocus(app: app, appID: String(cString: appID),
+            unsafe sl.focused = { data, _, app, appID, address in
+                guard let data = unsafe data, let appID = unsafe appID, let address = unsafe address else { return }
+                let me = unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
+                let focus = unsafe ShellFocus(app: app, appID: String(cString: appID),
                                        menuAddress: String(cString: address))
                 me.front = focus
                 me.onFocus?(focus)
             }
-            sl.application = { data, _, app, appID, pid, hidden in
-                guard let data, let appID else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().listing.add(
+            unsafe sl.application = { data, _, app, appID, pid, hidden in
+                guard let data = unsafe data, let appID = unsafe appID else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().listing.add(
                     ShellApplication(app: app, appID: String(cString: appID), processID: pid,
                                      isHidden: hidden != 0, windows: []))
             }
-            sl.window = { data, _, app, window, title, minimized in
-                guard let data, let title else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().listing.add(
+            unsafe sl.window = { data, _, app, window, title, minimized in
+                guard let data = unsafe data, let title = unsafe title else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().listing.add(
                     ShellWindow(id: window, title: String(cString: title), isMinimized: minimized != 0), of: app)
             }
-            sl.done = { data, _ in
-                guard let data else { return }
-                let me = Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
+            unsafe sl.done = { data, _ in
+                guard let data = unsafe data else { return }
+                let me = unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
                 if let (answer, list) = me.listing.done() { answer(list) }
             }
-            sl.changed = { data, _ in
-                guard let data else { return }
-                let me = Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
+            unsafe sl.changed = { data, _ in
+                guard let data = unsafe data else { return }
+                let me = unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue()
                 let list = me.listing.pushed()
                 me.onListing?(list)
             }
-            sl.switch_applications = { data, _, forward in
-                guard let data else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchApplications?(forward != 0)
+            unsafe sl.switch_applications = { data, _, forward in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchApplications?(forward != 0)
             }
-            sl.switch_ended = { data, _, cancelled in
-                guard let data else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchEnded?(cancelled != 0)
+            unsafe sl.switch_ended = { data, _, cancelled in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onSwitchEnded?(cancelled != 0)
             }
-            sl.key_equivalent = { data, _, keysym, modifiers in
-                guard let data else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onKeyEquivalent?(keysym, modifiers)
+            unsafe sl.key_equivalent = { data, _, keysym, modifiers in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onKeyEquivalent?(keysym, modifiers)
             }
-            sl.force_quit_requested = { data, _, app in
-                guard let data else { return }
-                Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onForceQuitRequested?(app)
+            unsafe sl.force_quit_requested = { data, _, app in
+                guard let data = unsafe data else { return }
+                unsafe Unmanaged<ShellClient>.fromOpaque(data).takeUnretainedValue().onForceQuitRequested?(app)
             }
             return sl
         }
-        wcAttach(proxy, l, Unmanaged.passUnretained(self).toOpaque())
+        unsafe wcAttach(proxy, l, Unmanaged.passUnretained(self).toOpaque())
     }
 
     private func send(_ request: () -> Void) {
@@ -163,7 +163,7 @@ public final class ShellClient {
     public func list(_ answer: @escaping ([ShellApplication]) -> Void) {
         guard display.isConnected else { return }
         listing.ask(answer)
-        send { otorongo_shell_v1_list(proxy) }
+        send { unsafe otorongo_shell_v1_list(proxy) }
     }
 
     /// Have the listing pushed: `onChange` has every application, front to
@@ -176,7 +176,7 @@ public final class ShellClient {
         guard display.isConnected, version >= 2 else { return false }
         let first = onListing == nil
         onListing = onChange
-        if first { send { otorongo_shell_v1_watch(proxy) } }
+        if first { send { unsafe otorongo_shell_v1_watch(proxy) } }
         return true
     }
 
@@ -185,7 +185,7 @@ public final class ShellClient {
     @discardableResult
     public func takeSwitching() -> Bool {
         guard display.isConnected, version >= 2 else { return false }
-        send { otorongo_shell_v1_take_switching(proxy) }
+        send { unsafe otorongo_shell_v1_take_switching(proxy) }
         return true
     }
 
@@ -193,14 +193,21 @@ public final class ShellClient {
     @discardableResult
     public func takeKeyEquivalents() -> Bool {
         guard display.isConnected, version >= 2 else { return false }
-        send { otorongo_shell_v1_take_key_equivalents(proxy) }
+        send { unsafe otorongo_shell_v1_take_key_equivalents(proxy) }
         return true
     }
 
-    public func activate(app: UInt32) { send { otorongo_shell_v1_activate_app(proxy, app) } }
-    public func hide(app: UInt32) { send { otorongo_shell_v1_hide_app(proxy, app) } }
-    public func hideOthers(than app: UInt32) { send { otorongo_shell_v1_hide_others(proxy, app) } }
-    public func showAll() { send { otorongo_shell_v1_show_all(proxy) } }
-    public func activate(window: UInt32) { send { otorongo_shell_v1_activate_window(proxy, window) } }
-    public func forceQuit(app: UInt32) { send { otorongo_shell_v1_force_quit(proxy, app) } }
+    public func activate(app: UInt32) { send { unsafe otorongo_shell_v1_activate_app(proxy, app) } }
+    /// As `activate(app:)`, but a desktop of this connection's that has the
+    /// keyboard keeps it. With a WindowServer before version 3, the plain
+    /// activation.
+    public func activateKeepingDesktop(app: UInt32) {
+        guard version >= 3 else { return activate(app: app) }
+        send { unsafe otorongo_shell_v1_activate_app_keeping_desktop(proxy, app) }
+    }
+    public func hide(app: UInt32) { send { unsafe otorongo_shell_v1_hide_app(proxy, app) } }
+    public func hideOthers(than app: UInt32) { send { unsafe otorongo_shell_v1_hide_others(proxy, app) } }
+    public func showAll() { send { unsafe otorongo_shell_v1_show_all(proxy) } }
+    public func activate(window: UInt32) { send { unsafe otorongo_shell_v1_activate_window(proxy, window) } }
+    public func forceQuit(app: UInt32) { send { unsafe otorongo_shell_v1_force_quit(proxy, app) } }
 }

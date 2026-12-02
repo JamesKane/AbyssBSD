@@ -15,6 +15,9 @@
 #if OTO_OBJC
 @objc(NSFont) @objcMembers
 #endif
+/// `@unchecked Sendable`: its stored properties are all `let`, so a font is
+/// immutable once made. `open` as Cocoa's is; a subclass adding mutable state
+/// must guard it itself (the conformance is inherited).
 open class NSFont: NSObject, @unchecked Sendable {
     public let pointSize: CGFloat
     public let fontName: String

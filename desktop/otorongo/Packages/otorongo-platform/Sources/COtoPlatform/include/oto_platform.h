@@ -182,4 +182,30 @@ int oto_memory_seal(int fd);
 /* 1 when `fd` is memory whose bytes and size can no longer change, else 0. */
 int oto_memory_is_sealed(int fd);
 
+/* ------------------------------------------------------------- volumes */
+
+/* Where the volumes are mounted: each path with its NUL, one after another,
+ * in `buf`. Returns the bytes used (0 for none), or -1. Paths that don't fit
+ * are left out. Linux: /proc/self/mounts (getmntent undoes its escapes).
+ * FreeBSD: getfsstat(2), without asking the file systems (MNT_NOWAIT). Safe
+ * from any thread. */
+long oto_mount_points(char *buf, size_t len);
+
+/* ----------------------------------------------- extended attributes */
+
+/* The attribute `name` in the user's namespace of `path` itself, a symbolic
+ * link not followed. The bytes read into `buf`, or minus an errno value (a
+ * value longer than `len` is -ERANGE). Linux calls it "user.<name>". */
+long oto_xattr_get(const char *path, const char *name, void *buf, size_t len);
+/* Set it. 0, or an errno value: ENOTSUP or EOPNOTSUPP where the file system
+ * keeps none, and on Linux EPERM for a link or a special file. */
+int oto_xattr_set(const char *path, const char *name, const void *buf, size_t len);
+/* Give `to` the user's attributes of `from` (not the Finder's own, which
+ * begin "otorongo."), links not followed. 0 when all were carried, none
+ * included; else the errno value of the first that wasn't. */
+int oto_copy_xattrs(const char *from, const char *to);
+/* Give `to` the access list of `from` where it says more than the mode does:
+ * after the mode is set. Not for a link. 0, or an errno value. */
+int oto_copy_acl(const char *from, const char *to, int is_directory);
+
 #endif /* OTO_PLATFORM_H */

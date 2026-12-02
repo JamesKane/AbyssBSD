@@ -133,18 +133,18 @@ public final class KeyboardState {
     private var plainState: OpaquePointer?
 
     public init?() {
-        guard let ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS) else { return nil }
-        context = ctx
+        guard let ctx = unsafe xkb_context_new(XKB_CONTEXT_NO_FLAGS) else { return nil }
+        unsafe context = unsafe ctx
     }
 
     deinit {
-        if let state { xkb_state_unref(state) }
-        if let plainState { xkb_state_unref(plainState) }
-        if let keymap { xkb_keymap_unref(keymap) }
-        xkb_context_unref(context)
+        if let state = unsafe state { unsafe xkb_state_unref(state) }
+        if let plainState = unsafe plainState { unsafe xkb_state_unref(plainState) }
+        if let keymap = unsafe keymap { unsafe xkb_keymap_unref(keymap) }
+        unsafe xkb_context_unref(context)
     }
 
-    public var hasKeymap: Bool { keymap != nil }
+    public var hasKeymap: Bool { unsafe keymap != nil }
 
     /// Load the keymap the compositor sent (`wl_keyboard.keymap`): format 1
     /// is text v1; `size` includes the terminating NUL. Always closes `fd`.
@@ -152,29 +152,29 @@ public final class KeyboardState {
         defer { close(fd) }
         guard format == 1, size > 0 else { return }
         let len = Int(size)
-        guard let map = mmap(nil, len, PROT_READ, MAP_PRIVATE, fd, 0),
-              map != UnsafeMutableRawPointer(bitPattern: -1) else { return }
-        defer { munmap(map, len) }
+        guard let map = unsafe mmap(nil, len, PROT_READ, MAP_PRIVATE, fd, 0),
+              unsafe map != UnsafeMutableRawPointer(bitPattern: -1) else { return }
+        defer { unsafe munmap(map, len) }
         // The text ends at the first NUL; never read past the mapping.
-        let bytes = UnsafeRawBufferPointer(start: map, count: len)
-        let end = bytes.firstIndex(of: 0) ?? len
-        loadKeymap(text: Array(bytes[0..<end]))
+        let bytes = unsafe UnsafeRawBufferPointer(start: map, count: len)
+        let end = unsafe bytes.firstIndex(of: 0) ?? len
+        unsafe loadKeymap(text: Array(bytes[0..<end]))
     }
 
     /// Load a text-v1 keymap from bytes.
     @discardableResult
     public func loadKeymap(text: [UInt8]) -> Bool {
         var z = text; z.append(0)
-        let km: OpaquePointer? = z.withUnsafeBufferPointer {
-            $0.withMemoryRebound(to: CChar.self) {
-                xkb_keymap_new_from_string(context, $0.baseAddress, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)
+        let km: OpaquePointer? = unsafe z.withUnsafeBufferPointer {
+            unsafe $0.withMemoryRebound(to: CChar.self) {
+                unsafe xkb_keymap_new_from_string(context, $0.baseAddress, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)
             }
         }
-        guard let km, let st = xkb_state_new(km), let plain = xkb_state_new(km) else { return false }
-        if let state { xkb_state_unref(state) }
-        if let plainState { xkb_state_unref(plainState) }
-        if let keymap { xkb_keymap_unref(keymap) }
-        keymap = km; state = st; plainState = plain
+        guard let km = unsafe km, let st = unsafe xkb_state_new(km), let plain = unsafe xkb_state_new(km) else { return false }
+        if let state = unsafe state { unsafe xkb_state_unref(state) }
+        if let plainState = unsafe plainState { unsafe xkb_state_unref(plainState) }
+        if let keymap = unsafe keymap { unsafe xkb_keymap_unref(keymap) }
+        unsafe keymap = unsafe km; unsafe state = unsafe st; unsafe plainState = unsafe plain
         return true
     }
 
@@ -182,51 +182,51 @@ public final class KeyboardState {
     /// none): e.g. layout "us".
     @discardableResult
     public func loadKeymap(layout: String, variant: String = "", options: String = "") -> Bool {
-        let km: OpaquePointer? = "evdev".withCString { rules in
-            "pc105".withCString { model in
-                layout.withCString { l in
-                    variant.withCString { v in
-                        options.withCString { o in
-                            var names = xkb_rule_names(rules: rules, model: model, layout: l, variant: v, options: o)
-                            return xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)
+        let km: OpaquePointer? = unsafe "evdev".withCString { rules in
+            unsafe "pc105".withCString { model in
+                unsafe layout.withCString { l in
+                    unsafe variant.withCString { v in
+                        unsafe options.withCString { o in
+                            var names = unsafe xkb_rule_names(rules: rules, model: model, layout: l, variant: v, options: o)
+                            return unsafe xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS)
                         }
                     }
                 }
             }
         }
-        guard let km, let text = xkb_keymap_get_as_string(km, XKB_KEYMAP_FORMAT_TEXT_V1) else {
-            if let km { xkb_keymap_unref(km) }
+        guard let km = unsafe km, let text = unsafe xkb_keymap_get_as_string(km, XKB_KEYMAP_FORMAT_TEXT_V1) else {
+            if let km = unsafe km { unsafe xkb_keymap_unref(km) }
             return false
         }
-        defer { free(text); xkb_keymap_unref(km) }
-        return loadKeymap(text: Array(UnsafeRawBufferPointer(start: text, count: strlen(text))))
+        defer { unsafe free(text); unsafe xkb_keymap_unref(km) }
+        return unsafe loadKeymap(text: Array(UnsafeRawBufferPointer(start: text, count: strlen(text))))
     }
 
     /// Whether the keymap marks the key as auto-repeating.
     public func keyRepeats(evdev: UInt32) -> Bool {
-        guard let keymap else { return false }
-        return xkb_keymap_key_repeats(keymap, evdev + 8) != 0
+        guard let keymap = unsafe keymap else { return false }
+        return unsafe xkb_keymap_key_repeats(keymap, evdev + 8) != 0
     }
 
     /// Track the mask from `wl_keyboard.modifiers`.
     public func updateModifiers(depressed: UInt32, latched: UInt32, locked: UInt32, group: UInt32) {
-        guard let state else { return }
-        xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group)
+        guard let state = unsafe state else { return }
+        unsafe xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group)
         // The plain state follows the layout group only.
-        if let plainState { xkb_state_update_mask(plainState, 0, 0, 0, 0, 0, group) }
+        if let plainState = unsafe plainState { unsafe xkb_state_update_mask(plainState, 0, 0, 0, 0, 0, group) }
     }
 
     /// Feed a key through xkb directly, for tests and for a stand-in
     /// keyboard: updates the modifier state as a real key would.
     public func updateKey(evdev: UInt32, pressed: Bool) {
-        guard let state else { return }
-        xkb_state_update_key(state, evdev + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP)
+        guard let state = unsafe state else { return }
+        unsafe xkb_state_update_key(state, evdev + 8, pressed ? XKB_KEY_DOWN : XKB_KEY_UP)
     }
 
     public func currentModifiers() -> KeyModifiers {
-        guard let state else { return [] }
+        guard let state = unsafe state else { return [] }
         func active(_ name: String) -> Bool {
-            name.withCString { xkb_state_mod_name_is_active(state, $0, XKB_STATE_MODS_EFFECTIVE) > 0 }
+            unsafe name.withCString { unsafe xkb_state_mod_name_is_active(state, $0, XKB_STATE_MODS_EFFECTIVE) > 0 }
         }
         var m: KeyModifiers = []
         if active("Shift") { m.insert(.shift) }
@@ -239,10 +239,10 @@ public final class KeyboardState {
 
     /// Resolve `wl_keyboard.key`'s evdev code into a KeyEvent.
     public func event(evdev: UInt32, pressed: Bool) -> KeyEvent? {
-        guard let state, let plainState else { return nil }
+        guard let state = unsafe state, let plainState = unsafe plainState else { return nil }
         let code = evdev + 8
-        let sym = xkb_state_key_get_one_sym(state, code)
-        return KeyEvent(keycode: evdev, keysym: sym, text: Self.text(state, code),
+        let sym = unsafe xkb_state_key_get_one_sym(state, code)
+        return unsafe KeyEvent(keycode: evdev, keysym: sym, text: Self.text(state, code),
                         unmodifiedText: Self.text(plainState, code), pressed: pressed,
                         modifiers: currentModifiers())
     }
@@ -251,7 +251,7 @@ public final class KeyboardState {
     /// Backspace and Escape report text too; the keysym says what they are).
     private static func text(_ state: OpaquePointer, _ code: UInt32) -> String {
         var buf = [CChar](repeating: 0, count: 32)
-        let n = buf.withUnsafeMutableBufferPointer { Int(xkb_state_key_get_utf8(state, code, $0.baseAddress, 32)) }
+        let n = unsafe buf.withUnsafeMutableBufferPointer { unsafe Int(xkb_state_key_get_utf8(state, code, $0.baseAddress, 32)) }
         guard n > 0, n < 32 else { return "" }
         let bytes = buf[0..<n].map { UInt8(bitPattern: $0) }
         guard let first = bytes.first, first >= 0x20, first != 0x7f else { return "" }

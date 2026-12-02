@@ -9,7 +9,10 @@
 # so it is a smoke run, not a test. The menu bar, SystemUIServer, runs in it
 # too (PHASE4 S2.5): its menus hide the application, and its Log Out panel
 # ends the session. It starts its menu extras, and the clock shows (S2.6).
-# The Dock (S3.6) runs in it: a click starts an application through lsd, and
+# lsd is declared in a property list and starts when first looked up (S4.4).
+# The Finder (S5.6) draws the desktop: a folder is opened from it, one inside
+# that, and gone back from.
+# The Dock (S3.6) runs in it, magnifying: a click starts an application through lsd, and
 # a GTK one where there is one; `open` starts that one with a file (S3.3), and text is copied and pasted between the two, both ways (S4.0).
 #
 #   tools/smoke/session.sh [tree]      (default: this checkout; build first)
@@ -31,16 +34,41 @@ BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
+# The Finder, in a bundle as installed, and something on its desktop.
+FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
+mkdir -p "$H/Desktop/Projects/Inner"
+# A document, and what opens plain text: a program that notes what it is
+# given. (Found before any port's in the system's folders.)
+echo hello >"$H/Desktop/zz.log"
+cat >"$R/reader.sh" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" >>"$R/read.txt"
+EOF
+chmod 755 "$R/reader.sh"
+mkdir -p "$H/.local/share/applications"
+printf '[Desktop Entry]\nType=Application\nName=Smoke Reader\nNoDisplay=false\nExec=%s %%f\nMimeType=text/plain;\n' \
+    "$R/reader.sh" >"$H/.local/share/applications/org.otorongo.smoke-reader.desktop"
+PBS=$WT/Packages/otorongo-services/.build/debug/pbs
+NOTIFYD=$WT/Packages/otorongo-services/.build/debug/notifyd
 # The converter again, as a port would have it.
 mkdir -p "$H/.local/share/applications"
 printf '[Desktop Entry]\nType=Application\nName=Smoke Converter\nExec=%s\n' "$APP" \
     >"$H/.local/share/applications/org.otorongo.smoke.desktop"
+# lsd, started when something first looks it up.
+mkdir -p "$R/agents"
+cat >"$R/agents/org.otorongo.lsd.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>org.otorongo.lsd</string>
+<key>ProgramArguments</key><array><string>$LSD</string></array>
+<key>MachServices</key><dict><key>com.otorongo.lsd</key><true/></dict></dict></plist>
+EOF
 GTK=
 command -v geany >/dev/null 2>&1 && GTK=geany
 # What is kept in the Dock: the converter, and the GTK application.
 {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
-    echo '<plist version="1.0"><dict><key>persistent-apps</key><array>'
+    echo '<plist version="1.0"><dict><key>magnification</key><true/><key>persistent-apps</key><array>'
     echo '<string>org.otorongo.smoke</string>'
     [ -z "$GTK" ] || echo "<string>$GTK</string>"
     echo '</array></dict></plist>'
@@ -51,18 +79,23 @@ cat >"$H/.config/org.otorongo.loginwindow.plist" <<EOF
 <plist version="1.0"><dict><key>AutoLaunchedApplicationDictionary</key>
 <array><dict><key>Path</key><string>$APP</string></dict></array></dict></plist>
 EOF
-env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 "$LW" --autologin --headless \
-    --windowserver "$WS" --bootstrapd "$BS" --service "com.otorongo.lsd=$LSD" \
+env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_TRACE=1 OTO_DOCK_TRACE=1 \
+    OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
+    --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
+    --service "com.otorongo.notifyd=$NOTIFYD" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
+    --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
-    --shell-service "com.otorongo.Dock=$DOCK" >"$R/lw.log" 2>&1 &
+    --shell-service "com.otorongo.Dock=$DOCK" \
+    --shell-service "com.otorongo.Finder=$FINDER" >"$R/lw.log" 2>&1 &
 LW_PID=$!
 echo "$LW_PID" >"$R/lw.pid"
 sleep 2
 echo "--- runtime dir"; ls "$R/otorongo"
 echo "--- otomenu list (look-up through bootstrapd)"
 XDG_RUNTIME_DIR=$R "$OM" list 2>&1
-APPNAME=$(XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | head -1 | cut -f1 | tr 'A-Z' 'a-z')
+# The converter's: the Finder runs too.
+APPNAME=$(XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -vi '^finder' | head -1 | cut -f1 | tr 'A-Z' 'a-z')
 echo "--- otomenu describe $APPNAME (first lines)"
 XDG_RUNTIME_DIR=$R "$OM" describe "$APPNAME" 2>&1 | head -6
 echo "--- type 1.5 Tab 10 Return"
@@ -83,18 +116,21 @@ click_tile() {
 }
 echo "--- the Dock: a click starts the converter"
 reopened=0
-click_tile 0
+click_tile 1
 sleep 1
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" && reopened=1
 # Keys on the ordinary socket: `c MASK CODE` holds Command (64) or Control (4).
 keys() { XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$R/otorongo/wayland-0 "$VK" >/dev/null 2>&1; }
 gtk_pid=
 pasted_into_gtk=
+kept_for_gtk=
 if [ -n "$GTK" ]; then
     echo "--- copy and paste, the converter and $GTK, both ways"
     : >"$R/clip.txt"
-    # Native: type a number, select it and copy it.
-    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4; } | keys
+    # Native: type a number, select it and copy it, twice: the second copy
+    # replaces a selection that is already its own.
+    { sleep 0.4; echo "t 37.5"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"; sleep 0.4
+      echo "c 64 46"; sleep 0.4; } | keys
     XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip.txt"
     sleep 3
     gtk_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
@@ -112,22 +148,41 @@ if [ -n "$GTK" ]; then
     # It has unsaved text and would ask about it: it is killed.
     [ -z "$gtk_pid" ] || kill -KILL "$gtk_pid" 2>/dev/null
     sleep 1
+    # What it copied is still there (pbs): paste its 42 again, convert at 3.
+    { sleep 0.4; echo "k 15"; sleep 0.2; echo "c 64 30"; sleep 0.2; echo "c 64 47"; sleep 0.4
+      echo "k 15"; sleep 0.2; echo "t 3"; sleep 0.2; echo "k 28"; sleep 0.8; } | keys
+    # And a number of the converter's, for after it has quit.
+    { sleep 0.3; echo "k 15"; sleep 0.2; echo "t 58"; sleep 0.3; echo "c 64 30"; sleep 0.2; echo "c 64 46"
+      sleep 0.5; } | keys
 fi
 echo "--- the Dock: hold the converter's tile and choose Quit"
 menu_quit=0
 # The menu comes up while the button is held; it opens upward from the tile,
 # its last row, Quit, just above it.
-x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $5 }')
-{ sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 684\np\nr\n' "$x"
+x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $6 }')
+# Magnified under the pointer, the tile stands 128 high from 6 above the
+# bottom (y634): the menu's last row is just above that.
+{ sleep 0.3; printf 'm %s 735\np\n' "$x"; sleep 0.9; printf 'r\n'; sleep 0.4; printf 'm %s 620\np\nr\n' "$x"
   sleep 0.8; } | point
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || menu_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+if [ -n "$GTK" ]; then
+    echo "--- the converter has quit: paste what it copied into $GTK"
+    : >"$R/clip2.txt"
+    XDG_RUNTIME_DIR=$R "$OPEN" -b "$GTK" "$R/clip2.txt"
+    sleep 3
+    after_pid=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
+    { sleep 0.4; echo "c 4 47"; sleep 0.4; echo "c 4 31"; sleep 1; } | keys
+    kept_for_gtk=$(cat "$R/clip2.txt")
+    [ -z "$after_pid" ] || kill -KILL "$after_pid" 2>/dev/null
+    sleep 1
+fi
 dock_gtk=
 if [ -n "$GTK" ]; then
     echo "--- the Dock: a click starts $GTK"
     started=$(grep -c '^lsd: started pid ' "$R/lw.log")
-    click_tile 1
+    click_tile 2
     sleep 3
     if [ "$(grep -c '^lsd: started pid ' "$R/lw.log")" -gt "$started" ]; then
         dock_gtk=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
@@ -152,6 +207,67 @@ sleep 0.5
 XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi "^$APPNAME" || windowless_quit=1
 XDG_RUNTIME_DIR=$R "$OM" run "$APPNAME" terminate: >/dev/null 2>&1
 sleep 0.5
+echo "--- browse in the Finder: a folder from the desktop, into one, and back"
+# The desktop's second icon, ~/Desktop/Projects, double clicked.
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 0.8; } | point
+# In its window: the first item (Down), opened (⌘O), then back (⌘[).
+{ sleep 0.4; echo "k 108"; sleep 0.2; echo "c 64 24"; sleep 0.6; echo "c 64 26"; sleep 0.6; } | keys
+browsed=$(grep -E '^finder: (window|shows) ' "$R/lw.log" | sed -E 's/^finder: //' | tr '\n' ';')
+# ⌘W closes it.
+{ sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
+echo "--- open: a document from the desktop, and a folder from a shell"
+{ sleep 0.3; printf 'm 951 219\np\nr\np\nr\n'; sleep 1.2; } | point
+document=$(cat "$R/read.txt" 2>/dev/null)
+XDG_RUNTIME_DIR=$R "$OPEN" "$H/Desktop/Projects/Inner"
+shown=$?
+sleep 0.8
+# ⌘W closes it.
+{ sleep 0.3; echo "c 64 17"; sleep 0.6; } | keys
+echo "--- files: a new folder named, a file dragged to the Dock's Trash, and the Trash emptied"
+# ~/Desktop/Projects again, from the desktop; ⇧⌘N, a name over the
+# folder's, Return.
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 0.8; } | point
+{ sleep 0.4; echo "c 65 49"; sleep 0.5; echo "t Made"; sleep 0.3; echo "k 28"; sleep 0.6; echo "c 64 17"
+  sleep 0.5; } | keys
+made=0
+[ -d "$H/Desktop/Projects/Made" ] && made=1
+# The document, dragged from the desktop to the Trash: the Dock's last tile.
+trash_x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $NF }')
+{ sleep 0.3; printf 'm 951 219\np\n'; sleep 0.2; printf 'm 930 300\n'; sleep 0.2; printf 'm %s 600\n' "$trash_x"
+  sleep 0.2; printf 'm %s 735\n' "$trash_x"; sleep 0.4; printf 'r\n'; sleep 1; } | point
+thrown=0
+[ ! -e "$H/Desktop/zz.log" ] && [ -f "$H/.local/share/Trash/files/zz.log" ] && thrown=1
+# Its tile opens it; ⇧⌘⌫ asks, and Return says yes.
+trash_x=$(grep '^dock: shelf ' "$R/lw.log" | tail -1 | awk '{ print int((1024 - $3) / 2) + $NF }')
+{ sleep 0.3; printf 'm %s 735\np\nr\n' "$trash_x"; sleep 1; } | point
+{ sleep 0.4; echo "c 65 14"; sleep 0.6; echo "k 28"; sleep 0.8; echo "c 64 17"; sleep 0.5; } | keys
+emptied=0
+[ -z "$(ls -A "$H/.local/share/Trash/files" 2>/dev/null)" ] && [ $thrown -eq 1 ] && emptied=1
+# A folder made on the desktop, which takes the keyboard when clicked, and
+# dragged from there into a window: a drag between the Finder's own two
+# connections. One press brings the Finder forward and leaves the keyboard
+# with the desktop.
+{ sleep 0.3; printf 'm 300 600\np\nr\n'; sleep 0.8; } | point
+{ sleep 0.4; echo "c 65 49"; sleep 0.8; echo "t zz.dir"; sleep 0.3; echo "k 28"; sleep 0.6; } | keys
+named=0
+[ -d "$H/Desktop/zz.dir" ] && named=1
+{ sleep 0.3; printf 'm 951 139\np\nr\np\nr\n'; sleep 1; printf 'm 951 219\np\n'; sleep 0.2; printf 'm 800 300\n'
+  sleep 0.2; printf 'm 520 400\n'; sleep 0.2; printf 'm 512 410\n'; sleep 0.4; printf 'r\n'; sleep 1; } | point
+across=0
+[ -d "$H/Desktop/Projects/zz.dir" ] && [ ! -e "$H/Desktop/zz.dir" ] && across=1
+{ sleep 0.4; echo "c 64 17"; sleep 0.6; } | keys
+# An icon moved about the desktop stays: it is dragged again from where it
+# was put.
+for drag in '951 139 600 300' '600 300 600 450'; do
+	set -- $drag
+	{ sleep 0.3; printf 'm %s %s\np\n' "$1" "$2"; sleep 0.2; printf 'm 700 250\n'; sleep 0.2; printf 'm %s %s\n' "$3" "$4"
+	  sleep 0.3; printf 'r\n'; sleep 0.8; } | point
+done
+# The Finder doesn't quit when asked to.
+XDG_RUNTIME_DIR=$R "$OM" run finder terminate: >/dev/null 2>&1
+sleep 0.4
+finder_stayed=0
+XDG_RUNTIME_DIR=$R "$OM" list 2>/dev/null | grep -qi '^finder' && finder_stayed=1
 echo "--- the bar: Log Out"
 { sleep 0.3; printf 'm 27 10\np\nr\n'; sleep 2.5; } | point &
 POINTER=$!
@@ -166,6 +282,12 @@ echo "--- left in the runtime dir"; ls -A "$R/otorongo" 2>/dev/null
 ok=0
 grep -q "^oto-shellprobe: shell bound and com.otorongo.shellprobe claimed through bootstrapd$" "$R/lw.log" ||
     { echo "FAIL: no process was both a shell client and a service"; ok=1; }
+grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked up" "$R/lw.log" &&
+    [ "$(grep -cxF 'loginwindow: org.otorongo.lsd started' "$R/lw.log")" -eq 1 ] ||
+    { echo "FAIL: lsd was not started once, on demand"; ok=1; }
+grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
+grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
+grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
 grep -qF "dock: claimed com.otorongo.Dock through bootstrapd" "$R/lw.log" ||
     { echo "FAIL: the Dock did not start"; ok=1; }
@@ -175,8 +297,9 @@ grep -qxF "dock: quit Smoke Converter" "$R/lw.log" && [ $menu_quit -eq 1 ] ||
     { echo "FAIL: no tile for the minimised window, or it was not clicked"; ok=1; }
 grep -q "^menubar: key chose Quit" "$R/lw.log" && [ $windowless_quit -eq 1 ] ||
     { echo "FAIL: ⌘Q with no window did not quit the converter"; ok=1; }
+grep -qxF "dock: magnified" "$R/lw.log" || { echo "FAIL: the Dock never magnified"; ok=1; }
 # The login item is known by its program: its tile is the kept one.
-grep -q "^dock: tiles Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
+grep -q "^dock: tiles Finder[^|]*| Smoke Converter\*" "$R/lw.log" || { echo "FAIL: the Dock did not mark the converter running"; ok=1; }
 grep -qxF "dock: launch Smoke Converter" "$R/lw.log" && [ $reopened -eq 1 ] ||
     { echo "FAIL: a click on the Dock did not start the converter"; ok=1; }
 if [ -n "$GTK" ]; then
@@ -193,7 +316,30 @@ if [ -n "$GTK" ]; then
         { echo "FAIL: ⌘-Tab in the Dock did not go back to the converter"; ok=1; }
     grep -q "^converted 84.00$" "$R/lw.log" ||
         { echo "FAIL: the converter did not paste $GTK's 42"; ok=1; }
+    grep -q "^converted 126.00$" "$R/lw.log" ||
+        { echo "FAIL: $GTK's 42 did not outlive it"; ok=1; }
+    [ "$kept_for_gtk" = "58" ] ||
+        { echo "FAIL: after the converter quit, $GTK pasted '$kept_for_gtk', not its 58"; ok=1; }
 fi
+[ "$document" = "$H/Desktop/zz.log" ] ||
+    { echo "FAIL: a document opened from the desktop reached its reader as '$document'"; ok=1; }
+[ $shown -eq 0 ] && grep -qxF "finder: window Inner" "$R/lw.log" ||
+    { echo "FAIL: open did not show a folder in the running Finder"; ok=1; }
+grep -qxF "finder: ready" "$R/lw.log" && grep -qxF "finder: desktop Otorongo | Projects | zz.log" "$R/lw.log" ||
+    { echo "FAIL: the Finder did not start with the desktop"; ok=1; }
+[ "$browsed" = "window Projects;shows Inner;shows Projects;" ] && grep -qxF "finder: closed Projects" "$R/lw.log" ||
+    { echo "FAIL: browsing in the Finder went '$browsed'"; ok=1; }
+grep -qF "menubar: titles Finder | File | Edit | View | Go | Window | Help" "$R/lw.log" ||
+    { echo "FAIL: the bar never showed the Finder's menus"; ok=1; }
+[ $made -eq 1 ] || { echo "FAIL: no new folder, or it was not given its name"; ok=1; }
+[ $thrown -eq 1 ] || { echo "FAIL: a file dragged to the Dock's Trash did not go in it"; ok=1; }
+grep -qxF "finder: window Trash" "$R/lw.log" || { echo "FAIL: the Trash tile did not open the Trash"; ok=1; }
+[ $emptied -eq 1 ] || { echo "FAIL: the Trash was not emptied"; ok=1; }
+[ $named -eq 1 ] || { echo "FAIL: no folder made and named on the desktop"; ok=1; }
+[ $across -eq 1 ] || { echo "FAIL: a folder was not dragged from the desktop into a window"; ok=1; }
+[ "$(grep -cxF "finder: placed Projects" "$R/lw.log")" -eq 2 ] || { echo "FAIL: a desktop icon did not stay where it was put"; ok=1; }
+[ $finder_stayed -eq 1 ] || { echo "FAIL: the Finder quit when asked"; ok=1; }
+grep -q "^dock: tiles Finder\*" "$R/lw.log" || { echo "FAIL: the Dock's first tile is not the running Finder"; ok=1; }
 grep -q "^converted 15.00$" "$R/lw.log" || { echo "FAIL: no conversion"; ok=1; }
 for line in "claimed com.otorongo.SystemUIServer through bootstrapd" "titles CurrencyConverter | Edit | Window" \
             "chose Hide CurrencyConverter" "titles Finder" "key Log Out" "logging out"; do

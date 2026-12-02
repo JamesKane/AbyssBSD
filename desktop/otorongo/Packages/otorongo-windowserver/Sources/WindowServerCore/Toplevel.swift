@@ -68,88 +68,88 @@ package final class Toplevel {
     var titleTexture: UnsafeMutablePointer<wlr_texture>?
     var titleRenders = 0
     /// The outputs it was last told it is on.
-    var outputsOn: [UnsafeMutablePointer<wlr_output>] = []
+    var outputsOn: [UnsafeMutablePointer<wlr_output>] = unsafe []
     /// The next `outputsOn`, built in place on every commit (no allocation
     /// once it has grown to the number of displays).
-    var outputsScratch: [UnsafeMutablePointer<wlr_output>] = []
+    var outputsScratch: [UnsafeMutablePointer<wlr_output>] = unsafe []
 
     private unowned let compositor: Compositor
-    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
 
     init(_ xdg: UnsafeMutablePointer<wlr_xdg_toplevel>, id: UInt32, compositor: Compositor) {
-        self.xdg = xdg
-        self.surface = xdg.pointee.base.pointee.surface
-        self.client = wl_resource_get_client(xdg.pointee.resource)
+        unsafe self.xdg = unsafe xdg
+        unsafe self.surface = unsafe xdg.pointee.base.pointee.surface
+        unsafe self.client = unsafe wl_resource_get_client(xdg.pointee.resource)
         self.id = id
         self.compositor = compositor
 
-        let me = Unmanaged.passUnretained(self).toOpaque()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
         func on(_ signal: UnsafeMutablePointer<wl_signal>, _ fn: @escaping @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void) {
-            listeners.append(tw_listen(signal, fn, me))
+            unsafe listeners.append(tw_listen(signal, fn, me))
         }
-        on(&surface.pointee.events.map) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.map) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.mapped = true
             t.compositor.mapped(t)
         }
-        on(&surface.pointee.events.unmap) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.unmap) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.mapped = false
             t.compositor.unmapped(t)
         }
-        on(&surface.pointee.events.commit) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.commit) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.committed(t)
         }
-        on(&xdg.pointee.events.destroy) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&xdg.pointee.events.destroy) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.destroyed(t)
         }
-        on(&xdg.pointee.events.request_move) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&xdg.pointee.events.request_move) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.beginMove(t)
         }
-        on(&xdg.pointee.events.request_resize) { ctx, data in
-            guard let ctx, let data else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
-            t.compositor.beginResize(t, edges: data.assumingMemoryBound(to: wlr_xdg_toplevel_resize_event.self).pointee.edges)
+        unsafe on(&xdg.pointee.events.request_resize) { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+            unsafe t.compositor.beginResize(t, edges: data.assumingMemoryBound(to: wlr_xdg_toplevel_resize_event.self).pointee.edges)
         }
         // There is no "unmaximize" event: the request is the client's pending
         // state. Always answered with a configure, even a refusal, or the
         // client waits for ever; never before the first commit (§2.98).
-        on(&xdg.pointee.events.request_maximize) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
-            guard t.xdg.pointee.base.pointee.initialized else { return }
-            t.compositor.setMaximized(t, t.xdg.pointee.requested.maximized)
+        unsafe on(&xdg.pointee.events.request_maximize) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+            guard unsafe t.xdg.pointee.base.pointee.initialized else { return }
+            unsafe t.compositor.setMaximized(t, t.xdg.pointee.requested.maximized)
         }
-        on(&xdg.pointee.events.request_minimize) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
-            guard t.xdg.pointee.base.pointee.initialized else { return }
-            t.compositor.setMinimized(t, t.xdg.pointee.requested.minimized)
+        unsafe on(&xdg.pointee.events.request_minimize) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+            guard unsafe t.xdg.pointee.base.pointee.initialized else { return }
+            unsafe t.compositor.setMinimized(t, t.xdg.pointee.requested.minimized)
         }
-        on(&xdg.pointee.events.request_fullscreen) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
-            guard t.xdg.pointee.base.pointee.initialized else { return }
-            t.compositor.setFullscreen(t, t.xdg.pointee.requested.fullscreen)
+        unsafe on(&xdg.pointee.events.request_fullscreen) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+            guard unsafe t.xdg.pointee.base.pointee.initialized else { return }
+            unsafe t.compositor.setFullscreen(t, t.xdg.pointee.requested.fullscreen)
         }
-        on(&xdg.pointee.events.set_title) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&xdg.pointee.events.set_title) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.refreshArt(t)
             t.compositor.updateForeign(t)
             if t.mapped { t.compositor.listingChanged() }
         }
-        on(&xdg.pointee.events.set_app_id) { ctx, _ in
-            guard let ctx else { return }
-            let t = Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&xdg.pointee.events.set_app_id) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let t = unsafe Unmanaged<Toplevel>.fromOpaque(ctx).takeUnretainedValue()
             t.compositor.updateForeign(t)
             if t.mapped { t.compositor.listingChanged() }
         }
@@ -157,22 +157,22 @@ package final class Toplevel {
 
     /// Free the listeners before the object they listen to goes (ADE §2.35).
     func teardown() {
-        for l in listeners { tw_listener_free(l) }
-        listeners.removeAll()
+        for unsafe l in unsafe listeners { unsafe tw_listener_free(l) }
+        unsafe listeners.removeAll()
     }
 
     deinit { teardown() }
 
-    package var appID: String? { xdg.pointee.app_id.map { String(cString: $0) } }
-    package var title: String? { xdg.pointee.title.map { String(cString: $0) } }
+    package var appID: String? { unsafe xdg.pointee.app_id.map { unsafe String(cString: $0) } }
+    package var title: String? { unsafe xdg.pointee.title.map { unsafe String(cString: $0) } }
     package var placeKey: String? { WindowPlaces.key(appID: appID, title: title) }
 
     /// The window geometry within the surface: a client that draws its own
     /// shadow sets it to the part that is the window. Empty: the surface.
     package var geometry: Rect {
-        let g = xdg.pointee.base.pointee.current.geometry
+        let g = unsafe xdg.pointee.base.pointee.current.geometry
         if g.width > 0 && g.height > 0 { return Rect(x: g.x, y: g.y, width: g.width, height: g.height) }
-        return Rect(x: 0, y: 0, width: surface.pointee.current.width, height: surface.pointee.current.height)
+        return unsafe Rect(x: 0, y: 0, width: surface.pointee.current.width, height: surface.pointee.current.height)
     }
 
     package var width: Int32 { geometry.width }
@@ -196,7 +196,7 @@ package final class Toplevel {
     }
 
     /// Something to show: mapped, with a buffer, and not put away.
-    package var visible: Bool { mapped && !concealed && wlr_surface_has_buffer(surface) }
+    package var visible: Bool { unsafe mapped && !concealed && wlr_surface_has_buffer(surface) }
 
     /// The compositor, for handlers that only hold the window.
     var compositorRef: Compositor? { compositor }

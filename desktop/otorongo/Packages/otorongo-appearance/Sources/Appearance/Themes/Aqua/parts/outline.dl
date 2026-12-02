@@ -1,0 +1,259 @@
+# What an outline view and a table header draw besides the parts in
+# containers.dl (PHASE4 S5.3). Coordinates as there. Both triangles are
+# antialiased, so like `disclosure` they are drawn pixel by pixel, each pixel
+# the ink at the alpha that gives the reference's value over its background.
+
+# The outline view's disclosure triangle in an 11×11 box, grey (not
+# `disclosure`, the blue pixel art of a panel's "More Info"). Closed it points
+# right (filemanager-3, AppleScript: x24-32 y158-168); `on`, open, it points
+# down (filemanager-4, the same row: x23-33 y160-168). Both boxes are at
+# 23,158. The open triangle is the closed one transposed.
+list outline.disclosure
+  unless on rect 1 0 1 1
+  unless on fill #737373/0.3261
+  unless on rect 1 1 1 1
+  unless on fill #737373/0.7761
+  unless on rect 2 1 1 1
+  unless on fill #737373/0.7404
+  unless on rect 3 1 1 1
+  unless on fill #737373/0.1761
+  unless on rect 1 2 2 1
+  unless on fill #737373/0.9975
+  unless on rect 3 2 1 1
+  unless on fill #737373/0.8832
+  unless on rect 4 2 1 1
+  unless on fill #737373/0.5761
+  unless on rect 5 2 1 1
+  unless on fill #737373/0.0761
+  unless on rect 1 3 4 1
+  unless on fill #737373/0.9975
+  unless on rect 5 3 1 1
+  unless on fill #737373/0.9046
+  unless on rect 6 3 1 1
+  unless on fill #737373/0.4118
+  unless on rect 7 3 1 1
+  unless on fill #737373/0.0189
+  unless on rect 1 4 6 1
+  unless on fill #737373/0.9975
+  unless on rect 7 4 1 1
+  unless on fill #737373/0.8261
+  unless on rect 8 4 1 1
+  unless on fill #737373/0.2689
+  unless on rect 9 4 1 1
+  unless on fill #737373/0.0546
+  unless on rect 1 5 7 1
+  unless on fill #737373/0.9975
+  unless on rect 8 5 1 1
+  unless on fill #737373/0.9689
+  unless on rect 9 5 1 1
+  unless on fill #737373/0.6904
+  unless on rect 1 6 6 1
+  unless on fill #737373/0.9975
+  unless on rect 7 6 1 1
+  unless on fill #737373/0.8261
+  unless on rect 8 6 1 1
+  unless on fill #737373/0.2689
+  unless on rect 9 6 1 1
+  unless on fill #737373/0.0546
+  unless on rect 1 7 4 1
+  unless on fill #737373/0.9975
+  unless on rect 5 7 1 1
+  unless on fill #737373/0.9046
+  unless on rect 6 7 1 1
+  unless on fill #737373/0.4118
+  unless on rect 7 7 1 1
+  unless on fill #737373/0.0189
+  unless on rect 1 8 2 1
+  unless on fill #737373/0.9975
+  unless on rect 3 8 1 1
+  unless on fill #737373/0.8832
+  unless on rect 4 8 1 1
+  unless on fill #737373/0.5761
+  unless on rect 5 8 1 1
+  unless on fill #737373/0.0761
+  unless on rect 1 9 1 1
+  unless on fill #737373/0.7761
+  unless on rect 2 9 1 1
+  unless on fill #737373/0.7404
+  unless on rect 3 9 1 1
+  unless on fill #737373/0.1761
+  unless on rect 1 10 1 1
+  unless on fill #737373/0.3261
+  when on rect 0 2 1 1
+  when on fill #737373/0.3261
+  when on rect 1 2 1 1
+  when on fill #737373/0.7761
+  when on rect 2 2 7 1
+  when on fill #737373/0.9975
+  when on rect 9 2 1 1
+  when on fill #737373/0.7761
+  when on rect 10 2 1 1
+  when on fill #737373/0.3261
+  when on rect 1 3 1 1
+  when on fill #737373/0.7404
+  when on rect 2 3 7 1
+  when on fill #737373/0.9975
+  when on rect 9 3 1 1
+  when on fill #737373/0.7404
+  when on rect 1 4 1 1
+  when on fill #737373/0.1761
+  when on rect 2 4 1 1
+  when on fill #737373/0.8832
+  when on rect 3 4 5 1
+  when on fill #737373/0.9975
+  when on rect 8 4 1 1
+  when on fill #737373/0.8832
+  when on rect 9 4 1 1
+  when on fill #737373/0.1761
+  when on rect 2 5 1 1
+  when on fill #737373/0.5761
+  when on rect 3 5 5 1
+  when on fill #737373/0.9975
+  when on rect 8 5 1 1
+  when on fill #737373/0.5761
+  when on rect 2 6 1 1
+  when on fill #737373/0.0761
+  when on rect 3 6 1 1
+  when on fill #737373/0.9046
+  when on rect 4 6 3 1
+  when on fill #737373/0.9975
+  when on rect 7 6 1 1
+  when on fill #737373/0.9046
+  when on rect 8 6 1 1
+  when on fill #737373/0.0761
+  when on rect 3 7 1 1
+  when on fill #737373/0.4118
+  when on rect 4 7 3 1
+  when on fill #737373/0.9975
+  when on rect 7 7 1 1
+  when on fill #737373/0.4118
+  when on rect 3 8 1 1
+  when on fill #737373/0.0189
+  when on rect 4 8 1 1
+  when on fill #737373/0.8261
+  when on rect 5 8 1 1
+  when on fill #737373/0.9975
+  when on rect 6 8 1 1
+  when on fill #737373/0.8261
+  when on rect 7 8 1 1
+  when on fill #737373/0.0189
+  when on rect 4 9 1 1
+  when on fill #737373/0.2689
+  when on rect 5 9 1 1
+  when on fill #737373/0.9689
+  when on rect 6 9 1 1
+  when on fill #737373/0.2689
+  when on rect 4 10 1 1
+  when on fill #737373/0.0546
+  when on rect 5 10 1 1
+  when on fill #737373/0.6904
+  when on rect 6 10 1 1
+  when on fill #737373/0.0546
+end
+
+# The sort triangle in the sorted column's header, black at up to half over
+# the blue (filemanager-3 x331-339 y102-108). It points up for an ascending
+# sort, the only one a reference shows; `on`, pointing down, is it mirrored
+# (unverified).
+list listheader.sortindicator
+  unless on rect 4 0 1 1
+  unless on fill #000000/0.169
+  unless on rect 3 1 1 1
+  unless on fill #000000/0.169
+  unless on rect 4 1 1 1
+  unless on fill #000000/0.506
+  unless on rect 5 1 1 1
+  unless on fill #000000/0.169
+  unless on rect 2 2 1 1
+  unless on fill #000000/0.055
+  unless on rect 3 2 1 1
+  unless on fill #000000/0.341
+  unless on rect 4 2 1 1
+  unless on fill #000000/0.506
+  unless on rect 5 2 1 1
+  unless on fill #000000/0.341
+  unless on rect 6 2 1 1
+  unless on fill #000000/0.055
+  unless on rect 2 3 1 1
+  unless on fill #000000/0.169
+  unless on rect 3 3 3 1
+  unless on fill #000000/0.506
+  unless on rect 6 3 1 1
+  unless on fill #000000/0.169
+  unless on rect 1 4 1 1
+  unless on fill #000000/0.055
+  unless on rect 2 4 1 1
+  unless on fill #000000/0.341
+  unless on rect 3 4 3 1
+  unless on fill #000000/0.506
+  unless on rect 6 4 1 1
+  unless on fill #000000/0.341
+  unless on rect 7 4 1 1
+  unless on fill #000000/0.055
+  unless on rect 1 5 1 1
+  unless on fill #000000/0.169
+  unless on rect 2 5 5 1
+  unless on fill #000000/0.506
+  unless on rect 7 5 1 1
+  unless on fill #000000/0.169
+  unless on rect 0 6 1 1
+  unless on fill #000000/0.055
+  unless on rect 1 6 1 1
+  unless on fill #000000/0.341
+  unless on rect 2 6 5 1
+  unless on fill #000000/0.502
+  unless on rect 7 6 1 1
+  unless on fill #000000/0.341
+  unless on rect 8 6 1 1
+  unless on fill #000000/0.055
+  when on rect 0 0 1 1
+  when on fill #000000/0.055
+  when on rect 1 0 1 1
+  when on fill #000000/0.341
+  when on rect 2 0 5 1
+  when on fill #000000/0.502
+  when on rect 7 0 1 1
+  when on fill #000000/0.341
+  when on rect 8 0 1 1
+  when on fill #000000/0.055
+  when on rect 1 1 1 1
+  when on fill #000000/0.169
+  when on rect 2 1 5 1
+  when on fill #000000/0.506
+  when on rect 7 1 1 1
+  when on fill #000000/0.169
+  when on rect 1 2 1 1
+  when on fill #000000/0.055
+  when on rect 2 2 1 1
+  when on fill #000000/0.341
+  when on rect 3 2 3 1
+  when on fill #000000/0.506
+  when on rect 6 2 1 1
+  when on fill #000000/0.341
+  when on rect 7 2 1 1
+  when on fill #000000/0.055
+  when on rect 2 3 1 1
+  when on fill #000000/0.169
+  when on rect 3 3 3 1
+  when on fill #000000/0.506
+  when on rect 6 3 1 1
+  when on fill #000000/0.169
+  when on rect 2 4 1 1
+  when on fill #000000/0.055
+  when on rect 3 4 1 1
+  when on fill #000000/0.341
+  when on rect 4 4 1 1
+  when on fill #000000/0.506
+  when on rect 5 4 1 1
+  when on fill #000000/0.341
+  when on rect 6 4 1 1
+  when on fill #000000/0.055
+  when on rect 3 5 1 1
+  when on fill #000000/0.169
+  when on rect 4 5 1 1
+  when on fill #000000/0.506
+  when on rect 5 5 1 1
+  when on fill #000000/0.169
+  when on rect 4 6 1 1
+  when on fill #000000/0.169
+end

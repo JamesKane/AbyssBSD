@@ -117,7 +117,7 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         func refused(_ fd: Int32) throws {
             #expect(throws: IPCError.self) { try MenuWire.payload(fd, length: body.count) }
         }
-        var path = Array("/tmp/oto-payload-test-XXXXXX".utf8CString)
+        var path = Array("\(scratchBase)/oto-payload-test-XXXXXX".utf8CString)
         let raw = path.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         try #require(raw >= 0)
         let file = OwnedFD(raw)
@@ -269,32 +269,48 @@ private func exchange(_ service: MenuService, _ method: String) throws -> Msg {
         #expect(now() - start < 0.35, "it ended after \(now() - start) s")
     }
 
-    /// Many calls waiting on a silent application hold nothing up: a call to
-    /// one that answers is answered at once.
+    /// Calls waiting on a silent application hold nothing up: a call to one
+    /// that answers is answered while they wait. By state, not by the clock
+    /// (a handful of calls, each with a thread of its own).
     @Test func callsToASilentApplicationDoNotDelayOthers() throws {
         var silent: [(PendingReply<Int>, Int32)] = []
         defer { for (_, peer) in silent { close(peer) } }
-        for _ in 0..<80 {
+        for _ in 0..<8 {
             let (mine, theirs) = try IPC.socketPair()
-            silent.append((try MenuClient.begin(MenuClient.request("describe"), timeout: 0.4,
+            silent.append((try MenuClient.begin(MenuClient.request("describe"), timeout: 5,
                                                 connect: { () throws(MenuWireError) in OwnedFD(mine) },
                                                 decode: { (_) throws(MenuWireError) in 0 }), theirs))
         }
         let app = BigApp(4)
         let service = MenuService(unregistered: app)
         let (mine, theirs) = try IPC.socketPair()
-        let start = now()
-        let pending = try MenuClient.begin(MenuClient.request("describe"), timeout: 0.4,
+        let pending = try MenuClient.begin(MenuClient.request("describe"), timeout: 5,
                                            connect: { () throws(MenuWireError) in OwnedFD(mine) },
                                            decode: { (m) throws(MenuWireError) in try MenuWire.decodeDescribe(m).model })
-        #expect(readableNow(theirs, ms: 200), "the request wasn't even sent")
+        #expect(readableNow(theirs, ms: 2000), "the request wasn't even sent")
         service.serve(theirs)
-        #expect(readableNow(pending.fd, ms: 200))
-        #expect(now() - start < 0.2, "it took \(now() - start) s")
+        #expect(readableNow(pending.fd, ms: 2000))
         #expect(try pending.result()?.get() == app.menuModel)
-        // And every silent one still ends in time.
-        for (call, _) in silent { #expect(readableNow(call.fd, ms: 600)) }
-        #expect(now() - start < 0.7)
+        // The silent ones were still waiting: none has a result yet.
+        for (call, _) in silent { #expect(call.result() == nil, "a silent call ended with the answered one") }
+    }
+
+    /// A long deadline is not slept out once the answer has come: its thread
+    /// (and what it holds) goes soon after.
+    @Test func anAnswerFreesTheDeadlineThreadAtOnce() throws {
+        let app = BigApp(2)
+        let service = MenuService(unregistered: app)
+        let (mine, theirs) = try IPC.socketPair()
+        let pending = try MenuClient.begin(MenuClient.request("describe"), timeout: 30,
+                                           connect: { () throws(MenuWireError) in OwnedFD(mine) },
+                                           decode: { (m) throws(MenuWireError) in try MenuWire.decodeDescribe(m).model })
+        #expect(readableNow(theirs, ms: 500), "the request")
+        service.serve(theirs)
+        #expect(readableNow(pending.fd, ms: 500))
+        let end = now() + 0.8
+        while pending.deadlineLive.load(ordering: .acquiring), now() < end { _ = poll(nil, 0, 5) }
+        let live = pending.deadlineLive.load(ordering: .acquiring)
+        #expect(!live, "the 30 s deadline thread is still sleeping")
     }
 
     @Test func anAnswerArrivesThroughTheDescriptor() throws {

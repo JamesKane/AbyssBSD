@@ -11,6 +11,7 @@ let package = Package(
         .executable(name: "loginwindow", targets: ["loginwindow"]),
         .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .executable(name: "Dock", targets: ["Dock"]),
+        .executable(name: "Finder", targets: ["Finder"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -30,35 +31,60 @@ let package = Package(
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "SystemUIServer", dependencies: [
             "MenuBarCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The Dock's logic and view, and the Dock itself (S3.6).
         .target(name: "DockCore", dependencies: [
+            // The Trash is the Finder's.
+            "FinderCore", .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "Dock", dependencies: [
             "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The Dock as a picture, for the reference check (S3.6).
         .executableTarget(name: "oto-dockshot", dependencies: [
             "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
-        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "DockCoreTests", dependencies: [
-            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            "DockCore", "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // The Finder: its model, windows and views (S5.6).
+        .target(name: "FinderCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "OtoText", package: "otorongo-text"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // The Finder itself: installed as `Finder.app`.
+        .executableTarget(name: "Finder", dependencies: [
+            "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "WaylandClient", package: "otorongo-appkit"),
+            .product(name: "OtoIPC", package: "otorongo-ipc"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Finder windows showing what the references' show, for the live
+        // reference checks (S5.6).
+        .executableTarget(name: "oto-finderscene", dependencies: [
+            "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "FinderCoreTests", dependencies: [
+            "FinderCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The menu extras' helpers: separate processes, so that one that
         // crashes takes only its own item (P4.0d).
@@ -67,11 +93,11 @@ let package = Package(
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "Appearance", package: "otorongo-appearance"),
-        ]),
-        .executableTarget(name: "oto-menuextra-clock", dependencies: ["MenuExtras"]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "oto-menuextra-clock", dependencies: ["MenuExtras"], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "oto-menuextra-volume", dependencies: [
             "MenuExtras", .product(name: "OtoPlatform", package: "otorongo-platform"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The bar as a picture, for the reference check (S2.9).
         .executableTarget(name: "oto-barshot", dependencies: [
             "MenuBarCore", "MenuExtras", .product(name: "AppKit", package: "otorongo-appkit"),
@@ -79,7 +105,7 @@ let package = Package(
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
-        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "MenuExtrasTests", dependencies: [
             "MenuExtras", .product(name: "OtoIPC", package: "otorongo-ipc"),
             .product(name: "OtoPlatform", package: "otorongo-platform"),
@@ -93,17 +119,18 @@ let package = Package(
         .target(name: "LoginWindowCore", dependencies: [
             .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .executableTarget(name: "loginwindow", dependencies: [
             "LoginWindowCore", .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // A stand-in WindowServer for the tests: it listens where it is told
         // to, as the real one will, and nothing more.
-        .executableTarget(name: "FakeWindowServer"),
+        .executableTarget(name: "FakeWindowServer", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // A stand-in bootstrapd: listens where it is told and reports grants.
         .executableTarget(name: "FakeBootstrapd", dependencies: [
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
-        ]),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "LoginWindowCoreTests", dependencies: [
             "LoginWindowCore", "FakeWindowServer", "FakeBootstrapd",
             .product(name: "OtoPlatform", package: "otorongo-platform"),

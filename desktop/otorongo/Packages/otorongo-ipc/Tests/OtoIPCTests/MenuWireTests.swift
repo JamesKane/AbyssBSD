@@ -302,7 +302,7 @@ final class MenuWireTests: XCTestCase {
     }
 
     private func scratchRuntimeDir() throws -> String {
-        var template = Array("/tmp/oto-mw-XXXXXX".utf8CString)
+        var template = Array("\(scratchBase)/oto-mw-XXXXXX".utf8CString)
         guard let dir = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!).map { String(cString: $0) } })
         else { throw IPCError.system(.last("mkdtemp")) }
         setenv("OTO_RUNTIME_DIR", dir, 1)

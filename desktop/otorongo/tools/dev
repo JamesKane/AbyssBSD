@@ -33,13 +33,31 @@ pkgs() {
     echo $res
 }
 
+# A build, which also fails on an unmarked use of unsafe code: with strict
+# memory safety on (Swift 6.2) those are only warnings in the modules that
+# have not been audited for @safe/@unsafe, and would pass. (The
+# types that "have storage involving unsafe types" are warnings too, until
+# each has been audited for @safe or @unsafe.)
+checked_build() {
+    log=$(mktemp "${TMPDIR:-/var/tmp}/oto-build.XXXXXX") || return 1
+    $SWIFT build > "$log" 2>&1; st=$?
+    cat "$log"
+    if grep -E 'warning: (expression|for-in loop) uses unsafe constructs but is not marked' "$log" >/dev/null; then
+        echo "dev: unmarked unsafe use (mark it with 'unsafe'):" >&2
+        grep -E 'warning: (expression|for-in loop) uses unsafe constructs but is not marked' "$log" | sort -u | head -10 >&2
+        st=1
+    fi
+    rm -f "$log"
+    return $st
+}
+
 run_each() {
     verb=$1; shift
     for p in $(pkgs "$@"); do
         echo "==> $verb $p"
         (cd "$ROOT/Packages/$p" && case $verb in
-            build) $SWIFT build ;;
-            test)  $SWIFT build && $SWIFT test ;;
+            build) checked_build ;;
+            test)  checked_build && $SWIFT test ;;
             clean) rm -rf .build ;;
         esac) || { echo "dev: $verb failed in $p" >&2; exit 1; }
     done
@@ -52,6 +70,16 @@ check() {
                | grep -v -- '-protocol\.[ch]$'); do   # generated; licensed as their XML
         [ -f "$ROOT/$f" ] || continue   # deleted in the working tree
         head -3 "$ROOT/$f" | grep -q 'SPDX-License-Identifier:' || { echo "missing SPDX header: $f"; bad=1; }
+    done
+    # Tests make no scratch files under a literal /tmp: it is memory-backed on
+    # the development box. They use $TMPDIR (see Scratch.swift in each test
+    # target). Test data that merely names a path is not a scratch file.
+    for f in $(cd "$ROOT" && git ls-files --cached --others --exclude-standard 'Packages/*/Tests/*.swift'); do
+        [ -f "$ROOT/$f" ] || continue
+        if grep -n -E '"/tmp/(oto|ows)' "$ROOT/$f" >/dev/null; then
+            grep -n -E '"/tmp/(oto|ows)' "$ROOT/$f" | sed "s|^|scratch under /tmp, use \$TMPDIR: $f:|"
+            bad=1
+        fi
     done
     [ $bad -eq 0 ] && echo "check: ok"
     return $bad
@@ -80,8 +108,12 @@ bench() {
         [ -f "$script" ] || continue
         ran=1
         echo "==> bench $p"
-        (cd "$ROOT/Packages/$p" && $SWIFT build -c release >"$out.build" 2>&1) \
-            || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $p" >&2; exit 1; }
+        # And any a script names in a "# bench-needs:" line: programs of other
+        # packages that its sessions run.
+        for b in $p $(sed -n 's/^# bench-needs: //p' "$script"); do
+            (cd "$ROOT/Packages/$b" && $SWIFT build -c release >"$out.build" 2>&1) \
+                || { cat "$out.build"; rm -f "$out.build"; echo "dev: build failed in $b" >&2; exit 1; }
+        done
         rm -f "$out.build"
         t0=$(date +%s)
         { echo "# $p, $(date -u +%Y-%m-%dT%H:%M:%SZ), $(uname -srm), $OTO_COMMIT"

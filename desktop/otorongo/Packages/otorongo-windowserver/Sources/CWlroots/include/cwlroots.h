@@ -50,6 +50,7 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -169,6 +170,8 @@ struct tw_shell_hooks {
     /* Answer `list` with tw_shell_send_application/window, then _done. */
     void (*list)(void *ctx, struct wl_resource *shell);
     void (*activate_app)(void *ctx, uint32_t app);
+    /* `asker` is the shell client asking. */
+    void (*activate_app_keeping_desktop)(void *ctx, struct wl_client *asker, uint32_t app);
     void (*hide_app)(void *ctx, uint32_t app);
     void (*hide_others)(void *ctx, uint32_t app);
     void (*show_all)(void *ctx);
@@ -208,6 +211,9 @@ int tw_shell_each_watcher(struct tw_privileged *p, void (*each)(void *ctx, struc
 pid_t tw_client_process(struct wl_client *client);
 /* switch_applications, to the shells that took switching: how many. */
 int tw_shell_send_switch(struct tw_privileged *p, bool forward);
+/* The client the switcher is drawn by: the first that took switching, or
+ * NULL. */
+struct wl_client *tw_shell_switch_client(struct tw_privileged *p);
 /* key_equivalent, to the shells that take them: how many. */
 int tw_shell_send_key_equivalent(struct tw_privileged *p, uint32_t keysym, uint32_t modifiers);
 void tw_shell_send_switch_ended(struct tw_privileged *p, bool cancelled);
@@ -256,6 +262,21 @@ struct tw_applications *tw_applications_create(struct wl_display *display,
 void tw_applications_destroy(struct tw_applications *a);
 void tw_applications_send_active(struct tw_applications *a, struct wl_client *client, bool active);
 void tw_applications_send_hidden(struct tw_applications *a, struct wl_client *client, bool hidden);
+
+/*
+ * otorongo_workspace_v1 (PHASE4 S5.5, workspace.c): the running
+ * applications, offered to every client. `bound` sends a new object the
+ * listing as it is.
+ */
+struct tw_workspace;
+struct tw_workspace *tw_workspace_create(struct wl_display *display, void *ctx,
+                                         void (*bound)(void *ctx, struct wl_resource *resource));
+void tw_workspace_destroy(struct tw_workspace *w);
+/* Call `each` (when not NULL) for every object bound: how many there are. */
+int tw_workspace_each(struct tw_workspace *w, void (*each)(void *ctx, struct wl_resource *resource), void *ctx);
+void tw_workspace_send_application(struct wl_resource *resource, uint32_t app, int32_t pid, const char *app_id,
+                                   uint32_t state);
+void tw_workspace_send_done(struct wl_resource *resource);
 
 void tw_log_silence(void);
 void tw_log_verbose(void);

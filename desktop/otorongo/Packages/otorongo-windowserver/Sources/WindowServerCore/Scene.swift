@@ -179,61 +179,61 @@ package final class SurfaceScene: FrameSink {
 
         func buffer<T>(_ n: Int, _ v: T) -> UnsafeMutableBufferPointer<T> {
             let b = UnsafeMutableBufferPointer<T>.allocate(capacity: n)
-            b.initialize(repeating: v)
-            return b
+            unsafe b.initialize(repeating: v)
+            return unsafe b
         }
-        kind = buffer(nodeCapacity, .free)
-        band = buffer(nodeCapacity, .windows)
-        visible = buffer(nodeCapacity, false)
-        nodeSurface = buffer(nodeCapacity, nil)
-        nodeTexture = buffer(nodeCapacity, nil)
-        nodeColour = buffer(nodeCapacity, wlr_render_color())
-        nodeAlpha = buffer(nodeCapacity, 1)
-        nodeGen = buffer(nodeCapacity, 0)
-        nx = buffer(nodeCapacity, 0); ny = buffer(nodeCapacity, 0)
-        nw = buffer(nodeCapacity, 0); nh = buffer(nodeCapacity, 0)
-        order = buffer(nodeCapacity, 0)
-        freeSlots = buffer(nodeCapacity, 0)
-        for i in 0..<nodeCapacity { freeSlots[i] = Int32(nodeCapacity - 1 - i) }
+        unsafe kind = unsafe buffer(nodeCapacity, .free)
+        unsafe band = unsafe buffer(nodeCapacity, .windows)
+        unsafe visible = unsafe buffer(nodeCapacity, false)
+        unsafe nodeSurface = unsafe buffer(nodeCapacity, nil)
+        unsafe nodeTexture = unsafe buffer(nodeCapacity, nil)
+        unsafe nodeColour = unsafe buffer(nodeCapacity, wlr_render_color())
+        unsafe nodeAlpha = unsafe buffer(nodeCapacity, 1)
+        unsafe nodeGen = unsafe buffer(nodeCapacity, 0)
+        unsafe nx = unsafe buffer(nodeCapacity, 0); unsafe ny = unsafe buffer(nodeCapacity, 0)
+        unsafe nw = unsafe buffer(nodeCapacity, 0); unsafe nh = unsafe buffer(nodeCapacity, 0)
+        unsafe order = unsafe buffer(nodeCapacity, 0)
+        unsafe freeSlots = unsafe buffer(nodeCapacity, 0)
+        for i in 0..<nodeCapacity { unsafe freeSlots[i] = Int32(nodeCapacity - 1 - i) }
         freeCount = nodeCapacity
 
-        texture = buffer(capacity, nil)
-        source = buffer(capacity, nil)
-        x = buffer(capacity, 0); y = buffer(capacity, 0); w = buffer(capacity, 0); h = buffer(capacity, 0)
-        crop = buffer(capacity, wlr_fbox())
-        turn = buffer(capacity, WL_OUTPUT_TRANSFORM_NORMAL)
-        waitTimeline = buffer(capacity, nil)
-        waitPoint = buffer(capacity, 0)
-        alpha = buffer(capacity, 1)
-        fillOn = buffer(capacity, false)
-        fill = buffer(capacity, wlr_render_color())
-        gen = buffer(capacity, 0)
-        pTexture = buffer(capacity, nil); pSource = buffer(capacity, nil)
-        px = buffer(capacity, 0); py = buffer(capacity, 0); pw = buffer(capacity, 0); ph = buffer(capacity, 0)
-        pCrop = buffer(capacity, wlr_fbox()); pTurn = buffer(capacity, WL_OUTPUT_TRANSFORM_NORMAL)
-        pAlpha = buffer(capacity, 1); pFillOn = buffer(capacity, false); pFill = buffer(capacity, wlr_render_color())
-        pGen = buffer(capacity, 0)
-        damageBoxes = buffer(64, wlr_box())
-        damageRegionStore = .allocate(capacity: 1)
-        pixman_region32_init(damageRegionStore)
+        unsafe texture = unsafe buffer(capacity, nil)
+        unsafe source = unsafe buffer(capacity, nil)
+        unsafe x = unsafe buffer(capacity, 0); unsafe y = unsafe buffer(capacity, 0); unsafe w = unsafe buffer(capacity, 0); unsafe h = unsafe buffer(capacity, 0)
+        unsafe crop = unsafe buffer(capacity, wlr_fbox())
+        unsafe turn = unsafe buffer(capacity, WL_OUTPUT_TRANSFORM_NORMAL)
+        unsafe waitTimeline = unsafe buffer(capacity, nil)
+        unsafe waitPoint = unsafe buffer(capacity, 0)
+        unsafe alpha = unsafe buffer(capacity, 1)
+        unsafe fillOn = unsafe buffer(capacity, false)
+        unsafe fill = unsafe buffer(capacity, wlr_render_color())
+        unsafe gen = unsafe buffer(capacity, 0)
+        unsafe pTexture = unsafe buffer(capacity, nil); unsafe pSource = unsafe buffer(capacity, nil)
+        unsafe px = unsafe buffer(capacity, 0); unsafe py = unsafe buffer(capacity, 0); unsafe pw = unsafe buffer(capacity, 0); unsafe ph = unsafe buffer(capacity, 0)
+        unsafe pCrop = unsafe buffer(capacity, wlr_fbox()); unsafe pTurn = unsafe buffer(capacity, WL_OUTPUT_TRANSFORM_NORMAL)
+        unsafe pAlpha = unsafe buffer(capacity, 1); unsafe pFillOn = unsafe buffer(capacity, false); unsafe pFill = unsafe buffer(capacity, wlr_render_color())
+        unsafe pGen = unsafe buffer(capacity, 0)
+        unsafe damageBoxes = unsafe buffer(64, wlr_box())
+        unsafe damageRegionStore = .allocate(capacity: 1)
+        unsafe pixman_region32_init(damageRegionStore)
     }
 
     deinit {
-        kind.deallocate(); band.deallocate(); visible.deallocate()
-        nodeSurface.deallocate(); nodeTexture.deallocate(); nodeColour.deallocate(); nodeAlpha.deallocate()
-        nx.deallocate(); ny.deallocate(); nw.deallocate(); nh.deallocate()
-        order.deallocate(); freeSlots.deallocate()
-        texture.deallocate(); source.deallocate()
-        x.deallocate(); y.deallocate(); w.deallocate(); h.deallocate()
-        crop.deallocate(); turn.deallocate(); waitTimeline.deallocate(); waitPoint.deallocate()
-        alpha.deallocate(); fillOn.deallocate(); fill.deallocate(); gen.deallocate(); nodeGen.deallocate()
-        pTexture.deallocate(); pSource.deallocate()
-        px.deallocate(); py.deallocate(); pw.deallocate(); ph.deallocate()
-        pCrop.deallocate(); pTurn.deallocate(); pAlpha.deallocate(); pFillOn.deallocate(); pFill.deallocate()
-        pGen.deallocate()
-        damageBoxes.deallocate()
-        pixman_region32_fini(damageRegionStore)
-        damageRegionStore.deallocate()
+        unsafe kind.deallocate(); unsafe band.deallocate(); unsafe visible.deallocate()
+        unsafe nodeSurface.deallocate(); unsafe nodeTexture.deallocate(); unsafe nodeColour.deallocate(); unsafe nodeAlpha.deallocate()
+        unsafe nx.deallocate(); unsafe ny.deallocate(); unsafe nw.deallocate(); unsafe nh.deallocate()
+        unsafe order.deallocate(); unsafe freeSlots.deallocate()
+        unsafe texture.deallocate(); unsafe source.deallocate()
+        unsafe x.deallocate(); unsafe y.deallocate(); unsafe w.deallocate(); unsafe h.deallocate()
+        unsafe crop.deallocate(); unsafe turn.deallocate(); unsafe waitTimeline.deallocate(); unsafe waitPoint.deallocate()
+        unsafe alpha.deallocate(); unsafe fillOn.deallocate(); unsafe fill.deallocate(); unsafe gen.deallocate(); unsafe nodeGen.deallocate()
+        unsafe pTexture.deallocate(); unsafe pSource.deallocate()
+        unsafe px.deallocate(); unsafe py.deallocate(); unsafe pw.deallocate(); unsafe ph.deallocate()
+        unsafe pCrop.deallocate(); unsafe pTurn.deallocate(); unsafe pAlpha.deallocate(); unsafe pFillOn.deallocate(); unsafe pFill.deallocate()
+        unsafe pGen.deallocate()
+        unsafe damageBoxes.deallocate()
+        unsafe pixman_region32_fini(damageRegionStore)
+        unsafe damageRegionStore.deallocate()
     }
 
     /// The output moved, or changed mode or scale.
@@ -265,14 +265,14 @@ package final class SurfaceScene: FrameSink {
                      width pw: Int32 = 0, height ph: Int32 = 0, alpha a: Float = 1) -> SceneNode? {
         guard freeCount > 0 else { return nil }
         freeCount -= 1
-        let s = Int(freeSlots[freeCount])
+        let s = unsafe Int(freeSlots[freeCount])
         switch content {
-        case .surface(let sf): kind[s] = .surface; nodeSurface[s] = sf; nodeTexture[s] = nil
-        case .texture(let t): kind[s] = .texture; nodeTexture[s] = t; nodeSurface[s] = nil
-        case .fill(let c): kind[s] = .fill; nodeColour[s] = c; nodeSurface[s] = nil; nodeTexture[s] = nil
+        case .surface(let sf): unsafe kind[s] = .surface; unsafe nodeSurface[s] = unsafe sf; unsafe nodeTexture[s] = nil
+        case .texture(let t): unsafe kind[s] = .texture; unsafe nodeTexture[s] = unsafe t; unsafe nodeSurface[s] = nil
+        case .fill(let c): unsafe kind[s] = .fill; unsafe nodeColour[s] = c; unsafe nodeSurface[s] = nil; unsafe nodeTexture[s] = nil
         }
-        band[s] = b; visible[s] = true; nodeAlpha[s] = a; nodeGen[s] &+= 1
-        nx[s] = px; ny[s] = py; nw[s] = pw; nh[s] = ph
+        unsafe band[s] = b; unsafe visible[s] = true; unsafe nodeAlpha[s] = a; unsafe nodeGen[s] &+= 1
+        unsafe nx[s] = px; unsafe ny[s] = py; unsafe nw[s] = pw; unsafe nh[s] = ph
         insert(Int32(s), at: topOf(b))
         return SceneNode(slot: Int32(s))
     }
@@ -282,23 +282,23 @@ package final class SurfaceScene: FrameSink {
         let s = Int(n.slot)
         guard isLive(n), let i = position(of: n.slot) else { return }
         removeOrder(at: i)
-        kind[s] = .free; nodeSurface[s] = nil; nodeTexture[s] = nil
-        freeSlots[freeCount] = n.slot
+        unsafe kind[s] = .free; unsafe nodeSurface[s] = nil; unsafe nodeTexture[s] = nil
+        unsafe freeSlots[freeCount] = n.slot
         freeCount += 1
     }
 
     package func isLive(_ n: SceneNode) -> Bool {
-        n.slot >= 0 && Int(n.slot) < nodeCapacity && kind[Int(n.slot)] != .free
+        unsafe n.slot >= 0 && Int(n.slot) < nodeCapacity && kind[Int(n.slot)] != .free
     }
 
     package func move(_ n: SceneNode, x px: Int32, y py: Int32) {
         guard isLive(n) else { return }
-        nx[Int(n.slot)] = px; ny[Int(n.slot)] = py
+        unsafe nx[Int(n.slot)] = px; unsafe ny[Int(n.slot)] = py
     }
 
     package func resize(_ n: SceneNode, width pw: Int32, height ph: Int32) {
         guard isLive(n) else { return }
-        nw[Int(n.slot)] = pw; nh[Int(n.slot)] = ph
+        unsafe nw[Int(n.slot)] = pw; unsafe nh[Int(n.slot)] = ph
     }
 
     /// Change what a texture or fill node shows (a redrawn frame, a new
@@ -306,41 +306,41 @@ package final class SurfaceScene: FrameSink {
     package func set(_ n: SceneNode, _ content: SceneContent) {
         guard isLive(n) else { return }
         let s = Int(n.slot)
-        nodeGen[s] &+= 1
+        unsafe nodeGen[s] &+= 1
         switch content {
-        case .surface(let sf): kind[s] = .surface; nodeSurface[s] = sf; nodeTexture[s] = nil
-        case .texture(let t): kind[s] = .texture; nodeTexture[s] = t; nodeSurface[s] = nil
-        case .fill(let c): kind[s] = .fill; nodeColour[s] = c; nodeSurface[s] = nil; nodeTexture[s] = nil
+        case .surface(let sf): unsafe kind[s] = .surface; unsafe nodeSurface[s] = unsafe sf; unsafe nodeTexture[s] = nil
+        case .texture(let t): unsafe kind[s] = .texture; unsafe nodeTexture[s] = unsafe t; unsafe nodeSurface[s] = nil
+        case .fill(let c): unsafe kind[s] = .fill; unsafe nodeColour[s] = c; unsafe nodeSurface[s] = nil; unsafe nodeTexture[s] = nil
         }
     }
 
     package func setVisible(_ n: SceneNode, _ on: Bool) {
         guard isLive(n) else { return }
-        visible[Int(n.slot)] = on
+        unsafe visible[Int(n.slot)] = on
     }
 
     package func setAlpha(_ n: SceneNode, _ a: Float) {
         guard isLive(n) else { return }
-        nodeAlpha[Int(n.slot)] = a
+        unsafe nodeAlpha[Int(n.slot)] = a
     }
 
     /// To the top of its band.
     package func raise(_ n: SceneNode) {
         guard isLive(n), let i = position(of: n.slot) else { return }
         removeOrder(at: i)
-        insert(n.slot, at: topOf(band[Int(n.slot)]))
+        unsafe insert(n.slot, at: topOf(band[Int(n.slot)]))
     }
 
     /// To the bottom of its band.
     package func lower(_ n: SceneNode) {
         guard isLive(n), let i = position(of: n.slot) else { return }
         removeOrder(at: i)
-        insert(n.slot, at: bottomOf(band[Int(n.slot)]))
+        unsafe insert(n.slot, at: bottomOf(band[Int(n.slot)]))
     }
 
     /// Directly above `other`, which must be in the same band.
     package func place(_ n: SceneNode, above other: SceneNode) {
-        guard isLive(n), isLive(other), n != other, band[Int(n.slot)] == band[Int(other.slot)],
+        guard isLive(n), isLive(other), n != other, unsafe band[Int(n.slot)] == band[Int(other.slot)],
               let i = position(of: n.slot) else { return }
         removeOrder(at: i)
         guard let j = position(of: other.slot) else { return }
@@ -348,36 +348,36 @@ package final class SurfaceScene: FrameSink {
     }
 
     /// The nodes in paint order (for tests and diagnostics; allocates).
-    package var paintOrder: [SceneNode] { (0..<orderCount).map { SceneNode(slot: order[$0]) } }
+    package var paintOrder: [SceneNode] { (0..<orderCount).map { unsafe SceneNode(slot: order[$0]) } }
 
     private func position(of slot: Int32) -> Int? {
-        for i in 0..<orderCount where order[i] == slot { return i }
+        for i in 0..<orderCount where unsafe order[i] == slot { return i }
         return nil
     }
 
     /// The index just past the last node of `b` or any band below it.
     private func topOf(_ b: SceneBand) -> Int {
         var i = 0
-        while i < orderCount && band[Int(order[i])].rawValue <= b.rawValue { i += 1 }
+        while unsafe i < orderCount && band[Int(order[i])].rawValue <= b.rawValue { i += 1 }
         return i
     }
 
     /// The index of the first node of `b` or any band above it.
     private func bottomOf(_ b: SceneBand) -> Int {
         var i = 0
-        while i < orderCount && band[Int(order[i])].rawValue < b.rawValue { i += 1 }
+        while unsafe i < orderCount && band[Int(order[i])].rawValue < b.rawValue { i += 1 }
         return i
     }
 
     private func insert(_ slot: Int32, at i: Int) {
         var k = orderCount
-        while k > i { order[k] = order[k - 1]; k -= 1 }
-        order[i] = slot
+        while k > i { unsafe order[k] = unsafe order[k - 1]; k -= 1 }
+        unsafe order[i] = slot
         orderCount += 1
     }
 
     private func removeOrder(at i: Int) {
-        for k in i..<(orderCount - 1) { order[k] = order[k + 1] }
+        for k in i..<(orderCount - 1) { unsafe order[k] = unsafe order[k + 1] }
         orderCount -= 1
     }
 
@@ -392,24 +392,24 @@ package final class SurfaceScene: FrameSink {
         pendingInput = 0
         replyAt = 0
         for i in 0..<orderCount {
-            let s = Int(order[i])
-            guard visible[s], (band[s] == .lock) == locked else { continue }
-            switch kind[s] {
+            let s = unsafe Int(order[i])
+            guard unsafe visible[s], unsafe (band[s] == .lock) == locked else { continue }
+            switch unsafe kind[s] {
             case .surface:
-                if let sf = nodeSurface[s] { addTree(sf, at: nx[s], ny[s], alpha: nodeAlpha[s]) }
+                if let sf = unsafe nodeSurface[s] { unsafe addTree(sf, at: nx[s], ny[s], alpha: nodeAlpha[s]) }
             case .texture:
-                guard count < capacity, let t = nodeTexture[s] else { continue }
-                texture[count] = t; source[count] = nil; crop[count] = wlr_fbox()
-                turn[count] = WL_OUTPUT_TRANSFORM_NORMAL; waitTimeline[count] = nil
-                alpha[count] = nodeAlpha[s]; fillOn[count] = false; gen[count] = nodeGen[s]
-                x[count] = nx[s]; y[count] = ny[s]; w[count] = nw[s]; h[count] = nh[s]
+                guard count < capacity, let t = unsafe nodeTexture[s] else { continue }
+                unsafe texture[count] = unsafe t; unsafe source[count] = nil; unsafe crop[count] = wlr_fbox()
+                unsafe turn[count] = WL_OUTPUT_TRANSFORM_NORMAL; unsafe waitTimeline[count] = nil
+                unsafe alpha[count] = unsafe nodeAlpha[s]; unsafe fillOn[count] = false; unsafe gen[count] = unsafe nodeGen[s]
+                unsafe x[count] = unsafe nx[s]; unsafe y[count] = unsafe ny[s]; unsafe w[count] = unsafe nw[s]; unsafe h[count] = unsafe nh[s]
                 count += 1
             case .fill:
                 guard count < capacity else { continue }
-                texture[count] = nil; source[count] = nil; waitTimeline[count] = nil
-                fillOn[count] = true; fill[count] = nodeColour[s]; alpha[count] = nodeAlpha[s]
-                gen[count] = nodeGen[s]
-                x[count] = nx[s]; y[count] = ny[s]; w[count] = nw[s]; h[count] = nh[s]
+                unsafe texture[count] = nil; unsafe source[count] = nil; unsafe waitTimeline[count] = nil
+                unsafe fillOn[count] = true; unsafe fill[count] = unsafe nodeColour[s]; unsafe alpha[count] = unsafe nodeAlpha[s]
+                unsafe gen[count] = unsafe nodeGen[s]
+                unsafe x[count] = unsafe nx[s]; unsafe y[count] = unsafe ny[s]; unsafe w[count] = unsafe nw[s]; unsafe h[count] = unsafe nh[s]
                 count += 1
             case .free:
                 continue
@@ -430,8 +430,8 @@ package final class SurfaceScene: FrameSink {
         var painted: Int32 = 0
         var area: Int64 = 0
         for i in 0..<count {
-            let lx = x[i] &- originX, ly = y[i] &- originY
-            let r = lx &+ w[i], b = ly &+ h[i]
+            let lx = unsafe x[i] &- originX, ly = unsafe y[i] &- originY
+            let r = unsafe lx &+ w[i], b = unsafe ly &+ h[i]
             if r <= 0 || b <= 0 || lx >= outputWidth || ly >= outputHeight { continue }
             let cw = min(r, outputWidth) &- max(lx, 0)
             let ch = min(b, outputHeight) &- max(ly, 0)
@@ -441,7 +441,8 @@ package final class SurfaceScene: FrameSink {
             }
         }
         return FrameStats(surfaces: painted, damageArea: unchanged ? 0 : area,
-                          inputAt: inputAt, unchanged: unchanged, replyAt: replyAt)
+                          inputAt: inputAt, unchanged: unchanged, replyAt: replyAt,
+                          replyKind: replyWatch?.kind ?? .menu)
     }
 
     /// Compare this frame's entries with the last drawn frame's, entry by
@@ -462,10 +463,10 @@ package final class SurfaceScene: FrameSink {
             }
         }
         for i in 0..<count {
-            pTexture[i] = texture[i]; pSource[i] = source[i]
-            px[i] = x[i]; py[i] = y[i]; pw[i] = w[i]; ph[i] = h[i]
-            pCrop[i] = crop[i]; pTurn[i] = turn[i]; pAlpha[i] = alpha[i]
-            pFillOn[i] = fillOn[i]; pFill[i] = fill[i]; pGen[i] = gen[i]
+            unsafe pTexture[i] = unsafe texture[i]; unsafe pSource[i] = unsafe source[i]
+            unsafe px[i] = unsafe x[i]; unsafe py[i] = unsafe y[i]; unsafe pw[i] = unsafe w[i]; unsafe ph[i] = unsafe h[i]
+            unsafe pCrop[i] = unsafe crop[i]; unsafe pTurn[i] = unsafe turn[i]; unsafe pAlpha[i] = unsafe alpha[i]
+            unsafe pFillOn[i] = unsafe fillOn[i]; unsafe pFill[i] = unsafe fill[i]; unsafe pGen[i] = unsafe gen[i]
         }
         pCount = count
         pExtra = extraSignature
@@ -473,25 +474,25 @@ package final class SurfaceScene: FrameSink {
 
     @inline(__always)
     private func same(_ i: Int) -> Bool {
-        guard texture[i] == pTexture[i], source[i] == pSource[i], gen[i] == pGen[i],
-              x[i] == px[i], y[i] == py[i], w[i] == pw[i], h[i] == ph[i],
-              crop[i].x == pCrop[i].x, crop[i].y == pCrop[i].y,
-              crop[i].width == pCrop[i].width, crop[i].height == pCrop[i].height,
-              turn[i] == pTurn[i], alpha[i] == pAlpha[i], fillOn[i] == pFillOn[i] else { return false }
-        if fillOn[i] {
-            return fill[i].r == pFill[i].r && fill[i].g == pFill[i].g && fill[i].b == pFill[i].b && fill[i].a == pFill[i].a
+        guard unsafe texture[i] == pTexture[i], unsafe source[i] == pSource[i], unsafe gen[i] == pGen[i],
+              unsafe x[i] == px[i], unsafe y[i] == py[i], unsafe w[i] == pw[i], unsafe h[i] == ph[i],
+              unsafe crop[i].x == pCrop[i].x, unsafe crop[i].y == pCrop[i].y,
+              unsafe crop[i].width == pCrop[i].width, unsafe crop[i].height == pCrop[i].height,
+              unsafe turn[i] == pTurn[i], unsafe alpha[i] == pAlpha[i], unsafe fillOn[i] == pFillOn[i] else { return false }
+        if unsafe fillOn[i] {
+            return unsafe fill[i].r == pFill[i].r && fill[i].g == pFill[i].g && fill[i].b == pFill[i].b && fill[i].a == pFill[i].a
         }
         return true
     }
 
-    @inline(__always) private func damageNew(_ i: Int) { addDamage(box(x[i], y[i], w[i], h[i])) }
-    @inline(__always) private func damageOld(_ i: Int) { addDamage(box(px[i], py[i], pw[i], ph[i])) }
+    @inline(__always) private func damageNew(_ i: Int) { unsafe addDamage(box(x[i], y[i], w[i], h[i])) }
+    @inline(__always) private func damageOld(_ i: Int) { unsafe addDamage(box(px[i], py[i], pw[i], ph[i])) }
 
     @inline(__always)
     private func addDamage(_ b: wlr_box) {
         guard b.width > 0, b.height > 0, !damageWhole else { return }
-        guard damageCount < damageBoxes.count else { damageWhole = true; return }
-        damageBoxes[damageCount] = b
+        guard unsafe damageCount < damageBoxes.count else { damageWhole = true; return }
+        unsafe damageBoxes[damageCount] = b
         damageCount += 1
     }
 
@@ -499,12 +500,12 @@ package final class SurfaceScene: FrameSink {
     /// region as it needs; that is the renderer's allocation, not the
     /// latch's).
     package var damage: UnsafePointer<pixman_region32_t> {
-        pixman_region32_clear(damageRegionStore)
+        unsafe pixman_region32_clear(damageRegionStore)
         for i in 0..<damageCount {
-            let b = damageBoxes[i]
-            pixman_region32_union_rect(damageRegionStore, damageRegionStore, b.x, b.y, UInt32(b.width), UInt32(b.height))
+            let b = unsafe damageBoxes[i]
+            unsafe pixman_region32_union_rect(damageRegionStore, damageRegionStore, b.x, b.y, UInt32(b.width), UInt32(b.height))
         }
-        return UnsafePointer(damageRegionStore)
+        return unsafe UnsafePointer(damageRegionStore)
     }
 
     /// Everything this frame would draw, as one number: each entry's texture,
@@ -519,16 +520,16 @@ package final class SurfaceScene: FrameSink {
         hash.add(UInt64(UInt32(bitPattern: outputWidth))); hash.add(UInt64(UInt32(bitPattern: outputHeight)))
         hash.add(scale.bitPattern); hash.add(extraSignature)
         for i in 0..<count {
-            hash.add(UInt64(UInt(bitPattern: texture[i])))
-            if let s = source[i] { hash.add(UInt64(UInt(bitPattern: s))); hash.add(UInt64(s.pointee.current.seq)) }
-            hash.add(UInt64(UInt32(bitPattern: x[i])) << 32 | UInt64(UInt32(bitPattern: y[i])))
-            hash.add(UInt64(UInt32(bitPattern: w[i])) << 32 | UInt64(UInt32(bitPattern: h[i])))
-            hash.add(crop[i].x.bitPattern); hash.add(crop[i].y.bitPattern)
-            hash.add(crop[i].width.bitPattern); hash.add(crop[i].height.bitPattern)
-            hash.add(UInt64(turn[i].rawValue)); hash.add(UInt64(alpha[i].bitPattern))
-            if fillOn[i] {
-                hash.add(UInt64(fill[i].r.bitPattern) << 32 | UInt64(fill[i].g.bitPattern))
-                hash.add(UInt64(fill[i].b.bitPattern) << 32 | UInt64(fill[i].a.bitPattern))
+            unsafe hash.add(UInt64(UInt(bitPattern: texture[i])))
+            if let s = unsafe source[i] { hash.add(UInt64(UInt(bitPattern: s))); unsafe hash.add(UInt64(s.pointee.current.seq)) }
+            unsafe hash.add(UInt64(UInt32(bitPattern: x[i])) << 32 | UInt64(UInt32(bitPattern: y[i])))
+            unsafe hash.add(UInt64(UInt32(bitPattern: w[i])) << 32 | UInt64(UInt32(bitPattern: h[i])))
+            unsafe hash.add(crop[i].x.bitPattern); unsafe hash.add(crop[i].y.bitPattern)
+            unsafe hash.add(crop[i].width.bitPattern); unsafe hash.add(crop[i].height.bitPattern)
+            unsafe hash.add(UInt64(turn[i].rawValue)); unsafe hash.add(UInt64(alpha[i].bitPattern))
+            if unsafe fillOn[i] {
+                unsafe hash.add(UInt64(fill[i].r.bitPattern) << 32 | UInt64(fill[i].g.bitPattern))
+                unsafe hash.add(UInt64(fill[i].b.bitPattern) << 32 | UInt64(fill[i].a.bitPattern))
             }
         }
         return hash.value
@@ -544,30 +545,30 @@ package final class SurfaceScene: FrameSink {
     @inline(__always)
     private func addTree(_ root: UnsafeMutablePointer<wlr_surface>, at ox: Int32, _ oy: Int32, alpha a: Float) {
         walkX = ox; walkY = oy; walkAlpha = a
-        wlr_surface_for_each_surface(root, { surface, sx, sy, data in
-            guard let surface, let data else { return }
-            Unmanaged<SurfaceScene>.fromOpaque(data).takeUnretainedValue().addLeaf(surface, sx, sy)
-        }, Unmanaged.passUnretained(self).toOpaque())
+        unsafe wlr_surface_for_each_surface(root, { surface, sx, sy, data in
+            guard let surface = unsafe surface, let data = unsafe data else { return }
+            unsafe Unmanaged<SurfaceScene>.fromOpaque(data).takeUnretainedValue().addLeaf(surface, sx, sy)
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     private func addLeaf(_ s: UnsafeMutablePointer<wlr_surface>, _ sx: Int32, _ sy: Int32) {
-        guard count < capacity, let tex = SurfaceRecord.texture(of: s, renderer: renderer) else { return }
-        texture[count] = tex
-        source[count] = s
-        gen[count] = s.pointee.current.seq
-        alpha[count] = walkAlpha; fillOn[count] = false
+        guard count < capacity, let tex = unsafe SurfaceRecord.texture(of: s, renderer: renderer) else { return }
+        unsafe texture[count] = unsafe tex
+        unsafe source[count] = unsafe s
+        unsafe gen[count] = unsafe s.pointee.current.seq
+        unsafe alpha[count] = walkAlpha; unsafe fillOn[count] = false
         // The size on screen is the surface's: wlroots has already applied the
         // buffer scale, the transform and a viewport's destination.
-        x[count] = walkX &+ sx; y[count] = walkY &+ sy
-        w[count] = s.pointee.current.width; h[count] = s.pointee.current.height
+        unsafe x[count] = walkX &+ sx; unsafe y[count] = walkY &+ sy
+        unsafe w[count] = unsafe s.pointee.current.width; unsafe h[count] = unsafe s.pointee.current.height
         // What part of the buffer: a viewport may crop it (ADE HANDOFF §2.85).
-        wlr_surface_get_buffer_source_box(s, crop.baseAddress! + count)
-        turn[count] = wlr_output_transform_invert(s.pointee.current.transform)
-        if let acquire { (waitTimeline[count], waitPoint[count]) = acquire(s) } else { waitTimeline[count] = nil }
+        unsafe wlr_surface_get_buffer_source_box(s, crop.baseAddress! + count)
+        unsafe turn[count] = unsafe wlr_output_transform_invert(s.pointee.current.transform)
+        if let acquire = unsafe acquire { unsafe (waitTimeline[count], waitPoint[count]) = unsafe acquire(s) } else { unsafe waitTimeline[count] = nil }
         // A reply is shown only if this display draws some of it.
-        if let replyWatch, replyWatch.isArmed, x[count] &- originX < outputWidth, y[count] &- originY < outputHeight,
-           x[count] &- originX &+ w[count] > 0, y[count] &- originY &+ h[count] > 0 {
-            let at = replyWatch.take(s)
+        if let replyWatch, replyWatch.isArmed, unsafe x[count] &- originX < outputWidth, unsafe y[count] &- originY < outputHeight,
+           unsafe x[count] &- originX &+ w[count] > 0, unsafe y[count] &- originY &+ h[count] > 0 {
+            let at = unsafe replyWatch.take(s)
             if at != 0 { replyAt = at }
         }
         count += 1
@@ -580,7 +581,7 @@ package final class SurfaceScene: FrameSink {
     /// output's present event, but only the compositor knows what was drawn.
     package func markPresented(on output: UnsafeMutablePointer<wlr_output>) {
         for i in 0..<count {
-            if let s = source[i] { wlr_presentation_surface_textured_on_output(s, output) }
+            if let s = unsafe source[i] { unsafe wlr_presentation_surface_textured_on_output(s, output) }
         }
     }
 
@@ -612,40 +613,40 @@ package final class SurfaceScene: FrameSink {
     /// one latch can be both presented and captured.
     package func render(into pass: OpaquePointer, background: wlr_render_color,
                         clip: UnsafePointer<pixman_region32_t>? = nil) {
-        var bg = wlr_render_rect_options()
-        bg.clip = clip
-        bg.box = wlr_box(x: 0, y: 0, width: Int32((Double(outputWidth) * scale).rounded()),
+        var bg = unsafe wlr_render_rect_options()
+        unsafe bg.clip = unsafe clip
+        unsafe bg.box = wlr_box(x: 0, y: 0, width: Int32((Double(outputWidth) * scale).rounded()),
                          height: Int32((Double(outputHeight) * scale).rounded()))
-        bg.color = locked ? Self.lockedColour : background
-        bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE
-        wlr_render_pass_add_rect(pass, &bg)
+        unsafe bg.color = locked ? Self.lockedColour : background
+        unsafe bg.blend_mode = WLR_RENDER_BLEND_MODE_NONE
+        unsafe wlr_render_pass_add_rect(pass, &bg)
 
         for i in 0..<count {
-            if fillOn[i] {
-                var f = wlr_render_rect_options()
-                f.clip = clip
-                f.box = box(x[i], y[i], w[i], h[i])
-                let a = fill[i].a * alpha[i]
-                f.color = wlr_render_color(r: fill[i].r * a, g: fill[i].g * a, b: fill[i].b * a, a: a)
-                f.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED
-                wlr_render_pass_add_rect(pass, &f)
+            if unsafe fillOn[i] {
+                var f = unsafe wlr_render_rect_options()
+                unsafe f.clip = unsafe clip
+                unsafe f.box = unsafe box(x[i], y[i], w[i], h[i])
+                let a = unsafe fill[i].a * alpha[i]
+                unsafe f.color = unsafe wlr_render_color(r: fill[i].r * a, g: fill[i].g * a, b: fill[i].b * a, a: a)
+                unsafe f.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED
+                unsafe wlr_render_pass_add_rect(pass, &f)
                 continue
             }
-            guard let tex = texture[i] else { continue }
-            var opts = wlr_render_texture_options()
-            opts.clip = clip
-            opts.texture = tex
-            opts.dst_box = box(x[i], y[i], w[i], h[i])
-            opts.src_box = crop[i]
-            opts.transform = turn[i]
-            if let t = waitTimeline[i] {
-                opts.wait_timeline = t
-                opts.wait_point = waitPoint[i]
+            guard let tex = unsafe texture[i] else { continue }
+            var opts = unsafe wlr_render_texture_options()
+            unsafe opts.clip = unsafe clip
+            unsafe opts.texture = unsafe tex
+            unsafe opts.dst_box = unsafe box(x[i], y[i], w[i], h[i])
+            unsafe opts.src_box = unsafe crop[i]
+            unsafe opts.transform = unsafe turn[i]
+            if let t = unsafe waitTimeline[i] {
+                unsafe opts.wait_timeline = unsafe t
+                unsafe opts.wait_point = unsafe waitPoint[i]
                 acquireWaits &+= 1
             }
-            opts.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED
-            if alpha[i] < 1 { opts.alpha = UnsafePointer(alpha.baseAddress! + i) }
-            wlr_render_pass_add_texture(pass, &opts)
+            unsafe opts.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED
+            if unsafe alpha[i] < 1 { unsafe opts.alpha = unsafe UnsafePointer(alpha.baseAddress! + i) }
+            unsafe wlr_render_pass_add_texture(pass, &opts)
         }
     }
 }

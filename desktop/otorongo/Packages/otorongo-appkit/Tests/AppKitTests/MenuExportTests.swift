@@ -28,6 +28,24 @@ final class WindowList: NSObject, NSMenuItemValidation {
     }
 }
 
+/// A toolbar whose one item can be used until a menu command runs.
+@Responder
+@MainActor
+private class Gate: NSObject, NSToolbarDelegate, NSToolbarItemValidation {
+    var open = true
+    let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("go"))
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [item.itemIdentifier] }
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        item.target = self
+        item.action = "go:"
+        return item
+    }
+    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { open }
+    @IBAction func go(_ sender: Any?) {}
+    @IBAction func shut(_ sender: Any?) { open = false }
+}
+
 /// A Window menu listing `titles`, every item with the same action.
 @MainActor
 private func windowMenu(_ list: WindowList, _ titles: [String]) -> NSMenu {
@@ -43,7 +61,7 @@ private func windowMenu(_ list: WindowList, _ titles: [String]) -> NSMenu {
 /// A fresh app showing `menu`, published in a runtime directory of its own.
 @MainActor
 private func exporting(_ menu: NSMenu, _ body: (MenuExport, NSMenu) throws -> Void) throws {
-    var template = Array("/tmp/oto-mx-XXXXXX".utf8CString)
+    var template = Array("\(scratchBase)/oto-mx-XXXXXX".utf8CString)
     let dir = try #require(template.withUnsafeMutableBufferPointer { mkdtemp($0.baseAddress!) }.map { String(cString: $0) })
     setenv("OTO_RUNTIME_DIR", dir, 1)
     defer { unsetenv("OTO_RUNTIME_DIR"); try? FileManager.default.removeItem(atPath: dir) }
@@ -63,10 +81,36 @@ private func verb(_ title: String, _ export: MenuExport) -> String? {
 @MainActor
 private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
     guard let command = export.currentModel().command(verb) else { return .refused("no verb \(verb)") }
-    return export.menuPerform(command, arguments: [:])
+    let result = export.menuPerform(command, arguments: [:])
+    // The action is done on a turn of the loop: a marker queued after it
+    // says when, not a guess at how long.
+    var done = false
+    _onNextLoopTurn { done = true }
+    let deadline = Date(timeIntervalSinceNow: 0.5)
+    while !done, Date() < deadline { _ = RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002)) }
+    return result
 }
 
 @MainActor @Suite(.serialized) struct MenuExportVerbTests {
+    /// The bar is another program: no event of ours follows its command.
+    @Test func aCommandFromTheBarValidatesTheToolbars() throws {
+        let gate = Gate()
+        let main = windowMenu(WindowList(), [])
+        let shut = main.items[0].submenu!.addItem(withTitle: "Shut", action: "shut:", keyEquivalent: "")
+        shut.target = gate
+        try exporting(main) { export, _ in
+            let w = window()
+            let bar = NSToolbar(identifier: "gated")
+            bar.delegate = gate
+            w.toolbar = bar
+            w.makeKeyAndOrderFront(nil)
+            defer { w.close() }
+            #expect(gate.item.isEnabled)
+            _ = perform(try #require(verb("Shut", export)), export)
+            #expect(!gate.item.isEnabled)
+        }
+    }
+
     @Test func aVerbStaysOnItsItemWhenTheMenuChanges() throws {
         let list = WindowList()
         try exporting(windowMenu(list, ["Alpha", "Beta", "Gamma"])) { export, menu in
@@ -268,7 +312,52 @@ private func perform(_ verb: String, _ export: MenuExport) -> CommandResult {
             #expect(readable(subscription.fd, ms: 0), "no `changed` arrived")
             #expect(try IPC.receive(on: subscription.fd).string("method") == "changed")
             #expect(try answer(MenuClient.beginActivate(name, verb: d.model.commands[1].verb, timeout: 0.5)) == .ok(nil))
+            // Answered at once; the action runs on a turn of the loop.
+            turn { list.chosen == ["Beta"] }
             #expect(list.chosen == ["Beta"])
         }
     }
+}
+
+@MainActor @Suite(.serialized) struct MenuExportModalTests {
+    /// An action that runs a dialog is not run inside the service's block of
+    /// the main queue: the request is answered, then it runs.
+    @Test func anAlertFromTheBarRunsOnALoopTurnAndTheBarWaitsWhileItRuns() throws {
+        let alert = NSAlert()
+        alert.messageText = "Sure?"
+        let list = WindowList()
+        let menu = windowMenu(list, ["Ask"])
+        let item = menu.items[0].submenu!.items[0]
+        var response: NSApplication.ModalResponse?
+        let asker = Asker {
+            _onNextLoopTurn {
+                #expect(NSApp.modalWindow === alert.window)
+                // While it runs, the bar's commands are off and refused.
+                let model = NSApp._menuExport!.currentModel()
+                if let command = model.commands.first {
+                    #expect(NSApp._menuExport!.menuValidate(command) != .enabled)
+                    if case .ok = NSApp._menuExport!.menuPerform(command, arguments: [:]) { Issue.record("ran behind a dialog") }
+                }
+                alert.buttons[0].performClick(nil)
+            }
+            response = alert.runModal()
+        }
+        item.target = asker
+        item.action = Selector("ask:")
+        try exporting(menu) { export, _ in
+            let command = try #require(export.currentModel().commands.first { $0.title == "Ask" })
+            let result = export.menuPerform(command, arguments: [:])
+            guard case .ok = result else { Issue.record("\(result)"); return }
+            #expect(response == nil, "answered before the dialog ran")
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.005))
+            #expect(response == .alertFirstButtonReturn)
+        }
+    }
+}
+
+@Responder
+private final class Asker: NSObject {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+    @IBAction func ask(_ sender: Any?) { body() }
 }

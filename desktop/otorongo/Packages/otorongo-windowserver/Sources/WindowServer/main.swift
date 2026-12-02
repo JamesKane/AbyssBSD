@@ -27,7 +27,7 @@ import Glibc
 
 func say(_ fd: Int32, _ s: String) {
     var line = Array((s + "\n").utf8)
-    _ = line.withUnsafeMutableBufferPointer { write(fd, $0.baseAddress, $0.count) }
+    _ = unsafe line.withUnsafeMutableBufferPointer { unsafe write(fd, $0.baseAddress, $0.count) }
 }
 
 func usage() -> Never {
@@ -120,9 +120,9 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
 // inherits the mask and none takes the default action instead.
 if mode == "run" || (mode == "headless" && paths["socket"] != nil) {
     var set = sigset_t()
-    sigemptyset(&set)
-    for sig in [SIGTERM, SIGINT, SIGHUP] { sigaddset(&set, sig) }
-    pthread_sigmask(SIG_BLOCK, &set, nil)
+    unsafe sigemptyset(&set)
+    for sig in [SIGTERM, SIGINT, SIGHUP] { unsafe sigaddset(&set, sig) }
+    unsafe pthread_sigmask(SIG_BLOCK, &set, nil)
 }
 if mode == "run" { session(.auto) }
 if mode == "headless", paths["socket"] != nil {
@@ -176,7 +176,7 @@ if mode == "headless", paths["socket"] != nil {
             say(2, "FAIL no window to watch")
             exit(1)
         }
-        server.compositor.stage.expectReply(from: t.surface, inputAt: Mono.now())
+        unsafe server.compositor.stage.expectReply(from: t.surface, inputAt: Mono.now())
     }
     ap_alloc_arm()
     for _ in 0..<frames { server.frame() }
@@ -188,8 +188,8 @@ if mode == "headless", paths["socket"] != nil {
     var theirs: [(String, UInt)] = []
     for i in 0..<ap_alloc_libraries() {
         let count = UInt(ap_alloc_library_count(i))
-        guard let cname = ap_alloc_library_name(i) else { own += count; continue }
-        let name = String(cString: cname)
+        guard let cname = unsafe ap_alloc_library_name(i) else { own += count; continue }
+        let name = unsafe String(cString: cname)
         let base = name.split(separator: "/").last.map(String.init) ?? name
         if base == me || base.hasPrefix("libswift") || base.hasPrefix("libFoundation") || base.hasPrefix("libdispatch") {
             own += count

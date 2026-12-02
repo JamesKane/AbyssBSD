@@ -20,6 +20,11 @@
 @_spi(Otorongo)
 public enum FrameMetrics {
     public static let titleBarHeight: CGFloat = 23
+    /// The toolbar button's box, in a frame `width` wide, from its top left
+    /// (`menu-1`: 20 × 10, 6 down, 9 in from the right).
+    public static func toolbarButton(width: CGFloat) -> CGRect {
+        CGRect(x: width - 29, y: 6, width: 20, height: 10)
+    }
     /// Side and bottom borders: none (METRICS.md, "Window body").
     public static let border: CGFloat = 0
     /// The traffic lights' boxes, from the frame's top-left.

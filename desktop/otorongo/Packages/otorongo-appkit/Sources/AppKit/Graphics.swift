@@ -36,6 +36,9 @@ open class NSGraphicsContext: NSObject {
 #if OTO_OBJC
 @objc(NSColor) @objcMembers
 #endif
+/// `@unchecked Sendable`: a colour holds one immutable `CGColor` and nothing
+/// else. `open` as Cocoa's is; a subclass adding mutable state must guard it
+/// itself (the conformance is inherited).
 open class NSColor: NSObject, @unchecked Sendable {
     public let cgColor: CGColor        // 10.8 spelling
 

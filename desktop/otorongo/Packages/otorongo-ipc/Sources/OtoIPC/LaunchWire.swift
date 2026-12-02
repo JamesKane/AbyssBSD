@@ -8,6 +8,17 @@
 // identifier, its name or its bundle's path, with files (absolute paths or
 // URLs) for it; "find" only says which application that is. A reply is
 // {ok: true, …} or {ok: false, error}.
+//
+// "identify" says which application a running process is, and
+// "identify-all" which each of several are (`NSWorkspace`'s list): one
+// request, since `lsd` answers one client at a time. Its reply holds
+// "app<n>", a packed "found" reply, for each process n it knows, up to
+// "answered": it stops early rather than outgrow a record, and is asked for
+// the rest.
+//
+// "handler" says which application opens a file, by its name's extension.
+// "list" gives every application there is, from one "offset" on, in the same
+// form as "identify-all", with "more" true while there are others after.
 
 @_spi(Otorongo) import OtoPlatform
 
@@ -18,9 +29,22 @@ import Glibc
 @_spi(Otorongo)
 public enum LaunchWire {
     public static let serviceName = "com.otorongo.lsd"
+    /// What tells a program in a bundle which of its trailing arguments are
+    /// the files an open request handed it: this many, counted from the end.
+    /// `lsd` sets it for exactly that, and takes it out of the environment of
+    /// everything else it starts; the program takes it out of its own once
+    /// read, so that nothing it starts reads it again. A bundle started any
+    /// other way (a shell, say) has files by none of its arguments.
+    public static let openFilesVariable = "OTO_OPEN_FILES"
     /// How many files one request names, and how long each may be.
     public static let maxFiles = 256
     public static let maxTextBytes = 4096
+    /// How many processes one "identify-all" asks about.
+    public static let maxProcesses = 32
+    /// More applications than a "list" ever goes through.
+    public static let maxApplications = 8192
+    /// A reply's applications may take this much, leaving room in a record.
+    static let maxIdentifiedBytes = 48 * 1024
 
     /// Which application a request is about.
     public enum Target: Equatable, Sendable {
@@ -42,6 +66,10 @@ public enum LaunchWire {
         case find(Target)
         /// Which application a running process is.
         case identify(pid: Int32)
+        case identifyAll([Int32])
+        /// Which application opens the file at this path.
+        case handler(String)
+        case list(offset: Int)
     }
 
     /// What `lsd` knows of an application.
@@ -66,6 +94,16 @@ public enum LaunchWire {
         case .identify(let pid):
             m.set("method", "identify")
             m.set("pid", UInt64(max(pid, 0)))
+        case .identifyAll(let pids):
+            m.set("method", "identify-all")
+            guard !pids.isEmpty, pids.count <= maxProcesses else { throw .tooLarge(pids.count) }
+            for (n, pid) in pids.enumerated() { m.set("pid\(n)", UInt64(max(pid, 0))) }
+        case .handler(let file):
+            m.set("method", "handler")
+            m.set("file", try checked(file))
+        case .list(let offset):
+            m.set("method", "list")
+            m.set("offset", UInt64(max(offset, 0)))
         case .find(let target):
             m.set("method", "find")
             try set(target, in: &m)
@@ -81,9 +119,29 @@ public enum LaunchWire {
     }
 
     public static func decodeRequest(_ m: Msg) throws(IPCError) -> Request {
-        if m.string("method") == "identify" {
-            guard let pid = m.uint64("pid"), pid > 0, pid <= Int32.max else { throw .malformed("not a process") }
-            return .identify(pid: Int32(pid))
+        func process(_ field: String) throws(IPCError) -> Int32 {
+            guard let pid = m.uint64(field), pid > 0, pid <= Int32.max else { throw .malformed("not a process") }
+            return Int32(pid)
+        }
+        if m.string("method") == "identify" { return .identify(pid: try process("pid")) }
+        if m.string("method") == "identify-all" {
+            var pids: [Int32] = []
+            while m.has("pid\(pids.count)") {
+                guard pids.count < maxProcesses else { throw .tooLarge(pids.count + 1) }
+                pids.append(try process("pid\(pids.count)"))
+            }
+            guard !pids.isEmpty else { throw .malformed("a request about no process") }
+            return .identifyAll(pids)
+        }
+        if m.string("method") == "handler" {
+            guard let file = m.string("file") else { throw .malformed("a request about no file") }
+            return .handler(try checked(file))
+        }
+        if m.string("method") == "list" {
+            guard let offset = m.uint64("offset"), offset <= UInt64(maxApplications) else {
+                throw .malformed("a list from nowhere")
+            }
+            return .list(offset: Int(offset))
         }
         let targets: [Target] = [m.string("identifier").map(Target.identifier), m.string("name").map(Target.name),
                                  m.string("path").map(Target.path)].compactMap { $0 }
@@ -143,6 +201,42 @@ public enum LaunchWire {
         return m
     }
 
+    /// The reply to "identify-all": `known` says what each process is, asked
+    /// in order until the reply is full.
+    public static func identified(_ pids: [Int32], by known: (Int32) -> Application?) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        var used = 0, answered = 0
+        for (n, pid) in pids.enumerated() {
+            if let application = known(pid) {
+                let packed = try found(application).pack()
+                if used > 0, used + packed.count > maxIdentifiedBytes { break }
+                used += packed.count
+                m.set("app\(n)", bytes: packed)
+            }
+            answered = n + 1
+        }
+        m.set("answered", UInt64(answered))
+        return m
+    }
+
+    /// The reply to "list": `applications` from `offset`, until the reply is
+    /// full.
+    public static func listed(_ applications: [Application], from offset: Int) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        var used = 0, count = 0
+        for application in applications.prefix(maxApplications).dropFirst(offset) {
+            let packed = try found(application).pack()
+            if used > 0, used + packed.count > maxIdentifiedBytes { break }
+            used += packed.count
+            m.set("app\(count)", bytes: packed)
+            count += 1
+        }
+        m.set("more", offset + count < min(applications.count, maxApplications))
+        return m
+    }
+
     // MARK: - Calling
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -181,6 +275,61 @@ public enum LaunchWire {
         try application(try call(.identify(pid: pid)))
     }
 
+    /// What each of `pids` is, leaving out those `lsd` knows no application
+    /// for. The whole of it takes `timeout` seconds at most; a caller that
+    /// waits for it on its main thread says how few.
+    public static func identify(pids: [Int32], timeout: Double = timeout) throws(Failure) -> [Int32: Application] {
+        var known: [Int32: Application] = [:]
+        var rest = pids.filter { $0 > 0 }[...]
+        let deadline = monotonic() + timeout
+        while !rest.isEmpty {
+            let left = deadline - monotonic()
+            guard left > 0 else { throw .unreachable(.system(SystemError("identify", errno: ETIMEDOUT))) }
+            let asked = Array(rest.prefix(maxProcesses))
+            let reply = try call(.identifyAll(asked), timeout: left)
+            guard let answered = reply.uint64("answered"), answered > 0, answered <= asked.count else {
+                throw .unreachable(.malformed("lsd's reply answers nothing"))
+            }
+            for n in 0..<Int(answered) {
+                guard let bytes = reply.bytes("app\(n)") else { continue }
+                let one: Msg
+                do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
+                known[asked[n]] = try application(one)
+            }
+            rest = rest.dropFirst(Int(answered))
+        }
+        return known
+    }
+
+    /// The application that opens the file at `path`.
+    public static func handler(of path: String) throws(Failure) -> Application {
+        try application(try call(.handler(path)))
+    }
+
+    /// Every application there is to open.
+    public static func applications() throws(Failure) -> [Application] {
+        var all: [Application] = []
+        var more = true
+        while more, all.count < maxApplications {
+            let reply = try call(.list(offset: all.count))
+            var count = 0
+            while let bytes = reply.bytes("app\(count)") {
+                let one: Msg
+                do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
+                all.append(try application(one))
+                count += 1
+            }
+            more = reply.bool("more") == true && count > 0
+        }
+        return all
+    }
+
+    private static func monotonic() -> Double {
+        var time = timespec()
+        unsafe clock_gettime(CLOCK_MONOTONIC, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+
     private static func application(_ reply: Msg) throws(Failure) -> Application {
         guard let identifier = reply.string("identifier"), let name = reply.string("name"),
               let path = reply.string("path") else {
@@ -190,7 +339,7 @@ public enum LaunchWire {
                            isAccessory: reply.bool("accessory") ?? false)
     }
 
-    private static func call(_ request: Request) throws(Failure) -> Msg {
+    private static func call(_ request: Request, timeout: Double = timeout) throws(Failure) -> Msg {
         var reply: Msg
         do throws(IPCError) {
             let message = try encode(request)

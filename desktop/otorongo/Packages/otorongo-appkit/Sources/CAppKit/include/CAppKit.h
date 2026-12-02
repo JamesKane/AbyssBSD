@@ -71,6 +71,30 @@ OTO_OPTIONS(unsigned long long, NSEventMask) {
     NSEventMaskAny = ~0ULL,
 };
 
+/* DistributedNotificationCenter's SuspensionBehavior and Options. Apple's
+ * pages give no values; these are ours (Proposed). */
+OTO_ENUM(unsigned long, NSNotificationSuspensionBehavior) {
+    NSNotificationSuspensionBehaviorDrop __attribute__((swift_name("drop"))) = 1,
+    NSNotificationSuspensionBehaviorCoalesce __attribute__((swift_name("coalesce"))) = 2,
+    NSNotificationSuspensionBehaviorHold __attribute__((swift_name("hold"))) = 3,
+    NSNotificationSuspensionBehaviorDeliverImmediately __attribute__((swift_name("deliverImmediately"))) = 4,
+};
+OTO_OPTIONS(unsigned long, NSDistributedNotificationOptions) {
+    NSDistributedNotificationDeliverImmediately __attribute__((swift_name("deliverImmediately"))) = 1,
+    NSDistributedNotificationPostToAllSessions __attribute__((swift_name("postToAllSessions"))) = 2,
+};
+
+/* NSPasteboard.WritingOptions and ReadingOptions. Apple's pages give no
+ * values; these are ours (Proposed). Reading as data is none of them. */
+OTO_OPTIONS(unsigned long, NSPasteboardWritingOptions) {
+    NSPasteboardWritingPromised __attribute__((swift_name("promised"))) = 512,
+};
+OTO_OPTIONS(unsigned long, NSPasteboardReadingOptions) {
+    NSPasteboardReadingAsString __attribute__((swift_name("asString"))) = 1,
+    NSPasteboardReadingAsPropertyList __attribute__((swift_name("asPropertyList"))) = 2,
+    NSPasteboardReadingAsKeyedArchive __attribute__((swift_name("asKeyedArchive"))) = 4,
+};
+
 /* NSEvent.ModifierFlags */
 OTO_OPTIONS(unsigned long, NSEventModifierFlags) {
     NSEventModifierFlagCapsLock = 1UL << 16,
@@ -94,6 +118,8 @@ OTO_OPTIONS(unsigned long, NSWindowStyleMask) {
     NSWindowStyleMaskDocModalWindow = 1 << 6,
     NSWindowStyleMaskNonactivatingPanel = 1 << 7,
     NSWindowStyleMaskTexturedBackground = 1 << 8,
+    /* No effect, as Apple's page says; the value is unverified. */
+    NSWindowStyleMaskUnifiedTitleAndToolbar = 1 << 12,
 };
 
 /* NSWindow.BackingStoreType */
@@ -118,6 +144,121 @@ OTO_ENUM(unsigned long, NSApplicationTerminateReply) {
     NSTerminateCancel __attribute__((swift_name("terminateCancel"))) = 0,
     NSTerminateNow __attribute__((swift_name("terminateNow"))) = 1,
     NSTerminateLater __attribute__((swift_name("terminateLater"))) = 2,
+};
+
+/* The values of the four enums that follow (NSApplicationDelegateReply,
+   NSImageAlignment, NSTableViewRowSizeStyle, NSWindowButton) are unverified:
+   Apple's public pages name the cases and give no values. */
+
+/* NSApplication.DelegateReply */
+OTO_ENUM(unsigned long, NSApplicationDelegateReply) {
+    NSApplicationDelegateReplySuccess __attribute__((swift_name("success"))) = 0,
+    NSApplicationDelegateReplyCancel __attribute__((swift_name("cancel"))) = 1,
+    NSApplicationDelegateReplyFailure __attribute__((swift_name("failure"))) = 2,
+};
+
+/* NSImageAlignment */
+OTO_ENUM(unsigned long, NSImageAlignment) {
+    NSImageAlignCenter __attribute__((swift_name("alignCenter"))) = 0,
+    NSImageAlignTop __attribute__((swift_name("alignTop"))) = 1,
+    NSImageAlignTopLeft __attribute__((swift_name("alignTopLeft"))) = 2,
+    NSImageAlignTopRight __attribute__((swift_name("alignTopRight"))) = 3,
+    NSImageAlignLeft __attribute__((swift_name("alignLeft"))) = 4,
+    NSImageAlignBottom __attribute__((swift_name("alignBottom"))) = 5,
+    NSImageAlignBottomLeft __attribute__((swift_name("alignBottomLeft"))) = 6,
+    NSImageAlignBottomRight __attribute__((swift_name("alignBottomRight"))) = 7,
+    NSImageAlignRight __attribute__((swift_name("alignRight"))) = 8,
+};
+
+/* NSTableView.RowSizeStyle */
+OTO_ENUM(long, NSTableViewRowSizeStyle) {
+    NSTableViewRowSizeStyleDefault __attribute__((swift_name("default"))) = -1,
+    NSTableViewRowSizeStyleCustom __attribute__((swift_name("custom"))) = 0,
+    NSTableViewRowSizeStyleSmall __attribute__((swift_name("small"))) = 1,
+    NSTableViewRowSizeStyleMedium __attribute__((swift_name("medium"))) = 2,
+    NSTableViewRowSizeStyleLarge __attribute__((swift_name("large"))) = 3,
+};
+
+/* NSWindow.ButtonType */
+OTO_ENUM(unsigned long, NSWindowButton) {
+    NSWindowCloseButton __attribute__((swift_name("closeButton"))) = 0,
+    NSWindowMiniaturizeButton __attribute__((swift_name("miniaturizeButton"))) = 1,
+    NSWindowZoomButton __attribute__((swift_name("zoomButton"))) = 2,
+    NSWindowToolbarButton __attribute__((swift_name("toolbarButton"))) = 3,
+    NSWindowDocumentIconButton __attribute__((swift_name("documentIconButton"))) = 4,
+    NSWindowDocumentVersionsButton __attribute__((swift_name("documentVersionsButton"))) = 6,
+    NSWindowFullScreenButton __attribute__((swift_name("fullScreenButton"))) = 7,
+};
+
+/* NSImageScaling */
+OTO_ENUM(unsigned long, NSImageScaling) {
+    NSImageScaleProportionallyDown __attribute__((swift_name("scaleProportionallyDown"))) = 0,
+    NSImageScaleAxesIndependently __attribute__((swift_name("scaleAxesIndependently"))) = 1,
+    NSImageScaleNone __attribute__((swift_name("scaleNone"))) = 2,
+    NSImageScaleProportionallyUpOrDown __attribute__((swift_name("scaleProportionallyUpOrDown"))) = 3,
+};
+
+/* NSSegmentedControl.SwitchTracking */
+OTO_ENUM(unsigned long, NSSegmentSwitchTracking) {
+    NSSegmentSwitchTrackingSelectOne __attribute__((swift_name("selectOne"))) = 0,
+    NSSegmentSwitchTrackingSelectAny __attribute__((swift_name("selectAny"))) = 1,
+    NSSegmentSwitchTrackingMomentary __attribute__((swift_name("momentary"))) = 2,
+    NSSegmentSwitchTrackingMomentaryAccelerator __attribute__((swift_name("momentaryAccelerator"))) = 3,
+};
+
+/* NSView.BackgroundStyle */
+OTO_ENUM(long, NSBackgroundStyle) {
+    NSBackgroundStyleNormal __attribute__((swift_name("normal"))) = 0,
+    NSBackgroundStyleEmphasized __attribute__((swift_name("emphasized"))) = 1,
+    NSBackgroundStyleRaised __attribute__((swift_name("raised"))) = 2,
+    NSBackgroundStyleLowered __attribute__((swift_name("lowered"))) = 3,
+};
+
+/* NSTableView.DropOperation */
+OTO_ENUM(unsigned long, NSTableViewDropOperation) {
+    NSTableViewDropOn __attribute__((swift_name("on"))) = 0,
+    NSTableViewDropAbove __attribute__((swift_name("above"))) = 1,
+};
+
+/* NSTableView.DraggingDestinationFeedbackStyle. The values are unverified:
+   Apple's public pages name the cases and give no values. */
+OTO_ENUM(long, NSTableViewDraggingDestinationFeedbackStyle) {
+    NSTableViewDraggingDestinationFeedbackStyleNone __attribute__((swift_name("none"))) = -1,
+    NSTableViewDraggingDestinationFeedbackStyleRegular __attribute__((swift_name("regular"))) = 0,
+    NSTableViewDraggingDestinationFeedbackStyleSourceList __attribute__((swift_name("sourceList"))) = 1,
+    NSTableViewDraggingDestinationFeedbackStyleGap __attribute__((swift_name("gap"))) = 2,
+};
+
+/* NSApplication.ModalResponse: a typed integer. The values are unverified:
+   Apple's public pages name the constants and give no values. */
+typedef long NSModalResponse __attribute__((swift_wrapper(struct)));
+static const NSModalResponse NSModalResponseOK = 1;
+static const NSModalResponse NSModalResponseCancel = 0;
+static const NSModalResponse NSModalResponseStop = -1000;
+static const NSModalResponse NSModalResponseAbort = -1001;
+static const NSModalResponse NSModalResponseContinue = -1002;
+static const NSModalResponse NSAlertFirstButtonReturn = 1000;
+static const NSModalResponse NSAlertSecondButtonReturn = 1001;
+static const NSModalResponse NSAlertThirdButtonReturn = 1002;
+
+/* NSAlert.Style. The values are unverified, as the page gives none. */
+OTO_ENUM(unsigned long, NSAlertStyle) {
+    NSAlertStyleWarning __attribute__((swift_name("warning"))) = 0,
+    NSAlertStyleInformational __attribute__((swift_name("informational"))) = 1,
+    NSAlertStyleCritical __attribute__((swift_name("critical"))) = 2,
+};
+
+/* NSApplication.ActivationOptions */
+OTO_OPTIONS(unsigned long, NSApplicationActivationOptions) {
+    NSApplicationActivateAllWindows __attribute__((swift_name("activateAllWindows"))) = 1 << 0,
+    NSApplicationActivateIgnoringOtherApps __attribute__((swift_name("activateIgnoringOtherApps"))) = 1 << 1,
+};
+
+/* NSApplication.ActivationPolicy */
+OTO_ENUM(long, NSApplicationActivationPolicy) {
+    NSApplicationActivationPolicyRegular __attribute__((swift_name("regular"))) = 0,
+    NSApplicationActivationPolicyAccessory __attribute__((swift_name("accessory"))) = 1,
+    NSApplicationActivationPolicyProhibited __attribute__((swift_name("prohibited"))) = 2,
 };
 
 /* NSWindow.OrderingMode */
@@ -200,6 +341,54 @@ OTO_ENUM(unsigned long, NSTitlePosition) {
     NSAboveBottom __attribute__((swift_name("aboveBottom"))) = 4,
     NSAtBottom __attribute__((swift_name("atBottom"))) = 5,
     NSBelowBottom __attribute__((swift_name("belowBottom"))) = 6,
+};
+
+/* NSToolbar.DisplayMode and .SizeMode. The values are unverified. */
+OTO_ENUM(unsigned long, NSToolbarDisplayMode) {
+    NSToolbarDisplayModeDefault = 0,
+    NSToolbarDisplayModeIconAndLabel = 1,
+    NSToolbarDisplayModeIconOnly = 2,
+    NSToolbarDisplayModeLabelOnly = 3,
+};
+
+OTO_ENUM(unsigned long, NSToolbarSizeMode) {
+    NSToolbarSizeModeDefault = 0,
+    NSToolbarSizeModeRegular = 1,
+    NSToolbarSizeModeSmall = 2,
+};
+
+/* Drag and drop. The values are unverified. */
+OTO_OPTIONS(unsigned long, NSDragOperation) {
+    NSDragOperationNone = 0,
+    NSDragOperationCopy = 1,
+    NSDragOperationLink = 2,
+    NSDragOperationGeneric = 4,
+    NSDragOperationPrivate = 8,
+    NSDragOperationMove = 16,
+    NSDragOperationDelete = 32,
+    NSDragOperationEvery = ~0UL,
+};
+
+OTO_ENUM(long, NSDraggingContext) {
+    NSDraggingContextOutsideApplication = 0,
+    NSDraggingContextWithinApplication = 1,
+};
+
+/* NSScroller.Part */
+OTO_ENUM(unsigned long, NSScrollerPart) {
+    NSScrollerNoPart = 0,
+    NSScrollerDecrementPage = 1,
+    NSScrollerKnob = 2,
+    NSScrollerIncrementPage = 3,
+    NSScrollerDecrementLine = 4,
+    NSScrollerIncrementLine = 5,
+    NSScrollerKnobSlot = 6,
+};
+
+/* NSScroller.Style (10.7): only legacy is drawn, the one Jaguar had. */
+OTO_ENUM(long, NSScrollerStyle) {
+    NSScrollerStyleLegacy = 0,
+    NSScrollerStyleOverlay = 1,
 };
 
 /* NSBorderType */

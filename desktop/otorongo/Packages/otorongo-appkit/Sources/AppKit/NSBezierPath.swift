@@ -224,7 +224,7 @@ open class NSBezierPath: NSObject, NSCopying {
     /// (unverified).
     open func appendPoints(_ points: NSPointArray, count: Int) {
         for i in 0..<max(count, 0) {
-            if elements.isEmpty { move(to: points[i]) } else { line(to: points[i]) }
+            if elements.isEmpty { unsafe move(to: points[i]) } else { unsafe line(to: points[i]) }
         }
     }
 
@@ -242,8 +242,8 @@ open class NSBezierPath: NSObject, NSCopying {
     /// Writes the element's points: three for a curve, otherwise one.
     open func element(at index: Int, associatedPoints points: NSPointArray?) -> ElementType {
         let e = elements[index]
-        if let points {
-            for (i, p) in e.points.enumerated() { points[i] = p }
+        if let points = unsafe points {
+            for (i, p) in e.points.enumerated() { unsafe points[i] = p }
         }
         return e.type
     }
@@ -273,8 +273,8 @@ open class NSBezierPath: NSObject, NSCopying {
     // MARK: Dashes
 
     open func setLineDash(_ pattern: UnsafePointer<CGFloat>?, count: Int, phase: CGFloat) {
-        if let pattern, count > 0 {
-            dashPattern = Array(UnsafeBufferPointer(start: pattern, count: count))
+        if let pattern = unsafe pattern, count > 0 {
+            dashPattern = unsafe Array(UnsafeBufferPointer(start: pattern, count: count))
         } else {
             dashPattern = []
         }
@@ -285,11 +285,11 @@ open class NSBezierPath: NSObject, NSCopying {
     /// with nil to learn it).
     open func getLineDash(_ pattern: UnsafeMutablePointer<CGFloat>?, count: UnsafeMutablePointer<Int>?,
                           phase: UnsafeMutablePointer<CGFloat>?) {
-        if let pattern {
-            for (i, v) in dashPattern.enumerated() { pattern[i] = v }
+        if let pattern = unsafe pattern {
+            for (i, v) in dashPattern.enumerated() { unsafe pattern[i] = v }
         }
-        count?.pointee = dashPattern.count
-        phase?.pointee = dashPhase
+        unsafe count?.pointee = dashPattern.count
+        unsafe phase?.pointee = dashPhase
     }
 
     // MARK: Drawing
@@ -413,13 +413,13 @@ open class NSBezierPath: NSObject, NSCopying {
 
     private func take(_ path: CGPath, skippingFirst: Bool) {
         var skip = skippingFirst
-        path.applyWithBlock { pointer in
+        unsafe path.applyWithBlock { pointer in
             if skip { skip = false; return }
-            let p = pointer.pointee.points
-            switch pointer.pointee.type {
-            case .moveToPoint: move(to: p[0])
-            case .addLineToPoint: line(to: p[0])
-            case .addCurveToPoint: curve(to: p[2], controlPoint1: p[0], controlPoint2: p[1])
+            let p = unsafe pointer.pointee.points
+            switch unsafe pointer.pointee.type {
+            case .moveToPoint: unsafe move(to: p[0])
+            case .addLineToPoint: unsafe line(to: p[0])
+            case .addCurveToPoint: unsafe curve(to: p[2], controlPoint1: p[0], controlPoint2: p[1])
             case .closeSubpath: close()
             case .addQuadCurveToPoint: break    // none of the shapes built here has one
             @unknown default: break

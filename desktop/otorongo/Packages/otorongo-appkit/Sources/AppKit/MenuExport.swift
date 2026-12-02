@@ -68,7 +68,7 @@ final class MenuExport: MenuProvider {
         src.setEventHandler { @Sendable in
             guard let src = box.source else { return }
             src.suspend()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated { box.export?.serve() }
                 box.source?.resume()
             }, forMode: .common)
@@ -134,6 +134,8 @@ final class MenuExport: MenuProvider {
         MainActor.assumeIsolated {
             _ = currentModel()
             guard let item = items[command.verb] else { return .disabled("no such item") }
+            // A modal window has the application: the bar's commands wait.
+            if app.modalWindow != nil { return .disabled("a dialog is open") }
             // This item only: `NSMenu.update()` would ask every item of its
             // menu again for each command.
             let ok = item.menu?.autoenablesItems == false ? item.isEnabled : item._validated()
@@ -147,8 +149,22 @@ final class MenuExport: MenuProvider {
             guard let item = items[command.verb], let action = item.action else {
                 return .refused("\(command.title) does nothing")
             }
-            return app.sendAction(action, to: item.target, from: item) ? .ok(nil)
-                : .refused("nothing handles \(action)")
+            if app.modalWindow != nil { return .refused("a dialog is open") }
+            guard app.target(forAction: action, to: item.target, from: item) != nil else {
+                return .refused("nothing handles \(action)")
+            }
+            // On a turn of the loop, as `applicationQuit` does: the action
+            // may run a modal loop, which a block of the main queue can't
+            // (it would never see the queue's work, and this request would
+            // wait for the dialog to end).
+            _onNextLoopTurn { [app] in
+                // Another command's dialog may have come up since.
+                guard app.modalWindow == nil else { return }
+                _ = app.sendAction(action, to: item.target, from: item)
+                // No event of ours ends with it, to validate toolbars by.
+                app.updateWindows()
+            }
+            return .ok(nil)
         }
     }
 
@@ -158,6 +174,17 @@ final class MenuExport: MenuProvider {
             _onNextLoopTurn { [app] in app.terminate(nil) }
             return .ok(nil)
         }
+    }
+
+    nonisolated func applicationOpen(_ files: [String]) -> CommandResult {
+        // In the request, as an action is: the answer is what the delegate
+        // said, and a sender that waits for it learns of a refusal. The
+        // cost: this is a block of the main queue, so a delegate that runs a
+        // modal loop in `application(_:open:)` blocks it (a nested run loop
+        // there never sees main-queue work, `_onNextLoopTurn`'s note) and
+        // the sender waits out its own timeout. The Finder's doesn't; one
+        // that does should put the loop off a turn of its own.
+        MainActor.assumeIsolated { app._open(files.map { URL(fileURLWithPath: $0) }) }
     }
 
     nonisolated func applicationReopen() -> CommandResult {
@@ -233,18 +260,18 @@ final class MenuExport: MenuProvider {
         let points = NSSize(width: size.width * fit, height: size.height * fit)
         let width = max(1, Int((points.width * CGFloat(scale)).rounded()))
         let height = max(1, Int((points.height * CGFloat(scale)).rounded()))
-        guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+        guard let c = unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                 bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                     | CGBitmapInfo.byteOrder32Little.rawValue),
-              let data = c.data else { return nil }
+              let data = unsafe c.data else { return nil }
         c.clear(CGRect(x: 0, y: 0, width: width, height: height))
         c.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
         let previous = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
         image.draw(in: NSRect(origin: .zero, size: points), from: .zero, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.current = previous
-        let pixels = Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
+        let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self),
                                                count: width * height * 4))
         return MenuExtraImage(width: width, height: height, scale: scale, pixels: pixels)
     }

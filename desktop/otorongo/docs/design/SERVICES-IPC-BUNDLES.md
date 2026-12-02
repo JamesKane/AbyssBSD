@@ -71,10 +71,23 @@ Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
   and `Bootstrap.lookUp` connects there; the service takes credentials from
   the socket. The client library picks the path by whether `bootstrapd`
   answers a connection.
-- **On demand** (Phase 4): services declared in a plist
+- **On demand** (Phase 4, S4.4): services declared in a plist
   (`/usr/local/Otorongo/System/Library/LaunchAgents/*.plist`,
-  `launchd.plist(5)`-shaped keys: `Label`, `ProgramArguments`,
-  `MachServices`, `KeepAlive`) are started on first look-up.
+  `launchd.plist(5)`'s key names: `Label`, `ProgramArguments`,
+  `MachServices`, `KeepAlive`, `Disabled`) are started on first look-up.
+  `loginwindow` reads them, and it alone starts processes: it `declare`s
+  each such name to `bootstrapd`, which sends `start {name}` back when one
+  is looked up. A service that exits is started again at the next look-up,
+  within `loginwindow`'s restart budget; one given up on is `withdraw`n. A
+  kept-alive agent is an ordinary component. None gets the privileged
+  connection.
+- **A service on its way** (granted to a process `loginwindow` has started,
+  or asked for) can be looked up before it checks in. The client has its end
+  at once; `bootstrapd` keeps the service's and hands it over at check-in,
+  so what the client sends meanwhile waits in the socket, as in a Mach port.
+  If the service doesn't come (its grant closes unused, it is withdrawn, or
+  10 s pass) the client reads the end of the connection. At most 32 are held
+  for one name and 128 in all. `list` names only what is held now.
 - **Not a bus**: there are no broadcasts, no name-owner-changed signals, no
   monitoring, and no routing. Distributed notifications are a *service*
   (`notifyd`) that clients subscribe to, with per-name filtering on the
@@ -103,8 +116,8 @@ Built in Phase 3 (PHASE3 P3.7, owner's decision P3.0a): the daemon is
 
 | Service | Name | Purpose | Notes |
 |---|---|---|---|
-| Pasteboard | `com.otorongo.pbs` | `NSPasteboard`: general, find, font, ruler, drag; type lists; **lazy promises** (the owner provides data on demand via a callback right) | Bridges to Wayland for foreign apps as a client of `ext-data-control`, offered only on the privileged socket; the WindowServer talks to no service ([PHASE4](../PHASE4.md) P4.0c). |
-| Distributed notifications | `com.otorongo.notifyd` | `NSDistributedNotificationCenter` and `notify(3)`-style tokens | Subscribers filter by name; posting is rate-limited per sender. |
+| Pasteboard | `com.otorongo.pbs` | `NSPasteboard`: general, find, font, ruler (**not drag**: a drag's data travels on the application's own data-device connection, so its pasteboard stays in the application); type lists; **lazy promises** (the owner provides data on demand via a callback right) | Bridges to Wayland for foreign apps as a client of `ext-data-control`, offered only on the privileged socket; the WindowServer talks to no service ([PHASE4](../PHASE4.md) P4.0c). |
+| Distributed notifications | `com.otorongo.notifyd` | `NSDistributedNotificationCenter` (no `notify(3)` tokens: [PHASE4](../PHASE4.md) D9) | Subscribers filter by name; posting is rate-limited per sender. |
 | Launch Services | `com.otorongo.lsd` | Index of every `.app` (native and synthesized), `CFBundleDocumentTypes`, URL schemes, `NSServices`; "open this URL / file with the default app"; `open(1)` | Watches the application folders with kqueue. Bridges `xdg-open` and `mimeapps.list` so both worlds agree on defaults. |
 | Menus | per-app vocabulary service, plus `com.otorongo.menubar` | MenuWire: describe, validate, activate, subscribe. Typed verbs, so menus are also the scripting surface (`otomenu` CLI) | ADE's MenuWire, unchanged in shape, under per-process names `menus.<bundle id>.<pid>` (Phase 3, P3.7). Fixed: a stalled subscriber no longer blocks the service. |
 | Fonts | in-process (fontconfig) | no font server | Jaguar's ATSServer is not reproduced. |

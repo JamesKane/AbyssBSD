@@ -12,6 +12,33 @@
 //   popup <title>     the pop-up button's item chosen
 //   resized <w> <h>   the window was resized
 //   closed            the window closed
+//   heard <object> <n>   (OTO_IT_NOTES=1) the distributed notification
+//                     "org.otorongo.it.ping", with its userInfo's n
+// With OTO_IT_PING=<text> it posts that notification, <text> its object.
+// With OTO_IT_DRAG, a box 10…60 across and up in the content that drags the
+// text OTO_IT_DRAG_TEXT, and a box 150…250 across and 10…60 up that takes
+// text ("refuse": it answers no operation; "fill": the whole content takes
+// it, and nothing is dragged from this app):
+//   drop <text> own|foreign   what was dropped, and whose
+//   drag ended <operation>    the source's end, the operation's raw value
+// With OTO_IT_DRAG_FILES=1 the box drags two files' URLs and lets another
+// application do anything with them, and a "fill" box takes files, saying
+//   files <path> <path>…      what was dropped
+// With OTO_IT_DRAG=late the first drag is begun as the button comes up, too
+// late for the system to carry it.
+//   moved                     the first `mouseMoved`, which no button held
+// With OTO_IT_WORKSPACE=<bundle> it watches NSWorkspace once it has a frame,
+// opens that application, opens it again once it is listed, then quits it:
+//   ws running <name>…        what ran at first, the one in front marked *
+//   ws opened <identifier> <pid>   what `openApplication` gave
+//   ws <what> <identifier or name> <pid>   each notification: launch,
+//                     activate, deactivate, terminate
+//   ws ended <isTerminated> <count>   after the termination, and how many run
+// With OTO_IT_WORKSPACE_FILES=<file>:<file> the first opening hands over the
+// first file (the application is started with it) and the second the other
+// (it is running by then). An application started with OTO_IT_OPENLOG=<path>
+// appends what its delegate is asked to open there, a line to each request:
+//   open <path> <path>…
 // and exits when the window closes. With OTO_IT_ASYNC=1 it runs AppKit from
 // an async main, after `dispatchMain()`, where the main actor's loop is not
 // the main queue's.
@@ -24,10 +51,95 @@ import Foundation
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
 }
 
+@Responder
+final class DragBox: NSView, NSDraggingSource {
+    var text = "text"
+    private var dragging = false
+    var files = false
+    /// Begin the first drag at the release.
+    var late = false
+    override func mouseUp(with event: NSEvent) {
+        if late {
+            late = false
+            begin(event)
+        }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.3, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func mouseDown(with event: NSEvent) { dragging = false }
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging, !late else { return }
+        dragging = true
+        begin(event)
+    }
+    private func begin(_ event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: text as NSString)
+        let picture = NSImage(size: bounds.size)
+        picture.lockFocus()
+        NSColor(calibratedWhite: 0.5, alpha: 1).setFill()
+        NSRect(origin: .zero, size: bounds.size).fill()
+        picture.unlockFocus()
+        item.setDraggingFrame(bounds, contents: picture)
+        let urls = ["/tmp/one", "/tmp/two words"].map { NSDraggingItem(pasteboardWriter: URL(fileURLWithPath: $0) as NSURL) }
+        beginDraggingSession(with: files ? urls : [item], event: event, source: self)
+    }
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        files ? .every : .copy
+    }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        report("drag ended \(operation.rawValue)")
+    }
+}
+
+@Responder
+final class DropBox: NSView {
+    var refuses = false
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.8, alpha: 1).setFill()
+        bounds.fill()
+    }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { refuses ? [] : .copy }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if sender.draggingPasteboard.availableType(from: [.fileURL]) != nil {
+            let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
+            report("files " + (urls ?? []).map(\.path).joined(separator: "|"))
+            return true
+        }
+        report("drop \(sender.draggingPasteboard.string(forType: .string) ?? "?") "
+               + (sender.draggingSource == nil ? "foreign" : "own"))
+        return true
+    }
+}
+
+@MainActor func addDragBoxes(to view: NSView) {
+    let environment = ProcessInfo.processInfo.environment
+    guard let mode = environment["OTO_IT_DRAG"] else { return }
+    view.window?.acceptsMouseMovedEvents = true
+    let drop = DropBox(frame: mode == "fill" ? view.bounds : NSRect(x: 150, y: 10, width: 100, height: 50))
+    drop.refuses = mode == "refuse"
+    drop.registerForDraggedTypes([.string, .fileURL])
+    view.addSubview(drop)
+    guard mode != "fill" else { return }
+    let box = DragBox(frame: NSRect(x: 10, y: 10, width: 50, height: 50))
+    box.text = environment["OTO_IT_DRAG_TEXT"] ?? "dragged"
+    box.files = environment["OTO_IT_DRAG_FILES"] == "1"
+    box.late = mode == "late"
+    view.addSubview(box)
+}
+
 /// Takes the keyboard and reports keys; "m" opens a menu.
 @Responder
 final class KeyView: NSView {
     override var acceptsFirstResponder: Bool { true }
+    private var toldOfMoving = false
+    override func mouseMoved(with event: NSEvent) {
+        if !toldOfMoving { report("moved") }
+        toldOfMoving = true
+    }
     override func keyDown(with event: NSEvent) {
         let chars = event.characters ?? ""
         report("key \(chars)")
@@ -58,7 +170,7 @@ final class KeyView: NSView {
             nonisolated(unsafe) let timer = t
             MainActor.assumeIsolated {
                 guard let p = s.popup?.placement else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("menu at \(p.x) \(p.y)")
             }
         }
@@ -70,10 +182,25 @@ final class KeyView: NSView {
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
 
+    /// What the delegate is asked to open goes to `OTO_IT_OPENLOG`.
+    func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        guard let path = ProcessInfo.processInfo.environment["OTO_IT_OPENLOG"] else { return }
+        let line = Data(("open " + filenames.joined(separator: " ") + "\n").utf8)
+        if let log = FileHandle(forWritingAtPath: path) {
+            _ = try? log.seekToEnd()
+            try? log.write(contentsOf: line)
+            try? log.close()
+        } else {
+            _ = FileManager.default.createFile(atPath: path, contents: line)
+        }
+        sender.reply(toOpenOrPrint: .success)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
+        distributedNotifications()
         window.title = "Integration"
         window.delegate = self
         let view = KeyView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -86,10 +213,28 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popUp.action = Selector("popUpChose:")
         view.addSubview(popUp)
         self.popUp = popUp
+        addDragBoxes(to: view)
         watchPopUpMenu()
         window.makeKeyAndOrderFront(nil)
         _ = window.makeFirstResponder(view)
         watchForFirstFrame()
+    }
+
+    private static let ping = Notification.Name("org.otorongo.it.ping")
+
+    func distributedNotifications() {
+        let environment = ProcessInfo.processInfo.environment
+        let center = DistributedNotificationCenter.default()
+        if environment["OTO_IT_NOTES"] == "1" {
+            center.addObserver(self, selector: Selector("pinged:"), name: Self.ping, object: nil)
+        }
+        if let text = environment["OTO_IT_PING"] {
+            center.post(name: Self.ping, object: text, userInfo: ["n": 7])
+        }
+    }
+
+    @IBAction func pinged(_ notification: Notification) {
+        report("heard \(notification.object as? String ?? "?") \(notification.userInfo?["n"] as? Int ?? 0)")
     }
 
     /// The menu items' action: the item is chosen (reported by the menu's
@@ -97,6 +242,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @IBAction func chooseItem(_ sender: Any?) {}
 
     var popUp: NSPopUpButton?
+    private var workspace: WorkspaceReporter?
 
     /// The pop-up button's action: report what it now shows.
     @IBAction func popUpChose(_ sender: Any?) {
@@ -110,7 +256,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let s = (NSApp._backend as? WaylandBackendProvider)?.lastMenu,
                       let p = s.popup?.placement else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("popup menu at \(p.x) \(p.y)")
             }
         }
@@ -124,8 +270,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate {
             MainActor.assumeIsolated {
                 guard let self, let w = self.window,
                       let b = w._backend as? WaylandWindowBackend, let s = b.surface, s.frameCount > 0 else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("frame \(Int(w.frame.width)) \(Int(w.frame.height))")
+                if let bundle = ProcessInfo.processInfo.environment["OTO_IT_WORKSPACE"] {
+                    self.workspace = WorkspaceReporter(bundle: bundle)
+                }
             }
         }
         RunLoop.current.add(t, forMode: .common)
@@ -207,7 +356,7 @@ final class StripView: NSView {
         nonisolated(unsafe) let timer = t
         MainActor.assumeIsolated {
             guard let p = s.popup?.placement else { return }
-            timer.invalidate()
+            unsafe timer.invalidate()
             report("menu at \(p.x) \(p.y)")
         }
     }
@@ -233,11 +382,87 @@ final class StripView: NSView {
             MainActor.assumeIsolated {
                 guard let w = self?.window, let l = (w._backend as? WaylandWindowBackend)?.layer,
                       l.frameCount > 0, w.frame.width > 100 else { return }
-                timer.invalidate()
+                unsafe timer.invalidate()
                 report("layer \(Int(w.frame.width)) \(Int(w.frame.height))")
             }
         }
         RunLoop.current.add(t, forMode: .common)
+    }
+}
+
+/// What `OTO_IT_WORKSPACE` does (see the header).
+@MainActor
+final class WorkspaceReporter {
+    private let bundle: URL
+    private var other: NSRunningApplication?
+    private var reopened = false
+    private var tokens: [any NSObjectProtocol] = []
+
+    init(bundle: String) {
+        self.bundle = URL(fileURLWithPath: bundle)
+        let workspace = unsafe NSWorkspace.shared
+        for (name, word) in [(NSWorkspace.didLaunchApplicationNotification, "launch"),
+                             (NSWorkspace.didActivateApplicationNotification, "activate"),
+                             (NSWorkspace.didDeactivateApplicationNotification, "deactivate"),
+                             (NSWorkspace.didTerminateApplicationNotification, "terminate")] {
+            tokens.append(workspace.notificationCenter.addObserver(forName: name, object: nil, queue: nil) {
+                [weak self] note in
+                let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                MainActor.assumeIsolated {
+                    guard let application else { return }
+                    self?.heard(word, application)
+                }
+            })
+        }
+        report("ws running " + workspace.runningApplications.map {
+            ($0.localizedName ?? "?") + ($0.isActive ? "*" : "")
+        }.joined(separator: " "))
+        open()
+    }
+
+    /// The files of the first and of the second opening, if asked for.
+    private let files = ProcessInfo.processInfo.environment["OTO_IT_WORKSPACE_FILES"]
+        .map { $0.split(separator: ":").map { URL(fileURLWithPath: String($0)) } } ?? []
+    private var openings = 0
+
+    private func open() {
+        let handler: @Sendable (NSRunningApplication?, (any Error)?) -> Void = { application, error in
+            // On a thread of its own: back to the application's.
+            RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { [weak self] in self?.opened(application, error) }
+            }, forMode: .common)
+        }
+        openings += 1
+        if openings <= files.count {
+            unsafe NSWorkspace.shared.open([files[openings - 1]], withApplicationAt: bundle,
+                                    configuration: NSWorkspace.OpenConfiguration(), completionHandler: handler)
+        } else {
+            unsafe NSWorkspace.shared.openApplication(at: bundle, configuration: NSWorkspace.OpenConfiguration(),
+                                               completionHandler: handler)
+        }
+    }
+
+    private func opened(_ application: NSRunningApplication?, _ error: (any Error)?) {
+        guard let application else { return report("ws failed \(error?.localizedDescription ?? "?")") }
+        report("ws opened \(application.bundleIdentifier ?? "?") \(application.processIdentifier)")
+        if other != nil {
+            _ = other?.terminate()
+        } else {
+            other = application
+        }
+    }
+
+    private func heard(_ word: String, _ application: NSRunningApplication) {
+        report("ws \(word) \(application.bundleIdentifier ?? application.localizedName ?? "?") "
+               + "\(application.processIdentifier)")
+        // Once it is the one in front, it has launched: open it again.
+        if word == "activate", application == other, !reopened {
+            reopened = true
+            open()
+        }
+        if word == "terminate" {
+            report(unsafe "ws ended \(application.isTerminated) \(NSWorkspace.shared.runningApplications.count)")
+        }
     }
 }
 

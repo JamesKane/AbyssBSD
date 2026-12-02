@@ -73,6 +73,7 @@ int tc_keys(struct tc_client *c);
 uint32_t tc_last_key(struct tc_client *c);
 /* How many times any of this client's surfaces has been given the keyboard. */
 int tc_keyboard_enters(struct tc_client *c);
+uint32_t tc_keyboard_enter_serial(struct tc_client *c);
 bool tc_keyboard_focus_is(struct tc_client *c, struct tc_window *w);
 int tc_buttons(struct tc_client *c);
 int tc_releases(struct tc_client *c);
@@ -92,6 +93,16 @@ uint32_t tc_global_name(struct tc_client *c, const char *interface);
 
 /* otorongo_shell_v1, bound by numeric name (so an ordinary client can try
  * a name it was never offered). */
+/* otorongo_workspace_v1: bind (once); how many listings have ended, and the
+ * last one's applications (16 are kept). */
+bool tc_workspace_bind(struct tc_client *c);
+int tc_workspace_listings(struct tc_client *c);
+int tc_workspace_count(struct tc_client *c);
+uint32_t tc_workspace_app(struct tc_client *c, int i);
+int32_t tc_workspace_pid(struct tc_client *c, int i);
+uint32_t tc_workspace_state(struct tc_client *c, int i);
+const char *tc_workspace_app_id(struct tc_client *c, int i);
+
 /* otorongo_application_v1: bind (once), hide, unhide, and what the last
  * `hidden` event said (-1 before any) with how many there have been. */
 bool tc_application_bind(struct tc_client *c);
@@ -112,6 +123,7 @@ int tc_shell_changes(struct tc_client *c);
 int tc_shell_pushed_applications(struct tc_client *c);
 int tc_shell_pushed_windows(struct tc_client *c);
 void tc_shell_activate_app(struct tc_client *c, uint32_t app);
+void tc_shell_activate_keeping_desktop(struct tc_client *c, uint32_t app);
 void tc_shell_hide_app(struct tc_client *c, uint32_t app);
 void tc_shell_hide_others(struct tc_client *c, uint32_t app);
 void tc_shell_show_all(struct tc_client *c);

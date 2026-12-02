@@ -1,4 +1,4 @@
-# Handoff: where Otorongo stands (2026-11-29)
+# Handoff: where Otorongo stands (2026-12-01)
 
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
@@ -8,9 +8,11 @@ working practices) and the phase plans it points to.
 Phases 0 and 1 are done. Phase 2 (WindowServer) is complete headless and
 nested, with its **hardware exit open**. Phase 3 (AppKit core) is complete on
 Otorongo, with the **Mac half of the two-SDK test partly run**. Phase 4 (the
-shell): **stages S1 (groundwork) and S2 (the menu bar) are done** and on
-local `main`, which is **not pushed** (`origin/main` is at `f48ff8e`, pushed
-2026-11-30, not by an agent; it has the ⌘H regression since fixed). On
+shell): **stages S1 (groundwork), S2 (the menu bar) and S4 (pasteboard and
+services) are done**, S3 (the Dock) but for what its notes moved on, and
+**S5 (the Finder)** to its checklist (PHASE4, end of §12's S5 notes). All
+is on local `main`; compare with `origin/main` before saying what is pushed
+(agents don't push). On
 2026-11-30 the owner set the goal of finishing the phase. Since that day
 benches run in the jail only. Ask before pushing.
 
@@ -23,6 +25,8 @@ benches run in the jail only. Ask before pushing.
 | **A hidden app's windows on a Mac** | Print `window.isVisible` from `applicationDidHide`. Otorongo says false, unverified; if a Mac says true, both of AppKit's hide paths change | [PHASE4 §11](PHASE4.md) |
 | **The system-menu mark** (P4.0e) | Supply or approve one. S2 ended with the placeholder | [PHASE4 §3](PHASE4.md) |
 | **A Jaguar source for unverified shell screens** | The Apple menu, the Dock's menu and labels, and ⌘-Tab are composed. A screenshot or a 10.2.8 capture of each would settle them | `refcheck/system-menu.md`, `dock-menu.md`, `dock-label.md`, `command-tab.md` |
+| **The Finder's limits** | Accept or change the limits decided when it was closed, among them: a move between volumes that can't take everything keeps the original too; two names for one file (one through a link) may be worked on together. btrfs is out of scope by your ruling | `docs/reviews/2026-12-01-file-operations.md` |
+| **Jaguar sources for the Finder** | Selected icons, a name being edited, a drop highlight, a full Trash and icons put by hand are composed, with no second source or 10.2 capture tried | `refcheck/finder-composed.md` |
 | **FreeBSD toolchain bugs** | Decide whether to report the two spins upstream | [PHASE4 §11](PHASE4.md), S2.8 |
 | **Phase 2 hardware run** (PHASE2 exits 2, 5 metal half, 7) | Deferred by the owner (P2.0b) until a machine is set up: Firefox and geany on DRM, C1/C2 on metal, a VT switch. ADE found C2 doesn't hold on amdgpu under floods: measure first | [PHASE2 §3, §12](PHASE2.md) |
 
@@ -33,25 +37,74 @@ owner. A bundle's executable is in `Contents/FreeBSD`; and the choices marked
 Proposed up to the owner's first ruling that day are accepted, to be reworked
 later if need be.
 
-## 3. Next: Phase 4 stage S3, the Dock and launching
+## 3. Next: Phase 4 stage S6 (foreign menus)
 
-S2 is done (PHASE4 §11 has its results). S3 is in progress on
-`phase4/s3-launching`: the work items for S3–S6 and what's done are in
-PHASE4 §12. S3.1–S3.4 are done or mostly done; S3.6 is begun (the Dock starts
-native and GTK applications on a click, in the smoke run). S3.0 lacks
-MenuWire's image and about-to-open, the extras wire's additions and `main()`.
-S4.0 is measured (text copies both ways with `geany`). S5.1 and S5.2 are on
-`phase4/s5-views`, which has all of `phase4/s3-launching`. The Dock at rest
-passes its reference checks against `empty` and `full`. Next: the rest of the
-Dock, S3.0's rest, S3.5, S3.7, S3.8. The new API has had Fable's review
-(reviews/2026-11-30-cocoa-compatibility-2.md has what is open). Before S3
-merges to `main`: its exit, and no unchecked screen.
+`phase4/s6-dbus` has the D-Bus codec (S6.1) and is far behind `main`: merge
+`main` into it first.
+
+**The Finder** was finished on 2026-12-01: browser windows, the desktop,
+opening, file operations and the Trash, dragging, and remembered icon places.
+What it lacks beside a Mac's is listed in
+[refcheck/finder-composed.md](../refcheck/finder-composed.md); its screens
+with no reference are composed and want a second source or a 10.2 capture.
+One test (`theFoldersFileTakesAnyNameAndGoesWhenNotNeeded`) needs user
+extended attributes where the tests' temporary files are; the move across
+two file systems is tested only where `XDG_RUNTIME_DIR` is on another than
+`TMPDIR` (its path through a test's hook runs on both hosts). Left of it: the Force Quit window (the Dock's, D4); file watching (it looks
+every two seconds); spatial windows (D14); column view (D13). Its review
+findings are all fixed or decided limits
+([reviews/2026-12-01-file-operations.md](reviews/2026-12-01-file-operations.md),
+"Every finding left over"); **the limits were accepted by the owner on 2026-12-01.** A window on a hung
+volume shows nothing until it answers, and the rest of the Finder goes on.
+The AppKit and opening gaps its reviews listed are fixed too, in three rounds
+of review ([finder-appkit](reviews/2026-12-01-finder-appkit.md),
+[opening](reviews/2026-12-01-opening.md)); what was not done is listed in the
+opening review.
+
+**Code review of the whole tree (2026-12-01):** all 10 findings verified and
+fixed ([reviews/2026-12-01-code-review.md](reviews/2026-12-01-code-review.md)).
+Strict memory safety is now on for every Swift target that can have it, and
+the build fails on an unmarked unsafe use. Left: 58 types with unsafe storage
+want an audit for `@safe` or `@unsafe`.
+
+**What follows was written before the Finder.**
+
+S1–S4 are on local `main`, with the follow-up from
+`phase4/s3-followup`: the Dock's magnification and S3.8. What else left S3, and
+to where, is at the end of PHASE4 §12's S3 notes. S5.1–S5.3 (scrolling, the
+table and outline views) are on `main`. `phase4/s6-dbus` has the D-Bus codec (S6.1) and is behind
+`main` (merge it in first). S4.0 is measured (text copies both ways with
+`geany`); S4.1 (`NSPasteboard`), S4.2 (`pbs`), S4.3 (`notifyd`) and S4.4
+(on-demand services) are on `main`.
+S5.4 (the toolbar) and S5.5 (dragging, and `NSWorkspace` with S3.5) are on
+`main` too. Open Cocoa findings: reviews/.
 Read first: the Fable review of Cocoa compatibility
 ([reviews/2026-11-30-cocoa-compatibility.md](reviews/2026-11-30-cocoa-compatibility.md),
 §3 on S3, and what PHASE4 §11 lists as left of its "must change now"), and
 S2's notes for S3: the bar's ⌘-Tab stand-in must go when the Dock binds the
 shell protocol, and a live test that starts another process has little
 headroom under 1 s in the jail.
+
+The two-program workspace test (`oneProgramOpensAnotherHearsItComeAndQuitsIt`)
+takes 0.73–0.76 s in an idle jail, near the limit; if it crosses 1 s, take
+out its second opening.
+
+The menu bar's clock test (`theClockComesToTheRightEndAndOpens`) failed now
+and then (about one run in ten, with the other integration suites beside it).
+It was not a slow start, as was thought: `SampleTests` sets `OTO_RUNTIME_DIR`
+in the test process for a moment, a session started then copied it into its
+program's environment, and the program (the bar) looked for its sockets in the
+other test's directory, which was removed. Sessions no longer pass it on
+(`Session.inheritedEnvironment`); the test hasn't failed since in 40 runs of
+the package.
+
+**Still flaky, found while chasing that, not caused by it** (**Proposed:**
+leave): `PasteboardServerTests.takesTheSelectionThereIsAndKeepsItWhenItsOwnerGoes`
+failed twice in 40 runs of the whole integration package (a pipe read from
+`pbs` came back empty, though the copy was read first), never in 40 runs of its
+suite alone. It uses `pbs`, which the Finder work doesn't touch. A copy kept
+after its owner goes may be lost under load: worth a look when S4 is next
+touched.
 
 **Load tests:** don't run `tools/dev bench` on the Linux box (owner,
 2026-11-30). Use the jail. **Don't use `/tmp` there either** (memory-backed):
@@ -91,6 +144,12 @@ there from code that waits in `RunLoop.run`. Details in PHASE4 §11 (S2.8).
   2× display later drawing is in pixels.
 - **Timing headroom:** two integration tests took 0.96–0.99 s in the jail
   (traffic-light hover and press), at the edge of the one-second rule.
+  `theClockComesToTheRightEndAndOpens` allows the clock's helper 0.6 s and
+  has failed now and then, mostly just after a build (2026-11-30: three times
+  seen, once failing a full run on Linux; four reruns then passed; with the
+  drag tests beside it, twice more in full Linux runs and once in six reruns.
+  Alone it takes 0.27 s. A failure showed the bar had said nothing yet, so
+  the 0.6 s was its whole start: now 0.8, as the file's other tests allow).
 - **WindowServer:** input-method keyboard grab and candidate popups, gesture
   and tablet routing, and display sleep are deferred (P2.7).
 
@@ -131,6 +190,15 @@ binary carries an old theme and fails falsely.
   pattern. A `timeout` on `swift test` leaves the test process running.
 - **wlroots' seat:** `notify_enter` drops the held buttons on a focus
   change. Keeping an implicit grab is the compositor's job.
+- **After a merge that adds files to a package,** the first
+  `tools/dev build` may fail in a package that depends on it, saying the new
+  types aren't in scope: build again (seen on Linux, 2026-11-30; the cause
+  wasn't looked into).
+- **A failed session test hangs `swift test`** (`LoginWindowCoreTests`,
+  seen 2026-11-30): it leaves `FakeWindowServer` running and the command
+  doesn't return, though the test has failed (the likely reason is that the
+  stray process holds the output pipe; not checked). Run with
+  `stdbuf -oL` and a `timeout` to see the failure, then kill the stray.
 - **Linux green is not green:** an arc bug passed on Linux and failed in the
   jail, because two roundings of one point were equal on one libm only.
   Compare computed coordinates with a tolerance, or compute them once.

@@ -1,3 +1,4 @@
+import CoreFoundation
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // NSApplication: the shared application, its run loop, event dispatch and
@@ -7,6 +8,11 @@
 // sockets are DispatchSources on the main queue, which the run loop drains.
 // Events are queued by `postEvent(_:atStart:)` and dispatched in order on
 // the next turn of the loop, as Cocoa does.
+
+@_spi(Otorongo) internal import OtoIPC
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// The app's delegate. Natively the methods have default implementations
 /// instead of being optional (under Objective-C interop they will be
@@ -29,6 +35,21 @@ public protocol NSApplicationDelegate: AnyObject {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool
+    /// URLs the application is asked to open. Apple's page: with this
+    /// implemented, `application(_:openFile:)` and `application(_:openFiles:)`
+    /// aren't called. The default hands the files among them to
+    /// `application(_:openFiles:)`.
+    func application(_ application: NSApplication, open urls: [URL])
+    /// The file to open: true if it was opened. Called, before
+    /// `applicationDidFinishLaunching(_:)` if it started the application,
+    /// by the default `application(_:openFiles:)`.
+    func application(_ sender: NSApplication, openFile filename: String) -> Bool
+    /// The files to open. The default calls `application(_:openFile:)` for
+    /// each and replies success if all were opened, else failure. An
+    /// implementation of one's own replies itself, with
+    /// `NSApplication.reply(toOpenOrPrint:)`; one that doesn't reply is taken
+    /// to have opened them.
+    func application(_ sender: NSApplication, openFiles filenames: [String])
 }
 
 extension NSApplicationDelegate {
@@ -48,6 +69,20 @@ extension NSApplicationDelegate {
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
     public func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { true }
     public func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+    public func application(_ application: NSApplication, open urls: [URL]) {
+        let files = urls.filter(\.isFileURL).map(\.path)
+        if files.isEmpty {
+            if !urls.isEmpty { application.reply(toOpenOrPrint: .failure) }
+            return
+        }
+        self.application(application, openFiles: files)
+    }
+    public func application(_ sender: NSApplication, openFile filename: String) -> Bool { false }
+    public func application(_ sender: NSApplication, openFiles filenames: [String]) {
+        var all = true
+        for file in filenames where !application(sender, openFile: file) { all = false }
+        sender.reply(toOpenOrPrint: all ? .success : .failure)
+    }
 }
 
 /// Run `body` at the next turn of the run loop of the thread that runs
@@ -63,7 +98,7 @@ extension NSApplicationDelegate {
 /// run-loop block, which does not wake a sleeping loop.
 func _onNextLoopTurn(_ body: @escaping @MainActor () -> Void) {
     nonisolated(unsafe) let b = body
-    RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { b() } }, forMode: .common)
+    RunLoop.current.add(Timer(timeInterval: 0, repeats: false) { _ in MainActor.assumeIsolated { unsafe b() } }, forMode: .common)
 }
 
 /// The shared application (Cocoa's global `NSApp`).
@@ -88,12 +123,28 @@ open class NSApplication: NSResponder {
     public static let didResignActiveNotification = Notification.Name("NSApplicationDidResignActiveNotification")
 
     private static var _shared: NSApplication?
+    /// The thread the shared application was made on, for what isn't
+    /// isolated to the main actor (NSWorkspace). Set once, with `_shared`;
+    /// read from any thread, so under a lock, which also orders what the
+    /// thread's own state was set to before it can be seen.
+    nonisolated static var _home: ServingThread? {
+        get { homeLock.withLock { unsafe homeStorage } }
+        set { homeLock.withLock { unsafe homeStorage = newValue } }
+    }
+    nonisolated private static let homeLock = NSLock()
+    nonisolated(unsafe) private static var homeStorage: ServingThread?
 
     /// The shared application, made on first use.
     public class var shared: NSApplication {
         if let a = _shared { return a }
+        // First of all, before anything is started from here.
+        let count = Self._takeLaunchFileCount()
         let a = NSApplication()
+        a._launchFileCount = count
         _shared = a
+        _home = ServingThread()
+        // Where distributed notifications are delivered.
+        DistributedNotificationCenter._deliverOnThisThread()
         return a
     }
 
@@ -118,6 +169,73 @@ open class NSApplication: NSResponder {
         _backend._setApplicationMenuAddress(address)
         for w in windows { w._backend?.setMenuAddress(address) }
     }
+
+    /// What the delegate said, with `reply(toOpenOrPrint:)`, of the files
+    /// it is being asked to open.
+    private var _openReply: DelegateReply?
+
+    /// Tell the application how opening files went (Apple's page: "handles
+    /// errors that might occur when the user attempts to open or print
+    /// files"). Delegates call it from `application(_:openFiles:)`; the
+    /// default one does it for them. Nothing is done with it beyond what the
+    /// request is answered: the requester hears a failure or a cancel as a
+    /// refusal. Not here: printing, and an alert for a failure.
+    open func reply(toOpenOrPrint reply: DelegateReply) { _openReply = reply }
+
+    /// The app was asked to open files: it hears, and comes forward. What
+    /// it says of them is the answer: a refusal when it has no delegate, or
+    /// the delegate replied a failure or a cancel; one that never replies
+    /// has taken them.
+    @discardableResult
+    func _open(_ urls: [URL]) -> CommandResult {
+        guard !urls.isEmpty else { return .refused("nothing was given to open") }
+        guard let delegate else { return .refused("this application opens no files") }
+        _openReply = nil
+        delegate.application(self, open: urls)
+        let reply = _openReply
+        _openReply = nil
+        switch reply {
+        case .failure?: return .refused("the application couldn\u{2019}t open them")
+        case .cancel?: return .refused("opening them was cancelled")
+        default:
+            activate()
+            return .ok(nil)
+        }
+    }
+
+    /// The files a program in a bundle was started with: `lsd` starts it with
+    /// exactly its own path and the files, and says how many files in its
+    /// environment (`LaunchWire.openFilesVariable`), which is where Apple's
+    /// launch passes the files of an open request and no other argument. So
+    /// the count must be all the arguments after the program's name: a count
+    /// that leaves some over is one inherited from elsewhere, for arguments
+    /// that are not the request's (an option's value, say). Only whole paths
+    /// to what is there. No count, no files: a program started by hand takes
+    /// none of its arguments for any.
+    static func _launchFiles(_ arguments: [String], isBundle: Bool, count: Int?) -> [URL] {
+        guard isBundle, let count, count > 0, count == arguments.count - 1 else { return [] }
+        return arguments.dropFirst().filter { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// The count `lsd` set, which is read and taken out of the environment
+    /// when the application is made, so that nothing this program starts
+    /// inherits it. `read` and `remove` are the environment's, which a test
+    /// gives its own.
+    static func _takeLaunchFileCount(
+        read: (String) -> String? = { unsafe getenv($0).map { unsafe String(cString: $0) } },
+        remove: (String) -> Void = { unsafe unsetenv($0) }) -> Int? {
+        let name = LaunchWire.openFilesVariable
+        let value = read(name)
+        remove(name)
+        return value.flatMap { Int($0) }
+    }
+
+    /// What the program was started with, and how many of its last arguments
+    /// the open request that started it named, taken when it was made.
+    var _launchArguments = CommandLine.arguments
+    var _launchFileCount: Int?
+    var _launchIsBundle = Bundle.main.bundlePath.hasSuffix(".app")
 
     /// The app was opened again (a click on its Dock tile): it is shown if
     /// hidden, and comes forward. Unless the delegate says it has seen to
@@ -166,13 +284,28 @@ open class NSApplication: NSResponder {
 
     /// See `_waitInPoll`.
     var _lastWaitWasReady = false
+    /// Backends beside the application's own (`_addBackend`).
+    private var _addedBackends: [any WindowBackendProvider] = []
+    /// Another backend some windows are on: its input is waited for too.
+    @_spi(Otorongo) public func _addBackend(_ backend: any WindowBackendProvider) {
+        _addedBackends.append(backend)
+    }
+
     /// What a wait should wake for.
-    var _waitDescriptors: [Int32] { _backendStorage?._waitDescriptors ?? [] }
+    var _waitDescriptors: [Int32] {
+        (_backendStorage?._waitDescriptors ?? []) + _addedBackends.flatMap(\._waitDescriptors)
+    }
+    /// Have what came on them read now.
+    func _readWindowInput() {
+        _backendStorage?._readInput()
+        for backend in _addedBackends { backend._readInput() }
+    }
 
     private var queue: [NSEvent] = []
     private var drainScheduled = false
     private var nextWindowNumber = 1
-    private var launched = false
+    var launched = false
+    var _hasLaunched: Bool { launched }
 
     public override init() { super.init() }
 
@@ -255,9 +388,15 @@ open class NSApplication: NSResponder {
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)
         _publishService()
-        // Launched with no document to open: an untitled one, if the
-        // delegate makes one. (Before "did finish launching": unverified.)
-        if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
+        // Launched with files to open, it opens them; with none, an untitled
+        // one, if the delegate makes one. (Before "did finish launching":
+        // unverified.)
+        let files = Self._launchFiles(_launchArguments, isBundle: _launchIsBundle, count: _launchFileCount)
+        if !files.isEmpty {
+            _openReply = nil
+            delegate?.application(self, open: files)
+            _openReply = nil
+        } else if delegate?.applicationShouldOpenUntitledFile(self) ?? true {
             _ = delegate?.applicationOpenUntitledFile(self)
         }
         let did = Notification(name: Self.didFinishLaunchingNotification, object: self)
@@ -277,7 +416,13 @@ open class NSApplication: NSResponder {
         // waiting (`RunLoopWait.swift`) it isn't needed.
         let keepAlive = Timer(timeInterval: 1e9, repeats: false) { _ in }
         RunLoop.current.add(keepAlive, forMode: .default)
-        defer { keepAlive.invalidate() }
+        runs += 1
+        defer {
+            keepAlive.invalidate()
+            waking?.invalidate()
+            waking = nil
+            runs -= 1
+        }
         while isRunning {
             _turnLoop(before: .distantFuture)
         }
@@ -286,9 +431,29 @@ open class NSApplication: NSResponder {
     /// Stop the main loop after the current event. Called from outside an
     /// event, it wakes the loop so the stop takes effect.
     @IBAction open func stop(_ sender: Any?) {
+        // From within a modal loop it ends that loop, not the main one
+        // (Apple's page for `stop(_:)`).
+        if !_modalRuns.isEmpty { return stopModal() }
         isRunning = false
-        _onNextLoopTurn {}
+        guard runs > 0 else { return _onNextLoopTurn {} }
+        guard waking == nil else { return }
+        // A timer firing doesn't end Foundation's wait, and one fired
+        // before the wait begins leaves it waiting for ever. So this one
+        // stops whatever wait it fires in, again and again until `run` has
+        // returned: a stopped wait may be one nested in `run`'s.
+        let timer = Timer(fire: Date(), interval: 0.01, repeats: true) { _ in
+            CFRunLoopStop(CFRunLoopGetCurrent())
+        }
+        RunLoop.current.add(timer, forMode: .common)
+        waking = timer
     }
+
+    /// The modal loops under way, the innermost last (NSModal.swift).
+    var _modalRuns: [_ModalRun] = []
+
+    /// `run()`s under way, and the timer waking the one being stopped.
+    private var runs = 0
+    private var waking: Timer?
 
     /// Ask the delegate, then end the app.
     @IBAction open func terminate(_ sender: Any?) {
@@ -297,6 +462,8 @@ open class NSApplication: NSResponder {
         let n = Notification(name: Self.willTerminateNotification, object: self)
         delegate?.applicationWillTerminate(n)
         NotificationCenter.default.post(n)
+        // What was copied here is to be there after.
+        NSPasteboard.general._handOver()
         isRunning = false
         _exit(0)
     }
@@ -522,7 +689,23 @@ open class NSApplication: NSResponder {
 
     /// Dispatch an event: key equivalents first (⌘-keys go to the key
     /// window's views), then the event's window.
+    /// The frontmost of our visible windows at `screenPoint`.
+    func _window(at screenPoint: NSPoint) -> NSWindow? {
+        let there = windows.filter { $0.isVisible && $0.frame.contains(screenPoint) }
+        return there.first { $0.isKeyWindow } ?? there.last
+    }
+
     open func sendEvent(_ event: NSEvent) {
+        // A drag we follow ourselves has the pointer and the keyboard.
+        if let drag = _Drag.current, drag.follow(event) { return }
+        // Under a modal loop only its window hears the pointer and keys
+        // (Apple's page for `runModal(for:)`), and the panels that work then.
+        // A release is let through, so that a press made before the loop
+        // began (whose action began it) is ended in its own window.
+        if let modal = modalWindow, _isInput(event.type), !_isRelease(event.type) {
+            let target = event.window ?? keyWindow
+            if target !== modal, !((target as? NSPanel)?.worksWhenModal ?? false) { return }
+        }
         switch event.type {
         case .keyDown:
             if let t = MenuTracking.current {
@@ -531,7 +714,8 @@ open class NSApplication: NSResponder {
             }
             if event.modifierFlags.contains(.command) {
                 if let k = keyWindow, k.performKeyEquivalent(with: event) { return }
-                if let m = mainMenu, m.performKeyEquivalent(with: event) { return }
+                // The menu bar's keys are not the modal window's.
+                if modalWindow == nil, let m = mainMenu, m.performKeyEquivalent(with: event) { return }
             }
             (event.window ?? keyWindow)?.sendEvent(event)
         case .keyUp, .flagsChanged:
@@ -544,6 +728,19 @@ open class NSApplication: NSResponder {
     }
 
     // MARK: Actions
+
+    // MARK: Updating windows
+
+    /// Have the windows brought up to date at the next turn, as one does
+    /// after changing what the toolbar's validation goes by.
+    open func setWindowsNeedUpdate(_ needUpdate: Bool) {
+        guard needUpdate else { return }
+        _onNextLoopTurn { [weak self] in self?.updateWindows() }
+    }
+
+    open func updateWindows() {
+        for window in windows { window.update() }
+    }
 
     /// Send `action` to `target`, or with a nil target to the first object
     /// that has it along the key window's responder chain, the key window's

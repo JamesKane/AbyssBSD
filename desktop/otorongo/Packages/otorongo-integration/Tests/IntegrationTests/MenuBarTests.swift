@@ -82,7 +82,10 @@ import Foundation
         if Binaries.missing != nil || Binaries.menuBar == nil { return }
         let s = try Session(Binaries.windowServer!, Binaries.menuBar!, appEnvironment: ["OTO_MENUBAR_TRACE": "1"],
                             privileged: true, shellApp: true)
-        let shown = Session.wait(0.6) { s.appLines.contains { Self.isClock($0) } }
+        // The wait covers the bar's own start, as long as the other tests
+        // give it: with 0.6 it failed with nothing said yet when other
+        // suites ran beside it.
+        let shown = Session.wait(0.8) { s.appLines.contains { Self.isClock($0) } }
         try #require(shown, "no clock: \(s.appLines)")
         // The clock is last: 12 from the display's edge, and wider than this.
         try s.pointer(["m \(1024 - 12 - 20) 10", "p", "r"])
@@ -120,9 +123,9 @@ import Foundation
             p.executableURL = URL(fileURLWithPath: "/bin/ps")
             p.arguments = ["-o", "time=", "-p", "\(s.appPID)"]
             p.standardOutput = out
-            guard (try? p.run()) != nil else { return 0 }
+            guard (try? p.start()) != nil else { return 0 }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            p.waitUntilExit()
+            p.awaitExit()
             // [[hh:]mm:]ss[.cc]
             return text.split(separator: ":").reduce(0) {
                 $0 * 60 + (Double($1.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0)

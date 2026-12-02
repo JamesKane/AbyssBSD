@@ -87,20 +87,20 @@ package final class SyntheticScene: FrameSink {
         viewportH = viewport.1
         func buf() -> UnsafeMutableBufferPointer<Int32> {
             let b = UnsafeMutableBufferPointer<Int32>.allocate(capacity: max(surfaces, 1))
-            b.initialize(repeating: 0)
-            return b
+            unsafe b.initialize(repeating: 0)
+            return unsafe b
         }
-        x = buf(); y = buf(); w = buf(); h = buf()
+        unsafe x = unsafe buf(); unsafe y = unsafe buf(); unsafe w = unsafe buf(); unsafe h = unsafe buf()
         for i in 0..<count {
-            x[i] = Int32((i &* 37) % Int(viewportW))
-            y[i] = Int32((i &* 53) % Int(viewportH))
-            w[i] = 160
-            h[i] = 120
+            unsafe x[i] = Int32((i &* 37) % Int(viewportW))
+            unsafe y[i] = Int32((i &* 53) % Int(viewportH))
+            unsafe w[i] = 160
+            unsafe h[i] = 120
         }
     }
 
     deinit {
-        x.deallocate(); y.deallocate(); w.deallocate(); h.deallocate()
+        unsafe x.deallocate(); unsafe y.deallocate(); unsafe w.deallocate(); unsafe h.deallocate()
     }
 
     /// Cull to the viewport and add up the damage: bounded by `count`, and
@@ -110,11 +110,11 @@ package final class SyntheticScene: FrameSink {
         var painted: Int32 = 0
         var area: Int64 = 0
         for i in 0..<count {
-            let px = x[i] &+ (phase & 0x3F)
-            let r = px &+ w[i], b = y[i] &+ h[i]
-            if r <= 0 || b <= 0 || px >= viewportW || y[i] >= viewportH { continue }
+            let px = unsafe x[i] &+ (phase & 0x3F)
+            let r = unsafe px &+ w[i], b = unsafe y[i] &+ h[i]
+            if unsafe r <= 0 || b <= 0 || px >= viewportW || y[i] >= viewportH { continue }
             let cw = min(r, viewportW) &- max(px, 0)
-            let ch = min(b, viewportH) &- max(y[i], 0)
+            let ch = unsafe min(b, viewportH) &- max(y[i], 0)
             if cw > 0 && ch > 0 {
                 area &+= Int64(cw &* ch)
                 painted &+= 1

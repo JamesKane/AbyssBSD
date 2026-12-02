@@ -26,9 +26,9 @@ public final class CGGradient: Sendable {
         let n = space.numberOfComponents + 1
         var colors: [CGColor] = []
         for i in 0..<count {
-            colors.append(CGColor(space: space, comps: Array(UnsafeBufferPointer(start: colorComponents + i * n, count: n))))
+            unsafe colors.append(CGColor(space: space, comps: Array(UnsafeBufferPointer(start: colorComponents + i * n, count: n))))
         }
-        let locs = locations.map { Array(UnsafeBufferPointer(start: $0, count: count)) }
+        let locs = unsafe locations.map { unsafe Array(UnsafeBufferPointer(start: $0, count: count)) }
         self.init(colorsSpace: space, colors: colors, locations: locs)
     }
 

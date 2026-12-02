@@ -48,7 +48,7 @@ final class Run: WindowDelegate {
 
     // WindowDelegate
     nonisolated func render(_ window: Window, into buffer: PixelBuffer) {
-        buffer.data.initializeMemory(as: UInt8.self, repeating: 0xC0, count: Int(buffer.stride) * Int(buffer.height))
+        unsafe buffer.data.initializeMemory(as: UInt8.self, repeating: 0xC0, count: Int(buffer.stride) * Int(buffer.height))
     }
     nonisolated func windowDidConfigure(_ window: Window, change: ConfigureState.Change) {
         MainActor.assumeIsolated { note("configure") }
@@ -70,17 +70,17 @@ final class Run: WindowDelegate {
         guard let w = Window(display: display, title: "probe", appID: "org.otorongo.probe",
                              width: 64, height: 48, delegate: self) else { return false }
         window = w
-        guard socketpair(AF_UNIX, streamSocketType, 0, &pair) == 0 else { return false }
+        guard unsafe socketpair(AF_UNIX, streamSocketType, 0, &pair) == 0 else { return false }
         let fd = pair[0]
         let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         let me = self
         src.setEventHandler {
             var b: UInt8 = 0
-            if read(fd, &b, 1) == 1 { MainActor.assumeIsolated { me.socketRead = true; me.note("socket") } }
+            if unsafe read(fd, &b, 1) == 1 { MainActor.assumeIsolated { me.socketRead = true; me.note("socket") } }
         }
         src.resume()
         source = src
-        after(0.02) { _ = write(self.pair[1], "x", 1); self.note("wrote") }
+        after(0.02) { _ = unsafe write(self.pair[1], "x", 1); self.note("wrote") }
         return true
     }
 
@@ -98,15 +98,15 @@ final class Run: WindowDelegate {
         after(0.05) {
             self.note("sync sent")
             self.syncSentMs = Display.nowMs()
-            self.syncListener.done = { data, cb, _ in
-                if let cb { wl_callback_destroy(cb) }
-                guard let data else { return }
-                let me = Unmanaged<Run>.fromOpaque(data).takeUnretainedValue()
+            unsafe self.syncListener.done = { data, cb, _ in
+                if let cb = unsafe cb { unsafe wl_callback_destroy(cb) }
+                guard let data = unsafe data else { return }
+                let me = unsafe Unmanaged<Run>.fromOpaque(data).takeUnretainedValue()
                 MainActor.assumeIsolated { me.syncAnsweredMs = Display.nowMs(); me.note("sync answered") }
             }
-            if let cb = wl_display_sync(self.display.display) {
-                withUnsafeMutablePointer(to: &self.syncListener) { l in
-                    _ = wl_proxy_add_listener(cb, UnsafeMutableRawPointer(l).assumingMemoryBound(to: (@convention(c) () -> Void)?.self),
+            if let cb = unsafe wl_display_sync(self.display.display) {
+                unsafe withUnsafeMutablePointer(to: &self.syncListener) { l in
+                    _ = unsafe wl_proxy_add_listener(cb, UnsafeMutableRawPointer(l).assumingMemoryBound(to: (@convention(c) () -> Void)?.self),
                                               Unmanaged.passUnretained(self).toOpaque())
                 }
             }

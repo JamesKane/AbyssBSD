@@ -30,16 +30,13 @@ public protocol WindowBackendProvider: AnyObject {
     /// The descriptors whose input AppKit should wake for, where it does its
     /// own waiting (`RunLoopWait.swift`).
     var _waitDescriptors: [Int32] { get }
+    /// AppKit's wait found one of them readable: read and handle what came,
+    /// without waiting.
+    func _readInput()
     /// Whether the system says when the app is active, through
     /// `NSApplication._systemActivatedApplication`. Where it doesn't, AppKit
     /// takes the app to be active while one of its windows is.
     var _reportsApplicationActive: Bool { get }
-    /// The system clipboard's text. `_clipboardHasText` reads nothing, so
-    /// menus can be validated by it; reading asks the owning application
-    /// and can fail.
-    var _clipboardHasText: Bool { get }
-    func _readClipboardText() -> String?
-    func _writeClipboardText(_ text: String)
     /// Ask the system to hide every other app, or to show every hidden one.
     /// It does either only for the app in front.
     /// Say where the app's menus are, whether or not it has a window.
@@ -49,15 +46,25 @@ public protocol WindowBackendProvider: AnyObject {
     func _requestActivation()
     func _hideOtherApplications()
     func _unhideAllApplications()
+    /// Carry a drag. False when the system can't: AppKit then follows the
+    /// pointer itself, over its own windows.
+    func _startDrag(_ drag: _CarriedDrag) -> Bool
+    /// Have the running applications listed: `changed` has them all before
+    /// this returns, and again, on a later turn of the run loop, after each
+    /// change. False when the system lists none. Asked once.
+    func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool
 }
 
 extension WindowBackendProvider {
     public var _waitDescriptors: [Int32] { [] }
+    public func _readInput() {}
     public var _reportsApplicationActive: Bool { false }
     public func _setApplicationMenuAddress(_ address: String) {}
     public func _requestActivation() {}
     public func _hideOtherApplications() {}
     public func _unhideAllApplications() {}
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool { false }
+    public func _watchApplications(_ changed: @escaping @MainActor ([_ListedApplication]) -> Void) -> Bool { false }
     public func setApplicationHidden(_ hidden: Bool, activate: Bool) -> Bool { false }
 }
 
@@ -116,6 +123,16 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
     public var hidesApplications = false
     public private(set) var hideRequests: [(hidden: Bool, activate: Bool)] = []
 
+    /// Stand in for a window system that carries drags (tests).
+    public var carriesDrags: ((_CarriedDrag) -> Bool)?
+    public func _startDrag(_ drag: _CarriedDrag) -> Bool { carriesDrags?(drag) ?? false }
+
+    /// Stand in for a window system's input (tests).
+    public var waitDescriptors: [Int32] = []
+    public var onInput: (() -> Void)?
+    public var _waitDescriptors: [Int32] { waitDescriptors }
+    public func _readInput() { onInput?() }
+
     /// Stand in for a system that says when the app is active (tests).
     public var reportsApplicationActive = false
     public var _reportsApplicationActive: Bool { reportsApplicationActive }
@@ -129,11 +146,6 @@ public final class OffscreenBackendProvider: WindowBackendProvider {
 
     /// What was asked about the other apps.
     public private(set) var requestsOfOthers: [String] = []
-    /// A clipboard of this process's own.
-    private var clipboardText: String?
-    public var _clipboardHasText: Bool { clipboardText != nil }
-    public func _readClipboardText() -> String? { clipboardText }
-    public func _writeClipboardText(_ text: String) { clipboardText = text }
     public func _hideOtherApplications() { requestsOfOthers.append("hide others") }
     public func _unhideAllApplications() { requestsOfOthers.append("unhide all") }
 
@@ -182,7 +194,7 @@ public final class OffscreenWindowBackend: WindowBackend {
 
     public func present(size: NSSize, _ body: (CGContext) -> Void) {
         let w = max(1, Int((size.width * scale).rounded(.up))), h = max(1, Int((size.height * scale).rounded(.up)))
-        let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+        let c = unsafe CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
                           bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
         c.scaleBy(x: scale, y: scale)

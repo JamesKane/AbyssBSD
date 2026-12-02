@@ -36,10 +36,10 @@ package final class Server {
     /// signal sources can point at it before the server is fully made.
     private let stopFlag: UnsafeMutablePointer<Bool>
     private var stopRequested: Bool {
-        get { stopFlag.pointee }
-        set { stopFlag.pointee = newValue }
+        get { unsafe stopFlag.pointee }
+        set { unsafe stopFlag.pointee = newValue }
     }
-    private var signalSources: [OpaquePointer?] = []
+    private var signalSources: [OpaquePointer?] = unsafe []
     package private(set) var framesServed = 0
 
     /// - Parameters:
@@ -54,45 +54,45 @@ package final class Server {
         // connect, it can also send SIGTERM, and that must end the loop
         // cleanly, never kill the process with its sockets left behind.
         let flag = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
-        flag.initialize(to: false)
-        stopFlag = flag
+        unsafe flag.initialize(to: false)
+        unsafe stopFlag = unsafe flag
         for sig in [SIGTERM, SIGINT, SIGHUP] {
-            signalSources.append(wl_event_loop_add_signal(session.eventLoop, sig, { _, data in
-                data?.assumingMemoryBound(to: Bool.self).pointee = true
+            unsafe signalSources.append(wl_event_loop_add_signal(session.eventLoop, sig, { _, data in
+                unsafe data?.assumingMemoryBound(to: Bool.self).pointee = true
                 return 0
-            }, flag))
+            }, unsafe flag))
         }
         // The outputs side by side, the first the main display.
         var displays: [DisplayBox] = []
         var x: Int32 = 0
-        for o in session.outputs {
-            let name = String(cString: o.pointee.name)
-            displays.append(DisplayBox(name: name, x: x, y: 0, width: o.pointee.width, height: o.pointee.height,
+        for unsafe o in unsafe session.outputs {
+            let name = unsafe String(cString: o.pointee.name)
+            unsafe displays.append(DisplayBox(name: name, x: x, y: 0, width: o.pointee.width, height: o.pointee.height,
                                        scale: Double(o.pointee.scale)))
-            x += o.pointee.width
+            unsafe x += o.pointee.width
         }
         let layout = DisplayLayout(displays)
         compositor = try Compositor(session: session, layout: layout, stage: stage, places: places,
                                     socket: socket, privilegedSocket: privilegedSocket)
         seat = try Seat(compositor: compositor, keyboardDefaults: keyboardDefaults)
-        for (o, d) in zip(session.outputs, displays) { addOutput(o, display: d) }
+        for unsafe (o, d) in unsafe zip(session.outputs, displays) { unsafe addOutput(o, display: d) }
         rebuildConductor()
 
-        session.onOutputRemoved = { [unowned self] o in
-            for out in outputs where out.isBound(to: o) { out.detach() }
+        unsafe session.onOutputRemoved = { [unowned self] o in
+            for out in outputs where unsafe out.isBound(to: o) { out.detach() }
         }
-        session.onOutputAdded = { [unowned self] o in outputArrived(o) }
+        unsafe session.onOutputAdded = { [unowned self] o in unsafe outputArrived(o) }
     }
 
     deinit {
-        for s in signalSources { if let s { wl_event_source_remove(s) } }
-        stopFlag.deallocate()
+        for unsafe s in unsafe signalSources { if let s = unsafe s { unsafe wl_event_source_remove(s) } }
+        unsafe stopFlag.deallocate()
     }
 
     private func addOutput(_ o: UnsafeMutablePointer<wlr_output>, display d: DisplayBox) {
-        let out = WlrootsOutput(o, session: session)
+        let out = unsafe WlrootsOutput(o, session: session)
         let scene = SurfaceScene(display: d, capacity: 2048, nodeCapacity: 1024)
-        scene.renderer = session.renderer
+        unsafe scene.renderer = unsafe session.renderer
         out.scene = scene
         outputs.append(out)
         scenes.append(scene)
@@ -108,24 +108,33 @@ package final class Server {
     /// An output came (back): the same name reattaches, keeping its scene
     /// and clock; a new one joins the layout to the right.
     private func outputArrived(_ o: UnsafeMutablePointer<wlr_output>) {
-        let name = String(cString: o.pointee.name)
+        let name = unsafe String(cString: o.pointee.name)
         if let i = outputs.firstIndex(where: { $0.name == name && !$0.attached }) {
-            outputs[i].attach(o)
+            unsafe outputs[i].attach(o)
             retunes.insert(i)
             return
         }
         var layout = compositor.layout
         let b = layout.bounds
-        let d = DisplayBox(name: name, x: b.x + b.width, y: 0, width: o.pointee.width, height: o.pointee.height,
+        let d = unsafe DisplayBox(name: name, x: b.x + b.width, y: 0, width: o.pointee.width, height: o.pointee.height,
                            scale: Double(o.pointee.scale))
         layout.add(d)
-        addOutput(o, display: d)
+        unsafe addOutput(o, display: d)
         if serving { rebuildPending = true } else { rebuildConductor() }
         compositor.outputsChanged(layout)
     }
 
     /// The main display's input-to-reply samples (C6).
-    package var replyLatency: InputLatencies { conductor?.metronomes.first?.replyLatency ?? InputLatencies() }
+    package var replyLatency: InputLatencies { replies(.menu) }
+
+    package func replies(_ kind: ReplyKind) -> InputLatencies {
+        guard let m = conductor?.metronomes.first else { return InputLatencies() }
+        return switch kind {
+        case .menu: m.replyLatency
+        case .switching: m.switchLatency
+        case .pointer: m.pointerLatency
+        }
+    }
 
     /// Serve the next frame (whichever output is due first), then release
     /// clients to draw the one after.
@@ -166,31 +175,35 @@ package final class Server {
     /// then destroys the privileged socket and the display, which removes
     /// the sockets and the lock file.
     package func shutdown() {
-        for s in signalSources { if let s { wl_event_source_remove(s) } }
-        signalSources = []
-        wl_display_destroy_clients(session.display)
+        for unsafe s in unsafe signalSources { if let s = unsafe s { unsafe wl_event_source_remove(s) } }
+        unsafe signalSources = unsafe []
+        unsafe wl_display_destroy_clients(session.display)
     }
 
     private var measureFrom: [UInt64] = []
     private var commitsFrom = 0
     private var framesFrom = 0
-    private var repliesFrom = 0
+    private var repliesFrom: [ReplyKind: Int] = [:]
 
-    /// C6's lines: the menus answered since measuring began, the 99th
-    /// percentile (nearest rank) and the median and worst, in frames and
-    /// milliseconds.
-    private func replyReport() -> [String] {
-        let all = replyLatency
-        let n = min(all.count - repliesFrom, all.retained)
-        var lines = ["menu replies      \(n)"]
+    /// C6's lines for one kind of reply (`name`): those since measuring
+    /// began, the 99th percentile (nearest rank) and the median and worst, in
+    /// frames and milliseconds.
+    private func replyReport(_ kind: ReplyKind, _ name: String) -> [String] {
+        let all = replies(kind)
+        let n = min(all.count - repliesFrom[kind, default: 0], all.retained)
+        func line(_ what: String, _ value: String) -> String {
+            let title = "\(name) \(what)"
+            return title + String(repeating: " ", count: max(1, 18 - title.count)) + value
+        }
+        var lines = [line("replies", "\(n)")]
         guard n > 0 else { return lines }
         let samples = (all.retained - n..<all.retained).map { all.sample($0) }
         func rank(_ p: Int) -> Int { min(max(1, (p * n + 99) / 100), n) - 1 }
         let frames = samples.map(\.frames).sorted(), ns = samples.map(\.ns).sorted()
         func ms(_ v: UInt64) -> String { "\(v / 1_000_000).\(String(v % 1_000_000 / 10_000 + 100).dropFirst())" }
-        lines.append("menu reply p99    \(frames[rank(99)]) frames")
-        lines.append("menu reply p99 ms \(ms(ns[rank(99)]))")
-        lines.append("menu reply median \(ms(ns[rank(50)])) ms, worst \(ms(ns[n - 1])) ms")
+        lines.append(line("reply p99", "\(frames[rank(99)]) frames"))
+        lines.append(line("reply p99 ms", "\(ms(ns[rank(99)]))"))
+        lines.append(line("reply median", "\(ms(ns[rank(50)])) ms, best \(ms(ns[0])) ms, worst \(ms(ns[n - 1])) ms"))
         return lines
     }
 
@@ -201,7 +214,7 @@ package final class Server {
         measureFrom = recorders.map(\.count)
         commitsFrom = compositor.clientCommits
         framesFrom = framesServed
-        repliesFrom = replyLatency.count
+        for kind in [ReplyKind.menu, .switching, .pointer] { repliesFrom[kind] = replies(kind).count }
     }
 
     /// The run's summary, for `headless --socket --frames` and the C2 bench:
@@ -220,7 +233,7 @@ package final class Server {
             "missed flips      \(missed) of \(frames)",
             "client commits    \(compositor.clientCommits - commitsFrom)",
             "display period    \(period) ns",
-        ] + replyReport()
+        ] + replyReport(.menu, "menu") + replyReport(.switching, "switch") + replyReport(.pointer, "pointer")
     }
 
     /// Ask for real-time scheduling, as the frame contract wants on metal.
@@ -228,7 +241,7 @@ package final class Server {
     @discardableResult
     package static func requestRealtime() -> Bool {
         let e = tw_request_realtime(16)
-        if e != 0 { ServerLog.say("real-time priority refused (\(String(cString: strerror(e)))); running without it") }
+        if e != 0 { ServerLog.say(unsafe "real-time priority refused (\(String(cString: strerror(e)))); running without it") }
         return e == 0
     }
 }

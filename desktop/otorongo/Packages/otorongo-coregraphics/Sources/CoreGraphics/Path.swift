@@ -22,17 +22,17 @@ public class CGPath: CustomStringConvertible, Equatable, @unchecked Sendable {
     init(elements: [Element]) { self.elements = elements }
 
     public convenience init(rect: CGRect, transform: UnsafePointer<CGAffineTransform>?) {
-        let m = CGMutablePath(); m.addRect(rect, transform: transform?.pointee ?? .identity)
+        let m = CGMutablePath(); unsafe m.addRect(rect, transform: transform?.pointee ?? .identity)
         self.init(elements: m.elements)
     }
     public convenience init(ellipseIn rect: CGRect, transform: UnsafePointer<CGAffineTransform>?) {
-        let m = CGMutablePath(); m.addEllipse(in: rect, transform: transform?.pointee ?? .identity)
+        let m = CGMutablePath(); unsafe m.addEllipse(in: rect, transform: transform?.pointee ?? .identity)
         self.init(elements: m.elements)
     }
     public convenience init(roundedRect rect: CGRect, cornerWidth: CGFloat, cornerHeight: CGFloat,
                             transform: UnsafePointer<CGAffineTransform>?) {
         let m = CGMutablePath()
-        m.addRoundedRect(in: rect, cornerWidth: cornerWidth, cornerHeight: cornerHeight,
+        unsafe m.addRoundedRect(in: rect, cornerWidth: cornerWidth, cornerHeight: cornerHeight,
                          transform: transform?.pointee ?? .identity)
         self.init(elements: m.elements)
     }
@@ -56,7 +56,7 @@ public class CGPath: CustomStringConvertible, Equatable, @unchecked Sendable {
 
     public func copy() -> CGPath? { CGPath(elements: elements) }
     public func copy(using transform: UnsafePointer<CGAffineTransform>?) -> CGPath? {
-        CGPath(elements: Self.transform(elements, transform?.pointee ?? .identity))
+        unsafe CGPath(elements: Self.transform(elements, transform?.pointee ?? .identity))
     }
     public func mutableCopy() -> CGMutablePath? { CGMutablePath(elements: elements) }
 
@@ -149,18 +149,18 @@ public class CGPath: CustomStringConvertible, Equatable, @unchecked Sendable {
 
     public func applyWithBlock(_ block: (UnsafePointer<CGPathElement>) -> Void) {
         var pts = [CGPoint](repeating: .zero, count: 3)
-        pts.withUnsafeMutableBufferPointer { buf in
+        unsafe pts.withUnsafeMutableBufferPointer { buf in
             let base = buf.baseAddress!
             for e in elements {
-                var el = CGPathElement(type: .closeSubpath, points: base)
+                var el = unsafe CGPathElement(type: .closeSubpath, points: base)
                 switch e {
-                case .move(let p): el.type = .moveToPoint; base[0] = p
-                case .line(let p): el.type = .addLineToPoint; base[0] = p
-                case .quad(let c, let p): el.type = .addQuadCurveToPoint; base[0] = c; base[1] = p
-                case .curve(let c1, let c2, let p): el.type = .addCurveToPoint; base[0] = c1; base[1] = c2; base[2] = p
+                case .move(let p): el.type = .moveToPoint; unsafe base[0] = p
+                case .line(let p): el.type = .addLineToPoint; unsafe base[0] = p
+                case .quad(let c, let p): el.type = .addQuadCurveToPoint; unsafe base[0] = c; unsafe base[1] = p
+                case .curve(let c1, let c2, let p): el.type = .addCurveToPoint; unsafe base[0] = c1; unsafe base[1] = c2; unsafe base[2] = p
                 case .close: break
                 }
-                withUnsafePointer(to: &el) { block($0) }
+                unsafe withUnsafePointer(to: &el) { unsafe block($0) }
             }
         }
     }

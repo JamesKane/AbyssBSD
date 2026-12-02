@@ -38,9 +38,9 @@ package enum CompositorError: Error, Equatable, CustomStringConvertible {
 private final class XdgDecoration {
     let decoration: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>
     weak var compositor: Compositor?
-    var listeners: [UnsafeMutablePointer<tw_listener>?] = []
-    init(_ d: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>, _ c: Compositor) { decoration = d; compositor = c }
-    deinit { for l in listeners { tw_listener_free(l) } }
+    var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
+    init(_ d: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>, _ c: Compositor) { unsafe decoration = unsafe d; compositor = c }
+    deinit { for unsafe l in unsafe listeners { unsafe tw_listener_free(l) } }
 }
 
 /// KDE's server-decoration object: GTK 3 and 4 (and so Firefox) ask for a
@@ -48,9 +48,9 @@ private final class XdgDecoration {
 private final class KdeDecoration {
     let decoration: UnsafeMutablePointer<wlr_server_decoration>
     weak var compositor: Compositor?
-    var listeners: [UnsafeMutablePointer<tw_listener>?] = []
-    init(_ d: UnsafeMutablePointer<wlr_server_decoration>, _ c: Compositor) { decoration = d; compositor = c }
-    deinit { for l in listeners { tw_listener_free(l) } }
+    var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
+    init(_ d: UnsafeMutablePointer<wlr_server_decoration>, _ c: Compositor) { unsafe decoration = unsafe d; compositor = c }
+    deinit { for unsafe l in unsafe listeners { unsafe tw_listener_free(l) } }
 }
 
 package final class Compositor {
@@ -73,8 +73,8 @@ package final class Compositor {
         didSet {
             guard let s = seat, oldValue !== s else { return }
             wireSeat(s)
-            constraints = PointerConstraints(compositor: self, seat: s.seat)
-            textInput = TextInputRelay(compositor: self, seat: s.seat)
+            constraints = unsafe PointerConstraints(compositor: self, seat: s.seat)
+            textInput = unsafe TextInputRelay(compositor: self, seat: s.seat)
         }
     }
 
@@ -102,7 +102,7 @@ package final class Compositor {
     private var closedMenus: [LayerSurface] = []
     private var closedMenusSource: OpaquePointer?
     /// The clients last told their application is in front.
-    var toldActive: Set<OpaquePointer> = []
+    var toldActive: Set<OpaquePointer> = unsafe []
     /// Activation requests turned down (a witness for the tests).
     package var activationsRefused = 0
     /// A pushed listing is due (Shell.swift).
@@ -116,11 +116,17 @@ package final class Compositor {
 
     // MARK: Applications (Shell.swift)
 
-    var appNumbers: [OpaquePointer: UInt32] = [:]
+    var appNumbers: [OpaquePointer: UInt32] = unsafe [:]
     /// Heard when each of those clients goes.
-    var appClientListeners: [OpaquePointer: UnsafeMutablePointer<tw_listener>] = [:]
+    var appClientListeners: [OpaquePointer: UnsafeMutablePointer<tw_listener>] = unsafe [:]
     /// What an application was last known by, for when it has no window.
-    var appMemory: [UInt32: (appID: String, menuAddress: String)] = [:]
+    var appMemory: [UInt32: (appID: String, menuAddress: String, process: Int32)] = [:]
+    /// otorongo_workspace_v1 (Workspace.swift).
+    var workspace: OpaquePointer?
+    var workspaceSource: OpaquePointer?
+    var lastWorkspaceListing: [WorkspaceEntry]?
+    /// How many changed listings have been pushed (a witness for the tests).
+    package internal(set) var workspacePushes = 0
     /// The application in front with no window on screen; 0 for none.
     var windowlessFront: UInt32 = 0
     var lastAppNumber: UInt32 = 0
@@ -151,7 +157,7 @@ package final class Compositor {
     package private(set) var outputLayout: UnsafeMutablePointer<wlr_output_layout>?
     package private(set) var kdeDecorationManager: UnsafeMutablePointer<wlr_server_decoration_manager>?
     package private(set) var dmabufOffered = false
-    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     private var xdgDecorations: [XdgDecoration] = []
     private var kdeDecorations: [KdeDecoration] = []
     private var lastToplevelID: UInt32 = 0
@@ -188,16 +194,16 @@ package final class Compositor {
         self.layout = layout
         self.stage = stage
         self.places = places
-        self.art = ArtTextures(renderer: session.renderer)
-        let display = session.display
+        self.art = unsafe ArtTextures(renderer: session.renderer)
+        let display = unsafe session.display
 
         // The arrangement, told to wlroots and through xdg-output to clients.
-        outputLayout = wlr_output_layout_create(display)
-        if let ol = outputLayout {
+        unsafe outputLayout = unsafe wlr_output_layout_create(display)
+        if let ol = unsafe outputLayout {
             for d in layout.displays {
-                if let o = session.output(named: d.name) { _ = wlr_output_layout_add(ol, o, d.x, d.y) }
+                if let o = unsafe session.output(named: d.name) { _ = unsafe wlr_output_layout_add(ol, o, d.x, d.y) }
             }
-            _ = wlr_xdg_output_manager_v1_create(display, ol)
+            _ = unsafe wlr_xdg_output_manager_v1_create(display, ol)
         }
 
         // wl_compositor 6 *without* a renderer: a commit only records its
@@ -205,99 +211,99 @@ package final class Compositor {
         // (SurfaceRecord; P2.13's GLES C2 finding). And wl_shm, which
         // wlr_compositor_create does not make and without which no client
         // can attach a buffer.
-        guard let comp = wlr_compositor_create(display, 6, nil) else { throw .noGlobal("wl_compositor") }
-        _ = wlr_subcompositor_create(display)
-        _ = wlr_shm_create_with_renderer(display, 1, session.renderer)
-        _ = wlr_data_device_manager_create(display)
-        _ = wlr_primary_selection_v1_device_manager_create(display)
-        _ = wlr_viewporter_create(display)
-        _ = wlr_fractional_scale_manager_v1_create(display, 1)
-        guard wlr_presentation_create(display, session.backend, 2) != nil else { throw .noGlobal("wp_presentation") }
+        guard let comp = unsafe wlr_compositor_create(display, 6, nil) else { throw .noGlobal("wl_compositor") }
+        _ = unsafe wlr_subcompositor_create(display)
+        _ = unsafe wlr_shm_create_with_renderer(display, 1, session.renderer)
+        _ = unsafe wlr_data_device_manager_create(display)
+        _ = unsafe wlr_primary_selection_v1_device_manager_create(display)
+        _ = unsafe wlr_viewporter_create(display)
+        _ = unsafe wlr_fractional_scale_manager_v1_create(display, 1)
+        guard unsafe wlr_presentation_create(display, session.backend, 2) != nil else { throw .noGlobal("wp_presentation") }
         // linux-dmabuf from the renderer: what it can import. pixman (every
         // headless run) imports none, so it is not offered there (§2.73).
-        dmabufOffered = wlr_linux_dmabuf_v1_create_with_renderer(display, 5, session.renderer) != nil
-        _ = wlr_security_context_manager_v1_create(display)
-        _ = wlr_pointer_gestures_v1_create(display)
-        _ = wlr_tablet_v2_create(display)
+        dmabufOffered = unsafe wlr_linux_dmabuf_v1_create_with_renderer(display, 5, session.renderer) != nil
+        _ = unsafe wlr_security_context_manager_v1_create(display)
+        _ = unsafe wlr_pointer_gestures_v1_create(display)
+        _ = unsafe wlr_tablet_v2_create(display)
 
         // xdg-shell 6, for `suspended`. wm_capabilities are answered per
         // window on its first commit, never left to wlroots' default, which
         // claims a window menu the WindowServer does not draw.
-        guard let shell = wlr_xdg_shell_create(display, 6) else { throw .noGlobal("xdg_wm_base") }
-        xdgShell = shell
+        guard let shell = unsafe wlr_xdg_shell_create(display, 6) else { throw .noGlobal("xdg_wm_base") }
+        unsafe xdgShell = unsafe shell
 
         // Server-side decorations, two ways (P2.0c): xdg-decoration, which
         // foot, Qt and our own test client use, and KDE's, which is the only
         // way GTK asks. Both are answered "server-side" when asked.
-        guard let xdgDeco = wlr_xdg_decoration_manager_v1_create(display) else {
+        guard let xdgDeco = unsafe wlr_xdg_decoration_manager_v1_create(display) else {
             throw .noGlobal("zxdg_decoration_manager_v1")
         }
-        guard let kde = wlr_server_decoration_manager_create(display) else {
+        guard let kde = unsafe wlr_server_decoration_manager_create(display) else {
             throw .noGlobal("org_kde_kwin_server_decoration_manager")
         }
-        wlr_server_decoration_manager_set_default_mode(kde, UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
-        kdeDecorationManager = kde
+        unsafe wlr_server_decoration_manager_set_default_mode(kde, UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
+        unsafe kdeDecorationManager = unsafe kde
 
-        let me = Unmanaged.passUnretained(self).toOpaque()
-        listeners.append(tw_listen(&comp.pointee.events.new_surface, { ctx, data in
-            guard let ctx, let data else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
+        unsafe listeners.append(tw_listen(&comp.pointee.events.new_surface, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             c.surfacesCreated += 1
-            SurfaceRecord.watch(data.assumingMemoryBound(to: wlr_surface.self), for: c)
-        }, me))
-        listeners.append(tw_listen(&shell.pointee.events.new_toplevel, { ctx, data in
-            guard let ctx, let data else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            unsafe SurfaceRecord.watch(data.assumingMemoryBound(to: wlr_surface.self), for: c)
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&shell.pointee.events.new_toplevel, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
             c.lastToplevelID &+= 1
-            let t = Toplevel(data.assumingMemoryBound(to: wlr_xdg_toplevel.self), id: c.lastToplevelID, compositor: c)
-            t.app = c.applicationNumber(for: t.client)
+            let t = unsafe Toplevel(data.assumingMemoryBound(to: wlr_xdg_toplevel.self), id: c.lastToplevelID, compositor: c)
+            t.app = unsafe c.applicationNumber(for: t.client)
             t.hidden = c.hiddenApps.contains(t.app)
             c.toplevels.append(t)
-        }, me))
-        listeners.append(tw_listen(&shell.pointee.events.new_popup, { ctx, data in
-            guard let ctx, let data else { return }
-            let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            c.popups.append(PopupSurface(data.assumingMemoryBound(to: wlr_xdg_popup.self), compositor: c))
-        }, me))
-        listeners.append(tw_listen(&xdgDeco.pointee.events.new_toplevel_decoration, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&shell.pointee.events.new_popup, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            unsafe c.popups.append(PopupSurface(data.assumingMemoryBound(to: wlr_xdg_popup.self), compositor: c))
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&xdgDeco.pointee.events.new_toplevel_decoration, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 .newXdgDecoration(data.assumingMemoryBound(to: wlr_xdg_toplevel_decoration_v1.self))
-        }, me))
-        listeners.append(tw_listen(&kde.pointee.events.new_decoration, { ctx, data in
-            guard let ctx, let data else { return }
-            Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        }, unsafe me))
+        unsafe listeners.append(tw_listen(&kde.pointee.events.new_decoration, { ctx, data in
+            guard let ctx = unsafe ctx, let data = unsafe data else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                 .newKdeDecoration(data.assumingMemoryBound(to: wlr_server_decoration.self))
-        }, me))
+        }, unsafe me))
         // xdg-activation: a client raising its own window (the spatial Finder
         // re-opening a folder brings its window forward).
-        if let activation = wlr_xdg_activation_v1_create(display) {
-            listeners.append(tw_listen(&activation.pointee.events.request_activate, { ctx, data in
-                guard let ctx, let data else { return }
-                let c = Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-                let ev = data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
-                guard let s = ev.pointee.surface, let t = c.toplevels.first(where: { $0.surface == s }) else { return }
-                let mayCome = c.mayActivate(t, with: ev.pointee.token)
+        if let activation = unsafe wlr_xdg_activation_v1_create(display) {
+            unsafe listeners.append(tw_listen(&activation.pointee.events.request_activate, { ctx, data in
+                guard let ctx = unsafe ctx, let data = unsafe data else { return }
+                let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+                let ev = unsafe data.assumingMemoryBound(to: wlr_xdg_activation_v1_request_activate_event.self)
+                guard let s = unsafe ev.pointee.surface, let t = c.toplevels.first(where: { unsafe $0.surface == s }) else { return }
+                let mayCome = unsafe c.mayActivate(t, with: ev.pointee.token)
                 // A token another application asked for, naming this
                 // window's app id: the window joins that application (a
                 // launcher's child, a browser's second process).
-                if let token = ev.pointee.token, let src = token.pointee.surface?.pointee.resource,
-                   let srcClient = wl_resource_get_client(src), srcClient != t.client,
-                   let want = token.pointee.app_id, let have = t.appID, String(cString: want) == have,
-                   let srcApp = c.appNumbers[srcClient] {
-                    c.join(client: t.client, to: srcApp)
+                if let token = unsafe ev.pointee.token, let src = unsafe token.pointee.surface?.pointee.resource,
+                   let srcClient = unsafe wl_resource_get_client(src), unsafe srcClient != t.client,
+                   let want = unsafe token.pointee.app_id, let have = t.appID, unsafe String(cString: want) == have,
+                   let srcApp = unsafe c.appNumbers[srcClient] {
+                    unsafe c.join(client: t.client, to: srcApp)
                 }
                 guard mayCome else {
                     c.activationsRefused += 1
                     return
                 }
                 c.activate(window: t)
-            }, me))
+            }, unsafe me))
         }
 
         // Explicit sync, only where it can be kept (§2.87).
-        explicitSync = ExplicitSync(display: display, compositor: comp, renderer: session.renderer, backend: session.backend)
-        if explicitSync != nil { stage.acquire = { ExplicitSync.acquire($0) } }
+        explicitSync = unsafe ExplicitSync(display: display, compositor: comp, renderer: session.renderer, backend: session.backend)
+        if explicitSync != nil { unsafe stage.acquire = { unsafe ExplicitSync.acquire($0) } }
         idle = Idle(compositor: self)
 
         // The privileged side (P2.8): the filter and otorongo_shell_v1 first,
@@ -305,74 +311,83 @@ package final class Compositor {
         try makePrivileged(socket: privilegedSocket)
         makeMenus()
         makeApplications()
-        if let ls = wlr_layer_shell_v1_create(display, 4) {
-            layerShellGlobal = ls.pointee.global
-            privilegedOnly(ls.pointee.global)
-            listeners.append(tw_listen(&ls.pointee.events.new_surface, { ctx, data in
-                guard let ctx, let data else { return }
-                Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+        makeWorkspace()
+        if let ls = unsafe wlr_layer_shell_v1_create(display, 4) {
+            unsafe layerShellGlobal = unsafe ls.pointee.global
+            unsafe privilegedOnly(ls.pointee.global)
+            unsafe listeners.append(tw_listen(&ls.pointee.events.new_surface, { ctx, data in
+                guard let ctx = unsafe ctx, let data = unsafe data else { return }
+                unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
                     .newLayer(data.assumingMemoryBound(to: wlr_layer_surface_v1.self))
-            }, me))
+            }, unsafe me))
         }
-        if let sc = wlr_screencopy_manager_v1_create(display) {
+        if let sc = unsafe wlr_screencopy_manager_v1_create(display) {
             screencopyOffered = true
-            privilegedOnly(sc.pointee.global)
+            unsafe privilegedOnly(sc.pointee.global)
         }
-        foreign = ForeignToplevels(display: display)
-        privilegedOnly(foreign?.wlrManager?.pointee.global)
-        privilegedOnly(foreign?.extList?.pointee.global)
+        // The pasteboard service's way to the selection (`pbs`, PHASE4
+        // S4.2): it reads and sets it with no window and no input, so it is
+        // for the privileged socket alone.
+        if let control = unsafe wlr_ext_data_control_manager_v1_create(display, 1) {
+            unsafe privilegedOnly(control.pointee.global)
+        }
+        foreign = unsafe ForeignToplevels(display: display)
+        unsafe privilegedOnly(foreign?.wlrManager?.pointee.global)
+        unsafe privilegedOnly(foreign?.extList?.pointee.global)
         outputManagement = OutputManagement(compositor: self)
-        privilegedOnly(outputManagement?.manager.pointee.global)
+        unsafe privilegedOnly(outputManagement?.manager.pointee.global)
         lock = SessionLock(compositor: self)
-        privilegedOnly(lock?.global)
+        unsafe privilegedOnly(lock?.global)
 
         // The sockets. An absolute path is used as is (libwayland ≥ 1.22);
         // without one, the first free wayland-N in XDG_RUNTIME_DIR.
         if let socket {
-            guard socket.withCString({ wl_display_add_socket(display, $0) }) == 0 else { throw .socket(socket) }
+            guard unsafe socket.withCString({ unsafe wl_display_add_socket(display, $0) }) == 0 else { throw .socket(socket) }
             socketPath = socket
         } else {
-            guard let name = wl_display_add_socket_auto(display) else { throw .socket("wayland-N") }
-            socketPath = String(cString: name)
+            guard let name = unsafe wl_display_add_socket_auto(display) else { throw .socket("wayland-N") }
+            socketPath = unsafe String(cString: name)
         }
     }
 
     deinit {
-        if let s = closedMenusSource { _ = wl_event_source_remove(s) }
-        if let s = listingSource { _ = wl_event_source_remove(s) }
-        listingSource = nil
-        for l in appClientListeners.values { tw_listener_free(l) }
-        for l in listeners { tw_listener_free(l) }
-        listeners = []
+        if let s = unsafe closedMenusSource { _ = unsafe wl_event_source_remove(s) }
+        if let s = unsafe listingSource { _ = unsafe wl_event_source_remove(s) }
+        unsafe listingSource = nil
+        for unsafe l in unsafe appClientListeners.values { unsafe tw_listener_free(l) }
+        for unsafe l in unsafe listeners { unsafe tw_listener_free(l) }
+        unsafe listeners = unsafe []
         for p in popups { p.teardown() }
         for t in toplevels { t.teardown(); destroyTitleTexture(t) }
         xdgDecorations = []
         kdeDecorations = []
         for l in layers { l.teardown() }
-        tw_menus_destroy(menus)
-        tw_applications_destroy(applicationRequests)
-        tw_privileged_destroy(privileged)
+        unsafe tw_menus_destroy(menus)
+        unsafe tw_applications_destroy(applicationRequests)
+        if let workspaceSource = unsafe workspaceSource { unsafe wl_event_source_remove(workspaceSource) }
+        unsafe tw_workspace_destroy(workspace)
+        unsafe tw_privileged_destroy(privileged)
     }
 
     // MARK: - The windows' lives
 
     func committed(_ t: Toplevel) {
-        if t.xdg.pointee.base.pointee.initial_commit {
+        if unsafe t.xdg.pointee.base.pointee.initial_commit {
             // xdg-shell: the first commit is answered with a configure before
             // the client may attach a buffer. Size 0×0: the client chooses.
-            _ = wlr_xdg_toplevel_set_size(t.xdg, 0, 0)
-            _ = wlr_xdg_toplevel_set_wm_capabilities(t.xdg,
+            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, 0, 0)
+            _ = unsafe wlr_xdg_toplevel_set_wm_capabilities(t.xdg,
                 UInt32(WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE.rawValue
                        | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE.rawValue
                        | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN.rawValue))
             answerDecoration(t)
             let u = usableArea
-            _ = wlr_xdg_toplevel_set_bounds(t.xdg, u.width, max(0, u.height - Int32(FrameMetrics.titleBarHeight)))
-            let asked = t.xdg.pointee.requested
-            if asked.fullscreen { setFullscreen(t, true) } else if asked.maximized { setMaximized(t, true) }
+            _ = unsafe wlr_xdg_toplevel_set_bounds(t.xdg, u.width, max(0, u.height - Int32(FrameMetrics.titleBarHeight)))
+            let asked = unsafe t.xdg.pointee.requested
+            if unsafe asked.fullscreen { setFullscreen(t, true) } else if unsafe asked.maximized { setMaximized(t, true) }
             return
         }
-        if t.minimized, t.surface.pointee.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
+        if t.minimized, unsafe t.surface.pointee.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
             hiddenCommits += 1
         }
         resizeCommitted(t)
@@ -419,20 +434,20 @@ package final class Compositor {
         let kind: ShadowArt.Kind = .inactiveWindow
         let pieces = art.shadow(kind, scale: scale)
         t.shadowKind = kind
-        t.shadowNodes = pieces.textures.map { tex in
-            let n = stage.add(tex.map { .texture($0) } ?? .fill(wlr_render_color()), band: .windows, x: 0, y: 0)
-            if tex == nil { stage.setVisible(n, false) }
+        t.shadowNodes = unsafe pieces.textures.map { tex in
+            let n = unsafe stage.add(tex.map { unsafe .texture($0) } ?? .fill(wlr_render_color()), band: .windows, x: 0, y: 0)
+            if unsafe tex == nil { stage.setVisible(n, false) }
             return n
         }
-        t.surfaceNode = stage.add(.surface(t.surface), band: .windows, x: t.surfaceX, y: t.surfaceY)
+        t.surfaceNode = unsafe stage.add(.surface(t.surface), band: .windows, x: t.surfaceX, y: t.surfaceY)
         if t.decorated { addFrameNodes(t) }
     }
 
     private func addFrameNodes(_ t: Toplevel) {
         guard t.titleNode == nil else { return }
         t.titleNode = stage.add(.fill(wlr_render_color()), band: .windows, x: 0, y: 0)
-        if let g = art.grip(scale: scale) {
-            t.gripNode = stage.add(.texture(g), band: .windows, x: 0, y: 0,
+        if let g = unsafe art.grip(scale: scale) {
+            t.gripNode = unsafe stage.add(.texture(g), band: .windows, x: 0, y: 0,
                                    width: Int32(FrameMetrics.gripSize.width), height: Int32(FrameMetrics.gripSize.height))
         }
         t.titleArt.reset()
@@ -454,8 +469,8 @@ package final class Compositor {
     }
 
     private func destroyTitleTexture(_ t: Toplevel) {
-        if let tex = t.titleTexture { wlr_texture_destroy(tex) }
-        t.titleTexture = nil
+        if let tex = unsafe t.titleTexture { unsafe wlr_texture_destroy(tex) }
+        unsafe t.titleTexture = nil
         t.titleArt.reset()
     }
 
@@ -486,12 +501,12 @@ package final class Compositor {
         let kind: ShadowArt.Kind = active ? .activeWindow : .inactiveWindow
         let pieces = art.shadow(kind, scale: scale)
         if t.shadowKind != kind {
-            for (n, tex) in zip(t.shadowNodes, pieces.textures) { if let tex { stage.set(n, .texture(tex)) } }
+            for unsafe (n, tex) in unsafe zip(t.shadowNodes, pieces.textures) { if let tex = unsafe tex { unsafe stage.set(n, .texture(tex)) } }
             t.shadowKind = kind
         }
         let shadowAt = ArtTextures.shadowLayout(kind, window: t.windowRect)
         for (i, n) in t.shadowNodes.enumerated() {
-            if i < 9, let r = shadowAt?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
+            if i < 9, let r = shadowAt?.pieces[i], unsafe pieces.textures[i] != nil, r.width > 0, r.height > 0 {
                 stage.frame(n, x: r.x, y: r.y, width: r.width, height: r.height)
                 stage.setVisible(n, visible)
             } else {
@@ -506,15 +521,15 @@ package final class Compositor {
         if let bitmap = try? t.titleArt.get(key, { k throws(UnknownPart) in try FrameArt.titleBar(k) }),
            t.titleArt.renders != t.titleRenders {
             t.titleRenders = t.titleArt.renders
-            if let tex = art.upload(bitmap) {
-                stage.set(title, .texture(tex))
-                if let old = t.titleTexture { wlr_texture_destroy(old) }
-                t.titleTexture = tex
+            if let tex = unsafe art.upload(bitmap) {
+                unsafe stage.set(title, .texture(tex))
+                if let old = unsafe t.titleTexture { unsafe wlr_texture_destroy(old) }
+                unsafe t.titleTexture = unsafe tex
             }
         }
         let w = max(t.width, Int32(FrameMetrics.minimumWidth)), th = Int32(FrameMetrics.titleBarHeight)
         stage.frame(title, x: t.x, y: t.y - th, width: w, height: th)
-        stage.setVisible(title, visible && t.titleTexture != nil)
+        unsafe stage.setVisible(title, visible && t.titleTexture != nil)
         if let g = t.gripNode {
             let gs = FrameMetrics.gripSize
             stage.move(g, x: t.x + t.width - Int32(gs.width), y: t.y + t.height - Int32(gs.height))
@@ -544,20 +559,20 @@ package final class Compositor {
 
     /// The applications with windows, back to front by their frontmost window.
     package var applications: [OpaquePointer?] {
-        var out: [OpaquePointer?] = []
-        for t in toplevels.reversed() where t.visible && !out.contains(where: { $0 == t.client }) {
-            out.append(t.client)
+        var out: [OpaquePointer?] = unsafe []
+        for t in toplevels.reversed() where unsafe t.visible && !out.contains(where: { unsafe $0 == t.client }) {
+            unsafe out.append(t.client)
         }
-        return out.reversed()
+        return unsafe out.reversed()
     }
 
     package func windows(of client: OpaquePointer?) -> [Toplevel] {
-        toplevels.filter { $0.client == client }
+        toplevels.filter { unsafe $0.client == client }
     }
 
     /// Bring an application forward: all its windows, its frontmost focused.
     package func activate(application client: OpaquePointer?) {
-        guard let client, let app = appNumbers[client] else { return }
+        guard let client = unsafe client, let app = unsafe appNumbers[client] else { return }
         activate(app: app)
     }
 
@@ -671,7 +686,7 @@ package final class Compositor {
         resizeStartX = seat.cursorX; resizeStartY = seat.cursorY
         resizeStart = t.contentRect
         resizesStarted += 1
-        _ = wlr_xdg_toplevel_set_resizing(t.xdg, true)
+        _ = unsafe wlr_xdg_toplevel_set_resizing(t.xdg, true)
         raise(t)
     }
 
@@ -685,7 +700,7 @@ package final class Compositor {
         if resizeEdges & UInt32(WLR_EDGE_BOTTOM.rawValue) != 0 { h += dy }
         w = max(w, Self.minimumWindowWidth)
         h = max(h, Self.minimumWindowHeight)
-        _ = wlr_xdg_toplevel_set_size(t.xdg, w, h)
+        _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, w, h)
     }
 
     /// The client committed the size it managed: anchored edges stay put.
@@ -699,7 +714,7 @@ package final class Compositor {
         guard let t = resizing else { return }
         resizing = nil
         resizeEdges = 0
-        _ = wlr_xdg_toplevel_set_resizing(t.xdg, false)
+        _ = unsafe wlr_xdg_toplevel_set_resizing(t.xdg, false)
         rememberPlace(of: t)
     }
 
@@ -708,7 +723,7 @@ package final class Compositor {
     /// Zoom: the usable area of the window's display, frame included.
     package func setMaximized(_ t: Toplevel, _ on: Bool) {
         if !on && !t.maximized {
-            _ = wlr_xdg_toplevel_set_maximized(t.xdg, false)
+            _ = unsafe wlr_xdg_toplevel_set_maximized(t.xdg, false)
             return
         }
         if on {
@@ -717,12 +732,12 @@ package final class Compositor {
             maximizeCount += 1
         } else if let box = t.restoreBox {
             t.x = box.x; t.y = box.y
-            _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
             t.restoreBox = nil
         }
         t.maximized = on
         // The configure is not optional, even when the answer is no.
-        _ = wlr_xdg_toplevel_set_maximized(t.xdg, on)
+        _ = unsafe wlr_xdg_toplevel_set_maximized(t.xdg, on)
         relayout(t)
     }
 
@@ -735,7 +750,7 @@ package final class Compositor {
             box = Rect(x: box.x, y: box.y + th, width: box.width, height: box.height - th)
         }
         t.x = box.x; t.y = box.y
-        _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+        _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
     }
 
     /// Minimise is hide in Phase 2: the window leaves the screen, is told it
@@ -745,8 +760,8 @@ package final class Compositor {
         guard t.minimized != on else { return }
         t.minimized = on
         listingChanged()
-        if t.xdg.pointee.base.pointee.initialized {
-            _ = wlr_xdg_toplevel_set_suspended(t.xdg, on)
+        if unsafe t.xdg.pointee.base.pointee.initialized {
+            _ = unsafe wlr_xdg_toplevel_set_suspended(t.xdg, on)
             t.suspendedSaid = on
         }
         if on {
@@ -766,7 +781,7 @@ package final class Compositor {
 
     package func setFullscreen(_ t: Toplevel, _ on: Bool) {
         if !on && !t.fullscreen {
-            _ = wlr_xdg_toplevel_set_fullscreen(t.xdg, false)
+            _ = unsafe wlr_xdg_toplevel_set_fullscreen(t.xdg, false)
             return
         }
         t.fullscreen = on
@@ -774,79 +789,79 @@ package final class Compositor {
             if t.restoreBox == nil { t.restoreBox = t.contentRect }
             let d = layout.display(for: t.windowRect) ?? DisplayBox(name: "", x: 0, y: 0, width: 0, height: 0)
             t.x = d.x; t.y = d.y
-            _ = wlr_xdg_toplevel_set_size(t.xdg, d.width, d.height)
+            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, d.width, d.height)
             if t.decorated { removeFrameNodes(t) }
         } else if let box = t.restoreBox {
             t.x = box.x; t.y = box.y
-            _ = wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
             t.restoreBox = nil
             if t.decorated && t.mapped { addFrameNodes(t); raise(t) }
         }
-        _ = wlr_xdg_toplevel_set_fullscreen(t.xdg, on)
+        _ = unsafe wlr_xdg_toplevel_set_fullscreen(t.xdg, on)
         relayout(t)
     }
 
     // MARK: - Decorations
 
     private func newXdgDecoration(_ d: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>) {
-        let deco = XdgDecoration(d, self)
+        let deco = unsafe XdgDecoration(d, self)
         xdgDecorations.append(deco)
-        let ctx = Unmanaged.passUnretained(deco).toOpaque()
-        deco.listeners.append(tw_listen(&d.pointee.events.request_mode, { ctx, _ in
-            guard let ctx else { return }
-            let deco = Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
+        let ctx = unsafe Unmanaged.passUnretained(deco).toOpaque()
+        unsafe deco.listeners.append(tw_listen(&d.pointee.events.request_mode, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let deco = unsafe Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
             // Answered now only if the surface has had its first commit
             // (§2.98), else by `answerDecoration` then.
-            guard let c = deco.compositor, deco.decoration.pointee.toplevel.pointee.base.pointee.initialized,
-                  let t = c.toplevels.first(where: { $0.xdg == deco.decoration.pointee.toplevel }) else { return }
+            guard let c = deco.compositor, unsafe deco.decoration.pointee.toplevel.pointee.base.pointee.initialized,
+                  let t = c.toplevels.first(where: { unsafe $0.xdg == deco.decoration.pointee.toplevel }) else { return }
             c.answerDecoration(t)
-        }, ctx))
-        deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let deco = Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
-            for l in deco.listeners { tw_listener_free(l) }
-            deco.listeners = []
+        }, unsafe ctx))
+        unsafe deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let deco = unsafe Unmanaged<XdgDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            for unsafe l in unsafe deco.listeners { unsafe tw_listener_free(l) }
+            unsafe deco.listeners = unsafe []
             deco.compositor?.xdgDecorationGone(deco)
-        }, ctx))
-        guard let t = toplevels.first(where: { $0.xdg == d.pointee.toplevel }) else { return }
-        t.xdgDecoration = d
-        if t.xdg.pointee.base.pointee.initialized { answerDecoration(t) }
+        }, unsafe ctx))
+        guard let t = toplevels.first(where: { unsafe $0.xdg == d.pointee.toplevel }) else { return }
+        unsafe t.xdgDecoration = unsafe d
+        if unsafe t.xdg.pointee.base.pointee.initialized { answerDecoration(t) }
     }
 
     private func xdgDecorationGone(_ deco: XdgDecoration) {
         xdgDecorations.removeAll { $0 === deco }
-        guard let t = toplevels.first(where: { $0.xdgDecoration == deco.decoration }) else { return }
-        t.xdgDecoration = nil
-        setDecorated(t, kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
+        guard let t = toplevels.first(where: { unsafe $0.xdgDecoration == deco.decoration }) else { return }
+        unsafe t.xdgDecoration = nil
+        unsafe setDecorated(t, kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue))
     }
 
     private func newKdeDecoration(_ d: UnsafeMutablePointer<wlr_server_decoration>) {
-        let deco = KdeDecoration(d, self)
+        let deco = unsafe KdeDecoration(d, self)
         kdeDecorations.append(deco)
-        let ctx = Unmanaged.passUnretained(deco).toOpaque()
-        deco.listeners.append(tw_listen(&d.pointee.events.mode, { ctx, _ in
-            guard let ctx else { return }
-            let deco = Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
+        let ctx = unsafe Unmanaged.passUnretained(deco).toOpaque()
+        unsafe deco.listeners.append(tw_listen(&d.pointee.events.mode, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let deco = unsafe Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
             deco.compositor?.kdeModeChanged(deco)
-        }, ctx))
-        deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
-            guard let ctx else { return }
-            let deco = Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
-            for l in deco.listeners { tw_listener_free(l) }
-            deco.listeners = []
+        }, unsafe ctx))
+        unsafe deco.listeners.append(tw_listen(&d.pointee.events.destroy, { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let deco = unsafe Unmanaged<KdeDecoration>.fromOpaque(ctx).takeUnretainedValue()
+            for unsafe l in unsafe deco.listeners { unsafe tw_listener_free(l) }
+            unsafe deco.listeners = unsafe []
             deco.compositor?.kdeDecorations.removeAll { $0 === deco }
-        }, ctx))
+        }, unsafe ctx))
         kdeModeChanged(deco)
     }
 
     private func kdeModeChanged(_ deco: KdeDecoration) {
-        guard let t = toplevels.first(where: { $0.surface == deco.decoration.pointee.surface }),
-              t.xdg.pointee.base.pointee.initialized else { return }
+        guard let t = toplevels.first(where: { unsafe $0.surface == deco.decoration.pointee.surface }),
+              unsafe t.xdg.pointee.base.pointee.initialized else { return }
         answerDecoration(t)
     }
 
     private func kdeMode(of s: UnsafeMutablePointer<wlr_surface>) -> UInt32? {
-        kdeDecorations.first { $0.decoration.pointee.surface == s }?.decoration.pointee.mode
+        unsafe kdeDecorations.first { unsafe $0.decoration.pointee.surface == s }?.decoration.pointee.mode
     }
 
     /// Who draws `t`'s frame, decided on its first commit and whenever the
@@ -857,13 +872,13 @@ package final class Compositor {
     /// only the shadow from the WindowServer.
     private func answerDecoration(_ t: Toplevel) {
         var server = false
-        if let d = t.xdgDecoration {
-            let client = d.pointee.requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
-            _ = wlr_xdg_toplevel_decoration_v1_set_mode(d, client ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+        if let d = unsafe t.xdgDecoration {
+            let client = unsafe d.pointee.requested_mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+            _ = unsafe wlr_xdg_toplevel_decoration_v1_set_mode(d, client ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
                                                                   : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE)
             server = !client
         }
-        if kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue) { server = true }
+        if unsafe kdeMode(of: t.surface) == UInt32(WLR_SERVER_DECORATION_MANAGER_MODE_SERVER.rawValue) { server = true }
         setDecorated(t, server)
     }
 
@@ -873,7 +888,7 @@ package final class Compositor {
         // GTK makes its first commit, and may ask to be zoomed, before it
         // asks for a server frame: a zoomed window is fitted again, with or
         // without the title bar.
-        if t.maximized && t.xdg.pointee.base.pointee.initialized { fitZoomed(t) }
+        if unsafe t.maximized && t.xdg.pointee.base.pointee.initialized { fitZoomed(t) }
         guard t.mapped else { return }
         if on && !t.fullscreen { addFrameNodes(t); raise(t) } else { removeFrameNodes(t) }
         relayout(t)
@@ -888,7 +903,7 @@ package final class Compositor {
         let pieces = art.shadow(.menu, scale: scale)
         let at = ArtTextures.shadowLayout(.menu, window: p.windowRect(origin: o))
         for (i, sn) in p.shadowNodes.enumerated() {
-            if i < 9, let r = at?.pieces[i], pieces.textures[i] != nil, r.width > 0, r.height > 0 {
+            if i < 9, let r = at?.pieces[i], unsafe pieces.textures[i] != nil, r.width > 0, r.height > 0 {
                 stage.frame(sn, x: r.x, y: r.y, width: r.width, height: r.height)
                 stage.setVisible(sn, true)
             } else {
@@ -904,26 +919,26 @@ package final class Compositor {
     /// next title's menu opened by pointing has no new input, and none is
     /// taken.
     func popupFirstCommit(_ p: PopupSurface) {
-        guard p.popup.pointee.seat != nil, p.rootLayer != nil,
+        guard unsafe p.popup.pointee.seat != nil, p.rootLayer != nil,
               let at = seat?.takeUnansweredInput() else { return }
-        stage.expectReply(from: p.surface, inputAt: at)
+        unsafe stage.expectReply(from: p.surface, inputAt: at)
     }
 
     func popupMapped(_ p: PopupSurface) {
         popupsMapped += 1
-        if p.popup.pointee.seat != nil, let l = p.rootLayer {
+        if unsafe p.popup.pointee.seat != nil, let l = p.rootLayer {
             p.menuOf = l
             seat?.menuOpened(on: l)
         }
         guard p.node == nil, let o = p.origin else { return }
         // The shadow first, so it lies under the popup in its band.
         let pieces = art.shadow(.menu, scale: scale)
-        p.shadowNodes = pieces.textures.map { tex in
-            let n = stage.add(tex.map { .texture($0) } ?? .fill(wlr_render_color()), band: .popups, x: 0, y: 0)
+        p.shadowNodes = unsafe pieces.textures.map { tex in
+            let n = unsafe stage.add(tex.map { unsafe .texture($0) } ?? .fill(wlr_render_color()), band: .popups, x: 0, y: 0)
             stage.setVisible(n, false)
             return n
         }
-        p.node = stage.add(.surface(p.surface), band: .popups, x: o.x, y: o.y)
+        p.node = unsafe stage.add(.surface(p.surface), band: .popups, x: o.x, y: o.y)
         place(p)
     }
 
@@ -940,7 +955,7 @@ package final class Compositor {
 
     func forgetPopup(_ p: PopupSurface) {
         // One that had its grab and never showed may be all that was left.
-        let neverShown = p.menuOf == nil && p.popup.pointee.seat != nil ? p.rootLayer : nil
+        let neverShown = unsafe p.menuOf == nil && p.popup.pointee.seat != nil ? p.rootLayer : nil
         popupUnmapped(p)
         p.teardown()
         popups.removeAll { $0 === p }
@@ -953,27 +968,27 @@ package final class Compositor {
     /// the application, where what is typed would land.
     private func menusMayHaveClosed(on l: LayerSurface) {
         if !closedMenus.contains(where: { $0 === l }) { closedMenus.append(l) }
-        guard closedMenusSource == nil else { return }
-        closedMenusSource = wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
-            guard let data else { return }
-            Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().settleMenus()
-        }, Unmanaged.passUnretained(self).toOpaque())
+        guard unsafe closedMenusSource == nil else { return }
+        unsafe closedMenusSource = unsafe wl_event_loop_add_idle(wl_display_get_event_loop(session.display), { data in
+            guard let data = unsafe data else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(data).takeUnretainedValue().settleMenus()
+        }, unsafe Unmanaged.passUnretained(self).toOpaque())
     }
 
     private func settleMenus() {
-        closedMenusSource = nil          // an idle source goes once it has run
+        unsafe closedMenusSource = nil          // an idle source goes once it has run
         let waiting = closedMenus
         closedMenus = []
         for l in waiting where layers.contains(where: { $0 === l }) {
             // Another menu of its own, shown or with its grab and about to be.
-            let more = popups.contains { $0.menuOf === l || ($0.popup.pointee.seat != nil && $0.rootLayer === l) }
+            let more = popups.contains { unsafe $0.menuOf === l || ($0.popup.pointee.seat != nil && $0.rootLayer === l) }
             if !more { seat?.menusClosed(on: l) }
         }
     }
 
     /// Popups with something to show, top first.
     package var visiblePopupsFrontToBack: [PopupSurface] {
-        popups.reversed().filter { $0.mapped && $0.node != nil && wlr_surface_has_buffer($0.surface) }
+        popups.reversed().filter { unsafe $0.mapped && $0.node != nil && wlr_surface_has_buffer($0.surface) }
     }
 
     // MARK: - Frame callbacks
@@ -984,26 +999,26 @@ package final class Compositor {
     /// Allocation-free: it walks the lists it has.
     package func sendFrameDone() {
         var now = timespec()
-        clock_gettime(CLOCK_MONOTONIC, &now)
+        unsafe clock_gettime(CLOCK_MONOTONIC, &now)
         let nowNs = UInt64(now.tv_sec) &* 1_000_000_000 &+ UInt64(now.tv_nsec)
-        for t in toplevels where t.mapped && wlr_surface_has_buffer(t.surface) {
+        for t in toplevels where unsafe t.mapped && wlr_surface_has_buffer(t.surface) {
             if t.concealed || locked {
                 guard nowNs &- t.hiddenFrameAt >= Self.hiddenFramePeriodNs else { continue }
                 t.hiddenFrameAt = nowNs
             }
-            Self.frameDone(tree: t.surface, &now)
+            unsafe Self.frameDone(tree: t.surface, &now)
         }
-        for p in popups where p.mapped { Self.frameDone(tree: p.surface, &now) }
-        for l in layers where l.mapped { Self.frameDone(tree: l.surface, &now) }
-        lock?.frameDone(&now)
-        if let s = seat?.cursorSurface { wlr_surface_send_frame_done(s, &now) }
+        for p in popups where p.mapped { unsafe Self.frameDone(tree: p.surface, &now) }
+        for l in layers where l.mapped { unsafe Self.frameDone(tree: l.surface, &now) }
+        unsafe lock?.frameDone(&now)
+        if let s = unsafe seat?.cursorSurface { unsafe wlr_surface_send_frame_done(s, &now) }
     }
 
     /// Frame-done to a surface and every subsurface under it.
     static func frameDone(tree root: UnsafeMutablePointer<wlr_surface>, _ now: UnsafeMutablePointer<timespec>) {
-        wlr_surface_for_each_surface(root, { surface, _, _, data in
-            guard let surface, let data else { return }
-            wlr_surface_send_frame_done(surface, data.assumingMemoryBound(to: timespec.self))
+        unsafe wlr_surface_for_each_surface(root, { surface, _, _, data in
+            guard let surface = unsafe surface, let data = unsafe data else { return }
+            unsafe wlr_surface_send_frame_done(surface, data.assumingMemoryBound(to: timespec.self))
         }, UnsafeMutableRawPointer(now))
     }
 
@@ -1013,7 +1028,7 @@ package final class Compositor {
         // may now be told the session is locked.
         lock?.frameDrawn()
         sendFrameDone()
-        wl_display_flush_clients(session.display)
+        unsafe wl_display_flush_clients(session.display)
     }
 
     // MARK: - Surface outputs
@@ -1025,37 +1040,37 @@ package final class Compositor {
     /// and the per-surface walks take their arguments by stack pointer.
     func updateSurfaceOutputs(_ t: Toplevel) {
         let r = t.concealed ? nil : t.windowRect
-        t.outputsScratch.removeAll(keepingCapacity: true)
+        unsafe t.outputsScratch.removeAll(keepingCapacity: true)
         var best = 0.0
         for d in layout.displays {
-            guard let o = session.output(named: d.name), let r else { continue }
+            guard let o = unsafe session.output(named: d.name), let r else { continue }
             if min(r.x + r.width, d.x + d.width) > max(r.x, d.x), min(r.y + r.height, d.y + d.height) > max(r.y, d.y) {
-                t.outputsScratch.append(o)
+                unsafe t.outputsScratch.append(o)
                 best = max(best, d.scale)
             }
         }
-        for o in t.outputsScratch where !t.outputsOn.contains(o) { Self.tell(t.surface, enter: true, o) }
-        for o in t.outputsOn where !t.outputsScratch.contains(o) { Self.tell(t.surface, enter: false, o) }
-        swap(&t.outputsOn, &t.outputsScratch)
+        for unsafe o in unsafe t.outputsScratch where unsafe !t.outputsOn.contains(o) { unsafe Self.tell(t.surface, enter: true, o) }
+        for unsafe o in unsafe t.outputsOn where unsafe !t.outputsScratch.contains(o) { unsafe Self.tell(t.surface, enter: false, o) }
+        unsafe swap(&t.outputsOn, &t.outputsScratch)
         guard best > 0 else { return }
-        withUnsafeMutablePointer(to: &best) { scale in
-            wlr_surface_for_each_surface(t.surface, { s, _, _, data in
-                guard let s, let data else { return }
-                let scale = data.assumingMemoryBound(to: Double.self).pointee
-                wlr_fractional_scale_v1_notify_scale(s, scale)
-                wlr_surface_set_preferred_buffer_scale(s, Int32(scale.rounded(.up)))
+        unsafe withUnsafeMutablePointer(to: &best) { scale in
+            unsafe wlr_surface_for_each_surface(t.surface, { s, _, _, data in
+                guard let s = unsafe s, let data = unsafe data else { return }
+                let scale = unsafe data.assumingMemoryBound(to: Double.self).pointee
+                unsafe wlr_fractional_scale_v1_notify_scale(s, scale)
+                unsafe wlr_surface_set_preferred_buffer_scale(s, Int32(scale.rounded(.up)))
             }, UnsafeMutableRawPointer(scale))
         }
     }
 
     private static func tell(_ root: UnsafeMutablePointer<wlr_surface>, enter: Bool,
                              _ o: UnsafeMutablePointer<wlr_output>) {
-        var job = OutputJob(output: o, enter: enter)
-        withUnsafeMutablePointer(to: &job) { job in
-            wlr_surface_for_each_surface(root, { s, _, _, data in
-                guard let s, let data else { return }
-                let j = data.assumingMemoryBound(to: OutputJob.self).pointee
-                if j.enter { wlr_surface_send_enter(s, j.output) } else { wlr_surface_send_leave(s, j.output) }
+        var job = unsafe OutputJob(output: o, enter: enter)
+        unsafe withUnsafeMutablePointer(to: &job) { job in
+            unsafe wlr_surface_for_each_surface(root, { s, _, _, data in
+                guard let s = unsafe s, let data = unsafe data else { return }
+                let j = unsafe data.assumingMemoryBound(to: OutputJob.self).pointee
+                if j.enter { unsafe wlr_surface_send_enter(s, j.output) } else { unsafe wlr_surface_send_leave(s, j.output) }
             }, UnsafeMutableRawPointer(job))
         }
     }
@@ -1063,12 +1078,12 @@ package final class Compositor {
     /// An output arrived or went: wlroots' layout, and everyone's outputs.
     package func outputsChanged(_ new: DisplayLayout) {
         layout = new
-        if let ol = outputLayout {
+        if let ol = unsafe outputLayout {
             for d in layout.displays {
-                if let o = session.output(named: d.name) { _ = wlr_output_layout_add(ol, o, d.x, d.y) }
+                if let o = unsafe session.output(named: d.name) { _ = unsafe wlr_output_layout_add(ol, o, d.x, d.y) }
             }
         }
-        for t in toplevels where t.mapped { t.outputsOn.removeAll { o in !session.outputs.contains(o) }; relayout(t) }
+        for t in toplevels where t.mapped { unsafe t.outputsOn.removeAll { o in unsafe !session.outputs.contains(o) }; relayout(t) }
         outputManagement?.publish()
     }
 
@@ -1076,8 +1091,8 @@ package final class Compositor {
 
     /// The pids behind `client`'s windows (never our own).
     package func pid(of client: OpaquePointer?) -> Int32? {
-        guard let t = toplevels.first(where: { $0.client == client }) else { return nil }
-        let pid = Int32(tw_client_pid_of(t.xdg.pointee.resource))
+        guard let t = toplevels.first(where: { unsafe $0.client == client }) else { return nil }
+        let pid = unsafe Int32(tw_client_pid_of(t.xdg.pointee.resource))
         return pid > 0 && pid != getpid() ? pid : nil
     }
 }

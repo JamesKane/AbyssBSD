@@ -83,7 +83,7 @@ private func pair(_ t: IPC.Transport) -> (Int32, Int32) {
     }
 
     @Test func aServerAndClientTalkInRecords() throws {
-        var t = Array("/tmp/oto-ipc-sp-XXXXXX".utf8CString)
+        var t = Array("\(scratchBase)/oto-ipc-sp-XXXXXX".utf8CString)
         let dir = t.withUnsafeMutableBufferPointer { String(cString: mkdtemp($0.baseAddress!)) }
         defer { rmdir(dir) }
         let path = dir + "/s.sock"
@@ -99,7 +99,7 @@ private func pair(_ t: IPC.Transport) -> (Int32, Int32) {
     /// A descriptor the handler takes is the handler's: the server must not
     /// close it afterwards (it used to, closing its own copy of the request).
     @Test func aDescriptorTheHandlerKeepsStaysOpen() throws {
-        var t = Array("/tmp/oto-ipc-sp-XXXXXX".utf8CString)
+        var t = Array("\(scratchBase)/oto-ipc-sp-XXXXXX".utf8CString)
         let dir = t.withUnsafeMutableBufferPointer { String(cString: mkdtemp($0.baseAddress!)) }
         defer { rmdir(dir) }
         let path = dir + "/s.sock"

@@ -92,6 +92,35 @@ import Testing
         #expect(tree.read("out") == "in=\(tree.root) got=\(out)")
     }
 
+    /// The program is told how many of its trailing arguments are the open
+    /// request's files, which it alone is to take for files; with none
+    /// handed over, a variable inherited from elsewhere is gone.
+    @Test func aBundleIsToldWhichArgumentsAreItsFiles() throws {
+        let tree = Tree()
+        let path = tree.bundle("Applications/Count.app", identifier: "count",
+                               script: "#!/bin/sh\necho \"n=$OTO_OPEN_FILES args=$#\" > \"$(pwd)/out$#\"\n")
+        let app = try #require(Application.bundle(at: path))
+        _ = try Launcher(home: tree.root).launch(app, files: ["/a", "/b"])
+        #expect(tree.read("out2") == "n=2 args=2")
+        _ = try Launcher(home: tree.root).launch(app)
+        #expect(tree.read("out0") == "n= args=0")
+    }
+
+    /// What is added and what is taken out, for each kind of program: a
+    /// count only for a bundle's with files, and the variable never passed
+    /// on from what started `lsd` (which the environment given to the
+    /// spawn removes whatever it holds).
+    @Test func theCountIsAddedOnlyForABundlesFilesAndAlwaysTakenOutOtherwise() throws {
+        let tree = Tree()
+        tree.entry("share/applications/tool.desktop", name: "Tool", exec: "\(tree.root)/tool %F")
+        let entry = try #require(tree.index.application(identifier: "tool"))
+        let bundle = try #require(Application.bundle(at: tree.bundle("B.app", identifier: "b")))
+        #expect(Launcher.environment(for: entry.program, files: ["/a"]).isEmpty, "a port is given no count")
+        #expect(Launcher.environment(for: bundle.program, files: []).isEmpty)
+        #expect(Launcher.environment(for: bundle.program, files: ["/a", "/b"]) == [LaunchWire.openFilesVariable: "2"])
+        #expect(Launcher.removed.contains(LaunchWire.openFilesVariable) && Launcher.removed.isSuperset(of: Launcher.withheld))
+    }
+
     @Test func anEntryIsRunAsItsArgumentsSayWithNoShell() throws {
         let tree = Tree()
         tree.write("tool", "#!/bin/sh\nfor a in \"$@\"; do printf '<%s>' \"$a\"; done > out\necho >> out\n",
@@ -142,6 +171,9 @@ import Testing
         let pid = Int32(try #require(reply.uint64("pid0")))
         defer { kill(pid, SIGKILL) }
         #expect(service.reply(to: try LaunchWire.encode(.identify(pid: pid))).string("identifier") == "wait")
+        let all = service.reply(to: try LaunchWire.encode(.identifyAll([0x7FFF_FFF0, pid])))
+        #expect(all.uint64("answered") == 2 && all.bytes("app0") == nil)
+        #expect(try Msg.unpack(#require(all.bytes("app1"))).string("identifier") == "wait")
         #expect(service.reply(to: try LaunchWire.encode(.identify(pid: 0x7FFF_FFF0))).bool("ok") == false)
     }
 }
