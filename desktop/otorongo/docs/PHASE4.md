@@ -1654,6 +1654,52 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
 | S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
+**S6.2, `dbus-bridge` (built).** `Packages/otorongo-services`:
+`DBusBridgeCore` and the `dbus-bridge` executable, on `DBusWire`. One
+`poll(2)` loop, no thread per client, nothing waits for anybody.
+
+- *The peer side* (`DBusServer`, `SASL`, `Driver`): a stream socket
+  (`--listen PATH`, by default `<runtime dir>/bus`) that the session names in
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=…`. SASL EXTERNAL for the socket's own
+  uid only, and NEGOTIATE_UNIX_FD. The bridge answers `org.freedesktop.DBus`
+  per connection: Hello (`:1.N`; the bridge is `:1.0`), RequestName (always
+  granted; nobody else sees it), ReleaseName, GetNameOwner, NameHasOwner and
+  ListNames (own names, the driver's and the bridge's), AddMatch and
+  RemoveMatch (kept, never acted on), GetId, and the Peer and
+  credentials calls about itself. Every other destination gets ServiceUnknown
+  at once, so nothing waits on a portal. A call to the connection's own name
+  comes back to it. Bounded: message size, queued output (a peer that stops
+  reading is dropped), descriptors (each message's are closed once read;
+  none is ever forwarded), connections, names, rules, pending calls.
+  Checked against real `gdbus`, `dbus-send` and `busctl` clients.
+- *GTK menus* (`GtkMenus`, `WindowMenus`): for each ForeignMenuWire `set`,
+  the bridge `Start`s the menubar (and app menu), follows `org.gtk.Menus`
+  `Changed`, and reads `org.gtk.Actions` (DescribeAll at the application
+  path for `app.*`, at the window path for `win.*`, and `Changed`). It keeps
+  a copy, so the menu bar reads the copy: `validate` reflects enabled flags,
+  checks and radios become command state, and `activate` sends `Activate`
+  without waiting. Targeted items are bridged with their target (verbs
+  `app.x::value`, or `app.x#n` for a non-string target). A call not answered
+  in 2 s leaves the window's menus empty until the application speaks again.
+  `clear`, or the connection ending, withdraws them; `clear` also `End`s.
+  A window is served only from the connection of the process the
+  WindowServer names, and a `set` that comes before its connection's Hello
+  waits up to 5 s for it.
+- *Serving*: a `MenuService` (new `init(hosting:)`) per window under
+  `ForeignMenuWire.address`, now `menus.<app>_w<window>.<pid>`. bootstrapd
+  lets the holder of `com.otorongo.dbus-bridge` claim names of exactly that
+  shape on its granted connection (SERVICES-IPC-BUNDLES §2, "Foreign
+  menus"). Without bootstrapd each is a socket in the runtime directory.
+
+**Not built:** the `geany` smoke, which needs the WindowServer's
+`gtk_shell1` side and the sender of ForeignMenuWire. Also not built:
+`loginwindow` starting the bridge, and the session exporting
+`DBUS_SESSION_BUS_ADDRESS`;
+portals and `org.freedesktop.Notifications` (later in Phase 4 or after);
+Qt's `com.canonical.dbusmenu` (out of Phase 4); `NameOwnerChanged` and match
+rules (an application hears no one but the driver); key equivalents GTK
+keeps out of the menu model.
+
 ## 13. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1.
