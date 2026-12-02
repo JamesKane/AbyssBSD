@@ -1790,7 +1790,79 @@ of the imports were (the owner's earlier ruling), to be confirmed.
 
 ## 13. Exit checklist
 
-Written when the phase ends. Stage exits are in §2; the phase exit is §1.
+Written 2026-12-02, when S1–S7 were on local `main` (not pushed). Stage exits
+are in §2; the phase exit is §1. Ticked from what each section records; where
+this list says "not re-run", it was not re-verified on that date, and the
+final full run below is the check.
+
+### The phase's exit (§1)
+
+- [x] **Log in:** `loginwindow --autologin --headless` with the real shell
+  (the smoke run, both hosts)
+- [x] **Launch from the Dock,** native and GTK (met 2026-11-30)
+- [x] **Browse in Finder:** a folder from the desktop, down and back (S5.6)
+- [x] **Copy and paste between a native and a GTK app:** met for text
+  (2026-11-30). Other types were not exercised against GTK
+- [x] **GTK menus in the bar** (S6, both hosts, with `gtkmenu`, not `geany`:
+  `geany` draws a `GtkMenuBar`)
+
+### Stages
+
+| Stage | Exit | State |
+|---|---|---|
+| S1 groundwork | A real session starts a process that is both shell client and service | Met (§10, S1 results) |
+| S2 menu bar | A native app's menus show and work in the bar; C6 gates menu open | Met 2026-11-30 (§11). Open at its exit: the owner's system menu mark (P4.0e) |
+| S3 Dock and launching | Launch from the Dock, native and GTK | Met. Moved out of S3, §12: Force Quit window, the Trash and the Finder tile (done in S5); `NSWorkspace` (S5.5). Still open as recorded: launch bounce, tile dragging, `applicationDockMenu`, `NSApplicationDelegate.main()` |
+| S4 pasteboard and services | Copy and paste, native ↔ GTK | Met for text; `pbs`, `notifyd` (`NSDistributedNotificationCenter` only, D9) built; reviewed (Fable) |
+| S5 Finder | Browse in Finder | Met; S5.6's list is ticked (§12). Its look is composed (`refcheck/finder-composed.md`: no second source or 10.2 capture yet) |
+| S6 foreign menus | GTK menus in the bar | Met 2026-12-01 on both hosts |
+| S7 (added) portals, notifications, Qt menus | Not an original stage | Built 2026-12-02; Linux and jail green. Qt's smoke is skipped in the jail (no Qt app installed there) |
+
+### The checks, last run
+
+- [x] Every package's tests, Linux and the FreeBSD jail (2026-12-02), each
+  test under a second
+- [x] The session smoke, both hosts: `gtk menus`, `portals`, `notifications`
+  ok on both; `qt menus` ok on Linux, skipped in the jail
+- [x] The jail bench (23 s of 30), C1, allocations, C2 and C6
+- [x] `tools/dev check` (SPDX headers, no `/tmp` in tests)
+- [ ] Library evolution and the 36 reference scenes were last run on Linux at
+  S6's merge, not after S7; run them again before tagging the phase
+- [ ] An independent review (Fable) of S6 and S7: neither added public AppKit
+  API, so none was required; the new wire protocols and the bridge's
+  surface towards applications (bounded input, no descriptors forwarded)
+  have not had one
+
+### Open, for the owner
+
+Choices marked **Proposed** up to 2026-11-30 were accepted ("This is fine.
+Can be reworked later if need be", §12). Those made since are Proposed
+again and want a ruling or a nod:
+
+- **S6** (end of §12 S6): bootstrapd's channel-authority rule for the bridge;
+  `gtkmenu` in place of `geany`; `DBUS_SESSION_BUS_ADDRESS` to every session
+  process; the strip's dimmed-title grey; only the global-menu-bar
+  capability; relicensing of `tools/smoke/gtkmenu.c`.
+- **S7:** the notes [portals](phase4-s7-portals.md),
+  [Qt](phase4-s7-qt.md) and [notifications](phase4-s7-notifications.md) end
+  with their decisions. The main ones: a notification outlives its sender;
+  the portal's settings are a table checked against `Theme.plist`; a running
+  Finder is reached by its menu service; Control stays Control in Qt
+  shortcuts; the KDE appmenu global is offered only while a bar runs.
+- **S5 and earlier since 2026-11-30:** the Proposed items in §12 from S3's
+  merge on (the Finder's connection, opening, file operations, metadata,
+  who sees running applications, drags).
+- **Hardware and the Mac half** of Phases 2 and 3 are still open
+  ([HANDOFF](HANDOFF.md)); they are not Phase 4's.
+
+### Not built, so not claimed
+
+Portals' FileChooser and Screenshot (need an open panel and a capture UI,
+Phase 5); `OpenFile` (a descriptor is never forwarded); Qt without KDE's
+platform integration, and Qt 5; notification markup, sound, history and
+do-not-disturb; `NameOwnerChanged` and match rules in the bridge; app-menu-only
+windows; the strip's hover highlight; Dock launch bounce, tile dragging and
+`applicationDockMenu`.
 
 ### S7: portals, notifications and Qt menus (built 2026-12-02)
 
