@@ -157,7 +157,7 @@ public final class PasteboardServer {
 
     private func setSelection(_ names: [String]) {
         let copies = unsafe names.map { unsafe strdup($0) }
-        defer { for copy in unsafe copies { unsafe free(copy) } }
+        defer { for unsafe copy in unsafe copies { unsafe free(copy) } }
         var pointers = unsafe copies.map { unsafe UnsafePointer($0) }
         unsafe pw_set_selection(wayland, &pointers, Int32(names.count), mark)
     }

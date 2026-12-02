@@ -226,7 +226,7 @@ public class Surface: SurfaceOwner {
     func outputsChanged() {
         guard !scaling.fractional, preferredInteger == nil else { return }
         var s: Int32 = 1
-        for o in unsafe enteredOutputs { s = unsafe max(s, display.scale(ofOutput: o)) }
+        for unsafe o in unsafe enteredOutputs { s = unsafe max(s, display.scale(ofOutput: o)) }
         if scaling.integer(s) { scaleChanged() }
     }
 

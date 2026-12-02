@@ -90,14 +90,14 @@ package final class LayerSurface {
     package internal(set) var rect = Rect(x: 0, y: 0, width: 0, height: 0)
     var node: StageNode?
     private unowned let compositor: Compositor
-    private var listeners: [UnsafeMutablePointer<tw_listener>?] = []
+    private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
 
-    package var namespace: String { handle.pointee.namespace.map { String(cString: $0) } ?? "" }
+    package var namespace: String { unsafe handle.pointee.namespace.map { unsafe String(cString: $0) } ?? "" }
     /// The Dock's surface, by its namespace: its answer to the pointer is
     /// timed (C6). Kept, since it is asked at every motion.
     private(set) lazy var isDock = namespace == "dock"
     /// 0 background, 1 bottom, 2 top, 3 overlay.
-    package var layer: UInt32 { handle.pointee.current.layer.rawValue }
+    package var layer: UInt32 { unsafe handle.pointee.current.layer.rawValue }
     package var band: SceneBand {
         switch layer {
         case 0: .background
@@ -108,65 +108,65 @@ package final class LayerSurface {
     }
     /// A click gives it the keyboard (`on_demand` or `exclusive`).
     package var takesKeyboardOnClick: Bool {
-        handle.pointee.current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
+        unsafe handle.pointee.current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
     }
     /// `exclusive` on top or overlay: it has the keyboard while mapped.
     package var wantsExclusiveKeyboard: Bool {
-        handle.pointee.current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE && layer >= 2
+        unsafe handle.pointee.current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE && layer >= 2
     }
     /// The display it is on: the one wlroots assigned, else the main one.
-    var outputName: String? { handle.pointee.output.map { String(cString: $0.pointee.name) } }
+    var outputName: String? { unsafe handle.pointee.output.map { unsafe String(cString: $0.pointee.name) } }
 
     init(_ handle: UnsafeMutablePointer<wlr_layer_surface_v1>, compositor: Compositor) {
-        self.handle = handle
-        self.surface = handle.pointee.surface
+        unsafe self.handle = unsafe handle
+        unsafe self.surface = unsafe handle.pointee.surface
         self.compositor = compositor
         // No output named: the main display's (the protocol lets the
         // compositor choose).
-        if handle.pointee.output == nil, let main = compositor.layout.main,
-           let o = compositor.session.output(named: main.name) {
-            handle.pointee.output = o
+        if unsafe handle.pointee.output == nil, let main = compositor.layout.main,
+           let o = unsafe compositor.session.output(named: main.name) {
+            unsafe handle.pointee.output = unsafe o
         }
-        let me = Unmanaged.passUnretained(self).toOpaque()
+        let me = unsafe Unmanaged.passUnretained(self).toOpaque()
         func on(_ s: UnsafeMutablePointer<wl_signal>,
                 _ fn: @escaping @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void) {
-            listeners.append(tw_listen(s, fn, me))
+            unsafe listeners.append(tw_listen(s, fn, me))
         }
-        on(&surface.pointee.events.map) { ctx, _ in
-            guard let ctx else { return }
-            let l = Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.map) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let l = unsafe Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
             l.mapped = true
             l.compositor.layerMapped(l)
         }
-        on(&surface.pointee.events.unmap) { ctx, _ in
-            guard let ctx else { return }
-            let l = Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.unmap) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let l = unsafe Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
             l.mapped = false
             l.compositor.layerUnmapped(l)
         }
         // A client may change its anchors or zone at any time; the first
         // commit must be answered with a configure before it may attach.
-        on(&surface.pointee.events.commit) { ctx, _ in
-            guard let ctx else { return }
-            let l = Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&surface.pointee.events.commit) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let l = unsafe Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
             l.compositor.layerCommitted(l)
         }
-        on(&handle.pointee.events.destroy) { ctx, _ in
-            guard let ctx else { return }
-            let l = Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
+        unsafe on(&handle.pointee.events.destroy) { ctx, _ in
+            guard let ctx = unsafe ctx else { return }
+            let l = unsafe Unmanaged<LayerSurface>.fromOpaque(ctx).takeUnretainedValue()
             l.compositor.layerDestroyed(l)
         }
     }
 
     func teardown() {
-        for l in listeners { tw_listener_free(l) }
-        listeners.removeAll()
+        for unsafe l in unsafe listeners { unsafe tw_listener_free(l) }
+        unsafe listeners.removeAll()
     }
 
     deinit { teardown() }
 
     var request: LayerRequest {
-        let s = handle.pointee.current
+        let s = unsafe handle.pointee.current
         var r = LayerRequest(anchor: LayerAnchor(rawValue: s.anchor), desiredWidth: Int32(s.desired_width),
                              desiredHeight: Int32(s.desired_height))
         r.marginTop = s.margin.top; r.marginRight = s.margin.right
@@ -181,9 +181,9 @@ package final class LayerSurface {
         let changed = r.width != rect.width || r.height != rect.height
         rect = r
         // Not before its first commit: wlroots asserts (as for xdg, §2.98).
-        guard handle.pointee.initialized else { return }
-        if changed || handle.pointee.initial_commit || !handle.pointee.configured {
-            _ = wlr_layer_surface_v1_configure(handle, UInt32(max(r.width, 0)), UInt32(max(r.height, 0)))
+        guard unsafe handle.pointee.initialized else { return }
+        if unsafe changed || handle.pointee.initial_commit || !handle.pointee.configured {
+            _ = unsafe wlr_layer_surface_v1_configure(handle, UInt32(max(r.width, 0)), UInt32(max(r.height, 0)))
         }
     }
 }
@@ -192,7 +192,7 @@ extension Compositor {
     // MARK: - Layer shell
 
     func newLayer(_ h: UnsafeMutablePointer<wlr_layer_surface_v1>) {
-        layers.append(LayerSurface(h, compositor: self))
+        unsafe layers.append(LayerSurface(h, compositor: self))
     }
 
     func layerCommitted(_ l: LayerSurface) {
@@ -202,7 +202,7 @@ extension Compositor {
 
     func layerMapped(_ l: LayerSurface) {
         arrangeLayers()
-        if l.node == nil { l.node = stage.add(.surface(l.surface), band: l.band, x: l.rect.x, y: l.rect.y) }
+        if l.node == nil { l.node = unsafe stage.add(.surface(l.surface), band: l.band, x: l.rect.x, y: l.rect.y) }
         if l.wantsExclusiveKeyboard { seat?.giveKeyboard(to: l) }
     }
 
@@ -253,7 +253,7 @@ extension Compositor {
     package func visibleLayers(in bands: [SceneBand]) -> [LayerSurface] {
         var out: [LayerSurface] = []
         for b in bands {
-            for l in layers.reversed() where l.mapped && l.band == b && wlr_surface_has_buffer(l.surface) { out.append(l) }
+            for l in layers.reversed() where unsafe l.mapped && l.band == b && wlr_surface_has_buffer(l.surface) { out.append(l) }
         }
         return out
     }

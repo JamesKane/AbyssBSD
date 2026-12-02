@@ -17,7 +17,7 @@ package enum Capture {
         }
         guard let provider = CGDataProvider(data: Data(rgba)),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+              let image = unsafe CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
                                   bytesPerRow: width * 4, space: space,
                                   bitmapInfo: CGBitmapInfo(alphaInfo: .premultipliedLast), provider: provider,
                                   decode: nil, shouldInterpolate: false, intent: .defaultIntent)

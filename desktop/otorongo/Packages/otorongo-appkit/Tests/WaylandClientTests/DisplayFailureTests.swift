@@ -11,6 +11,14 @@ import Testing
 import Glibc
 #endif
 
+#if os(Linux)
+private let streamSocket = Int32(SOCK_STREAM.rawValue)
+private let shutdownBoth = Int32(SHUT_RDWR)
+#else
+private let streamSocket = SOCK_STREAM
+private let shutdownBoth = Int32(SHUT_RDWR.rawValue)
+#endif
+
 /// A socket that accepts and hangs up: a peer that speaks no Wayland, so
 /// that none of the globals `Display` needs is ever offered.
 private final class HangUp: @unchecked Sendable {
@@ -21,7 +29,7 @@ private final class HangUp: @unchecked Sendable {
     init?() {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         let name = "\(base)/oto-hu-\(getpid())-\(UInt32.random(in: 0..<UInt32.max))"
-        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        let fd = socket(AF_UNIX, streamSocket, 0)
         guard fd >= 0 else { return nil }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -45,7 +53,7 @@ private final class HangUp: @unchecked Sendable {
     }
 
     deinit {
-        shutdown(listener, Int32(SHUT_RDWR))
+        shutdown(listener, shutdownBoth)
         close(listener)
         unlink(path)
     }

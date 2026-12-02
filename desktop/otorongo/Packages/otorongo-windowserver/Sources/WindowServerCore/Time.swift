@@ -17,7 +17,7 @@ package enum Mono {
     @inline(__always)
     package static func now() -> UInt64 {
         var ts = timespec()
-        clock_gettime(CLOCK_MONOTONIC, &ts)
+        unsafe clock_gettime(CLOCK_MONOTONIC, &ts)
         return UInt64(ts.tv_sec) &* 1_000_000_000 &+ UInt64(ts.tv_nsec)
     }
 
@@ -28,7 +28,7 @@ package enum Mono {
     package static func sleep(untilNs deadline: UInt64) {
         var ts = timespec(tv_sec: Int(deadline / 1_000_000_000),
                           tv_nsec: Int(deadline % 1_000_000_000))
-        while clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nil) == EINTR {}
+        while unsafe clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nil) == EINTR {}
     }
 
     /// `a - b`, clamped at zero. A UInt64 that went negative would wrap to

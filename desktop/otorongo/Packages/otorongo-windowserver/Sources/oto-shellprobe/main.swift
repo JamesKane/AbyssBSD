@@ -22,16 +22,16 @@ func fail(_ why: String) -> Never {
 guard let value = ProcessInfo.processInfo.environment["WAYLAND_SOCKET"], let displayFD = Int32(value) else {
     fail("no WAYLAND_SOCKET: loginwindow starts this as a shell process")
 }
-unsetenv("WAYLAND_SOCKET")
-guard let client = tc_connect_fd(displayFD) else { fail("cannot connect on descriptor \(displayFD)") }
+unsafe unsetenv("WAYLAND_SOCKET")
+guard let client = unsafe tc_connect_fd(displayFD) else { fail("cannot connect on descriptor \(displayFD)") }
 
 var global: UInt32 = 0
 for _ in 0..<500 where global == 0 {
-    guard tc_pump(client) else { fail("the WindowServer closed the connection") }
-    global = tc_global_name(client, "otorongo_shell_v1")
+    guard unsafe tc_pump(client) else { fail("the WindowServer closed the connection") }
+    global = unsafe tc_global_name(client, "otorongo_shell_v1")
     if global == 0 { usleep(2000) }
 }
-guard global != 0, tc_shell_bind(client, global) else { fail("no otorongo_shell_v1: not a privileged connection") }
+guard global != 0, unsafe tc_shell_bind(client, global) else { fail("no otorongo_shell_v1: not a privileged connection") }
 
 let registration: Bootstrap.Registration
 do { registration = try Bootstrap.checkIn(serviceName) } catch { fail("check in: \(error)") }
@@ -40,12 +40,12 @@ do { registration = try Bootstrap.checkIn(serviceName) } catch { fail("check in:
 guard registration.viaBootstrap else { fail("\(serviceName) was not claimed through bootstrapd") }
 
 // The first `focused` arrives on bind: proof the binding is live.
-for _ in 0..<500 where tc_shell_focus_events(client) == 0 {
-    guard tc_pump(client) else { fail("the WindowServer closed the connection") }
+for _ in 0..<500 where unsafe tc_shell_focus_events(client) == 0 {
+    guard unsafe tc_pump(client) else { fail("the WindowServer closed the connection") }
     usleep(2000)
 }
-guard tc_shell_focus_events(client) > 0 else { fail("otorongo_shell_v1 sent no focused event") }
+guard unsafe tc_shell_focus_events(client) > 0 else { fail("otorongo_shell_v1 sent no focused event") }
 FileHandle.standardOutput.write(Data("oto-shellprobe: shell bound and \(serviceName) claimed through bootstrapd\n".utf8))
 
-while tc_pump(client) { usleep(20_000) }
-tc_disconnect(client)
+while unsafe tc_pump(client) { usleep(20_000) }
+unsafe tc_disconnect(client)

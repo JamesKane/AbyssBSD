@@ -4,7 +4,7 @@
 // call returns at once and answers on the main run loop. The seam lets tests
 // stand in for the application.
 
-@preconcurrency import Dispatch
+@unsafe @preconcurrency import Dispatch
 import Foundation
 @_spi(Otorongo) import OtoIPC
 @_spi(Otorongo) import OtoPlatform
@@ -55,7 +55,7 @@ final class RunLoopWatch {
 
     init(_ fd: Int32, readable: @escaping @MainActor () -> Bool) {
         let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
-        guard copy >= 0 else { source = nil; return }
+        guard copy >= 0 else { unsafe source = nil; return }
         // Not the main queue, which need not be running, and a timer to wake
         // a sleeping loop: AppKit's MenuExport.watch says why.
         nonisolated(unsafe) let loop = RunLoop.current
@@ -63,13 +63,13 @@ final class RunLoopWatch {
         let box = Box()
         box.source = src
         box.readable = readable
-        source = src
+        unsafe source = src
         box.watch = self
         src.setEventHandler { @Sendable in
             guard let source = box.source else { return }
             // Level-triggered: off until the loop has read.
             source.suspend()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
                 MainActor.assumeIsolated {
                     if let watch = box.watch, let readable = box.readable, box.source?.isCancelled == false,
                        !readable() {
@@ -84,11 +84,11 @@ final class RunLoopWatch {
         src.resume()
     }
 
-    func cancel() { source?.cancel() }
+    func cancel() { unsafe source?.cancel() }
 
-    var isCancelled: Bool { source?.isCancelled ?? true }
+    var isCancelled: Bool { unsafe source?.isCancelled ?? true }
 
-    deinit { source?.cancel() }
+    deinit { unsafe source?.cancel() }
 }
 
 /// The real thing, over MenuWire.

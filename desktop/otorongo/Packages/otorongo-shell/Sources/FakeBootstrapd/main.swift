@@ -32,11 +32,11 @@ var grants = 0
 while true {
     var fds = [pollfd(fd: server.fd, events: Int16(POLLIN), revents: 0),
                pollfd(fd: control, events: Int16(POLLIN), revents: 0)]
-    if poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; exit(3) }
+    if unsafe poll(&fds, 2, -1) < 0 { if errno == EINTR { continue }; exit(3) }
     if fds[0].revents != 0, let c = try? server.accept() {
         // Readiness probes say nothing and close; a test asks.
         var wait = pollfd(fd: c.raw, events: Int16(POLLIN), revents: 0)
-        if poll(&wait, 1, 100) > 0, var request = try? IPC.receive(on: c.raw) {
+        if unsafe poll(&wait, 1, 100) > 0, var request = try? IPC.receive(on: c.raw) {
             if let name = request.string("ask") {
                 var start = Msg()
                 start.set("method", "start")
@@ -50,10 +50,10 @@ while true {
         guard var m = try? IPC.receive(on: control) else { exit(0) }   // loginwindow has gone
         let method = m.string("method") ?? ""
         if let name = m.string("name"), !report.isEmpty {
-            let fd = open(report, O_WRONLY | O_NONBLOCK)
+            let fd = unsafe open(report, O_WRONLY | O_NONBLOCK)
             if fd >= 0 {
                 let line = Array("\(method) \(name)\n".utf8)
-                _ = line.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+                _ = unsafe line.withUnsafeBufferPointer { unsafe write(fd, $0.baseAddress, $0.count) }
                 close(fd)
             }
         }

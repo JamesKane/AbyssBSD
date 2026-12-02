@@ -81,7 +81,7 @@ final class Listeners {
         return unsafe raw
     }
 
-    deinit { for p in unsafe keyed.values { unsafe p.deallocate() } }
+    deinit { for unsafe p in unsafe keyed.values { unsafe p.deallocate() } }
 }
 
 /// Register `listener` on `proxy` with `data`.

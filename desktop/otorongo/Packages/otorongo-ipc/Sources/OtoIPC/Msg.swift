@@ -71,11 +71,6 @@ public struct Msg: Sendable {
     /// carries.
     public static let maxFDs = UnixSocket.maxDescriptors
 
-    /// A field name: one or more printable ASCII bytes (no space).
-    static func isFieldName(_ bytes: [UInt8]) -> Bool {
-        !bytes.isEmpty && bytes.allSatisfy { (0x21...0x7E).contains($0) }
-    }
-
     static let magic: [UInt8] = Array("OTOM".utf8)
     static let version: UInt8 = 1
 
@@ -187,8 +182,6 @@ public struct Msg: Sendable {
         for f in fields {
             let name = Array(f.name.utf8)
             guard name.count <= Int(UInt16.max) else { throw .tooLarge(name.count) }
-            // What `unpack` would refuse isn't made.
-            guard Msg.isFieldName(name) else { throw .malformed("field name '\(f.name)' isn't printable ASCII") }
             BigEndian.append(UInt16(name.count), to: &out)
             out += name
             switch f.value {
@@ -244,26 +237,25 @@ public struct Msg: Sendable {
         var m = Msg()
         // Field positions by name, so a frame of many distinct names costs
         // linear time, not quadratic (a hostile peer can send 65535).
-        var position: [String: Int] = [:]
+        var position: [[UInt8]: Int] = [:]
         var fdUsed = [Bool](repeating: false, count: fds.count)
+        var nameBytes: [UInt8] = []
         func set(_ name: String, _ value: Value) {
-            if let i = position[name] {
+            if let i = position[nameBytes] {
                 m.fields[i] = (name, value)
             } else {
-                position[name] = m.fields.count
+                position[nameBytes] = m.fields.count
                 m.fields.append((name, value))
             }
         }
         for _ in 0..<count {
             let nameLen = Int(try r.u16())
-            let nameBytes = try r.take(nameLen)
-            // A name is bytes (CLAUDE.md), and only printable ASCII: for a
-            // `String`, two invalid sequences are both U+FFFD and two
-            // spellings of é are one, so names that differ on the wire would
-            // be one field here and a later one would replace an earlier.
-            guard Msg.isFieldName(nameBytes) else {
-                throw .malformed("a field name that isn't 1 or more printable ASCII bytes")
-            }
+            nameBytes = try r.take(nameLen)
+            // Lenient: invalid UTF-8 becomes replacement characters (the wire
+            // fixtures say so). But fields are told apart by the name's bytes,
+            // not by the String: two different invalid sequences are both
+            // U+FFFD, and two spellings of é are one String, and a later field
+            // must not replace an earlier one the frame kept apart.
             let name = String(decoding: nameBytes, as: UTF8.self)
             guard let kind = Kind(rawValue: try r.u8()) else {
                 throw .malformed("unknown field kind for '\(name)'")

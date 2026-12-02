@@ -48,7 +48,7 @@ public struct LaunchAgent: Equatable, Sendable {
         var text = data[...]
         if text.starts(with: [0xEF, 0xBB, 0xBF]) { text = text.dropFirst(3) }
         guard text.first(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D }) == 0x3C,
-              let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+              let root = unsafe try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
                   as? [String: Any] else { throw Problem("not an XML property list of a dictionary") }
         if root["Disabled"] != nil {
             guard let disabled = root["Disabled"] as? Bool else { throw Problem("Disabled isn't a Boolean") }
@@ -105,15 +105,15 @@ public struct LaunchAgent: Equatable, Sendable {
     /// A regular file's first bytes, one more than are allowed at most.
     /// Opened without blocking, so a FIFO left there holds nothing up.
     private static func contents(_ path: String) -> Data? {
-        let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        let fd = unsafe open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
+        guard unsafe fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
         var bytes = [UInt8](repeating: 0, count: maxBytes + 1)
         var got = 0
         while got < bytes.count {
-            let n = bytes.withUnsafeMutableBytes { read(fd, $0.baseAddress! + got, $0.count - got) }
+            let n = unsafe bytes.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress! + got, $0.count - got) }
             if n < 0 && errno == EINTR { continue }
             if n <= 0 { break }
             got += n

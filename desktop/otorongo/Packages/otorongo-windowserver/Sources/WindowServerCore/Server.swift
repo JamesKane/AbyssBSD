@@ -36,10 +36,10 @@ package final class Server {
     /// signal sources can point at it before the server is fully made.
     private let stopFlag: UnsafeMutablePointer<Bool>
     private var stopRequested: Bool {
-        get { stopFlag.pointee }
-        set { stopFlag.pointee = newValue }
+        get { unsafe stopFlag.pointee }
+        set { unsafe stopFlag.pointee = newValue }
     }
-    private var signalSources: [OpaquePointer?] = []
+    private var signalSources: [OpaquePointer?] = unsafe []
     package private(set) var framesServed = 0
 
     /// - Parameters:
@@ -54,45 +54,45 @@ package final class Server {
         // connect, it can also send SIGTERM, and that must end the loop
         // cleanly, never kill the process with its sockets left behind.
         let flag = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
-        flag.initialize(to: false)
-        stopFlag = flag
+        unsafe flag.initialize(to: false)
+        unsafe stopFlag = unsafe flag
         for sig in [SIGTERM, SIGINT, SIGHUP] {
-            signalSources.append(wl_event_loop_add_signal(session.eventLoop, sig, { _, data in
-                data?.assumingMemoryBound(to: Bool.self).pointee = true
+            unsafe signalSources.append(wl_event_loop_add_signal(session.eventLoop, sig, { _, data in
+                unsafe data?.assumingMemoryBound(to: Bool.self).pointee = true
                 return 0
-            }, flag))
+            }, unsafe flag))
         }
         // The outputs side by side, the first the main display.
         var displays: [DisplayBox] = []
         var x: Int32 = 0
-        for o in session.outputs {
-            let name = String(cString: o.pointee.name)
-            displays.append(DisplayBox(name: name, x: x, y: 0, width: o.pointee.width, height: o.pointee.height,
+        for unsafe o in unsafe session.outputs {
+            let name = unsafe String(cString: o.pointee.name)
+            unsafe displays.append(DisplayBox(name: name, x: x, y: 0, width: o.pointee.width, height: o.pointee.height,
                                        scale: Double(o.pointee.scale)))
-            x += o.pointee.width
+            unsafe x += o.pointee.width
         }
         let layout = DisplayLayout(displays)
         compositor = try Compositor(session: session, layout: layout, stage: stage, places: places,
                                     socket: socket, privilegedSocket: privilegedSocket)
         seat = try Seat(compositor: compositor, keyboardDefaults: keyboardDefaults)
-        for (o, d) in zip(session.outputs, displays) { addOutput(o, display: d) }
+        for unsafe (o, d) in unsafe zip(session.outputs, displays) { unsafe addOutput(o, display: d) }
         rebuildConductor()
 
-        session.onOutputRemoved = { [unowned self] o in
-            for out in outputs where out.isBound(to: o) { out.detach() }
+        unsafe session.onOutputRemoved = { [unowned self] o in
+            for out in outputs where unsafe out.isBound(to: o) { out.detach() }
         }
-        session.onOutputAdded = { [unowned self] o in outputArrived(o) }
+        unsafe session.onOutputAdded = { [unowned self] o in unsafe outputArrived(o) }
     }
 
     deinit {
-        for s in signalSources { if let s { wl_event_source_remove(s) } }
-        stopFlag.deallocate()
+        for unsafe s in unsafe signalSources { if let s = unsafe s { unsafe wl_event_source_remove(s) } }
+        unsafe stopFlag.deallocate()
     }
 
     private func addOutput(_ o: UnsafeMutablePointer<wlr_output>, display d: DisplayBox) {
-        let out = WlrootsOutput(o, session: session)
+        let out = unsafe WlrootsOutput(o, session: session)
         let scene = SurfaceScene(display: d, capacity: 2048, nodeCapacity: 1024)
-        scene.renderer = session.renderer
+        unsafe scene.renderer = unsafe session.renderer
         out.scene = scene
         outputs.append(out)
         scenes.append(scene)
@@ -108,18 +108,18 @@ package final class Server {
     /// An output came (back): the same name reattaches, keeping its scene
     /// and clock; a new one joins the layout to the right.
     private func outputArrived(_ o: UnsafeMutablePointer<wlr_output>) {
-        let name = String(cString: o.pointee.name)
+        let name = unsafe String(cString: o.pointee.name)
         if let i = outputs.firstIndex(where: { $0.name == name && !$0.attached }) {
-            outputs[i].attach(o)
+            unsafe outputs[i].attach(o)
             retunes.insert(i)
             return
         }
         var layout = compositor.layout
         let b = layout.bounds
-        let d = DisplayBox(name: name, x: b.x + b.width, y: 0, width: o.pointee.width, height: o.pointee.height,
+        let d = unsafe DisplayBox(name: name, x: b.x + b.width, y: 0, width: o.pointee.width, height: o.pointee.height,
                            scale: Double(o.pointee.scale))
         layout.add(d)
-        addOutput(o, display: d)
+        unsafe addOutput(o, display: d)
         if serving { rebuildPending = true } else { rebuildConductor() }
         compositor.outputsChanged(layout)
     }
@@ -175,9 +175,9 @@ package final class Server {
     /// then destroys the privileged socket and the display, which removes
     /// the sockets and the lock file.
     package func shutdown() {
-        for s in signalSources { if let s { wl_event_source_remove(s) } }
-        signalSources = []
-        wl_display_destroy_clients(session.display)
+        for unsafe s in unsafe signalSources { if let s = unsafe s { unsafe wl_event_source_remove(s) } }
+        unsafe signalSources = unsafe []
+        unsafe wl_display_destroy_clients(session.display)
     }
 
     private var measureFrom: [UInt64] = []
@@ -241,7 +241,7 @@ package final class Server {
     @discardableResult
     package static func requestRealtime() -> Bool {
         let e = tw_request_realtime(16)
-        if e != 0 { ServerLog.say("real-time priority refused (\(String(cString: strerror(e)))); running without it") }
+        if e != 0 { ServerLog.say(unsafe "real-time priority refused (\(String(cString: strerror(e)))); running without it") }
         return e == 0
     }
 }

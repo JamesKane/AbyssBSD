@@ -33,13 +33,30 @@ pkgs() {
     echo $res
 }
 
+# A build, which also fails on an unmarked use of unsafe code: with strict
+# memory safety on (Swift 6.2) those are only warnings, and would pass. (The
+# types that "have storage involving unsafe types" are warnings too, until
+# each has been audited for @safe or @unsafe.)
+checked_build() {
+    log=$(mktemp "${TMPDIR:-/var/tmp}/oto-build.XXXXXX") || return 1
+    $SWIFT build > "$log" 2>&1; st=$?
+    cat "$log"
+    if grep -E 'warning: (expression|for-in loop) uses unsafe constructs but is not marked' "$log" >/dev/null; then
+        echo "dev: unmarked unsafe use (mark it with 'unsafe'):" >&2
+        grep -E 'warning: (expression|for-in loop) uses unsafe constructs but is not marked' "$log" | sort -u | head -10 >&2
+        st=1
+    fi
+    rm -f "$log"
+    return $st
+}
+
 run_each() {
     verb=$1; shift
     for p in $(pkgs "$@"); do
         echo "==> $verb $p"
         (cd "$ROOT/Packages/$p" && case $verb in
-            build) $SWIFT build ;;
-            test)  $SWIFT build && $SWIFT test ;;
+            build) checked_build ;;
+            test)  checked_build && $SWIFT test ;;
             clean) rm -rf .build ;;
         esac) || { echo "dev: $verb failed in $p" >&2; exit 1; }
     done

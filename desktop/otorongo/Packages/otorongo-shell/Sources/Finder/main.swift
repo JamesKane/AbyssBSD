@@ -37,8 +37,8 @@ let tracing = ProcessInfo.processInfo.environment["OTO_FINDER_TRACE"] == "1"
 /// The privileged connection's descriptor, taken out of the environment
 /// before anything connects: `AppKit` would otherwise talk over it.
 func takePrivilegedConnection() -> Int32? {
-    guard let value = getenv("WAYLAND_SOCKET").map({ String(cString: $0) }) else { return nil }
-    unsetenv("WAYLAND_SOCKET")
+    guard let value = unsafe getenv("WAYLAND_SOCKET").map({ unsafe String(cString: $0) }) else { return nil }
+    unsafe unsetenv("WAYLAND_SOCKET")
     guard let descriptor = Int32(value), descriptor > 2, fcntl(descriptor, F_SETFD, FD_CLOEXEC) == 0 else { return nil }
     return descriptor
 }
@@ -113,7 +113,7 @@ func takePrivilegedConnection() -> Int32? {
         say("no home folder")
         exit(1)
     }
-    let account = getpwuid(getuid()).map { String(cString: $0.pointee.pw_gecos) } ?? ""
+    let account = unsafe getpwuid(getuid()).map { unsafe String(cString: $0.pointee.pw_gecos) } ?? ""
     let name = account.split(separator: ",").first.map(String.init) ?? environment["USER"] ?? ""
     // The Trash, with those of the other volumes that are mounted.
     let volumes: @Sendable () -> [FilePath] = {
@@ -151,8 +151,8 @@ func takePrivilegedConnection() -> Int32? {
         nonisolated(unsafe) let loop = RunLoop.current
         nonisolated(unsafe) weak let shell = link
         let forward: @Sendable (Int32) -> Void = { process in
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { shell?.activate(process: process) }
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe shell?.activate(process: process) }
             }, forMode: .common)
         }
         let isApplication = item.kind == .application, name = item.displayName
@@ -161,7 +161,7 @@ func takePrivilegedConnection() -> Int32? {
         // it, below.)
         Thread.detachNewThread {
             let url = URL(fileURLWithPath: path)
-            let workspace = NSWorkspace.shared
+            let workspace = unsafe NSWorkspace.shared
             if isApplication {
                 workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) {
                     application, error in
@@ -197,7 +197,7 @@ func takePrivilegedConnection() -> Int32? {
     }
 
     // What runs is listed from the start, on this thread.
-    _ = NSWorkspace.shared.runningApplications
+    _ = unsafe NSWorkspace.shared.runningApplications
 
     let finder = FinderApp(system: system, shell: link)
     finder.trace = trace

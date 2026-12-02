@@ -61,13 +61,13 @@ public enum Platform {
     /// Give `to` the user's attributes of `from`: 0 when all were carried,
     /// else the system's error number.
     public static func copyExtendedAttributes(from: [UInt8], to: [UInt8]) -> Int32 {
-        withPaths(from, to) { unsafe oto_copy_xattrs($0, $1) }
+        unsafe withPaths(from, to) { unsafe oto_copy_xattrs($0, $1) }
     }
 
     /// Give `to` the access list of `from`, where it says more than the mode:
     /// 0, or the system's error number. After the mode is set; not for a link.
     public static func copyAccessList(from: [UInt8], to: [UInt8], isDirectory: Bool) -> Int32 {
-        withPaths(from, to) { unsafe oto_copy_acl($0, $1, isDirectory ? 1 : 0) }
+        unsafe withPaths(from, to) { unsafe oto_copy_acl($0, $1, isDirectory ? 1 : 0) }
     }
 
     private static func withPaths(_ a: [UInt8], _ b: [UInt8],

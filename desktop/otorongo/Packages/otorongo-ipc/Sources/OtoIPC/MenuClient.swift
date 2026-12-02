@@ -325,7 +325,7 @@ extension MenuClient {
                 let now = min(slice, left)
                 var span = timespec(tv_sec: Int(now), tv_nsec: Int((now - Double(Int(now))) * 1_000_000_000))
                 var rest = timespec()
-                while nanosleep(&span, &rest) != 0, errno == EINTR { span = rest }
+                while unsafe nanosleep(&span, &rest) != 0, errno == EINTR { span = rest }
                 left -= now
                 slice = min(slice * 2, 0.25)
             }
@@ -345,7 +345,7 @@ private func detachThread(_ body: @escaping @Sendable () -> Void) -> Bool {
         let body: @Sendable () -> Void
         init(_ body: @escaping @Sendable () -> Void) { self.body = body }
     }
-    let context = Unmanaged.passRetained(Work(body)).toOpaque()
+    let context = unsafe Unmanaged.passRetained(Work(body)).toOpaque()
     #if os(FreeBSD)
     var thread: pthread_t?
     let made = pthread_create(&thread, nil, { context in
@@ -355,12 +355,12 @@ private func detachThread(_ body: @escaping @Sendable () -> Void) -> Bool {
     if made == 0, let thread { _ = pthread_detach(thread) }
     #else
     var thread = pthread_t()
-    let made = pthread_create(&thread, nil, { context in
-        Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
+    let made = unsafe pthread_create(&thread, nil, { context in
+        unsafe Unmanaged<Work>.fromOpaque(context!).takeRetainedValue().body()
         return nil
-    }, context)
+    }, unsafe context)
     if made == 0 { _ = pthread_detach(thread) }
     #endif
-    if made != 0 { Unmanaged<Work>.fromOpaque(context).release() }
+    if made != 0 { unsafe Unmanaged<Work>.fromOpaque(context).release() }
     return made == 0
 }

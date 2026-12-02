@@ -41,7 +41,7 @@ nonisolated(unsafe) var appPID: pid_t = 0
 
 func fail(_ s: String) -> Never {
     FileHandle.standardError.write(Data("oto-livescene: \(s)\n".utf8))
-    if appPID > 0 { kill(appPID, SIGKILL) }
+    if unsafe appPID > 0 { unsafe kill(appPID, SIGKILL) }
     exit(2)
 }
 
@@ -103,8 +103,8 @@ for (i, w) in windows.enumerated() {
 
 // A short socket path: a Unix socket's name has room for about 100 bytes.
 let dir = "/tmp/ols-\(getpid())"
-mkdir(dir, 0o700)
-defer { unlink(dir + "/w"); unlink(dir + "/w.lock"); rmdir(dir) }
+unsafe mkdir(dir, 0o700)
+defer { unsafe unlink(dir + "/w"); unsafe unlink(dir + "/w.lock"); unsafe rmdir(dir) }
 
 let server: Server
 do {
@@ -122,9 +122,9 @@ for o in server.outputs {
 server.seat.setCursor(.hidden)
 
 // The test client, or an AppKit app started against this server.
-let client: OpaquePointer? = appPath == nil ? tc_connect(dir + "/w") : nil
-if appPath == nil && client == nil { fail("cannot connect to the WindowServer") }
-defer { if let client { tc_disconnect(client) } }
+let client: OpaquePointer? = unsafe appPath == nil ? tc_connect(dir + "/w") : nil
+if unsafe appPath == nil && client == nil { fail("cannot connect to the WindowServer") }
+defer { if let client = unsafe client { unsafe tc_disconnect(client) } }
 var appProcess: Process?
 defer { if let p = appProcess, p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() } }
 
@@ -132,9 +132,9 @@ defer { if let p = appProcess, p.isRunning { kill(p.processIdentifier, SIGKILL);
 @MainActor @discardableResult
 func spin(_ frames: Int = 200, until done: () -> Bool = { false }) -> Bool {
     for _ in 0..<frames {
-        if let client { _ = tc_pump(client) }
+        if let client = unsafe client { _ = unsafe tc_pump(client) }
         server.frame()
-        if let client { _ = tc_pump(client) }
+        if let client = unsafe client { _ = unsafe tc_pump(client) }
         if done() { return true }
     }
     return false
@@ -166,7 +166,7 @@ if let appPath {
     p.environment = env
     do { try p.run() } catch { fail("cannot start \(appPath): \(error)") }
     appProcess = p
-    appPID = p.processIdentifier
+    unsafe appPID = p.processIdentifier
     for (i, w) in windows.enumerated() {
         var found: Toplevel?
         guard spin(4000, until: {
@@ -178,10 +178,10 @@ if let appPath {
     if let a = active ?? (toplevels.isEmpty ? nil : toplevels.count - 1) { server.seat.focus(toplevels[a]) }
     settle()
 } else {
-guard spin(until: { tc_has_global(client, "xdg_wm_base") }) else { fail("no xdg_wm_base") }
+guard spin(until: { unsafe tc_has_global(client, "xdg_wm_base") }) else { fail("no xdg_wm_base") }
 for (i, w) in windows.enumerated() {
     let content = w.h - Int32(FrameMetrics.titleBarHeight)
-    guard tc_window_create(client, w.w, content, w.title, "\(app).\(i)", TC_DECORATION_SERVER, w.argb) != nil else {
+    guard unsafe tc_window_create(client, w.w, content, w.title, "\(app).\(i)", TC_DECORATION_SERVER, w.argb) != nil else {
         fail("cannot make window \(i)")
     }
     var found: Toplevel?
@@ -214,7 +214,7 @@ for y in 0..<H {
     }
 }
 guard let provider = CGDataProvider(data: Data(rgba)),
-      let image = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4,
+      let image = unsafe CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: W * 4,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
                           bitmapInfo: CGBitmapInfo(alphaInfo: .premultipliedLast), provider: provider,
                           decode: nil, shouldInterpolate: false, intent: .defaultIntent),

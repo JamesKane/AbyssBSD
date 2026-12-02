@@ -19,8 +19,8 @@ package final class SessionServices: DockServices {
         nonisolated(unsafe) let reply = reply
         Thread.detachNewThread {
             let result = call()
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { reply(result) }
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe reply(result) }
             }, forMode: .common)
         }
     }
@@ -118,8 +118,8 @@ package final class SessionServices: DockServices {
         nonisolated(unsafe) let loop = RunLoop.current
         nonisolated(unsafe) let reply = reply
         watch.look { empty in
-            loop.add(Timer(timeInterval: 0, repeats: false) { _ in
-                MainActor.assumeIsolated { reply(empty) }
+            unsafe loop.add(Timer(timeInterval: 0, repeats: false) { _ in
+                MainActor.assumeIsolated { unsafe reply(empty) }
             }, forMode: .common)
         }
     }

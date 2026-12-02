@@ -41,7 +41,7 @@ package func runExtra(_ source: inout some ExtraSource, on fd: Int32) throws(IPC
         }
         var waiting = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         let milliseconds = Int32(max(1, min(3_600_000, source.secondsUntilChange() * 1000)))
-        guard poll(&waiting, 1, milliseconds) > 0 else { continue }
+        guard unsafe poll(&waiting, 1, milliseconds) > 0 else { continue }
         var message: Msg
         do throws(IPCError) { message = try IPC.receive(on: fd) } catch {
             if case .closed = error { return }
@@ -69,7 +69,7 @@ package func runHelper(_ name: String, _ source: inout some ExtraSource) -> Neve
         exit(0)
     } catch {
         let line = Array("\(name): \(error)\n".utf8)
-        _ = line.withUnsafeBytes { write(2, $0.baseAddress, $0.count) }
+        _ = unsafe line.withUnsafeBytes { unsafe write(2, $0.baseAddress, $0.count) }
         exit(1)
     }
 }

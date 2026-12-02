@@ -22,7 +22,7 @@ let package = Package(
         .executableTarget(name: "IntegrationApp", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
-        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        ], swiftSettings: [.strictMemorySafety(), .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // Real AppKit windows for the live reference checks (PHASE3 P3.10),
         // placed and captured by the WindowServer's `oto-livescene --app`.
         .executableTarget(name: "RefCheckApp", dependencies: [

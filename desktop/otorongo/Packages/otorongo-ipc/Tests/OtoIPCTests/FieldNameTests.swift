@@ -5,6 +5,9 @@
 // is refused, not merged.
 
 import Testing
+#if canImport(Glibc)
+import Glibc
+#endif
 @testable @_spi(Otorongo) import OtoIPC
 
 @Suite struct FieldNameTests {
@@ -19,39 +22,37 @@ import Testing
 
     /// Two different invalid sequences both read as U+FFFD to a `String`: one
     /// field replaced the other, which no byte-level framing described.
-    @Test func twoDifferentInvalidNamesAreNotMergedIntoOne() {
-        #expect(throws: IPCError.self) { _ = try Msg.unpack(frame([([0xFF], true), ([0xFE], false)])) }
+    @Test func twoDifferentInvalidNamesAreTwoFields() throws {
+        let m = try Msg.unpack(frame([([0xFF], true), ([0xFE], false)]))
+        #expect(m.fields.count == 2, "\(m.fields.map(\.name))")
     }
 
     /// Canonically equivalent spellings are equal to a `String`.
-    @Test func twoSpellingsOfOneNameAreNotMergedIntoOne() {
+    @Test func twoSpellingsOfOneNameAreTwoFields() throws {
         let composed: [UInt8] = [0xC3, 0xA9]               // é
         let decomposed: [UInt8] = [0x65, 0xCC, 0x81]       // e, combining acute
-        #expect(throws: IPCError.self) { _ = try Msg.unpack(frame([(composed, true), (decomposed, false)])) }
+        let m = try Msg.unpack(frame([(composed, true), (decomposed, false)]))
+        #expect(m.fields.count == 2)
     }
 
-    @Test func aNameIsPrintableAsciiAndNotEmpty() {
-        #expect(throws: IPCError.self) { _ = try Msg.unpack(frame([([], true)])) }
-        #expect(throws: IPCError.self) { _ = try Msg.unpack(frame([(Array("a b".utf8), true)])) }
-        #expect(throws: IPCError.self) { _ = try Msg.unpack(frame([([0x61, 0x00], true)])) }
+    /// The same bytes twice is a repeat: the later replaces the earlier, in
+    /// place, as before (the wire fixtures' `duplicate-name`).
+    @Test func theSameBytesTwiceIsOneFieldAndTheLaterWins() throws {
+        let m = try Msg.unpack(frame([(Array("a".utf8), true), (Array("b".utf8), true), (Array("a".utf8), false)]))
+        #expect(m.fields.map(\.name) == ["a", "b"])
+        #expect(m.bool("a") == false)
     }
 
-    /// What is sent is what is read: the same rule for the sender, so a
-    /// message that couldn't be read isn't made.
-    @Test func aMessageWithSuchANameIsNotPackedEither() {
-        var m = Msg()
-        m.set("caf\u{E9}", true)
-        #expect(throws: IPCError.self) { _ = try m.pack() }
-    }
-
-    @Test func ordinaryNamesAndAnExactRepeatAreAsBefore() throws {
-        let m = try Msg.unpack(frame([(Array("method".utf8), true), (Array("into".utf8), true), (Array("method".utf8), false)]))
-        #expect(m.fields.map(\.name) == ["method", "into"])
-        #expect(m.bool("method") == false, "the later of two with the same name")
-        var made = Msg()
-        made.set("method", "look-up")
-        made.set("x.y_z-1", UInt64(3))
-        let back = try Msg.unpack(try made.pack())
-        #expect(back.string("method") == "look-up" && back.uint64("x.y_z-1") == 3)
+    /// Descriptors named by a field are not lost to a field that merely reads
+    /// like it: both arrive, and each is the message's to close.
+    @Test func aFdFieldIsNotReplacedByAnotherNameThatReadsTheSame() throws {
+        var out = Array("OTOM".utf8) + [Msg.version, 0, 2]
+        out += [0, 1, 0xFF, 5, 0]                         // name FF, fd #0
+        out += [0, 1, 0xFE, 5, 1]                         // name FE, fd #1
+        let (a, b) = try IPC.socketPair()
+        defer { close(b) }
+        var m = try Msg.unpack(out, fds: [a, dup(a)])
+        #expect(m.fields.count == 2)
+        m.closeFDs()
     }
 }

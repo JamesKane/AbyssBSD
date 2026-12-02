@@ -29,7 +29,7 @@ import Foundation
 
 // Nothing this session starts is told which of its arguments are files an
 // open request handed it: only `lsd` says so, for what it starts itself.
-unsetenv(LaunchWire.openFilesVariable)
+unsafe unsetenv(LaunchWire.openFilesVariable)
 
 func fail(_ msg: String, code: Int32 = 2) -> Never {
     FileHandle.standardError.write(Data("loginwindow: \(msg)\n".utf8))
@@ -87,7 +87,7 @@ let env = ProcessInfo.processInfo.environment
 let layout: SessionLayout
 do { layout = try SessionLayout.prepare(environment: env) } catch { fail("\(error)", code: 1) }
 // IPC services (the control socket) live in the same runtime directory.
-setenv("XDG_RUNTIME_DIR", layout.runtimeDir, 1)
+unsafe setenv("XDG_RUNTIME_DIR", layout.runtimeDir, 1)
 
 guard let wsPath = Spawn.resolveExecutable(windowServer) else { fail("no WindowServer at \(windowServer)") }
 let home = env["HOME"] ?? NSHomeDirectory()
