@@ -1670,8 +1670,11 @@ press away closes; the strip passes the opening press's drag and release on
 to the menu. Menus are MenuTracking's, so validation and key equivalents are
 unchanged; the strip follows `mainMenu` and its changes. With the manager
 present nothing changes. Record: [menu-strip-composed.md](../refcheck/menu-strip-composed.md);
-golden `appkit/menu-strip.png`. **Not verified:** FreeBSD, and live use on a
-foreign compositor beyond a headless sway (below, if run).
+golden `appkit/menu-strip.png`. Under a headless sway (1.x, wlroots) the
+CurrencyConverter sample showed its strip as the offscreen render does.
+**Not verified:** FreeBSD; and the pointer on a foreign compositor (a
+headless sway has no pointer device), so click, slide, press-drag-release
+and click-away there are untried.
 
 ## 13. Exit checklist
 
