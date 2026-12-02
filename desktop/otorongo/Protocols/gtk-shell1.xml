@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="gtk_shell1">
+  <copyright>
+    SPDX-License-Identifier: BSD-2-Clause
+
+    Copyright © 2026 the Otorongo authors
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are
+    met:
+
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+    IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+    THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+    PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+    CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+    EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+    PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+    PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+    LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+    NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  </copyright>
+
+  <description summary="Otorongo's own description of the interface GTK binds">
+    GTK 3 and 4 bind an interface called gtk_shell1 to learn whether the
+    desktop shows their menus, and to say where a window's menus are
+    exported on D-Bus. This file is Otorongo's own, written from the facts
+    of that interface (names, order, versions, argument types and enum
+    values) as ADR-0002's amendment of 2026-11-30 allows; nothing else of
+    GTK's description is in it, and that description isn't vendored. The
+    WindowServer implements only what working with GTK needs: the rest is
+    accepted and ignored (PHASE4 S6.2).
+
+    The names, order and argument types must stay exactly GTK's: they are
+    the wire.
+  </description>
+
+  <interface name="gtk_shell1" version="5">
+    <description summary="what the desktop shows for GTK's windows"/>
+
+    <enum name="capability">
+      <description summary="what the desktop takes over">
+        The values are GTK's.
+      </description>
+      <entry name="global_app_menu" value="1" summary="the desktop shows the application menu"/>
+      <entry name="global_menu_bar" value="2" summary="the desktop shows the menu bar"/>
+      <entry name="desktop_icons" value="3" summary="the desktop shows icons"/>
+    </enum>
+
+    <!-- Otorongo's addition: GTK's description has no errors; a well-behaved
+         GTK never causes this one. -->
+    <enum name="error">
+      <entry name="surface_exists" value="0" summary="the wl_surface already has a gtk_surface1"/>
+    </enum>
+
+    <event name="capabilities">
+      <description summary="what the desktop shows">
+        Sent when bound, and again whenever it changes. Otorongo sends
+        global_menu_bar only while a menu bar is running, and 0 otherwise.
+      </description>
+      <arg name="capabilities" type="uint"/>
+    </event>
+
+    <request name="get_gtk_surface">
+      <description summary="the GTK extension of a surface">
+        One per wl_surface while it lives (surface_exists).
+      </description>
+      <arg name="gtk_surface" type="new_id" interface="gtk_surface1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="set_startup_id">
+      <description summary="ignored by Otorongo"/>
+      <arg name="startup_id" type="string" allow-null="true"/>
+    </request>
+
+    <request name="system_bell">
+      <description summary="ignored by Otorongo"/>
+      <arg name="surface" type="object" interface="gtk_surface1" allow-null="true"/>
+    </request>
+
+    <request name="notify_launch" since="3">
+      <description summary="ignored by Otorongo"/>
+      <arg name="startup_id" type="string"/>
+    </request>
+  </interface>
+
+  <interface name="gtk_surface1" version="5">
+    <description summary="a wl_surface, as GTK extends it"/>
+
+    <request name="set_dbus_properties">
+      <description summary="where this window's menus are exported on D-Bus">
+        The window's application id, the object paths of its application
+        menu, menu bar, window and application, and the unique name of the
+        D-Bus connection they are on. A null is "not given". Otorongo
+        passes them to its D-Bus bridge (ForeignMenuWire) when there is a
+        menu bar path and a unique name; otherwise, as when all are null,
+        the window has no menus the desktop shows.
+      </description>
+      <arg name="application_id" type="string" allow-null="true"/>
+      <arg name="app_menu_path" type="string" allow-null="true"/>
+      <arg name="menubar_path" type="string" allow-null="true"/>
+      <arg name="window_object_path" type="string" allow-null="true"/>
+      <arg name="application_object_path" type="string" allow-null="true"/>
+      <arg name="unique_bus_name" type="string" allow-null="true"/>
+    </request>
+
+    <request name="set_modal">
+      <description summary="ignored by Otorongo"/>
+    </request>
+
+    <request name="unset_modal">
+      <description summary="ignored by Otorongo"/>
+    </request>
+
+    <request name="present">
+      <description summary="ignored by Otorongo"/>
+      <arg name="time" type="uint"/>
+    </request>
+
+    <event name="configure">
+      <description summary="never sent by Otorongo"/>
+      <arg name="states" type="array"/>
+    </event>
+
+    <event name="configure_edges" since="2">
+      <description summary="never sent by Otorongo"/>
+      <arg name="constraints" type="array"/>
+    </event>
+
+    <request name="request_focus" since="3">
+      <description summary="ignored by Otorongo (xdg-activation is the way)"/>
+      <arg name="startup_id" type="string" allow-null="true"/>
+    </request>
+
+    <request name="release" type="destructor" since="4">
+      <description summary="this object goes; the surface stays"/>
+    </request>
+
+    <request name="titlebar_gesture" since="5">
+      <description summary="ignored by Otorongo"/>
+      <arg name="serial" type="uint"/>
+      <arg name="seat" type="object" interface="wl_seat"/>
+      <arg name="gesture" type="uint"/>
+    </request>
+  </interface>
+</protocol>

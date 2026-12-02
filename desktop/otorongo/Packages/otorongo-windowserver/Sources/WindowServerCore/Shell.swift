@@ -81,7 +81,8 @@ extension Compositor {
         guard unsafe appNumbers.values.contains(t.app) else { return }
         var m = unsafe appMemory[t.app] ?? ("", "", processOfClient(t.client))
         if let id = t.appID, !id.isEmpty { m.appID = id }
-        let address = unsafe menuAddress(of: t.surface)
+        // Only an address the application gave: a GTK window's is its own.
+        let address = unsafe explicitMenuAddress(of: t.surface)
         if !address.isEmpty { m.menuAddress = address }
         if appMemory[t.app].map({ $0 != m }) ?? true { listingChanged() }
         appMemory[t.app] = m
@@ -374,6 +375,10 @@ extension Compositor {
             guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
             unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().answerList(shell)
         }
+        unsafe hooks.menu_bar_changed = { ctx in
+            guard let ctx = unsafe ctx else { return }
+            unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().menuBarChanged()
+        }
         unsafe hooks.watch = { ctx, shell in
             guard let ctx = unsafe ctx, let shell = unsafe shell else { return }
             unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().pushList(shell)
@@ -515,8 +520,15 @@ extension Compositor {
         if unsafe menus == nil { ServerLog.say("otorongo_menu_manager_v1: could not create the global") }
     }
 
-    /// The menu address of `surface`, or "".
+    /// The menu address of `surface`, or "": the one it set through
+    /// otorongo_menu_manager_v1, else its GTK menus' (GtkShell.swift).
     package func menuAddress(of surface: UnsafeMutablePointer<wlr_surface>) -> String {
+        let own = unsafe explicitMenuAddress(of: surface)
+        return unsafe own.isEmpty ? gtkMenuAddress(of: surface) : own
+    }
+
+    /// The address `surface` set through otorongo_menu_manager_v1, or "".
+    func explicitMenuAddress(of surface: UnsafeMutablePointer<wlr_surface>) -> String {
         guard let menus = unsafe menus, let a = unsafe tw_menu_address(menus, surface) else { return "" }
         return unsafe String(cString: a)
     }

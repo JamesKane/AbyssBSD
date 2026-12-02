@@ -16,6 +16,7 @@
 
 @_spi(Otorongo) import CoreGraphics
 @_spi(Otorongo) import Appearance
+@_spi(Otorongo) import OtoIPC
 import CWlroots
 
 #if canImport(Glibc)
@@ -113,6 +114,15 @@ package final class Compositor {
     var applicationRequests: OpaquePointer?
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
     var menus: OpaquePointer?
+    /// gtk_shell1 (C, gtk_shell.c), and what its surfaces said (GtkShell.swift).
+    var gtkShell: OpaquePointer?
+    var gtkMenus: [OpaquePointer: GtkMenus] = unsafe [:]
+    /// The capabilities gtk_shell1 last sent to every binding.
+    var gtkCapabilitiesTold: UInt32 = 0
+    /// Where messages for dbus-bridge go: the tests' sink, or else the
+    /// sender, made when first needed.
+    package var bridgeSink: ((Msg) -> Void)?
+    var bridgeSender: BridgeSender?
 
     // MARK: Applications (Shell.swift)
 
@@ -259,6 +269,7 @@ package final class Compositor {
             t.app = unsafe c.applicationNumber(for: t.client)
             t.hidden = c.hiddenApps.contains(t.app)
             c.toplevels.append(t)
+            c.gtkToplevelChanged(t)
         }, unsafe me))
         unsafe listeners.append(tw_listen(&shell.pointee.events.new_popup, { ctx, data in
             guard let ctx = unsafe ctx, let data = unsafe data else { return }
@@ -310,6 +321,7 @@ package final class Compositor {
         // then the globals only the shell may bind.
         try makePrivileged(socket: privilegedSocket)
         makeMenus()
+        makeGtkShell()
         makeApplications()
         makeWorkspace()
         if let ls = unsafe wlr_layer_shell_v1_create(display, 4) {
@@ -363,6 +375,8 @@ package final class Compositor {
         kdeDecorations = []
         for l in layers { l.teardown() }
         unsafe tw_menus_destroy(menus)
+        unsafe tw_gtk_shell_destroy(gtkShell)
+        bridgeSender?.stop()
         unsafe tw_applications_destroy(applicationRequests)
         if let workspaceSource = unsafe workspaceSource { unsafe wl_event_source_remove(workspaceSource) }
         unsafe tw_workspace_destroy(workspace)
@@ -426,6 +440,7 @@ package final class Compositor {
         destroyTitleTexture(t)
         toplevels.removeAll { $0 === t }
         seat?.toplevelGone(t)
+        gtkToplevelChanged(t)
     }
 
     // MARK: - Nodes
