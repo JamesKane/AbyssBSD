@@ -139,6 +139,9 @@ public final class WaylandBackendProvider: WindowBackendProvider {
     }
 
     public var _reportsApplicationActive: Bool { display.isApplicationActive != nil }
+    /// The registry was read before `init` returned, so this is known before
+    /// the first window is made.
+    public var _showsMenuBar: Bool { display.offersMenuAddresses }
     public func _setApplicationMenuAddress(_ address: String) { display.setApplicationMenuAddress(address) }
     public func _requestActivation() { display.requestApplicationActivation() }
     public func _hideOtherApplications() { display.hideOtherApplications() }

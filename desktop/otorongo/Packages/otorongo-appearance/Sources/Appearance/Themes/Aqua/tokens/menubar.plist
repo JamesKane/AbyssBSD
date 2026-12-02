@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- The menu bar's measured geometry, for what draws menu titles outside
+     SystemUIServer: AppKit's in-window menu strip (ADR-0004, PHASE4 S6.3).
+     The values are the bar's own (Themes/Aqua/METRICS.md, "Menu bar titles";
+     empty and full), which MenuBarCore's MenuBarMetrics holds as well.
+     menubar.screenCorner is the rounding the `menubar` list draws in black at
+     each end (shell.dl): a strip in a window draws the list that much wider
+     on each side, clipped, so that no screen corner shows. -->
+<plist version="1.0">
+<dict>
+	<key>colors</key>
+	<dict>
+		<!-- A strip's titles while its window or its application is not the
+		     active one. No reference: Jaguar's bar never dims. The grey of a
+		     disabled menu item (MenuTracking.swift; unverified). A choice. -->
+		<key>menubar.inactiveText</key>
+		<string>#808080</string>
+	</dict>
+	<key>metrics</key>
+	<dict>
+		<key>menubar.height</key>
+		<real>22</real>
+		<key>menubar.titleSize</key>
+		<real>14</real>
+		<key>menubar.titlePadding</key>
+		<real>9</real>
+		<key>menubar.titleTrailing</key>
+		<real>11</real>
+		<key>menubar.baseline</key>
+		<real>16</real>
+		<key>menubar.screenCorner</key>
+		<real>6</real>
+	</dict>
+</dict>
+</plist>
