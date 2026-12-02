@@ -1654,6 +1654,25 @@ written from the interface's facts, and no GPL implementation of it is read. Qt 
 | S6.2 | Our own `gtk_shell1` description and the WindowServer's side of it, then `dbus-bridge` for GTK menus | Smoke with `geany` |
 | S6.3 | The in-window menu strip (ADR-0004) | Tests |
 
+**S6.3 built (2026-12-01, Linux only).** Where the compositor offers no
+`otorongo_menu_manager_v1` (`WindowBackendProvider._showsMenuBar`; the
+offscreen backend's `showsMenuBar`, true unless a test says not), every
+titled window that can be main shows the main menu in a strip under its
+title bar (`MenuStrip.swift`): not panels (alerts, About), not layer
+surfaces; this AppKit has no sheets. The content keeps its size and the
+frame grows, as for a toolbar, which goes under the strip. It is the bar's
+look from the theme (`menubar`, `menubar.highlight`, `tokens/menubar.plist`),
+the application's name bold first, no Apple menu; titles grey when the
+window or the application is behind (a choice). The bar's tracking rules
+are ported, since AppKit can't import MenuBarCore: press opens and again
+closes, sliding with or without the button, ← → round the ends, Escape or a
+press away closes; the strip passes the opening press's drag and release on
+to the menu. Menus are MenuTracking's, so validation and key equivalents are
+unchanged; the strip follows `mainMenu` and its changes. With the manager
+present nothing changes. Record: [menu-strip-composed.md](../refcheck/menu-strip-composed.md);
+golden `appkit/menu-strip.png`. **Not verified:** FreeBSD, and live use on a
+foreign compositor beyond a headless sway (below, if run).
+
 ## 13. Exit checklist
 
 Written when the phase ends. Stage exits are in §2; the phase exit is §1.
