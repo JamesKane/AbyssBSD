@@ -24,6 +24,9 @@ public struct SessionLayout: Equatable, Sendable {
     /// `bootstrapd`'s socket (PHASE3 P3.7): where OtoIPC's `Bootstrap`
     /// looks for it.
     public let bootstrapSocket: String
+    /// Where `dbus-bridge` listens: the session's D-Bus "bus" for GTK, which
+    /// is a bridge and never a bus (ADR-0005, FOREIGN-APPS §3).
+    public let dbusSocket: String
 
     public init(runtimeDir: String) {
         self.runtimeDir = runtimeDir
@@ -31,6 +34,7 @@ public struct SessionLayout: Equatable, Sendable {
         waylandSocket = dir + "/wayland-0"
         privilegedSocket = dir + "/wayland-privileged"
         bootstrapSocket = dir + "/bootstrap.sock"
+        dbusSocket = dir + "/bus"
     }
 
     /// The directory the sockets are in (IPC's runtime directory too).
@@ -41,7 +45,8 @@ public struct SessionLayout: Equatable, Sendable {
     /// server-side frames without it, and header-bar apps keep their own
     /// frames (PHASE2 P2.0c, revised by the owner 2026-11-28).
     public var sessionEnvironment: [String: String] {
-        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket]
+        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket,
+         "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + dbusSocket]
     }
 
     /// What a child is told, given whether it is a shell process. A shell

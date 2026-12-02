@@ -33,6 +33,7 @@ PROBE=$WT/Packages/otorongo-windowserver/.build/debug/oto-shellprobe
 BAR=$WT/Packages/otorongo-shell/.build/debug/SystemUIServer
 DOCK=$WT/Packages/otorongo-shell/.build/debug/Dock
 LSD=$WT/Packages/otorongo-services/.build/debug/lsd
+BRIDGE=$WT/Packages/otorongo-services/.build/debug/dbus-bridge
 OPEN=$WT/Packages/otorongo-services/.build/debug/open
 # The Finder, in a bundle as installed, and something on its desktop.
 FINDER=$("$WT/tools/make-finder-app.sh" "$WT/Packages/otorongo-shell/.build/debug" "$R/Applications") || exit 1
@@ -83,6 +84,7 @@ env -i HOME=$H PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=$R OTO_MENUBAR_
     OTO_FINDER_TRACE=1 OTO_APPLICATION_DIRS="$R/Applications" "$LW" --autologin --headless \
     --windowserver "$WS" --bootstrapd "$BS" --agents "$R/agents" \
     --service "com.otorongo.notifyd=$NOTIFYD" \
+    --service "com.otorongo.dbus-bridge=$BRIDGE" \
     --shell-service "com.otorongo.shellprobe=$PROBE" \
     --shell-service "com.otorongo.pbs=$PBS" \
     --shell-service "com.otorongo.SystemUIServer=$BAR" \
@@ -187,6 +189,12 @@ if [ -n "$GTK" ]; then
     if [ "$(grep -c '^lsd: started pid ' "$R/lw.log")" -gt "$started" ]; then
         dock_gtk=$(sed -n 's/^lsd: started pid //p' "$R/lw.log" | tail -1)
         ps -p "$dock_gtk" -o pid= -o command=
+        # S6.2: its menus, which `dbus-bridge` read from it, are served as a
+        # MenuWire service the bar can ask: a title of GTK's own is there.
+        echo "--- $GTK's menus through dbus-bridge"
+        gtk_list=$(XDG_RUNTIME_DIR=$R "$OM" list 2>&1); echo "$gtk_list"
+        gtk_name=$(echo "$gtk_list" | grep -i -- '-w[0-9]' | head -1 | cut -f1)
+        [ -z "$gtk_name" ] || { XDG_RUNTIME_DIR=$R "$OM" describe "$gtk_name" 2>&1 | head -12 | tee "$R/gtk-menus.txt"; }
         kill -TERM "$dock_gtk" 2>/dev/null
         sleep 1
     fi
@@ -286,6 +294,11 @@ grep -qxF "loginwindow: org.otorongo.lsd starts when com.otorongo.lsd is looked 
     [ "$(grep -cxF 'loginwindow: org.otorongo.lsd started' "$R/lw.log")" -eq 1 ] ||
     { echo "FAIL: lsd was not started once, on demand"; ok=1; }
 grep -qxF "notifyd: ready" "$R/lw.log" || { echo "FAIL: notifyd did not start"; ok=1; }
+grep -q "^dbus-bridge: ready" "$R/lw.log" || { echo "FAIL: dbus-bridge did not start"; ok=1; }
+if [ -n "$GTK" ]; then
+    grep -qi "file" "$R/gtk-menus.txt" 2>/dev/null ||
+        { echo "FAIL: $GTK's menus did not reach the menu service (through dbus-bridge)"; ok=1; }
+fi
 grep -qxF "pbs: ready" "$R/lw.log" || { echo "FAIL: pbs did not start"; ok=1; }
 grep -q "^pbs: a request that makes no sense" "$R/lw.log" && { echo "FAIL: pbs refused an application"; ok=1; }
 grep -q "is disabled" "$R/lw.log" && { echo "FAIL: a component was disabled"; ok=1; }
