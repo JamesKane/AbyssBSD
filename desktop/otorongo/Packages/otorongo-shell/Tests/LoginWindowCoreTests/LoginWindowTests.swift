@@ -425,7 +425,7 @@ final class Box<T>: @unchecked Sendable { var value: T; init(_ v: T) { value = v
 final class TempDir {
     let path: String
     init() throws {
-        var t = Array("/tmp/oto-lw-XXXXXX".utf8CString)
+        var t = Array("\(scratchBase)/oto-lw-XXXXXX".utf8CString)
         guard let p = mkdtemp(&t) else { throw SystemError.last("mkdtemp") }
         path = String(cString: p)
     }

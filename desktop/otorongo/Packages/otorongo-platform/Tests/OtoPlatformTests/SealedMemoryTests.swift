@@ -24,7 +24,7 @@ import Glibc
         #expect(throws: SystemError.self) { try SealedMemory.read(open.raw, length: bytes.count) }
         // An ordinary file: Linux answers F_GET_SEALS for one on tmpfs,
         // FreeBSD fails it. Refused either way.
-        var path = Array("/tmp/oto-seal-XXXXXX".utf8CString)
+        var path = Array("\(scratchBase)/oto-seal-XXXXXX".utf8CString)
         let file = OwnedFD(path.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) })
         _ = path.withUnsafeBufferPointer { unlink($0.baseAddress!) }
         #expect(file.raw >= 0 && ftruncate(file.raw, 8) == 0)

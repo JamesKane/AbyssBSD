@@ -53,6 +53,16 @@ check() {
         [ -f "$ROOT/$f" ] || continue   # deleted in the working tree
         head -3 "$ROOT/$f" | grep -q 'SPDX-License-Identifier:' || { echo "missing SPDX header: $f"; bad=1; }
     done
+    # Tests make no scratch files under a literal /tmp: it is memory-backed on
+    # the development box. They use $TMPDIR (see Scratch.swift in each test
+    # target). Test data that merely names a path is not a scratch file.
+    for f in $(cd "$ROOT" && git ls-files --cached --others --exclude-standard 'Packages/*/Tests/*.swift'); do
+        [ -f "$ROOT/$f" ] || continue
+        if grep -n -E '"/tmp/(oto|ows)' "$ROOT/$f" >/dev/null; then
+            grep -n -E '"/tmp/(oto|ows)' "$ROOT/$f" | sed "s|^|scratch under /tmp, use \$TMPDIR: $f:|"
+            bad=1
+        fi
+    done
     [ $bad -eq 0 ] && echo "check: ok"
     return $bad
 }

@@ -22,7 +22,7 @@ private final class Harness {
     var daemon: Spawn.Child?
 
     init(_ options: [String] = []) throws {
-        var template = Array("/tmp/oto-bs-XXXXXX".utf8CString)
+        var template = Array("\(scratchBase)/oto-bs-XXXXXX".utf8CString)
         guard let d = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!).map { String(cString: $0) } })
         else { throw SystemError.last("mkdtemp") }
         dir = d
