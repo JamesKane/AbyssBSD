@@ -106,6 +106,9 @@ pub enum Ident {
         class: &'static str,
         /// The pins, comma separated.
         nids: String,
+        /// What the node's pnpinfo says (FreeBSD's `hdaa` has `type=0x01 subsystem=...`; the sound
+        /// devices' is empty).
+        pnpinfo: String,
     },
     /// A named child of a GPIO bus at some of its pins (`gpioc` at every
     /// pin, `gpio_aei` at its events'), claimed by class as a [`Self::Child`]
@@ -521,9 +524,9 @@ impl Ident {
             | Self::Nexus(_)
             | Self::PciBus { .. }
             | Self::Channel { .. }
-            | Self::Nids { .. }
             | Self::Child { .. }
             | Self::Pins { .. } => Ok(()),
+            Self::Nids { pnpinfo, .. } => fmt::Write::write_str(out, pnpinfo),
             Self::AcpiChild { .. } => fmt::Write::write_str(out, "unknown"),
             Self::Acpi(i, _) => strings::acpi_pnpinfo(out, i),
             Self::Pci(i, _, _) => strings::pci_pnpinfo(out, i),

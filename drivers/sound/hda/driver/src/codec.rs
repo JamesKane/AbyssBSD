@@ -98,9 +98,14 @@ impl Driver for Hdacc {
                 link: Arc::clone(&self.link),
                 nid,
             };
-            let ident = Ident::Channel {
+            let subsystem = self
+                .link
+                .command(cx.sleepable(), verb::get_subsystem_id(self.link.cad, nid))
+                .unwrap_or(0);
+            let ident = Ident::Nids {
                 class: "hdaa",
-                channel: u32::from(nid),
+                nids: alloc::format!("{nid}"),
+                pnpinfo: alloc::format!("type={kind:#04x} subsystem={subsystem:#010x}"),
             };
             cx.add_child(ident, Some(Arc::new(fg) as _), Vec::<Resource>::new());
         }
@@ -225,6 +230,7 @@ impl Driver for Hdaa {
             let ident = Ident::Nids {
                 class: "hdapcm",
                 nids,
+                pnpinfo: String::new(),
             };
             cx.add_child(ident, Some(Arc::new(seed) as _), Vec::<Resource>::new());
         }
