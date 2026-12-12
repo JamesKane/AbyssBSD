@@ -18,6 +18,7 @@ mod controller;
 mod jack;
 mod names;
 mod tone;
+mod tree;
 
 pub use audio::HDAPCM;
 pub use codec::{HDAA, HDACC, tone_test};

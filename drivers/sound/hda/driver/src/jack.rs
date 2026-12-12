@@ -5,7 +5,9 @@
 //! speakers and headphones or picks the recording source, and tells `devd`.
 //!
 //! FreeBSD takes the pins' unsolicited responses where they have them and polls only the
-//! headphone redirection pin; this driver has no interrupt, so it polls every pin.
+//! headphone redirection pin; this driver has no interrupt, so it polls every pin. The same
+//! thread reads the general purpose pins' registers for `dev.hdaa.N.gpio_state` and the others,
+//! so those values are as old as one round.
 //!
 //! Behavior reference: sys/dev/sound/pci/hda/hdaa.c (15.1).
 
@@ -29,12 +31,17 @@ fn pause(s: &Sleepable, g: &Group, ns: u64) {
 
 pub(crate) fn run(s: &Sleepable, g: &Arc<Group>, unit: u32) {
     let pins = g.config.lock().jack_sense_candidates();
-    if pins.is_empty() {
+    let gpio = g.gpio.lock().any();
+    if pins.is_empty() && !gpio {
         return;
     }
     pause(s, g, FIRST_NS);
     let cad = g.link.cad;
     while !g.quit.load(Ordering::Acquire) {
+        // The general purpose pins `sysctl` shows are read here, where a codec command may wait.
+        if gpio {
+            *g.gpio.lock() = crate::tree::Gpio::read(s, &g.link, g.nid);
+        }
         for jack in &pins {
             let Some(sense) = g.link.command(s, stream::get_pin_sense(cad, jack.nid)) else {
                 continue;

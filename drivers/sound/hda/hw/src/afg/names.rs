@@ -31,6 +31,21 @@ pub(crate) const DEVS: [&str; 16] = [
     "Other",
 ];
 
+/// Colour names (`HDA_COLORS`).
+pub(crate) const COLORS: [&str; 16] = [
+    "Unknown", "Black", "Grey", "Blue", "Green", "Red", "Orange", "Yellow", "Purple", "Pink",
+    "Res.A", "Res.B", "Res.C", "Res.D", "White", "Other",
+];
+
+/// Connectivity names (`HDA_CONNS`).
+pub(crate) const CONNS: [&str; 4] = ["Jack", "None", "Fixed", "Both"];
+
+/// Connector names (`HDA_CONNECTORS`).
+pub(crate) const CONNECTORS: [&str; 16] = [
+    "Unknown", "1/8", "1/4", "ATAPI", "RCA", "Optical", "Digital", "Analog", "DIN", "XLR", "RJ-11",
+    "Combo", "0xc", "0xd", "0xe", "Other",
+];
+
 /// Location names (`HDA_LOCS`).
 pub(crate) const LOCS: [&str; 64] = [
     "0x00",

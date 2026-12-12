@@ -87,6 +87,8 @@ fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
 /// One widget as the dump shows it after the passes.
 #[derive(Debug, Default)]
 struct Shown {
+    /// The widest stripe the capability line names, 0 for none.
+    stripe: u8,
     type_name: String,
     disabled: bool,
     caps: u32,
@@ -138,6 +140,12 @@ fn parse_dump(fx: &Fx) -> BTreeMap<u8, Shown> {
         let t = line.trim();
         if let Some(v) = t.strip_prefix("Widget cap:") {
             s.caps = hex(v.split_whitespace().next().unwrap());
+            s.stripe = v
+                .split("STRIPE(x")
+                .nth(1)
+                .and_then(|t| t.split(')').next())
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
         } else if let Some(v) = t.strip_prefix("Association:") {
             let mut it = v.split_whitespace();
             let a: i32 = it.next().unwrap().parse().unwrap();
@@ -221,6 +229,7 @@ fn inputs_from(fx: &Fx) -> Inputs {
         r.in_amp_cap = s.in_amp.unwrap_or(0);
         r.stream_formats = s.stream_cap.unwrap_or(0);
         r.pcm_size_rate = s.pcm_cap.unwrap_or(0);
+        r.stripe_cap = s.stripe;
         if let Some(cap) = s.pin_cap {
             r.pin = Some(RawPin {
                 config: s.pin_original.unwrap(),
@@ -940,4 +949,55 @@ fn a_newly_plugged_in_input_becomes_the_recording_source() {
     // And back to the first when it is plugged in too (a newly connected input wins).
     let p = c.presence(24, true).unwrap();
     assert_eq!(p.rec_source, Some((0, oss::bit(oss::MIC))));
+}
+
+/// What `sysctl dev.hdaa.N` printed for the function group's own entries: the lines of node `nid`
+/// (its name line without the key, then the indented lines up to the blank one).
+fn stock_node_text(fx: &Fx, key: &str) -> Option<String> {
+    let lines = section(fx.text, fx.section);
+    let head = format!("{}{}: ", fx.prefix.trim_end_matches("nid"), key);
+    let at = lines.iter().position(|l| l.starts_with(&head))?;
+    let mut out = String::new();
+    out.push_str(&lines[at][head.len()..]);
+    out.push('\n');
+    for l in &lines[at + 1..] {
+        if l.is_empty() || l.starts_with("dev.") {
+            break;
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+#[test]
+fn each_node_reads_as_it_does_on_freebsd() {
+    for fx in &FIXTURES {
+        let cfg = Config::build(&inputs_from(fx));
+        let mut seen = 0;
+        for w in &cfg.widgets {
+            let want = stock_node_text(fx, &format!("nid{}", w.nid)).unwrap();
+            let got = cfg.widget_text(w.nid).unwrap();
+            assert_eq!(got, want, "{} nid{}", fx.name, w.nid);
+            if let Some(p) = w.pin {
+                for (suffix, conf) in [("_config", p.config), ("_original", p.original)] {
+                    let want = stock_node_text(fx, &format!("nid{}{suffix}", w.nid)).unwrap();
+                    assert_eq!(
+                        format!("{}\n", pin_config_text(conf)),
+                        want,
+                        "{} nid{}{suffix}",
+                        fx.name,
+                        w.nid
+                    );
+                }
+            }
+            seen += 1;
+        }
+        assert!(seen > 3);
+        let want = section(fx.text, fx.section)
+            .into_iter()
+            .find_map(|l| l.split_once(".config: ").map(|x| x.1))
+            .unwrap();
+        assert_eq!(quirks_text(cfg.quirks), want, "{} quirks", fx.name);
+    }
 }

@@ -123,6 +123,8 @@ pub(crate) struct Group {
     pub(crate) function: Function,
     pub(crate) config: sync::SpinLock<Config>,
     pub(crate) sent: Mutex<crate::commit::Sent>,
+    /// The general purpose pins' registers, read again as the jack thread goes round.
+    pub(crate) gpio: sync::SpinLock<crate::tree::Gpio>,
     /// The sound devices that are attached, by their index in the configuration.
     pub(crate) pcms: sync::SpinLock<Vec<(usize, alloc::sync::Weak<sound::pcm::Pcm>)>>,
     /// The jack thread is to end.
@@ -187,6 +189,7 @@ impl Driver for Hdaa {
             function,
             config: sync::SpinLock::new(config),
             sent: Mutex::new(&SENT_LOCK, crate::commit::Sent::default()),
+            gpio: sync::SpinLock::new(crate::tree::Gpio::read(s, &fg.link, fg.nid)),
             pcms: sync::SpinLock::new(Vec::new()),
             quit: core::sync::atomic::AtomicBool::new(false),
             wake: sched::WaitQueue::new(),
@@ -234,6 +237,7 @@ impl Driver for Hdaa {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
                 return;
             };
+            // `tone` is ours and goes in first, so it lists after FreeBSD's own values.
             let g = Arc::clone(&group);
             let _ = t.add_writable(
                 node,
@@ -260,6 +264,7 @@ impl Driver for Hdaa {
                     .map_err(|_| abi::errno::Errno::EAGAIN)
                 }),
             );
+            crate::tree::add(t, node, &group);
         });
         Ok(())
     }

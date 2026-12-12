@@ -134,6 +134,46 @@ pub const fn get_stripe_control(cad: u8, nid: u8) -> u32 {
     verb12(cad, nid, 0xf24, 0)
 }
 
+/// The parameter that counts the general purpose pins (0x11).
+pub const PARAM_GPIO_COUNT: u8 = 0x11;
+
+/// How many input-only, output-only and bidirectional general purpose pins
+/// the response to [`PARAM_GPIO_COUNT`] names: `(inputs, outputs, bidirectional)`.
+#[must_use]
+pub const fn gpio_counts(r: u32) -> (u32, u32, u32) {
+    ((r >> 16) & 0xff, (r >> 8) & 0xff, r & 0xff)
+}
+
+/// Get the input pins' data (verb 0xf10).
+#[must_use]
+pub const fn get_gpi_data(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf10, 0)
+}
+
+/// Get the output pins' data (verb 0xf14).
+#[must_use]
+pub const fn get_gpo_data(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf14, 0)
+}
+
+/// Get the bidirectional pins' data (verb 0xf15).
+#[must_use]
+pub const fn get_gpio_data(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf15, 0)
+}
+
+/// Get which bidirectional pins are enabled (verb 0xf16).
+#[must_use]
+pub const fn get_gpio_enable_mask(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf16, 0)
+}
+
+/// Get the bidirectional pins' direction (verb 0xf17).
+#[must_use]
+pub const fn get_gpio_direction(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf17, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

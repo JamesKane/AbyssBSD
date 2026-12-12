@@ -48,6 +48,7 @@
 )]
 
 mod ctl;
+mod dump;
 mod jack;
 mod mixer;
 mod model;
@@ -64,6 +65,7 @@ mod tests;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use dump::{bits_text, gpio_config_text, gpio_state_text, pin_config_text, quirks_text};
 pub use jack::Presence;
 pub use model::{
     AmpRegister, AmpSetting, Assoc, Bind, Chan, Conn, Ctl, Dir, Location, MAX_DEPTH, Mixer, Nid,
