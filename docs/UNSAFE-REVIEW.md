@@ -3761,3 +3761,12 @@ allocator's lock, private to `kernel/src/mm/mod.rs`, is held over no call into a
 - Invariants: the pointer is null or the table `reservations_from_env` leaked, stored once with
   release ordering and never freed.
 - Findings: none
+
+## The review of the sound aggregate control (2026-12-12)
+
+Read by the session's lead (Claude Sonnet 5.5), one site, not a separate agent review.
+
+### kernel/src/sound.rs
+- Sites: 1
+- Invariants: `Sleepable::assume` in the writer of `kern.abyss.snd_aggregate`, as sys/cpufreq/src/lib.rs: the kernel calls a sysctl writer from the system call, after dropping the tree's lock, in a thread with no spin lock held; the writer makes and destroys device nodes, which may sleep.
+- Findings: none
