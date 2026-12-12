@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use super::Config;
-use super::model::{Bind, Dir, MAX_DEPTH, Mixer, Nid, oss};
+use super::model::{AmpSetting, Bind, Dir, MAX_DEPTH, Mixer, Nid, oss};
 use crate::graph::WidgetKind;
 
 const LEFT: u32 = 1;
@@ -368,6 +368,59 @@ impl Config {
             soft_pcm: ms.soft_pcm,
             master_is_pcm: ms.realdev[usize::from(oss::VOLUME)].is_none(),
         };
+        self.mix.push(ms);
+    }
+
+    /// A program set mixer control `dev` of sound device `pcm` to `left`, `right` percent
+    /// (the mixer core's `mixer_set`): the amplifier values change as the configuration
+    /// decides; [`Config::amp_settings`] and [`Config::eapd_settings`] say what to write.
+    pub fn set_level(&mut self, pcm: usize, dev: u8, left: u8, right: u8) {
+        if pcm >= self.mix.len() {
+            return;
+        }
+        let mut ms = core::mem::replace(&mut self.mix[pcm], MixState::new());
+        self.mixer_set(pcm, &mut ms, dev, left, right);
+        self.mix[pcm] = ms;
+    }
+
+    /// A program chose the recording sources `src` on sound device `pcm`
+    /// (`mixer_setrecsrc`); returns the sources now recording. The selectors that change are in
+    /// [`Config::selections`].
+    pub fn set_recsrc(&mut self, pcm: usize, src: u32) -> u32 {
+        if pcm >= self.mix.len() {
+            return 0;
+        }
+        let mut ms = core::mem::replace(&mut self.mix[pcm], MixState::new());
+        self.mixer_set_recsrc(pcm, &mut ms, src);
+        let now = ms.recsrc_core;
+        self.mix[pcm] = ms;
+        now
+    }
+
+    /// The amplifier settings to write, for every control (`hdaa_audio_ctl_amp_set`).
+    #[must_use]
+    pub fn amp_settings(&self) -> Vec<AmpSetting> {
+        self.ctls
+            .iter()
+            .map(|c| AmpSetting {
+                nid: self.widgets[c.widget].nid,
+                register: c.register(),
+                left: c.left.clamp(0, c.step) as u8,
+                right: c.right.clamp(0, c.step) as u8,
+                mute_left: c.muted & LEFT != 0,
+                mute_right: c.muted & RIGHT != 0,
+            })
+            .collect()
+    }
+
+    /// The external amplifier enable words to write: `(pin, bits)` for each pin that has one.
+    #[must_use]
+    pub fn eapd_settings(&self) -> Vec<(Nid, u8)> {
+        self.widgets
+            .iter()
+            .filter(|w| w.enabled)
+            .filter_map(|w| w.eapd.map(|e| (w.nid, e as u8)))
+            .collect()
     }
 
     /// `hdaa_audio_ctl_ossmixer_init`.
@@ -895,8 +948,8 @@ impl Config {
 }
 
 /// The mixer core's and `hdaa`'s per-device state while a mixer is set up.
-#[derive(Debug)]
-struct MixState {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MixState {
     devs: u32,
     recdevs: u32,
     level: [(u8, u8); oss::COUNT],
@@ -914,7 +967,7 @@ struct MixState {
 }
 
 impl MixState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut realdev = [None; oss::COUNT];
         for (i, r) in realdev.iter_mut().enumerate() {
             *r = Some(i as u8);

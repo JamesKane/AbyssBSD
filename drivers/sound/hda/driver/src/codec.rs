@@ -15,8 +15,10 @@ use core::any::Any;
 use bus::{
     AttachCx, AttachError, Driver, DriverDecl, Ident, Ids, Resource, StartCx, StopCx, StopReason,
 };
+use hda::afg::{self, Config};
 use hda::{Codec, Function, verb};
 use sched::Sleepable;
+use sched::lock::{LockClass, Mutex};
 
 use crate::controller::Link;
 use crate::names;
@@ -108,11 +110,19 @@ impl Driver for Hdacc {
     fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
 }
 
-/// What the audio function group keeps: the codec's link and the graph.
+/// Serialises writes of the configuration to a codec.
+static SENT_LOCK: LockClass = LockClass::new("hdaa commit", 490);
+
+/// What the audio function group keeps: the codec's link, the graph, and the configuration the
+/// graph became (which the mixers change as programs set levels).
 #[derive(Debug)]
 pub(crate) struct Group {
     pub(crate) link: Arc<Link>,
+    /// The function group's node number.
+    pub(crate) nid: u8,
     pub(crate) function: Function,
+    pub(crate) config: sync::SpinLock<Config>,
+    pub(crate) sent: Mutex<crate::commit::Sent>,
 }
 
 /// The groups attached, for [`tone_test`].
@@ -162,9 +172,16 @@ impl Driver for Hdaa {
         let mut cmd = Cmd { link: &fg.link, s };
         let function = hda::read_function(&mut cmd, 0, fg.nid)
             .map_err(|_| AttachError::Device("the function group could not be read"))?;
+        let name = names::codec(fg.link.vendor, fg.link.device);
+        let inputs = afg::read_inputs(&mut cmd, 0, fg.nid, &name, 0)
+            .map_err(|_| AttachError::Device("the function group could not be configured"))?;
+        let config = Config::build(&inputs);
         let group = Arc::new(Group {
             link: Arc::clone(&fg.link),
+            nid: fg.nid,
             function,
+            config: sync::SpinLock::new(config),
+            sent: Mutex::new(&SENT_LOCK, crate::commit::Sent::default()),
         });
         GROUPS.lock().push(Arc::downgrade(&group));
         Ok(Self { group })
@@ -173,16 +190,22 @@ impl Driver for Hdaa {
     fn start(&self, cx: &mut StartCx<'_, Self>) -> Result<(), AttachError> {
         let unit = cx.unit();
         let group = Arc::clone(&self.group);
-        // The sound device the group's paths make (`pcmN` under `hdaaN`).
-        let seed = crate::audio::PcmSeed {
-            group: Arc::clone(&self.group),
-            hdaa_unit: unit,
-        };
-        let ident = Ident::Channel {
-            class: "hdapcm",
-            channel: 0,
-        };
-        cx.add_child(ident, Some(Arc::new(seed) as _), Vec::<Resource>::new());
+        // `hdaa_audio_commit`: the configuration goes to the codec.
+        self.group.flush(cx.sleepable());
+        // The sound devices the configuration made (`pcmN` under `hdaaN`).
+        let count = self.group.config.lock().pcms.len();
+        for index in 0..count {
+            let seed = crate::audio::PcmSeed {
+                group: Arc::clone(&self.group),
+                hdaa_unit: unit,
+                index,
+            };
+            let ident = Ident::Channel {
+                class: "hdapcm",
+                channel: u32::try_from(index).unwrap_or(0),
+            };
+            cx.add_child(ident, Some(Arc::new(seed) as _), Vec::<Resource>::new());
+        }
         bus::manager().sysctl(cx.sleepable(), &mut |t| {
             let Some(node) = bus::device_node(t, Self::NAME, unit) else {
                 return;

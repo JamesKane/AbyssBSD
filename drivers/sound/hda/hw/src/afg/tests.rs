@@ -746,3 +746,43 @@ fn a_hostile_graph_is_bounded() {
     assert!(start.elapsed() < std::time::Duration::from_secs(20));
     assert_eq!(cfg.assocs.len(), 2);
 }
+
+#[test]
+fn a_level_set_after_attach_changes_the_amplifiers_it_controls() {
+    let mut c = Config::build(&inputs_from_dump());
+    let before = c.amp_settings();
+    // Master volume of the first sound device (the line out).
+    c.set_level(0, oss::VOLUME, 50, 50);
+    let after = c.amp_settings();
+    let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+    assert!(changed > 0, "the master volume moved no amplifier");
+    // Back where it was: the same amplifiers as the attach left.
+    let (l, r) = c.pcms[0].mixer.level[usize::from(oss::VOLUME)];
+    c.set_level(0, oss::VOLUME, l, r);
+    assert_eq!(c.amp_settings(), before);
+}
+
+#[test]
+fn a_control_the_device_lacks_changes_nothing() {
+    let mut c = Config::build(&inputs_from_dump());
+    let before = c.amp_settings();
+    // The digital output has no microphone; neither does a device number that does not exist.
+    c.set_level(2, oss::MIC, 10, 10);
+    c.set_level(0, 40, 10, 10);
+    c.set_level(9, oss::VOLUME, 10, 10);
+    assert_eq!(c.amp_settings(), before);
+}
+
+#[test]
+fn output_gain_is_the_external_amplifier_enable_of_the_first_pin_that_has_one() {
+    // FreeBSD's `hdaa_audio_ctl_ossmixer_set` takes the first enabled pin with an external
+    // amplifier, whichever sound device the mixer belongs to.
+    let mut c = Config::build(&inputs_from_dump());
+    let (nid, start) = c.eapd_settings()[0];
+    let now = |c: &Config| c.eapd_settings().iter().find(|e| e.0 == nid).unwrap().1;
+    assert_eq!(start & 2, 2, "the amplifier starts on");
+    c.set_level(1, oss::OGAIN, 0, 0);
+    assert_eq!(now(&c) & 2, 0);
+    c.set_level(1, oss::OGAIN, 100, 100);
+    assert_eq!(now(&c) & 2, 2);
+}

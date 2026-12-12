@@ -13,6 +13,7 @@ extern crate alloc;
 
 mod audio;
 mod codec;
+mod commit;
 mod controller;
 mod names;
 mod tone;

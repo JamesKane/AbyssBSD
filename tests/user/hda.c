@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  *
  * hda: sound through an HD Audio codec (docs/AUDIO.md stage A2). Skips (exits 0) unless
- * /dev/sndstat lists an "(Analog)" device, which only the QEMU audio cases have. Plays a known
- * signal on /dev/dsp0, which QEMU writes to a file that `cargo xtask test` checks afterwards: 8
+ * /dev/sndstat lists an "(Analog" device (a codec that only plays has its jack type after the word),
+ * which only the QEMU audio cases have. Plays a known signal on /dev/dsp0, which QEMU writes to a
+ * file that `cargo xtask test` checks afterwards: 8
  * marker frames (left 20000, right -20000), then 0.8 s of a 1 kHz sine on the left (amplitude
  * 16000) and a 2 kHz sine on the right (amplitude 8000), then silence. Then it opens /dev/dsp0
  * for capture, configures it, and reads a quarter of a second of frames from the codec's input.
@@ -67,7 +68,7 @@ is_hda(void)
 	if (n <= 0)
 		return (0);
 	buf[n] = '\0';
-	return (strstr(buf, "(Analog)") != NULL);
+	return (strstr(buf, "(Analog") != NULL);
 }
 
 static int

@@ -38,6 +38,9 @@ pub struct PcmConfig {
     pub desc: String,
     /// What `sndstat` says after the description (`on nexus0`).
     pub status: String,
+    /// The device can play, and can record (`playcount`, `reccount` are not zero).
+    pub play: bool,
+    pub rec: bool,
     pub hw: HwSpec,
     pub mixer: MixerSpec,
     /// The format and rate the device mixes in (`vchanformat`, `vchanrate`).
@@ -140,10 +143,11 @@ impl Pcm {
     pub fn with_memory(cfg: PcmConfig, factory: Arc<MemoryFactory>) -> Arc<Self> {
         let ch = usize::from(cfg.mix_format.channels);
         let fb = cfg.mix_format.frame_bytes();
-        let pcm_level = cfg.mixer.initial;
+        let mixer = Mixer::new(cfg.mixer);
+        let start = mixer.pcm_level();
         Arc::new(Self {
-            mixer: SpinLock::new(Mixer::new(cfg.mixer)),
-            pcm_gain: AtomicU32::new(Gain::from_percent(pcm_level).q16()),
+            mixer: SpinLock::new(mixer),
+            pcm_gain: AtomicU32::new(Gain::from_percent(start.left.max(start.right)).q16()),
             dsps: SpinLock::new(Vec::new()),
             natives: SpinLock::new(Vec::new()),
             scratch: SpinLock::new(Scratch {

@@ -5860,7 +5860,7 @@ ktest! {
         let pcm = sound::registry::all();
         assert_eq!(pcm.len(), 1, "one sound device");
         kprintln!("hdaa0: {}: <{}>", pcm[0].nameunit(), pcm[0].config().desc);
-        assert!(pcm[0].config().desc.ends_with("(Analog)"), "{}", pcm[0].config().desc);
+        assert!(pcm[0].config().desc.contains("(Analog"), "{}", pcm[0].config().desc);
     }
 }
 

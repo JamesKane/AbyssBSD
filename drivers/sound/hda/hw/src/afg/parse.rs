@@ -109,6 +109,7 @@ impl Config {
             assocs: Vec::new(),
             chans: Vec::new(),
             pcms: Vec::new(),
+            mix: Vec::new(),
             codec_name: inp.codec_name.clone(),
             afg_stream_formats: inp.stream_formats,
             afg_pcm_size_rate: inp.pcm_size_rate,

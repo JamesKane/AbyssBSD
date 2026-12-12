@@ -437,3 +437,20 @@ pub struct Pcm {
     /// Its mixer as attach leaves it.
     pub mixer: Mixer,
 }
+
+/// One amplifier's setting to write: the gain step of each side, and whether it is muted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AmpSetting {
+    /// The widget the amplifier belongs to.
+    pub nid: Nid,
+    /// Which of its amplifiers.
+    pub register: AmpRegister,
+    /// Left gain step.
+    pub left: u8,
+    /// Right gain step.
+    pub right: u8,
+    /// Left is muted.
+    pub mute_left: bool,
+    /// Right is muted.
+    pub mute_right: bool,
+}

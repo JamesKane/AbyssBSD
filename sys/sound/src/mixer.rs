@@ -4,6 +4,8 @@
 //! Levels are percentages, 0 to 100, left and right. A control the device does not have answers
 //! `ENXIO` as FreeBSD's does. Behavior reference: sys/dev/sound/pcm/mixer.c.
 
+extern crate alloc;
+
 use abi::errno::Errno;
 
 /// `SOUND_MIXER_NRDEVICES`.
@@ -54,6 +56,22 @@ pub struct MixerSpec {
     pub recsrc: u32,
     /// Initial level of every control.
     pub initial: u8,
+    /// Starting levels for particular controls, as a driver's mixer initialisation leaves them
+    /// (`initial` stands for any control left `None`).
+    pub levels: [Option<Level>; NRDEVICES],
+    /// Who applies the `pcm` control.
+    pub volume: VolumeModel,
+}
+
+/// Who applies the `pcm` control (`mixer.c`: `SD_F_SOFTPCMVOL`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeModel {
+    /// The engine scales programs' streams by `pcm` itself (a device with no hardware `pcm`
+    /// control, or one that asks for software volume).
+    Software,
+    /// The hardware has the control: the driver applies it and the engine leaves the streams
+    /// at full scale.
+    Hardware,
 }
 
 opaque_debug!(Mixer);
@@ -75,10 +93,10 @@ impl Mixer {
         let mut levels = [Level::default(); NRDEVICES];
         for (i, l) in levels.iter_mut().enumerate() {
             if spec.devmask & (1 << i) != 0 {
-                *l = Level {
+                *l = spec.levels[i].unwrap_or(Level {
                     left: spec.initial,
                     right: spec.initial,
-                };
+                });
             }
         }
         Self {
@@ -185,9 +203,16 @@ impl Mixer {
         self.recsrc
     }
 
-    /// The level that applies to playback of programs' streams: `pcm`, less the mute.
+    /// The level that applies to playback of programs' streams in software: `pcm`, less the mute
+    /// (`mixer_set_softpcmvol`), or full scale when the hardware applies it.
     #[must_use]
     pub fn pcm_level(&self) -> Level {
+        if self.spec.volume != VolumeModel::Software {
+            return Level {
+                left: 100,
+                right: 100,
+            };
+        }
         if self.mute & (1 << dev::PCM) != 0 {
             Level::default()
         } else {
@@ -209,6 +234,8 @@ mod tests {
             multiple_sources: false,
             recsrc: 0x800,
             initial: 75,
+            levels: [None; NRDEVICES],
+            volume: VolumeModel::Software,
         }
     }
 
@@ -232,6 +259,42 @@ mod tests {
         assert_eq!(m.set_recsrc(0), 0x800);
         assert_eq!(m.set_recsrc(0x80), 0x800);
         assert_eq!(m.set_recsrc(1), 0x800);
+    }
+
+    #[test]
+    fn controls_start_where_the_driver_put_them() {
+        let mut sp = spec();
+        sp.devmask = 0x811 | 1 << 24;
+        sp.levels[0] = Some(Level {
+            left: 85,
+            right: 85,
+        });
+        sp.levels[24] = Some(Level {
+            left: 67,
+            right: 67,
+        });
+        let m = Mixer::new(sp);
+        assert_eq!(m.get(0).unwrap().left, 85);
+        assert_eq!(m.get(4).unwrap().left, 75);
+        assert_eq!(m.get(24).unwrap().right, 67);
+    }
+
+    #[test]
+    fn a_hardware_pcm_is_not_scaled_by_the_engine() {
+        let mut sp = spec();
+        sp.volume = VolumeModel::Hardware;
+        let mut m = Mixer::new(sp);
+        m.set(
+            dev::PCM,
+            Level {
+                left: 30,
+                right: 30,
+            },
+        )
+        .unwrap();
+        assert_eq!(m.pcm_level().left, 100);
+        let m = Mixer::new(spec());
+        assert_eq!(m.pcm_level().left, 75);
     }
 
     #[test]

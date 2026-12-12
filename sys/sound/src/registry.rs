@@ -27,11 +27,16 @@ pub fn set_observer(o: &'static dyn Observer) {
 }
 
 static DEVICES: SpinLock<Vec<Arc<Pcm>>> = SpinLock::new(Vec::new());
-static DEFAULT_UNIT: AtomicI32 = AtomicI32::new(0);
+/// `snd_unit`: the default unit, -1 until a device attaches.
+static DEFAULT_UNIT: AtomicI32 = AtomicI32::new(-1);
+/// `snd_unit_auto`: -1 until the first device attaches, then 1 while the best unit is the
+/// default and 0 once somebody chose one.
+static DEFAULT_AUTO: AtomicI32 = AtomicI32::new(-1);
 
 /// Adds a device, in unit order.
 pub fn add(s: &Sleepable, p: Arc<Pcm>) {
     insert(&p);
+    attach_default(&p);
     if let Some(o) = OBSERVER.get() {
         o.added(s, &p);
     }
@@ -41,6 +46,7 @@ pub fn add(s: &Sleepable, p: Arc<Pcm>) {
 /// Takes a device away.
 pub fn remove(s: &Sleepable, p: &Arc<Pcm>) {
     take(p);
+    detach_default(p);
     crate::native::device_removed(p);
     if let Some(o) = OBSERVER.get() {
         o.removed(s, p);
@@ -75,6 +81,73 @@ pub fn unit(unit: u32) -> Option<Arc<Pcm>> {
         .cloned()
 }
 
+/// `pcm_best_unit`: the unit that can play and record, else one that can play, else the rest;
+/// `old` wins a tie.
+fn best_unit(old: i32) -> i32 {
+    let mut best = -1;
+    let mut best_prio = -100;
+    for p in DEVICES.lock().iter() {
+        let c = p.config();
+        let mut prio = 0;
+        if !c.play {
+            prio -= 10;
+        }
+        if !c.rec {
+            prio -= 2;
+        }
+        let unit = i32::try_from(c.unit).unwrap_or(i32::MAX);
+        if prio > best_prio || (prio == best_prio && unit == old) {
+            best = unit;
+            best_prio = prio;
+        }
+    }
+    best
+}
+
+/// What `pcm_register` does about the default unit when `p` attaches.
+pub(crate) fn attach_default(p: &Arc<Pcm>) {
+    let unit = i32::try_from(p.config().unit).unwrap_or(i32::MAX);
+    let old = DEFAULT_UNIT.load(Ordering::Relaxed);
+    if DEFAULT_AUTO.load(Ordering::Relaxed) < 0 {
+        DEFAULT_AUTO.store(i32::from(old < 0), Ordering::Relaxed);
+    }
+    let auto = DEFAULT_AUTO.load(Ordering::Relaxed);
+    let now = if old < 0 || auto > 1 {
+        unit
+    } else if auto == 1 {
+        best_unit(old)
+    } else {
+        old
+    };
+    if now != old {
+        DEFAULT_UNIT.store(now, Ordering::Relaxed);
+        crate::native::default_changed();
+    }
+}
+
+/// What `pcm_unregister` does when `p` goes away.
+pub(crate) fn detach_default(p: &Arc<Pcm>) {
+    let unit = i32::try_from(p.config().unit).unwrap_or(i32::MAX);
+    if DEFAULT_UNIT.load(Ordering::Relaxed) == unit {
+        DEFAULT_UNIT.store(best_unit(-1), Ordering::Relaxed);
+        if DEFAULT_AUTO.load(Ordering::Relaxed) == 0 {
+            DEFAULT_AUTO.store(1, Ordering::Relaxed);
+        }
+        crate::native::default_changed();
+    }
+}
+
+/// `hw.snd.default_auto`.
+#[must_use]
+pub fn default_auto() -> i32 {
+    DEFAULT_AUTO.load(Ordering::Relaxed)
+}
+
+/// Sets `hw.snd.default_auto`.
+pub fn set_default_auto(v: i32) {
+    DEFAULT_AUTO.store(v, Ordering::Relaxed);
+}
+
 /// `hw.snd.default_unit`.
 #[must_use]
 pub fn default_unit() -> i32 {
@@ -91,6 +164,7 @@ pub fn set_default_unit(u: i32) -> Result<(), abi::errno::Errno> {
         return Err(abi::errno::Errno::EINVAL);
     }
     DEFAULT_UNIT.store(u, Ordering::Relaxed);
+    DEFAULT_AUTO.store(0, Ordering::Relaxed);
     crate::native::default_changed();
     Ok(())
 }

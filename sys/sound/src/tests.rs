@@ -28,6 +28,8 @@ fn device() -> Arc<Pcm> {
         unit: 0,
         desc: String::from("Dummy Audio Device"),
         status: String::from("on nexus0"),
+        play: true,
+        rec: true,
         hw: HwSpec {
             min_rate: 1,
             max_rate: 2_016_000,
@@ -43,6 +45,8 @@ fn device() -> Arc<Pcm> {
             multiple_sources: false,
             recsrc: 0x800,
             initial: 75,
+            levels: [None; crate::mixer::NRDEVICES],
+            volume: crate::mixer::VolumeModel::Software,
         },
         mix_format: Format::new(SampleFormat::S16Le, 2),
         mix_rate: 48000,
@@ -339,6 +343,8 @@ mod native {
             unit: c.unit,
             desc: c.desc.clone(),
             status: c.status.clone(),
+            play: c.play,
+            rec: c.rec,
             hw: c.hw,
             mixer: c.mixer,
             mix_format: c.mix_format,
@@ -580,5 +586,36 @@ mod native {
         registry::take(&a);
         registry::take(&b);
         registry::set_default_unit(0).ok();
+    }
+
+    #[test]
+    fn the_device_that_plays_and_records_becomes_the_default() {
+        let _g = one();
+        let base = dev(0);
+        let play_only = Pcm::new(PcmConfig {
+            unit: 90,
+            rec: false,
+            ..config_of(&base)
+        });
+        let both = Pcm::new(PcmConfig {
+            unit: 91,
+            ..config_of(&base)
+        });
+        registry::set_default_auto(1);
+        registry::insert(&play_only);
+        registry::attach_default(&play_only);
+        registry::insert(&both);
+        registry::attach_default(&both);
+        assert_eq!(registry::default_unit(), 91);
+        // Choosing one by hand stops the policy.
+        registry::set_default_unit(90).unwrap();
+        assert_eq!(registry::default_auto(), 0);
+        registry::take(&both);
+        registry::detach_default(&both);
+        assert_eq!(registry::default_unit(), 90);
+        // The default going away puts the policy back on.
+        registry::take(&play_only);
+        registry::detach_default(&play_only);
+        registry::set_default_auto(1);
     }
 }

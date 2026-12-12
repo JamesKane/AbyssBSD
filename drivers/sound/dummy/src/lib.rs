@@ -123,6 +123,8 @@ impl Driver for PcmDummy {
             unit: cx.unit(),
             desc: "Dummy Audio Device".into(),
             status: "on nexus0".into(),
+            play: true,
+            rec: true,
             hw: HwSpec {
                 min_rate: 1,
                 max_rate: 2_016_000,
@@ -138,6 +140,8 @@ impl Driver for PcmDummy {
                 multiple_sources: false,
                 recsrc: 0x800,
                 initial: 75,
+                levels: [None; sound::mixer::NRDEVICES],
+                volume: sound::mixer::VolumeModel::Software,
             },
             mix_format: Format::new(SampleFormat::S16Le, 2),
             mix_rate: RATE,

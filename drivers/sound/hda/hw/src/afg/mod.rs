@@ -64,8 +64,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub use model::{
-    AmpRegister, Assoc, Bind, Chan, Conn, Ctl, Dir, Location, MAX_DEPTH, Mixer, Nid, Pcm, Pin,
-    Widget, oss,
+    AmpRegister, AmpSetting, Assoc, Bind, Chan, Conn, Ctl, Dir, Location, MAX_DEPTH, Mixer, Nid,
+    Pcm, Pin, Widget, oss,
 };
 pub use pins::{JackSense, pin_ctrl};
 pub use read::read_inputs;
@@ -188,6 +188,8 @@ pub struct Config {
     pub chans: Vec<Chan>,
     /// The sound devices.
     pub pcms: Vec<Pcm>,
+    /// Each sound device's mixer state, which the setters change.
+    pub(crate) mix: Vec<mixer::MixState>,
     pub(crate) codec_name: String,
     pub(crate) afg_stream_formats: u32,
     pub(crate) afg_pcm_size_rate: u32,

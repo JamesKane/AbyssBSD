@@ -221,7 +221,7 @@ has_analog(void)
 	if (n <= 0)
 		return (0);
 	buf[n] = '\0';
-	return (strstr(buf, "(Analog)") != NULL);
+	return (strstr(buf, "(Analog") != NULL);
 }
 
 static void

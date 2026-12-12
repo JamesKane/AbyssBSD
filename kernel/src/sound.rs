@@ -365,9 +365,7 @@ fn text() -> String {
         for p in &devs {
             let c = p.config();
             let _ = write!(out, "{}: <{}>", p.nameunit(), c.desc);
-            let play = true;
-            let rec = true;
-            let mode = match (play, rec) {
+            let mode = match (c.play, c.rec) {
                 (true, true) => "play/rec",
                 (true, false) => "play",
                 _ => "rec",
@@ -840,7 +838,6 @@ macro_rules! knobs {
 knobs! {
     "verbose" 0 "verbosity level",
     "vchans_enable" 1 "enable virtual channels",
-    "default_auto" 1 "assign default unit to a newly attached device",
     "vpc_mixer_bypass" 1 "Mixer bypass virtual channel volume",
     "feeder_rate_quality" 1 "sample rate converter quality (0=ZOH, 1=linear, 2=sinc)",
     "feeder_rate_round" 25 "sample rate converter rounding threshold",
@@ -898,8 +895,19 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             Value::Int(Box::new(registry::default_unit)),
             sysctl::int_writer(registry::set_default_unit),
         );
-        for n in [
+        let _ = t.add_writable(
+            snd,
+            Number::Auto,
             "default_auto",
+            "assign default unit to a newly attached device",
+            0,
+            Value::Int(Box::new(registry::default_auto)),
+            sysctl::int_writer(|v| {
+                registry::set_default_auto(v);
+                Ok(())
+            }),
+        );
+        for n in [
             "vpc_mixer_bypass",
             "feeder_rate_quality",
             "feeder_rate_round",
