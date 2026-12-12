@@ -46,6 +46,8 @@ pub fn add(s: &Sleepable, p: Arc<Pcm>) {
 /// Takes a device away.
 pub fn remove(s: &Sleepable, p: &Arc<Pcm>) {
     take(p);
+    // No cycle runs for it again: whoever waits for one must look again.
+    p.wake_all_channels();
     detach_default(p);
     crate::native::device_removed(p);
     if let Some(o) = OBSERVER.get() {

@@ -284,6 +284,15 @@ impl Pcm {
         sc.active_native.reserve(need);
     }
 
+    /// Wakes whoever waits on any open channel: the device is going away, and they are to find
+    /// that out.
+    pub(crate) fn wake_all_channels(&self) {
+        let list: Vec<Arc<Dsp>> = self.dsps.lock().clone();
+        for d in list {
+            d.wake();
+        }
+    }
+
     /// Takes native streams off the device's cycle, all between two cycles.
     pub(crate) fn detach_natives(&self, rm: &[Arc<Stream>]) {
         let _sc = self.scratch.lock();

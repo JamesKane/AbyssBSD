@@ -198,7 +198,7 @@ pub(crate) fn audio_devices(wav: Option<&Path>, usb: bool) -> Vec<String> {
             "-audiodev".into(),
             backend,
             "-device".into(),
-            "usb-audio,bus=xhci.0,port=6,audiodev=snd0".into(),
+            "usb-audio,id=uaudio0,bus=xhci.0,port=6,audiodev=snd0".into(),
         ];
     }
     vec![
@@ -919,6 +919,12 @@ impl Vm {
                         println!("  | {line}");
                     }
                     verdict = verdict_of(&line);
+                    // `tests/user/uaudio_unplug.c` asks to have the USB audio device pulled out.
+                    if let Some(sock) = qmp.as_ref().filter(|_| line.contains("uaudio-unplug: now"))
+                        && let Err(e) = qmp_command(sock, "device_del uaudio0")
+                    {
+                        println!("  (could not unplug the USB audio device: {e})");
+                    }
                     if let Some(sock) = qmp
                         .as_ref()
                         .filter(|_| line.contains(ktest::POWER_BUTTON_MARKER))

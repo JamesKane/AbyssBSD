@@ -74,11 +74,17 @@ impl Drop for DspOpen {
 impl DspOpen {
     /// The device is still there: after `kldunload`, a program holding it open gets `ENXIO`.
     fn alive(&self) -> Result<(), Errno> {
-        match registry::unit(self.dsp.pcm().config().unit) {
-            Some(p) if Arc::ptr_eq(&p, self.dsp.pcm()) => Ok(()),
-            _ => Err(Errno::ENXIO),
+        if present(&self.dsp) {
+            Ok(())
+        } else {
+            Err(Errno::ENXIO)
         }
     }
+}
+
+/// Whether the channel's device is still registered.
+fn present(dsp: &Arc<Dsp>) -> bool {
+    registry::unit(dsp.pcm().config().unit).is_some_and(|p| Arc::ptr_eq(&p, dsp.pcm()))
 }
 
 impl CharDevice for DspNode {
@@ -239,6 +245,10 @@ impl CharDevice for DspOpen {
             self.state.notify.record(w);
         }
         let mut r = 0;
+        if self.alive().is_err() {
+            // Ready, so that the read or write that follows says why (`ENXIO`).
+            return events & (POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM);
+        }
         if events & (POLLIN | POLLRDNORM) != 0 && self.dsp.readable() {
             r |= events & (POLLIN | POLLRDNORM);
         }
@@ -287,7 +297,8 @@ impl Filter for DspFilter {
         };
         // The data is the bytes ready to read, or the room to write, as FreeBSD's filter reports.
         note.kev.data = n.map_or(0, |n| i64::try_from(n).unwrap_or(i64::MAX));
-        n.is_some()
+        // A device that has gone is ready for good: the read or write says so.
+        n.is_some() || !present(&self.dsp)
     }
 
     fn fork(&self, _kn: &Knote) -> Option<Box<dyn Filter>> {
