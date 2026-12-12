@@ -418,6 +418,15 @@ question 7 arrives at.
 | **A5** | `uaudio`, the asynchronous converter, aggregates | A USB headset works and survives unplugging; an aggregate of two devices holds alignment |
 | **A6** | `sky1-audio`; raw MIDI | Sound from the Orange Pi 6 Plus's jack and over DisplayPort; a USB MIDI keyboard is readable as on FreeBSD |
 
+**A4 status (step 1 of 3, host only).** `drivers/sound/hda/hw/src/afg/` is a pure model of FreeBSD's
+`hdaa_configure()` (widget parse, controls, the `disable_*` passes, associations, the traces, channels,
+names, sound devices, mixer assignment, pin controls, and each mixer's levels as attach leaves them). Given
+the ALC1220's widget inputs it reproduces the stock `dev.hdaa.2` dump: every disabled widget and connection,
+association masks, OSS names, selected connections, pin controls, the three sound devices' names and
+locations, and the three mixers' devices, levels and recording sources (`cargo test -p hda`; the dump is
+`tests/corpus/x870e/freebsd/alc1220-full.txt`). The driver does not use it yet; the next steps wire it to the
+live codec and to the amplifier and pin writes.
+
 **A1 is done (2026-12-10).** `lib/pcm`, `lib/data/nv`, `sys/sound`, `kernel/src/sound.rs` (the nodes, `sndstat`, sysctls, events), and `drivers/sound/dummy`
 (`snd_dummy`, loaded by name with `kldload` as `hidraw` is). The requests match the recordings (`soundreq` and `soundflow` run on AbyssBSD diff clean but for
 fresh mixer levels and a `system()` step the boot shell cannot run); `tests/user/sound.c` passes on both instruction sets; the `sound` differential scenario

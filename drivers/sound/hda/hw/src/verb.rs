@@ -105,6 +105,35 @@ pub const FCT_GRP_AUDIO: u8 = 0x01;
 /// The modem function group's node type.
 pub const FCT_GRP_MODEM: u8 = 0x02;
 
+/// Supported PCM sizes and rates (parameter 0x0a).
+pub const PARAM_SUPP_PCM_SIZE_RATE: u8 = 0x0a;
+/// Supported stream formats (parameter 0x0b).
+pub const PARAM_SUPP_STREAM_FORMATS: u8 = 0x0b;
+/// Pin capabilities (parameter 0x0c).
+pub const PARAM_PIN_CAP: u8 = 0x0c;
+/// Input amplifier capabilities (parameter 0x0d).
+pub const PARAM_INPUT_AMP_CAP: u8 = 0x0d;
+/// Output amplifier capabilities (parameter 0x12).
+pub const PARAM_OUTPUT_AMP_CAP: u8 = 0x12;
+
+/// Get pin widget control (verb 0xf07).
+#[must_use]
+pub const fn get_pin_widget_control(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf07, 0)
+}
+
+/// Get the external amplifier and balanced-output control (verb 0xf0c).
+#[must_use]
+pub const fn get_eapd_btl(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf0c, 0)
+}
+
+/// Get stripe control (verb 0xf24).
+#[must_use]
+pub const fn get_stripe_control(cad: u8, nid: u8) -> u32 {
+    verb12(cad, nid, 0xf24, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

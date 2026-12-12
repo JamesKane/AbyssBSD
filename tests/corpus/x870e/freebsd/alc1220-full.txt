@@ -1,0 +1,438 @@
+### hdaa2
+dev.hdaa.2.init_clear: 0
+dev.hdaa.2.reconfig: 0
+dev.hdaa.2.gpo_config: 
+dev.hdaa.2.gpo_state: 
+dev.hdaa.2.gpio_config: 0=keep 1=keep 2=keep 3=keep 4=keep 5=keep 6=keep 7=keep
+dev.hdaa.2.gpio_state: 0=disabled 1=disabled 2=disabled 3=disabled 4=disabled 5=disabled 6=disabled 7=disabled
+dev.hdaa.2.gpi_state: 
+dev.hdaa.2.config: forcestereo,ivref50,ivref80,ivref100,ivref,vref
+dev.hdaa.2.nid38: audio mixer [DISABLED]
+     Widget cap: 0x0020010b STEREO
+    Association: -2 (0x0000)
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 2
+          + [DISABLED] <- nid=37 [audio output] [DISABLED]
+          + [DISABLED] <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid37: audio output [DISABLED]
+     Widget cap: 0x0000041d PWR STEREO
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+     Output amp: 0x00025757 mute=0 step=87 size=2 offset=87 (-65/+0dB)
+
+dev.hdaa.2.nid36: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid35: audio mixer
+     Widget cap: 0x0020010b STEREO
+    Association: 3 (0x8001)
+            OSS: speaker, mic, mix, monitor
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 10
+          + <- nid=24 [pin: Mic (Pink Jack)]
+          + <- nid=25 [pin: Mic (Pink Jack)]
+          + [DISABLED] <- nid=26 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=27 [pin: Headphones (Green Jack)]
+          + <- nid=29 [beep widget]
+          + [DISABLED] <- nid=21 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=22 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=23 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=18 [pin: Speaker (None)] [DISABLED]
+          + <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid34: audio mixer [DISABLED]
+     Widget cap: 0x0020010b STEREO
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 10
+          + [DISABLED] <- nid=24 [pin: Mic (Pink Jack)]
+          + [DISABLED] <- nid=25 [pin: Mic (Pink Jack)]
+          + [DISABLED] <- nid=26 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=27 [pin: Headphones (Green Jack)]
+          + [DISABLED] <- nid=29 [beep widget]
+          + [DISABLED] <- nid=21 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=22 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=23 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=18 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid33: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid32: vendor widget [DISABLED]
+     Widget cap: 0x00f00040 PROC
+
+dev.hdaa.2.nid31: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid30_original: 0x01452130 as=3 seq=0 device=SPDIF-out conn=Jack ctype=Optical loc=Rear color=Grey misc=1
+dev.hdaa.2.nid30_config: 0x01452130 as=3 seq=0 device=SPDIF-out conn=Jack ctype=Optical loc=Rear color=Grey misc=1
+dev.hdaa.2.nid30: pin: SPDIF-out (Grey Jack)
+     Widget cap: 0x00400781 PWR DIGITAL UNSOL STEREO
+    Association: 2 (0x0001)
+        Pin cap: 0x00000010 OUT
+     Pin config: 0x01452130 as=3 seq=0 device=SPDIF-out conn=Jack ctype=Optical loc=Rear color=Grey misc=1
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=6 [audio output]
+
+dev.hdaa.2.nid29_original: 0x4045c641 as=4 seq=1 device=SPDIF-out conn=None ctype=Optical loc=0x00 color=Res.C misc=6
+dev.hdaa.2.nid29_config: 0x4045c641 as=4 seq=1 device=SPDIF-out conn=None ctype=Optical loc=0x00 color=Res.C misc=6
+dev.hdaa.2.nid29: beep widget
+     Widget cap: 0x00700400 PWR
+    Association: -2 (0x0000)
+            OSS: speaker (speaker)
+        Pin cap: 0x00000020 IN
+     Pin config: 0x4045c641 as=4 seq=1 device=SPDIF-out conn=None ctype=Optical loc=0x00 color=Res.C misc=6
+    Pin control: 0x00000020 IN
+
+dev.hdaa.2.nid28: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid27_original: 0x02214020 as=2 seq=0 device=Headphones conn=Jack ctype=1/8 loc=Front color=Green misc=0
+dev.hdaa.2.nid27_config: 0x02214020 as=2 seq=0 device=Headphones conn=Jack ctype=1/8 loc=Front color=Green misc=0
+dev.hdaa.2.nid27: pin: Headphones (Green Jack)
+     Widget cap: 0x0040058f PWR UNSOL STEREO
+    Association: 1 (0x0001)
+        Pin cap: 0x0001373c PDC HP OUT IN VREF[ 50 80 100 GROUND HIZ ] EAPD
+     Pin config: 0x02214020 as=2 seq=0 device=Headphones conn=Jack ctype=1/8 loc=Front color=Green misc=0
+    Pin control: 0x000000e0 HP IN OUT
+           EAPD: 0x00000002 EAPD
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+      Input amp: 0x00270300 mute=0 step=3 size=39 offset=0 (+0/+30dB)
+    Connections: 5
+          + [DISABLED] <- nid=12 [audio mixer]
+          + <- nid=13 [audio mixer] (selected)
+          + [DISABLED] <- nid=14 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=15 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=38 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid26_original: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid26_config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid26: pin: Speaker (None) [DISABLED]
+     Widget cap: 0x0040058f PWR UNSOL STEREO
+        Pin cap: 0x00003734 PDC OUT IN VREF[ 50 80 100 GROUND HIZ ]
+     Pin config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+    Pin control: 0x00000020 IN
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+      Input amp: 0x00270300 mute=0 step=3 size=39 offset=0 (+0/+30dB)
+    Connections: 5
+          + [DISABLED] <- nid=12 [audio mixer] (selected)
+          + <- nid=13 [audio mixer]
+          + <- nid=14 [audio mixer] [DISABLED]
+          + <- nid=15 [audio mixer] [DISABLED]
+          + <- nid=38 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid25_original: 0x02a1904f as=4 seq=15 device=Mic conn=Jack ctype=1/8 loc=Front color=Pink misc=0
+dev.hdaa.2.nid25_config: 0x02a1904f as=4 seq=15 device=Mic conn=Jack ctype=1/8 loc=Front color=Pink misc=0
+dev.hdaa.2.nid25: pin: Mic (Pink Jack)
+     Widget cap: 0x0040058f PWR UNSOL STEREO
+    Association: 3 (0x8000)
+            OSS: monitor (monitor)
+        Pin cap: 0x0000373c PDC HP OUT IN VREF[ 50 80 100 GROUND HIZ ]
+     Pin config: 0x02a1904f as=4 seq=15 device=Mic conn=Jack ctype=1/8 loc=Front color=Pink misc=0
+    Pin control: 0x00000025 IN VREFs
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+      Input amp: 0x00270300 mute=0 step=3 size=39 offset=0 (+0/+30dB)
+    Connections: 5
+          + [DISABLED] <- nid=12 [audio mixer] (selected)
+          + [DISABLED] <- nid=13 [audio mixer]
+          + [DISABLED] <- nid=14 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=15 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=38 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid24_original: 0x01a19040 as=4 seq=0 device=Mic conn=Jack ctype=1/8 loc=Rear color=Pink misc=0
+dev.hdaa.2.nid24_config: 0x01a19040 as=4 seq=0 device=Mic conn=Jack ctype=1/8 loc=Rear color=Pink misc=0
+dev.hdaa.2.nid24: pin: Mic (Pink Jack)
+     Widget cap: 0x0040058f PWR UNSOL STEREO
+    Association: 3 (0x0001)
+            OSS: mic (mic)
+        Pin cap: 0x00003734 PDC OUT IN VREF[ 50 80 100 GROUND HIZ ]
+     Pin config: 0x01a19040 as=4 seq=0 device=Mic conn=Jack ctype=1/8 loc=Rear color=Pink misc=0
+    Pin control: 0x00000025 IN VREFs
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+      Input amp: 0x00270300 mute=0 step=3 size=39 offset=0 (+0/+30dB)
+    Connections: 5
+          + [DISABLED] <- nid=12 [audio mixer] (selected)
+          + [DISABLED] <- nid=13 [audio mixer]
+          + [DISABLED] <- nid=14 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=15 [audio mixer] [DISABLED]
+          + [DISABLED] <- nid=38 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid23_original: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid23_config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid23: pin: Speaker (None) [DISABLED]
+     Widget cap: 0x0040058d PWR UNSOL STEREO
+        Pin cap: 0x00000034 PDC OUT IN
+     Pin config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+    Pin control: 0x00000020 IN
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 1
+          + [DISABLED] <- nid=15 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid22_original: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid22_config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid22: pin: Speaker (None) [DISABLED]
+     Widget cap: 0x0040058d PWR UNSOL STEREO
+        Pin cap: 0x00000034 PDC OUT IN
+     Pin config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+    Pin control: 0x00000020 IN
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 1
+          + [DISABLED] <- nid=14 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid21_original: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid21_config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+dev.hdaa.2.nid21: pin: Speaker (None) [DISABLED]
+     Widget cap: 0x0040058d PWR UNSOL STEREO
+        Pin cap: 0x00000034 PDC OUT IN
+     Pin config: 0x411111f0 as=15 seq=0 device=Speaker conn=None ctype=1/8 loc=Rear color=Black misc=1
+    Pin control: 0x00000020 IN
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 1
+          + [DISABLED] <- nid=13 [audio mixer]
+
+dev.hdaa.2.nid20_original: 0x01014010 as=1 seq=0 device=Line-out conn=Jack ctype=1/8 loc=Rear color=Green misc=0
+dev.hdaa.2.nid20_config: 0x01014010 as=1 seq=0 device=Line-out conn=Jack ctype=1/8 loc=Rear color=Green misc=0
+dev.hdaa.2.nid20: pin: Line-out (Green Jack)
+     Widget cap: 0x0040058d PWR UNSOL STEREO
+    Association: 0 (0x0001)
+        Pin cap: 0x0001001c PDC HP OUT EAPD
+     Pin config: 0x01014010 as=1 seq=0 device=Line-out conn=Jack ctype=1/8 loc=Rear color=Green misc=0
+    Pin control: 0x00000040 OUT
+           EAPD: 0x00000002 EAPD
+     Output amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 1
+          + <- nid=12 [audio mixer]
+
+dev.hdaa.2.nid19: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid18_original: 0x4013c000 as=0 seq=0 device=Speaker conn=None ctype=ATAPI loc=0x00 color=Res.C misc=0
+dev.hdaa.2.nid18_config: 0x4013c000 as=0 seq=0 device=Speaker conn=None ctype=ATAPI loc=0x00 color=Res.C misc=0
+dev.hdaa.2.nid18: pin: Speaker (None) [DISABLED]
+     Widget cap: 0x0040040b PWR STEREO
+        Pin cap: 0x00000020 IN
+     Pin config: 0x4013c000 as=0 seq=0 device=Speaker conn=None ctype=ATAPI loc=0x00 color=Res.C misc=0
+    Pin control: 0x00000000
+      Input amp: 0x00270300 mute=0 step=3 size=39 offset=0 (+0/+30dB)
+
+dev.hdaa.2.nid17: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid16: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid15: audio mixer [DISABLED]
+     Widget cap: 0x0020010b STEREO
+    Association: -2 (0x0000)
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 2
+          + [DISABLED] <- nid=5 [audio output] [DISABLED]
+          + [DISABLED] <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid14: audio mixer [DISABLED]
+     Widget cap: 0x0020010b STEREO
+    Association: -2 (0x0000)
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 2
+          + [DISABLED] <- nid=4 [audio output] [DISABLED]
+          + [DISABLED] <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid13: audio mixer
+     Widget cap: 0x0020010b STEREO
+    Association: 1 (0x0001)
+            OSS: pcm, mix
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 2
+          + <- nid=3 [audio output]
+          + <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid12: audio mixer
+     Widget cap: 0x0020010b STEREO
+    Association: 0 (0x0001)
+            OSS: pcm, mix
+      Input amp: 0x80000000 mute=1 step=0 size=0 offset=0 (+0/+0dB)
+    Connections: 2
+          + <- nid=2 [audio output]
+          + <- nid=11 [audio mixer]
+
+dev.hdaa.2.nid11: audio mixer
+     Widget cap: 0x0020010b STEREO
+    Association: 3 (0x8001)
+            OSS: mix (mix)
+      Input amp: 0x80051f17 mute=1 step=31 size=5 offset=23 (-34/+12dB)
+    Connections: 8
+          + <- nid=24 [pin: Mic (Pink Jack)]
+          + <- nid=25 [pin: Mic (Pink Jack)]
+          + [DISABLED] <- nid=26 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=27 [pin: Headphones (Green Jack)]
+          + <- nid=29 [beep widget]
+          + [DISABLED] <- nid=21 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=22 [pin: Speaker (None)] [DISABLED]
+          + [DISABLED] <- nid=23 [pin: Speaker (None)] [DISABLED]
+
+dev.hdaa.2.nid10: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid9: audio input [DISABLED]
+     Widget cap: 0x0010051b PWR STEREO
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+      Input amp: 0x80023f17 mute=1 step=63 size=2 offset=23 (-17/+30dB)
+    Connections: 1
+          + [DISABLED] <- nid=34 [audio mixer] [DISABLED]
+
+dev.hdaa.2.nid8: audio input
+     Widget cap: 0x0010051b PWR STEREO
+    Association: 3 (0x8001)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x000e07e0 16 20 24 bits, 44 48 88 96 176 192 KHz
+      Input amp: 0x80023f17 mute=1 step=63 size=2 offset=23 (-17/+30dB)
+    Connections: 1
+          + <- nid=35 [audio mixer]
+
+dev.hdaa.2.nid7: vendor widget [DISABLED]
+     Widget cap: 0x00f00000
+
+dev.hdaa.2.nid6: audio output
+     Widget cap: 0x00000611 PWR DIGITAL STEREO
+    Association: 2 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x000e05f0 16 20 24 bits, 32 44 48 88 96 192 KHz
+
+dev.hdaa.2.nid5: audio output [DISABLED]
+     Widget cap: 0x0000041d PWR STEREO
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+     Output amp: 0x00025757 mute=0 step=87 size=2 offset=87 (-65/+0dB)
+
+dev.hdaa.2.nid4: audio output [DISABLED]
+     Widget cap: 0x0000041d PWR STEREO
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+     Output amp: 0x00025757 mute=0 step=87 size=2 offset=87 (-65/+0dB)
+
+dev.hdaa.2.nid3: audio output
+     Widget cap: 0x0000041d PWR STEREO
+    Association: 1 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+     Output amp: 0x00025757 mute=0 step=87 size=2 offset=87 (-65/+0dB)
+
+dev.hdaa.2.nid2: audio output
+     Widget cap: 0x0000041d PWR STEREO
+    Association: 0 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x001e07e0 16 20 24 32 bits, 44 48 88 96 176 192 KHz
+     Output amp: 0x00025757 mute=0 step=87 size=2 offset=87 (-65/+0dB)
+
+dev.hdaa.2.%iommu: 
+dev.hdaa.2.%parent: hdacc2
+dev.hdaa.2.%pnpinfo: type=0x01 subsystem=0x1458a0c3
+dev.hdaa.2.%location: nid=1
+dev.hdaa.2.%driver: hdaa
+dev.hdaa.2.%desc: Realtek ALC1220 Audio Function Group
+### hdac2
+dev.hdac.2.polling: 0
+dev.hdac.2.pindump: 0
+dev.hdac.2.%iommu: rid=0x7a06
+dev.hdac.2.%parent: pci26
+dev.hdac.2.%pnpinfo: vendor=0x1022 device=0x15e3 subvendor=0x1458 subdevice=0xa0c3 class=0x040300
+dev.hdac.2.%location: slot=0 function=6 dbsf=pci0:122:0:6 handle=\_SB_.PCI0.GP17.AZAL
+dev.hdac.2.%driver: hdac
+dev.hdac.2.%desc: AMD Raven HDA Controller
+### pcm8-10
+dev.pcm.8.mode: 7
+dev.pcm.8.bitperfect: 0
+dev.pcm.8.buffersize: 65536
+dev.pcm.8.rec.vchanformat: s16le:2.0
+dev.pcm.8.rec.vchanrate: 48000
+dev.pcm.8.rec.vchanmode: fixed
+dev.pcm.8.rec.vchans: 1
+dev.pcm.8.play.vchanformat: s16le:2.0
+dev.pcm.8.play.vchanrate: 48000
+dev.pcm.8.play.vchanmode: fixed
+dev.pcm.8.play.vchans: 1
+dev.pcm.8.%iommu: 
+dev.pcm.8.%parent: hdaa2
+dev.pcm.8.%pnpinfo: 
+dev.pcm.8.%location: nid=20,24,25
+dev.pcm.8.%driver: pcm
+dev.pcm.8.%desc: Realtek ALC1220 (Analog)
+dev.pcm.9.mode: 3
+dev.pcm.9.bitperfect: 0
+dev.pcm.9.buffersize: 65536
+dev.pcm.9.play.vchanformat: s16le:2.0
+dev.pcm.9.play.vchanrate: 48000
+dev.pcm.9.play.vchanmode: fixed
+dev.pcm.9.play.vchans: 1
+dev.pcm.9.%iommu: 
+dev.pcm.9.%parent: hdaa2
+dev.pcm.9.%pnpinfo: 
+dev.pcm.9.%location: nid=27
+dev.pcm.9.%driver: pcm
+dev.pcm.9.%desc: Realtek ALC1220 (Front Analog Headphones)
+dev.pcm.10.mode: 3
+dev.pcm.10.bitperfect: 0
+dev.pcm.10.buffersize: 65536
+dev.pcm.10.play.vchanformat: s16le:2.0
+dev.pcm.10.play.vchanrate: 48000
+dev.pcm.10.play.vchanmode: fixed
+dev.pcm.10.play.vchans: 1
+dev.pcm.10.%iommu: 
+dev.pcm.10.%parent: hdaa2
+dev.pcm.10.%pnpinfo: 
+dev.pcm.10.%location: nid=30
+dev.pcm.10.%driver: pcm
+dev.pcm.10.%desc: Realtek ALC1220 (Rear Digital)
+### mixers
+pcm8:mixer: <Realtek ALC1220 (Analog)> on hdaa2 (play/rec) (default)
+    vol       = 0.85:0.85     pbk
+    pcm       = 1.00:1.00     pbk
+    speaker   = 0.74:0.74     rec
+    mic       = 0.67:0.67     rec src
+    mix       = 0.74:0.74     rec
+    rec       = 0.37:0.37     pbk
+    igain     = 0.00:0.00     pbk
+    ogain     = 1.00:1.00     pbk
+    monitor   = 0.67:0.67     rec
+pcm9:mixer: <Realtek ALC1220 (Front Analog Headphones)> on hdaa2 (play)
+    vol       = 0.85:0.85     pbk
+    pcm       = 1.00:1.00     pbk
+    igain     = 0.00:0.00     pbk
+    ogain     = 1.00:1.00     pbk
+pcm10:mixer: <Realtek ALC1220 (Rear Digital)> on hdaa2 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+### sndctl
+    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm8: <Realtek ALC1220 (Analog)> on hdaa2 (play/rec)
+pcm8
+Realtek ALC1220 (Analog)
+on hdaa2
+dsp8
+0
+8
+INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
+0
+1
+0
+s16le:2.0
+48000
+1
+1
+2016000
+2
+2
+s16le,s32le
+48000
+s16le:2.0
+1
+1
+2016000
+2
+2
+s16le,s32le

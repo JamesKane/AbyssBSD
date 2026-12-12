@@ -17,6 +17,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod afg;
 pub mod graph;
 pub mod reg;
 pub mod stream;
