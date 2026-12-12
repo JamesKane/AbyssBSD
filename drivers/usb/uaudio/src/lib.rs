@@ -60,6 +60,7 @@ fn nominal_q16(rate: u32) -> u32 {
 
 /// `bRequest` `SET_CUR`, and the sampling frequency control's selector (class 1.0, 5.2.3.2.3).
 const SET_CUR: u8 = 1;
+const GET_MIN: u8 = 0x82;
 const GET_MAX: u8 = 0x83;
 const SAMPLING_FREQ_CONTROL: u16 = 1;
 
@@ -482,19 +483,32 @@ fn unit_request(
     }
 }
 
-/// Leaves a feature unit unmuted at its highest volume: the system's own volume (the mixer's
-/// `pcm` and `vol`) is applied in the sound engine, and a device that starts at some level of its
-/// own (QEMU's, or a headset's last one) would scale everything by it.
-fn level_up(s: &Sleepable, sh: &Shared, f: &desc::Feature) {
+/// Leaves a feature unit unmuted at a fixed level, since a device that starts at some level of its
+/// own (QEMU's, or a headset's last one) would scale everything by it, and the system's own volume
+/// (the mixer's `pcm` and `vol`) is applied in the sound engine. Playing, the top of the range (an
+/// output's full scale: 0 decibels on most, and QEMU's is only there). Capturing, unity (0
+/// decibels, or the nearest the range has): the top of an input's range can be gain that clips a
+/// line signal.
+fn set_level(s: &Sleepable, sh: &Shared, f: &desc::Feature, playing: bool) {
     for (channel, bits) in f.controls.iter().enumerate() {
         let channel = u8::try_from(channel).unwrap_or(0);
         if bits & 1 != 0 {
             unit_request(s, sh, f.id, SET_CUR, 1, channel, &mut [0]);
         }
         if bits & 2 != 0 {
-            let mut max = [0u8; 2];
-            if unit_request(s, sh, f.id, GET_MAX, 2, channel, &mut max) {
-                unit_request(s, sh, f.id, SET_CUR, 2, channel, &mut max);
+            let (mut min, mut max) = ([0u8; 2], [0u8; 2]);
+            if unit_request(s, sh, f.id, GET_MIN, 2, channel, &mut min)
+                && unit_request(s, sh, f.id, GET_MAX, 2, channel, &mut max)
+            {
+                // Signed, in 256ths of a decibel.
+                let (lo, hi) = (i16::from_le_bytes(min), i16::from_le_bytes(max));
+                let level = if playing {
+                    hi
+                } else {
+                    0i16.clamp(lo.min(hi), hi)
+                };
+                let mut v = level.to_le_bytes();
+                unit_request(s, sh, f.id, SET_CUR, 2, channel, &mut v);
             }
         }
         if bus::bootverbose() {
@@ -547,7 +561,7 @@ fn open(s: &Sleepable, sh: &Shared, st: &desc::Stream) -> bool {
     };
     for hop in chain {
         match hop {
-            desc::Hop::Feature(f) => level_up(s, sh, f),
+            desc::Hop::Feature(f) => set_level(s, sh, f, st.is_out()),
             desc::Hop::Selector { id, pin } => {
                 unit_request(s, sh, *id, SET_CUR, 0, 0, &mut [*pin]);
             }

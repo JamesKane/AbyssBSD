@@ -997,9 +997,10 @@ fn aggregate_sysctl(t: &mut sysctl::Tree) {
                     out.push(' ');
                 }
                 let _ = write!(out, "pcm{unit}=");
-                for (i, m) in members.iter().enumerate() {
+                for (i, &(m, there)) in members.iter().enumerate() {
                     let sep = if i == 0 { "" } else { "," };
-                    let _ = write!(out, "{sep}pcm{m}");
+                    let gone = if there { "" } else { "(gone)" };
+                    let _ = write!(out, "{sep}pcm{m}{gone}");
                 }
             }
         })),

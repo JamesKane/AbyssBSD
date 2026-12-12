@@ -209,15 +209,19 @@ pub(crate) fn assemble(members: Vec<Arc<Pcm>>, unit: u32) -> Result<Arc<Pcm>, Er
     Ok(device)
 }
 
-/// The aggregate devices there are, with their members' units.
+/// The aggregate devices there are, with their members' units and whether each is still there (one
+/// that left is silence; a device plugged in again under its unit is not it).
 #[must_use]
-pub fn all() -> Vec<(u32, Vec<u32>)> {
+pub fn all() -> Vec<(u32, Vec<(u32, bool)>)> {
     registry::all()
         .iter()
         .filter_map(|p| match p.link() {
             Some(Link::Virtual(g)) => Some((
                 p.config().unit,
-                g.members.iter().map(|m| m.config().unit).collect(),
+                g.members
+                    .iter()
+                    .map(|m| (m.config().unit, m.link().is_some()))
+                    .collect(),
             )),
             _ => None,
         })
