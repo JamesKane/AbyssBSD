@@ -201,16 +201,27 @@ impl Driver for Hdaa {
         // `hdaa_audio_commit`: the configuration goes to the codec.
         self.group.flush(cx.sleepable());
         // The sound devices the configuration made (`pcmN` under `hdaaN`).
-        let count = self.group.config.lock().pcms.len();
-        for index in 0..count {
+        let locations: Vec<String> = {
+            let c = self.group.config.lock();
+            c.pcms
+                .iter()
+                .map(|p| {
+                    p.location
+                        .strip_prefix("nid=")
+                        .unwrap_or(&p.location)
+                        .into()
+                })
+                .collect()
+        };
+        for (index, nids) in locations.into_iter().enumerate() {
             let seed = crate::audio::PcmSeed {
                 group: Arc::clone(&self.group),
                 hdaa_unit: unit,
                 index,
             };
-            let ident = Ident::Channel {
+            let ident = Ident::Nids {
                 class: "hdapcm",
-                channel: u32::try_from(index).unwrap_or(0),
+                nids,
             };
             cx.add_child(ident, Some(Arc::new(seed) as _), Vec::<Resource>::new());
         }

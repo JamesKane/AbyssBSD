@@ -99,6 +99,14 @@ pub enum Ident {
         /// The channel number.
         channel: u32,
     },
+    /// An audio function group's sound device, a child with a fixed class (`pcm`) whose location
+    /// is the pins it serves (`nid=20,24,25`, FreeBSD's `hdaa_child_location`).
+    Nids {
+        /// The class (the driver's name).
+        class: &'static str,
+        /// The pins, comma separated.
+        nids: String,
+    },
     /// A named child of a GPIO bus at some of its pins (`gpioc` at every
     /// pin, `gpio_aei` at its events'), claimed by class as a [`Self::Child`]
     /// is. Its location is `pins=` and the pins (FreeBSD's
@@ -183,6 +191,7 @@ impl Ids {
                 Self::Nexus(names),
                 Ident::Nexus(n)
                 | Ident::Channel { class: n, .. }
+                | Ident::Nids { class: n, .. }
                 | Ident::Child { class: n, .. }
                 | Ident::AcpiChild { class: n, .. }
                 | Ident::Pins { class: n, .. },
@@ -512,6 +521,7 @@ impl Ident {
             | Self::Nexus(_)
             | Self::PciBus { .. }
             | Self::Channel { .. }
+            | Self::Nids { .. }
             | Self::Child { .. }
             | Self::Pins { .. } => Ok(()),
             Self::AcpiChild { .. } => fmt::Write::write_str(out, "unknown"),
@@ -551,6 +561,7 @@ impl Ident {
             Self::Channel { channel, .. } => {
                 fmt::Write::write_fmt(out, format_args!("channel={channel}"))
             }
+            Self::Nids { nids, .. } => fmt::Write::write_fmt(out, format_args!("nid={nids}")),
             Self::Usb(i, p) => strings::usb_location(out, i, p),
             Self::Hid(i, _) => strings::hid_location(out, i),
             Self::Iic(IicIdent { addr, acpi }) => {

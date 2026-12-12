@@ -534,6 +534,7 @@ impl Driver for HdaPcm {
                 u32::try_from(BUFFER_BYTES / FRAGMENTS).unwrap_or(0),
             ),
             attach_info: alloc::format!(" {at} on hdaa{}", seed.hdaa_unit),
+            buffer_size: 65536,
         };
         let pcm = Pcm::with_memory(cfg, factory(tag));
         let pending = Arc::new(Pending {

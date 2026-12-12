@@ -148,6 +148,7 @@ impl Driver for PcmDummy {
             alias: Some("dummy".into()),
             attach_info: String::new(),
             hw_buffer: (2048, 1024),
+            buffer_size: 2048,
         };
         Ok(Self {
             pcm: Pcm::with_memory(cfg, factory(tag)),

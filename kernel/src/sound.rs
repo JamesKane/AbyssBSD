@@ -795,9 +795,22 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
     bus::manager().sysctl(s, &mut |t| {
         let Some(n) = bus::device_node(t, "pcm", unit) else { return };
         let (play, rec) = (p.config().play, p.config().rec);
-        let _ = t.add_value(n, Number::Auto, "mode",
-            "mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than one mode is supported)",
-            Value::int(1 | if play { 2 } else { 0 } | if rec { 4 } else { 0 }));
+        // The tree lists the newest first, and FreeBSD's `sysctl dev.pcm.N` lists `mode` first
+        // and `play` last of the channel nodes, so they are made the other way round.
+        for (dir, has) in [("play", play), ("rec", rec)] {
+            if !has {
+                continue;
+            }
+            let Ok(d) = t.add_node(n, Number::Auto, dir,
+                if dir == "rec" { "recording channels node" } else { "playback channels node" }) else { continue };
+            let _ = t.add_value(d, Number::Auto, "vchans", "virtual channels enabled", Value::int(1));
+            let _ = t.add_value(d, Number::Auto, "vchanmode",
+                "vchan format/rate selection: 0=fixed, 1=passthrough, 2=adaptive", Value::text("fixed"));
+            let _ = t.add_value(d, Number::Auto, "vchanrate", "virtual channel mixing speed/rate", Value::int(48000));
+            let _ = t.add_value(d, Number::Auto, "vchanformat", "virtual channel mixing format", Value::text("s16le:2.0"));
+        }
+        let size = i32::try_from(p.config().buffer_size).unwrap_or(i32::MAX);
+        let _ = t.add_value(n, Number::Auto, "buffersize", "allocated buffer size", Value::int(size));
         let q = Arc::clone(&p);
         let r = Arc::clone(&p);
         let _ = t.add_writable(n, Number::Auto, "bitperfect",
@@ -807,16 +820,9 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
                 r.settings.lock().bitperfect = v != 0;
                 Ok(())
             }));
-        let _ = t.add_value(n, Number::Auto, "buffersize", "allocated buffer size", Value::int(2048));
-        for dir in ["rec", "play"] {
-            let Ok(d) = t.add_node(n, Number::Auto, dir,
-                if dir == "rec" { "recording channels node" } else { "playback channels node" }) else { continue };
-            let _ = t.add_value(d, Number::Auto, "vchanformat", "virtual channel mixing format", Value::text("s16le:2.0"));
-            let _ = t.add_value(d, Number::Auto, "vchanrate", "virtual channel mixing speed/rate", Value::int(48000));
-            let _ = t.add_value(d, Number::Auto, "vchanmode",
-                "vchan format/rate selection: 0=fixed, 1=passthrough, 2=adaptive", Value::text("fixed"));
-            let _ = t.add_value(d, Number::Auto, "vchans", "virtual channels enabled", Value::int(1));
-        }
+        let _ = t.add_value(n, Number::Auto, "mode",
+            "mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than one mode is supported)",
+            Value::int(1 | if play { 2 } else { 0 } | if rec { 4 } else { 0 }));
     });
 }
 

@@ -53,6 +53,7 @@ fn device() -> Arc<Pcm> {
         alias: None,
         attach_info: String::new(),
         hw_buffer: (2048, 1024),
+        buffer_size: 2048,
     })
 }
 
@@ -352,6 +353,7 @@ mod native {
             alias: None,
             attach_info: String::new(),
             hw_buffer: c.hw_buffer,
+            buffer_size: c.buffer_size,
         }
     }
 

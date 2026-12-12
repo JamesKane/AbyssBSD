@@ -62,6 +62,7 @@ fn same_bus(ids: &Ids, ident: &Ident) -> bool {
             Ids::Nexus(_),
             Ident::Nexus(_)
                 | Ident::Channel { .. }
+                | Ident::Nids { .. }
                 | Ident::Child { .. }
                 | Ident::AcpiChild { .. }
                 | Ident::Pins { .. }

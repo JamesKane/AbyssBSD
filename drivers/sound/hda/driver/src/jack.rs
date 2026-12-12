@@ -65,15 +65,18 @@ fn changed(s: &Sleepable, g: &Group, unit: u32, p: &Presence) {
             pcm.set_recsrc_by_driver(mask);
         }
     }
-    bus::manager().log(format_args!(
-        "hdaa{unit}: Pin sense: nid={} ({})",
-        p.nid,
-        if p.connected {
-            "connected"
-        } else {
-            "disconnected"
-        }
-    ));
+    // FreeBSD says so only when booted verbose (`HDA_BOOTVERBOSE`).
+    if bus::bootverbose() {
+        bus::manager().log(format_args!(
+            "hdaa{unit}: Pin sense: nid={} ({})",
+            p.nid,
+            if p.connected {
+                "connected"
+            } else {
+                "disconnected"
+            }
+        ));
+    }
     if !(p.connected || !p.first) {
         return;
     }
