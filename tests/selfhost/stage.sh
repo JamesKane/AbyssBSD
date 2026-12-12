@@ -5,7 +5,7 @@
 # `check` with them as the build's tools' host, and compares what it built to
 # the stage before's (`stage-prev` in /root). Part of cycle.sh (P11.2).
 cd /root/abyss && . "$HOME/.cargo/env" || exit 1
-K=target/x86_64-unknown-none/release/kernel
+K=target/x86_64-unknown-none/release/out/kernel
 L=target/x86_64-unknown-uefi/release/loader-efi.efi
 cp $K /root/kernel.prev; cp $L /root/loader.prev
 rm -rf target/x86_64-unknown-none/release target/x86_64-unknown-uefi/release

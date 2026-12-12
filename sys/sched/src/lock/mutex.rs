@@ -385,3 +385,8 @@ impl<T> Drop for MutexGuard<'_, T> {
         self.mutex.core.unlock();
     }
 }
+
+/// The slow paths a module's inlined locks call.
+pub(crate) fn exports() {
+    export::keep!(MutexCore::lock_slow, MutexCore::unlock_slow);
+}

@@ -241,8 +241,9 @@ deep (§8.3).
 
 ```
 drivers/amdgpu/     the driver, unchanged: forbid(unsafe_code), DriverDecl
-modules/amdgpu/     a shim crate: a no_main bin with the entry point, which names its DriverDecls
-lib/module/         ModuleDecl, BuildId, the shim's macro: allocator and panic handler
+modules/amdgpu/     a shim crate (a library) with the entry point, which names its DriverDecls
+sys/module/         ModuleDecl, BuildId, the shim's macro: entry point and allocator
+lib/base/export/    the kernel's keep tables and witnesses, and the export table's format
 ```
 
 **A module may not hold a second copy of kernel state.** Its link takes the module's own crates,
@@ -259,28 +260,37 @@ Today's LTO deletes or inlines most functions a module needs. Each kernel crate 
 them in a `#[used]` table, which keeps them as functions at their own names:
 
 - A public item is named in the kernel crate's table; a private one in its own crate's.
-- A `Drop` implementation cannot be named, so one that a module calls has `#[inline(never)]` and is
-  kept by the drop glue that calls it.
+- A `Drop` implementation cannot be named, so one that a module calls is `#[inline]` and calls a
+  method of its own, which the table names.
+- **A name is not enough.** Fat LTO changes how a local function is called, or how a local static
+  is laid out, wherever it sees every use. It cannot where the address escapes into a table, so
+  xtask exports a local symbol only if a table holds it. (A spike that resolved by name alone would
+  have called `Arc::drop_slow` with one argument where the kernel's now takes two.)
+- What the standard library keeps private cannot be named either. Where a module imports it, a
+  **stand-in** is given instead: a kernel function with the same signature and effect, for
+  `Arc::drop_slow` and the out-of-memory handler.
 - A generic instantiation is named from the crate that instantiates it.
-- The compiler folds some instantiations into identical functions, and their names are lost. For
-  such an import, a **witness**, a kernel function that calls the instantiation, shows what survived:
-  the kernel is linked with `--emit-relocs`, and xtask reads the witness's call and exports its
-  target under the wanted name. Folding only joins identical code, so the target is the function
-  asked for.
+- `RawVec::grow_one` is private too, but writes through its one argument, so its convention cannot
+  change and it is exported as it is. Where function merging has folded an instantiation into an
+  identical one and its name is gone, a **witness**, a kernel function that calls it, shows what
+  survived: the kernel is linked with `--emit-relocs`, and xtask reads the witness's call.
 
-The kernel's export table (name and address) is made from those symbols. xtask links the modules
-first, then checks every import against the kernel.
+The kernel's export table (name and address, sorted) holds **exactly what the modules of its build
+import**: a module loads into no other kernel, so nothing else would be looked up. `cargo xtask`
+links the modules, finds each import in the kernel by name or through a witness, fails the build on
+one it cannot find, and writes the table into the kernel image's `.abyss_exports` section. The
+relocations that `--emit-relocs` kept are then removed. The finished kernel and its modules are in
+`target/<target>/<profile>/out/`.
 
 ```rust
-// lib/module: sketch
+// sys/module
 pub struct ModuleDecl {
     pub build: BuildId,                   // must equal the kernel's (§6.2)
     pub name: &'static str,               // "amdgpu", FreeBSD's module name
     pub version: i32,                     // MODULE_VERSION
     pub drivers: &'static [DriverDecl],   // offered to the matcher like DRIVERS
     pub depends: &'static [&'static str], // MODULE_DEPEND names; built-in ones are satisfied
-    pub pnp: &'static [PnpRecord],        // for linker.hints (§8.2)
-}
+}                                         // S6 adds the PNP records of linker.hints (§8.2)
 ```
 
 The module's `#[global_allocator]` forwards to kernel functions exported for it by name, and the
@@ -316,19 +326,20 @@ copy of the kernel's.
 
 ### 6.1 Build
 
-`cargo xtask build` builds the kernel and every module listed in the architecture's module
-table (`kernel/table`'s `MODULES_<ARCH>`, beside `DRIVERS`), with the same profile, target and
-`RUSTFLAGS`, so every shared crate is compiled identically:
+`cargo xtask build` builds the kernel and the shim of every module listed for the architecture
+(`MODULES` in `xtask/src/module.rs`, which also names each module's own crates) in one Cargo
+invocation, so every shared crate is compiled identically:
 
 - xtask links each module itself with `rust-lld -shared`, from the shim's object and the
   libraries of the module's own crates, `core`, `alloc`, `compiler_builtins` and pure crates, with
   only the entry point exported, `--gc-sections`, and `-z separate-loadable-segments` so that
   `PT_GNU_RELRO` starts on a page.
-- xtask checks the result: `ET_DYN`; relocations only `RELATIVE`, `JUMP_SLOT` and `GLOB_DAT`; every
+- xtask checks the result: `ET_DYN`; relocations only `RELATIVE`, `JUMP_SLOT`, `GLOB_DAT` and the
+  absolute 64-bit word (which only debug builds have, in tables of imported functions); every
   undefined symbol in the kernel's export table; no `DT_NEEDED`, `PT_INTERP`, TLS, or
   writable-and-executable segment; a page-aligned `PT_GNU_RELRO`.
 - The file is `<name>.ko` in `/boot/kernel/` beside the kernel, which is where FreeBSD's
-  `kern.module_path` looks first. `xtask image` installs it.
+  `kern.module_path` looks first. `xtask image` installs it (S4).
 
 ### 6.2 Build identity
 
@@ -485,7 +496,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | Step | When | Work | Exit |
 |---|---|---|---|
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
-| **S3** Exports | First | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `lib/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
+| **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | After S3 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
 | **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |

@@ -1440,3 +1440,12 @@ impl Drop for PoolBuf<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// What modules import from here that only this crate can name.
+pub(crate) fn exports() {
+    export::keep!(
+        DmaTag::alloc_limit,
+        alloc::vec::Vec::<u64>::push,
+        core::ptr::drop_in_place::<alloc::sync::Arc<dyn IoDomain>>,
+    );
+}

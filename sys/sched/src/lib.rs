@@ -2010,6 +2010,19 @@ mod host {
     }
 }
 
+/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(
+        crate::Builder::start,
+        core::ptr::drop_in_place::<alloc::sync::Arc<crate::thread::Thread>>,
+        crate::thread::Thread::join,
+        crate::wait::WaitQueue::wake_all,
+        crate::current_ref,
+    );
+    lock::exports();
+    list::exports();
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AtomicU32, CpuId, NO_SIBLING, Place, better_cpu, core_shared};

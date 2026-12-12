@@ -55,6 +55,10 @@ SECTIONS
         KEEP(*(abyss_extable))
         __stop_abyss_extable = .;
     } :rodata
+    /* The modules' export table, written into the linked image (src/exports.rs). */
+    .abyss_exports : { KEEP(*(.abyss_exports)) } :rodata
+    /* What modules may import (export::keep!). */
+    abyss_keep : { KEEP(*(abyss_keep)) } :rodata
     ktest : {
         __start_ktest = .;
         KEEP(*(ktest))

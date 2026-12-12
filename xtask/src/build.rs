@@ -2,9 +2,11 @@
 //! Building the loader and kernel images.
 
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 use crate::arch::Arch;
 use crate::cli::Args;
+use crate::module;
 use crate::util::{self, Result};
 
 /// What to build.
@@ -56,41 +58,73 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
 /// Builds the loader and the kernel.
 pub(crate) fn all(arch: Arch, opts: Options) -> Result<Images> {
     Ok(Images {
-        loader: package(
-            arch,
-            opts,
-            "loader-efi",
-            arch.uefi_target(),
-            "loader-efi.efi",
-        )?,
-        kernel: package(arch, opts, "kernel", arch.kernel_target(), "kernel")?,
+        loader: loader(arch, opts)?,
+        kernel: kernel(arch, opts)?,
     })
 }
 
-/// Where [`all`] leaves the kernel ELF (with full symbols, for debuggers).
+/// Where [`all`] leaves the kernel ELF (with full symbols, for debuggers) and the modules of
+/// its build.
 pub(crate) fn kernel_path(arch: Arch, opts: Options) -> PathBuf {
-    util::root()
-        .join(opts.target_dir())
-        .join(arch.kernel_target())
-        .join(opts.profile_dir())
-        .join("kernel")
+    out_dir(arch, opts).join("kernel")
 }
 
-fn package(arch: Arch, opts: Options, pkg: &str, target: &str, file: &str) -> Result<PathBuf> {
-    let _ = arch;
-    let mut cargo = util::cargo();
-    cargo.args(["build", "--package", pkg, "--target", target]);
-    cargo.args(["--target-dir", opts.target_dir()]);
-    if opts.release {
-        cargo.arg("--release");
-    }
+fn out_dir(arch: Arch, opts: Options) -> PathBuf {
+    profile_dir(arch.kernel_target(), opts).join("out")
+}
+
+fn profile_dir(target: &str, opts: Options) -> PathBuf {
+    util::root()
+        .join(opts.target_dir())
+        .join(target)
+        .join(opts.profile_dir())
+}
+
+fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
+    let target = arch.uefi_target();
+    let mut cargo = cargo(opts, target);
+    cargo.args(["--package", "loader-efi"]);
     if opts.ktest {
         cargo.args(["--features", "ktest"]);
     }
     util::run(&mut cargo)?;
-    Ok(util::root()
-        .join(opts.target_dir())
-        .join(target)
-        .join(opts.profile_dir())
-        .join(file))
+    Ok(profile_dir(target, opts).join("loader-efi.efi"))
+}
+
+/// Builds the kernel and its modules in one Cargo invocation, so that the crates they share are
+/// compiled identically (docs/MODULES.md §6.1), links the modules, and writes the kernel's
+/// export table.
+fn kernel(arch: Arch, opts: Options) -> Result<PathBuf> {
+    let target = arch.kernel_target();
+    let mut cargo = cargo(opts, target);
+    cargo.args(["--package", "kernel"]);
+    for m in module::for_arch(arch) {
+        cargo.args(["--package", m.package]);
+    }
+    if opts.ktest {
+        cargo.args(["--features", "kernel/ktest"]);
+    }
+    cargo.arg("--message-format=json-render-diagnostics");
+    cargo.env(
+        "ABYSS_BUILD_ID",
+        module::build_id(target, opts.profile_dir(), opts.ktest)?,
+    );
+    cargo.stderr(Stdio::inherit());
+    let built = cargo.output()?;
+    if !built.status.success() {
+        return Err(format!("building the {arch} kernel failed ({})", built.status).into());
+    }
+    let libs = module::Libraries::from_messages(&String::from_utf8_lossy(&built.stdout), target);
+    let linked = profile_dir(target, opts).join("kernel");
+    module::finish(arch, target, &linked, &libs, &out_dir(arch, opts))
+}
+
+fn cargo(opts: Options, target: &str) -> Command {
+    let mut cargo = util::cargo();
+    cargo.args(["build", "--target", target]);
+    cargo.args(["--target-dir", opts.target_dir()]);
+    if opts.release {
+        cargo.arg("--release");
+    }
+    cargo
 }

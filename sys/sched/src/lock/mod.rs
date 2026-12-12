@@ -48,3 +48,8 @@ pub fn report(args: core::fmt::Arguments<'_>) {
         r(args);
     }
 }
+
+/// The lock slow paths a module's inlined locks call.
+pub(crate) fn exports() {
+    mutex::exports();
+}

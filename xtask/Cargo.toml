@@ -8,6 +8,10 @@ publish.workspace = true
 [dependencies]
 abi = { path = "../lib/base/abi" }
 crc = { path = "../lib/data/crc" }
+crypto = { path = "../lib/data/crypto" }
+demangle = { path = "../lib/data/demangle" }
+elf = { path = "../lib/data/elf" }
+export = { path = "../lib/base/export" }
 fat = { path = "../lib/fs/fat" }
 font = { path = "../lib/data/font" }
 gpt = { path = "../lib/data/gpt" }

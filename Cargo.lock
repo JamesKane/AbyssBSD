@@ -251,6 +251,7 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "devtree",
+ "export",
  "hal",
  "irq",
  "regs",
@@ -449,6 +450,7 @@ dependencies = [
  "abi",
  "addr",
  "drm-fourcc",
+ "export",
  "kms-check",
  "sched",
  "sync",
@@ -526,9 +528,14 @@ name = "event"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "export",
  "sched",
  "sync",
 ]
+
+[[package]]
+name = "export"
+version = "0.0.0"
 
 [[package]]
 name = "fat"
@@ -593,6 +600,9 @@ version = "0.0.0"
 [[package]]
 name = "hal"
 version = "0.0.0"
+dependencies = [
+ "export",
+]
 
 [[package]]
 name = "hcons"
@@ -850,6 +860,7 @@ dependencies = [
  "elf",
  "evdev",
  "event",
+ "export",
  "fat",
  "fb-console",
  "geom",
@@ -989,6 +1000,22 @@ dependencies = [
  "abi",
  "hal",
  "vm",
+]
+
+[[package]]
+name = "module"
+version = "0.0.0"
+dependencies = [
+ "bus",
+]
+
+[[package]]
+name = "module-panthor"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "module",
+ "panthor-driver",
 ]
 
 [[package]]
@@ -1166,6 +1193,7 @@ dependencies = [
 name = "sched"
 version = "0.0.0"
 dependencies = [
+ "export",
  "hal",
  "sync",
 ]
@@ -1379,6 +1407,7 @@ dependencies = [
 name = "sync"
 version = "0.0.0"
 dependencies = [
+ "export",
  "hal",
 ]
 
@@ -1650,6 +1679,7 @@ version = "0.0.0"
 dependencies = [
  "addr",
  "allocwatch",
+ "export",
  "hal",
  "radix",
  "regs",
@@ -1710,6 +1740,10 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "crc",
+ "crypto",
+ "demangle",
+ "elf",
+ "export",
  "fat",
  "font",
  "gpt",

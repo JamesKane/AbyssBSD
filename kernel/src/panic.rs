@@ -37,8 +37,9 @@ macro_rules! out {
     ($($t:tt)*) => { $crate::console::print_panic(format_args!($($t)*)) };
 }
 
+// `pub(crate)` for the modules' export table, which takes its address (src/exports.rs).
 #[panic_handler]
-fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+pub(crate) fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     arch::cpu::disable_interrupts();
     // A panic inside an NMI's report is a panic: it may force the lock.
     NMI_REPORT[hal::cpu_id().index()].store(false, Ordering::Relaxed);

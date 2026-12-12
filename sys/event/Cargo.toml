@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+export = { path = "../../lib/base/export" }
 abi = { path = "../../lib/base/abi" }
 sched = { path = "../sched" }
 sync = { path = "../sync" }

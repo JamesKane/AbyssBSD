@@ -257,6 +257,12 @@ cargo xtask perf    [--platform x870e|opi6p] [--compare <rev>]   # PERFORMANCE.m
   from `base.txz` plus our kernel. FAT32 ESPs are built locally by our own `lib/fs/fat` writer, which
   dogfoods that crate.
 
+The kernel that boots is `target/<target>/<profile>/out/kernel`, not the file Cargo links beside
+it: `xtask` links the modules of the build ([MODULES.md](MODULES.md) §6), writes what they import
+into the kernel's export table, and removes the relocations it linked with to read them. A module
+(`out/<name>.ko`) that imports what the kernel does not export fails the build. The kernel crate
+that owns the function names it in its `exports`, or `kernel/src/exports.rs` does.
+
 ## 3. Virtual platforms
 
 | Platform | Command shape | Purpose |
@@ -702,4 +708,4 @@ pipeline definition stays thin.
 - A QEMU boot case that times out is paused and its log ends with every CPU's registers and its
   frame-pointer chain (`xtask: CPU#n at PC, returns to ...`), read through the monitor. Subtract
   the `slide` the loader logged and symbolize them with `llvm-addr2line -f -i -e` on the kernel
-  (`target/ktest/<target>/debug/kernel`).
+  (`target/ktest/<target>/debug/out/kernel`).

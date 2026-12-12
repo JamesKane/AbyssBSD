@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+export = { path = "../../lib/base/export" }
 addr = { path = "../../lib/base/addr" }
 hal = { path = "../../arch/hal" }
 regs = { path = "../../lib/base/regs" }

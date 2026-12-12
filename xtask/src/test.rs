@@ -2217,13 +2217,19 @@ pub(crate) fn cmd_check(args: Args) -> Result<()> {
             ("kernel", arch.kernel_target(), &["kernel", arch_crate][..]),
         ] {
             println!("== clippy ({arch} {what})");
+            // The modules' shims are built with the kernel.
+            let modules: Vec<&str> = if what == "kernel" {
+                crate::module::for_arch(arch).map(|m| m.package).collect()
+            } else {
+                Vec::new()
+            };
             for features in [
                 &[][..],
                 &["--features", "ktest", "--target-dir", "target/ktest"][..],
             ] {
                 let mut cargo = util::cargo();
                 cargo.args(["clippy", "--quiet", "--target", target]);
-                for p in packages {
+                for p in packages.iter().chain(&modules) {
                     cargo.args(["--package", p]);
                 }
                 util::run(cargo.args(features).args(["--", "-D", "warnings"]))?;

@@ -27,6 +27,24 @@ impl From<&str> for Error {
     }
 }
 
+impl From<elf::Error> for Error {
+    fn from(e: elf::Error) -> Self {
+        Self(format!("ELF: {e:?}"))
+    }
+}
+
+impl From<std::num::TryFromIntError> for Error {
+    fn from(e: std::num::TryFromIntError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<std::array::TryFromSliceError> for Error {
+    fn from(e: std::array::TryFromSliceError) -> Self {
+        Self(e.to_string())
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Self(e.to_string())

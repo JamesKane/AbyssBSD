@@ -789,7 +789,7 @@ FILES: 15 reviewed of 15 with unsafe
 
 ### sys/bus/src/gpio.rs
 - Sites: 2
-- Invariants: `Sleepable::assume` in `GpioPins::drop` (claims are dropped at attach failure or detach, thread context), and in a host test.
+- Invariants: `Sleepable::assume` in `GpioPins::on_drop`, which only `drop` calls (claims are dropped at attach failure or detach, thread context), and in a host test.
 - Findings:
   - COMMENT sys/bus/src/gpio.rs:506: the comment states a convention the types do not enforce: a `GpioPins` dropped under a spin lock or from an interrupt would mint a `Sleepable` there. Not memory unsafety (the witness catches the sleep); the comment should say it relies on the driver model's rule that instances and grants are dropped only by attach failure or detach.
     - Resolution: comment corrected.
@@ -801,7 +801,7 @@ FILES: 15 reviewed of 15 with unsafe
 
 ### sys/bus/src/provider.rs
 - Sites: 4
-- Invariants: `Sleepable::assume` in the drops of `ClockHandle`, `ResetHandle`, `PowerVote` (dropped at attach failure or detach), and in a host test.
+- Invariants: `Sleepable::assume` in the `on_drop` of `ClockHandle`, `ResetHandle`, `PowerVote`, which only their `drop`s call (at attach failure or detach), and in a host test.
 - Findings:
   - COMMENT sys/bus/src/provider.rs:251: (also :426, :565) as sys/bus/src/gpio.rs:506: thread context at drop is a convention, not something the code checks.
     - Resolution: comment corrected.
@@ -930,6 +930,15 @@ FILES: 15 reviewed of 15 with unsafe
 - Sites: 4
 - Invariants: layouts: each zone's size is a nonzero multiple of 16 (the five statics; `alloc`/`free` are `pub(crate)`); a buffer is freed to the zone it came from.
   Per-CPU credit is plain atomics changed in a critical section, so nothing there is memory-unsafe.
+- Findings: none
+
+### sys/module/src/lib.rs
+- Sites: 4 (in `module!`)
+- Invariants:
+  - `abyss_module_entry` and the allocator-marker stand-in are `no_mangle`, one of each in a module's image.
+  - The `extern` block matches the kernel's definitions, and both sides are one build.
+  - `Forward` is the kernel's heap, so a block may be allocated on one side and freed on the other. `realloc` and `alloc_zeroed` are the trait's defaults.
+  - Nothing unwinds across the boundary. A declaration's `'static` data holds only while the module is mapped.
 - Findings: none
 
 ### sys/net/src/link_tests.rs
@@ -1217,6 +1226,18 @@ FILES: 48 reviewed of 48
 - Invariants: the statistics pages are freshly allocated, zeroed, never freed, and only accessed
   as `AtomicU64`.
 - Findings: none
+
+### kernel/src/exports.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `EXPORTS` is placed in `.abyss_exports`, which `kernel.ld` keeps read-only, and `cargo xtask` overwrites it after linking. The compiler sees zeros, so a reader takes it through `black_box`.
+  - `abyss_module_alloc` and `abyss_module_dealloc` pass `GlobalAlloc`'s contract through. Their signatures match the `extern` block of `module::module!`, written by hand on both sides of one build.
+  - `drop_slow` does what `Arc::drop_slow` does: the strong count is zero, the caller has synchronized with every other owner, and `this` is not used again. It drops the value once, then releases the weak reference the strong ones shared. It takes `Weak::from_raw`'s pointer from `Arc::as_ptr`, so it relies on the pinned standard library's `Arc` layout. For a `dyn` value only the vtable is read after the drop. `panic = "abort"` covers the unwind guard the library's version has.
+  - A `drop_slow!` stand-in's symbol name and type are the same, or end in the same name (asserted at compile time).
+  - `alloc_error`: `size` and `align` are a valid `Layout`'s, as the compiler's out-of-memory path passes them.
+- Findings:
+  - UNSOUND: a stand-in's name and its type were written separately, with nothing to hold them together.
+    - Resolution: the name is made from the type; where it cannot be, the last names must match.
 
 ### kernel/src/firmware.rs
 - Sites: 11
@@ -2056,6 +2077,16 @@ FILES: 52 of 52
 - Sites: 0 (the word appears only in a doc comment)
 - Invariants: none
 - Findings: none
+
+### lib/base/export/src/lib.rs
+- Sites: 3
+- Invariants:
+  - `Keep`: the addresses are never written, and dereferencing one needs `unsafe` of its own.
+  - `standin!` declares an `unsafe fn` under a name a module imports; that it has that import's signature and effect is the writer's to ensure, as its documentation says.
+  - `witness!` wraps the caller's `$body` in `unsafe`. This is sound only because a witness is never run; its address is only kept.
+- Findings:
+  - COMMENT: `Keep`'s argument claimed the values were function addresses, which nothing enforces.
+    - Resolution: comment corrected.
 
 ### lib/base/ktest/src/lib.rs
 - Sites: 5

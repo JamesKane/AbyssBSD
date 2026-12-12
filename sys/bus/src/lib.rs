@@ -77,3 +77,17 @@ pub use types::{
     LineDetail, LineKind, Need, NodeState, Resource, ResourceError, StopReason, TestId, TestIdent,
     UnitOrder, WaitReason,
 };
+
+/// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(
+        core::ptr::drop_in_place::<alloc::sync::Arc<crate::driver::Ledger>>,
+        crate::manager::Manager::hold_irq,
+        crate::manager::Manager::release_claim,
+        crate::sysctl::device_node,
+        // A module's inlined lock takes its class's address.
+        &raw const crate::driver::SERIALIZER,
+    );
+    provider::exports();
+    gpio::exports();
+}

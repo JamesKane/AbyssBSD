@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
+    "lib/base/export",
+    "modules/panthor",
+    "sys/module",
     "xtask",
     "arch/aarch64",
     "arch/aarch64/mem",
@@ -159,6 +162,8 @@ members = [
 # Firmware and kernel binaries only build for their own targets; everything
 # else runs on the host and is what a bare `cargo test` exercises.
 default-members = [
+    "lib/base/export",
+    "sys/module",
     "xtask",
     "arch/aarch64/mem",
     "arch/hal",

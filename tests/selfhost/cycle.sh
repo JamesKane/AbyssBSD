@@ -12,9 +12,9 @@ here=$(dirname "$0")
 $GUEST "cd /root/abyss && . \$HOME/.cargo/env && cargo xtask build --arch x86_64 --release >/root/stage2.log 2>&1"
 $GUEST "cd /root/abyss &&
 	cp /boot/kernel/kernel /boot/kernel/kernel.stage1 && cp /boot/efi/EFI/BOOT/BOOTX64.EFI /root/BOOTX64.stage1 &&
-	cp target/x86_64-unknown-none/release/kernel /boot/kernel/kernel.new && mv /boot/kernel/kernel.new /boot/kernel/kernel &&
+	cp target/x86_64-unknown-none/release/out/kernel /boot/kernel/kernel.new && mv /boot/kernel/kernel.new /boot/kernel/kernel &&
 	cp target/x86_64-unknown-uefi/release/loader-efi.efi /boot/efi/EFI/BOOT/BOOTX64.EFI && sync"
-want=$($GUEST "sha256 -q /root/abyss/target/x86_64-unknown-none/release/kernel")
+want=$($GUEST "sha256 -q /root/abyss/target/x86_64-unknown-none/release/out/kernel")
 sh -c "$RESTART"
 [ "$($GUEST 'sha256 -q /boot/kernel/kernel')" = "$want" ] || { echo "stage 2 kernel is not the installed one"; exit 1; }
 $GUEST "cat > /root/stage.sh" < "$here/stage.sh"

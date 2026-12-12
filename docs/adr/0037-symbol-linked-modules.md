@@ -42,12 +42,17 @@ types the two sides compile from the same build.
 - Drivers move into modules with no change to their own source, and `sys/drm/kapi` and
   `sys/bus/kapi` are not written. ZFS's porting layer and `pf` call kernel crates directly.
 - The tables are maintenance: a change to a module can need a new line in a kernel crate. Private
-  items are named in their own crate, and a `Drop` implementation a module calls needs
-  `#[inline(never)]`, as it cannot be named.
-- **Generic instantiations.** Four of the spike's imports are `Arc` and `Vec` internals that the
-  compiler folds into identical functions (`Arc<Ledger>`'s `drop_slow` into `Arc<AtomicI32>`'s), and
-  no stable switch stops it. For each, a kernel *witness* function calls the instantiation; xtask
-  reads that call from the kernel's relocations (`--emit-relocs`) and exports the survivor under the
-  wanted name. With the witnesses, all 82 imports of a `panthor.ko` linked from the kernel's own
-  build resolve.
-- The loader looks symbols up, so the kernel carries a table of the exported names.
+  items are named in their own crate, and a `Drop` implementation a module calls is `#[inline]`
+  and calls a method that is named, as it cannot be.
+- **A name is not enough.** Fat LTO may change the calling convention of a local function, or the
+  layout of a local static, whose address never escapes; it had done so to most `Arc::drop_slow`s
+  the spike resolved. A local symbol is exported only if a `#[used]` table holds it.
+- **Private standard-library functions** cannot be named. `Arc::drop_slow` and the out-of-memory
+  handler get **stand-ins**, kernel functions with the same signature and effect. `RawVec::grow_one`
+  is exported as it is, since it writes its one argument; where function merging has folded it into
+  an identical instantiation, a kernel *witness* function calls it and xtask reads the survivor from
+  the kernel's relocations (`--emit-relocs`).
+- The loader looks symbols up, so the kernel carries a table of the exported names: those its
+  build's modules import.
+- A debug build's module also has absolute 64-bit relocations against kernel functions, which the
+  loader applies with the three of decision 1.

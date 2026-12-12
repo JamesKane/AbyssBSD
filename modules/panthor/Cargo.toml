@@ -1,0 +1,22 @@
+[package]
+name = "module-panthor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The shim of panthor.ko (docs/MODULES.md §5.2). `cargo xtask` links it.
+[lib]
+name = "module_panthor"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+bus = { path = "../../sys/bus" }
+panthor-driver = { path = "../../drivers/gpu/arm/panthor/driver" }
+
+[lints]
+workspace = true

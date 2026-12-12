@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! What the kernel exports to modules (docs/MODULES.md §5.3, ADR-0037).
+//!
+//! The whole-program optimizer deletes or inlines most functions a module imports, so they are
+//! named here, or in their own crate's `exports` where they are private to it. `cargo xtask`
+//! links the modules, fails the build on an import the kernel does not have, and writes the
+//! export table below, which holds what the modules of this build import.
+
+use alloc::{
+    sync::{Arc, Weak},
+    vec::Vec,
+};
+
+/// Bytes for the export table. `cargo xtask` overwrites them in the linked image; an image it
+/// did not process has no table. The compiler sees only the zeros: whatever reads the table takes
+/// it through `black_box`.
+const TABLE: usize = 64 * 1024;
+
+#[used]
+#[unsafe(link_section = ".abyss_exports")]
+static EXPORTS: [u8; TABLE] = [0; TABLE];
+
+/// Keeps everything modules may import. A table nothing reaches is discarded by the linker.
+pub(crate) fn keep() {
+    export::keep!(
+        bus::driver::AttachCx::clock,
+        bus::driver::AttachCx::dma_tag,
+        bus::driver::AttachCx::irq,
+        bus::driver::AttachCx::mmio_bytes,
+        bus::driver::AttachCx::mmio_bytes_shared,
+        bus::driver::AttachCx::power_domain,
+        bus::driver::AttachCx::reset,
+        bus::driver::Ledger::outstanding,
+        bus::gpio::GpioPins::release,
+        bus::manager::Manager::delay_us,
+        bus::manager::Manager::log,
+        bus::manager::Manager::sleep_ms,
+        bus::manager::Manager::sysctl,
+        bus::manager::Manager::wait_timeout,
+        bus::provider::ClockHandle::enable,
+        bus::provider::ClockHandle::rate,
+        bus::provider::PowerVote::set,
+        bus::provider::ResetHandle::pulse,
+        drm::card::Card::unregister,
+        drm::driver::IoctlCx::copy_in,
+        drm::driver::IoctlCx::copy_out,
+        drm::driver::IoctlCx::gem,
+        drm::driver::IoctlCx::may_prioritize,
+        drm::driver::IoctlCx::new_gem,
+        drm::driver::IoctlCx::syncobj,
+        drm::gem::Gem::phys_pages,
+        drm::syncobj::SyncObj::add_point,
+        drm::syncobj::SyncObj::fence,
+        drm::syncobj::SyncObj::find,
+        drm::syncobj::SyncObj::set,
+        irq::Installed::remove,
+        sysctl::Tree::add_node,
+        sysctl::Tree::add_value,
+        sysctl::Tree::add_writable,
+        sysctl::Tree::child,
+        bus::manager::manager,
+        drm::card::register,
+        drm::page_object,
+        irq::install,
+        sched::now_ns,
+        sched::yield_now,
+        core::ptr::drop_in_place::<Arc<bus::gpio::GpioSource>>,
+        core::ptr::drop_in_place::<Arc<bus::provider::ClockSource>>,
+        core::ptr::drop_in_place::<Arc<bus::provider::DomainSource>>,
+        core::ptr::drop_in_place::<Arc<bus::provider::ResetSource>>,
+        core::ptr::drop_in_place::<Arc<drm::card::Card>>,
+        core::ptr::drop_in_place::<Arc<drm::gem::Gem>>,
+        core::ptr::drop_in_place::<Arc<drm::syncobj::SyncObj>>,
+        core::ptr::drop_in_place::<Arc<vm::object::Object>>,
+        Vec::<(u32, u32)>::push,
+        Vec::<(u64, u64)>::push,
+        Vec::<Vec<u8>>::push,
+        abyss_module_alloc,
+        abyss_module_dealloc,
+    );
+    export::keep!(
+        arc_ledger,
+        arc_gpio,
+        arc_clock,
+        arc_domain,
+        arc_reset,
+        arc_card,
+        arc_gem,
+        arc_syncobj,
+        arc_fence,
+        arc_wake,
+        arc_iodomain,
+        arc_thread,
+        arc_object,
+        module_alloc_error,
+        witness_vec_u64,
+        crate::panic::panic,
+    );
+    core::hint::black_box(&EXPORTS);
+    hal::exports();
+    sched::exports();
+    bus::exports();
+    sync::exports();
+    event::exports();
+    vm::exports();
+    drm::exports();
+}
+
+/// A module's global allocator forwards here (`module::module!`).
+///
+/// # Safety
+/// As `alloc::alloc::alloc`.
+#[unsafe(no_mangle)]
+unsafe fn abyss_module_alloc(layout: core::alloc::Layout) -> *mut u8 {
+    // SAFETY: the caller's contract is `alloc`'s.
+    unsafe { alloc::alloc::alloc(layout) }
+}
+
+/// # Safety
+/// As `alloc::alloc::dealloc`.
+#[unsafe(no_mangle)]
+unsafe fn abyss_module_dealloc(p: *mut u8, layout: core::alloc::Layout) {
+    // SAFETY: the caller's contract is `dealloc`'s.
+    unsafe { alloc::alloc::dealloc(p, layout) }
+}
+
+// `Arc::drop_slow` is private to the standard library, so it cannot be named, and where only the
+// kernel's own code calls an instantiation of it, the optimizer passes it other arguments. A module
+// that imports one is given these.
+
+/// What `Arc::<T>::drop_slow` does: drops the value of an `Arc` whose strong count has reached
+/// zero, and releases the weak reference its strong references held between them.
+///
+/// # Safety
+/// `this`'s strong count has reached zero, the caller has synchronized with every other owner, and
+/// `this` is not used again.
+unsafe fn drop_slow<T: ?Sized>(this: &mut Arc<T>) {
+    let data = Arc::as_ptr(this).cast_mut();
+    // SAFETY: no strong reference remains, so nothing else reads the value, and nothing drops it
+    // again.
+    unsafe { core::ptr::drop_in_place(data) };
+    // SAFETY: `data` is this `Arc`'s value pointer, and the one weak reference the strong ones
+    // shared is still counted; the last of them releases it, as here.
+    drop(unsafe { Weak::from_raw(data) });
+}
+
+// The name a stand-in takes is the type's own path, which for a type the kernel reaches by a
+// re-export is given, and held to the same last name.
+macro_rules! drop_slow {
+    ($name:ident, $t:ty) => {
+        drop_slow!(@ $name, $t, stringify!($t));
+    };
+    ($name:ident, $t:ty, $path:literal) => {
+        const _: () = assert!(
+            same_last_name($path, stringify!($t)),
+            "a stand-in named for one type, written for another"
+        );
+        drop_slow!(@ $name, $t, $path);
+    };
+    (@ $name:ident, $t:ty, $path:expr) => {
+        /// # Safety
+        /// As [`drop_slow`].
+        #[unsafe(export_name = concat!("abyss_standin <alloc::sync::Arc<", $path, ">>::drop_slow"))]
+        unsafe fn $name(this: &mut Arc<$t>) {
+            // SAFETY: the caller's contract.
+            unsafe { drop_slow(this) }
+        }
+    };
+}
+
+/// Whether two paths end in the same name.
+const fn same_last_name(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        let (x, y) = (a[a.len() - 1 - i], b[b.len() - 1 - i]);
+        if x != y {
+            return false;
+        }
+        if x == b':' || x == b' ' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+drop_slow!(arc_ledger, bus::driver::Ledger);
+drop_slow!(arc_gpio, bus::gpio::GpioSource);
+drop_slow!(arc_clock, bus::provider::ClockSource);
+drop_slow!(arc_domain, bus::provider::DomainSource);
+drop_slow!(arc_reset, bus::provider::ResetSource);
+drop_slow!(arc_card, drm::card::Card);
+drop_slow!(arc_gem, drm::gem::Gem);
+drop_slow!(arc_syncobj, drm::syncobj::SyncObj);
+drop_slow!(arc_fence, dyn drm::syncobj::Fence);
+drop_slow!(arc_wake, dyn event::Wake, "dyn event::notify::Wake");
+drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
+drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
+drop_slow!(arc_object, vm::object::Object);
+
+/// What the compiler's out-of-memory path does.
+///
+/// # Safety
+/// `size` and `align` are those of a `Layout`, as they are when the compiler calls it.
+unsafe fn alloc_error(size: usize, align: usize) -> ! {
+    // SAFETY: the caller's contract.
+    alloc::alloc::handle_alloc_error(unsafe {
+        core::alloc::Layout::from_size_align_unchecked(size, align)
+    })
+}
+export::standin!(
+    "__rustc::__rust_alloc_error_handler",
+    /// # Safety
+    /// As [`alloc_error`].
+    unsafe fn module_alloc_error(size: usize, align: usize) -> ! {
+        // SAFETY: the caller's contract.
+        unsafe { alloc_error(size, align) }
+    }
+);
+
+// `RawVec::grow_one` is private too, and function merging folds some instantiations of it into
+// identical ones, losing their names. It writes its one argument, so it is exported as it is.
+export::witness!(
+    witness_vec_u64, "<alloc::raw_vec::RawVec<u64>>::grow_one", 1,
+    Vec<u64>, p => (*p).push(core::hint::black_box(0))
+);

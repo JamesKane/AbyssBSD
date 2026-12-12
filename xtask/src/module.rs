@@ -1,0 +1,749 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Loadable modules (docs/MODULES.md §5 and §6, ADR-0037).
+//!
+//! A module is linked here, from the libraries Cargo built for the kernel's own invocation, into
+//! a shared object that leaves every kernel function and static it uses undefined. Each of those
+//! imports is then found in the kernel, by name or through a witness, and the kernel image gets
+//! the table of them. An import the kernel lacks fails the build.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use elf::{Elf, FileType, SegmentKind};
+
+use crate::arch::Arch;
+use crate::util::{self, Result};
+
+/// A loadable module.
+#[derive(Debug)]
+pub(crate) struct Module {
+    /// FreeBSD's name for it: the file is `<name>.ko`.
+    pub(crate) name: &'static str,
+    /// The package of its shim (`modules/<name>`).
+    pub(crate) package: &'static str,
+    /// The crates that are the module's own, linked into it: the shim and the driver.
+    own: &'static [&'static str],
+    arches: &'static [Arch],
+}
+
+/// Every module, with the architectures whose kernels it is built for.
+pub(crate) const MODULES: &[Module] = &[Module {
+    name: "panthor",
+    package: "module-panthor",
+    own: &["module_panthor", "panthor_driver", "panthor"],
+    arches: &[Arch::Aarch64],
+}];
+
+/// Crates with no state of their own (which `check_state` holds them to), of which a module links
+/// its own copy.
+const PURE: &[&str] = &["abi", "addr", "drm_fourcc", "intmap", "kms_check", "regs"];
+/// The toolchain's libraries, likewise.
+const TOOLCHAIN: &[&str] = &["core", "alloc", "compiler_builtins"];
+/// The entry point, the one symbol a module exports.
+const ENTRY: &str = "abyss_module_entry";
+/// The shim's stand-in for the marker of rustc's allocator shim (`module::module!`).
+const MARKER_STAND_IN: &str = "abyss_module_shim_marker";
+const MARKER: &str = "__rust_no_alloc_shim_is_unstable";
+/// The kernel's section of `export::keep!` tables.
+const KEEP: &str = "abyss_keep";
+/// The kernel's section for the export table (kernel/src/exports.rs).
+const EXPORTS: &str = ".abyss_exports";
+
+/// The modules `arch`'s kernel has.
+pub(crate) fn for_arch(arch: Arch) -> impl Iterator<Item = &'static Module> {
+    MODULES.iter().filter(move |m| m.arches.contains(&arch))
+}
+
+/// The libraries one `cargo build` reported, by crate name.
+#[derive(Debug, Default)]
+pub(crate) struct Libraries(BTreeMap<String, PathBuf>);
+
+impl Libraries {
+    /// Reads the `compiler-artifact` messages in `json` for the libraries built for `target`.
+    pub(crate) fn from_messages(json: &str, target: &str) -> Self {
+        let mut libs = BTreeMap::new();
+        for line in json.lines() {
+            if !line.contains("\"reason\":\"compiler-artifact\"") {
+                continue;
+            }
+            let Some(files) = line
+                .split_once("\"filenames\":[")
+                .and_then(|(_, rest)| rest.split_once(']').map(|(files, _)| files.split(',')))
+            else {
+                continue;
+            };
+            for file in files.map(|f| f.trim_matches('"')) {
+                let path = Path::new(file);
+                if !file.contains(target) || path.extension().is_none_or(|e| e != "rlib") {
+                    continue;
+                }
+                // lib<crate>-<hash>.rlib, or lib<crate>.rlib for a package asked for: a crate's
+                // name has no hyphen.
+                if let Some(stem) = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.strip_prefix("lib"))
+                {
+                    let name = stem.split_once('-').map_or(stem, |(name, _)| name);
+                    libs.insert(name.to_string(), path.to_path_buf());
+                }
+            }
+        }
+        Self(libs)
+    }
+}
+
+/// The identity of a build (docs/MODULES.md §6.2), as `ABYSS_BUILD_ID` passes it: the compiler,
+/// the target, the profile, the flags, and the workspace's sources.
+pub(crate) fn build_id(target: &str, profile: &str, ktest: bool) -> Result<String> {
+    let mut hash = crypto::sha256::Sha256::new();
+    let mut add = |bytes: &[u8]| {
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    add(util::output(Command::new("rustc").arg("-vV").current_dir(util::root()))?.as_bytes());
+    add(target.as_bytes());
+    add(profile.as_bytes());
+    add(&[u8::from(ktest)]);
+    let mut vars: Vec<(String, String)> = std::env::vars()
+        .filter(|(name, _)| name.ends_with("RUSTFLAGS") || name.starts_with("CARGO_PROFILE_"))
+        .collect();
+    vars.sort();
+    for (name, value) in &vars {
+        add(name.as_bytes());
+        add(value.as_bytes());
+    }
+    let root = util::root();
+    let mut files = Vec::new();
+    for top in [
+        "arch", "boot", "drivers", "kernel", "lib", "modules", "platform", "sys",
+    ] {
+        walk(&root.join(top), &mut files)?;
+    }
+    for top in [
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".cargo/config.toml",
+    ] {
+        files.push(root.join(top));
+    }
+    files.sort();
+    for file in &files {
+        let name = file.strip_prefix(&root).unwrap_or(file);
+        add(name.to_string_lossy().as_bytes());
+        add(&fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
+    Ok(hash.finish().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            walk(&entry.path(), files)?;
+        } else {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Links `arch`'s modules into `out`, and writes the kernel image `out/kernel`: `linked`, the
+/// kernel as Cargo left it, with the table of what the modules import and without the relocations
+/// that were kept to make it.
+pub(crate) fn finish(
+    arch: Arch,
+    target: &str,
+    linked: &Path,
+    libs: &Libraries,
+    out: &Path,
+) -> Result<PathBuf> {
+    // A build that fails leaves no kernel and no module behind, old or new.
+    let remove = || -> Result<()> {
+        for name in MODULES
+            .iter()
+            .map(|m| format!("{}.ko", m.name))
+            .chain(["kernel".into()])
+        {
+            match fs::remove_file(out.join(&name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    };
+    fs::create_dir_all(out)?;
+    remove()?;
+    let finished = link_and_export(arch, target, linked, libs, out);
+    if finished.is_err() {
+        remove()?;
+    }
+    finished
+}
+
+fn link_and_export(
+    arch: Arch,
+    target: &str,
+    linked: &Path,
+    libs: &Libraries,
+    out: &Path,
+) -> Result<PathBuf> {
+    let bytes = fs::read(linked).map_err(|e| format!("{}: {e}", linked.display()))?;
+    let kernel = Image::parse(&bytes).map_err(|e| format!("{}: {e}", linked.display()))?;
+    let resolver = Resolver::new(&kernel)?;
+    let mut exports: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    for module in for_arch(arch) {
+        let path = link(module, target, libs, out)?;
+        let bytes = fs::read(&path)?;
+        let image = Image::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        image
+            .check(module)
+            .map_err(|e| format!("{}.ko: {e}", module.name))?;
+        let mut missing = Vec::new();
+        for name in image.imports()? {
+            match resolver.resolve(name) {
+                Ok(Some(addr)) => {
+                    exports.insert(name.to_vec(), addr);
+                }
+                Ok(None) => missing.push(demangled(name)),
+                Err(e) => missing.push(e.to_string()),
+            }
+        }
+        if !missing.is_empty() {
+            missing.sort();
+            return Err(format!(
+                "{}.ko imports what the {arch} kernel does not export (docs/MODULES.md §5.3):\n  {}",
+                module.name,
+                missing.join("\n  ")
+            )
+            .into());
+        }
+    }
+    write_kernel(&kernel, &exports, linked, out)
+}
+
+/// Writes `out/kernel` from `linked` with the table of `exports`.
+fn write_kernel(
+    kernel: &Image<'_>,
+    exports: &BTreeMap<Vec<u8>, u64>,
+    linked: &Path,
+    out: &Path,
+) -> Result<PathBuf> {
+    let section = kernel
+        .elf
+        .section_by_name(EXPORTS.as_bytes())?
+        .ok_or("the kernel has no export section")?;
+    let mut table = vec![0; usize::try_from(section.size)?];
+    let entries: Vec<(&[u8], u64)> = exports.iter().map(|(n, &a)| (n.as_slice(), a)).collect();
+    export::encode(&entries, &mut table).map_err(|e| format!("the export table: {e:?}"))?;
+    let blob = out.join("exports.bin");
+    fs::write(&blob, &table)?;
+    let image = out.join("kernel");
+    let mut update = std::ffi::OsString::from(format!("{EXPORTS}="));
+    update.push(&blob);
+    util::run(
+        Command::new(tool("rust-objcopy")?)
+            .arg("--wildcard")
+            // `.rela<section>`, and `.rela.dyn`, which is the image's own.
+            .args(["--remove-section=.rela*", "--remove-section=!.rela.dyn"])
+            .arg("--update-section")
+            .arg(update)
+            .arg(linked)
+            .arg(&image),
+    )?;
+    Ok(image)
+}
+
+/// A tool that comes with rustc.
+fn tool(name: &str) -> Result<PathBuf> {
+    let sysroot = util::output(
+        Command::new("rustc")
+            .args(["--print", "sysroot"])
+            .current_dir(util::root()),
+    )?;
+    let version = util::output(Command::new("rustc").arg("-vV").current_dir(util::root()))?;
+    let host = version
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .ok_or("rustc -vV names no host")?;
+    Ok(Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin")
+        .join(name))
+}
+
+/// Links `<name>.ko`. rustc's allocator-shim marker is defined only by rustc's own final links,
+/// and its name carries a hash, so a first link finds it and a second points it at the shim.
+fn link(module: &Module, target: &str, libs: &Libraries, out: &Path) -> Result<PathBuf> {
+    let script = out.join("module.ver");
+    fs::write(&script, format!("{{ global: {ENTRY}; local: *; }};\n"))?;
+    let mut inputs = Vec::new();
+    for &name in module.own.iter().chain(PURE) {
+        match libs.0.get(name) {
+            Some(path) => inputs.push(path.clone()),
+            None if module.own.contains(&name) => {
+                return Err(format!("{}: Cargo built no library for {name}", module.name).into());
+            }
+            None => {}
+        }
+    }
+    let sysroot = util::output(
+        Command::new("rustc")
+            .args(["--print", "target-libdir", "--target", target])
+            .current_dir(util::root()),
+    )?;
+    for entry in fs::read_dir(sysroot.trim())? {
+        let path = entry?.path();
+        let ours = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| {
+                n.strip_prefix("lib")?
+                    .strip_suffix(".rlib")?
+                    .rsplit_once('-')
+            })
+            .is_some_and(|(name, _)| TOOLCHAIN.contains(&name));
+        if ours {
+            inputs.push(path);
+        }
+    }
+    let path = out.join(format!("{}.ko", module.name));
+    let lld = |marker: Option<&str>| {
+        let mut c = Command::new(tool("rust-lld")?);
+        c.args(["-flavor", "gnu", "-shared", "-Bsymbolic", "--gc-sections"])
+            .arg(format!("--version-script={}", script.display()))
+            .args(["-e", ENTRY, "-u", ENTRY, "-u", MARKER_STAND_IN])
+            .args(["-z", "notext", "-z", "separate-loadable-segments"])
+            .args(["-z", "max-page-size=4096"]);
+        if let Some(marker) = marker {
+            c.arg(format!("--defsym={marker}={MARKER_STAND_IN}"));
+        }
+        c.args(&inputs).arg("-o").arg(&path);
+        util::run(&mut c)
+    };
+    lld(None)?;
+    let bytes = fs::read(&path)?;
+    let image = Image::parse(&bytes)?;
+    let marker = image
+        .imports()?
+        .into_iter()
+        .filter_map(|n| std::str::from_utf8(n).ok())
+        .find(|n| n.contains(MARKER))
+        .map(str::to_string);
+    if let Some(marker) = marker {
+        lld(Some(&marker))?;
+    }
+    Ok(path)
+}
+
+/// `name`, demangled, without crate hashes.
+fn demangled(name: &[u8]) -> String {
+    demangle::Demangled(name).to_string()
+}
+
+const SYM_SIZE: usize = 24;
+const RELA_SIZE: usize = 24;
+const SHN_UNDEF: u16 = 0;
+const STT_OBJECT: u8 = 1;
+const STT_TLS: u8 = 6;
+const STB_LOCAL: u8 = 0;
+const STT_FUNC: u8 = 2;
+
+/// One symbol of a symbol table.
+#[derive(Clone, Copy, Debug)]
+struct Sym<'a> {
+    name: &'a [u8],
+    value: u64,
+    size: u64,
+    kind: u8,
+    binding: u8,
+    section: u16,
+}
+
+/// What the module build reads of an ELF file.
+struct Image<'a> {
+    elf: Elf<'a>,
+}
+
+fn u32_at(b: &[u8], at: usize) -> Result<u32> {
+    Ok(u32::from_le_bytes(
+        b.get(at..at + 4).ok_or("short ELF file")?.try_into()?,
+    ))
+}
+
+fn u64_at(b: &[u8], at: usize) -> Result<u64> {
+    Ok(u64::from_le_bytes(
+        b.get(at..at + 8).ok_or("short ELF file")?.try_into()?,
+    ))
+}
+
+impl<'a> Image<'a> {
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            elf: Elf::parse(bytes)?,
+        })
+    }
+
+    /// The symbols of the table in section `name`, in order (so that a relocation's index
+    /// finds its symbol).
+    fn symbols(&self, name: &str) -> Result<Vec<Sym<'a>>> {
+        let table = self
+            .elf
+            .section_by_name(name.as_bytes())?
+            .ok_or_else(|| format!("no {name}"))?;
+        let strings = self.elf.section(usize::try_from(table.link)?)?;
+        let strings = self.elf.bytes(strings.offset, strings.size)?;
+        let (entries, _) = self
+            .elf
+            .bytes(table.offset, table.size)?
+            .as_chunks::<SYM_SIZE>();
+        entries
+            .iter()
+            .map(|e| {
+                let at = u32_at(e, 0)? as usize;
+                let tail = strings.get(at..).ok_or("symbol name out of range")?;
+                let end = tail
+                    .iter()
+                    .position(|&c| c == 0)
+                    .ok_or("unterminated name")?;
+                Ok(Sym {
+                    name: &tail[..end],
+                    value: u64_at(e, 8)?,
+                    size: u64_at(e, 16)?,
+                    kind: e[4] & 0xf,
+                    binding: e[4] >> 4,
+                    section: u16::from_le_bytes([e[6], e[7]]),
+                })
+            })
+            .collect()
+    }
+
+    /// The names a module leaves to the kernel.
+    fn imports(&self) -> Result<Vec<&'a [u8]>> {
+        Ok(self
+            .symbols(".dynsym")?
+            .into_iter()
+            .filter(|s| s.section == SHN_UNDEF && !s.name.is_empty())
+            .map(|s| s.name)
+            .collect())
+    }
+
+    /// The `(offset, type, symbol index, addend)` entries of the relocation section `name`.
+    fn relocations(&self, name: &str) -> Result<Vec<(u64, u32, usize, i64)>> {
+        let Some(section) = self.elf.section_by_name(name.as_bytes())? else {
+            return Ok(Vec::new());
+        };
+        let (entries, _) = self
+            .elf
+            .bytes(section.offset, section.size)?
+            .as_chunks::<RELA_SIZE>();
+        entries
+            .iter()
+            .map(|e| {
+                let info = u64_at(e, 8)?;
+                Ok((
+                    u64_at(e, 0)?,
+                    (info & 0xffff_ffff) as u32,
+                    usize::try_from(info >> 32)?,
+                    u64_at(e, 16)?.cast_signed(),
+                ))
+            })
+            .collect()
+    }
+
+    /// The checks of docs/MODULES.md §6.1 and §5.2 on a linked module.
+    fn check(&self, module: &Module) -> Result<()> {
+        if self.elf.file_type != FileType::Shared {
+            return Err("not a shared object".into());
+        }
+        for s in self.elf.segments() {
+            let s = s?;
+            match s.kind {
+                SegmentKind::Interp => return Err("has an interpreter".into()),
+                SegmentKind::Tls => return Err("has thread-local storage".into()),
+                SegmentKind::Load if s.perms.write && s.perms.exec => {
+                    return Err("has a writable and executable segment".into());
+                }
+                SegmentKind::GnuRelro if s.vaddr % 4096 != 0 => {
+                    return Err("its RELRO does not start on a page".into());
+                }
+                SegmentKind::Dynamic => {
+                    let (entries, _) = self.elf.segment_data(&s)?.as_chunks::<16>();
+                    for e in entries {
+                        match u64_at(e, 0)? {
+                            0 => break,
+                            1 => return Err("needs another library".into()),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // RELATIVE, GLOB_DAT, JUMP_SLOT and the absolute word, of each architecture.
+        let allowed: &[u32] = match self.elf.machine {
+            elf::Machine::X86_64 => &[8, 6, 7, 1],
+            _ => &[1027, 1025, 1026, 257],
+        };
+        for name in [".rela.dyn", ".rela.plt"] {
+            for (offset, kind, ..) in self.relocations(name)? {
+                if !allowed.contains(&kind) {
+                    return Err(format!("relocation of type {kind} at {offset:#x}").into());
+                }
+            }
+        }
+        self.check_state(module)
+    }
+
+    /// A module holds no second copy of kernel state: every writable variable it defines is of
+    /// its own crates or of the toolchain's.
+    fn check_state(&self, module: &Module) -> Result<()> {
+        let mut writable = BTreeSet::new();
+        for (i, s) in self.elf.sections().enumerate() {
+            let name = self.elf.section_name(&s?)?;
+            if name.starts_with(b".data") && !name.starts_with(b".data.rel.ro")
+                || name.starts_with(b".bss")
+                || name.starts_with(b".tbss")
+            {
+                writable.insert(u16::try_from(i)?);
+            }
+        }
+        for s in self.symbols(".symtab")? {
+            if s.kind == STT_TLS {
+                return Err(format!("thread-local {}", demangled(s.name)).into());
+            }
+            if s.kind != STT_OBJECT || s.size == 0 || !writable.contains(&s.section) {
+                continue;
+            }
+            let name = demangled(s.name);
+            let path = name.trim_start_matches('<');
+            let owner = path.split_once("::").map_or(path, |(krate, _)| krate);
+            if !module.own.iter().chain(TOOLCHAIN).any(|&c| c == owner) {
+                return Err(format!("has its own copy of the variable {name}").into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Finds a module's imports in the kernel.
+///
+/// A name is not enough. The kernel's whole-program optimizer may change how a local function is
+/// called, or how a local variable is laid out, wherever it sees every use. It cannot where the
+/// address escapes into a `#[used]` table (`export::keep!`), so a local symbol is exported only
+/// if a table holds it.
+struct Resolver<'a> {
+    /// Defined symbols by name; `None` for a name two local symbols share.
+    by_name: BTreeMap<&'a [u8], Option<Target>>,
+    /// Stand-ins (`export::standin!`), by the demangled name each stands for.
+    standins: BTreeMap<String, u64>,
+    /// What each witness calls, likewise.
+    witnessed: BTreeMap<String, BTreeSet<u64>>,
+    /// The addresses the `keep!` tables hold.
+    kept: BTreeSet<u64>,
+    /// What the kept functions call.
+    called_by_kept: BTreeSet<u64>,
+    /// The kernel's symbols by address, to name what a witness calls.
+    functions: BTreeMap<u64, &'a [u8]>,
+}
+
+/// A symbol a module can be given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Target {
+    addr: u64,
+    local: bool,
+}
+
+/// Whether `name` is `RawVec::grow_one`, the one local function exported without being in a
+/// table, as it cannot be named. It writes through its `&mut self`, so the argument stays a
+/// pointer; and a kept function that calls it (a `Vec::push`, or a witness) passes it a `Vec`
+/// the compiler knows nothing about, so it cannot assume which.
+fn is_grow_one(name: &str) -> bool {
+    name.starts_with("<alloc::raw_vec::RawVec<") && name.ends_with(">::grow_one")
+}
+
+/// The call and jump relocations of `machine`, its pc-relative ones, and the distance from the
+/// word those patch to the address the instruction counts from.
+fn relocation_kinds(machine: elf::Machine) -> (&'static [u32], &'static [u32], i64) {
+    match machine {
+        // PLT32; PC32, PLT32, GOTPCREL, GOTPCRELX, REX_GOTPCRELX.
+        elf::Machine::X86_64 => (&[4], &[2, 4, 9, 41, 42], 4),
+        // JUMP26, CALL26. aarch64's addends need no bias.
+        _ => (&[282, 283], &[], 0),
+    }
+}
+
+impl<'a> Resolver<'a> {
+    fn new(kernel: &Image<'a>) -> Result<Self> {
+        let symbols = kernel.symbols(".symtab")?;
+        let mut by_name: BTreeMap<&[u8], Option<Target>> = BTreeMap::new();
+        let mut functions = BTreeMap::new();
+        // Local symbols first, so that a global one of the same name replaces them.
+        for global in [false, true] {
+            for s in &symbols {
+                let local = s.binding == STB_LOCAL;
+                if s.section == SHN_UNDEF || s.name.is_empty() || local == global {
+                    continue;
+                }
+                let target = Target {
+                    addr: s.value,
+                    local,
+                };
+                by_name
+                    .entry(s.name)
+                    .and_modify(|t| {
+                        if global {
+                            *t = Some(target);
+                        } else if t.is_some_and(|t| t.addr != s.value) {
+                            *t = None;
+                        }
+                    })
+                    .or_insert(Some(target));
+                if s.kind == STT_FUNC {
+                    functions.insert(s.value, s.name);
+                }
+            }
+        }
+        let (calls, pc_relative, bias) = relocation_kinds(kernel.elf.machine);
+        let target = |&(_, kind, index, addend): &(u64, u32, usize, i64)| -> Result<u64> {
+            let sym = symbols.get(index).ok_or("relocation names no symbol")?;
+            let bias = if pc_relative.contains(&kind) { bias } else { 0 };
+            Ok(sym.value.wrapping_add_signed(addend + bias))
+        };
+        let keep = kernel
+            .elf
+            .section_by_name(KEEP.as_bytes())?
+            .ok_or("the kernel has no table of what modules may import")?;
+        let table = keep.addr..keep.addr + keep.size;
+        let kept = kernel
+            .relocations(&format!(".rela{KEEP}"))?
+            .iter()
+            .filter(|r| table.contains(&r.0))
+            .map(target)
+            .collect::<Result<BTreeSet<u64>>>()?;
+        let mut text = kernel.relocations(".rela.text")?;
+        text.sort_unstable_by_key(|r| r.0);
+        // The calls in the function at `s`.
+        let calls_in = |s: &Sym<'_>| {
+            let first = text.partition_point(|r| r.0 < s.value);
+            text[first..]
+                .iter()
+                .take_while(|r| r.0 < s.value + s.size)
+                .filter(|r| calls.contains(&r.1))
+                .map(target)
+                .collect::<Result<BTreeSet<u64>>>()
+        };
+        let mut called_by_kept = BTreeSet::new();
+        for s in &symbols {
+            if s.kind == STT_FUNC && kept.contains(&s.value) {
+                called_by_kept.extend(calls_in(s)?);
+            }
+        }
+        let mut standins = BTreeMap::new();
+        let mut witnessed = BTreeMap::new();
+        for s in &symbols {
+            if let Some(wanted) = s.name.strip_prefix(export::STANDIN.as_bytes()) {
+                standins.insert(String::from_utf8_lossy(wanted).into_owned(), s.value);
+            }
+            let Some(wanted) = s.name.strip_prefix(export::WITNESS.as_bytes()) else {
+                continue;
+            };
+            let targets = calls_in(s)?;
+            witnessed.insert(String::from_utf8_lossy(wanted).into_owned(), targets);
+        }
+        Ok(Self {
+            by_name,
+            standins,
+            witnessed,
+            kept,
+            called_by_kept,
+            functions,
+        })
+    }
+
+    /// The kernel address a module's import of `name` is given, or `None` if the kernel has
+    /// nothing for it.
+    fn resolve(&self, name: &[u8]) -> Result<Option<u64>> {
+        let wanted = demangled(name);
+        if let Some(&addr) = self.standins.get(&wanted) {
+            return Ok(Some(addr));
+        }
+        match self.by_name.get(name) {
+            Some(Some(t)) if !t.local || self.kept.contains(&t.addr) => Ok(Some(t.addr)),
+            Some(Some(t)) if is_grow_one(&wanted) && self.called_by_kept.contains(&t.addr) => {
+                Ok(Some(t.addr))
+            }
+            Some(Some(_)) => Err(format!(
+                "{wanted} is in the kernel, but in no table, so the optimizer may have changed \
+                 how it is called or laid out: name it with export::keep! or give it a stand-in"
+            )
+            .into()),
+            Some(None) => Err(format!("the kernel has two of {wanted}").into()),
+            None => self.witness(&wanted),
+        }
+    }
+
+    /// What survived of an instantiation whose name is gone to function merging. Only a
+    /// `grow_one` can be taken this way ([`is_grow_one`]).
+    fn witness(&self, wanted: &str) -> Result<Option<u64>> {
+        let Some(targets) = self.witnessed.get(wanted) else {
+            return Ok(None);
+        };
+        let mut targets = targets.iter();
+        let (Some(&target), None) = (targets.next(), targets.next()) else {
+            return Err(format!(
+                "the witness for {wanted} calls {} functions, not one",
+                self.witnessed[wanted].len()
+            )
+            .into());
+        };
+        let found = self.functions.get(&target).map(|n| demangled(n));
+        if is_grow_one(wanted) && found.as_deref().is_some_and(is_grow_one) {
+            Ok(Some(target))
+        } else {
+            Err(format!(
+                "the witness for {wanted} calls {}, which cannot be exported for it",
+                found.as_deref().unwrap_or("no function")
+            )
+            .into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_raw_vec_grow_one_is_exported_outside_a_table() {
+        assert!(is_grow_one("<alloc::raw_vec::RawVec<u64>>::grow_one"));
+        assert!(!is_grow_one("<vm::Pool>::grow_one"));
+        assert!(!is_grow_one(
+            "<alloc::raw_vec::RawVec<u64>>::grow_one::helper"
+        ));
+    }
+
+    #[test]
+    fn libraries_come_from_artifact_messages_for_the_target() {
+        let json = concat!(
+            r#"{"reason":"compiler-artifact","filenames":["/t/x-none/debug/deps/libbus-01ab.rlib","/t/x-none/debug/deps/libbus-01ab.rmeta"]}"#,
+            "\n",
+            r#"{"reason":"compiler-artifact","filenames":["/t/debug/deps/libhost-02cd.rlib"]}"#,
+            "\n",
+            r#"{"reason":"compiler-artifact","filenames":["/t/x-none/debug/libshim.rlib"]}"#,
+            "\n",
+            r#"{"reason":"build-finished","success":true}"#,
+        );
+        let libs = Libraries::from_messages(json, "x-none");
+        assert_eq!(libs.0.len(), 2);
+        assert!(libs.0.contains_key("shim"));
+        assert_eq!(
+            libs.0["bus"],
+            Path::new("/t/x-none/debug/deps/libbus-01ab.rlib")
+        );
+    }
+}

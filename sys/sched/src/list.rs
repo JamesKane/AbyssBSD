@@ -142,7 +142,22 @@ impl ThreadList {
 }
 
 impl Drop for ThreadList {
+    // Inlined into a module, which then calls `on_drop`, a function a table can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl ThreadList {
+    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    #[inline(never)]
+    fn on_drop(&mut self) {
         while self.pop_front().is_some() {}
     }
+}
+
+/// The `Drop` bodies modules call (docs/MODULES.md §5.3).
+pub(crate) fn exports() {
+    export::keep!(ThreadList::on_drop);
 }

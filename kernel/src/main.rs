@@ -44,6 +44,7 @@ mod efirtc;
 mod errata;
 mod event;
 mod exec;
+mod exports;
 mod fido;
 mod firmware;
 mod firmware_call;
@@ -137,6 +138,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
         arch::cpu::halt_forever();
     };
     console::init(info);
+    exports::keep();
     // Where the image is goes to the console only in a test kernel: the
     // message buffer is open to every user (`dmesg`,
     // `security.bsd.unprivileged_read_msgbuf`), and the address is the

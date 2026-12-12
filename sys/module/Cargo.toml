@@ -1,0 +1,13 @@
+[package]
+name = "module"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# What a loadable module and the kernel share (docs/MODULES.md §5.3).
+[dependencies]
+bus = { path = "../bus" }
+
+[lints]
+workspace = true

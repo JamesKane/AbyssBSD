@@ -6,6 +6,8 @@ fn main() {
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.contains("-none") {
         println!("cargo:rustc-link-arg-bins=-T{dir}/kernel.ld");
+        // `cargo xtask` reads what the witnesses call (src/exports.rs), and then drops these.
+        println!("cargo:rustc-link-arg-bins=--emit-relocs");
     }
     println!("cargo:rerun-if-changed=kernel.ld");
 }

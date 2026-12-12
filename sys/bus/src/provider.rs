@@ -242,7 +242,17 @@ impl ClockHandle {
 }
 
 impl Drop for ClockHandle {
+    // Inlined into a module, which then calls `on_drop`, a function a table can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl ClockHandle {
+    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    #[inline(never)]
+    fn on_drop(&mut self) {
         // A handle dropped still enabled (a driver's instance dropped at
         // detach, which runs in thread context) withdraws its enable.
         if self.enabled {
@@ -250,7 +260,7 @@ impl Drop for ClockHandle {
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
             // no spin lock held (DRIVER-MODEL.md §10.2). A handle dropped
-            // anywhere else would sleep there.
+            // anywhere else would sleep there. Only `drop` calls this.
             let s = unsafe { Sleepable::assume() };
             let _ = self.disable(&s);
         }
@@ -422,13 +432,23 @@ impl ResetHandle {
 }
 
 impl Drop for ResetHandle {
+    // Inlined into a module, which then calls `on_drop`, a function a table can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl ResetHandle {
+    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    #[inline(never)]
+    fn on_drop(&mut self) {
         if self.held {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
             // only by attach failure or detach, both in thread context with
             // no spin lock held (DRIVER-MODEL.md §10.2). A handle dropped
-            // anywhere else would sleep there.
+            // anywhere else would sleep there. Only `drop` calls this.
             let s = unsafe { Sleepable::assume() };
             let _ = self.leave(&s);
         }
@@ -564,7 +584,17 @@ impl PowerVote {
 }
 
 impl Drop for PowerVote {
+    // Inlined into a module, which then calls `on_drop`, a function a table can name.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl PowerVote {
+    /// What dropping it does, out of line for modules (docs/MODULES.md §5.3).
+    #[inline(never)]
+    fn on_drop(&mut self) {
         if self.voting {
             // SAFETY: this relies on the driver model's rule, which the
             // types do not enforce: instances and their grants are dropped
@@ -621,6 +651,15 @@ macro_rules! revocable {
 }
 
 revocable!(ClockSource, ResetSource, DomainSource);
+
+/// The `Drop` bodies modules call (docs/MODULES.md §5.3).
+pub(crate) fn exports() {
+    export::keep!(
+        ClockHandle::on_drop,
+        ResetHandle::on_drop,
+        PowerVote::on_drop
+    );
+}
 
 #[cfg(test)]
 mod tests {

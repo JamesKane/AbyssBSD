@@ -21,6 +21,7 @@ mod image;
 mod install;
 mod isotest;
 mod kyua;
+mod module;
 mod multiuser;
 mod net;
 mod netdiff;

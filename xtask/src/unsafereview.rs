@@ -31,7 +31,7 @@ use crate::util::{self, Result};
 
 /// The directories whose code runs on the machine.
 const ROOTS: &[&str] = &[
-    "arch", "boot", "drivers", "kernel", "lib", "platform", "sys",
+    "arch", "boot", "drivers", "kernel", "lib", "modules", "platform", "sys",
 ];
 const RECORD: &str = "docs/unsafe-review.tsv";
 const NOTES: &str = "docs/UNSAFE-REVIEW.md";

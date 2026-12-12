@@ -177,7 +177,7 @@ EOF
 update-kernel)
 	srv "sh -s" << EOF
 set -eu
-k=\$HOME/abyss/src/target/x86_64-unknown-none/release/kernel
+k=\$HOME/abyss/src/target/x86_64-unknown-none/release/out/kernel
 [ -f \$k ] || { echo "no kernel at \$k: cargo xtask --remote build --arch x86_64 --release" >&2; exit 1; }
 ls -l \$k
 trap 'doas -n umount /mnt/abyssroot-z690a 2> /dev/null || true; doas -n rmdir /mnt/abyssroot-z690a 2> /dev/null || true' EXIT

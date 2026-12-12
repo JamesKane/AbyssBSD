@@ -1263,3 +1263,40 @@ pub mod mem {
         }
     }
 }
+
+/// The `extern "Rust"` hooks above, which a module's inlined code calls as the kernel's does
+/// (docs/MODULES.md §5.3).
+#[cfg(target_os = "none")]
+pub fn exports() {
+    export::keep!(
+        abyss_hal_irq_disable,
+        abyss_hal_irq_enable,
+        abyss_hal_irq_mask,
+        abyss_hal_cpu_id,
+        abyss_hal_context_init,
+        abyss_hal_cpu_local,
+        abyss_hal_set_cpu_local,
+        abyss_hal_wait_for_interrupt,
+        abyss_hal_current_thread,
+        abyss_hal_critical_enter,
+        abyss_hal_critical_exit,
+        abyss_hal_critical_depth,
+        abyss_hal_owe_preempt,
+        abyss_hal_preempt_owed,
+        abyss_hal_interrupt_nest,
+        abyss_hal_set_current_thread,
+        abyss_hal_fpu_size,
+        abyss_hal_fpu_init,
+        abyss_hal_fpu_save,
+        abyss_hal_fpu_restore,
+        abyss_hal_fpu_ts,
+        abyss_hal_crypto_available,
+        abyss_hal_set_kernel_stack,
+        abyss_hal_user_tls,
+        abyss_hal_set_user_tls,
+        abyss_hal_load_debug,
+        abyss_hal_clear_debug,
+        abyss_hal_user_tls2,
+        abyss_hal_set_user_tls2,
+    );
+}
