@@ -13,6 +13,7 @@ use crate::mixer::{MixerSpec, VolumeModel};
 use crate::pcm::{HwSpec, MAX_CYCLE_FRAMES, Pcm, PcmConfig};
 use crate::registry;
 use abi::errno::Errno;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -39,7 +40,10 @@ pub(crate) enum Link {
 pub(crate) struct Group {
     /// The aggregate's device (weak: the registry holds it).
     device: SpinLock<Weak<Pcm>>,
-    pub(crate) members: Vec<Arc<Pcm>>,
+    members: SpinLock<Vec<Arc<Pcm>>>,
+    /// For each member, silence on its way ahead of its playback: the members whose drivers
+    /// queue less are held back until the one that queues most is level with them.
+    lines: Vec<SpinLock<VecDeque<i32>>>,
     stages: SpinLock<Stages>,
     /// Working frames of the two directions, which the clock member's cycles use.
     play_buf: SpinLock<Buffers>,
@@ -195,15 +199,37 @@ pub(crate) fn assemble(members: Vec<Arc<Pcm>>, unit: u32) -> Result<Arc<Pcm>, Er
         attach_info: String::new(),
     };
     let device = Pcm::with_memory(cfg, master.memory_factory());
+    let longest = members
+        .iter()
+        .map(|m| m.output_latency_us())
+        .max()
+        .unwrap_or(0);
+    device.set_output_latency(
+        u32::try_from((u64::from(longest) * u64::from(rate) / 1_000_000) + TARGET as u64)
+            .unwrap_or(0),
+    );
+    let lines = members
+        .iter()
+        .map(|m| {
+            let c = m.config();
+            let short = u64::from(longest - m.output_latency_us());
+            let frames = short * u64::from(c.mix_rate) / 1_000_000;
+            let n = usize::try_from(frames).unwrap_or(0) * usize::from(c.mix_format.channels);
+            let mut line = VecDeque::with_capacity(n + MAX_CYCLE_FRAMES);
+            line.extend(core::iter::repeat_n(0, n));
+            SpinLock::new(line)
+        })
+        .collect();
     let group = Arc::new(Group {
         device: SpinLock::new(Arc::downgrade(&device)),
-        members,
+        members: SpinLock::new(members),
+        lines,
         stages: SpinLock::new(stages),
         play_buf: SpinLock::new(Buffers::new()),
         rec_buf: SpinLock::new(Buffers::new()),
     });
     device.set_link(Some(Link::Virtual(Arc::clone(&group))));
-    for (i, m) in group.members.iter().enumerate() {
+    for (i, m) in group.members().iter().enumerate() {
         m.set_link(Some(Link::Member(Arc::clone(&group), i)));
     }
     Ok(device)
@@ -218,7 +244,7 @@ pub fn all() -> Vec<(u32, Vec<(u32, bool)>)> {
         .filter_map(|p| match p.link() {
             Some(Link::Virtual(g)) => Some((
                 p.config().unit,
-                g.members
+                g.members()
                     .iter()
                     .map(|m| (m.config().unit, m.link().is_some()))
                     .collect(),
@@ -232,6 +258,41 @@ impl Group {
     /// The aggregate's device, while it lasts.
     pub(crate) fn device(&self) -> Option<Arc<Pcm>> {
         self.device.lock().upgrade()
+    }
+
+    pub(crate) fn members(&self) -> Vec<Arc<Pcm>> {
+        self.members.lock().clone()
+    }
+
+    /// Takes `new` back as the member that left, if it is that device plugged in again: the same
+    /// unit, description, format and rate.
+    pub(crate) fn rejoin(self: &Arc<Self>, new: &Arc<Pcm>) -> bool {
+        let n = new.config();
+        let mut members = self.members.lock();
+        let Some(i) = members.iter().position(|m| {
+            let c = m.config();
+            m.link().is_none()
+                && c.unit == n.unit
+                && c.desc == n.desc
+                && c.mix_format == n.mix_format
+                && c.mix_rate == n.mix_rate
+        }) else {
+            return false;
+        };
+        if i == 0 {
+            return false;
+        }
+        new.set_link(Some(Link::Member(Arc::clone(self), i)));
+        members[i] = Arc::clone(new);
+        drop(members);
+        let mut s = self.stages.lock();
+        if let Some(a) = &mut s.play {
+            a.restore(i - 1);
+        }
+        if let Some(a) = &mut s.rec {
+            a.restore(i - 1);
+        }
+        true
     }
 
     /// Whether the members are still to play what a stopped stream left on the way.
@@ -273,10 +334,14 @@ impl Group {
         out: &mut [i32],
         input: Option<Option<&[i32]>>,
     ) {
-        let Some(member) = self.members.get(i) else {
+        let Some(ch) = self
+            .members
+            .lock()
+            .get(i)
+            .map(|m| usize::from(m.config().mix_format.channels))
+        else {
             return;
         };
-        let ch = usize::from(member.config().mix_format.channels);
         if !out.is_empty() {
             self.member_play(i, ch, frames, out);
         }
@@ -310,6 +375,15 @@ impl Group {
             }
         } else if let Some(a) = &mut self.stages.lock().play {
             a.take(i - 1, own);
+        }
+        if let Some(line) = self.lines.get(i) {
+            let mut line = line.lock();
+            if !line.is_empty() {
+                line.extend(own.iter().copied());
+                for (slot, v) in own.iter_mut().zip(line.drain(..frames * ch)) {
+                    *slot = v;
+                }
+            }
         }
         mix_into(out, own);
     }

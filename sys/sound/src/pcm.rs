@@ -99,6 +99,9 @@ pub struct Pcm {
     pub settings: SpinLock<Settings>,
     /// The driver's say in mixer changes.
     hook: SpinLock<Option<Arc<dyn MixerHook>>>,
+    /// How long after the cycle makes a frame the device plays it, in microseconds: what the
+    /// driver keeps queued ahead of the hardware. An aggregate lines its members up by it.
+    latency_us: AtomicU32,
     /// The aggregate this device is in, or is.
     link: SpinLock<Option<Link>>,
 }
@@ -164,6 +167,7 @@ impl Pcm {
             factory,
             settings: SpinLock::new(Settings::default()),
             hook: SpinLock::new(None),
+            latency_us: AtomicU32::new(0),
             link: SpinLock::new(None),
             cfg,
         })
@@ -213,6 +217,20 @@ impl Pcm {
     #[must_use]
     pub fn nameunit(&self) -> String {
         alloc::format!("pcm{}", self.cfg.unit)
+    }
+
+    /// The driver says how far ahead of its hardware it keeps playback: `frames` frames at the
+    /// device's rate. Before the device is added.
+    pub fn set_output_latency(&self, frames: u32) {
+        let us = u64::from(frames) * 1_000_000 / u64::from(self.cfg.mix_rate.max(1));
+        self.latency_us
+            .store(u32::try_from(us).unwrap_or(0), Ordering::Relaxed);
+    }
+
+    /// What [`Self::set_output_latency`] said, in microseconds.
+    #[must_use]
+    pub fn output_latency_us(&self) -> u32 {
+        self.latency_us.load(Ordering::Relaxed)
     }
 
     pub(crate) fn link(&self) -> Option<Link> {

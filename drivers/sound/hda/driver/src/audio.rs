@@ -42,6 +42,9 @@ const FRAGMENTS: usize = 4;
 const LEAD_FRAMES: u64 = 1920;
 /// The thread's period while a stream runs, and while none does.
 const BUSY_NS: u64 = 4_000_000;
+/// How far ahead of the hardware the first frame a pass writes is, in frames: the lead, less what
+/// the hardware played since the last pass.
+const OUTPUT_LATENCY: u32 = 1920 - 192;
 const IDLE_NS: u64 = 10_000_000;
 
 /// The converter one direction of a device streams through, and whether it is digital.
@@ -537,6 +540,7 @@ impl Driver for HdaPcm {
             buffer_size: 65536,
         };
         let pcm = Pcm::with_memory(cfg, factory(tag));
+        pcm.set_output_latency(OUTPUT_LATENCY);
         let pending = Arc::new(Pending {
             levels: core::array::from_fn(|_| AtomicU32::new(0)),
             dirty: AtomicU32::new(0),

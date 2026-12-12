@@ -36,6 +36,14 @@ static DEFAULT_AUTO: AtomicI32 = AtomicI32::new(-1);
 
 /// Adds a device, in unit order.
 pub fn add(s: &Sleepable, p: Arc<Pcm>) {
+    // A member of an aggregate plugged in again takes its place back.
+    for d in all() {
+        if let Some(Link::Virtual(g)) = d.link()
+            && g.rejoin(&p)
+        {
+            break;
+        }
+    }
     insert(&p);
     attach_default(&p);
     if let Some(o) = OBSERVER.get() {
@@ -52,7 +60,7 @@ pub fn remove(s: &Sleepable, p: &Arc<Pcm>) {
     match link {
         // The aggregate's own device: its members are free again.
         Some(Link::Virtual(g)) => {
-            for m in &g.members {
+            for m in &g.members() {
                 m.set_link(None);
             }
         }

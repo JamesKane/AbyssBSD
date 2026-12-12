@@ -289,7 +289,13 @@ impl Driver for UaudioPcm {
         Ok(Self {
             shared: Arc::new(Shared {
                 dev: Arc::clone(&seed.dev),
-                pcm: Pcm::new(cfg),
+                pcm: {
+                    let pcm = Pcm::new(cfg);
+                    // A transfer refilled when one completes waits for the others queued.
+                    let queued = (DEPTH - 1) * BUS_FRAMES;
+                    pcm.set_output_latency(rate * u32::try_from(queued).unwrap_or(0) / 1000);
+                    pcm
+                },
                 rate,
                 nominal: nominal_q16(rate),
                 play,

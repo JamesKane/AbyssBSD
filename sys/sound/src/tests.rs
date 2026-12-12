@@ -677,3 +677,58 @@ fn an_aggregate_plays_each_members_channels_on_it() {
     }
     assert_eq!(short, 0, "samples lost on the follower");
 }
+
+/// Two members whose drivers queue 36 ms and 24 ms (a High Definition Audio controller's and a
+/// USB device's): a click written to both leaves the two hardware queues at the same moment. A
+/// member taken away and plugged in again takes its place back.
+#[test]
+fn an_aggregate_lines_up_members_that_queue_differently() {
+    let master = device();
+    let follower = device_at(1, 48_000);
+    master.set_output_latency(1728);
+    follower.set_output_latency(1152);
+    let agg =
+        crate::aggregate::assemble(alloc::vec![master.clone(), follower.clone()], 65).unwrap();
+    let (d, _) = open(&agg, false, true);
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_SETFMT, 0x10), Ok(0x10));
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_CHANNELS, 4), Ok(4));
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_SPEED, 48_000), Ok(48_000));
+    // Silence, one loud frame on all four channels at frame 10,000, silence.
+    let mut data = alloc::vec![0u8; 48_000 * 8];
+    for c in 0..4 {
+        data[10_000 * 8 + c * 2..10_000 * 8 + c * 2 + 2].copy_from_slice(&20_000i16.to_le_bytes());
+    }
+    let mut left = &data[..];
+    let (mut m, mut f) = (alloc::vec![0i32; 960], alloc::vec![0i32; 960]);
+    let (mut heard_m, mut heard_f) = (None, None);
+    for c in 0..80 {
+        let n = d.write(left).unwrap();
+        left = &left[n..];
+        master.cycle_play(480, &mut m);
+        follower.cycle_play(480, &mut f);
+        let loudest = |x: &[i32]| {
+            (0..480)
+                .max_by_key(|&i| x[i * 2])
+                .filter(|&i| x[i * 2] >> 16 > 10_000)
+        };
+        // When the frame leaves the driver's queue.
+        if let Some(i) = loudest(&m) {
+            heard_m = Some(c * 480 + i + 1728);
+        }
+        if let Some(i) = loudest(&f) {
+            heard_f = Some(c * 480 + i + 1152);
+        }
+    }
+    let (m_at, f_at) = (heard_m.unwrap(), heard_f.unwrap());
+    assert!(m_at.abs_diff(f_at) <= 2, "clock {m_at}, follower {f_at}");
+
+    // The follower goes, and comes back.
+    let Some(crate::aggregate::Link::Member(group, 1)) = follower.link() else {
+        panic!("the follower is a member");
+    };
+    follower.set_link(None);
+    group.drop_follower(1);
+    assert_eq!(follower.wants(), (false, false));
+    assert!(group.rejoin(&follower));
+    assert_eq!(follower.wants(), (false, true));
+}
