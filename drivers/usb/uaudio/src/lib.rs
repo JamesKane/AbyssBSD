@@ -41,8 +41,6 @@ use usbus::device::UsbInterface;
 use usbus::{IsocActual, Transfer, UsbDevice, UsbError};
 use vm::object::IoBuf;
 
-/// The rate the engine mixes at and the streams carry.
-const RATE: u32 = 48_000;
 /// Bytes of a frame of 16-bit stereo.
 const FRAME_BYTES: usize = 4;
 /// Frames of the bus (a millisecond at full speed) in one transfer.
@@ -55,8 +53,10 @@ const FEEDBACK_DEPTH: usize = 2;
 /// How long the thread sleeps with nothing happening, and while a stream runs.
 const IDLE_NS: u64 = 100_000_000;
 const BUSY_NS: u64 = 20_000_000;
-/// The nominal samples per frame in Q16.
-const NOMINAL_Q16: u32 = (RATE / 1000) << 16;
+/// The nominal samples per frame at `rate`, Q16.
+fn nominal_q16(rate: u32) -> u32 {
+    u32::try_from((u64::from(rate) << 16) / 1000).unwrap_or(0)
+}
 
 /// `bRequest` `SET_CUR`, and the sampling frequency control's selector (class 1.0, 5.2.3.2.3).
 const SET_CUR: u8 = 1;
@@ -85,6 +85,9 @@ enum Done {
 struct Shared {
     dev: Arc<UsbDevice>,
     pcm: Arc<Pcm>,
+    /// The rate the device runs at, and the samples per frame it nominally takes, Q16.
+    rate: u32,
+    nominal: u32,
     play: Option<desc::Stream>,
     rec: Option<desc::Stream>,
     /// The control interface's number, and the feature units on the two paths.
@@ -142,7 +145,9 @@ impl Driver for Uaudio {
             .bus_data_arc::<UsbInterface>()
             .ok_or(AttachError::Decline)?;
         let audio = desc::parse(&iface.device.raw_config);
-        if desc::pick_play(&audio).is_none() && desc::pick_record(&audio).is_none() {
+        if desc::choose_rate(&audio).is_none() {
+            // What the device does offer, for whoever wonders why it was declined.
+            bus::manager().log(format_args!("uaudio{}: {audio:?}", cx.unit()));
             return Err(AttachError::Device(
                 "no 48 kHz stereo 16-bit streaming setting",
             ));
@@ -199,8 +204,9 @@ impl Driver for UaudioPcm {
 
     fn attach(cx: &mut AttachCx<'_>) -> Result<Self, AttachError> {
         let seed = cx.bus_data_arc::<Seed>().ok_or(AttachError::Decline)?;
-        let play = desc::pick_play(&seed.audio).cloned();
-        let rec = desc::pick_record(&seed.audio).cloned();
+        let rate = desc::choose_rate(&seed.audio).ok_or(AttachError::Decline)?;
+        let play = desc::pick_play(&seed.audio, rate).cloned();
+        let rec = desc::pick_record(&seed.audio, rate).cloned();
         let play_feature = play
             .as_ref()
             .and_then(|s| seed.audio.feature_for(s))
@@ -240,7 +246,7 @@ impl Driver for UaudioPcm {
                 volume: sound::mixer::VolumeModel::Software,
             },
             mix_format: Format::new(SampleFormat::S16Le, 2),
-            mix_rate: RATE,
+            mix_rate: rate,
             alias: None,
             hw_buffer: (
                 u32::try_from(BUS_FRAMES * DEPTH * FRAME_BYTES * 48).unwrap_or(0),
@@ -253,6 +259,8 @@ impl Driver for UaudioPcm {
             shared: Arc::new(Shared {
                 dev: Arc::clone(&seed.dev),
                 pcm: Pcm::new(cfg),
+                rate,
+                nominal: nominal_q16(rate),
                 play,
                 rec,
                 control: seed.audio.control.unwrap_or(0),
@@ -261,7 +269,7 @@ impl Driver for UaudioPcm {
                 done: SpinLock::new(Vec::new()),
                 wake: WaitQueue::new(),
                 quit: AtomicBool::new(false),
-                feedback: AtomicU32::new(NOMINAL_Q16),
+                feedback: AtomicU32::new(nominal_q16(rate)),
             }),
         })
     }
@@ -447,7 +455,7 @@ fn open(s: &Sleepable, sh: &Shared, st: &desc::Stream) -> bool {
             index: u16::from(st.endpoint),
             length: 3,
         };
-        let r = RATE.to_le_bytes();
+        let r = sh.rate.to_le_bytes();
         let _ = sh.dev.control(s, setup, Some(&r[..3]));
     }
     let feature = if st.is_out() {
@@ -472,7 +480,7 @@ fn start_play(
     if !open(s, sh, st) {
         return None;
     }
-    sh.feedback.store(NOMINAL_Q16, Ordering::Release);
+    sh.feedback.store(sh.nominal, Ordering::Release);
     let mut r = Running {
         generation,
         queued: 0,
@@ -557,7 +565,8 @@ fn take_feedback(sh: &Shared, actual: &IsocActual, buf: &[u8]) {
             let q14 = u32::from(b[0]) | u32::from(b[1]) << 8 | u32::from(b[2]) << 16;
             let q16 = q14 << 2;
             // Within a few percent of nominal, else the device is not yet settled.
-            if q16 > NOMINAL_Q16 - NOMINAL_Q16 / 20 && q16 < NOMINAL_Q16 + NOMINAL_Q16 / 20 {
+            let nominal = sh.nominal;
+            if q16 > nominal - nominal / 20 && q16 < nominal + nominal / 20 {
                 sh.feedback.store(q16, Ordering::Release);
             }
             return;

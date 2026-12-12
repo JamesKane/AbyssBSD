@@ -285,27 +285,52 @@ impl Audio {
     }
 }
 
-/// The setting to play on: PCM, two channels of 16 bits in two-byte slots, taking 48000 Hz.
-#[must_use]
-pub fn pick_play(a: &Audio) -> Option<&Stream> {
-    pick(a, true)
-}
+/// The rates tried, best first: the engine's own, then the ones devices commonly have.
+const PREFERRED: [u32; 11] = [
+    48_000, 44_100, 96_000, 88_200, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+];
 
-/// The setting to record on: the same, the other way.
+/// The rate to run the device at: the best one both directions take, or, if there is none, the
+/// best one at least one does (the other direction is then left out). `None` for a device with
+/// no PCM stereo 16-bit setting at any of them.
 #[must_use]
-pub fn pick_record(a: &Audio) -> Option<&Stream> {
-    pick(a, false)
-}
-
-fn pick(a: &Audio, out: bool) -> Option<&Stream> {
-    a.streams.iter().find(|s| {
-        s.is_out() == out
-            && s.format_tag == 1
-            && s.channels == 2
-            && s.subframe == 2
-            && s.bits == 16
-            && s.rates.has(48_000)
+pub fn choose_rate(a: &Audio) -> Option<u32> {
+    let any = |out: bool, rate: u32| pick(a, out, rate).is_some();
+    let has = |out: bool| a.streams.iter().any(|s| usable(s, out));
+    let (play, rec) = (has(true), has(false));
+    if !play && !rec {
+        return None;
+    }
+    let both = |r: u32| (!play || any(true, r)) && (!rec || any(false, r));
+    PREFERRED.iter().copied().find(|&r| both(r)).or_else(|| {
+        PREFERRED
+            .iter()
+            .copied()
+            .find(|&r| any(true, r) || any(false, r))
     })
+}
+
+/// Whether `s` is PCM, two channels of 16 bits in two-byte slots, in direction `out`.
+fn usable(s: &Stream, out: bool) -> bool {
+    s.is_out() == out && s.format_tag == 1 && s.channels == 2 && s.subframe == 2 && s.bits == 16
+}
+
+/// The setting to play on at `rate`.
+#[must_use]
+pub fn pick_play(a: &Audio, rate: u32) -> Option<&Stream> {
+    pick(a, true, rate)
+}
+
+/// The setting to record on at `rate`.
+#[must_use]
+pub fn pick_record(a: &Audio, rate: u32) -> Option<&Stream> {
+    pick(a, false, rate)
+}
+
+fn pick(a: &Audio, out: bool, rate: u32) -> Option<&Stream> {
+    a.streams
+        .iter()
+        .find(|s| usable(s, out) && s.rates.has(rate))
 }
 
 #[cfg(test)]
@@ -393,9 +418,10 @@ mod tests {
     #[test]
     fn the_settings_to_play_and_record_on() {
         let a = parse(&headset());
-        let p = pick_play(&a).unwrap();
+        assert_eq!(choose_rate(&a), Some(48_000));
+        let p = pick_play(&a, 48_000).unwrap();
         assert_eq!((p.interface, p.alternate), (1, 1));
-        let r = pick_record(&a).unwrap();
+        let r = pick_record(&a, 48_000).unwrap();
         assert_eq!((r.interface, r.alternate), (2, 1));
     }
 
@@ -417,9 +443,9 @@ mod tests {
                 source: 5,
             },
         ];
-        let play = pick_play(&a).unwrap();
+        let play = pick_play(&a, 48_000).unwrap();
         assert_eq!(a.feature_for(play).map(|f| f.id), Some(5));
-        let rec = pick_record(&a).unwrap();
+        let rec = pick_record(&a, 48_000).unwrap();
         assert_eq!(rec.terminal, 7);
         // The output terminal takes from unit 5, which is the feature unit.
         assert_eq!(a.feature_for(rec).map(|f| f.id), Some(5));
@@ -436,5 +462,64 @@ mod tests {
         }
         let _ = parse(&junk);
         assert!(parse(&[]).streams.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use alloc::vec;
+
+    fn stream(out: bool, rates: Rates) -> Stream {
+        Stream {
+            interface: 1,
+            alternate: 1,
+            terminal: 1,
+            format_tag: 1,
+            channels: 2,
+            subframe: 2,
+            bits: 16,
+            rates,
+            endpoint: if out { 1 } else { 0x81 },
+            max_packet: 200,
+            interval: 1,
+            rate_control: false,
+            feedback: None,
+            sync: 1,
+        }
+    }
+
+    fn audio(s: Vec<Stream>) -> Audio {
+        Audio {
+            streams: s,
+            ..Audio::default()
+        }
+    }
+
+    #[test]
+    fn the_rate_is_the_best_both_directions_take() {
+        // The X-Fi Go! Pro: 44.1 kHz only, both ways.
+        let a = audio(vec![
+            stream(true, Rates::List(vec![44_100])),
+            stream(false, Rates::List(vec![44_100])),
+        ]);
+        assert_eq!(choose_rate(&a), Some(44_100));
+        // 48 kHz is preferred when both have it.
+        let b = audio(vec![
+            stream(true, Rates::List(vec![44_100, 48_000])),
+            stream(false, Rates::Range(8_000, 48_000)),
+        ]);
+        assert_eq!(choose_rate(&b), Some(48_000));
+        // No common rate: the best one playing has, and recording is left out.
+        let c = audio(vec![
+            stream(true, Rates::List(vec![48_000])),
+            stream(false, Rates::List(vec![44_100])),
+        ]);
+        assert_eq!(choose_rate(&c), Some(48_000));
+        assert!(pick_record(&c, 48_000).is_none());
+        // A device that only records.
+        let d = audio(vec![stream(false, Rates::List(vec![16_000]))]);
+        assert_eq!(choose_rate(&d), Some(16_000));
+        assert_eq!(choose_rate(&Audio::default()), None);
     }
 }
