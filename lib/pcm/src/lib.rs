@@ -20,6 +20,8 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod aggregate;
+pub mod async_rate;
 pub mod format;
 pub mod matrix;
 pub mod mix;
