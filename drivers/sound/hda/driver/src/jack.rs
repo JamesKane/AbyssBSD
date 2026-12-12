@@ -51,7 +51,7 @@ pub(crate) fn run(s: &Sleepable, g: &Arc<Group>, unit: u32) {
                 .lock()
                 .presence(jack.nid, sense & stream::SENSE_PRESENCE != 0);
             if let Some(p) = change {
-                changed(s, g, unit, &p);
+                changed(s, g, unit, &p, sense);
             }
         }
         pause(s, g, POLL_NS);
@@ -59,7 +59,7 @@ pub(crate) fn run(s: &Sleepable, g: &Arc<Group>, unit: u32) {
 }
 
 /// Carries out and reports one change.
-fn changed(s: &Sleepable, g: &Group, unit: u32, p: &Presence) {
+fn changed(s: &Sleepable, g: &Group, unit: u32, p: &Presence, sense: u32) {
     g.flush(s);
     if let Some((index, mask)) = p.rec_source {
         let pcm = g
@@ -75,7 +75,7 @@ fn changed(s: &Sleepable, g: &Group, unit: u32, p: &Presence) {
     // FreeBSD says so only when booted verbose (`HDA_BOOTVERBOSE`).
     if bus::bootverbose() {
         bus::manager().log(format_args!(
-            "hdaa{unit}: Pin sense: nid={} ({})",
+            "hdaa{unit}: Pin sense: nid={} sense={sense:#010x} ({})",
             p.nid,
             if p.connected {
                 "connected"
