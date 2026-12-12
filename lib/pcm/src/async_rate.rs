@@ -147,6 +147,10 @@ pub struct Servo {
     nominal: u64,
     /// The fill to hold, frames.
     target: i64,
+    /// The fill smoothed over the last few dozen updates, Q8 frames. The two sides move in
+    /// bursts of different sizes, so a single reading swings by hundreds of frames; a loop fed
+    /// those keeps its trim on the slew limit, where the integral cannot learn.
+    smooth: i64,
     /// The learned standing trim, Q8 parts per million.
     integral: i64,
     /// The trim given last, Q8 parts per million.
@@ -163,6 +167,9 @@ const LIMIT_PPM: i64 = 3000;
 /// The most the trim may move per update, Q8 parts per million: the pitch moves in steps no
 /// audible, however far off the fill is.
 const SLEW: i64 = 20 * PPM;
+/// The fill's smoothing: each update takes one part in `1 << SMOOTH_SHIFT` of the new reading.
+/// Far quicker than the loop (a few tenths of a second against its seconds).
+const SMOOTH_SHIFT: u32 = 5;
 /// The loop's natural frequency, in thousandths of a radian per second: a response of about ten
 /// seconds, critically damped. Slow enough that the ratio never wobbles audibly, fast enough to
 /// follow a clock that warms up.
@@ -190,6 +197,9 @@ impl Servo {
         Self {
             nominal: nominal.clamp(RATIO_MIN, RATIO_MAX),
             target: i64::try_from(target).unwrap_or(i64::MAX),
+            smooth: i64::try_from(target)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(PPM),
             integral: 0,
             last: 0,
             kp: i64::try_from(kp).unwrap_or(i64::MAX),
@@ -199,7 +209,9 @@ impl Servo {
 
     /// Takes the ring's fill after a cycle; returns the ratio for the next one.
     pub fn update(&mut self, fill: usize) -> u64 {
-        let err = i64::try_from(fill).unwrap_or(i64::MAX) - self.target;
+        let fill = i64::try_from(fill).unwrap_or(i64::MAX).saturating_mul(PPM);
+        self.smooth += (fill - self.smooth) >> SMOOTH_SHIFT;
+        let err = self.smooth / PPM - self.target;
         let limit = LIMIT_PPM * PPM;
         let want = (self.kp * err + self.integral).clamp(-limit, limit);
         let trim = want.clamp(self.last - SLEW, self.last + SLEW);

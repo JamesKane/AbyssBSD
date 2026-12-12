@@ -516,6 +516,38 @@ mod tests {
         assert!((1800..2100).contains(&agg.fill(0)), "fill {}", agg.fill(0));
     }
 
+    /// The drivers move in bursts of their own sizes (192 frames at a time against 353), and the
+    /// follower's clock is off: the members' offset settles within a few seconds and then stays.
+    #[test]
+    fn bursts_of_different_sizes_settle_quickly_and_stay() {
+        let mut agg = Aggregate::new(Direction::Play, 1, &[1], 480, 48_000, 1920).unwrap();
+        let (mut owed, mut took) = (0.0f64, 0usize);
+        let mut fills = Vec::new();
+        for _ in 0..15_000 {
+            let mut m = vec![0; 192];
+            agg.play(&vec![1 << 20; 384], &mut m);
+            owed += 192.0 * (1.0 + 300e-6);
+            while owed as usize >= took + 353 {
+                agg.take(0, &mut vec![0; 353]);
+                took += 353;
+            }
+            fills.push(agg.fill(0) as f64);
+        }
+        // A minute of 4 ms cycles: compare five-second means after the first ten seconds.
+        let means: Vec<f64> = fills[2500..]
+            .chunks(1250)
+            .map(|s| s.iter().sum::<f64>() / s.len() as f64)
+            .collect();
+        let (lo, hi) = means
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+        assert!(
+            (hi - 1920.0).abs() < 5.0 && (lo - 1920.0).abs() < 5.0,
+            "the offset is not held at the target: {lo}..{hi}: {means:?}"
+        );
+        assert_eq!(agg.losses(0), (0, 0));
+    }
+
     #[test]
     fn capture_brings_a_follower_to_the_masters_clock() {
         let rate = 48_000;
