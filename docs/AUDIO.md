@@ -418,7 +418,7 @@ question 7 arrives at.
 | **A5** | `uaudio`, the asynchronous converter, aggregates | A USB headset works and survives unplugging; an aggregate of two devices holds alignment |
 | **A6** | `sky1-audio`; raw MIDI | Sound from the Orange Pi 6 Plus's jack and over DisplayPort; a USB MIDI keyboard is readable as on FreeBSD |
 
-**A4 status (2026-12-12): the analog and HDMI/DisplayPort devices match FreeBSD on the X870E; what is left is hearing it.**
+**A4 status (2026-12-12): the analog and HDMI/DisplayPort devices match FreeBSD on the X870E; what is left is hearing it.** `sysctl dev.hdaa.0`, `.1` and `.2` (all 1036 lines of node text, pin configurations, quirks, `gpio_*`) are identical to stock apart from `tone` (ours, a diagnostic) and the values being read-only here (FreeBSD lets root write the pin configurations, quirks, `gpio_config` and `reconfig` to reprocess the group; this driver does not reprocess one with sound devices attached). `hdaa`'s `%pnpinfo` and `%location` are FreeBSD's too. The `gpio_state` values are as old as one jack-poll round (250 ms).
 `drivers/sound/hda/hw/src/afg/` is a pure model of FreeBSD's `hdaa_configure()` (widget parse, controls, the
 `disable_*` passes, associations, the traces, channels, names, sound devices, mixer assignment, pin controls, and each
 mixer's levels as attach leaves them), and of what a mixer change or a plugged-in jack does afterwards (`set_level`,
@@ -447,10 +447,8 @@ no interrupt, where FreeBSD takes unsolicited responses and polls only the headp
 box (four on each codec) all read "disconnected": nothing is plugged into the analog jacks or the display outputs.
 
 **Left in A4, honestly.** (1) The analog waveform and a plugged-in jack have not been heard or captured: that needs a
-listener or a line-out to line-in cable (and a plug to move). (2) The Z690-A has not been run. (3) The `dev.hdaa.N`
-trees (`nidN` text, `init_clear`, `reconfig`, `gpio_*`, `config`, `%pnpinfo`/`%location`) and `dev.hdac.N.polling` and
-`pindump` are not there; the model has everything the text needs, and the stock text is in the corpus to test the
-formatter against. (4) Channels are fixed at 48 kHz, 16 bits, stereo (FreeBSD's `hdaa` offers more; the engine's
+listener or a line-out to line-in cable (and a plug to move). (2) The Z690-A has not been run. (3) `dev.hdac.N.polling` and `pindump` are not there: the driver has no interrupt, so it always polls
+(FreeBSD's `polling` would read 1, not its default 0), and `pindump` needs the live pin states. (4) Channels are fixed at 48 kHz, 16 bits, stereo (FreeBSD's `hdaa` offers more; the engine's
 feeders convert), and the channel matrix FreeBSD only reports is not. (5) Idle power waits for runtime power
 management (v1.0 deferred it) and the digital outputs over the RDNA2 driver wait for M-G.6.
 
