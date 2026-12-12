@@ -15,6 +15,75 @@ use crate::graph::WidgetKind;
 /// What FreeBSD's `sysctl dev.hdaa.2`, `dev.pcm.8..10` and `mixer` printed.
 const DUMP: &str = include_str!("../../../../../../tests/corpus/x870e/freebsd/alc1220-full.txt");
 
+/// What FreeBSD printed for the NVIDIA and ATI HDMI codecs of the same machine (`sysctl dev.hdaa.0`,
+/// `dev.hdaa.1`, `dev.pcm.0..7`, `mixer`).
+const HDMI_DUMP: &str = include_str!("../../../../../../tests/corpus/x870e/freebsd/hdmi-full.txt");
+
+/// One codec of a dump: where its widgets are, and which sound devices it made.
+struct Fx {
+    text: &'static str,
+    /// The `### ` section its widgets are in.
+    section: &'static str,
+    /// What a widget line starts with (`dev.hdaa.2.nid`).
+    prefix: &'static str,
+    codec_id: u32,
+    subsystem: u32,
+    name: &'static str,
+    /// The `dev.pcm` units it made.
+    pcms: core::ops::RangeInclusive<u32>,
+    /// How many mixers of the dump belong to codecs before it.
+    mixers_before: usize,
+}
+
+const FIXTURES: [Fx; 3] = [
+    Fx {
+        text: DUMP,
+        section: "hdaa2",
+        prefix: "dev.hdaa.2.nid",
+        codec_id: 0x10ec_1220,
+        subsystem: 0x1458_a0c3,
+        name: "Realtek ALC1220",
+        pcms: 8..=10,
+        mixers_before: 0,
+    },
+    Fx {
+        text: HDMI_DUMP,
+        section: "hdaa0",
+        prefix: "dev.hdaa.0.nid",
+        codec_id: 0x10de_00a5,
+        subsystem: 0x1462_5137,
+        name: "NVIDIA (0x00a5)",
+        pcms: 0..=3,
+        mixers_before: 0,
+    },
+    Fx {
+        text: HDMI_DUMP,
+        section: "hdaa1",
+        prefix: "dev.hdaa.1.nid",
+        codec_id: 0x1002_aa01,
+        subsystem: 0x00aa_0100,
+        name: "ATI R6xx",
+        pcms: 4..=7,
+        mixers_before: 4,
+    },
+];
+
+/// The lines of the `### name` section.
+fn section<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut on = false;
+    for line in text.lines() {
+        if let Some(h) = line.strip_prefix("### ") {
+            on = h.trim() == name;
+            continue;
+        }
+        if on {
+            out.push(line);
+        }
+    }
+    out
+}
+
 /// One widget as the dump shows it after the passes.
 #[derive(Debug, Default)]
 struct Shown {
@@ -39,15 +108,12 @@ fn hex(s: &str) -> u32 {
     u32::from_str_radix(s.trim_start_matches("0x"), 16).unwrap()
 }
 
-/// The `### hdaa2` section's widgets, by node number.
-fn parse_dump() -> BTreeMap<u8, Shown> {
+/// The codec's widgets, by node number.
+fn parse_dump(fx: &Fx) -> BTreeMap<u8, Shown> {
     let mut out: BTreeMap<u8, Shown> = BTreeMap::new();
     let mut cur: Option<u8> = None;
-    for line in DUMP.lines() {
-        if line.starts_with("### hdac2") {
-            break;
-        }
-        if let Some(rest) = line.strip_prefix("dev.hdaa.2.nid") {
+    for line in section(fx.text, fx.section) {
+        if let Some(rest) = line.strip_prefix(fx.prefix) {
             let (num, tail) = rest.split_once(':').unwrap();
             if let Some(n) = num.strip_suffix("_original") {
                 let nid: u8 = n.parse().unwrap();
@@ -130,7 +196,11 @@ fn parse_dump() -> BTreeMap<u8, Shown> {
 /// - the function group's default formats are the converters' (every
 ///   widget here overrides them, so nothing depends on it).
 fn inputs_from_dump() -> Inputs {
-    let shown = parse_dump();
+    inputs_from(&FIXTURES[0])
+}
+
+fn inputs_from(fx: &Fx) -> Inputs {
+    let shown = parse_dump(fx);
     let first = *shown.keys().next().unwrap();
     let last = *shown.keys().last().unwrap();
     let mut widgets = Vec::new();
@@ -155,7 +225,13 @@ fn inputs_from_dump() -> Inputs {
             r.pin = Some(RawPin {
                 config: s.pin_original.unwrap(),
                 cap,
-                ctrl: s.pin_ctrl.unwrap_or(0) & 0x20,
+                // A disabled pin keeps what it was found with; the others were found listening
+                // at most.
+                ctrl: if s.disabled {
+                    s.pin_ctrl.unwrap_or(0)
+                } else {
+                    s.pin_ctrl.unwrap_or(0) & 0x20
+                },
                 eapd: s.eapd.unwrap_or(0),
             });
         }
@@ -163,12 +239,12 @@ fn inputs_from_dump() -> Inputs {
     }
     Inputs {
         afg: 1,
-        codec_id: 0x10ec_1220,
-        subsystem: 0x1458_a0c3,
-        card_id: 0x1458_a0c3,
-        codec_name: "Realtek ALC1220".to_string(),
-        stream_formats: shown[&2].stream_cap.unwrap(),
-        pcm_size_rate: shown[&2].pcm_cap.unwrap(),
+        codec_id: fx.codec_id,
+        subsystem: fx.subsystem,
+        card_id: fx.subsystem,
+        codec_name: fx.name.to_string(),
+        stream_formats: shown.values().find_map(|s| s.stream_cap).unwrap(),
+        pcm_size_rate: shown.values().find_map(|s| s.pcm_cap).unwrap(),
         out_amp_cap: 0,
         in_amp_cap: 0,
         widgets,
@@ -184,9 +260,15 @@ fn oss_names(mask: u32) -> Vec<String> {
 
 #[test]
 fn widgets_match_the_dump() {
-    let inp = inputs_from_dump();
+    for fx in &FIXTURES {
+        widgets_match(fx);
+    }
+}
+
+fn widgets_match(fx: &Fx) {
+    let inp = inputs_from(fx);
     let cfg = Config::build(&inp);
-    let shown = parse_dump();
+    let shown = parse_dump(fx);
     let mut bad: Vec<String> = Vec::new();
     for (nid, s) in &shown {
         let w = cfg.widget(*nid).unwrap();
@@ -244,18 +326,20 @@ fn widgets_match_the_dump() {
     }
     assert!(
         bad.is_empty(),
-        "{} differences:\n{}",
+        "{}: {} differences:\n{}",
+        fx.name,
         bad.len(),
         bad.join("\n")
     );
 }
 
 /// `dev.pcm.N.%desc`, `%location` and whether it records.
-fn pcm_dump() -> Vec<(String, String, bool, bool)> {
+fn pcm_dump(fx: &Fx) -> Vec<(String, String, bool, bool)> {
     let mut out = Vec::new();
-    for n in 8..=10 {
+    for n in fx.pcms.clone() {
         let get = |suffix: &str| {
-            DUMP.lines()
+            fx.text
+                .lines()
                 .find_map(|l| l.strip_prefix(&format!("dev.pcm.{n}.{suffix}: ")))
                 .map(ToString::to_string)
         };
@@ -273,9 +357,20 @@ fn pcm_dump() -> Vec<(String, String, bool, bool)> {
 
 #[test]
 fn sound_devices_match_the_dump() {
-    let cfg = Config::build(&inputs_from_dump());
-    let want = pcm_dump();
-    assert_eq!(cfg.pcms.len(), want.len(), "number of sound devices");
+    for fx in &FIXTURES {
+        sound_devices_match(fx);
+    }
+}
+
+fn sound_devices_match(fx: &Fx) {
+    let cfg = Config::build(&inputs_from(fx));
+    let want = pcm_dump(fx);
+    assert_eq!(
+        cfg.pcms.len(),
+        want.len(),
+        "{}: number of sound devices",
+        fx.name
+    );
     for (p, (name, loc, play, rec)) in cfg.pcms.iter().zip(&want) {
         assert_eq!(&p.name, name);
         assert_eq!(&p.location, loc);
@@ -286,20 +381,15 @@ fn sound_devices_match_the_dump() {
 
 #[test]
 fn mixers_match_the_dump() {
-    let cfg = Config::build(&inputs_from_dump());
+    for fx in &FIXTURES {
+        mixers_match(fx);
+    }
+}
+
+fn mixers_match(fx: &Fx) {
+    let cfg = Config::build(&inputs_from(fx));
     let mut want: Vec<Vec<(String, u8, bool, bool)>> = Vec::new();
-    let mut in_mixers = false;
-    for line in DUMP.lines() {
-        if line.starts_with("### mixers") {
-            in_mixers = true;
-            continue;
-        }
-        if line.starts_with("### sndctl") {
-            break;
-        }
-        if !in_mixers {
-            continue;
-        }
+    for line in section(fx.text, "mixers") {
         if line.contains(":mixer:") {
             want.push(Vec::new());
             continue;
@@ -316,8 +406,9 @@ fn mixers_match_the_dump() {
             rest.contains("rec src"),
         ));
     }
+    let want = &want[fx.mixers_before..fx.mixers_before + cfg.pcms.len()];
     assert_eq!(want.len(), cfg.pcms.len());
-    for (p, want) in cfg.pcms.iter().zip(&want) {
+    for (p, want) in cfg.pcms.iter().zip(want) {
         let m = &p.mixer;
         let mut got: Vec<(String, u8, bool, bool)> = Vec::new();
         for d in 0..oss::COUNT as u8 {
@@ -331,7 +422,7 @@ fn mixers_match_the_dump() {
                 assert_eq!(m.level[usize::from(d)].0, m.level[usize::from(d)].1);
             }
         }
-        assert_eq!(&got, want, "{}", p.name);
+        assert_eq!(&got, want, "{} {}", fx.name, p.name);
     }
 }
 

@@ -1,0 +1,408 @@
+### hdaa0
+dev.hdaa.0.init_clear: 0
+dev.hdaa.0.reconfig: 0
+dev.hdaa.0.gpo_config:
+dev.hdaa.0.gpo_state:
+dev.hdaa.0.gpio_config:
+dev.hdaa.0.gpio_state:
+dev.hdaa.0.gpi_state:
+dev.hdaa.0.config: forcestereo,ivref50,ivref80,ivref100,ivref,vref
+dev.hdaa.0.nid11: audio output
+     Widget cap: 0x000062b1 DIGITAL UNSOL STRIPE(x4) 8CH
+    Association: 3 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000005 AC3 PCM
+        PCM cap: 0x000e07f0 16 20 24 bits, 32 44 48 88 96 176 192 KHz
+
+dev.hdaa.0.nid10: audio output
+     Widget cap: 0x000062b1 DIGITAL UNSOL STRIPE(x4) 8CH
+    Association: 2 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000005 AC3 PCM
+        PCM cap: 0x000e07f0 16 20 24 bits, 32 44 48 88 96 176 192 KHz
+
+dev.hdaa.0.nid9: audio output
+     Widget cap: 0x000062b1 DIGITAL UNSOL STRIPE(x4) 8CH
+    Association: 1 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000005 AC3 PCM
+        PCM cap: 0x000e07f0 16 20 24 bits, 32 44 48 88 96 176 192 KHz
+
+dev.hdaa.0.nid8: audio output
+     Widget cap: 0x000062b1 DIGITAL UNSOL STRIPE(x4) 8CH
+    Association: 0 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000005 AC3 PCM
+        PCM cap: 0x000e07f0 16 20 24 bits, 32 44 48 88 96 176 192 KHz
+
+dev.hdaa.0.nid7_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid7_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid7: pin: Digital-out (Jack)
+     Widget cap: 0x00407381 DIGITAL UNSOL 8CH
+    Association: 3 (0x0001)
+        Pin cap: 0x09000094 PDC OUT HDMI DP HBR
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 4
+          + [DISABLED] <- nid=8 [audio output]
+          + [DISABLED] <- nid=9 [audio output]
+          + [DISABLED] <- nid=10 [audio output]
+          + <- nid=11 [audio output] (selected)
+
+dev.hdaa.0.nid6_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid6_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid6: pin: Digital-out (Jack)
+     Widget cap: 0x00407381 DIGITAL UNSOL 8CH
+    Association: 2 (0x0001)
+        Pin cap: 0x09000094 PDC OUT HDMI DP HBR
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 4
+          + [DISABLED] <- nid=8 [audio output]
+          + [DISABLED] <- nid=9 [audio output]
+          + <- nid=10 [audio output] (selected)
+          + [DISABLED] <- nid=11 [audio output]
+
+dev.hdaa.0.nid5_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid5_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid5: pin: Digital-out (Jack)
+     Widget cap: 0x00407381 DIGITAL UNSOL 8CH
+    Association: 1 (0x0001)
+        Pin cap: 0x09000094 PDC OUT HDMI DP HBR
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 4
+          + [DISABLED] <- nid=8 [audio output]
+          + <- nid=9 [audio output] (selected)
+          + [DISABLED] <- nid=10 [audio output]
+          + [DISABLED] <- nid=11 [audio output]
+
+dev.hdaa.0.nid4_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid4_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.0.nid4: pin: Digital-out (Jack)
+     Widget cap: 0x00407381 DIGITAL UNSOL 8CH
+    Association: 0 (0x0001)
+        Pin cap: 0x09000094 PDC OUT HDMI DP HBR
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 4
+          + <- nid=8 [audio output] (selected)
+          + [DISABLED] <- nid=9 [audio output]
+          + [DISABLED] <- nid=10 [audio output]
+          + [DISABLED] <- nid=11 [audio output]
+
+dev.hdaa.0.%iommu:
+dev.hdaa.0.%parent: hdacc0
+dev.hdaa.0.%pnpinfo: type=0x01 subsystem=0x14625137
+dev.hdaa.0.%location: nid=1
+dev.hdaa.0.%driver: hdaa
+dev.hdaa.0.%desc: NVIDIA (0x00a5) Audio Function Group
+### hdaa1
+dev.hdaa.1.init_clear: 0
+dev.hdaa.1.reconfig: 0
+dev.hdaa.1.gpo_config:
+dev.hdaa.1.gpo_state:
+dev.hdaa.1.gpio_config:
+dev.hdaa.1.gpio_state:
+dev.hdaa.1.gpi_state:
+dev.hdaa.1.config: forcestereo,ivref50,ivref80,ivref100,ivref,vref
+dev.hdaa.1.nid11_original: 0x585600f0 as=15 seq=0 device=Digital-out conn=None ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid11_config: 0x585600f0 as=15 seq=0 device=Digital-out conn=None ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid11: pin: Digital-out (None) [DISABLED]
+     Widget cap: 0x00400381 DIGITAL UNSOL STEREO
+        Pin cap: 0x00000094 PDC OUT HDMI
+     Pin config: 0x585600f0 as=15 seq=0 device=Digital-out conn=None ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=10 [audio output] [DISABLED]
+
+dev.hdaa.1.nid10: audio output [DISABLED]
+     Widget cap: 0x00000221 DIGITAL STRIPE(x2) STEREO
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x00020070 16 bits, 32 44 48 KHz
+
+dev.hdaa.1.nid9_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid9_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid9: pin: Digital-out (Jack)
+     Widget cap: 0x00400381 DIGITAL UNSOL STEREO
+    Association: 3 (0x0001)
+        Pin cap: 0x00000094 PDC OUT HDMI
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=8 [audio output]
+
+dev.hdaa.1.nid8: audio output
+     Widget cap: 0x00000221 DIGITAL STRIPE(x2) STEREO
+    Association: 3 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x00020070 16 bits, 32 44 48 KHz
+
+dev.hdaa.1.nid7_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid7_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid7: pin: Digital-out (Jack)
+     Widget cap: 0x00400381 DIGITAL UNSOL STEREO
+    Association: 2 (0x0001)
+        Pin cap: 0x00000094 PDC OUT HDMI
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=6 [audio output]
+
+dev.hdaa.1.nid6: audio output
+     Widget cap: 0x00000221 DIGITAL STRIPE(x2) STEREO
+    Association: 2 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x00020070 16 bits, 32 44 48 KHz
+
+dev.hdaa.1.nid5_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid5_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid5: pin: Digital-out (Jack)
+     Widget cap: 0x00400381 DIGITAL UNSOL STEREO
+    Association: 1 (0x0001)
+        Pin cap: 0x00000094 PDC OUT HDMI
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=4 [audio output]
+
+dev.hdaa.1.nid4: audio output
+     Widget cap: 0x00000221 DIGITAL STRIPE(x2) STEREO
+    Association: 1 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x00020070 16 bits, 32 44 48 KHz
+
+dev.hdaa.1.nid3_original: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid3_config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+dev.hdaa.1.nid3: pin: Digital-out (Jack)
+     Widget cap: 0x00400381 DIGITAL UNSOL STEREO
+    Association: 0 (0x0001)
+        Pin cap: 0x00000094 PDC OUT HDMI
+     Pin config: 0x185600f0 as=15 seq=0 device=Digital-out conn=Jack ctype=Digital loc=0x18 color=Unknown misc=0
+    Pin control: 0x00000040 OUT
+    Connections: 1
+          + <- nid=2 [audio output]
+
+dev.hdaa.1.nid2: audio output
+     Widget cap: 0x00000221 DIGITAL STRIPE(x2) STEREO
+    Association: 0 (0x0001)
+            OSS: pcm (pcm)
+     Stream cap: 0x00000001 PCM
+        PCM cap: 0x00020070 16 bits, 32 44 48 KHz
+
+dev.hdaa.1.%iommu:
+dev.hdaa.1.%parent: hdacc1
+dev.hdaa.1.%pnpinfo: type=0x01 subsystem=0x00aa0100
+dev.hdaa.1.%location: nid=1
+dev.hdaa.1.%driver: hdaa
+dev.hdaa.1.%desc: ATI R6xx Audio Function Group
+### hdac0-1
+dev.hdac.0.polling: 0
+dev.hdac.0.pindump: 0
+dev.hdac.0.%iommu: rid=0x101
+dev.hdac.0.%parent: pci1
+dev.hdac.0.%pnpinfo: vendor=0x10de device=0x22bc subvendor=0x1462 subdevice=0x5137 class=0x040300
+dev.hdac.0.%location: slot=0 function=1 dbsf=pci0:1:0:1 handle=\_SB_.PCI0.GPP0.HDAU
+dev.hdac.0.%driver: hdac
+dev.hdac.0.%desc: NVIDIA (0x22bc) HDA Controller
+dev.hdac.1.polling: 0
+dev.hdac.1.pindump: 0
+dev.hdac.1.%iommu: rid=0x7a01
+dev.hdac.1.%parent: pci26
+dev.hdac.1.%pnpinfo: vendor=0x1002 device=0x1640 subvendor=0x1002 subdevice=0x1640 class=0x040300
+dev.hdac.1.%location: slot=0 function=1 dbsf=pci0:122:0:1 handle=\_SB_.PCI0.GP17.HDAU
+dev.hdac.1.%driver: hdac
+dev.hdac.1.%desc: ATI (0x1640) HDA Controller
+### pcm0-7
+dev.pcm.0.mode: 3
+dev.pcm.0.bitperfect: 0
+dev.pcm.0.buffersize: 65536
+dev.pcm.0.play.vchanformat: s16le:2.0
+dev.pcm.0.play.vchanrate: 48000
+dev.pcm.0.play.vchanmode: fixed
+dev.pcm.0.play.vchans: 1
+dev.pcm.0.%iommu:
+dev.pcm.0.%parent: hdaa0
+dev.pcm.0.%pnpinfo:
+dev.pcm.0.%location: nid=4
+dev.pcm.0.%driver: pcm
+dev.pcm.0.%desc: NVIDIA (0x00a5) (HDMI/DP 8ch)
+dev.pcm.1.mode: 3
+dev.pcm.1.bitperfect: 0
+dev.pcm.1.buffersize: 65536
+dev.pcm.1.play.vchanformat: s16le:2.0
+dev.pcm.1.play.vchanrate: 48000
+dev.pcm.1.play.vchanmode: fixed
+dev.pcm.1.play.vchans: 1
+dev.pcm.1.%iommu:
+dev.pcm.1.%parent: hdaa0
+dev.pcm.1.%pnpinfo:
+dev.pcm.1.%location: nid=5
+dev.pcm.1.%driver: pcm
+dev.pcm.1.%desc: NVIDIA (0x00a5) (HDMI/DP 8ch)
+dev.pcm.2.mode: 3
+dev.pcm.2.bitperfect: 0
+dev.pcm.2.buffersize: 65536
+dev.pcm.2.play.vchanformat: s16le:2.0
+dev.pcm.2.play.vchanrate: 48000
+dev.pcm.2.play.vchanmode: fixed
+dev.pcm.2.play.vchans: 1
+dev.pcm.2.%iommu:
+dev.pcm.2.%parent: hdaa0
+dev.pcm.2.%pnpinfo:
+dev.pcm.2.%location: nid=6
+dev.pcm.2.%driver: pcm
+dev.pcm.2.%desc: NVIDIA (0x00a5) (HDMI/DP 8ch)
+dev.pcm.3.mode: 3
+dev.pcm.3.bitperfect: 0
+dev.pcm.3.buffersize: 65536
+dev.pcm.3.play.vchanformat: s16le:2.0
+dev.pcm.3.play.vchanrate: 48000
+dev.pcm.3.play.vchanmode: fixed
+dev.pcm.3.play.vchans: 1
+dev.pcm.3.%iommu:
+dev.pcm.3.%parent: hdaa0
+dev.pcm.3.%pnpinfo:
+dev.pcm.3.%location: nid=7
+dev.pcm.3.%driver: pcm
+dev.pcm.3.%desc: NVIDIA (0x00a5) (HDMI/DP 8ch)
+dev.pcm.4.mode: 3
+dev.pcm.4.bitperfect: 0
+dev.pcm.4.buffersize: 65536
+dev.pcm.4.play.vchanformat: s16le:2.0
+dev.pcm.4.play.vchanrate: 48000
+dev.pcm.4.play.vchanmode: fixed
+dev.pcm.4.play.vchans: 1
+dev.pcm.4.%iommu:
+dev.pcm.4.%parent: hdaa1
+dev.pcm.4.%pnpinfo:
+dev.pcm.4.%location: nid=3
+dev.pcm.4.%driver: pcm
+dev.pcm.4.%desc: ATI R6xx (HDMI)
+dev.pcm.5.mode: 3
+dev.pcm.5.bitperfect: 0
+dev.pcm.5.buffersize: 65536
+dev.pcm.5.play.vchanformat: s16le:2.0
+dev.pcm.5.play.vchanrate: 48000
+dev.pcm.5.play.vchanmode: fixed
+dev.pcm.5.play.vchans: 1
+dev.pcm.5.%iommu:
+dev.pcm.5.%parent: hdaa1
+dev.pcm.5.%pnpinfo:
+dev.pcm.5.%location: nid=5
+dev.pcm.5.%driver: pcm
+dev.pcm.5.%desc: ATI R6xx (HDMI)
+dev.pcm.6.mode: 3
+dev.pcm.6.bitperfect: 0
+dev.pcm.6.buffersize: 65536
+dev.pcm.6.play.vchanformat: s16le:2.0
+dev.pcm.6.play.vchanrate: 48000
+dev.pcm.6.play.vchanmode: fixed
+dev.pcm.6.play.vchans: 1
+dev.pcm.6.%iommu:
+dev.pcm.6.%parent: hdaa1
+dev.pcm.6.%pnpinfo:
+dev.pcm.6.%location: nid=7
+dev.pcm.6.%driver: pcm
+dev.pcm.6.%desc: ATI R6xx (HDMI)
+dev.pcm.7.mode: 3
+dev.pcm.7.bitperfect: 0
+dev.pcm.7.buffersize: 65536
+dev.pcm.7.play.vchanformat: s16le:2.0
+dev.pcm.7.play.vchanrate: 48000
+dev.pcm.7.play.vchanmode: fixed
+dev.pcm.7.play.vchans: 1
+dev.pcm.7.%iommu:
+dev.pcm.7.%parent: hdaa1
+dev.pcm.7.%pnpinfo:
+dev.pcm.7.%location: nid=9
+dev.pcm.7.%driver: pcm
+dev.pcm.7.%desc: ATI R6xx (HDMI)
+### mixers
+pcm0:mixer: <NVIDIA (0x00a5) (HDMI/DP 8ch)> on hdaa0 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm1:mixer: <NVIDIA (0x00a5) (HDMI/DP 8ch)> on hdaa0 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm2:mixer: <NVIDIA (0x00a5) (HDMI/DP 8ch)> on hdaa0 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm3:mixer: <NVIDIA (0x00a5) (HDMI/DP 8ch)> on hdaa0 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm4:mixer: <ATI R6xx (HDMI)> on hdaa1 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm5:mixer: <ATI R6xx (HDMI)> on hdaa1 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm6:mixer: <ATI R6xx (HDMI)> on hdaa1 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+pcm7:mixer: <ATI R6xx (HDMI)> on hdaa1 (play)
+    vol       = 1.00:1.00     pbk
+    pcm       = 1.00:1.00     pbk
+### sndstat
+Installed devices:
+pcm0: <NVIDIA (0x00a5) (HDMI/DP 8ch)> (play)
+pcm1: <NVIDIA (0x00a5) (HDMI/DP 8ch)> (play)
+pcm2: <NVIDIA (0x00a5) (HDMI/DP 8ch)> (play)
+pcm3: <NVIDIA (0x00a5) (HDMI/DP 8ch)> (play)
+pcm4: <ATI R6xx (HDMI)> (play)
+pcm5: <ATI R6xx (HDMI)> (play)
+pcm6: <ATI R6xx (HDMI)> (play)
+pcm7: <ATI R6xx (HDMI)> (play)
+pcm8: <Realtek ALC1220 (Analog)> (play/rec) default
+pcm9: <Realtek ALC1220 (Front Analog Headphones)> (play)
+pcm10: <Realtek ALC1220 (Rear Digital)> (play)
+No devices installed from userspace.
+### sndctl
+    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm8: <Realtek ALC1220 (Analog)> on hdaa2 (play/rec)
+pcm8
+Realtek ALC1220 (Analog)
+on hdaa2
+dsp8
+0
+8
+INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
+0
+1
+0
+s16le:2.0
+48000
+1
+1
+2016000
+2
+2
+s16le,s32le
+48000
+s16le:2.0
+1
+1
+2016000
+2
+2
+s16le,s32le
+### hw.snd
+hw.snd.verbose: 0
+hw.snd.vchans_enable: 1
+hw.snd.default_unit: 8
+hw.snd.default_auto: 1
+hw.snd.vpc_mixer_bypass: 1
+hw.snd.basename_clone: 1
+hw.snd.compat_linux_mmap: 0
+hw.snd.syncdelay: -1
+hw.snd.usefrags: 0
+hw.snd.vpc_reset: 0
+hw.snd.vpc_0db: 45
+hw.snd.vpc_autoreset: 1
+hw.snd.timeout: 5
+hw.snd.latency_profile: 1
+hw.snd.latency: 2
+hw.snd.report_soft_matrix: 1
+hw.snd.report_soft_formats: 1
