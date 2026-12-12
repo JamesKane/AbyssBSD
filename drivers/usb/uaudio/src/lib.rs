@@ -92,13 +92,40 @@ struct Shared {
     rec: Option<desc::Stream>,
     /// The control interface's number, and the feature units on the two paths.
     control: u8,
-    play_feature: Option<desc::Feature>,
-    rec_feature: Option<desc::Feature>,
+    play_chain: Vec<desc::Hop>,
+    rec_chain: Vec<desc::Hop>,
     done: SpinLock<Vec<Done>>,
     wake: WaitQueue,
     quit: AtomicBool,
     /// Samples per frame the device consumes, Q16 (the feedback).
     feedback: AtomicU32,
+    /// What went over the wire, for the verbose log when a direction stops.
+    stats: Stats,
+}
+
+/// Counts per direction since the device attached.
+#[derive(Default)]
+struct Stats {
+    play_ok: AtomicU32,
+    play_failed: AtomicU32,
+    play_peak: AtomicU32,
+    play_short: AtomicU32,
+    feedback_seen: AtomicU32,
+    feedback_last: AtomicU32,
+    rec_ok: AtomicU32,
+    rec_failed: AtomicU32,
+    rec_frames: AtomicU32,
+    rec_peak: AtomicU32,
+}
+
+fn peak16(bytes: &[u8]) -> u32 {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u32::from(i16::from_le_bytes(*c).unsigned_abs()))
+        .max()
+        .unwrap_or(0)
 }
 
 impl Shared {
@@ -145,6 +172,9 @@ impl Driver for Uaudio {
             .bus_data_arc::<UsbInterface>()
             .ok_or(AttachError::Decline)?;
         let audio = desc::parse(&iface.device.raw_config);
+        if bus::bootverbose() {
+            bus::manager().log(format_args!("uaudio{}: {audio:?}", cx.unit()));
+        }
         if desc::choose_rate(&audio).is_none() {
             // What the device does offer, for whoever wonders why it was declined.
             bus::manager().log(format_args!("uaudio{}: {audio:?}", cx.unit()));
@@ -207,14 +237,14 @@ impl Driver for UaudioPcm {
         let rate = desc::choose_rate(&seed.audio).ok_or(AttachError::Decline)?;
         let play = desc::pick_play(&seed.audio, rate).cloned();
         let rec = desc::pick_record(&seed.audio, rate).cloned();
-        let play_feature = play
+        let play_chain = play
             .as_ref()
-            .and_then(|s| seed.audio.feature_for(s))
-            .cloned();
-        let rec_feature = rec
+            .map(|s| seed.audio.chain(s))
+            .unwrap_or_default();
+        let rec_chain = rec
             .as_ref()
-            .and_then(|s| seed.audio.feature_for(s))
-            .cloned();
+            .map(|s| seed.audio.chain(s))
+            .unwrap_or_default();
         // Only what the device has: a device that cannot record has no input level or source.
         let (devmask, recmask) = if rec.is_some() {
             (0x811, 0x800)
@@ -264,12 +294,13 @@ impl Driver for UaudioPcm {
                 play,
                 rec,
                 control: seed.audio.control.unwrap_or(0),
-                play_feature,
-                rec_feature,
+                play_chain,
+                rec_chain,
                 done: SpinLock::new(Vec::new()),
                 wake: WaitQueue::new(),
                 quit: AtomicBool::new(false),
                 feedback: AtomicU32::new(nominal_q16(rate)),
+                stats: Stats::default(),
             }),
         })
     }
@@ -337,6 +368,12 @@ fn run(s: &Sleepable, sh: &Arc<Shared>) {
         for e in events {
             match e {
                 Done::Play { generation: g, ok } => {
+                    let c = if ok {
+                        &sh.stats.play_ok
+                    } else {
+                        &sh.stats.play_failed
+                    };
+                    c.fetch_add(1, Ordering::Relaxed);
                     if let Some(p) = play.as_mut().filter(|p| p.generation == g) {
                         p.queued -= 1;
                         if ok {
@@ -356,6 +393,12 @@ fn run(s: &Sleepable, sh: &Arc<Shared>) {
                     buf,
                     ok,
                 } => {
+                    let c = if ok {
+                        &sh.stats.rec_ok
+                    } else {
+                        &sh.stats.rec_failed
+                    };
+                    c.fetch_add(1, Ordering::Relaxed);
                     if let Some(r) = rec.as_mut().filter(|r| r.generation == g) {
                         r.queued -= 1;
                         if ok {
@@ -379,6 +422,24 @@ fn run(s: &Sleepable, sh: &Arc<Shared>) {
 /// cancelled.
 fn stop(s: &Sleepable, sh: &Shared, st: Option<&desc::Stream>, feedback: bool) {
     let Some(st) = st else { return };
+    if bus::bootverbose() {
+        let n = |a: &AtomicU32| a.load(Ordering::Relaxed);
+        let x = &sh.stats;
+        bus::manager().log(format_args!(
+            "uaudio: stopping {}: play {} transfers ok, {} failed, {} short frames, peak {}; feedback {} seen, last {:#x}; record {} ok, {} failed, {} frames, peak {}",
+            if feedback { "playback" } else { "recording" },
+            n(&x.play_ok),
+            n(&x.play_failed),
+            n(&x.play_short),
+            n(&x.play_peak),
+            n(&x.feedback_seen),
+            n(&x.feedback_last),
+            n(&x.rec_ok),
+            n(&x.rec_failed),
+            n(&x.rec_frames),
+            n(&x.rec_peak),
+        ));
+    }
     sh.dev.abort(s, st.endpoint);
     if let (true, Some(f)) = (feedback, st.feedback) {
         sh.dev.abort(s, f);
@@ -436,6 +497,27 @@ fn level_up(s: &Sleepable, sh: &Shared, f: &desc::Feature) {
                 unit_request(s, sh, f.id, SET_CUR, 2, channel, &mut max);
             }
         }
+        if bus::bootverbose() {
+            // What the unit says now (class 1.0 section 5.2.2.4: `GET_CUR`, `GET_MIN`, `GET_MAX`,
+            // `GET_RES`; volumes are signed 8.8 decibels).
+            let mut mute = [0u8; 1];
+            let ok = unit_request(s, sh, f.id, 0x81, 1, channel, &mut mute);
+            let mut v = [[0u8; 2]; 4];
+            for (i, req) in [0x81, 0x82, 0x83, 0x84].into_iter().enumerate() {
+                unit_request(s, sh, f.id, req, 2, channel, &mut v[i]);
+            }
+            let db = |b: [u8; 2]| i16::from_le_bytes(b);
+            bus::manager().log(format_args!(
+                "uaudio: unit {} channel {channel} controls {bits:#x}: mute {}{}, volume cur {} min {} max {} res {} (256ths of a decibel)",
+                f.id,
+                mute[0],
+                if ok { "" } else { "?" },
+                db(v[0]),
+                db(v[1]),
+                db(v[2]),
+                db(v[3]),
+            ));
+        }
     }
 }
 
@@ -458,13 +540,18 @@ fn open(s: &Sleepable, sh: &Shared, st: &desc::Stream) -> bool {
         let r = sh.rate.to_le_bytes();
         let _ = sh.dev.control(s, setup, Some(&r[..3]));
     }
-    let feature = if st.is_out() {
-        &sh.play_feature
+    let chain = if st.is_out() {
+        &sh.play_chain
     } else {
-        &sh.rec_feature
+        &sh.rec_chain
     };
-    if let Some(f) = feature {
-        level_up(s, sh, f);
+    for hop in chain {
+        match hop {
+            desc::Hop::Feature(f) => level_up(s, sh, f),
+            desc::Hop::Selector { id, pin } => {
+                unit_request(s, sh, *id, SET_CUR, 0, 0, &mut [*pin]);
+            }
+        }
     }
     true
 }
@@ -515,6 +602,12 @@ fn refill_play(sh: &Arc<Shared>, r: &mut Running, mixed: &mut [i32], bytes: &mut
     }
     let made = sh.pcm.cycle_play(total, mixed);
     let samples = sh.pcm.encode_mix(&mixed[..made * 2], bytes);
+    sh.stats
+        .play_peak
+        .fetch_max(peak16(&bytes[..samples * 2]), Ordering::Relaxed);
+    if made < total {
+        sh.stats.play_short.fetch_add(1, Ordering::Relaxed);
+    }
     let mut data = bytes[..samples * 2].to_vec();
     data.resize(total * FRAME_BYTES, 0);
     let frames: Vec<u32> = sizes
@@ -564,6 +657,8 @@ fn take_feedback(sh: &Shared, actual: &IsocActual, buf: &[u8]) {
             let b = &buf[i * 3..i * 3 + 3];
             let q14 = u32::from(b[0]) | u32::from(b[1]) << 8 | u32::from(b[2]) << 16;
             let q16 = q14 << 2;
+            sh.stats.feedback_seen.fetch_add(1, Ordering::Relaxed);
+            sh.stats.feedback_last.store(q16, Ordering::Relaxed);
             // Within a few percent of nominal, else the device is not yet settled.
             let nominal = sh.nominal;
             if q16 > nominal - nominal / 20 && q16 < nominal + nominal / 20 {
@@ -639,6 +734,12 @@ fn deliver(sh: &Shared, actual: &IsocActual, buf: &[u8], mixed: &mut [i32], byte
     if frames == 0 {
         return;
     }
+    sh.stats
+        .rec_frames
+        .fetch_add(u32::try_from(frames).unwrap_or(0), Ordering::Relaxed);
+    sh.stats
+        .rec_peak
+        .fetch_max(peak16(&bytes[..n]), Ordering::Relaxed);
     let samples = sh.pcm.decode_mix(&bytes[..n], mixed);
     let _ = samples;
     let mut at = 0;

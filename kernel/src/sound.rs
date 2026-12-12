@@ -806,7 +806,7 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
             let _ = t.add_value(d, Number::Auto, "vchans", "virtual channels enabled", Value::int(1));
             let _ = t.add_value(d, Number::Auto, "vchanmode",
                 "vchan format/rate selection: 0=fixed, 1=passthrough, 2=adaptive", Value::text("fixed"));
-            let _ = t.add_value(d, Number::Auto, "vchanrate", "virtual channel mixing speed/rate", Value::int(48000));
+            let _ = t.add_value(d, Number::Auto, "vchanrate", "virtual channel mixing speed/rate", Value::int(i32::try_from(p.config().mix_rate).unwrap_or(48000)));
             let _ = t.add_value(d, Number::Auto, "vchanformat", "virtual channel mixing format", Value::text("s16le:2.0"));
         }
         let size = i32::try_from(p.config().buffer_size).unwrap_or(i32::MAX);

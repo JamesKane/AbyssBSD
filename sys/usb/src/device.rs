@@ -459,6 +459,13 @@ impl UsbDevice {
             .submit(slot, 0, Some(setup), t)
             .map_err(|r| r.error)?;
         let (buf, r) = w.wait(s);
+        if r == Err(UsbError::Stalled) {
+            // A device answers a request it does not support with a STALL, which halts the
+            // controller's side of the default endpoint until it is reset: the next request
+            // would never run (`xhci_device_generic_done` resets it, as FreeBSD's host
+            // controller drivers do for the control pipe).
+            let _ = self.hc.reset_endpoint(s, slot, 0);
+        }
         let n = r?;
         let IoBuf::Owned(mut v) = buf else {
             return Err(UsbError::Invalid);

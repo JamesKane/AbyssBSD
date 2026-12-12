@@ -83,6 +83,15 @@ pub struct Feature {
     pub controls: Vec<u16>,
 }
 
+/// A selector or mixer unit: which units feed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Junction {
+    pub id: u8,
+    /// A selector (one source chosen at a time, `SET_CUR` of its pin number from 1), else a mixer.
+    pub selector: bool,
+    pub sources: Vec<u8>,
+}
+
 /// A terminal: where sound enters or leaves the device's units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Terminal {
@@ -106,6 +115,7 @@ pub struct Audio {
     pub streams: Vec<Stream>,
     pub features: Vec<Feature>,
     pub terminals: Vec<Terminal>,
+    pub junctions: Vec<Junction>,
 }
 
 fn le16(b: &[u8], at: usize) -> u16 {
@@ -211,6 +221,14 @@ pub fn parse(raw: &[u8]) -> Audio {
                     kind: le16(d, 4),
                     source: d[7],
                 }),
+                (Some((_, _, SUBCLASS_CONTROL)), kind @ (4 | 5)) if len >= 6 => {
+                    let n = usize::from(d[4]);
+                    out.junctions.push(Junction {
+                        id: d[3],
+                        selector: kind == 5,
+                        sources: d[5..].iter().take(n).copied().collect(),
+                    });
+                }
                 (Some((_, _, SUBCLASS_CONTROL)), 6) if len >= 7 => {
                     let size = usize::from(d[5]).max(1);
                     let controls = d[6..len - 1]
@@ -268,20 +286,65 @@ pub fn parse(raw: &[u8]) -> Audio {
     out
 }
 
+/// One unit on a path that has something to set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hop {
+    /// A feature unit: mute and volume.
+    Feature(Feature),
+    /// A selector unit and the pin (counted from 1) that leads to the stream.
+    Selector { id: u8, pin: u8 },
+}
+
 impl Audio {
-    /// The feature unit on `s`'s path: the one fed by the input terminal `s` links to (playing),
-    /// or the one the output terminal `s` links to takes from (recording).
+    /// The units between a streaming setting's terminal and the outside (the jacks), the ones
+    /// with controls to set. Recording walks back from the USB output terminal to an input
+    /// terminal, taking the first source of a mixer and the one a selector leads the stream
+    /// through; playing walks forward from the USB input terminal to an output terminal.
     #[must_use]
-    pub fn feature_for(&self, s: &Stream) -> Option<&Feature> {
-        let t = self
-            .terminals
-            .iter()
-            .find(|t| t.id == s.terminal && t.output != s.is_out())?;
+    pub fn chain(&self, s: &Stream) -> Vec<Hop> {
+        let mut hops = Vec::new();
         if s.is_out() {
-            self.features.iter().find(|f| f.source == t.id)
+            // Forward: whichever unit takes from the one just left.
+            let mut at = s.terminal;
+            for _ in 0..8 {
+                if let Some(f) = self.features.iter().find(|f| f.source == at) {
+                    hops.push(Hop::Feature(f.clone()));
+                    at = f.id;
+                } else if let Some(j) = self.junctions.iter().find(|j| j.sources.contains(&at)) {
+                    if j.selector {
+                        let pin = j.sources.iter().position(|&x| x == at).unwrap_or(0);
+                        hops.push(Hop::Selector {
+                            id: j.id,
+                            pin: u8::try_from(pin + 1).unwrap_or(1),
+                        });
+                    }
+                    at = j.id;
+                } else {
+                    break;
+                }
+            }
         } else {
-            self.features.iter().find(|f| f.id == t.source)
+            // Backward: from the USB output terminal toward the jack.
+            let mut at = self
+                .terminals
+                .iter()
+                .find(|t| t.id == s.terminal && t.output)
+                .map_or(0, |t| t.source);
+            for _ in 0..8 {
+                if let Some(f) = self.features.iter().find(|f| f.id == at) {
+                    hops.push(Hop::Feature(f.clone()));
+                    at = f.source;
+                } else if let Some(j) = self.junctions.iter().find(|j| j.id == at) {
+                    if j.selector {
+                        hops.push(Hop::Selector { id: j.id, pin: 1 });
+                    }
+                    at = j.sources.first().copied().unwrap_or(0);
+                } else {
+                    break;
+                }
+            }
         }
+        hops
     }
 }
 
@@ -444,11 +507,66 @@ mod tests {
             },
         ];
         let play = pick_play(&a, 48_000).unwrap();
-        assert_eq!(a.feature_for(play).map(|f| f.id), Some(5));
+        assert!(matches!(a.chain(play).first(), Some(Hop::Feature(f)) if f.id == 5));
         let rec = pick_record(&a, 48_000).unwrap();
         assert_eq!(rec.terminal, 7);
         // The output terminal takes from unit 5, which is the feature unit.
-        assert_eq!(a.feature_for(rec).map(|f| f.id), Some(5));
+        assert!(matches!(a.chain(rec).first(), Some(Hop::Feature(f)) if f.id == 5));
+    }
+
+    #[test]
+    fn the_capture_path_of_a_stick_goes_through_a_selector_and_a_feature_unit() {
+        // The X-Fi Go! Pro: microphone terminal 1, feature unit 6, selector 10, USB output 3;
+        // playing, USB input 2, feature unit 5, speaker terminal 4.
+        let f = |id, source| Feature {
+            id,
+            source,
+            controls: vec![1, 2, 2],
+        };
+        let t = |id, output, kind, source| Terminal {
+            id,
+            output,
+            kind,
+            source,
+        };
+        let a = Audio {
+            features: vec![f(5, 2), f(6, 1)],
+            terminals: vec![
+                t(2, false, 0x101, 0),
+                t(1, false, 0x201, 0),
+                t(3, true, 0x101, 10),
+                t(4, true, 0x301, 5),
+            ],
+            junctions: vec![Junction {
+                id: 10,
+                selector: true,
+                sources: vec![6],
+            }],
+            ..Audio::default()
+        };
+        let s = |out: bool, terminal| Stream {
+            interface: 1,
+            alternate: 1,
+            terminal,
+            format_tag: 1,
+            channels: 2,
+            subframe: 2,
+            bits: 16,
+            rates: Rates::List(vec![44_100]),
+            endpoint: if out { 1 } else { 0x81 },
+            max_packet: 200,
+            interval: 1,
+            rate_control: false,
+            feedback: None,
+            sync: 1,
+        };
+        let rec = a.chain(&s(false, 3));
+        assert_eq!(rec.len(), 2);
+        assert_eq!(rec[0], Hop::Selector { id: 10, pin: 1 });
+        assert!(matches!(&rec[1], Hop::Feature(f) if f.id == 6));
+        let play = a.chain(&s(true, 2));
+        assert_eq!(play.len(), 1);
+        assert!(matches!(&play[0], Hop::Feature(f) if f.id == 5));
     }
 
     #[test]
