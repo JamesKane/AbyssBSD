@@ -443,8 +443,8 @@ the log. The QEMU cases (`audio`, `audio-file`, `native`, both instruction sets)
 Jack detection polls (a thread per function group, every 250 ms, over the pins that can sense a plug): the driver has
 no interrupt, where FreeBSD takes unsolicited responses and polls only the headphone pin. A change goes through
 `presence`, is written to the codec, moves the recording source in the engine's mixer, is logged when booted verbose
-(`HDA_BOOTVERBOSE`), and queues the `SND CONN` event for `devd` when this codec has the default unit. All twelve pins of
-the ALC1220 read "disconnected" with nothing plugged in.
+(`HDA_BOOTVERBOSE`), and queues the `SND CONN` event for `devd` when this codec has the default unit. The twelve pins it watches on the
+box (four on each codec) all read "disconnected": nothing is plugged into the analog jacks or the display outputs.
 
 **Left in A4, honestly.** (1) The analog waveform and a plugged-in jack have not been heard or captured: that needs a
 listener or a line-out to line-in cable (and a plug to move). (2) The Z690-A has not been run. (3) The `dev.hdaa.N`
