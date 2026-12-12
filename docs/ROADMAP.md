@@ -1143,8 +1143,8 @@ supersedes [ADR-0018](adr/0018-desktop-architecture.md).
   `/dev/zfs` ioctl interface so stock `zpool`/`zfs` binaries work unmodified.
 - Needs its own ADR before work starts: it breaks the no-C rule (ADR-0002/0003 build policy),
   brings CDDL code into a BSD-2-Clause tree (kept in a separate, clearly licensed directory, as
-  FreeBSD does), and must fit the static-kernel model (ADR-0005), so it is linked in at build time
-  rather than loaded as `zfs.ko`.
+  FreeBSD does), and must fit the static-kernel model (ADR-0005), so it is loaded as `zfs.ko`
+  ([ADR-0036](adr/0036-release-2-loadable-modules.md)).
 - Prerequisites: VFS and buffer/page cache maturity (P5), GEOM-equivalent disk providers (P3),
   and SMP-safe sleep locks.
 

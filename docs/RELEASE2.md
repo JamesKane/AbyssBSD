@@ -20,6 +20,7 @@ architecture:
 9. **Three more machines**: the Radxa Dragon Q8B, the Mac Pro (Late 2013), and a Dell OptiPlex 3060
    (§9).
 10. **Firewall, networking, disk encryption and FUSE** features missing today (§10).
+11. **Loadable modules** (§14, [ADR-0036](adr/0036-release-2-loadable-modules.md)).
 
 Scoria, the desktop written in this workspace (M-D, [ADR-0026](adr/0026-desktop-scoria.md)), is a
 separate scope, not part of Release 2. Its design stands.
@@ -47,7 +48,7 @@ a machine.
 As ROADMAP M-Z has it: the upstream OpenZFS code on a porting layer, with stock `zpool` and `zfs`.
 
 - **First, an ADR.** It brings C into the kernel build (against ADR-0002 and ADR-0003) and
-  CDDL-licensed code into the tree, in a directory of its own, linked at build time (ADR-0005).
+  CDDL-licensed code into the tree, in a directory of its own, built as `zfs.ko` (§14).
 - **The loader must read ZFS too**, for a ZFS root: the kernel and its environments are read from
   the pool ([INSTALLER.md](INSTALLER.md) §9 decision 1, step I.2).
 - **Exit (proposed):** the ZFS tests in FreeBSD's kyua suite are triaged as v1.0's were; a pool
@@ -274,15 +275,12 @@ The owner, 2026-12-08.
 7. **The three machines (§9):** best effort on all.
 8. **Missing features:** §10's split.
 
-## 14. Proposed: loadable modules
+## 14. Loadable modules
 
-Not ruled: [ADR-0036](adr/0036-release-2-loadable-modules.md). It would add loadable modules to the
-release ([MODULES.md](MODULES.md) §10), so that the GPU drivers, OpenZFS and `pf` are in memory only
-where they are used.
+Ruled 2026-12-12 ([ADR-0036](adr/0036-release-2-loadable-modules.md)). The GPU drivers, OpenZFS and
+`pf` are in memory only where they are used ([MODULES.md](MODULES.md) §10):
 
-It would change three things above:
-
-- §2: OpenZFS is `zfs.ko`, not linked in, and the loader preloads it for a ZFS root.
+- §2: OpenZFS is `zfs.ko`, and the loader preloads it for a ZFS root.
 - §10: `pf` is written as a module.
 - §11: the boundary spike comes before the OpenZFS ADR.
 

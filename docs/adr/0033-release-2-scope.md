@@ -1,6 +1,7 @@
 # ADR-0033: Release 2's scope
 
-- Status: Accepted (the owner, 2026-12-08)
+- Status: Accepted (the owner, 2026-12-08); amended by [ADR-0036](0036-release-2-loadable-modules.md)
+  (2026-12-12: loadable modules are in the release)
 - Date: 2026-12-08
 
 ## Context

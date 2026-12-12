@@ -1,6 +1,6 @@
 # ADR-0036: Loadable modules in Release 2, for drivers, OpenZFS and pf
 
-- Status: Proposed
+- Status: Accepted (the owner, 2026-12-12)
 - Date: 2026-12-12
 
 ## Context

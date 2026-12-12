@@ -1,7 +1,8 @@
 # ADR-0005: Monolithic, statically linked kernel
 
 - Status: Accepted; amended by [ADR-0021](0021-driver-selection-and-modules.md) (2026-11-10: drivers
-  selected per ISA, and large drivers such as GPUs as loadable modules)
+  selected per ISA, and large drivers such as GPUs as loadable modules) and by
+  [ADR-0036](0036-release-2-loadable-modules.md) (2026-12-12: OpenZFS and `pf` are modules too)
 - Date: 2026-10-17
 
 ## Context

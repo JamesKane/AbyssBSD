@@ -1,7 +1,7 @@
 # Driver Selection and Loadable Modules
 
 Status: **accepted high-level design** (2026-11-10). Part 1 is built; Part 2 is not. A revision of
-2026-12-12 is **proposed** ([ADR-0036](adr/0036-release-2-loadable-modules.md)): modules in Release 2,
+2026-12-12 is accepted ([ADR-0036](adr/0036-release-2-loadable-modules.md)): modules in Release 2,
 for OpenZFS and `pf` as well as drivers (§1.3, §2.1, §5.1, §5.4, §10, §11). Decision record:
 [ADR-0021](adr/0021-driver-selection-and-modules.md) (Accepted). It amends
 [ADR-0005](adr/0005-monolithic-static-kernel.md) and refines
@@ -52,7 +52,7 @@ revised order.
   everything needed to mount a UFS root stay built in. Modules are for code whose size or rarity
   earns the boundary (§5.1).
 
-### 1.3 Proposed: code that is not a driver
+### 1.3 Code that is not a driver
 
 The goal is that a machine does not carry code its user does not need. Two subsystems that FreeBSD
 ships as modules fit it as well as any GPU driver:
@@ -229,7 +229,7 @@ A driver or subsystem is built as a module when all hold:
   base's `zfs.ko` and `pf.ko`).
 
 Initial list: `amdgpu`, `panthor`, the Sky1 display aggregate (`linlondp` and its DP-TX and PHY
-children), proposed also `zfs` and `pf`, and later `msm`, NVIDIA, and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
+children), `zfs` and `pf`, and later `msm`, NVIDIA, and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
 in: they are small, they are the test vehicles, and `gop-kms` is the console's handover target.
 
 `sys/drm` itself (the class: files, GEM, KMS core, fences) is **built in**. FreeBSD splits it
@@ -306,7 +306,7 @@ The `'static` lifetimes here are a lie that the linker makes true: the module's 
 `kldunload` has proved nothing refers to it (§7). Every route by which the kernel can hold a
 module reference is enumerated in §7.1.
 
-### 5.4 Proposed: modules that are not drivers
+### 5.4 Modules that are not drivers
 
 `zfs` and `pf` attach to no device, so they have no binding, and §7 rests on bindings. They need:
 
@@ -520,7 +520,7 @@ needs one.
 
 ## 10. Phasing
 
-S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is proposed as Release 2 work
+S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 work
 ([ADR-0036](adr/0036-release-2-loadable-modules.md)), in this order:
 
 | Step | When | Work | Exit |
@@ -565,7 +565,7 @@ trait in the driver's own crate would do.
    is selected by GPU ID at attach (DRIVER-MODEL.md §8.6).
 7. **Do any non-GPU drivers want to be modules?** Candidates: Wi-Fi (the X870E's WIFI7), Bluetooth,
    the VPU and NPU. Decide per driver against §5.1, not by default.
-8. **C in a module** (proposed, §5.4). Does a static PIE of Rust and C build on both ISAs with
+8. **C in a module** (§5.4). Does a static PIE of Rust and C build on both ISAs with
    only `RELATIVE` relocations, no TLS, and no undefined symbols? RV64 too, once Phase 12 has a
    kernel.
 9. **Is "no kernel symbols" still the right boundary?** The choice was made before the GPU drivers

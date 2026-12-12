@@ -11,7 +11,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0002](0002-dependency-policy.md) | Dependency policy: `core` + `alloc` in kernel, `std` on host, no external crates | Accepted |
 | [0003](0003-stable-rust-builtin-targets.md) | Pinned stable Rust with built-in targets only | Accepted |
 | [0004](0004-abi-target.md) | FreeBSD 15.x native 64-bit userland as the primary ABI target | Accepted |
-| [0005](0005-monolithic-static-kernel.md) | Monolithic, statically linked kernel | Accepted; amended by 0021 |
+| [0005](0005-monolithic-static-kernel.md) | Monolithic, statically linked kernel | Accepted; amended by 0021, 0036 |
 | [0006](0006-uefi-acpi-only-own-loader-and-acpi.md) | UEFI + ACPI only, with our own loader and our own ACPI/AML implementation | Accepted |
 | [0007](0007-license-and-clean-implementation.md) | BSD-2-Clause, with FreeBSD as specification rather than source | Accepted |
 | [0008](0008-arm64-reference-board-orange-pi-6-plus.md) | Orange Pi 6 Plus as the ARM64 physical reference board | Accepted |
@@ -27,7 +27,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0018](0018-desktop-architecture.md) | The desktop is the AbyssBSD desktop (Rust since 2026-10-31), run unmodified as FreeBSD userland; this repository builds the kernel beneath it | Superseded by 0026 |
 | [0019](0019-networking.md) | Networking: the wire as the specification (differential captures), per-VNET state from the start, host-tested packet, TCP, and crypto crates, lock-free lookups in a network epoch, FreeBSD 15.1's default TCP, `vtnet` on the `EtherQueues` class, in-tree kernel TLS | Accepted |
 | [0020](0020-platform-crates.md) | Platform knowledge in per-SoC crates behind one interface; the ACPI bus names no vendor | Accepted; refined by 0021 |
-| [0021](0021-driver-selection-and-modules.md) | Drivers selected per ISA at build time; large drivers as same-build loadable modules that import no kernel symbols | Accepted |
+| [0021](0021-driver-selection-and-modules.md) | Drivers selected per ISA at build time; large drivers as same-build loadable modules that import no kernel symbols | Accepted; widened by 0036 |
 | [0022](0022-smmuv3-in-p9.md) | The SMMUv3 in Phase 9, in FreeBSD's split: `smmu` units under `acpi0`, a framework and a third DMA backend, a domain per requester with strict invalidation, and a settle edge | Accepted |
 | [0023](0023-hardware-scope-consumer-decade.md) | Hardware scope is what consumers could buy in the last decade, where we have a machine; the AMD64 firmware floor is 64-bit EFI 1.10 | Accepted |
 | [0024](0024-zones-as-exact-layout-classes.md) | Zones are exact-layout classes of the one heap, declared at build time; `Zone<T>` and `ZBox<T>` are not built | Accepted |
@@ -39,10 +39,10 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0030](0030-kernel-text-dumps.md) | Panics are kept as FreeBSD text dumps on a disk, written by a polled NVMe queue of their own | Accepted |
 | [0031](0031-self-hosting-toolchain-rustup.md) | AbyssBSD builds itself with the pinned toolchain, installed by FreeBSD's `rustup-init` package | Accepted |
 | [0032](0032-v1-scope-and-performance.md) | v1.0's scope, and full performance compliance at its exit | Accepted |
-| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted |
+| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted; amended by 0036 |
 | [0034](0034-v1-closed.md) | v1.0 is closed on `dc057fd`: no physical ARM64 run, and 3 runs a side on the X870E, accepted | Accepted |
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
-| [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Proposed |
+| [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Accepted |
 
 Template:
 
