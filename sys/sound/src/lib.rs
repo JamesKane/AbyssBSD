@@ -29,6 +29,7 @@ macro_rules! opaque_debug {
 #[cfg(test)]
 extern crate std;
 
+pub mod aggregate;
 pub mod dsp;
 pub mod ioctl;
 pub mod mixer;

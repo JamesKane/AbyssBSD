@@ -15,6 +15,7 @@ use pcm::format::{Format, SampleFormat, decode, encode};
 use pcm::volume::Gain;
 use sync::SpinLock;
 
+use crate::aggregate::Link;
 use crate::dsp::Dsp;
 use crate::mixer::{Mixer, MixerSpec};
 use crate::native::{Kind, Stream};
@@ -98,6 +99,8 @@ pub struct Pcm {
     pub settings: SpinLock<Settings>,
     /// The driver's say in mixer changes.
     hook: SpinLock<Option<Arc<dyn MixerHook>>>,
+    /// The aggregate this device is in, or is.
+    link: SpinLock<Option<Link>>,
 }
 
 /// `dev.pcm.N.*` and the `hw.snd` values the engine uses.
@@ -161,6 +164,7 @@ impl Pcm {
             factory,
             settings: SpinLock::new(Settings::default()),
             hook: SpinLock::new(None),
+            link: SpinLock::new(None),
             cfg,
         })
     }
@@ -211,6 +215,18 @@ impl Pcm {
         alloc::format!("pcm{}", self.cfg.unit)
     }
 
+    pub(crate) fn link(&self) -> Option<Link> {
+        self.link.lock().clone()
+    }
+
+    pub(crate) fn set_link(&self, link: Option<Link>) {
+        *self.link.lock() = link;
+    }
+
+    pub(crate) fn memory_factory(&self) -> Arc<MemoryFactory> {
+        Arc::clone(&self.factory)
+    }
+
     pub(crate) fn alloc_memory(&self, len: usize) -> Arc<dyn Memory> {
         (self.factory)(len)
     }
@@ -226,6 +242,11 @@ impl Pcm {
     /// Opens a channel set for the directions asked.
     #[must_use]
     pub fn open(self: &Arc<Self>, read: bool, write: bool, waker: Arc<dyn Waker>) -> Arc<Dsp> {
+        if let Some(Link::Virtual(g)) = self.link()
+            && !self.busy()
+        {
+            g.reset();
+        }
         let d = Dsp::new(Arc::clone(self), read, write, waker);
         // The cycle copies the list into `active` without allocating: room first.
         let mut sc = self.scratch.lock();
@@ -260,6 +281,12 @@ impl Pcm {
     #[must_use]
     pub fn wants(&self) -> (bool, bool) {
         let (mut rec, mut play) = (false, false);
+        // A member runs whenever its aggregate is in use.
+        if let Some(Link::Member(g, _)) = self.link()
+            && let Some(d) = g.device()
+        {
+            (rec, play) = d.wants();
+        }
         for d in self.dsps.lock().iter() {
             let (r, p) = d.open_for();
             rec |= r;
@@ -393,6 +420,11 @@ impl Pcm {
         }
         active.clear();
         active_native.clear();
+        drop(sc);
+        if let Some(Link::Member(g, i)) = self.link() {
+            let out = &mut out[..if has_out { frames * ch } else { 0 }];
+            g.member_cycle(i, frames, out, input);
+        }
         frames
     }
 

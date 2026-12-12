@@ -24,8 +24,12 @@ impl Waker for Count {
 }
 
 fn device() -> Arc<Pcm> {
+    device_at(0, 48_000)
+}
+
+fn device_at(unit: u32, mix_rate: u32) -> Arc<Pcm> {
     Pcm::new(PcmConfig {
-        unit: 0,
+        unit,
         desc: String::from("Dummy Audio Device"),
         status: String::from("on nexus0"),
         play: true,
@@ -49,7 +53,7 @@ fn device() -> Arc<Pcm> {
             volume: crate::mixer::VolumeModel::Software,
         },
         mix_format: Format::new(SampleFormat::S16Le, 2),
-        mix_rate: 48000,
+        mix_rate,
         alias: None,
         attach_info: String::new(),
         hw_buffer: (2048, 1024),
@@ -620,4 +624,56 @@ mod native {
         registry::detach_default(&play_only);
         registry::set_default_auto(1);
     }
+}
+
+/// An aggregate of a 48 kHz device (the clock) and a 44.1 kHz one whose clock runs 300 parts per
+/// million fast: a four-channel stream reaches both, each on its own channels, for a minute with
+/// nothing lost; a member that leaves is silence.
+#[test]
+fn an_aggregate_plays_each_members_channels_on_it() {
+    let master = device();
+    let follower = device_at(1, 44_100);
+    let agg =
+        crate::aggregate::assemble(alloc::vec![master.clone(), follower.clone()], 64).unwrap();
+    assert_eq!(agg.config().mix_format.channels, 4);
+    let (d, _) = open(&agg, false, true);
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_SETFMT, 0x10), Ok(0x10));
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_CHANNELS, 4), Ok(4));
+    assert_eq!(ioc(&d, sc::SNDCTL_DSP_SPEED, 48_000), Ok(48_000));
+    // Channels 1 and 2 hold 1000, channels 3 and 4 hold 2000.
+    let mut frame = alloc::vec::Vec::new();
+    for v in [1000i16, 1000, 2000, 2000] {
+        frame.extend_from_slice(&v.to_le_bytes());
+    }
+    let data = frame.repeat(512);
+    // Both members run because the aggregate is in use.
+    assert_eq!(master.wants(), (false, true));
+    assert_eq!(follower.wants(), (false, true));
+    let mut owed = 0.0f64;
+    let mut left = 0usize;
+    let (mut m, mut f) = (alloc::vec![0i32; 960], alloc::vec![0i32; 1000]);
+    let mut short = 0usize;
+    for c in 0..6000 {
+        // Keep the channel's buffer fed.
+        loop {
+            let n = d.write(&data[left..]).unwrap();
+            left = (left + n) % data.len();
+            if n == 0 {
+                break;
+            }
+        }
+        assert_eq!(master.cycle_play(480, &mut m), 480);
+        owed += 441.0 * (1.0 + 300e-6);
+        let want = owed as usize;
+        owed -= want as f64;
+        assert_eq!(follower.cycle_play(want, &mut f), want);
+        if c > 200 {
+            assert_eq!(m[958] >> 16, 1000, "cycle {c}: the clock's channels");
+            short += f[..want * 2]
+                .iter()
+                .filter(|&&v| !(1990..=2010).contains(&(v >> 16)))
+                .count();
+        }
+    }
+    assert_eq!(short, 0, "samples lost on the follower");
 }

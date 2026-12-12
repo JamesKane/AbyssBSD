@@ -969,11 +969,74 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         ] {
             int(t, by(n));
         }
+        aggregate_sysctl(t);
     });
     // Devices that attached before the face was there (a codec on the PCI bus) get their nodes now.
     for p in registry::all() {
         registry::Observer::added(&FACES, s, &p);
     }
+}
+
+/// `kern.abyss.snd_aggregate`: aggregate devices (docs/AUDIO.md section 4.5), an AbyssBSD
+/// addition. Reading lists them (`pcm64=pcm8,pcm11`); writing `pcm8,pcm11` makes one whose clock
+/// is the first, and `-pcm64` takes one away. Only root may write it, as `hw.snd.default_unit`.
+fn aggregate_sysctl(t: &mut sysctl::Tree) {
+    use core::fmt::Write as _;
+    let Some(abyss) = t.child(t.root(), "kern").and_then(|k| t.child(k, "abyss")) else {
+        return;
+    };
+    let _ = t.add_writable(
+        abyss,
+        Number::Auto,
+        "snd_aggregate",
+        "aggregate sound devices",
+        0,
+        Value::Str(Box::new(|out| {
+            for (unit, members) in sound::aggregate::all() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                let _ = write!(out, "pcm{unit}=");
+                for (i, m) in members.iter().enumerate() {
+                    let sep = if i == 0 { "" } else { "," };
+                    let _ = write!(out, "{sep}pcm{m}");
+                }
+            }
+        })),
+        Arc::new(|b: &[u8]| {
+            // SAFETY: a sysctl is written from the system call, in a thread holding no lock.
+            let s = unsafe { Sleepable::assume() };
+            aggregate_write(&s, b)
+        }),
+    );
+}
+
+fn aggregate_write(s: &Sleepable, b: &[u8]) -> Result<(), Errno> {
+    let text = core::str::from_utf8(b).map_err(|_| Errno::EINVAL)?;
+    let text = text.trim_end_matches('\0').trim();
+    let unit = |w: &str| {
+        w.strip_prefix("pcm")
+            .unwrap_or(w)
+            .parse::<u32>()
+            .map_err(|_| Errno::EINVAL)
+    };
+    if let Some(gone) = text.strip_prefix('-') {
+        let gone = unit(gone)?;
+        if !sound::aggregate::all().iter().any(|(u, _)| *u == gone) {
+            return Err(Errno::ENXIO);
+        }
+        let p = registry::unit(gone).ok_or(Errno::ENXIO)?;
+        registry::remove(s, &p);
+        return Ok(());
+    }
+    let units = text
+        .split([',', ' '])
+        .filter(|w| !w.is_empty())
+        .map(unit)
+        .collect::<Result<alloc::vec::Vec<_>, _>>()?;
+    let p = sound::aggregate::create(&units)?;
+    registry::add(s, p);
+    Ok(())
 }
 
 /// Makes `/dev/sndstat`, `root:wheel` 0644, and teaches `/dev/dsp` and `/dev/mixer` to be the

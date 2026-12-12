@@ -11,6 +11,7 @@ use sync::SpinLock;
 use sched::Sleepable;
 use sync::Once;
 
+use crate::aggregate::Link;
 use crate::pcm::Pcm;
 
 /// What the kernel does when a device appears or goes: its nodes, sysctls, and events.
@@ -45,7 +46,25 @@ pub fn add(s: &Sleepable, p: Arc<Pcm>) {
 
 /// Takes a device away.
 pub fn remove(s: &Sleepable, p: &Arc<Pcm>) {
+    let link = p.link();
+    p.set_link(None);
     take(p);
+    match link {
+        // The aggregate's own device: its members are free again.
+        Some(Link::Virtual(g)) => {
+            for m in &g.members {
+                m.set_link(None);
+            }
+        }
+        // Without its clock an aggregate cannot go on.
+        Some(Link::Member(g, 0)) => {
+            if let Some(d) = g.device() {
+                remove(s, &d);
+            }
+        }
+        Some(Link::Member(g, i)) => g.drop_follower(i),
+        None => {}
+    }
     // No cycle runs for it again: whoever waits for one must look again.
     p.wake_all_channels();
     detach_default(p);

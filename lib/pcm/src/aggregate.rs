@@ -8,6 +8,9 @@
 //! FIFO near a target fill. The follower's driver drains (playback) or feeds (capture) the FIFO
 //! at its own pace. The stage is pure: the host tests run it with scripted clocks.
 //!
+//! The master's channels are delayed by the followers' target fill, so that a frame written to
+//! all members is played (or was captured) at the same time on each.
+//!
 //! A follower that leaves is replaced by silence (playback) or silence in its channels (capture)
 //! without any change to the master's cycle; one that joins later starts primed with silence at
 //! the target fill.
@@ -26,6 +29,9 @@ pub enum Direction {
     Capture,
 }
 
+/// The FIFOs' room, in targets.
+const RESYNC: usize = 8;
+
 /// One follower: its converter, its servo and its FIFO.
 #[derive(Debug)]
 struct Follower {
@@ -35,6 +41,8 @@ struct Follower {
     /// Interleaved frames between the converter and the device (playback), or between the device
     /// and the converter (capture).
     fifo: VecDeque<i32>,
+    /// Input frames per output frame when the clocks agree (the two rates' ratio).
+    nominal: u64,
     present: bool,
     /// Frames the device wanted (playback) or the engine wanted (capture) that were not there,
     /// and frames thrown away because the FIFO was full.
@@ -55,6 +63,11 @@ pub struct Aggregate {
     master_channels: usize,
     followers: Vec<Follower>,
     target: usize,
+    /// The master's frames per cycle and rate, for the servos.
+    cycle: usize,
+    rate: u32,
+    /// The master's channels on their way through, `target` frames long.
+    delay: VecDeque<i32>,
     scratch_in: Vec<i32>,
     scratch_out: Vec<i32>,
 }
@@ -79,21 +92,31 @@ impl Aggregate {
         }
         let mut list = Vec::new();
         for &c in followers {
+            let ch = usize::from(c);
+            let mut fifo = VecDeque::with_capacity((RESYNC + 1) * target.max(cycle) * ch);
+            fifo.extend(core::iter::repeat_n(0, target * ch));
             list.push(Follower {
-                channels: usize::from(c),
+                channels: ch,
                 conv: AsyncResampler::new(c)?,
                 servo: Servo::new(UNITY, target, cycle, rate),
-                fifo: core::iter::repeat_n(0, target * usize::from(c)).collect(),
+                fifo,
+                nominal: UNITY,
                 present: true,
                 underrun_frames: 0,
                 overrun_frames: 0,
             });
         }
+        let mc = usize::from(master_channels);
+        let mut delay = VecDeque::with_capacity((target + 2 * cycle) * mc);
+        delay.extend(core::iter::repeat_n(0, target * mc));
         Some(Self {
             dir,
-            master_channels: usize::from(master_channels),
+            master_channels: mc,
             followers: list,
             target,
+            cycle,
+            rate,
+            delay,
             scratch_in: Vec::new(),
             scratch_out: Vec::new(),
         })
@@ -103,6 +126,30 @@ impl Aggregate {
     #[must_use]
     pub fn channels(&self) -> usize {
         self.master_channels + self.followers.iter().map(|f| f.channels).sum::<usize>()
+    }
+
+    /// Follower `i` runs at another nominal rate than the master: `nominal` input frames per
+    /// output frame, Q32 (playing, the master's rate over the follower's; capturing, the other
+    /// way round).
+    pub fn set_nominal(&mut self, i: usize, nominal: u64) {
+        let (target, cycle, rate) = (self.target, self.cycle, self.rate);
+        if let Some(f) = self.followers.get_mut(i) {
+            f.nominal = nominal;
+            f.servo = Servo::new(nominal, target, cycle, rate);
+            f.conv.set_ratio(nominal);
+        }
+    }
+
+    /// Empties everything, back to silence at the target fill (the aggregate went idle).
+    pub fn reset(&mut self) {
+        for i in 0..self.followers.len() {
+            if self.followers[i].present {
+                self.restore(i);
+            }
+        }
+        self.delay.clear();
+        self.delay
+            .extend(core::iter::repeat_n(0, self.target * self.master_channels));
     }
 
     /// Takes follower `i` out: its channels become silence at once. (Its slot stays, so the other
@@ -116,14 +163,15 @@ impl Aggregate {
 
     /// Puts follower `i` back, primed with silence at the target fill.
     pub fn restore(&mut self, i: usize) {
-        let target = self.target;
+        let (target, cycle, rate) = (self.target, self.cycle, self.rate);
         if let Some(f) = self.followers.get_mut(i) {
             f.present = true;
             f.fifo.clear();
             f.fifo.extend(core::iter::repeat_n(0, target * f.channels));
             f.conv = AsyncResampler::new(u8::try_from(f.channels).unwrap_or(1))
                 .unwrap_or_else(|| f.conv.clone());
-            f.servo = Servo::new(UNITY, 0, 1, 1);
+            f.conv.set_ratio(f.nominal);
+            f.servo = Servo::new(f.nominal, target, cycle, rate);
         }
     }
 
@@ -154,9 +202,12 @@ impl Aggregate {
         debug_assert_eq!(self.dir, Direction::Play);
         let total = self.channels();
         let frames = (mixed.len() / total).min(master_out.len() / self.master_channels);
+        let mc = self.master_channels;
         for f in 0..frames {
-            master_out[f * self.master_channels..(f + 1) * self.master_channels]
-                .copy_from_slice(&mixed[f * total..f * total + self.master_channels]);
+            self.delay.extend(&mixed[f * total..f * total + mc]);
+        }
+        for slot in master_out.iter_mut().take(frames * mc) {
+            *slot = self.delay.pop_front().unwrap_or(0);
         }
         let mut first = self.master_channels;
         for fol in &mut self.followers {
@@ -177,7 +228,7 @@ impl Aggregate {
             let (_, made) = fol.conv.process(&self.scratch_in, &mut self.scratch_out);
             fol.fifo.extend(&self.scratch_out[..made * fol.channels]);
             // A follower that stopped draining must not grow without bound.
-            let cap = 8 * self.target.max(frames) * fol.channels;
+            let cap = RESYNC * self.target.max(frames) * fol.channels;
             if fol.fifo.len() > cap {
                 let drop = fol.fifo.len() - cap;
                 fol.fifo.drain(..drop);
@@ -194,6 +245,14 @@ impl Aggregate {
             return 0;
         };
         let want = out.len() / f.channels;
+        // A device that started late would play that far behind for a long while: drop to the
+        // target instead.
+        let ahead = f.frames();
+        if ahead > RESYNC / 2 * self.target + want {
+            let extra = ahead - self.target - want;
+            f.fifo.drain(..extra * f.channels);
+            f.overrun_frames += extra as u64;
+        }
         let have = f.frames().min(want);
         for slot in out.iter_mut().take(have * f.channels) {
             *slot = f.fifo.pop_front().unwrap_or(0);
@@ -215,7 +274,7 @@ impl Aggregate {
             return;
         }
         f.fifo.extend(frames);
-        let cap = 8 * target.max(1) * f.channels;
+        let cap = RESYNC * target.max(1) * f.channels;
         if f.fifo.len() > cap {
             let drop = f.fifo.len() - cap;
             f.fifo.drain(..drop);
@@ -229,10 +288,12 @@ impl Aggregate {
         debug_assert_eq!(self.dir, Direction::Capture);
         let total = self.channels();
         let frames = (master_in.len() / self.master_channels).min(out.len() / total);
+        let mc = self.master_channels;
+        self.delay.extend(&master_in[..frames * mc]);
         for f in 0..frames {
-            out[f * total..f * total + self.master_channels].copy_from_slice(
-                &master_in[f * self.master_channels..(f + 1) * self.master_channels],
-            );
+            for c in 0..mc {
+                out[f * total + c] = self.delay.pop_front().unwrap_or(0);
+            }
         }
         let mut first = self.master_channels;
         for fol in &mut self.followers {
@@ -242,7 +303,17 @@ impl Aggregate {
             self.scratch_out.resize(frames * fol.channels, 0);
             let mut made = 0;
             if fol.present {
-                fol.conv.set_ratio(fol.servo.update(fol.frames()));
+                // What stays after this cycle has taken its frames is what is held at the
+                // target, so a follower's frame is as old as the master's delayed one.
+                let fill = fol.frames().saturating_sub(frames);
+                let extra = fill.saturating_sub(RESYNC / 2 * self.target);
+                if extra > 0 {
+                    let extra = fill - self.target;
+                    fol.fifo.drain(..extra * fol.channels);
+                    fol.overrun_frames += extra as u64;
+                }
+                let fill = fol.frames().saturating_sub(frames);
+                fol.conv.set_ratio(fol.servo.update(fill));
                 let (used, n) = {
                     let (a, b) = fol.fifo.as_slices();
                     // Whole frames of the FIFO, contiguous for the converter.
@@ -302,6 +373,7 @@ mod tests {
             }
             let mut master_out = vec![0; cycle];
             agg.play(&mixed, &mut master_out);
+            let heard = f64::from(master_out[cycle - 1]) / f64::from(SLOPE);
             master_at += cycle;
             // The master's device read the last frame of this cycle: its position is
             // `master_at - 1` frames into the ramp. The follower's device reads at its own clock.
@@ -312,9 +384,8 @@ mod tests {
             agg.take(0, &mut out);
             if c > 100 && want > 0 {
                 let seen = f64::from(out[want - 1]) / f64::from(SLOPE);
-                // The follower device has played `want` frames this cycle and read value `seen`;
-                // the master's matching position is its own latest, `master_at - 1`.
-                lag.push((master_at - 1) as f64 - seen);
+                // What the two devices play at the end of the cycle.
+                lag.push(heard - seen);
             }
         }
         (lag, agg.losses(0))
@@ -338,7 +409,12 @@ mod tests {
                 .fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
             // Bounded: within a cycle's frames of the target, the settled band of the servo.
             assert!(hi - lo < 600.0, "{ppm} ppm: lag wanders {lo}..{hi}");
-            // Held: the settled lag is the FIFO's fill (plus the cycle's own offset), not a ramp.
+            // Aligned: the members play the same frame at the same time.
+            assert!(
+                lo.abs() < 100.0 && hi.abs() < 100.0,
+                "{ppm} ppm: the members are {lo}..{hi} frames apart"
+            );
+            // Held: not a ramp.
             let mean = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
             let drift = (mean(&late[late.len() / 2..]) - mean(&late[..late.len() / 2])).abs();
             assert!(drift < 8.0, "{ppm} ppm: the lag drifts by {drift} frames");
@@ -346,10 +422,14 @@ mod tests {
     }
 
     #[test]
-    fn master_channels_pass_straight_through() {
+    fn master_channels_pass_through_delayed_by_the_followers_fill() {
         let mut agg = Aggregate::new(Direction::Play, 2, &[2], 4, 48_000, 8).unwrap();
         let mixed = [1, 2, 10, 20, 3, 4, 30, 40, 5, 6, 50, 60, 7, 8, 70, 80];
-        let mut out = [0; 8];
+        let mut out = [9; 8];
+        agg.play(&mixed, &mut out);
+        assert_eq!(out, [0; 8]);
+        agg.play(&mixed, &mut out);
+        assert_eq!(out, [0; 8]);
         agg.play(&mixed, &mut out);
         assert_eq!(out, [1, 2, 3, 4, 5, 6, 7, 8]);
     }
@@ -358,10 +438,10 @@ mod tests {
     fn a_follower_that_leaves_is_silence_and_does_not_disturb_the_master() {
         let mut agg = Aggregate::new(Direction::Play, 1, &[1], 4, 48_000, 8).unwrap();
         let mixed = [1, 10, 2, 20, 3, 30, 4, 40];
-        let mut out = [0; 4];
-        agg.play(&mixed, &mut out);
-        agg.remove(0);
         let mut m = [0; 4];
+        agg.play(&mixed, &mut m);
+        agg.remove(0);
+        agg.play(&mixed, &mut m);
         agg.play(&mixed, &mut m);
         assert_eq!(m, [1, 2, 3, 4]);
         let mut f = [9; 6];
@@ -370,6 +450,25 @@ mod tests {
         assert_eq!(agg.losses(0).0, 0, "an absent follower is not an underrun");
         agg.restore(0);
         assert_eq!(agg.fill(0), 8);
+    }
+
+    #[test]
+    fn a_follower_at_another_rate_holds_its_fill() {
+        // A 44.1 kHz follower under a 48 kHz master.
+        let mut agg = Aggregate::new(Direction::Play, 1, &[1], 480, 48_000, 1920).unwrap();
+        agg.set_nominal(0, (48_000u64 << 32) / 44_100);
+        let mixed = vec![1 << 20; 960];
+        let mut owed = 0.0f64;
+        for _ in 0..3000 {
+            let mut m = vec![0; 480];
+            agg.play(&mixed, &mut m);
+            owed += 441.0 * (1.0 + 200e-6);
+            let want = owed as usize;
+            owed -= want as f64;
+            agg.take(0, &mut vec![0; want]);
+        }
+        assert_eq!(agg.losses(0), (0, 0));
+        assert!((1800..2100).contains(&agg.fill(0)), "fill {}", agg.fill(0));
     }
 
     #[test]
