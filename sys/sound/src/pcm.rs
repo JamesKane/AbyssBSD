@@ -286,6 +286,7 @@ impl Pcm {
             && let Some(d) = g.device()
         {
             (rec, play) = d.wants();
+            play |= g.draining();
         }
         for d in self.dsps.lock().iter() {
             let (r, p) = d.open_for();

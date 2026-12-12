@@ -49,6 +49,9 @@ pub(crate) struct Group {
 struct Stages {
     play: Option<Aggregate>,
     rec: Option<Aggregate>,
+    /// Frames the members go on playing after the last channel stops: what the delay line and
+    /// the followers' rings still hold.
+    tail: usize,
 }
 
 struct Buffers {
@@ -154,6 +157,7 @@ pub(crate) fn assemble(members: Vec<Arc<Pcm>>, unit: u32) -> Result<Arc<Pcm>, Er
     let stages = Stages {
         play: play.then(|| stage(Direction::Play)).transpose()?,
         rec: rec.then(|| stage(Direction::Capture)).transpose()?,
+        tail: 0,
     };
     let names: Vec<String> = members.iter().map(|m| m.nameunit()).collect();
     let total = u8::try_from(total).unwrap_or(0);
@@ -226,10 +230,16 @@ impl Group {
         self.device.lock().upgrade()
     }
 
+    /// Whether the members are still to play what a stopped stream left on the way.
+    pub(crate) fn draining(&self) -> bool {
+        self.stages.lock().tail > 0
+    }
+
     /// Back to silence at the target fill: the aggregate's device is opened again after it went
     /// idle.
     pub(crate) fn reset(&self) {
         let mut s = self.stages.lock();
+        s.tail = 0;
         if let Some(a) = &mut s.play {
             a.reset();
         }
@@ -281,8 +291,17 @@ impl Group {
                 return;
             };
             let total = usize::from(device.config().mix_format.channels);
+            let playing = device.wants().1;
             let made = device.cycle_play(frames, &mut all[..frames * total]);
-            if let Some(a) = &mut self.stages.lock().play {
+            let mut s = self.stages.lock();
+            // The delay line, and a ring at its target, with as much again for the converter and
+            // the cycles' granularity.
+            s.tail = if playing {
+                2 * TARGET
+            } else {
+                s.tail.saturating_sub(frames)
+            };
+            if let Some(a) = &mut s.play {
                 a.play(&all[..made * total], own);
             }
         } else if let Some(a) = &mut self.stages.lock().play {

@@ -1152,6 +1152,25 @@ const BOOT_CASES: &[BootCase] = &[
         smbios_system: None,
         devices: &[],
     },
+    // A5: two USB audio devices as one aggregate; each writes its own file.
+    BootCase {
+        name: "x86_64-uaudio-aggregate",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "abyss.test.audio=1 abyss.test.uaudio=1 abyss.test.aggregate=1 abyss.test.only=kernel::tests::usb_audio_device_attaches,kernel::tests::user_memory::user_test_programs_pass abyss.test.user=uaudio_aggregate",
+        pass_status: 33,
+        expect: &[],
+        expect_saved: None,
+        lowmem: false,
+        audio: true,
+        audio_file: true,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
     BootCase {
         name: "x86_64-audio-file",
         vmm: Vmm::Qemu,
@@ -1899,6 +1918,18 @@ fn boot(
         // A USB audio device goes on the controller, so it follows the USB set.
         if usb_audio {
             late_devices = a;
+            // The aggregate case's second device, with its own file.
+            if let Some(b) = second_wav(&audio_wav) {
+                late_devices.extend([
+                    "-audiodev".into(),
+                    format!(
+                        "wav,id=snd1,path={},out.frequency=48000,out.channels=2,out.format=s16",
+                        b.display()
+                    ),
+                    "-device".into(),
+                    "usb-audio,id=uaudio1,bus=xhci.0,port=7,audiodev=snd1".into(),
+                ]);
+            }
         } else {
             devices.extend(a);
         }
@@ -2056,10 +2087,28 @@ fn check_savecore(vm: &Vm, case: &BootCase) -> std::result::Result<(), String> {
     result
 }
 
+/// The aggregate case's second file, beside the first.
+fn second_wav(first: &Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
+    let p = first.as_ref()?;
+    let name = p.file_stem()?.to_string_lossy();
+    name.ends_with("-aggregate")
+        .then(|| p.with_file_name(format!("{name}-b.wav")))
+}
+
 /// For a case that has QEMU write what the guest played: the file holds the signal.
 fn check_audio(wav: Option<&std::path::Path>, case: &BootCase) -> std::result::Result<(), String> {
     let Some(wav) = wav else { return Ok(()) };
     let bytes = std::fs::read(wav).map_err(|e| format!("{}: {e}", wav.display()))?;
+    if case.name.ends_with("-aggregate") {
+        let other = second_wav(&Some(wav.to_path_buf())).ok_or("no second file")?;
+        let more = std::fs::read(&other).map_err(|e| format!("{}: {e}", other.display()))?;
+        let first = crate::audiocheck::check_tone(&bytes, 1000.0)
+            .map_err(|e| format!("the first member: {e}"))?;
+        let second = crate::audiocheck::check_tone(&more, 500.0)
+            .map_err(|e| format!("the second member: {e}"))?;
+        println!("{}: audio: {first}; {second}", case.name);
+        return Ok(());
+    }
     let summary = crate::audiocheck::check(&bytes)?;
     println!("{}: audio: {summary}", case.name);
     // The native case also plays a level a second client lowers, and a ramp it moves about.

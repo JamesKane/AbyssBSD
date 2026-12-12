@@ -179,6 +179,82 @@ pub(crate) fn check_native(file: &[u8]) -> Result<String, String> {
     ))
 }
 
+/// Checks `file`, what one member of the aggregate case's aggregate played (`tests/user/
+/// uaudio_aggregate.c`): a sine of `hz` hertz and amplitude 8000 for most of two seconds, in
+/// both channels, without a jump (a lost or repeated frame) in its middle second.
+///
+/// # Errors
+///
+/// What is wrong with the signal.
+pub(crate) fn check_tone(file: &[u8], hz: f64) -> Result<String, String> {
+    if file.len() < 44 || &file[..4] != b"RIFF" || &file[8..12] != b"WAVE" {
+        return Err(format!("not a WAV file ({} bytes)", file.len()));
+    }
+    let samples: Vec<(f64, f64)> = file[44..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|f| {
+            (
+                f64::from(i16::from_le_bytes([f[0], f[1]])),
+                f64::from(i16::from_le_bytes([f[2], f[3]])),
+            )
+        })
+        .collect();
+    let loud: Vec<usize> = (0..samples.len())
+        .filter(|&i| samples[i].0.abs() > 4000.0)
+        .collect();
+    let (Some(&first), Some(&last)) = (loud.first(), loud.last()) else {
+        return Err("the file has no tone".into());
+    };
+    if last - first < 80_000 {
+        return Err(format!("the tone is short: {} frames", last - first));
+    }
+    let middle = &samples[first + (last - first) / 4..][..48_000.min((last - first) / 2)];
+    // The largest step a sine of this size takes between frames, and a little more.
+    let step = 8000.0 * std::f64::consts::TAU * hz / 48_000.0 * 1.15 + 20.0;
+    for channel in [0, 1] {
+        let v: Vec<f64> = middle
+            .iter()
+            .map(|s| if channel == 0 { s.0 } else { s.1 })
+            .collect();
+        if let Some(i) = v.windows(2).position(|w| (w[1] - w[0]).abs() > step) {
+            return Err(format!(
+                "channel {channel}: a jump from {} to {} in the middle of the tone",
+                v[i],
+                v[i + 1]
+            ));
+        }
+        // A follower's converter runs up to 3000 parts per million off the clock while it
+        // settles, and moves: in each tenth of a second take the frequency in that range that
+        // fits.
+        for (n, block) in v.as_chunks::<4800>().0.iter().enumerate() {
+            let at = |f: f64| {
+                let (mut re, mut im) = (0.0, 0.0);
+                for (i, x) in block.iter().enumerate() {
+                    let a = std::f64::consts::TAU * f * i as f64 / 48_000.0;
+                    re += x * a.cos();
+                    im += x * a.sin();
+                }
+                2.0 * f64::hypot(re, im) / block.len() as f64
+            };
+            let (amplitude, found) = (-200..=200)
+                .map(|k| hz * (1.0 + f64::from(k) * 2e-5))
+                .map(|f| (at(f), f))
+                .fold((0.0, hz), |best, x| if x.0 > best.0 { x } else { best });
+            let power = block.iter().map(|x| x * x).sum::<f64>() / block.len() as f64;
+            let tone = amplitude * amplitude / 2.0;
+            if !(7500.0..8500.0).contains(&amplitude) || power - tone > 0.01 * power {
+                return Err(format!(
+                    "channel {channel}, tenth {n}: {found:.2} Hz at {amplitude:.0}, {:.1}% of the power elsewhere",
+                    100.0 * (power - tone) / power.max(1.0)
+                ));
+            }
+        }
+    }
+    Ok(format!("{hz} Hz for {} frames", last - first))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

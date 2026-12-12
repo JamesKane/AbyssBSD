@@ -43,6 +43,11 @@ struct Follower {
     fifo: VecDeque<i32>,
     /// Input frames per output frame when the clocks agree (the two rates' ratio).
     nominal: u64,
+    /// Playback: frames of the priming silence still at the front of the FIFO. While there are
+    /// some, a FIFO above its target sheds them: the drivers start by taking several cycles at
+    /// once, and dropping silence lines the members up at once, where the servo would need
+    /// many seconds.
+    prime: usize,
     present: bool,
     /// Frames the device wanted (playback) or the engine wanted (capture) that were not there,
     /// and frames thrown away because the FIFO was full.
@@ -68,6 +73,9 @@ pub struct Aggregate {
     rate: u32,
     /// The master's channels on their way through, `target` frames long.
     delay: VecDeque<i32>,
+    /// The master has run since the last reset: until then the followers' devices, which may
+    /// start first, get silence and give nothing, so that their rings stay at the target.
+    started: bool,
     scratch_in: Vec<i32>,
     scratch_out: Vec<i32>,
 }
@@ -101,6 +109,7 @@ impl Aggregate {
                 servo: Servo::new(UNITY, target, cycle, rate),
                 fifo,
                 nominal: UNITY,
+                prime: target,
                 present: true,
                 underrun_frames: 0,
                 overrun_frames: 0,
@@ -117,6 +126,7 @@ impl Aggregate {
             cycle,
             rate,
             delay,
+            started: false,
             scratch_in: Vec::new(),
             scratch_out: Vec::new(),
         })
@@ -147,6 +157,7 @@ impl Aggregate {
                 self.restore(i);
             }
         }
+        self.started = false;
         self.delay.clear();
         self.delay
             .extend(core::iter::repeat_n(0, self.target * self.master_channels));
@@ -168,6 +179,7 @@ impl Aggregate {
             f.present = true;
             f.fifo.clear();
             f.fifo.extend(core::iter::repeat_n(0, target * f.channels));
+            f.prime = target;
             f.conv = AsyncResampler::new(u8::try_from(f.channels).unwrap_or(1))
                 .unwrap_or_else(|| f.conv.clone());
             f.conv.set_ratio(f.nominal);
@@ -200,6 +212,7 @@ impl Aggregate {
     /// through its converter into its FIFO. Whole frames only.
     pub fn play(&mut self, mixed: &[i32], master_out: &mut [i32]) {
         debug_assert_eq!(self.dir, Direction::Play);
+        self.started = true;
         let total = self.channels();
         let frames = (mixed.len() / total).min(master_out.len() / self.master_channels);
         let mc = self.master_channels;
@@ -216,6 +229,9 @@ impl Aggregate {
             if !fol.present {
                 continue;
             }
+            let shed = fol.frames().saturating_sub(self.target).min(fol.prime);
+            fol.fifo.drain(..shed * fol.channels);
+            fol.prime -= shed;
             self.scratch_in.clear();
             for f in 0..frames {
                 self.scratch_in
@@ -244,6 +260,10 @@ impl Aggregate {
             out.fill(0);
             return 0;
         };
+        if !self.started {
+            out.fill(0);
+            return 0;
+        }
         let want = out.len() / f.channels;
         // A device that started late would play that far behind for a long while: drop to the
         // target instead.
@@ -258,6 +278,7 @@ impl Aggregate {
             *slot = f.fifo.pop_front().unwrap_or(0);
         }
         out[have * f.channels..].fill(0);
+        f.prime = f.prime.saturating_sub(have);
         if f.present {
             f.underrun_frames += (want - have) as u64;
         }
@@ -270,7 +291,7 @@ impl Aggregate {
         let Some(f) = self.followers.get_mut(i) else {
             return;
         };
-        if !f.present {
+        if !f.present || !self.started {
             return;
         }
         f.fifo.extend(frames);
@@ -286,6 +307,7 @@ impl Aggregate {
     /// channels side by side, the followers' brought to the master's clock. Whole frames only.
     pub fn capture(&mut self, master_in: &[i32], out: &mut [i32]) {
         debug_assert_eq!(self.dir, Direction::Capture);
+        self.started = true;
         let total = self.channels();
         let frames = (master_in.len() / self.master_channels).min(out.len() / total);
         let mc = self.master_channels;
@@ -450,6 +472,29 @@ mod tests {
         assert_eq!(agg.losses(0).0, 0, "an absent follower is not an underrun");
         agg.restore(0);
         assert_eq!(agg.fill(0), 8);
+    }
+
+    #[test]
+    fn a_follower_that_starts_first_takes_nothing_until_the_master_runs() {
+        let mut agg = Aggregate::new(Direction::Play, 1, &[1], 4, 48_000, 8).unwrap();
+        for _ in 0..10 {
+            let mut f = [9; 4];
+            assert_eq!(agg.take(0, &mut f), 0);
+            assert_eq!(f, [0; 4]);
+        }
+        assert_eq!(agg.fill(0), 8);
+        assert_eq!(agg.losses(0), (0, 0));
+    }
+
+    #[test]
+    fn a_master_that_starts_with_a_burst_leaves_the_follower_at_its_target() {
+        let mut agg = Aggregate::new(Direction::Play, 1, &[1], 4, 48_000, 16).unwrap();
+        let mixed = [1, 10, 2, 20, 3, 30, 4, 40];
+        let mut m = [0; 4];
+        for _ in 0..4 {
+            agg.play(&mixed, &mut m);
+        }
+        assert_eq!(agg.fill(0), 16 + 4, "the target and one cycle");
     }
 
     #[test]

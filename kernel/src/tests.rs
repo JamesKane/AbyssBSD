@@ -5878,8 +5878,19 @@ ktest! {
         {
             crate::time::sleep_ns(&s, 50_000_000);
         }
+        // The aggregate case has two devices; the second may still be coming.
+        let devices = if crate::boot::flag("abyss.test.aggregate") {
+            2
+        } else {
+            1
+        };
+        while sound::registry::all().len() < devices
+            && (crate::time::counter() - start) < 20 * crate::time::frequency()
+        {
+            crate::time::sleep_ns(&s, 50_000_000);
+        }
         let pcm = sound::registry::all();
-        assert_eq!(pcm.len(), 1, "one sound device, the USB one");
+        assert_eq!(pcm.len(), devices, "the USB sound devices");
         let c = pcm[0].config();
         kprintln!("uaudio: {}: <{}> {}", pcm[0].nameunit(), c.desc, c.status);
         assert!(c.status.starts_with("on uaudio"), "{}", c.status);
