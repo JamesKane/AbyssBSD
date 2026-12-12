@@ -291,11 +291,11 @@ impl Driver for UaudioPcm {
                 dev: Arc::clone(&seed.dev),
                 pcm: {
                     let pcm = Pcm::new(cfg);
-                    // The transfers kept queued, and a few milliseconds more for where a frame
-                    // sits in its transfer and for the device: 36 ms, measured at the jacks
+                    // Three transfers queued ahead of a new one, half a transfer for where a
+                    // frame sits in it, half for its wait in an aggregate's ring until a
+                    // transfer takes it, and the device: 33.5 ms, as measured at the jacks
                     // against a High Definition Audio codec (docs/AUDIO.md).
-                    let queued = DEPTH * BUS_FRAMES + 4;
-                    pcm.set_output_latency(rate * u32::try_from(queued).unwrap_or(0) / 1000);
+                    pcm.set_output_latency(rate * 67 / 2000);
                     pcm
                 },
                 rate,
