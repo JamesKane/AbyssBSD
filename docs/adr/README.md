@@ -27,7 +27,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0018](0018-desktop-architecture.md) | The desktop is the AbyssBSD desktop (Rust since 2026-10-31), run unmodified as FreeBSD userland; this repository builds the kernel beneath it | Superseded by 0026 |
 | [0019](0019-networking.md) | Networking: the wire as the specification (differential captures), per-VNET state from the start, host-tested packet, TCP, and crypto crates, lock-free lookups in a network epoch, FreeBSD 15.1's default TCP, `vtnet` on the `EtherQueues` class, in-tree kernel TLS | Accepted |
 | [0020](0020-platform-crates.md) | Platform knowledge in per-SoC crates behind one interface; the ACPI bus names no vendor | Accepted; refined by 0021 |
-| [0021](0021-driver-selection-and-modules.md) | Drivers selected per ISA at build time; large drivers as same-build loadable modules that import no kernel symbols | Accepted; widened by 0036 |
+| [0021](0021-driver-selection-and-modules.md) | Drivers selected per ISA at build time; large drivers as same-build loadable modules that import no kernel symbols | Accepted; widened by 0036; amended by 0037 |
 | [0022](0022-smmuv3-in-p9.md) | The SMMUv3 in Phase 9, in FreeBSD's split: `smmu` units under `acpi0`, a framework and a third DMA backend, a domain per requester with strict invalidation, and a settle edge | Accepted |
 | [0023](0023-hardware-scope-consumer-decade.md) | Hardware scope is what consumers could buy in the last decade, where we have a machine; the AMD64 firmware floor is 64-bit EFI 1.10 | Accepted |
 | [0024](0024-zones-as-exact-layout-classes.md) | Zones are exact-layout classes of the one heap, declared at build time; `Zone<T>` and `ZBox<T>` are not built | Accepted |
@@ -43,6 +43,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0034](0034-v1-closed.md) | v1.0 is closed on `dc057fd`: no physical ARM64 run, and 3 runs a side on the X870E, accepted | Accepted |
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
 | [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Accepted |
+| [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
 
 Template:
 

@@ -1,6 +1,7 @@
 # ADR-0021: Drivers selected per ISA at build time; large drivers as same-build loadable modules that import no kernel symbols
 
-- Status: Accepted; decision 2 widened by [ADR-0036](0036-release-2-loadable-modules.md) (2026-12-12)
+- Status: Accepted; decision 2 widened by [ADR-0036](0036-release-2-loadable-modules.md) (2026-12-12);
+  decisions 3 and 5 replaced by [ADR-0037](0037-symbol-linked-modules.md) (2026-12-12)
 - Date: 2026-11-10
 
 ## Context

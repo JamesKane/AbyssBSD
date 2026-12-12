@@ -2,7 +2,9 @@
 
 Status: **accepted high-level design** (2026-11-10). Part 1 is built; Part 2 is not. A revision of
 2026-12-12 is accepted ([ADR-0036](adr/0036-release-2-loadable-modules.md)): modules in Release 2,
-for OpenZFS and `pf` as well as drivers (§1.3, §2.1, §5.1, §5.4, §10, §11). Decision record:
+for OpenZFS and `pf` as well as drivers (§1.3, §2.1, §5.1, §5.4, §10, §11).
+The module boundary was changed the same day ([ADR-0037](adr/0037-symbol-linked-modules.md): modules
+link against the kernel's symbols, §4 to §7). Decision record:
 [ADR-0021](adr/0021-driver-selection-and-modules.md) (Accepted). It amends
 [ADR-0005](adr/0005-monolithic-static-kernel.md) and refines
 [ADR-0020](adr/0020-platform-crates.md) decision 6 and [DRIVER-MODEL.md](DRIVER-MODEL.md) §7.1 and §14.
@@ -35,14 +37,14 @@ revised order.
 | G4 | **FreeBSD's userland view of modules**: `kldload`, `kldunload`, `kldstat`, `kldfind`, `modfind`, `kern.module_path`, `kld_list` in `rc.conf`, `loader.conf` `*_load`, `devmatch(8)` and `linker.hints`, behaving as on FreeBSD 15.1 |
 | G5 | **Unload is safe by construction**: no code or data of an unloaded module is reachable, using the framework-owned detach (DRIVER-MODEL.md §10.2) rather than per-driver discipline |
 | G6 | **A driver crate is the same source built in or as a module.** Which one is a build decision, not a code change |
-| G7 | **No performance cost** on the static kernel's paths, and none on a module's data path beyond one indirect call per kernel service call (ADR-0014) |
+| G7 | **No performance cost** on the static kernel's paths, and none on a module's data path beyond calls through its PLT (ADR-0014) |
 | G8 | Within the hard rules: stable Rust, built-in targets, no external crates, both ISAs |
 
 ### 1.2 Non-goals
 
 - **Loading FreeBSD `.ko` files.** FreeBSD KLDs are C against FreeBSD's kernel internals. Not
   possible and not wanted.
-- **A stable driver ABI.** A module loads only into a kernel from the same build (§6.3). The
+- **A stable driver ABI.** A module loads only into a kernel from the same build (§6.2). The
   internal API stays free to change (DRIVER-MODEL.md §1.2).
 - **Third-party or out-of-tree modules.** Every module is a workspace crate built by
   `cargo xtask`.
@@ -93,13 +95,9 @@ The saving is modest now and grows with the drivers: `amdgpu` has no compute or 
 and the Mac Pro's D700 driver ([GRAPHICS.md](GRAPHICS.md) §18), `msm`, and NVIDIA's engines are to
 come.
 
-The larger cost is that the code does not fit the boundary of §5:
-
-- `drmn`, `panthor`, and `linlondp` use `sync`, `sched`, `vm`, `vfs`, `irq`, and `sysctl`
-  directly. Those crates hold kernel state, so a module cannot carry its own copy (§5.2).
-- `sys/drm` was built without `sys/drm/kapi`.
-- `drmn` is one driver for AMD and NVIDIA. Loading what a machine needs means splitting it, as
-  FreeBSD has `amdgpu.ko` and `nvidia.ko`.
+The drivers use `sync`, `sched`, `vm`, `vfs`, `irq`, and `sysctl` directly, which a module
+linked against the kernel does as they are (ADR-0037). `drmn` is one driver for AMD and NVIDIA:
+loading what a machine needs means splitting it, as FreeBSD has `amdgpu.ko` and `nvidia.ko`.
 
 ## 3. Part 1: build-time selection by architecture
 
@@ -193,26 +191,29 @@ same result for the drivers where it matters, without a second static configurat
  build (xtask)                                 run time
  ─────────────                                 ────────
  drivers/amdgpu  ──┐                           kldload amdgpu   (rc kld_list, devmatch, loader)
- sys/drm/kapi    ──┼─► amdgpu.ko  ─────────►   kern_linker: verify build id, layout table
- lib/kapi        ──┘   (ET_DYN, PIC,              map RX/RW/RO, apply RELATIVE relocs
-                        one entry symbol,         call entry(&KernelServices) -> &ModuleDecl
-                        no undefined symbols)     register DriverDecls; manager reprobes
+ modules/amdgpu  ──┼─► amdgpu.ko  ─────────►   kern_linker: verify build id
+                   │   (ET_DYN, PIC,              map RX/RW/RO, apply relocations, resolving
+                   │    undefined symbols)        imports in the kernel's export table
+ kernel tables  ───┴─► kernel                     call e_entry -> &ModuleDecl
+                                                  register DriverDecls; manager reprobes
                                                kldunload: detach bindings (§10.2), drain,
                                                   wait epoch, unmap
 ```
 
-The central choice: **a module imports no kernel symbols.** It is a self-contained,
-position-independent ELF image (a static PIE, like the kernel) whose entry point is its only
-way in, with no dynamic symbols at all. Everything it needs
-from the kernel arrives at load time as a table of function pointers, and everything the kernel
-needs from it is returned as a `ModuleDecl`. Consequences:
+The central choice (ADR-0037): **a module calls kernel functions by symbol**, as a FreeBSD KLD
+does, within one build. It is a position-independent ELF image; what it does not define, the
+loader finds in a table the kernel carries. Consequences:
 
-- The kernel can keep fat LTO and full internalization. It exports nothing, so no symbol must
-  survive optimization and no kernel symbol table becomes ABI.
-- The in-kernel linker is small: verify, map, apply `R_*_RELATIVE` relocations (which `lib/data/elf`
-  already decodes for the PIE kernel and the vDSO), call `e_entry`. No symbol lookup, no
-  PLT, no aarch64 branch-range veneers, no x86 `-mcmodel=kernel` placement constraint.
-- Rust's unstable ABI is contained to one boundary whose types are checked at load (§6.3).
+- A driver moves into a module without changing its source.
+- The kernel keeps fat LTO. It lists what modules may import in `#[used]` tables (§5.3), and the
+  build fails on an import the kernel lacks.
+- The linker resolves names: `RELATIVE`, `JUMP_SLOT` and `GLOB_DAT`. Calls go through the module's
+  PLT, so there are no branch veneers and no placement constraint.
+- Nothing is a stable ABI. Kernel and modules are one build (§6.2), so both see the same types.
+
+ADR-0021 first chose modules that import nothing and call through `kapi` traits. The GPU drivers
+were written against the kernel crates, and the spike (§11 question 9) showed that they can be
+linked as they are.
 
 ## 5. Module boundary
 
@@ -239,72 +240,51 @@ deep (§8.3).
 ### 5.2 Crate layout
 
 ```
-lib/kapi/           the boundary: KernelServices, ModuleDecl, BuildId, the layout table
-sys/<class>/kapi/   a class's module-facing surface (sys/drm/kapi), types and traits only
-drivers/amdgpu/     the driver, unchanged in shape: forbid(unsafe_code), DriverDecl
-modules/amdgpu/     a generated shim crate: a no_main bin, `kapi::module!(amdgpu::MODULE)`
+drivers/amdgpu/     the driver, unchanged: forbid(unsafe_code), DriverDecl
+modules/amdgpu/     a shim crate: a no_main bin with the entry point, which names its DriverDecls
+lib/module/         ModuleDecl, BuildId, the shim's macro: allocator and panic handler
 ```
 
-- **The `kapi` crates hold types, traits, and inline code only, never `static` items or code that
-  touches kernel state.** A module links its own copy of every crate it uses. A copied pure crate
-  (`lib/base/regs`, `drivers/gpu/common/edid`, `core`, `alloc`) is harmless; a copied `static` would be a second,
-  disconnected instance of kernel state. `cargo xtask check`'s policy check enforces it: the
-  dependency closure of a `modules/*` crate may contain only pure crates without mutable or
-  interior-mutable statics, `kapi` crates, and the driver.
-- A driver that can be a module is written against `kapi` interfaces, never against `sys/bus` or
-  `sys/vm` directly. The built-in kernel implements the same traits, so the same driver crate
-  links into the static kernel unchanged when it is listed in `DRIVERS` (G6), and the built-in
-  path is a static call.
-- This is the expensive part of Part 2: the services a GPU driver uses (`bus` contexts, MMIO,
-  interrupt, and DMA grants, the firmware store, `sys/drm`'s class traits, sysctl nodes, timers,
-  task queues, `sys/vm` buffer objects) must be expressible as traits in `kapi` crates. `sys/drm`
-  does not exist yet, so it is designed with its `kapi` split from the start (GRAPHICS.md M-G.0).
-  The existing `sys/bus` driver-facing API is already traits and handles (DRIVER-MODEL.md §7.3,
-  §8), so its split is mostly moving declarations.
+**A module may not hold a second copy of kernel state.** Its link takes the module's own crates,
+`core`, `alloc`, `compiler_builtins`, and pure crates; every kernel crate's function and static
+that it uses stays undefined and is imported. Generic code instantiated for the module's own
+types is the module's. `cargo xtask` checks that a module defines no symbol of a crate that has
+statics, other than such instantiations.
 
-### 5.3 `KernelServices` and `ModuleDecl`
+The same driver crate links into the static kernel when it is listed in `DRIVERS` (G6).
+
+### 5.3 What the kernel exports, and `ModuleDecl`
+
+Today's LTO deletes or inlines most functions a module needs. Each kernel crate therefore names
+them in a `#[used]` table, which keeps them as functions at their own names:
+
+- A public item is named in the kernel crate's table; a private one in its own crate's.
+- A `Drop` implementation cannot be named, so one that a module calls has `#[inline(never)]` and is
+  kept by the drop glue that calls it.
+- A generic instantiation is named from the crate that instantiates it. Some cannot be kept at all
+  (§11 question 11).
+
+The kernel's export table (name and address) is made from those symbols. xtask links the modules
+first, then checks every import against the kernel.
 
 ```rust
-// lib/kapi: sketch
-#[repr(C)]
-pub struct KernelServices {
-    pub build: BuildId,                   // must equal the module's (§6.3)
-    pub layout: &'static LayoutTable,     // the kernel's view of every boundary type
-    pub alloc: &'static dyn RawAlloc,     // (size, align); the module's #[global_allocator] forwards here
-    pub log: &'static dyn Log,            // takes &str
-    pub abort: fn(&str) -> !,             // the module's panic handler formats, then calls this
-    pub bus: &'static dyn bus_kapi::Services,     // contexts, grants, publications
-    pub drm: &'static dyn drm_kapi::Services,     // present when the class is built in
-    // ... one entry per kapi crate, by name, so adding a class does not move the others
-}
-
-#[repr(C)]
+// lib/module: sketch
 pub struct ModuleDecl {
-    pub build: BuildId,
-    pub layout: &'static LayoutTable,     // the module's view of the same types
+    pub build: BuildId,                   // must equal the kernel's (§6.2)
     pub name: &'static str,               // "amdgpu", FreeBSD's module name
     pub version: i32,                     // MODULE_VERSION
     pub drivers: &'static [DriverDecl],   // offered to the matcher like DRIVERS
     pub depends: &'static [&'static str], // MODULE_DEPEND names; built-in ones are satisfied
     pub pnp: &'static [PnpRecord],        // for linker.hints (§8.2)
 }
-
-// modules/amdgpu/src/main.rs (generated): kapi::module! expands to the forwarding allocator,
-// the panic handler, and the entry point, which is e_entry:
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(k: &'static KernelServices) -> Option<&'static ModuleDecl>;
 ```
 
-No core type with private fields crosses the boundary (`fmt::Arguments`, `PanicInfo`,
-`alloc::Layout`): the layout table (§6.3) cannot name their fields, so a difference would go
-unseen. Hence `&str` for the log, `(size, align)` for allocation, and `abort(&str)` for panics,
-with the module formatting its message into a fixed buffer (a panic may be an allocation
-failure). `KernelServices` is `#[repr(C)]` with `build` first, and `_start` compares it before
-storing the pointer or touching anything else (spike finding 5).
+The module's `#[global_allocator]` and panic handler call kernel functions that are exported for
+them by name.
 
 The `'static` lifetimes here are a lie that the linker makes true: the module's memory lives until
 `kldunload` has proved nothing refers to it (§7). Every route by which the kernel can hold a
-module reference is enumerated in §7.1.
+module reference is enumerated in §7.2.
 
 ### 5.4 Modules that are not drivers
 
@@ -317,72 +297,44 @@ module reference is enumerated in §7.1.
   given the context; there is no hand-written unload handler to get wrong.
 - **A refusal to unload.** `EBUSY` while a pool is imported, as FreeBSD's `zfs.ko` answers. `pf`
   unloads as FreeBSD's does.
-- **More `kapi` surface.** VFS and vnodes, the buffer and page interfaces, GEOM providers for
-  ZFS; mbufs, `ifnet`, and the filter hooks for `pf`. `pf`'s hooks are on the packet path, so its
-  indirect calls count against [ADR-0014](adr/0014-performance-parity-per-component.md).
-- **C code, for ZFS.** The porting layer is Rust inside the module and is what calls
-  `KernelServices`; OpenZFS's C is compiled position-independent and linked into the same image,
-  its calls resolved at link time. The module still imports no kernel symbols. The spike covered
-  Rust only (§11 question 8). `BuildId` must include the C compiler and the C sources.
+- **More exports.** VFS and vnodes, the buffer and page interfaces, GEOM providers for ZFS;
+  mbufs, `ifnet`, and the filter hooks for `pf`. `pf`'s hooks are on the packet path, so their
+  calls count against [ADR-0014](adr/0014-performance-parity-per-component.md).
+- **C code, for ZFS.** The porting layer is Rust inside the module and is what imports kernel
+  symbols; OpenZFS's C is compiled position-independent and linked into the same image, its calls
+  into the layer resolved at link time. `BuildId` must include the C compiler and the C sources.
 
-The rule of §5.2 is about kernel state: a module may have statics of its own (the driver's, or
-OpenZFS's), and may not hold a second copy of the kernel's.
+A module may have statics of its own (the driver's, or OpenZFS's). §5.2 forbids only a second
+copy of the kernel's.
 
 ## 6. Building and verifying a module
 
 ### 6.1 Build
 
 `cargo xtask build` builds the kernel and every module listed in the architecture's module
-table (`kernel/table`'s `MODULES_<ARCH>`, beside `DRIVERS`) in **one Cargo invocation**, same
-profile, same target (`x86_64-unknown-none`, `aarch64-unknown-none-softfloat`), and the same
+table (`kernel/table`'s `MODULES_<ARCH>`, beside `DRIVERS`), with the same profile, target and
 `RUSTFLAGS`, so every shared crate is compiled identically:
 
-- The shim is a `no_main` binary linked as a static PIE, exactly as the kernel is
-  (`-C relocation-model=pie -C link-arg=-pie -C link-arg=-zmax-page-size=4096`), plus
-  `-z separate-loadable-segments` so that `PT_GNU_RELRO`, which holds the vtables in
-  `.data.rel.ro`, starts on a page. Its `_start` is `e_entry`. The built-in `*-unknown-none`
-  targets refuse `cdylib` (no dynamic linking in the target spec); a `staticlib` linked by
-  `rust-lld -shared` also works but adds a step and a symbol table nobody reads
-  (spike (branch `spike/modules`, `spikes/kmod/README.md`), finding 1).
-- xtask checks the result: `ET_DYN`, the dynamic relocations are only `R_X86_64_RELATIVE` /
-  `R_AARCH64_RELATIVE` (and `NONE`), no `DT_NEEDED`, no dynamic symbols, no `PT_INTERP`, no
-  TLS, no writable-and-executable segment, a page-aligned `PT_GNU_RELRO`, and the number of
-  relocations that patch text (allowed, since the image is written before it is executable,
-  but reported; the aarch64 kernel needs `-z notext` for the prebuilt `core`).
+- xtask links each module itself with `rust-lld -shared`, from the shim's object and the
+  libraries of the module's own crates, `core`, `alloc`, `compiler_builtins` and pure crates, with
+  only the entry point exported, `--gc-sections`, and `-z separate-loadable-segments` so that
+  `PT_GNU_RELRO` starts on a page.
+- xtask checks the result: `ET_DYN`; relocations only `RELATIVE`, `JUMP_SLOT` and `GLOB_DAT`; every
+  undefined symbol in the kernel's export table; no `DT_NEEDED`, `PT_INTERP`, TLS, or
+  writable-and-executable segment; a page-aligned `PT_GNU_RELRO`.
 - The file is `<name>.ko` in `/boot/kernel/` beside the kernel, which is where FreeBSD's
   `kern.module_path` looks first. `xtask image` installs it.
 
 ### 6.2 Build identity
 
 `BuildId` is a 32-byte hash, computed by xtask and passed to both the kernel and each module
-through an environment variable read with `env!`:
-
-- the `rustc -vV` output (version, commit hash, LLVM version), the target, the profile and
-  `RUSTFLAGS`;
-- the source hash of every `kapi` crate and every crate in the closure of a boundary type.
+through an environment variable read with `env!`: the `rustc -vV` output, the target, the profile,
+`RUSTFLAGS`, and the sources of the workspace.
 
 The kernel refuses a module whose `BuildId` differs, with `ENOEXEC` and a log line naming both
 hashes. A kernel and its modules are one release unit, as FreeBSD's kernel and `/boot/kernel/*.ko`
-are (`kldload` of a mismatched `.ko` fails there too, by `__FreeBSD_version` and `MODULE_DEPEND`).
-
-### 6.3 Layout check
-
-Identical toolchains and sources give identical layouts in practice, but Rust does not promise it
-for `repr(Rust)` types. So the boundary is checked, not trusted:
-
-- `lib/kapi` declares every type that crosses the boundary in a `boundary_types!` list. For each,
-  both sides emit `(name, size, align, [offset_of!(field) ...])` into a `LayoutTable`, computed at
-  compile time with `core::mem::{size_of, align_of, offset_of}` (all stable).
-- Trait objects cross the boundary as `&'static dyn Trait`. Their vtables are emitted by whichever
-  side creates the object, so caller and vtable always agree; what must agree across sides is the
-  method signature's argument types, which are in the table.
-- At load the kernel compares the two tables entry by entry before calling anything but the entry
-  function. A mismatch is `ENOEXEC`, logged with the first differing type and field.
-- Host tests build a test module and run the comparison, and include a deliberately mismatched
-  table to prove the check fires.
-
-`BuildId` makes mismatches nearly impossible; the layout table makes the remaining case a clean
-refusal instead of memory corruption.
+are. Imported names also carry the hashes of the crates they come from, so a mismatched module
+would fail to resolve as well; no layout table is needed.
 
 ## 7. Loading and unloading (`sys/kld`)
 
@@ -399,11 +351,12 @@ and modules. The syscalls in `kernel/src/syscall/misc.rs` move onto it.
 3. **Map** into a kernel VA region reserved for modules: text `RX`, read-only and RELRO data `R`,
    data and BSS `RW`, guard pages between modules. W^X holds at every instant: segments are
    written while mapped `RW`, then remapped.
-4. **Relocate**: `base + addend` for each `RELATIVE` entry (decoded by `lib/data/elf`'s `Relocation`), then
-   RELRO goes read-only.
-5. **Enter**: call `e_entry(&KERNEL_SERVICES)`. Compare `BuildId` and the layout table.
-   Then check `depends`. Any failure unmaps and returns `ENOEXEC` or `ENOENT` (missing
-   dependency, as FreeBSD).
+4. **Relocate**: `base + addend` for each `RELATIVE` entry, and for each `JUMP_SLOT` and `GLOB_DAT`
+   the address of its name in the kernel's export table; a name that is not there is `ENOEXEC`,
+   logged. Then RELRO goes read-only.
+5. **Enter**: call `e_entry`, which returns the `ModuleDecl`. Compare `BuildId` before reading
+   anything else of it, then check `depends`. Any failure unmaps and returns `ENOEXEC` or `ENOENT`
+   (missing dependency, as FreeBSD).
 6. **Register**: the `DriverDecl`s join the matcher as a new source (DRIVER-MODEL.md §14). The
    host tie check already covers them (§9). The device manager offers every unbound node to the
    new drivers, FreeBSD's `devclass_driver_added`, and attaches through the normal graph order.
@@ -431,13 +384,14 @@ module record:
 | `&'static str` and other borrowed module data | registration | must be copied into kernel memory at registration if it can outlive the module (driver names, sysctl descriptions) |
 | Fences and dma-bufs exported to other devices | the binding | GRAPHICS.md §5: a fence's ops vtable lives in the class, not the driver; the driver's state is reached through the binding (§11 question 3) |
 
-Rules enforced by types:
+Rules:
 
-- `kapi` APIs that would retain a module pointer beyond a binding take a `Binding`-scoped token,
-  so no other API can capture one. In particular there is no `kapi` function that stores an
-  arbitrary `&'static dyn` in a kernel-global structure.
+- A module registers only through a binding or its module context, which release what they took.
+  A module calls the kernel directly, so the types no longer prevent a kernel function from
+  keeping a pointer some other way: each exported function that takes a `'static` reference is
+  reviewed for it when it is added to a table.
 - Module data that a kernel structure must keep past detach (a driver's name in a devclass that
-  outlives it, as FreeBSD keeps devclasses) is copied on registration.
+  outlives it, a lock class's name) is copied on registration.
 
 ### 7.3 Unload
 
@@ -451,8 +405,8 @@ Rules enforced by types:
    `drm-kmod` does, unless `kldunload -f`, which revokes them (users see `ENODEV`/`SIGBUS`,
    GRAPHICS.md §11).
 3. Wait one grace period of every epoch and for the module's **code reference count** to reach
-   zero. Each entry from the kernel into module code through a `kapi` vtable (in practice the
-   per-binding gate already counts these) holds it; a thread blocked inside the module (a
+   zero. Each entry from the kernel into module code through one of its trait objects or function
+   pointers (in practice the per-binding gate already counts these) holds it; a thread blocked inside the module (a
    sleeping driver call) holds it, and detach's stop step is what returns it.
 4. Unmap. Leftover counts after a bounded wait are a framework bug, reported by verifier mode
    (DRIVER-MODEL.md §13.1) with the holder named; the module stays mapped and `kldunload` returns
@@ -500,21 +454,21 @@ events and at boot (`rc.d/devmatch`), reading the PNP tables that `kldxref` writ
 `MODULE_DEPEND` names resolve against built-in modules first (always satisfied, as today) and
 then loaded ones. Since classes are built in (§5.1), driver modules depend only on the kernel.
 Module-to-module dependencies (a module exporting services to another) are not in this design;
-they would need a second `kapi` surface published by a module and are deferred until a driver
+they would need a module to export symbols as the kernel does, and are deferred until a driver
 needs one.
 
 ## 9. Testing
 
 - **Host**: the per-architecture tie checks and corpus checks of §3.2; the tie check over each
   table plus every module of that architecture; `lib/data/elf` relocation and verification against
-  generated and hostile objects (fuzzed); the layout comparison including a mismatch; the
+  generated and hostile objects (fuzzed); xtask's import check; the
   `linker.hints` encoder against files `kldxref` produced on the build server.
 - **Boot tier (QEMU)**: a test module (`modules/ktest-dummy`, a driver for a QEMU `pci-testdev` or
   `edu` device) is loaded, attaches, serves I/O, and is unloaded, both ISAs. A load–unload stress
   loop under I/O and with an open device node, with verifier mode on, before any GPU module
   exists.
 - **Negative**: a module from another build (`ENOEXEC`), a tampered relocation (`ENOEXEC`), an
-  dynamic symbol, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
+  unknown import, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
 - **Differential**: `kldload`/`kldstat`/`kldunload`/`devmatch -p` transcripts against FreeBSD
   15.1 in bhyve, with a FreeBSD module of the same name where one exists.
 
@@ -525,16 +479,14 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 
 | Step | When | Work | Exit |
 |---|---|---|---|
-| **S2** Boundary spike | First, before the OpenZFS ADR | §11 question 9 on `panthor`: `kapi` traits against symbol linking. §11 question 8: C in a module | The boundary is chosen, with what it costs in changed code and in performance |
-| **S3** Boundary | After S2 | `lib/kapi`, the layout table, `BuildId`, and the surfaces the GPU drivers use. `drmn` split by vendor | `panthor` is written against the boundary and still linked in; its tests and the graphics captures are unchanged |
+| **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
+| **S3** Exports | First | The four instantiations of §11 question 11; the `#[used]` tables; the kernel's export table; `lib/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | After S3 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
-| **S5** GPU modules | After S4 | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
+| **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
 
-Until S3 lands, a change to a GPU driver should not add new direct uses of kernel state where a
-trait in the driver's own crate would do.
 
 ## 11. Open questions
 
@@ -565,7 +517,8 @@ trait in the driver's own crate would do.
    is selected by GPU ID at attach (DRIVER-MODEL.md §8.6).
 7. **Do any non-GPU drivers want to be modules?** Candidates: Wi-Fi (the X870E's WIFI7), Bluetooth,
    the VPU and NPU. Decide per driver against §5.1, not by default.
-8. **C in a module** (§5.4). Does a static PIE of Rust and C build on both ISAs with
+8. **C in a module** (§5.4). Answered for both ISAs by the second spike (branch `spike/boundary`,
+   `spikes/boundary/README.md`): it works, with C standing in for OpenZFS. The question was: does a static PIE of Rust and C build on both ISAs with
    only `RELATIVE` relocations, no TLS, and no undefined symbols? RV64 too, once Phase 12 has a
    kernel.
 9. **Is "no kernel symbols" still the right boundary?** The choice was made before the GPU drivers
@@ -574,6 +527,12 @@ trait in the driver's own crate would do.
    symbols (limiting LTO), the linker needs symbol relocations and branch veneers, and it is not
    known that Cargo on stable can build a module that leaves a dependency's code to the kernel.
    Spike both on `panthor` (S2). ADR-0021 decision 3 stands unless the spike says otherwise.
+   **Decided** 2026-12-12 by [ADR-0037](adr/0037-symbol-linked-modules.md): symbol linking, with
+   `#[used]` tables. It needs no driver source change; the other way of keeping the symbols, LTO in
+   the linker, fails the performance gate.
 10. **References into a module from kernel registries.** A `static LockClass` in a driver is
     module memory. If witness or any other registry keeps a reference to it, it must copy instead
     (§7.2).
+11. **Generic instantiations that cannot be kept.** `Arc<dyn Fence>`, `Arc<dyn IoDomain>` and
+    `Arc<Ledger>`'s `drop_slow`, and `RawVec<u64>::grow_one`: the module expects the copy the
+    kernel's crate made, and the optimizer merges or inlines it away. S3's first task.
