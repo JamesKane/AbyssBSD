@@ -273,3 +273,18 @@ The owner, 2026-12-08.
    §5 starts. ([ADR-0004](adr/0004-abi-target.md) holds the ABI at 15.x until 16.0-RELEASE.)
 7. **The three machines (§9):** best effort on all.
 8. **Missing features:** §10's split.
+
+## 14. Proposed: loadable modules
+
+Not ruled: [ADR-0036](adr/0036-release-2-loadable-modules.md). It would add loadable modules to the
+release ([MODULES.md](MODULES.md) §10), so that the GPU drivers, OpenZFS and `pf` are in memory only
+where they are used.
+
+It would change three things above:
+
+- §2: OpenZFS is `zfs.ko`, not linked in, and the loader preloads it for a ZFS root.
+- §10: `pf` is written as a module.
+- §11: the boundary spike comes before the OpenZFS ADR.
+
+**Exit (proposed):** neither kernel carries the GPU drivers, ZFS or `pf`; each loads as on FreeBSD;
+and the performance components they touch still pass.

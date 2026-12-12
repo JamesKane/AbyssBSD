@@ -42,6 +42,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted |
 | [0034](0034-v1-closed.md) | v1.0 is closed on `dc057fd`: no physical ARM64 run, and 3 runs a side on the X870E, accepted | Accepted |
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
+| [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Proposed |
 
 Template:
 

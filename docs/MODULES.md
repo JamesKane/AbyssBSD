@@ -1,6 +1,8 @@
 # Driver Selection and Loadable Modules
 
-Status: **accepted high-level design** (2026-11-10). Decision record:
+Status: **accepted high-level design** (2026-11-10). Part 1 is built; Part 2 is not. A revision of
+2026-12-12 is **proposed** ([ADR-0036](adr/0036-release-2-loadable-modules.md)): modules in Release 2,
+for OpenZFS and `pf` as well as drivers (§1.3, §2.1, §5.1, §5.4, §10, §11). Decision record:
 [ADR-0021](adr/0021-driver-selection-and-modules.md) (Accepted). It amends
 [ADR-0005](adr/0005-monolithic-static-kernel.md) and refines
 [ADR-0020](adr/0020-platform-crates.md) decision 6 and [DRIVER-MODEL.md](DRIVER-MODEL.md) §7.1 and §14.
@@ -17,8 +19,9 @@ This document covers two related problems:
    every kernel. They are loaded at run time with `kldload`, as FreeBSD's `drm-kmod` is, and can be
    unloaded.
 
-Part 1 is small and can land in P9 or P10. Part 2 is a new kernel subsystem and is scheduled
-before the first native GPU driver (§10).
+Part 1 is small and landed in P9. Part 2 is a new kernel subsystem. It was scheduled before the
+first native GPU driver, which did not happen: the GPU drivers are built in (§2.1). §10 has the
+revised order.
 
 ## 1. Goals and non-goals
 
@@ -46,8 +49,20 @@ before the first native GPU driver (§10).
 - **Per-board kernels.** No `GENERIC-SKY1`. A machine that needs a driver removed to boot has a
   driver bug.
 - **Modules for small drivers.** Storage, network, input, USB, buses, timers, consoles, and
-  everything needed to mount root stay built in. Modules are for drivers whose size or rarity
+  everything needed to mount a UFS root stay built in. Modules are for code whose size or rarity
   earns the boundary (§5.1).
+
+### 1.3 Proposed: code that is not a driver
+
+The goal is that a machine does not carry code its user does not need. Two subsystems that FreeBSD
+ships as modules fit it as well as any GPU driver:
+
+- **OpenZFS** (`zfs.ko`). A UFS system never uses it. Its size here has not been measured, but it
+  is expected to be larger than all the GPU code together.
+- **`pf`** (`pf.ko`, with `pflog` and `pfsync`). A machine without `pf_enable` never uses it, and
+  FreeBSD's `GENERIC` leaves it out.
+
+Neither is written yet, so both can be written against the boundary from the start.
 
 ## 2. Where the bytes are
 
@@ -61,6 +76,30 @@ mis-placed today are small. The real pressure is ahead:
   the image, DRIVER-MODEL.md §8.6).
 - `panthor`, the Linlon display aggregate, the VPU and NPU drivers are Sky1-only and useless on
   every QEMU, bhyve, and x86 machine.
+
+### 2.1 Measured, 2026-12-12
+
+The GPU drivers were written after this design and are built in. Their text in the release kernels
+(built 2026-12-10), attributed by the crate that leads each symbol's name, so approximate:
+
+| Crates | x86_64 | aarch64 |
+|---|---|---|
+| `drmn`, `amdgpu`, `amd-kms`, `nvgpu` (plug-in cards: both ISAs) | 473 KB | 406 KB |
+| `panthor`, `linlondp`, `sky1-dp`, `sky1-dp-tx`, `sky1-usbdp-phy` | none | 182 KB |
+| **All that could be modules** | **473 KB of 8.1 MB (6%)** | **588 KB of 7.2 MB (8%)** |
+| `sys/drm` (a class, stays built in) | 164 KB | 146 KB |
+
+The saving is modest now and grows with the drivers: `amdgpu` has no compute or video engines yet,
+and the Mac Pro's D700 driver ([GRAPHICS.md](GRAPHICS.md) §18), `msm`, and NVIDIA's engines are to
+come.
+
+The larger cost is that the code does not fit the boundary of §5:
+
+- `drmn`, `panthor`, and `linlondp` use `sync`, `sched`, `vm`, `vfs`, `irq`, and `sysctl`
+  directly. Those crates hold kernel state, so a module cannot carry its own copy (§5.2).
+- `sys/drm` was built without `sys/drm/kapi`.
+- `drmn` is one driver for AMD and NVIDIA. Loading what a machine needs means splitting it, as
+  FreeBSD has `amdgpu.ko` and `nvidia.ko`.
 
 ## 3. Part 1: build-time selection by architecture
 
@@ -179,16 +218,18 @@ needs from it is returned as a `ModuleDecl`. Consequences:
 
 ### 5.1 Which drivers are modules
 
-A driver is built as a module when all hold:
+A driver or subsystem is built as a module when all hold:
 
 - it is large (its text would be a significant fraction of the kernel), or most machines of its
-  ISA lack its hardware;
+  ISA never use it;
 - nothing needed to reach mountroot depends on it (the console falls back to the EFI framebuffer
-  through `fb-console`, and later `gop-kms`);
-- FreeBSD ships it as a module (`drm-kmod`'s `amdgpu.ko`, `i915kms.ko`, NVIDIA's `nvidia.ko`).
+  through `fb-console`, and later `gop-kms`), **or the loader preloads it** (§7.1), as for `zfs`
+  on a ZFS root;
+- FreeBSD ships it as a module (`drm-kmod`'s `amdgpu.ko`, `i915kms.ko`, NVIDIA's `nvidia.ko`,
+  base's `zfs.ko` and `pf.ko`).
 
 Initial list: `amdgpu`, `panthor`, the Sky1 display aggregate (`linlondp` and its DP-TX and PHY
-children), later `msm`, NVIDIA, and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
+children), proposed also `zfs` and `pf`, and later `msm`, NVIDIA, and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
 in: they are small, they are the test vehicles, and `gop-kms` is the console's handover target.
 
 `sys/drm` itself (the class: files, GEM, KMS core, fences) is **built in**. FreeBSD splits it
@@ -264,6 +305,28 @@ storing the pointer or touching anything else (spike finding 5).
 The `'static` lifetimes here are a lie that the linker makes true: the module's memory lives until
 `kldunload` has proved nothing refers to it (§7). Every route by which the kernel can hold a
 module reference is enumerated in §7.1.
+
+### 5.4 Proposed: modules that are not drivers
+
+`zfs` and `pf` attach to no device, so they have no binding, and §7 rests on bindings. They need:
+
+- **A module context.** It owns what a subsystem registers, as a binding owns what a driver does: a
+  file system type (`zfs`), a control device (`/dev/zfs`, `/dev/pf`), packet filter hooks, cloned
+  interfaces (`pflog`, `pfsync`), sysctls, threads, callouts, and task queues. Unload revokes and
+  drains them in a fixed order, through the same ledger. `ModuleDecl` gains a load handler that is
+  given the context; there is no hand-written unload handler to get wrong.
+- **A refusal to unload.** `EBUSY` while a pool is imported, as FreeBSD's `zfs.ko` answers. `pf`
+  unloads as FreeBSD's does.
+- **More `kapi` surface.** VFS and vnodes, the buffer and page interfaces, GEOM providers for
+  ZFS; mbufs, `ifnet`, and the filter hooks for `pf`. `pf`'s hooks are on the packet path, so its
+  indirect calls count against [ADR-0014](adr/0014-performance-parity-per-component.md).
+- **C code, for ZFS.** The porting layer is Rust inside the module and is what calls
+  `KernelServices`; OpenZFS's C is compiled position-independent and linked into the same image,
+  its calls resolved at link time. The module still imports no kernel symbols. The spike covered
+  Rust only (§11 question 8). `BuildId` must include the C compiler and the C sources.
+
+The rule of §5.2 is about kernel state: a module may have statics of its own (the driver's, or
+OpenZFS's), and may not hold a second copy of the kernel's.
 
 ## 6. Building and verifying a module
 
@@ -457,17 +520,21 @@ needs one.
 
 ## 10. Phasing
 
-| Step | When | Work |
-|---|---|---|
-| **S1** Per-arch tables | P9 or P10 (before the X870E adds x86-only drivers) | §3: split `kernel/table`, target-scoped dependencies, per-arch host checks, `MODULES` derived from the table. Small; no new subsystem |
-| **S2** Boundary design | M-G.0 | `lib/kapi`, the `boundary_types!` layout table, `BuildId`; `sys/drm` designed with `sys/drm/kapi` from the start; `sys/bus` driver-facing API moved into `sys/bus/kapi`. This ADR accepted |
-| **S3** Linker and loader | Before M-G.4 | `sys/kld`, the build path of §6, the syscalls of §8.1, the dummy test module, load–unload stress |
-| **S4** Unload | With S3 | §7.3 code counts and epoch wait; verifier reporting |
-| **S5** devmatch | Before M-G.6 | `linker.hints`, `MODULE_PNP_INFO` records, `devmatch` end to end |
-| **S6** First real modules | M-G.4, M-G.5, M-G.6 | Sky1 display aggregate, `panthor`, `amdgpu` built as modules; each also linkable built in for debugging (G6) |
-| **S7** Loader preload | When something before multi-user needs a module | `loader.conf` `*_load`, `bootproto` handover |
+S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is proposed as Release 2 work
+([ADR-0036](adr/0036-release-2-loadable-modules.md)), in this order:
 
-S2–S7 fall after v1.0, which matches ADR-0005's "revisit loadable modules after v1.0".
+| Step | When | Work | Exit |
+|---|---|---|---|
+| **S2** Boundary spike | First, before the OpenZFS ADR | §11 question 9 on `panthor`: `kapi` traits against symbol linking. §11 question 8: C in a module | The boundary is chosen, with what it costs in changed code and in performance |
+| **S3** Boundary | After S2 | `lib/kapi`, the layout table, `BuildId`, and the surfaces the GPU drivers use. `drmn` split by vendor | `panthor` is written against the boundary and still linked in; its tests and the graphics captures are unchanged |
+| **S4** Load and unload | After S3 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
+| **S5** GPU modules | After S4 | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
+| **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
+| **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
+| **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
+
+Until S3 lands, a change to a GPU driver should not add new direct uses of kernel state where a
+trait in the driver's own crate would do.
 
 ## 11. Open questions
 
@@ -498,3 +565,15 @@ S2–S7 fall after v1.0, which matches ADR-0005's "revisit loadable modules afte
    is selected by GPU ID at attach (DRIVER-MODEL.md §8.6).
 7. **Do any non-GPU drivers want to be modules?** Candidates: Wi-Fi (the X870E's WIFI7), Bluetooth,
    the VPU and NPU. Decide per driver against §5.1, not by default.
+8. **C in a module** (proposed, §5.4). Does a static PIE of Rust and C build on both ISAs with
+   only `RELATIVE` relocations, no TLS, and no undefined symbols? RV64 too, once Phase 12 has a
+   kernel.
+9. **Is "no kernel symbols" still the right boundary?** The choice was made before the GPU drivers
+   existed. The alternative is modules with undefined symbols that the kernel resolves at load, as
+   FreeBSD's linker does: driver source stays mostly as it is, but the kernel must keep and export
+   symbols (limiting LTO), the linker needs symbol relocations and branch veneers, and it is not
+   known that Cargo on stable can build a module that leaves a dependency's code to the kernel.
+   Spike both on `panthor` (S2). ADR-0021 decision 3 stands unless the spike says otherwise.
+10. **References into a module from kernel registries.** A `static LockClass` in a driver is
+    module memory. If witness or any other registry keeps a reference to it, it must copy instead
+    (§7.2).
