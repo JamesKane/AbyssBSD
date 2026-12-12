@@ -42,6 +42,7 @@ pub(crate) fn codec(vendor: u16, device: u16) -> String {
         (0x10ec, 0x0897) => Some("Realtek ALC897"),
         (0x10ec, 0x1168 | 0x1220) => Some("Realtek ALC1220"),
         (0x10ec, 0x0269) => Some("Realtek ALC269"),
+        (0x1002, 0xaa01) => Some("ATI R6xx"),
         (0x8086, 0x2815) => Some("Intel Alder Lake"),
         _ => None,
     };

@@ -176,6 +176,12 @@ impl Pcm {
         self.refresh_gain();
     }
 
+    /// The driver chose the recording source (jack sensing), as `mixer_setrecsrc` does for a
+    /// program: what `/dev/mixer` shows follows. The hook is not told, the driver knows.
+    pub fn set_recsrc_by_driver(&self, mask: u32) {
+        self.mixer.lock().set_recsrc(mask);
+    }
+
     /// The level of control `dev`, `(left, right)`, if the device has it.
     #[must_use]
     pub fn level(&self, dev: usize) -> Option<(u8, u8)> {

@@ -148,19 +148,19 @@ fn audioinfo(pcm: &Pcm, arg: &mut [u8], engine: bool) {
         cfg.desc.clone()
     };
     puts(arg, offset_of!(sc::OssAudioinfo, name), 64, &name);
+    let common =
+        sc::PCM_CAP_VIRTUAL | sc::PCM_CAP_TRIGGER | sc::PCM_CAP_MMAP | sc::PCM_CAP_REALTIME;
     let caps = if engine {
-        sc::PCM_CAP_OUTPUT
-            | sc::PCM_CAP_VIRTUAL
-            | sc::PCM_CAP_TRIGGER
-            | sc::PCM_CAP_MMAP
-            | sc::PCM_CAP_REALTIME
+        sc::PCM_CAP_OUTPUT | common
     } else {
-        sc::PCM_CAP_OUTPUT
-            | sc::PCM_CAP_INPUT
-            | sc::PCM_CAP_VIRTUAL
-            | sc::PCM_CAP_TRIGGER
-            | sc::PCM_CAP_MMAP
-            | sc::PCM_CAP_REALTIME
+        let mut c = common;
+        if cfg.play {
+            c |= sc::PCM_CAP_OUTPUT;
+        }
+        if cfg.rec {
+            c |= sc::PCM_CAP_INPUT;
+        }
+        c
     };
     puti(arg, offset_of!(sc::OssAudioinfo, caps), caps as i32);
     let f = cfg.mix_format.sample.afmt() as i32;

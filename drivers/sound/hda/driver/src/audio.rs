@@ -545,6 +545,7 @@ impl Driver for HdaPcm {
             recsrc_dirty: AtomicBool::new(false),
         });
         pcm.set_mixer_hook(pending.clone());
+        group.pcms.lock().push((seed.index, Arc::downgrade(&pcm)));
         Ok(Self {
             dev: Arc::new(Device {
                 group,

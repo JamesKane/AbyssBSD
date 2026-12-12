@@ -794,9 +794,10 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
     let p = Arc::clone(p);
     bus::manager().sysctl(s, &mut |t| {
         let Some(n) = bus::device_node(t, "pcm", unit) else { return };
+        let (play, rec) = (p.config().play, p.config().rec);
         let _ = t.add_value(n, Number::Auto, "mode",
             "mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than one mode is supported)",
-            Value::int(7));
+            Value::int(1 | if play { 2 } else { 0 } | if rec { 4 } else { 0 }));
         let q = Arc::clone(&p);
         let r = Arc::clone(&p);
         let _ = t.add_writable(n, Number::Auto, "bitperfect",

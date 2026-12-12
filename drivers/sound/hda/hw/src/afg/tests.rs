@@ -786,3 +786,67 @@ fn output_gain_is_the_external_amplifier_enable_of_the_first_pin_that_has_one() 
     c.set_level(1, oss::OGAIN, 100, 100);
     assert_eq!(now(&c) & 2, 2);
 }
+
+#[test]
+fn headphones_in_silence_the_other_pins_of_their_association() {
+    const OUT: u32 = 0x40;
+    let mut cfg = Config::build(&inputs(vec![
+        dac(2),
+        dac(3),
+        pin(4, conf(LINE_OUT, 1, 0, JACK, REAR), PIN_CAP_OUT, &[2]),
+        pin(
+            5,
+            conf(HP_OUT, 1, 15, JACK, REAR),
+            PIN_CAP_OUT | PIN_CAP_HP | PIN_CAP_PRESENCE,
+            &[3],
+        ),
+    ]));
+    let ctrl = |c: &Config, nid| {
+        c.pin_controls()
+            .iter()
+            .find(|p| p.0 == nid)
+            .map(|p| p.1)
+            .unwrap()
+    };
+    // Nothing plugged in yet: the first sense is "not there".
+    let p = cfg.presence(5, false).expect("the first sense is a change");
+    assert!(p.first && !p.connected && p.redirects);
+    assert_eq!(ctrl(&cfg, 5) & OUT, 0, "the headphone pin is quiet");
+    assert_eq!(ctrl(&cfg, 4) & OUT, OUT, "the speaker plays");
+    // Plugged in: the other way round.
+    let p = cfg.presence(5, true).unwrap();
+    assert!(p.connected && !p.first);
+    assert_eq!(ctrl(&cfg, 5) & OUT, OUT);
+    assert_eq!(ctrl(&cfg, 4) & OUT, 0);
+    // The same sense again changes nothing.
+    assert_eq!(cfg.presence(5, true), None);
+    cfg.presence(5, false).unwrap();
+    assert_eq!(ctrl(&cfg, 4) & OUT, OUT);
+}
+
+#[test]
+fn a_newly_plugged_in_input_becomes_the_recording_source() {
+    let mut c = Config::build(&inputs_from_dump());
+    let sense: Vec<_> = c.jack_sense_candidates();
+    let mics: Vec<u8> = sense
+        .iter()
+        .filter(|j| c.assocs[j.assoc].dir == Dir::In)
+        .map(|j| j.nid)
+        .collect();
+    assert!(mics.contains(&24) && mics.contains(&25), "{mics:?}");
+    let before = c.pcms[0].mixer.rec_src;
+    assert_eq!(
+        before,
+        oss::bit(oss::MIC),
+        "stock records from the microphone"
+    );
+    // Looking for the first time chooses nothing.
+    assert_eq!(c.presence(24, false).unwrap().rec_source, None);
+    assert_eq!(c.presence(25, false).unwrap().rec_source, None);
+    // The second microphone is plugged in: it takes over (the monitor, FreeBSD's name for it).
+    let p = c.presence(25, true).unwrap();
+    assert_eq!(p.rec_source, Some((0, oss::bit(oss::MONITOR))));
+    // And back to the first when it is plugged in too (a newly connected input wins).
+    let p = c.presence(24, true).unwrap();
+    assert_eq!(p.rec_source, Some((0, oss::bit(oss::MIC))));
+}

@@ -48,6 +48,7 @@
 )]
 
 mod ctl;
+mod jack;
 mod mixer;
 mod model;
 mod names;
@@ -63,6 +64,7 @@ mod tests;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use jack::Presence;
 pub use model::{
     AmpRegister, AmpSetting, Assoc, Bind, Chan, Conn, Ctl, Dir, Location, MAX_DEPTH, Mixer, Nid,
     Pcm, Pin, Widget, oss,

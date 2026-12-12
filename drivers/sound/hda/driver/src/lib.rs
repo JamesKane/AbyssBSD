@@ -15,6 +15,7 @@ mod audio;
 mod codec;
 mod commit;
 mod controller;
+mod jack;
 mod names;
 mod tone;
 

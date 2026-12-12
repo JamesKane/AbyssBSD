@@ -405,10 +405,19 @@ impl Config {
             .map(|c| AmpSetting {
                 nid: self.widgets[c.widget].nid,
                 register: c.register(),
-                left: c.left.clamp(0, c.step) as u8,
-                right: c.right.clamp(0, c.step) as u8,
-                mute_left: c.muted & LEFT != 0,
-                mute_right: c.muted & RIGHT != 0,
+                // `hdaa_audio_ctl_amp_set`: a forced mute overrides what the mixer wants.
+                left: if c.force_mute {
+                    0
+                } else {
+                    c.left.clamp(0, c.step) as u8
+                },
+                right: if c.force_mute {
+                    0
+                } else {
+                    c.right.clamp(0, c.step) as u8
+                },
+                mute_left: c.force_mute || c.muted & LEFT != 0,
+                mute_right: c.force_mute || c.muted & RIGHT != 0,
             })
             .collect()
     }
@@ -961,7 +970,7 @@ pub(crate) struct MixState {
     left: [u8; oss::COUNT],
     right: [u8; oss::COUNT],
     /// `pdevinfo->recsrc`.
-    recsrc: u32,
+    pub(super) recsrc: u32,
     /// The mixer core's recording source.
     recsrc_core: u32,
 }

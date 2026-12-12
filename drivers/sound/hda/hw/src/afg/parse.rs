@@ -190,6 +190,7 @@ fn widget_parse(inp: &Inputs, r: &RawWidget) -> Widget {
                     original: p.config,
                     cap: p.cap,
                     ctrl: p.ctrl,
+                    connected: 2,
                 }),
                 eapd,
             )

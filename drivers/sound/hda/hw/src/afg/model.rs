@@ -131,6 +131,9 @@ pub struct Pin {
     pub cap: u32,
     /// Pin widget control; after configuration, the word to write.
     pub ctrl: u32,
+    /// What jack sensing last found (`w->wclass.pin.connected`): 0 nothing plugged in, 1 plugged
+    /// in, 2 not known yet.
+    pub connected: u8,
 }
 
 /// One widget and what the configuration has decided about it.
