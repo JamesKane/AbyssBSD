@@ -418,14 +418,41 @@ question 7 arrives at.
 | **A5** | `uaudio`, the asynchronous converter, aggregates | A USB headset works and survives unplugging; an aggregate of two devices holds alignment |
 | **A6** | `sky1-audio`; raw MIDI | Sound from the Orange Pi 6 Plus's jack and over DisplayPort; a USB MIDI keyboard is readable as on FreeBSD |
 
-**A4 status (step 1 of 3, host only).** `drivers/sound/hda/hw/src/afg/` is a pure model of FreeBSD's
-`hdaa_configure()` (widget parse, controls, the `disable_*` passes, associations, the traces, channels,
-names, sound devices, mixer assignment, pin controls, and each mixer's levels as attach leaves them). Given
-the ALC1220's widget inputs it reproduces the stock `dev.hdaa.2` dump: every disabled widget and connection,
-association masks, OSS names, selected connections, pin controls, the three sound devices' names and
-locations, and the three mixers' devices, levels and recording sources (`cargo test -p hda`; the dump is
-`tests/corpus/x870e/freebsd/alc1220-full.txt`). The driver does not use it yet; the next steps wire it to the
-live codec and to the amplifier and pin writes.
+**A4 status (2026-12-12): the analog and HDMI/DisplayPort devices match FreeBSD on the X870E; what is left is hearing it.**
+`drivers/sound/hda/hw/src/afg/` is a pure model of FreeBSD's `hdaa_configure()` (widget parse, controls, the
+`disable_*` passes, associations, the traces, channels, names, sound devices, mixer assignment, pin controls, and each
+mixer's levels as attach leaves them), and of what a mixer change or a plugged-in jack does afterwards (`set_level`,
+`set_recsrc`, `presence`: the headphone redirection and the automatic recording source). Given the widget inputs of the
+three codecs of the X870E it reproduces what stock FreeBSD 15.1 printed for them on the same machine: every widget's
+state, association, OSS names, connections and pin control, the eleven sound devices' names and locations, and all
+eleven mixers (`cargo test -p hda`; the dumps are `tests/corpus/x870e/freebsd/alc1220-full.txt` and `hdmi-full.txt`).
+The driver runs on it: `hdaa` commits the configuration to the codec (power, selectors, amplifiers, pin controls,
+external amplifiers; later only what changed), makes one `pcm` per sound device the configuration names, and a mixer
+change goes through the configuration to the amplifiers. The engine grew what that needs: per-control starting levels,
+whether the engine or the hardware applies `pcm`, whether a device plays and records (`sndstat`, `mixer(8)`'s mode,
+the audio information), FreeBSD's default-unit rule (`pcm_best_unit`; choosing one by hand stops it), and `dev.pcm.N`
+in FreeBSD's order with its `nid=` location and buffer size.
+
+On the box (stock key and AbyssBSD side by side, 2026-12-11/12): `sndstat` lists the same eleven devices with the same
+modes and the default on the analog device (`hw.snd.default_unit` 8); `mixer -f /dev/mixerN` for all eleven is
+identical to stock (the first three NVIDIA devices read 0.40 for a while only because `/etc/rc.d/mixer` restored a
+level the old driver had saved; with the saved state cleared they read 1.00 as stock does); `sysctl dev.pcm.8..10` is
+identical but for the PCI bus number in `%parent`. Two seconds of tone through `/dev/dsp8` take 1.93 s with nothing in
+the log. The QEMU cases (`audio`, `audio-file`, `native`, both instruction sets) pass on the new driver.
+
+Jack detection polls (a thread per function group, every 250 ms, over the pins that can sense a plug): the driver has
+no interrupt, where FreeBSD takes unsolicited responses and polls only the headphone pin. A change goes through
+`presence`, is written to the codec, moves the recording source in the engine's mixer, is logged when booted verbose
+(`HDA_BOOTVERBOSE`), and queues the `SND CONN` event for `devd` when this codec has the default unit. All twelve pins of
+the ALC1220 read "disconnected" with nothing plugged in.
+
+**Left in A4, honestly.** (1) The analog waveform and a plugged-in jack have not been heard or captured: that needs a
+listener or a line-out to line-in cable (and a plug to move). (2) The Z690-A has not been run. (3) The `dev.hdaa.N`
+trees (`nidN` text, `init_clear`, `reconfig`, `gpio_*`, `config`, `%pnpinfo`/`%location`) and `dev.hdac.N.polling` and
+`pindump` are not there; the model has everything the text needs, and the stock text is in the corpus to test the
+formatter against. (4) Channels are fixed at 48 kHz, 16 bits, stereo (FreeBSD's `hdaa` offers more; the engine's
+feeders convert), and the channel matrix FreeBSD only reports is not. (5) Idle power waits for runtime power
+management (v1.0 deferred it) and the digital outputs over the RDNA2 driver wait for M-G.6.
 
 **A1 is done (2026-12-10).** `lib/pcm`, `lib/data/nv`, `sys/sound`, `kernel/src/sound.rs` (the nodes, `sndstat`, sysctls, events), and `drivers/sound/dummy`
 (`snd_dummy`, loaded by name with `kldload` as `hidraw` is). The requests match the recordings (`soundreq` and `soundflow` run on AbyssBSD diff clean but for
