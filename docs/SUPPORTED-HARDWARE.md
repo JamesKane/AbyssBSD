@@ -73,7 +73,8 @@ USB4 and Thunderbolt tunneling have no driver.
 | Sky1 GPU (Immortalis-G720) | `panthor` | Orange Pi, Sway with GLES using a test build of `libdrm`. Not usable with stock packages |
 | Radeon 610M in the Ryzen 7000 (display) | `drmn` | X870E, video modes on the KMS card. Experimental |
 | NVIDIA cards | `drmn` | Identified only. The framebuffer console works |
-| HD Audio controllers | `hdac` | CI; X870E. The codec is found; **there is no sound yet** |
+| HD Audio controllers and codecs | `hdac`, `hdacc`, `hdaa`, `pcm` | CI: `x86_64-audio`, `x86_64-audio-file`, `aarch64-audio`, `aarch64-audio-file`. X870E, 2026-12-12: the Realtek ALC1220 and the NVIDIA and Radeon HDMI/DisplayPort devices, with `sndstat`, the mixers and `dev.hdaa` as FreeBSD 15.1 shows them; the rear analog output played and recorded. Sound over HDMI/DisplayPort is not yet tried. Not run on the Z690-A |
+| USB audio (Class 1) | `uaudio` | CI: `x86_64-uaudio`, `x86_64-uaudio-unplug`, `x86_64-uaudio-aggregate`, `aarch64-uaudio-aggregate`. X870E, 2026-12-12: a Sound Blaster X-Fi Go! Pro plays and records, and is pulled out and plugged back in under playback. USB Audio Class 2 devices are not supported |
 
 ### Platform
 
