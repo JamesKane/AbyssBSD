@@ -20,6 +20,9 @@ pub mod flag {
     pub const CHAIN: u32 = 1 << 4;
     /// Interrupt on completion.
     pub const IOC: u32 = 1 << 5;
+    /// Isochronous TRB: start isochronous as soon as possible, the controller choosing the
+    /// frame.
+    pub const SIA: u32 = 1 << 31;
     /// Immediate data: the parameter holds the data (setup TRBs).
     pub const IDT: u32 = 1 << 6;
     /// Address Device: block the `SET_ADDRESS` request.
@@ -44,6 +47,8 @@ pub enum TrbType {
     Data = 3,
     /// Control status stage.
     Status = 4,
+    /// Isochronous data: the first TRB of a frame's transfer descriptor.
+    Isoch = 5,
     /// Link to the next segment.
     Link = 6,
     /// Event data.
@@ -98,6 +103,7 @@ impl TrbType {
             2 => Setup,
             3 => Data,
             4 => Status,
+            5 => Isoch,
             6 => Link,
             7 => EventData,
             8 => NoOp,
@@ -320,6 +326,53 @@ pub mod transfer {
             status(len, td_size, interrupter),
             flags,
         )
+    }
+
+    /// The first TRB of an isochronous transfer descriptor, one frame's (or service interval's)
+    /// data (xHCI 1.2 section 6.4.1.3). `tbc` and `tlbpc` are the burst count and the last
+    /// burst's packet count, both minus one, as [`isoch_bursts`] gives them. With `sia` the
+    /// controller picks the frame (start isochronous as soon as possible); otherwise `frame_id`
+    /// (the low eleven bits of the frame number) says.
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn isoch(
+        buf: u64,
+        len: u32,
+        td_size: u8,
+        tbc: u8,
+        tlbpc: u8,
+        flags: u32,
+        sia: bool,
+        frame_id: u16,
+        interrupter: u16,
+    ) -> Trb {
+        let timing = if sia {
+            flag::SIA
+        } else {
+            u32::from(frame_id & 0x7ff) << 20
+        };
+        Trb::new(
+            TrbType::Isoch,
+            buf,
+            status(len, td_size, interrupter),
+            flags | (u32::from(tbc & 3) << 7) | (u32::from(tlbpc & 0xf) << 16) | timing,
+        )
+    }
+
+    /// The transfer burst count and transfer last burst packet count (each minus one) for a
+    /// transfer descriptor of `len` bytes on an endpoint with packets of `max_packet` bytes and
+    /// bursts of `burst + 1` packets (xHCI 1.2 section 4.11.2.3): `(0, 0)` for an empty or
+    /// one-packet descriptor.
+    #[must_use]
+    pub fn isoch_bursts(len: u32, max_packet: u16, burst: u8) -> (u8, u8) {
+        if max_packet == 0 || len == 0 {
+            return (0, 0);
+        }
+        let packets = len.div_ceil(u32::from(max_packet));
+        let per = u32::from(burst) + 1;
+        let bursts = packets.div_ceil(per);
+        let last = packets - (bursts - 1) * per;
+        (byte(bursts - 1), byte(last - 1))
     }
 
     /// A transfer no-op.

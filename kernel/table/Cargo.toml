@@ -26,6 +26,7 @@ bge = { path = "../../drivers/net/bge" }
 rge = { path = "../../drivers/net/rge" }
 uart = { path = "../../drivers/char/uart" }
 umass = { path = "../../drivers/usb/umass" }
+uaudio = { path = "../../drivers/usb/uaudio" }
 hda-driver = { path = "../../drivers/sound/hda/driver" }
 snd-dummy = { path = "../../drivers/sound/dummy" }
 drmn = { path = "../../drivers/gpu/drmn" }

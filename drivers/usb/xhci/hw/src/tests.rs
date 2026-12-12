@@ -491,3 +491,38 @@ fn xecp_names_print_as_freebsd() {
     assert_eq!(s(&[0xc0, 0x0b, 7, 3]), "VEND(c0),RES(b),,POWER");
     assert_eq!(s(&[]), "");
 }
+
+#[test]
+fn an_isochronous_trb_has_its_type_burst_and_timing_fields() {
+    // xHCI 1.2 figure 6-23: TBC in bits 8:7, TLBPC in 19:16, frame ID in 30:20, SIA in 31.
+    let t = transfer::isoch(0x1000, 192, 0, 1, 2, flag::IOC, false, 0x123, 0);
+    assert_eq!(t.0[3] >> 10 & 0x3f, 5);
+    assert_eq!(t.0[3] >> 7 & 3, 1);
+    assert_eq!(t.0[3] >> 16 & 0xf, 2);
+    assert_eq!(t.0[3] >> 20 & 0x7ff, 0x123);
+    assert_eq!(t.0[3] >> 31, 0);
+    assert_ne!(t.0[3] & flag::IOC, 0);
+    assert_eq!(t.0[2] & 0x1_ffff, 192);
+    let asap = transfer::isoch(0x1000, 192, 0, 0, 0, 0, true, 0x123, 0);
+    assert_eq!(asap.0[3] >> 31, 1);
+    assert_eq!(
+        asap.0[3] >> 20 & 0x7ff,
+        0,
+        "no frame ID with start-as-soon-as-possible"
+    );
+}
+
+#[test]
+fn bursts_of_a_transfer_descriptor() {
+    // One packet, or none: (0, 0).
+    assert_eq!(transfer::isoch_bursts(0, 1024, 3), (0, 0));
+    assert_eq!(transfer::isoch_bursts(200, 1024, 0), (0, 0));
+    // Full speed: a packet per frame, no bursts.
+    assert_eq!(transfer::isoch_bursts(192, 200, 0), (0, 0));
+    // Bursts of four packets: ten packets are three bursts, the last of two packets.
+    assert_eq!(transfer::isoch_bursts(10 * 1024, 1024, 3), (2, 1));
+    // A whole number of bursts: the last is full.
+    assert_eq!(transfer::isoch_bursts(8 * 1024, 1024, 3), (1, 3));
+    // A short last packet still counts as a packet: ten of them, as above.
+    assert_eq!(transfer::isoch_bursts(9 * 1024 + 1, 1024, 3), (2, 1));
+}

@@ -16,7 +16,9 @@ use usb::descriptor::{Endpoint, TransferType};
 use usb::{Setup, Speed};
 use usbus::bus::Explorer;
 use usbus::hc::{Addressed, HubInfo, Tt};
-use usbus::{HostController, NewDevice, PortState, Rejected, SlotId, Transfer, UsbError};
+use usbus::{
+    HostController, IsocActual, NewDevice, PortState, Rejected, SlotId, Transfer, UsbError,
+};
 use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
 use vm::object::IoBuf;
 use xhci::context::{
@@ -127,6 +129,62 @@ struct InFlight {
     /// Milliseconds left, if it has a timeout.
     left_ms: Option<u32>,
     expired: bool,
+    /// One frame of an isochronous transfer: the transfer is in the shared part.
+    iso: Option<(Arc<IsoShared>, usize)>,
+}
+
+/// An isochronous transfer, shared by the frames' transfer descriptors on the ring: it completes
+/// when the last of them does.
+struct IsoShared {
+    inner: SpinLock<IsoInner>,
+    actual: Arc<IsocActual>,
+}
+
+struct IsoInner {
+    t: Option<Transfer>,
+    data: Option<Data>,
+    /// Frames not yet done.
+    left: usize,
+    /// Bytes moved so far.
+    moved: usize,
+    /// The reason the whole transfer fails: cancelled, or the device left.
+    fatal: Option<UsbError>,
+}
+
+impl IsoShared {
+    /// Frame `frame` is done: `r` is its bytes, or why not. The last frame completes the transfer.
+    fn frame_done(&self, frame: usize, r: Result<usize, UsbError>) {
+        let finished = {
+            let mut g = self.inner.lock();
+            match r {
+                Ok(n) => {
+                    if let Some(a) = self.actual.lock().get_mut(frame) {
+                        *a = u32::try_from(n).unwrap_or(u32::MAX);
+                    }
+                    g.moved += n;
+                }
+                // A frame the controller could not run: nothing moved, the stream goes on.
+                Err(UsbError::Cancelled | UsbError::Gone) => {
+                    g.fatal = g.fatal.or(r.err());
+                }
+                Err(_) => {}
+            }
+            g.left -= 1;
+            if g.left == 0 {
+                Some((g.t.take(), g.data.take(), g.moved, g.fatal))
+            } else {
+                None
+            }
+        };
+        if let Some((Some(mut t), data, moved, fatal)) = finished {
+            match data {
+                Some(Data::In(m)) => t.buf = m.unmap(),
+                Some(Data::Out(m)) => t.buf = m.unmap(),
+                _ => {}
+            }
+            t.complete(fatal.map_or(Ok(moved), Err));
+        }
+    }
 }
 
 impl InFlight {
@@ -141,6 +199,10 @@ impl InFlight {
     }
 
     fn finish(self, r: Result<usize, UsbError>) {
+        if let Some((shared, frame)) = self.iso {
+            shared.frame_done(frame, r);
+            return;
+        }
         let Self { mut t, data, .. } = self;
         match data {
             Data::None => {}
@@ -192,6 +254,8 @@ struct Ep {
     control: bool,
     /// Its max packet size, for TD sizes.
     max_packet: u16,
+    /// Its max burst (packets per burst, minus one), for isochronous TDs.
+    burst: u8,
 }
 
 struct Slot {
@@ -567,6 +631,11 @@ impl Hc {
                 endpoint,
             } => {
                 if event_data {
+                    return;
+                }
+                // An isochronous ring that ran dry (underrun, or overrun for IN) says so with no
+                // descriptor to point at; the stream's owner sees the missing frames itself.
+                if matches!(code, CompletionCode::Other(14 | 15)) {
                     return;
                 }
                 let Some(cell) = self.slots.get(usize::from(slot)) else {
@@ -1055,6 +1124,17 @@ impl Hc {
     }
 }
 
+/// The packets per burst, minus one, an endpoint's transfer descriptors use: the companion's
+/// maximum burst on SuperSpeed, the extra transactions per microframe on high speed, else 0.
+fn burst_of(speed: Speed, e: &Endpoint) -> u8 {
+    let ep_type = EndpointType::from_descriptor(e.attributes, e.is_in());
+    match (speed.is_super(), e.companion) {
+        (true, Some(c)) => c.max_burst,
+        (false, _) if speed == Speed::High && ep_type.is_periodic() => e.extra_transactions(),
+        _ => 0,
+    }
+}
+
 /// The controller's DMA tags: one for contexts and rings, and one for
 /// transfer data whose segments never cross 64 KiB, so each is one TRB.
 pub(crate) fn tags(
@@ -1309,16 +1389,107 @@ impl HostController for Hc {
             .ok_or(UsbError::Invalid)?
             .lock();
         let sl = g.as_mut().ok_or(UsbError::Invalid)?;
+        let sl_speed = sl.speed;
         for (dci, ring) in rings {
             if let Some(e) = sl.eps.get_mut(usize::from(dci.get())) {
-                let mp = endpoints
-                    .iter()
-                    .find(|e| Self::dci(e.address) == Some(dci))
-                    .map_or(0, Endpoint::max_packet);
+                let found = endpoints.iter().find(|e| Self::dci(e.address) == Some(dci));
                 *e = Some(Ep {
                     rings: Rings::One(ring),
                     control: false,
-                    max_packet: mp,
+                    max_packet: found.map_or(0, Endpoint::max_packet),
+                    burst: found.map_or(0, |e| burst_of(sl_speed, e)),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn reconfigure(
+        &self,
+        s: &Sleepable,
+        slot: SlotId,
+        drop: &[u8],
+        add: &[Endpoint],
+    ) -> Result<(), UsbError> {
+        // What is queued on the endpoints going away ends first, as cancelled.
+        let mut dropped = 0u32;
+        for &a in drop {
+            let Some(dci) = Self::dci(a) else {
+                return Err(UsbError::Invalid);
+            };
+            let live = {
+                let g = self
+                    .slots
+                    .get(usize::from(slot.0))
+                    .ok_or(UsbError::Invalid)?
+                    .lock();
+                let sl = g.as_ref().ok_or(UsbError::Gone)?;
+                sl.eps
+                    .get(usize::from(dci.get()))
+                    .is_some_and(Option::is_some)
+            };
+            if live {
+                self.cancel(s, slot.0, dci, UsbError::Cancelled, true, None);
+                dropped |= 1 << dci.get();
+            }
+        }
+        let mut rings = Vec::new();
+        let input_addr = {
+            let g = self
+                .slots
+                .get(usize::from(slot.0))
+                .ok_or(UsbError::Invalid)?
+                .lock();
+            let sl = g.as_ref().ok_or(UsbError::Gone)?;
+            Self::clear(&sl.input);
+            let mut added = 1u32;
+            // The last context the slot has after the change: what stays, and what comes.
+            let mut last = 1u8;
+            for (i, e) in sl.eps.iter().enumerate() {
+                if e.is_some() && dropped & (1 << i) == 0 && i > 1 {
+                    last = last.max(u8::try_from(i).unwrap_or(1));
+                }
+            }
+            for e in add {
+                let Some(dci) = Self::dci(e.address) else {
+                    return Err(UsbError::Invalid);
+                };
+                let ring = ProducerRing::new(trbs(&self.tag, RING_TRBS)?);
+                let ctx = self.endpoint_context(sl.speed, e, &ring);
+                Self::write_ctx(&sl.input, self.csz.input_endpoint(dci), ctx.encode());
+                added |= 1 << dci.get();
+                last = last.max(dci.get());
+                rings.push((dci, ring));
+            }
+            let mut sc = SlotContext::decode(&Self::read_ctx(&sl.out, self.csz.device_slot()));
+            sc.entries = last;
+            sc.state = 0;
+            sc.address = 0;
+            Self::write_ctx(&sl.input, 0, input_control(dropped, added, 0, 0, 0));
+            Self::write_ctx(&sl.input, self.csz.input_slot(), sc.encode());
+            sl.input.bus_addr()
+        };
+        self.exec_ok(s, command::configure_endpoint(slot.0, input_addr))?;
+        let mut g = self
+            .slots
+            .get(usize::from(slot.0))
+            .ok_or(UsbError::Invalid)?
+            .lock();
+        let sl = g.as_mut().ok_or(UsbError::Gone)?;
+        let speed = sl.speed;
+        for i in 2..32 {
+            if dropped & (1 << i) != 0 {
+                sl.eps[i] = None;
+            }
+        }
+        for (dci, ring) in rings {
+            if let Some(slot_ep) = sl.eps.get_mut(usize::from(dci.get())) {
+                let found = add.iter().find(|e| Self::dci(e.address) == Some(dci));
+                *slot_ep = Some(Ep {
+                    rings: Rings::One(ring),
+                    control: false,
+                    max_packet: found.map_or(0, Endpoint::max_packet),
+                    burst: found.map_or(0, |e| burst_of(speed, e)),
                 });
             }
         }
@@ -1444,6 +1615,9 @@ impl HostController for Hc {
         if self.is_stopping() {
             return reject(t, UsbError::Gone);
         }
+        if t.isoc.is_some() && setup.is_none() {
+            return self.submit_isoc(slot, endpoint, dci, t);
+        }
         let is_in = match setup {
             Some(p) => p.is_in(),
             None => endpoint & 0x80 != 0,
@@ -1560,6 +1734,7 @@ impl HostController for Hc {
             lens,
             short: None,
             expired: false,
+            iso: None,
         };
         // On a full ring the chain is not taken: hand the transfer back.
         if chain.len() >= RING_TRBS {
@@ -1633,6 +1808,155 @@ impl Hc {
     /// Address Device for a new slot, with its contexts and default
     /// control endpoint ring. Returns the USB address the controller
     /// gave the device.
+    /// Queues an isochronous transfer: one transfer descriptor per frame, each its own entry on
+    /// the ring, so the controller reports each frame's bytes on its own. Every descriptor asks
+    /// to start as soon as possible, which on a ring that keeps running means the next service
+    /// interval after the one before. The whole transfer completes with the last frame.
+    fn submit_isoc(
+        &self,
+        slot: SlotId,
+        endpoint: u8,
+        dci: Dci,
+        mut t: Transfer,
+    ) -> Result<(), Rejected> {
+        let reject = |t: Transfer, error| Err(Rejected { transfer: t, error });
+        let Some(iso) = t.isoc.take() else {
+            return reject(t, UsbError::Invalid);
+        };
+        let (frames, iso_actual) = (iso.frames, iso.actual);
+        let total: u64 = frames.iter().map(|&f| u64::from(f)).sum();
+        if frames.is_empty() || total != t.len() as u64 {
+            return reject(t, UsbError::Invalid);
+        }
+        let is_in = endpoint & 0x80 != 0;
+        let buf = core::mem::take(&mut t.buf);
+        let (data, segs): (Data, Vec<(u64, u32)>) = if total == 0 {
+            (Data::None, Vec::new())
+        } else if is_in {
+            match self.data_tag.map::<dir::FromDevice, _>(buf) {
+                Ok(m) => {
+                    let segs = segments(m.segments());
+                    (Data::In(m), segs)
+                }
+                Err((b, _)) => {
+                    t.buf = b;
+                    return reject(t, UsbError::NoMemory);
+                }
+            }
+        } else {
+            match self.data_tag.map::<dir::ToDevice, _>(buf) {
+                Ok(m) => {
+                    let segs = segments(m.segments());
+                    (Data::Out(m), segs)
+                }
+                Err((b, _)) => {
+                    t.buf = b;
+                    return reject(t, UsbError::NoMemory);
+                }
+            }
+        };
+        let mut g = match self.slots.get(usize::from(slot.0)) {
+            Some(c) => c.lock(),
+            None => return reject(unmapped(t, data), UsbError::Invalid),
+        };
+        let Some(sl) = g.as_mut() else {
+            return reject(unmapped(t, data), UsbError::Gone);
+        };
+        let Some(ep) = sl
+            .eps
+            .get_mut(usize::from(dci.get()))
+            .and_then(Option::as_mut)
+        else {
+            return reject(unmapped(t, data), UsbError::Invalid);
+        };
+        let (mp, burst) = (ep.max_packet, ep.burst);
+        let Some(ring) = ep.rings.get_mut(0) else {
+            drop(g);
+            return reject(unmapped(t, data), UsbError::Invalid);
+        };
+        // Each frame's TRBs: the first an isochronous TRB, the rest normal ones for what a
+        // second memory segment adds.
+        let mut tds: Vec<(Vec<Trb>, Vec<u32>)> = Vec::new();
+        let (mut seg, mut off) = (0usize, 0u32);
+        for &len in &frames {
+            let mut pieces: Vec<(u64, u32)> = Vec::new();
+            let mut need = len;
+            while need > 0 {
+                let Some(&(addr, l)) = segs.get(seg) else {
+                    break;
+                };
+                let take = (l - off).min(need);
+                pieces.push((addr + u64::from(off), take));
+                need -= take;
+                off += take;
+                if off == l {
+                    seg += 1;
+                    off = 0;
+                }
+            }
+            let (tbc, tlbpc) = tt::isoch_bursts(len, mp, burst);
+            let mut chain = Vec::new();
+            let mut lens = Vec::new();
+            let mut left = len;
+            if pieces.is_empty() {
+                chain.push(tt::isoch(0, 0, 0, 0, 0, flag::IOC, true, 0, 0));
+                lens.push(0);
+            }
+            for (i, &(addr, l)) in pieces.iter().enumerate() {
+                left -= l;
+                let last = i + 1 == pieces.len();
+                let size = tt::td_size(left, mp, last);
+                let mut f = if last { flag::IOC } else { flag::CHAIN };
+                if is_in {
+                    f |= flag::ISP;
+                }
+                chain.push(if i == 0 {
+                    tt::isoch(addr, l, size, tbc, tlbpc, f, true, 0, 0)
+                } else {
+                    tt::normal(addr, l, size, f, 0)
+                });
+                lens.push(l);
+            }
+            tds.push((chain, lens));
+        }
+        let trbs: usize = tds.iter().map(|(c, _)| c.len()).sum();
+        if trbs >= RING_TRBS {
+            drop(g);
+            return reject(unmapped(t, data), UsbError::Invalid);
+        }
+        if ring.free() < trbs {
+            drop(g);
+            return reject(unmapped(t, data), UsbError::Busy);
+        }
+        let shared = Arc::new(IsoShared {
+            actual: iso_actual,
+            inner: SpinLock::new(IsoInner {
+                t: Some(t),
+                data: Some(data),
+                left: tds.len(),
+                moved: 0,
+                fatal: None,
+            }),
+        });
+        for (frame, (chain, lens)) in tds.into_iter().enumerate() {
+            let f = InFlight {
+                t: Transfer::new(IoBuf::Owned(Vec::new()), 0, |_, _| {}),
+                data: Data::None,
+                lens,
+                short: None,
+                left_ms: None,
+                expired: false,
+                iso: Some((Arc::clone(&shared), frame)),
+            };
+            // Room was checked: the push cannot fail (and a failure would complete the dropped
+            // frame as cancelled).
+            let _ = ring.push(&chain, f);
+        }
+        drop(g);
+        self.regs.doorbell(slot.0, r::doorbell(dci.get(), 0));
+        Ok(())
+    }
+
     fn address(&self, s: &Sleepable, slot: u8, d: &NewDevice) -> Result<u8, UsbError> {
         let out = self
             .tag
@@ -1685,6 +2009,7 @@ impl Hc {
             rings: Rings::One(ring),
             control: true,
             max_packet: d.speed.default_max_packet(),
+            burst: 0,
         });
         *self
             .slots

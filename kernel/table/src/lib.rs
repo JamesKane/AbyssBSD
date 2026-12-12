@@ -72,6 +72,8 @@ macro_rules! drivers {
             hcons::DRIVER,
             hsctrl::DRIVER,
             umass::DRIVER,
+            uaudio::DRIVER,
+            uaudio::PCM,
             iicbus::IICBUS,
             iicbus::IIC,
             $($isa),*

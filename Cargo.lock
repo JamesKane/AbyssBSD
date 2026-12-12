@@ -429,6 +429,7 @@ dependencies = [
  "snd-dummy",
  "timers",
  "uart",
+ "uaudio",
  "umass",
  "usbus",
  "vgapci",
@@ -1448,6 +1449,21 @@ name = "uart-pl011"
 version = "0.0.0"
 dependencies = [
  "regs",
+]
+
+[[package]]
+name = "uaudio"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "devtree",
+ "pcm",
+ "sched",
+ "sound",
+ "sync",
+ "usb",
+ "usbus",
+ "vm",
 ]
 
 [[package]]

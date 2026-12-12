@@ -1,0 +1,20 @@
+[package]
+name = "uaudio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bus = { path = "../../../sys/bus" }
+devtree = { path = "../../../lib/firmware/devtree" }
+pcm = { path = "../../../lib/pcm" }
+sched = { path = "../../../sys/sched" }
+sound = { path = "../../../sys/sound" }
+sync = { path = "../../../sys/sync" }
+usb = { path = "../../../lib/protocol/usb" }
+usbus = { path = "../../../sys/usb" }
+vm = { path = "../../../sys/vm" }
+
+[lints]
+workspace = true

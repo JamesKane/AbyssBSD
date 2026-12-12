@@ -5825,7 +5825,7 @@ ktest! {
     /// under it and that has `hdaa0`, each attached, with FreeBSD's
     /// descriptions.
     fn hda_controller_codec_and_function_group() {
-        if !crate::boot::flag("abyss.test.audio") {
+        if !crate::boot::flag("abyss.test.audio") || crate::boot::flag("abyss.test.uaudio") {
             return;
         }
         let s = cx();
@@ -5861,6 +5861,29 @@ ktest! {
         assert_eq!(pcm.len(), 1, "one sound device");
         kprintln!("hdaa0: {}: <{}>", pcm[0].nameunit(), pcm[0].config().desc);
         assert!(pcm[0].config().desc.contains("(Analog"), "{}", pcm[0].config().desc);
+    }
+}
+
+ktest! {
+    /// The USB audio case (`abyss.test.uaudio`) puts a USB audio device on the xHCI controller:
+    /// the enumerated device gets `uaudio` and its `pcm` child, which `sndstat` lists.
+    fn usb_audio_device_attaches() {
+        if !crate::boot::flag("abyss.test.uaudio") {
+            return;
+        }
+        let s = cx();
+        let start = crate::time::counter();
+        while sound::registry::all().is_empty()
+            && (crate::time::counter() - start) < 20 * crate::time::frequency()
+        {
+            crate::time::sleep_ns(&s, 50_000_000);
+        }
+        let pcm = sound::registry::all();
+        assert_eq!(pcm.len(), 1, "one sound device, the USB one");
+        let c = pcm[0].config();
+        kprintln!("uaudio: {}: <{}> {}", pcm[0].nameunit(), c.desc, c.status);
+        assert!(c.status.starts_with("on uaudio"), "{}", c.status);
+        assert!(c.play, "plays");
     }
 }
 
@@ -6758,6 +6781,12 @@ mod user_memory {
                     continue;
                 };
                 let name = Vec::from(name);
+                // `abyss.test.user=hda`: only that program, for a quick look at one.
+                if let Some(only) = crate::boot::value("abyss.test.user")
+                    && name != only.as_bytes()
+                {
+                    continue;
+                }
                 let p = crate::proc::Process::spawn(&s, &path, &[&name], &[], Some(hal::cpu_id()))
                     .unwrap();
                 let status = p.wait(&s);
@@ -6769,7 +6798,11 @@ mod user_memory {
                 );
                 ran += 1;
             }
-            assert!(ran >= 2, "only {ran} test programs on the memory disk");
+            if crate::boot::value("abyss.test.user").is_none() {
+                assert!(ran >= 2, "only {ran} test programs on the memory disk");
+            } else {
+                assert!(ran >= 1, "the named test program is not on the memory disk");
+            }
         }
     }
 

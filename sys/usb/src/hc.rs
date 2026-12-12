@@ -150,6 +150,22 @@ pub trait HostController: Send + Sync {
         hub: Option<HubInfo>,
     ) -> Result<(), UsbError>;
 
+    /// Changes the endpoints in use without leaving the configuration, for an interface's
+    /// alternate setting (USB 2.0 §9.4.10): the endpoints at the addresses in `drop` stop and go
+    /// (what was queued on them completes with [`UsbError::Cancelled`]), and `add` come up.
+    /// Endpoints not named go on as they were. An address is not in both lists.
+    ///
+    /// # Errors
+    ///
+    /// If the controller refused (bandwidth, resources); then nothing changed.
+    fn reconfigure(
+        &self,
+        s: &Sleepable,
+        slot: SlotId,
+        drop: &[u8],
+        add: &[Endpoint],
+    ) -> Result<(), UsbError>;
+
     /// Gives configured bulk endpoints streams (USB 3.2 §8.12.1.4): up to
     /// `streams` each, as many as the controller and every endpoint's
     /// companion allow. Returns the count, stream IDs 1 to it; transfers

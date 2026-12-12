@@ -18,6 +18,7 @@
 #include <kenv.h>
 #include <sys/soundcard.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -68,7 +69,18 @@ is_hda(void)
 	if (n <= 0)
 		return (0);
 	buf[n] = '\0';
-	return (strstr(buf, "(Analog") != NULL);
+	if (strstr(buf, "(Analog") != NULL)
+		return (1);
+	/* A USB audio device (the uaudio case) plays and records the same way. */
+	{
+		char parent[32];
+		size_t len = sizeof(parent);
+
+		if (sysctlbyname("dev.pcm.0.%parent", parent, &len, NULL, 0) == 0 &&
+		    strncmp(parent, "uaudio", 6) == 0)
+			return (1);
+	}
+	return (0);
 }
 
 static int

@@ -34,10 +34,26 @@ pub struct Transfer {
     /// ([`HostController::open_streams`](crate::HostController::open_streams));
     /// 0 otherwise.
     pub stream: u16,
+    /// For an isochronous endpoint: the frames it is cut into
+    /// ([`Transfer::isochronous`]).
+    pub isoc: Option<Box<Isoc>>,
     /// Where its outcome is counted (the device's requests by transfer
     /// type, as `USB_DEVICESTATS` reports them), and its type.
     pub(crate) stats: Option<(Arc<Stats>, u8)>,
     done: Option<Done>,
+}
+
+/// The bytes each frame of an isochronous transfer moved, written by the controller before the
+/// transfer completes.
+pub type IsocActual = SpinLock<Vec<u32>>;
+
+/// How an isochronous transfer is cut.
+#[derive(Debug)]
+pub struct Isoc {
+    /// The bytes of each frame, as submitted.
+    pub frames: Vec<u32>,
+    /// Where the controller says how many each moved.
+    pub actual: Arc<IsocActual>,
 }
 
 /// A device's requests by transfer type (`UE_CONTROL` to
@@ -90,9 +106,31 @@ impl Transfer {
             buf,
             timeout_ms,
             stream: 0,
+            isoc: None,
             stats: None,
             done: Some(Box::new(done)),
         }
+    }
+
+    /// A transfer of `buf` on an isochronous endpoint, cut into frames of `frames[i]` bytes each
+    /// (one frame per service interval: a millisecond at full speed, an eighth of one at high
+    /// speed). The lengths add up to the buffer's. On completion, `done` gets the bytes moved in
+    /// all; how many each frame moved is in the returned [`IsocActual`], whose entry is 0 for a
+    /// frame the controller could not run (a missed service interval). A transfer that moves
+    /// some frames and misses others still completes `Ok`; it fails only if cancelled, or the
+    /// device went.
+    pub fn isochronous(
+        buf: IoBuf,
+        frames: Vec<u32>,
+        done: impl FnOnce(IoBuf, Result<usize, UsbError>) + Send + 'static,
+    ) -> (Self, Arc<IsocActual>) {
+        let actual = Arc::new(SpinLock::new(alloc::vec![0; frames.len()]));
+        let mut t = Self::new(buf, 0, done);
+        t.isoc = Some(Box::new(Isoc {
+            frames,
+            actual: Arc::clone(&actual),
+        }));
+        (t, actual)
     }
 
     /// The same, on bulk stream `stream`.

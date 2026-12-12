@@ -1112,6 +1112,27 @@ const BOOT_CASES: &[BootCase] = &[
     // The loader's random slide (KASLR): the same image booted three
     // times is not at the same address each time (`boot`'s check; one
     // quick kernel test per boot).
+    // A USB audio device on the xHCI controller, writing what the guest plays to a file
+    // (docs/AUDIO.md stage A5): `tests/user/hda.c` plays through it, as through the HD Audio
+    // case's.
+    BootCase {
+        name: "x86_64-uaudio",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        cmdline: "abyss.test.audio=1 abyss.test.uaudio=1 abyss.test.only=kernel::tests::usb_audio_device_attaches,kernel::tests::user_memory::user_test_programs_pass abyss.test.user=hda",
+        pass_status: 33,
+        expect: &[],
+        expect_saved: None,
+        lowmem: false,
+        audio: true,
+        audio_file: true,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
     BootCase {
         name: "x86_64-audio-file",
         vmm: Vmm::Qemu,
@@ -1852,8 +1873,16 @@ fn boot(
         let _ = std::fs::remove_file(&p);
         p
     });
+    let usb_audio = case.name.contains("uaudio");
+    let mut late_devices = Vec::new();
     if case.audio && case.vmm == Vmm::Qemu {
-        devices.extend(crate::qemu::audio_devices(audio_wav.as_deref()));
+        let a = crate::qemu::audio_devices(audio_wav.as_deref(), usb_audio);
+        // A USB audio device goes on the controller, so it follows the USB set.
+        if usb_audio {
+            late_devices = a;
+        } else {
+            devices.extend(a);
+        }
     }
     let vm = Vm {
         el2: case.el2,
@@ -1865,6 +1894,7 @@ fn boot(
         allow_reset: case.warm_reset,
         extra_disk: Some(scratch),
         devices,
+        late_devices,
         usb,
         // QEMU's user-mode network, for the network test (`vtnet0`).
         net: (case.vmm == Vmm::Qemu).then(|| crate::qemu::Net::User {

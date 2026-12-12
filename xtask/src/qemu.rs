@@ -154,6 +154,8 @@ pub(crate) struct Vm {
     /// Extra devices: bhyve `-s` slot specifications (`5,nvme,ram=64`) or
     /// QEMU `-device`/`-drive` argument pairs, passed through as given.
     pub(crate) devices: Vec<String>,
+    /// QEMU arguments that follow the USB set (a device on its controller).
+    pub(crate) late_devices: Vec<String>,
     /// The USB and input set ([`USB_SLOT`] on bhyve, [`Vm::usb_args`] on
     /// QEMU).
     pub(crate) usb: bool,
@@ -178,7 +180,7 @@ pub(crate) struct Vm {
 /// that takes what is played and gives silence for what is recorded (`wav` is `None`), or with an
 /// output-only codec on a back end that writes what is played to a WAV file at 48 kHz, 16 bits,
 /// stereo (the file back end has no input).
-pub(crate) fn audio_devices(wav: Option<&Path>) -> Vec<String> {
+pub(crate) fn audio_devices(wav: Option<&Path>, usb: bool) -> Vec<String> {
     let (backend, codec) = match wav {
         Some(p) => (
             format!(
@@ -189,6 +191,16 @@ pub(crate) fn audio_devices(wav: Option<&Path>) -> Vec<String> {
         ),
         None => ("none,id=snd0".into(), "hda-duplex,audiodev=snd0"),
     };
+    if usb {
+        // A USB audio device on the machine's xHCI controller, a port its other devices leave
+        // free (the sound goes to the same file back end).
+        return vec![
+            "-audiodev".into(),
+            backend,
+            "-device".into(),
+            "usb-audio,bus=xhci.0,port=6,audiodev=snd0".into(),
+        ];
+    }
     vec![
         "-audiodev".into(),
         backend,
@@ -343,7 +355,7 @@ pub(crate) fn cmd_run(mut args: Args) -> Result<()> {
         iommu,
         usb,
         devices: audio
-            .map(|a| audio_devices((a != "none").then(|| Path::new(&a))))
+            .map(|a| audio_devices((a != "none").then(|| Path::new(&a)), false))
             .unwrap_or_default(),
         qmp: qmp.as_ref().map(PathBuf::from),
         extra_disk,
@@ -436,6 +448,7 @@ impl Vm {
             pin: false,
             machine: None,
             devices: Vec::new(),
+            late_devices: Vec::new(),
             usb: false,
             cpu: None,
             smbios_system: None,
@@ -703,6 +716,7 @@ impl Vm {
         if self.usb {
             c.args(self.usb_args()?.iter().map(|d| pci(d)));
         }
+        c.args(&self.late_devices);
         match &self.net {
             None => {
                 c.args(["-nic", "none"]);

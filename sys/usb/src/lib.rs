@@ -40,7 +40,7 @@ pub use bus::USBUS;
 pub use device::{UsbDevice, UsbInterface};
 pub use hc::{HostController, NewDevice, PortState, SlotId};
 pub use hub::UHUB;
-pub use transfer::{Rejected, Transfer};
+pub use transfer::{Isoc, IsocActual, Rejected, Transfer};
 
 /// Why a transfer or request failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

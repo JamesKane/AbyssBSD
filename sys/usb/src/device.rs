@@ -97,6 +97,8 @@ pub struct UsbDevice {
     /// Its interfaces' nodes, by interface index; `None` once a driver
     /// was detached from userland (`USB_IFACE_DRIVER_DETACH`).
     pub(crate) ifaces: SpinLock<Vec<Option<DeviceId>>>,
+    /// The alternate setting each interface is in, as `(interface number, setting)`.
+    alts: SpinLock<Vec<(u8, u8)>>,
     /// The transfer type of each endpoint, by `(address & 0xf) | in << 4`.
     ep_types: [u8; 32],
     /// Tells it from a device plugged in later at the same place; a
@@ -212,6 +214,7 @@ impl UsbDevice {
             request: Request::default(),
             next_config: AtomicU8::new(0),
             ifaces: SpinLock::new(vec![None; iface_count]),
+            alts: SpinLock::new(i.config.defaults().map(|d| (d.number, 0)).collect()),
             session: i.session,
             slot_freed: AtomicBool::new(false),
             hc: i.hc,
@@ -507,6 +510,60 @@ impl UsbDevice {
         }
         self.hc
             .submit(slot, endpoint, None, self.counted(endpoint, t))
+    }
+
+    /// The alternate setting interface `number` is in.
+    #[must_use]
+    pub fn alternate(&self, number: u8) -> u8 {
+        self.alts
+            .lock()
+            .iter()
+            .find(|a| a.0 == number)
+            .map_or(0, |a| a.1)
+    }
+
+    /// Puts interface `number` in alternate setting `alternate` (`usbd_set_alt_interface_index`):
+    /// the controller drops the endpoints of the setting it leaves and brings up the new one's,
+    /// then the device is told (`SET_INTERFACE`). Whatever was queued on the old endpoints
+    /// completes as cancelled.
+    ///
+    /// # Errors
+    ///
+    /// If the interface or setting does not exist, the controller refused, or the device
+    /// stalled the request (the old setting's endpoints are then gone: select one again).
+    pub fn set_interface(&self, s: &Sleepable, number: u8, alternate: u8) -> Result<(), UsbError> {
+        let slot = self.slot.ok_or(UsbError::Invalid)?;
+        if self.is_gone() {
+            return Err(UsbError::Gone);
+        }
+        let new = self
+            .config
+            .interface(number, alternate)
+            .ok_or(UsbError::Invalid)?;
+        let old = self.config.interface(number, self.alternate(number));
+        let drop: Vec<u8> = old
+            .map(|o| o.endpoints.iter().map(|e| e.address).collect())
+            .unwrap_or_default();
+        let add: Vec<Endpoint> = new
+            .endpoints
+            .iter()
+            .filter(|e| e.transfer_type() != usb::descriptor::TransferType::Control)
+            .cloned()
+            .collect();
+        // Settings of one interface often use the same endpoint addresses, and a controller
+        // does not take one endpoint dropped and added in a single command: leave first, then
+        // come up.
+        if !drop.is_empty() {
+            self.hc.reconfigure(s, slot, &drop, &[])?;
+        }
+        if !add.is_empty() {
+            self.hc.reconfigure(s, slot, &[], &add)?;
+        }
+        self.control(s, Setup::set_interface(number, alternate), None)?;
+        if let Some(a) = self.alts.lock().iter_mut().find(|a| a.0 == number) {
+            a.1 = alternate;
+        }
+        Ok(())
     }
 
     /// Clears a halted endpoint: `CLEAR_FEATURE(ENDPOINT_HALT)` on the
