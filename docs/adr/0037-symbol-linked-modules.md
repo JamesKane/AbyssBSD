@@ -44,7 +44,10 @@ types the two sides compile from the same build.
 - The tables are maintenance: a change to a module can need a new line in a kernel crate. Private
   items are named in their own crate, and a `Drop` implementation a module calls needs
   `#[inline(never)]`, as it cannot be named.
-- **Open: generic instantiations.** Four of the spike's imports are `Arc` and `Vec` internals that the
-  optimizer merges or inlines away (`Arc<dyn Fence>`, `Arc<dyn IoDomain>`, `Arc<Ledger>`,
-  `RawVec<u64>`). They must be solved before a module can load.
+- **Generic instantiations.** Four of the spike's imports are `Arc` and `Vec` internals that the
+  compiler folds into identical functions (`Arc<Ledger>`'s `drop_slow` into `Arc<AtomicI32>`'s), and
+  no stable switch stops it. For each, a kernel *witness* function calls the instantiation; xtask
+  reads that call from the kernel's relocations (`--emit-relocs`) and exports the survivor under the
+  wanted name. With the witnesses, all 82 imports of a `panthor.ko` linked from the kernel's own
+  build resolve.
 - The loader looks symbols up, so the kernel carries a table of the exported names.

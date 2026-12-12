@@ -261,8 +261,12 @@ them in a `#[used]` table, which keeps them as functions at their own names:
 - A public item is named in the kernel crate's table; a private one in its own crate's.
 - A `Drop` implementation cannot be named, so one that a module calls has `#[inline(never)]` and is
   kept by the drop glue that calls it.
-- A generic instantiation is named from the crate that instantiates it. Some cannot be kept at all
-  (§11 question 11).
+- A generic instantiation is named from the crate that instantiates it.
+- The compiler folds some instantiations into identical functions, and their names are lost. For
+  such an import, a **witness**, a kernel function that calls the instantiation, shows what survived:
+  the kernel is linked with `--emit-relocs`, and xtask reads the witness's call and exports its
+  target under the wanted name. Folding only joins identical code, so the target is the function
+  asked for.
 
 The kernel's export table (name and address) is made from those symbols. xtask links the modules
 first, then checks every import against the kernel.
@@ -279,8 +283,9 @@ pub struct ModuleDecl {
 }
 ```
 
-The module's `#[global_allocator]` and panic handler call kernel functions that are exported for
-them by name.
+The module's `#[global_allocator]` forwards to kernel functions exported for it by name, and the
+shim stands in for the marker rustc's allocator shim would define. Panics go to the kernel's handler,
+an import like any other.
 
 The `'static` lifetimes here are a lie that the linker makes true: the module's memory lives until
 `kldunload` has proved nothing refers to it (§7). Every route by which the kernel can hold a
@@ -480,7 +485,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | Step | When | Work | Exit |
 |---|---|---|---|
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
-| **S3** Exports | First | The four instantiations of §11 question 11; the `#[used]` tables; the kernel's export table; `lib/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
+| **S3** Exports | First | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `lib/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | After S3 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
 | **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
@@ -533,6 +538,6 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 10. **References into a module from kernel registries.** A `static LockClass` in a driver is
     module memory. If witness or any other registry keeps a reference to it, it must copy instead
     (§7.2).
-11. **Generic instantiations that cannot be kept.** `Arc<dyn Fence>`, `Arc<dyn IoDomain>` and
-    `Arc<Ledger>`'s `drop_slow`, and `RawVec<u64>::grow_one`: the module expects the copy the
-    kernel's crate made, and the optimizer merges or inlines it away. S3's first task.
+11. **Generic instantiations the compiler folds away.** Answered 2026-12-12 by witnesses (§5.3).
+    Open within it: xtask must find the witnesses it needs from a module's unresolved imports, and
+    a generic type a module can name may still have no witness until one is written.
