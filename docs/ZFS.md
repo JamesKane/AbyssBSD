@@ -1,7 +1,6 @@
 # OpenZFS: stage Z1
 
-Status: **proposed design** (2026-12-13), revised after review (Fable: build with changes). Nothing here
-is built. It works out
+Status: **accepted design** (the owner, 2026-12-13), after review (Fable: build with changes). It works out
 stage Z1 of [ADR-0038](adr/0038-openzfs.md); §2 lists where it asks that record to change.
 FreeBSD paths are release/15.1.0's, under `sys/contrib/openzfs`.
 
@@ -19,10 +18,10 @@ FreeBSD paths are release/15.1.0's, under `sys/contrib/openzfs`.
 
 Not in Z1: mounting, volumes, snapshots (Z2, Z3), a ZFS root or preload (Z4), speed (Z5).
 
-## 2. Changes asked of ADR-0038
+## 2. Changes made to ADR-0038
 
 The survey behind this design (§10) and its review found these places where the record is wrong or
-too loose. The owner rules on them.
+too loose. The owner accepted all five.
 
 1. **Z1 writes some of the file system.** `zpool create` and `zfs create` call `zfs_create_fs`
    (`module/zfs/dsl_pool.c`), which lives in FreeBSD's layer: it builds the root directory, its

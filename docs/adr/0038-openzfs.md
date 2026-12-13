@@ -1,6 +1,7 @@
 # ADR-0038: OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust
 
-- Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0
+- Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0; decisions 6
+  and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md))
 - Date: 2026-12-13
 - Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),
@@ -116,7 +117,9 @@ interface"; there is no narrow one.
    that `read`, `write` and `mmap` agree (ADR-0013 decision 5). It also gains NFSv4 access control
    lists and a way for a file system to decide access itself: today a node's permissions are its
    mode, owner, group and flags. The cache is sized as FreeBSD's by default, gives memory back
-   when the page daemon asks, and memory it frees returns to the system.
+   when the page daemon asks, and memory it frees returns to the system. Until it is shown to give
+   memory back under pressure, its default ceiling is half of memory, not FreeBSD's memory less
+   1 GiB; FreeBSD's returns by Z5.
 
 7. **What `zfs.ko` takes from outside OpenZFS.** FreeBSD's module imports these from its kernel,
    and none of them is compiled from C here:
@@ -145,7 +148,8 @@ interface"; there is no narrow one.
    ZFS root preloads `zfs.ko` ([MODULES.md](../MODULES.md) step S8).
 
 10. **Unload as FreeBSD's.** `kldunload zfs` answers `EBUSY` while a dataset is mounted, a volume
-    is open, or fault injection is on. An imported pool alone does not refuse it. The module
+    has a device node (open or not), or fault injection is on. An imported pool alone does not
+    refuse it, unless it has such a volume. The module
     context of MODULES.md §5.4 owns what ZFS registers, and also takes an unload handler: it may
     refuse, and it stops the C's own threads and caches before the framework drains what the
     module registered. `pf` will use the same context.
@@ -174,8 +178,8 @@ Each ends on both architectures.
 | Stage | Work | Exit |
 |---|---|---|
 | **Z0** (done 2026-12-13) | Spike: compile the whole portable set against our headers; try FreeBSD's file system files against the interface | Met, but for stack depth, which is a lower bound from direct calls (7 KiB of 16). Decision 5 replaced |
-| **Z1** | The porting layer, the module context (before S7, which planned it with `pf`), the disk provider, the cache's hooks, `/dev/zfs`, `zfs.ko`; the structure layout check, and `zfs_cmd_t` and the error numbers against FreeBSD's; stack depth measured | Stock `zpool create -m none`, `status`, `scrub`, `export` and `import` work in QEMU; a pool made by FreeBSD 15.1 imports. Scrub speed is recorded, not gated |
-| **Z2** | Mounted datasets: the file system layer in Rust, the page cache, access control lists | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD. Sequential and small-file speed are recorded, not gated |
+| **Z1** | The porting layer, the module context (before S7, which planned it with `pf`), the disk provider, the cache's hooks, `/dev/zfs`, `zfs.ko`; the structure layout check, and `zfs_cmd_t` and the error numbers against FreeBSD's; stack depth measured; the creation of a file system, which `zpool create` and `zfs create` need | Stock `zpool create -m none`, `status`, `scrub`, `export`, `import` and `destroy`, and `zfs list`, `create`, `get` and `set`, work in QEMU; a pool made by FreeBSD 15.1 imports; FreeBSD mounts a pool made here, and scrubs it; `kldunload` leaves nothing behind. Scrub speed is recorded, not gated |
+| **Z2** | Mounted datasets: the file system layer in Rust, the page cache, access control lists | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD; `gzip` pools read. Sequential and small-file speed are recorded, not gated |
 | **Z3** | Snapshots, clones, send and receive, volumes, `.zfs`, jails, delegation, encryption | The ZFS tests of FreeBSD's kyua suite triaged as v1.0's were; pools exchanged with FreeBSD 15.1 in both directions |
 | **Z4** | ZFS root: `lib/zfs-boot`, the preload | An installed ZFS root boots in QEMU and on the X870E |
 | **Z5** | Performance | A ZFS component in the suite, passing [ADR-0014](0014-performance-parity-per-component.md) on both architectures |
