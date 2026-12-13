@@ -313,9 +313,11 @@ module reference is enumerated in §7.2.
   file system type (`zfs`), a control device (`/dev/zfs`, `/dev/pf`), packet filter hooks, cloned
   interfaces (`pflog`, `pfsync`), sysctls, threads, callouts, and task queues. Unload revokes and
   drains them in a fixed order, through the same ledger. `ModuleDecl` gains a load handler that is
-  given the context; there is no hand-written unload handler to get wrong.
-- **A refusal to unload.** `EBUSY` while a pool is imported, as FreeBSD's `zfs.ko` answers. `pf`
-  unloads as FreeBSD's does.
+  given the context. `zfs` also needs an unload handler, to stop its own threads and caches before
+  the ledger drains ([ADR-0038](adr/0038-openzfs.md), proposed).
+- **A refusal to unload.** `EBUSY` while a dataset is mounted, a volume is open or fault injection
+  is on, as FreeBSD's `zfs.ko` answers; an imported pool alone does not refuse it. `pf` unloads as
+  FreeBSD's does.
 - **More exports.** VFS and vnodes, the buffer and page interfaces, GEOM providers for ZFS;
   mbufs, `ifnet`, and the filter hooks for `pf`. `pf`'s hooks are on the packet path, so their
   calls count against [ADR-0014](adr/0014-performance-parity-per-component.md).
