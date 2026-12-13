@@ -4,6 +4,8 @@
 //! it: **implement** it, **refuse** (answer an error until a later stage), or **nothing** to do.
 //! The link fails on a name the C needs and nothing here or elsewhere in the module defines, so
 //! a name cannot go unclassed.
+//!
+//! Kept by hand: whoever writes a name takes it out of here.
 
 use core::ffi::c_int;
 
