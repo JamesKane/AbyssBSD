@@ -245,6 +245,12 @@ its tests passing; from step 2, a `kldunload` with the ledger check ends every t
 
 The Z1 exit is step 8. No hardware is needed.
 
+**On the build server**, which has pools and files of its own, steps 1, 6 and 7 run by this rule:
+`zpool list` first; test pools on memory disks, with names nothing there uses; `zpool import` with
+`-o cachefile=none` (or our pool is imported at the server's next boot) and `-R` a scratch
+directory (or its mount points land on the server's own); never `zpool import -a`; afterwards
+`zpool export` and `mdconfig -d`.
+
 ## 9. Risks
 
 - **File system creation** (§2) is behavior reproduced from reading, and a mistake shows only when
@@ -263,4 +269,7 @@ Two surveys on 2026-12-13: this kernel as of `77089095`, and FreeBSD 15.1's ZFS 
 Z0's spike (`spikes/zfs` on `spike/zfs-z0`) gave the symbol and stack figures. Already present and
 not listed above: `kern.geom.confxml`, `DIOCGSECTORSIZE`, `DIOCGMEDIASIZE` and `DIOCGFLUSH` on
 disks, `lio_listio` (which `zpool import` reads labels with; it is to be tested on a disk node),
-and `modfind` of a loaded module.
+and `modfind` of a loaded module. `open` heeds `O_EXCL` only with `O_CREAT`, so `libzfs`'s exclusive
+open of `/dev/zfs` and the library's second open both work. The kernel writes
+`/etc/zfs/zpool.cache` and never reads it (`rc.d/zpool` imports from it), so loading the module
+needs no file access.
