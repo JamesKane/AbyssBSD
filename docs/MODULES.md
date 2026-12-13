@@ -491,9 +491,17 @@ removed, and `asmc` calls its listeners under its lock.
 `drmn`, FreeBSD `drm-kmod`'s name for the framework (`drm.ko`), is built in; `amdgpu`, `panthor`
 and `linlondp` depend on it. `nvgpu` makes no graphics objects yet, and does not.
 
-**Open until the hardware runs:** the `amdgpu` engines are not halted one by one at detach, so the
-next load turns bus mastering on over whatever they were left with; `linlondp` leaves the display
-scanning a console buffer it never frees, through translation that detach may take away.
+**Run on the Orange Pi 6 Plus (2026-12-13):** `linlondp` and `panthor` load by `kld_list` and by
+hand, Sway renders on the Mali at 60 Hz, `kldunload` and `kldunload -f` are refused while it runs,
+and after it exits both unload, reload and run Sway again, with no leaked grant and no IOMMU fault
+logged. Card and render node numbers follow the load order, so scripts find a card by `hw.dri`, not
+by number. The first unload found the one defect QEMU could not: `komeda`'s hot-plug callback held
+the card.
+
+**Open:** the `amdgpu` engines are not halted one by one at detach, so the next load turns bus
+mastering on over whatever they were left with (`amdgpu` and `nvgpu` have not been unloaded on
+hardware); `linlondp` leaves the display scanning a console buffer it never frees, through
+translation that detach may take away (no fault was logged).
 
 ## 8. Userland
 
@@ -560,7 +568,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
-| **S5** GPU modules | Code done 2026-12-13; hardware exit open | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
+| **S5** GPU modules | Code done 2026-12-13; Orange Pi run the same day; X870E open | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
