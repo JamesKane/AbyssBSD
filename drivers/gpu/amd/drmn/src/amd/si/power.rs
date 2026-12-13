@@ -175,14 +175,9 @@ impl SiPower {
             self.log(format_args!("power: no video BIOS in VFCT"));
             return None;
         };
-        let Some(firmware) = crate::firmware() else {
-            self.log(format_args!("power: no firmware reader"));
-            return None;
-        };
         let read = |name: &str| -> Option<Vec<u8>> {
             let path = alloc::format!("{FIRMWARE_DIRECTORY}/{name}");
-            firmware
-                .read(s, &path)
+            drm::read_firmware(s, &path)
                 .map_err(|e| self.log(format_args!("power: {path} not read: {e:?}")))
                 .ok()
         };
@@ -358,12 +353,27 @@ impl SiPower {
     pub(crate) fn stop(&self, s: &Sleepable) {
         self.stopping.store(true, Ordering::Release);
         self.wake.wake_all();
-        let Some(mut power) = self.take_waiting(s) else {
-            self.log(format_args!("power: still busy; not shut down: power off"));
-            return;
-        };
-        self.shut_down_taken(s, &mut power);
-        self.put(power);
+        // Not put back once taken: it stays taken, so that no later write starts a run on a
+        // device the driver has let go of.
+        let taken = self.take_waiting(s);
+        match taken {
+            Some(mut power) => {
+                self.shut_down_taken(s, &mut power);
+                // Before `power`, and the memory it holds, is dropped.
+                self.stopped();
+            }
+            None => {
+                self.log(format_args!("power: still busy; not shut down: power off"));
+                self.stopped();
+            }
+        }
+    }
+
+    /// Whatever the run left, the GPU makes no transaction from here: its memory goes next.
+    fn stopped(&self) {
+        if let Some(gpu) = self.aperture.upgrade() {
+            gpu.pci().set_bus_master(false);
+        }
     }
 
     fn state(&self) -> Arc<str> {
@@ -406,7 +416,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, power: &Arc<Si
         return;
     }
     let p = Arc::clone(power);
-    crate::sysctls::trigger_with(
+    sysctl::add_trigger_with(
         t,
         node,
         "si_power",
@@ -414,7 +424,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, power: &Arc<Si
         move |n| p.request(n),
     );
     let p = Arc::clone(power);
-    crate::sysctls::trigger_with(
+    sysctl::add_trigger_with(
         t,
         node,
         "si_allow_display",
@@ -431,7 +441,7 @@ pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, power: &Arc<Si
         },
     );
     let p = Arc::clone(power);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "si_shutdown",

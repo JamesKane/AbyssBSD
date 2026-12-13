@@ -28,7 +28,8 @@ use sync::SpinLock;
 use vgapci::Aperture;
 use vm::dma::DmaCoherent;
 
-use crate::sysctls::trigger;
+use core::sync::atomic::{AtomicBool, Ordering};
+use sysctl::add_trigger as trigger;
 
 /// The GPU's registers for `nvgpu`'s sequences.
 struct Hw<'a>(&'a Aperture);
@@ -69,6 +70,8 @@ pub(crate) struct Control {
     gpu: Weak<Aperture>,
     boot_0: u32,
     flush: SpinLock<Option<Flush>>,
+    /// The driver has stopped: no page is registered again. Set and read under `flush`.
+    released: AtomicBool,
 }
 
 impl core::fmt::Debug for Control {
@@ -84,6 +87,7 @@ impl Control {
             gpu,
             boot_0,
             flush: SpinLock::new(None),
+            released: AtomicBool::new(false),
         }
     }
 
@@ -135,6 +139,10 @@ impl Control {
         if slot.is_some() {
             return Ok(());
         }
+        // Relaxed: the lock orders it.
+        if self.released.load(Ordering::Relaxed) {
+            return Err(Errno::ENXIO);
+        }
         self.log(format_args!("allocating the flush page"));
         let page = gpu
             .dma_tag()
@@ -173,10 +181,11 @@ impl Control {
         }
     }
 
-    /// Clears the flush registers before the page goes (the driver's stop).
+    /// Clears the flush registers before the page goes (the driver's stop), for good.
     pub(crate) fn release(&self) {
+        let mut slot = self.flush.lock();
+        self.released.store(true, Ordering::Relaxed);
         if let Ok(gpu) = self.gpu() {
-            let mut slot = self.flush.lock();
             self.clear_flush(&gpu, &mut slot);
         }
     }

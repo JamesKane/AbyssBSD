@@ -73,6 +73,39 @@ pub fn int_writer(
     })
 }
 
+/// A node under `node` that runs `action` when 1 is written, and shows 0: a driver's
+/// one-shot command.
+pub fn add_trigger(
+    t: &mut Tree,
+    node: NodeId,
+    name: &str,
+    description: &str,
+    action: impl Fn() -> Result<(), abi::errno::Errno> + Send + Sync + 'static,
+) {
+    add_trigger_with(t, node, name, description, move |v| {
+        if v == 1 { action() } else { Ok(()) }
+    });
+}
+
+/// As [`add_trigger`], with `action` given the number written.
+pub fn add_trigger_with(
+    t: &mut Tree,
+    node: NodeId,
+    name: &str,
+    description: &str,
+    action: impl Fn(i32) -> Result<(), abi::errno::Errno> + Send + Sync + 'static,
+) {
+    let _ = t.add_writable(
+        node,
+        Number::Auto,
+        name,
+        description,
+        0,
+        Value::Int(Box::new(|| 0)),
+        int_writer(action),
+    );
+}
+
 /// A writer for a `uint8_t` node (`sysctl_handle_8`): `EINVAL` if
 /// nothing comes. A `SYSCTL_BOOL` stores any nonzero value as 1.
 pub fn u8_writer(

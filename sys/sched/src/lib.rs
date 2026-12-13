@@ -45,6 +45,7 @@ mod wait;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::cell::Cell;
 use core::fmt;
 use core::ptr;
@@ -747,7 +748,12 @@ impl<'a> Builder<'a> {
         self,
         f: impl FnOnce(&Sleepable) + Send + 'static,
     ) -> Result<Arc<Thread>, SpawnError> {
-        self.start(thread::Entry::Closure(Box::new(f)))
+        // Where the code that runs `f` is: this instance is compiled with whoever spawns, so
+        // for a module's closure it is in the module.
+        let origin = origin_of(&f);
+        let t = self.start(thread::Entry::Closure(Box::new(f)))?;
+        note_origin(origin, &t);
+        Ok(t)
     }
 
     /// Starts the thread running `f(arg)`, which never returns: a thread
@@ -800,6 +806,39 @@ impl<'a> Builder<'a> {
         make_runnable(Arc::clone(&t));
         Ok(t)
     }
+}
+
+/// An address in the code of the instance of this for `F`.
+fn origin_of<F>(_: &F) -> usize {
+    (origin_of::<F> as fn(&F) -> usize) as usize
+}
+
+/// The kernel threads started with a closure, by where their code is: a module's memory is
+/// kept while a thread it started runs ([`threads_from`]).
+static ORIGINS: SpinLock<Vec<(usize, alloc::sync::Weak<Thread>)>> = SpinLock::new(Vec::new());
+
+fn running(t: &alloc::sync::Weak<Thread>) -> bool {
+    t.upgrade()
+        .is_some_and(|t| !t.exited.load(Ordering::Acquire))
+}
+
+fn note_origin(origin: usize, t: &Arc<Thread>) {
+    let mut origins = ORIGINS.lock();
+    // Those that ended make room, so the list stays as long as the threads alive.
+    if origins.len() == origins.capacity() {
+        origins.retain(|(_, t)| running(t));
+    }
+    origins.push((origin, Arc::downgrade(t)));
+}
+
+/// How many threads started with code in `start..start + len` have not exited.
+#[must_use]
+pub fn threads_from(start: usize, len: usize) -> usize {
+    let origins = ORIGINS.lock();
+    origins
+        .iter()
+        .filter(|(at, t)| at.wrapping_sub(start) < len && running(t))
+        .count()
 }
 
 /// Starts a kernel thread running `f` at `priority`.
@@ -2018,6 +2057,7 @@ pub fn exports() {
         crate::thread::Thread::join,
         crate::wait::WaitQueue::wake_all,
         crate::current_ref,
+        crate::note_origin,
     );
     lock::exports();
     list::exports();

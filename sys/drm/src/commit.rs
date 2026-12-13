@@ -741,6 +741,26 @@ impl Kms {
         ticker.arm(frame, tick, (unit << 8) | crtc);
     }
 
+    /// If `driver` says the display reads no client's buffer any more, goes back to the state
+    /// the card was made with and drops the framebuffers kept for the display.
+    pub(crate) fn release_display(&self, s: &Sleepable, driver: impl FnOnce() -> bool) {
+        let _guard = self.commit_lock.lock(s);
+        if !driver() {
+            return;
+        }
+        *self.state.lock() = self.initial.clone();
+        for p in &self.planes {
+            p.hw.release();
+        }
+        let gone: Vec<_> = self
+            .shown
+            .lock()
+            .iter_mut()
+            .filter_map(Option::take)
+            .collect();
+        drop(gone);
+    }
+
     /// Stops the frame timers and ends every wait: the device is going.
     pub(crate) fn shutdown(&self) {
         for rt in &self.rt {

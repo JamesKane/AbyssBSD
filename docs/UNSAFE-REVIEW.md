@@ -1235,6 +1235,9 @@ FILES: 48 reviewed of 48
   - `drop_slow` does what `Arc::drop_slow` does: the strong count is zero, the caller has synchronized with every other owner, and `this` is not used again. It drops the value once, then releases the weak reference the strong ones shared. It takes `Weak::from_raw`'s pointer from `Arc::as_ptr`, so it relies on the pinned standard library's `Arc` layout. For a `dyn` value only the vtable is read after the drop. `panic = "abort"` covers the unwind guard the library's version has.
   - A `drop_slow!` stand-in's symbol name and type are the same, or end in the same name (asserted at compile time).
   - `alloc_error`: `size` and `align` are a valid `Layout`'s, as the compiler's out-of-memory path passes them.
+  - `arc_from_slice` stands for `Arc<[u8]>::copy_from_slice`, which is private: the same Rust signature in the pinned toolchain, and `Arc::from(v)` has its effect. Its own symbol differs, so it cannot call itself.
+  - The same-last-name assertion says little for a `dyn Fn` (`arc_limit`): both names end in `Send` whatever the signature, so that pair is matched by reading it.
+  - Witnesses are read for the one call they make and are never run. `witness_vec_fence` would be sound if it were (it pushes a clone of an element it found).
 - Findings:
   - UNSOUND: a stand-in's name and its type were written separately, with nothing to hold them together.
     - Resolution: the name is made from the type; where it cannot be, the last names must match.

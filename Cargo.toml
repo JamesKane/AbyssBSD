@@ -2,8 +2,11 @@
 resolver = "3"
 members = [
     "lib/base/export",
+    "modules/amdgpu",
     "modules/ktest-edu",
+    "modules/linlondp",
     "modules/ktest-nodep",
+    "modules/nvgpu",
     "modules/panthor",
     "sys/module",
     "xtask",
@@ -40,7 +43,8 @@ members = [
     "drivers/bus/isa",
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
-    "drivers/gpu/drmn",
+    "drivers/gpu/amd/drmn",
+    "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/rge",
     "drivers/usb/rts5453",
@@ -198,7 +202,8 @@ default-members = [
     "drivers/bus/isa",
     "drivers/watchdog/ichwd",
     "drivers/net/igc",
-    "drivers/gpu/drmn",
+    "drivers/gpu/amd/drmn",
+    "drivers/gpu/nvidia/drmn",
     "drivers/block/nvme",
     "drivers/net/rge",
     "drivers/usb/rts5453",
@@ -344,6 +349,63 @@ opt-level = 1
 
 # docs/ENGINEERING.md §1: the kernel is optimized even in debug builds.
 [profile.dev.package.kernel]
+opt-level = 2
+
+# A module's own crates (xtask/src/module.rs) instantiate their generics themselves, rather
+# than import whichever crate's copy rustc would share below opt-level 2: the kernel names
+# what modules import (docs/MODULES.md §5.3).
+[profile.dev.package.module-amdgpu]
+opt-level = 2
+
+[profile.dev.package.drmn-amd]
+opt-level = 2
+
+[profile.dev.package.amdgpu]
+opt-level = 2
+
+[profile.dev.package.amd-kms]
+opt-level = 2
+
+[profile.dev.package.module-nvgpu]
+opt-level = 2
+
+[profile.dev.package.drmn-nvidia]
+opt-level = 2
+
+[profile.dev.package.nvgpu]
+opt-level = 2
+
+[profile.dev.package.module-linlondp]
+opt-level = 2
+
+[profile.dev.package.linlondp]
+opt-level = 2
+
+[profile.dev.package.sky1-dp]
+opt-level = 2
+
+[profile.dev.package.sky1-dp-tx]
+opt-level = 2
+
+[profile.dev.package.sky1-usbdp-phy]
+opt-level = 2
+
+[profile.dev.package.module-panthor]
+opt-level = 2
+
+[profile.dev.package.panthor-driver]
+opt-level = 2
+
+[profile.dev.package.panthor]
+opt-level = 2
+
+[profile.dev.package.module-ktest-edu]
+opt-level = 2
+
+[profile.dev.package.module-ktest-nodep]
+opt-level = 2
+
+[profile.dev.package.edu]
 opt-level = 2
 
 [profile.release]

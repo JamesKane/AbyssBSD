@@ -323,6 +323,11 @@ pub fn create(g: Geometry, mem: &'static dyn FrameMemory) -> Result<Arc<GopKms>,
 }
 
 impl DrmDriver for GopKms {
+    // What is shown was copied to the firmware's framebuffer at the commit.
+    fn release_display(&self, _: &sched::Sleepable) -> bool {
+        true
+    }
+
     fn info(&self) -> DriverInfo {
         DriverInfo {
             name: "simpledrm",

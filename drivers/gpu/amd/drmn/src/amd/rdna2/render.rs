@@ -461,7 +461,9 @@ impl Render {
                     continue;
                 }
                 idle = 0;
-                if let Some(amd) = r.amd.upgrade() {
+                if let Some(amd) = r.amd.upgrade()
+                    && let Some(_pass) = amd.gate.enter()
+                {
                     // A job that never finishes is found here too, on the
                     // engines something waits for (an idle engine's last job
                     // is not a hang).

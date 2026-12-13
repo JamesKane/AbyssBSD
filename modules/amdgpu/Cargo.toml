@@ -1,0 +1,22 @@
+[package]
+name = "module-amdgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The shim of amdgpu.ko (docs/MODULES.md §5.2). `cargo xtask` links it.
+[lib]
+name = "module_amdgpu"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+bus = { path = "../../sys/bus" }
+drmn-amd = { path = "../../drivers/gpu/amd/drmn" }
+
+[lints]
+workspace = true

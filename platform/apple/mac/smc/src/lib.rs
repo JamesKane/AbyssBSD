@@ -151,12 +151,12 @@ pub fn off_platform_limit(f: &LimitFn) {
 }
 
 fn publish_limit(on: bool) {
-    let listeners = {
-        let l = LISTENERS.lock();
-        LIMIT_ON.store(on, Ordering::Release);
-        l.clone()
-    };
-    for f in listeners {
+    // Called under the lock, so that once `off_platform_limit` returns no call of the
+    // listener is under way: it may be a module's, about to be unloaded. A listener only
+    // records the change and wakes its thread.
+    let listeners = LISTENERS.lock();
+    LIMIT_ON.store(on, Ordering::Release);
+    for f in listeners.iter() {
         f(on);
     }
 }

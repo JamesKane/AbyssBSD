@@ -17,11 +17,55 @@ use vm::object::{Object, PageIndex};
 
 use crate::driver::DrmDriver;
 use crate::gem::{HandleTable, OffsetSpace};
+use crate::live::{Live, Retired};
 
 /// `card<N>`'s mode and group: `video` (44), as FreeBSD's ports expect;
 /// devfs rules may widen it.
 const CARD_MODE: u16 = 0o660;
 const GID_VIDEO: u32 = 44;
+
+/// Where `publish_bus_info` puts them.
+fn publish(t: &mut sysctl::Tree, unit: u32, render: bool, busid: &str, modesetting: bool) {
+    let root = t.root();
+    let node = |t: &mut sysctl::Tree, parent, name: &str, desc: &str| {
+        t.child(parent, name)
+            .or_else(|| t.add_node(parent, sysctl::Number::Auto, name, desc).ok())
+    };
+    let string = |t: &mut sysctl::Tree, parent, desc: &str| {
+        let busid = String::from(busid);
+        let _ = t.add_value(
+            parent,
+            sysctl::Number::Auto,
+            "busid",
+            desc,
+            sysctl::Value::Str(Box::new(move |out| out.push_str(&busid))),
+        );
+    };
+    if let Some(n) = node(t, root, "hw", "")
+        .and_then(|hw| node(t, hw, "dri", "Direct rendering devices"))
+        .and_then(|dri| node(t, dri, &format!("{unit}"), "A graphics card"))
+    {
+        string(t, n, "The device's bus address");
+        let m = i32::from(modesetting);
+        let _ = t.add_value(
+            n,
+            sysctl::Number::Auto,
+            "modesetting",
+            "Whether the card sets display modes",
+            sysctl::Value::Int(Box::new(move || m)),
+        );
+    }
+    if let Some(drm) =
+        node(t, root, "dev", "").and_then(|dev| node(t, dev, "drm", "Direct rendering nodes"))
+    {
+        let minors = [Some(unit), render.then_some(128 + unit)];
+        for minor in minors.into_iter().flatten() {
+            if let Some(n) = node(t, drm, &format!("{minor}"), "A node") {
+                string(t, n, "Its device's bus address");
+            }
+        }
+    }
+}
 
 /// The most event bytes a file may have queued (`event_space`).
 const EVENT_SPACE: usize = 4096;
@@ -33,22 +77,20 @@ static UNITS: SpinLock<BTreeSet<u32>> = SpinLock::new(BTreeSet::new());
 /// one offset manager per device would allow only because an import there gets a new offset).
 static OFFSETS: SpinLock<OffsetSpace> = SpinLock::new(OffsetSpace::new());
 
-static CARDS: SpinLock<alloc::collections::BTreeMap<u32, alloc::sync::Weak<Card>>> =
+/// The registered cards: each lives from [`register`] to [`Card::unregister`], whether or not its
+/// driver keeps a reference.
+static CARDS: SpinLock<alloc::collections::BTreeMap<u32, Arc<Card>>> =
     SpinLock::new(alloc::collections::BTreeMap::new());
 
 /// Every registered card.
 #[must_use]
 pub fn cards() -> Vec<Arc<Card>> {
-    CARDS
-        .lock()
-        .values()
-        .filter_map(alloc::sync::Weak::upgrade)
-        .collect()
+    CARDS.lock().values().cloned().collect()
 }
 
 /// The card with unit `unit`, if it is registered.
 pub(crate) fn card_by_unit(unit: u32) -> Option<Arc<Card>> {
-    CARDS.lock().get(&unit)?.upgrade()
+    CARDS.lock().get(&unit).cloned()
 }
 
 /// A registered Direct Rendering Manager device.
@@ -69,6 +111,10 @@ pub struct Card {
     /// authenticates them.
     magics: SpinLock<alloc::collections::BTreeMap<u32, alloc::sync::Weak<Open>>>,
     next_magic: AtomicU32,
+    /// Whether `hw.dri.<unit>` and its nodes' sysctls are published.
+    published: AtomicBool,
+    /// Last, so that it counts until the driver is dropped.
+    retired: Retired,
 }
 
 impl core::fmt::Debug for Card {
@@ -104,12 +150,14 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
         magics: SpinLock::new(alloc::collections::BTreeMap::new()),
         next_magic: AtomicU32::new(1),
         next_group: AtomicU32::new(1),
+        published: AtomicBool::new(false),
+        retired: Retired::default(),
     });
     // The device is "drm/<minor>" (what `devname(3)` gives, and what the
     // graphics library reads the minor from); "dri/card<N>" and
     // "dri/renderD<M>" are the names clients open.
     let path = format!("drm/{unit}");
-    let node = Arc::new(Node(Arc::clone(&card)));
+    let node = Arc::new(Node(Arc::downgrade(&card)));
     if vfs::devices::make_dev(path.as_bytes(), CARD_MODE, 0, GID_VIDEO, node).is_none() {
         UNITS.lock().remove(&unit);
         return Err(Errno::ENXIO);
@@ -119,7 +167,7 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
     let _ = card.path.set(path);
     if card.driver.render() {
         let rpath = format!("drm/{}", 128 + unit);
-        let rnode = Arc::new(RenderNode(Arc::clone(&card)));
+        let rnode = Arc::new(RenderNode(Arc::downgrade(&card)));
         if vfs::devices::make_dev(rpath.as_bytes(), CARD_MODE, 0, GID_VIDEO, rnode).is_some() {
             let ralias = format!("dri/renderD{}", 128 + unit);
             let _ =
@@ -128,7 +176,7 @@ pub fn register(driver: Arc<dyn DrmDriver>) -> Result<Arc<Card>, Errno> {
         }
     }
     crate::sw_sync::register();
-    CARDS.lock().insert(unit, Arc::downgrade(&card));
+    CARDS.lock().insert(unit, Arc::clone(&card));
     if let Some(k) = card.driver.kms() {
         k.attach(unit);
     }
@@ -143,7 +191,7 @@ pub fn panic_restore() {
     let Some(cards) = CARDS.try_lock() else {
         return;
     };
-    for c in cards.values().filter_map(alloc::sync::Weak::upgrade) {
+    for c in cards.values() {
         c.driver.panic_restore();
     }
 }
@@ -155,8 +203,8 @@ pub fn retire_firmware_cards(s: &Sleepable) -> usize {
     let cards: Vec<Arc<Card>> = CARDS
         .lock()
         .values()
-        .filter_map(alloc::sync::Weak::upgrade)
         .filter(|c| c.driver.firmware_framebuffer())
+        .cloned()
         .collect();
     for c in &cards {
         c.unregister(s);
@@ -175,6 +223,17 @@ impl Card {
     #[must_use]
     pub fn driver(&self) -> &Arc<dyn DrmDriver> {
         &self.driver
+    }
+
+    /// For an unload: with no file open on the card's own node, lets go of what the last
+    /// client left on the display ([`DrmDriver::release_display`]).
+    pub(crate) fn release_display(&self, s: &Sleepable) {
+        if self.open_files().iter().any(|f| !f.render) {
+            return;
+        }
+        if let Some(k) = self.driver.kms() {
+            k.release_display(s, || self.driver.release_display(s));
+        }
     }
 
     /// Takes the device away: its node goes, every open file is dead
@@ -201,7 +260,49 @@ impl Card {
             k.shutdown();
         }
         CARDS.lock().remove(&self.unit);
+        self.unpublish_bus_info(s);
         UNITS.lock().remove(&self.unit);
+        self.retired.retire();
+    }
+
+    /// Publishes where the graphics library finds which device this card belongs to, as
+    /// FreeBSD's drm-kmod does: `hw.dri.<unit>.busid` and `.modesetting`, and per node
+    /// `dev.drm.<minor>.busid`, which libdrm's FreeBSD platform-device support reads to tell
+    /// which card and render node are one device's. Gone with the card.
+    pub fn publish_bus_info(&self, s: &Sleepable, busid: &str, modesetting: bool) {
+        let Some(env) = crate::env() else {
+            return;
+        };
+        if self.published.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (unit, render) = (self.unit, self.driver.render());
+        (env.sysctl)(s, &mut |t| publish(t, unit, render, busid, modesetting));
+    }
+
+    fn unpublish_bus_info(&self, s: &Sleepable) {
+        let Some(env) = crate::env() else {
+            return;
+        };
+        if !self.published.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let unit = self.unit;
+        (env.sysctl)(s, &mut |t| {
+            let root = t.root();
+            let under = |t: &sysctl::Tree, path: &[&str]| {
+                path.iter().try_fold(root, |n, name| t.child(n, name))
+            };
+            for path in [
+                ["hw", "dri", &format!("{unit}")],
+                ["dev", "drm", &format!("{unit}")],
+                ["dev", "drm", &format!("{}", 128 + unit)],
+            ] {
+                if let Some(n) = under(t, &path) {
+                    t.remove(n);
+                }
+            }
+        });
     }
 
     /// The open file with number `id`.
@@ -267,7 +368,12 @@ impl Card {
             group: AtomicU32::new(0),
             master_pid: AtomicI32::new(0),
             name: SpinLock::new(None),
+            _live: Live::new(),
         });
+        // After the file is counted (`live::quiesce`).
+        if crate::live::closing() {
+            return Err(Errno::ENXIO);
+        }
         if !render {
             self.adopt_master(&open);
         }
@@ -347,21 +453,24 @@ impl Card {
     }
 }
 
-/// The device node; each open is an [`Open`].
-struct RenderNode(Arc<Card>);
+/// The device node; each open is an [`Open`]. It does not keep the card: something may hold the
+/// node after the device has gone.
+struct RenderNode(alloc::sync::Weak<Card>);
 
 impl CharDevice for RenderNode {
     fn instance(&self, _: &Sleepable) -> Result<Option<Arc<dyn CharDevice>>, Errno> {
-        let open: Arc<dyn CharDevice> = self.0.open_render()?;
+        let card = self.0.upgrade().ok_or(Errno::ENODEV)?;
+        let open: Arc<dyn CharDevice> = card.open_render()?;
         Ok(Some(open))
     }
 }
 
-struct Node(Arc<Card>);
+struct Node(alloc::sync::Weak<Card>);
 
 impl CharDevice for Node {
     fn instance(&self, _: &Sleepable) -> Result<Option<Arc<dyn CharDevice>>, Errno> {
-        let open: Arc<dyn CharDevice> = self.0.open_file()?;
+        let card = self.0.upgrade().ok_or(Errno::ENODEV)?;
+        let open: Arc<dyn CharDevice> = card.open_file()?;
         Ok(Some(open))
     }
 }
@@ -411,6 +520,7 @@ pub struct Open {
     master_pid: AtomicI32,
     /// The name the client gave itself (`SET_CLIENT_NAME`).
     pub(crate) name: SpinLock<Option<String>>,
+    _live: Live,
 }
 
 impl core::fmt::Debug for Open {

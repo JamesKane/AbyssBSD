@@ -390,7 +390,7 @@ impl Driver for Komeda {
         // The card exists for userland from here.
         match drm::register(self.card.clone()) {
             Ok(n) => {
-                crate::dri::publish(cx.sleepable(), n.unit(), false, "platform:komeda", true);
+                n.publish_bus_info(cx.sleepable(), "platform:komeda", true);
                 // What drm-kmod sends when a monitor comes or goes
                 // (`drm_sysfs_connector_hotplug_event`): libudev-devd turns it
                 // into the "change" event wlroots takes as a hot-plug. The

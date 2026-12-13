@@ -438,13 +438,16 @@ impl Irq {
 
     /// Turns the display's event and the handler off.
     pub(crate) fn stop(&self) {
-        if !self.active.swap(false, Ordering::AcqRel) {
-            return;
-        }
-        if let Some(gpu) = self.gpu.upgrade() {
+        if self.active.swap(false, Ordering::AcqRel)
+            && let Some(gpu) = self.gpu.upgrade()
+        {
             let w = Bar5(&gpu);
             w.write32(OTG0_GLOBAL_SYNC_STATUS, 0);
             ih::disable(&w);
+        }
+        // The function's vector outlives this driver, and this driver its module.
+        if let Some(gpu) = self.gpu.upgrade() {
+            gpu.clear_sink();
         }
     }
 

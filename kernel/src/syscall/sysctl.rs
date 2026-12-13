@@ -157,7 +157,12 @@ fn serve(
         return Ok((out, None));
     }
     // `sysctl_root`'s checks.
-    let (kind, writer) = crate::sysctl::read(s, |t| t.access(oid)).unzip();
+    let found = crate::sysctl::read(s, |t| t.access(oid));
+    // A node that is not there is `ENOENT` before any check of a write (`sysctl_find_oid`).
+    if new.is_some() && found.is_none() {
+        return Err(Errno::ENOENT);
+    }
+    let (kind, writer) = found.unzip();
     let kind = kind.unwrap_or(0);
     let writer = writer.flatten();
     let cred = crate::fs::cred(s);
@@ -262,6 +267,7 @@ pub(super) fn sysctl(
     newp: u64,
     newlen: u64,
 ) -> SysResult {
+    let _handling = crate::sysctl::Handling::begin();
     let n = usize::try_from(namelen)
         .ok()
         .filter(|n| (2..=CTL_MAXNAME).contains(n))
@@ -292,6 +298,7 @@ pub(super) fn sysctlbyname(
     newp: u64,
     newlen: u64,
 ) -> SysResult {
+    let _handling = crate::sysctl::Handling::begin();
     let len = usize::try_from(namelen)
         .ok()
         .filter(|&l| l <= 1024)

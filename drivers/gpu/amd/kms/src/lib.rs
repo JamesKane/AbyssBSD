@@ -633,6 +633,12 @@ impl DrmDriver for AmdKms {
         self.screen.restore();
     }
 
+    fn release_display(&self, _: &sched::Sleepable) -> bool {
+        // The console's surface, and the client's buffer on show let go of.
+        self.screen.restore();
+        true
+    }
+
     fn file_closed(&self, file: u64) {
         if let Some(r) = self.render.get() {
             r.file_closed(file);

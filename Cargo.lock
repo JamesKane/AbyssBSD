@@ -399,7 +399,8 @@ dependencies = [
  "cix-sky1",
  "cpufreq",
  "devtree",
- "drmn",
+ "drmn-amd",
+ "drmn-nvidia",
  "edu",
  "gpiobus",
  "hcons",
@@ -456,6 +457,7 @@ dependencies = [
  "kms-check",
  "sched",
  "sync",
+ "sysctl",
  "vfs",
  "vm",
 ]
@@ -465,7 +467,7 @@ name = "drm-fourcc"
 version = "0.0.0"
 
 [[package]]
-name = "drmn"
+name = "drmn-amd"
 version = "0.0.0"
 dependencies = [
  "abi",
@@ -477,11 +479,23 @@ dependencies = [
  "edid",
  "irq",
  "kms-check",
- "nvgpu",
  "sched",
  "sync",
  "sysctl",
  "vfs",
+ "vgapci",
+ "vm",
+]
+
+[[package]]
+name = "drmn-nvidia"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "nvgpu",
+ "sync",
+ "sysctl",
  "vgapci",
  "vm",
 ]
@@ -505,6 +519,7 @@ dependencies = [
  "pci",
  "regs",
  "sched",
+ "sysctl",
  "vfs",
 ]
 
@@ -585,6 +600,7 @@ dependencies = [
  "drm",
  "drm-fourcc",
  "kms-check",
+ "sched",
 ]
 
 [[package]]
@@ -858,6 +874,7 @@ dependencies = [
  "aml",
  "arch-aarch64",
  "arch-x86_64",
+ "asmc",
  "bootproto",
  "bufcache",
  "bus",
@@ -871,7 +888,6 @@ dependencies = [
  "driver-table",
  "drm",
  "drm-fourcc",
- "drmn",
  "efi",
  "elf",
  "evdev",
@@ -1035,6 +1051,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-amdgpu"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "drmn-amd",
+ "module",
+]
+
+[[package]]
 name = "module-ktest-edu"
 version = "0.0.0"
 dependencies = [
@@ -1049,6 +1074,26 @@ version = "0.0.0"
 dependencies = [
  "bus",
  "edu",
+ "module",
+]
+
+[[package]]
+name = "module-linlondp"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "linlondp",
+ "module",
+ "sky1-dp",
+ "sky1-usbdp-phy",
+]
+
+[[package]]
+name = "module-nvgpu"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "drmn-nvidia",
  "module",
 ]
 

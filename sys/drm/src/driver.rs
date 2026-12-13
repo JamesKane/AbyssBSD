@@ -323,6 +323,14 @@ pub trait DrmDriver: Send + Sync {
     /// render node's files do not count.
     fn last_close(&self) {}
 
+    /// Called with no file open on the card, when a graphics module is about to be unloaded:
+    /// the driver shows the console again and lets go of what it holds of a client's buffers.
+    /// Returns whether the display now reads none of them; the core then forgets what was
+    /// committed and frees them. Commits wait meanwhile.
+    fn release_display(&self, _: &sched::Sleepable) -> bool {
+        false
+    }
+
     /// A mapping of `pages` pages from page `page` of the card's file that is no buffer's: a
     /// page of the driver's own (panthor's flush-ID page, at an offset above every buffer's).
     /// `None` leaves the offset to the buffers. An object it returns is shared, as buffers'

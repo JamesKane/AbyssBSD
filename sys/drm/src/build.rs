@@ -315,6 +315,7 @@ impl KmsBuilder {
             connectors,
             props,
             std,
+            initial: state.clone(),
             state: SpinLock::new(state),
             blobs: SpinLock::new(blobs),
             fbs: SpinLock::new(BTreeMap::new()),

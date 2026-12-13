@@ -461,10 +461,15 @@ pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -
 const LINKER_HINTS_VERSION: i32 = 1;
 
 /// The modules the boot tests load, with the damaged copies of the test module, as memory disk
-/// paths and the files here.
+/// paths and the files here. `amdgpu` is one, though no test boot's machine has its hardware:
+/// the tests see with it what an unload of a graphics module waits for.
 fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    for (module, path) in images.modules.iter().filter(|(m, _)| m.test) {
+    for (module, path) in images
+        .modules
+        .iter()
+        .filter(|(m, _)| m.test || m.name == "amdgpu")
+    {
         files.push((format!("boot/kernel/{}.ko", module.name), path.clone()));
         if module.name == crate::module::TEST_MODULE {
             let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

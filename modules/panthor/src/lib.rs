@@ -9,4 +9,5 @@ module::module!(
     name: "panthor",
     version: 1,
     drivers: [panthor_driver::POWER_DRIVER, panthor_driver::DRIVER],
+    depends: ["drmn"],
 );

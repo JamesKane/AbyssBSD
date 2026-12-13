@@ -119,13 +119,10 @@ pub(crate) fn read_image(
         &mut name,
     );
     let path = format!("{STORE}{}", core::str::from_utf8(&name[..n]).unwrap_or(""));
-    let file = crate::firmware()
-        .ok_or("no firmware reader")?
-        .read(s, &path)
-        .map_err(|e| {
-            log(format_args!("reading {path}: {e:?}"));
-            "firmware image missing"
-        })?;
+    let file = drm::read_firmware(s, &path).map_err(|e| {
+        log(format_args!("reading {path}: {e:?}"));
+        "firmware image missing"
+    })?;
     Ok(Image { path, file })
 }
 

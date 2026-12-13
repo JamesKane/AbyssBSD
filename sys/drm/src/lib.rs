@@ -30,6 +30,7 @@ pub mod gem;
 mod ioctl;
 pub mod kms;
 mod kms_ioctl;
+mod live;
 pub mod resv;
 mod sw_sync;
 pub mod sync_file;
@@ -42,6 +43,7 @@ pub use build::{KmsBuilder, in_formats_blob};
 pub use card::{Card, Open, cards, panic_restore, register, retire_firmware_cards};
 pub use dmabuf::DmaBuf;
 pub use driver::{DriverInfo, DrmDriver, DumbLimits, IoctlCx};
+pub use live::{Quiesce, quiesce, retired_cards};
 pub use sync_file::SyncFile;
 pub use syncobj::{Done, Fence, Signal, SyncObj};
 
@@ -119,7 +121,17 @@ pub struct Env {
     /// signal: `EBADF` for no such descriptor, `EINVAL` for one that is not
     /// an eventfd.
     pub import_eventfd: ImportEventfd,
+    /// Runs `f` on the sysctl tree, under its lock.
+    pub sysctl: WithSysctls,
+    /// The whole firmware file at `path`, read from the root file system by
+    /// the calling thread.
+    pub firmware: fn(&sched::Sleepable, &str) -> Result<alloc::vec::Vec<u8>, Errno>,
+    /// The integer value of a loader tunable, if it is set.
+    pub tunable: fn(&str) -> Option<i32>,
 }
+
+/// See [`Env::sysctl`].
+pub type WithSysctls = fn(&sched::Sleepable, &mut dyn FnMut(&mut sysctl::Tree));
 
 /// See [`Env::import_eventfd`].
 pub type ImportEventfd = fn(&sched::Sleepable, i32) -> Result<alloc::sync::Arc<dyn Signal>, Errno>;
@@ -133,6 +145,23 @@ pub fn init(env: Env) {
 
 pub(crate) fn env() -> Option<&'static Env> {
     ENV.get()
+}
+
+/// Reads the firmware file at `path` for a graphics driver: the images are the GPU vendor's,
+/// put in place by the operator. Read from a thread that may sleep.
+///
+/// # Errors
+///
+/// The error number of whatever failed (`ENOENT`, `EIO`, `EFBIG`); `ENXIO` before the
+/// kernel's environment is set.
+pub fn read_firmware(s: &sched::Sleepable, path: &str) -> Result<alloc::vec::Vec<u8>, Errno> {
+    (env().ok_or(Errno::ENXIO)?.firmware)(s, path)
+}
+
+/// The loader tunable `name` (`TUNABLE_INT_FETCH`), if it is set.
+#[must_use]
+pub fn tunable(name: &str) -> Option<i32> {
+    (env()?.tunable)(name)
 }
 
 /// A shared object of one page of system memory holding `bytes` (the rest zero), for

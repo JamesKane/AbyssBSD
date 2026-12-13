@@ -253,6 +253,11 @@ struct Layer {
 }
 
 impl PlaneHw for Layer {
+    fn release(&self) {
+        let gone = core::mem::take(&mut *self.held.lock());
+        drop(gone);
+    }
+
     fn formats(&self) -> &[Fourcc] {
         &self.formats
     }
@@ -547,7 +552,7 @@ impl Card {
 
     /// Shows the console's layer again on pipeline 0, if it has one and the
     /// pipeline runs its frame size: register writes and a flush. `wait`:
-    /// for the latch too (not on the panic path). Whether it did.
+    /// for the latch too (not on the panic path). Whether it did (and, with `wait`, latched).
     fn show_console(&self, wait: bool) -> bool {
         let inner = &self.inner;
         let Some(cfg) = inner.console.get() else {
@@ -563,10 +568,9 @@ impl Card {
             inner.dpu.hide(0, l);
         }
         if wait {
-            let _ = inner.dpu.flush_wait(0);
-        } else {
-            inner.dpu.flush(0);
+            return inner.dpu.flush_wait(0).is_ok();
         }
+        inner.dpu.flush(0);
         true
     }
 
@@ -605,9 +609,33 @@ impl DrmDriver for Card {
             }
         } else if self.inner.console.get().is_some() {
             self.inner.plat.log(format_args!(
-                "komeda: the console is not shown again: the display runs another mode"
+                "komeda: the console is not shown again: another mode runs, or no latch"
             ));
         }
+    }
+
+    fn release_display(&self, _: &sched::Sleepable) -> bool {
+        // Every pipeline is made to read none of a client's buffers: the console where it can
+        // be shown, else nothing at all, and latched.
+        let console = self.show_console(true);
+        let dpu = &self.inner.dpu;
+        for p in usize::from(console)..dpu.layout().pipes.len() {
+            if dpu.active_size(p).is_none() {
+                continue;
+            }
+            for l in 0..dpu.layout().pipes[p].layers.len() {
+                dpu.hide(p, l);
+            }
+            if dpu.flush_wait(p).is_err() {
+                return false;
+            }
+        }
+        let mut shown = self.inner.shown.lock();
+        *shown = [[None; 4]; 2];
+        if console && let Some(cfg) = self.inner.console.get() {
+            shown[0][0] = Some(*cfg);
+        }
+        true
     }
 
     /// The console back at once: register writes and a flush, no lock, no

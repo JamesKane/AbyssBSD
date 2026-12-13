@@ -19,12 +19,10 @@ impl Amd {
     /// display.
     pub(crate) fn chip_reset_trigger(&self) -> Result<(), abi::errno::Errno> {
         let me = self.me.upgrade().ok_or(abi::errno::Errno::ENXIO)?;
-        sched::spawn("amd-reset", sched::Priority::KERNEL, move |s| {
-            let r = me.chip_reset(s);
-            me.log(format_args!("chip reset: finished: {r:?}"));
+        on_thread(&me, "amd-reset", |a, s| {
+            let r = a.chip_reset(s);
+            a.log(format_args!("chip reset: finished: {r:?}"));
         })
-        .map(|_| ())
-        .map_err(|_| abi::errno::Errno::EAGAIN)
     }
 
     /// [`Amd::chip_reset_trigger`] without the video BIOS's initialisation
@@ -1032,32 +1030,57 @@ impl Amd {
 }
 
 /// The triggers.
+/// A trigger's action: `f`, unless the driver is stopping.
+fn gated(
+    a: &Arc<Amd>,
+    f: impl Fn(&Arc<Amd>) -> Result<(), abi::errno::Errno> + Send + Sync + 'static,
+) -> impl Fn() -> Result<(), abi::errno::Errno> + Send + Sync + 'static {
+    let a = Arc::clone(a);
+    move || {
+        let _pass = a.gate.enter().ok_or(abi::errno::Errno::ENXIO)?;
+        f(&a)
+    }
+}
+
+/// Runs `f` on a kernel thread of its own, which `stop` waits for.
+fn on_thread(
+    a: &Arc<Amd>,
+    name: &str,
+    f: impl FnOnce(&Amd, &sched::Sleepable) + Send + 'static,
+) -> Result<(), abi::errno::Errno> {
+    let a = Arc::clone(a);
+    sched::spawn(name, sched::Priority::KERNEL, move |s| {
+        if let Some(_pass) = a.gate.enter() {
+            f(&a, s);
+        }
+    })
+    .map(|_| ())
+    .map_err(|_| abi::errno::Errno::EAGAIN)
+}
+
 pub(super) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "discover",
         "Write 1 to read the IP discovery table and log it",
-        move || r.discover(),
+        gated(a, |r| r.discover()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "vram",
         "Write 1 to read a few words of VRAM through BAR0 and log them (read-only)",
-        move || r.vram_probe(),
+        gated(a, |r| r.vram_probe()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "refresh",
         "Write 1 to count frames for three seconds and log the refresh rate they make (read-only)",
-        move || r.refresh(),
+        gated(a, |r| r.refresh()),
     );
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "panic_restore",
@@ -1067,52 +1090,44 @@ pub(super) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             Ok(())
         },
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "flip",
         "Write 1 to show a test pattern from video memory for three seconds, then restore the firmware's picture",
-        move || r.flip_test(),
+        gated(a, |r| r.flip_test()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "gmc",
         "Write 1 to set the graphics hub up: the GART's table in video memory, the apertures, context 0, an invalidation",
-        move || r.gmc(amdgpu::rdna2::gmc::Hub::Gfx),
+        gated(a, |r| r.gmc(amdgpu::rdna2::gmc::Hub::Gfx)),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "gmc_mm",
         "Write 1 to set the memory hub up (the display's and the interrupt handler's): as `gmc`",
-        move || r.gmc(amdgpu::rdna2::gmc::Hub::Mm),
+        gated(a, |r| r.gmc(amdgpu::rdna2::gmc::Hub::Mm)),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "psp",
         "Write 1 to bring the security processor up: the ring, the table of contents, the trusted memory zone (on a kernel thread; see the log)",
-        move || {
-            let r = Arc::clone(&r);
-            sched::spawn("amd-psp", sched::Priority::KERNEL, move |s| {
-                r.psp_bring_up(s)
-            })
-            .map(|_| ())
-            .map_err(|_| abi::errno::Errno::EAGAIN)
-        },
+        gated(a, |r| on_thread(r, "amd-psp", |r, s| r.psp_bring_up(s))),
     );
     let r = Arc::clone(a);
-    crate::sysctls::trigger_with(
+    sysctl::add_trigger_with(
         t,
         node,
         "mode",
         "Write a CTA video identification code (16 = 1080p60, 31 = 1080p50) to change the mode at the firmware's pixel clock; the picture goes while the generator restarts",
-        move |vic| r.set_mode(vic),
+        move |vic| {
+            let _pass = r.gate.enter().ok_or(abi::errno::Errno::ENXIO)?;
+            r.set_mode(vic)
+        },
     );
     for (name, help, f) in [
         (
@@ -1252,67 +1267,48 @@ pub(super) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) 
             Amd::hdmi_off,
         ),
     ] {
-        let r = Arc::clone(a);
-        crate::sysctls::trigger(t, node, name, help, move || f(&r));
+        sysctl::add_trigger(t, node, name, help, gated(a, move |r| f(r)));
     }
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "gc_fw",
         "Write 1 to hand the graphics, compute and DMA engines' firmware to the security processor and start the RLC autoload (on a kernel thread; see the log)",
-        move || {
-            let r = Arc::clone(&r);
-            sched::spawn("amd-gc", sched::Priority::KERNEL, move |s| r.gc_load(s))
-                .map(|_| ())
-                .map_err(|_| abi::errno::Errno::EAGAIN)
-        },
+        gated(a, |r| on_thread(r, "amd-gc", |r, s| r.gc_load(s))),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "dmcub",
         "Write 1 to load the display microcontroller's firmware through the security processor (on a kernel thread; see the log)",
-        move || {
-            let r = Arc::clone(&r);
-            sched::spawn("amd-dmcub", sched::Priority::KERNEL, move |s| {
-                r.dmcub_load(s)
-            })
-            .map(|_| ())
-            .map_err(|_| abi::errno::Errno::EAGAIN)
-        },
+        gated(a, |r| on_thread(r, "amd-dmcub", |r, s| r.dmcub_load(s))),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "doorbells",
         "Write 1 to enable the doorbell aperture and publish the interrupt handler's read pointer through its doorbell",
-        move || r.doorbells(),
+        gated(a, |r| r.doorbells()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "interrupts",
         "Write 1 to make the interrupt handler's ring and turn the frame-start interrupt on",
-        move || r.start_interrupts(),
+        gated(a, |r| r.start_interrupts()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "memory",
         "Write 1 to read the memory, interrupt and doorbell registers and log them (read-only)",
-        move || r.memory(),
+        gated(a, |r| r.memory()),
     );
-    let r = Arc::clone(a);
-    crate::sysctls::trigger(
+    sysctl::add_trigger(
         t,
         node,
         "display",
         "Write 1 to read the display registers and log them (read-only)",
-        move || r.display(),
+        gated(a, |r| r.display()),
     );
 }

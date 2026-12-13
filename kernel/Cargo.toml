@@ -13,9 +13,11 @@ bench = false
 
 [features]
 # Runs the in-kernel tests instead of the normal boot path.
-ktest = ["arch-x86_64/ktest"]
+ktest = ["arch-x86_64/ktest", "dep:panthor-driver"]
 
 [dependencies]
+# A module in a shipped kernel (docs/MODULES.md §5.1); the tests attach it to a test device.
+panthor-driver = { path = "../drivers/gpu/arm/panthor/driver", optional = true }
 export = { path = "../lib/base/export" }
 crc = { path = "../lib/data/crc" }
 bufcache = { path = "../sys/bufcache" }
@@ -33,6 +35,7 @@ bus = { path = "../sys/bus" }
 drm = { path = "../sys/drm" }
 drm-fourcc = { path = "../drivers/gpu/common/drm-fourcc" }
 amd-kms = { path = "../drivers/gpu/amd/kms" }
+asmc = { path = "../platform/apple/mac/smc" }
 gop-kms = { path = "../drivers/gpu/firmware/gop-kms" }
 evdev = { path = "../sys/evdev" }
 input = { path = "../sys/input" }
@@ -79,9 +82,7 @@ security = { path = "../sys/security" }
 smbios = { path = "../lib/firmware/smbios" }
 mbuf = { path = "../sys/mbuf" }
 net = { path = "../sys/net" }
-drmn = { path = "../drivers/gpu/drmn" }
 sky1-pd = { path = "../platform/cix/sky1/pd" }
-panthor-driver = { path = "../drivers/gpu/arm/panthor/driver" }
 hda-driver = { path = "../drivers/sound/hda/driver" }
 snd-dummy = { path = "../drivers/sound/dummy" }
 sound = { path = "../sys/sound" }

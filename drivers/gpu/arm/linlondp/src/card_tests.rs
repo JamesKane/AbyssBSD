@@ -624,6 +624,11 @@ fn the_console_gets_a_framebuffer_at_the_mode_and_comes_back_at_the_last_close()
     r.sim.poke(p.bs.offset + bs::ACTIVESIZE, 1280 | 720 << 16);
     r.card.last_close();
     assert_ne!(r.sim.live(l0 + layer::P0_PTR_HIGH), 4);
+    // For an unload it shows nothing instead, and holds the client's buffer no more.
+    assert!(r.card.release_display(&sl()));
+    r.layers[0].release();
+    assert_eq!(r.sim.live(l0 + layer::CONTROL) & layer::CTRL_EN, 0);
+    assert_eq!(Arc::strong_count(&f), 1);
 }
 
 #[test]

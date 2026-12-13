@@ -191,6 +191,9 @@ pub trait CrtcHw: Send + Sync {
 
 /// A plane's hardware: one layer.
 pub trait PlaneHw: Send + Sync {
+    /// Lets go of the framebuffers it holds: the display reads none of them any more
+    /// ([`crate::DrmDriver::release_display`]).
+    fn release(&self) {}
     /// Pixel formats it scans out.
     fn formats(&self) -> &[Fourcc];
     /// Modifiers it accepts, for every format.
@@ -416,6 +419,8 @@ pub struct Kms {
     pub(crate) props: Vec<Prop>,
     pub(crate) std: Std,
     pub(crate) state: SpinLock<State>,
+    /// The state as the card was made, which [`Kms::release_display`] goes back to.
+    pub(crate) initial: State,
     pub(crate) blobs: SpinLock<BTreeMap<ObjId, Arc<Blob>>>,
     pub(crate) fbs: SpinLock<BTreeMap<ObjId, Arc<Fb>>>,
     /// Each plane's `IN_FORMATS` blob.

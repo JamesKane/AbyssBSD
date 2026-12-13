@@ -53,7 +53,6 @@ use vm::dma::DmaConstraints;
 mod console;
 mod cursor;
 mod display;
-mod dri;
 pub mod proto;
 mod queue;
 mod region;
@@ -243,6 +242,14 @@ impl DrmDriver for GpuCard {
         if let Some(t) = &self.three {
             t.file_closed(file);
         }
+    }
+
+    fn release_display(&self, _: &sched::Sleepable) -> bool {
+        if self.screen.console.get().is_none() {
+            return false;
+        }
+        self.last_close();
+        true
     }
 
     fn last_close(&self) {
@@ -547,12 +554,7 @@ impl Driver for VtGpu {
             self.unit,
             card.unit()
         ));
-        dri::publish(
-            cx.sleepable(),
-            card.unit(),
-            self.three.lock().is_some(),
-            self.dev.bus_id(),
-        );
+        card.publish_bus_info(cx.sleepable(), self.dev.bus_id(), true);
         // The console moves to this display, in place of the firmware's.
         match console::Console::new(&self.host, number, width, height, None) {
             None => bus::manager().log(format_args!(

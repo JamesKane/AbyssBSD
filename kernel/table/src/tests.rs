@@ -219,17 +219,38 @@ fn check(drivers: &[DriverDecl]) -> Vec<String> {
     out
 }
 
-/// The drivers that come only as modules. `panthor`'s are in the AArch64 table too, and so are
-/// checked with it.
-const MODULE_DRIVERS: &[DriverDecl] = &[edu::DRIVER];
+/// The drivers that come only as modules, of each ISA's kernel (`MODULES` in
+/// `xtask/src/module.rs`).
+fn module_drivers(isa: Isa) -> &'static [DriverDecl] {
+    /// Plug-in devices' and the tests'.
+    const BOTH: &[DriverDecl] = &[edu::DRIVER, drmn_amd::DRIVER, drmn_nvidia::DRIVER];
+    /// And the Sky1's.
+    const SKY1: &[DriverDecl] = &[
+        edu::DRIVER,
+        drmn_amd::DRIVER,
+        drmn_nvidia::DRIVER,
+        panthor_driver::POWER_DRIVER,
+        panthor_driver::DRIVER,
+        sky1_usbdp_phy::acpi_driver::DRIVER,
+        sky1_dp::DRIVER,
+        linlondp::komeda::DRIVER,
+    ];
+    match isa {
+        Isa::X86_64 => BOTH,
+        Isa::Aarch64 => SKY1,
+    }
+}
+
+/// An ISA's kernel's drivers and its modules'.
+fn with_modules(isa: Isa) -> Vec<DriverDecl> {
+    [isa.drivers(), module_drivers(isa)].concat()
+}
 
 /// A loaded module's drivers bid against the table's: no tie there either.
 #[test]
 fn no_table_with_every_module_has_ties() {
     for isa in ISAS {
-        let mut drivers = isa.drivers().to_vec();
-        drivers.extend_from_slice(MODULE_DRIVERS);
-        let ties = check(&drivers);
+        let ties = check(&with_modules(isa));
         assert!(ties.is_empty(), "{isa:?} with modules: {ties:?}");
     }
 }
@@ -302,11 +323,11 @@ fn every_driver_is_in_its_machines_table() {
                 uid: None,
                 ..AcpiIdent::default()
             };
-            if !matches(isa.drivers(), &ident).is_empty() {
+            if !matches(&with_modules(isa), &ident).is_empty() {
                 continue;
             }
             for other in ISAS.into_iter().filter(|&o| o != isa) {
-                for drv in matches(other.drivers(), &ident) {
+                for drv in matches(&with_modules(other), &ident) {
                     wrong.push(format!(
                         "{name} ({isa:?}): {} ({:?}) matched only by {other:?}'s {drv}",
                         i.path(d).to_text(),
@@ -442,7 +463,7 @@ fn stuck(name: &str) -> Vec<(String, Vec<String>)> {
             uid: None,
             ..AcpiIdent::default()
         };
-        let has = Isa::of(name).drivers().iter().any(|drv| match drv.ids {
+        let has = with_modules(Isa::of(name)).iter().any(|drv| match drv.ids {
             Ids::Acpi(t) => t.iter().any(|e| e.rank_for(&ident).is_some()),
             _ => false,
         });

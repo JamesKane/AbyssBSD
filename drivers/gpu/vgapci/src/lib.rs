@@ -45,7 +45,7 @@ use pci::BarKind;
 use pci::bus::{Messages, PciChild};
 use regs::Bytes;
 use sched::{IrqCx, Sleepable};
-use sync::{Once, SpinLock};
+use sync::SpinLock;
 use vm::dma::{DmaConstraints, DmaTag};
 
 /// PCI class 03h, subclass 00h: a VGA-compatible controller.
@@ -76,8 +76,9 @@ pub struct Aperture {
     doorbells: Option<(MmioGrant<Bytes>, usize)>,
     pci: Arc<PciChild>,
     tag: Option<DmaTag>,
-    /// What the GPU driver does with the function's interrupt, set once.
-    sink: Once<Arc<dyn InterruptSink>>,
+    /// What the GPU driver does with the function's interrupt, while it is there. The driver
+    /// may be a module, so it takes it back before it goes.
+    sink: SpinLock<Option<Arc<dyn InterruptSink>>>,
     /// Whether a message-signalled vector was set up for it.
     has_irq: AtomicBool,
 }
@@ -173,11 +174,31 @@ impl Aperture {
         self.vram.as_ref().map(|(m, _)| m.phys())
     }
 
-    /// Registers the driver's interrupt handler. Only the first registration
-    /// takes; `false` for a later one. The handler runs for the life of
-    /// the function: a driver that goes first makes its sink do nothing.
+    /// Registers the driver's interrupt handler, until [`Aperture::clear_sink`]; `false`
+    /// while there is one.
     pub fn set_sink(&self, sink: Arc<dyn InterruptSink>) -> bool {
-        self.sink.set(sink).is_ok()
+        let mut held = self.sink.lock();
+        if held.is_some() {
+            return false;
+        }
+        *held = Some(sink);
+        true
+    }
+
+    /// Takes the handler back and waits for the calls inside it, for a driver that is stopping.
+    pub fn clear_sink(&self) {
+        let Some(sink) = self.sink.lock().take() else {
+            return;
+        };
+        // No new call finds it; each under way holds it.
+        while Arc::strong_count(&sink) > 1 {
+            sched::yield_now();
+        }
+    }
+
+    /// The handler, held for one call of it.
+    fn sink(&self) -> Option<Arc<dyn InterruptSink>> {
+        self.sink.lock().clone()
     }
 
     /// Whether the function has a message-signalled interrupt for a sink.
@@ -345,7 +366,7 @@ fn amd_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Aper
             doorbells,
             pci: Arc::clone(child),
             tag,
-            sink: Once::new(),
+            sink: SpinLock::new(None),
             has_irq: AtomicBool::new(false),
         })),
         Err(e) => {
@@ -394,7 +415,7 @@ fn si_aperture(cx: &mut AttachCx<'_>, child: &Arc<PciChild>) -> Option<Arc<Apert
             doorbells: None,
             pci: Arc::clone(child),
             tag: None,
-            sink: Once::new(),
+            sink: SpinLock::new(None),
             has_irq: AtomicBool::new(false),
         })),
         Err(e) => {
@@ -420,7 +441,7 @@ pub struct VgaPci {
 /// The interrupt filter: whatever the GPU driver registered handles it; with
 /// none, the interrupt is nobody's.
 fn interrupt_filter(d: &VgaPci, _: usize, cx: &IrqCx) -> Filter {
-    match d.aperture.as_ref().and_then(|a| a.sink.get()) {
+    match d.aperture.as_ref().and_then(|a| a.sink()) {
         Some(sink) => sink.interrupt(cx),
         None => Filter::Stray,
     }
@@ -428,7 +449,7 @@ fn interrupt_filter(d: &VgaPci, _: usize, cx: &IrqCx) -> Filter {
 
 /// The vector's thread: the GPU driver's, when its filter asked for it.
 fn interrupt_thread(d: &VgaPci, _: usize, s: &Sleepable) {
-    if let Some(sink) = d.aperture.as_ref().and_then(|a| a.sink.get()) {
+    if let Some(sink) = d.aperture.as_ref().and_then(|a| a.sink()) {
         sink.thread(s);
     }
 }
@@ -469,7 +490,7 @@ impl Driver for VgaPci {
                     doorbells: None,
                     pci: Arc::clone(&child),
                     tag: Some(tag),
-                    sink: Once::new(),
+                    sink: SpinLock::new(None),
                     has_irq: AtomicBool::new(false),
                 }));
             }
@@ -527,7 +548,12 @@ impl Driver for VgaPci {
         }
         if let Some(a) = &self.aperture {
             let ident = Ident::Channel {
-                class: "drmn",
+                // Each vendor's driver matches its own (both are named `drmn`).
+                class: if self.vendor == VENDOR_NVIDIA {
+                    "drmn-nvidia"
+                } else {
+                    "drmn-amd"
+                },
                 channel: 0,
             };
             let link = Registers(Arc::downgrade(a), self.vendor);

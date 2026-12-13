@@ -11,6 +11,7 @@
 //! Behavior reference: docs/GRAPHICS.md §5.1, and the `sync_file` uapi
 //! (`linux/sync_file.h`) as userland sees it.
 
+use crate::live::Live;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
@@ -35,6 +36,7 @@ pub struct SyncFile {
     me: Weak<SyncFile>,
     fences: Vec<Arc<dyn Fence>>,
     notify: Notify,
+    _live: Live,
 }
 
 impl core::fmt::Debug for SyncFile {
@@ -63,6 +65,7 @@ impl SyncFile {
             me: me.clone(),
             fences,
             notify: Notify::new(),
+            _live: Live::new(),
         });
         f.arm();
         f

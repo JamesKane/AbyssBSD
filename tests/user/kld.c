@@ -8,7 +8,9 @@
  * PT_GNU_RELRO, a missing dependency, an unprivileged caller), what kldstat,
  * kldfind, modfind and the walks show of a loaded file, reads and writes
  * through /dev/edu0, unloading with the node open, and a loop of loads and
- * unloads while other processes do I/O.  Without the module files (on FreeBSD)
+ * unloads while other processes do I/O and keep calls in the module's sysctl
+ * (each unload has the module's thread to wait for too).  With a graphics card
+ * there, that a graphics module stays while anything of the card is open.  Without the module files (on FreeBSD)
  * it does nothing; without the device it checks all but the I/O.
  *
  * With the kenv variable abyss.test.kld_securelevel set, it ends by raising
@@ -19,6 +21,8 @@
  */
 
 #include <sys/param.h>
+#include <sys/ioccom.h>
+#include <sys/ioctl.h>
 #include <sys/linker.h>
 #include <sys/module.h>
 #include <sys/stat.h>
@@ -38,6 +42,9 @@
 #define	DIR	"/boot/kernel/"
 #define	MODULE	"ktest_edu"
 #define	NODE	"/dev/edu0"
+#define	SLOW	"dev.edu.0.slow"
+#define	GRAPHICS "amdgpu"
+#define	CARD	"/dev/dri/card0"
 
 /* Loads and unloads of the stress loop. */
 #define	ROUNDS	200
@@ -187,6 +194,23 @@ user(void)
 	}
 }
 
+/* Keeps calls in the module's code through its sysctl, which comes and goes. */
+static void
+writer(void)
+{
+	int one = 1;
+
+	for (;;) {
+		if (sysctlbyname(SLOW, NULL, NULL, &one, sizeof(one)) != 0 &&
+		    errno != ENOENT) {
+			printf("kld: the writer: %s\n", strerror(errno));
+			fflush(stdout);
+			_exit(1);
+		}
+		usleep(100);
+	}
+}
+
 static void
 stress(void)
 {
@@ -196,8 +220,11 @@ stress(void)
 
 	for (i = 0; i < nitems(users); i++) {
 		users[i] = fork();
-		if (users[i] == 0)
+		if (users[i] == 0) {
+			if (i == 0)
+				writer();
 			user();
+		}
 		CHECK(users[i] > 0, "fork: %s", strerror(errno));
 	}
 	held = -1;
@@ -231,6 +258,124 @@ stress(void)
 		    "a reader ended: %#x", status);
 		kill(users[i], SIGKILL);
 		waitpid(users[i], &status, 0);
+	}
+}
+
+/* The requests of the graphics interface a mode set takes (base has no headers for them). */
+struct card_res {
+	uint64_t fb_ids, crtc_ids, connector_ids, encoder_ids;
+	uint32_t count_fbs, count_crtcs, count_connectors, count_encoders;
+	uint32_t min_width, max_width, min_height, max_height;
+};
+struct mode_info {
+	uint32_t clock;
+	uint16_t hdisplay, hsync_start, hsync_end, htotal, hskew;
+	uint16_t vdisplay, vsync_start, vsync_end, vtotal, vscan;
+	uint32_t vrefresh, flags, type;
+	char name[32];
+};
+struct get_connector {
+	uint64_t encoders, modes, props, prop_values;
+	uint32_t count_modes, count_props, count_encoders;
+	uint32_t encoder_id, connector_id, connector_type, connector_type_id;
+	uint32_t connection, mm_width, mm_height, subpixel, pad;
+};
+struct create_dumb {
+	uint32_t height, width, bpp, flags, handle, pitch;
+	uint64_t size;
+};
+struct add_fb {
+	uint32_t fb_id, width, height, pitch, bpp, depth, handle;
+};
+struct set_crtc {
+	uint64_t connectors;
+	uint32_t count_connectors, crtc_id, fb_id, x, y, gamma_size, mode_valid;
+	struct mode_info mode;
+};
+#define	GET_RESOURCES	_IOWR('d', 0xa0, struct card_res)
+#define	SET_CRTC	_IOWR('d', 0xa2, struct set_crtc)
+#define	GET_CONNECTOR	_IOWR('d', 0xa7, struct get_connector)
+#define	ADD_FB		_IOWR('d', 0xae, struct add_fb)
+#define	CREATE_DUMB	_IOWR('d', 0xb2, struct create_dumb)
+
+/* Shows a buffer of its own on `fd`'s card, as a compositor does.  0 if it did. */
+static int
+show(int fd)
+{
+	uint32_t crtcs[8], connector_ids[8], connector;
+	struct mode_info modes[64];
+	struct card_res res = { 0 };
+	struct get_connector conn = { 0 };
+	struct create_dumb dumb = { .bpp = 32 };
+	struct add_fb fb = { .bpp = 32, .depth = 24 };
+	struct set_crtc crtc = { .count_connectors = 1, .mode_valid = 1 };
+
+	if (ioctl(fd, GET_RESOURCES, &res) != 0 || res.count_crtcs == 0 ||
+	    res.count_crtcs > nitems(crtcs) || res.count_connectors == 0 ||
+	    res.count_connectors > nitems(connector_ids))
+		return (-1);
+	res.count_fbs = res.count_encoders = 0;
+	res.crtc_ids = (uintptr_t)crtcs;
+	res.connector_ids = (uintptr_t)connector_ids;
+	if (ioctl(fd, GET_RESOURCES, &res) != 0)
+		return (-1);
+	connector = connector_ids[0];
+	conn.connector_id = connector;
+	if (ioctl(fd, GET_CONNECTOR, &conn) != 0 || conn.count_modes == 0 ||
+	    conn.count_modes > nitems(modes))
+		return (-1);
+	conn.count_props = conn.count_encoders = 0;
+	conn.modes = (uintptr_t)modes;
+	if (ioctl(fd, GET_CONNECTOR, &conn) != 0)
+		return (-1);
+	dumb.width = fb.width = modes[0].hdisplay;
+	dumb.height = fb.height = modes[0].vdisplay;
+	if (ioctl(fd, CREATE_DUMB, &dumb) != 0)
+		return (-1);
+	fb.pitch = dumb.pitch;
+	fb.handle = dumb.handle;
+	if (ioctl(fd, ADD_FB, &fb) != 0)
+		return (-1);
+	crtc.connectors = (uintptr_t)&connector;
+	crtc.crtc_id = crtcs[0];
+	crtc.fb_id = fb.fb_id;
+	crtc.mode = modes[0];
+	return (ioctl(fd, SET_CRTC, &crtc));
+}
+
+/*
+ * A graphics module stays while userland holds anything of a card, forced or
+ * not, and goes once it holds nothing, whatever the display showed last.
+ */
+static void
+graphics(void)
+{
+	int fd, id;
+
+	if (access(DIR GRAPHICS ".ko", F_OK) != 0)
+		return;
+	id = kldload(GRAPHICS);
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	/* The framework the module depends on is part of the kernel. */
+	CHECK(modfind("drmn") > 0, "%s", strerror(errno));
+	fd = open(CARD, O_RDWR);
+	if (fd >= 0) {
+		FAILS(kldunload(id), EBUSY);
+		FAILS(kldunloadf(id, LINKER_UNLOAD_FORCE), EBUSY);
+		CHECK(show(fd) == 0, "%s", strerror(errno));
+		CHECK(close(fd) == 0, "%s", strerror(errno));
+	} else {
+		CHECK(errno == ENOENT, "%s", strerror(errno));
+	}
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	/* And the card can be opened again. */
+	if (fd >= 0) {
+		fd = open(CARD, O_RDWR);
+		CHECK(fd >= 0 && close(fd) == 0, "%s", strerror(errno));
+		if (!failed)
+			printf("kld: graphics held\n");
 	}
 }
 
@@ -303,6 +448,7 @@ main(void)
 
 	if (fd >= 0)
 		stress();
+	graphics();
 
 	securelevel();
 	if (!failed)

@@ -19,7 +19,6 @@
 
 extern crate alloc;
 
-mod dri;
 mod mcu;
 mod mem;
 mod render;
@@ -57,22 +56,6 @@ const OTHER_CLOCKS: [&str; 3] = ["gpu_clk_stacks", "gpu_clk_200M", "gpu_clk_400M
 const RESET: &str = "gpu_reset";
 /// The GPU window must hold the MMU's slots and doorbell 0 (02 §2.2).
 const GPU_WINDOW_MIN: usize = 0x9_0000;
-
-/// Reads a firmware file, whole, from the root file system.
-pub trait Firmware: Sync {
-    fn read(&self, s: &Sleepable, path: &str) -> Result<Vec<u8>, Errno>;
-}
-
-static FIRMWARE: Once<&'static dyn Firmware> = Once::new();
-
-/// Gives the driver the kernel's firmware reader, once, before drivers start.
-pub fn set_firmware(f: &'static dyn Firmware) {
-    let _ = FIRMWARE.set(f);
-}
-
-fn firmware() -> Option<&'static dyn Firmware> {
-    FIRMWARE.get().copied()
-}
 
 fn provider(e: ProviderError) -> AttachError {
     AttachError::from(ResourceError::Provider(e))
@@ -561,7 +544,7 @@ impl Driver for Panthor {
         // The render node.
         match drm::register(Arc::new(render::Render(Arc::clone(&self.dev)))) {
             Ok(card) => {
-                dri::publish(cx.sleepable(), card.unit(), true, "platform:panthor", false);
+                card.publish_bus_info(cx.sleepable(), "platform:panthor", false);
                 *self.card.lock() = Some(card);
             }
             Err(e) => self.dev.log(format_args!("no render node: {e:?}")),

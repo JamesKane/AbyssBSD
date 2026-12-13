@@ -29,7 +29,6 @@ umass = { path = "../../drivers/usb/umass" }
 uaudio = { path = "../../drivers/usb/uaudio" }
 hda-driver = { path = "../../drivers/sound/hda/driver" }
 snd-dummy = { path = "../../drivers/sound/dummy" }
-drmn = { path = "../../drivers/gpu/drmn" }
 vgapci = { path = "../../drivers/gpu/vgapci" }
 usbus = { path = "../../sys/usb" }
 virtio = { path = "../../sys/virtio" }
@@ -57,7 +56,6 @@ timers = { path = "../../drivers/time/timers" }
 cix-sky1 = { path = "../../platform/cix/sky1/description" }
 cdnc-i2c = { path = "../../drivers/bus/i2c/cdnc-i2c" }
 cdns-gpio = { path = "../../drivers/gpio/cdns-gpio" }
-linlondp = { path = "../../drivers/gpu/arm/linlondp" }
 gpiobus = { path = "../../sys/gpio" }
 rts5453 = { path = "../../drivers/usb/rts5453" }
 rx8803 = { path = "../../drivers/time/rx8803" }
@@ -66,13 +64,10 @@ sbsa-gwdt = { path = "../../drivers/watchdog/sbsa-gwdt" }
 sky1-clk = { path = "../../platform/cix/sky1/clk" }
 sky1-gpt = { path = "../../platform/cix/sky1/gpt" }
 sky1-pd = { path = "../../platform/cix/sky1/pd" }
-panthor-driver = { path = "../../drivers/gpu/arm/panthor/driver" }
 sky1-pinctrl = { path = "../../platform/cix/sky1/pinctrl" }
 sky1-reset = { path = "../../platform/cix/sky1/reset" }
 sky1-syscon = { path = "../../platform/cix/sky1/syscon" }
 smmu = { path = "../../drivers/iommu/smmu" }
-sky1-dp = { path = "../../drivers/gpu/cix/sky1-dp" }
-sky1-usbdp-phy = { path = "../../drivers/gpu/cix/sky1-usbdp-phy" }
 
 [dev-dependencies]
 aml = { path = "../../lib/firmware/aml" }
@@ -80,6 +75,12 @@ acpi-corpus = { path = "../../lib/firmware/acpi-corpus" }
 devtree = { path = "../../lib/firmware/devtree" }
 # The modules' drivers, for the tie check over a table and every module (docs/MODULES.md §9).
 edu = { path = "../../drivers/misc/edu" }
+drmn-amd = { path = "../../drivers/gpu/amd/drmn" }
+drmn-nvidia = { path = "../../drivers/gpu/nvidia/drmn" }
+linlondp = { path = "../../drivers/gpu/arm/linlondp" }
+panthor-driver = { path = "../../drivers/gpu/arm/panthor/driver" }
+sky1-dp = { path = "../../drivers/gpu/cix/sky1-dp" }
+sky1-usbdp-phy = { path = "../../drivers/gpu/cix/sky1-usbdp-phy" }
 
 [lints]
 workspace = true

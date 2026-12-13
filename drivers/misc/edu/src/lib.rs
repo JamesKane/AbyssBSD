@@ -7,6 +7,10 @@
 //! device's interrupt, and gives the last result to a read. So one I/O goes through the device
 //! node, the registers, the interrupt handler, and a sleep and wakeup, which is what an unload
 //! has to get out of safely.
+//!
+//! It also starts a thread and adds a sysctl, `dev.edu.<unit>.slow`, so that an unload has those
+//! to wait for: the thread is told to end by `stop` and not joined, and lingers before it does;
+//! writing 1 to the sysctl keeps a call in the module's code for a while.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -15,7 +19,7 @@ extern crate alloc;
 
 use alloc::string::String;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use bus::{
@@ -43,6 +47,17 @@ const IRQ_ACK: usize = 0x64;
 
 static LOCK: LockClass = LockClass::new("edu", 500);
 
+/// How long the thread stays after it was told to end, and a write of `slow` takes, in
+/// microseconds: long enough for an unload that did not wait to have unmapped them.
+const LINGER_US: u64 = 3_000;
+
+/// What tells the thread to end. It holds nothing of the device, which may go first.
+#[derive(Debug, Default)]
+struct Ending {
+    told: AtomicBool,
+    wake: WaitQueue,
+}
+
 /// What the interrupt handler and the device node share.
 #[derive(Debug)]
 struct Shared {
@@ -60,6 +75,8 @@ struct Shared {
 struct Edu {
     shared: Arc<Shared>,
     line: Mutex<Option<IrqLine>>,
+    ending: Arc<Ending>,
+    unit: u32,
     _messages: Messages,
 }
 
@@ -134,6 +151,8 @@ impl Driver for Edu {
                 result: AtomicU32::new(0),
             }),
             line: Mutex::new(&LOCK, Some(line)),
+            ending: Arc::default(),
+            unit: cx.unit(),
             _messages: messages,
         })
     }
@@ -144,6 +163,26 @@ impl Driver for Edu {
         if let Some(line) = line {
             cx.interrupt(line, Some(interrupt), None, 0)?;
         }
+        let ending = Arc::clone(&self.ending);
+        sched::Builder::new("edu")
+            .spawn(move |s| {
+                let told = || ending.told.load(Ordering::Acquire);
+                while !told() {
+                    bus::manager().wait_timeout(s, &ending.wake, &mut || told(), 1_000_000_000);
+                }
+                bus::manager().delay_us(LINGER_US);
+            })
+            .map_err(|_| AttachError::NoMemory)?;
+        let unit = self.unit;
+        bus::manager().sysctl(cx.sleepable(), &mut |t| {
+            let Some(node) = bus::device_node(t, Self::NAME, unit) else {
+                return;
+            };
+            sysctl::add_trigger(t, node, "slow", "Take a while", || {
+                bus::manager().delay_us(LINGER_US);
+                Ok(())
+            });
+        });
         cx.publish_dev(
             "edu0",
             0o600,
@@ -155,6 +194,8 @@ impl Driver for Edu {
 
     fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {
         self.shared.regs.write32(STATUS, 0);
+        self.ending.told.store(true, Ordering::Release);
+        self.ending.wake.wake_all();
     }
 }
 

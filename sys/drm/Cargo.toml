@@ -13,6 +13,7 @@ drm-fourcc = { path = "../../drivers/gpu/common/drm-fourcc" }
 kms-check = { path = "../../drivers/gpu/common/kms-check" }
 sched = { path = "../sched" }
 sync = { path = "../sync" }
+sysctl = { path = "../sysctl" }
 vfs = { path = "../vfs" }
 vm = { path = "../vm" }
 

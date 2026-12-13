@@ -54,6 +54,11 @@ pub(crate) fn start(amd: &Arc<Amd>) {
             let Some(a) = me.upgrade() else {
                 return;
             };
+            // Held over each round's work on the chip; the driver's stop ends the watch.
+            let owner = Arc::clone(&a);
+            let Some(_pass) = owner.gate.enter() else {
+                return;
+            };
             if let Some(read) = a.hpd_sense()
                 && read != state
             {

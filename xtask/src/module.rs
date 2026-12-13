@@ -34,6 +34,33 @@ pub(crate) struct Module {
 /// Every module, with the architectures whose kernels it is built for.
 pub(crate) const MODULES: &[Module] = &[
     Module {
+        name: "amdgpu",
+        package: "module-amdgpu",
+        own: &["module_amdgpu", "drmn_amd", "amdgpu", "amd_kms"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: false,
+    },
+    Module {
+        name: "nvgpu",
+        package: "module-nvgpu",
+        own: &["module_nvgpu", "drmn_nvidia", "nvgpu"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: false,
+    },
+    Module {
+        name: "linlondp",
+        package: "module-linlondp",
+        own: &[
+            "module_linlondp",
+            "linlondp",
+            "sky1_dp",
+            "sky1_dp_tx",
+            "sky1_usbdp_phy",
+        ],
+        arches: &[Arch::Aarch64],
+        test: false,
+    },
+    Module {
         name: "panthor",
         package: "module-panthor",
         own: &["module_panthor", "panthor_driver", "panthor"],
@@ -130,7 +157,15 @@ pub(crate) fn damaged(bytes: &[u8], build: &str) -> Result<Vec<(&'static str, Ve
 
 /// Crates with no state of their own (which `check_state` holds them to), of which a module links
 /// its own copy.
-const PURE: &[&str] = &["abi", "addr", "drm_fourcc", "intmap", "kms_check", "regs"];
+const PURE: &[&str] = &[
+    "abi",
+    "addr",
+    "drm_fourcc",
+    "edid",
+    "intmap",
+    "kms_check",
+    "regs",
+];
 /// The toolchain's libraries, likewise.
 const TOOLCHAIN: &[&str] = &["core", "alloc", "compiler_builtins"];
 /// The entry point, the one symbol a module exports.
@@ -429,6 +464,13 @@ fn link(module: &Module, target: &str, libs: &Libraries, out: &Path) -> Result<P
     if let Some(marker) = marker {
         lld(Some(&marker))?;
     }
+    // As FreeBSD installs them: the module stripped, its debug information beside it.
+    fs::copy(&path, path.with_extension("ko.debug"))?;
+    util::run(
+        Command::new(tool("rust-objcopy")?)
+            .arg("--strip-debug")
+            .arg(&path),
+    )?;
     Ok(path)
 }
 
@@ -768,6 +810,10 @@ impl<'a> Resolver<'a> {
             Some(Some(t)) if !t.local || self.kept.contains(&t.addr) => Ok(Some(t.addr)),
             Some(Some(t)) if is_grow_one(&wanted) && self.called_by_kept.contains(&t.addr) => {
                 Ok(Some(t.addr))
+            }
+            // The exact copy is unpinned, but a witness reaches another of the same one.
+            Some(Some(_)) if is_grow_one(&wanted) && self.witnessed.contains_key(&wanted) => {
+                self.witness(&wanted)
             }
             Some(Some(_)) => Err(format!(
                 "{wanted} is in the kernel, but in no table, so the optimizer may have changed \

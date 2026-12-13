@@ -5,6 +5,7 @@
 //! their own nodes through [`with`].
 
 use alloc::string::String;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use abi::sysctl::{hw, identity, kern};
 use sched::Sleepable;
@@ -761,6 +762,48 @@ pub(crate) fn init() {
         TREE.set(SxLock::new(&SYSCTL_LOCK, t)).is_ok(),
         "sysctl::init called twice"
     );
+}
+
+/// The calls of sysctl handlers under way, by the generation each began in. A handler is
+/// called after the tree's lock is dropped, so removing its node does not say it has returned;
+/// a module's must have before the module is unmapped ([`drain_handlers`]).
+static GENERATION: AtomicUsize = AtomicUsize::new(0);
+static RUNNING: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+/// Held across what may call a handler, or drop one.
+pub(crate) struct Handling(usize);
+
+impl Handling {
+    pub(crate) fn begin() -> Self {
+        loop {
+            let g = GENERATION.load(Ordering::SeqCst);
+            RUNNING[g & 1].fetch_add(1, Ordering::SeqCst);
+            // Counted before `drain_handlers` moved on, or again in the new one.
+            if GENERATION.load(Ordering::SeqCst) == g {
+                return Self(g & 1);
+            }
+            RUNNING[g & 1].fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Handling {
+    fn drop(&mut self) {
+        RUNNING[self.0].fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits for every handler call that began before this, with `wait`, which is given the
+/// condition and says whether it came true. Calls that begin meanwhile are not waited for:
+/// they cannot find a node removed before. One caller at a time (the linker's lock).
+pub(crate) fn drain_handlers(wait: &dyn Fn(&dyn Fn() -> bool) -> bool) -> bool {
+    // A wait that was given up on left its generation's calls running: those first.
+    let now = GENERATION.load(Ordering::SeqCst);
+    if !wait(&|| RUNNING[(now + 1) & 1].load(Ordering::SeqCst) == 0) {
+        return false;
+    }
+    GENERATION.store(now + 1, Ordering::SeqCst);
+    wait(&|| RUNNING[now & 1].load(Ordering::SeqCst) == 0)
 }
 
 /// Runs `f` on the tree, exclusively (to add or remove nodes).

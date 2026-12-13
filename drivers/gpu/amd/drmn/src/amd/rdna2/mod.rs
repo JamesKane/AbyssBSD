@@ -29,6 +29,7 @@ use alloc::vec::Vec;
 mod debug;
 mod dmcub;
 mod gart;
+mod gate;
 mod gcload;
 mod gcring;
 mod hotplug;
@@ -71,6 +72,8 @@ pub(crate) struct Identity {
 /// An AMD GPU being driven from its sysctls.
 pub(crate) struct Amd {
     name: String,
+    /// What `stop` closes before it takes the hardware apart.
+    gate: gate::Gate,
     gpu: Weak<Aperture>,
     /// Held across every index/data sequence and the table cache.
     table: SpinLock<Option<Discovery>>,
@@ -175,6 +178,7 @@ impl Amd {
     pub(crate) fn new(name: String, gpu: Weak<Aperture>, me: Weak<Amd>) -> Self {
         Self {
             name,
+            gate: gate::Gate::default(),
             table: SpinLock::new(None),
             hdp_ready: core::sync::atomic::AtomicBool::new(false),
             gfx_state: core::sync::atomic::AtomicU8::new(0),
@@ -334,16 +338,29 @@ impl Amd {
             "graphics card dri/card{} over the firmware's display",
             node.unit()
         ));
+        // Where the graphics library finds the device a node belongs to.
+        let addr = gpu.pci().function.addr;
+        let busid = alloc::format!(
+            "pci:{:04x}:{:02x}:{:02x}.{}",
+            addr.domain,
+            addr.bus,
+            addr.slot,
+            addr.function
+        );
+        node.publish_bus_info(s, &busid, true);
         let gone = drm::retire_firmware_cards(s);
         if gone > 0 {
             self.log(format_args!("took over from the firmware framebuffer card"));
         }
         // Frames come from the display's interrupt when the function has a
         // vector; without one the core times them.
-        let frames = Arc::clone(&card);
+        // Weakly: the card holds the interrupt handler, which holds this.
+        let frames = Arc::downgrade(&card);
         self.irq.set_on_frame(alloc::boxed::Box::new(move |s, now| {
             use drm::DrmDriver;
-            if let Some(kms) = frames.kms() {
+            if let Some(card) = frames.upgrade()
+                && let Some(kms) = card.kms()
+            {
                 kms.vblank(s, 0, now);
             }
         }));
@@ -393,6 +410,27 @@ impl Amd {
             Err(e) => self.log(format_args!("interrupts not started: {e:?}")),
         }
         r
+    }
+
+    /// The driver's stop: nothing more goes in to touch the chip, the interrupts and the card
+    /// go, and the GPU reads and writes no more system memory, which is freed after.
+    pub(crate) fn stop(&self, s: &sched::Sleepable, detaching: bool) {
+        // Waits for the triggers and threads already at work, a chip reset among them.
+        self.gate.close(s);
+        self.stop_interrupts();
+        self.unregister_kms(s, detaching);
+        let Ok(gpu) = self.gpu() else {
+            return;
+        };
+        // The security processor's ring is given back, for the next attach to make its own.
+        if detaching {
+            let ring = self.psp.lock().take();
+            if let Some(ring) = ring {
+                psp::tear_down(&gpu, ring, &|a| self.log(a));
+            }
+        }
+        // Whatever the engines still have mapped, no transaction of theirs leaves the device.
+        gpu.pci().set_bus_master(false);
     }
 
     /// Turns the interrupts off.
@@ -494,11 +532,7 @@ impl Amd {
             self.log(format_args!("PSP: already up"));
             return;
         }
-        let Some(fw) = crate::firmware() else {
-            self.log(format_args!("PSP: no firmware reader"));
-            return;
-        };
-        let toc = match fw.read(s, crate::amd::rdna2::psp::TOC_PATH) {
+        let toc = match drm::read_firmware(s, crate::amd::rdna2::psp::TOC_PATH) {
             Ok(t) => t,
             Err(e) => {
                 self.log(format_args!(
@@ -668,15 +702,10 @@ impl Amd {
             return;
         };
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
-        let Some(fw) = crate::firmware() else {
-            self.log(format_args!("GC: no firmware reader"));
-            *self.psp.lock() = Some(brought);
-            return;
-        };
         let mut data = alloc::vec::Vec::new();
         for name in crate::amd::rdna2::gcload::FILES {
             let path = alloc::format!("{}{name}", crate::amd::rdna2::gcload::DIR);
-            match fw.read(s, &path) {
+            match drm::read_firmware(s, &path) {
                 Ok(d) => data.push(d),
                 Err(e) => {
                     self.log(format_args!("GC: {path} not read: {e:?}"));
@@ -726,12 +755,7 @@ impl Amd {
             self.log(format_args!("DMCUB: no security processor"));
             return;
         };
-        let Some(fw) = crate::firmware() else {
-            self.log(format_args!("DMCUB: no firmware reader"));
-            *self.psp.lock() = Some(brought);
-            return;
-        };
-        match fw.read(s, crate::amd::rdna2::dmcub::PATH) {
+        match drm::read_firmware(s, crate::amd::rdna2::dmcub::PATH) {
             Ok(file) => {
                 let log = |args: core::fmt::Arguments<'_>| self.log(args);
                 match crate::amd::rdna2::dmcub::load(&gpu, &mut brought.psp, &file, &log) {
@@ -1292,66 +1316,10 @@ impl Amd {
     }
 }
 
-/// `hw.dri.<unit>.busid` and `.modesetting`: where the graphics library finds
-/// which device a node belongs to (it reads the device's identity through the
-/// bus address, `pci:<domain>:<bus>:<device>.<function>`).
-fn publish_dri(t: &mut sysctl::Tree, a: &Arc<Amd>) {
-    let unit = a.dri_unit.load(core::sync::atomic::Ordering::Acquire);
-    if unit < 0 {
-        return;
-    }
-    let Ok(gpu) = a.gpu() else {
-        return;
-    };
-    let addr = gpu.pci().function.addr;
-    let busid = alloc::format!(
-        "pci:{:04x}:{:02x}:{:02x}.{}",
-        addr.domain,
-        addr.bus,
-        addr.slot,
-        addr.function
-    );
-    let root = t.root();
-    let hw = match t.child(root, "hw") {
-        Some(h) => h,
-        None => return,
-    };
-    let dri = match t.child(hw, "dri") {
-        Some(d) => d,
-        None => match t.add_node(hw, sysctl::Number::Auto, "dri", "Direct rendering devices") {
-            Ok(d) => d,
-            Err(_) => return,
-        },
-    };
-    let Ok(n) = t.add_node(
-        dri,
-        sysctl::Number::Auto,
-        &alloc::format!("{unit}"),
-        "A graphics card",
-    ) else {
-        return;
-    };
-    let _ = t.add_value(
-        n,
-        sysctl::Number::Auto,
-        "busid",
-        "The device's bus address",
-        sysctl::Value::Str(Box::new(move |out| out.push_str(&busid))),
-    );
-    let _ = t.add_value(
-        n,
-        sysctl::Number::Auto,
-        "modesetting",
-        "Whether the card sets display modes",
-        sysctl::Value::Int(Box::new(|| 1)),
-    );
-}
-
 /// The sysctls for `a`, under `node`: what the card is (the IP blocks it
 /// has, what its interrupts did) and, unless `hw.drmn.debug` is 0, the
 /// bring-up and probe triggers of [`debug`].
 pub(crate) fn publish(t: &mut sysctl::Tree, node: sysctl::NodeId, a: &Arc<Amd>) {
-    publish_dri(t, a);
     let r = Arc::clone(a);
     let _ = t.add_value(
         node,

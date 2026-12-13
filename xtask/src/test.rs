@@ -488,7 +488,11 @@ const BOOT_CASES: &[BootCase] = &[
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
                   abyss.test.user=kld abyss.test.kld_securelevel=1",
         pass_status: 33,
-        expect: &["kld: securelevel refused", "kld: passed"],
+        expect: &[
+            "kld: graphics held",
+            "kld: securelevel refused",
+            "kld: passed",
+        ],
         expect_saved: None,
         lowmem: false,
         audio: false,
@@ -509,7 +513,11 @@ const BOOT_CASES: &[BootCase] = &[
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
                   abyss.test.user=kld abyss.test.kld_securelevel=1",
         pass_status: 0,
-        expect: &["kld: securelevel refused", "kld: passed"],
+        expect: &[
+            "kld: graphics held",
+            "kld: securelevel refused",
+            "kld: passed",
+        ],
         expect_saved: None,
         lowmem: false,
         audio: false,

@@ -207,6 +207,7 @@ const KERNEL_FILE: i32 = 1;
 /// implements; `modfind` of any other is `ENOENT`, as on a kernel built
 /// without it. Each one's id is its place here plus one.
 const MODULES: &[&[u8]] = &[
+    b"drmn",
     b"shell",
     b"elf64",
     b"sysvmsg",

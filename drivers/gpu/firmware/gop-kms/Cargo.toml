@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 abi = { path = "../../../../lib/base/abi" }
 drm = { path = "../../../../sys/drm" }
+sched = { path = "../../../../sys/sched" }
 drm-fourcc = { path = "../../common/drm-fourcc" }
 kms-check = { path = "../../common/kms-check" }
 

@@ -11,6 +11,8 @@ use abi::errno::Errno;
 use addr::PAGE_SIZE;
 use vm::object::{Object, PageIndex, PageOps};
 
+use crate::live::Live;
+
 /// Where a buffer's pages live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backing {
@@ -93,6 +95,7 @@ pub struct Gem {
     /// when the buffer goes.
     #[allow(dead_code, reason = "held for its drop")]
     range: Option<Arc<dyn core::any::Any + Send + Sync>>,
+    _live: Live,
 }
 
 impl Gem {
@@ -137,6 +140,7 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: None,
+            _live: Live::new(),
         }))
     }
 
@@ -203,6 +207,7 @@ impl Gem {
             offset,
             resv: sync::SpinLock::new(crate::resv::Reservation::default()),
             range: Some(range),
+            _live: Live::new(),
         }))
     }
 

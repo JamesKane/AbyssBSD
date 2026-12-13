@@ -818,7 +818,7 @@ unsafe extern "C" {
 pub mod critical {
     use core::sync::atomic::{AtomicPtr, Ordering};
 
-    static HANDLER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+    pub(crate) static HANDLER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
     /// Enters a critical section (nests).
     #[inline]
@@ -1269,6 +1269,7 @@ pub mod mem {
 #[cfg(target_os = "none")]
 pub fn exports() {
     export::keep!(
+        core::ptr::addr_of!(critical::HANDLER),
         abyss_hal_irq_disable,
         abyss_hal_irq_enable,
         abyss_hal_irq_mask,

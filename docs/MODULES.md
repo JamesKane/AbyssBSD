@@ -230,8 +230,9 @@ A driver or subsystem is built as a module when all hold:
 - FreeBSD ships it as a module (`drm-kmod`'s `amdgpu.ko`, `i915kms.ko`, NVIDIA's `nvidia.ko`,
   base's `zfs.ko` and `pf.ko`).
 
-Initial list: `amdgpu`, `panthor`, the Sky1 display aggregate (`linlondp` and its DP-TX and PHY
-children), `zfs` and `pf`, and later `msm`, NVIDIA, and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
+Initial list: `amdgpu`, `nvgpu` (NVIDIA), `panthor`, `linlondp` (the Sky1 display aggregate: the
+Linlon display processor, the DisplayPort transmitter, and the PHY only it uses), `zfs` and `pf`,
+and later `msm` and the VPU and NPU drivers. `gop-kms` and `virtio-gpu` stay built
 in: they are small, they are the test vehicles, and `gop-kms` is the console's handover target.
 
 `sys/drm` itself (the class: files, GEM, KMS core, fences) is **built in**. FreeBSD splits it
@@ -270,7 +271,9 @@ them in a `#[used]` table, which keeps them as functions at their own names:
 - What the standard library keeps private cannot be named either. Where a module imports it, a
   **stand-in** is given instead: a kernel function with the same signature and effect, for
   `Arc::drop_slow` and the out-of-memory handler.
-- A generic instantiation is named from the crate that instantiates it.
+- A generic instantiation is named from the crate that instantiates it. Below `opt-level` 2 rustc
+  shares one crate's instantiation with the crates that depend on it, so a module's own crates are
+  built at 2 in the `dev` profile too (the root `Cargo.toml`): they make their own.
 - `RawVec::grow_one` is private too, but writes through its one argument, so its convention cannot
   change and it is exported as it is. Where function merging has folded an instantiation into an
   identical one and its name is gone, a **witness**, a kernel function that calls it, shows what
@@ -401,7 +404,8 @@ module record:
 | Class publications (`/dev/dri/*` cdevs, sysctl nodes, KMS objects) | the binding | detach's revoke step (gates) |
 | `&'static dyn` objects in user-visible handles | a publication | the gate: after revocation no call reaches the object; the handle may outlive the module but holds no module pointer (§7.4) |
 | `&'static str` and other borrowed module data | registration | must be copied into kernel memory at registration if it can outlive the module (driver names, sysctl descriptions) |
-| Fences and dma-bufs exported to other devices | the binding | GRAPHICS.md §5: a fence's ops vtable lives in the class, not the driver; the driver's state is reached through the binding (§11 question 3) |
+| Fences and dma-bufs exported to other devices | the binding | §7.5: none is left once no graphics object is |
+| A sysctl handler running outside the tree's lock | a driver's node | the node goes at detach; unload waits for the calls already made |
 
 Rules:
 
@@ -420,9 +424,7 @@ Rules:
 2. Detach every binding of each of its drivers, children first, through the framework's fixed
    sequence: revoke publications, stop, tear down async sources, drop, check the ledger
    (DRIVER-MODEL.md §10.2). Detach cannot fail in this model, but a class can decline
-   unload while its devices are open. `sys/drm` returns `EBUSY` for an open DRM file, as
-   `drm-kmod` does, unless `kldunload -f`, which revokes them (users see `ENODEV`/`SIGBUS`,
-   GRAPHICS.md §11).
+   unload while its devices are in use, as the graphics class does (§7.5).
 3. Wait one grace period of every epoch and for the module's **code reference count** to reach
    zero. Each entry from the kernel into module code through one of its trait objects or function
    pointers (in practice the per-binding gate already counts these) holds it; a thread blocked inside the module (a
@@ -445,6 +447,53 @@ rebinds the device as a new attach; old handles stay dead.
 A plain character device a module driver publishes (`StartCx::publish_dev`) is a node the kernel
 owns, which forwards `read`, `write` and `ioctl` and nothing else. Once revoked they return
 `ENXIO`, as FreeBSD's destroyed devices do.
+
+### 7.5 Graphics modules
+
+A graphics driver gives userland objects that keep its code alive past detach: an open file, a
+buffer, a synchronization object, a fence file, each able to call back into the driver when it is
+closed, mapped or polled. Rather than revoke them one by one, **a module that depends on `drmn`
+stays while any of them exists**:
+
+- `sys/drm` counts them. `drm::quiesce()` succeeds only at zero and refuses new opens (`ENXIO`)
+  until the unload is over; otherwise `kldunload` returns `EBUSY`. **`kldunload -f` is refused
+  too**, a deviation from §7.3: revoking what a program holds safely is not done. Stop the
+  compositor, then unload. The count is of every card's objects, so a session on one vendor's card
+  also holds the other's module.
+- A mapping is not counted: it holds the memory object the core made, not the buffer, and reaches
+  no driver code.
+- What a display still shows after its client has gone is not userland's. `quiesce` first asks each
+  card with no open file to let go of it (`DrmDriver::release_display`): the driver puts the console
+  back, and the core forgets the committed state. A display that cannot show the console again keeps
+  the buffers, and the module stays.
+- The registry owns each card from `register` to `unregister`, and device nodes hold it weakly.
+
+What is left after the drivers are detached is waited for, for up to 10 seconds, after which
+`kldunload` returns `EBUSY` with the file still mapped (and can be asked again). In this order,
+since each can start the next:
+
+- every sysctl handler that was running outside the tree's lock returned;
+- every unregistered card freed;
+- every thread started with a closure whose code is in the module exited (`sched` notes where each
+  one's code is, so a driver's thread need not be joined to be safe).
+
+A driver's detach must also leave the **device** with nothing to read or write, since its memory is
+freed next. `amdgpu` closes a gate that every trigger and every thread that touches the chip goes
+through, waits for those inside, and only then stops the interrupts and the display; it turns bus
+mastering off last, so whatever an engine still has mapped, nothing leaves the device. `nvgpu`
+registers no flush page once released.
+
+Nothing built in keeps a pointer into a driver: the card's `hw.dri` and `dev.drm` nodes are made
+and removed by `sys/drm`, firmware images and tunables are read through `sys/drm`'s environment
+rather than through a function the kernel puts into the driver, `vgapci`'s interrupt sink can be
+removed, and `asmc` calls its listeners under its lock.
+
+`drmn`, FreeBSD `drm-kmod`'s name for the framework (`drm.ko`), is built in; `amdgpu`, `panthor`
+and `linlondp` depend on it. `nvgpu` makes no graphics objects yet, and does not.
+
+**Open until the hardware runs:** the `amdgpu` engines are not halted one by one at detach, so the
+next load turns bus mastering on over whatever they were left with; `linlondp` leaves the display
+scanning a console buffer it never frees, through translation that detach may take away.
 
 ## 8. Userland
 
@@ -493,6 +542,9 @@ needs one.
   exists. `tests/user/kld.c` does this and the negative cases; the boot cases `x86_64-kld` and
   `aarch64-kld` run it alone, verifier on, and end with the securelevel refusal. `xtask` puts
   the test modules on the test kernels' memory disk, with the damaged copies it makes of one.
+  `ktest_edu` also has a thread it does not join and a slow sysctl, so the stress loop unloads
+  with both to wait for. `amdgpu` is on the memory disk too: it binds nothing in a guest, and with
+  the firmware framebuffer's card open `kldunload` of it must answer `EBUSY`, forced or not.
 - **Negative**: a module from another build (`ENOEXEC`), a tampered relocation (`ENOEXEC`), an
   unknown import, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
 - **Differential**: `kldload`/`kldstat`/`kldunload`/`devmatch -p` transcripts against FreeBSD
@@ -508,7 +560,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
-| **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6). What S4's test module does not have, to settle first: publications held by other code (DRM cards, provider trait objects), per-open device state, `mmap` and `kqueue` on a module's device, threads and task queues a module starts | The kernels carry none of them; `kld_list` brings up Sway |
+| **S5** GPU modules | Code done 2026-12-13; hardware exit open | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |

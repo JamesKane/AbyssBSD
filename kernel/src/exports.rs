@@ -87,6 +87,94 @@ pub(crate) fn keep() {
         abyss_module_alloc,
         abyss_module_dealloc,
     );
+    // What the GPU modules use that the others above do not.
+    export::keep!(
+        asmc::off_platform_limit,
+        asmc::on_platform_limit,
+        asmc::platform_limit,
+        bus::manager::Manager::acpi_table,
+        bus::manager::Manager::console_framebuffer,
+        drm::driver::IoctlCx::new_device_gem,
+        drm::gem::Gem::is_device,
+        drm::gem::Gem::placement,
+        drm::gem::Gem::populate_runs,
+        drm::gem::Gem::reservation,
+        drm::gem::Gem::size,
+        drm::resv::Reservation::blocking,
+        drm::read_firmware,
+        drm::tunable,
+        <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::Deref>::deref,
+        <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::DerefMut>::deref_mut,
+        vgapci::Aperture::clear_sink,
+        vgapci::Aperture::dma_tag,
+        vgapci::Aperture::doorbell_len,
+        vgapci::Aperture::doorbell_write32,
+        vgapci::Aperture::doorbell_write64,
+        vgapci::Aperture::has_interrupt,
+        vgapci::Aperture::pci,
+        vgapci::Aperture::read32,
+        vgapci::Aperture::set_sink,
+        vgapci::Aperture::vram_len,
+        vgapci::Aperture::vram_phys,
+        vgapci::Aperture::vram_read32,
+        vgapci::Aperture::vram_write32,
+        vgapci::Aperture::vram_write64,
+        vgapci::Aperture::write32,
+        vm::dma::DmaTag::memory,
+        arc_limit,
+        arc_from_slice,
+    );
+    // And what the optimizer inlines of theirs, which only release builds import.
+    export::keep!(
+        bus::manager::Manager::notify,
+        bus::manager::Manager::unit,
+        drm::Card::publish_bus_info,
+        drm::KmsBuilder::build,
+        drm::KmsBuilder::connector,
+        drm::KmsBuilder::crtc,
+        drm::KmsBuilder::encoder,
+        drm::KmsBuilder::plane,
+        drm::gem::Gem::frames,
+        drm::kms::Kms::connector_ids,
+        drm::kms::Kms::vblank,
+        drm::panic_restore,
+        drm::resv::Reservation::add,
+        drm::retire_firmware_cards,
+        drm::syncobj::SyncObj::query,
+        gop_kms::copy_region,
+        <gop_kms::GemPixels<'static> as gop_kms::Pixels>::chunk,
+        pci::bus::PciChild::read16,
+        pci::bus::PciChild::restore_state,
+        pci::bus::PciChild::save_state,
+        sched::Thread::is_interrupted,
+        vm::dma::DmaCoherent::<u8>::copy_from_slice,
+        arc_blob,
+        arc_fb,
+        arc_connector,
+        arc_crtc,
+        arc_encoder,
+        arc_plane,
+        arc_aperture,
+        witness_vec_pair,
+        witness_vec_u32,
+        witness_vec_usize,
+        witness_vec_fence,
+    );
+    // The Sky1 display's.
+    #[cfg(target_arch = "aarch64")]
+    export::keep!(
+        acpi::properties::integer,
+        bus::driver::AttachCx::region,
+        bus::manager::Manager::console_retarget,
+        bus::provider::ClockHandle::disable,
+        bus::provider::ClockHandle::round_rate,
+        bus::provider::ClockHandle::set_rate,
+        bus::provider::ResetHandle::assert,
+        bus::provider::ResetHandle::deassert,
+        bus::region::RegionHandle::field,
+        bus::region::RegionHandle::update,
+        arc_region,
+    );
     export::keep!(
         arc_ledger,
         arc_gpio,
@@ -212,6 +300,31 @@ drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
 drop_slow!(arc_pci_child, pci::bus::PciChild);
 drop_slow!(
+    arc_limit,
+    dyn Fn(bool) + core::marker::Sync + core::marker::Send,
+    "dyn core::ops::function::Fn<(bool,), Output = ()> + core::marker::Sync + core::marker::Send"
+);
+type SharedBytes = Arc<[u8]>;
+export::standin!(
+    "<alloc::sync::Arc<[u8]>>::copy_from_slice",
+    /// What `Arc<[u8]>`'s private constructor does.
+    ///
+    /// # Safety
+    /// None: it is as safe as the function it stands for.
+    unsafe fn arc_from_slice(v: &[u8]) -> SharedBytes {
+        Arc::from(v)
+    }
+);
+drop_slow!(arc_blob, drm::kms::Blob);
+#[cfg(target_arch = "aarch64")]
+drop_slow!(arc_region, bus::region::RegionSource);
+drop_slow!(arc_fb, drm::kms::Fb);
+drop_slow!(arc_connector, dyn drm::kms::ConnectorHw);
+drop_slow!(arc_crtc, dyn drm::kms::CrtcHw);
+drop_slow!(arc_encoder, dyn drm::kms::EncoderHw);
+drop_slow!(arc_plane, dyn drm::kms::PlaneHw);
+drop_slow!(arc_aperture, vgapci::Aperture);
+drop_slow!(
     arc_any,
     dyn core::any::Any + core::marker::Sync + core::marker::Send
 );
@@ -241,4 +354,21 @@ export::standin!(
 export::witness!(
     witness_vec_u64, "<alloc::raw_vec::RawVec<u64>>::grow_one", 1,
     Vec<u64>, p => (*p).push(core::hint::black_box(0))
+);
+export::witness!(
+    witness_vec_pair, "<alloc::raw_vec::RawVec<(u64, u64)>>::grow_one", 2,
+    Vec<(u64, u64)>, p => (*p).push(core::hint::black_box((0, 0)))
+);
+export::witness!(
+    witness_vec_u32, "<alloc::raw_vec::RawVec<u32>>::grow_one", 3,
+    Vec<u32>, p => (*p).push(core::hint::black_box(0))
+);
+export::witness!(
+    witness_vec_usize, "<alloc::raw_vec::RawVec<usize>>::grow_one", 4,
+    Vec<usize>, p => (*p).push(core::hint::black_box(0))
+);
+export::witness!(
+    witness_vec_fence,
+    "<alloc::raw_vec::RawVec<alloc::sync::Arc<dyn drm::syncobj::Fence>>>::grow_one", 5,
+    Vec<Arc<dyn drm::syncobj::Fence>>, p => if let Some(f) = (*p).first().cloned() { (*p).push(f) }
 );

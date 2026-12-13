@@ -28,7 +28,13 @@ pub(crate) struct Loaded {
     drivers: Option<bus::ModuleDrivers>,
     /// What its modules depend on: a file holding one of them is not unloaded before this one.
     depends: Vec<&'static str>,
+    /// A detach left a grant of one of its drivers outstanding: it stays mapped for good.
+    pinned: bool,
 }
+
+/// The module that graphics drivers depend on, FreeBSD's name for the graphics core
+/// (`drm-kmod`'s `drm.ko`), which is built in here.
+pub(crate) const GRAPHICS: &str = "drmn";
 
 static FILES: Once<SxLock<Files<Loaded>>> = Once::new();
 
@@ -164,6 +170,7 @@ pub(crate) fn load(
         size: mapping.size,
         drivers: None,
         depends: decl.depends.iter().map(|d| bus::intern(d)).collect(),
+        pinned: false,
     };
     // In the table before anything refers to the module: once its drivers are added it cannot
     // simply be unmapped. The name outlives it in what `kldstat` answered.
@@ -199,33 +206,92 @@ pub(crate) fn unload(
         table.restore(file);
         return Err(Errno::EBUSY);
     }
-    let Some(mut drivers) = file.data.drivers.take() else {
+    if file.data.pinned {
         table.restore(file);
         return Err(Errno::EBUSY);
-    };
-    match bus::manager().remove_drivers(s, &mut drivers, force) {
-        Ok(()) => {}
-        Err(bus::RemoveError::Busy) => {
-            file.data.drivers = Some(drivers);
-            table.restore(file);
-            return Err(Errno::EBUSY);
+    }
+    // A graphics driver's fences, buffers, and cards are in what user space holds of the
+    // graphics core: it goes only when that is nothing, `kldunload -f` or not
+    // (docs/MODULES.md §7.5). Held until the module is gone, so nothing is opened meanwhile.
+    let quiesce = if file.data.depends.contains(&GRAPHICS) {
+        match drm::quiesce(s) {
+            Some(q) => Some(q),
+            None => {
+                table.restore(file);
+                return Err(Errno::EBUSY);
+            }
         }
-        Err(bus::RemoveError::Pinned) => {
-            // Its drivers are gone, but something of it may still be reached: it stays.
-            kprintln!(
-                "kldunload: {}: a detach leaked grants, so the file stays mapped",
-                core::str::from_utf8(&file.name).unwrap_or("module")
-            );
-            table.restore(file);
-            return Err(Errno::EBUSY);
+    } else {
+        None
+    };
+    // `None` once an earlier unload removed them and found something still in the module.
+    if let Some(mut drivers) = file.data.drivers.take() {
+        match bus::manager().remove_drivers(s, &mut drivers, force) {
+            Ok(()) => {}
+            Err(bus::RemoveError::Busy) => {
+                file.data.drivers = Some(drivers);
+                table.restore(file);
+                return Err(Errno::EBUSY);
+            }
+            Err(bus::RemoveError::Pinned) => {
+                // Its drivers are gone, but something of it may still be reached: it stays.
+                kprintln!(
+                    "kldunload: {}: a detach leaked grants, so the file stays mapped",
+                    core::str::from_utf8(&file.name).unwrap_or("module")
+                );
+                file.data.pinned = true;
+                table.restore(file);
+                return Err(Errno::EBUSY);
+            }
         }
     }
+    if let Err(what) = drain(s, &file) {
+        kprintln!(
+            "kldunload: {}: {what}, so the file stays mapped; try again",
+            core::str::from_utf8(&file.name).unwrap_or("module")
+        );
+        table.restore(file);
+        return Err(Errno::EBUSY);
+    }
     unmap(&file);
+    drop(quiesce);
     Ok(())
 }
 
-/// Waits until nothing can be pointing at the file's data, and unmaps it. Its drivers are gone,
-/// and with their bindings every handler and device node of theirs; no call is inside, as the
+/// How long `drain` waits for what is left to finish.
+const DRAIN_NS: u64 = 10_000_000_000;
+
+/// Waits for what may still be running in a module whose drivers are gone, or may still drop
+/// something of its, and says what did not finish: cards something refers to, threads the
+/// module started, and sysctl handlers called before their nodes went.
+fn drain(s: &Sleepable, file: &File<Loaded>) -> Result<(), &'static str> {
+    let deadline = crate::time::now_ns().saturating_add(DRAIN_NS);
+    let wait = |done: &dyn Fn() -> bool| {
+        while !done() {
+            if crate::time::now_ns() >= deadline {
+                return false;
+            }
+            crate::time::sleep_ns(s, 1_000_000);
+        }
+        true
+    };
+    // Handlers first: one that was running may still start a thread.
+    if !crate::sysctl::drain_handlers(&|done| wait(done)) {
+        return Err("a sysctl handler is still running");
+    }
+    if !wait(&|| drm::retired_cards() == 0) {
+        return Err("a graphics card it made is still referred to");
+    }
+    let start = usize::try_from(file.data.base.get()).expect("address");
+    let len = usize::try_from(file.data.size).expect("size");
+    if !wait(&|| sched::threads_from(start, len) == 0) {
+        return Err("a thread it started is still running");
+    }
+    Ok(())
+}
+
+/// Unmaps the file, once nothing can be pointing at it ([`drain`]). Its drivers are gone, and
+/// with their bindings every handler and device node of theirs; no call is inside, as the
 /// gates and the manager's wait for attaches and detaches saw to.
 fn unmap(file: &File<Loaded>) {
     let (base, size) = (file.data.base, file.data.size);

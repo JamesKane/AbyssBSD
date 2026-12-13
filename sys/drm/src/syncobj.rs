@@ -9,6 +9,7 @@
 //! Behavior reference: the DRM uapi as userland sees it (`drm.h`) and
 //! docs/GRAPHICS.md §5.1.
 
+use crate::live::Live;
 use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -161,6 +162,7 @@ pub struct SyncObj {
     /// Waiters for a fence to be put in (a wait for submission, an eventfd
     /// that asked for availability).
     submit_wakers: SpinLock<Vec<Arc<dyn Wake>>>,
+    _live: Live,
 }
 
 impl core::fmt::Debug for SyncObj {
@@ -174,6 +176,7 @@ impl SyncObj {
         Arc::new(Self {
             state: SpinLock::new(State::Binary(fence)),
             submit_wakers: SpinLock::new(Vec::new()),
+            _live: Live::new(),
         })
     }
 

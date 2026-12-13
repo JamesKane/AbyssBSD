@@ -51,5 +51,8 @@ pub(crate) fn init() {
         export_syncobj: crate::syscall::dmabuf::export_syncobj,
         import_syncobj: crate::syscall::dmabuf::import_syncobj,
         import_eventfd: crate::syscall::dmabuf::import_eventfd,
+        sysctl: |s, f| crate::sysctl::with(s, |t| f(t)),
+        firmware: crate::firmware_files::read,
+        tunable: |name| crate::boot::value(name).and_then(|v| v.parse().ok()),
     });
 }

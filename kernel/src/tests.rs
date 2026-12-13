@@ -3598,6 +3598,8 @@ ktest! {
         bus_test::gpu::WINDOWS[1].store(gpu.get(), Ordering::Relaxed);
         let claims = m.claims();
         let before: alloc::vec::Vec<u32> = drm::cards().iter().map(|c| c.unit()).collect();
+        // As loading `panthor.ko` adds it.
+        let mut drivers = m.add_drivers(&s, &[panthor_driver::POWER_DRIVER, panthor_driver::DRIVER]);
         let gb = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 42 }), None, alloc::vec![], &[]);
         m.wait_idle(&s);
         let dev = m
@@ -3658,6 +3660,7 @@ ktest! {
         m.shutdown_under(gb, &s);
         m.delete_child(gb, DetachReason::Gone, &s);
         assert_eq!(m.state(gb, &s), None);
+        assert!(m.remove_drivers(&s, &mut drivers, false).is_ok());
         for w in &bus_test::gpu::WINDOWS {
             w.store(0, Ordering::Relaxed);
         }

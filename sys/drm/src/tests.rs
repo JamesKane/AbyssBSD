@@ -212,6 +212,9 @@ fn setup() {
                 let i = usize::try_from(fd - 401).map_err(|_| Errno::EBADF)?;
                 t.get(i).cloned().ok_or(Errno::EBADF)
             },
+            sysctl: |_, f| f(&mut SYSCTLS.lock().unwrap()),
+            firmware: |_, _| Err(Errno::ENOENT),
+            tunable: |_| None,
             import_dmabuf: |_, fd| {
                 let t = DESCRIPTORS.lock().unwrap();
                 let i = usize::try_from(fd - 101).map_err(|_| Errno::EBADF)?;
@@ -224,6 +227,10 @@ fn setup() {
 }
 
 static USER: std::sync::OnceLock<&'static Arena> = std::sync::OnceLock::new();
+
+/// The mock kernel's sysctl tree.
+static SYSCTLS: std::sync::LazyLock<Mutex<sysctl::Tree>> =
+    std::sync::LazyLock::new(|| Mutex::new(sysctl::Tree::new()));
 
 /// The descriptors the mock kernel has handed out for dma-bufs, from 101.
 static DESCRIPTORS: Mutex<Vec<(Arc<crate::DmaBuf>, bool, bool)>> = Mutex::new(Vec::new());
