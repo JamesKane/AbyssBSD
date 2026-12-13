@@ -46,6 +46,10 @@ pub trait Platform: Send + Sync {
     fn pclk_enable(&self, s: &Sleepable) -> bool;
     fn pclk_disable(&self, s: &Sleepable);
     fn delay_us(&self, us: u64);
+    /// The driver is going and leaves the PHY powered: its clock stays on.
+    fn leave_running(&self, s: &Sleepable) {
+        let _ = s;
+    }
 }
 
 /// Why the PHY did not come up.

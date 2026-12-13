@@ -167,6 +167,7 @@ pub(crate) fn keep() {
         bus::driver::AttachCx::region,
         bus::manager::Manager::console_retarget,
         bus::provider::ClockHandle::disable,
+        bus::provider::ClockHandle::leave_enabled,
         bus::provider::ClockHandle::round_rate,
         bus::provider::ClockHandle::set_rate,
         bus::provider::ResetHandle::assert,

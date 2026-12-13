@@ -444,7 +444,7 @@ pub struct SkyDp {
     irq: SpinLock<Option<IrqLine>>,
     hpd: AtomicBool,
     attention: AtomicBool,
-    _apb: ClockHandle,
+    apb: SpinLock<Option<ClockHandle>>,
     unit: u32,
 }
 
@@ -643,7 +643,7 @@ impl Driver for SkyDp {
             irq: SpinLock::new(Some(irq)),
             hpd: AtomicBool::new(false),
             attention: AtomicBool::new(false),
-            _apb: apb,
+            apb: SpinLock::new(Some(apb)),
             unit,
         })
     }
@@ -670,9 +670,20 @@ impl Driver for SkyDp {
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         outputs::withdraw(self.unit);
-        let _channel = self.link.channel.lock(cx.sleepable());
-        self.link.dptx.host_exit();
-        self.link.phy.link_off();
+        let s = cx.sleepable();
+        let _channel = self.link.channel.lock(s);
+        if outputs::take_lit(self.unit) {
+            // The link carries the console: it stays up, as firmware hands one over, and the
+            // next attach takes it over the same way.
+            sky1_usbdp_phy::registry::leave_lit(self.unit);
+            let held = [self.apb.lock().take(), self.link.vid_clk0.lock().take()];
+            for c in held.into_iter().flatten() {
+                c.leave_enabled(s);
+            }
+        } else {
+            self.link.dptx.host_exit();
+            self.link.phy.link_off();
+        }
         // The card may outlive this driver and hold the encoder: the
         // windows go back now.
         self.link.core.0.revoke();

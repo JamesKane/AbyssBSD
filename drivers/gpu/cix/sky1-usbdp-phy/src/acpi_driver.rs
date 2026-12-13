@@ -128,6 +128,13 @@ impl Platform for Machine {
     fn delay_us(&self, us: u64) {
         bus::manager().delay_us(us);
     }
+
+    fn leave_running(&self, s: &Sleepable) {
+        let pclk = self.pclk.lock().take();
+        if let Some(c) = pclk {
+            c.leave_enabled(s);
+        }
+    }
 }
 
 /// `sky1_udphyN`.
@@ -186,7 +193,11 @@ impl Driver for UsbDpPhyDevice {
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
         registry::withdraw(self.unit);
-        self.shared.core.power_down(cx.sleepable());
+        if registry::take_lit(self.unit) {
+            self.shared.plat.leave_running(cx.sleepable());
+        } else {
+            self.shared.core.power_down(cx.sleepable());
+        }
     }
 }
 

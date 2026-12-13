@@ -27,6 +27,24 @@ impl core::fmt::Debug for Output {
 
 static OUTPUTS: SpinLock<Vec<(u32, Output)>> = SpinLock::new(Vec::new());
 
+/// Transmitters whose link stays up when their driver goes.
+static LIT: SpinLock<Vec<u32>> = SpinLock::new(Vec::new());
+
+/// The card of transmitter `unit` is going and leaves the console on the screen: the link and
+/// what drives it are not shut down.
+pub fn leave_lit(unit: u32) {
+    LIT.lock().push(unit);
+}
+
+/// Whether transmitter `unit` was to be left driving; asked once, by its driver stopping.
+#[must_use]
+pub fn take_lit(unit: u32) -> bool {
+    let mut l = LIT.lock();
+    let n = l.len();
+    l.retain(|&u| u != unit);
+    l.len() != n
+}
+
 /// What the display card runs when its transmitter sees a monitor come or go.
 pub type Hotplug = Arc<dyn Fn() + Send + Sync>;
 
@@ -61,6 +79,7 @@ pub fn hotplug(unit: u32) {
 
 /// Publishes the output of transmitter `unit`.
 pub fn publish(unit: u32, o: Output) {
+    let _ = take_lit(unit);
     let mut v = OUTPUTS.lock();
     v.retain(|e| e.0 != unit);
     v.push((unit, o));

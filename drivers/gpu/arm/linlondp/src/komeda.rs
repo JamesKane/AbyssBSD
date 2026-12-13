@@ -100,6 +100,18 @@ struct Machine {
     pixel: [SpinLock<Option<ClockHandle>>; 2],
 }
 
+impl Machine {
+    /// Leaves the pixel clocks running when the driver goes.
+    fn leave_pixel_clocks(&self, s: &Sleepable) {
+        for cell in &self.pixel {
+            let c = cell.lock().take();
+            if let Some(c) = c {
+                c.leave_enabled(s);
+            }
+        }
+    }
+}
+
 impl Platform for Machine {
     fn map(&self, gem: &Arc<Gem>) -> Result<Mapped, Errno> {
         let frames = gem.frames()?;
@@ -243,9 +255,9 @@ pub struct Komeda {
     connector: Arc<dyn drm::kms::ConnectorHw>,
     unit: u32,
     irq: SpinLock<Option<IrqLine>>,
-    _aclk: ClockHandle,
+    aclk: SpinLock<Option<ClockHandle>>,
     /// Held so the clocks the card enables and disables outlive it.
-    _machine: Arc<Machine>,
+    machine: Arc<Machine>,
 }
 
 impl core::fmt::Debug for Komeda {
@@ -377,8 +389,8 @@ impl Driver for Komeda {
             connector,
             unit,
             irq: SpinLock::new(Some(irq)),
-            _aclk: aclk,
-            _machine: machine,
+            aclk: SpinLock::new(Some(aclk)),
+            machine,
         })
     }
 
@@ -456,6 +468,17 @@ impl Driver for Komeda {
         let node = self.node.lock().take();
         if let Some(n) = node {
             n.unregister(cx.sleepable());
+        }
+        // If the console can be shown, it stays on the screen: the display is left running,
+        // as firmware hands one over, for the next attach to take over.
+        let s = cx.sleepable();
+        if drm::DrmDriver::release_display(&*self.card, s) {
+            sky1_dp::outputs::leave_lit(self.unit);
+            self.machine.leave_pixel_clocks(s);
+            let aclk = self.aclk.lock().take();
+            if let Some(c) = aclk {
+                c.leave_enabled(s);
+            }
         }
         self.card.dpu().mask();
     }

@@ -29,9 +29,26 @@ impl core::fmt::Debug for Shared {
 }
 
 static PHYS: SpinLock<Vec<(u32, Shared)>> = SpinLock::new(Vec::new());
+/// PHYs whose output stays on when their driver goes.
+static LIT: SpinLock<Vec<u32>> = SpinLock::new(Vec::new());
+
+/// The PHY of `unit` is left powered when its driver stops: its link still carries the screen.
+pub fn leave_lit(unit: u32) {
+    LIT.lock().push(unit);
+}
+
+/// Whether the PHY of `unit` was to be left powered; asked once, by its driver stopping.
+#[must_use]
+pub fn take_lit(unit: u32) -> bool {
+    let mut l = LIT.lock();
+    let n = l.len();
+    l.retain(|&u| u != unit);
+    l.len() != n
+}
 
 /// Publishes the PHY that serves DisplayPort controller `unit`.
 pub fn publish(unit: u32, s: Shared) {
+    let _ = take_lit(unit);
     let mut p = PHYS.lock();
     p.retain(|e| e.0 != unit);
     p.push((unit, s));

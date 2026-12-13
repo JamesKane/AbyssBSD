@@ -24,10 +24,12 @@
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
+use sync::SpinLock;
 
 static SOURCE: LockClass = LockClass::new("provider source", 260);
 
@@ -122,6 +124,9 @@ pub trait PowerDomain: Send + Sync {
 pub struct ClockSource {
     imp: Arc<dyn Clock>,
     enabled: Mutex<BTreeMap<u32, u32>>,
+    /// Clocks whose enable a handle left standing ([`ClockHandle::leave_enabled`]), for the next
+    /// to enable them to take over. Read and written with `enabled` held.
+    left: SpinLock<Vec<u32>>,
     revoked: AtomicBool,
 }
 
@@ -132,6 +137,7 @@ impl ClockSource {
         Arc::new(Self {
             imp,
             enabled: Mutex::new(&SOURCE, BTreeMap::new()),
+            left: SpinLock::new(Vec::new()),
             revoked: AtomicBool::new(false),
         })
     }
@@ -154,6 +160,13 @@ impl ClockSource {
     fn enable(&self, s: &Sleepable, id: u32) -> Result<(), ProviderError> {
         self.live()?;
         let mut counts = self.enabled.lock(s);
+        {
+            let mut left = self.left.lock();
+            if let Some(i) = left.iter().position(|&l| l == id) {
+                left.swap_remove(i);
+                return Ok(()); // counted already
+            }
+        }
         let n = counts.get(&id).copied().unwrap_or(0);
         if n == 0 {
             self.imp.enable(s, id)?;
@@ -212,6 +225,18 @@ impl ClockHandle {
         }
         self.enabled = false;
         self.source.disable(s, self.id)
+    }
+
+    /// Drops the handle, leaving its enable standing: the clock keeps running for hardware left
+    /// at work, such as a display a detached driver leaves showing the console. The next handle
+    /// to enable the clock takes the enable over.
+    #[inline(never)]
+    pub fn leave_enabled(mut self, s: &Sleepable) {
+        if self.enabled {
+            self.enabled = false;
+            let _counts = self.source.enabled.lock(s);
+            self.source.left.lock().push(self.id);
+        }
     }
 
     /// The current rate.
@@ -776,6 +801,26 @@ mod tests {
         a.enable(&s).unwrap();
         a.release(&s).unwrap();
         assert_eq!(fake.take(), [Call::Enable(7), Call::Disable(7)]);
+    }
+
+    #[test]
+    fn an_enable_left_standing_is_taken_over() {
+        let s = s();
+        let fake = Arc::new(Fake::default());
+        let src = ClockSource::new(fake.clone());
+        let mut a = src.handle(7);
+        a.enable(&s).unwrap();
+        // The handle goes and the clock keeps running.
+        a.leave_enabled(&s);
+        assert_eq!(fake.take(), [Call::Enable(7)]);
+        assert_eq!(src.enables(&s, 7), 1);
+        // The next enable is that one: one disable then gates the clock.
+        let mut b = src.handle(7);
+        b.enable(&s).unwrap();
+        assert_eq!(fake.take(), []);
+        assert_eq!(src.enables(&s, 7), 1);
+        b.disable(&s).unwrap();
+        assert_eq!(fake.take(), [Call::Disable(7)]);
     }
 
     #[test]
