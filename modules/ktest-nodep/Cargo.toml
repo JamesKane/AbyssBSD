@@ -1,0 +1,22 @@
+[package]
+name = "module-ktest-nodep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# A test module (docs/MODULES.md §9). `cargo xtask` links it.
+[lib]
+name = "module_ktest_nodep"
+test = false
+bench = false
+
+[dependencies]
+module = { path = "../../sys/module" }
+
+[target.'cfg(target_os = "none")'.dependencies]
+bus = { path = "../../sys/bus" }
+edu = { path = "../../drivers/misc/edu" }
+
+[lints]
+workspace = true

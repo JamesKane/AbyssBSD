@@ -258,6 +258,7 @@ dependencies = [
  "sched",
  "sync",
  "sysctl",
+ "vfs",
  "vm",
 ]
 
@@ -399,6 +400,7 @@ dependencies = [
  "cpufreq",
  "devtree",
  "drmn",
+ "edu",
  "gpiobus",
  "hcons",
  "hda-driver",
@@ -490,6 +492,20 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "kms-check",
+]
+
+[[package]]
+name = "edu"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "irq",
+ "pci",
+ "regs",
+ "sched",
+ "vfs",
 ]
 
 [[package]]
@@ -879,10 +895,12 @@ dependencies = [
  "iommu-framework",
  "irq",
  "kcrypto",
+ "kld",
  "ktest",
  "ktls",
  "logring",
  "mbuf",
+ "module",
  "net",
  "nv",
  "nvme",
@@ -920,6 +938,13 @@ dependencies = [
  "vm",
  "vt",
  "watchdog",
+]
+
+[[package]]
+name = "kld"
+version = "0.0.0"
+dependencies = [
+ "elf",
 ]
 
 [[package]]
@@ -1010,6 +1035,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-ktest-edu"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "edu",
+ "module",
+]
+
+[[package]]
+name = "module-ktest-nodep"
+version = "0.0.0"
+dependencies = [
+ "bus",
+ "edu",
+ "module",
+]
+
+[[package]]
 name = "module-panthor"
 version = "0.0.0"
 dependencies = [
@@ -1096,6 +1139,7 @@ dependencies = [
  "bus",
  "devtree",
  "epoch",
+ "export",
  "hal",
  "iommu-framework",
  "irq",

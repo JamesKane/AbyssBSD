@@ -670,8 +670,8 @@ FILES: 15 reviewed of 15 with unsafe
 
 ### sys/sched/src/lock/contention.rs
 - Sites: 1
-- Invariants: slot pointers are only ever stored from `&'static LockClass`.
-- Findings: none
+- Invariants: slot pointers are only ever stored from `&'static LockClass`. A module's classes are not static for the life of the kernel: `forget` clears their slots before the module is unmapped, and `take` reads a class only under `NAMES`, which `forget` holds.
+- Findings: none when first reviewed. The module loader's review (2026-12-12) found that `take` could read a class of a module being unloaded. Resolution: fixed with `NAMES`.
 
 ### sys/sched/src/lock/mutex.rs
 - Sites: 12
@@ -3801,3 +3801,24 @@ Read by the session's lead (Claude Sonnet 5.5), one site, not a separate agent r
 - Sites: 1
 - Invariants: `Sleepable::assume` in the writer of `kern.abyss.snd_aggregate`, as sys/cpufreq/src/lib.rs: the kernel calls a sysctl writer from the system call, after dropping the tree's lock, in a thread with no spin lock held; the writer makes and destroys device nodes, which may sleep.
 - Findings: none
+
+## The review of the module loader (2026-12-12)
+
+A review agent (Claude Sonnet 5.5), reading only, was given the change that added loading and
+unloading (MODULES.md S4) without the author's reasoning, and asked what can still reach a
+module after it is unmapped.
+
+### kernel/src/kld.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The entry point is in the mapped text, where the file's `e_entry` says; that the function there is `module!`'s is the superuser's word, as for any code they load.
+  - `ModuleDecl` is read only inside a mapped region, aligned; `build`, its first field in every build, before anything else, and the rest only when it is this build's. The slices and strings it holds are trusted as the code is.
+  - No reference into the image outlives the load but what the device manager holds between `add_drivers` and `remove_drivers`: names and the like are copied (`bus::intern`).
+- Findings:
+  - BUG: a failure to add the file to the table unmapped a module whose drivers were already in the matcher. Resolution: fixed; the table entry is made first.
+  - BUG, in `mm::free_module`: the list of frames grew under the kernel map's lock, and growing it could need that lock. Resolution: fixed; unmapped in pieces, without allocating.
+  - BUG, in `bus`: `devctl set driver` used a driver's place in the table from before it slept. Resolution: fixed; looked up again.
+  - BUG, in `bus`: a failed attach was not tried again when its driver came back. Resolution: fixed, with a test (`drivers_come_and_go`).
+  - UNSOUND, in `bus::gate`: a refused entry's add and subtract could fall in two CPUs' slots and cancel a call inside. Resolution: fixed; subtracted from the slot added to.
+  - UNSOUND: revocation precedes `stop`, so a call that only `stop` would end stalls detach. Resolution: documented at `publish_dev`; the test driver's wait has a limit.
+  - Open, for S5: a module's bus driver deletes its children through the framework's sequence, which passes over one that is attaching.

@@ -41,6 +41,9 @@ impl Options {
 pub(crate) struct Images {
     pub(crate) loader: PathBuf,
     pub(crate) kernel: PathBuf,
+    /// The modules of the kernel's build, and its identity.
+    pub(crate) modules: Vec<(&'static module::Module, PathBuf)>,
+    pub(crate) build_id: String,
 }
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
@@ -57,9 +60,15 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
 
 /// Builds the loader and the kernel.
 pub(crate) fn all(arch: Arch, opts: Options) -> Result<Images> {
+    let loader = loader(arch, opts)?;
+    let (kernel, build_id) = kernel(arch, opts)?;
     Ok(Images {
-        loader: loader(arch, opts)?,
-        kernel: kernel(arch, opts)?,
+        loader,
+        kernel,
+        modules: module::for_arch(arch)
+            .map(|m| (m, out_dir(arch, opts).join(format!("{}.ko", m.name))))
+            .collect(),
+        build_id,
     })
 }
 
@@ -94,7 +103,7 @@ fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
 /// Builds the kernel and its modules in one Cargo invocation, so that the crates they share are
 /// compiled identically (docs/MODULES.md §6.1), links the modules, and writes the kernel's
 /// export table.
-fn kernel(arch: Arch, opts: Options) -> Result<PathBuf> {
+fn kernel(arch: Arch, opts: Options) -> Result<(PathBuf, String)> {
     let target = arch.kernel_target();
     let mut cargo = cargo(opts, target);
     cargo.args(["--package", "kernel"]);
@@ -105,10 +114,8 @@ fn kernel(arch: Arch, opts: Options) -> Result<PathBuf> {
         cargo.args(["--features", "kernel/ktest"]);
     }
     cargo.arg("--message-format=json-render-diagnostics");
-    cargo.env(
-        "ABYSS_BUILD_ID",
-        module::build_id(target, opts.profile_dir(), opts.ktest)?,
-    );
+    let build_id = module::build_id(target, opts.profile_dir(), opts.ktest)?;
+    cargo.env("ABYSS_BUILD_ID", &build_id);
     cargo.stderr(Stdio::inherit());
     let built = cargo.output()?;
     if !built.status.success() {
@@ -116,7 +123,8 @@ fn kernel(arch: Arch, opts: Options) -> Result<PathBuf> {
     }
     let libs = module::Libraries::from_messages(&String::from_utf8_lossy(&built.stdout), target);
     let linked = profile_dir(target, opts).join("kernel");
-    module::finish(arch, target, &linked, &libs, &out_dir(arch, opts))
+    let kernel = module::finish(arch, target, &linked, &libs, &out_dir(arch, opts))?;
+    Ok((kernel, build_id))
 }
 
 fn cargo(opts: Options, target: &str) -> Command {

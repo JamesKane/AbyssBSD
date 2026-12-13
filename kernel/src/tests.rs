@@ -3376,11 +3376,70 @@ pub(crate) mod bus_test {
         fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
     }
 
+    /// Whether [`Late`]'s attach fails.
+    pub(crate) static LATE_FAILS: core::sync::atomic::AtomicBool =
+        core::sync::atomic::AtomicBool::new(true);
+
+    /// A driver that arrives after its device (model 90), as a module's does.
+    pub(crate) struct Late;
+
+    impl Driver for Late {
+        const NAME: &'static str = "late";
+        const IDS: Ids = Ids::Test(&[TestId {
+            model: 90,
+            rank: Rank::DEFAULT,
+        }]);
+        fn describe(_: &Ident) -> String {
+            "Late test device".into()
+        }
+        fn attach(_: &mut AttachCx<'_>) -> Result<Self, AttachError> {
+            if LATE_FAILS.load(core::sync::atomic::Ordering::Relaxed) {
+                return Err(AttachError::Device("broken for now"));
+            }
+            Ok(Self)
+        }
+        fn stop(&self, _: &mut StopCx<'_>, _: StopReason) {}
+    }
+
+    pub(crate) const LATE: DriverDecl = DriverDecl::of::<Late>();
     pub(crate) const IIC_TEST_BUS: DriverDecl = DriverDecl::of::<IicTestBus>();
     pub(crate) const IIC_TEST_CTL: DriverDecl = DriverDecl::of::<IicTestCtl>();
     pub(crate) const IIC_TAKER: DriverDecl = DriverDecl::of::<IicTaker>();
     pub(crate) const IIC_TEST_DEV: DriverDecl = DriverDecl::of::<IicTestDev>();
     pub(crate) const IIC_STAYS: DriverDecl = DriverDecl::of::<IicStays>();
+}
+
+ktest! {
+    /// Drivers added and removed at run time, as a loaded module's are: a device without a
+    /// driver gets one, a failed attach is tried again when its driver is added again, and
+    /// removal leaves the device unclaimed.
+    fn drivers_come_and_go() {
+        use bus::{Ident, NodeState, TestIdent};
+        use core::sync::atomic::Ordering;
+        let s = cx();
+        let m = bus::manager();
+        let node = m.add_child(&s, m.root(), Ident::Test(TestIdent { model: 90 }), None, alloc::vec![], &[]);
+        m.wait_idle(&s);
+        assert_eq!(m.state(node, &s), Some(NodeState::NotPresent));
+
+        bus_test::LATE_FAILS.store(true, Ordering::Relaxed);
+        let mut added = m.add_drivers(&s, &[bus_test::LATE]);
+        m.wait_idle(&s);
+        assert!(matches!(m.state(node, &s), Some(NodeState::Failed(_))));
+        assert_eq!(m.remove_drivers(&s, &mut added, false), Ok(()));
+
+        bus_test::LATE_FAILS.store(false, Ordering::Relaxed);
+        let mut added = m.add_drivers(&s, &[bus_test::LATE]);
+        m.wait_idle(&s);
+        assert_eq!(m.state(node, &s), Some(NodeState::Attached));
+        assert!(m.nameunit(node, &s).is_some_and(|n| n.starts_with("late")));
+
+        assert_eq!(m.remove_drivers(&s, &mut added, false), Ok(()));
+        assert_eq!(m.state(node, &s), Some(NodeState::NotPresent));
+        assert_eq!(m.nameunit(node, &s), None);
+        // A second removal has nothing to do.
+        assert_eq!(m.remove_drivers(&s, &mut added, false), Ok(()));
+    }
 }
 
 ktest! {

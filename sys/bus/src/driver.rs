@@ -25,7 +25,10 @@ use irq::{Filter, Installed};
 use regs::{Bytes, Mmio, RegisterBlock};
 use sched::lock::{LockClass, Mutex};
 use sched::{IrqCx, Sleepable};
+use vfs::CharDevice;
 use vm::dma::{DmaConstraints, DmaTag};
+
+use crate::devnode::DevNode;
 
 use crate::gpio::{Gpio, GpioMode, GpioPins, GpioSource, PinMode, Restriction};
 use crate::i2c::{I2c, I2cDevice, I2cSource};
@@ -159,6 +162,7 @@ fn attach_erased<D: Driver>(cx: &mut AttachCx<'_>) -> Result<Box<dyn Bound>, Att
         sources: Vec::new(),
         ledger: Arc::clone(&cx.ledger),
         node: cx.node,
+        name: cx.name,
     }))
 }
 
@@ -412,6 +416,8 @@ pub struct AttachCx<'a> {
     pub(crate) resources: &'a [Resource],
     pub(crate) bus_data: Option<Arc<dyn Any + Send + Sync>>,
     pub(crate) unit: u32,
+    /// The driver's name, in the kernel's memory (a module's own goes with the module).
+    pub(crate) name: &'static str,
     pub(crate) s: &'a Sleepable,
     pub(crate) ledger: Arc<Ledger>,
     pub(crate) faults: Option<&'a mut Faults>,
@@ -1006,10 +1012,11 @@ fn thread_shim<D: Driver>(p: usize, s: &Sleepable) {
 }
 
 /// An async source recorded in a binding, for teardown.
-enum Source {
+pub(crate) enum Source {
     /// A handler, its trampoline, and the GPIO pin it is on.
     Irq(Installed, Box<dyn Any + Send>, Option<GpioPins>),
     Child(DeviceId),
+    Dev(DevNode),
 }
 
 /// What `start` works with.
@@ -1091,8 +1098,9 @@ impl<D: Driver> StartCx<'_, D> {
             arg,
         });
         let arg = core::ptr::from_ref::<IrqShim<D>>(&shim).expose_provenance();
+        let name = self.binding.name;
         let handler = || irq::Handler {
-            name: D::NAME,
+            name,
             filter: filter.map(|_| filter_shim::<D> as irq::FilterFn),
             thread: thread.map(|_| thread_shim::<D> as irq::ThreadFn),
             arg,
@@ -1142,6 +1150,22 @@ impl<D: Driver> StartCx<'_, D> {
             .add_disabled_child(self.s, self.binding.node, ident);
         self.binding.sources.push(Source::Child(id));
         id
+    }
+
+    /// Publishes a device node, `/dev/<path>`, for `dev`. It is taken away before the driver
+    /// stops, and files still open on it then answer `ENXIO` ([`crate::devnode`]).
+    ///
+    /// Detach waits for the calls inside the device before it stops the hardware, so a call must
+    /// end by itself: a wait for the device has a time limit.
+    pub fn publish_dev(
+        &mut self,
+        path: &str,
+        mode: u16,
+        uid: u32,
+        gid: u32,
+        dev: Arc<dyn CharDevice>,
+    ) -> Result<(), AttachError> {
+        publish_source(&mut self.binding.sources, path, mode, uid, gid, dev)
     }
 
     /// [`StartCx::add_child`] with firmware dependencies (`_DEP`, resource
@@ -1428,6 +1452,33 @@ impl StopCx<'_> {
     }
 }
 
+// A generic `StartCx` method's push onto a binding's sources is compiled into a module, and calls
+// this, which the optimizer folds into an identical instantiation.
+export::witness!(
+    witness_sources, "<alloc::raw_vec::RawVec<bus::driver::Source>>::grow_one", 2,
+    Vec<Source>, p => (*p).push(core::hint::black_box(Source::Child(DeviceId {
+        index: 0,
+        generation: 0,
+    })))
+);
+
+/// [`StartCx::publish_dev`]'s body, which a module imports: were it compiled into the module, so
+/// would the list's growth be.
+#[inline(never)]
+pub(crate) fn publish_source(
+    sources: &mut Vec<Source>,
+    path: &str,
+    mode: u16,
+    uid: u32,
+    gid: u32,
+    dev: Arc<dyn CharDevice>,
+) -> Result<(), AttachError> {
+    let node = DevNode::publish(path, mode, uid, gid, dev)
+        .ok_or(AttachError::Device("the device name is taken"))?;
+    sources.push(Source::Dev(node));
+    Ok(())
+}
+
 /// A driver instance and everything created for it. The instance lives
 /// in its own allocation, owned through a raw pointer (from
 /// `Box::into_raw`) so handlers can point at it while the binding's other
@@ -1439,6 +1490,8 @@ pub(crate) struct Binding<D: Driver> {
     sources: Vec<Source>,
     ledger: Arc<Ledger>,
     node: DeviceId,
+    /// What its interrupts are called.
+    name: &'static str,
 }
 
 /// What a detach left behind.
@@ -1497,7 +1550,7 @@ impl<D: Driver> Bound for Binding<D> {
             .iter()
             .filter_map(|s| match s {
                 Source::Child(id) => Some(*id),
-                Source::Irq(..) => None,
+                Source::Irq(..) | Source::Dev(_) => None,
             })
             .collect()
     }
@@ -1508,7 +1561,17 @@ impl<D: Driver> Bound for Binding<D> {
         s: &Sleepable,
         stopped: &mut dyn FnMut(),
     ) -> DetachReport {
-        // 3. Revoke publications (none yet: classes arrive in P3.7).
+        // 3. Revoke publications: the device nodes, newest first. (A class's publications are
+        // revoked by the class's own objects, which hold their own gates.)
+        let mut i = self.sources.len();
+        while i > 0 {
+            i -= 1;
+            if matches!(self.sources[i], Source::Dev(_))
+                && let Source::Dev(node) = self.sources.remove(i)
+            {
+                node.revoke(s);
+            }
+        }
         // 4. Stop the hardware.
         if let Some(d) = self.driver {
             // SAFETY: alive until step 6 below.
@@ -1526,7 +1589,7 @@ impl<D: Driver> Bound for Binding<D> {
                     }
                     self.ledger.give_back();
                 }
-                Source::Child(_) => {}
+                Source::Child(_) | Source::Dev(_) => {}
             }
         }
         // 6. Drop the instance: its grants go back as fields drop.

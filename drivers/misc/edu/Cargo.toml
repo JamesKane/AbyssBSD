@@ -1,0 +1,20 @@
+[package]
+name = "edu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# QEMU's `edu` teaching device, the test driver of loadable modules (docs/MODULES.md §9).
+[dependencies]
+abi = { path = "../../../lib/base/abi" }
+bus = { path = "../../../sys/bus" }
+devtree = { path = "../../../lib/firmware/devtree" }
+irq = { path = "../../../sys/irq" }
+pci = { path = "../../../sys/pci" }
+regs = { path = "../../../lib/base/regs" }
+sched = { path = "../../../sys/sched" }
+vfs = { path = "../../../sys/vfs" }
+
+[lints]
+workspace = true

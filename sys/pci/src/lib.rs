@@ -50,3 +50,13 @@ pub use enumerate::{Function, enumerate, scan};
 
 #[cfg(test)]
 mod tests;
+
+/// Keeps what modules import of this crate (docs/MODULES.md §5.3).
+pub fn exports() {
+    export::keep!(
+        crate::bus::msi_line,
+        crate::bus::Messages::on_drop,
+        crate::bus::PciChild::enable_memory,
+        crate::bus::PciChild::set_bus_master,
+    );
+}

@@ -37,6 +37,11 @@ static SHUTDOWN_TRACE: AtomicBool = AtomicBool::new(false);
 /// `kern.boottrace.shutdown_trace_threshold`.
 static SHUTDOWN_THRESHOLD: AtomicI32 = AtomicI32::new(0);
 
+/// `kern.module_path`, which `kldload` searches.
+pub(crate) fn module_path() -> Vec<u8> {
+    MODULE.lock().clone()
+}
+
 pub(crate) fn sysctl_init(s: &Sleepable) {
     *MODULE.lock() = crate::kenv::get(b"module_path").unwrap_or_else(|| MODULE_PATH.to_vec());
     *USER_LOCALBASE.lock() = LOCALBASE.to_vec();

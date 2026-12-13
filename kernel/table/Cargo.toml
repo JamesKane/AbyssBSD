@@ -78,6 +78,8 @@ sky1-usbdp-phy = { path = "../../drivers/gpu/cix/sky1-usbdp-phy" }
 aml = { path = "../../lib/firmware/aml" }
 acpi-corpus = { path = "../../lib/firmware/acpi-corpus" }
 devtree = { path = "../../lib/firmware/devtree" }
+# The modules' drivers, for the tie check over a table and every module (docs/MODULES.md §9).
+edu = { path = "../../drivers/misc/edu" }
 
 [lints]
 workspace = true

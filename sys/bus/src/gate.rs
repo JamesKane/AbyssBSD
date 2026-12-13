@@ -68,10 +68,11 @@ impl Gate {
     pub fn enter(&self) -> Result<GateGuard<'_>, Revoked> {
         // Count first, then check: with the full fences here and in
         // `revoke`, either the revoker sees our count or we see its flag.
-        self.inside.add(1, Ordering::Relaxed);
+        let slot = self.inside.add_noting(1, Ordering::Relaxed);
         fence(Ordering::SeqCst);
         if self.revoked.load(Ordering::Relaxed) {
-            self.inside.add(-1, Ordering::Release);
+            // In the same slot, so a revoker never counts this as a call that left.
+            self.inside.add_to(slot, -1, Ordering::Release);
             return Err(Revoked);
         }
         Ok(GateGuard { gate: self })

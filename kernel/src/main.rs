@@ -65,6 +65,7 @@ mod intc;
 mod its;
 mod kenv;
 mod kinfo;
+mod kld;
 mod klog;
 mod ktrace;
 mod md;

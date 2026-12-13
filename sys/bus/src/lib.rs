@@ -26,6 +26,7 @@
 extern crate alloc;
 
 mod confighook;
+pub mod devnode;
 pub mod driver;
 pub mod gate;
 pub mod gpio;
@@ -42,14 +43,15 @@ pub mod space;
 mod sysctl;
 pub mod types;
 
+pub use devnode::DevNode;
 pub use driver::{
     AttachCx, DetachReport, Driver, DriverDecl, Hint, IoGrant, IrqLine, Ledger, MmioGrant, StartCx,
     StopCx,
 };
 pub use gate::{Gate, GateGuard, Revoked};
 pub use manager::{
-    AttachRequestError, DEVCTL_DEFAULT_QUEUE, DetachError, Manager, Options, init, manager,
-    no_hints,
+    AttachRequestError, DEVCTL_DEFAULT_QUEUE, DetachError, Manager, ModuleDrivers, Options,
+    RemoveError, init, intern, manager, no_hints,
 };
 pub use platform::Platform;
 pub use rman::{RmanId, RmanKind, RmanSpec};
@@ -82,6 +84,9 @@ pub use types::{
 pub fn exports() {
     export::keep!(
         core::ptr::drop_in_place::<alloc::sync::Arc<crate::driver::Ledger>>,
+        crate::devnode::DevNode::revoke,
+        crate::driver::publish_source,
+        crate::driver::witness_sources,
         crate::manager::Manager::hold_irq,
         crate::manager::Manager::release_claim,
         crate::sysctl::device_node,

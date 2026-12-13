@@ -274,39 +274,107 @@ impl<'a> Elf<'a> {
         Ok(None)
     }
 
-    /// The dynamic relocations, found through `PT_DYNAMIC` (`DT_RELA`,
-    /// `DT_RELASZ`, `DT_RELAENT`). Empty if there is no dynamic segment.
-    pub fn relocations(&self) -> Result<Relocations<'a>, Error> {
+    /// The value of each entry of `PT_DYNAMIC`, or `None` if there is no
+    /// dynamic segment.
+    pub fn dynamic(&self) -> Result<Option<Dynamic>, Error> {
         let Some(dynamic) = self
             .segments()
             .find(|s| s.as_ref().is_ok_and(|s| s.kind == SegmentKind::Dynamic))
             .transpose()?
         else {
-            return Ok(Relocations::EMPTY);
+            return Ok(None);
         };
-        let table = self.segment_data(&dynamic)?;
-        let (mut rela, mut relasz, mut relaent) = (None, 0, RELA_SIZE as u64);
-        for entry in table.as_chunks::<16>().0 {
+        let mut d = Dynamic::default();
+        for entry in self.segment_data(&dynamic)?.as_chunks::<16>().0 {
             let (tag, val) = (u64_at(entry, 0)?, u64_at(entry, 8)?);
             match tag {
                 0 => break, // DT_NULL
-                7 => rela = Some(val),
-                8 => relasz = val,
-                9 => relaent = val,
+                1 => d.needed += 1,
+                2 => d.plt_size = val,
+                4 => d.hash = Some(val),
+                5 => d.strtab = Some(val),
+                6 => d.symtab = Some(val),
+                7 => d.rela = Some(val),
+                8 => d.rela_size = val,
+                9 => d.rela_entry = Some(val),
+                10 => d.strtab_size = val,
+                17 => d.rel = true,
+                20 => d.plt_kind = Some(val),
+                23 => d.plt = Some(val),
                 _ => {}
             }
         }
-        let Some(rela) = rela else {
+        Ok(Some(d))
+    }
+
+    /// The dynamic relocations, found through `PT_DYNAMIC` (`DT_RELA`,
+    /// `DT_RELASZ`, `DT_RELAENT`). Empty if there is no dynamic segment.
+    pub fn relocations(&self) -> Result<Relocations<'a>, Error> {
+        let Some(d) = self.dynamic()? else {
             return Ok(Relocations::EMPTY);
         };
-        if relaent != RELA_SIZE as u64 {
+        let Some(rela) = d.rela else {
+            return Ok(Relocations::EMPTY);
+        };
+        if d.rela_entry != Some(RELA_SIZE as u64) {
             return Err(Error::Malformed("DT_RELAENT"));
         }
-        // DT_RELA is a virtual address; find the file bytes behind it.
-        let off = self.vaddr_to_offset(rela, relasz)?;
+        self.rela_table(rela, d.rela_size)
+    }
+
+    /// The relocations of the procedure linkage table (`DT_JMPREL`), which
+    /// a shared object keeps apart from [`Elf::relocations`].
+    pub fn plt_relocations(&self) -> Result<Relocations<'a>, Error> {
+        let Some(d) = self.dynamic()? else {
+            return Ok(Relocations::EMPTY);
+        };
+        let Some(plt) = d.plt else {
+            return Ok(Relocations::EMPTY);
+        };
+        // DT_PLTREL names the entries' form: DT_RELA.
+        if d.plt_kind != Some(7) {
+            return Err(Error::Malformed("DT_PLTREL"));
+        }
+        self.rela_table(plt, d.plt_size)
+    }
+
+    fn rela_table(&self, vaddr: u64, size: u64) -> Result<Relocations<'a>, Error> {
+        if !size.is_multiple_of(RELA_SIZE as u64) {
+            return Err(Error::Malformed("relocation table size"));
+        }
+        // The address is virtual; find the file bytes behind it.
+        let off = self.vaddr_to_offset(vaddr, size)?;
         Ok(Relocations {
-            data: self.bytes(off, relasz)?,
+            data: self.bytes(off, size)?,
             machine: self.machine,
+        })
+    }
+
+    /// The dynamic symbol table (`DT_SYMTAB`, `DT_STRTAB`), which a
+    /// relocation's symbol index reads.
+    pub fn dynamic_symbols(&self) -> Result<DynamicSymbols<'a>, Error> {
+        let Some(d) = self.dynamic()? else {
+            return Err(Error::Malformed("no dynamic segment"));
+        };
+        let (Some(symtab), Some(strtab)) = (d.symtab, d.strtab) else {
+            return Err(Error::Malformed("no dynamic symbol table"));
+        };
+        let strings = self.vaddr_to_offset(strtab, d.strtab_size)?;
+        // The table's length is not in the dynamic segment: it runs no
+        // further than the file image of its segment.
+        let (mut at, mut len) = (None, 0);
+        for s in self.segments() {
+            let s = s?;
+            if s.kind == SegmentKind::Load && symtab >= s.vaddr && symtab - s.vaddr < s.file_size {
+                at = Some(s.offset + (symtab - s.vaddr));
+                len = s.file_size - (symtab - s.vaddr);
+                break;
+            }
+        }
+        let at = at.ok_or(Error::Malformed("DT_SYMTAB"))?;
+        Ok(DynamicSymbols {
+            syms: self.bytes(at, len)?,
+            strings: self.bytes(strings, d.strtab_size)?,
         })
     }
 
@@ -523,6 +591,76 @@ impl Section {
 
 const RELA_SIZE: usize = 24;
 
+/// What `PT_DYNAMIC` says of the entries the loaders use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dynamic {
+    /// `DT_NEEDED` entries.
+    pub needed: usize,
+    /// Whether it has `DT_REL` relocations, which have no addend.
+    pub rel: bool,
+    /// `DT_RELA`, `DT_RELASZ`, and `DT_RELAENT`.
+    pub rela: Option<u64>,
+    pub rela_size: u64,
+    pub rela_entry: Option<u64>,
+    /// `DT_JMPREL`, `DT_PLTRELSZ`, and `DT_PLTREL`.
+    pub plt: Option<u64>,
+    pub plt_size: u64,
+    pub plt_kind: Option<u64>,
+    /// `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, and `DT_HASH`.
+    pub symtab: Option<u64>,
+    pub strtab: Option<u64>,
+    pub strtab_size: u64,
+    pub hash: Option<u64>,
+}
+
+/// One entry of the dynamic symbol table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynamicSymbol<'a> {
+    /// The (mangled) name.
+    pub name: &'a [u8],
+    /// `st_value`: the link-time address, if it is defined here.
+    pub value: u64,
+    /// Defined in this object (its section is not `SHN_UNDEF`).
+    pub defined: bool,
+}
+
+/// The dynamic symbol table and its strings.
+#[derive(Clone, Copy, Debug)]
+pub struct DynamicSymbols<'a> {
+    syms: &'a [u8],
+    strings: &'a [u8],
+}
+
+impl<'a> DynamicSymbols<'a> {
+    /// Symbol `index`.
+    pub fn get(&self, index: u32) -> Result<DynamicSymbol<'a>, Error> {
+        let at = usize_from(u64::from(index))?
+            .checked_mul(24)
+            .ok_or(Error::Truncated)?;
+        let e = read::<24>(self.syms, at)?;
+        let section = u16_at(&e, 6)?;
+        // An absolute or other reserved section has no address to slide.
+        if section >= 0xff00 {
+            return Err(Error::Malformed("dynamic symbol section"));
+        }
+        Ok(DynamicSymbol {
+            name: cstr(self.strings, u32_at(&e, 0)?)?,
+            value: u64_at(&e, 8)?,
+            defined: section != 0,
+        })
+    }
+}
+
+/// What a relocation that names a symbol does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolUse {
+    /// `R_X86_64_64` / `R_AARCH64_ABS64`: store the address plus the addend.
+    Absolute,
+    /// `GLOB_DAT` and `JUMP_SLOT`: store the address in a table of the
+    /// object's own (plus the addend, which linkers leave zero).
+    Slot,
+}
+
 /// A relocation, decoded for the file's machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Relocation {
@@ -536,7 +674,19 @@ pub enum Relocation {
         /// The addend.
         addend: i64,
     },
-    /// Any other type (symbolic relocations a static kernel never has).
+    /// A relocation that names a symbol, which a shared object has and a
+    /// static kernel never does.
+    Symbolic {
+        /// Link-time virtual address to patch.
+        offset: u64,
+        /// Its index in the dynamic symbol table.
+        symbol: u32,
+        /// The addend.
+        addend: i64,
+        /// What to store.
+        kind: SymbolUse,
+    },
+    /// Any other type.
     Unsupported {
         /// The raw `ELF64_R_TYPE`.
         kind: u32,
@@ -583,13 +733,23 @@ impl<'a> Relocations<'a> {
                 Machine::Aarch64 => 1027,
                 Machine::Other(_) => u32::MAX,
             };
-            match kind {
-                0 => Relocation::None,
-                k if k == relative => Relocation::Relative {
+            let addend = i64::from_le_bytes(a.to_le_bytes());
+            let symbol = u32::try_from(i >> 32).unwrap_or(0);
+            let symbolic = match (machine, kind) {
+                (Machine::X86_64, 1) | (Machine::Aarch64, 257) => Some(SymbolUse::Absolute),
+                (Machine::X86_64, 6 | 7) | (Machine::Aarch64, 1025 | 1026) => Some(SymbolUse::Slot),
+                _ => None,
+            };
+            match (kind, symbolic) {
+                (0, _) => Relocation::None,
+                (k, _) if k == relative => Relocation::Relative { offset: o, addend },
+                (_, Some(kind)) => Relocation::Symbolic {
                     offset: o,
-                    addend: i64::from_le_bytes(a.to_le_bytes()),
+                    symbol,
+                    addend,
+                    kind,
                 },
-                kind => Relocation::Unsupported { kind, offset: o },
+                (kind, None) => Relocation::Unsupported { kind, offset: o },
             }
         })
     }

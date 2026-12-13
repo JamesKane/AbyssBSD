@@ -63,7 +63,13 @@ pub struct ModuleDecl {
 /// exports). Panics go to the kernel's handler, an import like any other.
 #[macro_export]
 macro_rules! module {
-    (name: $name:literal, version: $version:literal, drivers: [$($driver:expr),+ $(,)?] $(,)?) => {
+    (
+        name: $name:literal,
+        version: $version:literal,
+        drivers: [$($driver:expr),+ $(,)?]
+        $(, depends: [$($depends:literal),+ $(,)?])?
+        $(,)?
+    ) => {
         #[cfg(target_os = "none")]
         const _: () = {
             static DRIVERS: [::bus::DriverDecl; [$(stringify!($driver)),+].len()] = [$($driver),+];
@@ -72,7 +78,7 @@ macro_rules! module {
                 name: $name,
                 version: $version,
                 drivers: &DRIVERS,
-                depends: &[],
+                depends: &[$($($depends),+)?],
             };
 
             #[unsafe(no_mangle)]

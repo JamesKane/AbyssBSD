@@ -20,6 +20,15 @@ const TABLE: usize = 64 * 1024;
 #[unsafe(link_section = ".abyss_exports")]
 static EXPORTS: [u8; TABLE] = [0; TABLE];
 
+/// The run-time address of the kernel's export `name`, from the table `cargo xtask` wrote.
+pub(crate) fn lookup(name: &[u8]) -> Option<u64> {
+    // Through `black_box`: the compiler knows only the zeros the table was built with.
+    let table = export::Table::new(core::hint::black_box(&EXPORTS))?;
+    table
+        .lookup(name)
+        .map(|at| at.wrapping_add(crate::boot::info().kernel.slide))
+}
+
 /// Keeps everything modules may import. A table nothing reaches is discarded by the linker.
 pub(crate) fn keep() {
     export::keep!(
@@ -92,6 +101,8 @@ pub(crate) fn keep() {
         arc_iodomain,
         arc_thread,
         arc_object,
+        arc_pci_child,
+        arc_any,
         module_alloc_error,
         witness_vec_u64,
         crate::panic::panic,
@@ -104,6 +115,7 @@ pub(crate) fn keep() {
     event::exports();
     vm::exports();
     drm::exports();
+    pci::exports();
 }
 
 /// A module's global allocator forwards here (`module::module!`).
@@ -198,6 +210,11 @@ drop_slow!(arc_wake, dyn event::Wake, "dyn event::notify::Wake");
 drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
 drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
+drop_slow!(arc_pci_child, pci::bus::PciChild);
+drop_slow!(
+    arc_any,
+    dyn core::any::Any + core::marker::Sync + core::marker::Send
+);
 
 /// What the compiler's out-of-memory path does.
 ///

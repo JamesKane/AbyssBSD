@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Loading and unloading modules (docs/MODULES.md §7): `sys/kld` checks and relocates the file,
+//! this maps it, runs its entry point, and gives its drivers to the device manager; unloading
+//! takes them back, waits until nothing can be running in the module, and unmaps it.
+//!
+//! A module is code the superuser chose to run in the kernel: the checks here are against a
+//! damaged or mismatched file, not a hostile one.
+
+use alloc::vec::Vec;
+
+use abi::errno::Errno;
+use addr::VirtAddr;
+use kld::files::{File, Files};
+use kld::image;
+use sched::Sleepable;
+use sched::lock::{LockClass, SxLock};
+use sync::Once;
+
+/// Held across a load or an unload (FreeBSD's `kld_sx`), and shared by what reads the table.
+/// Below the locks of the device manager, which both take.
+static KLD: LockClass = LockClass::new("kernel linker", 5);
+
+/// What the kernel holds of a loaded file.
+pub(crate) struct Loaded {
+    pub(crate) base: VirtAddr,
+    pub(crate) size: u64,
+    /// Its drivers in the manager. `None` once they were removed and the module had to be kept.
+    drivers: Option<bus::ModuleDrivers>,
+    /// What its modules depend on: a file holding one of them is not unloaded before this one.
+    depends: Vec<&'static str>,
+}
+
+static FILES: Once<SxLock<Files<Loaded>>> = Once::new();
+
+/// The loaded files. File ids start at `first_file`, module ids at `first_module`: past what is
+/// built into the kernel.
+pub(crate) fn files(first_file: i32, first_module: i32) -> &'static SxLock<Files<Loaded>> {
+    if FILES.get().is_none() {
+        let _ = FILES.set(SxLock::new(&KLD, Files::new(first_file, first_module)));
+    }
+    FILES.get().expect("set above")
+}
+
+#[cfg(target_arch = "x86_64")]
+const MACHINE: elf::Machine = elf::Machine::X86_64;
+#[cfg(target_arch = "aarch64")]
+const MACHINE: elf::Machine = elf::Machine::Aarch64;
+
+/// A mapped image that is unmapped unless it is kept.
+struct Mapping {
+    base: VirtAddr,
+    size: u64,
+    keep: bool,
+}
+
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        if !self.keep {
+            crate::mm::free_module(self.base, self.size);
+        }
+    }
+}
+
+/// Maps `file`, a module's contents, and runs its entry point: its declaration, checked to be of
+/// this build before anything else of it is read.
+fn map(name: &str, file: &[u8]) -> Result<(Mapping, &'static module::ModuleDecl), Errno> {
+    let refuse = |why: &dyn core::fmt::Display| {
+        kprintln!("link_elf: {name}: {why}");
+        Errno::ENOEXEC
+    };
+    let parsed = image::Module::parse(file, MACHINE).map_err(|e| refuse(&e))?;
+    let size = parsed.size();
+    let len = usize::try_from(size).map_err(|_| Errno::ENOMEM)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| Errno::ENOMEM)?;
+    bytes.resize(len, 0u8);
+    let base = crate::mm::reserve_module(size).ok_or(Errno::ENOMEM)?;
+    let mapping = Mapping {
+        base,
+        size,
+        keep: false,
+    };
+    parsed
+        .fill(&mut bytes, base.get(), &mut crate::exports::lookup)
+        .map_err(|e| refuse(&e))?;
+    crate::mm::map_module(base, &bytes, parsed.regions()).map_err(|_| Errno::ENOMEM)?;
+    drop(bytes);
+    let entry = (base + parsed.entry()).get() as *const ();
+    // SAFETY: the address is in the mapped, relocated text, where the file says its entry point
+    // is, and a module's entry point is this function (`module::module!`). That the file is what
+    // it says is the superuser's word: loading it runs its code.
+    let entry: fn() -> *const module::ModuleDecl = unsafe { core::mem::transmute(entry) };
+    let decl = entry();
+    let inside = (decl.addr() as u64)
+        .checked_sub(base.get())
+        .is_some_and(|at| {
+            at.checked_add(size_of::<module::ModuleDecl>() as u64)
+                .is_some_and(|end| end <= size)
+        });
+    let readable = inside
+        && decl.is_aligned()
+        && parsed.regions().iter().any(|r| {
+            let at = decl.addr() as u64 - base.get();
+            at >= r.start && at + size_of::<module::ModuleDecl>() as u64 <= r.start + r.len
+        });
+    if !readable {
+        return Err(refuse(&"its entry point gave no declaration"));
+    }
+    // SAFETY: inside the mapped image, aligned, and `build` is the first field of the
+    // `repr(C)` declaration, the same bytes in every build.
+    let build = unsafe { decl.cast::<module::BuildId>().read() };
+    if build != module::BuildId::THIS {
+        return Err(refuse(&format_args!(
+            "built for kernel {}, not this one ({})",
+            Hex(&build.0),
+            Hex(&module::BuildId::THIS.0)
+        )));
+    }
+    // SAFETY: of this build, so the declaration has this layout; it is in the image, which
+    // stays mapped while the reference lives (`load` keeps only copies of it past that). The
+    // slices and strings it holds point where the module's link put them, which is trusted as
+    // its code is.
+    let decl = unsafe { &*decl };
+    Ok((mapping, decl))
+}
+
+/// A build identity, short.
+struct Hex<'a>(&'a [u8; 32]);
+
+impl core::fmt::Display for Hex<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0[..8].iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+/// Loads `file`, the contents of the file at `path`, as the file `name`. Returns its id.
+/// `present` says whether a module is built into the kernel.
+pub(crate) fn load(
+    s: &Sleepable,
+    files: &SxLock<Files<Loaded>>,
+    name: &[u8],
+    path: &[u8],
+    file: &[u8],
+    present: fn(&[u8]) -> bool,
+) -> Result<i32, Errno> {
+    let mut table = files.write(s);
+    if table.by_name(name).is_some() {
+        return Err(Errno::EEXIST);
+    }
+    let shown = core::str::from_utf8(name).unwrap_or("module");
+    let (mut mapping, decl) = map(shown, file)?;
+    for dep in decl.depends {
+        if !present(dep.as_bytes()) && table.module_by_name(dep.as_bytes()).is_none() {
+            kprintln!("linker_load_file: {shown}: depends on {dep}, which is not there");
+            return Err(Errno::ENOENT);
+        }
+    }
+    if present(decl.name.as_bytes()) || table.module_by_name(decl.name.as_bytes()).is_some() {
+        return Err(Errno::EEXIST);
+    }
+    let (name, path) = (name.to_vec(), path.to_vec());
+    let data = Loaded {
+        base: mapping.base,
+        size: mapping.size,
+        drivers: None,
+        depends: decl.depends.iter().map(|d| bus::intern(d)).collect(),
+    };
+    // In the table before anything refers to the module: once its drivers are added it cannot
+    // simply be unmapped. The name outlives it in what `kldstat` answered.
+    let id = table
+        .add(name, path, bus::intern(decl.name), decl.version, data)
+        .ok_or(Errno::ENOMEM)?;
+    mapping.keep = true;
+    let drivers = bus::manager().add_drivers(s, decl.drivers);
+    table.file_mut(id).expect("added above").data.drivers = Some(drivers);
+    drop(table);
+    // As FreeBSD's `kldload` returns once its drivers have probed and attached.
+    bus::manager().wait_idle(s);
+    Ok(id)
+}
+
+/// Unloads file `id` (`kldunload`; with `force`, `kldunload -f`).
+pub(crate) fn unload(
+    s: &Sleepable,
+    files: &SxLock<Files<Loaded>>,
+    id: i32,
+    force: bool,
+) -> Result<(), Errno> {
+    let mut table = files.write(s);
+    let Some(mut file) = table.remove(id) else {
+        return Err(Errno::ENOENT);
+    };
+    let needed = !force
+        && file
+            .modules
+            .iter()
+            .any(|m| table.iter().any(|f| f.data.depends.contains(&m.name)));
+    if needed {
+        table.restore(file);
+        return Err(Errno::EBUSY);
+    }
+    let Some(mut drivers) = file.data.drivers.take() else {
+        table.restore(file);
+        return Err(Errno::EBUSY);
+    };
+    match bus::manager().remove_drivers(s, &mut drivers, force) {
+        Ok(()) => {}
+        Err(bus::RemoveError::Busy) => {
+            file.data.drivers = Some(drivers);
+            table.restore(file);
+            return Err(Errno::EBUSY);
+        }
+        Err(bus::RemoveError::Pinned) => {
+            // Its drivers are gone, but something of it may still be reached: it stays.
+            kprintln!(
+                "kldunload: {}: a detach leaked grants, so the file stays mapped",
+                core::str::from_utf8(&file.name).unwrap_or("module")
+            );
+            table.restore(file);
+            return Err(Errno::EBUSY);
+        }
+    }
+    unmap(&file);
+    Ok(())
+}
+
+/// Waits until nothing can be pointing at the file's data, and unmaps it. Its drivers are gone,
+/// and with their bindings every handler and device node of theirs; no call is inside, as the
+/// gates and the manager's wait for attaches and detaches saw to.
+fn unmap(file: &File<Loaded>) {
+    let (base, size) = (file.data.base, file.data.size);
+    // What was deferred past a read section may be a closure of the module's.
+    net_quiesce();
+    pci::msi::quiesce(&mut || sched::yield_now());
+    // An interrupt on every CPU: whatever one was running with interrupts masked has ended.
+    crate::smp::barrier_cpus(u64::MAX >> (64 - sched::online_cpus().clamp(1, 64)));
+    let at = usize::try_from(base.get()).expect("address");
+    sched::lock::contention::forget(at, usize::try_from(size).expect("size"));
+    crate::mm::free_module(base, size);
+}
+
+/// One grace period of the network epoch, and the calls it deferred.
+fn net_quiesce() {
+    let pause = &mut || sched::yield_now();
+    net::view::NET_EPOCH.synchronize(pause);
+    net::view::NET_EPOCH.drain(pause);
+}
+
+/// The contents of a module file.
+pub(crate) fn read(s: &Sleepable, file: &vfs::Vnode) -> Result<Vec<u8>, Errno> {
+    let size = file.size(s)?;
+    if size > image::MAX_IMAGE {
+        return Err(Errno::ENOEXEC);
+    }
+    let size = usize::try_from(size).map_err(|_| Errno::ENOEXEC)?;
+    let mut buf = Vec::new();
+    buf.try_reserve_exact(size).map_err(|_| Errno::ENOMEM)?;
+    buf.resize(size, 0u8);
+    let mut done = 0;
+    while done < size {
+        let mut r = vfs::ReadBuf::new(&mut buf[done..]);
+        let n = file.read_at(s, done as u64, &mut r)?;
+        if n == 0 {
+            break;
+        }
+        done += n;
+    }
+    buf.truncate(done);
+    Ok(buf)
+}

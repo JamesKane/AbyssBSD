@@ -62,6 +62,8 @@ watchdog = { path = "../sys/watchdog" }
 demangle = { path = "../lib/data/demangle" }
 efi = { path = "../boot/efi" }
 elf = { path = "../lib/data/elf" }
+kld = { path = "../sys/kld" }
+module = { path = "../sys/module" }
 ustar = { path = "../lib/data/ustar" }
 fb-console = { path = "../drivers/gpu/firmware/fb-console" }
 hal = { path = "../arch/hal" }

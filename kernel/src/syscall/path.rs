@@ -114,6 +114,7 @@ fn stored_here(kind: Kind) -> bool {
 
 /// `openat(fd, path, flags, mode)` (FreeBSD's `vn_open_cred`).
 pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u64) -> SysResult {
+    let mut looked_up = None;
     with_process(|p| {
         let flags = u32::try_from(flags & 0xffff_ffff).unwrap_or(0);
         user_path!(path = path_ptr);
@@ -189,6 +190,10 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
                 Found::Missing { .. } => return Err(Errno::ENOENT),
             }
         };
+        // Only a device's: nothing else is taken away like this, and `open` is a hot path.
+        if v.kind() == Kind::CharDevice {
+            looked_up = Some(Arc::downgrade(&v));
+        }
         // `O_PATH` opens a handle for `*at`, `fstat`, and `fchdir` only.
         // An access mode with it is ignored, but `O_EXEC` (`kern_openat`).
         let fflags = if flags & O_PATH != 0 {
@@ -335,6 +340,16 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
             resolve_beneath: beneath,
         };
         super::io::install_caps(s, p, file, fdf, inherited)
+    })
+    .map_err(|e| {
+        // A device that went between its lookup and here: `ENXIO`, as FreeBSD's `devfs_open`
+        // says of one on its way out, not the `EBADF` of its reclaimed vnode.
+        let gone = looked_up.is_some_and(|v| v.upgrade().is_none_or(|v| v.gone()));
+        if e == Errno::EBADF && gone {
+            Errno::ENXIO
+        } else {
+            e
+        }
     })
 }
 

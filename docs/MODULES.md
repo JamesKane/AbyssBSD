@@ -1,6 +1,7 @@
 # Driver Selection and Loadable Modules
 
-Status: **accepted high-level design** (2026-11-10). Part 1 is built; Part 2 is not. A revision of
+Status: **accepted high-level design** (2026-11-10). Part 1 is built; Part 2 loads and unloads
+modules (§10, S4), with no hardware driver a module yet. A revision of
 2026-12-12 is accepted ([ADR-0036](adr/0036-release-2-loadable-modules.md)): modules in Release 2,
 for OpenZFS and `pf` as well as drivers (§1.3, §2.1, §5.1, §5.4, §10, §11).
 The module boundary was changed the same day ([ADR-0037](adr/0037-symbol-linked-modules.md): modules
@@ -354,8 +355,9 @@ would fail to resolve as well; no layout table is needed.
 
 ## 7. Loading and unloading (`sys/kld`)
 
-A new crate `sys/kld` (FreeBSD's `kern_linker.c` and `kern_module.c` behavior) owns linker files
-and modules. The syscalls in `kernel/src/syscall/misc.rs` move onto it.
+`sys/kld` parses and relocates a module file and numbers the loaded files and modules;
+`kernel/src/kld.rs` maps, enters, registers and unmaps them; the system calls are in
+`kernel/src/syscall/kld.rs` (FreeBSD's `kern_linker.c` and `kern_module.c` behavior).
 
 ### 7.1 Load
 
@@ -364,12 +366,13 @@ and modules. The syscalls in `kernel/src/syscall/misc.rs` move onto it.
    behavior for built-ins, kept).
 2. **Read and parse** with `lib/data/elf`. The file is untrusted input until verified: parse errors are
    `ENOEXEC`, never a panic, and the parser is fuzzed.
-3. **Map** into a kernel VA region reserved for modules: text `RX`, read-only and RELRO data `R`,
-   data and BSS `RW`, guard pages between modules. W^X holds at every instant: segments are
-   written while mapped `RW`, then remapped.
-4. **Relocate**: `base + addend` for each `RELATIVE` entry, and for each `JUMP_SLOT` and `GLOB_DAT`
-   the address of its name in the kernel's export table; a name that is not there is `ENOEXEC`,
-   logged. Then RELRO goes read-only.
+3. **Relocate** a copy of the image, in ordinary memory, for the address it will have:
+   `base + addend` for each `RELATIVE` entry, and for each `JUMP_SLOT` and `GLOB_DAT` the address
+   of its name in the kernel's export table; a name that is not there is `ENOEXEC`, logged. A
+   relocation into the text is refused.
+4. **Map** it into a kernel VA region with a guard page on each side: the pages are filled
+   through the direct map and mapped once, text `RX`, read-only and RELRO data `R`, data and BSS
+   `RW`. No page is ever both writable and executable, or remapped.
 5. **Enter**: call `e_entry`, which returns the `ModuleDecl`. Compare `BuildId` before reading
    anything else of it, then check `depends`. Any failure unmaps and returns `ENOEXEC` or `ENOENT`
    (missing dependency, as FreeBSD).
@@ -423,7 +426,8 @@ Rules:
 3. Wait one grace period of every epoch and for the module's **code reference count** to reach
    zero. Each entry from the kernel into module code through one of its trait objects or function
    pointers (in practice the per-binding gate already counts these) holds it; a thread blocked inside the module (a
-   sleeping driver call) holds it, and detach's stop step is what returns it.
+   sleeping driver call) holds it. Revoking publications waits for those calls, before the stop
+   step, so a driver's wait for its device has a time limit.
 4. Unmap. Leftover counts after a bounded wait are a framework bug, reported by verifier mode
    (DRIVER-MODEL.md §13.1) with the holder named; the module stays mapped and `kldunload` returns
    `EBUSY` rather than unmapping live code.
@@ -437,6 +441,10 @@ being correct) and that the driver model makes tractable.
 User handles that outlive the module (an open `/dev/dri/card0` under `-f`) are gated: calls
 return `ENODEV`, mappings fault to `SIGBUS`, and close runs class code only. Reloading the module
 rebinds the device as a new attach; old handles stay dead.
+
+A plain character device a module driver publishes (`StartCx::publish_dev`) is a node the kernel
+owns, which forwards `read`, `write` and `ioctl` and nothing else. Once revoked they return
+`ENXIO`, as FreeBSD's destroyed devices do.
 
 ## 8. Userland
 
@@ -479,10 +487,12 @@ needs one.
   table plus every module of that architecture; `lib/data/elf` relocation and verification against
   generated and hostile objects (fuzzed); xtask's import check; the
   `linker.hints` encoder against files `kldxref` produced on the build server.
-- **Boot tier (QEMU)**: a test module (`modules/ktest-dummy`, a driver for a QEMU `pci-testdev` or
+- **Boot tier (QEMU)**: the test module `ktest_edu` (`drivers/misc/edu`, a driver for QEMU's
   `edu` device) is loaded, attaches, serves I/O, and is unloaded, both ISAs. A load–unload stress
   loop under I/O and with an open device node, with verifier mode on, before any GPU module
-  exists.
+  exists. `tests/user/kld.c` does this and the negative cases; the boot cases `x86_64-kld` and
+  `aarch64-kld` run it alone, verifier on, and end with the securelevel refusal. `xtask` puts
+  the test modules on the test kernels' memory disk, with the damaged copies it makes of one.
 - **Negative**: a module from another build (`ENOEXEC`), a tampered relocation (`ENOEXEC`), an
   unknown import, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
 - **Differential**: `kldload`/`kldstat`/`kldunload`/`devmatch -p` transcripts against FreeBSD
@@ -497,8 +507,8 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 |---|---|---|---|
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
-| **S4** Load and unload | After S3 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
-| **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6) | The kernels carry none of them; `kld_list` brings up Sway |
+| **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
+| **S5** GPU modules | After S4; `drmn` split by vendor | The Sky1 display aggregate, `panthor`, `amdgpu`, each still linkable built in (G6). What S4's test module does not have, to settle first: publications held by other code (DRM cards, provider trait objects), per-open device state, `mmap` and `kqueue` on a module's device, threads and task queues a module starts | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |

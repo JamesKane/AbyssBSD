@@ -126,6 +126,13 @@ pub static PCI_MSI: MsiDomain = MsiDomain {
 /// the inputs out, then unmaps.
 static TABLES: epoch::Epoch = epoch::Epoch::new("pci-msi");
 
+/// One grace period of the message tables' epoch, before a module that used them is unmapped.
+/// `pause` waits (yields the CPU).
+pub fn quiesce(pause: &mut dyn FnMut()) {
+    TABLES.synchronize(pause);
+    TABLES.drain(pause);
+}
+
 impl core::fmt::Debug for MsiDomain {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("MsiDomain").finish_non_exhaustive()

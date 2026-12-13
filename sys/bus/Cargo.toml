@@ -15,6 +15,7 @@ regs = { path = "../../lib/base/regs" }
 sched = { path = "../sched" }
 sync = { path = "../sync" }
 sysctl = { path = "../sysctl" }
+vfs = { path = "../vfs" }
 vm = { path = "../vm" }
 
 [lints]

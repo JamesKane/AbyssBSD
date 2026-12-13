@@ -26,15 +26,107 @@ pub(crate) struct Module {
     /// The crates that are the module's own, linked into it: the shim and the driver.
     own: &'static [&'static str],
     arches: &'static [Arch],
+    /// A module only the tests load (docs/MODULES.md §9): on the boot tests' memory disk, and
+    /// on no installed system.
+    pub(crate) test: bool,
 }
 
 /// Every module, with the architectures whose kernels it is built for.
-pub(crate) const MODULES: &[Module] = &[Module {
-    name: "panthor",
-    package: "module-panthor",
-    own: &["module_panthor", "panthor_driver", "panthor"],
-    arches: &[Arch::Aarch64],
-}];
+pub(crate) const MODULES: &[Module] = &[
+    Module {
+        name: "panthor",
+        package: "module-panthor",
+        own: &["module_panthor", "panthor_driver", "panthor"],
+        arches: &[Arch::Aarch64],
+        test: false,
+    },
+    Module {
+        name: TEST_MODULE,
+        package: "module-ktest-edu",
+        own: &["module_ktest_edu", "edu"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: true,
+    },
+    Module {
+        name: "ktest_nodep",
+        package: "module-ktest-nodep",
+        own: &["module_ktest_nodep", "edu"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: true,
+    },
+];
+
+/// The test driver's module, from which the damaged ones are made ([`damaged`]).
+pub(crate) const TEST_MODULE: &str = "ktest_edu";
+
+/// Copies of the test module `bytes`, of build `build`, each broken in one way the kernel must
+/// refuse (docs/MODULES.md §9).
+pub(crate) fn damaged(bytes: &[u8], build: &str) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let image = Elf::parse(bytes)?;
+    let mut out = Vec::new();
+
+    // Another build's: its identity, wherever it sits, has one bit the other way.
+    let id: Vec<u8> = (0..32)
+        .map(|i| u8::from_str_radix(&build[2 * i..2 * i + 2], 16).map_err(|e| e.to_string()))
+        .collect::<std::result::Result<_, _>>()?;
+    let mut copy = bytes.to_vec();
+    let mut found = 0;
+    for at in 0..=copy.len() - id.len() {
+        if copy[at..at + id.len()] == id[..] {
+            copy[at] ^= 1;
+            found += 1;
+        }
+    }
+    if found == 0 {
+        return Err("the test module does not hold its build identity".into());
+    }
+    out.push(("ktest_otherbuild", copy));
+
+    // A relocation that would write into the text.
+    let rela = image
+        .dynamic()?
+        .and_then(|d| d.rela)
+        .ok_or("the test module has no relocations")?;
+    let at = usize::try_from(image.vaddr_to_offset(rela, 24)?)?;
+    let mut copy = bytes.to_vec();
+    copy[at..at + 8].copy_from_slice(&image.entry.to_le_bytes());
+    out.push(("ktest_badreloc", copy));
+
+    // An import no kernel has: a letter of its name changed.
+    let mut copy = bytes.to_vec();
+    let symbols = image.dynamic_symbols()?;
+    let name = image
+        .relocations()?
+        .iter()
+        .chain(image.plt_relocations()?.iter())
+        .find_map(|r| match r {
+            elf::Relocation::Symbolic { symbol, .. } => symbols
+                .get(symbol)
+                .ok()
+                .filter(|s| !s.defined)
+                .map(|s| s.name),
+            _ => None,
+        })
+        .ok_or("the test module imports nothing")?;
+    let at = bytes
+        .windows(name.len() + 1)
+        .position(|w| w[..name.len()] == *name && w[name.len()] == 0)
+        .ok_or("the test module's import has no name")?;
+    copy[at + name.len() - 1] ^= 1;
+    out.push(("ktest_noimport", copy));
+
+    // PT_GNU_RELRO that does not start on a page.
+    let (phoff, phnum) = image.program_headers();
+    let mut copy = bytes.to_vec();
+    let relro = (0..phnum)
+        .map(|i| usize::try_from(phoff).unwrap_or(0) + 56 * i)
+        .find(|&p| bytes.get(p..p + 4) == Some(&0x6474_e552_u32.to_le_bytes()))
+        .ok_or("the test module has no PT_GNU_RELRO")?;
+    let vaddr = u64::from_le_bytes(bytes[relro + 16..relro + 24].try_into()?);
+    copy[relro + 16..relro + 24].copy_from_slice(&(vaddr + 8).to_le_bytes());
+    out.push(("ktest_relro", copy));
+    Ok(out)
+}
 
 /// Crates with no state of their own (which `check_state` holds them to), of which a module links
 /// its own copy.

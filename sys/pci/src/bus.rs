@@ -252,7 +252,15 @@ impl core::fmt::Debug for Messages {
 }
 
 impl Drop for Messages {
+    // A module's drop glue calls `on_drop`, which the export table names.
+    #[inline]
     fn drop(&mut self) {
+        self.on_drop();
+    }
+}
+
+impl Messages {
+    pub(crate) fn on_drop(&mut self) {
         crate::msi::PCI_MSI.remove(&self.hws);
         if self.msix {
             crate::msi::disable_msix(&self.child);

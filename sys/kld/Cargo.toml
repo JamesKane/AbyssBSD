@@ -1,0 +1,13 @@
+[package]
+name = "kld"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Linker files and the loader of modules (docs/MODULES.md §7).
+[dependencies]
+elf = { path = "../../lib/data/elf" }
+
+[lints]
+workspace = true

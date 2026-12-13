@@ -204,6 +204,22 @@ impl PerCpuCounter {
         self.slots[hal::cpu_id().index()].0.fetch_add(n, order);
     }
 
+    /// [`Self::add`], returning the slot added to, for [`Self::add_to`].
+    #[inline]
+    pub fn add_noting(&self, n: i64, order: Ordering) -> usize {
+        let slot = hal::cpu_id().index();
+        self.slots[slot].0.fetch_add(n, order);
+        slot
+    }
+
+    /// Adds to the slot [`Self::add_noting`] gave. An addition undone in its own slot is never
+    /// seen by [`Self::sum`] without the addition; split between two slots it can be, and then
+    /// cancels another's count.
+    #[inline]
+    pub fn add_to(&self, slot: usize, n: i64, order: Ordering) {
+        self.slots[slot].0.fetch_add(n, order);
+    }
+
     /// The sum over every CPU. Updates made meanwhile may or may not be
     /// counted; with no updates in flight it is exact. `order` applies to
     /// each slot's load.

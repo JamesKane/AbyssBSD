@@ -46,6 +46,9 @@ use crate::types::{
 };
 
 mod devctl;
+mod modules;
+
+pub use modules::{ModuleDrivers, RemoveError, intern};
 
 pub use devctl::DEFAULT_QUEUE as DEVCTL_DEFAULT_QUEUE;
 
@@ -59,7 +62,7 @@ struct Node {
     bus_data: Option<Arc<dyn Any + Send + Sync>>,
     resources: Vec<Resource>,
     state: NodeState,
-    /// The chosen driver (an index into the table).
+    /// The chosen driver (an index into [`Topology::drivers`]).
     driver: Option<usize>,
     /// The class of a device the kernel owns itself ([`Manager::adopt`]).
     adopted: Option<&'static str>,
@@ -186,6 +189,13 @@ impl Node {
 }
 
 struct Topology {
+    /// The drivers offered to the matcher: the build's, then those of loaded modules. A node
+    /// names one by its place here, so a place is reused only once no node names it.
+    drivers: Vec<DriverDecl>,
+    /// For each of [`Topology::drivers`], the module it came from.
+    owners: Vec<Option<Arc<modules::Owner>>>,
+    /// Places a removed module left, for the next one.
+    free_drivers: Vec<usize>,
     nodes: Vec<Option<Node>>,
     free: Vec<(u32, u32)>,
     units: Units,
@@ -278,7 +288,6 @@ pub struct Manager {
     platform: &'static dyn Platform,
     /// [`Options::disabled_hint`].
     disabled_hint: fn(&str, u32) -> bool,
-    drivers: &'static [DriverDecl],
     topo: SxLock<Topology>,
     /// The device a kernel dump needs to the end: shut down after every other
     /// (docs/DUMP.md §6).
@@ -309,7 +318,6 @@ pub struct Manager {
 impl core::fmt::Debug for Manager {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Manager")
-            .field("drivers", &self.drivers.len())
             .field("generation", &self.generation())
             .finish_non_exhaustive()
     }
@@ -384,6 +392,9 @@ pub fn init(
     o: Options,
 ) -> DeviceId {
     let mut topo = Topology {
+        drivers: drivers.to_vec(),
+        owners: drivers.iter().map(|_| None).collect(),
+        free_drivers: Vec::new(),
         nodes: Vec::new(),
         free: Vec::new(),
         units: Units::new(),
@@ -424,7 +435,6 @@ pub fn init(
     let ok = MANAGER
         .set(Manager {
             platform,
-            drivers,
             topo: SxLock::new(&TOPOLOGY, topo),
             shutdown_last: SpinLock::new(None),
             jobs: SpinLock::new(VecDeque::new()),
@@ -589,7 +599,7 @@ impl Manager {
         let (mut loc, mut pnp) = (String::new(), String::new());
         n.ident.location(&mut loc);
         n.ident.pnpinfo(&mut pnp);
-        let parent = n.parent.map(|p| t.nameunit(self.drivers, p));
+        let parent = n.parent.map(|p| t.nameunit(&t.drivers, p));
         let ev = match sigil {
             '+' => DeviceEvent::Attach(what),
             '-' => DeviceEvent::Detach(what),
@@ -662,7 +672,7 @@ impl Manager {
             let strings = DeviceStrings {
                 desc: String::from(desc),
                 driver: class,
-                parent: t.nameunit(self.drivers, parent.index),
+                parent: t.nameunit(&t.drivers, parent.index),
                 ..DeviceStrings::default()
             };
             (DeviceId { index, generation }, unit, strings)
@@ -822,7 +832,7 @@ impl Manager {
             return None;
         }
         let from = o.parent.and_then(|p| t.nodes.get(p as usize)?.as_ref())?;
-        if from.class(self.drivers) != Some(from_class) {
+        if from.class(&t.drivers) != Some(from_class) {
             return None;
         }
         let new_ident = ident(&o.ident)?;
@@ -837,7 +847,7 @@ impl Manager {
             .collect();
         // Take it out, as `delete` does.
         let o = t.nodes[old.index as usize].take()?;
-        if let (Some(c), Some(u)) = (o.class(self.drivers), o.unit) {
+        if let (Some(c), Some(u)) = (o.class(&t.drivers), o.unit) {
             t.units.release(c, u);
         }
         if let Some(pn) = o.parent.and_then(|p| t.nodes.get_mut(p as usize)?.as_mut()) {
@@ -973,8 +983,8 @@ impl Manager {
         if let Ok(broken) = t.graph.break_cycles() {
             for e in broken.into_iter().filter(|e| e.kind.waits()) {
                 let (a, b) = (
-                    t.nameunit(self.drivers, e.supplier),
-                    t.nameunit(self.drivers, e.consumer),
+                    t.nameunit(&t.drivers, e.supplier),
+                    t.nameunit(&t.drivers, e.consumer),
                 );
                 self.platform.log(format_args!(
                     "bus: dependency cycle: {b} no longer waits for {a}"
@@ -1352,7 +1362,7 @@ impl Manager {
             return;
         };
         let mut best: Option<(usize, Rank)> = None;
-        for (i, d) in self.drivers.iter().enumerate() {
+        for (i, d) in t.drivers.iter().enumerate() {
             if n.declined.contains(&i) || n.fixed.is_some_and(|f| f != i) {
                 continue;
             }
@@ -1361,7 +1371,7 @@ impl Manager {
             };
             let better = match best {
                 None => true,
-                Some((b, br)) => r > br || (r == br && self.drivers[b].yields.contains(&d.name)),
+                Some((b, br)) => r > br || (r == br && t.drivers[b].yields.contains(&d.name)),
             };
             if better {
                 best = Some((i, r));
@@ -1374,7 +1384,7 @@ impl Manager {
             self.release_consumers(t, id.index);
             return;
         };
-        let decl = &self.drivers[d];
+        let decl = t.drivers[d];
         // A bridge, or a device on a bus below one, takes its unit at its
         // turn.
         let unit = if self.takes_turn(t, id, d) {
@@ -1414,7 +1424,7 @@ impl Manager {
     /// the device, which is then named but never attached. Topology lock
     /// held.
     fn take_unit(&self, t: &mut Topology, id: DeviceId, d: usize) -> Option<u32> {
-        let decl = &self.drivers[d];
+        let decl = t.drivers[d];
         let wired = t.node(id).and_then(|n| {
             decl.hints
                 .iter()
@@ -1529,7 +1539,7 @@ impl Manager {
             .get(index as usize)
             .and_then(Option::as_ref)
             .and_then(|n| n.driver)
-            .is_some_and(|d| self.drivers[d].unit_order == crate::types::UnitOrder::Serial)
+            .is_some_and(|d| t.drivers[d].unit_order == crate::types::UnitOrder::Serial)
     }
 
     /// Whether `id`, matched to driver `d`, takes its unit at its turn
@@ -1537,7 +1547,7 @@ impl Manager {
     /// or a device on the bus a bridge provides, whose number FreeBSD's
     /// serial attach gives after everything in the bridges before it.
     fn takes_turn(&self, t: &Topology, id: DeviceId, d: usize) -> bool {
-        if self.drivers[d].unit_order == crate::types::UnitOrder::Serial {
+        if t.drivers[d].unit_order == crate::types::UnitOrder::Serial {
             return true;
         }
         let grandparent = t
@@ -1643,7 +1653,7 @@ impl Manager {
     /// start.
     fn attach(&'static self, id: DeviceId, s: &Sleepable) {
         // Gather what attach needs without holding the lock across it.
-        let (decl_index, ident, resources, bus_data, unit, strings) = {
+        let (decl, decl_index, ident, resources, bus_data, unit, strings) = {
             let t = self.topo.read(s);
             let Some(n) = t.node(id) else {
                 return;
@@ -1653,14 +1663,15 @@ impl Manager {
             };
             let mut strings = DeviceStrings {
                 desc: n.desc.clone(),
-                driver: self.drivers[d].name,
-                parent: t.nameunit(self.drivers, n.parent.unwrap_or(0)),
+                driver: t.drivers[d].name,
+                parent: t.nameunit(&t.drivers, n.parent.unwrap_or(0)),
                 ..DeviceStrings::default()
             };
             n.ident.location(&mut strings.location);
             n.ident.pnpinfo(&mut strings.pnpinfo);
             let _ = devtree::strings::iommu_rid(&mut strings.iommu, n.requester);
             (
+                t.drivers[d],
                 d,
                 n.ident.clone(),
                 n.resources.clone(),
@@ -1669,7 +1680,6 @@ impl Manager {
                 strings,
             )
         };
-        let decl = self.drivers[decl_index];
         // As in FreeBSD, the device's sysctl node exists during attach
         // (drivers will add their own nodes under it) and goes if attach
         // fails.
@@ -1684,6 +1694,7 @@ impl Manager {
                 resources: &resources,
                 bus_data,
                 unit,
+                name: decl.name,
                 s,
                 ledger,
                 faults: faults.as_mut(),
@@ -1718,7 +1729,7 @@ impl Manager {
 
     /// Runs `start` for a parked node whose turn has come.
     fn start(&'static self, id: DeviceId, s: &Sleepable) {
-        let (mut binding, node, decl_index, unit) = {
+        let (mut binding, node, decl, decl_index, unit) = {
             let mut t = self.topo.write(s);
             let Some(n) = t.node_mut(id) else {
                 return;
@@ -1726,9 +1737,9 @@ impl Manager {
             let (Some(b), Some(d), Some(u)) = (n.binding.take(), n.driver, n.unit) else {
                 return;
             };
-            (b, n.sysctl.take(), d, u)
+            let sysctl = n.sysctl.take();
+            (b, sysctl, t.drivers[d], d, u)
         };
-        let decl = self.drivers[decl_index];
         let drop_node = || {
             if let Some(n) = node {
                 crate::sysctl::remove_device(self, s, n);
@@ -1741,7 +1752,7 @@ impl Manager {
         let announce = {
             let t = self.topo.read(s);
             t.node(id).and_then(|n| {
-                let parent = t.nameunit(self.drivers, n.parent.unwrap_or(0));
+                let parent = t.nameunit(&t.drivers, n.parent.unwrap_or(0));
                 // `iicbus_print_child`: a device's address, if it has one.
                 let at = match &n.ident {
                     crate::Ident::Iic(i) if i.addr != 0 => alloc::format!(" at addr {:#x}", i.addr),
@@ -1763,6 +1774,7 @@ impl Manager {
         if let Err(e) = binding.start(self, s) {
             let report = binding.detach(DetachReason::StartFailed, s, &mut || drop_node());
             self.check_ledger(decl.name, unit, report.leaked_grants);
+            self.pin_if_leaked(decl_index, report.leaked_grants, s);
             self.attach_failed(id, decl_index, e, s);
             return;
         }
@@ -1806,7 +1818,14 @@ impl Manager {
 
     fn attach_failed(&self, id: DeviceId, decl_index: usize, e: AttachError, s: &Sleepable) {
         let mut t = self.topo.write(s);
-        let name = self.drivers[decl_index].name;
+        let name = t.drivers[decl_index].name;
+        // A module's message is in its memory, which the node would outlive.
+        let e = match e {
+            AttachError::Device(why) if t.owners[decl_index].is_some() => {
+                AttachError::Device(intern(why))
+            }
+            e => e,
+        };
         let Some(n) = t.node_mut(id) else {
             return;
         };
@@ -1978,7 +1997,7 @@ impl Manager {
         path: &mut Vec<DeviceId>,
     ) -> Result<(), DetachError> {
         // Take the binding out under the lock; the node becomes ours.
-        let (binding, children, name, unit, provides, mut sysctl) = {
+        let (binding, children, name, unit, provides, mut sysctl, driver) = {
             let mut t = self.topo.write(s);
             let Some(n) = t.node(id) else {
                 return Err(DetachError::NoSuchDevice);
@@ -1993,7 +2012,7 @@ impl Manager {
                 return Err(DetachError::Busy);
             }
             let unit = n.unit.unwrap_or(0);
-            let name = n.class(self.drivers).unwrap_or("");
+            let name = n.class(&t.drivers).unwrap_or("");
             let mut children: Vec<DeviceId> = n.children.iter().filter_map(|&c| t.id(c)).collect();
             let n = t.node_mut(id).expect("checked above");
             n.state = NodeState::Detaching(why);
@@ -2011,7 +2030,8 @@ impl Manager {
                     children.push(c);
                 }
             }
-            (binding, children, name, unit, provides, sysctl)
+            let driver = t.node(id).and_then(|n| n.driver);
+            (binding, children, name, unit, provides, sysctl, driver)
         };
         // 2. Children and consumers first, newest first; then its
         // providers stop, before its instance goes.
@@ -2044,6 +2064,9 @@ impl Manager {
                 }
             });
             self.check_ledger(name, unit, report.leaked_grants);
+            if let Some(d) = driver {
+                self.pin_if_leaked(d, report.leaked_grants, s);
+            }
         }
         // 8. Release.
         let mut t = self.topo.write(s);
@@ -2167,7 +2190,7 @@ impl Manager {
             let children: Vec<DeviceId> = n.children.iter().filter_map(|&c| t.id(c)).collect();
             stack.extend(children);
             let parent = n.parent;
-            if let (Some(c), Some(u)) = (n.class(self.drivers), n.unit) {
+            if let (Some(c), Some(u)) = (n.class(&t.drivers), n.unit) {
                 t.units.release(c, u);
             }
             if let Some(p) = parent.and_then(|p| t.id(p))
@@ -2431,7 +2454,7 @@ impl Manager {
         let e = table.entries.get(k)?;
         let holder = e
             .dev
-            .map(|d| (t.handle(order[d]), t.nameunit(self.drivers, order[d])));
+            .map(|d| (t.handle(order[d]), t.nameunit(&t.drivers, order[d])));
         let u = dr::uresource(
             table.rman.handle,
             (table.rman.handle << 24) | (k + 1),
@@ -2459,8 +2482,8 @@ impl Manager {
         let i = u32::try_from(i).ok()?;
         let handle = |i: u32| t.handle(i);
         let root = n.parent.is_none();
-        let nameunit = t.nameunit(self.drivers, i);
-        let driver = match n.class(self.drivers) {
+        let nameunit = t.nameunit(&t.drivers, i);
+        let driver = match n.class(&t.drivers) {
             Some(c) => c,
             None if root => "root",
             None => "",
@@ -2545,7 +2568,7 @@ impl Manager {
         let t = self.topo.read(s);
         let n = t.node(id)?;
         Some((
-            n.class(self.drivers)?,
+            n.class(&t.drivers)?,
             n.unit?,
             n.state == NodeState::Attached,
         ))
@@ -2556,7 +2579,7 @@ impl Manager {
     pub fn nameunit(&self, id: DeviceId, s: &Sleepable) -> Option<String> {
         let t = self.topo.read(s);
         t.node(id)?;
-        let n = t.nameunit(self.drivers, id.index);
+        let n = t.nameunit(&t.drivers, id.index);
         (!n.is_empty()).then_some(n)
     }
 
@@ -2574,7 +2597,7 @@ impl Manager {
                 out.push((
                     id,
                     depth,
-                    t.nameunit(self.drivers, i),
+                    t.nameunit(&t.drivers, i),
                     n.desc.clone(),
                     n.state.clone(),
                 ));

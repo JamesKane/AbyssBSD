@@ -87,6 +87,7 @@ kernel/src/kinfo/misc.rs	57c39e31c77f70c5	10	46646038+	review agents (Claude Fab
 kernel/src/kinfo/mod.rs	4b26e4aa9b716f0a	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/stack.rs	bc013fd454e5aae2	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/vm.rs	c8eb54535a73c1e4	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/kld.rs	6f069cbf86d5c395	3	e8456a38+	review agent (Claude Sonnet 5.5), reading only
 kernel/src/ktrace.rs	284e37fdf0590a70	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/main.rs	8a3682f047fae2d8	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/md.rs	e850ed985553c039	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

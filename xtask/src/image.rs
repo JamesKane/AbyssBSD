@@ -121,7 +121,19 @@ pub(crate) fn build_with(
     let images = build::all(arch, opts)?;
     let read = |p: &PathBuf| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (loader, kernel) = (read(&images.loader)?, read(&images.kernel)?);
-    let md = crate::base::md_image(arch, extra)?;
+    // The boot tests' kernels find their modules on the memory disk.
+    let test_files = if opts.ktest {
+        test_modules(&images)?
+    } else {
+        Vec::new()
+    };
+    let mut extra = extra.to_vec();
+    extra.extend(
+        test_files
+            .iter()
+            .map(|(path, file)| (path.as_str(), file.as_path())),
+    );
+    let md = crate::base::md_image(arch, &extra)?;
     let cmdline = with_shell(cmdline);
     let disk = make_disk(
         arch,
@@ -448,6 +460,24 @@ pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -
 /// `LINKER_HINTS_VERSION` (sys/sys/linker.h).
 const LINKER_HINTS_VERSION: i32 = 1;
 
+/// The modules the boot tests load, with the damaged copies of the test module, as memory disk
+/// paths and the files here.
+fn test_modules(images: &build::Images) -> Result<Vec<(String, PathBuf)>> {
+    let mut files = Vec::new();
+    for (module, path) in images.modules.iter().filter(|(m, _)| m.test) {
+        files.push((format!("boot/kernel/{}.ko", module.name), path.clone()));
+        if module.name == crate::module::TEST_MODULE {
+            let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            for (name, bytes) in crate::module::damaged(&bytes, &images.build_id)? {
+                let file = path.with_file_name(format!("{name}.ko"));
+                fs::write(&file, bytes)?;
+                files.push((format!("boot/kernel/{name}.ko"), file));
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// Which UFS2 root to make.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Root {
@@ -503,7 +533,10 @@ fn ufs_root(
     fs::create_dir_all(stage.join("boot/kernel"))?;
     fs::create_dir_all(stage.join("etc"))?;
     fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
-    // The kernel has no modules: `kldxref`'s hints hold just their
+    for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
+        fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
+    }
+    // No module has `MODULE_PNP_INFO` yet (MODULES.md S6): `kldxref`'s hints hold just their
     // version (`LINKER_HINTS_VERSION`), which `devmatch` reads quietly.
     fs::write(
         stage.join("boot/kernel/linker.hints"),

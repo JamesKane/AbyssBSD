@@ -456,7 +456,7 @@ const BOOT_CASES: &[BootCase] = &[
         audio_file: false,
         cpu: None,
         smbios_system: None,
-        devices: &[],
+        devices: &["edu"],
     },
     BootCase {
         name: "aarch64",
@@ -474,7 +474,49 @@ const BOOT_CASES: &[BootCase] = &[
         audio_file: false,
         cpu: None,
         smbios_system: None,
-        devices: &[],
+        devices: &["edu"],
+    },
+    BootCase {
+        name: "x86_64-kld",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        // tests/user/kld.c alone, with the driver framework's verifier, raising
+        // kern.securelevel at its end.
+        cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
+                  abyss.test.user=kld abyss.test.kld_securelevel=1",
+        pass_status: 33,
+        expect: &["kld: securelevel refused", "kld: passed"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["edu"],
+    },
+    BootCase {
+        name: "aarch64-kld",
+        vmm: Vmm::Qemu,
+        arch: Arch::Aarch64,
+        el2: false,
+        iommu: false,
+        warm_reset: false,
+        // tests/user/kld.c alone, with the driver framework's verifier, raising
+        // kern.securelevel at its end.
+        cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
+                  abyss.test.user=kld abyss.test.kld_securelevel=1",
+        pass_status: 0,
+        expect: &["kld: securelevel refused", "kld: passed"],
+        expect_saved: None,
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &["edu"],
     },
     BootCase {
         name: "aarch64-el2",

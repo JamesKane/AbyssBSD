@@ -926,6 +926,102 @@ pub(crate) fn map_fresh(va: VirtAddr, len: u64, attrs: Attrs) -> Result<(), pt::
     Ok(())
 }
 
+/// Address space for a module image of `size` bytes (a multiple of the page), with a page
+/// unmapped before and after it. [`map_module`] fills it; [`free_module`] gives it back.
+pub(crate) fn reserve_module(size: u64) -> Option<VirtAddr> {
+    let base = KVA.lock().alloc(size.checked_add(2 * 4096)?, 4096).ok()?;
+    Some(VirtAddr::new(base + 4096))
+}
+
+/// Maps `image` at `va`, which [`reserve_module`] gave, each region with its access and nothing
+/// else: the image is written to fresh frames first, so no page is ever writable through this
+/// mapping and executable.
+pub(crate) fn map_module(
+    va: VirtAddr,
+    image: &[u8],
+    regions: &[kld::image::Region],
+) -> Result<(), pt::MapError> {
+    use kld::image::Access;
+    {
+        for r in regions {
+            let attrs = match r.access {
+                Access::ReadOnly => Attrs::KERNEL_RO,
+                Access::ReadExecute => Attrs::KERNEL_RX,
+                Access::ReadWrite => Attrs::KERNEL_RW,
+            };
+            for off in (r.start..r.start + r.len).step_by(4096) {
+                let pa = Frames
+                    .alloc_frame_checked()
+                    .ok_or(pt::MapError::OutOfMemory)?;
+                let at = usize::try_from(off).map_err(|_| pt::MapError::Misaligned)?;
+                let Some(page) = image.get(at..).and_then(|b| b.get(..4096)) else {
+                    free_pages(pa, Order::ZERO);
+                    return Err(pt::MapError::Misaligned);
+                };
+                for (word, bytes) in pt::Memory::frame(&mut Frames, pa)
+                    .iter_mut()
+                    .zip(page.as_chunks::<8>().0)
+                {
+                    *word = u64::from_le_bytes(*bytes);
+                }
+                // Locked for each page: a module is megabytes, too much to hold it over.
+                let mapped = KERNEL_MAP.lock().as_mut().expect("kernel map").map(
+                    &mut Frames,
+                    va + off,
+                    pa,
+                    4096,
+                    attrs,
+                );
+                if let Err(e) = mapped {
+                    free_pages(pa, Order::ZERO);
+                    return Err(e);
+                }
+            }
+        }
+    }
+    arch::mmu::sync_new_mappings();
+    // x86-64 keeps the instruction cache coherent with what was written.
+    #[cfg(target_arch = "aarch64")]
+    for r in regions.iter().filter(|r| r.access == Access::ReadExecute) {
+        // The text was written as data, through another address.
+        let at = usize::try_from((va + r.start).get()).expect("address");
+        arch::cache::sync_icache(at, usize::try_from(r.len).expect("length"));
+    }
+    Ok(())
+}
+
+/// Unmaps what [`map_module`] mapped of the `size` bytes at `va`, frees the frames, and gives
+/// the address space back. Nothing may be running in it or pointing into it. Thread context
+/// with interrupts enabled.
+pub(crate) fn free_module(va: VirtAddr, size: u64) {
+    // A piece at a time, the frames noted on the stack: a heap block allocated under the map's
+    // lock may itself need mapping, which takes that lock.
+    const PIECE: usize = 64;
+    let mut at = 0;
+    while at < size {
+        let len = (size - at).min(PIECE as u64 * 4096);
+        let mut freed = [None; PIECE];
+        {
+            let mut map = KERNEL_MAP.lock();
+            let table = map.as_mut().expect("kernel map");
+            // Page by page: the regions have holes between them, and a failed load stops short.
+            for (slot, off) in freed.iter_mut().zip((at..at + len).step_by(4096)) {
+                if table.translate(&mut Frames, va + off).is_some() {
+                    table
+                        .unmap(&mut Frames, va + off, 4096, |pa| *slot = Some(pa))
+                        .unwrap_or_else(|e| panic!("unmapping a module at {va:?}: {e:?}"));
+                }
+            }
+        }
+        crate::smp::shootdown_kernel(va + at, len);
+        for pa in freed.into_iter().flatten() {
+            free_pages(pa, Order::ZERO);
+        }
+        at += len;
+    }
+    let _ = KVA.lock().free(va.get() - 4096, size + 2 * 4096);
+}
+
 /// The kernel virtual memory arena: stacks and device mappings.
 pub(crate) static KVA: SpinLock<Vmem<1024>> = SpinLock::new(Vmem::new(KVA_BASE, KVA_SIZE, 4096));
 

@@ -219,6 +219,21 @@ fn check(drivers: &[DriverDecl]) -> Vec<String> {
     out
 }
 
+/// The drivers that come only as modules. `panthor`'s are in the AArch64 table too, and so are
+/// checked with it.
+const MODULE_DRIVERS: &[DriverDecl] = &[edu::DRIVER];
+
+/// A loaded module's drivers bid against the table's: no tie there either.
+#[test]
+fn no_table_with_every_module_has_ties() {
+    for isa in ISAS {
+        let mut drivers = isa.drivers().to_vec();
+        drivers.extend_from_slice(MODULE_DRIVERS);
+        let ties = check(&drivers);
+        assert!(ties.is_empty(), "{isa:?} with modules: {ties:?}");
+    }
+}
+
 #[test]
 fn no_driver_table_has_ties() {
     let mut n = 0;

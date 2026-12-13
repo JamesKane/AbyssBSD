@@ -214,7 +214,7 @@ impl Manager {
         let t = self.topo.read(s);
         let all = || (0..u32::try_from(t.nodes.len()).unwrap_or(u32::MAX)).filter_map(|i| t.id(i));
         if let Some(id) =
-            all().find(|id| !name.is_empty() && t.nameunit(self.drivers, id.index) == name)
+            all().find(|id| !name.is_empty() && t.nameunit(&t.drivers, id.index) == name)
         {
             return Some(id);
         }
@@ -257,7 +257,7 @@ impl Manager {
         let n = t.node(id)?;
         Some((
             n.state.clone(),
-            n.class(self.drivers),
+            n.class(&t.drivers),
             n.unit,
             n.adopted.is_some() || n.parent.is_none(),
         ))
@@ -426,23 +426,33 @@ impl Manager {
         if driver.is_empty() {
             return Err(Errno::EINVAL);
         }
-        let d = {
+        // The driver's place in the table, for this node's bus.
+        let place = |t: &super::Topology| {
+            let n = t.node(id).ok_or(Errno::ENOENT)?;
+            t.drivers
+                .iter()
+                .position(|d| d.name == driver && same_bus(&d.ids, &n.ident))
+                .ok_or(Errno::ENOENT)
+        };
+        {
             let t = self.topo.read(s);
             let n = t.node(id).ok_or(Errno::ENOENT)?;
-            if n.class(self.drivers) == Some(driver) {
+            if n.class(&t.drivers) == Some(driver) {
                 return Ok(());
             }
             if n.parent.is_none() {
                 return Err(Errno::EINVAL);
             }
-            self.drivers
-                .iter()
-                .position(|d| d.name == driver && same_bus(&d.ids, &n.ident))
-                .ok_or(Errno::ENOENT)?
-        };
+            place(&t)?;
+        }
         self.devctl_unbind(id, detach, s)?;
-        if let Some(n) = self.topo.write(s).node_mut(id) {
-            n.fixed = Some(d);
+        {
+            // Looked up again: the unbinding sleeps, and a module may have gone meanwhile.
+            let mut t = self.topo.write(s);
+            let d = place(&t)?;
+            if let Some(n) = t.node_mut(id) {
+                n.fixed = Some(d);
+            }
         }
         self.probe_and_attach_now(id, s)
     }
@@ -494,13 +504,14 @@ impl Manager {
         let Some(n) = t.node_mut(id) else {
             return Err(Errno::ENOENT);
         };
-        let class = n.driver.take().map(|d| self.drivers[d].name);
+        let class = n.driver.take();
         let unit = n.unit.take();
         n.declined.clear();
         if matches!(n.state, NodeState::Waiting(_) | NodeState::Failed(_)) {
             n.state = NodeState::NotPresent;
         }
-        if let (Some(c), Some(u)) = (class, unit) {
+        if let (Some(d), Some(u)) = (class, unit) {
+            let c = t.drivers[d].name;
             t.units.release(c, u);
         }
         Ok(())
@@ -612,7 +623,7 @@ impl Manager {
                     if n.parent.is_none() {
                         break;
                     }
-                    names.push(t.nameunit(self.drivers, i));
+                    names.push(t.nameunit(&t.drivers, i));
                     at = n.parent;
                 }
                 names.iter().rev().fold(String::new(), |mut p, n| {

@@ -11,6 +11,11 @@ pub const MAXPATHLEN: usize = 1024;
 pub const MAXMODNAME: usize = MAXPATHLEN;
 pub const MAXMODNAMEV1V2: usize = 32;
 
+/// `kldunloadf`'s flags.
+pub const LINKER_UNLOAD_NORMAL: i32 = 0;
+/// Unload even a module that refuses.
+pub const LINKER_UNLOAD_FORCE: i32 = 1;
+
 /// `struct kld_file_stat`.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]

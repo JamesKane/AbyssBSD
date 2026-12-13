@@ -33,6 +33,7 @@ mod inotify;
 mod io;
 mod ipc;
 mod jail;
+mod kld;
 mod mem;
 mod misc;
 mod netlink;
@@ -615,16 +616,18 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Utrace => misc::utrace(s, a0, a1),
         Sysno::Ktrace => crate::ktrace::ktrace(s, a0, a1, a2, a3),
         Sysno::Ptrace => crate::ptrace::ptrace(s, a0, a1, a2, a3),
-        Sysno::Kldload => misc::kldload(s, a0),
-        Sysno::Kldunload | Sysno::Kldunloadf => misc::kldunload(s, a0),
-        Sysno::Kldnext => misc::kldnext(a0),
-        Sysno::Kldfind => misc::kldfind(a0),
-        Sysno::Kldstat => misc::kldstat(a0, a1),
-        Sysno::Kldfirstmod => misc::kldfirstmod(a0),
-        Sysno::Modnext => misc::modnext(a0),
-        Sysno::Modfnext => misc::modfnext(a0),
-        Sysno::Modstat => misc::modstat(a0, a1),
-        Sysno::Modfind => misc::modfind(a0),
+        Sysno::Kldload => kld::kldload(s, a0),
+        Sysno::Kldunload => kld::kldunload(s, a0, 0),
+        Sysno::Kldunloadf => kld::kldunload(s, a0, a1),
+        Sysno::Kldnext => kld::kldnext(s, a0),
+        Sysno::Kldfind => kld::kldfind(s, a0),
+        Sysno::Kldstat => kld::kldstat(s, a0, a1),
+        Sysno::Kldfirstmod => kld::kldfirstmod(s, a0),
+        Sysno::Kldsym => kld::kldsym(),
+        Sysno::Modnext => kld::modnext(s, a0),
+        Sysno::Modfnext => kld::modfnext(s, a0),
+        Sysno::Modstat => kld::modstat(s, a0, a1),
+        Sysno::Modfind => kld::modfind(s, a0),
         Sysno::Kenv => crate::kenv::kenv(a0, a1, a2, a3),
         Sysno::Reboot => crate::shutdown::reboot(s, a0),
         Sysno::Socket => socket::socket(s, a0, a1, a2),

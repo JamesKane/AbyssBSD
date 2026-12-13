@@ -130,7 +130,7 @@ pub(crate) fn load(st: &SystemTable, file: &Loaded, slide: u64) -> Result<Kernel
                 let value = addend.cast_unsigned().wrapping_add(slide);
                 image[at..at + 8].copy_from_slice(&value.to_le_bytes());
             }
-            Relocation::Unsupported { .. } => {
+            Relocation::Symbolic { .. } | Relocation::Unsupported { .. } => {
                 return Err(Error::Kernel("unsupported relocation type"));
             }
         }

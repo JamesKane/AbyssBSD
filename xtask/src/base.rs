@@ -1137,8 +1137,11 @@ pub(crate) fn md_image(arch: Arch, extra: &[(&str, &Path)]) -> Result<Option<Vec
             )?;
         }
     }
+    let mut made = std::collections::BTreeSet::new();
     for (path, file) in extra {
-        if let Some((dir, _)) = path.rsplit_once('/') {
+        if let Some((dir, _)) = path.rsplit_once('/')
+            && made.insert(dir)
+        {
             append(&mut md, &format!("{dir}/"), b'5', 0o755, &[])?;
         }
         let data = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
