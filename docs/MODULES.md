@@ -548,7 +548,8 @@ a driver claims it, and its `pnpinfo` is the card's PCI identity, so `devmatch` 
 `vgapci`. `amdgpu` and `nvgpu` choose their chip by reading it, so their tables name their
 vendor and any device; a chip a driver does not know is left to the firmware's display.
 `devmatch_blocklist` and `devmatch_enable="NO"` in `rc.conf` turn this off, and `kld_list` still
-works.
+works. A driver's unit (`drmn0`) is taken when it attaches, so two graphics cards are numbered
+in the order their modules load, where FreeBSD numbers them as `vgapci` finds them.
 
 ### 8.3 Dependencies
 
@@ -573,6 +574,10 @@ needs one.
   `ktest_edu` also has a thread it does not join and a slow sysctl, so the stress loop unloads
   with both to wait for. `amdgpu` is on the memory disk too: it binds nothing in a guest, and with
   the firmware framebuffer's card open `kldunload` of it must answer `EBUSY`, forced or not.
+- **`devmatch`** (S6): the multi-user boot, both ISAs, has QEMU's `edu` device and the test
+  module among the installed ones; stock `devmatch` loads it, names `amdgpu` and `nvgpu` for
+  their cards, and stock `kldxref` writes the same `linker.hints`. On the X870E, with nothing
+  configured, `amdgpu` and `nvgpu` load at boot.
 - **Negative**: a module from another build (`ENOEXEC`), a tampered relocation (`ENOEXEC`), an
   unknown import, an unaligned RELRO, a missing dependency (`ENOENT`), load above securelevel 0 (`EPERM`).
 - **Differential**: `kldload`/`kldstat`/`kldunload`/`devmatch -p` transcripts against FreeBSD
@@ -589,7 +594,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
 | **S5** GPU modules | Done 2026-12-13, run on the Orange Pi 6 Plus and the X870E | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
-| **S6** `devmatch` | With S5 (code done 2026-12-13; hardware run to come) | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
+| **S6** `devmatch` | Done 2026-12-13, run on the X870E (the Orange Pi's ACPI tables not yet) | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
 
