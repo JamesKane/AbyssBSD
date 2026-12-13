@@ -184,7 +184,19 @@ fn gpu_flags(request: u32) -> Flags {
         executable: request & VM_EXECUTABLE != 0,
         system: true,
         snooped: true,
-        memory_type: MemoryType::Nc,
+        memory_type: memory_type(request),
+    }
+}
+
+/// The memory type a map request names (bits 8:5: the client's choice, 05
+/// section "MTYPE on GC 10.3"). What it does not name, or names with no
+/// encoding here, is non-coherent.
+fn memory_type(request: u32) -> MemoryType {
+    match (request >> 5) & 0xf {
+        2 => MemoryType::Wc,
+        3 => MemoryType::Cc,
+        4 => MemoryType::Uc,
+        _ => MemoryType::Nc,
     }
 }
 
@@ -1155,6 +1167,11 @@ impl Render {
                 let (flush, epoch) = self.vm_check(engine, vmid);
                 if flush {
                     p.0.extend(amdgpu::rdna2::gmc::ring_vm_flush(vmid, root, false, 0).0);
+                } else {
+                    // The flush ends with this; a job without one needs it
+                    // too. Without it a second client starting beside a
+                    // running one usually hung the ring (X870E).
+                    p.pfp_sync_me();
                 }
                 let switched = self.last_ctx.swap(ctx_id, Ordering::AcqRel) != ctx_id;
                 p.context_control(if switched { 0x0101_8003 } else { 0 });
@@ -1833,6 +1850,17 @@ fn wait_dependencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mapping_has_the_memory_type_the_client_names() {
+        // What Mesa sends for memory the processor and the engines both use.
+        assert_eq!(gpu_flags(0x8e).memory_type, MemoryType::Uc);
+        assert_eq!(gpu_flags(0xe).memory_type, MemoryType::Nc);
+        assert_eq!(memory_type(1 << 5), MemoryType::Nc);
+        assert_eq!(memory_type(2 << 5), MemoryType::Wc);
+        assert_eq!(memory_type(3 << 5), MemoryType::Cc);
+        assert_eq!(memory_type(5 << 5), MemoryType::Nc);
+    }
 
     #[test]
     fn an_address_means_its_low_48_bits_when_the_top_16_repeat_bit_47() {
