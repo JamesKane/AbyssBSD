@@ -67,7 +67,7 @@ kernel/src/coretemp.rs	6e52be765cfb3fe0	4	46646038+	review agents (Claude Fable 
 kernel/src/devctl.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devices.rs	2b898c05825124d0	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/devstat.rs	5f750336c51ed530	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/exports.rs	dfc728fec8533f91	7	49917b56	review agent (Claude Sonnet 5.5), two rounds; its fixes read by the lead
+kernel/src/exports.rs	2d89dd08e189a473	8	4d0423da	review agent (Claude Sonnet 5.5); its verdicts read by the lead
 kernel/src/firmware.rs	75174a0d5beff87b	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/firmware_call.rs	791857200149bce9	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/fs/cd9660.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
