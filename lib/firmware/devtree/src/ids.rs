@@ -97,6 +97,12 @@ impl PciId {
         }
     }
 
+    /// The vendor and device it names; `None` for any.
+    #[must_use]
+    pub const fn ids(&self) -> (Option<u16>, Option<u16>) {
+        (self.vendor, self.device)
+    }
+
     /// Also requires this subsystem.
     #[must_use]
     pub const fn subsystem(mut self, subvendor: u16, subdevice: u16) -> Self {
@@ -238,6 +244,12 @@ pub struct AcpiId {
 }
 
 impl AcpiId {
+    /// The hardware or compatible ID it names.
+    #[must_use]
+    pub const fn hid(&self) -> &'static str {
+        self.id
+    }
+
     /// Matches `_HID` or any `_CID` equal to `id`, at [`Rank::DEFAULT`].
     #[must_use]
     pub const fn new(id: &'static str) -> Self {

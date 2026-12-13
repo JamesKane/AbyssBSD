@@ -549,6 +549,7 @@ impl Driver for Hdac {
             let ident = Ident::Channel {
                 class: "hdacc",
                 channel: u32::from(link.cad),
+                pci: None,
             };
             cx.add_child(ident, Some(Arc::new(link) as _), Vec::<Resource>::new());
         }

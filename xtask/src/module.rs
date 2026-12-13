@@ -173,6 +173,9 @@ const ENTRY: &str = "abyss_module_entry";
 /// The shim's stand-in for the marker of rustc's allocator shim (`module::module!`).
 const MARKER_STAND_IN: &str = "abyss_module_shim_marker";
 const MARKER: &str = "__rust_no_alloc_shim_is_unstable";
+/// The ends of a module's section of records (`module::pnp`).
+const SET_START: &str = "__start_set_modmetadata_set";
+const SET_STOP: &str = "__stop_set_modmetadata_set";
 /// The kernel's section of `export::keep!` tables.
 const KEEP: &str = "abyss_keep";
 /// The kernel's section for the export table (kernel/src/exports.rs).
@@ -293,7 +296,7 @@ pub(crate) fn finish(
         for name in MODULES
             .iter()
             .map(|m| format!("{}.ko", m.name))
-            .chain(["kernel".into()])
+            .chain(["kernel".into(), HINTS.into()])
         {
             match fs::remove_file(out.join(&name)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -349,7 +352,23 @@ fn link_and_export(
             .into());
         }
     }
+    write_hints(arch, out)?;
     write_kernel(&kernel, &exports, linked, out)
+}
+
+/// The hints file `devmatch(8)` reads, beside the modules in `out` and installed with them.
+pub(crate) const HINTS: &str = "linker.hints";
+
+/// Writes `out/linker.hints` for the modules an installed system has.
+fn write_hints(arch: Arch, out: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    for module in for_arch(arch).filter(|m| !m.test) {
+        let name = format!("{}.ko", module.name);
+        let bytes = fs::read(out.join(&name))?;
+        files.push((name, bytes));
+    }
+    fs::write(out.join(HINTS), crate::hints::linker_hints(&files)?)?;
+    Ok(())
 }
 
 /// Writes `out/kernel` from `linked` with the table of `exports`.
@@ -445,7 +464,13 @@ fn link(module: &Module, target: &str, libs: &Libraries, out: &Path) -> Result<P
             .arg(format!("--version-script={}", script.display()))
             .args(["-e", ENTRY, "-u", ENTRY, "-u", MARKER_STAND_IN])
             .args(["-z", "notext", "-z", "separate-loadable-segments"])
-            .args(["-z", "max-page-size=4096"]);
+            .args(["-z", "max-page-size=4096"])
+            // FreeBSD's `kldxref` looks symbols up in a System V hash table. It finds the
+            // records by the names of their section's ends, which the linker defines too late
+            // for the version script to make local, and which keep the section.
+            .args(["--hash-style=sysv", "-z", "nostart-stop-gc"])
+            .args(["-z", "start-stop-visibility=default"])
+            .args(["-u", SET_START, "-u", SET_STOP]);
         if let Some(marker) = marker {
             c.arg(format!("--defsym={marker}={MARKER_STAND_IN}"));
         }

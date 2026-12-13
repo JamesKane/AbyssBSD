@@ -941,6 +941,14 @@ FILES: 15 reviewed of 15 with unsafe
   - Nothing unwinds across the boundary. A declaration's `'static` data holds only while the module is mapped.
 - Findings: none
 
+### sys/module/src/pnp.rs
+- Sites: 4 (three `unsafe impl Sync`, one `link_section` in `pnp_records!`)
+- Invariants:
+  - `Metadata`, `PnpInfo` and `Pointers` hold raw pointers, which the kernel never follows: they are read from the module's file by `kldxref` and xtask. Sharing them shares the pointer values; following one needs `unsafe` of its own.
+  - `Pointers` has a public field, so safe code can put any pointer in one; its `Sync` promises nothing about what is pointed at.
+  - `set_modmetadata_set` holds only the array of record pointers `pnp_records!` puts there, once in a module's image, in FreeBSD's layout.
+- Findings: none
+
 ### sys/net/src/link_tests.rs
 - Sites: 1
 - Invariants: test: `read_unaligned` of an `RtMsghdr` from a reply that holds a whole header.

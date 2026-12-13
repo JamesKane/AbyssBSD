@@ -7,6 +7,8 @@
 
 use bus::DriverDecl;
 
+pub mod pnp;
+
 /// The identity of a kernel build (docs/MODULES.md §6.2). A module loads only into the kernel of
 /// its own build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +74,8 @@ macro_rules! module {
     ) => {
         #[cfg(target_os = "none")]
         const _: () = {
+            $crate::pnp_records!($name, $version, [$($driver),+]);
+
             static DRIVERS: [::bus::DriverDecl; [$(stringify!($driver)),+].len()] = [$($driver),+];
             static DECL: $crate::ModuleDecl = $crate::ModuleDecl {
                 build: $crate::BuildId::THIS,

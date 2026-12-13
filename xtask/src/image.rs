@@ -443,6 +443,15 @@ pub(crate) fn build_installed_root(
     ufs_root(arch, opts, cmdline, Root::Installed, None)
 }
 
+/// The multi-user boot test's root ([`Root::Multiuser`]).
+pub(crate) fn build_multiuser_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Multiuser, None)
+}
+
 /// As [`build_installed_root`], with the installer's lines for a DHCP and
 /// SLAAC `vtnet0` and `sshd` ([`crate::net`]): the networked boot's root
 /// (docs/NETWORKING.md §16.4).
@@ -456,9 +465,6 @@ pub(crate) fn build_net_root(arch: Arch, opts: build::Options, cmdline: &str) ->
 pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -> Result<PathBuf> {
     ufs_root(arch, opts, cmdline, Root::Kyua, None)
 }
-
-/// `LINKER_HINTS_VERSION` (sys/sys/linker.h).
-pub(crate) const LINKER_HINTS_VERSION: i32 = 1;
 
 /// The modules the boot tests load, with the damaged copies of the test module, as memory disk
 /// paths and the files here. `amdgpu` is one, though no test boot's machine has its hardware:
@@ -499,6 +505,9 @@ enum Root {
     Board,
     /// The installed root alone: no test programs.
     Release,
+    /// The installed root of the multi-user boot test: with the test
+    /// driver's module in `/boot/modules` for `devmatch` to load.
+    Multiuser,
 }
 
 impl Root {
@@ -530,6 +539,7 @@ fn ufs_root(
         Root::Kyua => "kyuaroot",
         Root::Board => "boardroot",
         Root::Release => "releaseroot",
+        Root::Multiuser => "multiuserroot",
     };
     let tests = root != Root::Release;
     // What goes over the base: made afresh each time.
@@ -541,11 +551,18 @@ fn ufs_root(
     for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
-    // No module has `MODULE_PNP_INFO` yet (MODULES.md S6): `kldxref`'s hints hold just their
-    // version (`LINKER_HINTS_VERSION`), which `devmatch` reads quietly.
-    fs::write(
-        stage.join("boot/kernel/linker.hints"),
-        LINKER_HINTS_VERSION.to_le_bytes(),
+    if root == Root::Multiuser {
+        // With no `linker.hints` there, for the machine's own `kldxref` to write.
+        fs::create_dir_all(stage.join("boot/modules"))?;
+        let test = crate::module::TEST_MODULE;
+        for (_, path) in images.modules.iter().filter(|(m, _)| m.name == test) {
+            fs::copy(path, stage.join(format!("boot/modules/{test}.ko")))?;
+        }
+    }
+    // What `devmatch` chooses a module by (MODULES.md §8.2).
+    fs::copy(
+        images.kernel.with_file_name(crate::module::HINTS),
+        stage.join("boot/kernel").join(crate::module::HINTS),
     )?;
     let (efi_label, root_label) = root.labels();
     fs::write(stage.join("etc/fstab"), fstab(efi_label, root_label))?;
@@ -622,9 +639,12 @@ fn ufs_root(
     fs::remove_file(&img)?;
     let cmdline = match root {
         Root::Tests => with_shell(cmdline),
-        Root::Installed | Root::Net | Root::Kyua | Root::Board | Root::Release => {
-            cmdline.to_owned()
-        }
+        Root::Installed
+        | Root::Net
+        | Root::Kyua
+        | Root::Board
+        | Root::Release
+        | Root::Multiuser => cmdline.to_owned(),
     };
     let disk = make_disk(
         arch,
@@ -644,6 +664,7 @@ fn ufs_root(
         Root::Kyua => "disk-kyua.img",
         Root::Board => "disk-board.img",
         Root::Release => "disk-release.img",
+        Root::Multiuser => "disk-multiuser-root.img",
     });
     fs::write(&path, &disk)?;
     Ok(path)

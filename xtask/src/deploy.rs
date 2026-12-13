@@ -117,16 +117,11 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     if modules.is_empty() {
         println!("deploy: no modules beside the kernel; those installed will not load into it");
     } else {
-        t.out(&format!(
-            "test -f /boot/kernel/linker.hints || printf '{}' > /boot/kernel/linker.hints",
-            crate::image::LINKER_HINTS_VERSION
-                .to_le_bytes()
-                .map(|b| format!("\\{b:03o}"))
-                .concat()
-        ))?;
         for module in &modules {
             install(&t, module)?;
         }
+        // Which of them `devmatch` loads for which device.
+        install(&t, &kernel.with_file_name(crate::module::HINTS))?;
     }
     install(&t, &kernel)?;
     t.out(&format!("efibootmgr -n -b {} > /dev/null", m.boot_entry))?;
@@ -187,7 +182,7 @@ fn install(t: &Target, file: &Path) -> Result<String> {
         .and_then(|n| n.to_str())
         .ok_or("a file to install has no name")?;
     // `--kernel` may name the file anything; what boots is `kernel`.
-    let name = if name.ends_with(".ko") {
+    let name = if name.ends_with(".ko") || name == crate::module::HINTS {
         name
     } else {
         "kernel"

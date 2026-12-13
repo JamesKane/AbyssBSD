@@ -55,6 +55,7 @@ pub use manager::{
 };
 pub use platform::Platform;
 pub use rman::{RmanId, RmanKind, RmanSpec};
+pub use types::{VGA_CHILD_AMD, VGA_CHILD_NVIDIA};
 
 /// `bootverbose`: the loader's `boot_verbose` (`boot -v`), and
 /// `debug.bootverbose`. Drivers print their diagnostics only with it.

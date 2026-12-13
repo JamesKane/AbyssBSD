@@ -1380,7 +1380,7 @@ fn multiuser(
         ktest: false,
     };
     let lock = image::lock()?;
-    let disk = image::build_installed_root(arch, opts, "boot_multicons=YES boot_serial=YES")?;
+    let disk = image::build_multiuser_root(arch, opts, "boot_multicons=YES boot_serial=YES")?;
     let suffix = match (vmm, iommu) {
         (Vmm::Bhyve, _) => "-bhyve",
         (Vmm::Qemu, true) => "-smmu",
@@ -1403,6 +1403,12 @@ fn multiuser(
         usb: usb || qemu,
         qmp: qemu.then(|| sock.clone()),
         iommu,
+        // For `devmatch` to find a driver for.
+        devices: if qemu {
+            vec!["-device".into(), "edu".into()]
+        } else {
+            Vec::new()
+        },
         ..Vm::new(vmm, arch, disk.clone())
     };
     let session = crate::expect::Session::start(vm, &log)?;
@@ -1416,6 +1422,11 @@ fn multiuser(
         screen.as_ref(),
         Duration::from_secs(600),
         &["panic:", "(no init)"],
+        if qemu {
+            crate::multiuser::DEVMATCH
+        } else {
+            &[]
+        },
     );
     let console = std::fs::read_to_string(&log).unwrap_or_default();
     let first = crate::multiuser::unexpected_first_uses(&console)?;

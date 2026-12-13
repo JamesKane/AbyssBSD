@@ -17,6 +17,7 @@ mod expect;
 mod fattest;
 mod fs;
 mod graphics;
+mod hints;
 mod image;
 mod install;
 mod isotest;

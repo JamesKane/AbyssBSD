@@ -529,18 +529,26 @@ answers (the kernel file, id 1).
 
 FreeBSD loads drivers for unclaimed devices with `devmatch(8)`, run from `devd` on `nomatch`
 events and at boot (`rc.d/devmatch`), reading the PNP tables that `kldxref` writes to
-`/boot/kernel/linker.hints` from each `.ko`'s `MODULE_PNP_INFO`.
+`/boot/kernel/linker.hints` from each `.ko`'s `MODULE_PNP_INFO`. Stock `devd`, `devmatch`,
+`rc.d/devmatch` and `rc.d/kldxref` do the same here.
 
-- xtask generates `linker.hints` in FreeBSD's format (`usr.sbin/kldxref/kldxref.c`,
-  `sys/sys/module.h` `MODULE_PNP_INFO`) from each module's `pnp` records, which are derived from
-  its `const` match table, so the two cannot drift. `kldxref` run on the installed system gives
-  the same file, because each `.ko` also carries the records in the section `kldxref` reads
-  (§11 question 4).
-- Stock `devd` and `devmatch` then load `amdgpu.ko` for an unclaimed RDNA2 function with no
-  configuration, as FreeBSD 15.1 does. `devinfo` and `/dev/devctl` already give `devmatch` what it
-  reads (DRIVER-MODEL.md §11).
-- `kld_list` in `rc.conf` and `*_load` in `loader.conf` work as FreeBSD's
-  (FreeBSD's `drm-kmod` setups put `kld_list="amdgpu"` in `rc.conf`).
+- Each `.ko` carries FreeBSD's records (`sys/sys/module.h`): the section `set_modmetadata_set`
+  with the module's name, its version, and a PNP table for each bus. `module!` makes them at
+  compile time from the drivers' match tables (`sys/module/src/pnp.rs`), so the two cannot
+  differ: `acpi` tables from `_HID`s, `pci` tables from PCI IDs, `vgapci` tables from the
+  class of the child a graphics driver matches.
+- xtask writes `linker.hints` from those records, installed with the modules (images and
+  `deploy`). It is byte for byte what FreeBSD 15.1's `kldxref` writes from the same files, so a
+  `kldxref` run on the installed system changes nothing.
+
+**A graphics card loads with no configuration, which FreeBSD 15.1 does not do.** There `vgapci`
+attaches to the card and adds a child named `drmn`; `devmatch` skips attached and named devices,
+so `drm-kmod` asks for `kld_list="amdgpu"` in `rc.conf`. Here `vgapci`'s child has no name until
+a driver claims it, and its `pnpinfo` is the card's PCI identity, so `devmatch` matches it on bus
+`vgapci`. `amdgpu` and `nvgpu` choose their chip by reading it, so their tables name their
+vendor and any device; a chip a driver does not know is left to the firmware's display.
+`devmatch_blocklist` and `devmatch_enable="NO"` in `rc.conf` turn this off, and `kld_list` still
+works.
 
 ### 8.3 Dependencies
 
@@ -581,7 +589,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
 | **S5** GPU modules | Done 2026-12-13, run on the Orange Pi 6 Plus and the X870E | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
-| **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
+| **S6** `devmatch` | With S5 (code done 2026-12-13; hardware run to come) | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
 
@@ -603,10 +611,8 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
    modules) must not keep module code alive. GRAPHICS.md §4.4 and §5 should place every such
    object's ops in `sys/drm` with the driver reached only through its binding. To confirm when
    GRAPHICS.md is finalized.
-4. **`linker.hints` from `kldxref`.** Must our `.ko` files carry FreeBSD's `set_modmetadata_set`
-   sections so that the stock `kldxref` on an installed system regenerates the same hints, or is
-   an xtask-generated file that `kldxref` leaves alone enough? FreeBSD's `rc.d` does not run
-   `kldxref` at boot, but `make installkernel` and `pkg` scripts do.
+4. **`linker.hints` from `kldxref`.** Answered 2026-12-13 (S6): the `.ko` files carry the
+   records, and FreeBSD 15.1's `kldxref` writes the same bytes xtask does (§8.2).
 5. **KVA placement.** No placement constraint is needed for correctness (no kernel symbols are
    imported), but should modules sit near the kernel for TLB and branch-predictor locality, and
    does that matter at GPU-driver call rates? Measure in S3, don't assume.

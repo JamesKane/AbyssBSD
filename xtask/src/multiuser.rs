@@ -124,6 +124,36 @@ const LOGGED_IN: &[Step] = &[
     ),
 ];
 
+/// What only AbyssBSD's multi-user root and QEMU machine can be asked: with QEMU's `edu`
+/// device present and nothing configured, stock `devmatch` loads the test driver's module, by
+/// hints FreeBSD's `kldxref` wrote at boot; and `kldxref` writes the installed modules' hints as
+/// `cargo xtask` did (docs/MODULES.md §8.2).
+pub(crate) const DEVMATCH: &[Step] = &[
+    step(
+        "for i in $(jot 60); do kldstat -q -n ktest_edu.ko && break; sleep 1; done; \
+         kldstat -q -n ktest_edu.ko && devinfo | grep -q edu0 && echo devmatch-$((6*7))\n",
+        "\ndevmatch-42\r\n",
+        "devmatch loads the edu device's driver with nothing configured",
+    ),
+    step(
+        "devinfo -v | grep -q 'pnpinfo vendor=0x1234 device=0x1111 .*at channel=0' && echo vgachild-$((6*7))\n",
+        "\nvgachild-42\r\n",
+        "the graphics card's child has no name and says which card it is",
+    ),
+    step(
+        "for v in 1002 10de; do devmatch -p \"? at channel=0 vendor=0x$v device=0x2786 subvendor=0x1462 \\
+         subdevice=0x5137 class=0x030000 on vgapci0\"; done | tr '\\n' ' '; echo\n",
+        "amdgpu.ko nvgpu.ko \r\n",
+        "devmatch names the graphics module for a card",
+    ),
+    step(
+        "mkdir /tmp/hints && cp /boot/kernel/*.ko /tmp/hints/ && kldxref /tmp/hints \
+         && cmp /tmp/hints/linker.hints /boot/kernel/linker.hints && echo hints-$((6*7))\n",
+        "\nhints-42\r\n",
+        "kldxref writes the installed modules' hints as the build did",
+    ),
+];
+
 /// How the console is reached besides the serial port.
 pub(crate) struct Screen<'a> {
     pub(crate) qmp: &'a Path,
@@ -142,6 +172,7 @@ pub(crate) fn login_script(
     screen: Option<&Screen<'_>>,
     boot_timeout: Duration,
     give_up: &[&str],
+    extra: &[Step],
 ) -> (Result<()>, Result<bool>) {
     let result = (|| -> Result<()> {
         let mut patterns = vec!["login: "];
@@ -162,6 +193,7 @@ pub(crate) fn login_script(
         session.send("PS1='@''sh> '\n")?;
         session.expect(PROMPT, Duration::from_secs(30))?;
         session.script(LOGGED_IN, Duration::from_secs(150))?;
+        session.script(extra, Duration::from_secs(150))?;
         session.send("shutdown -p now\n")
     })();
     let exited = session.finish(Duration::from_secs(300));
@@ -276,8 +308,13 @@ pub(crate) fn cmd_freebsd_multiuser(mut args: Args) -> Result<()> {
                 shot: &shot,
             });
             // FreeBSD under QEMU's emulation boots slowly.
-            let (result, exited) =
-                login_script(session, screen.as_ref(), Duration::from_secs(1800), &[]);
+            let (result, exited) = login_script(
+                session,
+                screen.as_ref(),
+                Duration::from_secs(1800),
+                &[],
+                &[],
+            );
             result.map_err(|e| format!("{name}: {e} (console: {})", log.display()))?;
             if !exited? {
                 return Err(format!("{name}: did not power off; see {}", log.display()).into());

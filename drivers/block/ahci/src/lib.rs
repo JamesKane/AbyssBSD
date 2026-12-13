@@ -850,6 +850,7 @@ impl Driver for Ahci {
             let ident = Ident::Channel {
                 class: "ahcich",
                 channel: ch as u32,
+                pci: None,
             };
             match self.ports.iter().find(|p| p.index == ch) {
                 Some(p) if self.implemented & (1 << ch) != 0 => {

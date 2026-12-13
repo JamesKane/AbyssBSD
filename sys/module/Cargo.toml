@@ -11,3 +11,6 @@ bus = { path = "../bus" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+devtree = { path = "../../lib/firmware/devtree" }

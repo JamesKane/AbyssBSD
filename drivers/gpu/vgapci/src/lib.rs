@@ -550,11 +550,12 @@ impl Driver for VgaPci {
             let ident = Ident::Channel {
                 // Each vendor's driver matches its own (both are named `drmn`).
                 class: if self.vendor == VENDOR_NVIDIA {
-                    "drmn-nvidia"
+                    bus::VGA_CHILD_NVIDIA.0
                 } else {
-                    "drmn-amd"
+                    bus::VGA_CHILD_AMD.0
                 },
                 channel: 0,
+                pci: Some(a.pci().function.header.ident),
             };
             let link = Registers(Arc::downgrade(a), self.vendor);
             cx.add_child(ident, Some(Arc::new(link) as _), Vec::<Resource>::new());

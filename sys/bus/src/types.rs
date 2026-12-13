@@ -98,6 +98,9 @@ pub enum Ident {
         class: &'static str,
         /// The channel number.
         channel: u32,
+        /// For a graphics card's child, the card's PCI identity: what
+        /// `devmatch` loads its driver by (docs/MODULES.md §8.2).
+        pci: Option<PciIdent>,
     },
     /// An audio function group's sound device, a child with a fixed class (`pcm`) whose location
     /// is the pins it serves (`nid=20,24,25`, FreeBSD's `hdaa_child_location`).
@@ -142,6 +145,12 @@ pub struct IicIdent {
     /// The ACPI identity and path, for a device the namespace describes.
     pub acpi: Option<(AcpiIdent, String)>,
 }
+
+/// The class of the child `vgapci` adds for an AMD (or unknown) graphics card, and the card's
+/// PCI vendor, which the class's driver is loaded for (docs/MODULES.md §8.2).
+pub const VGA_CHILD_AMD: (&str, u16) = ("drmn-amd", 0x1002);
+/// [`VGA_CHILD_AMD`] for an NVIDIA card.
+pub const VGA_CHILD_NVIDIA: (&str, u16) = ("drmn-nvidia", 0x10de);
 
 /// A driver's match table, for the bus it attaches to.
 #[derive(Clone, Copy, Debug)]
@@ -523,9 +532,12 @@ impl Ident {
             | Self::Platform
             | Self::Nexus(_)
             | Self::PciBus { .. }
-            | Self::Channel { .. }
             | Self::Child { .. }
             | Self::Pins { .. } => Ok(()),
+            Self::Channel { pci, .. } => match pci {
+                Some(i) => strings::pci_pnpinfo(out, i),
+                None => Ok(()),
+            },
             Self::Nids { pnpinfo, .. } => fmt::Write::write_str(out, pnpinfo),
             Self::AcpiChild { .. } => fmt::Write::write_str(out, "unknown"),
             Self::Acpi(i, _) => strings::acpi_pnpinfo(out, i),

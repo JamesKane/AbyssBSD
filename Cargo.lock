@@ -1048,6 +1048,7 @@ name = "module"
 version = "0.0.0"
 dependencies = [
  "bus",
+ "devtree",
 ]
 
 [[package]]
