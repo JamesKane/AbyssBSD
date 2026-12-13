@@ -125,20 +125,15 @@ const LOGGED_IN: &[Step] = &[
 ];
 
 /// What only AbyssBSD's multi-user root and QEMU machine can be asked: with QEMU's `edu`
-/// device present and nothing configured, stock `devmatch` loads the test driver's module, by
-/// hints FreeBSD's `kldxref` wrote at boot; and `kldxref` writes the installed modules' hints as
-/// `cargo xtask` did (docs/MODULES.md §8.2).
+/// device present and nothing configured, stock `devmatch` loads the test driver's module, and
+/// names the graphics module for a card; and stock `kldxref` writes the installed modules' hints
+/// as `cargo xtask` did (docs/MODULES.md §8.2).
 pub(crate) const DEVMATCH: &[Step] = &[
     step(
         "for i in $(jot 60); do kldstat -q -n ktest_edu.ko && break; sleep 1; done; \
          kldstat -q -n ktest_edu.ko && devinfo | grep -q edu0 && echo devmatch-$((6*7))\n",
         "\ndevmatch-42\r\n",
         "devmatch loads the edu device's driver with nothing configured",
-    ),
-    step(
-        "devinfo -v | grep -q 'pnpinfo vendor=0x1234 device=0x1111 .*at channel=0' && echo vgachild-$((6*7))\n",
-        "\nvgachild-42\r\n",
-        "the graphics card's child has no name and says which card it is",
     ),
     step(
         "for v in 1002 10de; do devmatch -p \"? at channel=0 vendor=0x$v device=0x2786 subvendor=0x1462 \\

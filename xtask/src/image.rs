@@ -506,7 +506,7 @@ enum Root {
     /// The installed root alone: no test programs.
     Release,
     /// The installed root of the multi-user boot test: with the test
-    /// driver's module in `/boot/modules` for `devmatch` to load.
+    /// driver's module in `/boot/kernel` for `devmatch` to load.
     Multiuser,
 }
 
@@ -551,19 +551,26 @@ fn ufs_root(
     for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
+    // What `devmatch` chooses a module by (MODULES.md §8.2).
+    let hints = stage.join("boot/kernel").join(crate::module::HINTS);
+    fs::copy(images.kernel.with_file_name(crate::module::HINTS), &hints)?;
     if root == Root::Multiuser {
-        // With no `linker.hints` there, for the machine's own `kldxref` to write.
-        fs::create_dir_all(stage.join("boot/modules"))?;
+        // The test driver's module beside the others, for `devmatch` to load: FreeBSD 15.1's
+        // reads only the first `linker.hints` on the module path, so it has to be in that one.
         let test = crate::module::TEST_MODULE;
         for (_, path) in images.modules.iter().filter(|(m, _)| m.name == test) {
-            fs::copy(path, stage.join(format!("boot/modules/{test}.ko")))?;
+            fs::copy(path, stage.join(format!("boot/kernel/{test}.ko")))?;
         }
+        let mut files = Vec::new();
+        for entry in fs::read_dir(stage.join("boot/kernel"))? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".ko") {
+                files.push((name, fs::read(entry.path())?));
+            }
+        }
+        fs::write(&hints, crate::hints::linker_hints(&files)?)?;
     }
-    // What `devmatch` chooses a module by (MODULES.md §8.2).
-    fs::copy(
-        images.kernel.with_file_name(crate::module::HINTS),
-        stage.join("boot/kernel").join(crate::module::HINTS),
-    )?;
     let (efi_label, root_label) = root.labels();
     fs::write(stage.join("etc/fstab"), fstab(efi_label, root_label))?;
     if root != Root::Tests {
