@@ -12,8 +12,10 @@
 //! - the machine's AbyssBSD boot entry points at that disk's `abyssefi` partition (its
 //!   `efibootmgr -v` device path names the partition's GPT UUID).
 //!
-//! Then the kernel is copied beside the running one, its SHA-256 checked, the old kernel kept as
-//! `/boot/kernel/kernel.prev`, and the new one moved into place; BootNext is set to the AbyssBSD
+//! Then the modules beside the kernel file, if any (they load only into the kernel of their own
+//! build, MODULES.md §5.3), and the kernel are each copied beside the running one, its SHA-256
+//! checked, the old one kept as `.prev` (`/boot/kernel/kernel.prev`), and the new one moved into
+//! place; BootNext is set to the AbyssBSD
 //! entry (the firmware's default boots another system on both machines). With `--reboot` the
 //! machine restarts and the command waits for it to come back with a new boot time and the same
 //! kernel hash. `--dry-run` runs the checks only.
@@ -111,24 +113,22 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             build::all(m.arch, opts)?.kernel
         }
     };
-    let hash = sha256_local(&kernel)?;
-    println!("deploy: kernel {} ({hash})", kernel.display());
-    util::run(
-        t.scp(&kernel, "/boot/kernel/kernel.new")
-            .stdout(Stdio::null()),
-    )?;
-    let installed = t.out(&format!(
-        "set -e; test \"$(sha256 -q /boot/kernel/kernel.new)\" = {hash}; \
-         cp -p /boot/kernel/kernel /boot/kernel/kernel.prev; \
-         mv /boot/kernel/kernel.new /boot/kernel/kernel; sync; sha256 -q /boot/kernel/kernel"
-    ))?;
-    if installed.trim() != hash {
-        return Err(format!(
-            "the installed kernel hashes to {}, not {hash}",
-            installed.trim()
-        )
-        .into());
+    let modules = modules_beside(&kernel, m.arch);
+    if modules.is_empty() {
+        println!("deploy: no modules beside the kernel; those installed will not load into it");
+    } else {
+        t.out(&format!(
+            "test -f /boot/kernel/linker.hints || printf '{}' > /boot/kernel/linker.hints",
+            crate::image::LINKER_HINTS_VERSION
+                .to_le_bytes()
+                .map(|b| format!("\\{b:03o}"))
+                .concat()
+        ))?;
+        for module in &modules {
+            install(&t, module)?;
+        }
     }
+    install(&t, &kernel)?;
     t.out(&format!("efibootmgr -n -b {} > /dev/null", m.boot_entry))?;
     println!(
         "deploy: installed (the previous kernel is /boot/kernel/kernel.prev); BootNext = Boot{}",
@@ -167,6 +167,48 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         return Err("the machine came back, but not in AbyssBSD".into());
     }
     Ok(())
+}
+
+/// The modules of the build `kernel` came from: those for `arch`, the tests' aside, that are
+/// files next to it.
+fn modules_beside(kernel: &Path, arch: Arch) -> Vec<PathBuf> {
+    crate::module::for_arch(arch)
+        .filter(|m| !m.test)
+        .map(|m| kernel.with_file_name(format!("{}.ko", m.name)))
+        .filter(|p| p.is_file())
+        .collect()
+}
+
+/// Puts `file` into `/boot/kernel` under its own name, checked, keeping what was there as
+/// `.prev`; its SHA-256.
+fn install(t: &Target, file: &Path) -> Result<String> {
+    let name = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("a file to install has no name")?;
+    // `--kernel` may name the file anything; what boots is `kernel`.
+    let name = if name.ends_with(".ko") {
+        name
+    } else {
+        "kernel"
+    };
+    let at = format!("/boot/kernel/{name}");
+    let hash = sha256_local(file)?;
+    println!("deploy: {name} from {} ({hash})", file.display());
+    util::run(t.scp(file, &format!("{at}.new")).stdout(Stdio::null()))?;
+    let installed = t.out(&format!(
+        "set -e; test \"$(sha256 -q {at}.new)\" = {hash}; \
+         if test -f {at}; then cp -p {at} {at}.prev; fi; \
+         mv {at}.new {at}; sync; sha256 -q {at}"
+    ))?;
+    if installed.trim() != hash {
+        return Err(format!(
+            "the installed {name} hashes to {}, not {hash}",
+            installed.trim()
+        )
+        .into());
+    }
+    Ok(hash)
 }
 
 /// How to reach the machine: root, by key, never a password prompt.
@@ -335,6 +377,30 @@ fn sha256_local(p: &Path) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_modules_beside_a_kernel_are_its_architectures_and_not_the_tests() {
+        let dir = util::root().join("target/deploy-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in [
+            "amdgpu.ko",
+            "linlondp.ko",
+            "ktest_edu.ko",
+            "amdgpu.ko.debug",
+        ] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let names = |a| {
+            modules_beside(&dir.join("kernel"), a)
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Arch::X86_64), ["amdgpu.ko"]);
+        assert_eq!(names(Arch::Aarch64), ["amdgpu.ko", "linlondp.ko"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use super::*;
 
     // From the Orange Pi 6 Plus under AbyssBSD (2026-11-25), cut down.

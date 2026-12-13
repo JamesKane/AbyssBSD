@@ -458,7 +458,7 @@ pub(crate) fn build_kyua_root(arch: Arch, opts: build::Options, cmdline: &str) -
 }
 
 /// `LINKER_HINTS_VERSION` (sys/sys/linker.h).
-const LINKER_HINTS_VERSION: i32 = 1;
+pub(crate) const LINKER_HINTS_VERSION: i32 = 1;
 
 /// The modules the boot tests load, with the damaged copies of the test module, as memory disk
 /// paths and the files here. `amdgpu` is one, though no test boot's machine has its hardware:

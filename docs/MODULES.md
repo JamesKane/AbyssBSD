@@ -484,9 +484,12 @@ since each can start the next:
 
 A driver's detach must also leave the **device** with nothing to read or write, since its memory is
 freed next. `amdgpu` closes a gate that every trigger and every thread that touches the chip goes
-through, waits for those inside, and only then stops the interrupts and the display; it turns bus
-mastering off last, so whatever an engine still has mapped, nothing leaves the device. `nvgpu`
-registers no flush page once released.
+through, waits for those inside, and only then stops the interrupts and the display. It then halts
+the engines the start-up set running, since the security processor's memory, which holds their
+firmware, is given back next; the next load sends the firmware again whenever it has no such memory
+of its own, whatever the run-list controller's boot-complete bit says. It turns bus mastering off
+last, so whatever an engine still has mapped, nothing leaves the device. `nvgpu` registers no flush
+page once released.
 
 Nothing built in keeps a pointer into a driver: the card's `hw.dri` and `dev.drm` nodes are made
 and removed by `sys/drm`, firmware images and tunables are read through `sys/drm`'s environment
@@ -504,9 +507,12 @@ render node numbers follow the load order, so scripts find a card by `hw.dri`, n
 board found two defects QEMU could not: `komeda`'s hot-plug callback held the card, so the unload
 failed, and the unload left the monitor without a signal.
 
-**Open:** the `amdgpu` engines are not halted one by one at detach, so the next load turns bus
-mastering on over whatever they were left with (`amdgpu` and `nvgpu` have not been unloaded on
-hardware); each `linlondp` load keeps one more console framebuffer (7 MiB at 1680x1050), never
+**Run on the X870E (2026-12-13):** `nvgpu` loads and unloads twice. `amdgpu` loads, takes the
+screen from the firmware card, renders through `radeonsi` under Sway, refuses to unload while Sway
+runs, unloads with the console left on the monitor, and renders again on each of three reloads. Its
+first reload had no 3D (the kernel interface queue never read its ring), which the halt above fixed.
+
+**Open:** each `linlondp` load keeps one more console framebuffer (7 MiB at 1680x1050), never
 freed; and with `linlondp` unloaded nothing answers a monitor being unplugged and plugged back.
 
 ## 8. Userland
@@ -574,7 +580,7 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
 | **S2** Boundary spike | Done 2026-12-12 | §11 questions 8 and 9 (`spikes/boundary` and `spikes/kmod` on `spike/boundary`) | ADR-0037 |
 | **S3** Exports | Done 2026-12-12 | The `#[used]` tables and witnesses of §5.3; the kernel's export table; `sys/module`; xtask links `panthor` as a module and checks its imports | A `panthor.ko` whose imports all resolve; the kernel passes its tests and performance gates |
 | **S4** Load and unload | Done 2026-12-12 | `sys/kld`, the build path of §6, the syscalls of §8.1, code counts and the epoch wait (§7.3), the test module | §9's boot and negative cases pass on both ISAs, with load–unload stress |
-| **S5** GPU modules | Code done 2026-12-13; Orange Pi run the same day; X870E open | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
+| **S5** GPU modules | Done 2026-12-13, run on the Orange Pi 6 Plus and the X870E | `drmn` split by vendor; `amdgpu`, `nvgpu`, `panthor`, `linlondp`, each still linkable built in (G6); what the kernel holds of them, and unload (§7.5) | The kernels carry none of them; `kld_list` brings up Sway |
 | **S6** `devmatch` | With S5 | `linker.hints`, `MODULE_PNP_INFO` records | A GPU loads with no configuration |
 | **S7** `pf` | With RELEASE2.md §10's `pf` | The module context (§5.4); `pf` written as a module | `rc.d/pf` loads it; the network gate passes with it loaded and without |
 | **S8** Preload and `zfs` | With M-Z | `loader.conf` `*_load`, the `bootproto` handover, `zfs.ko` | A ZFS root boots with `zfs_load="YES"`; a UFS system carries no ZFS code |
