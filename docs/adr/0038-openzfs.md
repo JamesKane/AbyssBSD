@@ -1,12 +1,11 @@
-# ADR-0038: OpenZFS: upstream C in `zfs.ko`, on a porting layer of our own
+# ADR-0038: OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust
 
-- Status: Accepted (the owner, 2026-12-13)
+- Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0
 - Date: 2026-12-13
 - Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),
   [ADR-0007](0007-license-and-clean-implementation.md) and
   [ADR-0013](0013-vfs.md)
-- Decision 5 is provisional until stage Z0 has run
 
 ## Context
 
@@ -40,6 +39,14 @@ A spike (`spikes/kmod` on `spike/boundary`, [MODULES.md](../MODULES.md) §11 que
 into a module on both architectures. Its C was a few dozen lines standing in for OpenZFS, so it
 says nothing about C of OpenZFS's size.
 
+**Stage Z0** (`spikes/zfs` on `spike/zfs-z0`, 2026-12-13) then measured it. All 200 portable C
+files of 15.1's build compile for x86_64 and aarch64 against headers of our own, with none
+changed, and link with only relocations the loader applies. FreeBSD's layer does not divide where
+this record first expected: of the two main file system files, 92 functions (5,700 lines) would
+have stayed C, and 67 of them work on FreeBSD's vnode, name lookup, page or mount interfaces, by
+at least 112 distinct names. The first form of decision 5 adapted that C against "a narrow
+interface"; there is no narrow one.
+
 ## Decision
 
 1. **Upstream OpenZFS, not a rewrite.** The on-disk format and pool behavior are defined by that
@@ -55,8 +62,8 @@ says nothing about C of OpenZFS's size.
    | Directory | Holds | Licence |
    |---|---|---|
    | `contrib/openzfs/` | Upstream files, unchanged, with their licence and notice files | As upstream: the Common Development and Distribution License, with some files under BSD, MIT or Apache-2.0 terms |
-   | `contrib/openzfs-abyss/` | Our C, laid out as an OpenZFS platform (`include/os/abyss`, `module/os/abyss`) | A derived file keeps the licence of the file it came from; a wholly new file is BSD-2-Clause |
-   | `modules/zfs/` | The Rust side: the porting layer, the virtual file system adapter, the disk and control device | BSD-2-Clause, for code written to the interface. Rust translated from a file under another licence keeps that licence, and says so |
+   | `contrib/openzfs-abyss/` | Our C: the headers the portable code is compiled against (`include/os/abyss`) | A derived header keeps the licence of the file it came from; a wholly new one is BSD-2-Clause |
+   | `modules/zfs/` | All of ZFS's operating-system code, in Rust: the porting layer, and the layer FreeBSD keeps in `module/os/freebsd` | The porting layer is BSD-2-Clause. The crates written from FreeBSD's ZFS files are under the Common Development and Distribution License (decision 5) |
 
    Only the files that FreeBSD's build of `zfs.ko` compiles, the headers they need, and the
    licence and notice files are imported, each listed with its licence in a manifest that
@@ -82,27 +89,26 @@ says nothing about C of OpenZFS's size.
    sources outside the two `contrib` directories. `zfs.ko` is built for x86_64 and aarch64;
    RV64 is not decided here.
 
-5. **The C does not see a FreeBSD kernel.** *Provisional until Z0.* Our headers give the portable
-   code the porting layer's types (locks, condition variables, task queues, threads, memory,
-   time, statistics), implemented in Rust over the kernel's own crates. FreeBSD's
-   operating-system files are not compiled unchanged. In their place is a layer of ours in two
-   parts:
+5. **ZFS's operating-system layer is written in Rust.** Our headers give the portable C the
+   porting layer's types (locks, condition variables, task queues, threads, memory, time,
+   statistics), implemented in Rust over the kernel's own crates. Nothing in
+   `module/os/freebsd` is compiled or adapted: the file system's operations, its znodes and
+   mounts, names, permissions, access control lists, extended attributes, the `.zfs` directory,
+   the disk provider, the volumes, the cache's memory hooks, encryption's use of the kernel's
+   ciphers and the control device are all Rust in `modules/zfs`, with FreeBSD's files as the
+   behavior reference. There is no FreeBSD kernel interface for C and no vnode interface for C.
 
-   - **C, adapted from FreeBSD's**, for the functions that take znodes: what creating, removing,
-     renaming and reading mean, permissions and access control lists, extended attributes, the
-     `.zfs` directory and the intent log.
-   - **Rust**, for the virtual file system's entry points and the paging operations, and for
-     vnodes, mounts, pages, disks and devices.
+   **What the portable C sees of it.** It calls into this layer (162 symbols at Z0, by where
+   FreeBSD defines them) and reads fields of `znode_t` and `zfsvfs_t`. The layer exports the
+   former with C's calling convention. The structures are declared in our headers, and the Rust
+   declarations of them are checked against the C compiler's layout in the build. The few vnode
+   operations portable files name themselves (`zfs_replay.c` unlocks the vnode `zfs_create`
+   returns) are functions of ours in Rust behind those names.
 
-   The interface between them is ours, and it is not small. The C needs to lock and unlock a
-   vnode, to have one made or doomed for a znode, and to own the access check of its own files.
-   Unchanged portable files assume some of this: `zfs_replay.c` unlocks the vnode that
-   `zfs_create` returns. These are exceptions to ADR-0013's decision 4 (the generic layer owns
-   locking and permission checks) as well as to decision 5 (one page cache).
-
-   **Z0 decides whether this stands.** It reports the size of the adapted and rewritten C, what
-   the interface holds, and which portable files would have to change. If a portable file must
-   change, or the owner judges the carried C too large, another decision replaces this one.
+   **Licence.** These files are written with FreeBSD's open beside them and follow them closely,
+   down to the order of on-disk attributes, so the crates that hold them are under the Common
+   Development and Distribution License, not BSD-2-Clause. They are crates of their own, apart
+   from the porting layer.
 
 6. **The kernel keeps one view of a file.** ZFS caches in its own cache as well as in the vnode's
    pages. The virtual file system gains what FreeBSD's `mappedread` and `update_pages` rest on, so
@@ -125,7 +131,9 @@ says nothing about C of OpenZFS's size.
    | Module parameters, some 350 `ZFS_MODULE_PARAM` uses | The porting layer makes them `vfs.zfs.*` sysctls and loader tunables; their sections must survive the module's link |
 
 8. **Vector instructions come after correctness.** The first build compiles OpenZFS's portable C
-   implementations of checksums and parity, and none of its assembly. Vectorized ones are added
+   implementations of checksums and parity, and none of its assembly. The portable code refers to
+   some of the assembly even where it never selects it (2 symbols on x86_64, 11 on aarch64), so
+   the Rust side defines those names. Vectorized ones are added
    under a kernel vector-register section where the performance suite needs them.
 
 9. **The boot loader reads pools with its own code.** `lib/zfs-boot` is Rust and BSD-2-Clause, as
@@ -143,14 +151,18 @@ says nothing about C of OpenZFS's size.
 
 ### Rejected
 
+- **Adapting FreeBSD's C** to an interface of ours (this decision 5's first form). Z0 found the
+  C bound to FreeBSD's vnodes far below its znode functions: rewriting those places would change
+  them all and merge every upstream change into them by hand.
+- **A FreeBSD-shaped vnode interface for the adapted C**: vnode lock and reference calls, the
+  name-lookup structure and some vnode fields, over our vnodes. It would have kept the files
+  close to upstream. The owner chose the Rust layer instead: a few thousand lines of Rust is a
+  small addition to a kernel of this size, and it keeps the file system under this kernel's own
+  rules for types, locking and `unsafe`.
 - **A FreeBSD kernel interface for C**, to compile `module/os/freebsd` unchanged. About 150 of
-  the 474 imports are the virtual file system, virtual memory and GEOM, with their structures;
-  the porting layer has to provide most of the rest either way. It would be a second
-  compatibility layer of the kind [ADR-0025](0025-graphics-abi-and-native-drivers.md) refused for
-  graphics.
-- **The file system layer rewritten in Rust** over the object store. It would have to define the
-  portable code's C structures from the outside, and reproduce behavior that `zfs(8)` properties
-  and on-disk attributes depend on. Z0 reopens this if the carried C proves as large.
+  the 474 imports are the virtual file system, virtual memory and GEOM, with their structures. It
+  would be a second compatibility layer of the kind
+  [ADR-0025](0025-graphics-abi-and-native-drivers.md) refused for graphics.
 - **OpenZFS as a user-space server.** The sibling project Cortland runs `libzpool` in a process
   with a file system layer of its own. It fits that microkernel; here it would give up FreeBSD's
   behavior and the performance gate.
@@ -161,9 +173,9 @@ Each ends on both architectures.
 
 | Stage | Work | Exit |
 |---|---|---|
-| **Z0** | Spike: compile the whole portable set against our headers, as `__FreeBSD__`; try the znode functions of `zfs_vnops_os.c` and `zfs_znode_os.c` against the interface | Both architectures compile; the relocation kinds are ones the loader applies; stack depth is checked against the kernel's four pages; the size of the carried C and the interface are reported. Decision 5 is confirmed or replaced |
-| **Z1** | The porting layer, the module context (before S7, which planned it with `pf`), the disk provider, `/dev/zfs`, `zfs.ko` | Stock `zpool create -m none`, `status`, `scrub`, `export` and `import` work in QEMU; a pool made by FreeBSD 15.1 imports. Scrub speed is recorded, not gated |
-| **Z2** | Mounted datasets: the file system layer, the page cache, access control lists | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD. Sequential and small-file speed are recorded, not gated |
+| **Z0** (done 2026-12-13) | Spike: compile the whole portable set against our headers; try FreeBSD's file system files against the interface | Met, but for stack depth, which is a lower bound from direct calls (7 KiB of 16). Decision 5 replaced |
+| **Z1** | The porting layer, the module context (before S7, which planned it with `pf`), the disk provider, the cache's hooks, `/dev/zfs`, `zfs.ko`; the structure layout check, and `zfs_cmd_t` and the error numbers against FreeBSD's; stack depth measured | Stock `zpool create -m none`, `status`, `scrub`, `export` and `import` work in QEMU; a pool made by FreeBSD 15.1 imports. Scrub speed is recorded, not gated |
+| **Z2** | Mounted datasets: the file system layer in Rust, the page cache, access control lists | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD. Sequential and small-file speed are recorded, not gated |
 | **Z3** | Snapshots, clones, send and receive, volumes, `.zfs`, jails, delegation, encryption | The ZFS tests of FreeBSD's kyua suite triaged as v1.0's were; pools exchanged with FreeBSD 15.1 in both directions |
 | **Z4** | ZFS root: `lib/zfs-boot`, the preload | An installed ZFS root boots in QEMU and on the X870E |
 | **Z5** | Performance | A ZFS component in the suite, passing [ADR-0014](0014-performance-parity-per-component.md) on both architectures |
@@ -173,11 +185,16 @@ Each ends on both architectures.
 - The tree holds a quarter of a million lines of C that the project's rules on `unsafe`, types and
   panics do not reach. It parses on-disk data in the kernel, including disks someone else wrote.
   That is FreeBSD's exposure too.
-- The adapted operating-system files are ours to carry: each OpenZFS update is merged into them by
-  hand. A review put the layer near 15,000 lines; Z0 measures it.
+- The operating-system layer is ours to write and keep: FreeBSD's is 45 files and about 33,000
+  lines, some of them porting code the kernel's crates already cover. How much Rust it comes to
+  is not known. A change upstream to `module/os/freebsd` is read and ported, not merged.
+- The porting layer and the file system layer are each an `unsafe` boundary with C, under the
+  usual `// SAFETY:` review.
+- Behavior that lives in FreeBSD's layer (what `zfs(8)` properties do to a mounted file system,
+  on-disk attributes, permission rules) has to be reproduced and shown by tests: pools exchanged
+  with FreeBSD, `pjdfstest`, and the kyua ZFS tests.
 - A binary distribution carries a notices file, as the BSD, MIT and Apache terms require, and says
   where the source of the files under the Common Development and Distribution License is.
-- The porting layer's Rust is an `unsafe` boundary with C, under the usual `// SAFETY:` review.
 - Release 2's installer can offer ZFS after Z4, and encrypted ZFS only with `geom_eli` as well.
 - If Release 2's userland becomes 16.0 ([RELEASE2.md](../RELEASE2.md) §13), whether 16.0's tools
   work with a 2.4.2 module has to be checked before the import moves.

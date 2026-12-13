@@ -44,7 +44,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
 | [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Accepted |
 | [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
-| [0038](0038-openzfs.md) | OpenZFS: upstream C in `zfs.ko`, on a porting layer of our own | Accepted |
+| [0038](0038-openzfs.md) | OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust | Accepted; amended 2026-12-13 |
 
 Template:
 
