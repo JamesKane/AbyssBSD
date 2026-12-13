@@ -314,7 +314,7 @@ module reference is enumerated in §7.2.
   interfaces (`pflog`, `pfsync`), sysctls, threads, callouts, and task queues. Unload revokes and
   drains them in a fixed order, through the same ledger. `ModuleDecl` gains a load handler that is
   given the context. `zfs` also needs an unload handler, to stop its own threads and caches before
-  the ledger drains ([ADR-0038](adr/0038-openzfs.md), proposed).
+  the ledger drains ([ADR-0038](adr/0038-openzfs.md)).
 - **A refusal to unload.** `EBUSY` while a dataset is mounted, a volume is open or fault injection
   is on, as FreeBSD's `zfs.ko` answers; an imported pool alone does not refuse it. `pf` unloads as
   FreeBSD's does.

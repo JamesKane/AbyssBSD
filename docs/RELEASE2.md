@@ -47,7 +47,7 @@ a machine.
 
 As ROADMAP M-Z has it: the upstream OpenZFS code on a porting layer, with stock `zpool` and `zfs`.
 
-- **First, an ADR** ([ADR-0038](adr/0038-openzfs.md), proposed). It brings C into the kernel build (against ADR-0002 and ADR-0003) and
+- **First, an ADR** ([ADR-0038](adr/0038-openzfs.md), accepted). It brings C into the kernel build (against ADR-0002 and ADR-0003) and
   CDDL-licensed code into the tree, in a directory of its own, built as `zfs.ko` (§14).
 - **The loader must read ZFS too**, for a ZFS root: the kernel and its environments are read from
   the pool ([INSTALLER.md](INSTALLER.md) §9 decision 1, step I.2).

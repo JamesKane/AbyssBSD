@@ -1,8 +1,8 @@
 # ADR-0038: OpenZFS: upstream C in `zfs.ko`, on a porting layer of our own
 
-- Status: Proposed
+- Status: Accepted (the owner, 2026-12-13)
 - Date: 2026-12-13
-- Amends, when accepted: [ADR-0002](0002-dependency-policy.md),
+- Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),
   [ADR-0007](0007-license-and-clean-implementation.md) and
   [ADR-0013](0013-vfs.md)
