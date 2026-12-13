@@ -41,6 +41,11 @@ pub fn on_hotplug(unit: u32, f: Hotplug) {
     v.push((unit, f));
 }
 
+/// The card of transmitter `unit` is going: nothing is told any more.
+pub fn off_hotplug(unit: u32) {
+    LISTENERS.lock().retain(|e| e.0 != unit);
+}
+
 /// Tells the card of transmitter `unit` that a monitor came or went. Called
 /// with none of the transmitter's locks held.
 pub fn hotplug(unit: u32) {

@@ -395,12 +395,14 @@ impl Driver for Komeda {
                 // (`drm_sysfs_connector_hotplug_event`): libudev-devd turns it
                 // into the "change" event wlroots takes as a hot-plug. The
                 // transmitter calls this from its interrupt thread.
-                let (card, node_unit) = (self.card.clone(), n.unit());
+                // The callback holds no reference to the card, which would
+                // keep it and its registers past detach.
+                let node_unit = n.unit();
+                let id = drm::DrmDriver::kms(&*self.card)
+                    .and_then(|k| k.connector_ids().first().copied());
                 sky1_dp::outputs::on_hotplug(
                     self.unit,
                     Arc::new(move || {
-                        let id = drm::DrmDriver::kms(&*card)
-                            .and_then(|k| k.connector_ids().first().copied());
                         if let Some(id) = id {
                             let data = alloc::format!("cdev=dri/card{node_unit} connector={id}");
                             bus::manager().notify("DRM", "CONNECTOR", "HOTPLUG", Some(&data));
@@ -450,6 +452,7 @@ impl Driver for Komeda {
     }
 
     fn stop(&self, cx: &mut StopCx<'_>, _: StopReason) {
+        sky1_dp::outputs::off_hotplug(self.unit);
         let node = self.node.lock().take();
         if let Some(n) = node {
             n.unregister(cx.sleepable());
