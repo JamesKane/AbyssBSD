@@ -1137,11 +1137,12 @@ supersedes [ADR-0018](adr/0018-desktop-architecture.md).
 - Host the upstream **OpenZFS** C code on our kernel rather than rewriting it. A Rust ZFS would
   be a project of its own, and OpenZFS's on-disk format and pool semantics are defined by that
   codebase in practice.
-- The work is the plumbing: a Solaris Porting Layer equivalent (memory, locks, condvars, taskqs,
-  threads, time, kstats, the `vnode`/`uio` shapes ZPL expects), a VFS adapter so ZPL datasets
-  mount like any other file system, a GEOM-style vdev provider over our disk stack, and the
-  `/dev/zfs` ioctl interface so stock `zpool`/`zfs` binaries work unmodified.
-- Needs its own ADR before work starts: it breaks the no-C rule (ADR-0002/0003 build policy),
+- The work is OpenZFS's operating-system layer, written in Rust
+  ([ADR-0038](adr/0038-openzfs.md)): a porting layer (memory, locks, condvars, taskqs, threads,
+  time, kstats), the file system layer so ZPL datasets mount like any other file system, a
+  GEOM-style vdev provider over our disk stack, and the `/dev/zfs` ioctl interface so stock
+  `zpool`/`zfs` binaries work unmodified.
+- Its ADR is [ADR-0038](adr/0038-openzfs.md): it breaks the no-C rule (ADR-0002/0003 build policy),
   brings CDDL code into a BSD-2-Clause tree (kept in a separate, clearly licensed directory, as
   FreeBSD does), and must fit the static-kernel model (ADR-0005), so it is loaded as `zfs.ko`
   ([ADR-0036](adr/0036-release-2-loadable-modules.md)).

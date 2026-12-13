@@ -62,8 +62,8 @@ interface"; there is no narrow one.
    | Directory | Holds | Licence |
    |---|---|---|
    | `contrib/openzfs/` | Upstream files, unchanged, with their licence and notice files | As upstream: the Common Development and Distribution License, with some files under BSD, MIT or Apache-2.0 terms |
-   | `contrib/openzfs-abyss/` | Our C: the headers the portable code is compiled against (`include/os/abyss`) | A derived header keeps the licence of the file it came from; a wholly new one is BSD-2-Clause |
-   | `modules/zfs/` | All of ZFS's operating-system code, in Rust: the porting layer, and the layer FreeBSD keeps in `module/os/freebsd` | The porting layer is BSD-2-Clause. The crates written from FreeBSD's ZFS files are under the Common Development and Distribution License (decision 5) |
+   | `contrib/openzfs-abyss/` | Our C headers: the porting types, and replacements for the two FreeBSD headers we do not use (`include/os/abyss`) | A derived header keeps the licence of the file it came from; a wholly new one is BSD-2-Clause |
+   | `modules/zfs/` | All of ZFS's operating-system code, in Rust: the porting layer, and what FreeBSD keeps in `module/os/freebsd` | BSD-2-Clause |
 
    Only the files that FreeBSD's build of `zfs.ko` compiles, the headers they need, and the
    licence and notice files are imported, each listed with its licence in a manifest that
@@ -99,16 +99,17 @@ interface"; there is no narrow one.
    behavior reference. There is no FreeBSD kernel interface for C and no vnode interface for C.
 
    **What the portable C sees of it.** It calls into this layer (162 symbols at Z0, by where
-   FreeBSD defines them) and reads fields of `znode_t` and `zfsvfs_t`. The layer exports the
-   former with C's calling convention. The structures are declared in our headers, and the Rust
-   declarations of them are checked against the C compiler's layout in the build. The few vnode
-   operations portable files name themselves (`zfs_replay.c` unlocks the vnode `zfs_create`
-   returns) are functions of ours in Rust behind those names.
+   FreeBSD defines them) and reads fields of `znode_t` and `zfsvfs_t`. Those structures come from
+   FreeBSD's platform headers, `include/os/freebsd/zfs`, imported unchanged as Z0 used them,
+   except `zfs_context_os.h` and `freebsd_crypto.h`, which we replace. So the layer exports the
+   symbols those headers declare, with C's calling convention, and its Rust declarations of the
+   structures are checked against the C compiler's layout in the build. The few vnode operations
+   portable files name themselves (`zfs_replay.c` unlocks the vnode `zfs_create` returns) are
+   functions of ours in Rust behind those names.
 
-   **Licence.** These files are written with FreeBSD's open beside them and follow them closely,
-   down to the order of on-disk attributes, so the crates that hold them are under the Common
-   Development and Distribution License, not BSD-2-Clause. They are crates of their own, apart
-   from the porting layer.
+   **Provenance** is the project's usual rule ([ADR-0007](0007-license-and-clean-implementation.md)):
+   FreeBSD's layer is the behavior reference, not source to translate. On-disk formats, attribute
+   order and structure layouts are interfaces and are reproduced exactly.
 
 6. **The kernel keeps one view of a file.** ZFS caches in its own cache as well as in the vnode's
    pages. The virtual file system gains what FreeBSD's `mappedread` and `update_pages` rest on, so
@@ -156,9 +157,8 @@ interface"; there is no narrow one.
   them all and merge every upstream change into them by hand.
 - **A FreeBSD-shaped vnode interface for the adapted C**: vnode lock and reference calls, the
   name-lookup structure and some vnode fields, over our vnodes. It would have kept the files
-  close to upstream. The owner chose the Rust layer instead: a few thousand lines of Rust is a
-  small addition to a kernel of this size, and it keeps the file system under this kernel's own
-  rules for types, locking and `unsafe`.
+  close to upstream. The owner chose the Rust layer instead: its size is small beside the
+  500,000 lines the project already carries.
 - **A FreeBSD kernel interface for C**, to compile `module/os/freebsd` unchanged. About 150 of
   the 474 imports are the virtual file system, virtual memory and GEOM, with their structures. It
   would be a second compatibility layer of the kind
@@ -186,8 +186,9 @@ Each ends on both architectures.
   panics do not reach. It parses on-disk data in the kernel, including disks someone else wrote.
   That is FreeBSD's exposure too.
 - The operating-system layer is ours to write and keep: FreeBSD's is 45 files and about 33,000
-  lines, some of them porting code the kernel's crates already cover. How much Rust it comes to
-  is not known. A change upstream to `module/os/freebsd` is read and ported, not merged.
+  lines, some of them porting code the kernel's crates already cover. The six files of the file
+  system itself are about 16,700 lines, and the 20 files the portable code calls into about
+  25,000. How much Rust that comes to is not known. A change upstream to `module/os/freebsd` is read and ported, not merged.
 - The porting layer and the file system layer are each an `unsafe` boundary with C, under the
   usual `// SAFETY:` review.
 - Behavior that lives in FreeBSD's layer (what `zfs(8)` properties do to a mounted file system,
