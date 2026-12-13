@@ -422,8 +422,16 @@ impl Amd {
         let Ok(gpu) = self.gpu() else {
             return;
         };
-        // The security processor's ring is given back, for the next attach to make its own.
+        // The security processor's ring is given back, for the next attach to make its own,
+        // and with it the memory the engines' firmware is in: they are stopped first.
         if detaching {
+            use amdgpu::regs::Window;
+            if Bar5(&gpu).read32(crate::amd::rdna2::gcload::BOOTLOAD_STATUS) >> 31 != 0 {
+                amdgpu::rdna2::halt::engines(&Bar5(&gpu), &|us| {
+                    bus::manager().delay_us(u64::from(us));
+                });
+                self.log(format_args!("GC: engines halted"));
+            }
             let ring = self.psp.lock().take();
             if let Some(ring) = ring {
                 psp::tear_down(&gpu, ring, &|a| self.log(a));
@@ -642,7 +650,11 @@ impl Amd {
         };
         let log = |args: core::fmt::Arguments<'_>| self.log(args);
         use amdgpu::regs::Window;
-        if Bar5(&gpu).read32(crate::amd::rdna2::gcload::BOOTLOAD_STATUS) >> 31 == 0 {
+        // Also when this attach has no security processor memory yet: the
+        // bit stays set from an earlier one, whose firmware went with it.
+        if self.psp.lock().is_none()
+            || Bar5(&gpu).read32(crate::amd::rdna2::gcload::BOOTLOAD_STATUS) >> 31 == 0
+        {
             self.gc_load(s);
         }
         match crate::amd::rdna2::gcring::start(&gpu, &log) {

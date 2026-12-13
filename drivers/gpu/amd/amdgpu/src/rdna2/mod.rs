@@ -27,6 +27,7 @@ pub mod gc;
 mod gc_tables;
 pub mod gcfw;
 pub mod gmc;
+pub mod halt;
 pub mod hdmi;
 pub mod hpd;
 pub mod ih;
