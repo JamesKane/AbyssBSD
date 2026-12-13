@@ -186,6 +186,7 @@ sys/mbuf/src/mbuf.rs	c37313755d46ed9b	26	adb9dc3f+	eighth review agent (Claude S
 sys/mbuf/src/tests.rs	02a6cad75cb421e5	7	adb9dc3f+	eighth review agent (Claude Sonnet 5.5), two rounds; the second's two points by the lead, tested
 sys/mbuf/src/zone.rs	9399d034fba059a6	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/module/src/lib.rs	441759a9c24d04f7	4	49917b56	review agent (Claude Sonnet 5.5), two rounds; its fixes read by the lead
+sys/module/src/pnp.rs	35fa95df5b0d902d	4	0ffa1028	Claude Sonnet 5.5
 sys/net/src/link_tests.rs	cac51bde3707952d	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/rtmsg.rs	6770ab23b0df0d83	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/net/src/rtsock.rs	ce0f9130365f834a	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
