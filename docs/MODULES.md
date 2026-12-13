@@ -294,6 +294,8 @@ pub struct ModuleDecl {
     pub version: i32,                     // MODULE_VERSION
     pub drivers: &'static [DriverDecl],   // offered to the matcher like DRIVERS
     pub depends: &'static [&'static str], // MODULE_DEPEND names; built-in ones are satisfied
+    pub load: Option<Handler>,            // §5.4; an error unloads the module again
+    pub unload: Option<Handler>,          // before anything is taken away; an error refuses
 }                                         // S6 adds the PNP records of linker.hints (§8.2)
 ```
 

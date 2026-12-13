@@ -5,7 +5,9 @@
 
 #![no_std]
 
+use abi::errno::Errno;
 use bus::DriverDecl;
+use sched::Sleepable;
 
 pub mod pnp;
 
@@ -58,7 +60,17 @@ pub struct ModuleDecl {
     pub drivers: &'static [DriverDecl],
     /// `MODULE_DEPEND` names.
     pub depends: &'static [&'static str],
+    /// What a module that is more than its drivers does when it is loaded (docs/MODULES.md
+    /// §5.4). An error unloads it again, after `unload`.
+    pub load: Option<Handler>,
+    /// What it does before anything of it is taken away: an error refuses the unload, and after
+    /// success its state is gone and it is not asked again. It must cope with a `load` that
+    /// failed part way. A module with drivers has none.
+    pub unload: Option<Handler>,
 }
+
+/// A module's load or unload handler.
+pub type Handler = fn(&Sleepable) -> Result<(), Errno>;
 
 /// The body of a module's shim crate: its declaration, its entry point (`abyss_module_entry`), and
 /// a global allocator that forwards to the kernel's (`abyss_module_alloc`, which the kernel
@@ -68,21 +80,26 @@ macro_rules! module {
     (
         name: $name:literal,
         version: $version:literal,
-        drivers: [$($driver:expr),+ $(,)?]
+        drivers: [$($driver:expr),* $(,)?]
         $(, depends: [$($depends:literal),+ $(,)?])?
+        $(, load: $load:path)?
+        $(, unload: $unload:path)?
         $(,)?
     ) => {
         #[cfg(target_os = "none")]
         const _: () = {
-            $crate::pnp_records!($name, $version, [$($driver),+]);
+            $crate::pnp_records!($name, $version, [$($driver),*]);
 
-            static DRIVERS: [::bus::DriverDecl; [$(stringify!($driver)),+].len()] = [$($driver),+];
+            static DRIVERS: [::bus::DriverDecl; <[&str]>::len(&[$(stringify!($driver)),*])] =
+                [$($driver),*];
             static DECL: $crate::ModuleDecl = $crate::ModuleDecl {
                 build: $crate::BuildId::THIS,
                 name: $name,
                 version: $version,
                 drivers: &DRIVERS,
                 depends: &[$($($depends),+)?],
+                load: $crate::handler!($($load)?),
+                unload: $crate::handler!($($unload)?),
             };
 
             #[unsafe(no_mangle)]
@@ -119,6 +136,18 @@ macro_rules! module {
             #[global_allocator]
             static FORWARD: Forward = Forward;
         };
+    };
+}
+
+/// An optional handler of [`module!`].
+#[macro_export]
+#[doc(hidden)]
+macro_rules! handler {
+    () => {
+        None
+    };
+    ($path:path) => {
+        Some($path)
     };
 }
 

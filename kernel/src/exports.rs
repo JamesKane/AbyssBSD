@@ -146,6 +146,7 @@ pub(crate) fn keep() {
         pci::bus::PciChild::read16,
         pci::bus::PciChild::restore_state,
         pci::bus::PciChild::save_state,
+        sched::online_cpus,
         sched::Thread::is_interrupted,
         vm::dma::DmaCoherent::<u8>::copy_from_slice,
         arc_blob,

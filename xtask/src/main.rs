@@ -9,6 +9,7 @@ mod audiocheck;
 mod base;
 mod build;
 mod cli;
+mod cmod;
 mod codegen;
 mod crash;
 mod deploy;

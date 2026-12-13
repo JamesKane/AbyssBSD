@@ -14,6 +14,7 @@ use std::process::Command;
 use elf::{Elf, FileType, SegmentKind};
 
 use crate::arch::Arch;
+use crate::cmod::{self, CSources};
 use crate::util::{self, Result};
 
 /// A loadable module.
@@ -29,6 +30,8 @@ pub(crate) struct Module {
     /// A module only the tests load (docs/MODULES.md §9): on the boot tests' memory disk, and
     /// on no installed system.
     pub(crate) test: bool,
+    /// Its C, if it has any (docs/ZFS.md §6).
+    c: Option<&'static CSources>,
 }
 
 /// Every module, with the architectures whose kernels it is built for.
@@ -39,6 +42,7 @@ pub(crate) const MODULES: &[Module] = &[
         own: &["module_amdgpu", "drmn_amd", "amdgpu", "amd_kms"],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: false,
+        c: None,
     },
     Module {
         name: "nvgpu",
@@ -46,6 +50,7 @@ pub(crate) const MODULES: &[Module] = &[
         own: &["module_nvgpu", "drmn_nvidia", "nvgpu"],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: false,
+        c: None,
     },
     Module {
         name: "linlondp",
@@ -59,6 +64,7 @@ pub(crate) const MODULES: &[Module] = &[
         ],
         arches: &[Arch::Aarch64],
         test: false,
+        c: None,
     },
     Module {
         name: "panthor",
@@ -66,6 +72,16 @@ pub(crate) const MODULES: &[Module] = &[
         own: &["module_panthor", "panthor_driver", "panthor"],
         arches: &[Arch::Aarch64],
         test: false,
+        c: None,
+    },
+    // Not on installed systems until it works (docs/ZFS.md §8).
+    Module {
+        name: "zfs",
+        package: "module-zfs",
+        own: &["module_zfs", "zfs_spl"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: true,
+        c: Some(&cmod::ZFS),
     },
     Module {
         name: TEST_MODULE,
@@ -73,6 +89,7 @@ pub(crate) const MODULES: &[Module] = &[
         own: &["module_ktest_edu", "edu"],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: true,
+        c: None,
     },
     Module {
         name: "ktest_nodep",
@@ -80,6 +97,7 @@ pub(crate) const MODULES: &[Module] = &[
         own: &["module_ktest_nodep", "edu"],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: true,
+        c: None,
     },
 ];
 
@@ -234,6 +252,7 @@ pub(crate) fn build_id(target: &str, profile: &str, ktest: bool) -> Result<Strin
         hash.update(bytes);
     };
     add(util::output(Command::new("rustc").arg("-vV").current_dir(util::root()))?.as_bytes());
+    add(cmod::compiler_identity()?.as_bytes());
     add(target.as_bytes());
     add(profile.as_bytes());
     add(&[u8::from(ktest)]);
@@ -248,9 +267,9 @@ pub(crate) fn build_id(target: &str, profile: &str, ktest: bool) -> Result<Strin
     let root = util::root();
     let mut files = Vec::new();
     for top in [
-        "arch", "boot", "drivers", "kernel", "lib", "modules", "platform", "sys",
+        "arch", "boot", "contrib", "drivers", "kernel", "lib", "modules", "platform", "sys",
     ] {
-        walk(&root.join(top), &mut files)?;
+        util::walk(&root.join(top), &mut files)?;
     }
     for top in [
         "Cargo.toml",
@@ -267,18 +286,6 @@ pub(crate) fn build_id(target: &str, profile: &str, ktest: bool) -> Result<Strin
         add(&fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?);
     }
     Ok(hash.finish().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            walk(&entry.path(), files)?;
-        } else {
-            files.push(entry.path());
-        }
-    }
-    Ok(())
 }
 
 /// Links `arch`'s modules into `out`, and writes the kernel image `out/kernel`: `linked`, the
@@ -324,16 +331,35 @@ fn link_and_export(
     let bytes = fs::read(linked).map_err(|e| format!("{}: {e}", linked.display()))?;
     let kernel = Image::parse(&bytes).map_err(|e| format!("{}: {e}", linked.display()))?;
     let resolver = Resolver::new(&kernel)?;
+    // Beside the output directory: the objects outlive a link that fails.
+    let release = out.parent().is_some_and(|p| p.ends_with("release"));
     let mut exports: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
     for module in for_arch(arch) {
-        let path = link(module, target, libs, out)?;
+        let objects = match module.c {
+            Some(c) => cmod::compile(
+                arch,
+                release,
+                c,
+                &out.with_file_name("cmod").join(module.name),
+            )
+            .map_err(|e| format!("{}.ko: {e}", module.name))?,
+            None => Vec::new(),
+        };
+        let path = link(module, target, libs, &objects, out)?;
         let bytes = fs::read(&path)?;
         let image = Image::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         image
-            .check(module)
+            .check(module, |name| resolver.defines(name))
             .map_err(|e| format!("{}.ko: {e}", module.name))?;
         let mut missing = Vec::new();
         for name in image.imports()? {
+            // A module reaches the kernel by Rust's names and by the few the kernel exports on
+            // purpose. Any other is C's, undefined: it would bind to whatever the kernel has of
+            // that name, whatever its calling convention (docs/ZFS.md §3).
+            if !name.starts_with(b"_R") && !name.starts_with(b"abyss_") {
+                missing.push(format!("{} (not defined in the module)", demangled(name)));
+                continue;
+            }
             match resolver.resolve(name) {
                 Ok(Some(addr)) => {
                     exports.insert(name.to_vec(), addr);
@@ -424,7 +450,13 @@ fn tool(name: &str) -> Result<PathBuf> {
 
 /// Links `<name>.ko`. rustc's allocator-shim marker is defined only by rustc's own final links,
 /// and its name carries a hash, so a first link finds it and a second points it at the shim.
-fn link(module: &Module, target: &str, libs: &Libraries, out: &Path) -> Result<PathBuf> {
+fn link(
+    module: &Module,
+    target: &str,
+    libs: &Libraries,
+    objects: &[PathBuf],
+    out: &Path,
+) -> Result<PathBuf> {
     let script = out.join("module.ver");
     fs::write(&script, format!("{{ global: {ENTRY}; local: *; }};\n"))?;
     let mut inputs = Vec::new();
@@ -474,7 +506,10 @@ fn link(module: &Module, target: &str, libs: &Libraries, out: &Path) -> Result<P
         if let Some(marker) = marker {
             c.arg(format!("--defsym={marker}={MARKER_STAND_IN}"));
         }
-        c.args(&inputs).arg("-o").arg(&path);
+        for name in module.c.map_or(&[][..], |c| c.keep) {
+            c.args(["-u", name]);
+        }
+        c.args(objects).args(&inputs).arg("-o").arg(&path);
         util::run(&mut c)
     };
     lld(None)?;
@@ -615,7 +650,7 @@ impl<'a> Image<'a> {
     }
 
     /// The checks of docs/MODULES.md §6.1 and §5.2 on a linked module.
-    fn check(&self, module: &Module) -> Result<()> {
+    fn check(&self, module: &Module, kernel: impl Fn(&[u8]) -> bool) -> Result<()> {
         if self.elf.file_type != FileType::Shared {
             return Err("not a shared object".into());
         }
@@ -655,12 +690,13 @@ impl<'a> Image<'a> {
                 }
             }
         }
-        self.check_state(module)
+        self.check_state(module, kernel)
     }
 
     /// A module holds no second copy of kernel state: every writable variable it defines is of
-    /// its own crates or of the toolchain's.
-    fn check_state(&self, module: &Module) -> Result<()> {
+    /// its own crates or of the toolchain's. Its C's variables have no crate in their names, and
+    /// are its own where the kernel has none of that name.
+    fn check_state(&self, module: &Module, kernel: impl Fn(&[u8]) -> bool) -> Result<()> {
         let mut writable = BTreeSet::new();
         for (i, s) in self.elf.sections().enumerate() {
             let name = self.elf.section_name(&s?)?;
@@ -676,6 +712,9 @@ impl<'a> Image<'a> {
                 return Err(format!("thread-local {}", demangled(s.name)).into());
             }
             if s.kind != STT_OBJECT || s.size == 0 || !writable.contains(&s.section) {
+                continue;
+            }
+            if module.c.is_some() && !s.name.starts_with(b"_R") && !kernel(s.name) {
                 continue;
             }
             let name = demangled(s.name);
@@ -737,6 +776,10 @@ fn relocation_kinds(machine: elf::Machine) -> (&'static [u32], &'static [u32], i
 }
 
 impl<'a> Resolver<'a> {
+    fn defines(&self, name: &[u8]) -> bool {
+        self.by_name.contains_key(name)
+    }
+
     fn new(kernel: &Image<'a>) -> Result<Self> {
         let symbols = kernel.symbols(".symtab")?;
         let mut by_name: BTreeMap<&[u8], Option<Target>> = BTreeMap::new();

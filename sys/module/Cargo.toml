@@ -7,7 +7,9 @@ publish.workspace = true
 
 # What a loadable module and the kernel share (docs/MODULES.md §5.3).
 [dependencies]
+abi = { path = "../../lib/base/abi" }
 bus = { path = "../bus" }
+sched = { path = "../sched" }
 
 [lints]
 workspace = true

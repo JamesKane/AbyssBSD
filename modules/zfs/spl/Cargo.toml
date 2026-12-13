@@ -1,0 +1,17 @@
+[package]
+name = "zfs-spl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# zfs.ko's porting layer (docs/ZFS.md §5): the C symbols FreeBSD's `spl` provides.
+[lib]
+name = "zfs_spl"
+test = false
+bench = false
+
+[dependencies]
+
+[lints]
+workspace = true

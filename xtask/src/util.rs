@@ -61,6 +61,19 @@ pub(crate) fn root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Every file under `dir`, added to `files`.
+pub(crate) fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            walk(&entry.path(), files)?;
+        } else {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
 /// Runs a command to completion, failing on a non-zero exit.
 pub(crate) fn run(cmd: &mut Command) -> Result<()> {
     let status = cmd

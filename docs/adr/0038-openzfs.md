@@ -1,7 +1,7 @@
 # ADR-0038: OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust
 
-- Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0; decisions 6
-  and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md))
+- Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0; decisions 6,
+  7 and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md))
 - Date: 2026-12-13
 - Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),
@@ -121,15 +121,20 @@ interface"; there is no narrow one.
    memory back under pressure, its default ceiling is half of memory, not FreeBSD's memory less
    1 GiB; FreeBSD's returns by Z5.
 
-7. **What `zfs.ko` takes from outside OpenZFS.** FreeBSD's module imports these from its kernel,
-   and none of them is compiled from C here:
+7. **What `zfs.ko` takes from outside OpenZFS.** FreeBSD's module imports these from its kernel.
+   What stands alone is FreeBSD's C, **imported unchanged** (`contrib/freebsd`, by
+   `tools/freebsd/import.sh`, each file under a BSD, ISC or public domain grant) and compiled
+   into the module; what touches this kernel is ours, in Rust. (Amended 2026-12-13: the first
+   form of this decision wrote all of it in Rust.)
 
    | Need | From |
    |---|---|
+   | String functions, number parsing, `scanf`, `qsort` | FreeBSD's `libkern` and `subr_scanf.c`, with `strpbrk` from its C library |
+   | XDR, which pool labels are encoded with | FreeBSD's C library (`lib/libc/xdr`), which Oracle relicensed; the kernel's copies in `sys/xdr` keep Sun's licence, which limits redistribution. The memory stream is derived from the library's (`modules/zfs/c/xdr_mem.c`), for the kernel header's table of operations and the question `nvpair` asks of it |
+   | Skein checksums | FreeBSD's `sys/crypto/skein` |
+   | Deflate and inflate, for `gzip` compression | FreeBSD's zlib (`sys/contrib/zlib`), from stage Z2 |
+   | `printf` and its kind | Rust, in the porting layer: FreeBSD's formatter is part of its console |
    | Ciphers (`crypto_os.c` uses `crypto(9)`; OpenZFS's build for FreeBSD compiles none) | `sys/crypto` and `lib/data/crypto`, with CCM added |
-   | Skein checksums | Added to `lib/data/crypto` |
-   | XDR, which pool labels are encoded with | Rust, in `lib/data`; needed from Z1 |
-   | Deflate and inflate, for `gzip` compression | Rust, in `lib/data` |
    | NFSv4 access control list helpers | The virtual file system, as decision 6 |
    | `setjmp` and `longjmp`, which the channel programs' Lua needs (destroying snapshots runs one) | Assembly of ours in `arch/` |
    | Module parameters, some 350 `ZFS_MODULE_PARAM` uses | The porting layer makes them `vfs.zfs.*` sysctls and loader tunables; their sections must survive the module's link |

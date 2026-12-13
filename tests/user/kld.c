@@ -379,6 +379,30 @@ graphics(void)
 	}
 }
 
+/*
+ * zfs.ko, which has no driver (docs/MODULES.md §5.4): its load handler, which checks what C
+ * passes to Rust through a va_list, and that nothing of it stays.
+ */
+static void
+zfs(void)
+{
+	int i, id;
+
+	if (access(DIR "zfs.ko", F_OK) != 0)
+		return;
+	for (i = 0; i < 3; i++) {
+		id = kldload(DIR "zfs.ko");
+		CHECK(id > 0, "%s", strerror(errno));
+		if (id <= 0)
+			return;
+		CHECK(modfind("zfs") > 0, "%s", strerror(errno));
+		FAILS(kldload(DIR "zfs.ko"), EEXIST);
+		CHECK(kldunload(id) == 0, "%s", strerror(errno));
+		FAILS(modfind("zfs"), ENOENT);
+	}
+	printf("kld: zfs loads and unloads\n");
+}
+
 static void
 securelevel(void)
 {
@@ -449,6 +473,7 @@ main(void)
 	if (fd >= 0)
 		stress();
 	graphics();
+	zfs();
 
 	securelevel();
 	if (!failed)

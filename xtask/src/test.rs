@@ -490,6 +490,7 @@ const BOOT_CASES: &[BootCase] = &[
         pass_status: 33,
         expect: &[
             "kld: graphics held",
+            "kld: zfs loads and unloads",
             "kld: securelevel refused",
             "kld: passed",
         ],
@@ -515,6 +516,7 @@ const BOOT_CASES: &[BootCase] = &[
         pass_status: 0,
         expect: &[
             "kld: graphics held",
+            "kld: zfs loads and unloads",
             "kld: securelevel refused",
             "kld: passed",
         ],

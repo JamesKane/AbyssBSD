@@ -52,7 +52,8 @@ too loose. The owner accepted all five.
 | `modules/zfs/` | `zfs.ko`'s entry and module context |
 | `modules/zfs/spl/` | The porting layer: the C symbols FreeBSD's `spl` provides |
 | `modules/zfs/os/` | What FreeBSD's `module/os/freebsd` provides |
-| `modules/zfs/xdr/`, `modules/zfs/skein/` | The module's own crates, so that a kernel without `zfs.ko` carries none of it; host-tested |
+| `contrib/freebsd/` | The self-contained C of FreeBSD's that ADR-0038 decision 7 imports, unchanged |
+| `modules/zfs/c/` | Our own C: a memory stream for XDR, and the load-time `va_list` check |
 
 General facilities the porting layer needs are **kernel API**, in the `sys/` crate they belong to,
 not private to ZFS (§4).
@@ -95,10 +96,12 @@ function exports. These are missing today (§10):
 
 ### 5.1 C's names
 
-Rust 1.99 defines C variadic functions on both targets, so `cmn_err`, `panic`, `snprintf`,
-`sscanf`, `kmem_asprintf`, `sbuf_printf`, `seq_printf` and `__dprintf` are Rust, with one
-formatter that host tests compare with C's on the formats OpenZFS uses. The string functions are
-Rust; the memory functions come from `compiler_builtins`.
+The string functions, number parsing, `sscanf`, `qsort`, XDR and Skein are FreeBSD's C (ADR-0038
+decision 7). `printf`'s kind (`cmn_err`, `panic`, `snprintf`, `kmem_asprintf`, `sbuf_printf`,
+`seq_printf`, `__dprintf`) is Rust, which defines C variadic functions on both targets (1.99),
+with one formatter that host tests compare with C's on the formats OpenZFS uses. The memory
+functions and `strlen` come from `compiler_builtins`. What is not written yet is a stub in
+`modules/zfs/spl/src/stubs.rs` that panics with its name, grouped by what each is to become.
 
 ### 5.2 Locks, threads and tasks
 
@@ -182,9 +185,8 @@ With nothing mounted: finding a mounted file system answers `ESRCH` (`EINVAL` fo
 is not one), no file system is held or busy, and temporary mount properties answer `ESRCH`.
 
 **Compression and checksums.** A compressor that fails is safe (the block is stored as it is), and
-a decompressor that fails is an I/O error: so `gzip` can wait. A checksum cannot fail, so Skein,
-which `zfs set checksum=skein` selects, is written in Z1. XDR, which every
-label uses, is Rust, host-tested against labels from FreeBSD.
+a decompressor that fails is an I/O error: so `gzip`, and zlib with it, can wait. A checksum cannot
+fail, so Skein, which `zfs set checksum=skein` selects, is in from the start.
 
 ### 5.8 Unload
 

@@ -1047,8 +1047,10 @@ dependencies = [
 name = "module"
 version = "0.0.0"
 dependencies = [
+ "abi",
  "bus",
  "devtree",
+ "sched",
 ]
 
 [[package]]
@@ -1105,6 +1107,17 @@ dependencies = [
  "bus",
  "module",
  "panthor-driver",
+]
+
+[[package]]
+name = "module-zfs"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "module",
+ "sched",
+ "zfs-spl",
 ]
 
 [[package]]
@@ -1844,3 +1857,7 @@ dependencies = [
  "ufs",
  "ustar",
 ]
+
+[[package]]
+name = "zfs-spl"
+version = "0.0.0"

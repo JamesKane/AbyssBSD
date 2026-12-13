@@ -3833,3 +3833,34 @@ module after it is unmapped.
   - UNSOUND, in `bus::gate`: a refused entry's add and subtract could fall in two CPUs' slots and cancel a call inside. Resolution: fixed; subtracted from the slot added to.
   - UNSOUND: revocation precedes `stop`, so a call that only `stop` would end stalls detach. Resolution: documented at `publish_dev`; the test driver's wait has a limit.
   - Open, for S5: a module's bus driver deletes its children through the framework's sequence, which passes over one that is attaching.
+
+## OpenZFS (docs/ZFS.md), stage Z1 step 2
+
+Read on 2026-12-13, when `zfs.ko` first linked and loaded, by a review agent (Claude Sonnet 5.5).
+Nothing of OpenZFS runs yet beyond the load-time check.
+
+### modules/zfs/src/context.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `modules/zfs/c/va_check.c` defines `zfs_abyss_va_check` as `int (void)`, touching only its locals.
+  - Rust and C agree on how a `va_list` is laid out and passed; the call is the check of it.
+- Findings:
+  - COMMENT: the comment did not argue `safe fn`. Resolution: comment corrected.
+
+### modules/zfs/spl/src/va.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Callers pass exactly `pairs` pairs of an `int` and a `long`; both are in `va_check.c`.
+  - A `VaList` passed in is valid for the call.
+- Findings: none.
+
+### modules/zfs/spl/src/stubs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A stub is only called or has its address taken, and never returns.
+  - Each variable is at least as large and as aligned as the C's type of that name.
+  - Nothing else in the module defines these names, and Rust reads none of the variables.
+  - `set_cpus` runs at load, before any C that reads the count (added after the review; read by the lead alone).
+- Findings:
+  - UNSOUND: the C's `hz` and processor count were zero, which OpenZFS divides by. Resolution: fixed; `hz` starts at 1000 and the count is set at load.
+  - COMMENT: `vdev_disk_ops` is `const` in C, and zeroed, an empty vdev type would match it. Resolution: documented at the site; it is defined with the disk vdev.

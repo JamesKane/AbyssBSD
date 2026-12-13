@@ -268,13 +268,14 @@ pub const fn kept<const N: usize, const M: usize>(
 #[macro_export]
 #[doc(hidden)]
 macro_rules! pnp_records {
-    ($name:literal, $version:literal, [$($driver:expr),+]) => {
+    ($name:literal, $version:literal, [$($driver:expr),*]) => {
         const _: () = {
             use ::core::ffi::c_void;
             use ::core::ptr;
             use $crate::pnp::{self, Metadata, PciEntry, PnpInfo, Pointers};
 
-            const IDS: [::bus::Ids; [$(stringify!($driver)),+].len()] = [$($driver.ids),+];
+            const IDS: [::bus::Ids; <[&str]>::len(&[$(stringify!($driver)),*])] =
+                [$($driver.ids),*];
             const NONE: PciEntry = PciEntry { vendor: 0, device: 0 };
             const PCI: usize = pnp::pci::<0>(&IDS).0;
             const VGA: usize = pnp::vga::<0>(&IDS).0;

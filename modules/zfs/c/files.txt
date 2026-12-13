@@ -1,0 +1,3 @@
+# Our own C in zfs.ko.
+va_check.c
+xdr_mem.c

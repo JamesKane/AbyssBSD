@@ -28,8 +28,11 @@ pub(crate) struct Loaded {
     drivers: Option<bus::ModuleDrivers>,
     /// What its modules depend on: a file holding one of them is not unloaded before this one.
     depends: Vec<&'static str>,
-    /// A detach left a grant of one of its drivers outstanding: it stays mapped for good.
+    /// A detach left a grant of one of its drivers outstanding, or a failed load left something
+    /// that may still reach it: it stays mapped for good.
     pinned: bool,
+    /// Its unload handler, until it has run.
+    unload: Option<module::Handler>,
 }
 
 /// The module that graphics drivers depend on, FreeBSD's name for the graphics core
@@ -155,6 +158,13 @@ pub(crate) fn load(
     }
     let shown = core::str::from_utf8(name).unwrap_or("module");
     let (mut mapping, decl) = map(shown, file)?;
+    // An unload handler tears the module's own state down before anything else is taken away,
+    // and is not run again if the rest then fails: drivers, which stay attached then, could not
+    // rely on that state.
+    if decl.unload.is_some() && !decl.drivers.is_empty() {
+        kprintln!("linker_load_file: {shown}: has both drivers and an unload handler");
+        return Err(Errno::ENOEXEC);
+    }
     for dep in decl.depends {
         if !present(dep.as_bytes()) && table.module_by_name(dep.as_bytes()).is_none() {
             kprintln!("linker_load_file: {shown}: depends on {dep}, which is not there");
@@ -171,6 +181,7 @@ pub(crate) fn load(
         drivers: None,
         depends: decl.depends.iter().map(|d| bus::intern(d)).collect(),
         pinned: false,
+        unload: decl.unload,
     };
     // In the table before anything refers to the module: once its drivers are added it cannot
     // simply be unmapped. The name outlives it in what `kldstat` answered.
@@ -178,6 +189,25 @@ pub(crate) fn load(
         .add(name, path, bus::intern(decl.name), decl.version, data)
         .ok_or(Errno::ENOMEM)?;
     mapping.keep = true;
+    if let Some(load) = decl.load
+        && let Err(e) = load(s)
+    {
+        // As FreeBSD sends `MOD_UNLOAD` after a `MOD_LOAD` that failed, so that what the
+        // handler had registered by then goes.
+        if let Some(unload) = decl.unload {
+            let _ = unload(s);
+        }
+        let mut file = table.remove(id).expect("added above");
+        match drain(s, &file) {
+            Ok(()) => unmap(&file),
+            Err(what) => {
+                kprintln!("linker_load_file: {shown}: {what}, so the file stays mapped");
+                file.data.pinned = true;
+                table.restore(file);
+            }
+        }
+        return Err(e);
+    }
     let drivers = bus::manager().add_drivers(s, decl.drivers);
     table.file_mut(id).expect("added above").data.drivers = Some(drivers);
     drop(table);
@@ -224,6 +254,14 @@ pub(crate) fn unload(
     } else {
         None
     };
+    // The module's own refusal comes before anything of it is taken away.
+    if let Some(unload) = file.data.unload {
+        if let Err(e) = unload(s) {
+            table.restore(file);
+            return Err(e);
+        }
+        file.data.unload = None;
+    }
     // `None` once an earlier unload removed them and found something still in the module.
     if let Some(mut drivers) = file.data.drivers.take() {
         match bus::manager().remove_drivers(s, &mut drivers, force) {
