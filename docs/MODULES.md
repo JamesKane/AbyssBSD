@@ -405,7 +405,11 @@ module record:
 | `&'static dyn` objects in user-visible handles | a publication | the gate: after revocation no call reaches the object; the handle may outlive the module but holds no module pointer (§7.4) |
 | `&'static str` and other borrowed module data | registration | must be copied into kernel memory at registration if it can outlive the module (driver names, sysctl descriptions) |
 | Fences and dma-bufs exported to other devices | the binding | §7.5: none is left once no graphics object is |
-| A sysctl handler running outside the tree's lock | a driver's node | the node goes at detach; unload waits for the calls already made |
+| A sysctl handler or write running outside the tree's lock | a driver's node | the node goes at detach; unload waits for the calls already made |
+| The graphics card's interrupt handler, held by `vgapci` | the driver's start | the driver's stop (`clear_sink`, which waits for the calls inside), whether or not its interrupts came up |
+| The Mac's power limit listener, held by `asmc` | the driver's watching thread | that thread, before it ends; unload waits for the thread |
+| The text of a failed attach, kept in the node's state | attach | copied on the way in |
+| Lock classes counted for contention | a contended lock | forgotten before the file is unmapped |
 
 Rules:
 
@@ -639,9 +643,11 @@ S1 (per-architecture tables, §3) was done on 2026-11-10. The rest is Release 2 
    **Decided** 2026-12-12 by [ADR-0037](adr/0037-symbol-linked-modules.md): symbol linking, with
    `#[used]` tables. It needs no driver source change; the other way of keeping the symbols, LTO in
    the linker, fails the performance gate.
-10. **References into a module from kernel registries.** A `static LockClass` in a driver is
-    module memory. If witness or any other registry keeps a reference to it, it must copy instead
-    (§7.2).
+10. **References into a module from kernel registries.** Answered 2026-12-13 by an audit of
+    what the built modules import and what the kernel keeps of it (§7.2): none dangles. The
+    witness holds a lock class only while its lock is held. The imports show every kernel static
+    a module reaches, but not what code compiled into a module stores through a reference the
+    kernel hands it, so a new such reference is reviewed where it is added.
 11. **Generic instantiations the compiler folds away.** Answered 2026-12-12 by witnesses (§5.3).
     Open within it: xtask must find the witnesses it needs from a module's unresolved imports, and
     a generic type a module can name may still have no witness until one is written.
