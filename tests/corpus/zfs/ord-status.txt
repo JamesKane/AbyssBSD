@@ -1,0 +1,10 @@
+  pool: abz1ord
+ state: ONLINE
+  scan: scrub repaired 0B in 00:00:01 with 0 errors on Sun Dec 13 15:58:25 2026
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	abz1ord     ONLINE       0     0     0
+	  md2       ONLINE       0     0     0
+
+errors: No known data errors
