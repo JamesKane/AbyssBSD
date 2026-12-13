@@ -24,6 +24,7 @@ mod image;
 mod install;
 mod isotest;
 mod kyua;
+mod loc;
 mod module;
 mod multiuser;
 mod net;
@@ -107,6 +108,7 @@ commands:
   syscallgen  [--check] [--src DIR]                      regenerate lib/base/abi syscall tables (target release)
   rgegen      [--src DIR] [--check]                      regenerate drivers/net/rge register programs
   abi-check   [--arch <a|all>]                           verify ABI layouts on the build server
+  loc [--rev R] [--files|--json|--html]                  lines of code by component and origin
   unsafe-report                                          count unsafe per crate
   unsafe-review [--record PATH,..|all --commit C --by WHO]  unsafe code changed since its review
 
@@ -172,6 +174,7 @@ fn run() -> Result<()> {
         "syscallgen" => syscalls::cmd(args),
         "rgegen" => rgegen::cmd(args),
         "abi-check" => abicheck::cmd(args),
+        "loc" => loc::cmd(args),
         "unsafe-report" => policy::cmd_unsafe_report(args),
         "unsafe-review" => unsafereview::cmd(args),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}").into()),
