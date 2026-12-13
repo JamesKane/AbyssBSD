@@ -1,6 +1,7 @@
 # OpenZFS: stage Z1
 
-Status: **proposed design** (2026-12-13), not yet reviewed. Nothing here is built. It works out
+Status: **proposed design** (2026-12-13), revised after review (Fable: build with changes). Nothing here
+is built. It works out
 stage Z1 of [ADR-0038](adr/0038-openzfs.md); §2 lists where it asks that record to change.
 FreeBSD paths are release/15.1.0's, under `sys/contrib/openzfs`.
 
@@ -11,15 +12,17 @@ FreeBSD paths are release/15.1.0's, under `sys/contrib/openzfs`.
 - create a pool with no mount point (`zpool create -m none`), on a file and on a disk;
 - `list`, `status`, `scrub`, `export`, `import` and `destroy` it;
 - `zfs list`, `create`, `get` and `set`, with nothing mounted;
-- import a pool that FreeBSD 15.1 made, and have FreeBSD import ours;
+- import a pool that FreeBSD 15.1 made (an ordinary one, with `zpool import -N`);
+- have FreeBSD import ours, give its root and a child dataset mount points, mount them, list them,
+  read their access control lists, create a file, and scrub the pool;
 - and `kldunload zfs`, leaving no memory, thread, device, sysctl or disk claim behind.
 
 Not in Z1: mounting, volumes, snapshots (Z2, Z3), a ZFS root or preload (Z4), speed (Z5).
 
 ## 2. Changes asked of ADR-0038
 
-The survey behind this design (§10) found four places where the record is wrong or too loose. The
-owner rules on them.
+The survey behind this design (§10) and its review found these places where the record is wrong or
+too loose. The owner rules on them.
 
 1. **Z1 writes some of the file system.** `zpool create` and `zfs create` call `zfs_create_fs`
    (`module/zfs/dsl_pool.c`), which lives in FreeBSD's layer: it builds the root directory, its
@@ -28,13 +31,18 @@ owner rules on them.
    list functions under `zfs_acl_ids_create` (about 600). A pool exchanged with FreeBSD depends
    on every attribute of it, so this is Z2's care needed in Z1.
 2. **Decision 10's unload rule.** FreeBSD's `zvol_busy` is true while any volume has a device
-   node, open or not. The record, and [MODULES.md](MODULES.md) §5.4, say "a volume is open".
-   Proposed: FreeBSD's rule. (It first matters in Z3.)
-3. **Z1's exit, exactly.** The FreeBSD pool is made with `-O mountpoint=none` and exported before
-   the image is taken; ours is exported before FreeBSD imports it. No mount and no `-f` is then
-   involved. `zfs list`, `create`, `get` and `set` join the exit.
+   node, open or not. The record, and [MODULES.md](MODULES.md) §5.4, say "a volume is open", and
+   that an imported pool does not refuse: it does if it has such a volume. Proposed: FreeBSD's
+   rule. (It first matters in Z3.)
+3. **Z1's exit, exactly** (§1): no mount and no `-f` on our side; ours is exported before FreeBSD
+   imports it; FreeBSD mounts what we created, which is the only test of item 1. `zfs list`,
+   `create`, `get` and `set`, `destroy` and `kldunload` join the exit.
 4. **What Z1 leaves out of pools.** `gzip` and trim are deferred (§5.7). A pool that holds `gzip`
-   blocks reads with errors until Z2, and `zpool trim` reports that the disk cannot.
+   blocks reads with errors until then, so `gzip` joins Z2's exit; `zpool trim` reports that the
+   disk cannot.
+5. **A lower cache ceiling for now.** Decision 6 sizes the cache as FreeBSD's, whose ceiling is
+   memory less 1 GiB. Until the cache is shown to give memory back under pressure (§5.3), Z1's
+   default is half of memory; FreeBSD's returns by Z5.
 
 ## 3. Layout
 
@@ -45,6 +53,7 @@ owner rules on them.
 | `modules/zfs/` | `zfs.ko`'s entry and module context |
 | `modules/zfs/spl/` | The porting layer: the C symbols FreeBSD's `spl` provides |
 | `modules/zfs/os/` | What FreeBSD's `module/os/freebsd` provides |
+| `modules/zfs/xdr/`, `modules/zfs/skein/` | The module's own crates, so that a kernel without `zfs.ko` carries none of it; host-tested |
 
 General facilities the porting layer needs are **kernel API**, in the `sys/` crate they belong to,
 not private to ZFS (§4).
@@ -55,7 +64,7 @@ fails on any other. So a C `panic` or `printf` can never bind to a kernel symbol
 calling convention.
 
 **Layouts are stated once.** Structures both sides see (`znode_t`, `zfsvfs_t`, the lock and task
-types, label and control structures Rust reads) have their sizes and offsets in one table, from
+types, XDR streams, label and control structures Rust reads) have their sizes and offsets in one table, from
 which the build generates a C `_Static_assert` and a Rust `const` assertion. `zfs_cmd_t` and the
 error numbers are also checked against FreeBSD's headers on the build server, as `abi-check` does.
 
@@ -66,13 +75,13 @@ function exports. These are missing today (§10):
 
 | Facility | Needed for | Change |
 |---|---|---|
-| Raw mutex and reader–writer lock: no guards, initialized in C's storage | `mutex_*`, `rw_*`, `rms_*` | Unsafe API in `sys/sched`; downgrade, writer query, owner query; export the slow paths |
+| Raw mutex and sleepable reader–writer lock (`SxLock`; `RwLock` holders may not sleep): no guards, initialized in C's storage | `mutex_*`, `rw_*`, `rms_*` | Unsafe API in `sys/sched`; downgrade, writer query, owner query; export the slow paths |
 | Condition variable; timed and signal-interruptible waits | `cv_*`, 14 functions | New in `sys/sched` |
-| Witness exemption | ZFS holds more locks, in more orders, than the 16 declared levels allow | A class that records holds and checks no order |
+| Witness exemption | ZFS holds more than the 16 locks a thread may (`MAX_HELD`), in orders no levels describe | A class outside the cap and the order checks, still refused where sleeping is |
 | Thread exit; a thread-exit hook | `thread_exit`; thread-specific data destructors, on kernel and user threads | Export `sched::exit`; a hook that counts as a reference to the module's code |
 | Callouts and wall-clock time | delayed tasks, `gethrestime` | Move to `sys/`, or export |
-| Allocation that waits | `KM_SLEEP` | Export the page daemon's wait |
-| Low-memory registration; free and total page counts | the cache's size (`arc_os.c`) | New in `sys/vm`, deregistered at unload |
+| Allocation that waits | `KM_SLEEP` | The heap's wait gives up after three passes of the page daemon; add one that does not, for a caller that may sleep |
+| Low-memory registration; free and total page counts | the cache's size (`arc_os.c`) | New in `sys/vm`: the hook runs on the page daemon and what it frees counts as a pass's progress; deregistered at unload |
 | Disks for modules | the disk vdev | Export `sys/storage`: find, list, `strategy`, flush, size, sector, stripe; more than one removal listener |
 | One rule for exclusive use of a disk | FreeBSD's `r1w1e1`: nothing else writes a pool's disk or its partitions | Move GEOM's open accounting from the kernel crate to `sys/storage`, used by mounts, `/dev` and ZFS |
 | A control device with no driver, with per-open state | `/dev/zfs` | A module-published node whose calls are gated, as `DevNode`'s are; per-open state destroyed at unload |
@@ -101,16 +110,28 @@ Rust; the memory functions come from `compiler_builtins`.
 - Task queues are written in the porting layer: a fixed number of threads each, first in first out
   within priority, `TQ_FRONT`, delayed tasks, `taskq_dispatch_ent` with no allocation,
   `taskq_cancel_id` (0, `EBUSY` or `ENOENT`), the waits, `taskq_member`.
+- The kernel's `SxLock` bars new readers once a writer waits. Step 3 tests that no portable path
+  takes a read hold twice behind a waiting writer (`rrwlock` handles its own re-entry).
 - Thread-specific data lasts across system calls (a command's pool name is consumed by the next
   call's history record) and runs destructors at thread exit and at key destruction.
 
 ### 5.3 Memory
 
-`zfs_kmem_alloc` with `KM_SLEEP` waits and never fails; without it, it may. `kmem_cache` is
-constructors, destructors and counts over the kernel heap, which already caches per processor up
-to 8 KiB; larger requests are mapped pages, so linear buffers need no contiguous memory. ABD
-scatter buffers are arrays of page-sized allocations. The cache's limits are FreeBSD's, fed by
-the page counts and the low-memory call of §4.
+`kmem_cache` is constructors, destructors and counts over the kernel heap, which already caches per
+processor up to 8 KiB; larger requests are mapped pages, so linear buffers need no contiguous
+memory (above 64 KiB each is mapped and unmapped anew, a cost for Z5). ABD scatter buffers are
+arrays of page-sized allocations.
+
+The contract under memory pressure, without which the cache can starve the whole kernel:
+
+- `KM_SLEEP` waits until it succeeds. Without it, an allocation may fail.
+- The low-memory hook runs on the page daemon and blocks only there, as `arc_lowmem` does: other
+  callers may hold the cache's locks.
+- Eviction is followed by a drain of the heap's caches, and the pages it returns count as the
+  daemon's progress. Today only clean file pages count.
+- **The path that frees memory does not allocate**: each disk vdev has its request and copy buffers
+  reserved (a request is a boxed closure today).
+- The cache is sized from the page counts, with the lower ceiling of §2 item 5.
 
 ### 5.4 The disk vdev
 
@@ -123,8 +144,8 @@ and never closes inline.
 do. The callback puts the finished request on a list under a spin lock, and a thread of the pool
 calls `zio_interrupt`.
 
-**Copies.** `IoBuf` owns a `Vec` or lends a page run; an ABD is neither. Z1 copies through a
-buffer, split at the disk's transfer limit. A scatter list in `sys/storage` is Z5's, with the
+**Copies.** `IoBuf` owns a `Vec` or lends a page run; an ABD is neither. Z1 copies through the
+vdev's reserved buffers (§5.3), split at the disk's transfer limit. A scatter list in `sys/storage` is Z5's, with the
 other costs of this path; scrub speed is recorded in Z1, not gated.
 
 ### 5.5 `/dev/zfs`
@@ -140,7 +161,14 @@ The 337 records in the `set_zfs_params` section become `vfs.zfs.*` sysctls, foun
 section's bounds. `loader.conf` is not read today: a boot-time value comes from the kernel command
 line until S8, and `sysctl.conf` sets the rest.
 
-### 5.7 Stubs
+### 5.7 What is written and what refuses
+
+Every one of the 390 names (399 on aarch64) is listed in a table as **implement**, **refuse** or
+**nothing to do**, starting from Z0's lists; the build fails on a name the table does not class.
+The table below is by file, and leaves out what spans them: the `kstat_*` and `procfs_list_*`
+statistics (published as `kstat.zfs.*` sysctls, as FreeBSD does), the policy, zone and `uio`
+functions, `event_os`, `dmu_os` and `zfs_ioctl_compat`, and the C `module_init` records
+(`zcommon`, `zstd`), which run before `zfs_kmod_init`.
 
 | FreeBSD file | Z1 |
 |---|---|
@@ -156,8 +184,22 @@ is not one), no file system is held or busy, and temporary mount properties answ
 
 **Compression and checksums.** A compressor that fails is safe (the block is stored as it is), and
 a decompressor that fails is an I/O error: so `gzip` can wait. A checksum cannot fail, so Skein,
-which `zfs set checksum=skein` selects, is written in Z1 (`lib/data/crypto`). XDR, which every
-label uses, is Rust in `lib/data`, host-tested against labels from FreeBSD.
+which `zfs set checksum=skein` selects, is written in Z1. XDR, which every
+label uses, is Rust, host-tested against labels from FreeBSD.
+
+### 5.8 Unload
+
+A module with no binding has nothing to count calls into it, so the order is written here:
+
+1. The busy check (a mounted dataset, a volume's device node, fault injection): `EBUSY`.
+2. Revoke `/dev/zfs` and wait for the calls inside it.
+3. Deregister the low-memory hook and the disk removal listener, waiting for a call in either.
+4. `zfs_kmod_fini`.
+5. Join every module thread. A thread signals its waiter and then calls `thread_exit` from module
+   code, so each starts in a kernel trampoline that counts it as inside the module until it has
+   left.
+6. The ledger: allocations, threads, callouts, sysctls, thread-specific data destructors, disk
+   claims, completion callbacks. Anything left keeps the module mapped and names its holder.
 
 ## 6. Building
 
@@ -167,42 +209,47 @@ Changes to `xtask/src/module.rs`:
 
 - `link()` takes objects as well as libraries.
 - `check_state` accepts the C objects' variables as the module's own.
+- A debug `zfs.ko` also compiles the C with `ZFS_DEBUG`, its assertions on. Z0 never built that
+  form, so step 2 does.
+- The Rust side references the bounds of `set_zfs_params`, or `--gc-sections` drops the section.
 - `BuildId` covers `contrib/` and the clang version (ADR-0038 decision 4).
 - The undefined-name rule of §3.
-- The export table is 64 KiB for all modules. ZFS's imports are measured against it early.
+- The export table is 64 KiB for all modules, of which today's use 9 to 15 KiB.
 
 A licence notices file joins the distribution.
 
 ## 7. Stack
 
-An ioctl runs on the caller's 16 KiB kernel stack, and Z0 found a direct chain of 7 KiB with
-indirect calls not counted. ZFS's own threads get 32 KiB. A debug build records each stack's high
-water mark through the whole Z1 test, on both architectures. If an ioctl comes within 4 KiB of the
-end, the choice (larger kernel stacks for all user threads, or running those ioctls on a ZFS
-thread) goes to the owner.
+An ioctl runs on the caller's 16 KiB kernel stack, and Z0 found a direct chain of 7 KiB from
+release frames, indirect calls not counted. ZFS's own threads get 32 KiB. From step 5 on, a debug
+kernel with debug C records each stack's high water mark, on both architectures. If an ioctl comes
+within 4 KiB of the end, the owner rules before step 7: larger stacks for user threads' kernel
+side. Running those calls on a ZFS thread instead is not a way out, since a call's thread-specific
+data, copies, credentials and signals are its caller's.
 
 ## 8. Order of work
 
-A thin path first, then breadth. Each step ends with both architectures building and its tests
-passing.
+A thin path first, and the hard things early. Each step ends with both architectures building and
+its tests passing; from step 2, a `kldunload` with the ledger check ends every test.
 
 | Step | Work | Shown by |
 |---|---|---|
-| **1. Ground truth** | On the build server: `ZFS_IOC_TRACE=1` for each command of §1; a 15.1 pool image (exported, `mountpoint=none`); labels and `zfs_cmd_t` offsets | Traces and images in the test corpus |
-| **2. Build** | `contrib/` imported; C compiled and linked into a `zfs.ko` whose every entry is a stub; the module context | `kldload`, `kldunload` |
-| **3. Porting layer** | §5.1 to §5.3 and their kernel changes | Host tests of the semantics in §5.2 and the formatter; a test module in QEMU for locks, waits, task queues, unload |
-| **4. `/dev/zfs`** | §5.5, parameters, version sysctls | `zpool list` answers "no pools available" |
-| **5. A file vdev** | `zfs_file_*`, file system creation, history | `zpool create -m none` on a file, `zfs create`, `get`, `set`, `scrub`, `destroy`; the pool file imports on FreeBSD |
-| **6. Disks** | §5.4, the storage changes, `zpool.cache` | Export and import; the FreeBSD image imports and ours imports there; a disk removed |
-| **7. Unload and pressure** | Leak ledger, the cache under memory pressure, stack marks | Load–create–export–unload in a loop; a run with little memory |
+| **1. Ground truth** | On the build server: `ZFS_IOC_TRACE=1` for each command of §1; 15.1 pool images (ordinary, exported); labels and `zfs_cmd_t` offsets | Traces and images in the test corpus |
+| **2. Build** | `contrib/` imported; C compiled, release and debug, and linked with stubs into `zfs.ko`; the symbol table of §5.7; the module context; a variadic function run on both targets | `kldload`, `kldunload` |
+| **3. Porting layer** | §5.1 to §5.3 and their kernel changes | Host tests of the semantics in §5.2 and the formatter; a test module in QEMU for locks, waits, task queues, thread exit at unload |
+| **4. Start and stop** | `zfs_kmod_init` and `zfs_kmod_fini` for real: cache, ABD, the kmem caches, task queues, kstats; no device yet | Load and unload in a loop with nothing left over |
+| **5. `/dev/zfs`** | §5.5, parameters, version sysctls | `zpool list` answers "no pools available"; first stack marks |
+| **6. A file vdev** | `zfs_file_*`, file system creation, history | `create`, `get`, `set`, `scrub`, `destroy` on a file pool; FreeBSD imports and mounts it; a run with little memory |
+| **7. Disks** | §5.4, the storage changes, `zpool.cache` | Export and import; the FreeBSD images import and ours mount there; a disk removed |
+| **8. The exit** | What the loops find | §1 whole, on both architectures; load–create–export–unload in a loop, also with little memory |
 
-The Z1 exit is step 7 done on both architectures. No hardware is needed.
+The Z1 exit is step 8. No hardware is needed.
 
 ## 9. Risks
 
 - **File system creation** (§2) is behavior reproduced from reading, and a mistake shows only when
-  a pool is mounted, later or elsewhere. Guard: compare a new pool's objects with FreeBSD's for
-  the same command, with `zdb -dddd` on the build server.
+  a pool is mounted. Guard: FreeBSD mounts ours from step 6 on, and a new pool's objects are
+  compared with FreeBSD's for the same command, with `zdb -dddd`.
 - **Semantics the C assumes** (lock and wait return values, task queue ordering) fail as rare
   hangs. Guard: step 3's tests before any ZFS code runs on them.
 - **A module panic is a kernel panic**, and the C has assertions. Release builds compile them out,
