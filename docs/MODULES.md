@@ -466,6 +466,11 @@ stays while any of them exists**:
   card with no open file to let go of it (`DrmDriver::release_display`): the driver puts the console
   back, and the core forgets the committed state. A display that cannot show the console again keeps
   the buffers, and the module stays.
+- Showing the console is only half of it: a detach must not then take the signal away. Where the
+  drivers behind a display leave with it (`linlondp`'s transmitter and PHY), `komeda`'s stop leaves
+  the output lit, as firmware hands one over: the clock enables stay counted for the next attach to
+  take over (`ClockHandle::leave_enabled`), the link and PHY are not shut down, and that attach
+  adopts the running link.
 - The registry owns each card from `register` to `unregister`, and device nodes hold it weakly.
 
 What is left after the drivers are detached is waited for, for up to 10 seconds, after which
@@ -493,15 +498,16 @@ and `linlondp` depend on it. `nvgpu` makes no graphics objects yet, and does not
 
 **Run on the Orange Pi 6 Plus (2026-12-13):** `linlondp` and `panthor` load by `kld_list` and by
 hand, Sway renders on the Mali at 60 Hz, `kldunload` and `kldunload -f` are refused while it runs,
-and after it exits both unload, reload and run Sway again, with no leaked grant and no IOMMU fault
-logged. Card and render node numbers follow the load order, so scripts find a card by `hw.dri`, not
-by number. The first unload found the one defect QEMU could not: `komeda`'s hot-plug callback held
-the card.
+and after it exits both unload, the console stays on the monitor and goes on drawing, and they
+reload and run Sway again, twice over, with no leaked grant and no IOMMU fault logged. Card and
+render node numbers follow the load order, so scripts find a card by `hw.dri`, not by number. The
+board found two defects QEMU could not: `komeda`'s hot-plug callback held the card, so the unload
+failed, and the unload left the monitor without a signal.
 
 **Open:** the `amdgpu` engines are not halted one by one at detach, so the next load turns bus
 mastering on over whatever they were left with (`amdgpu` and `nvgpu` have not been unloaded on
-hardware); `linlondp` leaves the display scanning a console buffer it never frees, through
-translation that detach may take away (no fault was logged).
+hardware); each `linlondp` load keeps one more console framebuffer (7 MiB at 1680x1050), never
+freed; and with `linlondp` unloaded nothing answers a monitor being unplugged and plugged back.
 
 ## 8. Userland
 
