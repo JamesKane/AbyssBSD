@@ -1268,8 +1268,9 @@ zfs_disk_grown(void)
 /*
  * A pool on a disk (docs/ZFS.md §5.4, step 7), which nothing else may write or mount while
  * the pool holds it, found again by looking through the disks.  With the kenv variable
- * abyss.test.zfs_keep set, the pool is left exported on its disk, the case's blank one, for
- * FreeBSD to import (tests/zfs/exchange.sh).
+ * abyss.test.zfs_keep set, a pool is left exported on the case's blank disk for FreeBSD to
+ * import (tests/zfs/exchange.sh): this one, "abzdisk", or, set to "file", one made on a file
+ * and copied there, "abzfile".
  */
 static void
 zfs_disk_pool(void)
@@ -1319,7 +1320,25 @@ zfs_disk_pool(void)
 	ZPOOL("reopen", "abzdisk", NULL, NULL, NULL, NULL);
 	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
 	SAYS("state: ONLINE");
-	if (keep) {
+	if (keep && strcmp(value, "file") == 0) {
+		int fd;
+
+		ZPOOL("destroy", "abzdisk", NULL, NULL, NULL, NULL);
+		fd = open("/tmp/vfile", O_RDWR | O_CREAT, 0600);
+		CHECK(fd >= 0 && ftruncate(fd, 96 << 20) == 0 &&
+		    close(fd) == 0, "%s", strerror(errno));
+		ZPOOL("create", "-m", "none", "abzfile", "/tmp/vfile", NULL);
+		ZFS("create", "-ocompression=lz4", "abzfile/a", NULL, NULL,
+		    NULL);
+		ZPOOL("sync", "abzfile", NULL, NULL, NULL, NULL);
+		ZPOOL("trim", "-w", "abzfile", NULL, NULL, NULL);
+		ZPOOL("export", "abzfile", NULL, NULL, NULL, NULL);
+		snprintf(command, sizeof(command),
+		    "/rescue/dd if=/tmp/vfile of=%s bs=64k status=none", node);
+		CHECK(shell(command) == 0, "dd");
+		CHECK(unlink("/tmp/vfile") == 0, "%s", strerror(errno));
+		printf("kld: zfs file pool left on %s\n", node);
+	} else if (keep) {
 		ZPOOL("export", "abzdisk", NULL, NULL, NULL, NULL);
 		printf("kld: zfs pool left on %s\n", node);
 	} else {

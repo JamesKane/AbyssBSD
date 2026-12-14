@@ -1,23 +1,30 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# FreeBSD 15.1 imports a pool AbyssBSD made on a disk (docs/ZFS.md §8 steps 6 and 7): zdb's
-# account of its objects, then mounting, access control lists, a new file and a scrub.
+# FreeBSD 15.1 imports a pool AbyssBSD made (docs/ZFS.md §8 steps 6 to 8): zdb's account of
+# its objects, then mounting, access control lists, a new file and a scrub.
 #
 #     dir=/var/tmp/abz1-exchange
 #     ssh abyss-build mkdir -p $dir && scp pool.img abyss-build:$dir/pool.img
-#     ssh abyss-build sh -s -- $dir < tests/zfs/exchange.sh
+#     ssh abyss-build sh -s -- $dir disk < tests/zfs/exchange.sh
 #
-# The image is build/x86_64/zfs-blank-x86_64-kld.img after the x86_64-kld case run with the
-# kenv variable abyss.test.zfs_keep=1 (tests/user/kld.c, zfs_disk_pool), which leaves the pool
-# "abzdisk", with a child abzdisk/a compressed with lz4, exported on it.
+# The image is build/<arch>/zfs-blank-<arch>-kld.img after an <arch>-kld case run with the
+# kenv variable abyss.test.zfs_keep (tests/user/kld.c, zfs_disk_pool): set to "disk", it
+# leaves the pool "abzdisk" on the disk, with a child compressed with lz4; set to "file", the
+# pool "abzfile", made on a 96 MiB file and copied to the disk's start. The second argument
+# says which.
 #
-# The machine has pools of its own, so: the image is put on a memory disk, and the pool is
-# imported from that disk alone, under a name beginning "abz1", with -R (which keeps mount
-# points under the directory) and cachefile=none; only this script's pool is exported and only
-# its memory disk detached.
+# The machine has pools of its own, so: a disk pool's image is put on a memory disk and a
+# file pool's image is a file alone in a directory, the pool is imported from that alone,
+# under a name beginning "abz1", with -R (which keeps mount points under the directory) and
+# cachefile=none; only this script's pool is exported and only its memory disk detached.
 set -eu
 
 dir=$1
+kind=$2
+case $kind in
+disk|file) ;;
+*) echo "usage: exchange.sh dir disk|file" >&2; exit 1 ;;
+esac
 pool=abz1ours
 md=
 
@@ -30,13 +37,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-md=$(doas mdconfig -a -t vnode -f "$dir/pool.img")
+if [ $kind = disk ]; then
+    md=$(doas mdconfig -a -t vnode -f "$dir/pool.img")
+    search=/dev/$md
+else
+    search=$dir/file
+    mkdir -p "$search"
+    head -c 100663296 "$dir/pool.img" >"$search/vdev"
+fi
 
 echo "== zdb"
-doas zdb -e -p "/dev/$md" -dddd abzdisk
+doas zdb -e -p "$search" -dddd abz$kind
 
 echo "== import"
-doas zpool import -N -o cachefile=none -R "$dir/alt" -d "/dev/$md" abzdisk $pool
+doas zpool import -N -o cachefile=none -R "$dir/alt" -d "$search" abz$kind $pool
 zpool status $pool
 zfs list -r -o name,used,compression,mountpoint $pool
 
