@@ -213,8 +213,10 @@ pub(crate) unsafe fn abyss_file_sync(s: &Sleepable, f: Handle) -> Result<(), Err
     unsafe { file(f) }.vnode().ok_or(Errno::EINVAL)?.fsync(s)
 }
 
-/// Makes `len` bytes at `offset` of the file read as zeros (`vn_deallocate`). `EINVAL` for a
-/// handle that is no vnode.
+/// Makes `len` bytes at `offset` of the file read as zeros (`fo_fspacectl`): a regular file
+/// (`vn_fspacectl`) or shared memory (`shm_fspacectl`); `ENODEV` for any other, as
+/// `vn_fspacectl` answers and `fo_fspacectl` does for a file with no such operation. Like
+/// them, and unlike the system call's `fget_write`, it does not ask for `FWRITE`.
 ///
 /// # Safety
 /// `f` is a handle not yet closed.
@@ -226,7 +228,14 @@ pub(crate) unsafe fn abyss_file_deallocate(
     len: u64,
 ) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
-    let v = unsafe { file(f) }.vnode().ok_or(Errno::EINVAL)?;
+    let f = unsafe { file(f) };
+    if let FileKind::Shm(m) = f.kind() {
+        return m.deallocate(s, offset, len).map(drop);
+    }
+    let v = f.vnode().ok_or(Errno::ENODEV)?;
+    if v.kind() != Kind::Regular {
+        return Err(Errno::ENODEV);
+    }
     v.deallocate(s, offset, len).map(drop)
 }
 

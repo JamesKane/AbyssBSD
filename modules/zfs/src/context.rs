@@ -31,6 +31,9 @@ unsafe extern "C" {
     fn spl_module_fini_zcommon_fini();
     fn zfs_kmod_init() -> c_int;
     fn zfs_kmod_fini();
+    fn zfs_abyss_vdev_expand_start();
+    fn zfs_abyss_vdev_expand_stop();
+    fn zfs_abyss_vdev_expand_fini();
 }
 
 // SAFETY: the kernel defines it with this signature (kernel/src/exports.rs), and both are of
@@ -53,6 +56,7 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
     crate::os::tune();
     // SAFETY: the porting layer is up, and each runs once, in FreeBSD's order.
     let error = unsafe {
+        zfs_abyss_vdev_expand_start();
         spl_module_init_zcommon_init();
         spl_module_init_zstd_init();
         zfs_kmod_init()
@@ -61,6 +65,8 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
         // `zfs_kmod_init` took down what it had made; these remain.
         // SAFETY: as their starts.
         unsafe {
+            zfs_abyss_vdev_expand_stop();
+            zfs_abyss_vdev_expand_fini();
             spl_module_fini_zstd_fini();
             spl_module_fini_zcommon_fini();
         }
@@ -82,9 +88,12 @@ pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
         RUNNING.store(false, Ordering::Release);
         crate::os::set_ready(false);
         crate::os::retire(s);
-        // SAFETY: up, with nothing using it, and taken down once.
+        // SAFETY: up, with nothing using it, and taken down once. Growth is stopped first:
+        // its task uses what `zfs_kmod_fini` takes down.
         unsafe {
+            zfs_abyss_vdev_expand_stop();
             zfs_kmod_fini();
+            zfs_abyss_vdev_expand_fini();
             spl_module_fini_zstd_fini();
             spl_module_fini_zcommon_fini();
         }

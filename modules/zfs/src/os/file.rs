@@ -245,7 +245,9 @@ unsafe extern "C" fn zfs_file_fsync(fp: *const File, _flags: c_int) -> c_int {
     answer(unsafe { abyss_file_sync(&sleepable(), fp) }, |()| {})
 }
 
-/// A file vdev's trim: the range reads as zeros (no file system here gives its blocks back).
+/// A file vdev's trim: the range reads as zeros (`vn_deallocate`). A file system that can
+/// gives the blocks back (tmpfs); the others have zeros written over the range's data, as
+/// `vop_stddeallocate` does, so a trim there is real writes.
 ///
 /// # Safety
 /// An open file.

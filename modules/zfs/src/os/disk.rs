@@ -99,8 +99,6 @@ struct Slot {
     offset: u64,
     size: u64,
     done: u64,
-    /// What a delete request under way covers.
-    piece: u64,
     /// The reserved buffer, absent while the disk has it.
     buf: Option<Vec<u8>>,
     result: Result<(), BioError>,
@@ -170,16 +168,20 @@ impl Queue {
                     .expect("zfs: a disk request's buffer is here")
             });
             if let BioOp::Delete(_) = slot.op {
-                // The disk's most at once, which is not 0: it is why ZFS trims it.
-                slot.piece = (slot.size - slot.done).min(self.disk.delete_max().max(1));
-                slot.op = BioOp::Delete(slot.piece);
+                // The disk's most at once, in whole sectors and not 0: it is why ZFS trims it.
+                let most = self
+                    .disk
+                    .delete_max()
+                    .max(u64::from(self.disk.sector_size()));
+                slot.op = BioOp::Delete((slot.size - slot.done).min(most));
             }
             (
                 slot.zio,
                 slot.op,
                 slot.done,
                 slot.size,
-                slot.offset + slot.done,
+                // Past the disk's end if it would overflow, which the disk refuses.
+                slot.offset.saturating_add(slot.done),
                 buf,
             )
         };
@@ -454,7 +456,6 @@ fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
             offset: 0,
             size: 0,
             done: 0,
-            piece: 0,
             buf: Some(vec![0; chunk]),
             result: Ok(()),
         })
@@ -571,10 +572,13 @@ unsafe extern "C" fn zfs_abyss_disk_open(
     } else {
         0
     };
+    // Read once: a disk that grows or shrinks meanwhile must not leave `max_psize` below
+    // `psize`.
+    let bytes = disk.bytes();
     // SAFETY: the caller's vdev and four words.
     unsafe {
-        psize.write(disk.bytes());
-        max_psize.write(disk.bytes());
+        psize.write(bytes);
+        max_psize.write(bytes);
         logical_ashift.write(logical);
         physical_ashift.write(physical);
         zfs_abyss_vdev_opened(

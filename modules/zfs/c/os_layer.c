@@ -303,6 +303,45 @@ zfs_abyss_vdev_expand(void *arg)
 }
 
 /*
+ * Whether growth may still be taken up, and the lock a dispatch holds: an unload
+ * stops the dispatches and waits for those made before `spa_fini` takes down
+ * what the task uses (FreeBSD's resize runs in GEOM's event thread instead).
+ */
+static kmutex_t zfs_abyss_expand_lock;
+static boolean_t zfs_abyss_expand_on;
+
+void zfs_abyss_vdev_expand_start(void);
+void zfs_abyss_vdev_expand_stop(void);
+void zfs_abyss_vdev_expand_fini(void);
+
+void
+zfs_abyss_vdev_expand_start(void)
+{
+	mutex_init(&zfs_abyss_expand_lock, NULL, MUTEX_DEFAULT, NULL);
+	zfs_abyss_expand_on = B_TRUE;
+}
+
+/*
+ * Before `zfs_kmod_fini`: a disk that grows from now on is not taken up (its
+ * pool is about to be exported), and what was dispatched has run.
+ */
+void
+zfs_abyss_vdev_expand_stop(void)
+{
+	mutex_enter(&zfs_abyss_expand_lock);
+	zfs_abyss_expand_on = B_FALSE;
+	mutex_exit(&zfs_abyss_expand_lock);
+	taskq_wait(system_taskq);
+}
+
+/* After `zfs_kmod_fini`, whose exports may still report a disk's growth. */
+void
+zfs_abyss_vdev_expand_fini(void)
+{
+	mutex_destroy(&zfs_abyss_expand_lock);
+}
+
+/*
  * A disk under vd has a new size (`vdev_geom_resize`): with autoexpand a
  * healthy vdev takes it up. Not from here, which a close of the vdev waits for.
  */
@@ -316,8 +355,15 @@ zfs_abyss_vdev_resized(vdev_t *vd)
 	grown = kmem_alloc(sizeof (*grown), KM_SLEEP);
 	grown->pool = spa_guid(vd->vdev_spa);
 	grown->guid = vd->vdev_guid;
-	(void) taskq_dispatch(system_taskq, zfs_abyss_vdev_expand, grown,
-	    TQ_SLEEP);
+	mutex_enter(&zfs_abyss_expand_lock);
+	if (zfs_abyss_expand_on) {
+		(void) taskq_dispatch(system_taskq, zfs_abyss_vdev_expand,
+		    grown, TQ_SLEEP);
+		grown = NULL;
+	}
+	mutex_exit(&zfs_abyss_expand_lock);
+	if (grown != NULL)
+		kmem_free(grown, sizeof (*grown));
 }
 
 /* The guids a label is matched against, and whether vd is a top-level vdev. */
