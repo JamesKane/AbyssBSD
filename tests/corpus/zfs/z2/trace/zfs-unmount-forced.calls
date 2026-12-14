@@ -1,0 +1,6 @@
+15538: getfsstat(0x0,0,MNT_NOWAIT)		 = 37 (0x25)
+15538: getfsstat(0x59fdf2e2d840,173456,MNT_NOWAIT) = 37 (0x25)
+15538: getfsstat(0x0,0,MNT_NOWAIT)		 = 37 (0x25)
+15538: getfsstat(0x59fdf2ea7240,173456,MNT_NOWAIT) = 37 (0x25)
+15538: unmount("/var/tmp/abz2-capture/alt/abz2work/fs",MNT_FORCE) = 0 (0x0)
+15538: write(2,"zfs unmount -f abz2work/fs",26)	 = 26 (0x1a)

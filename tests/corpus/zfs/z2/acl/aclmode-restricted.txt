@@ -1,0 +1,22 @@
+# chmod 640
+chmod: /var/tmp/abz2-capture/alt/abz2work/mode-restricted/f: Operation not permitted
+chmod: failed
+# file: /var/tmp/abz2-capture/alt/abz2work/mode-restricted/f
+# owner: root
+# group: wheel
+    group:operator:--x-----------:-------:deny
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+# chmod 755
+chmod: /var/tmp/abz2-capture/alt/abz2work/mode-restricted/f: Operation not permitted
+chmod: failed
+# file: /var/tmp/abz2-capture/alt/abz2work/mode-restricted/f
+# owner: root
+# group: wheel
+    group:operator:--x-----------:-------:deny
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow

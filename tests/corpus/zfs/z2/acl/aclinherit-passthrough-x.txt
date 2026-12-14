@@ -1,0 +1,30 @@
+# file: /var/tmp/abz2-capture/alt/abz2work/inherit-passthrough-x/top
+# owner: root
+# group: wheel
+         everyone@:--x-----------:f-i----:allow
+    group:operator:-w------------:f------:deny
+       user:nobody:r-x-----------:fd-----:allow
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+# file: /var/tmp/abz2-capture/alt/abz2work/inherit-passthrough-x/top/file
+# owner: root
+# group: wheel
+         everyone@:--------------:------I:allow
+    group:operator:-w------------:------I:deny
+       user:nobody:r-------------:------I:allow
+# file: /var/tmp/abz2-capture/alt/abz2work/inherit-passthrough-x/top/dir
+# owner: root
+# group: wheel
+         everyone@:--x-----------:f-i---I:allow
+    group:operator:-w------------:f-i---I:deny
+       user:nobody:r-x-----------:fd----I:allow
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+# file: /var/tmp/abz2-capture/alt/abz2work/inherit-passthrough-x/top/exec
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow

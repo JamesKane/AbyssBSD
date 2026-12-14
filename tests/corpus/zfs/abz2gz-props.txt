@@ -1,0 +1,6 @@
+abz2gz	compression	gzip-9
+abz2gz	compressratio	2.04
+abz2gz	used	2084864
+abz2gz/fast	compression	gzip-1
+abz2gz/fast	compressratio	2.74
+abz2gz/fast	used	552960

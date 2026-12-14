@@ -1,0 +1,10 @@
+# fsx -q -N 20000 -S 7
+All operations completed A-OK!
+# fsx -q -N 100000 -S 1
+All operations completed A-OK!
+# fsx -q -N 100000 -S 2
+All operations completed A-OK!
+# fsx -q -N 100000 -S 3
+All operations completed A-OK!
+# fsx -q -N 1000000 -S 6
+All operations completed A-OK!

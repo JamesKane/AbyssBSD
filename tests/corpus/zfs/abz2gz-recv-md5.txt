@@ -1,0 +1,6 @@
+# FreeBSD 15.1: `zfs send abz2gz@capture` received again into abz2gz/again with each
+# compression, then `zfs send abz2gz/again@capture | md5` (2026-12-14). The streams differ by
+# compression on FreeBSD too.
+gzip-9 1.83x 9ea7eb4b6bde6d71115fccc49c02ee8d
+off 1.00x 307aea3da028e7d4fdd63bed2bc1ee81
+lz4 1.33x 8627e33df65c298e93cc030ff1fc9573

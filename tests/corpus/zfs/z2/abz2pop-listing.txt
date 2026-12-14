@@ -1,0 +1,280 @@
+# ls -loR
+drwxr-xr--+ 4 root wheel uarch              8 Dec 14 15:20 dir
+drwxr-xr-x  2 root wheel uarch              4 Dec 14 15:20 gz
+-rw-r--r--  1 root wheel uarch        4194304 Dec 14 15:20 holes
+-rw-r--r--+ 2 root wheel uarch         524288 Jan  2  2000 random
+-rw-r--r--+ 1 root wheel uarch,nodump  880000 Dec 14 15:20 text
+drwxr-xr-x  3 root wheel uarch              6 Dec 14 15:20 xdir
+
+./dir:
+prw-r--r--  1 root   wheel uarch      0 Dec 14 15:20 fifo
+-rw-r--r--+ 2 root   wheel uarch 524288 Jan  2  2000 hard
+-rw-r--r--+ 1 root   wheel uarch      0 Dec 14 15:20 inherited
+drwxr-xr-x+ 2 root   wheel uarch      2 Dec 14 15:20 inheriteddir
+lrwxr-xr-x  1 root   wheel uarch      9 Dec 14 15:20 link -> ../random
+drwsr-x---  2 nobody wheel uarch      2 Dec 14 15:20 sub
+
+./dir/inheriteddir:
+
+./dir/sub:
+
+./gz:
+-rw-r--r--  1 root wheel uarch  262144 Dec 14 15:20 random
+-rw-r--r--  1 root wheel uarch 1200000 Dec 14 15:20 text
+
+./xdir:
+drwxr-xr--+ 4 root wheel uarch              8 Dec 14 15:20 dir
+-rw-r--r--  1 root wheel uarch        4194304 Dec 14 15:20 holes
+-rw-r--r--+ 2 root wheel uarch         524288 Jan  2  2000 random
+-rw-r--r--+ 1 root wheel uarch,nodump  880000 Dec 14 15:20 text
+
+./xdir/dir:
+prw-r--r--  1 root   wheel uarch      0 Dec 14 15:20 fifo
+-rw-r--r--+ 2 root   wheel uarch 524288 Jan  2  2000 hard
+-rw-r--r--+ 1 root   wheel uarch      0 Dec 14 15:20 inherited
+drwxr-xr-x+ 2 root   wheel uarch      2 Dec 14 15:20 inheriteddir
+lrwxr-xr-x  1 root   wheel uarch      9 Dec 14 15:20 link -> ../random
+drwsr-x---  2 nobody wheel uarch      2 Dec 14 15:20 sub
+
+./xdir/dir/inheriteddir:
+
+./xdir/dir/sub:
+# getfacl
+# file: .
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./dir
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-------------:fd-----:allow
+
+# file: ./dir/fifo
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./dir/hard
+# owner: root
+# group: wheel
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./dir/inherited
+# owner: root
+# group: wheel
+         everyone@:r-------------:------I:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./dir/inheriteddir
+# owner: root
+# group: wheel
+         everyone@:r-------------:fd----I:allow
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./dir/link
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./dir/sub
+# owner: nobody
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:------a-R-c--s:-------:allow
+
+# file: ./gz
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./gz/random
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./gz/text
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./holes
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./random
+# owner: root
+# group: wheel
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./text
+# owner: root
+# group: wheel
+    group:operator:-w------------:-------:deny
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./xdir/dir
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-------------:fd-----:allow
+
+# file: ./xdir/dir/fifo
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir/dir/hard
+# owner: root
+# group: wheel
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir/dir/inherited
+# owner: root
+# group: wheel
+         everyone@:r-------------:------I:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir/dir/inheriteddir
+# owner: root
+# group: wheel
+         everyone@:r-------------:fd----I:allow
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./xdir/dir/link
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./xdir/dir/sub
+# owner: nobody
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:------a-R-c--s:-------:allow
+
+# file: ./xdir/holes
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir/random
+# owner: root
+# group: wheel
+       user:nobody:rw------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./xdir/text
+# owner: root
+# group: wheel
+    group:operator:-w------------:-------:deny
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+# lsextattr
+lsextattr: ./dir/fifo: failed: Operation not supported
+.	
+./dir	
+lsextattr: ./dir/fifo: failed: Operation not supported
+.	
+./dir	
+# sha256
+2ec81588aed9683707f1d3060b8baba59ef7339a233dea89159b9307c5fa3495 ./dir/hard
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ./dir/inherited
+c27b3a012364f19785b0330e0dabcd625060975132b208dfdff47d1c5f3c90ca ./gz/random
+98fb6149d3ecb89dde6ef443f5273d5f5251a7e21d8fb3283f46ce51cbcd5319 ./gz/text
+bb6a818585a458a7e93c8319e39fef1f791e3984e1b7dcb02c82cbc6afdb9dda ./holes
+2ec81588aed9683707f1d3060b8baba59ef7339a233dea89159b9307c5fa3495 ./random
+6f82cf901493a2e86e6e36de2d8f0ddcb7abc456f4bf570d1013bcb29312bd8e ./text
+42d39355c52484dfe768d7a85cd9268e0e5fc08af96ed079e06e27a93c774007 ./xdir/dir/hard
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ./xdir/dir/inherited
+bb6a818585a458a7e93c8319e39fef1f791e3984e1b7dcb02c82cbc6afdb9dda ./xdir/holes
+42d39355c52484dfe768d7a85cd9268e0e5fc08af96ed079e06e27a93c774007 ./xdir/random
+6f82cf901493a2e86e6e36de2d8f0ddcb7abc456f4bf570d1013bcb29312bd8e ./xdir/text
+# getconf
+ACL_EXTENDED: 0
+ACL_NFS4: 1
+ACL_PATH_MAX: 254
+CAP_PRESENT: 0
+DEALLOC_PRESENT: 1
+FILESIZEBITS: 64
+INF_PRESENT: 0
+LINK_MAX: 9223372036854775807
+MAC_PRESENT: 0
+MAX_CANON: undefined
+MAX_INPUT: undefined
+MIN_HOLE_SIZE: 131072
+NAME_MAX: 255
+PATH_MAX: 1024
+PIPE_BUF: 512
+POSIX_ALLOC_SIZE_MIN: undefined
+POSIX_REC_INCR_XFER_SIZE: undefined
+POSIX_REC_MAX_XFER_SIZE: undefined
+POSIX_REC_MIN_XFER_SIZE: undefined
+POSIX_REC_XFER_ALIGN: undefined
+SYMLINK_MAX: undefined
+TRUSTEDBSD_ACL_EXTENDED: 0
+TRUSTEDBSD_ACL_NFS4: 1
+TRUSTEDBSD_ACL_PATH_MAX: 254
+TRUSTEDBSD_CAP_PRESENT: 0
+TRUSTEDBSD_INF_PRESENT: 0
+TRUSTEDBSD_MAC_PRESENT: 0
+_POSIX_CHOWN_RESTRICTED: undefined
+_POSIX_NO_TRUNC: undefined
+_POSIX_VDISABLE: undefined
+_POSIX_ASYNC_IO: 200112
+_POSIX_PRIO_IO: undefined
+_POSIX_SYNC_IO: undefined

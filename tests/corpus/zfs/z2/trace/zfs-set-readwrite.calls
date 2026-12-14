@@ -1,0 +1,3 @@
+63822: getfsstat(0x0,0,MNT_NOWAIT)		 = 24 (0x18)
+63822: getfsstat(0x14fbc48390c0,112512,MNT_NOWAIT) = 24 (0x18)
+63822: nmount([{"update\0",7},{0x0,0},{"fstype\0",7},{"zfs\0",4},{"fspath\0",7},{"/var/tmp/abz2-capture/alt/abz2wo"...,38},{"from\0",5},{"abz2work/fs\0",12},{"remount\0",8},{0x0,0},{"atime\0",6},{0x0,0},{"relatime\0",9},{0x0,0},{"dev\0",4},{0x0,0},...],26,0x0) = 0 (0x0)

@@ -1,0 +1,91 @@
+# ls -loR
+drwxr-xr-x  2 root wheel uarch       3 Dec 14 15:46 fast
+-rw-r--r--  1 root wheel uarch 1288895 Dec 14 15:46 numbers
+-rw-r--r--  1 root wheel uarch  524288 Dec 14 15:46 random
+
+./fast:
+-rw-r--r--  1 root wheel uarch 1288895 Dec 14 15:46 numbers
+# getfacl
+# file: .
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./fast
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./fast/numbers
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./numbers
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./random
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+# lsextattr
+.	
+./fast	
+./fast/numbers	
+./numbers	
+./random	
+.	
+./fast	
+./fast/numbers	
+./numbers	
+./random	
+# sha256
+5af7b95208fdcff454bab3f5eddf567a688a3796c703d4fef91072e38645c062 ./fast/numbers
+5af7b95208fdcff454bab3f5eddf567a688a3796c703d4fef91072e38645c062 ./numbers
+ade95e58f2539067eaa10e7aaac592c2c5f5c0d65edaf4b4a89d83f9f2a3728d ./random
+# getconf
+ACL_EXTENDED: 0
+ACL_NFS4: 1
+ACL_PATH_MAX: 254
+CAP_PRESENT: 0
+DEALLOC_PRESENT: 1
+FILESIZEBITS: 64
+INF_PRESENT: 0
+LINK_MAX: 9223372036854775807
+MAC_PRESENT: 0
+MAX_CANON: undefined
+MAX_INPUT: undefined
+MIN_HOLE_SIZE: 131072
+NAME_MAX: 255
+PATH_MAX: 1024
+PIPE_BUF: 512
+POSIX_ALLOC_SIZE_MIN: undefined
+POSIX_REC_INCR_XFER_SIZE: undefined
+POSIX_REC_MAX_XFER_SIZE: undefined
+POSIX_REC_MIN_XFER_SIZE: undefined
+POSIX_REC_XFER_ALIGN: undefined
+SYMLINK_MAX: undefined
+TRUSTEDBSD_ACL_EXTENDED: 0
+TRUSTEDBSD_ACL_NFS4: 1
+TRUSTEDBSD_ACL_PATH_MAX: 254
+TRUSTEDBSD_CAP_PRESENT: 0
+TRUSTEDBSD_INF_PRESENT: 0
+TRUSTEDBSD_MAC_PRESENT: 0
+_POSIX_CHOWN_RESTRICTED: undefined
+_POSIX_NO_TRUNC: undefined
+_POSIX_VDISABLE: undefined
+_POSIX_ASYNC_IO: 200112
+_POSIX_PRIO_IO: undefined
+_POSIX_SYNC_IO: undefined

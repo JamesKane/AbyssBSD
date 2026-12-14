@@ -1,0 +1,1 @@
+$ mount -t zfs abz2work/legacy /var/tmp/abz2-capture/legacy

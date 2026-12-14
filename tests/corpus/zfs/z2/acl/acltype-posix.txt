@@ -1,0 +1,11 @@
+# getconf
+0
+0
+# getfacl
+getfacl: /var/tmp/abz2-capture/alt/abz2work/type-posix/f: Invalid argument
+getfacl: failed
+# setfacl
+setfacl: /var/tmp/abz2-capture/alt/abz2work/type-posix/f: acl_get_file() failed: Invalid argument
+setfacl: failed
+getfacl: /var/tmp/abz2-capture/alt/abz2work/type-posix/f: Invalid argument
+getfacl: failed

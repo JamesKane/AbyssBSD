@@ -1,0 +1,148 @@
+# ls -loR
+drwxr-xr-x  2 root wheel uarch       3 Dec 14 15:20 base
+drwxr-xr-x  3 root wheel uarch       6 Dec 14 15:20 made
+-rw-r--r--  1 root wheel uarch 1048576 Dec 14 15:20 random
+-rw-r--r--  2 root wheel uarch  100000 Dec 14 15:20 written
+
+./base:
+-rw-r--r--  1 root wheel uarch 7 Dec 14 15:20 renamed
+
+./made:
+drwxr-xr-x  2 root   wheel uarch      2 Dec 14 15:20 deeper
+-rw-------+ 1 nobody wheel uarch      0 Dec 14 15:20 file
+-rw-r--r--  2 root   wheel uarch 100000 Dec 14 15:20 hard
+lrwxr-xr-x  1 root   wheel uarch     10 Dec 14 15:20 sym -> ../written
+
+./made/deeper:
+# getfacl
+# file: .
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./base
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./base/renamed
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./made
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./made/deeper
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./made/file
+# owner: nobody
+# group: wheel
+       user:nobody:r-------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:------a-R-c--s:-------:allow
+         everyone@:------a-R-c--s:-------:allow
+
+# file: ./made/hard
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./made/sym
+# owner: root
+# group: wheel
+            owner@:rwxp--aARWcCos:-------:allow
+            group@:r-x---a-R-c--s:-------:allow
+         everyone@:r-x---a-R-c--s:-------:allow
+
+# file: ./random
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+
+# file: ./written
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+# lsextattr
+.	
+./base	
+./base/renamed	
+./made	
+./made/deeper	
+./made/file	replayed
+./made/hard	
+./made/sym	
+./random	
+./written	
+.	
+./base	
+./base/renamed	
+./made	
+./made/deeper	
+./made/file	
+./made/hard	
+./made/sym	
+./random	
+./written	
+# sha256
+9160d4be34c8695bd172a76c7c7966587ea5a4d991ad22c87b2b91af54aa9ebb ./base/renamed
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ./made/file
+7e7970088224ef68c7df1dc5e46e55f25dcccc207ebfa62c0ba0fa5eb4d2d2cb ./made/hard
+8f7e9e97dd1f9b67cc9d9d264c63f6942480da33e5f0b82517b0131e667d644e ./random
+7e7970088224ef68c7df1dc5e46e55f25dcccc207ebfa62c0ba0fa5eb4d2d2cb ./written
+# getconf
+ACL_EXTENDED: 0
+ACL_NFS4: 1
+ACL_PATH_MAX: 254
+CAP_PRESENT: 0
+DEALLOC_PRESENT: 1
+FILESIZEBITS: 64
+INF_PRESENT: 0
+LINK_MAX: 9223372036854775807
+MAC_PRESENT: 0
+MAX_CANON: undefined
+MAX_INPUT: undefined
+MIN_HOLE_SIZE: 131072
+NAME_MAX: 255
+PATH_MAX: 1024
+PIPE_BUF: 512
+POSIX_ALLOC_SIZE_MIN: undefined
+POSIX_REC_INCR_XFER_SIZE: undefined
+POSIX_REC_MAX_XFER_SIZE: undefined
+POSIX_REC_MIN_XFER_SIZE: undefined
+POSIX_REC_XFER_ALIGN: undefined
+SYMLINK_MAX: undefined
+TRUSTEDBSD_ACL_EXTENDED: 0
+TRUSTEDBSD_ACL_NFS4: 1
+TRUSTEDBSD_ACL_PATH_MAX: 254
+TRUSTEDBSD_CAP_PRESENT: 0
+TRUSTEDBSD_INF_PRESENT: 0
+TRUSTEDBSD_MAC_PRESENT: 0
+_POSIX_CHOWN_RESTRICTED: undefined
+_POSIX_NO_TRUNC: undefined
+_POSIX_VDISABLE: undefined
+_POSIX_ASYNC_IO: 200112
+_POSIX_PRIO_IO: undefined
+_POSIX_SYNC_IO: undefined

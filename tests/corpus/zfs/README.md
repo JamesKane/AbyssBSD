@@ -17,3 +17,36 @@ For step 5, read from the running 15.1 amd64 server (2026-12-13):
 
 - `sysctl-vfs-zfs.txt`: `sysctl -at vfs.zfs`, each name with its type.
 - `sysctl-kstat-misc.txt`: the names of `sysctl -aN kstat.zfs.misc`.
+
+## Stage Z2 (docs/ZFS-Z2.md §3, step 1)
+
+Made by `tests/zfs/capture-z2.sh` on FreeBSD 15.1 amd64, 2026-12-14 (`z2/release.txt`).
+
+- `abz2gz.img.zst`: a 160 MiB pool, `compression=gzip-9` with a child at `gzip-1`, holding
+  numbers and random bytes, with a recursive snapshot `@capture`. `abz2gz-listing.txt` lists it as
+  mounted; `abz2gz-props.txt` has its compression and ratios; `abz2gz-send-md5.txt` the sums of
+  `zfs send` of each snapshot, twice (a send decompresses every block, and its stream is the same
+  each time); `abz2gz-recv-md5.txt` the sums after the root's stream is received again with
+  `gzip-9`, `off` and `lz4`. The `-kld` cases attach a fresh copy (`tests/user/kld.c`,
+  `zfs_freebsd_gzip`).
+- `z2/abz2pop.img.zst`: a populated 128 MiB pool to mount: files, holes, a FIFO, symbolic and
+  hard links, user and system extended attributes, file flags, NFSv4 access control lists with
+  inheritance, a set-user-ID directory, set times; the same in a child with `xattr=dir`, and a
+  `gzip` child; a recursive snapshot. `z2/abz2pop-listing.txt` is what a mount of it must show:
+  `ls -loR`, `getfacl`, `lsextattr` of both namespaces, `sha256` of every file, `getconf -a`.
+- `z2/abz2zil.img.zst`: a pool with `sync=always`, frozen (`zpool freeze`) before a series of
+  writes, links, renames, removals, truncations, owners, modes, attributes and an access control
+  list, then exported: its intent log holds them all, to replay at import.
+  `z2/abz2zil-listing.txt` is the pool as FreeBSD left it after replaying.
+- `z2/trace/`: each command's output (`.txt`) and its system calls that ask of the kernel
+  (`.calls`: `nmount`, `unmount`, ZFS `ioctl`s, `statfs`), from `truss -f` and `ZFS_IOC_TRACE`:
+  mounting and unmounting (and forced), a legacy `mount -t zfs`, `readonly` and `atime` changed on
+  a live mount, rollback and `receive -F` of a mounted dataset; `mount -p`, `df` and `getconf -a`
+  of a dataset.
+- `z2/acl/`: `getfacl` after `chmod` under each `aclmode`, of new files and directories under each
+  `aclinherit`, and `getconf` and `setfacl` under each `acltype`.
+- `z2/fsx.txt`: fsx, built from FreeBSD's source, on a mounted dataset with the seeds and counts
+  AbyssBSD's runs use: all pass.
+
+`tests/pjdfstest/freebsd-zfs.txt` is pjdfstest's result on a new pool of 15.1's defaults
+(`cargo xtask --remote pjdfstest --baseline --fs zfs`).

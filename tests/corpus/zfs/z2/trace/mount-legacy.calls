@@ -1,0 +1,1 @@
+63851: nmount([{"fstype\0",7},{"zfs\0",4},{"fspath\0",7},{"/var/tmp/abz2-capture/legacy\0",29},{"from\0",5},{"abz2work/legacy\0",16},{"errmsg\0",7},{"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"...,255}],8,0x0) = 0 (0x0)

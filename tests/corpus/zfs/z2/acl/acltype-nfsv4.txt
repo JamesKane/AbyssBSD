@@ -1,0 +1,18 @@
+# getconf
+1
+0
+# getfacl
+# file: /var/tmp/abz2-capture/alt/abz2work/type-nfsv4/f
+# owner: root
+# group: wheel
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow
+# setfacl
+# file: /var/tmp/abz2-capture/alt/abz2work/type-nfsv4/f
+# owner: root
+# group: wheel
+       user:nobody:r-------------:-------:allow
+            owner@:rw-p--aARWcCos:-------:allow
+            group@:r-----a-R-c--s:-------:allow
+         everyone@:r-----a-R-c--s:-------:allow

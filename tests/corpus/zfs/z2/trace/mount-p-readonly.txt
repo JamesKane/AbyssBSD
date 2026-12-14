@@ -1,0 +1,2 @@
+abz2work		/var/tmp/abz2-capture/alt/abz2work zfs	rw,nfsv4acls 	0 0
+abz2work/fs		/var/tmp/abz2-capture/alt/abz2work/fs zfs	ro,nfsv4acls 	0 0
