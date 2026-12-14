@@ -41,7 +41,7 @@ mod va;
 #[cfg(target_os = "none")]
 pub use kernel::{Ledger, ledger, report, start, stop};
 #[cfg(target_os = "none")]
-pub use mem::{allocate, release};
+pub use mem::{allocate, allocate_nowait, release};
 
 #[cfg(target_os = "none")]
 mod kernel {

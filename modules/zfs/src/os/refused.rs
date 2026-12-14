@@ -56,9 +56,6 @@ nothing! {
     zio_crypt_encode_params_bp zio_crypt_key_destroy
 }
 
-// `gzip`.
-refused! { z_compress_level z_uncompress }
-
 /// `CRYPTO_MECH_INVALID`: no mechanism is known by any name.
 #[unsafe(no_mangle)]
 extern "C" fn crypto_mech2id(_name: *const c_char) -> u64 {

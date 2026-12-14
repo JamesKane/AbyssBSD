@@ -31,6 +31,7 @@
 #include <sys/zfs_vfsops.h>
 #include <sys/zfs_ioctl_impl.h>
 #include <sys/zfs_ioctl_compat.h>
+#include <contrib/zlib/zlib.h>
 
 /* abd_t: the Rust reads these two words, and the rest at abd_u's offset. */
 _Static_assert(offsetof(abd_t, abd_flags) == 0, "abd_flags");
@@ -43,6 +44,16 @@ _Static_assert(ABD_FLAG_OWNER == 2, "ABD_FLAG_OWNER");
 _Static_assert(PAGESIZE == 4096, "page size");
 
 const size_t zfs_abyss_abd_size = sizeof (abd_t);
+
+/* zlib's stream, which the operating-system layer fills (os/zlib.rs), and its version. */
+_Static_assert(offsetof(z_stream, avail_in) == 8, "avail_in");
+_Static_assert(offsetof(z_stream, next_out) == 24, "next_out");
+_Static_assert(offsetof(z_stream, total_out) == 40, "total_out");
+_Static_assert(offsetof(z_stream, zalloc) == 64, "zalloc");
+_Static_assert(offsetof(z_stream, opaque) == 80, "opaque");
+_Static_assert(offsetof(z_stream, data_type) == 88, "data_type");
+_Static_assert(sizeof (z_stream) == 112, "z_stream");
+const char zfs_abyss_zlib_version[] = ZLIB_VERSION;
 const size_t zfs_abyss_abd_union = offsetof(abd_t, abd_u);
 
 /* struct abd_iter */

@@ -39,6 +39,7 @@ pub(crate) const ZFS: CSources = CSources {
     lists: &[
         ("contrib/openzfs-abyss/files.txt", "contrib/openzfs/module"),
         ("contrib/openzfs-abyss/freebsd-files.txt", "contrib/freebsd"),
+        ("contrib/openzfs-abyss/zlib-files.txt", "contrib/freebsd"),
         ("modules/zfs/c/files.txt", "modules/zfs/c"),
     ],
     includes: &[

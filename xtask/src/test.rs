@@ -444,20 +444,29 @@ const LOWMEM_DISK: u64 = 1536 << 20;
 /// the case's disks by its size).
 const ZFS_BLANK_DISK: u64 = 192 << 20;
 
-/// The `-kld` cases' disks: a fresh copy of the pool FreeBSD 15.1 made
-/// (`tests/corpus/zfs`), and a blank one.
+/// The `-kld` cases' disks: fresh copies of pools FreeBSD 15.1 made (`tests/corpus/zfs`: an
+/// ordinary one of 128 MiB, a `gzip` one of 160 MiB), and a blank one.
 fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<()> {
-    let pool = disk.with_file_name(format!("zfs-freebsd-{}.img", case.name));
-    let _ = std::fs::remove_file(&pool);
-    util::run(
-        Command::new("zstd")
-            .args(["-d", "-q", "-o"])
-            .arg(&pool)
-            .arg(util::root().join("tests/corpus/zfs/abz1ord.img.zst")),
-    )?;
+    let fresh = |what: &str, image: &str| -> Result<std::path::PathBuf> {
+        let pool = disk.with_file_name(format!("zfs-{what}-{}.img", case.name));
+        let _ = std::fs::remove_file(&pool);
+        util::run(
+            Command::new("zstd")
+                .args(["-d", "-q", "-o"])
+                .arg(&pool)
+                .arg(util::root().join("tests/corpus/zfs").join(image)),
+        )?;
+        Ok(pool)
+    };
+    let pool = fresh("freebsd", "abz1ord.img.zst")?;
+    let gzip = fresh("freebsd-gzip", "abz2gz.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
-    for (id, img) in [("zfsfreebsd", &pool), ("zfsblank", &blank)] {
+    for (id, img) in [
+        ("zfsfreebsd", &pool),
+        ("zfsgzip", &gzip),
+        ("zfsblank", &blank),
+    ] {
         devices.extend([
             "-drive".into(),
             format!(

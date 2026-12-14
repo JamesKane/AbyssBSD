@@ -4168,3 +4168,19 @@ Changed again at this step, in the sections above for step 5: `control.rs` lost 
 step 5's open item) and the splitting of module names, and `exports.rs` gained the file calls,
 `abyss_getpid`, `abyss_is_page_daemon` and the tree's pruning. No findings in these. A `#[cfg]`
 had moved off `mod context` in `modules/zfs/src/lib.rs`: fixed.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 2
+
+A review agent (Claude Sonnet 5.5), reading only, of zlib's porting layer. The lead alone read
+the fixes.
+
+### modules/zfs/src/os/zlib.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `Stream` is zlib's `z_stream` on LP64, asserted in Rust and in `c/os_layer.c`; a stream is not moved between its initializer and its end, since zlib keeps its address.
+  - `zcalloc` gives 16-byte alignment, as `malloc` does, and keeps the exact size in its header for `zcfree`; null on failure, and `zcfree` of null does nothing.
+  - The lengths given to zlib fit its 32-bit counts or the call is refused, so zlib writes no further than the destination's room.
+  - Every successful initializer reaches its end; `*dest_len` is written only on success, and the return codes are `spl_zlib.c`'s.
+- Findings:
+  - BUG: a size above the allocator's limit panicked instead of returning null. Resolution: fixed (capped).
+  - COMMENT: the allocation's safety comment named the wrong alignment and left out the header's role; a source too long for zlib is refused where `spl_zlib.c` cuts it short, which was not said. Resolution: fixed.

@@ -1,0 +1,11 @@
+# FreeBSD's zlib, which only zfs.ko compiles (tools/freebsd/import.sh).
+sys/contrib/zlib/adler32.c
+sys/contrib/zlib/compress.c
+sys/contrib/zlib/crc32.c
+sys/contrib/zlib/deflate.c
+sys/contrib/zlib/inffast.c
+sys/contrib/zlib/inflate.c
+sys/contrib/zlib/inftrees.c
+sys/contrib/zlib/trees.c
+sys/contrib/zlib/uncompr.c
+sys/contrib/zlib/zutil.c

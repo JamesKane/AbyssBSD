@@ -49,10 +49,17 @@ pub unsafe fn allocate(size: usize) -> *mut u8 {
     take(size, 0, KM_SLEEP | KM_ZERO)
 }
 
-/// Frees what [`allocate`] gave for `size`.
+/// `kmem_alloc(size, KM_NOSLEEP)`, which may give null: for a caller that must not wait, as
+/// FreeBSD's `malloc(9)` with `M_NOWAIT` is used.
+#[must_use]
+pub fn allocate_nowait(size: usize) -> *mut u8 {
+    take(size, 0, KM_NOSLEEP)
+}
+
+/// Frees what [`allocate`] or [`allocate_nowait`] gave for `size`.
 ///
 /// # Safety
-/// `p` came from `allocate(size)` and is not used again.
+/// `p` came from `allocate(size)` or `allocate_nowait(size)` and is not used again.
 pub unsafe fn release(p: *mut u8, size: usize) {
     // SAFETY: the caller's contract.
     unsafe { give(p, size, 0) };
