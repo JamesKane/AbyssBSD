@@ -122,6 +122,12 @@ const ADMIN_SET_FEATURES: u8 = 0x09;
 const IO_FLUSH: u8 = 0x00;
 const IO_WRITE: u8 = 0x01;
 const IO_READ: u8 = 0x02;
+const IO_DSM: u8 = 0x09;
+/// Dataset Management's Deallocate attribute (dword 11).
+const DSM_DEALLOCATE: u32 = 1 << 2;
+/// Identify Controller: Optional NVM Command Support, and its Dataset Management bit.
+const CDATA_ONCS: usize = 520;
+const ONCS_DSM: u8 = 1 << 2;
 /// Identify CNS values.
 const CNS_NAMESPACE: u32 = 0;
 const CNS_CONTROLLER: u32 = 1;
@@ -687,7 +693,8 @@ impl Controller {
 
     fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
         match bio.op {
-            BioOp::Flush => Ok(Data::None),
+            // A delete's one range goes in the command's PRP list space.
+            BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
             BioOp::Read => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
@@ -1276,14 +1283,16 @@ impl DiskQueues for NsQueues {
                 bio.complete(Err(BioError::Invalid));
                 continue;
             }
-            let (prp1, prp2) = prp_pair(segs, &io.prps, usize::from(cid) * (PRP_LIST / 8));
+            let base = usize::from(cid) * (PRP_LIST / 8);
+            let (prp1, prp2) = prp_pair(segs, &io.prps, base);
             let lba = bio.offset >> self.shift;
             let opcode = match bio.op {
                 BioOp::Read => IO_READ,
                 BioOp::Write => IO_WRITE,
                 BioOp::Flush => IO_FLUSH,
+                BioOp::Delete(_) => IO_DSM,
             };
-            let c = Command {
+            let mut c = Command {
                 opcode,
                 nsid: self.nsid,
                 prp1,
@@ -1293,6 +1302,16 @@ impl DiskQueues for NsQueues {
                 cdw12: blocks.saturating_sub(1),
                 ..Command::default()
             };
+            if let BioOp::Delete(len) = bio.op {
+                // One range: context attributes (none), length in blocks, first block. The
+                // most a range holds is what the disk's `delete_max` allows.
+                let blocks = u32::try_from(len >> self.shift).unwrap_or(u32::MAX);
+                io.prps.write(base, u64::from(blocks) << 32);
+                io.prps.write(base + 1, lba);
+                c.prp1 = io.prps.bus_addr() + (base * 8) as u64;
+                // Dword 10 is the number of ranges, less one.
+                (c.cdw10, c.cdw11, c.cdw12) = (0, DSM_DEALLOCATE, 0);
+            }
             io.free.pop();
             io.rings.push(&c, cid);
             io.slots[usize::from(cid)] = Some(InFlight {
@@ -2182,6 +2201,12 @@ fn configure(
             sectors: ns.blocks,
             max_transfer: ctrl.max_transfer,
             read_only: false,
+            // `nda`: a range's length is 32 bits of blocks; none without the command.
+            delete_max: if ctrl.cdata[CDATA_ONCS] & ONCS_DSM != 0 {
+                u64::from(u32::MAX) * u64::from(block)
+            } else {
+                0
+            },
         };
         let queues = NsQueues {
             ctrl: Arc::clone(ctrl),

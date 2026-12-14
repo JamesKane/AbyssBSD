@@ -419,6 +419,7 @@ impl Stat {
             BioOp::Read => trans::READ,
             BioOp::Write => trans::WRITE,
             BioOp::Flush => trans::NO_DATA,
+            BioOp::Delete(_) => trans::FREE,
         };
         let mut d = self.state.lock();
         d.sequence1 = d.sequence1.wrapping_add(1);

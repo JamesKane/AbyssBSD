@@ -19,6 +19,9 @@ pub enum BioOp {
     Write,
     /// Make earlier writes durable.
     Flush,
+    /// Forget this many bytes (`BIO_DELETE`, trim): they read as anything until written
+    /// again. No buffer goes with it.
+    Delete(u64),
 }
 
 /// Why a request failed.
@@ -32,6 +35,8 @@ pub enum BioError {
     Invalid,
     /// A write to a read-only disk (`EROFS`).
     ReadOnly,
+    /// The disk cannot do it (`EOPNOTSUPP`): a delete to one with no trim.
+    NotSupported,
 }
 
 impl BioError {
@@ -43,6 +48,7 @@ impl BioError {
             Self::Gone => 6,
             Self::Invalid => 22,
             Self::ReadOnly => 30,
+            Self::NotSupported => 45,
         }
     }
 }
@@ -147,10 +153,13 @@ impl Bio {
         matches!(self.done, Some(Caller::Shared(..)))
     }
 
-    /// Bytes transferred.
+    /// Bytes transferred, or deleted.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.buf.len()
+        match self.op {
+            BioOp::Delete(n) => usize::try_from(n).unwrap_or(usize::MAX),
+            _ => self.buf.len(),
+        }
     }
 
     /// Whether it transfers nothing (a flush).
@@ -163,6 +172,7 @@ impl Bio {
     pub fn complete(mut self, r: Result<(), BioError>) {
         let bytes = match (r, self.op) {
             (Ok(()), BioOp::Read | BioOp::Write) => u64::try_from(self.buf.len()).unwrap_or(0),
+            (Ok(()), BioOp::Delete(n)) => n,
             _ => 0,
         };
         self.trail.end(self.op, bytes);

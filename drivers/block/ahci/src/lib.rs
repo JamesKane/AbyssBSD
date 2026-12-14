@@ -107,6 +107,15 @@ const ATA_WRITE_DMA_EXT: u8 = 0x35;
 const ATA_READ_FPDMA: u8 = 0x60;
 const ATA_WRITE_FPDMA: u8 = 0x61;
 const ATA_FLUSH_EXT: u8 = 0xea;
+/// DATA SET MANAGEMENT, whose TRIM feature takes blocks of ranges.
+const ATA_DSM: u8 = 0x06;
+const DSM_TRIM: u16 = 0x01;
+/// One range: 48 bits of first sector, 16 of sectors.
+const DSM_RANGE_SECTORS: u64 = 0xffff;
+/// Ranges in a block, and the most blocks one command is given (`TRIM_MAX_BLOCKS`).
+const DSM_BLOCK_RANGES: usize = 64;
+const DSM_BLOCK: usize = 512;
+const DSM_MAX_BLOCKS: usize = 8;
 
 const PAGE: usize = 4096;
 /// The largest transfer per request.
@@ -226,7 +235,7 @@ impl InFlight {
     /// command.
     fn exclusive(&self) -> bool {
         match &self.req {
-            Req::Bio(b) => b.op == BioOp::Flush,
+            Req::Bio(b) => matches!(b.op, BioOp::Flush | BioOp::Delete(_)),
             Req::Pass(_) => true,
         }
     }
@@ -278,10 +287,14 @@ pub struct Drive {
     ncq: Option<usize>,
     /// The identify data, as the drive sent it.
     ident: Box<[u8; 512]>,
+    /// Blocks of ranges one TRIM may carry, 0 if the drive does not trim.
+    trim_blocks: usize,
 }
 
 struct PortState {
     mem: DmaCoherent<u8>,
+    /// A TRIM's blocks of ranges: it is not queued, so one at a time.
+    ranges: DmaCoherent<u8>,
     slots: Vec<Option<InFlight>>,
     /// Slots issued to the hardware.
     issued: u32,
@@ -512,6 +525,13 @@ impl Port {
         if !lba48 || sectors == 0 || !sector_size.is_power_of_two() {
             return Err(AttachError::Device("drive without 48-bit addressing"));
         }
+        // Word 169 says TRIM is there; word 105, how many blocks of ranges it takes (0: the
+        // driver's most).
+        let trim_blocks = match (word(169) & 1, usize::from(word(105))) {
+            (0, _) => 0,
+            (_, 0) => DSM_MAX_BLOCKS,
+            (_, n) => n.min(DSM_MAX_BLOCKS),
+        };
         let mut ident = Box::new([0u8; 512]);
         for (i, b) in ident.iter_mut().enumerate() {
             *b = buf.read(i);
@@ -525,6 +545,7 @@ impl Port {
             sector_size,
             ncq,
             ident,
+            trim_blocks,
         }))
     }
 
@@ -586,9 +607,26 @@ impl Port {
         mem.read_at::<u32>(LIST + slot * 32 + 4)
     }
 
+    /// Writes the ranges that cover `sectors` from `lba`, and returns how many blocks they
+    /// take; the rest of the last block is empty ranges.
+    fn fill_ranges(ranges: &DmaCoherent<u8>, mut lba: u64, mut sectors: u64) -> usize {
+        let mut used = 0;
+        while sectors > 0 && used < DSM_MAX_BLOCKS * DSM_BLOCK_RANGES {
+            let n = sectors.min(DSM_RANGE_SECTORS);
+            ranges.write_at::<u64>(used * 8, lba | n << 48);
+            (lba, sectors, used) = (lba + n, sectors - n, used + 1);
+        }
+        let blocks = used.div_ceil(DSM_BLOCK_RANGES);
+        for i in used..blocks * DSM_BLOCK_RANGES {
+            ranges.write_at::<u64>(i * 8, 0);
+        }
+        blocks
+    }
+
     fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
         match bio.op {
-            BioOp::Flush => Ok(Data::None),
+            // A delete's ranges are the port's own buffer.
+            BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
             BioOp::Read => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
@@ -619,7 +657,7 @@ impl DiskQueues for Port {
         // The first that does not fit goes back, and those behind it wait with it.
         while let Some(mut bio) = bios.pop_front() {
             let busy = st.issued | ci;
-            let queued = drive.ncq.is_some() && bio.op != BioOp::Flush;
+            let queued = drive.ncq.is_some() && matches!(bio.op, BioOp::Read | BioOp::Write);
             // A non-queued command waits for the queue to drain, and
             // nothing queues behind it.
             let slot = (0..depth).find(|&i| busy & (1 << i) == 0);
@@ -647,8 +685,27 @@ impl DiskQueues for Port {
                 bio.complete(Err(BioError::Invalid));
                 continue;
             }
-            let write = bio.op == BioOp::Write;
+            let mut range_seg = None;
+            if let BioOp::Delete(_) = bio.op {
+                let blocks = Self::fill_ranges(&st.ranges, lba, bio.len() as u64 >> shift);
+                range_seg = Some((
+                    blocks,
+                    vm::dma::Segment {
+                        bus: st.ranges.bus_addr(),
+                        len: (blocks * DSM_BLOCK) as u64,
+                    },
+                ));
+            }
+            let segs = match &range_seg {
+                Some((_, seg)) => core::slice::from_ref(seg),
+                None => segs,
+            };
+            let write = matches!(bio.op, BioOp::Write | BioOp::Delete(_));
             let fis = match (bio.op, queued) {
+                (BioOp::Delete(_), _) => {
+                    let blocks = range_seg.as_ref().map_or(0, |(b, _)| *b);
+                    Self::fis(ATA_DSM, 0, blocks as u16, DSM_TRIM, 0x40)
+                }
                 (BioOp::Flush, _) => Self::fis(ATA_FLUSH_EXT, 0, 0, 0, 0x40),
                 (BioOp::Read, true) => {
                     Self::fis(ATA_READ_FPDMA, lba, (slot as u16) << 3, count, 0x40)
@@ -797,6 +854,9 @@ impl Driver for Ahci {
             let mem = mem_tag
                 .coherent::<u8>(TABLES + SLOTS * TABLE)
                 .map_err(|_| AttachError::NoMemory)?;
+            let ranges = mem_tag
+                .coherent::<u8>(DSM_MAX_BLOCKS * DSM_BLOCK)
+                .map_err(|_| AttachError::NoMemory)?;
             ports.push(Arc::new(Port {
                 ctlr: Arc::clone(&ctlr),
                 index,
@@ -804,6 +864,7 @@ impl Driver for Ahci {
                     &PORT_LOCK,
                     PortState {
                         mem,
+                        ranges,
                         slots: (0..SLOTS).map(|_| None).collect(),
                         issued: 0,
                         drive: None,
@@ -942,6 +1003,10 @@ impl Driver for AhciCh {
             sectors: drive.sectors,
             max_transfer: MAX_TRANSFER,
             read_only: false,
+            // `ada`'s `d_delmaxsize` for TRIM.
+            delete_max: (drive.trim_blocks * DSM_BLOCK_RANGES) as u64
+                * DSM_RANGE_SECTORS
+                * u64::from(drive.sector_size),
         };
         bus::manager().log(format_args!(
             "ada{}: <{}> {}",

@@ -37,6 +37,7 @@ pub fn exports() {
         Bio::shared,
         BioError::errno,
         Disk::claim,
+        Disk::delete_max,
         Disk::reserve_room,
         Disk::unreserve_room,
         Disk::read,

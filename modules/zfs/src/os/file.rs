@@ -44,6 +44,12 @@ unsafe extern "Rust" {
     fn abyss_file_offset(s: &Sleepable, f: *const File) -> i64;
     fn abyss_file_stat(s: &Sleepable, f: *const File) -> Result<(i64, u16), Errno>;
     fn abyss_file_sync(s: &Sleepable, f: *const File) -> Result<(), Errno>;
+    fn abyss_file_deallocate(
+        s: &Sleepable,
+        f: *const File,
+        offset: u64,
+        len: u64,
+    ) -> Result<(), Errno>;
     safe fn abyss_file_unlink(s: &Sleepable, path: &[u8]) -> Result<(), Errno>;
 }
 
@@ -239,10 +245,20 @@ unsafe extern "C" fn zfs_file_fsync(fp: *const File, _flags: c_int) -> c_int {
     answer(unsafe { abyss_file_sync(&sleepable(), fp) }, |()| {})
 }
 
-/// Giving a file's blocks back waits for trim, which Z1 leaves out (docs/ZFS.md §2).
+/// A file vdev's trim: the range reads as zeros (no file system here gives its blocks back).
+///
+/// # Safety
+/// An open file.
 #[unsafe(no_mangle)]
-extern "C" fn zfs_file_deallocate(_fp: *const File, _off: i64, _len: i64) -> c_int {
-    Errno::EOPNOTSUPP.get()
+unsafe extern "C" fn zfs_file_deallocate(fp: *const File, off: i64, len: i64) -> c_int {
+    let (Ok(off), Ok(len)) = (u64::try_from(off), u64::try_from(len)) else {
+        return Errno::EINVAL.get();
+    };
+    // SAFETY: the caller's contract.
+    answer(
+        unsafe { abyss_file_deallocate(&sleepable(), fp, off, len) },
+        |()| {},
+    )
 }
 
 /// # Safety

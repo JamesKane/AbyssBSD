@@ -240,6 +240,7 @@ fn bio_errno(e: storage::BioError) -> Errno {
         storage::BioError::Gone => Errno::ENXIO,
         storage::BioError::Invalid => Errno::EINVAL,
         storage::BioError::ReadOnly => Errno::EROFS,
+        storage::BioError::NotSupported => Errno::EOPNOTSUPP,
     }
 }
 
@@ -339,6 +340,25 @@ impl CharDevice for DiskDev {
             DIOCGFWHEADS => put(arg, &crate::geom_kern::fw_geometry(&self.0).0.to_ne_bytes()),
             DIOCGSTRIPESIZE | DIOCGSTRIPEOFFSET => put(arg, &0i64.to_ne_bytes()),
             DIOCGFLUSH => self.0.flush(s).map_err(bio_errno)?,
+            // `g_dev_ioctl`: whole sectors, sent in pieces of at most
+            // `kern.geom.dev.delete_max_sectors`. A node not open for writing is refused
+            // before this (`Opened`).
+            DIOCGDELETE => {
+                let word = |at: usize| {
+                    arg[at..at + 8]
+                        .try_into()
+                        .map(i64::from_ne_bytes)
+                        .map_err(|_| Errno::EINVAL)
+                };
+                let (offset, len) = (word(0)?, word(8)?);
+                let ss = u64::from(self.0.sector_size());
+                let offset = u64::try_from(offset).map_err(|_| Errno::EINVAL)?;
+                let len = u64::try_from(len).map_err(|_| Errno::EINVAL)?;
+                if len == 0 || !offset.is_multiple_of(ss) || !len.is_multiple_of(ss) {
+                    return Err(Errno::EINVAL);
+                }
+                self.0.delete(s, offset, len).map_err(bio_errno)?;
+            }
             DIOCSKERNELDUMP => return self.set_dumper(s, arg),
             // No serial number is known.
             DIOCGIDENT => arg.fill(0),

@@ -236,6 +236,7 @@ fn bio_errno(e: BioError) -> Errno {
         BioError::Gone => Errno::ENXIO,
         BioError::Invalid => Errno::EINVAL,
         BioError::ReadOnly => Errno::EROFS,
+        BioError::NotSupported => Errno::EOPNOTSUPP,
     }
 }
 

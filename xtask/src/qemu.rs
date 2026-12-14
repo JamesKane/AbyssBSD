@@ -693,8 +693,10 @@ impl Vm {
                 .arg(pci("virtio-blk-pci,drive=disk0,bootindex=0"));
         }
         if let Some(d) = &self.extra_disk {
-            c.arg("-drive")
-                .arg(format!("if=none,id=disk1,format=raw,file={}", d.display()));
+            c.arg("-drive").arg(format!(
+                "if=none,id=disk1,format=raw,discard=unmap,file={}",
+                d.display()
+            ));
             c.arg("-device").arg(pci("virtio-blk-pci,drive=disk1"));
         }
         // Gives firmware an EFI_RNG_PROTOCOL, the loader's KASLR source.
@@ -794,7 +796,7 @@ impl Vm {
         };
         let drive = |what: &str| -> Result<String> {
             Ok(format!(
-                "if=none,id=usb{what},format=raw,file={}",
+                "if=none,id=usb{what},format=raw,discard=unmap,file={}",
                 scratch(what)?.display()
             ))
         };

@@ -460,7 +460,10 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     for (id, img) in [("zfsfreebsd", &pool), ("zfsblank", &blank)] {
         devices.extend([
             "-drive".into(),
-            format!("if=none,id={id},format=raw,file={}", img.display()),
+            format!(
+                "if=none,id={id},format=raw,discard=unmap,file={}",
+                img.display()
+            ),
             "-device".into(),
             format!("virtio-blk-pci,drive={id}"),
         ]);
@@ -1671,7 +1674,10 @@ fn shell(
         std::fs::File::create(&sata)?.set_len(16 << 20)?;
         devices.extend([
             "-drive".into(),
-            format!("if=none,id=sata0,format=raw,file={}", sata.display()),
+            format!(
+                "if=none,id=sata0,format=raw,discard=unmap,file={}",
+                sata.display()
+            ),
             "-device".into(),
             "ide-hd,drive=sata0,bus=ide.0,serial=abyssata".into(),
         ]);
@@ -1997,11 +2003,17 @@ fn boot(
         Vmm::Qemu => {
             let mut d = vec![
                 "-drive".into(),
-                format!("if=none,id=nvm0,format=raw,file={}", nvme.display()),
+                format!(
+                    "if=none,id=nvm0,format=raw,discard=unmap,file={}",
+                    nvme.display()
+                ),
                 "-device".into(),
                 "nvme,serial=abyss0,drive=nvm0".into(),
                 "-drive".into(),
-                format!("if=none,id=sata0,format=raw,file={}", sata.display()),
+                format!(
+                    "if=none,id=sata0,format=raw,discard=unmap,file={}",
+                    sata.display()
+                ),
             ];
             // q35 has an ICH9 AHCI controller built in; virt needs one.
             let bus = match case.arch {

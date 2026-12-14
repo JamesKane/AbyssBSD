@@ -57,6 +57,8 @@ pub const DIOCGMEDIASIZE: u32 = ioc(IOC_OUT, b'd', 129, 8);
 pub const DIOCGFWSECTORS: u32 = ioc(IOC_OUT, b'd', 130, 4);
 pub const DIOCGFWHEADS: u32 = ioc(IOC_OUT, b'd', 131, 4);
 pub const DIOCGFLUSH: u32 = ioc(IOC_VOID, b'd', 135, 0);
+/// Trims a range, `off_t[2]` of its offset and length.
+pub const DIOCGDELETE: u32 = ioc(IOC_IN, b'd', 136, 16);
 /// `DISK_IDENT_SIZE` bytes.
 pub const DIOCGIDENT: u32 = ioc(IOC_OUT, b'd', 137, 256);
 /// `MAXPATHLEN` bytes.
@@ -142,6 +144,7 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("DIOCGFWSECTORS", "sys/disk.h", DIOCGFWSECTORS),
     c("DIOCGFWHEADS", "sys/disk.h", DIOCGFWHEADS),
     c("DIOCGFLUSH", "sys/disk.h", DIOCGFLUSH),
+    c("DIOCGDELETE", "sys/disk.h", DIOCGDELETE),
     c("DIOCGIDENT", "sys/disk.h", DIOCGIDENT),
     c("DIOCGPROVIDERNAME", "sys/disk.h", DIOCGPROVIDERNAME),
     c("DIOCGSTRIPESIZE", "sys/disk.h", DIOCGSTRIPESIZE),

@@ -190,7 +190,7 @@ int zfs_abyss_vdev_reopening(const vdev_t *);
 int zfs_abyss_vdev_writes(const vdev_t *);
 void zfs_abyss_disk_fini(vdev_t *);
 void zfs_abyss_vdev_open_failed(vdev_t *, int);
-void zfs_abyss_vdev_opened(vdev_t *, int);
+void zfs_abyss_vdev_opened(vdev_t *, int, int);
 void zfs_abyss_vdev_remove(vdev_t *);
 void zfs_abyss_vdev_ids(const vdev_t *, uint64_t *, uint64_t *, int *);
 uint64_t zfs_abyss_label_offset(uint64_t, int);
@@ -260,12 +260,11 @@ zfs_abyss_vdev_open_failed(vdev_t *vd, int bad_label)
 }
 
 void
-zfs_abyss_vdev_opened(vdev_t *vd, int nonrot)
+zfs_abyss_vdev_opened(vdev_t *vd, int nonrot, int trim)
 {
 	vd->vdev_nowritecache = B_FALSE;
 	vd->vdev_nonrot = nonrot ? B_TRUE : B_FALSE;
-	/* Trim is left out of Z1 (ZFS.md §2). */
-	vd->vdev_has_trim = B_FALSE;
+	vd->vdev_has_trim = trim ? B_TRUE : B_FALSE;
 	vd->vdev_has_securetrim = B_FALSE;
 }
 
@@ -393,12 +392,14 @@ zfs_abyss_disk_io_start(zio_t *zio)
 		}
 		op = 2;
 		break;
-	default:
-		/* Trim: the vdev says it has none. */
+	case ZIO_TYPE_TRIM:
 		if (zfs_vdev_bio_delete_disable) {
 			zio_execute(zio);
 			return;
 		}
+		op = 3;
+		break;
+	default:
 		zio->io_error = SET_ERROR(ENOTSUP);
 		zio_execute(zio);
 		return;
@@ -408,7 +409,7 @@ zfs_abyss_disk_io_start(zio_t *zio)
 		zio_interrupt(zio);
 		return;
 	}
-	if (op != 2)
+	if (op == 0 || op == 1)
 		zio->io_target_timestamp = zio_handle_io_delay(zio);
 	zfs_abyss_disk_io(vd->vdev_tsd, zio, op, zio->io_offset,
 	    op == 2 ? 0 : zio->io_size);

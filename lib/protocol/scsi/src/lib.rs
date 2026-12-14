@@ -37,6 +37,12 @@ pub mod op {
     pub const SERVICE_ACTION_IN_16: u8 = 0x9e;
     /// REPORT LUNS.
     pub const REPORT_LUNS: u8 = 0xa0;
+    /// WRITE SAME(10).
+    pub const WRITE_SAME_10: u8 = 0x41;
+    /// UNMAP.
+    pub const UNMAP: u8 = 0x42;
+    /// WRITE SAME(16).
+    pub const WRITE_SAME_16: u8 = 0x93;
 }
 
 /// A command descriptor block, up to 16 bytes.
@@ -164,6 +170,37 @@ impl Cdb {
         c
     }
 
+    /// UNMAP, whose parameter list is `len` bytes ([`unmap_list`]).
+    #[must_use]
+    pub fn unmap(len: u16) -> Self {
+        let mut c = Self::new(10);
+        c.bytes[0] = op::UNMAP;
+        c.bytes[7..9].copy_from_slice(&len.to_be_bytes());
+        c
+    }
+
+    /// WRITE SAME(16) with the UNMAP bit: its data is one block of zeros.
+    #[must_use]
+    pub fn write_same_16(lba: u64, blocks: u32) -> Self {
+        let mut c = Self::new(16);
+        c.bytes[0] = op::WRITE_SAME_16;
+        c.bytes[1] = 0x08;
+        c.bytes[2..10].copy_from_slice(&lba.to_be_bytes());
+        c.bytes[10..14].copy_from_slice(&blocks.to_be_bytes());
+        c
+    }
+
+    /// WRITE SAME(10) with the UNMAP bit; its LBA is 32 bits and its count 16.
+    #[must_use]
+    pub fn write_same_10(lba: u32, blocks: u16) -> Self {
+        let mut c = Self::new(10);
+        c.bytes[0] = op::WRITE_SAME_10;
+        c.bytes[1] = 0x08;
+        c.bytes[2..6].copy_from_slice(&lba.to_be_bytes());
+        c.bytes[7..9].copy_from_slice(&blocks.to_be_bytes());
+        c
+    }
+
     /// SYNCHRONIZE CACHE(10) of the whole medium.
     #[must_use]
     pub fn synchronize_cache() -> Self {
@@ -239,6 +276,10 @@ pub mod vpd {
     pub const SUPPORTED_PAGES: u8 = 0x00;
     /// Unit serial number.
     pub const UNIT_SERIAL: u8 = 0x80;
+    /// Block limits (SBC-3).
+    pub const BLOCK_LIMITS: u8 = 0xb0;
+    /// Logical block provisioning (SBC-3).
+    pub const PROVISIONING: u8 = 0xb2;
     /// The buffer FreeBSD's CAM reads either page into: a 4-byte header
     /// and 251 bytes.
     pub const LEN: u8 = 255;
@@ -270,6 +311,74 @@ pub mod vpd {
         let end = s.iter().rposition(|&c| c != b' ')? + 1;
         Some(&s[start..end])
     }
+}
+
+/// An UNMAP parameter list's bytes, with its one descriptor.
+pub const UNMAP_LIST: usize = 24;
+
+/// The parameter list of an UNMAP of `blocks` blocks from `lba`.
+#[must_use]
+pub fn unmap_list(lba: u64, blocks: u32) -> [u8; UNMAP_LIST] {
+    let mut p = [0; UNMAP_LIST];
+    // What follows the length itself, then the descriptors' length.
+    p[1] = 22;
+    p[3] = 16;
+    p[8..16].copy_from_slice(&lba.to_be_bytes());
+    p[16..20].copy_from_slice(&blocks.to_be_bytes());
+    p
+}
+
+/// How a disk is trimmed, as FreeBSD's `da` chooses among what it offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trim {
+    Unmap,
+    WriteSame16,
+    WriteSame10,
+}
+
+/// The method and the most blocks one command takes, of a disk that says it provisions blocks
+/// (READ CAPACITY(16)'s LBPME), from its provisioning and block limits pages; `None` if it
+/// offers none.
+#[must_use]
+pub fn trim_method(provisioning: &[u8], limits: Option<&[u8]>) -> Option<(Trim, u32)> {
+    let flags = *vpd::payload(provisioning, vpd::PROVISIONING)?.get(1)?;
+    let method = if flags & 0x80 != 0 {
+        Trim::Unmap
+    } else if flags & 0x40 != 0 {
+        Trim::WriteSame16
+    } else if flags & 0x20 != 0 {
+        Trim::WriteSame10
+    } else {
+        return None;
+    };
+    let limits = limits.and_then(|l| vpd::payload(l, vpd::BLOCK_LIMITS));
+    // Offsets in the payload, which begins at byte 4 of the page.
+    let word = |at: usize| {
+        limits
+            .and_then(|l| l.get(at..at + 4))
+            .and_then(|b| b.try_into().ok())
+            .map_or(0, u32::from_be_bytes)
+    };
+    // Zero says no limit is stated.
+    let most = |said: u64, none: u32| match said {
+        0 => none,
+        n => u32::try_from(n).unwrap_or(u32::MAX).min(none),
+    };
+    let blocks = match method {
+        Trim::Unmap => most(u64::from(word(16)), u32::MAX),
+        Trim::WriteSame16 => {
+            let said = u64::from(word(32)) << 32 | u64::from(word(36));
+            most(said, u32::MAX)
+        }
+        Trim::WriteSame10 => most(0, 0xffff),
+    };
+    Some((method, blocks))
+}
+
+/// Whether READ CAPACITY(16) data says the disk provisions blocks (LBPME).
+#[must_use]
+pub fn provisioned(b: &[u8]) -> bool {
+    b.get(14).is_some_and(|&f| f & 0x80 != 0)
 }
 
 /// The capacity: the last block's address and the block size.

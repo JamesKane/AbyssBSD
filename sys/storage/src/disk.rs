@@ -86,6 +86,9 @@ pub struct DiskInfo {
     pub max_transfer: usize,
     /// Writes are refused.
     pub read_only: bool,
+    /// The most one [`BioOp::Delete`] may carry, in bytes; 0 if the disk cannot delete
+    /// (`d_delmaxsize`, `DISKFLAG_CANDELETE`).
+    pub delete_max: u64,
 }
 
 /// Above the binding serializer, below drivers' own queue locks.
@@ -277,6 +280,7 @@ pub struct Disk {
     /// Its size in sectors, which a partition's resize changes.
     sectors: AtomicU64,
     max_transfer: usize,
+    delete_max: u64,
     read_only: bool,
     /// A disk's partition table, while its partitions are published.
     table: SpinLock<Option<Arc<Table>>>,
@@ -594,8 +598,11 @@ impl Disk {
         if bio.op == BioOp::Flush {
             return Ok(());
         }
-        if bio.op == BioOp::Write && self.read_only {
+        if matches!(bio.op, BioOp::Write | BioOp::Delete(_)) && self.read_only {
             return Err(BioError::ReadOnly);
+        }
+        if matches!(bio.op, BioOp::Delete(_)) && self.delete_max == 0 {
+            return Err(BioError::NotSupported);
         }
         let ss = u64::from(self.sector_size);
         let len = bio.len() as u64;
@@ -606,7 +613,11 @@ impl Disk {
         if !fits || !bio.offset.is_multiple_of(ss) || !len.is_multiple_of(ss) || len == 0 {
             return Err(BioError::Invalid);
         }
-        if bio.len() > self.max_transfer {
+        let most = match bio.op {
+            BioOp::Delete(_) => self.delete_max,
+            _ => self.max_transfer as u64,
+        };
+        if len > most {
             return Err(BioError::Invalid);
         }
         Ok(())
@@ -1052,6 +1063,29 @@ impl Disk {
         out
     }
 
+    /// The most one delete request may carry, 0 if the disk cannot delete
+    /// (`GEOM::candelete`).
+    #[must_use]
+    pub fn delete_max(&self) -> u64 {
+        self.delete_max
+    }
+
+    /// Deletes (trims) `len` bytes at `offset`, both whole sectors, in requests of at most
+    /// [`Self::delete_max`].
+    pub fn delete(&self, s: &Sleepable, offset: u64, len: u64) -> Result<(), BioError> {
+        if self.delete_max == 0 {
+            return Err(BioError::NotSupported);
+        }
+        let mut done = 0;
+        while done < len {
+            let n = (len - done).min(self.delete_max);
+            self.sync(s, BioOp::Delete(n), offset + done, Vec::new())
+                .1?;
+            done += n;
+        }
+        Ok(())
+    }
+
     /// Makes earlier writes durable.
     pub fn flush(&self, s: &Sleepable) -> Result<(), BioError> {
         self.sync(s, BioOp::Flush, 0, Vec::new()).1
@@ -1134,6 +1168,7 @@ pub fn bio_errno(e: BioError) -> abi::errno::Errno {
         BioError::Gone => Errno::ENXIO,
         BioError::Invalid => Errno::EINVAL,
         BioError::ReadOnly => Errno::EROFS,
+        BioError::NotSupported => Errno::EOPNOTSUPP,
     }
 }
 
@@ -1208,6 +1243,7 @@ fn new_partition(disk: &Arc<Disk>, e: &geom::table::Entry, batch: u64) -> Arc<Di
         sector_size: disk.sector_size,
         sectors: AtomicU64::new(e.end - e.start + 1),
         max_transfer: disk.max_transfer,
+        delete_max: disk.delete_max,
         read_only: disk.read_only,
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),
@@ -1527,6 +1563,7 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         sector_size: info.sector_size,
         sectors: AtomicU64::new(info.sectors),
         max_transfer: info.max_transfer,
+        delete_max: info.delete_max,
         read_only: info.read_only,
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),

@@ -41,7 +41,7 @@ mod path;
 mod proc;
 mod procctl;
 pub(crate) mod sendfile;
-mod shm;
+pub(crate) mod shm;
 mod sig;
 mod socket;
 mod sysctl;

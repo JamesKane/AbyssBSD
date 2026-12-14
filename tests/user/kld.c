@@ -1077,6 +1077,13 @@ zfs_pool(void)
 	ZPOOL("status", NULL, NULL, NULL, NULL, NULL);
 	SAYS("scrub repaired 0B");
 	SAYS("with 0 errors");
+	/* A file vdev gives the range back to its file system (`vn_deallocate`). */
+	ZPOOL("trim", "-w", "tank", NULL, NULL, NULL);
+	ZPOOL("status", "-t", "tank", NULL, NULL, NULL);
+	SAYS("100% trimmed");
+	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
+	ZPOOL("status", "tank", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
 	zfs_no_vectors();
 	zfs_exit_before_logging();
 	zfs_under_pressure();
@@ -1125,6 +1132,40 @@ geom_has(const char *what)
 }
 
 /*
+ * Trim from a program (`DIOCGDELETE`), on a memory disk: the range reads zeros, and
+ * it takes a descriptor open for writing and whole sectors.
+ */
+static void
+disk_trim(void)
+{
+	static char data[8192], back[8192], zeros[4096];
+	off_t range[2] = { 4096, 4096 };
+	int fd, ro;
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 1m -u 20") == 0, "mdconfig");
+	fd = open("/dev/md20", O_RDWR);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	memset(data, 0xa5, sizeof(data));
+	CHECK(pwrite(fd, data, sizeof(data), 0) == sizeof(data), "%s",
+	    strerror(errno));
+	ro = open("/dev/md20", O_RDONLY);
+	CHECK(ro >= 0, "%s", strerror(errno));
+	FAILS(ioctl(ro, DIOCGDELETE, range), EPERM);
+	close(ro);
+	range[0] = 1;
+	FAILS(ioctl(fd, DIOCGDELETE, range), EINVAL);
+	range[0] = 4096;
+	CHECK(ioctl(fd, DIOCGDELETE, range) == 0, "%s", strerror(errno));
+	CHECK(pread(fd, back, sizeof(back), 0) == sizeof(back), "%s",
+	    strerror(errno));
+	CHECK(memcmp(back, data, 4096) == 0, "a trim before its range");
+	CHECK(memcmp(back + 4096, zeros, 4096) == 0, "a trim left data");
+	close(fd);
+	CHECK(shell("/rescue/mdconfig -d -u 20") == 0, "mdconfig");
+	printf("kld: disk trim\n");
+}
+
+/*
  * A pool on a disk (docs/ZFS.md §5.4, step 7), which nothing else may write or mount while
  * the pool holds it, found again by looking through the disks.  With the kenv variable
  * abyss.test.zfs_keep set, the pool is left exported on its disk, the case's blank one, for
@@ -1164,6 +1205,13 @@ zfs_disk_pool(void)
 	CHECK(strcmp(zfs_out, "abzdisk\nabzdisk/a\nabzdisk/vol\n") == 0,
 	    "datasets %s", zfs_out);
 	ZFS("destroy", "abzdisk/vol", NULL, NULL, NULL, NULL);
+	ZPOOL("scrub", "-w", "abzdisk", NULL, NULL, NULL);
+	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	/* The disk discards, so a trim of the pool's free space finishes. */
+	ZPOOL("trim", "-w", "abzdisk", NULL, NULL, NULL);
+	ZPOOL("status", "-t", "abzdisk", NULL, NULL, NULL);
+	SAYS("100% trimmed");
 	ZPOOL("scrub", "-w", "abzdisk", NULL, NULL, NULL);
 	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
 	SAYS("with 0 errors");
@@ -1381,6 +1429,7 @@ zfs_disks(void)
 
 	status = run(mount, out, sizeof(out));
 	CHECK(status == 0, "mount: %s", out);
+	disk_trim();
 	zfs_disk_pool();
 	zfs_freebsd_pool();
 	zfs_disk_removed();

@@ -44,7 +44,7 @@ use bus::{
 };
 use devtree::ids::UsbId;
 use sched::{Sleepable, Thread, WaitQueue};
-use scsi::{Capacity, Cdb, DeviceType, Inquiry, Sense, key, vpd};
+use scsi::{Capacity, Cdb, DeviceType, Inquiry, Sense, Trim, key, vpd};
 use storage::{Bio, BioError, BioOp, Disk, DiskInfo, DiskQueues};
 use sync::SpinLock;
 use usb::Speed;
@@ -204,6 +204,8 @@ struct Probed {
     serial: Option<String>,
     capacity: Capacity,
     read_only: bool,
+    /// How it is trimmed, and the most blocks at once.
+    trim: Option<(Trim, u32)>,
 }
 
 /// Probes `lun` as CAM's `probe` and `da` do: `None` if nothing is there,
@@ -257,6 +259,12 @@ fn probe(s: &Sleepable, t: &Transport, lun: u16) -> Result<Probed, &'static str>
     if !ready {
         return Err("medium not ready");
     }
+    // `da` asks a disk of SPC-3 or later for READ CAPACITY(16), which says whether it
+    // provisions blocks.
+    let long = (inquiry.version >= 5)
+        .then(|| t.read(s, lun, &Cdb::read_capacity_16(), 32).ok())
+        .flatten();
+    let provisioned = long.as_deref().is_some_and(scsi::provisioned);
     let cap = match t.read(s, lun, &Cdb::read_capacity_10(), 8) {
         Ok(b) => match Capacity::parse_10(&b) {
             Some(c) => Some(c),
@@ -276,7 +284,16 @@ fn probe(s: &Sleepable, t: &Transport, lun: u16) -> Result<Probed, &'static str>
         .ok()
         .and_then(|b| b.get(2).copied())
         .is_some_and(|d| d & 0x80 != 0);
+    let page = |code: u8| {
+        t.read(s, lun, &Cdb::inquiry_vpd(code, vpd::LEN), vpd::LEN.into())
+            .ok()
+    };
+    let trim = provisioned
+        .then(|| page(vpd::PROVISIONING))
+        .flatten()
+        .and_then(|p| scsi::trim_method(&p, page(vpd::BLOCK_LIMITS).as_deref()));
     Ok(Probed {
+        trim,
         lun,
         inquiry,
         inq_raw,
@@ -290,6 +307,7 @@ fn probe(s: &Sleepable, t: &Transport, lun: u16) -> Result<Probed, &'static str>
 struct Unit {
     lun: u16,
     block: u32,
+    trim: Option<Trim>,
 }
 
 /// What a worker runs: a disk's request, or a pass-through command, each
@@ -322,7 +340,8 @@ impl Inner {
         let data = match bio.op {
             BioOp::Flush => Data::None,
             BioOp::Read => Data::In(buf),
-            BioOp::Write => Data::Out(buf),
+            // A delete's data is what `run` put in the buffer.
+            BioOp::Write | BioOp::Delete(_) => Data::Out(buf),
         };
         let (b, r) = self.t.command(s, lane, unit.lun, cdb, data);
         if bio.op != BioOp::Flush {
@@ -367,6 +386,38 @@ impl Inner {
                 let blocks = u32::try_from(len / block).unwrap_or(u32::MAX);
                 Cdb::rw(bio.op == BioOp::Write, bio.offset / block, blocks)
             }
+            BioOp::Delete(len) => {
+                if !bio.offset.is_multiple_of(block) || !len.is_multiple_of(block) {
+                    bio.complete(Err(BioError::Invalid));
+                    return;
+                }
+                let lba = bio.offset / block;
+                let blocks = u32::try_from(len / block).unwrap_or(u32::MAX);
+                let size = usize::try_from(block).unwrap_or(512);
+                let (cdb, data) = match unit.trim {
+                    Some(Trim::Unmap) => (
+                        Cdb::unmap(scsi::UNMAP_LIST as u16),
+                        scsi::unmap_list(lba, blocks).to_vec(),
+                    ),
+                    Some(Trim::WriteSame16) => {
+                        (Cdb::write_same_16(lba, blocks), alloc::vec![0; size])
+                    }
+                    Some(Trim::WriteSame10) => {
+                        let (Ok(lba), Ok(blocks)) = (u32::try_from(lba), u16::try_from(blocks))
+                        else {
+                            bio.complete(Err(BioError::Invalid));
+                            return;
+                        };
+                        (Cdb::write_same_10(lba, blocks), alloc::vec![0; size])
+                    }
+                    None => {
+                        bio.complete(Err(BioError::NotSupported));
+                        return;
+                    }
+                };
+                bio.buf = IoBuf::Owned(data);
+                cdb
+            }
         };
         let mut result = Err(BioError::Io);
         for _ in 0..TRIES {
@@ -385,6 +436,10 @@ impl Inner {
                     }
                 }
             }
+        }
+        if let BioOp::Delete(_) = bio.op {
+            // The parameters were ours.
+            bio.buf = IoBuf::Owned(Vec::new());
         }
         bio.complete(result);
     }
@@ -545,6 +600,7 @@ impl Driver for Umass {
             .map(|p| Unit {
                 lun: p.lun,
                 block: p.capacity.block_size,
+                trim: p.trim.map(|(method, _)| method),
             })
             .collect();
         Ok(Self {
@@ -689,6 +745,9 @@ impl Umass {
             sectors: p.capacity.blocks,
             max_transfer: MAX_TRANSFER,
             read_only: p.read_only,
+            delete_max: p.trim.map_or(0, |(_, blocks)| {
+                u64::from(blocks) * u64::from(p.capacity.block_size)
+            }),
         };
         let disk = storage::publish(
             s,

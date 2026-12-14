@@ -213,6 +213,23 @@ pub(crate) unsafe fn abyss_file_sync(s: &Sleepable, f: Handle) -> Result<(), Err
     unsafe { file(f) }.vnode().ok_or(Errno::EINVAL)?.fsync(s)
 }
 
+/// Makes `len` bytes at `offset` of the file read as zeros (`vn_deallocate`). `EINVAL` for a
+/// handle that is no vnode.
+///
+/// # Safety
+/// `f` is a handle not yet closed.
+#[unsafe(no_mangle)]
+pub(crate) unsafe fn abyss_file_deallocate(
+    s: &Sleepable,
+    f: Handle,
+    offset: u64,
+    len: u64,
+) -> Result<(), Errno> {
+    // SAFETY: the caller's contract.
+    let v = unsafe { file(f) }.vnode().ok_or(Errno::EINVAL)?;
+    crate::syscall::shm::deallocate_file(s, v, offset, len).map(drop)
+}
+
 /// Removes the file at the absolute `path`.
 #[unsafe(no_mangle)]
 pub(crate) fn abyss_file_unlink(s: &Sleepable, path: &[u8]) -> Result<(), Errno> {

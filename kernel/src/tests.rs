@@ -5584,6 +5584,41 @@ fn exercise_disk(s: &sched::Sleepable, disk: &alloc::sync::Arc<storage::Disk>) {
 }
 
 ktest! {
+    /// A trim on each disk driver: the range reads zeros, what is around it does not change,
+    /// and a partial sector is refused. Each disk is left as it was.
+    fn disks_trim() {
+        let s = cx();
+        // The scratch disks: virtio-blk, NVMe, AHCI, and (with the USB set) Bulk-Only and UAS.
+        for name in ["vtbd1", "nda0", "ada0", "da0", "da1"] {
+            let Some(disk) = storage::find(name) else {
+                continue;
+            };
+            assert_ne!(disk.delete_max(), 0, "{name} does not trim");
+            const PIECE: usize = 1 << 20;
+            let at = disk.bytes() / 2;
+            let around = [at - PIECE as u64, at, at + PIECE as u64];
+            let was: alloc::vec::Vec<_> = around
+                .iter()
+                .map(|&a| disk.read(&s, a, PIECE).expect("read"))
+                .collect();
+            for &a in &around {
+                disk.write(&s, a, &alloc::vec![0xa5; PIECE]).expect("write");
+            }
+            disk.delete(&s, at, PIECE as u64).expect("trim");
+            for (&a, byte) in around.iter().zip([0xa5, 0, 0xa5]) {
+                let got = disk.read(&s, a, PIECE).expect("read back");
+                assert!(got.iter().all(|&b| b == byte), "{name} at {a:#x}: not all {byte:#x}");
+            }
+            assert!(disk.delete(&s, at + 1, 512).is_err(), "{name}: a partial sector");
+            for (&a, data) in around.iter().zip(&was) {
+                disk.write(&s, a, data).expect("restore");
+            }
+            kprintln!("{name}: trimmed");
+        }
+    }
+}
+
+ktest! {
     fn vtblk_writes_and_reads_back() {
         let s = cx();
         let scratch = storage::find("vtbd1").expect("the scratch disk, vtbd1");

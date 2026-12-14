@@ -95,6 +95,25 @@ impl Pages {
         }
     }
 
+    /// Forgets `len` bytes at `offset`, which read as zeros again (`BIO_DELETE`): whole
+    /// pages go, and the parts of pages at the ends are cleared.
+    fn delete(&mut self, offset: u64, len: u64) {
+        let end = offset + len;
+        let mut at = offset;
+        while at < end {
+            let page = at / PAGE;
+            let within = at % PAGE;
+            let n = (end - at).min(PAGE - within);
+            if n == PAGE {
+                self.0.remove(&page);
+            } else if let Some(p) = self.0.get_mut(&page) {
+                let from = usize::try_from(within).unwrap_or(0);
+                p[from..from + usize::try_from(n).unwrap_or(0)].fill(0);
+            }
+            at += n;
+        }
+    }
+
     /// Copies `buf.len()` bytes at `offset` out of (`write` false) or into
     /// the disk.
     fn transfer(&mut self, offset: u64, buf: &mut [u8], write: bool) {
@@ -219,6 +238,26 @@ fn worker(s: &Sleepable, q: &Queue, backing: Option<Backing>, null: bool) {
                     }
                     (BioOp::Flush, Some(b)) => b.vnode.fsync(s).map_err(|_| BioError::Io),
                     (BioOp::Flush, None) => Ok(()),
+                    // The file reads zeros there afterwards (`vn_deallocate`, here by
+                    // writing them).
+                    (BioOp::Delete(len), Some(b)) => {
+                        let mut zeros = alloc::vec![0u8; MAX_TRANSFER];
+                        let mut done = 0;
+                        let mut r = Ok(());
+                        while done < len && r.is_ok() {
+                            let n = (len - done).min(MAX_TRANSFER as u64);
+                            let n = usize::try_from(n).unwrap_or(MAX_TRANSFER);
+                            r = b.transfer(s, bio.offset + done, &mut zeros[..n], true);
+                            done += n as u64;
+                        }
+                        r
+                    }
+                    (BioOp::Delete(len), None) => {
+                        if !null {
+                            pages.delete(bio.offset, len);
+                        }
+                        Ok(())
+                    }
                 }
             };
             bio.complete(r);
@@ -354,6 +393,8 @@ fn attach(s: &Sleepable, arg: &mut [u8]) -> Result<(), Errno> {
         sectors: size / u64::from(sector_size),
         max_transfer: MAX_TRANSFER,
         read_only: options & MD_READONLY != 0,
+        // Every kind deletes (`sc->candelete`), in `geom_disk`'s default pieces.
+        delete_max: MAX_TRANSFER as u64,
     };
     // `int`s: a negative one is none.
     let geometry =

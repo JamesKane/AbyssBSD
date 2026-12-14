@@ -323,6 +323,16 @@ impl Drop for Opened {
     }
 }
 
+impl Opened {
+    /// `g_io_check`: a delete writes, which wants a consumer that does.
+    fn allowed(&self, req: u32) -> Result<(), Errno> {
+        if req == abi::ioctl::DIOCGDELETE && !self.rewrites {
+            return Err(Errno::EPERM);
+        }
+        Ok(())
+    }
+}
+
 impl CharDevice for Opened {
     fn dtype(&self) -> u32 {
         self.dev.dtype()
@@ -349,10 +359,12 @@ impl CharDevice for Opened {
     }
 
     fn ioctl(&self, s: &Sleepable, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
+        self.allowed(req)?;
         self.dev.ioctl(s, req, arg)
     }
 
     fn ioctl_value(&self, s: &Sleepable, req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
+        self.allowed(req)?;
         self.dev.ioctl_value(s, req, arg)
     }
 
@@ -363,6 +375,7 @@ impl CharDevice for Opened {
         arg: &mut [u8],
         fflag: u32,
     ) -> Result<usize, Errno> {
+        self.allowed(req)?;
         self.dev.ioctl_file(s, req, arg, fflag)
     }
 }

@@ -234,7 +234,12 @@ pub(super) fn fspacectl(
             if vf.vnode.kind() != vfs::Kind::Regular {
                 return Err(Errno::ENODEV);
             }
-            let end = deallocate_file(s, vf, offset.cast_unsigned(), len.cast_unsigned())?;
+            let end = deallocate_file(
+                s,
+                vf.vnode.vnode(),
+                offset.cast_unsigned(),
+                len.cast_unsigned(),
+            )?;
             put([end.cast_signed(), 0])?;
             return Ok(0);
         }
@@ -252,15 +257,15 @@ pub(super) fn fspacectl(
 /// No file system here gives the blocks back, so zeros are written over
 /// all of it, as FreeBSD writes them over what is not already a hole.
 /// Returns where it ended: the range's end, or the file's.
-fn deallocate_file(
+pub(crate) fn deallocate_file(
     s: &Sleepable,
-    vf: &crate::fs::file::VnodeFile,
+    v: &vfs::Vnode,
     offset: u64,
     len: u64,
 ) -> Result<u64, Errno> {
     /// `vp_zerofill` writes at most this much at once (`ZERO_REGION_SIZE`).
     const PIECE: usize = 65536;
-    let size = vf.vnode.size(s)?;
+    let size = v.size(s)?;
     let end = size.min(offset.saturating_add(len));
     if end <= offset {
         return Ok(offset);
@@ -273,7 +278,7 @@ fn deallocate_file(
     while at < end {
         let n = usize::try_from(end - at).unwrap_or(PIECE).min(want);
         let mut w = vfs::WriteBuf::new(&zeros[..n]);
-        let done = vf.vnode.write_at(s, at, &mut w)?;
+        let done = v.write_at(s, at, &mut w)?;
         if done == 0 {
             return Err(Errno::EIO);
         }

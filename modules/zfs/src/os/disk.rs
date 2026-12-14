@@ -56,7 +56,7 @@ unsafe extern "C" {
     fn zfs_abyss_vdev_reopening(vd: *const Vd) -> c_int;
     fn zfs_abyss_vdev_writes(vd: *const Vd) -> c_int;
     fn zfs_abyss_vdev_open_failed(vd: *mut Vd, bad_label: c_int);
-    fn zfs_abyss_vdev_opened(vd: *mut Vd, nonrot: c_int);
+    fn zfs_abyss_vdev_opened(vd: *mut Vd, nonrot: c_int, trim: c_int);
     fn zfs_abyss_vdev_remove(vd: *mut Vd);
     fn zfs_abyss_vdev_ids(vd: *const Vd, pool: *mut u64, guid: *mut u64, top: *mut c_int);
     safe fn zfs_abyss_label_offset(psize: u64, label: c_int) -> u64;
@@ -98,6 +98,8 @@ struct Slot {
     offset: u64,
     size: u64,
     done: u64,
+    /// What a delete request under way covers.
+    piece: u64,
     /// The reserved buffer, absent while the disk has it.
     buf: Option<Vec<u8>>,
     result: Result<(), BioError>,
@@ -111,6 +113,11 @@ struct State {
     stop: bool,
     /// The vdev's thread has ended.
     ended: bool,
+}
+
+/// Whether a request of `op` carries a buffer.
+fn holds_data(op: BioOp) -> bool {
+    matches!(op, BioOp::Read | BioOp::Write)
 }
 
 /// Waits on `q` until `done`, which runs as in `WaitQueue::wait_until`. By the kernel's own
@@ -137,8 +144,8 @@ impl Completion for Queue {
         {
             let mut state = self.state.lock();
             let slot = &mut state.slots[token as usize];
-            // A flush's buffer is empty: the reserved one stayed.
-            if slot.op != BioOp::Flush {
+            // A flush's or a delete's buffer is empty: the reserved one stayed.
+            if holds_data(slot.op) {
                 slot.buf = Some(buf.into_vec());
             }
             slot.result = r;
@@ -156,11 +163,16 @@ impl Queue {
         let (zio, op, done, size, at, buf) = {
             let mut state = self.state.lock();
             let slot = &mut state.slots[token as usize];
-            let buf = (slot.op != BioOp::Flush).then(|| {
+            let buf = holds_data(slot.op).then(|| {
                 slot.buf
                     .take()
                     .expect("zfs: a disk request's buffer is here")
             });
+            if let BioOp::Delete(_) = slot.op {
+                // The disk's most at once, which is not 0: it is why ZFS trims it.
+                slot.piece = (slot.size - slot.done).min(self.disk.delete_max().max(1));
+                slot.op = BioOp::Delete(slot.piece);
+            }
             (
                 slot.zio,
                 slot.op,
@@ -212,8 +224,8 @@ impl Queue {
         let (zio, op, mut done, size, result, buf) = {
             let mut state = self.state.lock();
             let slot = &mut state.slots[token as usize];
-            // A flush left the reserved buffer where it was.
-            let buf = (slot.op != BioOp::Flush).then(|| {
+            // A flush or a delete left the reserved buffer where it was.
+            let buf = holds_data(slot.op).then(|| {
                 slot.buf
                     .take()
                     .expect("zfs: a finished request's buffer is back")
@@ -234,6 +246,13 @@ impl Queue {
             slot.done = done;
             slot.buf = Some(buf);
         }
+        if let BioOp::Delete(piece) = op
+            && result.is_ok()
+        {
+            done += piece;
+            self.state.lock().slots[token as usize].done = done;
+        }
+        // A flush moves nothing.
         let more = result.is_ok() && done < size;
         if more {
             self.send(s, token);
@@ -429,6 +448,7 @@ fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
             offset: 0,
             size: 0,
             done: 0,
+            piece: 0,
             buf: Some(vec![0; chunk]),
             result: Ok(()),
         })
@@ -551,7 +571,11 @@ unsafe extern "C" fn zfs_abyss_disk_open(
         max_psize.write(disk.bytes());
         logical_ashift.write(logical);
         physical_ashift.write(physical);
-        zfs_abyss_vdev_opened(vd, c_int::from(d.rotation == Rotation::NonRotating));
+        zfs_abyss_vdev_opened(
+            vd,
+            c_int::from(d.rotation == Rotation::NonRotating),
+            c_int::from(disk.delete_max() != 0),
+        );
     }
     0
 }
@@ -625,7 +649,7 @@ unsafe extern "C" fn zfs_abyss_disk_fini(vd: *mut Vd) {
     }
 }
 
-/// A zio's input or output: `op` 0 reads, 1 writes, 2 flushes.
+/// A zio's input or output: `op` 0 reads, 1 writes, 2 flushes, 3 trims.
 ///
 /// # Safety
 /// `tsd` is an open vdev's, and `zio` waits for [`zfs_abyss_zio_done`].
@@ -644,6 +668,7 @@ unsafe extern "C" fn zfs_abyss_disk_io(
     let op = match op {
         0 => BioOp::Read,
         1 => BioOp::Write,
+        3 => BioOp::Delete(size),
         _ => BioOp::Flush,
     };
     let token = queue.take(&s, zio.expose_provenance(), op, offset, size);

@@ -230,3 +230,29 @@ fn report_luns_data() {
     assert_eq!(report_luns(&b[..10]).count(), 0);
     assert_eq!(report_luns(&[]).count(), 0);
 }
+
+#[test]
+fn a_disk_is_trimmed_by_what_its_pages_offer() {
+    let page = |code: u8, payload: &[u8]| {
+        let mut p = [0u8; 64];
+        p[1] = code;
+        p[3] = payload.len() as u8;
+        p[4..4 + payload.len()].copy_from_slice(payload);
+        p
+    };
+    let mut limits = [0u8; 60];
+    limits[16..20].copy_from_slice(&1000u32.to_be_bytes());
+    let limits = page(vpd::BLOCK_LIMITS, &limits);
+    let prov = page(vpd::PROVISIONING, &[0, 0xe0, 0, 0]);
+    assert_eq!(trim_method(&prov, Some(&limits)), Some((Trim::Unmap, 1000)));
+    assert_eq!(trim_method(&prov, None), Some((Trim::Unmap, u32::MAX)));
+    let prov = page(vpd::PROVISIONING, &[0, 0x20, 0, 0]);
+    assert_eq!(
+        trim_method(&prov, Some(&limits)),
+        Some((Trim::WriteSame10, 0xffff))
+    );
+    let prov = page(vpd::PROVISIONING, &[0, 0, 0, 0]);
+    assert_eq!(trim_method(&prov, Some(&limits)), None);
+    let list = unmap_list(0x0102, 3);
+    assert_eq!((list[1], list[3], list[15], list[19]), (22, 16, 2, 3));
+}

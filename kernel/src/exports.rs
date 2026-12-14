@@ -109,6 +109,7 @@ pub(crate) fn keep() {
         crate::fs::kfile::abyss_file_offset,
         crate::fs::kfile::abyss_file_stat,
         crate::fs::kfile::abyss_file_sync,
+        crate::fs::kfile::abyss_file_deallocate,
         crate::fs::kfile::abyss_file_unlink,
         abyss_random_fill,
         abyss_copyin,

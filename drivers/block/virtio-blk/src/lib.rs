@@ -42,17 +42,20 @@ const F_SEG_MAX: u64 = 1 << 2;
 const F_RO: u64 = 1 << 5;
 const F_BLK_SIZE: u64 = 1 << 6;
 const F_FLUSH: u64 = 1 << 9;
+const F_DISCARD: u64 = 1 << 13;
 
 /// Configuration fields.
 const CFG_CAPACITY: u16 = 0;
 const CFG_SIZE_MAX: u16 = 8;
 const CFG_SEG_MAX: u16 = 12;
 const CFG_BLK_SIZE: u16 = 20;
+const CFG_MAX_DISCARD_SECTORS: u16 = 36;
 
 /// Request types and status values (§5.2.6).
 const T_IN: u32 = 0;
 const T_OUT: u32 = 1;
 const T_FLUSH: u32 = 4;
+const T_DISCARD: u32 = 11;
 /// `VIRTIO_BLK_T_GET_ID`: the device's identifier, up to
 /// `VIRTIO_BLK_ID_BYTES` (20) bytes.
 const T_GET_ID: u32 = 8;
@@ -63,8 +66,11 @@ const S_OK: u8 = 0;
 const SECTOR: u64 = 512;
 /// Entries wanted in the request queue.
 const QUEUE: u16 = 256;
-/// Bytes per head in the header block: the header, then the status byte.
-const SLOT: usize = 32;
+/// Bytes per head in the header block: the header, the status byte, then a discard's range.
+const SLOT: usize = 48;
+/// Where a discard's range is in a slot, and its length.
+const RANGE: usize = 32;
+const RANGE_BYTES: u32 = 16;
 /// The largest transfer per request.
 const MAX_TRANSFER: usize = 128 * 1024;
 
@@ -125,7 +131,7 @@ impl Shared {
     /// Maps `bio`'s data, or gives the bio back if it cannot be mapped.
     fn map(&self, bio: &mut Bio) -> Result<Data, ()> {
         match bio.op {
-            BioOp::Flush => Ok(Data::None),
+            BioOp::Flush | BioOp::Delete(_) => Ok(Data::None),
             BioOp::Read => self
                 .tag
                 .map(core::mem::take(&mut bio.buf))
@@ -254,7 +260,13 @@ impl DiskQueues for Shared {
                 bios.push_front(InFlight { bio, data }.finish());
                 break;
             };
-            if segs.len() > self.seg_max || usize::from(q.vq.ring().free()) < segs.len() + 2 {
+            // Besides the data: the header, the status byte, and a discard's range.
+            let others = if matches!(bio.op, BioOp::Delete(_)) {
+                3
+            } else {
+                2
+            };
+            if segs.len() > self.seg_max || usize::from(q.vq.ring().free()) < segs.len() + others {
                 bios.push_front(InFlight { bio, data }.finish());
                 break;
             }
@@ -263,10 +275,17 @@ impl DiskQueues for Shared {
                 BioOp::Read => T_IN,
                 BioOp::Write => T_OUT,
                 BioOp::Flush => T_FLUSH,
+                BioOp::Delete(_) => T_DISCARD,
             };
             q.headers.write_at::<u32>(at, kind);
             q.headers.write_at::<u32>(at + 4, 0);
-            q.headers.write_at::<u64>(at + 8, bio.offset / SECTOR);
+            // A discard names its sectors in its range.
+            let sector = if kind == T_DISCARD {
+                0
+            } else {
+                bio.offset / SECTOR
+            };
+            q.headers.write_at::<u64>(at + 8, sector);
             q.headers.write(at + 16, 0xff);
             let header = (q.headers.bus_addr() + at as u64, 16u32);
             let status = (q.headers.bus_addr() + at as u64 + 16, 1u32);
@@ -275,6 +294,15 @@ impl DiskQueues for Shared {
                 .iter()
                 .map(|g| (g.bus, u32::try_from(g.len).unwrap_or(u32::MAX)));
             let (out, inp): (Buffers, Buffers) = match bio.op {
+                BioOp::Delete(len) => {
+                    // `virtio_blk_discard_write_zeroes`: sector, sectors, flags (none).
+                    let sectors = u32::try_from(len / SECTOR).unwrap_or(u32::MAX);
+                    q.headers.write_at::<u64>(at + RANGE, bio.offset / SECTOR);
+                    q.headers.write_at::<u32>(at + RANGE + 8, sectors);
+                    q.headers.write_at::<u32>(at + RANGE + 12, 0);
+                    let range = (q.headers.bus_addr() + (at + RANGE) as u64, RANGE_BYTES);
+                    (alloc::vec![header, range], alloc::vec![status])
+                }
                 BioOp::Write => (
                     core::iter::once(header).chain(data_segs).collect(),
                     alloc::vec![status],
@@ -353,6 +381,7 @@ impl Driver for VtBlk {
                     | F_RO
                     | F_BLK_SIZE
                     | F_FLUSH
+                    | F_DISCARD
                     // Notifications and interrupts only when the other side
                     // asks (as FreeBSD's vtblk does): far fewer VM exits.
                     | virtio::feature::RING_EVENT_IDX,
@@ -402,6 +431,12 @@ impl Driver for VtBlk {
                 sectors: sectors * SECTOR / u64::from(block),
                 max_transfer: MAX_TRANSFER,
                 read_only: features & F_RO != 0,
+                // `vtblk`: what one discard may cover, if the device discards at all.
+                delete_max: if features & F_DISCARD != 0 {
+                    u64::from(dev.config32(CFG_MAX_DISCARD_SECTORS)) * SECTOR
+                } else {
+                    0
+                },
             };
             let shared = Shared {
                 queue: Mutex::new(
