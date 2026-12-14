@@ -18,6 +18,7 @@
 
 extern crate alloc;
 
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -230,23 +231,19 @@ impl DiskQueues for Shared {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut Vec<Bio>) {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
         let mut q = self.queue.lock(s);
         let mut started = 0;
-        let mut refused = Vec::new();
-        for mut bio in core::mem::take(bios) {
-            if !refused.is_empty() {
-                refused.push(bio);
-                continue;
-            }
+        // The first that does not fit goes back, and those behind it wait with it.
+        while let Some(mut bio) = bios.pop_front() {
             if bio.op == BioOp::Flush && !self.flush {
                 // Nothing to make durable that a cacheless device holds.
                 bio.complete(Ok(()));
                 continue;
             }
             let Ok(data) = self.map(&mut bio) else {
-                refused.push(bio);
-                continue;
+                bios.push_front(bio);
+                break;
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
@@ -254,12 +251,12 @@ impl DiskQueues for Shared {
                 Data::Write(d) => d.segments(),
             };
             let Some(head) = q.vq.ring().next_head() else {
-                refused.push(InFlight { bio, data }.finish());
-                continue;
+                bios.push_front(InFlight { bio, data }.finish());
+                break;
             };
             if segs.len() > self.seg_max || usize::from(q.vq.ring().free()) < segs.len() + 2 {
-                refused.push(InFlight { bio, data }.finish());
-                continue;
+                bios.push_front(InFlight { bio, data }.finish());
+                break;
             }
             let at = usize::from(head) * SLOT;
             let kind = match bio.op {
@@ -292,13 +289,15 @@ impl DiskQueues for Shared {
                     q.slots[usize::from(h)] = Some(InFlight { bio, data });
                     started += 1;
                 }
-                Err(_) => refused.push(InFlight { bio, data }.finish()),
+                Err(_) => {
+                    bios.push_front(InFlight { bio, data }.finish());
+                    break;
+                }
             }
         }
         if started > 0 {
             q.vq.kick();
         }
-        *bios = refused;
     }
 }
 

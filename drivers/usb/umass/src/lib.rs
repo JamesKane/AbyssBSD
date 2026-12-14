@@ -432,7 +432,7 @@ impl DiskQueues for Queues {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut Vec<Bio>) {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
         let u = self.unit;
         self.inner
             .queue

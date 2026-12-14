@@ -27,11 +27,12 @@
 //! retasting, `g_resize_provider`).
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use crate::hold::{Hold, Who};
 use abi::errno::Errno;
@@ -53,7 +54,7 @@ pub trait DiskQueues: Send + Sync {
     /// Starts as many of `bios` as fit on hardware queue `q`, in order,
     /// removing them from the vector. The rest stay, and the class
     /// submits them again when the driver calls [`Disk::resume`].
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut Vec<Bio>);
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>);
 
     /// A request GEOM's DISK class leaves to the driver (`d_ioctl`):
     /// `None` if it has no such request (`ENOTTY`).
@@ -97,7 +98,10 @@ enum Target {
         /// driver's grants.
         queues: PreemptLock<Option<Arc<dyn DiskQueues>>>,
         gate: alloc::boxed::Box<Gate>,
-        deferred: Vec<Mutex<Vec<Bio>>>,
+        deferred: Vec<Mutex<VecDeque<Bio>>>,
+        /// Requests of the path that frees memory that may wait on any one list at once
+        /// ([`Disk::reserve_room`]): each list keeps room for them.
+        room: AtomicUsize,
     },
     Partition {
         parent: Arc<Disk>,
@@ -632,6 +636,7 @@ impl Disk {
                 queues,
                 gate,
                 deferred,
+                room,
             } => {
                 let Ok(_inside) = gate.enter() else {
                     bio.complete(Err(BioError::Gone));
@@ -651,8 +656,15 @@ impl Disk {
                 }
                 let q = sched::this_cpu().id().index() % deferred.len();
                 let mut waiting = deferred[q].lock(s);
+                // Whoever may allocate grows the list past what is kept for those that may
+                // not, so theirs never does.
+                if !bio.is_reserved() {
+                    // Only its value matters.
+                    let more = 1 + room.load(Ordering::Relaxed);
+                    waiting.reserve(more);
+                }
                 // Behind anything already waiting, to keep order.
-                waiting.push(bio);
+                waiting.push_back(bio);
                 if waiting.len() == 1 {
                     queues.submit(s, q, &mut waiting);
                 }
@@ -717,6 +729,30 @@ impl Disk {
         }
     }
 
+    /// Makes room on the disk's lists for `n` more requests of a caller that must not
+    /// allocate to send them ([`Bio::shared`]), until [`Self::unreserve_room`].
+    pub fn reserve_room(&self, s: &Sleepable, n: usize) {
+        match &self.target {
+            Target::Partition { parent, .. } => parent.reserve_room(s, n),
+            Target::Device { deferred, room, .. } => {
+                let all = room.fetch_add(n, Ordering::Relaxed) + n;
+                for list in deferred {
+                    list.lock(s).reserve(all);
+                }
+            }
+        }
+    }
+
+    /// Gives back room [`Self::reserve_room`] made.
+    pub fn unreserve_room(&self, n: usize) {
+        match &self.target {
+            Target::Partition { parent, .. } => parent.unreserve_room(n),
+            Target::Device { room, .. } => {
+                room.fetch_sub(n, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// Resubmits what waits on queue `q`. The driver calls it when a
     /// completion has made room, with none of its own locks held.
     pub fn resume(&self, s: &Sleepable, q: usize) {
@@ -724,6 +760,7 @@ impl Disk {
             queues,
             gate,
             deferred,
+            ..
         } = &self.target
         else {
             return;
@@ -1213,7 +1250,7 @@ const MAX_DEPTH: u32 = 4;
 /// (`g_part_taste`), and tastes them in turn, oldest first, as GEOM's
 /// event queue does (a loop: what a disk holds decides how many).
 fn publish_table(s: &Sleepable, disk: &Arc<Disk>, retasted: bool) {
-    let mut queue = alloc::collections::VecDeque::new();
+    let mut queue = VecDeque::new();
     queue.push_back((Arc::clone(disk), retasted));
     while let Some((d, retasted)) = queue.pop_front() {
         let Some((table, parts)) = taste_one(s, &d, retasted) else {
@@ -1505,7 +1542,10 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         target: Target::Device {
             queues,
             gate: Gate::boxed(),
-            deferred: (0..n).map(|_| Mutex::new(&DEFERRED, Vec::new())).collect(),
+            deferred: (0..n)
+                .map(|_| Mutex::new(&DEFERRED, VecDeque::new()))
+                .collect(),
+            room: AtomicUsize::new(0),
         },
     });
     bus::manager().log(format_args!(
@@ -1552,6 +1592,7 @@ pub fn withdraw(s: &Sleepable, disk: &Arc<Disk>) {
         gate,
         deferred,
         queues,
+        ..
     } = &disk.target
     {
         gate.revoke(s);

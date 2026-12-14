@@ -61,6 +61,7 @@ mod user;
 pub use timeout::set_tunables;
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -1237,12 +1238,12 @@ impl DiskQueues for NsQueues {
         dump::target(&self.ctrl, s, self.nsid, self.shift)
     }
 
-    fn submit(&self, s: &Sleepable, q: usize, bios: &mut Vec<Bio>) {
+    fn submit(&self, s: &Sleepable, q: usize, bios: &mut VecDeque<Bio>) {
         let ctrl = &self.ctrl;
         let qi = q % ctrl.queues.len();
         if ctrl.failed.load(Ordering::Acquire) {
             // `_nvme_qpair_submit_request` on a failed controller.
-            for bio in core::mem::take(bios) {
+            for bio in bios.drain(..) {
                 bio.complete(Err(BioError::Io));
             }
             return;
@@ -1253,21 +1254,17 @@ impl DiskQueues for NsQueues {
             return;
         }
         let mut started = 0u64;
-        let mut refused = Vec::new();
-        for mut bio in core::mem::take(bios) {
-            if !refused.is_empty() {
-                refused.push(bio);
-                continue;
-            }
+        // The first that does not fit goes back, and those behind it wait with it.
+        while let Some(mut bio) = bios.pop_front() {
             let Some(&cid) = io.free.last() else {
-                refused.push(bio);
-                continue;
+                bios.push_front(bio);
+                break;
             };
             // Before `map` takes the buffer.
             let blocks = (bio.len() >> self.shift) as u32;
             let Ok(data) = ctrl.map(&mut bio) else {
-                refused.push(bio);
-                continue;
+                bios.push_front(bio);
+                break;
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
@@ -1317,7 +1314,6 @@ impl DiskQueues for NsQueues {
         if wake {
             ctrl.watch.queue.wake_all();
         }
-        *bios = refused;
     }
 }
 

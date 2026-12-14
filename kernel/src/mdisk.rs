@@ -23,7 +23,7 @@
 //! `g_md_dumpconf`).
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::mem::offset_of;
@@ -64,7 +64,7 @@ impl DiskQueues for Queue {
         1
     }
 
-    fn submit(&self, _: &Sleepable, _: usize, bios: &mut Vec<Bio>) {
+    fn submit(&self, _: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
         let mut q = self.bios.lock();
         if q.1 {
             drop(q);
@@ -73,7 +73,7 @@ impl DiskQueues for Queue {
             }
             return;
         }
-        q.0.append(bios);
+        q.0.extend(bios.drain(..));
         drop(q);
         self.wake.wake_one();
     }

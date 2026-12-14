@@ -34,6 +34,7 @@ extern crate alloc;
 mod sim;
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -607,7 +608,7 @@ impl DiskQueues for Port {
         1
     }
 
-    fn submit(&self, s: &Sleepable, _: usize, bios: &mut Vec<Bio>) {
+    fn submit(&self, s: &Sleepable, _: usize, bios: &mut VecDeque<Bio>) {
         let mut st = self.state.lock(s);
         let Some(drive) = st.drive.clone() else {
             return;
@@ -615,27 +616,26 @@ impl DiskQueues for Port {
         let depth = drive.ncq.unwrap_or(1);
         let shift = drive.sector_size.trailing_zeros();
         let (mut ci, mut sact) = (0u32, 0u32);
-        let mut refused = Vec::new();
-        for mut bio in core::mem::take(bios) {
+        // The first that does not fit goes back, and those behind it wait with it.
+        while let Some(mut bio) = bios.pop_front() {
             let busy = st.issued | ci;
             let queued = drive.ncq.is_some() && bio.op != BioOp::Flush;
             // A non-queued command waits for the queue to drain, and
             // nothing queues behind it.
             let slot = (0..depth).find(|&i| busy & (1 << i) == 0);
-            let blocked = !refused.is_empty()
-                || slot.is_none()
+            let blocked = slot.is_none()
                 || (!queued && busy != 0)
                 || st.slots.iter().flatten().any(InFlight::exclusive)
                 || (drive.ncq.is_none() && busy != 0);
             let Some(slot) = slot.filter(|_| !blocked) else {
-                refused.push(bio);
-                continue;
+                bios.push_front(bio);
+                break;
             };
             let count = (bio.len() >> shift) as u16;
             let lba = bio.offset >> shift;
             let Ok(data) = self.map(&mut bio) else {
-                refused.push(bio);
-                continue;
+                bios.push_front(bio);
+                break;
             };
             let segs: &[vm::dma::Segment] = match &data {
                 Data::None => &[],
@@ -676,7 +676,6 @@ impl DiskQueues for Port {
             }
             self.write(PX_CI, ci);
         }
-        *bios = refused;
     }
 }
 

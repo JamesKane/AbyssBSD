@@ -142,6 +142,11 @@ impl Bio {
         }
     }
 
+    /// Whether its sender may not allocate, and made room for it ([`Bio::shared`]).
+    pub(crate) fn is_reserved(&self) -> bool {
+        matches!(self.done, Some(Caller::Shared(..)))
+    }
+
     /// Bytes transferred.
     #[must_use]
     pub fn len(&self) -> usize {

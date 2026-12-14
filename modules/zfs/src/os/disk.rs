@@ -433,6 +433,8 @@ fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
             result: Ok(()),
         })
         .collect();
+    // The requests of this vdev never make the disk's lists allocate.
+    disk.reserve_room(s, SLOTS as usize);
     let queue = Arc::new(Queue {
         disk,
         chunk,
@@ -572,6 +574,7 @@ unsafe fn detach(vd: *mut Vd, tsd: *mut c_void) {
     // First, so that the vdev is told of nothing from here on.
     claim.release(&s);
     queue.stop(&s);
+    queue.disk.unreserve_room(SLOTS as usize);
     // A completion still returning holds the queue, and runs this module's code.
     while Arc::strong_count(&queue) > 1 {
         spl_usleep_range(1000, 1000);
