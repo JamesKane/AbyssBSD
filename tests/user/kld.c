@@ -1165,6 +1165,50 @@ disk_trim(void)
 	printf("kld: disk trim\n");
 }
 
+static unsigned long long
+zfs_grow_size(void)
+{
+
+	ZPOOL("list", "-Hp", "-o", "size", "abzgrow", NULL);
+	return (strtoull(zfs_out, NULL, 10));
+}
+
+/*
+ * A disk that grows under a pool: `zpool online -e` takes the space up, and with
+ * autoexpand the resize itself does.
+ */
+static void
+zfs_disk_grown(void)
+{
+	unsigned long long before, after;
+	int i;
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 128m -u 21") == 0,
+	    "mdconfig");
+	ZPOOL("create", "-m", "none", "abzgrow", "md21", NULL);
+	before = zfs_grow_size();
+	CHECK(before != 0, "no size");
+	CHECK(shell("/rescue/mdconfig -r -u 21 -s 256m") == 0, "mdconfig -r");
+	CHECK(zfs_grow_size() == before, "grown without being asked");
+	ZPOOL("online", "-e", "abzgrow", "md21", NULL, NULL);
+	after = zfs_grow_size();
+	CHECK(after > before, "online -e: %llu, then %llu", before, after);
+
+	ZPOOL("set", "autoexpand=on", "abzgrow", NULL, NULL, NULL);
+	before = after;
+	CHECK(shell("/rescue/mdconfig -r -u 21 -s 512m") == 0, "mdconfig -r");
+	for (i = 0; i < 300 && (after = zfs_grow_size()) <= before; i++)
+		usleep(100000);
+	CHECK(after > before, "autoexpand: still %llu", after);
+
+	ZPOOL("scrub", "-w", "abzgrow", NULL, NULL, NULL);
+	ZPOOL("status", "abzgrow", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("destroy", "abzgrow", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 21") == 0, "mdconfig -d");
+	printf("kld: zfs disk grown\n");
+}
+
 /*
  * A pool on a disk (docs/ZFS.md §5.4, step 7), which nothing else may write or mount while
  * the pool holds it, found again by looking through the disks.  With the kenv variable
@@ -1431,6 +1475,7 @@ zfs_disks(void)
 	CHECK(status == 0, "mount: %s", out);
 	disk_trim();
 	zfs_disk_pool();
+	zfs_disk_grown();
 	zfs_freebsd_pool();
 	zfs_disk_removed();
 	zfs_disk_boot_code();

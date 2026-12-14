@@ -1370,14 +1370,17 @@ fn take_descendants(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
 /// disk's `mdconfig -r`): requests are held to it from here on. A table
 /// on it is not read again; its partitions keep their places, and one
 /// that now ends past the disk fails its requests there.
-pub fn resize(disk: &Arc<Disk>, sectors: u64) {
+pub fn resize(s: &Sleepable, disk: &Arc<Disk>, sectors: u64) {
     // Only its value matters, as for `sectors()`.
-    disk.sectors.store(sectors, Ordering::Relaxed);
+    if disk.sectors.swap(sectors, Ordering::Relaxed) == sectors {
+        return;
+    }
     // A dump window was fixed at configuration.
     crate::dump::forget(disk, "resized");
     for p in partitions(disk) {
         crate::dump::forget(&p, "its disk was resized");
     }
+    crate::hold::tell_resized(s, disk);
 }
 
 /// Gives `disk` table `t` (a control request's work on it), or none
@@ -1429,6 +1432,7 @@ fn sync(s: &Sleepable, disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
                 // Only its value matters, as for `sectors()`.
                 if p.sectors.swap(e.end - e.start + 1, Ordering::Relaxed) != e.end - e.start + 1 {
                     crate::dump::forget(&p, "resized");
+                    crate::hold::tell_resized(s, &p);
                 }
                 kept.push(index);
             }

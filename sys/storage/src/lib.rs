@@ -29,7 +29,7 @@ pub use disk::{
     alloc_bus, alloc_unit, bio_errno, disks, find, free_bus, partitions, publish, relabel,
     reserve_unit, resize, retaste, set_table, withdraw,
 };
-pub use hold::{Hold, Who, Withdrawn, set_foot_shooting};
+pub use hold::{Hold, Watcher, Who, set_foot_shooting};
 
 /// What modules import from this crate (docs/MODULES.md §5.3): the disk vdev of zfs.ko.
 pub fn exports() {

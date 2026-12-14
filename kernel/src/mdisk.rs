@@ -527,7 +527,7 @@ fn detach(s: &Sleepable, arg: &[u8]) -> Result<(), Errno> {
 /// to whole sectors. Smaller needs `MD_FORCE`, on the disk or the
 /// request; a swap disk's is whole pages, and a malloc disk has none
 /// (`EOPNOTSUPP`).
-fn resize(arg: &[u8]) -> Result<(), Errno> {
+fn resize(s: &Sleepable, arg: &[u8]) -> Result<(), Errno> {
     let unit = get_u32(arg, offset_of!(MdIoctl, md_unit));
     let options = get_u32(arg, offset_of!(MdIoctl, md_options));
     if options & !(MD_FORCE | MD_RESERVE) != 0 {
@@ -557,7 +557,7 @@ fn resize(arg: &[u8]) -> Result<(), Errno> {
         }
         _ => return Err(Errno::EOPNOTSUPP),
     }
-    storage::resize(&u.disk, size / u64::from(u.disk.sector_size()));
+    storage::resize(s, &u.disk, size / u64::from(u.disk.sector_size()));
     Ok(())
 }
 
@@ -606,7 +606,7 @@ impl CharDevice for Control {
         match req {
             MDIOCATTACH => attach(s, arg),
             MDIOCDETACH => detach(s, arg),
-            MDIOCRESIZE => resize(arg),
+            MDIOCRESIZE => resize(s, arg),
             _ => query(arg),
         }
     }

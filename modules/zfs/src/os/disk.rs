@@ -19,7 +19,7 @@ use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 
 use abi::errno::Errno;
 use sched::{Sleepable, WaitQueue};
-use storage::{Bio, BioError, BioOp, Completion, Disk, Hold, Rotation, Withdrawn};
+use storage::{Bio, BioError, BioOp, Completion, Disk, Hold, Rotation, Watcher};
 use sync::SpinLock;
 use vm::object::IoBuf;
 
@@ -58,6 +58,7 @@ unsafe extern "C" {
     fn zfs_abyss_vdev_open_failed(vd: *mut Vd, bad_label: c_int);
     fn zfs_abyss_vdev_opened(vd: *mut Vd, nonrot: c_int, trim: c_int);
     fn zfs_abyss_vdev_remove(vd: *mut Vd);
+    fn zfs_abyss_vdev_resized(vd: *mut Vd);
     fn zfs_abyss_vdev_ids(vd: *const Vd, pool: *mut u64, guid: *mut u64, top: *mut c_int);
     safe fn zfs_abyss_label_offset(psize: u64, label: c_int) -> u64;
     safe fn zfs_abyss_label_size() -> usize;
@@ -311,16 +312,21 @@ unsafe extern "C" fn serve(queue: *mut c_void) {
     queue.room.wake_all();
 }
 
-/// Told that the vdev's disk was withdrawn.
-struct Removal {
+/// The vdev's watch on its disk: told that it was withdrawn or resized.
+struct DiskWatch {
     vd: usize,
 }
 
-impl Withdrawn for Removal {
+impl Watcher for DiskWatch {
     fn withdrawn(&self, _s: &Sleepable) {
         // SAFETY: the vdev outlives its claim's watcher: `detach` (the close's, or the vdev's
         // freeing) releases the claim first, which waits for this call.
         unsafe { zfs_abyss_vdev_remove(core::ptr::with_exposed_provenance_mut(self.vd)) };
+    }
+
+    fn resized(&self, _s: &Sleepable) {
+        // SAFETY: as in `withdrawn`.
+        unsafe { zfs_abyss_vdev_resized(core::ptr::with_exposed_provenance_mut(self.vd)) };
     }
 }
 
@@ -422,7 +428,7 @@ fn choose(s: &Sleepable, vd: *mut Vd, path: &str, name: &str) -> Option<Arc<Disk
 fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
     // SAFETY: the caller's vdev.
     let writes = unsafe { zfs_abyss_vdev_writes(vd) } != 0;
-    let watcher: Arc<dyn Withdrawn> = Arc::new(Removal {
+    let watcher: Arc<dyn Watcher> = Arc::new(DiskWatch {
         vd: vd.expose_provenance(),
     });
     // As FreeBSD's vdev does, a few times over: another may be about to let the disk go.

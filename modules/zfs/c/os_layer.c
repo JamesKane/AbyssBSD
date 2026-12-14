@@ -192,6 +192,7 @@ void zfs_abyss_disk_fini(vdev_t *);
 void zfs_abyss_vdev_open_failed(vdev_t *, int);
 void zfs_abyss_vdev_opened(vdev_t *, int, int);
 void zfs_abyss_vdev_remove(vdev_t *);
+void zfs_abyss_vdev_resized(vdev_t *);
 void zfs_abyss_vdev_ids(const vdev_t *, uint64_t *, uint64_t *, int *);
 uint64_t zfs_abyss_label_offset(uint64_t, int);
 size_t zfs_abyss_label_size(void);
@@ -275,6 +276,48 @@ zfs_abyss_vdev_remove(vdev_t *vd)
 		vd->vdev_remove_wanted = B_TRUE;
 		spa_async_request(vd->vdev_spa, SPA_ASYNC_REMOVE);
 	}
+}
+
+/* A leaf whose disk changed size, named so that it may have gone by now. */
+struct zfs_abyss_grown {
+	uint64_t pool;
+	uint64_t guid;
+};
+
+static void
+zfs_abyss_vdev_expand(void *arg)
+{
+	struct zfs_abyss_grown *grown = arg;
+	spa_t *spa;
+
+	spa_namespace_enter(FTAG);
+	spa = spa_by_guid(grown->pool, grown->guid);
+	if (spa != NULL)
+		spa_open_ref(spa, FTAG);
+	spa_namespace_exit(FTAG);
+	if (spa != NULL) {
+		(void) vdev_online(spa, grown->guid, ZFS_ONLINE_EXPAND, NULL);
+		spa_close(spa, FTAG);
+	}
+	kmem_free(grown, sizeof (*grown));
+}
+
+/*
+ * A disk under vd has a new size (`vdev_geom_resize`): with autoexpand a
+ * healthy vdev takes it up. Not from here, which a close of the vdev waits for.
+ */
+void
+zfs_abyss_vdev_resized(vdev_t *vd)
+{
+	struct zfs_abyss_grown *grown;
+
+	if (vd->vdev_state != VDEV_STATE_HEALTHY || !vd->vdev_spa->spa_autoexpand)
+		return;
+	grown = kmem_alloc(sizeof (*grown), KM_SLEEP);
+	grown->pool = spa_guid(vd->vdev_spa);
+	grown->guid = vd->vdev_guid;
+	(void) taskq_dispatch(system_taskq, zfs_abyss_vdev_expand, grown,
+	    TQ_SLEEP);
 }
 
 /* The guids a label is matched against, and whether vd is a top-level vdev. */

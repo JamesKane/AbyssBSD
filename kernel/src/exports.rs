@@ -351,13 +351,13 @@ drop_slow!(arc_table, storage::Table, "storage::disk::Table");
 drop_slow!(arc_fresh, vm::object::FreshPages);
 drop_slow!(
     arc_withdrawn,
-    dyn storage::Withdrawn,
-    "dyn storage::hold::Withdrawn"
+    dyn storage::Watcher,
+    "dyn storage::hold::Watcher"
 );
 drop_slow!(
     arc_claim_watch,
-    sched::lock::Mutex<Option<Arc<dyn storage::Withdrawn>>>,
-    "sched::lock::mutex::Mutex<core::option::Option<alloc::sync::Arc<dyn storage::hold::Withdrawn>>>"
+    sched::lock::Mutex<Option<Arc<dyn storage::Watcher>>>,
+    "sched::lock::mutex::Mutex<core::option::Option<alloc::sync::Arc<dyn storage::hold::Watcher>>>"
 );
 drop_slow!(
     arc_limit,

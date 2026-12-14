@@ -131,17 +131,20 @@ fn refuses<'a, P: Provider + 'a>(
     }
 }
 
-/// Told that a claimed disk was withdrawn.
-pub trait Withdrawn: Send + Sync {
+/// Told what happens to a claimed disk.
+pub trait Watcher: Send + Sync {
     /// The disk has gone: its requests fail from now on. Called once, from the thread
     /// withdrawing it, which may sleep; it must not give the claim up there.
     fn withdrawn(&self, s: &Sleepable);
+
+    /// The disk has a new size (`g_resize_provider`). The same rules as for [`Self::withdrawn`].
+    fn resized(&self, s: &Sleepable);
 }
 
 static WATCH: LockClass = LockClass::new_untracked("disk claim watch");
 
 /// A claim's watcher, taken away when the claim is given up.
-type Watch = Arc<Mutex<Option<Arc<dyn Withdrawn>>>>;
+type Watch = Arc<Mutex<Option<Arc<dyn Watcher>>>>;
 
 struct Entry {
     id: u64,
@@ -362,7 +365,7 @@ impl Disk {
         s: &Sleepable,
         owner: &'static str,
         writes: bool,
-        watcher: Option<Arc<dyn Withdrawn>>,
+        watcher: Option<Arc<dyn Watcher>>,
     ) -> Result<Hold, Errno> {
         if writes && self.is_read_only() {
             return Err(Errno::EROFS);
@@ -408,17 +411,26 @@ impl Disk {
 
 /// Tells whoever watches a claim on `gone` that it has been withdrawn.
 pub(crate) fn tell_withdrawn(s: &Sleepable, gone: &Arc<Disk>) {
+    watched(s, gone, |w| w.withdrawn(s));
+}
+
+/// Tells whoever watches a claim on `disk` that it has a new size.
+pub(crate) fn tell_resized(s: &Sleepable, disk: &Arc<Disk>) {
+    watched(s, disk, |w| w.resized(s));
+}
+
+fn watched(s: &Sleepable, disk: &Arc<Disk>, call: impl Fn(&dyn Watcher)) {
     let watches: Vec<Watch> = HOLDS
         .lock()
         .iter()
-        .filter(|e| Arc::ptr_eq(&e.disk, gone))
+        .filter(|e| Arc::ptr_eq(&e.disk, disk))
         .filter_map(|e| e.watch.clone())
         .collect();
     for watch in watches {
         // Held over the call, so that a release waits for it.
         let held = watch.lock(s);
         if let Some(w) = held.as_ref() {
-            w.withdrawn(s);
+            call(w.as_ref());
         }
     }
 }
