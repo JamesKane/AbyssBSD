@@ -1,6 +1,6 @@
 # OpenZFS: stage Z2
 
-Status: **proposed design**, revised after review (an independent agent, read-only: "revise"; its
+Status: **accepted design** (the owner, 2026-12-14, with §10 a-d as proposed), revised after review (an independent agent, read-only: "revise"; its
 findings are taken in, §11). It works out stage Z2 of [ADR-0038](adr/0038-openzfs.md), mounted
 datasets, after [ZFS.md](ZFS.md) (stage Z1, done 2026-12-14); §2 lists where it asks that record to
 change and §10 what the owner is asked to decide. The behavior reference is OpenZFS 2.4.2 as

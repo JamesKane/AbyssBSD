@@ -2,7 +2,8 @@
 
 - Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0; decisions 6,
   7 and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md)); decision 8's
-  account of the assembly corrected, accepted by the owner 2026-12-14
+  account of the assembly corrected, accepted by the owner 2026-12-14; decision 7 and stages Z2 and
+  Z3 amended with stage Z2's design ([ZFS-Z2.md](../ZFS-Z2.md)), accepted by the owner 2026-12-14
 - Date: 2026-12-13
 - Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),
@@ -124,9 +125,11 @@ interface"; there is no narrow one.
 
 7. **What `zfs.ko` takes from outside OpenZFS.** FreeBSD's module imports these from its kernel.
    What stands alone is FreeBSD's C, **imported unchanged** (`contrib/freebsd`, by
-   `tools/freebsd/import.sh`, each file under a BSD, ISC or public domain grant) and compiled
-   into the module; what touches this kernel is ours, in Rust. (Amended 2026-12-13: the first
-   form of this decision wrote all of it in Rust.)
+   `tools/freebsd/import.sh`, each file under a BSD, ISC or public domain grant, or zlib's
+   licence for FreeBSD's zlib) and compiled into the module; what touches this kernel is ours, in
+   Rust. (Amended 2026-12-13: the first form of this decision wrote all of it in Rust. Amended
+   2026-12-14: zlib's licence, which is permissive and asks that its notice stay and altered
+   copies be marked, admitted by name; its files are imported unchanged.)
 
    | Need | From |
    |---|---|
@@ -187,8 +190,8 @@ Each ends on both architectures.
 |---|---|---|
 | **Z0** (done 2026-12-13) | Spike: compile the whole portable set against our headers; try FreeBSD's file system files against the interface | Met, but for stack depth, which is a lower bound from direct calls (7 KiB of 16). Decision 5 replaced |
 | **Z1** | The porting layer, the module context (before S7, which planned it with `pf`), the disk provider, the cache's hooks, `/dev/zfs`, `zfs.ko`; the structure layout check, and `zfs_cmd_t` and the error numbers against FreeBSD's; stack depth measured; the creation of a file system, which `zpool create` and `zfs create` need | Stock `zpool create -m none`, `status`, `scrub`, `export`, `import` and `destroy`, and `zfs list`, `create`, `get` and `set`, work in QEMU; a pool made by FreeBSD 15.1 imports; FreeBSD mounts a pool made here, and scrubs it; `kldunload` leaves nothing behind. Scrub speed is recorded, not gated |
-| **Z2** | Mounted datasets: the file system layer in Rust, the page cache, access control lists | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD; `gzip` pools read. Sequential and small-file speed are recorded, not gated |
-| **Z3** | Snapshots, clones, send and receive, volumes, `.zfs`, jails, delegation, encryption | The ZFS tests of FreeBSD's kyua suite triaged as v1.0's were; pools exchanged with FreeBSD 15.1 in both directions |
+| **Z2** | Mounted datasets: the file system layer in Rust, the page cache, access control lists; what a mounted dataset reaches of the rest (suspend and resume for rollback and receive, quotas, `zfs upgrade`, block cloning); the virtual file system's changes for them ([ZFS-Z2.md](../ZFS-Z2.md) §4) | FreeBSD's `fsx` and `pjdfstest` pass as they do on FreeBSD; `gzip` pools read (in full: ZFS-Z2.md §1). Sequential and small-file speed are recorded, not gated |
+| **Z3** | Snapshots' mounting, clones' promotion, send and receive as features, volumes, `.zfs`, jails, delegation, encryption | The ZFS tests of FreeBSD's kyua suite triaged as v1.0's were; pools exchanged with FreeBSD 15.1 in both directions |
 | **Z4** | ZFS root: `lib/zfs-boot`, the preload | An installed ZFS root boots in QEMU and on the X870E |
 | **Z5** | Performance | A ZFS component in the suite, passing [ADR-0014](0014-performance-parity-per-component.md) on both architectures |
 
