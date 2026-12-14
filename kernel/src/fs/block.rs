@@ -239,9 +239,10 @@ pub(crate) struct DiskIo {
 }
 
 impl DiskIo {
-    /// The disk of a file system being mounted: `EBUSY` if it is mounted.
+    /// The disk of a file system being mounted: `EBUSY` if it is mounted, `EPERM` if ZFS
+    /// has it.
     pub(crate) fn new(disk: Arc<storage::Disk>) -> Result<Self, Errno> {
-        let claim = disk.claim_for_mount().ok_or(Errno::EBUSY)?;
+        let claim = disk.claim_for_mount()?;
         Ok(Self {
             claim: SpinLock::new(Some(claim)),
             cache: cache(Arc::clone(&disk), limits()),

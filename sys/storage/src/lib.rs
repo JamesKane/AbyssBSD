@@ -21,10 +21,29 @@ pub mod bio;
 pub mod devstat;
 pub mod disk;
 pub mod dump;
+pub mod hold;
 
-pub use bio::{Bio, BioError, BioOp};
+pub use bio::{Bio, BioError, BioOp, Completion};
 pub use disk::{
     CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rotation, Table,
     alloc_bus, alloc_unit, bio_errno, disks, find, free_bus, partitions, publish, relabel,
     reserve_unit, resize, retaste, set_table, spoil, withdraw,
 };
+pub use hold::{Hold, Withdrawn};
+
+/// What modules import from this crate (docs/MODULES.md §5.3): the disk vdev of zfs.ko.
+pub fn exports() {
+    export::keep!(
+        Bio::shared,
+        BioError::errno,
+        Disk::claim,
+        Disk::read,
+        Disk::strategy,
+        Disk::is_gone,
+        Disk::description,
+        Disk::partition,
+        Hold::release,
+        disk::all,
+        disk::find,
+    );
+}

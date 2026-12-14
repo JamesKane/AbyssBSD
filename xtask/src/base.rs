@@ -1001,6 +1001,8 @@ pub(crate) fn md_image(arch: Arch, extra: &[(&str, &Path)]) -> Result<Option<Vec
     append(&mut md, "dev/", b'5', 0o555, &[])?;
     // An empty `/etc`: `watchdogd` pats only while `stat("/etc")` works.
     append(&mut md, "etc/", b'5', 0o755, &[])?;
+    // FreeBSD's `/etc/zfs`, over which a test mounts a `tmpfs` for `zpool.cache`.
+    append(&mut md, "etc/zfs/", b'5', 0o755, &[])?;
     append(&mut md, "mnt/", b'5', 0o755, &[])?;
     append(&mut md, "tmp/", b'5', 0o1777, &[])?;
     append(&mut md, "bench/", b'5', 0o755, &[])?;

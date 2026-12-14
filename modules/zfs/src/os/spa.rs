@@ -24,14 +24,6 @@ extern "C" fn spa_activate_os(_spa: *mut c_void) {}
 #[unsafe(no_mangle)]
 extern "C" fn spa_deactivate_os(_spa: *mut c_void) {}
 
-/// Whether a disk's reserved boot area holds FreeBSD's boot code, which a new raidz member
-/// would overwrite. Disks come with the disk vdev (ZFS.md §8 step 7), and a file has no boot
-/// area, so none does.
-#[unsafe(no_mangle)]
-extern "C" fn vdev_check_boot_reserve(_spa: *mut c_void, _vdev: *mut c_void) -> c_int {
-    0
-}
-
 // The kernel defines these with these signatures (kernel/src/exports.rs).
 unsafe extern "Rust" {
     safe fn abyss_is_page_daemon() -> bool;

@@ -10,6 +10,7 @@ mod arc;
 mod control;
 mod create;
 mod cred;
+mod disk;
 mod file;
 mod params;
 mod refused;

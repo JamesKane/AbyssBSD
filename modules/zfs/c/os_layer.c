@@ -172,53 +172,292 @@ _Static_assert(offsetof(zfs_file_attr_t, zfa_mode) == 8 &&
     sizeof (zfs_file_attr_t) == 16, "zfs_file_attr_t");
 
 /*
- * The disk vdev comes with ZFS.md §8 step 7. Until then a pool naming a disk is
- * one whose disk does not open.
+ * The disk vdev (modules/zfs/src/os/disk.rs, after vdev_geom.c). The Rust
+ * chooses the disk and moves the data; what reads or writes a vdev_t, a zio_t
+ * or a label's name and value list is here.
  */
-static int
-zfs_abyss_no_disk_open(vdev_t *vd, uint64_t *psize, uint64_t *max_psize,
-    uint64_t *logical_ashift, uint64_t *physical_ashift)
+int zfs_abyss_disk_open(vdev_t *, uint64_t *, uint64_t *, uint64_t *,
+    uint64_t *);
+void zfs_abyss_disk_close(vdev_t *);
+void zfs_abyss_disk_io(void *, zio_t *, int, uint64_t, uint64_t);
+
+const char *zfs_abyss_vdev_path(const vdev_t *);
+void zfs_abyss_vdev_set_path(vdev_t *, const char *);
+void *zfs_abyss_vdev_tsd(const vdev_t *);
+void zfs_abyss_vdev_set_tsd(vdev_t *, void *);
+int zfs_abyss_vdev_takes_any_label(const vdev_t *);
+int zfs_abyss_vdev_reopening(const vdev_t *);
+void zfs_abyss_vdev_open_failed(vdev_t *, int);
+void zfs_abyss_vdev_opened(vdev_t *, int);
+void zfs_abyss_vdev_remove(vdev_t *);
+void zfs_abyss_vdev_ids(const vdev_t *, uint64_t *, uint64_t *, int *);
+uint64_t zfs_abyss_label_offset(uint64_t, int);
+size_t zfs_abyss_label_size(void);
+int zfs_abyss_label_ids(const void *, uint64_t *, uint64_t *, uint64_t *);
+void zfs_abyss_zio_read_buf(zio_t *, const void *, uint64_t, uint64_t);
+void zfs_abyss_zio_write_buf(zio_t *, void *, uint64_t, uint64_t);
+void zfs_abyss_zio_done(zio_t *, int);
+
+const char *
+zfs_abyss_vdev_path(const vdev_t *vd)
 {
-	(void) psize, (void) max_psize;
-	(void) logical_ashift, (void) physical_ashift;
-	vd->vdev_stat.vs_aux = VDEV_AUX_OPEN_FAILED;
-	return (SET_ERROR(ENXIO));
+	return (vd->vdev_path);
 }
 
-static void
-zfs_abyss_no_disk_close(vdev_t *vd)
+void
+zfs_abyss_vdev_set_path(vdev_t *vd, const char *path)
 {
-	(void) vd;
+	spa_strfree(vd->vdev_path);
+	vd->vdev_path = spa_strdup(path);
+}
+
+void *
+zfs_abyss_vdev_tsd(const vdev_t *vd)
+{
+	return (vd->vdev_tsd);
+}
+
+void
+zfs_abyss_vdev_set_tsd(vdev_t *vd, void *tsd)
+{
+	vd->vdev_tsd = tsd;
+	if (tsd == NULL)
+		vd->vdev_delayed_close = B_FALSE;
 }
 
 /*
- * A disk that did not open may still be given input and output, as a child of a
- * mirror: it fails, as a missing vdev's does.
+ * A disk being given to a pool, not one of a pool being loaded, is opened by its
+ * name whatever its label says.
  */
-static void
-zfs_abyss_no_disk_io_start(zio_t *zio)
+int
+zfs_abyss_vdev_takes_any_label(const vdev_t *vd)
 {
-	zio->io_error = SET_ERROR(ENXIO);
-	zio_execute(zio);
+	return (vd->vdev_spa->spa_is_splitting ||
+	    (vd->vdev_prevstate == VDEV_STATE_UNKNOWN &&
+	    (vd->vdev_spa->spa_load_state == SPA_LOAD_NONE ||
+	    vd->vdev_spa->spa_load_state == SPA_LOAD_CREATE)));
+}
+
+int
+zfs_abyss_vdev_reopening(const vdev_t *vd)
+{
+	return (vd->vdev_reopening);
+}
+
+void
+zfs_abyss_vdev_open_failed(vdev_t *vd, int bad_label)
+{
+	vd->vdev_stat.vs_aux = bad_label ? VDEV_AUX_BAD_LABEL :
+	    VDEV_AUX_OPEN_FAILED;
+}
+
+void
+zfs_abyss_vdev_opened(vdev_t *vd, int nonrot)
+{
+	vd->vdev_nowritecache = B_FALSE;
+	vd->vdev_nonrot = nonrot ? B_TRUE : B_FALSE;
+	/* Trim is left out of Z1 (ZFS.md §2). */
+	vd->vdev_has_trim = B_FALSE;
+	vd->vdev_has_securetrim = B_FALSE;
+}
+
+void
+zfs_abyss_vdev_remove(vdev_t *vd)
+{
+	if (!vd->vdev_remove_wanted) {
+		vd->vdev_remove_wanted = B_TRUE;
+		spa_async_request(vd->vdev_spa, SPA_ASYNC_REMOVE);
+	}
+}
+
+/* The guids a label is matched against, and whether vd is a top-level vdev. */
+void
+zfs_abyss_vdev_ids(const vdev_t *vd, uint64_t *pool, uint64_t *guid, int *top)
+{
+	*pool = spa_guid(vd->vdev_spa);
+	*guid = vd->vdev_guid;
+	*top = vd == vd->vdev_top;
+}
+
+/* Where label l's configuration is on a disk of psize bytes. */
+uint64_t
+zfs_abyss_label_offset(uint64_t psize, int l)
+{
+	psize = P2ALIGN_TYPED(psize, sizeof (vdev_label_t), uint64_t);
+	return (l * sizeof (vdev_label_t) +
+	    (l < VDEV_LABELS / 2 ? 0 :
+	    psize - VDEV_LABELS * sizeof (vdev_label_t)) + VDEV_SKIP_SIZE);
+}
+
+size_t
+zfs_abyss_label_size(void)
+{
+	return (sizeof (vdev_phys_t));
+}
+
+/*
+ * The guids of the configuration in a label, or 0 if it holds none that counts
+ * (vdev_geom_read_config). The pool's and the top vdev's are 0 where the label
+ * has none, as a spare's has not.
+ */
+int
+zfs_abyss_label_ids(const void *label, uint64_t *pool, uint64_t *top,
+    uint64_t *guid)
+{
+	const vdev_phys_t *vp = label;
+	nvlist_t *config;
+	uint64_t state, txg;
+
+	if (nvlist_unpack((char *)(uintptr_t)vp->vp_nvlist,
+	    sizeof (vp->vp_nvlist), &config, 0) != 0)
+		return (0);
+	if (nvlist_lookup_uint64(config, ZPOOL_CONFIG_POOL_STATE, &state) != 0 ||
+	    state > POOL_STATE_L2CACHE ||
+	    (state != POOL_STATE_SPARE && state != POOL_STATE_L2CACHE &&
+	    (nvlist_lookup_uint64(config, ZPOOL_CONFIG_POOL_TXG, &txg) != 0 ||
+	    txg == 0))) {
+		nvlist_free(config);
+		return (0);
+	}
+	*pool = *top = *guid = 0;
+	(void) nvlist_lookup_uint64(config, ZPOOL_CONFIG_POOL_GUID, pool);
+	(void) nvlist_lookup_uint64(config, ZPOOL_CONFIG_TOP_GUID, top);
+	(void) nvlist_lookup_uint64(config, ZPOOL_CONFIG_GUID, guid);
+	nvlist_free(config);
+	return (1);
+}
+
+/* What was read, into the zio's buffer; what is to be written, out of it. */
+void
+zfs_abyss_zio_read_buf(zio_t *zio, const void *buf, uint64_t off, uint64_t len)
+{
+	abd_copy_from_buf_off(zio->io_abd, buf, off, len);
+}
+
+void
+zfs_abyss_zio_write_buf(zio_t *zio, void *buf, uint64_t off, uint64_t len)
+{
+	abd_copy_to_buf_off(buf, zio->io_abd, off, len);
+}
+
+void
+zfs_abyss_zio_done(zio_t *zio, int error)
+{
+	zio->io_error = error;
+	zio_delay_interrupt(zio);
+}
+
+/* As FreeBSD's vdev_geom.c has them. */
+static int zfs_vdev_bio_flush_disable;
+static int zfs_vdev_bio_delete_disable;
+ZFS_MODULE_PARAM(zfs_vdev, zfs_vdev_, bio_flush_disable, INT, ZMOD_RW,
+	"Disable BIO_FLUSH");
+ZFS_MODULE_PARAM(zfs_vdev, zfs_vdev_, bio_delete_disable, INT, ZMOD_RW,
+	"Disable BIO_DELETE");
+
+static void
+zfs_abyss_disk_io_start(zio_t *zio)
+{
+	vdev_t *vd = zio->io_vd;
+	int op;
+
+	switch (zio->io_type) {
+	case ZIO_TYPE_READ:
+		op = 0;
+		break;
+	case ZIO_TYPE_WRITE:
+		op = 1;
+		break;
+	case ZIO_TYPE_FLUSH:
+		if (!vdev_readable(vd)) {
+			zio->io_error = SET_ERROR(ENXIO);
+			zio_interrupt(zio);
+			return;
+		}
+		if (zfs_nocacheflush || zfs_vdev_bio_flush_disable) {
+			zio_execute(zio);
+			return;
+		}
+		if (vd->vdev_nowritecache) {
+			zio->io_error = SET_ERROR(ENOTSUP);
+			zio_execute(zio);
+			return;
+		}
+		op = 2;
+		break;
+	default:
+		/* Trim: the vdev says it has none. */
+		if (zfs_vdev_bio_delete_disable) {
+			zio_execute(zio);
+			return;
+		}
+		zio->io_error = SET_ERROR(ENOTSUP);
+		zio_execute(zio);
+		return;
+	}
+	if (vd->vdev_tsd == NULL) {
+		zio->io_error = SET_ERROR(ENXIO);
+		zio_interrupt(zio);
+		return;
+	}
+	if (op != 2)
+		zio->io_target_timestamp = zio_handle_io_delay(zio);
+	zfs_abyss_disk_io(vd->vdev_tsd, zio, op, zio->io_offset,
+	    op == 2 ? 0 : zio->io_size);
 }
 
 static void
-zfs_abyss_no_disk_io_done(zio_t *zio)
+zfs_abyss_disk_io_done(zio_t *zio)
 {
 	(void) zio;
 }
 
 vdev_ops_t vdev_disk_ops = {
-	.vdev_op_io_start = zfs_abyss_no_disk_io_start,
-	.vdev_op_io_done = zfs_abyss_no_disk_io_done,
-	.vdev_op_open = zfs_abyss_no_disk_open,
-	.vdev_op_close = zfs_abyss_no_disk_close,
+	.vdev_op_io_start = zfs_abyss_disk_io_start,
+	.vdev_op_io_done = zfs_abyss_disk_io_done,
+	.vdev_op_open = zfs_abyss_disk_open,
+	.vdev_op_close = zfs_abyss_disk_close,
 	.vdev_op_psize_to_asize = vdev_default_asize,
 	.vdev_op_asize_to_psize = vdev_default_psize,
 	.vdev_op_min_asize = vdev_default_min_asize,
+	.vdev_op_xlate = vdev_default_xlate,
 	.vdev_op_type = VDEV_TYPE_DISK,
 	.vdev_op_leaf = B_TRUE,
 };
+
+/* A child's read is to have a callback; its error reaches the root on its own. */
+static void
+zfs_abyss_boot_read_done(zio_t *zio)
+{
+	(void) zio;
+}
+
+/*
+ * Whether a disk that raidz expansion would write over holds FreeBSD's boot code
+ * in the area between the labels and the data, which starts with the boot
+ * extender's header: a jump over it and "BTX". Behavior reference:
+ * vdev_label_os.c.
+ */
+int
+vdev_check_boot_reserve(spa_t *spa, vdev_t *childvd)
+{
+	static const uint8_t btx[] = { 0xeb, 0x0e, 'B', 'T', 'X' };
+	size_t size = 1ULL << childvd->vdev_top->vdev_ashift;
+	abd_t *abd = abd_alloc_linear(size, B_FALSE);
+	zio_t *root = zio_root(spa, NULL, NULL, ZIO_FLAG_CANFAIL);
+	int error;
+
+	/* A child's offsets are counted from the first label's end. */
+	zio_nowait(zio_vdev_child_io(root, NULL, childvd,
+	    VDEV_BOOT_OFFSET - VDEV_LABEL_START_SIZE, abd, size, ZIO_TYPE_READ,
+	    ZIO_PRIORITY_ASYNC_READ, ZIO_FLAG_CANFAIL, zfs_abyss_boot_read_done,
+	    NULL));
+	error = zio_wait(root);
+	if (error == 0 && memcmp(abd_to_buf(abd), btx, sizeof (btx)) == 0)
+		error = SET_ERROR(EBUSY);
+	abd_free(abd);
+	return (error);
+}
 
 /*
  * Encryption comes in stage Z3. A command that asks for it is refused where its

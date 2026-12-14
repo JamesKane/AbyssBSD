@@ -50,6 +50,29 @@ impl BioError {
 /// What completing a request calls: the buffer back, and the outcome.
 pub type Done = Box<dyn FnOnce(IoBuf, Result<(), BioError>) + Send>;
 
+/// What completing a request calls when it may not allocate (the path that frees memory):
+/// one object, made ahead, told which of its requests finished.
+pub trait Completion: Send + Sync {
+    /// Request `token` finished with `r`, and its buffer comes back. Called as a [`Done`] is,
+    /// where sleeping may not be possible.
+    fn complete(&self, token: u32, buf: IoBuf, r: Result<(), BioError>);
+}
+
+/// Whom a request tells.
+enum Caller {
+    Boxed(Done),
+    Shared(Arc<dyn Completion>, u32),
+}
+
+impl Caller {
+    fn call(self, buf: IoBuf, r: Result<(), BioError>) {
+        match self {
+            Self::Boxed(done) => done(buf, r),
+            Self::Shared(to, token) => to.complete(token, buf, r),
+        }
+    }
+}
+
 /// Requests dropped without being completed (driver bugs).
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 /// Verifier mode: a dropped request is a panic, not a count.
@@ -76,7 +99,7 @@ pub struct Bio {
     /// A driver may take it for DMA and must put it back before
     /// completing. A write may lend a file's pages rather than a copy.
     pub buf: IoBuf,
-    done: Option<Done>,
+    done: Option<Caller>,
     /// The statistics it counts in, ended when it completes.
     pub(crate) trail: crate::devstat::Trail,
 }
@@ -103,7 +126,18 @@ impl Bio {
             op,
             offset,
             buf,
-            done: Some(Box::new(done)),
+            done: Some(Caller::Boxed(Box::new(done))),
+            trail: crate::devstat::Trail::default(),
+        }
+    }
+
+    /// A request whose completion calls `to` with `token`: nothing is allocated.
+    pub fn shared(op: BioOp, offset: u64, buf: IoBuf, to: Arc<dyn Completion>, token: u32) -> Self {
+        Self {
+            op,
+            offset,
+            buf,
+            done: Some(Caller::Shared(to, token)),
             trail: crate::devstat::Trail::default(),
         }
     }
@@ -128,7 +162,7 @@ impl Bio {
         };
         self.trail.end(self.op, bytes);
         if let Some(done) = self.done.take() {
-            done(core::mem::take(&mut self.buf), r);
+            done.call(core::mem::take(&mut self.buf), r);
         }
     }
 }
@@ -145,7 +179,7 @@ impl Drop for Bio {
                 self.buf.len(),
                 self.offset
             );
-            done(core::mem::take(&mut self.buf), Err(BioError::Io));
+            done.call(core::mem::take(&mut self.buf), Err(BioError::Io));
         }
     }
 }

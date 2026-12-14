@@ -1135,9 +1135,11 @@ dependencies = [
  "module",
  "sched",
  "security",
+ "storage",
  "sync",
  "sysctl",
  "vfs",
+ "vm",
  "zfs-spl",
 ]
 
@@ -1519,6 +1521,7 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "bus",
+ "export",
  "geom",
  "gpt",
  "sched",

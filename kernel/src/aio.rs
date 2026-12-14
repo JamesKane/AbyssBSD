@@ -1415,13 +1415,15 @@ fn dispatch(s: &Sleepable, p: &Arc<Process>, k: &Arc<Kaio>, job: &Arc<Job>) -> R
     if socket_key(f).is_some() {
         return socket_queue(s, job, f);
     }
-    let io_ok = job
-        .io
-        .lock()
+    // Out of its lock for the checks, which sleep and fault the buffers in; nothing else has
+    // the job until it is scheduled.
+    let io = job.io.lock().take();
+    let io_ok = io
         .as_ref()
         .is_some_and(|io| (job.op == Op::Read || job.op == Op::Write) && disk_ok(s, f, io));
+    let mapped = io_ok && io.as_ref().is_some_and(disk_buffers_mapped);
+    *job.io.lock() = io;
     if io_ok {
-        let mapped = job.io.lock().as_ref().is_some_and(disk_buffers_mapped);
         if !mapped {
             return Err(Errno::EFAULT);
         }

@@ -237,6 +237,7 @@ pub(crate) fn keep() {
     hal::exports();
     sched::exports();
     bus::exports();
+    storage::exports();
     sync::exports();
     event::exports();
     vm::exports();

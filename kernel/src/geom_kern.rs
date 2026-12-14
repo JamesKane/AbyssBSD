@@ -82,6 +82,7 @@ pub(crate) fn class_named(name: &[u8]) -> Option<&'static str> {
 const CLASS_IDS: u64 = 0xffff_ffff_8190_0000;
 const OBJECT_IDS: u64 = 0xffff_f800_0000_0000;
 const MOUNT_IDS: u64 = 0xffff_fc00_0000_0000;
+const ZFS_IDS: u64 = 0xffff_fa00_0000_0000;
 
 /// The objects of one disk or partition, each an id slot: its own geom
 /// and provider, its PART geom and consumer, its DEV geom (and consumer,
@@ -187,6 +188,8 @@ struct Open {
     serial: u64,
     name: String,
     write: bool,
+    /// An open for writing holds off a claim of the disk (ZFS's).
+    _hold: Option<storage::Hold>,
 }
 
 static OPENS: SpinLock<Vec<Open>> = SpinLock::new(Vec::new());
@@ -237,8 +240,10 @@ fn subtree(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
 pub(crate) fn busy(disk: &Arc<Disk>) -> bool {
     let tree = subtree(disk);
     let serials: Vec<u64> = tree.iter().map(|d| d.serial()).collect();
-    tree.iter()
-        .any(|d| d.table().is_some_and(|t| t.part.opened))
+    disk.is_claimed()
+        || tree
+            .iter()
+            .any(|d| d.table().is_some_and(|t| t.part.opened))
         || OPENS.lock().iter().any(|o| serials.contains(&o.serial))
         || mounts().iter().any(|(_, from, _, _)| {
             storage::find(from).is_some_and(|d| serials.contains(&d.serial()))
@@ -258,7 +263,7 @@ pub(crate) fn table_access(disk: &Arc<Disk>) -> Result<(), Errno> {
     let mounted = mounts()
         .iter()
         .any(|(_, from, _, _)| storage::find(from).is_some_and(|d| d.serial() == serial));
-    if written || mounted {
+    if written || mounted || !disk.claims().is_empty() {
         return Err(Errno::EPERM);
     }
     Ok(())
@@ -309,6 +314,11 @@ pub(crate) fn open(
             return Err(Errno::EPERM);
         }
     }
+    let hold = if write {
+        Some(disk.hold_for_write(footshooting() && whole)?)
+    } else {
+        None
+    };
     let id = NEXT_OPEN.fetch_add(1, Ordering::Relaxed);
     let first_writer = {
         let mut opens = OPENS.lock();
@@ -318,6 +328,7 @@ pub(crate) fn open(
             serial: disk.serial(),
             name: String::from(name),
             write,
+            _hold: hold,
         });
         first
     };
@@ -339,8 +350,13 @@ impl Drop for Opened {
     fn drop(&mut self) {
         let last_writer = {
             let mut opens = OPENS.lock();
-            opens.retain(|o| o.id != self.id);
-            !opens.iter().any(|o| o.serial == self.serial && o.write)
+            // Dropped with the lock gone: a hold's drop takes another.
+            let gone = opens.iter().position(|o| o.id == self.id);
+            let gone = gone.map(|i| opens.remove(i));
+            let last = !opens.iter().any(|o| o.serial == self.serial && o.write);
+            drop(opens);
+            drop(gone);
+            last
         };
         if self.rewrites && last_writer {
             let disk = Weak::clone(&self.disk);
@@ -407,6 +423,8 @@ impl CharDevice for Opened {
 struct Holders {
     opens: Vec<(String, bool)>,
     mounts: Vec<(&'static str, String, bool, u64)>,
+    /// The disks ZFS has claimed: name and serial.
+    claims: Vec<(String, u64)>,
 }
 
 impl Holders {
@@ -769,6 +787,26 @@ impl Builder<'_> {
     }
 }
 
+impl Builder<'_> {
+    /// ZFS's consumers of the disks it has claimed (`vdev_geom_attach`): one geom, and
+    /// `r1w1e1` on each. The class is here only while something is claimed, newest as a
+    /// loaded module's is.
+    fn claims(&mut self) {
+        if self.held.claims.is_empty() {
+            return;
+        }
+        let c = self.m.add_class(ZFS_IDS, "ZFS::VDEV");
+        let g = self.m.add_geom(c, ZFS_IDS | 1, "zfs::vdev", Kind::Vfs);
+        for (name, serial) in &self.held.claims {
+            let Some(p) = self.m.provider(name) else {
+                continue;
+            };
+            let cp = self.m.attach(g, ZFS_IDS | (serial << 8) | 8, p);
+            self.m.open(cp, Access::new(1, 1, 1));
+        }
+    }
+}
+
 /// What made part of the mesh, in the order it happened.
 enum Happened<'a> {
     /// A disk was published.
@@ -817,6 +855,11 @@ pub(crate) fn build() -> Mesh {
             .map(|o| (o.name.clone(), o.write))
             .collect(),
         mounts: mounts(),
+        claims: storage::disk::all()
+            .into_iter()
+            .filter(|d| !d.claims().is_empty())
+            .map(|d| (String::from(d.name()), d.serial()))
+            .collect(),
     };
     let mut b = Builder {
         m: Mesh::new(),
@@ -874,6 +917,7 @@ pub(crate) fn build() -> Mesh {
         b.settle();
     }
     b.mounts();
+    b.claims();
     b.m
 }
 

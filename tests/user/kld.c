@@ -997,32 +997,6 @@ zfs_refusals(void)
 }
 
 /*
- * With the kenv variable abyss.test.zfs_disk naming a spare disk: a pool on a
- * disk is refused, and then the pool is exported and its file copied there, for
- * FreeBSD to import (tests/zfs/exchange.sh).
- */
-static void
-zfs_give_away(void)
-{
-	static char target[64], of[80], out[512];
-	char *dd[] = { __DECONST(char *, "/rescue/dd"),
-	    __DECONST(char *, "if=/tmp/pool"), of,
-	    __DECONST(char *, "bs=1m"), NULL };
-	int status;
-
-	if (kenv(KENV_GET, "abyss.test.zfs_disk", target, sizeof(target)) <= 0)
-		return;
-	CHECK(zfs_run("/rescue/zpool", "create", "-f", "other", target, NULL,
-	    NULL) != 0, "a pool on a disk was made");
-	ZPOOL("export", "tank", NULL, NULL, NULL, NULL);
-	snprintf(of, sizeof(of), "of=%s", target);
-	status = run(dd, out, sizeof(out));
-	CHECK(status == 0, "dd: %s", out);
-	ZPOOL("import", "-d", "/tmp", "tank", NULL, NULL);
-	printf("kld: zfs pool copied to %s\n", target);
-}
-
-/*
  * A pool on a file (docs/ZFS.md §8 step 6): made, used, scrubbed and
  * destroyed.
  */
@@ -1030,28 +1004,39 @@ zfs_give_away(void)
  * In a small guest the pool's file is on a disk, not in memory with the cache:
  * a new file system on the case's scratch disk, known by its size.
  */
-static void
-mount_scratch_disk(void)
+/* The case's virtio disk of this size, which each has one of: "vtbdN". */
+static int
+find_disk(off_t wanted, char *name, size_t len)
 {
-	char command[128];
+	char path[32];
 	off_t size;
 	int fd, i;
 
-	for (i = 0; i < 8; i++) {
-		snprintf(command, sizeof(command), "/dev/vtbd%d", i);
-		fd = open(command, O_RDONLY);
+	for (i = 0; i < 16; i++) {
+		snprintf(path, sizeof(path), "/dev/vtbd%d", i);
+		fd = open(path, O_RDONLY);
 		if (fd < 0)
 			continue;
 		if (ioctl(fd, DIOCGMEDIASIZE, &size) != 0)
 			size = 0;
 		close(fd);
-		if (size == (1536 << 20))
-			break;
+		if (size == wanted) {
+			snprintf(name, len, "vtbd%d", i);
+			return (1);
+		}
 	}
-	CHECK(i < 8, "no scratch disk");
+	return (0);
+}
+
+static void
+mount_scratch_disk(void)
+{
+	char command[128], disk[16];
+
+	CHECK(find_disk(1536 << 20, disk, sizeof(disk)), "no scratch disk");
 	snprintf(command, sizeof(command),
-	    "/rescue/newfs -U /dev/vtbd%d >/dev/null && "
-	    "/rescue/mount /dev/vtbd%d /tmp", i, i);
+	    "/rescue/newfs -U /dev/%s >/dev/null && "
+	    "/rescue/mount /dev/%s /tmp", disk, disk);
 	CHECK(shell(command) == 0, "the scratch disk");
 }
 
@@ -1087,7 +1072,6 @@ zfs_pool(void)
 	ZFS("set", "compression=lz4", "tank/a", NULL, NULL, NULL);
 	ZFS("get", "-Hovalue", "compression", "tank/a", NULL, NULL);
 	CHECK(strcmp(zfs_out, "lz4\n") == 0, "compression %s", zfs_out);
-	zfs_give_away();
 	ZFS("list", NULL, NULL, NULL, NULL, NULL);
 	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
 	ZPOOL("status", NULL, NULL, NULL, NULL, NULL);
@@ -1112,6 +1096,236 @@ zfs_pool(void)
 	CHECK(unlink("/tmp/pool") == 0, "%s", strerror(errno));
 	CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
 	printf("kld: zfs pool on a file\n");
+}
+
+/* A command that must fail, saying why. */
+static void
+zfs_fails_saying(const char *command, const char *why)
+{
+	static char out[512];
+	char *argv[] = { __DECONST(char *, "/rescue/sh"),
+	    __DECONST(char *, "-c"), __DECONST(char *, command), NULL };
+	int status = run(argv, out, sizeof(out));
+
+	printf("kld: %s -> %d %s", command, status, out);
+	CHECK(status != 0 && strstr(out, why) != NULL, "%s: %d %s", command,
+	    status, out);
+}
+
+static int
+geom_has(const char *what)
+{
+	static char xml[65536];
+	size_t len = sizeof(xml) - 1;
+
+	CHECK(sysctlbyname("kern.geom.confxml", xml, &len, NULL, 0) == 0,
+	    "%s", strerror(errno));
+	xml[len < sizeof(xml) - 1 ? len : sizeof(xml) - 1] = '\0';
+	return (strstr(xml, what) != NULL);
+}
+
+/*
+ * A pool on a disk (docs/ZFS.md §5.4, step 7), which nothing else may write or mount while
+ * the pool holds it, found again by looking through the disks.  With the kenv variable
+ * abyss.test.zfs_keep set, the pool is left exported on its disk, the case's blank one, for
+ * FreeBSD to import (tests/zfs/exchange.sh).
+ */
+static void
+zfs_disk_pool(void)
+{
+	char command[256], disk[16], node[32], value[8];
+	int keep;
+
+	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0;
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
+	snprintf(node, sizeof(node), "/dev/%s", disk);
+	ZPOOL("create", "-m", "none", "abzdisk", node, NULL);
+	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
+	SAYS("state: ONLINE");
+	CHECK(geom_has("ZFS::VDEV"), "no class of ZFS's consumers");
+	FAILS(open(node, O_WRONLY), EPERM);
+	snprintf(command, sizeof(command),
+	    "/rescue/mount -t ufs %s /mnt 2>&1", node);
+	zfs_fails_saying(command, "not permitted");
+	ZFS("create", "-ocompression=lz4", "abzdisk/a", NULL, NULL, NULL);
+	/*
+	 * Data for the scrub to read, in neighbouring blocks that are written
+	 * together: the disk is given requests larger than the vdev's buffers.
+	 */
+	CHECK(shell("/rescue/dd if=/dev/random of=/tmp/blob bs=64k count=64 "
+	    "status=none") == 0, "dd");
+	ZFS("create", "-V16M", "abzdisk/vol", NULL, NULL, NULL);
+	ZPOOL("sync", "abzdisk", NULL, NULL, NULL, NULL);
+	ZPOOL("export", "abzdisk", NULL, NULL, NULL, NULL);
+	CHECK(!geom_has("ZFS::VDEV"), "a disk is still claimed");
+	/* Found by the labels, the disks looked through. */
+	ZPOOL("import", "-N", "-o", "cachefile=none", "abzdisk", NULL);
+	ZFS("list", "-Honame", "-r", "abzdisk", NULL, NULL);
+	CHECK(strcmp(zfs_out, "abzdisk\nabzdisk/a\nabzdisk/vol\n") == 0,
+	    "datasets %s", zfs_out);
+	ZFS("destroy", "abzdisk/vol", NULL, NULL, NULL, NULL);
+	ZPOOL("scrub", "-w", "abzdisk", NULL, NULL, NULL);
+	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("clear", "abzdisk", NULL, NULL, NULL, NULL);
+	ZPOOL("reopen", "abzdisk", NULL, NULL, NULL, NULL);
+	ZPOOL("status", "abzdisk", NULL, NULL, NULL, NULL);
+	SAYS("state: ONLINE");
+	if (keep) {
+		ZPOOL("export", "abzdisk", NULL, NULL, NULL, NULL);
+		printf("kld: zfs pool left on %s\n", node);
+	} else {
+		ZPOOL("destroy", "abzdisk", NULL, NULL, NULL, NULL);
+	}
+	CHECK(unlink("/tmp/blob") == 0, "%s", strerror(errno));
+}
+
+/*
+ * FreeBSD's pool (tests/corpus/zfs), a fresh copy of which the case has on a
+ * disk: made there as /dev/md2, so found by its labels.
+ */
+static void
+zfs_freebsd_pool(void)
+{
+	char disk[16];
+
+	if (!find_disk(128 << 20, disk, sizeof(disk))) {
+		CHECK(0, "no FreeBSD pool");
+		return;
+	}
+	ZPOOL("import", "-N", "-o", "cachefile=none", "abz1ord", NULL);
+	ZPOOL("status", "abz1ord", NULL, NULL, NULL, NULL);
+	SAYS(disk);
+	SAYS("state: ONLINE");
+	ZFS("list", "-r", "-tall", "-oname,used,compression", "abz1ord", NULL);
+	SAYS("@");
+	SAYS("lz4");
+	ZPOOL("scrub", "-w", "abz1ord", NULL, NULL, NULL);
+	ZPOOL("status", "abz1ord", NULL, NULL, NULL, NULL);
+	SAYS("scrub repaired 0B");
+	SAYS("with 0 errors");
+	ZPOOL("export", "abz1ord", NULL, NULL, NULL, NULL);
+}
+
+/* A mirror on two memory disks, one of which is pulled out from under it. */
+static void
+zfs_disk_removed(void)
+{
+	int i;
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 96m -u 10 && "
+	    "/rescue/mdconfig -a -t swap -s 96m -u 11") == 0, "mdconfig");
+	ZPOOL("create", "-mnone", "abzmirror", "mirror", "md10", "md11");
+	zfs_fails_saying("/rescue/mdconfig -d -u 10 2>&1", "busy");
+	FAILS(open("/dev/md10", O_WRONLY), EPERM);
+	CHECK(shell("/rescue/mdconfig -d -u 10 -o force") == 0, "force");
+	for (i = 0; i < 50; i++) {
+		ZPOOL("status", "abzmirror", NULL, NULL, NULL, NULL);
+		if (strstr(zfs_out, "REMOVED") != NULL)
+			break;
+		usleep(200000);
+	}
+	SAYS("REMOVED");
+	SAYS("DEGRADED");
+	/* The pool goes on with what is left. */
+	ZFS("create", "abzmirror/after", NULL, NULL, NULL, NULL);
+	ZPOOL("sync", "abzmirror", NULL, NULL, NULL, NULL);
+	ZPOOL("scrub", "-w", "abzmirror", NULL, NULL, NULL);
+	ZPOOL("export", "abzmirror", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-N", "abzmirror", NULL, NULL, NULL);
+	ZPOOL("status", "abzmirror", NULL, NULL, NULL, NULL);
+	SAYS("DEGRADED");
+	ZPOOL("destroy", "abzmirror", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 11") == 0, "mdconfig -d");
+}
+
+/*
+ * A raidz group is not expanded while a disk of it holds FreeBSD's boot code,
+ * which the expansion would write over.
+ */
+static void
+zfs_disk_boot_code(void)
+{
+	CHECK(shell("for u in 14 15 16 17; do /rescue/mdconfig -a -t swap "
+	    "-s 96m -u $u || exit 1; done") == 0, "mdconfig");
+	/* The boot extender's header, 512 KiB in. */
+	CHECK(shell("printf '\\353\\016BTX' | /rescue/dd of=/dev/md14 "
+	    "bs=512 seek=1024 conv=sync status=none") == 0, "dd");
+	CHECK(shell("/rescue/zpool create -mnone abzboot raidz1 md14 md15 md16")
+	    == 0, "zpool create");
+	zfs_fails_saying("/rescue/zpool attach abzboot raidz1-0 md17 2>&1",
+	    "already being used by a boot loader");
+	ZPOOL("destroy", "abzboot", NULL, NULL, NULL, NULL);
+	CHECK(shell("for u in 14 15 16 17; do /rescue/mdconfig -d -u $u || "
+	    "exit 1; done") == 0, "mdconfig -d");
+}
+
+/*
+ * The configuration cache, /etc/zfs/zpool.cache: written as pools come and go,
+ * and enough to import a pool from, though its disk has moved since.  The unload
+ * in the middle, with the pool imported, closes the disk and leaves the file.
+ */
+static void
+zfs_cache_file(void)
+{
+	static const char cache[] = "/etc/zfs/zpool.cache";
+	struct stat sb;
+	int id;
+
+	/* The test's root is read-only. */
+	CHECK(shell("/rescue/mount -t tmpfs tmpfs /etc/zfs") == 0, "mount");
+	CHECK(shell("/rescue/dd if=/dev/zero of=/tmp/vdisk bs=1m count=0 seek=96 status=none && "
+	    "/rescue/mdconfig -a -t vnode -f /tmp/vdisk -u 12") == 0,
+	    "mdconfig");
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	ZPOOL("create", "-mnone", "abzcache", "md12", NULL, NULL);
+	CHECK(stat(cache, &sb) == 0 && sb.st_size > 0, "no cache file: %s",
+	    strerror(errno));
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	CHECK(stat(cache, &sb) == 0 && sb.st_size > 0,
+	    "the unload took the cache file: %s", strerror(errno));
+	CHECK(shell("/rescue/mdconfig -d -u 12 && "
+	    "/rescue/mdconfig -a -t vnode -f /tmp/vdisk -u 13") == 0,
+	    "the disk moved");
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	ZPOOL("list", NULL, NULL, NULL, NULL, NULL);
+	SAYS("no pools available");
+	ZPOOL("import", "-N", "-c", cache, "abzcache", NULL);
+	ZPOOL("status", "abzcache", NULL, NULL, NULL, NULL);
+	SAYS("md13");
+	SAYS("state: ONLINE");
+	ZPOOL("export", "abzcache", NULL, NULL, NULL, NULL);
+	CHECK(stat(cache, &sb) != 0 || sb.st_size == 0,
+	    "the cache file still names the pool");
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	CHECK(shell("/rescue/mdconfig -d -u 13") == 0, "mdconfig -d");
+	CHECK(unlink("/tmp/vdisk") == 0, "%s", strerror(errno));
+	CHECK(unmount("/etc/zfs", 0) == 0, "%s", strerror(errno));
+	printf("kld: zfs pools on disks\n");
+}
+
+/* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
+static void
+zfs_disks(void)
+{
+	static char out[512];
+	char *mount[] = { __DECONST(char *, "/rescue/mount"),
+	    __DECONST(char *, "-t"), __DECONST(char *, "tmpfs"),
+	    __DECONST(char *, "tmpfs"), __DECONST(char *, "/tmp"), NULL };
+	int status;
+
+	status = run(mount, out, sizeof(out));
+	CHECK(status == 0, "mount: %s", out);
+	zfs_disk_pool();
+	zfs_freebsd_pool();
+	zfs_disk_removed();
+	zfs_disk_boot_code();
 }
 
 /*
@@ -1162,6 +1376,7 @@ zfs_device(void)
 	zfs_every_ioctl(1);
 	zfs_every_ioctl(0);
 	zfs_pool();
+	zfs_disks();
 	{
 		/* A number past the table: ZFS_ERR_IOC_CMD_UNAVAIL, which libzfs_core knows. */
 		static char cmd[32768];
@@ -1192,6 +1407,8 @@ zfs_device(void)
 	    strerror((int)(intptr_t)answer));
 	CHECK(close(fd) == 0, "%s", strerror(errno));
 	printf("kld: zfs control device answers\n");
+	zfs_cache_file();
+	CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
 }
 
 /*

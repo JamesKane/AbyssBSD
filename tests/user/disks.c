@@ -11,12 +11,14 @@
  * when there is no disk; prints what failed otherwise.
  */
 
+#include <sys/mman.h>
 #include <sys/param.h>
 #include <sys/disk.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 
 #include <dirent.h>
+#include <aio.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -92,6 +94,29 @@ main(void)
 		snprintf(path, sizeof(path), "/dev/%sp1", name);
 		CHECK(stat(path, &st) == 0 && S_ISCHR(st.st_mode), "%s: %s",
 		    path, strerror(errno));
+	}
+	/*
+	 * Asynchronous reads into memory not yet touched: its pages are
+	 * faulted in, as `vm_fault_quick_hold_pages` does (`zpool import`
+	 * reads labels so).
+	 */
+	{
+		struct aiocb cb, *done;
+		char *fresh = mmap(NULL, 65536, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_PRIVATE, -1, 0);
+		int started;
+
+		CHECK(fresh != MAP_FAILED, "mmap: %s", strerror(errno));
+		memset(&cb, 0, sizeof(cb));
+		cb.aio_fildes = fd;
+		cb.aio_buf = fresh + 8192;
+		cb.aio_nbytes = ss * 2;
+		started = aio_read(&cb);
+		CHECK(started == 0, "aio_read: %s", strerror(errno));
+		if (started == 0)
+			CHECK(aio_waitcomplete(&done, NULL) == (ssize_t)ss * 2 &&
+			    done == &cb, "aio: %s", strerror(errno));
+		munmap(fresh, 65536);
 	}
 	close(fd);
 	if (!failed)

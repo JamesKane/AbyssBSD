@@ -365,18 +365,22 @@ pub fn reserve_unit(name: &'static str, unit: u32) -> bool {
 }
 
 impl Disk {
-    /// Claims the disk for a mount, or nothing if it has one.
-    #[must_use]
-    pub fn claim_for_mount(self: &Arc<Self>) -> Option<MountClaim> {
+    /// Claims the disk for a mount, a swap device or a dump device: `EBUSY` if it has one,
+    /// `EPERM` while ZFS or another holds it alone ([`Disk::claim`]).
+    pub fn claim_for_mount(self: &Arc<Self>) -> Result<MountClaim, Errno> {
         use core::sync::atomic::Ordering;
         // Not over bytes a kernel dump may write (docs/DUMP.md §7).
         if crate::dump::overlaps(self) {
-            return None;
+            return Err(Errno::EBUSY);
         }
-        self.mounted
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-            .ok()
-            .map(|_| MountClaim(Arc::clone(self)))
+        crate::hold::unless_claimed(self, || {
+            self.mounted
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+                .ok()
+                .map(|_| MountClaim(Arc::clone(self)))
+                .ok_or(Errno::EBUSY)
+        })
+        .unwrap_or(Err(Errno::EPERM))
     }
 
     /// Its name (`vtbd0`, `vtbd0p1`).
@@ -1441,6 +1445,9 @@ pub fn withdraw(s: &Sleepable, disk: &Arc<Disk>) {
         }
         // Nothing can reach the driver now; let go of its state.
         queues.lock().take();
+    }
+    for d in &gone {
+        crate::hold::tell_withdrawn(s, d);
     }
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Test tiers and the combined `check`. See docs/BUILD-AND-TEST.md §4.
 
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use crate::arch::Arch;
@@ -438,6 +440,34 @@ const LOWMEM_MEM: &str = "512M";
 /// The low-memory cases' disk (the kernel test finds it by this size).
 const LOWMEM_DISK: u64 = 1536 << 20;
 
+/// The `-kld` cases' blank disk, for a pool of ours (`tests/user/kld.c`, which finds each of
+/// the case's disks by its size).
+const ZFS_BLANK_DISK: u64 = 192 << 20;
+
+/// The `-kld` cases' disks: a fresh copy of the pool FreeBSD 15.1 made
+/// (`tests/corpus/zfs`), and a blank one.
+fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<()> {
+    let pool = disk.with_file_name(format!("zfs-freebsd-{}.img", case.name));
+    let _ = std::fs::remove_file(&pool);
+    util::run(
+        Command::new("zstd")
+            .args(["-d", "-q", "-o"])
+            .arg(&pool)
+            .arg(util::root().join("tests/corpus/zfs/abz1ord.img.zst")),
+    )?;
+    let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
+    std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
+    for (id, img) in [("zfsfreebsd", &pool), ("zfsblank", &blank)] {
+        devices.extend([
+            "-drive".into(),
+            format!("if=none,id={id},format=raw,file={}", img.display()),
+            "-device".into(),
+            format!("virtio-blk-pci,drive={id}"),
+        ]);
+    }
+    Ok(())
+}
+
 const BOOT_CASES: &[BootCase] = &[
     BootCase {
         name: "x86_64",
@@ -492,6 +522,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: graphics held",
             "kld: zfs loads and unloads",
             "kld: zfs pool on a file",
+            "kld: zfs pools on disks",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -522,6 +553,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs loads and unloads",
             "kld: zfs cache target",
             "kld: zfs pool on a file",
+            "kld: zfs pools on disks",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -551,6 +583,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: graphics held",
             "kld: zfs loads and unloads",
             "kld: zfs pool on a file",
+            "kld: zfs pools on disks",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -581,6 +614,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs loads and unloads",
             "kld: zfs cache target",
             "kld: zfs pool on a file",
+            "kld: zfs pools on disks",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -2023,6 +2057,9 @@ fn boot(
                 ]);
             }
         }
+    }
+    if case.name.contains("-kld") {
+        zfs_disks(case, &disk, &mut devices)?;
     }
     // The low-memory cases' disk, sparse.
     if case.lowmem {

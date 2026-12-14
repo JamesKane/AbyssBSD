@@ -5707,14 +5707,14 @@ ktest! {
         storage::dump::configure(&s, &nda).expect("a spare queue pair on nvme0");
         assert_eq!(storage::dump::device_name(), "nda0");
         // A configured disk cannot be mounted.
-        assert!(nda.claim_for_mount().is_none());
+        assert!(nda.claim_for_mount().is_err());
         write_and_check_test_dump(&s, &nda);
         // Configuring it again is allowed: the old configuration goes first.
         storage::dump::configure(&s, &nda).expect("configured again");
         // The configuration goes, and the claim with it.
         storage::dump::remove(None);
         assert_eq!(storage::dump::device_name(), "");
-        assert!(nda.claim_for_mount().is_some());
+        assert!(nda.claim_for_mount().is_ok());
     }
 }
 
