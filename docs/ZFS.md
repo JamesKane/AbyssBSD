@@ -259,9 +259,10 @@ beyond §5:
 - The locks are `RawMutex`, `RawSx` and `RawCv` in `sys/sched`; the C headers' sizes are asserted
   on both sides.
 - Delayed tasks are timed waits of the queue's own threads, so callouts stayed where they are.
-- `taskq_wait_id` of a delayed task not yet due waits until it has run. FreeBSD's drain
-  (`taskqueue_drain_timeout`) stops the callout instead, so by its code the task never runs
-  and its entry is not freed; ours does not follow that. **For the owner to rule.**
+- `taskq_wait_id` of a delayed task not yet due takes it off, and it never runs, as FreeBSD's
+  drain (`taskqueue_drain_timeout`) stops its callout (ruled by the owner 2026-12-14; step 3 had
+  it wait for the task to run). FreeBSD leaks the entry there; ours is freed. No portable code
+  waits for a delayed task.
 - A debug build writes each allocation's size before it and checks it at the free (not for blocks
   aligned to a page), and panics on a read lock of a lock the thread already reads.
 - A low-memory hook runs on the page daemon, which cannot wait for itself: a `KM_SLEEP`

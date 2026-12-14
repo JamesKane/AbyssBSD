@@ -345,9 +345,31 @@ taskqs(void)
 	b = taskq_dispatch_delay(tq, counts, (void *)100, TQ_SLEEP, start + 60000);
 	taskq_wait(tq);
 	CHECK(counter == 0);
-	taskq_wait_id(tq, a);
+	mutex_enter(&lock);
+	while (counter == 0)
+		(void) cv_timedwait(&cv, &lock, ddi_get_lbolt() + 1);
+	mutex_exit(&lock);
 	CHECK(counter == 1 && ddi_get_lbolt() - start >= 60);
-	CHECK(taskq_cancel_id(tq, b, B_TRUE) == 0);
+	/* Waiting for one not yet due takes it off, as FreeBSD's drain does. */
+	taskq_wait_id(tq, b);
+	CHECK(counter == 1 && ddi_get_lbolt() - start < 60000);
+	CHECK(taskq_cancel_id(tq, b, B_TRUE) == ENOENT);
+
+	/* One that is due, behind a busy thread, is waited for. */
+	counter = 0;
+	inside = release = 0;
+	(void) taskq_dispatch(tq, holds, NULL, TQ_SLEEP);
+	wait_for(&inside, 1);
+	start = ddi_get_lbolt();
+	a = taskq_dispatch_delay(tq, counts, (void *)1, TQ_SLEEP, start + 1);
+	mutex_enter(&lock);
+	while (ddi_get_lbolt() - start < 5)
+		(void) cv_timedwait(&cv, &lock, start + 5);
+	mutex_exit(&lock);
+	(void) taskq_dispatch_delay(system_taskq, releases, NULL, TQ_SLEEP,
+	    ddi_get_lbolt() + 20);
+	taskq_wait_id(tq, a);
+	CHECK(release && counter == 1);
 
 	/* A task of the caller's, which queues itself again. */
 	own = tq;

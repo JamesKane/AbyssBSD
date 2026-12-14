@@ -445,18 +445,32 @@ extern "C" fn taskq_wait(queue: &Taskq) {
     queue.drain(|state| !state.pending.is_empty() || !state.running.is_empty());
 }
 
-/// Waits for the task `id`, a delayed one until it has run. (FreeBSD's drain stops the
-/// callout of one not yet due, and it never runs.)
+/// Waits for the task `id`. A delayed one not yet due is taken off instead, and never runs:
+/// FreeBSD's drain stops its callout. (FreeBSD then leaks the entry, which nothing can see;
+/// this frees it.)
 #[unsafe(no_mangle)]
 extern "C" fn taskq_wait_id(queue: &Taskq, id: u64) {
-    queue.drain(|state| {
-        // SAFETY: the queue's lists, under its lock.
-        unsafe {
-            !state.pending.find(id).is_null()
-                || !state.delayed.find(id).is_null()
-                || Taskq::running(state, id)
+    let mut held = queue.hold();
+    // SAFETY: the queue's list, under its lock; owned tasks are the queue's boxes.
+    unsafe {
+        let e = held.delayed.find(id);
+        if !e.is_null() && (*e).due > now_ns() {
+            held.delayed.remove(e);
+            if (*e).owned != 0 {
+                drop(Box::from_raw(e));
+            }
+            queue.done.broadcast();
+            return;
         }
-    });
+    }
+    // SAFETY: the queue's lists, under its lock.
+    while unsafe {
+        !held.pending.find(id).is_null()
+            || !held.delayed.find(id).is_null()
+            || Taskq::running(&held, id)
+    } {
+        queue.sleep(&mut held, &queue.done, None);
+    }
 }
 
 /// Waits for every task dispatched no later than `id`, or all for `id` 0.

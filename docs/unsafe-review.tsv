@@ -168,7 +168,7 @@ modules/zfs/spl/src/print.rs	fb5e09ca8da71d1d	15	80e61b08+	review agent (Claude 
 modules/zfs/spl/src/procfs.rs	508027293753befd	5	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/queue.rs	aff2079962f58374	13	4a89af87+	the lead alone, after the review agent's findings
 modules/zfs/spl/src/stubs.rs	aefb3801761591a1	2	80e61b08+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/spl/src/taskq.rs	d6e28426399b2fb1	36	4a89af87+	the lead alone, after the review agent's findings
+modules/zfs/spl/src/taskq.rs	70bb22f372c85fcc	36	b8db0b96+	the lead alone: one change, on the review of 4a89af87+
 modules/zfs/spl/src/thread.rs	c42ba195804198a2	28	4a89af87+	the lead alone, after the review agent's findings
 modules/zfs/spl/src/time.rs	0c2aebacb04c61b1	11	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/va.rs	5e2b5d7bb0b9fdd5	3	24d40dda+	review agent (Claude Sonnet 5.5), reading only

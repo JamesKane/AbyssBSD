@@ -3937,6 +3937,7 @@ rest): non-null, initialized, and alive for the call.
   - OPEN: a task that queues itself again with a delay while its queue is destroyed leaks its entry.
   - COMMENT: `taskq_empty_ent` made a reference to an entry a worker may be writing. Resolution: it reads the one word through the pointer.
   - OPEN: a worker still holds `&Taskq`, past its last use of it, while `destroy` frees the queue.
+  - Later change, read by the lead alone and tested: `taskq_wait_id` takes a delayed task not yet due off and frees it, under the lock, as `taskq_cancel_id` does. No finding.
 
 ### modules/zfs/spl/src/thread.rs
 - Sites: see docs/unsafe-review.tsv
