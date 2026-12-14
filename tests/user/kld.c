@@ -597,7 +597,8 @@ zfs_round(void)
 /*
  * The opens, their states, the credentials held and the threads' data leave
  * nothing: anything left by each of 512 rounds would show 512 times, far above
- * how the kernel heap's count drifts (by under 100 either way).
+ * how the kernel heap's count drifts (by a little over 100 at most, seen on
+ * aarch64).
  */
 static void
 zfs_rounds_leave_nothing(void)
@@ -667,6 +668,16 @@ zfs_device(void)
 	zfs_sysctls();
 	zfs_every_ioctl(1);
 	zfs_every_ioctl(0);
+	{
+		/* A number past the table: ZFS_ERR_IOC_CMD_UNAVAIL, which libzfs_core knows. */
+		static char cmd[32768];
+		struct iocparm parm = { .version = 15, .cmd = (uintptr_t)cmd };
+
+		fd = open("/dev/zfs", O_RDWR);
+		CHECK(fd >= 0, "%s", strerror(errno));
+		FAILS(ioctl(fd, _IOWR('Z', 0xff, struct iocparm), &parm), 1029);
+		close(fd);
+	}
 	zfs_rounds_leave_nothing();
 
 	fd = open("/dev/zfs", O_RDWR);

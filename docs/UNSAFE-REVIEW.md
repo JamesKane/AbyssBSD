@@ -3979,7 +3979,7 @@ The cache, the buffers and the object layer start and stop, with no device.
   - Every caller that changes `ks_data` or `ks_data_size` uses a virtual statistic, whose data is not freed here.
 - Findings:
   - COMMENT: a null class was left empty instead of `misc`. Resolution: fixed.
-  - OPEN (step 5): there is no default `ks_update`, and a timer statistic panics (no caller).
+  - OPEN (step 6, was step 5): there is no default `ks_update`, and a timer statistic panics (no caller).
 
 ### modules/zfs/spl/src/procfs.rs
 - Sites: see docs/unsafe-review.tsv
@@ -4019,7 +4019,7 @@ The cache, the buffers and the object layer start and stop, with no device.
 The step also changed `context.rs` (the ZFS start and stop around the porting layer's, in `zfs_modevent`'s order; a start that failed is not stopped again), `mem.rs` (`allocate` and `release`, the same size and alignment both ways) and `exports.rs` (`abyss_free_target`, a safe function of a counter). Findings:
 
 - COMMENT: `KM_SLEEP` was 0 where `sys/kmem.h` has 2, and several `safe` foreign items were not argued. Resolution: fixed.
-- OPEN (step 5): the busy check is not atomic against new users, which `/dev/zfs` will bring.
+- OPEN (step 6, was step 5): the busy check is not atomic against new users. `/dev/zfs` brings them; nothing can yet be busy.
 
 ## OpenZFS (docs/ZFS.md), stage Z1 step 5
 

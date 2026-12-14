@@ -300,8 +300,8 @@ sysctls of ours) are the same after the last eight as before them. The operating
 **Step 5 is done** (2026-12-13). `/dev/zfs` answers: stock `zpool list` and `zpool status` say "no
 pools available", `zfs list` says "no datasets available", and the `x86_64-kld` and `aarch64-kld`
 boot cases, debug and release, send every request number with an empty command, as an ordinary
-user and as the superuser, make a call from a thread that then exits (its thread-specific data's
-destructors), and unload the module with the node open. What it settled:
+user and as the superuser, make a call from a thread that then exits, and unload the module with
+the node open. What it settled:
 
 - A character device may keep state for each open behind the unload gate (`sys/bus/src/devnode.rs`);
   revoking drops the opens' states, then the node's.
@@ -337,7 +337,13 @@ destructors), and unload the module with the node open. What it settled:
     `ddt_table_free`), so a `sysctl` reading them as a pool goes would read freed memory. FreeBSD
     has the same order; ours is to close it before pools exist.
   - A signal ending a wait inside an ioctl is still not shown (no call waits without a pool), nor
-    an unload with a call waiting.
+    an unload with a call waiting: revoking the node waits for calls in it without limit.
+  - Thread-specific data's destructors on a user thread are still not shown: no call with an
+    empty command leaves a value behind it. The first successful call on a named pool sets one
+    (`zfs_allow_log_key`), so `zpool create` shows it.
+  - The unload's busy check (§5.8 item 1) answers no, and is not atomic against calls; with
+    mounts and fault injection it must be.
+  - There is no default `ks_update`, and a timer statistic panics (no caller).
   - A command's name and value list is allocated before its privilege is checked, as FreeBSD's
     is, with up to about a fifth of memory.
 
