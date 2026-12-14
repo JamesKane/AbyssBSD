@@ -113,6 +113,10 @@ pub struct SetAttr {
     pub mtime: Option<Timespec>,
     pub birthtime: Option<Timespec>,
     pub flags: Option<u32>,
+    /// The times are being set to now, by `utimes(NULL)` or `UTIME_NOW`, which a writer may do
+    /// as well as the owner (FreeBSD's `VA_UTIMES_NULL`): for a file system that decides
+    /// ([`crate::FileSystem::decides`]).
+    pub now: bool,
 }
 
 /// What a new directory entry names.
@@ -196,6 +200,13 @@ pub trait Node: Send + Sync + Any {
     /// `VOP_ACCESS` reads the node's own fields).
     fn perm(&self, s: &Sleepable) -> Perm {
         Perm::from(&self.attr(s))
+    }
+
+    /// Whether `cred` may access the node as `want` says (FreeBSD's `VOP_ACCESSX`), on a file
+    /// system that decides ([`crate::FileSystem::decides`]); `None` leaves it to the generic
+    /// rule, by mode and access control list.
+    fn access(&self, _s: &Sleepable, _cred: &Cred, _want: u32) -> Option<Result<(), Errno>> {
+        None
     }
 
     /// Applies `a`; the generic layer checked permissions and that a size

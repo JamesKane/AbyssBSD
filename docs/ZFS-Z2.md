@@ -388,3 +388,14 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   a deny entry on a directory cannot be passed by. For step 6: FreeBSD's ZFS sets `st_dev` by
   `vn_fsid`, `(u32)f_fsid[1] << 32 | (u32)f_fsid[0]`, unsigned, and `f_fsid` from the dataset's
   `fsid_guid` (`zfs_vfsops.c:1264`); the capture's `pop` section is to record both for a dataset.
+  K3 is in two parts. (a) The node operations take the caller's credential, with no change
+  in behaviour. (b) `FileSystem::decides`, under which `vfs::ops` keeps only the structural
+  rules; `Node::access` answers access (`VOP_ACCESSX`); `SetAttr::now` carries
+  `VA_UTIMES_NULL`; nullfs decides when the file system below does and then passes the caller's
+  credential down (`null_bypass`). pjdfstest on tmpfs and UFS before and after: the same counts
+  as FreeBSD's, with the one known difference (`chflags/09`). `ktest_fs` decides as ZFS does
+  for `unlink/09`: an append-only file goes, directly and through nullfs, where tmpfs refuses
+  it. Not yet: the masks of `VOP_ACCESSX` past read, write and search (`VADMIN`, `VDELETE` and the
+  rest), which K4's lists need, and K3's `read`, `write`, `deallocate`, `readdir`, `open`,
+  `close`, `advise`, `ioctl` and `allocate` hooks, which come with the steps that use them (5, 7
+  and 9).

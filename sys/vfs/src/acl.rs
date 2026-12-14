@@ -407,7 +407,7 @@ pub fn access(s: &Sleepable, v: &Vnode, cred: &Cred, want: u32) -> Result<(), Er
     if let Some(l) = v.lower() {
         return access(s, l, cred, want);
     }
-    if !enabled(v) {
+    if !enabled(v) && !v.mount().decides() {
         return ops::access_perm(&v.perm(s)?, v.kind(), cred, want);
     }
     let st = v.read(s);
@@ -429,6 +429,11 @@ pub(crate) fn access_locked(
     }
     if let Some(l) = v.lower() {
         return access(s, l, cred, want);
+    }
+    if v.mount().decides()
+        && let Some(r) = node.access(s, cred, want)
+    {
+        return r;
     }
     if enabled(v)
         && let Ok(Some(mut acl)) = stored(s, node, Type::Access)

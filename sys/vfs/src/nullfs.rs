@@ -178,6 +178,12 @@ impl FileSystem for NullFs {
         })
     }
 
+    /// As the file system below: over one that decides, this layer checks nothing and passes
+    /// the caller's credential down, as FreeBSD's `null_bypass` does.
+    fn decides(&self) -> bool {
+        self.lower_mount().decides()
+    }
+
     fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
         // The generic layer renames below instead (`null_rename`).
         Err(Errno::EXDEV)
@@ -220,15 +226,32 @@ fn lower_of(n: &dyn Node) -> Result<&Arc<Vnode>, Errno> {
         .ok_or(Errno::EXDEV)
 }
 
+/// The kernel's credential, for the layer below when this one has checked the caller.
+static KERNEL: Cred = Cred::root();
+
+impl NullNode {
+    /// The credential the layer below is called with: the caller's, when that file system
+    /// decides (it checks, as under FreeBSD's `null_bypass`); else the kernel's, the caller
+    /// having been checked here.
+    fn below<'a>(&self, cred: &'a Cred) -> &'a Cred {
+        if self.lower.mount().decides() {
+            cred
+        } else {
+            &KERNEL
+        }
+    }
+}
+
 impl Node for NullNode {
     fn attr(&self, s: &Sleepable) -> Attr {
         // `st_dev` is this mount's, which the vnode supplies.
         self.lower.attr(s).unwrap_or_default()
     }
 
-    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
-        // Checked here already with the caller's credential; made below.
-        crate::ops::setattr(s, &self.lower, a, &Cred::root(), false)
+    fn setattr(&mut self, s: &Sleepable, cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
+        // Checked here already with the caller's credential, unless the file system below
+        // decides; made below.
+        crate::ops::setattr(s, &self.lower, a, self.below(cred), a.now)
     }
 
     fn fsync(&mut self, s: &Sleepable) -> Result<(), Errno> {
@@ -384,45 +407,45 @@ impl DirectoryNode for NullNode {
     fn create(
         &mut self,
         s: &Sleepable,
-        _cred: &Cred,
+        cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
     ) -> Result<Made, Errno> {
-        let (v, _) = crate::ops::create(s, &self.lower, name, node, c, &Cred::root(), true)?;
+        let (v, _) = crate::ops::create(s, &self.lower, name, node, c, self.below(cred), true)?;
         Ok(Made::from(v.ino()))
     }
 
     fn link(
         &mut self,
         s: &Sleepable,
-        _cred: &Cred,
+        cred: &Cred,
         name: &[u8],
         _ino: u64,
         target: &mut dyn Node,
     ) -> Result<(), Errno> {
         let t = Arc::clone(lower_of(target)?);
-        crate::ops::link(s, &t, &self.lower, name, &Cred::root())
+        crate::ops::link(s, &t, &self.lower, name, self.below(cred))
     }
 
     fn remove(
         &mut self,
         s: &Sleepable,
-        _cred: &Cred,
+        cred: &Cred,
         name: &[u8],
         _child: &mut dyn Node,
     ) -> Result<(), Errno> {
-        crate::ops::remove(s, &self.lower, name, &Cred::root(), false)
+        crate::ops::remove(s, &self.lower, name, self.below(cred), false)
     }
 
     fn rmdir(
         &mut self,
         s: &Sleepable,
-        _cred: &Cred,
+        cred: &Cred,
         name: &[u8],
         _child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {
-        crate::ops::remove(s, &self.lower, name, &Cred::root(), true)
+        crate::ops::remove(s, &self.lower, name, self.below(cred), true)
     }
 
     fn readdir(

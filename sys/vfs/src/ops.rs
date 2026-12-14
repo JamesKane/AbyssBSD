@@ -207,26 +207,35 @@ pub fn create(
         };
     }
     read_only(dir)?;
-    let da = perm_of(s, &st)?;
-    access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
-    if da.flags & IMMUTABLE != 0 {
-        return Err(Errno::EPERM);
-    }
-    // A new node takes its directory's group (BSD semantics); a creator
-    // outside that group cannot make it setgid (FreeBSD's
-    // `ufs_makeinode`).
     let mut c = *c;
-    c.gid = da.gid;
-    if c.mode & S_ISGID != 0 && !cred.in_group(da.gid) && cred.priv_check(Priv::VfsSetgid).is_err()
-    {
-        c.mode &= !S_ISGID;
-    }
-    // Under a default ACL, the new node takes no permission it withholds,
-    // and inherits it (FreeBSD's `ufs_do_posix1e_acl_inheritance_*`).
-    let dacl = crate::acl::inherited(s, dir, st.live()?.node())?;
-    if let Some(d) = &dacl {
-        c.mode = crate::acl::new_file_mode(c.mode, d);
-    }
+    // A file system that decides chooses the group, the set-group-ID bit and what is
+    // inherited itself, in its `create` (K3).
+    let dacl = if dir.mount().decides() {
+        None
+    } else {
+        let da = perm_of(s, &st)?;
+        access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
+        if da.flags & IMMUTABLE != 0 {
+            return Err(Errno::EPERM);
+        }
+        // A new node takes its directory's group (BSD semantics); a creator
+        // outside that group cannot make it setgid (FreeBSD's
+        // `ufs_makeinode`).
+        c.gid = da.gid;
+        if c.mode & S_ISGID != 0
+            && !cred.in_group(da.gid)
+            && cred.priv_check(Priv::VfsSetgid).is_err()
+        {
+            c.mode &= !S_ISGID;
+        }
+        // Under a default ACL, the new node takes no permission it withholds,
+        // and inherits it (FreeBSD's `ufs_do_posix1e_acl_inheritance_*`).
+        let dacl = crate::acl::inherited(s, dir, st.live()?.node())?;
+        if let Some(d) = &dacl {
+            c.mode = crate::acl::new_file_mode(c.mode, d);
+        }
+        dacl
+    };
     let NodeOps::Directory(d) = st.live_mut()? else {
         return Err(Errno::ENOTDIR);
     };
@@ -286,10 +295,13 @@ pub fn remove(
             return Err(Errno::EBUSY);
         }
         read_only(dir)?;
-        let da = perm_of(s, &st)?;
-        access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
         let mut cst = child.write(s);
-        may_unlink(&da, &perm_of(s, &cst)?, cred)?;
+        // A file system that decides checks in its `remove` and `rmdir` (K3).
+        if !dir.mount().decides() {
+            let da = perm_of(s, &st)?;
+            access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
+            may_unlink(&da, &perm_of(s, &cst)?, cred)?;
+        }
         let NodeOps::Directory(d) = st.live_mut()? else {
             return Err(Errno::ENOTDIR);
         };
@@ -350,10 +362,13 @@ pub fn link(
         return Err(Errno::EEXIST);
     }
     read_only(dir)?;
-    access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
     let mut tst = target.write(s);
-    if perm_of(s, &tst)?.flags & (IMMUTABLE | APPEND) != 0 {
-        return Err(Errno::EPERM);
+    // A file system that decides checks in its `link` (K3).
+    if !dir.mount().decides() {
+        access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
+        if perm_of(s, &tst)?.flags & (IMMUTABLE | APPEND) != 0 {
+            return Err(Errno::EPERM);
+        }
     }
     let NodeOps::Directory(d) = st.live_mut()? else {
         return Err(Errno::ENOTDIR);
@@ -600,24 +615,31 @@ pub fn rename(
             return rename(s, fdir, fname, tdir, tname, cred, noreplace);
         }
     }
-    let fda = perm_of(s, guard_of(&mut held, fdir))?;
-    let tda = perm_of(s, guard_of(&mut held, tdir))?;
-    let fa = perm_of(s, guard_of(&mut held, &from))?;
-    access_st(s, fdir, guard_of(&mut held, fdir), cred, VWRITE | VEXEC)?;
-    may_unlink(&fda, &fa, cred)?;
-    access_st(s, tdir, guard_of(&mut held, tdir), cred, VWRITE | VEXEC)?;
-    if tda.flags & IMMUTABLE != 0 {
-        return Err(Errno::EPERM);
-    }
-    if let Some(t) = &to {
-        let ta = perm_of(s, guard_of(&mut held, t))?;
-        may_unlink(&tda, &ta, cred)?;
-        if t.is_dir() && !empty_dir(s, guard_of(&mut held, t))? {
-            return Err(Errno::ENOTEMPTY);
+    // A file system that decides checks in its `rename` (K3).
+    let decides = fdir.mount().decides();
+    if !decides {
+        let fda = perm_of(s, guard_of(&mut held, fdir))?;
+        let tda = perm_of(s, guard_of(&mut held, tdir))?;
+        let fa = perm_of(s, guard_of(&mut held, &from))?;
+        access_st(s, fdir, guard_of(&mut held, fdir), cred, VWRITE | VEXEC)?;
+        may_unlink(&fda, &fa, cred)?;
+        access_st(s, tdir, guard_of(&mut held, tdir), cred, VWRITE | VEXEC)?;
+        if tda.flags & IMMUTABLE != 0 {
+            return Err(Errno::EPERM);
+        }
+        if let Some(t) = &to {
+            let ta = perm_of(s, guard_of(&mut held, t))?;
+            may_unlink(&tda, &ta, cred)?;
         }
     }
+    if let Some(t) = &to
+        && t.is_dir()
+        && !empty_dir(s, guard_of(&mut held, t))?
+    {
+        return Err(Errno::ENOTEMPTY);
+    }
     // Moving a directory to another parent rewrites its `..`.
-    if from.is_dir() && !same_dir {
+    if !decides && from.is_dir() && !same_dir {
         access_st(s, &from, guard_of(&mut held, &from), cred, VWRITE)?;
     }
     // Take the guards apart for the file system.
@@ -742,6 +764,60 @@ pub fn setattr(
     let mut st = v.write(s);
     let cur = attr_of(s, &st)?;
     let mut a = *a;
+    // A program running it keeps its size (FreeBSD's `vn_truncate`).
+    if a.size.is_some() && v.is_text() {
+        return Err(Errno::ETXTBSY);
+    }
+    a.now = times_now;
+    if v.mount().decides() {
+        // The file system applies its own rules in its `setattr` (K3); the kinds are the
+        // system calls' (`kern_truncate`).
+        if a.size.is_some() {
+            match v.kind() {
+                Kind::Directory => return Err(Errno::EISDIR),
+                Kind::Symlink => return Err(Errno::EINVAL),
+                _ => {}
+            }
+        }
+    } else {
+        setattr_rules(s, v, &st, &cur, &mut a, cred)?;
+    }
+    if a.atime.is_some() || a.mtime.is_some() || a.birthtime.is_some() {
+        // A file is not born after it was last modified (FreeBSD's
+        // `setutimes`).
+        if let Some(m) = a.mtime
+            && a.birthtime.is_none()
+            && (m.tv_sec, m.tv_nsec) < (cur.birthtime.tv_sec, cur.birthtime.tv_nsec)
+        {
+            a.birthtime = Some(m);
+        }
+    }
+    st.live_mut()?.node_mut().setattr(s, cred, &a)?;
+    drop(st);
+    // `vop_setattr_post`; a size change moves what `EVFILT_READ` sees.
+    let mut hint = NOTE_ATTRIB;
+    if let Some(size) = a.size {
+        if size > cur.size {
+            hint |= NOTE_EXTEND;
+        }
+        v.size_changed(size);
+    }
+    v.knote(hint);
+    crate::inotify::event(v, IN_ATTRIB);
+    Ok(())
+}
+
+/// The generic rules of a `setattr` (FreeBSD's `ufs_setattr`, `ufs_chmod`, `ufs_chown`,
+/// `vn_utimes_perm`), for a file system that does not decide them itself; may change `a` (the
+/// set-ID bits a change of owner clears, a size ignored for a FIFO).
+fn setattr_rules(
+    s: &Sleepable,
+    v: &Vnode,
+    st: &State,
+    cur: &Attr,
+    a: &mut SetAttr,
+    cred: &Cred,
+) -> Result<(), Errno> {
     if let Some(flags) = a.flags {
         owner(cur.uid, cred)?;
         // With `PRIV_VFS_SYSFLAGS` (root, or root in a jail with
@@ -764,10 +840,6 @@ pub fn setattr(
     }
     // An immutable or append-only file keeps its other attributes
     // (FreeBSD's `ufs_setattr`, `tmpfs_chmod` and the rest).
-    // A program running it keeps its size (FreeBSD's `vn_truncate`).
-    if a.size.is_some() && v.is_text() {
-        return Err(Errno::ETXTBSY);
-    }
     let others = a.mode.is_some()
         || a.uid.is_some()
         || a.gid.is_some()
@@ -817,14 +889,14 @@ pub fn setattr(
                 if cur.flags & APPEND != 0 {
                     return Err(Errno::EPERM);
                 }
-                access_st(s, v, &st, cred, VWRITE)?;
+                access_st(s, v, st, cred, VWRITE)?;
             }
             // "The result is unspecified for file types other than
             // regular files": FreeBSD's file systems ignore the request
             // for a FIFO, a socket or a device (`ufs_setattr`,
             // `tmpfs_chsize`), once `kern_truncate` found it writable.
             Kind::Fifo | Kind::Socket | Kind::CharDevice | Kind::BlockDevice => {
-                access_st(s, v, &st, cred, VWRITE)?;
+                access_st(s, v, st, cred, VWRITE)?;
                 a.size = None;
             }
             Kind::Symlink => return Err(Errno::EINVAL),
@@ -835,33 +907,13 @@ pub fn setattr(
         // a caller who is neither hears why it may not write (FreeBSD's
         // `vn_utimes_perm`).
         if owner(cur.uid, cred).is_err() {
-            if times_now {
-                access_st(s, v, &st, cred, VWRITE)?;
+            if a.now {
+                access_st(s, v, st, cred, VWRITE)?;
             } else {
                 return Err(Errno::EPERM);
             }
         }
-        // A file is not born after it was last modified (FreeBSD's
-        // `setutimes`).
-        if let Some(m) = a.mtime
-            && a.birthtime.is_none()
-            && (m.tv_sec, m.tv_nsec) < (cur.birthtime.tv_sec, cur.birthtime.tv_nsec)
-        {
-            a.birthtime = Some(m);
-        }
     }
-    st.live_mut()?.node_mut().setattr(s, cred, &a)?;
-    drop(st);
-    // `vop_setattr_post`; a size change moves what `EVFILT_READ` sees.
-    let mut hint = NOTE_ATTRIB;
-    if let Some(size) = a.size {
-        if size > cur.size {
-            hint |= NOTE_EXTEND;
-        }
-        v.size_changed(size);
-    }
-    v.knote(hint);
-    crate::inotify::event(v, IN_ATTRIB);
     Ok(())
 }
 
@@ -937,7 +989,10 @@ fn extattr_check(
     if matches!(v.kind(), Kind::CharDevice | Kind::BlockDevice) {
         return Err(Errno::EOPNOTSUPP);
     }
+    // A file system that decides checks the caller in its own calls (K3), as FreeBSD's ZFS
+    // calls `extattr_check_cred` itself.
     match ns {
+        extattr::SYSTEM | extattr::USER if v.mount().decides() => {}
         extattr::SYSTEM => cred.priv_check(Priv::VfsExtattrSystem)?,
         extattr::USER => crate::acl::access(s, v, cred, want)?,
         _ => return Err(Errno::EPERM),

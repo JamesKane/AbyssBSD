@@ -213,6 +213,16 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
+    /// Whether the file system makes the namespace and attribute decisions itself (docs/ZFS-Z2.md
+    /// §4, K3), as FreeBSD's ZFS does in its vnode operations: access ([`crate::node::Node::access`]),
+    /// the sticky bit and file flags on a removal or rename, the owner, flag and privilege rules
+    /// of a `setattr`, a new node's group, set-group-ID bit and inheritance, and the checks of
+    /// extended attributes. The generic layer then keeps only the structural rules: a read-only
+    /// mount, `.` and `..`, kinds, mount points, `ETXTBSY`.
+    fn decides(&self) -> bool {
+        false
+    }
+
     /// Whether access is checked against its nodes' modes. fdescfs grants
     /// everything (`VOP_NULL`), leaving it to the descriptor an open
     /// shares.
@@ -303,6 +313,7 @@ pub struct Mount {
     /// once: lookups and access checks read them on every call.
     names_cached: bool,
     access_checked: bool,
+    decided: bool,
     /// A module's type, which the mount keeps registered (`types::mount`). Last, so the file
     /// system, whose code may be the module's, is dropped first.
     _type: Option<crate::types::TypeHold>,
@@ -359,6 +370,7 @@ impl Mount {
         let type_num = type_num(info.type_name);
         let names_cached = fs.name_cache();
         let access_checked = fs.checks_access();
+        let decided = fs.decides();
         let id = new_fsid(type_num);
         let (fsid, dev) = fs.fsid().unwrap_or((
             [
@@ -370,6 +382,7 @@ impl Mount {
         Arc::new(Self {
             names_cached,
             access_checked,
+            decided,
             id,
             fsid,
             dev,
@@ -422,6 +435,12 @@ impl Mount {
     #[must_use]
     pub fn access_checked(&self) -> bool {
         self.access_checked
+    }
+
+    /// Whether its file system decides ([`FileSystem::decides`]), asked once.
+    #[must_use]
+    pub fn decides(&self) -> bool {
+        self.decided
     }
 
     /// Whether mounts are layered on this one.

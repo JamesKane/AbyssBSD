@@ -2043,6 +2043,49 @@ fs_module_once(void)
 	return (ok);
 }
 
+/*
+ * A file system that decides (docs/ZFS-Z2.md §4, K3): ktestfs, as FreeBSD's ZFS does, lets
+ * an append-only file be removed (pjdfstest's FreeBSD:ZFS branch of unlink/09), where the
+ * generic rule, which /tmp's file system keeps, refuses; an immutable one stays on both.
+ */
+static void
+fs_module_decides(void)
+{
+	struct statfs sf;
+	int fd, id;
+
+	fd = open("/tmp/flagged", O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && close(fd) == 0, "%s", strerror(errno));
+	CHECK(chflags("/tmp/flagged", SF_APPEND) == 0, "%s", strerror(errno));
+	FAILS(unlink("/tmp/flagged"), EPERM);
+	CHECK(chflags("/tmp/flagged", 0) == 0 && unlink("/tmp/flagged") == 0,
+	    "%s", strerror(errno));
+	CHECK(statfs("/tmp", &sf) == 0, "%s", strerror(errno));
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	CHECK(chflags("/mnt/flagged", SF_IMMUTABLE) == 0, "%s",
+	    strerror(errno));
+	FAILS(unlink("/mnt/flagged"), EPERM);
+	CHECK(chflags("/mnt/flagged", SF_APPEND) == 0, "%s", strerror(errno));
+	/* Through a null mount over it, ktestfs still decides (null_bypass). */
+	CHECK(mkdir("/tmp/null", 0755) == 0 &&
+	    shell("/rescue/mount -t nullfs /mnt /tmp/null") == 0, "nullfs: %s",
+	    strerror(errno));
+	CHECK(unlink("/tmp/null/flagged") == 0,
+	    "an append-only file stayed: %s", strerror(errno));
+	FAILS(access("/mnt/flagged", F_OK), ENOENT);
+	CHECK(unmount("/tmp/null", 0) == 0 && rmdir("/tmp/null") == 0, "%s",
+	    strerror(errno));
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	printf("kld: a file system that decides (%s refuses, ktestfs removes)\n",
+	    sf.f_fstypename);
+}
+
 /* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
 static void
 fs_module_rounds(void)
@@ -2144,6 +2187,7 @@ fs_module(void)
 	FAILS(modfind("ktest_fs"), ENOENT);
 	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");
 	printf("kld: a module's file system\n");
+	fs_module_decides();
 	fs_module_rounds();
 }
 

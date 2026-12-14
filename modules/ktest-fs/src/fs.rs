@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `ktestfs`: a root directory (inode 2) holding one file, `hello` (inode 3).
+//! `ktestfs`: a root directory (inode 2) holding a file, `hello` (inode 3), and on a
+//! read-write mount a file `flagged` (inode 4) whose flags change and which can be removed.
+//! It decides as FreeBSD's ZFS does (docs/ZFS-Z2.md §4, K3): an append-only file may be
+//! removed (pjdfstest's `FreeBSD:ZFS` branch of `unlink/09`), an immutable or no-unlink one
+//! may not.
 
 extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::any::Any;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use sched::Sleepable;
@@ -18,6 +23,7 @@ use vfs::{Cred, FileSystem, FsStats, Mount, MountInfo, Rename, Uio};
 const NAME: &str = "ktestfs";
 const ROOT: u64 = 2;
 const HELLO: u64 = 3;
+const FLAGGED: u64 = 4;
 const TEXT: &[u8] = b"hello from a module's file system\n";
 
 pub(crate) fn load(_s: &Sleepable) -> Result<(), Errno> {
@@ -44,7 +50,12 @@ impl FsType for Type {
                 from,
                 io_size: 4096,
             },
-            Box::new(TestFs),
+            Box::new(TestFs {
+                shared: Arc::new(Shared {
+                    present: AtomicBool::new(true),
+                    flags: AtomicU32::new(0),
+                }),
+            }),
         ))
     }
 
@@ -62,7 +73,15 @@ impl FsType for Type {
     }
 }
 
-struct TestFs;
+struct TestFs {
+    shared: Arc<Shared>,
+}
+
+/// What `flagged` is, kept by the mount.
+struct Shared {
+    present: AtomicBool,
+    flags: AtomicU32,
+}
 
 /// Its own `f_fsid` and `st_dev`, as ZFS's come from a dataset (docs/ZFS-Z2.md §4, K7).
 const FSID: [i32; 2] = [0x6b74_6673, 0x0dd_ba11];
@@ -70,6 +89,10 @@ const FSID: [i32; 2] = [0x6b74_6673, 0x0dd_ba11];
 const DEV: u64 = 0x6b74_6673_0ddb_a11e;
 
 impl FileSystem for TestFs {
+    fn decides(&self) -> bool {
+        true
+    }
+
     fn fsid(&self) -> Option<([i32; 2], u64)> {
         Some((FSID, DEV))
     }
@@ -80,8 +103,11 @@ impl FileSystem for TestFs {
 
     fn load(&self, _s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
         match ino {
-            ROOT => Ok(NodeOps::Directory(Box::new(Root))),
+            ROOT => Ok(NodeOps::Directory(Box::new(Root(Arc::clone(&self.shared))))),
             HELLO => Ok(NodeOps::Regular(Box::new(Hello))),
+            FLAGGED if self.shared.present.load(Ordering::Acquire) => Ok(NodeOps::Regular(
+                Box::new(Flagged(Arc::clone(&self.shared))),
+            )),
             _ => Err(Errno::ENOENT),
         }
     }
@@ -117,7 +143,7 @@ fn attr(ino: u64, kind: Kind, mode: u16, size: u64) -> Attr {
     }
 }
 
-struct Root;
+struct Root(Arc<Shared>);
 
 impl Node for Root {
     fn attr(&self, _s: &Sleepable) -> Attr {
@@ -144,6 +170,7 @@ impl DirectoryNode for Root {
         match name {
             b"." | b".." => Ok(ROOT),
             b"hello" => Ok(HELLO),
+            b"flagged" if self.0.present.load(Ordering::Acquire) => Ok(FLAGGED),
             _ => Err(Errno::ENOENT),
         }
     }
@@ -174,14 +201,24 @@ impl DirectoryNode for Root {
         Err(Errno::EROFS)
     }
 
+    /// Only `flagged` goes; the generic layer checked nothing but the mount (K3), so the rule
+    /// is this file system's: ZFS's, which lets an append-only file go.
     fn remove(
         &mut self,
-        _s: &Sleepable,
+        s: &Sleepable,
         _cred: &Cred,
-        _name: &[u8],
-        _child: &mut dyn Node,
+        name: &[u8],
+        child: &mut dyn Node,
     ) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+        use abi::stat::{SF_IMMUTABLE, SF_NOUNLINK, UF_IMMUTABLE, UF_NOUNLINK};
+        if name != b"flagged" {
+            return Err(Errno::EPERM);
+        }
+        if child.attr(s).flags & (SF_IMMUTABLE | SF_NOUNLINK | UF_IMMUTABLE | UF_NOUNLINK) != 0 {
+            return Err(Errno::EPERM);
+        }
+        self.0.present.store(false, Ordering::Release);
+        Ok(())
     }
 
     fn rmdir(
@@ -200,11 +237,17 @@ impl DirectoryNode for Root {
         from: u64,
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
-        let entries: [(&[u8], u64, Kind); 3] = [
+        let all: [(&[u8], u64, Kind); 4] = [
             (b".", ROOT, Kind::Directory),
             (b"..", ROOT, Kind::Directory),
             (b"hello", HELLO, Kind::Regular),
+            (b"flagged", FLAGGED, Kind::Regular),
         ];
+        let entries = if self.0.present.load(Ordering::Acquire) {
+            &all[..]
+        } else {
+            &all[..3]
+        };
         for (i, &(name, ino, kind)) in entries
             .iter()
             .enumerate()
@@ -256,5 +299,48 @@ impl RegularNode for Hello {
 
     fn write(&mut self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
         Err(Errno::EROFS)
+    }
+}
+
+/// A file whose flags change: only by the superuser, the file system's own rule.
+struct Flagged(Arc<Shared>);
+
+impl Node for Flagged {
+    fn attr(&self, _s: &Sleepable) -> Attr {
+        Attr {
+            flags: self.0.flags.load(Ordering::Acquire),
+            ..attr(FLAGGED, Kind::Regular, 0o644, 0)
+        }
+    }
+
+    fn setattr(&mut self, _s: &Sleepable, cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
+        let Some(flags) = a.flags else {
+            return Err(Errno::EOPNOTSUPP);
+        };
+        if !cred.is_root() {
+            return Err(Errno::EPERM);
+        }
+        self.0.flags.store(flags, Ordering::Release);
+        Ok(())
+    }
+
+    fn reclaim(self: Box<Self>, _s: &Sleepable) {}
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+impl RegularNode for Flagged {
+    fn read(&self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
+        Ok(0)
+    }
+
+    fn write(&mut self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
+        Err(Errno::EPERM)
     }
 }
