@@ -263,6 +263,8 @@ pub fn read(
         }
     }
     // As a writer does, short of memory: the pages read go while this reader can let them.
+    // Between two reads the daemon finds the file idle too seldom to keep up with one read
+    // straight through, which without this kills its reader (`page_cache_larger_than_memory`).
     if memory_low() {
         object.drop_clean_behind(&io, at / PAGE, 4 * BEHIND);
     }

@@ -386,7 +386,7 @@ set and get a property, scrub, read the history, export, import, snapshot and de
 - A pool's statistics are `kstat.zfs.<pool>.*`. OpenZFS frees two statistics' data before it
   deletes them (`spa_stats_destroy`, `ddt_unload`); their sysctls are taken away first (`--wrap`).
   The data set statistics come with mounting (Z2), and their string value with them.
-- **Stack** (§7): the most an ioctl used is 8,880 bytes on x86_64 and 9,376 on aarch64.
+- **Stack** (§7): the most an ioctl used is 9,232 bytes on x86_64 and 9,744 on aarch64.
 - **Little memory**: the `-lowmem` cases run the same test in a 512 MiB guest with 180 MiB of
   managed memory (debug; a release build has more), with the pool's file on the case's disk
   rather than in `tmpfs`. The test raises the cache's target to 96 MiB (within the 128M `arc.max`
@@ -395,11 +395,11 @@ set and get a property, scrub, read the history, export, import, snapshot and de
 - **A kernel fault this found**, with no ZFS in it: reading a file larger than memory killed the
   reader, or hung the machine. `read` kept its transfer open while it waited for a page, so the
   page daemon left all of that file's pages alone (`sys/vfs/src/pagecache.rs`). It now frees the
-  pages behind it and waits with no transfer open. `page_cache_larger_than_memory` reads one file
-  of twice the memory.
+  pages behind it and waits with no transfer open, and short of memory drops them at the end of
+  each read too, without which the same file still fails. `page_cache_larger_than_memory` reads
+  one file of twice the memory. A swapped page read back still waits with the transfer open.
 - **Not shown**: the cache evicting much data. Nothing here puts file data in it: a receive's
-  blocks do not stay (48 MiB received, and then partly rewritten, left under 3 MiB cached), a
-  send does not cache what it reads, and nothing is mounted. It comes with Z2, or step 8's loops.
+  blocks do not stay cached, nor what a send or a scrub reads, and nothing is mounted. It comes with Z2, or step 8's loops.
   The open item of step 4 (the page daemon waiting on an eviction that waits for memory) is as
   before: FreeBSD's code has the same shape, and no run has hit it.
 
