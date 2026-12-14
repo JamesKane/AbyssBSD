@@ -404,6 +404,28 @@ set and get a property, scrub, read the history, export, import, snapshot and de
   The open item of step 4 (the page daemon waiting on an eviction that waits for memory) is as
   before: FreeBSD's code has the same shape, and no run has hit it.
 
+**Step 7 is done** (2026-12-14). Pools on disks: `zpool create`, `export`, `import` (by search and
+by `zpool.cache`), `scrub`, a mirror losing a disk, and the 15.1 image of step 1 imported. A pool
+made here was imported, mounted and scrubbed by FreeBSD 15.1 (`tests/zfs/exchange.sh`). The four
+`-kld` boot cases run it (`abyss.test.zfs_disks`). What it settled, and where it departs from §5:
+
+- The vdev is Rust (`modules/zfs/src/os/disk.rs`), one thread for each vdev rather than each pool.
+  It waits and completes on buffers reserved at the open, 16 of 128 KiB.
+- A claim (`sys/storage/src/hold.rs`) does what GEOM's access counts do for it: it, a write open, a
+  mount and a partition table with uncommitted edits hold each other off, down and up the
+  partitions. It is told of a withdrawn disk (§5.8's "disk removal listener"). Claiming to write
+  spoils the partition table, and the last close has it tasted again. `spoil` and `retaste` now
+  exclude each other, as GEOM's one event thread did for them.
+- A removed disk is noticed at the next transaction group. A disk's growth (`autoexpand`), its
+  physical path and trim are not taken up.
+- A claim also refuses a read-only mount, where FreeBSD allows one.
+- A release build inlines into a module what it calls of the kernel's, private parts and all. The
+  vdev waits through `sched::wait_for`, which takes its condition by reference, and the kernel
+  keeps and stands in for the rest (`kernel/src/exports.rs`).
+- A kernel fault it found: `aio` on a disk answered `EFAULT` for buffers not yet touched, having
+  looked at them under a spin lock. `zpool import` reads labels that way.
+- Guest stack marks: 9.3 KiB (`x86_64`) and 10.6 KiB (`aarch64`) of 16 KiB.
+
 ## 9. Risks
 
 - **File system creation** (§2) is behavior reproduced from reading, and a mistake shows only when

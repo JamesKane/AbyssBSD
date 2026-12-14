@@ -134,6 +134,7 @@ pub const ORDERS: usize = Order::MAX.index() + 1;
 /// What modules import from this crate that only it can name (docs/MODULES.md §5.3).
 pub fn exports() {
     dma::exports();
+    export::keep!(object::IoBuf::into_vec);
 }
 
 #[cfg(test)]

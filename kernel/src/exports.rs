@@ -228,6 +228,12 @@ pub(crate) fn keep() {
         arc_thread,
         arc_object,
         arc_pci_child,
+        arc_unit,
+        arc_disk,
+        arc_table,
+        arc_fresh,
+        arc_withdrawn,
+        arc_claim_watch,
         arc_any,
         module_alloc_error,
         witness_vec_u64,
@@ -338,6 +344,20 @@ drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
 drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
 drop_slow!(arc_pci_child, pci::bus::PciChild);
+drop_slow!(arc_unit, ());
+drop_slow!(arc_disk, storage::Disk, "storage::disk::Disk");
+drop_slow!(arc_table, storage::Table, "storage::disk::Table");
+drop_slow!(arc_fresh, vm::object::FreshPages);
+drop_slow!(
+    arc_withdrawn,
+    dyn storage::Withdrawn,
+    "dyn storage::hold::Withdrawn"
+);
+drop_slow!(
+    arc_claim_watch,
+    sched::lock::Mutex<Option<Arc<dyn storage::Withdrawn>>>,
+    "sched::lock::mutex::Mutex<core::option::Option<alloc::sync::Arc<dyn storage::hold::Withdrawn>>>"
+);
 drop_slow!(
     arc_limit,
     dyn Fn(bool) + core::marker::Sync + core::marker::Send,

@@ -1312,10 +1312,21 @@ pub fn relabel(s: &Sleepable, part: &Arc<Disk>) {
     tell(s, Event::Relabeled { disk: part, old });
 }
 
+static TASTE: LockClass = LockClass::new_untracked("disk retaste");
+
+/// Held by [`spoil`] and [`retaste`], which GEOM runs on its one event thread: here claimers,
+/// openers and the event thread call them, and each must see the other's whole work.
+static TASTING: Mutex<()> = Mutex::new(&TASTE, ());
+
 /// Withdraws `disk`'s partitions, as GEOM withers its partition table
 /// when another opens the disk for writing (`g_part_spoiled`): the table
 /// may be rewritten. The caller sees that none of them is open.
 pub fn spoil(s: &Sleepable, disk: &Arc<Disk>) {
+    let _one = TASTING.lock(s);
+    spoil_locked(s, disk);
+}
+
+fn spoil_locked(s: &Sleepable, disk: &Arc<Disk>) {
     let gone = take_descendants(disk);
     *disk.table.lock() = None;
     for d in &gone {
@@ -1327,6 +1338,7 @@ pub fn spoil(s: &Sleepable, disk: &Arc<Disk>) {
 /// on the last write close): a table written there is published. Nothing
 /// happens while its partitions are still there, or once it is withdrawn.
 pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
+    let _one = TASTING.lock(s);
     if disk.is_gone() || disk.table().is_some() {
         return;
     }
@@ -1338,7 +1350,7 @@ pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
     // tastes nothing while a writer holds the disk. Looked at once the publishing is done, so
     // a claim either is seen here or spoils what was published.
     if crate::hold::claimed_to_write(disk) {
-        spoil(s, disk);
+        spoil_locked(s, disk);
     }
 }
 

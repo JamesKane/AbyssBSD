@@ -4134,6 +4134,19 @@ lead's, tested.
 - Findings:
   - BUG: `zvol_os_rename_minor` had the wrong signature. Resolution: fixed.
 
+### modules/zfs/src/os/disk.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `vd` is a live `vdev_t` through each vdev operation. Its `vdev_tsd` is null or the open's `Box<Open>`, which only `detach` takes, from the close or from the vdev's freeing, with no input or output to come.
+  - `vd` outlives the claim's watcher and the vdev's thread: `detach` gives the claim up first, which waits for a call of the watcher, and then waits for the thread to end.
+  - A zio lives until `zfs_abyss_zio_done`, called once; one slot holds it, and a slot's buffer is one thread's at a time, within the zio's size.
+  - The thread consumes the one `Arc` made for it, and `detach` returns only when no completion still holds the queue.
+  - `vdev_path` is copied before it can be freed; a label read that succeeds returns a whole label.
+- Findings:
+  - BUG: a disk a reopen kept, whose open never came (a faulted vdev), was never let go, leaving `vd` named by a thread and a watcher after its freeing. Resolution: fixed (`vdev_op_fini`).
+  - BUG: two claims of one owner on a disk and on its partition both held; a read-only disk was opened to write; a late retaste published partitions under a claim; data was copied under a spin lock. Resolution: fixed.
+  - COMMENT: two safety comments named the wrong thing that keeps `vd` alive. Resolution: fixed.
+
 ### modules/zfs/src/os/refused.rs
 - Sites: see docs/unsafe-review.tsv
 - Invariants:

@@ -45,9 +45,12 @@ pub fn exports() {
         Disk::partition_index,
         disk::spoil,
         disk::retaste,
+        disk::relabel,
         Disk::description,
         Disk::partition,
+        Disk::bytes,
         Hold::release,
+        Hold::leave,
         disk::all,
         disk::find,
     );

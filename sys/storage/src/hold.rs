@@ -81,7 +81,17 @@ impl Hold {
 }
 
 impl Drop for Hold {
+    #[inline]
     fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+impl Hold {
+    /// Takes the hold's entry away, if it is still there. What dropping one does, by a name
+    /// a module can be given: a destructor has none.
+    #[inline(never)]
+    pub fn leave(&mut self) {
         let gone = {
             let mut holds = HOLDS.lock();
             let at = holds.iter().position(|e| e.id == self.id);
@@ -153,6 +163,10 @@ impl Disk {
         }
         if writes && self.is_read_only() {
             return Err(Errno::EROFS);
+        }
+        // Edits of the table not yet committed hold the disk (`g_part`'s own open).
+        if writes && self.table().is_some_and(|t| t.part.opened) {
+            return Err(Errno::EPERM);
         }
         if mounted.iter().any(|d| d.is_mounted())
             || holds.iter().any(|e| {

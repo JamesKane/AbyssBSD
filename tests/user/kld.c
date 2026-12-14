@@ -1262,6 +1262,11 @@ zfs_disk_holds(void)
 	CHECK(zfs_run("/rescue/zpool", "create", "-f", "-mnone", "abzwhole",
 	    "md20", NULL) != 0, "a pool over another's partition");
 	ZPOOL("destroy", "abzpart", NULL, NULL, NULL, NULL);
+	/* Edits of the table not yet committed hold the disk. */
+	CHECK(shell("/rescue/gpart delete -f x -i 1 md20") == 0, "gpart");
+	CHECK(zfs_run("/rescue/zpool", "create", "-f", "-mnone", "abzwhole",
+	    "md20", NULL) != 0, "a pool over uncommitted edits");
+	CHECK(shell("/rescue/gpart undo md20") == 0, "gpart undo");
 	/* A pool on the whole disk takes the partitions away. */
 	ZPOOL("create", "-f", "-mnone", "abzwhole", "md20", NULL);
 	CHECK(access("/dev/md20p1", F_OK) != 0, "a partition under the pool");

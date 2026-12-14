@@ -113,6 +113,12 @@ struct State {
     ended: bool,
 }
 
+/// Waits on `q` until `done`, which runs as in `WaitQueue::wait_until`. By the kernel's own
+/// wait: that generic one would be compiled into the module, scheduler internals and all.
+fn wait(s: &Sleepable, q: &WaitQueue, mut done: impl FnMut() -> bool) {
+    let _ = sched::wait_for(s, q, &mut done, None, false);
+}
+
 /// What a vdev's requests and its thread share.
 struct Queue {
     disk: Arc<Disk>,
@@ -183,7 +189,7 @@ impl Queue {
     /// Takes a free slot for a zio, waiting for one.
     fn take(&self, s: &Sleepable, zio: usize, op: BioOp, offset: u64, size: u64) -> u32 {
         let mut found = None;
-        self.room.wait_until(s, || {
+        wait(s, &self.room, || {
             let mut state = self.state.lock();
             found = state.free.pop();
             if let Some(i) = found {
@@ -240,7 +246,7 @@ impl Queue {
         }
         self.room.wake_all();
         if result == Err(BioError::Gone) {
-            // SAFETY: the vdev is open while it has requests under way.
+            // SAFETY: a close joins this thread before the vdev goes (`Queue::stop`).
             unsafe { zfs_abyss_vdev_remove(core::ptr::with_exposed_provenance_mut(self.vd)) };
         }
         let error = result.map_or_else(BioError::errno, |()| 0);
@@ -252,7 +258,7 @@ impl Queue {
         loop {
             let mut next = None;
             let mut stop = false;
-            self.work.wait_until(s, || {
+            wait(s, &self.work, || {
                 let mut state = self.state.lock();
                 next = state.finished.pop_front();
                 stop = state.stop;
@@ -267,11 +273,12 @@ impl Queue {
 
     /// Ends the thread, once every request is done.
     fn stop(&self, s: &Sleepable) {
-        self.room
-            .wait_until(s, || self.state.lock().free.len() == SLOTS as usize);
+        wait(s, &self.room, || {
+            self.state.lock().free.len() == SLOTS as usize
+        });
         self.state.lock().stop = true;
         self.work.wake_all();
-        self.room.wait_until(s, || self.state.lock().ended);
+        wait(s, &self.room, || self.state.lock().ended);
     }
 }
 
@@ -292,8 +299,8 @@ struct Removal {
 
 impl Withdrawn for Removal {
     fn withdrawn(&self, _s: &Sleepable) {
-        // SAFETY: the vdev outlives its claim's watcher: the close releases the claim first,
-        // which waits for this call.
+        // SAFETY: the vdev outlives its claim's watcher: `detach` (the close's, or the vdev's
+        // freeing) releases the claim first, which waits for this call.
         unsafe { zfs_abyss_vdev_remove(core::ptr::with_exposed_provenance_mut(self.vd)) };
     }
 }
@@ -573,9 +580,12 @@ unsafe fn detach(vd: *mut Vd, tsd: *mut c_void) {
     while Arc::strong_count(&queue) > 1 {
         spl_usleep_range(1000, 1000);
     }
-    // The last writer's close has the disk tasted again.
-    if writes && queue.disk.partition_index().is_none() {
+    // The last writer's close has the disk tasted again, and a partition's names with it.
+    if writes {
         storage::disk::retaste(&s, &queue.disk);
+        if queue.disk.partition_index().is_some() {
+            storage::disk::relabel(&s, &queue.disk);
+        }
     }
 }
 
