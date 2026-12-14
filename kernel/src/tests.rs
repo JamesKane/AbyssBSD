@@ -4490,6 +4490,16 @@ ktest! {
 mod smmu_running {
     use super::*;
 
+    /// Whether `edu`'s stream has a context because a driver once took it: a context stays
+    /// after its driver goes, as FreeBSD's does until the device's own tag is destroyed. Where
+    /// the user programs ran, `kld` has loaded and unloaded `ktest_edu`; the aarch64-smmu case,
+    /// which skips them, keeps the stream as no driver left it.
+    fn edu_kept_its_context(sid: u32) -> bool {
+        let user_ran = !crate::boot::value("abyss.test.skip")
+            .is_some_and(|v| v.contains("kernel::tests::user_memory"));
+        user_ran && smmu::stream(0, sid) == Some(smmu::StreamState::Translated)
+    }
+
     ktest! {
         /// The SMMU running (docs/IOMMU.md §8, stage 2). Every PCI function
         /// whose driver asked for DMA has a pass-through context: its stream
@@ -4546,6 +4556,10 @@ mod smmu_running {
                 kprintln!("smmu: no edu device; the abort half is the aarch64-smmu case's");
                 return;
             };
+            if edu_kept_its_context(sid) {
+                kprintln!("smmu: edu kept its driver's context; the abort half is the aarch64-smmu case's");
+                return;
+            }
             assert_eq!(smmu::stream(0, sid), Some(StreamState::Invalid), "edu has no context");
             // Its registers, memory decoding and bus mastering on.
             let cfg = crate::pci::config_for(a).expect("edu's config space");
@@ -4736,6 +4750,10 @@ mod smmu_running {
                 kprintln!("smmu: no edu device; the DMA half is the aarch64-smmu case's");
                 return;
             };
+            if edu_kept_its_context(sid) {
+                kprintln!("smmu: edu kept its driver's context; the DMA half is the aarch64-smmu case's");
+                return;
+            }
             assert_eq!(smmu::stream(0, sid), Some(StreamState::Invalid), "edu has no context");
             // Out of the rate limit's window of the stream's earlier events
             // (the abort test's), so the unit prints this test's.
@@ -5584,8 +5602,10 @@ fn exercise_disk(s: &sched::Sleepable, disk: &alloc::sync::Arc<storage::Disk>) {
 }
 
 ktest! {
-    /// A trim on each disk driver: the range reads zeros, what is around it does not change,
-    /// and a partial sector is refused. Each disk is left as it was.
+    /// A trim on each disk driver: what is around the range does not change, and a partial
+    /// sector is refused. What the range reads afterwards is the device's to decide
+    /// (`BIO_DELETE` promises nothing; QEMU frees the space only where its host can): each of
+    /// its sectors reads as before or as zeros. Each disk is left as it was.
     fn disks_trim() {
         let s = cx();
         // The scratch disks: virtio-blk, NVMe, AHCI, and (with the USB set) Bulk-Only and UAS.
@@ -5605,9 +5625,17 @@ ktest! {
                 disk.write(&s, a, &alloc::vec![0xa5; PIECE]).expect("write");
             }
             disk.delete(&s, at, PIECE as u64).expect("trim");
-            for (&a, byte) in around.iter().zip([0xa5, 0, 0xa5]) {
+            for &a in &around {
                 let got = disk.read(&s, a, PIECE).expect("read back");
-                assert!(got.iter().all(|&b| b == byte), "{name} at {a:#x}: not all {byte:#x}");
+                if a == at {
+                    let ss = disk.sector_size() as usize;
+                    let kept = got.chunks(ss).filter(|c| c.iter().all(|&b| b == 0xa5)).count();
+                    let zeroed = got.chunks(ss).filter(|c| c.iter().all(|&b| b == 0)).count();
+                    assert_eq!(kept + zeroed, PIECE / ss, "{name}: a trimmed sector is neither");
+                    kprintln!("{name}: {zeroed} of {} trimmed sectors read zeros", PIECE / ss);
+                } else {
+                    assert!(got.iter().all(|&b| b == 0xa5), "{name} at {a:#x}: changed");
+                }
             }
             assert!(disk.delete(&s, at + 1, 512).is_err(), "{name}: a partial sector");
             for (&a, data) in around.iter().zip(&was) {

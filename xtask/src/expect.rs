@@ -922,9 +922,11 @@ pub(crate) fn atf_verdict(console: &str) -> Result<usize> {
             Some((f.next()?, f.next()?))
         })
         .collect();
-    // The baseline ran without `snd_dummy` loaded, so `sys/sound`'s cases that need it were
-    // skipped. A run that loads it at boot (`ABYSS_BOOT_EXTRA=snd_dummy_load=yes`) is
-    // compared with FreeBSD 15.1's own run with it loaded (the corpus).
+    // The baseline ran with FreeBSD's CI modules loaded (`kld_list`, `snd_dummy` among them),
+    // which a shell case does not load: there `sys/sound`'s cases that need it are skipped, as
+    // kyua's `required_kmods` skips them on FreeBSD without it. A run that loads it at boot
+    // (`ABYSS_BOOT_EXTRA=snd_dummy_load=yes`) is compared with FreeBSD 15.1's own run with it
+    // loaded (the corpus).
     let loaded = std::env::var("ABYSS_BOOT_EXTRA").is_ok_and(|v| v.contains("snd_dummy_load=yes"));
     let corpus = if loaded {
         fs::read_to_string(root.join(SOUND_LOADED))?
@@ -966,8 +968,11 @@ pub(crate) fn atf_verdict(console: &str) -> Result<usize> {
         } else {
             status
         };
+        let unloaded = !loaded
+            && status == "skipped"
+            && result.contains("Required kmods are not loaded: snd_dummy.");
         match freebsd.get(case) {
-            Some(&want) if want == status => matched += 1,
+            Some(&want) if want == status || unloaded => matched += 1,
             _ if known.contains(&case) => {}
             Some(want) => wrong.push(format!("{case}: {result} (FreeBSD: {want})")),
             None => wrong.push(format!("{case}: {result} (FreeBSD has no such case)")),

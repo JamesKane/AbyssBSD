@@ -1296,7 +1296,7 @@ const BOOT_CASES: &[BootCase] = &[
         el2: false,
         iommu: false,
         warm_reset: false,
-        cmdline: "abyss.test.audio=1 abyss.test.uaudio=1 abyss.test.unplug=1 abyss.test.only=kernel::tests::usb_audio_device_attaches,kernel::tests::user_memory::user_test_programs_pass abyss.test.user=uaudio_unplug",
+        cmdline: "abyss.test.audio=1 abyss.test.uaudio=1 abyss.test.unplug=1 abyss.test.only=kernel::tests::user_memory::user_test_programs_pass abyss.test.user=uaudio_unplug",
         pass_status: 33,
         expect: &[],
         expect_saved: None,

@@ -70,7 +70,10 @@ main(void)
 	alarm(60);
 	for (i = 0; i < 4096; i += 2)
 		buf[i] = buf[i + 1] = (int16_t)(((i / 64) & 1) ? 6000 : -6000);
-	fd = open("/dev/dsp0", O_WRONLY);
+	/* The device may still be attaching: wait for it, as long as the attach test would. */
+	t = now();
+	while ((fd = open("/dev/dsp0", O_WRONLY)) < 0 && now() - t < 20)
+		usleep(50000);
 	if (fd < 0) {
 		printf("uaudio-unplug: no /dev/dsp0 to play on (errno %d)\n", errno);
 		return (1);
