@@ -1280,7 +1280,10 @@ fn acls_grant_named_users_and_groups() {
     );
     acl::set(&s, &f, &Cred::root(), acl::Type::Access, Some(&a)).unwrap();
     assert_eq!(f.attr(&s).unwrap().mode, 0o660);
-    assert_eq!(acl::get(&s, &f, acl::Type::Access), Ok(a.clone()));
+    assert_eq!(
+        acl::get(&s, &f, &Cred::root(), acl::Type::Access),
+        Ok(a.clone())
+    );
     assert_eq!(
         acl::access(&s, &f, &alice, ops::VREAD | ops::VWRITE),
         Ok(())
@@ -1294,18 +1297,24 @@ fn acls_grant_named_users_and_groups() {
         ..SetAttr::default()
     };
     ops::setattr(&s, &f, &chmod, &Cred::root(), false).unwrap();
-    let got = acl::get(&s, &f, acl::Type::Access).unwrap();
+    let got = acl::get(&s, &f, &Cred::root(), acl::Type::Access).unwrap();
     assert!(got.0.contains(&ae(ACL_MASK, none, 4)));
     assert!(got.0.contains(&ae(ACL_USER, 1001, 6)));
     assert_eq!(acl::access(&s, &f, &alice, ops::VWRITE), Err(Errno::EACCES));
     // Without a stored ACL, the mode's three entries.
     let g = mk(&ns, b"/g", NewNode::Regular).unwrap();
     assert_eq!(
-        acl::get(&s, &g, acl::Type::Access),
+        acl::get(&s, &g, &Cred::root(), acl::Type::Access),
         Ok(acl::Acl::of_mode(0o644))
     );
-    assert_eq!(acl::get(&s, &g, acl::Type::Default), Err(Errno::EINVAL));
-    assert_eq!(acl::get(&s, &g, acl::Type::Nfs4), Err(Errno::EINVAL));
+    assert_eq!(
+        acl::get(&s, &g, &Cred::root(), acl::Type::Default),
+        Err(Errno::EINVAL)
+    );
+    assert_eq!(
+        acl::get(&s, &g, &Cred::root(), acl::Type::Nfs4),
+        Err(Errno::EINVAL)
+    );
 }
 
 #[test]
@@ -1323,7 +1332,7 @@ fn default_acls_are_inherited() {
         ae(ACL_OTHER, none, 0),
     ]);
     assert_eq!(
-        acl::get(&s, &d, acl::Type::Default),
+        acl::get(&s, &d, &Cred::root(), acl::Type::Default),
         Ok(acl::Acl::default())
     );
     acl::set(&s, &d, &Cred::root(), acl::Type::Default, Some(&dacl)).unwrap();
@@ -1331,14 +1340,17 @@ fn default_acls_are_inherited() {
     // access ACL is the default one in line with its mode.
     let f = mk(&ns, b"/d/f", NewNode::Regular).unwrap();
     assert_eq!(f.attr(&s).unwrap().mode, 0o640);
-    let got = acl::get(&s, &f, acl::Type::Access).unwrap();
+    let got = acl::get(&s, &f, &Cred::root(), acl::Type::Access).unwrap();
     assert!(got.0.contains(&ae(ACL_USER, 1001, 7)));
     assert!(got.0.contains(&ae(ACL_MASK, none, 4)));
     assert!(got.0.contains(&ae(ACL_OTHER, none, 0)));
     // A directory inherits the default ACL itself, too.
     let e = mk(&ns, b"/d/e", NewNode::Directory).unwrap();
     assert_eq!(e.attr(&s).unwrap().mode, 0o750);
-    assert_eq!(acl::get(&s, &e, acl::Type::Default), Ok(dacl));
+    assert_eq!(
+        acl::get(&s, &e, &Cred::root(), acl::Type::Default),
+        Ok(dacl)
+    );
     // Deleting it: only a default ACL goes.
     assert_eq!(
         acl::set(&s, &f, &Cred::root(), acl::Type::Access, None),
@@ -1346,7 +1358,7 @@ fn default_acls_are_inherited() {
     );
     acl::set(&s, &d, &Cred::root(), acl::Type::Default, None).unwrap();
     assert_eq!(
-        acl::get(&s, &d, acl::Type::Default),
+        acl::get(&s, &d, &Cred::root(), acl::Type::Default),
         Ok(acl::Acl::default())
     );
     let g = mk(&ns, b"/d/g", NewNode::Regular).unwrap();
@@ -1358,7 +1370,10 @@ fn acls_need_a_mount_that_keeps_them() {
     let ns = tmp();
     let s = s();
     let f = mk(&ns, b"/f", NewNode::Regular).unwrap();
-    assert_eq!(acl::get(&s, &f, acl::Type::Access), Err(Errno::EOPNOTSUPP));
+    assert_eq!(
+        acl::get(&s, &f, &Cred::root(), acl::Type::Access),
+        Err(Errno::EOPNOTSUPP)
+    );
     let a = acl::Acl::of_mode(0o600);
     assert_eq!(
         acl::set(&s, &f, &Cred::root(), acl::Type::Access, Some(&a)),

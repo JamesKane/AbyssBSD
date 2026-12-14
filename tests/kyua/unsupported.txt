@@ -43,7 +43,6 @@ sys/netgraph                                # no netgraph (VISION)
 # ZFS (VISION: ROADMAP M-Z).
 lib/libbe                                   # boot environments are ZFS (VISION)
 sbin/bectl                                  # boot environments are ZFS (VISION)
-sys/acl/02                                  # NFSv4 access control lists on UFS, not kept (compat-deviations, Extended attributes and ACLs)
 sys/acl/01                                  # NFSv4 access control lists on ZFS (VISION)
 sys/acl/03                                  # access control lists on ZFS (VISION)
 sys/acl/04                                  # access control lists on ZFS (VISION)

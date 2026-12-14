@@ -375,8 +375,8 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   fail there, leaving the mount in place with its files gone; FreeBSD's `ffs_unmount` flushes
   before it lets anything go, and fails whole.
 - **Step 4** (under way). Ground truth: FreeBSD 15.1 passes `tests/sys/acl` 00 (POSIX lists on
-  UFS, 106 commands) and 02 (NFSv4 lists on UFS with `-o nfsv4acls`: `tools-nfs4-psarc` and
-  `tools-nfs4`, 187 commands) whole, run from 15.1's sources on the build server (its tests
+  UFS, 106 commands) and 02 (NFSv4 lists on UFS with `-o nfsv4acls`: `tools-nfs4-psarc`, 187 commands;
+  `tools-nfs4` runs only under `vfs.acl_nfs4_old_semantics=1`) whole, run from 15.1's sources on the build server (its tests
   package lacks them; they need perl, which our roots lack, so ours run them the same way).
   pjdfstest's `FreeBSD:ZFS` branches, which `ktest_fs` must be able to answer: the flags
   `chflags` accepts (`chflags/00`, `12`), and append-only files that ZFS lets be renamed,
@@ -399,3 +399,13 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   rest), which K4's lists need, and K3's `read`, `write`, `deallocate`, `readdir`, `open`,
   `close`, `advise`, `ioctl` and `allocate` hooks, which come with the steps that use them (5, 7
   and 9).
+  K4: `sys/vfs/src/acl_nfs4.rs` holds the rules (`acl_nfs4_check`, the trivial list, a mode to a
+  list and back, inheritance, `vaccess_acl_nfs4` with FreeBSD's `VOP_ACCESSX` masks), with host
+  tests against `tools-nfs4-psarc.test`'s expected listings; `vfs::acl` stores a whole `struct
+  acl` in `nfs4.acl` as UFS does, and the generic layer follows UFS's rules on an NFSv4 mount:
+  `ufs_delete_denied` for removal and rename, `VAPPEND` to add a directory, `VWRITE_ACL`,
+  `VWRITE_OWNER`, `VWRITE_ATTRIBUTES` and `VADMIN` in place of ownership in `setattr`, the list
+  rewritten after a `chmod`, inheritance at creation. UFS mounts with `nfsv4acls`; `_PC_ACL_NFS4`
+  answers 1; `vfs.acl_nfs4_old_semantics` exists (0 only, a recorded deviation), which test 02
+  reads to choose its file. kyua's packages gain Perl, so `sys/acl` runs: 00 and 02 pass in
+  bhyve, as on FreeBSD; 01, 03 and 04 wait for ZFS (step 8).

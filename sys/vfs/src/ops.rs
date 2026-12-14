@@ -171,6 +171,54 @@ fn may_unlink(
     Ok(())
 }
 
+/// On a mount with NFSv4 access control lists, whether `cred` may remove `child` from `dir`
+/// (FreeBSD's `ufs_delete_denied`): delete permission on the file or on the directory's
+/// entries, unless explicitly denied, then the Unix rule, write permission and the sticky bit
+/// with administration permission in place of ownership.
+fn nfs4_may_delete(
+    s: &Sleepable,
+    dir: &Vnode,
+    dst: &State,
+    child: &Vnode,
+    cst: &State,
+    cred: &Cred,
+) -> Result<(), Errno> {
+    use crate::acl_nfs4::{VADMIN, VDELETE, VDELETE_CHILD, VEXPLICIT_DENY};
+    access_st(s, dir, dst, cred, VEXEC)?;
+    if access_st(s, child, cst, cred, VDELETE).is_ok()
+        || access_st(s, dir, dst, cred, VDELETE_CHILD).is_ok()
+    {
+        return Ok(());
+    }
+    access_st(s, dir, dst, cred, VEXPLICIT_DENY | VDELETE_CHILD)?;
+    access_st(s, dir, dst, cred, VWRITE)?;
+    if perm_of(s, dst)?.mode & S_ISVTX != 0
+        && access_st(s, dir, dst, cred, VADMIN).is_err()
+        && access_st(s, child, cst, cred, VADMIN).is_err()
+    {
+        return Err(Errno::EPERM);
+    }
+    Ok(())
+}
+
+/// The flags that keep `child` in `dir` (FreeBSD's `ufs_remove`, `ufs_rmdir`, `ufs_rename`).
+fn unlink_flags(dir: &crate::node::Perm, child: &crate::node::Perm) -> Result<(), Errno> {
+    if child.flags & (IMMUTABLE | APPEND | NOUNLINK) != 0 || dir.flags & APPEND != 0 {
+        return Err(Errno::EPERM);
+    }
+    Ok(())
+}
+
+/// What a new entry in `dir` needs of it (FreeBSD's `ufs_lookup_ino` for `CREATE`): write
+/// permission, and on an NFSv4 mount, for a directory, `VAPPEND` (add a subdirectory) too.
+fn add_entry_mode(dir: &Vnode, new_dir: bool) -> u32 {
+    if new_dir && crate::acl::nfs4_enabled(dir) {
+        VWRITE | crate::acl_nfs4::VAPPEND
+    } else {
+        VWRITE
+    }
+}
+
 /// Creates `name` in `dir` (`open(O_CREAT)`, `mkdir`, `symlink`, `mknod`,
 /// `mkfifo`). An existing `name` is `EEXIST` if `exclusive`, or returned
 /// as is (`open` without `O_EXCL`); the flag says whether it was made.
@@ -214,7 +262,13 @@ pub fn create(
         None
     } else {
         let da = perm_of(s, &st)?;
-        access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
+        access_st(
+            s,
+            dir,
+            &st,
+            cred,
+            add_entry_mode(dir, *node == NewNode::Directory) | VEXEC,
+        )?;
         if da.flags & IMMUTABLE != 0 {
             return Err(Errno::EPERM);
         }
@@ -236,6 +290,13 @@ pub fn create(
         }
         dacl
     };
+    // Under NFSv4 lists, the new node inherits from its directory's list after it is made
+    // (`ufs_do_nfs4_acl_inheritance`).
+    let parent = if !dir.mount().decides() && crate::acl::nfs4_enabled(dir) {
+        Some(crate::acl::nfs4_parent(s, dir, st.live()?.node(), cred)?)
+    } else {
+        None
+    };
     let NodeOps::Directory(d) = st.live_mut()? else {
         return Err(Errno::ENOTDIR);
     };
@@ -246,6 +307,9 @@ pub fn create(
     };
     if let Some(d) = &dacl {
         crate::acl::inherit(s, &v, c.mode, d)?;
+    }
+    if let Some(p) = &parent {
+        crate::acl::nfs4_inherit(s, &v, c.mode, p)?;
     }
     if dir.mount().fs().caches_created() || v.is_dir() || crate::inotify::watched(dir) {
         cache::enter_made(dir, name, &v);
@@ -297,7 +361,11 @@ pub fn remove(
         read_only(dir)?;
         let mut cst = child.write(s);
         // A file system that decides checks in its `remove` and `rmdir` (K3).
-        if !dir.mount().decides() {
+        if dir.mount().decides() {
+        } else if crate::acl::nfs4_enabled(dir) {
+            nfs4_may_delete(s, dir, &st, &child, &cst, cred)?;
+            unlink_flags(&perm_of(s, &st)?, &perm_of(s, &cst)?)?;
+        } else {
             let da = perm_of(s, &st)?;
             access_st(s, dir, &st, cred, VWRITE | VEXEC)?;
             may_unlink(&da, &perm_of(s, &cst)?, cred)?;
@@ -418,6 +486,16 @@ fn lock_all<'a>(s: &Sleepable, vs: &[&'a Vnode; 4]) -> Locked<'a> {
         drop(held);
         sched::yield_now();
     }
+}
+
+/// What `v`, one of the held vnodes, holds, shared: two at once for one check.
+fn state_of<'g>(held: &'g Locked<'_>, v: &Vnode) -> &'g State {
+    &held
+        .iter()
+        .flatten()
+        .find(|(x, _)| core::ptr::eq(*x, v))
+        .expect("locked above")
+        .1
 }
 
 fn guard_of<'g, 'a>(held: &'g mut Locked<'a>, v: &Vnode) -> &'g mut WriteGuard<'a, State> {
@@ -617,7 +695,36 @@ pub fn rename(
     }
     // A file system that decides checks in its `rename` (K3).
     let decides = fdir.mount().decides();
-    if !decides {
+    if !decides && crate::acl::nfs4_enabled(fdir) {
+        // `ufs_lookup_ino` for `RENAME`: the source as a removal, the target's directory as a
+        // new entry, and a replaced target as a removal.
+        nfs4_may_delete(
+            s,
+            fdir,
+            state_of(&held, fdir),
+            &from,
+            state_of(&held, &from),
+            cred,
+        )?;
+        let fda = perm_of(s, guard_of(&mut held, fdir))?;
+        let fa = perm_of(s, guard_of(&mut held, &from))?;
+        unlink_flags(&fda, &fa)?;
+        match &to {
+            Some(t) => {
+                nfs4_may_delete(s, tdir, state_of(&held, tdir), t, state_of(&held, t), cred)?;
+                let tda = perm_of(s, guard_of(&mut held, tdir))?;
+                let ta = perm_of(s, guard_of(&mut held, t))?;
+                unlink_flags(&tda, &ta)?;
+            }
+            None => {
+                let want = add_entry_mode(tdir, from.is_dir()) | VEXEC;
+                access_st(s, tdir, guard_of(&mut held, tdir), cred, want)?;
+            }
+        }
+        if perm_of(s, guard_of(&mut held, tdir))?.flags & IMMUTABLE != 0 {
+            return Err(Errno::EPERM);
+        }
+    } else if !decides {
         let fda = perm_of(s, guard_of(&mut held, fdir))?;
         let tda = perm_of(s, guard_of(&mut held, tdir))?;
         let fa = perm_of(s, guard_of(&mut held, &from))?;
@@ -639,7 +746,7 @@ pub fn rename(
         return Err(Errno::ENOTEMPTY);
     }
     // Moving a directory to another parent rewrites its `..`.
-    if !decides && from.is_dir() && !same_dir {
+    if !decides && !crate::acl::nfs4_enabled(fdir) && from.is_dir() && !same_dir {
         access_st(s, &from, guard_of(&mut held, &from), cred, VWRITE)?;
     }
     // Take the guards apart for the file system.
@@ -793,6 +900,9 @@ pub fn setattr(
         }
     }
     st.live_mut()?.node_mut().setattr(s, cred, &a)?;
+    if a.mode.is_some() && !v.mount().decides() && crate::acl::nfs4_enabled(v) {
+        crate::acl::nfs4_after_chmod(s, v, st.live_mut()?.node_mut())?;
+    }
     drop(st);
     // `vop_setattr_post`; a size change moves what `EVFILT_READ` sees.
     let mut hint = NOTE_ATTRIB;
@@ -807,6 +917,25 @@ pub fn setattr(
     Ok(())
 }
 
+/// Whether `cred` may make the change of `v` that `mask` names (FreeBSD's `VOP_ACCESSX` with
+/// `VADMIN`, `VWRITE_ACL`, `VWRITE_OWNER` or `VWRITE_ATTRIBUTES`): on a mount with NFSv4 access
+/// control lists, as its list says; elsewhere these all mean the owner, or `PRIV_VFS_ADMIN`
+/// (`vfs_unixify_accmode`).
+fn admin(
+    s: &Sleepable,
+    v: &Vnode,
+    st: &State,
+    cur: &Attr,
+    cred: &Cred,
+    mask: u32,
+) -> Result<(), Errno> {
+    if crate::acl::nfs4_enabled(v) {
+        access_st(s, v, st, cred, mask)
+    } else {
+        owner(cur.uid, cred)
+    }
+}
+
 /// The generic rules of a `setattr` (FreeBSD's `ufs_setattr`, `ufs_chmod`, `ufs_chown`,
 /// `vn_utimes_perm`), for a file system that does not decide them itself; may change `a` (the
 /// set-ID bits a change of owner clears, a size ignored for a FIFO).
@@ -819,7 +948,7 @@ fn setattr_rules(
     cred: &Cred,
 ) -> Result<(), Errno> {
     if let Some(flags) = a.flags {
-        owner(cur.uid, cred)?;
+        admin(s, v, st, cur, cred, crate::acl_nfs4::VADMIN)?;
         // With `PRIV_VFS_SYSFLAGS` (root, or root in a jail with
         // `allow.chflags`), system flags change, but once one is set only
         // at securelevel 0 or below; without it, no system flag changes,
@@ -851,7 +980,7 @@ fn setattr_rules(
         return Err(Errno::EPERM);
     }
     if let Some(mode) = a.mode {
-        owner(cur.uid, cred)?;
+        admin(s, v, st, cur, cred, crate::acl_nfs4::VWRITE_ACL)?;
         // The sticky bit on a file needs `PRIV_VFS_STICKYFILE`, setgid
         // outside the file's group `PRIV_VFS_SETGID`, and setuid on
         // another's file `PRIV_VFS_ADMIN` (FreeBSD's `ufs_chmod`).
@@ -869,7 +998,7 @@ fn setattr_rules(
         }
     }
     if a.uid.is_some() || a.gid.is_some() {
-        owner(cur.uid, cred)?;
+        admin(s, v, st, cur, cred, crate::acl_nfs4::VWRITE_OWNER)?;
         let uid = a.uid.unwrap_or(cur.uid);
         let gid = a.gid.unwrap_or(cur.gid);
         // Giving a file away, or to a group one is not in, needs
@@ -906,7 +1035,7 @@ fn setattr_rules(
         // The owner sets times; to the current time, so does a writer, and
         // a caller who is neither hears why it may not write (FreeBSD's
         // `vn_utimes_perm`).
-        if owner(cur.uid, cred).is_err() {
+        if admin(s, v, st, cur, cred, crate::acl_nfs4::VWRITE_ATTRIBUTES).is_err() {
             if a.now {
                 access_st(s, v, st, cred, VWRITE)?;
             } else {

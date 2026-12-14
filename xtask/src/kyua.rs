@@ -195,7 +195,8 @@ const KYUA_CONF: &str = "test_suites.FreeBSD.ci = 'true'\n\
 const RC_CONF: &str = "kld_list=\"if_epair snd_dummy\"\n";
 
 /// The packages of FreeBSD's CI that tests in P7's directories need
-/// (Python with `pytest`, `scapy`, and `dpkt`; `jq`; `ndisc6`), installed
+/// (Python with `pytest`, `scapy`, and `dpkt`; `jq`; `ndisc6`), and Perl,
+/// which `sys/acl`'s scripts run (docs/ZFS-Z2.md §4, K4), installed
 /// into both systems' roots. Fetched once with their dependencies and kept
 /// ([`packages`]), so every run, on either system, has the same builds.
 const PACKAGES: &[&str] = &[
@@ -206,6 +207,7 @@ const PACKAGES: &[&str] = &[
     "py312-dpkt",
     "jq",
     "ndisc6",
+    "perl5",
 ];
 
 /// What AbyssBSD's kernel prints when it panics (Rust's panic message

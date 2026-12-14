@@ -407,7 +407,7 @@ pub fn access(s: &Sleepable, v: &Vnode, cred: &Cred, want: u32) -> Result<(), Er
     if let Some(l) = v.lower() {
         return access(s, l, cred, want);
     }
-    if !enabled(v) && !v.mount().decides() {
+    if !enabled(v) && !nfs4_enabled(v) && !v.mount().decides() {
         return ops::access_perm(&v.perm(s)?, v.kind(), cred, want);
     }
     let st = v.read(s);
@@ -435,6 +435,9 @@ pub(crate) fn access_locked(
     {
         return r;
     }
+    if nfs4_enabled(v) {
+        return nfs4_access(s, v.kind(), node, cred, want);
+    }
     if enabled(v)
         && let Ok(Some(mut acl)) = stored(s, node, Type::Access)
     {
@@ -459,10 +462,6 @@ fn supported(v: &Vnode, ty: Type) -> Result<(), Errno> {
     if (ty == Type::Nfs4) != nfs4 {
         return Err(Errno::EINVAL);
     }
-    if nfs4 {
-        // No mount keeps NFSv4 ACLs (`nfsv4acls` is refused).
-        return Err(Errno::EOPNOTSUPP);
-    }
     if ty == Type::Default && !v.is_dir() {
         return Err(Errno::EINVAL);
     }
@@ -477,8 +476,11 @@ fn supported(v: &Vnode, ty: Type) -> Result<(), Errno> {
 /// `__acl_get_*` (`ufs_getacl_posix1e`): the access ACL in line with the
 /// mode, or the three entries the mode stands for; a directory's default
 /// ACL, or an empty one.
-pub fn get(s: &Sleepable, v: &Vnode, ty: Type) -> Result<Acl, Errno> {
+pub fn get(s: &Sleepable, v: &Vnode, cred: &Cred, ty: Type) -> Result<Acl, Errno> {
     supported(v, ty)?;
+    if ty == Type::Nfs4 {
+        return nfs4_get(s, v, cred);
+    }
     let a = v.attr(s)?;
     let st = v.read(s);
     let acl = stored(s, st.live()?.node(), ty)?;
@@ -496,6 +498,9 @@ pub fn get(s: &Sleepable, v: &Vnode, ty: Type) -> Result<Acl, Errno> {
 /// set on `v` as `ty`, its ids normalized as [`Acl::check`] does.
 pub fn check(v: &Vnode, ty: Type, acl: &mut Acl) -> Result<(), Errno> {
     supported(v, ty)?;
+    if ty == Type::Nfs4 {
+        return nfs4_check(v, acl);
+    }
     if acl.0.len() > OLDACL_MAX_ENTRIES {
         return Err(Errno::EINVAL);
     }
@@ -513,6 +518,10 @@ pub fn set(
     ty: Type,
     acl: Option<&Acl>,
 ) -> Result<(), Errno> {
+    if ty == Type::Nfs4 {
+        supported(v, ty)?;
+        return nfs4_set(s, v, cred, acl);
+    }
     let acl = match acl {
         Some(acl) => {
             let mut acl = acl.clone();
@@ -565,6 +574,230 @@ pub fn set(
                 },
             )?;
         }
+    }
+    v.knote(NOTE_ATTRIB);
+    crate::inotify::event(v, abi::inotify::IN_ATTRIB);
+    Ok(())
+}
+
+// NFSv4 access control lists, as UFS keeps them with `nfsv4acls` (docs/ZFS-Z2.md §4, K4): a
+// whole `struct acl` in the system namespace's `nfs4.acl` extended attribute, none when the list
+// is trivial (what the mode says); the mode follows the list, and a `chmod` rewrites the list.
+// Behavior reference: `ufs_getacl_nfs4_internal`, `ufs_setacl_nfs4_internal`, `ufs_setacl_nfs4`,
+// `ufs_aclcheck_nfs4` (sys/ufs/ufs/ufs_acl.c), `ufs_update_nfs4_acl_after_mode_change` and
+// `ufs_do_nfs4_acl_inheritance` (sys/ufs/ufs/ufs_vnops.c); the rules are `crate::acl_nfs4`'s.
+
+use crate::acl_nfs4::{self as nfs4, Nfs4Acl};
+
+/// `struct acl` as stored: its counts, four spare words, and `ACL_MAX_ENTRIES` entries.
+const NFS4_RAW_SIZE: usize = core::mem::size_of::<abi::acl::Acl>();
+/// Where the entries start in a `struct acl`.
+const NFS4_ENTRIES: usize = 24;
+const NFS4_ENTRY_SIZE: usize = core::mem::size_of::<AclEntry>();
+
+/// Whether `v`'s mount keeps NFSv4 access control lists (`MNT_NFS4ACLS`); a layer's are the
+/// file system's below.
+pub fn nfs4_enabled(v: &Vnode) -> bool {
+    match v.lower() {
+        Some(l) => nfs4_enabled(l),
+        None => v.mount().flags() & MNT_NFS4ACLS != 0,
+    }
+}
+
+fn nfs4_word(b: &[u8], at: usize) -> u32 {
+    u32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// A stored `struct acl`, if it is one: the whole size, `acl_maxcnt` and a count it holds.
+fn nfs4_decode(b: &[u8]) -> Option<Nfs4Acl> {
+    if b.len() != NFS4_RAW_SIZE {
+        return None;
+    }
+    let n = usize::try_from(nfs4_word(b, 4))
+        .ok()
+        .filter(|&n| n <= abi::acl::ACL_MAX_ENTRIES)?;
+    Some(Nfs4Acl(
+        (0..n)
+            .map(|i| {
+                let at = NFS4_ENTRIES + i * NFS4_ENTRY_SIZE;
+                AclEntry {
+                    ae_tag: nfs4_word(b, at),
+                    ae_id: nfs4_word(b, at + 4),
+                    ae_perm: nfs4_word(b, at + 8),
+                    ae_entry_type: u16::from_ne_bytes([b[at + 12], b[at + 13]]),
+                    ae_flags: u16::from_ne_bytes([b[at + 14], b[at + 15]]),
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// `acl` as FreeBSD stores it: a zeroed `struct acl`, `acl_maxcnt` `ACL_MAX_ENTRIES`.
+fn nfs4_encode(acl: &Nfs4Acl) -> Result<Vec<u8>, Errno> {
+    if acl.0.len() > abi::acl::ACL_MAX_ENTRIES {
+        return Err(Errno::EINVAL);
+    }
+    let mut b = alloc::vec![0u8; NFS4_RAW_SIZE];
+    b[..4].copy_from_slice(&abi::acl::ACL_MAX_COUNT.to_ne_bytes());
+    let n = u32::try_from(acl.0.len()).map_err(|_| Errno::EINVAL)?;
+    b[4..8].copy_from_slice(&n.to_ne_bytes());
+    for (i, e) in acl.0.iter().enumerate() {
+        let at = NFS4_ENTRIES + i * NFS4_ENTRY_SIZE;
+        b[at..at + 4].copy_from_slice(&e.ae_tag.to_ne_bytes());
+        b[at + 4..at + 8].copy_from_slice(&e.ae_id.to_ne_bytes());
+        b[at + 8..at + 12].copy_from_slice(&e.ae_perm.to_ne_bytes());
+        b[at + 12..at + 14].copy_from_slice(&e.ae_entry_type.to_ne_bytes());
+        b[at + 14..at + 16].copy_from_slice(&e.ae_flags.to_ne_bytes());
+    }
+    Ok(b)
+}
+
+/// The list of `node`, of kind `kind` with attributes `a` (`ufs_getacl_nfs4_internal`): the
+/// stored one, or with none the trivial list of its mode; `EPERM` for a stored one that is not
+/// a whole valid list, since the file's protection is then unknown.
+fn nfs4_of(s: &Sleepable, node: &dyn Node, kind: Kind, a: &Attr) -> Result<Nfs4Acl, Errno> {
+    match node.get_extattr(
+        s,
+        &Cred::root(),
+        extattr::SYSTEM,
+        abi::acl::NFS4_ACL_EXTATTR_NAME,
+    ) {
+        Err(Errno::ENOATTR) => Ok(nfs4::trivial_from_mode(a.mode, a.uid)),
+        Err(e) => Err(e),
+        Ok(b) => {
+            let acl = nfs4_decode(&b).ok_or(Errno::EPERM)?;
+            nfs4::check(&acl, kind == Kind::Directory).map_err(|_| Errno::EPERM)?;
+            Ok(acl)
+        }
+    }
+}
+
+/// Keeps `acl` for `node`, whose attributes were `a` (`ufs_setacl_nfs4_internal`): a trivial
+/// list is no stored list; the mode's permission bits then follow the list.
+fn nfs4_store(s: &Sleepable, node: &mut dyn Node, a: &Attr, acl: &Nfs4Acl) -> Result<(), Errno> {
+    let name = abi::acl::NFS4_ACL_EXTATTR_NAME;
+    let r = if nfs4::is_trivial(acl, a.uid) {
+        match node.delete_extattr(s, &Cred::root(), extattr::SYSTEM, name) {
+            Err(Errno::ENOATTR) => Ok(()),
+            r => r,
+        }
+    } else {
+        node.set_extattr(s, &Cred::root(), extattr::SYSTEM, name, &nfs4_encode(acl)?)
+    };
+    match r {
+        Err(Errno::ENOATTR) => return Err(Errno::EOPNOTSUPP),
+        Err(e) => return Err(e),
+        Ok(()) => {}
+    }
+    let mut mode = a.mode;
+    nfs4::sync_mode_from_acl(&mut mode, acl);
+    node.setattr(
+        s,
+        &Cred::root(),
+        &SetAttr {
+            mode: Some((a.mode & !OVERRIDE) | mode),
+            ..SetAttr::default()
+        },
+    )
+}
+
+/// `access` on an NFSv4 mount (`ufs_accessx`): no change to an immutable file, then the list.
+fn nfs4_access(
+    s: &Sleepable,
+    kind: Kind,
+    node: &dyn Node,
+    cred: &Cred,
+    want: u32,
+) -> Result<(), Errno> {
+    let a = node.attr(s);
+    if want & nfs4::VMODIFY_PERMS != 0 && a.flags & (IMMUTABLE | abi::stat::SF_SNAPSHOT) != 0 {
+        return Err(Errno::EPERM);
+    }
+    match nfs4_of(s, node, kind, &a) {
+        Ok(acl) => nfs4::vaccess(kind, a.uid, a.gid, &acl, want, cred),
+        // As FreeBSD falls back to the mode for a list it cannot read.
+        Err(_) => nfs4::vaccess(
+            kind,
+            a.uid,
+            a.gid,
+            &nfs4::trivial_from_mode(a.mode, a.uid),
+            want,
+            cred,
+        ),
+    }
+}
+
+/// After a `chmod` of `node` on an NFSv4 mount (`ufs_update_nfs4_acl_after_mode_change`): the
+/// list takes the new mode.
+pub(crate) fn nfs4_after_chmod(s: &Sleepable, v: &Vnode, node: &mut dyn Node) -> Result<(), Errno> {
+    let a = node.attr(s);
+    let mut acl = nfs4_of(s, node, v.kind(), &a)?;
+    nfs4::sync_acl_from_mode(&mut acl, a.mode, a.uid);
+    nfs4_store(s, node, &a, &acl)
+}
+
+/// The parent's list, for a node `cred` makes under `dir` (`ufs_do_nfs4_acl_inheritance`'s
+/// `VOP_GETACL`, which needs `VREAD_ACL`).
+pub(crate) fn nfs4_parent(
+    s: &Sleepable,
+    dir: &Vnode,
+    node: &dyn Node,
+    cred: &Cred,
+) -> Result<Nfs4Acl, Errno> {
+    nfs4_access(s, Kind::Directory, node, cred, nfs4::VREAD_ACL)?;
+    let a = node.attr(s);
+    nfs4_of(s, node, dir.kind(), &a)
+}
+
+/// Gives the new node `v`, made with mode `m` under a directory whose list is `parent`, what it
+/// inherits (`ufs_do_nfs4_acl_inheritance`).
+pub(crate) fn nfs4_inherit(
+    s: &Sleepable,
+    v: &Vnode,
+    m: u16,
+    parent: &Nfs4Acl,
+) -> Result<(), Errno> {
+    let mut st = v.write(s);
+    let node = st.live_mut()?.node_mut();
+    let a = node.attr(s);
+    let acl = nfs4::compute_inherited_acl(parent, m, a.uid, v.is_dir());
+    nfs4_store(s, node, &a, &acl)
+}
+
+/// `__acl_get_*` of `ACL_TYPE_NFS4` (`ufs_getacl_nfs4`): needs `VREAD_ACL`.
+fn nfs4_get(s: &Sleepable, v: &Vnode, cred: &Cred) -> Result<Acl, Errno> {
+    let st = v.read(s);
+    let node = st.live()?.node();
+    nfs4_access(s, v.kind(), node, cred, nfs4::VREAD_ACL)?;
+    let a = node.attr(s);
+    Ok(Acl(nfs4_of(s, node, v.kind(), &a)?.0))
+}
+
+/// `__acl_aclcheck_*` of `ACL_TYPE_NFS4` (`ufs_aclcheck_nfs4`): room for what a `chmod` may
+/// add (each entry split in two and six more), and a valid list.
+fn nfs4_check(v: &Vnode, acl: &Acl) -> Result<(), Errno> {
+    if acl.0.len() > (abi::acl::ACL_MAX_ENTRIES - 6) / 2 {
+        return Err(Errno::ENOSPC);
+    }
+    nfs4::check(&Nfs4Acl(acl.0.clone()), v.is_dir())
+}
+
+/// `__acl_set_*` of `ACL_TYPE_NFS4` (`ufs_setacl_nfs4`); deleting one is `EINVAL`.
+fn nfs4_set(s: &Sleepable, v: &Vnode, cred: &Cred, acl: Option<&Acl>) -> Result<(), Errno> {
+    if v.mount().read_only() {
+        return Err(Errno::EROFS);
+    }
+    let acl = acl.ok_or(Errno::EINVAL)?;
+    nfs4_check(v, acl)?;
+    {
+        let mut st = v.write(s);
+        let node = st.live_mut()?.node_mut();
+        let a = node.attr(s);
+        if a.flags & (IMMUTABLE | APPEND) != 0 {
+            return Err(Errno::EPERM);
+        }
+        nfs4_access(s, v.kind(), node, cred, nfs4::VWRITE_ACL)?;
+        nfs4_store(s, node, &a, &Nfs4Acl(acl.0.clone()))?;
     }
     v.knote(NOTE_ATTRIB);
     crate::inotify::event(v, abi::inotify::IN_ATTRIB);

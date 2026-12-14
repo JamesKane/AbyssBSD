@@ -108,7 +108,7 @@ fn ty(t: u64) -> Result<(u32, Type), Errno> {
 pub(super) fn get(s: &Sleepable, by: By, target: u64, t: u64, aclp: u64) -> SysResult {
     let (raw, t) = ty(t)?;
     let v = file(s, by, target, &R::ACL_GET)?;
-    let a = acl::get(s, &v, t)?;
+    let a = acl::get(s, &v, crate::fs::cred(s), t)?;
     copy_out(aclp, raw, &a)?;
     Ok(0)
 }

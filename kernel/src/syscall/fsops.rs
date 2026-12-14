@@ -1041,20 +1041,21 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             let on = crate::fs::namespace().path_of(s, &covered, &crate::fs::root())?;
             let fs = crate::fs::ufs::UfsFs::mount(s, disk, &on, read_only, force)?;
             // `acls` and `nfsv4acls` are UFS's own options (`ffs_mount`),
-            // and exclusive; the superblock's `FS_ACLS` (`tunefs -a`) turns
-            // POSIX.1e ACLs on too (`ffs_mountfs`). NFSv4 ACLs are not
-            // kept (docs/compat-deviations.md), so a file system that asks
-            // for them is not mounted rather than mounted without them.
+            // and exclusive; the superblock's `FS_ACLS` (`tunefs -a`) and
+            // `FS_NFS4ACLS` (`tunefs -N`) turn them on too (`ffs_mountfs`).
             let sb = fs.sb_flags();
             let nfs4 = get(b"nfsv4acls").is_some() || sb & ufs::sb::FS_NFS4ACLS != 0;
             let posix = get(b"acls").is_some() || sb & ufs::sb::FS_ACLS != 0;
             if nfs4 && posix {
                 return Err(Errno::EINVAL);
             }
-            if nfs4 {
-                return Err(Errno::EOPNOTSUPP);
-            }
-            let acls = if posix { abi::mount::MNT_ACLS } else { 0 };
+            let acls = if nfs4 {
+                abi::mount::MNT_NFS4ACLS
+            } else if posix {
+                abi::mount::MNT_ACLS
+            } else {
+                0
+            };
             // Soft updates follow the file system's flag, as on FreeBSD.
             let softdep = if fs.soft_updates() {
                 abi::mount::MNT_SOFTDEP

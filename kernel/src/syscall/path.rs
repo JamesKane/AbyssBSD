@@ -920,6 +920,14 @@ fn pathconf_of(v: &Vnode, name: u64) -> SysResult {
             _ => {}
         }
     }
+    // Likewise NFSv4 ones (`ufs_pathconf`'s `_PC_ACL_NFS4`).
+    if !v.mount().decides() && vfs::acl::nfs4_enabled(v) {
+        match name {
+            abi::fcntl::_PC_ACL_NFS4 => return Ok(1),
+            abi::fcntl::_PC_ACL_PATH_MAX => return Ok(u64::from(abi::acl::ACL_MAX_COUNT)),
+            _ => {}
+        }
+    }
     let r = v.mount().fs().pathconf(v.kind(), name)?;
     Ok(r.cast_unsigned())
 }

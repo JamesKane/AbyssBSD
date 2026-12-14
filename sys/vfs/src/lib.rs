@@ -25,6 +25,7 @@
 extern crate alloc;
 
 pub mod acl;
+pub mod acl_nfs4;
 pub mod cache;
 pub mod devfsrule;
 pub mod devices;

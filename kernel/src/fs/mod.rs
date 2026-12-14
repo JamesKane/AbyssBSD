@@ -472,6 +472,19 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
         };
         devfs::sysctl_init(t, vfs);
         inotify::sysctl_init(t, vfs);
+        // NFSv4 access control lists follow PSARC/2010/029 (`vfs::acl_nfs4`); the old draft
+        // semantics FreeBSD can switch to are not implemented, so only 0 is taken
+        // (docs/compat-deviations.md). FreeBSD's tests read it to choose their file.
+        t.add_writable(
+            vfs,
+            sysctl::Number::Auto,
+            "acl_nfs4_old_semantics",
+            "Use pre-PSARC/2010/029 NFSv4 ACL semantics",
+            0,
+            sysctl::Value::Int(alloc::boxed::Box::new(|| 0)),
+            sysctl::int_writer(|n| if n == 0 { Ok(()) } else { Err(Errno::EINVAL) }),
+        )
+        .expect("vfs.acl_nfs4_old_semantics");
         t.add_handler(
             vfs,
             sysctl::Number::Auto,
