@@ -50,8 +50,8 @@ use ufs::{Mode, Reserve, Timestamp};
 
 use crate::fs::block::{DiskIo, SoftDeps};
 use vfs::{
-    Attr, Create, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node, NodeOps,
-    Rename, SetAttr, SymlinkNode, Uio,
+    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node,
+    NodeOps, Rename, SetAttr, SymlinkNode, Uio,
 };
 use vm::object::{FreshPages, IoBuf, Object, PageIndex, Pager, PagerError, PendingFill};
 
@@ -1546,7 +1546,7 @@ impl Node for UfsNode {
         }
     }
 
-    fn setattr(&mut self, s: &Sleepable, a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         let shared = Arc::clone(&self.fs);
         let sum = shared.sum()?;
         // A truncation makes journal records: it waits for room as the
@@ -1866,7 +1866,13 @@ impl Node for UfsNode {
         }
     }
 
-    fn get_extattr(&self, s: &Sleepable, ns: u8, name: &[u8]) -> Result<Vec<u8>, Errno> {
+    fn get_extattr(
+        &self,
+        s: &Sleepable,
+        _cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<Vec<u8>, Errno> {
         let st = self.cell.lock(s);
         self.fs
             .ufs
@@ -1882,6 +1888,7 @@ impl Node for UfsNode {
     fn set_extattr(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         ns: u8,
         name: &[u8],
         value: &[u8],
@@ -1912,7 +1919,13 @@ impl Node for UfsNode {
             .map_err(errno)
     }
 
-    fn delete_extattr(&mut self, s: &Sleepable, ns: u8, name: &[u8]) -> Result<(), Errno> {
+    fn delete_extattr(
+        &mut self,
+        s: &Sleepable,
+        _cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<(), Errno> {
         let shared = Arc::clone(&self.fs);
         let sum = shared.sum()?;
         let t = now();
@@ -1925,7 +1938,7 @@ impl Node for UfsNode {
         if found { Ok(()) } else { Err(Errno::ENOATTR) }
     }
 
-    fn list_extattr(&self, s: &Sleepable, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
+    fn list_extattr(&self, s: &Sleepable, _cred: &Cred, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
         let st = self.cell.lock(s);
         self.fs.ufs.list_extattr(s, &st.ip, ns).map_err(errno)
     }
@@ -2386,6 +2399,7 @@ impl DirectoryNode for UfsNode {
     fn create(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
@@ -2450,6 +2464,7 @@ impl DirectoryNode for UfsNode {
     fn link(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         ino: u64,
         target: &mut dyn Node,
@@ -2490,7 +2505,13 @@ impl DirectoryNode for UfsNode {
         r.map_err(errno)
     }
 
-    fn remove(&mut self, s: &Sleepable, name: &[u8], child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        s: &Sleepable,
+        _cred: &Cred,
+        name: &[u8],
+        child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         let shared = Arc::clone(&self.fs);
         shared.sum()?;
         let child = ufs_node(child.as_any_mut())?;
@@ -2517,6 +2538,7 @@ impl DirectoryNode for UfsNode {
     fn rmdir(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

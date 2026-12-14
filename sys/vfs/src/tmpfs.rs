@@ -31,6 +31,7 @@ use crate::node::{
     Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode,
     SetAttr, SymlinkNode,
 };
+use crate::ops::Cred;
 use crate::{Uio, now, pagecache};
 
 /// The root directory's inode, as FreeBSD's tmpfs numbers it.
@@ -398,7 +399,13 @@ impl Node for TmpNode {
         }
     }
 
-    fn get_extattr(&self, _s: &Sleepable, ns: u8, name: &[u8]) -> Result<Vec<u8>, Errno> {
+    fn get_extattr(
+        &self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<Vec<u8>, Errno> {
         self.extattrs
             .iter()
             .find(|(n, k, _)| *n == ns && k == name)
@@ -409,6 +416,7 @@ impl Node for TmpNode {
     fn set_extattr(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         ns: u8,
         name: &[u8],
         value: &[u8],
@@ -418,7 +426,13 @@ impl Node for TmpNode {
         Ok(())
     }
 
-    fn delete_extattr(&mut self, _s: &Sleepable, ns: u8, name: &[u8]) -> Result<(), Errno> {
+    fn delete_extattr(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<(), Errno> {
         let before = self.extattrs.len();
         self.extattrs.retain(|(n, k, _)| !(*n == ns && k == name));
         if self.extattrs.len() == before {
@@ -427,7 +441,7 @@ impl Node for TmpNode {
         Ok(())
     }
 
-    fn list_extattr(&self, _s: &Sleepable, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
+    fn list_extattr(&self, _s: &Sleepable, _cred: &Cred, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
         Ok(self
             .extattrs
             .iter()
@@ -460,7 +474,7 @@ impl Node for TmpNode {
         crate::node::Perm::from(&self.attr)
     }
 
-    fn setattr(&mut self, s: &Sleepable, a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         self.settle();
         let t = now();
         if let Some(size) = a.size {
@@ -672,6 +686,7 @@ impl DirectoryNode for TmpNode {
     fn create(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
@@ -748,6 +763,7 @@ impl DirectoryNode for TmpNode {
     fn link(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         ino: u64,
         target: &mut dyn Node,
@@ -765,7 +781,13 @@ impl DirectoryNode for TmpNode {
         Ok(())
     }
 
-    fn remove(&mut self, _s: &Sleepable, name: &[u8], child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        name: &[u8],
+        child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         let c = downcast(child)?;
         c.settle();
         dir_mut(self)?.remove(name).ok_or(Errno::ENOENT)?;
@@ -778,6 +800,7 @@ impl DirectoryNode for TmpNode {
     fn rmdir(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

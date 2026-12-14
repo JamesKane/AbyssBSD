@@ -23,6 +23,7 @@ use crate::node::{
     Attr, Create, Device, DeviceNode, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps,
     RegularNode, SetAttr, SymlinkNode,
 };
+use crate::ops::Cred;
 use crate::{Meta, Uio};
 
 /// The root's inode number.
@@ -346,7 +347,7 @@ impl Node for View {
         self.fixed().attr
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
@@ -424,6 +425,7 @@ impl DirectoryNode for View {
     fn create(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _node: &NewNode,
         _c: &Create,
@@ -434,6 +436,7 @@ impl DirectoryNode for View {
     fn link(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _ino: u64,
         _target: &mut dyn Node,
@@ -441,13 +444,20 @@ impl DirectoryNode for View {
         Err(Errno::EROFS)
     }
 
-    fn remove(&mut self, _s: &Sleepable, _name: &[u8], _child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
     fn rmdir(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

@@ -13,7 +13,7 @@ use vfs::node::{
     Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr,
 };
 use vfs::types::{FsType, MountRequest};
-use vfs::{FileSystem, FsStats, Mount, MountInfo, Rename, Uio};
+use vfs::{Cred, FileSystem, FsStats, Mount, MountInfo, Rename, Uio};
 
 const NAME: &str = "ktestfs";
 const ROOT: u64 = 2;
@@ -124,7 +124,7 @@ impl Node for Root {
         attr(ROOT, Kind::Directory, 0o555, 0)
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
@@ -155,6 +155,7 @@ impl DirectoryNode for Root {
     fn create(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _node: &NewNode,
         _c: &Create,
@@ -165,6 +166,7 @@ impl DirectoryNode for Root {
     fn link(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _ino: u64,
         _target: &mut dyn Node,
@@ -172,13 +174,20 @@ impl DirectoryNode for Root {
         Err(Errno::EROFS)
     }
 
-    fn remove(&mut self, _s: &Sleepable, _name: &[u8], _child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
     fn rmdir(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {
@@ -222,7 +231,7 @@ impl Node for Hello {
         attr(HELLO, Kind::Regular, 0o444, TEXT.len() as u64)
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 

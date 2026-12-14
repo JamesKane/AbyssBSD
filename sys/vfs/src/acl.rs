@@ -351,7 +351,7 @@ pub fn enabled(v: &Vnode) -> bool {
 
 /// The stored ACL of `ty` on `node`, if it has one.
 fn stored(s: &Sleepable, node: &dyn Node, ty: Type) -> Result<Option<Acl>, Errno> {
-    match node.get_extattr(s, extattr::SYSTEM, ty.attr_name()) {
+    match node.get_extattr(s, &Cred::root(), extattr::SYSTEM, ty.attr_name()) {
         Ok(b) => Acl::decode(&b).map(Some),
         Err(Errno::ENOATTR) => Ok(None),
         Err(e) => Err(e),
@@ -378,6 +378,7 @@ pub(crate) fn inherit(s: &Sleepable, v: &Vnode, m: u16, dacl: &Acl) -> Result<()
     let node = st.live_mut()?.node_mut();
     node.set_extattr(
         s,
+        &Cred::root(),
         extattr::SYSTEM,
         POSIX1E_ACL_ACCESS_EXTATTR_NAME,
         &access.encode()?,
@@ -385,6 +386,7 @@ pub(crate) fn inherit(s: &Sleepable, v: &Vnode, m: u16, dacl: &Acl) -> Result<()
     if v.is_dir() {
         node.set_extattr(
             s,
+            &Cred::root(),
             extattr::SYSTEM,
             POSIX1E_ACL_DEFAULT_EXTATTR_NAME,
             &dacl.encode()?,
@@ -534,8 +536,14 @@ pub fn set(
         let mut st = v.write(s);
         let node = st.live_mut()?.node_mut();
         match &acl {
-            Some(acl) => node.set_extattr(s, extattr::SYSTEM, ty.attr_name(), &acl.encode()?)?,
-            None => match node.delete_extattr(s, extattr::SYSTEM, ty.attr_name()) {
+            Some(acl) => node.set_extattr(
+                s,
+                &Cred::root(),
+                extattr::SYSTEM,
+                ty.attr_name(),
+                &acl.encode()?,
+            )?,
+            None => match node.delete_extattr(s, &Cred::root(), extattr::SYSTEM, ty.attr_name()) {
                 Ok(()) | Err(Errno::ENOATTR) => {}
                 Err(e) => return Err(e),
             },
@@ -545,6 +553,7 @@ pub fn set(
         {
             node.setattr(
                 s,
+                &Cred::root(),
                 &SetAttr {
                     mode: Some((a.mode & !OVERRIDE) | m),
                     ..SetAttr::default()

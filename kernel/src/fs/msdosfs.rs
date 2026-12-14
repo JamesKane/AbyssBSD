@@ -36,8 +36,8 @@ use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
 use sync::SpinLock;
 use vfs::{
-    Attr, Create, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node, NodeOps,
-    Rename, SetAttr, Uio,
+    Attr, Create, Cred, DirEntry, DirectoryNode, FileSystem, FsStats, Kind, Made, NewNode, Node,
+    NodeOps, Rename, SetAttr, Uio,
 };
 use vm::object::{Object, PageIndex, Pager, PagerError};
 
@@ -655,7 +655,7 @@ impl Node for MsdosNode {
         }
     }
 
-    fn setattr(&mut self, s: &Sleepable, a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         // FreeBSD's `msdosfs_setattr`.
         let shared = Arc::clone(&self.fs);
         shared.rw()?;
@@ -905,6 +905,7 @@ impl DirectoryNode for MsdosNode {
     fn create(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         node: &NewNode,
         _c: &Create,
@@ -932,12 +933,25 @@ impl DirectoryNode for MsdosNode {
         Ok(shared.id_of(&n).into())
     }
 
-    fn link(&mut self, _: &Sleepable, _: &[u8], _: u64, _: &mut dyn Node) -> Result<(), Errno> {
+    fn link(
+        &mut self,
+        _: &Sleepable,
+        _cred: &Cred,
+        _: &[u8],
+        _: u64,
+        _: &mut dyn Node,
+    ) -> Result<(), Errno> {
         // FreeBSD's `msdosfs_link`.
         Err(Errno::EOPNOTSUPP)
     }
 
-    fn remove(&mut self, s: &Sleepable, name: &[u8], child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        s: &Sleepable,
+        _cred: &Cred,
+        name: &[u8],
+        child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         let shared = Arc::clone(&self.fs);
         shared.rw()?;
         let child = msdos_node(child.as_any_mut())?;
@@ -958,6 +972,7 @@ impl DirectoryNode for MsdosNode {
     fn rmdir(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

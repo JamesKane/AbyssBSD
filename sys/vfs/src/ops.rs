@@ -230,7 +230,7 @@ pub fn create(
     let NodeOps::Directory(d) = st.live_mut()? else {
         return Err(Errno::ENOTDIR);
     };
-    let made = d.create(s, name, node, &c)?;
+    let made = d.create(s, cred, name, node, &c)?;
     let v = match made.ops {
         Some(ops) => dir.mount().adopt(s, made.ino, ops),
         None => dir.mount().vget(s, made.ino)?,
@@ -294,8 +294,8 @@ pub fn remove(
             return Err(Errno::ENOTDIR);
         };
         match cst.live_mut()? {
-            NodeOps::Directory(c) if dir_wanted => d.rmdir(s, name, &mut **c)?,
-            other => d.remove(s, name, other.node_mut())?,
+            NodeOps::Directory(c) if dir_wanted => d.rmdir(s, cred, name, &mut **c)?,
+            other => d.remove(s, cred, name, other.node_mut())?,
         }
         cache::remove(dir, name);
         drop(cst);
@@ -358,7 +358,7 @@ pub fn link(
     let NodeOps::Directory(d) = st.live_mut()? else {
         return Err(Errno::ENOTDIR);
     };
-    d.link(s, name, target.ino(), tst.live_mut()?.node_mut())?;
+    d.link(s, cred, name, target.ino(), tst.live_mut()?.node_mut())?;
     cache::enter_made(dir, name, target);
     // `vop_link_post`.
     target.knote(NOTE_LINK);
@@ -662,6 +662,7 @@ pub fn rename(
             to_dir,
             to_name: tname,
             to: to_ops,
+            cred,
         },
     )?;
     cache::remove(fdir, fname);
@@ -849,7 +850,7 @@ pub fn setattr(
             a.birthtime = Some(m);
         }
     }
-    st.live_mut()?.node_mut().setattr(s, &a)?;
+    st.live_mut()?.node_mut().setattr(s, cred, &a)?;
     drop(st);
     // `vop_setattr_post`; a size change moves what `EVFILT_READ` sees.
     let mut hint = NOTE_ATTRIB;
@@ -959,7 +960,7 @@ pub fn get_extattr(
 ) -> Result<Vec<u8>, Errno> {
     extattr_check(s, v, cred, ns, Some(name), VREAD)?;
     let st = v.read(s);
-    st.live()?.node().get_extattr(s, ns, name)
+    st.live()?.node().get_extattr(s, cred, ns, name)
 }
 
 /// `extattr_set_*`: attribute `name` becomes `value`.
@@ -973,7 +974,9 @@ pub fn set_extattr(
 ) -> Result<(), Errno> {
     extattr_check(s, v, cred, ns, Some(name), VWRITE)?;
     let mut st = v.write(s);
-    st.live_mut()?.node_mut().set_extattr(s, ns, name, value)?;
+    st.live_mut()?
+        .node_mut()
+        .set_extattr(s, cred, ns, name, value)?;
     drop(st);
     // `vop_setextattr_post`.
     crate::inotify::event(v, IN_ATTRIB);
@@ -990,7 +993,9 @@ pub fn delete_extattr(
 ) -> Result<(), Errno> {
     extattr_check(s, v, cred, ns, Some(name), VWRITE)?;
     let mut st = v.write(s);
-    st.live_mut()?.node_mut().delete_extattr(s, ns, name)?;
+    st.live_mut()?
+        .node_mut()
+        .delete_extattr(s, cred, ns, name)?;
     drop(st);
     // `vop_deleteextattr_post`.
     crate::inotify::event(v, IN_ATTRIB);
@@ -1003,7 +1008,7 @@ pub fn list_extattr(s: &Sleepable, v: &Vnode, cred: &Cred, ns: u8) -> Result<Vec
     extattr_check(s, v, cred, ns, None, VREAD)?;
     let names = {
         let st = v.read(s);
-        st.live()?.node().list_extattr(s, ns)?
+        st.live()?.node().list_extattr(s, cred, ns)?
     };
     let mut out = Vec::new();
     for n in names {

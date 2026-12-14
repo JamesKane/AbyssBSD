@@ -226,7 +226,7 @@ impl Node for NullNode {
         self.lower.attr(s).unwrap_or_default()
     }
 
-    fn setattr(&mut self, s: &Sleepable, a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         // Checked here already with the caller's credential; made below.
         crate::ops::setattr(s, &self.lower, a, &Cred::root(), false)
     }
@@ -245,8 +245,18 @@ impl Node for NullNode {
         drop(self);
     }
 
-    fn get_extattr(&self, s: &Sleepable, ns: u8, name: &[u8]) -> Result<Vec<u8>, Errno> {
-        self.lower.read(s).live()?.node().get_extattr(s, ns, name)
+    fn get_extattr(
+        &self,
+        s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<Vec<u8>, Errno> {
+        self.lower
+            .read(s)
+            .live()?
+            .node()
+            .get_extattr(s, cred, ns, name)
     }
 
     fn seek_extent(&self, s: &Sleepable, offset: u64, data: bool) -> Result<Option<u64>, Errno> {
@@ -256,6 +266,7 @@ impl Node for NullNode {
     fn set_extattr(
         &mut self,
         s: &Sleepable,
+        cred: &Cred,
         ns: u8,
         name: &[u8],
         value: &[u8],
@@ -264,19 +275,25 @@ impl Node for NullNode {
             .write(s)
             .live_mut()?
             .node_mut()
-            .set_extattr(s, ns, name, value)
+            .set_extattr(s, cred, ns, name, value)
     }
 
-    fn delete_extattr(&mut self, s: &Sleepable, ns: u8, name: &[u8]) -> Result<(), Errno> {
+    fn delete_extattr(
+        &mut self,
+        s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<(), Errno> {
         self.lower
             .write(s)
             .live_mut()?
             .node_mut()
-            .delete_extattr(s, ns, name)
+            .delete_extattr(s, cred, ns, name)
     }
 
-    fn list_extattr(&self, s: &Sleepable, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
-        self.lower.read(s).live()?.node().list_extattr(s, ns)
+    fn list_extattr(&self, s: &Sleepable, cred: &Cred, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
+        self.lower.read(s).live()?.node().list_extattr(s, cred, ns)
     }
 
     fn vptocnp(&self, s: &Sleepable) -> Option<(u64, Vec<u8>)> {
@@ -367,6 +384,7 @@ impl DirectoryNode for NullNode {
     fn create(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
@@ -378,6 +396,7 @@ impl DirectoryNode for NullNode {
     fn link(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         _ino: u64,
         target: &mut dyn Node,
@@ -386,13 +405,20 @@ impl DirectoryNode for NullNode {
         crate::ops::link(s, &t, &self.lower, name, &Cred::root())
     }
 
-    fn remove(&mut self, s: &Sleepable, name: &[u8], _child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        s: &Sleepable,
+        _cred: &Cred,
+        name: &[u8],
+        _child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         crate::ops::remove(s, &self.lower, name, &Cred::root(), false)
     }
 
     fn rmdir(
         &mut self,
         s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         _child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

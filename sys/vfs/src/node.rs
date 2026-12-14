@@ -19,6 +19,7 @@ use abi::errno::Errno;
 use abi::stat::{S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK};
 use abi::time::Timespec;
 use sched::Sleepable;
+use security::Cred;
 
 use crate::Uio;
 
@@ -199,7 +200,7 @@ pub trait Node: Send + Sync + Any {
 
     /// Applies `a`; the generic layer checked permissions and that a size
     /// change is for a regular file.
-    fn setattr(&mut self, s: &Sleepable, a: &SetAttr) -> Result<(), Errno>;
+    fn setattr(&mut self, s: &Sleepable, cred: &Cred, a: &SetAttr) -> Result<(), Errno>;
 
     /// Writes the node's own metadata (its inode) and whatever else the
     /// file system keeps dirty for it; the file's pages went first.
@@ -234,7 +235,13 @@ pub trait Node: Send + Sync + Any {
     /// Extended attribute `name` in namespace `ns` (`VOP_GETEXTATTR`):
     /// `ENOATTR` if there is none, `EOPNOTSUPP` on a file system without
     /// them. The generic layer checked the caller and the name.
-    fn get_extattr(&self, _s: &Sleepable, _ns: u8, _name: &[u8]) -> Result<Vec<u8>, Errno> {
+    fn get_extattr(
+        &self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _ns: u8,
+        _name: &[u8],
+    ) -> Result<Vec<u8>, Errno> {
         Err(Errno::EOPNOTSUPP)
     }
 
@@ -242,6 +249,7 @@ pub trait Node: Send + Sync + Any {
     fn set_extattr(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _ns: u8,
         _name: &[u8],
         _value: &[u8],
@@ -250,13 +258,19 @@ pub trait Node: Send + Sync + Any {
     }
 
     /// Removes extended attribute `name` (`VOP_DELETEEXTATTR`).
-    fn delete_extattr(&mut self, _s: &Sleepable, _ns: u8, _name: &[u8]) -> Result<(), Errno> {
+    fn delete_extattr(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _ns: u8,
+        _name: &[u8],
+    ) -> Result<(), Errno> {
         Err(Errno::EOPNOTSUPP)
     }
 
     /// The names of the extended attributes in namespace `ns`
     /// (`VOP_LISTEXTATTR`), in the file system's order.
-    fn list_extattr(&self, _s: &Sleepable, _ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
+    fn list_extattr(&self, _s: &Sleepable, _cred: &Cred, _ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
         Err(Errno::EOPNOTSUPP)
     }
 
@@ -370,6 +384,7 @@ pub trait DirectoryNode: Node {
     fn create(
         &mut self,
         s: &Sleepable,
+        cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
@@ -380,19 +395,27 @@ pub trait DirectoryNode: Node {
     fn link(
         &mut self,
         s: &Sleepable,
+        cred: &Cred,
         name: &[u8],
         ino: u64,
         target: &mut dyn Node,
     ) -> Result<(), Errno>;
 
     /// Removes the entry `name` for the non-directory `child`.
-    fn remove(&mut self, s: &Sleepable, name: &[u8], child: &mut dyn Node) -> Result<(), Errno>;
+    fn remove(
+        &mut self,
+        s: &Sleepable,
+        cred: &Cred,
+        name: &[u8],
+        child: &mut dyn Node,
+    ) -> Result<(), Errno>;
 
     /// Removes the entry `name` for the directory `child`: `ENOTEMPTY`
     /// unless it holds only `.` and `..`.
     fn rmdir(
         &mut self,
         s: &Sleepable,
+        cred: &Cred,
         name: &[u8],
         child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno>;

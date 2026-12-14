@@ -38,8 +38,8 @@ use abi::errno::Errno;
 use abi::time::Timespec;
 use sched::Sleepable;
 use vfs::{
-    Attr, CharDevice, Create, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem, FsStats,
-    Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
+    Attr, CharDevice, Create, Cred, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem,
+    FsStats, Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
 };
 
 use crate::fs::file::{File, FileKind};
@@ -435,7 +435,7 @@ impl Node for Root {
         }
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EACCES)
     }
 
@@ -463,19 +463,45 @@ impl DirectoryNode for Root {
         FD_ROOT
     }
 
-    fn create(&mut self, _: &Sleepable, _: &[u8], _: &NewNode, _: &Create) -> Result<Made, Errno> {
+    fn create(
+        &mut self,
+        _: &Sleepable,
+        _cred: &Cred,
+        _: &[u8],
+        _: &NewNode,
+        _: &Create,
+    ) -> Result<Made, Errno> {
         Err(Errno::EROFS)
     }
 
-    fn link(&mut self, _: &Sleepable, _: &[u8], _: u64, _: &mut dyn Node) -> Result<(), Errno> {
+    fn link(
+        &mut self,
+        _: &Sleepable,
+        _cred: &Cred,
+        _: &[u8],
+        _: u64,
+        _: &mut dyn Node,
+    ) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
-    fn remove(&mut self, _: &Sleepable, _: &[u8], _: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        _: &Sleepable,
+        _cred: &Cred,
+        _: &[u8],
+        _: &mut dyn Node,
+    ) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
-    fn rmdir(&mut self, _: &Sleepable, _: &[u8], _: &mut dyn DirectoryNode) -> Result<(), Errno> {
+    fn rmdir(
+        &mut self,
+        _: &Sleepable,
+        _cred: &Cred,
+        _: &[u8],
+        _: &mut dyn DirectoryNode,
+    ) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
 
@@ -526,7 +552,7 @@ impl Node for Desc {
         }
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         // Served by `FdescFs::setattr_unlocked`.
         Err(Errno::EOPNOTSUPP)
     }

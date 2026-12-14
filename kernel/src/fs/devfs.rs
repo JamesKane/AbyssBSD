@@ -42,8 +42,8 @@ use sched::Sleepable;
 use sync::{Once, SpinLock};
 use vfs::devfsrule::{Entry, Rules, rid_input, rule_input};
 use vfs::{
-    Attr, CharDevice, Create, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem, FsStats,
-    Kind, Made, Mount, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
+    Attr, CharDevice, Create, Cred, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem,
+    FsStats, Kind, Made, Mount, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
 };
 
 /// `/dev/null`: reads end at once, writes vanish.
@@ -1403,7 +1403,7 @@ impl Node for View {
 
     /// `devfs_setattr`: the mode, owner, and group are this mount's; a
     /// device's times are the device's.
-    fn setattr(&mut self, _s: &Sleepable, a: &SetAttr) -> Result<(), Errno> {
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
         if a.flags.is_some() || a.size.is_some() {
             return Err(Errno::EOPNOTSUPP);
         }
@@ -1543,6 +1543,7 @@ impl DirectoryNode for View {
     fn create(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         name: &[u8],
         node: &NewNode,
         c: &Create,
@@ -1584,6 +1585,7 @@ impl DirectoryNode for View {
     fn link(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _ino: u64,
         _target: &mut dyn Node,
@@ -1593,7 +1595,13 @@ impl DirectoryNode for View {
 
     /// `devfs_remove`: a link this mount made goes; anything else is
     /// hidden on this mount.
-    fn remove(&mut self, _s: &Sleepable, name: &[u8], _child: &mut dyn Node) -> Result<(), Errno> {
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        name: &[u8],
+        _child: &mut dyn Node,
+    ) -> Result<(), Errno> {
         let (dir, id) = (self.ino, self.m.id);
         self.m.with(|r, v| {
             let ino = match &r.nodes.get(&dir).ok_or(Errno::ENOENT)?.what {
@@ -1623,6 +1631,7 @@ impl DirectoryNode for View {
     fn rmdir(
         &mut self,
         _s: &Sleepable,
+        _cred: &Cred,
         _name: &[u8],
         _child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {

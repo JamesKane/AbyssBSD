@@ -20,6 +20,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use abi::errno::Errno;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
+use security::Cred;
 use sync::{Once, PreemptLock};
 
 use crate::node::{DirectoryNode, NodeOps};
@@ -60,6 +61,8 @@ pub struct Rename<'a> {
     /// What `to_name` names now, replaced by the rename (the generic layer
     /// checked the kinds match and a directory is empty).
     pub to: Option<(u64, &'a mut NodeOps)>,
+    /// The caller's credential.
+    pub cred: &'a Cred,
 }
 
 impl core::fmt::Debug for Rename<'_> {
