@@ -1575,6 +1575,76 @@ zfs_exit_loop(void)
 	CHECK(unlink("/tmp/vloop") == 0, "%s", strerror(errno));
 }
 
+/* A `zpool wait` for abzwait's scrub, which does not end while scans are held. */
+static pid_t
+zfs_waiter(void)
+{
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		execl("/rescue/zpool", "zpool", "wait", "-t", "scrub",
+		    "abzwait", (char *)NULL);
+		_exit(127);
+	}
+	sleep(2);
+	CHECK(waitpid(pid, NULL, WNOHANG) == 0, "zpool wait did not wait");
+	return (pid);
+}
+
+/*
+ * A signal ends a call waiting in the module, and an unload waits for one, as
+ * FreeBSD's `destroy_dev` does, then goes on.
+ */
+static void
+zfs_waiting_call(void)
+{
+	int hold = 1, id, status;
+	pid_t waiter, unloader;
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 96m -u 23") == 0,
+	    "mdconfig");
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	ZPOOL("create", "-mnone", "abzwait", "md23", NULL, NULL);
+	CHECK(sysctlbyname("vfs.zfs.scan_suspend_progress", NULL, NULL, &hold,
+	    sizeof(hold)) == 0, "%s", strerror(errno));
+	ZPOOL("scrub", "abzwait", NULL, NULL, NULL, NULL);
+
+	waiter = zfs_waiter();
+	CHECK(kill(waiter, SIGTERM) == 0 &&
+	    waitpid(waiter, &status, 0) == waiter && WIFSIGNALED(status) &&
+	    WTERMSIG(status) == SIGTERM, "the signal: status %#x", status);
+
+	waiter = zfs_waiter();
+	unloader = fork();
+	if (unloader == 0)
+		_exit(kldunload(id) == 0 ? 0 : errno);
+	sleep(2);
+	CHECK(waitpid(unloader, &status, WNOHANG) == 0,
+	    "unloaded under a call: status %#x", status);
+	CHECK(kill(waiter, SIGKILL) == 0 &&
+	    waitpid(waiter, &status, 0) == waiter, "kill");
+	CHECK(waitpid(unloader, &status, 0) == unloader && status == 0,
+	    "the unload: status %#x", status);
+
+	/* The scrub was the pool's to keep, and ends once it may. */
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	ZPOOL("import", "-N", "abzwait", NULL, NULL, NULL);
+	ZPOOL("wait", "-t", "scrub", "abzwait", NULL, NULL);
+	ZPOOL("status", "abzwait", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("destroy", "abzwait", NULL, NULL, NULL, NULL);
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	CHECK(shell("/rescue/mdconfig -d -u 23") == 0, "mdconfig -d");
+	printf("kld: zfs calls that wait\n");
+}
+
 /* Whether the case has disks for ZFS, as the -kld cases do (xtask's zfs_disks). */
 static int
 with_disks(void)
@@ -1690,6 +1760,7 @@ zfs_device(void)
 	if (with_disks()) {
 		zfs_cache_file();
 		zfs_exit_loop();
+		zfs_waiting_call();
 		CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
 	}
 }
