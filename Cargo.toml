@@ -4,6 +4,7 @@ members = [
     "lib/base/export",
     "modules/amdgpu",
     "modules/ktest-edu",
+    "modules/ktest-fs",
     "modules/linlondp",
     "modules/ktest-nodep",
     "modules/ktest-spl",

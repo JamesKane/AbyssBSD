@@ -839,7 +839,9 @@ fn statfs_mount(s: &Sleepable, m: &vfs::Mount) -> Result<alloc::boxed::Box<Statf
     st.f_bavail = c.bavail;
     st.f_files = c.files;
     st.f_ffree = c.ffree;
-    st.f_namemax = u32::try_from(NAME_MAX).unwrap_or(u32::MAX);
+    st.f_namemax = c
+        .namemax
+        .unwrap_or_else(|| u32::try_from(NAME_MAX).unwrap_or(u32::MAX));
     st.f_fsid = abi::mount::Fsid { val: fsid(m) };
     name_field(&mut st.f_fstypename, info.type_name.as_bytes());
     name_field(&mut st.f_mntfromname, &info.from);
@@ -930,10 +932,8 @@ pub(super) fn umask(newmask: u64) -> SysResult {
     Ok(u64::from(old))
 }
 
-/// Mount `m`'s `f_fsid`: its id's low half and its type number.
+/// Mount `m`'s `f_fsid`: by default its id's low half and its type number, or the file
+/// system's own (`vfs::FileSystem::fsid`).
 pub(super) fn fsid(m: &vfs::Mount) -> [i32; 2] {
-    [
-        i32::from_ne_bytes(u32::try_from(m.id & 0xffff_ffff).unwrap_or(0).to_ne_bytes()),
-        i32::try_from(m.type_num).unwrap_or(0),
-    ]
+    m.fsid()
 }

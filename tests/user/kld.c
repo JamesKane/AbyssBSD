@@ -31,6 +31,7 @@
 #include <sys/linker.h>
 #include <sys/module.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 
@@ -990,9 +991,9 @@ zfs_refusals(void)
 	    status);
 	CHECK(zfs_run("/rescue/zfs", "set", "userquota@0=1G", "tank",
 	    NULL, NULL, NULL) != 0, "a quota was set");
-	CHECK(zfs_run("/rescue/zfs", "create", "-ocompression=gzip",
+	CHECK(zfs_run("/rescue/zfs", "create",
 	    "-oencryption=on", "-okeyformat=passphrase",
-	    "-okeylocation=file:///tmp/key", "tank/secret") != 0,
+	    "-okeylocation=file:///tmp/key", "tank/secret", NULL) != 0,
 	    "an encrypted dataset was made");
 }
 
@@ -1374,6 +1375,88 @@ zfs_freebsd_pool(void)
 	ZPOOL("export", "abz1ord", NULL, NULL, NULL, NULL);
 }
 
+/*
+ * FreeBSD's sums of its gzip pool's streams (tests/corpus/zfs/abz2gz-send-md5.txt), and of
+ * the root's stream received again with gzip-9 and without compression, then sent
+ * (abz2gz-recv-md5.txt).
+ */
+#define GZIP_ROOT_SUM	"2b0a4c1c6c61049b2296a5c708552063"
+#define GZIP_FAST_SUM	"df4e84d87bdd35a29fdb91a64059912b"
+#define GZIP_AGAIN_SUM	"9ea7eb4b6bde6d71115fccc49c02ee8d"
+#define PLAIN_AGAIN_SUM	"307aea3da028e7d4fdd63bed2bc1ee81"
+
+/* The MD5 sum of what `command` writes, which it writes to /tmp/sum. */
+static void
+stream_sum(const char *command, char *sum, size_t len)
+{
+	char line[256];
+	ssize_t n;
+	int fd;
+
+	snprintf(line, sizeof(line), "%s | /rescue/md5 >/tmp/sum", command);
+	CHECK(shell(line) == 0, "%s", line);
+	fd = open("/tmp/sum", O_RDONLY);
+	n = fd >= 0 ? read(fd, sum, len - 1) : -1;
+	CHECK(n == 33 && sum[32] == '\n', "a sum of %zd bytes", n);
+	sum[n > 32 ? 32 : 0] = '\0';
+	close(fd);
+	(void)unlink("/tmp/sum");
+}
+
+/*
+ * gzip (docs/ZFS-Z2.md §6), before anything is mounted: a send decompresses
+ * every block, so FreeBSD's gzip pool, a fresh copy of which the case has on a
+ * disk of 160 MiB, gives the streams FreeBSD gave (tests/corpus/zfs,
+ * abz2gz-send-md5.txt). Received again with gzip, a stream is compressed as
+ * FreeBSD compresses it: the copy sends as FreeBSD's copy does, and so does one
+ * received without compression.
+ */
+static void
+zfs_freebsd_gzip(void)
+{
+	char disk[16], sum[64], plain[64];
+
+	if (!find_disk(160 << 20, disk, sizeof(disk))) {
+		CHECK(0, "no FreeBSD gzip pool");
+		return;
+	}
+	ZPOOL("import", "-N", "-o", "cachefile=none", "abz2gz", NULL);
+	ZFS("get", "-Hovalue", "compression", "abz2gz/fast", NULL, NULL);
+	CHECK(strcmp(zfs_out, "gzip-1\n") == 0, "compression %s", zfs_out);
+	ZPOOL("scrub", "-w", "abz2gz", NULL, NULL, NULL);
+	ZPOOL("status", "abz2gz", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	stream_sum("/rescue/zfs send abz2gz@capture", sum, sizeof(sum));
+	CHECK(strcmp(sum, GZIP_ROOT_SUM) == 0, "abz2gz@capture sends %s", sum);
+	stream_sum("/rescue/zfs send abz2gz/fast@capture", sum, sizeof(sum));
+	CHECK(strcmp(sum, GZIP_FAST_SUM) == 0, "abz2gz/fast@capture sends %s",
+	    sum);
+	CHECK(shell("/rescue/zfs send abz2gz@capture >/tmp/stream") == 0,
+	    "send");
+	CHECK(shell("/rescue/zfs receive -u -o compression=gzip-9 abz2gz/again "
+	    "</tmp/stream") == 0, "receive with gzip");
+	ZPOOL("sync", "abz2gz", NULL, NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "compressratio", "abz2gz/again", NULL, NULL);
+	CHECK(strcmp(zfs_out, "1.83x\n") == 0, "compressratio %s", zfs_out);
+	stream_sum("/rescue/zfs send abz2gz/again@capture", sum, sizeof(sum));
+	CHECK(strcmp(sum, GZIP_AGAIN_SUM) == 0, "the gzip-9 copy sends %s",
+	    sum);
+	ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
+	CHECK(shell("/rescue/zfs receive -u -o compression=off abz2gz/again "
+	    "</tmp/stream") == 0, "receive without compression");
+	stream_sum("/rescue/zfs send abz2gz/again@capture", plain,
+	    sizeof(plain));
+	CHECK(strcmp(plain, PLAIN_AGAIN_SUM) == 0,
+	    "the uncompressed copy sends %s", plain);
+	ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
+	CHECK(unlink("/tmp/stream") == 0, "%s", strerror(errno));
+	ZPOOL("scrub", "-w", "abz2gz", NULL, NULL, NULL);
+	ZPOOL("status", "abz2gz", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("export", "abz2gz", NULL, NULL, NULL, NULL);
+	printf("kld: zfs gzip pool read and written\n");
+}
+
 /* A mirror on two memory disks, one of which is pulled out from under it. */
 static void
 zfs_disk_removed(void)
@@ -1691,6 +1774,7 @@ zfs_disks(void)
 	zfs_disk_pool();
 	zfs_disk_grown();
 	zfs_freebsd_pool();
+	zfs_freebsd_gzip();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();
@@ -1907,6 +1991,152 @@ porting_layer(void)
 	printf("kld: zfs porting layer passes\n");
 }
 
+/* nmount of a ktestfs on /mnt with `opt` (and its empty value) if not NULL. */
+static int
+ktestfs_nmount(int flags, const char *opt)
+{
+	struct iovec iov[8];
+	int n = 0;
+
+#define	PAIR(name, value) do {						\
+	iov[n].iov_base = __DECONST(char *, name);			\
+	iov[n++].iov_len = strlen(name) + 1;				\
+	iov[n].iov_base = __DECONST(char *, value);			\
+	iov[n++].iov_len = strlen(value) + 1;				\
+} while (0)
+	PAIR("fstype", "ktestfs");
+	PAIR("fspath", "/mnt");
+	PAIR("from", "kt0");
+	if (opt != NULL)
+		PAIR(opt, "");
+#undef PAIR
+	return (nmount(iov, n, flags));
+}
+
+/* One load, mount, read, unmount and unload of ktest_fs.ko; whether it went. */
+static int
+fs_module_once(void)
+{
+	char buf[8];
+	int fd, id, ok;
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return (0);
+	ok = ktestfs_nmount(MNT_RDONLY, NULL) == 0;
+	CHECK(ok, "nmount: %s", strerror(errno));
+	if (ok) {
+		fd = open("/mnt/hello", O_RDONLY);
+		CHECK(fd >= 0 && read(fd, buf, sizeof(buf)) == sizeof(buf),
+		    "%s", strerror(errno));
+		if (fd >= 0)
+			close(fd);
+		CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	}
+	ok = kldunload(id) == 0;
+	CHECK(ok, "unload: %s", strerror(errno));
+	return (ok);
+}
+
+/* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
+static void
+fs_module_rounds(void)
+{
+	long before, after, pages, pages_after;
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		if (!fs_module_once())
+			return;
+	}
+	before = heap_count("vm.heap_live");
+	pages = heap_count("vm.heap_pages");
+	for (i = 0; i < 8; i++) {
+		if (!fs_module_once())
+			return;
+	}
+	after = heap_count("vm.heap_live");
+	pages_after = heap_count("vm.heap_pages");
+	printf("kld: heap %ld before 8 rounds of ktest_fs, %ld after\n", before,
+	    after);
+	CHECK(after - before < 8, "%ld allocations more", after - before);
+	CHECK(pages_after - pages < 8, "%ld pages more", pages_after - pages);
+}
+
+/*
+ * ktest_fs.ko: a file system type a module registers (docs/ZFS-Z2.md §4, K1).
+ * Listed and counted as FreeBSD's types are, mounted by nmount (not the old
+ * mount(2), which it has no interface for), updated by itself, setting a flag
+ * of its mount; and its module stays while anything of a mount of it does.
+ */
+static void
+fs_module(void)
+{
+	static const char text[] = "hello from a module's file system\n";
+	struct xvfsconf vfc;
+	struct statfs sf;
+	char buf[64];
+	int fd, i, id, unloaded;
+
+	if (access(DIR "ktest_fs.ko", F_OK) != 0)
+		return;
+	FAILS(getvfsbyname("ktestfs", &vfc), ENOENT);
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(getvfsbyname("ktestfs", &vfc) == 0 && vfc.vfc_refcount == 0,
+	    "getvfsbyname: %s", strerror(errno));
+	FAILS(mount("ktestfs", "/mnt", 0, NULL), EOPNOTSUPP);
+	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) == 0, "nmount: %s",
+	    strerror(errno));
+	CHECK(getvfsbyname("ktestfs", &vfc) == 0 && vfc.vfc_refcount == 1,
+	    "refcount %d", vfc.vfc_refcount);
+	CHECK(statfs("/mnt", &sf) == 0 && strcmp(sf.f_fstypename, "ktestfs") ==
+	    0 && strcmp(sf.f_mntfromname, "kt0") == 0 &&
+	    (sf.f_flags & MNT_RDONLY) != 0 && (sf.f_flags & MNT_NOATIME) == 0,
+	    "statfs: %s %s %#jx", sf.f_fstypename, sf.f_mntfromname,
+	    (uintmax_t)sf.f_flags);
+	/* Its own fsid and st_dev (modules/ktest-fs/src/fs.rs, FSID and DEV). */
+	CHECK(sf.f_fsid.val[0] == 0x6b746673 && sf.f_fsid.val[1] == 0x0ddba11,
+	    "fsid %#x %#x", sf.f_fsid.val[0], sf.f_fsid.val[1]);
+	{
+		struct stat st;
+
+		CHECK(stat("/mnt/hello", &st) == 0 &&
+		    st.st_dev == 0x6b7466730ddba11eULL, "st_dev %#jx",
+		    (uintmax_t)st.st_dev);
+	}
+	fd = open("/mnt/hello", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, buf, sizeof(buf)) == (ssize_t)strlen(text) &&
+	    memcmp(buf, text, strlen(text)) == 0, "hello: %s", strerror(errno));
+	CHECK(ktestfs_nmount(MNT_UPDATE | MNT_RDONLY, "atimeoff") == 0,
+	    "update: %s", strerror(errno));
+	CHECK(statfs("/mnt", &sf) == 0 && (sf.f_flags & MNT_NOATIME) != 0,
+	    "flags after the update %#jx", (uintmax_t)sf.f_flags);
+	FAILS(kldunload(id), EBUSY);
+	/* Gone from the namespace, the mount is still held by the open file. */
+	CHECK(unmount("/mnt", MNT_FORCE) == 0, "%s", strerror(errno));
+	FAILS(kldunload(id), EBUSY);
+	/* A file a forced unmount took is dead: FreeBSD's dead_read. */
+	FAILS(pread(fd, buf, sizeof(buf), 0), ENXIO);
+	CHECK(fd < 0 || close(fd) == 0, "%s", strerror(errno));
+	unloaded = 0;
+	for (i = 0; i < 100 && !unloaded; i++) {
+		unloaded = kldunload(id) == 0;
+		if (!unloaded) {
+			CHECK(errno == EBUSY, "%s", strerror(errno));
+			usleep(10000);
+		}
+	}
+	CHECK(unloaded, "the module stayed after its mount went");
+	FAILS(getvfsbyname("ktestfs", &vfc), ENOENT);
+	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");
+	printf("kld: a module's file system\n");
+	fs_module_rounds();
+}
+
 static void
 securelevel(void)
 {
@@ -1979,6 +2209,7 @@ main(void)
 	graphics();
 	zfs();
 	porting_layer();
+	fs_module();
 
 	securelevel();
 	if (!failed)

@@ -333,3 +333,36 @@ mount's flags (K1); ACL work moved into steps 6 and 7; `zpool freeze` for the re
 attributes, project-ID `ioctl`s, `posix_fadvise` and `posix_fallocate` (§5.4, §5.9, K3); stack
 threshold and timing (§7); delegation kept in Z3; the name cache rule; `xattr_compat`; both
 teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (exit 4); the syncer.
+
+## 12. Progress
+
+- **Step 1** (2026-12-14). pjdfstest's results on a new pool are recorded
+  (`tests/pjdfstest/freebsd-zfs.txt`, 230 scripts; on FreeBSD's ZFS the NFSv4 `granular` groups
+  fail many of their own cases, which is what ours must match). `tests/zfs/capture-z2.sh` made
+  the images, listings, traces and access control lists of §3, and ran fsx on a dataset (all
+  five runs pass); `tests/corpus/zfs/README.md` lists them. Two things it showed: FreeBSD's ZFS
+  gives a new file `UF_ARCHIVE`; `lsextattr` of a FIFO is refused (`EOPNOTSUPP`). Changed from
+  §3: the differential scenarios of §1 exit 4 are written with step 10, when the shell cases'
+  roots have `zfs.ko` to run them; their FreeBSD side is recorded then.
+- **Step 2** (2026-12-14). zlib imported (`contrib/openzfs-abyss/zlib-files.txt`, compiled into
+  `zfs.ko` only); `z_compress_level`, `z_uncompress` and zlib's allocator in
+  `modules/zfs/src/os/zlib.rs`. The `-kld` cases attach FreeBSD's `gzip` pool: it imports and
+  scrubs clean, its streams' sums are FreeBSD's, and the root received again with `gzip-9` and
+  without compression sends as FreeBSD's copies do (FreeBSD's differ from each other too, so
+  the first form of the test, which expected them equal, was wrong).
+- **Step 3** (2026-12-14). K1: `sys/vfs/src/types.rs` holds the types, built in and from modules;
+  a mount holds its type (`TypeHold`, dropped after the file system), so `kldunload` is refused
+  while any mount of the type remains, including one a forced unmount left to an open file;
+  `vfs.conflist` and `getvfsbyname` list module types with their counts; the old `mount(2)`
+  refuses them (`EOPNOTSUPP`, no interface for it); an update goes to the type's own `update`
+  first. K2: the exports `ktest_fs` needs. K7: `FileSystem::fsid` gives `f_fsid` and `st_dev`;
+  the mount's id stays its key inside the kernel. `f_namemax` comes from `FsStats::namemax`. K9:
+  `begin_unmount(force)` before the busy check and `unmount_aborted` when the unmount does not
+  happen. `ktest_fs.ko` shows these on both architectures (`tests/user/kld.c`, `fs_module`),
+  with exit 5's lifetime cases on it: refusal while mounted or held, eight rounds of load,
+  mount, read, unmount and unload leave the heap as it was, and a file whose mount was forced
+  away reads `ENXIO`, as FreeBSD's `dead_read` gives (ours gave `EBADF`: fixed for every file
+  system, writes too). The reboot case is ZFS's, at step 10.
+  Open, for step 10: K9's `unmount` after reclaim is still fallible, and UFS's final write can
+  fail there, leaving the mount in place with its files gone; FreeBSD's `ffs_unmount` flushes
+  before it lets anything go, and fails whole.

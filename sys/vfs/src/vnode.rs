@@ -56,6 +56,22 @@ impl State {
             Self::Doomed => Err(Errno::EBADF),
         }
     }
+
+    /// The node for a read or a write, or `ENXIO` for a doomed vnode (FreeBSD's `dead_read` and
+    /// `dead_write`; a terminal's are devfs's, which give the end of the file to a read).
+    fn live_io(&mut self) -> Result<&mut NodeOps, Errno> {
+        match self {
+            Self::Live(n) => Ok(n),
+            Self::Doomed => Err(Errno::ENXIO),
+        }
+    }
+
+    fn live_io_shared(&self) -> Result<&NodeOps, Errno> {
+        match self {
+            Self::Live(n) => Ok(n),
+            Self::Doomed => Err(Errno::ENXIO),
+        }
+    }
 }
 
 /// A file system object in core.
@@ -488,7 +504,7 @@ impl Vnode {
             a.blksize
         };
         Stat {
-            st_dev: self.mount.id,
+            st_dev: self.mount.dev(),
             st_ino: if a.fileid != 0 { a.fileid } else { self.ino },
             st_nlink: a.nlink,
             st_mode: a.kind.unwrap_or(self.kind).ifmt() | (a.mode & 0o7777),
@@ -515,7 +531,7 @@ impl Vnode {
 
     /// Reads a regular file at `offset`.
     pub fn read_at(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
-        let n = match self.read(s).live()? {
+        let n = match self.read(s).live_io_shared()? {
             NodeOps::Regular(f) => f.read(s, offset, uio),
             NodeOps::Directory(_) => Err(Errno::EISDIR),
             _ => Err(Errno::EINVAL),
@@ -534,11 +550,11 @@ impl Vnode {
         let watched = self.watched();
         let mut st = self.write(s);
         let before = if watched {
-            st.live()?.node().attr(s).size
+            st.live_io()?.node().attr(s).size
         } else {
             0
         };
-        let n = match st.live_mut()? {
+        let n = match st.live_io()? {
             NodeOps::Regular(f) => f.write(s, offset, uio),
             NodeOps::Directory(_) => Err(Errno::EISDIR),
             _ => Err(Errno::EINVAL),

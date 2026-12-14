@@ -1076,6 +1076,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-ktest-fs"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "module",
+ "sched",
+ "vfs",
+]
+
+[[package]]
 name = "module-ktest-nodep"
 version = "0.0.0"
 dependencies = [

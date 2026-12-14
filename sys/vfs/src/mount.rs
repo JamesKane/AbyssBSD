@@ -44,6 +44,8 @@ pub struct FsStats {
     /// The `MNT_*` flags `statfs` shows of the mount's, when not all
     /// (fdescfs shows only `MNT_IGNORE`, `fdesc_statfs`).
     pub flags_mask: Option<u64>,
+    /// The longest name (`f_namemax`), when not `NAME_MAX` (ZFS's follows its `longname`).
+    pub namemax: Option<u32>,
 }
 
 /// The nodes a rename involves, locked exclusive (docs/VFS.md §5).
@@ -99,9 +101,29 @@ pub trait FileSystem: Send + Sync + Any {
     /// boot), which a file system's buffer cache is given.
     fn sync_aged(&self, _s: &Sleepable, _before: u64) {}
 
-    /// The last step of an unmount, every vnode reclaimed.
+    /// The first step of an unmount, before the check that its files are not in use: may
+    /// refuse it, and lets go of what the file system itself holds of its files (ZFS's releases
+    /// left to a task, its unlinked set's drain), so they do not keep it; with `force`, also
+    /// stops new operations, which then fail (FreeBSD's `zfs_umount` before its `vflush`).
+    fn begin_unmount(&self, _s: &Sleepable, _force: bool) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    /// The unmount that [`begin_unmount`](Self::begin_unmount) began did not happen: its files
+    /// were in use.
+    fn unmount_aborted(&self, _s: &Sleepable) {}
+
+    /// The last step of an unmount, every vnode reclaimed. Its files are gone by then, so this
+    /// should not fail: an error leaves the mount in place with none of its files (UFS's final
+    /// write can; docs/ZFS-Z2.md §12, step 3).
     fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
         Ok(())
+    }
+
+    /// The file system's own `f_fsid` and the `st_dev` of its files, when it has them (ZFS's
+    /// come from the dataset's GUID); otherwise both are the mount's id. Asked once, at mount.
+    fn fsid(&self) -> Option<([i32; 2], u64)> {
+        None
     }
 
     /// Goes read-only (written out and marked clean) or read-write, for
@@ -242,8 +264,12 @@ static RENAME: LockClass = LockClass::new("rename", 320);
 
 /// A mounted file system.
 pub struct Mount {
-    /// `st_dev` of its files, and its `fsid`.
+    /// Its key, unique among mounts: what makes two files of one file system (cross-device
+    /// checks, the name cache's purge, `MNT_BYFSID`), and by default `st_dev` and `fsid`.
     pub id: u64,
+    /// `f_fsid` and the `st_dev` of its files ([`FileSystem::fsid`]).
+    fsid: [i32; 2],
+    dev: u64,
     /// The type's number (`f_type`).
     pub type_num: u32,
     info: MountInfo,
@@ -274,6 +300,9 @@ pub struct Mount {
     /// once: lookups and access checks read them on every call.
     names_cached: bool,
     access_checked: bool,
+    /// A module's type, which the mount keeps registered (`types::mount`). Last, so the file
+    /// system, whose code may be the module's, is dropped first.
+    _type: Option<crate::types::TypeHold>,
 }
 
 impl core::fmt::Debug for Mount {
@@ -315,13 +344,32 @@ impl Mount {
     /// A mount of `fs`, not yet attached anywhere.
     #[must_use]
     pub fn new(info: MountInfo, fs: Box<dyn FileSystem>) -> Arc<Self> {
+        Self::new_held(info, fs, None)
+    }
+
+    /// A mount, holding its type's registration if it is a module's.
+    pub(crate) fn new_held(
+        info: MountInfo,
+        fs: Box<dyn FileSystem>,
+        held: Option<crate::types::TypeHold>,
+    ) -> Arc<Self> {
         let type_num = type_num(info.type_name);
         let names_cached = fs.name_cache();
         let access_checked = fs.checks_access();
+        let id = new_fsid(type_num);
+        let (fsid, dev) = fs.fsid().unwrap_or((
+            [
+                i32::from_ne_bytes(u32::try_from(id & 0xffff_ffff).unwrap_or(0).to_ne_bytes()),
+                i32::try_from(type_num).unwrap_or(0),
+            ],
+            id,
+        ));
         Arc::new(Self {
             names_cached,
             access_checked,
-            id: new_fsid(type_num),
+            id,
+            fsid,
+            dev,
             type_num,
             flags: AtomicU64::new(info.flags),
             info,
@@ -335,6 +383,7 @@ impl Mount {
             unmounting: AtomicBool::new(false),
             uppers: PreemptLock::new(Vec::new()),
             has_uppers: AtomicBool::new(false),
+            _type: held,
         })
     }
 
@@ -439,6 +488,18 @@ impl Mount {
         &self.info
     }
 
+    /// `f_fsid`.
+    #[must_use]
+    pub fn fsid(&self) -> [i32; 2] {
+        self.fsid
+    }
+
+    /// The `st_dev` of its files.
+    #[must_use]
+    pub fn dev(&self) -> u64 {
+        self.dev
+    }
+
     #[must_use]
     pub fn type_name(&self) -> &'static str {
         self.info.type_name
@@ -475,6 +536,17 @@ impl Mount {
         }
         self.flags.store(new, Ordering::Release);
         Ok(())
+    }
+
+    /// Sets the flags in `set` and clears those in `clear`, from the file system itself (FreeBSD's
+    /// ZFS does from its property callbacks: `readonly`, `exec`, `setuid`, `atime`), not through
+    /// [`FileSystem::set_read_only`].
+    pub fn set_flags(&self, set: u64, clear: u64) {
+        let _ = self
+            .flags
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |f| {
+                Some((f & !clear) | set)
+            });
     }
 
     #[must_use]

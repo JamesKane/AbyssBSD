@@ -83,6 +83,15 @@ pub(crate) const MODULES: &[Module] = &[
         test: true,
         c: Some(&cmod::ZFS),
     },
+    // A file system in a module (docs/ZFS-Z2.md §4).
+    Module {
+        name: "ktest_fs",
+        package: "module-ktest-fs",
+        own: &["module_ktest_fs"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: true,
+        c: None,
+    },
     // zfs.ko's porting layer and a test of it (docs/ZFS.md §8 step 3).
     Module {
         name: "ktest_spl",

@@ -39,6 +39,7 @@ pub mod pagecache;
 pub mod tarfs;
 pub mod tmpfs;
 pub mod tree;
+pub mod types;
 pub mod vnode;
 
 use abi::errno::Errno;

@@ -238,11 +238,16 @@ impl Namespace {
         if busy || m.has_uppers() {
             return Err(Errno::EBUSY);
         }
+        m.fs().begin_unmount(s, force)?;
         let vnodes = m.all_vnodes();
         if !force && vnodes.iter().any(|v| v.uses() > 0 && !v.is_mount_root()) {
+            m.fs().unmount_aborted(s);
             return Err(Errno::EBUSY);
         }
-        m.fs().sync(s, true)?;
+        if let Err(e) = m.fs().sync(s, true) {
+            m.fs().unmount_aborted(s);
+            return Err(e);
+        }
         // Lockless lookups no longer cross into it; those that may have
         // are done before its vnodes go.
         covered.set_mounted_root(None);

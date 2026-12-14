@@ -212,6 +212,9 @@ fn mount_root(s: &Sleepable) -> (Arc<Mount>, Option<Arc<storage::Disk>>) {
 /// disk is found and before any process starts.
 pub(crate) fn init() {
     vfs::set_clock(now);
+    for &(name, flags) in TYPES {
+        vfs::types::register_builtin(name, flags);
+    }
     // SAFETY: boot runs in the first kernel thread, which may sleep.
     let s = unsafe { Sleepable::assume() };
     let (root, root_disk) = mount_root(&s);
@@ -432,7 +435,8 @@ fn vnlru(s: &Sleepable) {
     }
 }
 
-/// The file system types the kernel has, with FreeBSD's `VFS_SET` flags.
+/// The file system types the kernel has, with FreeBSD's `VFS_SET` flags, registered first
+/// (`vfs::types`), in this order; modules' follow.
 const TYPES: &[(&str, i32)] = &[
     ("devfs", abi::mount::VFCF_SYNTHETIC | abi::mount::VFCF_JAIL),
     ("tmpfs", abi::mount::VFCF_JAIL),
@@ -478,7 +482,8 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
                     return Err(sysctl::ReadError::Invalid);
                 }
                 let mounts = NAMESPACE.get().map(Namespace::mounts).unwrap_or_default();
-                for &(name, flags) in TYPES {
+                for t in vfs::types::list() {
+                    let (name, flags) = (t.name(), t.flags());
                     let mut x = abi::mount::Xvfsconf {
                         vfc_typenum: i32::try_from(vfs::type_num(name)).unwrap_or(0),
                         vfc_refcount: i32::try_from(

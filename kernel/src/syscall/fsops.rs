@@ -814,11 +814,12 @@ pub(super) fn mount(s: &Sleepable, ty: u64, path: u64, flags: u64, data: u64) ->
     // An `int`, widened with its sign; never `MNT_ROOTFS`.
     let flags = i64::from(int(flags)).cast_unsigned() & !MNT_ROOTFS;
     let (_, fstype) = user_option(b"fstype", ty, MFSNAMELEN)?;
-    let cmount = MOUNT_TYPES
-        .iter()
-        .find(|(n, _)| *n == fstype.as_slice())
-        .map(|&(_, c)| c)
-        .ok_or(Errno::EINVAL)?;
+    // A module's type has no old interface (`vfs_cmount`), as ZFS's has none.
+    let cmount = match MOUNT_TYPES.iter().find(|(n, _)| *n == fstype.as_slice()) {
+        Some(&(_, c)) => c,
+        None if vfs::types::find(&fstype).is_some_and(|t| t.is_module()) => false,
+        None => return Err(Errno::EINVAL),
+    };
     if !cmount {
         return Err(Errno::EOPNOTSUPP);
     }
@@ -947,6 +948,21 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             _ => {}
         }
         let force = flags & abi::mount::MNT_FORCE != 0 || get(b"force").is_some();
+        // A module's type may update its mount itself (`VFS_MOUNT` with `MNT_UPDATE`).
+        if covered.is_mount_root()
+            && covered.mount().type_name().as_bytes()
+                == fstype.strip_suffix(b"\0").unwrap_or(fstype)
+        {
+            let req = vfs::types::MountRequest {
+                options: opts,
+                flags,
+                covered: &covered,
+            };
+            if let Some(r) = vfs::types::update(s, covered.mount(), &req) {
+                r?;
+                return Ok(0);
+            }
+        }
         let r = update(s, &covered, fstype, flags, force)?;
         // `devfs_mount`'s update: a new ruleset, applied at once.
         if let Some(fs) = covered
@@ -1155,7 +1171,18 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             }
             m
         }
-        _ => return Err(Errno::ENODEV),
+        // A module's type (`vfs_byname`), which makes its own mount.
+        _ => {
+            let t = vfs::types::find(fstype)
+                .filter(|t| t.is_module())
+                .ok_or(Errno::ENODEV)?;
+            let req = vfs::types::MountRequest {
+                options: opts,
+                flags,
+                covered: &covered,
+            };
+            vfs::types::mount(s, &t, &req)?
+        }
     };
     let on = crate::fs::namespace().path_of(s, &covered, &crate::fs::root())?;
     if let Err(e) = crate::fs::namespace().mount(s, covered, Arc::clone(&m), &on) {
