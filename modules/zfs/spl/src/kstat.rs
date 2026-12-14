@@ -277,8 +277,13 @@ unsafe extern "C" fn kstat_install(kstat: *mut Kstat) {
     // SAFETY: a thread that is making a statistic may sleep.
     abyss_with_sysctls(&unsafe { Sleepable::assume() }, &mut |t| {
         let root = t.root();
-        let parent = node(t, root, "kstat")
-            .and_then(|top| node(t, top, string(&k.module)))
+        // A module's name may be a path, `zfs/<pool>`: a node for each part.
+        let parent = string(&k.module)
+            .split('/')
+            .try_fold(node(t, root, "kstat"), |at, part| {
+                at.map(|at| node(t, at, part))
+            })
+            .flatten()
             .and_then(|module| node(t, module, string(&k.class)));
         // One of this name already, from another pool's instance, keeps the name.
         let Some(group) = parent.and_then(|p| {
@@ -319,9 +324,25 @@ unsafe fn hide(kstat: *mut Kstat) {
     if let Some(node) = unsafe { (*full).node.take() } {
         // SAFETY: as above.
         abyss_with_sysctls(&unsafe { Sleepable::assume() }, &mut |t| {
-            t.remove(node);
+            // A pool's nodes go with its last statistic.
+            if let Some(top) = t.child(t.root(), "kstat") {
+                t.remove_and_prune(node, top);
+            }
         });
         SHOWN.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Takes a statistic's sysctls away before its maker frees the data they read, which
+/// OpenZFS does ahead of `kstat_delete` for a few (modules/zfs/c/os_layer.c).
+///
+/// # Safety
+/// As [`hide`]; `kstat` may be null.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_abyss_kstat_hide(kstat: *mut Kstat) {
+    if !kstat.is_null() {
+        // SAFETY: the caller's contract.
+        unsafe { hide(kstat) };
     }
 }
 

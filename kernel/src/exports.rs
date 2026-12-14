@@ -68,6 +68,7 @@ pub(crate) fn keep() {
         sysctl::Tree::add_writable,
         sysctl::Tree::child,
         sysctl::Tree::remove,
+        sysctl::Tree::remove_and_prune,
         sysctl::Value::int,
         sysctl::Value::text,
         bus::DevNode::publish,
@@ -97,7 +98,18 @@ pub(crate) fn keep() {
         abyss_lowmem_register,
         abyss_lowmem_deregister,
         abyss_lowmem_poke,
+        abyss_is_page_daemon,
+        abyss_getpid,
         abyss_console_write,
+        crate::fs::kfile::abyss_file_open,
+        crate::fs::kfile::abyss_file_get,
+        crate::fs::kfile::abyss_file_close,
+        crate::fs::kfile::abyss_file_read,
+        crate::fs::kfile::abyss_file_write,
+        crate::fs::kfile::abyss_file_offset,
+        crate::fs::kfile::abyss_file_stat,
+        crate::fs::kfile::abyss_file_sync,
+        crate::fs::kfile::abyss_file_unlink,
         abyss_random_fill,
         abyss_copyin,
         abyss_copyout,
@@ -448,6 +460,18 @@ fn abyss_lowmem_deregister(slot: usize) {
 #[unsafe(no_mangle)]
 fn abyss_lowmem_poke() {
     crate::mm::pageout::poke();
+}
+
+/// Whether the calling thread is the page daemon.
+#[unsafe(no_mangle)]
+fn abyss_is_page_daemon() -> bool {
+    crate::mm::pageout::is_daemon()
+}
+
+/// The calling process's id; 0 on a kernel thread.
+#[unsafe(no_mangle)]
+fn abyss_getpid() -> i32 {
+    crate::proc::Process::with_current(|p| p.pid()).unwrap_or(0)
 }
 
 /// Writes text to the console and the message buffer.

@@ -169,6 +169,10 @@ name = "arch-aarch64-mem"
 version = "0.0.0"
 
 [[package]]
+name = "arch-setjmp"
+version = "0.0.0"
+
+[[package]]
 name = "arch-x86_64"
 version = "0.0.0"
 dependencies = [
@@ -1125,6 +1129,7 @@ name = "module-zfs"
 version = "0.0.0"
 dependencies = [
  "abi",
+ "arch-setjmp",
  "bus",
  "crypto",
  "module",

@@ -10,7 +10,20 @@
 #include <sys/arc_impl.h>
 #include <sys/dmu_objset.h>
 #include <sys/spa.h>
+#include <sys/spa_impl.h>
+#include <sys/dmu_recv.h>
+#include <sys/dmu_send.h>
+#include <sys/ddt.h>
+#include <sys/ddt_impl.h>
+#include <sys/dsl_crypt.h>
+#include <sys/zio_crypt.h>
+#include <sys/vdev_impl.h>
 #include <sys/sbuf.h>
+#include <sys/zfs_file.h>
+#include <sys/sa.h>
+#include <sys/zfs_acl.h>
+#include <sys/zfs_sa.h>
+#include <sys/zfs_znode.h>
 #include <sys/kstat.h>
 #include <sys/procfs_list.h>
 #include <sys/zfs_quota.h>
@@ -152,6 +165,228 @@ zfs_abyss_sha2_check(void)
 		return (512);
 	return (0);
 }
+
+/* zfs_file_attr_t, as os/file.rs writes it. */
+_Static_assert(offsetof(zfs_file_attr_t, zfa_mode) == 8 &&
+    sizeof (((zfs_file_attr_t *)0)->zfa_mode) == 2 &&
+    sizeof (zfs_file_attr_t) == 16, "zfs_file_attr_t");
+
+/*
+ * The disk vdev comes with ZFS.md §8 step 7. Until then a pool naming a disk is
+ * one whose disk does not open.
+ */
+static int
+zfs_abyss_no_disk_open(vdev_t *vd, uint64_t *psize, uint64_t *max_psize,
+    uint64_t *logical_ashift, uint64_t *physical_ashift)
+{
+	(void) psize, (void) max_psize;
+	(void) logical_ashift, (void) physical_ashift;
+	vd->vdev_stat.vs_aux = VDEV_AUX_OPEN_FAILED;
+	return (SET_ERROR(ENXIO));
+}
+
+static void
+zfs_abyss_no_disk_close(vdev_t *vd)
+{
+	(void) vd;
+}
+
+/*
+ * A disk that did not open may still be given input and output, as a child of a
+ * mirror: it fails, as a missing vdev's does.
+ */
+static void
+zfs_abyss_no_disk_io_start(zio_t *zio)
+{
+	zio->io_error = SET_ERROR(ENXIO);
+	zio_execute(zio);
+}
+
+static void
+zfs_abyss_no_disk_io_done(zio_t *zio)
+{
+	(void) zio;
+}
+
+vdev_ops_t vdev_disk_ops = {
+	.vdev_op_io_start = zfs_abyss_no_disk_io_start,
+	.vdev_op_io_done = zfs_abyss_no_disk_io_done,
+	.vdev_op_open = zfs_abyss_no_disk_open,
+	.vdev_op_close = zfs_abyss_no_disk_close,
+	.vdev_op_psize_to_asize = vdev_default_asize,
+	.vdev_op_asize_to_psize = vdev_default_psize,
+	.vdev_op_min_asize = vdev_default_min_asize,
+	.vdev_op_type = VDEV_TYPE_DISK,
+	.vdev_op_leaf = B_TRUE,
+};
+
+/*
+ * Encryption comes in stage Z3. A command that asks for it is refused where its
+ * parameters are read: later the portable code cannot fail, and asserts that a
+ * key can be made. The linker sends the portable code's calls here (--wrap).
+ */
+int __real_dsl_crypto_params_create_nvlist(dcp_cmd_t, nvlist_t *, nvlist_t *,
+    dsl_crypto_params_t **);
+int __wrap_dsl_crypto_params_create_nvlist(dcp_cmd_t, nvlist_t *, nvlist_t *,
+    dsl_crypto_params_t **);
+
+int
+__wrap_dsl_crypto_params_create_nvlist(dcp_cmd_t cmd, nvlist_t *props,
+    nvlist_t *crypto_args, dsl_crypto_params_t **dcp_out)
+{
+	uint64_t crypt = ZIO_CRYPT_OFF;
+
+	if (props != NULL)
+		(void) nvlist_lookup_uint64(props,
+		    zfs_prop_to_name(ZFS_PROP_ENCRYPTION), &crypt);
+	if (crypt != ZIO_CRYPT_OFF && crypt != ZIO_CRYPT_INHERIT)
+		return (SET_ERROR(EOPNOTSUPP));
+	if (crypto_args != NULL && !nvlist_empty(crypto_args))
+		return (SET_ERROR(EOPNOTSUPP));
+	return (__real_dsl_crypto_params_create_nvlist(cmd, props, crypto_args,
+	    dcp_out));
+}
+
+/*
+ * OpenZFS frees these statistics' data before it deletes them, as FreeBSD's
+ * build does too: a sysctl reading one then would read freed memory. Their
+ * sysctls go first (--wrap).
+ */
+void zfs_abyss_kstat_hide(kstat_t *);
+void __real_spa_stats_destroy(spa_t *);
+void __wrap_spa_stats_destroy(spa_t *);
+void __real_ddt_unload(spa_t *);
+void __wrap_ddt_unload(spa_t *);
+
+void
+__wrap_spa_stats_destroy(spa_t *spa)
+{
+	zfs_abyss_kstat_hide(spa->spa_stats.iostats.kstat);
+	__real_spa_stats_destroy(spa);
+}
+
+void
+__wrap_ddt_unload(spa_t *spa)
+{
+	for (int c = 0; c < ZIO_CHECKSUM_FUNCTIONS; c++) {
+		if (spa->spa_ddt[c] != NULL)
+			zfs_abyss_kstat_hide(spa->spa_ddt[c]->ddt_ksp);
+	}
+	__real_ddt_unload(spa);
+}
+
+/*
+ * A raw stream carries an encrypted data set's blocks as they are on disk,
+ * which needs the encryption code of stage Z3: without it a receive panics in
+ * the sync thread and a send writes a stream with no keys' data. Both are
+ * refused, whatever the data set (--wrap).
+ */
+int __real_dmu_recv_begin(const char *, const char *, dmu_replay_record_t *,
+    boolean_t, boolean_t, boolean_t, nvlist_t *, nvlist_t *, const char *,
+    dmu_recv_cookie_t *, zfs_file_t *, offset_t *);
+int __wrap_dmu_recv_begin(const char *, const char *, dmu_replay_record_t *,
+    boolean_t, boolean_t, boolean_t, nvlist_t *, nvlist_t *, const char *,
+    dmu_recv_cookie_t *, zfs_file_t *, offset_t *);
+int __real_dmu_send(const char *, const char *, boolean_t, boolean_t,
+    boolean_t, boolean_t, boolean_t, uint64_t, uint64_t, const char *, int,
+    offset_t *, dmu_send_outparams_t *);
+int __wrap_dmu_send(const char *, const char *, boolean_t, boolean_t,
+    boolean_t, boolean_t, boolean_t, uint64_t, uint64_t, const char *, int,
+    offset_t *, dmu_send_outparams_t *);
+int __real_dmu_send_obj(const char *, uint64_t, uint64_t, boolean_t,
+    boolean_t, boolean_t, boolean_t, boolean_t, int, offset_t *,
+    dmu_send_outparams_t *);
+int __wrap_dmu_send_obj(const char *, uint64_t, uint64_t, boolean_t,
+    boolean_t, boolean_t, boolean_t, boolean_t, int, offset_t *,
+    dmu_send_outparams_t *);
+
+int
+__wrap_dmu_recv_begin(const char *tofs, const char *tosnap,
+    dmu_replay_record_t *begin, boolean_t force, boolean_t heal,
+    boolean_t resumable, nvlist_t *localprops, nvlist_t *hidden_args,
+    const char *origin, dmu_recv_cookie_t *drc, zfs_file_t *fp,
+    offset_t *voffp)
+{
+	uint64_t version = begin->drr_u.drr_begin.drr_versioninfo;
+
+	/* A stream made on a machine of the other byte order. */
+	if (begin->drr_u.drr_begin.drr_magic == BSWAP_64(DMU_BACKUP_MAGIC))
+		version = BSWAP_64(version);
+	if (DMU_GET_FEATUREFLAGS(version) & DMU_BACKUP_FEATURE_RAW)
+		return (SET_ERROR(EOPNOTSUPP));
+	return (__real_dmu_recv_begin(tofs, tosnap, begin, force, heal,
+	    resumable, localprops, hidden_args, origin, drc, fp, voffp));
+}
+
+int
+__wrap_dmu_send(const char *tosnap, const char *fromsnap, boolean_t embedok,
+    boolean_t large_block_ok, boolean_t compressok, boolean_t rawok,
+    boolean_t savedok, uint64_t resumeobj, uint64_t resumeoff,
+    const char *redactbook, int outfd, offset_t *off,
+    dmu_send_outparams_t *dsop)
+{
+	if (rawok)
+		return (SET_ERROR(EOPNOTSUPP));
+	return (__real_dmu_send(tosnap, fromsnap, embedok, large_block_ok,
+	    compressok, rawok, savedok, resumeobj, resumeoff, redactbook,
+	    outfd, off, dsop));
+}
+
+int
+__wrap_dmu_send_obj(const char *pool, uint64_t tosnap, uint64_t fromsnap,
+    boolean_t embedok, boolean_t large_block_ok, boolean_t compressok,
+    boolean_t rawok, boolean_t savedok, int outfd, offset_t *off,
+    dmu_send_outparams_t *dsop)
+{
+	if (rawok)
+		return (SET_ERROR(EOPNOTSUPP));
+	return (__real_dmu_send_obj(pool, tosnap, fromsnap, embedok,
+	    large_block_ok, compressok, rawok, savedok, outfd, off, dsop));
+}
+
+/* What a new file system is written with (os/create.rs). */
+_Static_assert(sizeof (sa_bulk_attr_t) == 40 &&
+    offsetof(sa_bulk_attr_t, sa_length) == 16 &&
+    offsetof(sa_bulk_attr_t, sa_attr) == 18, "sa_bulk_attr_t");
+_Static_assert(DMU_OT_NONE == 0 && DMU_OT_ZNODE == 17 &&
+    DMU_OT_DIRECTORY_CONTENTS == 20 && DMU_OT_MASTER_NODE == 21 &&
+    DMU_OT_UNLINKED_SET == 22 && DMU_OT_SA == 44 &&
+    DMU_OT_SA_MASTER_NODE == 45, "object types");
+_Static_assert(MASTER_NODE_OBJ == 1 && SA_HDL_SHARED == 0, "constants");
+_Static_assert(ZPL_ATIME == 0 && ZPL_MTIME == 1 && ZPL_CTIME == 2 &&
+    ZPL_CRTIME == 3 && ZPL_GEN == 4 && ZPL_MODE == 5 && ZPL_SIZE == 6 &&
+    ZPL_PARENT == 7 && ZPL_LINKS == 8 && ZPL_XATTR == 9 && ZPL_RDEV == 10 &&
+    ZPL_FLAGS == 11 && ZPL_UID == 12 && ZPL_GID == 13 && ZPL_PAD == 14 &&
+    ZPL_ZNODE_ACL == 15 && ZPL_DACL_COUNT == 16 && ZPL_DACL_ACES == 19 &&
+    ZPL_PROJID == 21 && ZPL_END == 22, "system attributes");
+_Static_assert(ZPL_VERSION_FUID == 3 && ZPL_VERSION_SA == 5 &&
+    SPA_VERSION_FUID == 9 && SPA_VERSION_SA == 24, "versions");
+_Static_assert(ZFS_ACL_VERSION_INITIAL == 0 && ZFS_ACL_VERSION_FUID == 1,
+    "access control list versions");
+_Static_assert(ZFS_ACL_TRIVIAL == 0x4 && ZFS_ACL_AUTO_INHERIT == 0x40 &&
+    ZFS_NO_EXECS_DENIED == 0x100 && ZFS_ARCHIVE == 0x800000000ULL &&
+    ZFS_AV_MODIFIED == 0x40000000000ULL &&
+    ZFS_PROJID == 0x800000000000ULL, "file flags");
+_Static_assert(ZFS_OLD_ZNODE_PHYS_SIZE == 0x108 && DNODE_MIN_SIZE == 512 &&
+    DN_BONUS_SIZE(DNODE_MIN_SIZE) == DNODE_MIN_SIZE - 192, "bonus sizes");
+_Static_assert(sizeof (zfs_ace_hdr_t) == 8 && sizeof (ace_t) == 12 &&
+    offsetof(ace_t, a_access_mask) == 4 && offsetof(ace_t, a_flags) == 8 &&
+    offsetof(ace_t, a_type) == 10, "access control entries");
+_Static_assert(sizeof (zfs_acl_phys_t) == 16 + 72 &&
+    offsetof(zfs_acl_phys_t, z_acl_version) == 12 &&
+    offsetof(zfs_acl_phys_t, z_ace_data) == 16, "zfs_acl_phys_t");
+_Static_assert(ACE_OWNER == 0x1000 && ACE_EVERYONE == 0x4000 &&
+    (ACE_GROUP | ACE_IDENTIFIER_GROUP) == 0x2040 &&
+    ACE_ACCESS_ALLOWED_ACE_TYPE == 0 && ACE_ACCESS_DENIED_ACE_TYPE == 1,
+    "access control types");
+_Static_assert(ACE_READ_DATA == 0x1 && ACE_WRITE_DATA == 0x2 &&
+    ACE_APPEND_DATA == 0x4 && ACE_EXECUTE == 0x20 &&
+    (ACE_READ_ACL | ACE_READ_ATTRIBUTES | ACE_READ_NAMED_ATTRS |
+    ACE_SYNCHRONIZE) == 0x00120088 &&
+    (ACE_WRITE_ATTRIBUTES | ACE_WRITE_OWNER | ACE_WRITE_ACL |
+    ACE_WRITE_NAMED_ATTRS) == 0x000c0110, "access masks");
+_Static_assert(U8_TEXTPREP_TOUPPER == 0x02 && ZFS_CASE_SENSITIVE == 0,
+    "case folding");
 
 /* What /dev/zfs needs (os/control.rs). */
 const size_t zfs_abyss_cmd_size = sizeof (zfs_cmd_t);

@@ -768,6 +768,24 @@ impl Tree {
         true
     }
 
+    /// Removes `id` as [`remove`](Self::remove) does, and then each node above it, short of
+    /// `top`, that is left with nothing under it.
+    pub fn remove_and_prune(&mut self, id: NodeId, top: NodeId) {
+        let mut next = self.node(id).and_then(|n| n.parent);
+        if !self.remove(id) {
+            return;
+        }
+        while let Some(index) = next {
+            let node = self.at(index);
+            if index == top.index || index == ROOT || !node.children.is_empty() {
+                return;
+            }
+            next = node.parent;
+            let empty = self.id(index);
+            self.remove(empty);
+        }
+    }
+
     /// The child of `parent` named `name`.
     #[must_use]
     pub fn child(&self, parent: NodeId, name: &str) -> Option<NodeId> {

@@ -353,6 +353,45 @@ the node open. What it settled:
 directory (or its mount points land on the server's own); never `zpool import -a`; afterwards
 `zpool export` and `mdconfig -d`.
 
+**Step 6 is done** (2026-12-14). Stock `zpool` and `zfs` make a pool on a file, make a data set,
+set and get a property, scrub, read the history, export, import, snapshot and destroy, in the four
+`kld` boot cases (`x86_64-kld`, `aarch64-kld` and their `-lowmem` forms). What it settled:
+
+- A module reaches a file by path (`kernel/src/fs/kfile.rs`): regular files, by absolute path,
+  with the calling thread's credential. `zfs_file_*` is `modules/zfs/src/os/file.rs`.
+- A new file system is written by `os/create.rs`. FreeBSD 15.1's `zdb` shows the same objects,
+  entries, attribute layouts and root directory as in a pool it made itself; only the order within
+  hashed directories differs, and block sizes where the pools' sector sizes did.
+- **The exchange** (`tests/zfs/exchange.sh`): FreeBSD imports the exported pool, mounts both data
+  sets, reads their ACLs, creates a file and scrubs without error. It imports from the file
+  itself, not from a memory disk over it as §8's rule has for test pools: the pool is on a file
+  vdev, which FreeBSD opens only if it is an ordinary file. The other guards stand (a name nothing
+  uses, `cachefile=none`, `-R`, and `-d` naming a directory with that file alone).
+- Refused, answering an error: a pool on a disk (step 7: the disk vdev's open answers `ENXIO`),
+  an encrypted data set (outside Z1), mounting and what needs a mounted file system (Z2). The
+  encryption refusal is made before the command reaches the sync thread, where a failure is a
+  panic (`--wrap` of `dsl_crypto_params_create_nvlist`).
+- `zfs send` and `receive` through a regular file work, though they are not in §1. A raw stream,
+  either way and whatever the data set, is refused (`--wrap` of `dmu_recv_begin`, `dmu_send` and
+  `dmu_send_obj`): it needs the encryption code. A pipe is not a file `zfs_file_*` reaches.
+- `curproc` is `p0` for every process, so `zfs_proc_is_caller` takes any caller naming the right
+  descriptor for the sender of a stream whose progress it asks.
+- `zpool`'s events are not kept: `zfs_file_private` answers nothing, so the events and clean-up
+  descriptors answer `EBADF`. Volumes make no device nodes.
+- Lua runs channel programs with `setjmp` and `longjmp` from `arch/setjmp`.
+- A pool's statistics are `kstat.zfs.<pool>.*`. OpenZFS frees two statistics' data before it
+  deletes them (`spa_stats_destroy`, `ddt_unload`); their sysctls are taken away first (`--wrap`).
+  The data set statistics come with mounting (Z2), and their string value with them.
+- **Stack** (§7): the most an ioctl used is 8,880 bytes on x86_64 and 9,376 on aarch64.
+- **Little memory**: the `-lowmem` cases run the same test in a 512 MiB guest with 180 MiB of
+  managed memory, where `arc_max` of 256M is more than there is and is not applied. The test
+  raises the cache's target to 96 MiB, takes memory until the kernel kills the process, and finds
+  the target at its floor of 40 MiB and the pool still working.
+- **Not shown**: eviction of much data under memory pressure. Writing file data takes a mounted
+  file system (Z2), so the cache holds little but metadata here. The open item of step 4 (the
+  page daemon waiting on an eviction that waits for memory) is as before: FreeBSD's code has the
+  same shape, and no run has hit it. It belongs to step 8's loops.
+
 ## 9. Risks
 
 - **File system creation** (§2) is behavior reproduced from reading, and a mistake shows only when

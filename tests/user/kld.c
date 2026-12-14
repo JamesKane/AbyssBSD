@@ -23,6 +23,8 @@
  */
 
 #include <sys/param.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/ioccom.h>
 #include <sys/ioctl.h>
 #include <sys/linker.h>
@@ -461,6 +463,15 @@ number(const char *name)
 	return (v);
 }
 
+/* The boot cases for little memory say so. */
+static int
+small_guest(void)
+{
+	char v[8];
+
+	return (kenv(KENV_GET, "abyss.test.kld_small", v, sizeof(v)) > 0);
+}
+
 /* vfs.zfs.* and kstat.zfs.*: the values libzfs asks for, writes, a tunable. */
 static void
 zfs_sysctls(void)
@@ -477,7 +488,10 @@ zfs_sysctls(void)
 	CHECK(number("vfs.zfs.version.ioctl") == 15, "version");
 	/* The kernel environment set it before the load. */
 	CHECK(number("vfs.zfs.txg.timeout") == 7, "the tunable");
-	CHECK(number("kstat.zfs.misc.arcstats.c_max") == 256 << 20 &&
+	/* In a small guest 256M is more than there is, and is not applied. */
+	CHECK((small_guest() ?
+	    number("kstat.zfs.misc.arcstats.c_max") <= 256 << 20 :
+	    number("kstat.zfs.misc.arcstats.c_max") == 256 << 20) &&
 	    number("kstat.zfs.misc.arcstats.c_min") == 64 << 20,
 	    "the cache's tunables: %ju, %ju",
 	    (uintmax_t)number("kstat.zfs.misc.arcstats.c_max"),
@@ -621,6 +635,302 @@ zfs_rounds_leave_nothing(void)
 	CHECK(after - before < 256, "%ld allocations more", after - before);
 }
 
+/* What the last command of zfs_run's said. */
+static char zfs_out[16384];
+
+#define SAYS(what) \
+	CHECK(strstr(zfs_out, what) != NULL, "no \"%s\" in the output", what)
+
+/* A command of zpool's or zfs's on the test pool, which must succeed. */
+static int
+zfs_run(const char *prog, const char *a, const char *b, const char *c,
+    const char *d, const char *e, const char *f)
+{
+	char *argv[] = { __DECONST(char *, prog), __DECONST(char *, a),
+	    __DECONST(char *, b), __DECONST(char *, c),
+	    __DECONST(char *, d), __DECONST(char *, e),
+	    __DECONST(char *, f), NULL };
+	int status;
+
+	status = run(argv, zfs_out, sizeof(zfs_out));
+	printf("kld: %s %s %s -> %d\n%.2000s", prog, a, b != NULL ? b : "",
+	    status, zfs_out);
+	return (status);
+}
+
+#define ZPOOL(...) CHECK(zfs_run("/rescue/zpool", __VA_ARGS__) == 0, "zpool")
+#define ZFS(...) CHECK(zfs_run("/rescue/zfs", __VA_ARGS__) == 0, "zfs")
+
+/* Destroys the pool while another process reads its statistics. */
+static void
+zfs_destroy_while_read(void)
+{
+	static char out[32768];
+	char *argv[] = { __DECONST(char *, "/rescue/sysctl"),
+	    __DECONST(char *, "kstat.zfs"), NULL };
+	size_t len = 0;
+	int status, i;
+	pid_t reader;
+
+	reader = fork();
+	if (reader == 0) {
+		for (;;)
+			(void)run(argv, out, sizeof(out));
+	}
+	sleep(1);
+	ZPOOL("destroy", "tank", NULL, NULL, NULL, NULL);
+	for (i = 0; i < 4; i++)
+		(void)run(argv, out, sizeof(out));
+	CHECK(kill(reader, SIGKILL) == 0 &&
+	    waitpid(reader, &status, 0) == reader, "%s", strerror(errno));
+	FAILS(sysctlbyname("kstat.zfs.tank.misc.iostats.trim_extents_written",
+	    NULL, &len, NULL, 0), ENOENT);
+}
+
+static int
+shell(const char *command)
+{
+	static char out[512];
+	char *argv[] = { __DECONST(char *, "/rescue/sh"),
+	    __DECONST(char *, "-c"), __DECONST(char *, command), NULL };
+	int status = run(argv, out, sizeof(out));
+
+	printf("kld: %s -> %d %s\n", command, status, out);
+	return (status);
+}
+
+/*
+ * A stream to a file and back. A raw stream, sent or received, needs encryption
+ * and is refused: the one received is the plain one with the raw feature's bit
+ * set in its first record.
+ */
+static void
+zfs_send_receive(void)
+{
+	uint8_t bits = 0;
+	int fd;
+
+	CHECK(shell("/rescue/zfs send -v tank/a@one >/tmp/stream") == 0,
+	    "send");
+	CHECK(shell("/rescue/zfs receive -u tank/copy </tmp/stream") == 0,
+	    "receive");
+	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
+	CHECK(shell("/rescue/zfs send -w tank/a@one >/tmp/raw") != 0,
+	    "a raw send");
+	fd = open("/tmp/stream", O_RDWR);
+	CHECK(fd >= 0 && pread(fd, &bits, 1, 19) == 1, "%s", strerror(errno));
+	bits |= 0x04;
+	CHECK(pwrite(fd, &bits, 1, 19) == 1, "%s", strerror(errno));
+	close(fd);
+	CHECK(shell("/rescue/zfs receive -u tank/raw </tmp/stream") != 0,
+	    "a raw receive");
+	CHECK(unlink("/tmp/stream") == 0, "%s", strerror(errno));
+	(void)unlink("/tmp/raw");
+}
+
+/*
+ * A logged command leaves the pool's name in the thread's data for the history
+ * record that follows. A process that exits instead leaves it to the destructor,
+ * and the unload's ledger sees it if that did not run.
+ */
+static void
+zfs_exit_before_logging(void)
+{
+	static char cmd[32768];
+	struct iocparm parm = { .version = 15, .cmd = (uintptr_t)cmd };
+	int fd, status;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		strcpy(cmd, "tank");
+		fd = open("/dev/zfs", O_RDWR);
+		if (fd < 0 || ioctl(fd, _IOWR('Z', 0x3c /* POOL_REGUID */,
+		    struct iocparm), &parm) != 0)
+			_exit(1);
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0, "reguid: status %#x", status);
+}
+
+/* The checksum code offered is the portable kind: the kernel has no vectors. */
+static void
+zfs_no_vectors(void)
+{
+	char impls[256] = "";
+	size_t len = sizeof(impls) - 1;
+
+	CHECK(sysctlbyname("vfs.zfs.fletcher_4_impl", impls, &len, NULL, 0) == 0,
+	    "%s", strerror(errno));
+	CHECK(strstr(impls, "superscalar") != NULL &&
+	    strstr(impls, "sse") == NULL && strstr(impls, "avx") == NULL &&
+	    strstr(impls, "neon") == NULL, "fletcher 4: %s", impls);
+}
+
+static void
+arc_floor(unsigned long bytes)
+{
+	CHECK(sysctlbyname("vfs.zfs.arc.min", NULL, NULL, &bytes,
+	    sizeof(bytes)) == 0, "%s", strerror(errno));
+}
+
+/*
+ * In a small guest: takes memory until the kernel, with no swap, kills the
+ * process taking it, and checks that the page daemon had the cache give up its
+ * target and that the pool still works.
+ */
+static void
+zfs_under_pressure(void)
+{
+	const size_t chunk = 4 << 20;
+	uint64_t before, after;
+	int status;
+	pid_t pid;
+
+	if (!small_guest())
+		return;
+	/*
+	 * The target starts at the floor and grows with use, of which this test
+	 * makes little. Raising the floor raises it, and it stays there.
+	 */
+	arc_floor(96ul << 20);
+	arc_floor(40ul << 20);
+	before = number("kstat.zfs.misc.arcstats.c");
+	CHECK(before >= (96u << 20), "target %ju", (uintmax_t)before);
+	pid = fork();
+	if (pid == 0) {
+		for (;;) {
+			char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE,
+			    MAP_ANON | MAP_PRIVATE, -1, 0);
+
+			if (p == MAP_FAILED)
+				_exit(1);
+			memset(p, 1, chunk);
+		}
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) &&
+	    WTERMSIG(status) == SIGKILL, "the hog: status %#x", status);
+	after = number("kstat.zfs.misc.arcstats.c");
+	printf("kld: zfs cache target %ju, after pressure %ju\n",
+	    (uintmax_t)before, (uintmax_t)after);
+	CHECK(after < before, "the target did not fall");
+	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
+	ZFS("create", "tank/pressed", NULL, NULL, NULL, NULL);
+	ZFS("destroy", "tank/pressed", NULL, NULL, NULL, NULL);
+}
+
+/*
+ * What is not written yet answers an error: a file system's state, which a
+ * user asking after their own space reaches, and encryption.
+ */
+static void
+zfs_refusals(void)
+{
+	pid_t pid;
+	int status;
+
+	pid = fork();
+	if (pid == 0) {
+		CHECK(setuid(65534) == 0, "%s", strerror(errno));
+		_exit(zfs_run("/rescue/zfs", "get", "userused@65534",
+		    "tank", NULL, NULL, NULL) < 0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "status %#x",
+	    status);
+	CHECK(zfs_run("/rescue/zfs", "set", "userquota@0=1G", "tank",
+	    NULL, NULL, NULL) != 0, "a quota was set");
+	CHECK(zfs_run("/rescue/zfs", "create", "-ocompression=gzip",
+	    "-oencryption=on", "-okeyformat=passphrase",
+	    "-okeylocation=file:///tmp/key", "tank/secret") != 0,
+	    "an encrypted dataset was made");
+}
+
+/*
+ * With the kenv variable abyss.test.zfs_disk naming a spare disk: a pool on a
+ * disk is refused, and then the pool is exported and its file copied there, for
+ * FreeBSD to import (tests/zfs/exchange.sh).
+ */
+static void
+zfs_give_away(void)
+{
+	static char target[64], of[80], out[512];
+	char *dd[] = { __DECONST(char *, "/rescue/dd"),
+	    __DECONST(char *, "if=/tmp/pool"), of,
+	    __DECONST(char *, "bs=1m"), NULL };
+	int status;
+
+	if (kenv(KENV_GET, "abyss.test.zfs_disk", target, sizeof(target)) <= 0)
+		return;
+	CHECK(zfs_run("/rescue/zpool", "create", "-f", "other", target, NULL,
+	    NULL) != 0, "a pool on a disk was made");
+	ZPOOL("export", "tank", NULL, NULL, NULL, NULL);
+	snprintf(of, sizeof(of), "of=%s", target);
+	status = run(dd, out, sizeof(out));
+	CHECK(status == 0, "dd: %s", out);
+	ZPOOL("import", "-d", "/tmp", "tank", NULL, NULL);
+	printf("kld: zfs pool copied to %s\n", target);
+}
+
+/*
+ * A pool on a file (docs/ZFS.md §8 step 6): made, used, scrubbed and
+ * destroyed.
+ */
+static void
+zfs_pool(void)
+{
+	static char out[512];
+	char *mount[] = { __DECONST(char *, "/rescue/mount"),
+	    __DECONST(char *, "-t"), __DECONST(char *, "tmpfs"),
+	    __DECONST(char *, "tmpfs"), __DECONST(char *, "/tmp"), NULL };
+	int fd, status;
+
+	status = run(mount, out, sizeof(out));
+	CHECK(status == 0, "mount: %s", out);
+	fd = open("/tmp/pool", O_RDWR | O_CREAT, 0600);
+	CHECK(fd >= 0 && ftruncate(fd, 128 << 20) == 0, "%s", strerror(errno));
+	close(fd);
+	fd = open("/tmp/key", O_WRONLY | O_CREAT, 0600);
+	CHECK(fd >= 0 && write(fd, "passphrase\n", 11) == 11, "%s",
+	    strerror(errno));
+	close(fd);
+	ZPOOL("create", "-m", "none", "tank", "/tmp/pool", NULL);
+	ZPOOL("list", NULL, NULL, NULL, NULL, NULL);
+	ZPOOL("status", NULL, NULL, NULL, NULL, NULL);
+	SAYS("state: ONLINE");
+	/* A pool's statistics are under its own name (kstat.zfs.<pool>). */
+	(void)number("kstat.zfs.tank.misc.iostats.trim_extents_written");
+	ZFS("create", "tank/a", NULL, NULL, NULL, NULL);
+	ZFS("set", "compression=lz4", "tank/a", NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "compression", "tank/a", NULL, NULL);
+	CHECK(strcmp(zfs_out, "lz4\n") == 0, "compression %s", zfs_out);
+	zfs_give_away();
+	ZFS("list", NULL, NULL, NULL, NULL, NULL);
+	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
+	ZPOOL("status", NULL, NULL, NULL, NULL, NULL);
+	SAYS("scrub repaired 0B");
+	SAYS("with 0 errors");
+	zfs_no_vectors();
+	zfs_exit_before_logging();
+	zfs_under_pressure();
+	ZPOOL("history", "-il", "tank", NULL, NULL, NULL);
+	SAYS("zpool create -m none tank /tmp/pool");
+	ZPOOL("export", "tank", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-d", "/tmp", "tank", NULL, NULL);
+	ZFS("list", "-Honame", NULL, NULL, NULL, NULL);
+	CHECK(strcmp(zfs_out, "tank\ntank/a\n") == 0, "datasets %s", zfs_out);
+	zfs_refusals();
+	/* A snapshot goes by a channel program: Lua, with its setjmp. */
+	ZFS("snapshot", "tank/a@one", NULL, NULL, NULL, NULL);
+	zfs_send_receive();
+	ZFS("destroy", "tank/a@one", NULL, NULL, NULL, NULL);
+	ZFS("destroy", "tank/a", NULL, NULL, NULL, NULL);
+	zfs_destroy_while_read();
+	CHECK(unlink("/tmp/pool") == 0, "%s", strerror(errno));
+	CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
+	printf("kld: zfs pool on a file\n");
+}
+
 /*
  * /dev/zfs (docs/ZFS.md §8 step 5): FreeBSD's zpool finds no pools, a call from
  * a thread that exits, and an unload with the device open, which the file
@@ -668,6 +978,7 @@ zfs_device(void)
 	zfs_sysctls();
 	zfs_every_ioctl(1);
 	zfs_every_ioctl(0);
+	zfs_pool();
 	{
 		/* A number past the table: ZFS_ERR_IOC_CMD_UNAVAIL, which libzfs_core knows. */
 		static char cmd[32768];

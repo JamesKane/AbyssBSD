@@ -25,6 +25,7 @@ pub(crate) mod fifo;
 pub(crate) mod file;
 pub(crate) mod inet;
 pub(crate) mod inotify;
+pub(crate) mod kfile;
 pub(crate) mod msdosfs;
 pub(crate) mod pipe;
 pub(crate) mod shm;

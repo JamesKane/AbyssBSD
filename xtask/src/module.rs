@@ -78,7 +78,7 @@ pub(crate) const MODULES: &[Module] = &[
     Module {
         name: "zfs",
         package: "module-zfs",
-        own: &["module_zfs", "zfs_spl"],
+        own: &["module_zfs", "zfs_spl", "arch_setjmp"],
         arches: &[Arch::X86_64, Arch::Aarch64],
         test: true,
         c: Some(&cmod::ZFS),
@@ -515,6 +515,9 @@ fn link(
             .args(["-u", SET_START, "-u", SET_STOP]);
         if let Some(marker) = marker {
             c.arg(format!("--defsym={marker}={MARKER_STAND_IN}"));
+        }
+        for name in module.c.map_or(&[][..], |c| c.wrap) {
+            c.arg(format!("--wrap={name}"));
         }
         for name in module.c.map_or(&[][..], |c| c.keep) {
             c.args(["-u", name]);

@@ -6,6 +6,10 @@
 #[cfg(target_os = "none")]
 extern crate alloc;
 
+// The C's Lua needs `setjmp` and `longjmp` linked in.
+#[cfg(target_os = "none")]
+extern crate arch_setjmp;
+
 #[cfg(target_os = "none")]
 mod context;
 #[cfg(target_os = "none")]

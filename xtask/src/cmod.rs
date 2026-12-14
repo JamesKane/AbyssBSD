@@ -26,6 +26,9 @@ pub(crate) struct CSources {
     pub(crate) extra: &'static [(&'static str, &'static [&'static str])],
     /// Names the link keeps, with what they reach: what nothing in Rust refers to yet.
     pub(crate) keep: &'static [&'static str],
+    /// Functions of these sources whose calls from other files go to `__wrap_` names, which the
+    /// module defines and which reach the function as `__real_`.
+    pub(crate) wrap: &'static [&'static str],
     /// Every directory whose contents the objects depend on.
     pub(crate) trees: &'static [&'static str],
 }
@@ -71,6 +74,14 @@ pub(crate) const ZFS: CSources = CSources {
         // The string buffer, as the C library builds it: it needs no more than that does.
         ("sys/kern/subr_sbuf.c", &["-U_KERNEL"]),
     ],
+    wrap: &[
+        "ddt_unload",
+        "dmu_recv_begin",
+        "dmu_send",
+        "dmu_send_obj",
+        "dsl_crypto_params_create_nvlist",
+        "spa_stats_destroy",
+    ],
     keep: &[
         "zfs_kmod_init",
         "zfs_kmod_fini",
@@ -92,6 +103,7 @@ pub(crate) const SPL_TEST: CSources = CSources {
         ),
         ("modules/ktest-spl/c/files.txt", "modules/ktest-spl/c"),
     ],
+    wrap: &[],
     keep: &[],
     trees: &["contrib", "modules/ktest-spl/c"],
     ..ZFS

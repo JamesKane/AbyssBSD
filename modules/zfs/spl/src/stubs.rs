@@ -35,26 +35,18 @@ macro_rules! variables {
     };
 }
 
-// `vdev_disk_ops` is `const` in C and becomes a definition of its own with the disk vdev (docs/ZFS.md §8 step 7): while zero, it must not be
-// reached, and a pool's configuration with an empty vdev type would reach it.
 variables! {
-    vdev_disk_ops: [u64; 64] = [0; 64];
     zfs_dbgmsg_enable: c_int = 0;
 }
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    crypto_mech2id ksid_lookupdomain ksiddomain_rele longjmp setjmp spl_getpid spl_iftovt
+    ksid_lookupdomain ksiddomain_rele spl_iftovt
     vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
-    zfs_blake3_hash_many_sse41 zfs_proc_is_caller zfs_sha256_block_armv8 zfs_sha256_block_neon
+    zfs_blake3_hash_many_sse41 zfs_sha256_block_armv8 zfs_sha256_block_neon
     zfs_sha512_block_armv8 zfs_vn_unlock
-}
-
-// spl/spl_misc.c: implement.
-unwritten! {
-    current_is_reclaim_thread
 }
 
 // spl/spl_procfs_list.c: implement.
@@ -68,29 +60,9 @@ unwritten! {
     zfs_uiocopy zfs_uiomove zfs_uioskip
 }
 
-// spl/spl_zlib.c: implement.
-unwritten! {
-    z_compress_level z_uncompress
-}
-
 // zfs/abd_os.c: implement.
 unwritten! {
     abd_alloc_from_pages abd_free_linear_page
-}
-
-// zfs/crypto_os.c: refuse.
-unwritten! {
-    crypto_mac crypto_mac_final crypto_mac_init crypto_mac_update
-}
-
-// zfs/spa_os.c: implement.
-unwritten! {
-    spa_activate_os spa_deactivate_os spa_export_os spa_history_zone spa_import_os
-}
-
-// zfs/vdev_label_os.c: implement.
-unwritten! {
-    vdev_check_boot_reserve
 }
 
 // zfs/zfs_acl.c: implement file system creation, refuse the rest.
@@ -99,38 +71,16 @@ unwritten! {
     zfs_zaccess zfs_zaccess_rwx
 }
 
-// zfs/zfs_ctldir.c: nothing to do.
-unwritten! {
-    zfsctl_snapshot_unmount
-}
-
 // zfs/zfs_dir.c: refuse.
 unwritten! {
     zfs_make_xattrdir
 }
 
-// zfs/zfs_file_os.c: implement.
-unwritten! {
-    zfs_file_close zfs_file_deallocate zfs_file_fsync zfs_file_getattr zfs_file_off
-    zfs_file_open zfs_file_pread zfs_file_private zfs_file_pwrite zfs_file_read zfs_file_unlink
-    zfs_file_write
-}
-
-// zfs/zfs_ioctl_os.c: implement.
-unwritten! {
-    zfs_ioctl_update_mount_cache zfs_vfs_held zfs_vfs_ref zfs_vfs_rele
-}
-
-// zfs/zfs_racct.c: nothing to do.
-unwritten! {
-    zfs_racct_read zfs_racct_write
-}
-
 // zfs/zfs_vfsops.c: implement init and fini, refuse the rest.
 unwritten! {
-    zfs_end_fs zfs_get_temporary_prop zfs_get_vfs_flag_unmounted zfs_is_readonly zfs_resume_fs
-    zfs_set_default_quota zfs_set_version zfs_suspend_fs zfsvfs_create zfsvfs_create_impl
-    zfsvfs_free zfsvfs_update_fromname
+    zfs_is_readonly
+
+
 }
 
 // zfs/zfs_vnops_os.c: refuse.
@@ -141,22 +91,6 @@ unwritten! {
 
 // zfs/zfs_znode_os.c: implement file system creation, refuse the rest.
 unwritten! {
-    zfs_cmpldev zfs_create_fs zfs_grow_blocksize zfs_rlimit_fsize zfs_tstamp_update_setup
+    zfs_cmpldev zfs_grow_blocksize zfs_rlimit_fsize zfs_tstamp_update_setup
     zfs_tstamp_update_setup_ext zfs_zget zfs_znode_update_vfs
-}
-
-// zfs/zio_crypt.c: refuse.
-unwritten! {
-    zio_crypt_copy_dnode_bonus zio_crypt_decode_mac_bp zio_crypt_decode_mac_zil
-    zio_crypt_decode_params_bp zio_crypt_do_hmac zio_crypt_do_indirect_mac_checksum_abd
-    zio_crypt_do_objset_hmacs zio_crypt_encode_mac_bp zio_crypt_encode_mac_zil
-    zio_crypt_encode_params_bp zio_crypt_generate_iv zio_crypt_generate_iv_salt_dedup
-    zio_crypt_key_destroy zio_crypt_key_get_salt zio_crypt_key_init zio_crypt_key_unwrap
-    zio_crypt_key_wrap zio_do_crypt_abd zio_do_crypt_data
-}
-
-// zfs/zvol_os.c: implement init and fini; a volume gets no device node.
-unwritten! {
-    zvol_os_create_minor zvol_os_free zvol_os_is_zvol zvol_os_remove_minor zvol_os_rename_minor
-    zvol_os_set_capacity zvol_os_set_disk_ro zvol_os_update_volsize zvol_wait_close
 }

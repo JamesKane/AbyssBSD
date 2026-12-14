@@ -38,17 +38,6 @@ unsafe extern "Rust" {
 
 static NODE: SpinLock<Option<DevNode>> = SpinLock::new(None);
 
-/// Another descriptor of the caller's (a command's cleanup descriptor, a stream to receive):
-/// file input and output come with file vdevs (ZFS.md §8 step 6), so there is none to be
-/// had, and the command fails as with a bad descriptor.
-#[unsafe(no_mangle)]
-extern "C" fn zfs_file_get(_descriptor: c_int) -> *mut c_void {
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn zfs_file_put(_file: *mut c_void) {}
-
 /// The node, whose every open has a state of its own.
 struct Control;
 

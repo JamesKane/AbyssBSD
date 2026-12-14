@@ -141,6 +141,11 @@ pub(crate) fn wakeup() {
 /// The daemon's thread, which never waits for itself.
 static DAEMON: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+/// Whether the calling thread is the daemon (`curproc == pageproc`).
+pub(crate) fn is_daemon() -> bool {
+    DAEMON.load(Ordering::Relaxed) == core::ptr::from_ref(&*sched::current()) as usize
+}
+
 /// The daemon exists, so waiting for it can end.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -157,7 +162,7 @@ pub(crate) fn wait_for_heap() -> bool {
         return false;
     }
     // The daemon cannot wait for itself.
-    if DAEMON.load(Ordering::Relaxed) == core::ptr::from_ref(&*sched::current()) as usize {
+    if is_daemon() {
         return false;
     }
     let saved = hal::irq::disable();

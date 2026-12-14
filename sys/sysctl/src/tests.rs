@@ -286,3 +286,24 @@ fn query_nodes_are_listed() {
         Some(AddError::NoParent)
     );
 }
+
+#[test]
+fn pruning_stops_at_a_node_in_use_and_at_the_top() {
+    let mut t = Tree::new();
+    let node = |t: &mut Tree, parent, name| t.add_node(parent, Number::Auto, name, "").unwrap();
+    let root = t.root();
+    let top = node(&mut t, root, "stats");
+    let pool = node(&mut t, top, "tank");
+    let class = node(&mut t, pool, "misc");
+    let first = node(&mut t, class, "iostats");
+    let second = node(&mut t, class, "other");
+
+    t.remove_and_prune(first, top);
+    assert_eq!(t.child(class, "other"), Some(second), "a sibling stays");
+    t.remove_and_prune(second, top);
+    assert_eq!(t.child(top, "tank"), None, "the emptied nodes go");
+    assert_eq!(t.child(root, "stats"), Some(top), "the top stays");
+    // A node already gone takes nothing with it.
+    t.remove_and_prune(second, top);
+    assert_eq!(t.child(root, "stats"), Some(top));
+}

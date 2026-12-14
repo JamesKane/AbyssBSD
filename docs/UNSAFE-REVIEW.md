@@ -4090,3 +4090,67 @@ no unprivileged memory-safety hole with no pools; the fixes below are the lead's
 - Findings: none.
 
 The step also changed `system.rs` (the device's two calls moved to `control.rs`).
+
+## OpenZFS (docs/ZFS.md), stage Z1 step 6
+
+A file as a pool: the module's file calls, the new file system's writer, and what is refused. A
+review agent read the step, and a second agent read what was written after it; the fixes are the
+lead's, tested.
+
+### kernel/src/fs/kfile.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A handle is an `Arc<File>` from `into_raw`: `abyss_file_get` and `abyss_file_open` give one count, `abyss_file_close` takes it back, and every other call borrows it while the caller holds that count.
+  - A module's buffer is non-null and at most `isize::MAX` bytes for the call's length; paths are bounded strings. Only regular files are reached.
+- Findings: none.
+
+### modules/zfs/src/os/create.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The transaction, the object set and the handles are the C's, live for the call that was given them; the layouts read are asserted in `modules/zfs/c/os_layer.c`.
+  - `Template` holds pointers into the caller's values and buffers: `new` is `unsafe` and `add` ties each value's lifetime to it, so the C reads them while they live.
+- Findings:
+  - BUG: the new attributes were listed in the wrong order. Resolution: fixed.
+  - COMMENT: the dnode size was declared too narrow, and the template let a value end before the C read it. Resolution: fixed.
+
+### modules/zfs/src/os/file.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `zfs_file_t *` is one of the kernel's handles; the C gives buffers of the length it states, and result pointers it may write.
+- Findings:
+  - COMMENT: the note on `zfs_file_private` promised more than it does. Resolution: fixed.
+
+### modules/zfs/src/os/spa.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Only exported names and calls into the kernel and the porting layer with no pointer read.
+- Findings: none.
+
+### modules/zfs/src/os/unmounted.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Each symbol is defined once in the link and matches the C's declaration; an out pointer is written only as the C's contract says.
+- Findings:
+  - BUG: `zvol_os_rename_minor` had the wrong signature. Resolution: fixed.
+
+### modules/zfs/src/os/refused.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Each symbol is defined once in the link and is compatible with the C's declaration; none reads its arguments.
+- Findings:
+  - BUG: a user with no privilege reached a panic through `zfsvfs_create` (`zfs get userused@`). Resolution: fixed.
+  - BUG: a raw `zfs receive` went past the encryption refusal to a `VERIFY` on a refusing function, a panic. Resolution: fixed (`dmu_recv_begin`, `dmu_send` and `dmu_send_obj` are wrapped to refuse raw streams).
+  - BUG: the refusing disk vdev had no input and output functions, called for a disk child of a degraded mirror. Resolution: fixed.
+
+### arch/setjmp/src/lib.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `global_asm` only: the registers the C ABI saves, in 64 bytes (x86_64) and 104 (aarch64) of the C's `jmp_buf`.
+  - The frame that called `setjmp` is still live on the same thread at `longjmp`, and no Rust frame with a destructor or a held guard is between.
+- Findings: none.
+
+Changed again at this step, in the sections above for step 5: `control.rs` lost two stubs,
+`kstat.rs` gained the taking away of a statistic's nodes ahead of its delete (which closes
+step 5's open item) and the splitting of module names, and `exports.rs` gained the file calls,
+`abyss_getpid`, `abyss_is_page_daemon` and the tree's pruning. No findings in these. A `#[cfg]`
+had moved off `mod context` in `modules/zfs/src/lib.rs`: fixed.
