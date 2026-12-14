@@ -5707,14 +5707,14 @@ ktest! {
         storage::dump::configure(&s, &nda).expect("a spare queue pair on nvme0");
         assert_eq!(storage::dump::device_name(), "nda0");
         // A configured disk cannot be mounted.
-        assert!(nda.claim_for_mount().is_err());
+        assert!(nda.claim_for_mount(&s, storage::Use::Swap).is_err());
         write_and_check_test_dump(&s, &nda);
         // Configuring it again is allowed: the old configuration goes first.
         storage::dump::configure(&s, &nda).expect("configured again");
         // The configuration goes, and the claim with it.
         storage::dump::remove(None);
         assert_eq!(storage::dump::device_name(), "");
-        assert!(nda.claim_for_mount().is_ok());
+        assert!(nda.claim_for_mount(&s, storage::Use::Swap).is_ok());
     }
 }
 
@@ -8466,29 +8466,40 @@ ktest! {
         let part = storage::find("vtbd1p1").unwrap();
         // A claim (ZFS's) is alone with its disk and what holds it or is in it.
         let refused = Some(abi::errno::Errno::EPERM);
-        let claim = part.claim("test", true, None).expect("claimed");
+        let claim = part.claim(&s, "test", true, None).expect("claimed");
         assert!(read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
-        assert!(part.is_claimed() && scratch.is_claimed());
-        assert_eq!(scratch.hold_for_write(false).err(), refused);
+        assert!(part.in_use() && scratch.in_use());
         let writer = crate::geom_kern::open(&s, nothing(), &scratch, "vtbd1", true);
         assert_eq!(writer.err(), refused);
-        assert_eq!(part.claim_for_mount().err(), refused);
-        assert_eq!(scratch.claim_for_mount().err(), refused);
-        assert_eq!(scratch.claim("other", true, None).err(), refused);
+        let rw = storage::Use::Mount { writes: true };
+        let ro = storage::Use::Mount { writes: false };
+        assert_eq!(part.claim_for_mount(&s, rw).err(), refused);
+        // A mount to read holds nothing exclusively (`g_vfs_open`'s r1).
+        drop(part.claim_for_mount(&s, ro).expect("read under a claim"));
+        assert_eq!(scratch.claim_for_mount(&s, rw).err(), refused);
+        assert_eq!(scratch.claim(&s, "other", true, None).err(), refused);
         // The same owner shares its claim of this disk, not one of its whole.
-        assert_eq!(scratch.claim("test", true, None).err(), refused);
-        drop(part.claim("test", false, None).expect("the same owner's"));
+        assert_eq!(scratch.claim(&s, "test", true, None).err(), refused);
+        drop(part.claim(&s, "test", false, None).expect("the same owner's"));
         claim.release(&s);
-        assert!(!scratch.is_claimed());
+        assert!(!scratch.in_use());
         assert!(!read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
-        // And is refused over a mount or a writer.
-        let mount = part.claim_for_mount().expect("free again");
-        assert_eq!(scratch.claim("test", true, None).err(), refused);
-        drop(mount);
-        let hold = part.hold_for_write(false).expect("written");
-        assert_eq!(scratch.claim("test", true, None).err(), refused);
-        drop(hold);
-        drop(scratch.claim("test", true, None).expect("and free once more"));
+        // Read-only claims share, a disk's with its partition's, and with a read-only mount.
+        let claim = part.claim(&s, "test", false, None).expect("to read");
+        drop(scratch.claim(&s, "other", false, None).expect("both read"));
+        drop(part.claim_for_mount(&s, ro).expect("mounted to read"));
+        assert_eq!(part.claim_for_mount(&s, rw).err(), refused);
+        claim.release(&s);
+        // A read-only mount lets a pool be made on its disk; a read-write one refuses it.
+        let mount = part.claim_for_mount(&s, ro).expect("free again");
+        let claim = part.claim(&s, "test", true, None).expect("over a read-only mount");
+        assert_eq!(mount.set_writable(&s, true).err(), refused);
+        claim.release(&s);
+        mount.set_writable(&s, true).expect("written from now");
+        assert_eq!(scratch.claim(&s, "test", true, None).err(), refused);
+        mount.set_writable(&s, false).expect("read again");
+        mount.release(&s);
+        assert!(!scratch.in_use());
         let writer = crate::geom_kern::open(&s, nothing(), &part, "vtbd1p1", true).expect("opened for writing");
         let xml = read("kern.geom.confxml");
         assert!(!xml.contains("gpt/geom%20test"), "labels wither while written");

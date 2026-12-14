@@ -33,6 +33,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::hold::{Hold, Who};
 use abi::errno::Errno;
 use bus::Gate;
 use sched::lock::{LockClass, Mutex};
@@ -282,24 +283,82 @@ pub struct Disk {
     /// `d_devstat`, or its driver's.
     device_stat: Option<Arc<Stat>>,
     target: Target,
-    /// A file system has it mounted: see [`MountClaim`].
+    /// A file system has it mounted, or swap or dumps use it: see [`MountClaim`].
     mounted: core::sync::atomic::AtomicBool,
+    /// A partition withdrawn from its table (spoiled, deleted): GEOM withers its provider,
+    /// and its consumers get `ENXIO`.
+    withered: core::sync::atomic::AtomicBool,
 }
 
-/// A disk held for one mounted file system, until it is dropped. Two
-/// mounts of one disk would each cache and rewrite the same blocks and
-/// undo each other's changes, so a second claim is refused, for reading
-/// too, as `ffs_mountfs`, `mountmsdosfs` and `iso_mountfs` claim the
-/// device's `si_mountpt` and fail with `EBUSY`
+/// What holds a disk for itself: see [`Disk::claim_for_mount`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// A mounted file system (`g_vfs_open`), which writes if it is read-write.
+    Mount { writes: bool },
+    /// A swap device (`swapongeom`).
+    Swap,
+    /// A dump device, which holds no access counts (`dumpon` closes it again).
+    Dump,
+}
+
+/// A disk held for one mounted file system, swap device or dump device, until it is dropped.
+/// Two mounts of one disk would each cache and rewrite the same blocks and undo each other's
+/// changes, so a second claim is refused, for reading too, as `ffs_mountfs`, `mountmsdosfs`
+/// and `iso_mountfs` claim the device's `si_mountpt` and fail with `EBUSY`
 /// (sys/fs/msdosfs/msdosfs_vfsops.c).
 #[derive(Debug)]
-pub struct MountClaim(Arc<Disk>);
+pub struct MountClaim {
+    disk: Arc<Disk>,
+    hold: Option<Hold>,
+}
+
+/// A mounted file system's access counts (`g_vfs_open`).
+fn mount_access(writes: bool) -> geom::Access {
+    let w = u32::from(writes);
+    geom::Access::new(1, w, w)
+}
+
+impl MountClaim {
+    /// Takes or gives up the writing of a mounted disk (`ffs_mount`'s update): `EPERM` if
+    /// another holder refuses it. After giving it up the disk is tasted again.
+    pub fn set_writable(&self, s: &Sleepable, writes: bool) -> Result<(), Errno> {
+        let Some(hold) = &self.hold else {
+            return Ok(());
+        };
+        hold.change(s, mount_access(writes))?;
+        if !writes {
+            rewritten(s, &self.disk);
+        }
+        Ok(())
+    }
+
+    /// Gives the disk up, and has it tasted again if this wrote it.
+    pub fn release(mut self, s: &Sleepable) {
+        let wrote = self.disk.is_written();
+        self.hold = None;
+        if wrote {
+            rewritten(s, &self.disk);
+        }
+    }
+}
 
 impl Drop for MountClaim {
     fn drop(&mut self) {
-        self.0
+        self.hold = None;
+        self.disk
             .mounted
             .store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
+/// What the last writer's close of `disk` brings: a taste of its table, and of its names.
+fn rewritten(s: &Sleepable, disk: &Arc<Disk>) {
+    if disk.is_written() {
+        return;
+    }
+    retaste(s, disk);
+    if disk.partition_index().is_some() {
+        relabel(s, disk);
     }
 }
 
@@ -366,21 +425,27 @@ pub fn reserve_unit(name: &'static str, unit: u32) -> bool {
 
 impl Disk {
     /// Claims the disk for a mount, a swap device or a dump device: `EBUSY` if it has one,
-    /// `EPERM` while ZFS or another holds it alone ([`Disk::claim`]).
-    pub fn claim_for_mount(self: &Arc<Self>) -> Result<MountClaim, Errno> {
+    /// `EPERM` if another holder refuses its access counts ([`Disk::access`]).
+    pub fn claim_for_mount(self: &Arc<Self>, s: &Sleepable, by: Use) -> Result<MountClaim, Errno> {
         use core::sync::atomic::Ordering;
         // Not over bytes a kernel dump may write (docs/DUMP.md §7).
         if crate::dump::overlaps(self) {
             return Err(Errno::EBUSY);
         }
-        crate::hold::unless_claimed(self, || {
-            self.mounted
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-                .ok()
-                .map(|_| MountClaim(Arc::clone(self)))
-                .ok_or(Errno::EBUSY)
-        })
-        .unwrap_or(Err(Errno::EPERM))
+        self.mounted
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .map_err(|_| Errno::EBUSY)?;
+        // Dropped on a failure, which gives the flag back.
+        let mut claim = MountClaim {
+            disk: Arc::clone(self),
+            hold: None,
+        };
+        claim.hold = match by {
+            Use::Mount { writes } => Some(self.access(s, Who::Mount, mount_access(writes))?),
+            Use::Swap => Some(self.access(s, Who::Swap, geom::Access::new(1, 1, 0))?),
+            Use::Dump => None,
+        };
+        Ok(claim)
     }
 
     /// Its name (`vtbd0`, `vtbd0p1`).
@@ -408,8 +473,13 @@ impl Disk {
     pub fn is_gone(&self) -> bool {
         match &self.target {
             Target::Device { queues, .. } => queues.lock().is_none(),
-            Target::Partition { parent, .. } => parent.is_gone(),
+            Target::Partition { parent, .. } => self.is_withered() || parent.is_gone(),
         }
+    }
+
+    fn is_withered(&self) -> bool {
+        // Only its value matters: a request already past it completes on the disk.
+        self.withered.load(Ordering::Relaxed)
     }
 
     /// Whether writes to it are refused.
@@ -551,6 +621,10 @@ impl Disk {
         }
         match &self.target {
             Target::Partition { parent, first, .. } => {
+                if self.is_withered() {
+                    bio.complete(Err(BioError::Gone));
+                    return;
+                }
                 bio.offset += first;
                 parent.strategy(s, bio);
             }
@@ -1103,6 +1177,7 @@ fn new_partition(disk: &Arc<Disk>, e: &geom::table::Entry, batch: u64) -> Arc<Di
         provider_stat: devstat::for_provider(serial),
         device_stat: None,
         mounted: core::sync::atomic::AtomicBool::new(false),
+        withered: core::sync::atomic::AtomicBool::new(false),
         target: Target::Partition {
             parent: Arc::clone(disk),
             first: e.start * u64::from(disk.sector_size),
@@ -1141,46 +1216,58 @@ fn publish_table(s: &Sleepable, disk: &Arc<Disk>, retasted: bool) {
     let mut queue = alloc::collections::VecDeque::new();
     queue.push_back((Arc::clone(disk), retasted));
     while let Some((d, retasted)) = queue.pop_front() {
-        for p in taste_one(s, &d, retasted) {
+        let Some((table, parts)) = taste_one(s, &d, retasted) else {
+            continue;
+        };
+        // Read with no lock held; kept only if the disk is still as it was read.
+        let _list = LIST.lock(s);
+        if d.table().is_some() || d.is_written() || !is_listed(&d) {
+            continue;
+        }
+        *d.table.lock() = Some(table);
+        DISKS.lock().extend(parts.iter().cloned());
+        for p in parts {
             tell(s, Event::Published(&p));
             queue.push_back((p, false));
         }
     }
 }
 
-/// Tastes `disk` once: makes the partitions of the table found, lists them,
-/// and returns them for the caller to announce. Its own function, and the
+fn is_listed(disk: &Arc<Disk>) -> bool {
+    DISKS.lock().iter().any(|d| Arc::ptr_eq(d, disk))
+}
+
+/// Tastes `disk` once: the table found and its partitions. Its own function, and the
 /// announcing not in it: reading a table takes a frame of some 3 KiB, which
 /// would otherwise stay on a 16 KiB kernel stack under every subscriber's
 /// handler (devfs's, with its tree insert) and overflow it in a release build.
 #[inline(never)]
-fn taste_one(s: &Sleepable, disk: &Arc<Disk>, retasted: bool) -> Vec<Arc<Disk>> {
-    let Some((depth, parent)) = nesting(disk) else {
-        return Vec::new();
-    };
+fn taste_one(
+    s: &Sleepable,
+    disk: &Arc<Disk>,
+    retasted: bool,
+) -> Option<(Arc<Table>, Vec<Arc<Disk>>)> {
+    let (depth, parent) = nesting(disk)?;
     let media = disk.media();
-    let Some(part) = geom::table::taste(
+    let part = geom::table::taste(
         &media,
         &disk.name,
         &mut disk.io(s),
         check_integrity(),
         depth,
         parent,
-    ) else {
-        return Vec::new();
-    };
+    )?;
     let born = next_serial();
     let parts: Vec<Arc<Disk>> = part
         .providers()
         .map(|e| new_partition(disk, e, born))
         .collect();
-    *disk.table.lock() = Some(Arc::new(Table {
+    let table = Arc::new(Table {
         part,
         born,
         at_publication: !retasted,
-    }));
-    DISKS.lock().extend(parts.iter().cloned());
-    parts
+    });
+    Some((table, parts))
 }
 
 /// Removes `disk`'s partitions, and theirs, from the published disks.
@@ -1198,6 +1285,9 @@ fn take_descendants(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
             !child
         });
         if gone.len() == before {
+            for d in &gone {
+                d.withered.store(true, Ordering::Relaxed);
+            }
             return gone;
         }
     }
@@ -1223,6 +1313,7 @@ pub fn resize(disk: &Arc<Disk>, sectors: u64) {
 /// (`g_part_new_provider`), and the others changed in place: their
 /// entries, and their sizes (`g_resize_provider`).
 pub fn set_table(s: &Sleepable, disk: &Arc<Disk>, t: Option<geom::table::Table>) {
+    let list = LIST.lock(s);
     {
         let mut table = disk.table.lock();
         match (t, table.as_mut()) {
@@ -1237,11 +1328,16 @@ pub fn set_table(s: &Sleepable, disk: &Arc<Disk>, t: Option<geom::table::Table>)
             }
         }
     }
-    sync(s, disk);
+    let new = sync(s, disk);
+    drop(list);
+    for p in &new {
+        publish_table(s, p, false);
+    }
 }
 
-/// Makes `disk`'s partitions those of its table's entries in use.
-fn sync(s: &Sleepable, disk: &Arc<Disk>) {
+/// Makes `disk`'s partitions those of its table's entries in use, and returns the new ones.
+/// The caller holds the list.
+fn sync(s: &Sleepable, disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
     let live: Vec<geom::table::Entry> = disk
         .table()
         .map(|t| t.part.providers().cloned().collect())
@@ -1272,6 +1368,7 @@ fn sync(s: &Sleepable, disk: &Arc<Disk>) {
             .retain(|d| !gone.iter().any(|g| Arc::ptr_eq(d, g)));
         let mut under = Vec::new();
         for d in &gone {
+            d.withered.store(true, Ordering::Relaxed);
             under.extend(take_descendants(d));
         }
         for d in under.iter().chain(&gone) {
@@ -1288,9 +1385,7 @@ fn sync(s: &Sleepable, disk: &Arc<Disk>) {
     for p in &new {
         tell(s, Event::Published(p));
     }
-    for p in &new {
-        publish_table(s, p, false);
-    }
+    new
 }
 
 /// Tastes partition `part`'s names again (GEOM's LABEL class, after
@@ -1300,6 +1395,10 @@ pub fn relabel(s: &Sleepable, part: &Arc<Disk>) {
     let Target::Partition { state, .. } = &part.target else {
         return;
     };
+    let _list = LIST.lock(s);
+    if !is_listed(part) {
+        return;
+    }
     let old = {
         let mut st = state.lock();
         let names = st.entry.label_names();
@@ -1312,21 +1411,18 @@ pub fn relabel(s: &Sleepable, part: &Arc<Disk>) {
     tell(s, Event::Relabeled { disk: part, old });
 }
 
-static TASTE: LockClass = LockClass::new_untracked("disk retaste");
+static LIST_CLASS: LockClass = LockClass::new_untracked("disk list");
 
-/// Held by [`spoil`] and [`retaste`], which GEOM runs on its one event thread: here claimers,
-/// openers and the event thread call them, and each must see the other's whole work.
-static TASTING: Mutex<()> = Mutex::new(&TASTE, ());
+/// Held while the list of disks and partitions changes and its listener is told, which GEOM
+/// does on its one event thread: here claimers, openers, drivers and the event thread all do.
+/// Never held over a disk's input or output.
+static LIST: Mutex<()> = Mutex::new(&LIST_CLASS, ());
 
 /// Withdraws `disk`'s partitions, as GEOM withers its partition table
 /// when another opens the disk for writing (`g_part_spoiled`): the table
-/// may be rewritten. The caller sees that none of them is open.
-pub fn spoil(s: &Sleepable, disk: &Arc<Disk>) {
-    let _one = TASTING.lock(s);
-    spoil_locked(s, disk);
-}
-
-fn spoil_locked(s: &Sleepable, disk: &Arc<Disk>) {
+/// may be rewritten. [`Disk::access`] does it for a first writer.
+pub(crate) fn spoil(s: &Sleepable, disk: &Arc<Disk>) {
+    let _list = LIST.lock(s);
     let gone = take_descendants(disk);
     *disk.table.lock() = None;
     for d in &gone {
@@ -1336,22 +1432,13 @@ fn spoil_locked(s: &Sleepable, disk: &Arc<Disk>) {
 
 /// Tastes `disk` again once its last writer has closed it (GEOM's retaste
 /// on the last write close): a table written there is published. Nothing
-/// happens while its partitions are still there, or once it is withdrawn.
+/// happens while its partitions are still there, while a writer holds it,
+/// or once it is withdrawn.
 pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
-    let _one = TASTING.lock(s);
-    if disk.is_gone() || disk.table().is_some() {
-        return;
-    }
-    if !DISKS.lock().iter().any(|d| Arc::ptr_eq(d, disk)) {
+    if disk.is_gone() || disk.table().is_some() || disk.is_written() {
         return;
     }
     publish_table(s, disk, true);
-    // This may run late, as an event, after a claim to write has spoiled the table: GEOM
-    // tastes nothing while a writer holds the disk. Looked at once the publishing is done, so
-    // a claim either is seen here or spoils what was published.
-    if crate::hold::claimed_to_write(disk) {
-        spoil_locked(s, disk);
-    }
 }
 
 /// What happened to a disk or partition, for whoever names them in `/dev`.
@@ -1408,6 +1495,7 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         description: SpinLock::new(Description::default()),
         provider_stat: devstat::for_provider(serial),
         mounted: core::sync::atomic::AtomicBool::new(false),
+        withered: core::sync::atomic::AtomicBool::new(false),
         device_stat: Stat::device(
             info.name,
             info.unit,
@@ -1427,8 +1515,11 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         disk.sectors(),
         disk.sector_size
     ));
-    DISKS.lock().push(Arc::clone(&disk));
-    tell(s, Event::Published(&disk));
+    {
+        let _list = LIST.lock(s);
+        DISKS.lock().push(Arc::clone(&disk));
+        tell(s, Event::Published(&disk));
+    }
     publish_table(s, &disk, false);
     disk
 }
@@ -1444,12 +1535,14 @@ pub fn withdraw(s: &Sleepable, disk: &Arc<Disk>) {
         let base = &disk.name[..i];
         UNITS.lock().retain(|&(n, u)| !(n == base && u == unit));
     }
+    let list = LIST.lock(s);
     let mut gone = take_descendants(disk);
     DISKS.lock().retain(|d| !Arc::ptr_eq(d, disk));
     gone.push(Arc::clone(disk));
     for d in &gone {
         tell(s, Event::Withdrawn(d));
     }
+    drop(list);
     // Out of the device list now; the entry goes with the last request
     // that counts in it.
     if let Some(st) = &disk.device_stat {

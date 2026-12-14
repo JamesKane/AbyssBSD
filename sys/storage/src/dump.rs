@@ -288,7 +288,7 @@ pub fn configure(s: &sched::Sleepable, disk: &Arc<Disk>) -> Result<(), Errno> {
         return Err(Errno::EBUSY);
     }
     let target = disk.dump_target(s).ok_or(Errno::ENODEV)?;
-    let claim = disk.claim_for_mount()?;
+    let claim = disk.claim_for_mount(s, crate::disk::Use::Dump)?;
     let node = target.device();
     let new = Dumper {
         disk: Arc::clone(disk),

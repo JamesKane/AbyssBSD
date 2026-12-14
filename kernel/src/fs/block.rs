@@ -239,10 +239,14 @@ pub(crate) struct DiskIo {
 }
 
 impl DiskIo {
-    /// The disk of a file system being mounted: `EBUSY` if it is mounted, `EPERM` if ZFS
-    /// has it.
-    pub(crate) fn new(disk: Arc<storage::Disk>) -> Result<Self, Errno> {
-        let claim = disk.claim_for_mount()?;
+    /// The disk of a file system being mounted, for writing if `writes`: `EBUSY` if it is
+    /// mounted, `EPERM` if another holder refuses the mount's access counts.
+    pub(crate) fn new(
+        s: &Sleepable,
+        disk: Arc<storage::Disk>,
+        writes: bool,
+    ) -> Result<Self, Errno> {
+        let claim = disk.claim_for_mount(s, storage::Use::Mount { writes })?;
         Ok(Self {
             claim: SpinLock::new(Some(claim)),
             cache: cache(Arc::clone(&disk), limits()),
@@ -257,9 +261,24 @@ impl DiskIo {
     /// Gives the disk up, at the end of an unmount: another mount may have
     /// it at once, though files a forced unmount left open still hold this
     /// file system (its vnodes are reclaimed by then).
-    pub(crate) fn release(&self) {
+    pub(crate) fn release(&self, s: &Sleepable) {
         let claim = self.claim.lock().take();
-        drop(claim);
+        if let Some(claim) = claim {
+            claim.release(s);
+        }
+    }
+
+    /// Takes or gives up the writing of the disk (`MNT_UPDATE`): `EPERM` if another holder
+    /// refuses it.
+    pub(crate) fn set_writable(&self, s: &Sleepable, writes: bool) -> Result<(), Errno> {
+        // Taken out: the change sleeps.
+        let claim = self.claim.lock().take();
+        let Some(claim) = claim else {
+            return Ok(());
+        };
+        let r = claim.set_writable(s, writes);
+        *self.claim.lock() = Some(claim);
+        r
     }
 
     /// Whether a write started without waiting has failed.

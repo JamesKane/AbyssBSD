@@ -14,8 +14,8 @@
 //!
 //! Opens of disk nodes are counted here, as GEOM's DEV class counts them
 //! (`g_dev_open`), and passed down the mesh. As `g_access` does, the
-//! first write open of a whole disk spoils its partition table (unless a
-//! partition is in use) and the last write close has it tasted again,
+//! first writer of a disk spoils its partition table, even with a
+//! partition open for reading, and the last write close has it tasted again,
 //! on an event thread (`g_event`); the sysctls wait for the events
 //! posted before them (`g_waitfor_event`), so what a writer leaves is
 //! what the next read shows. A partition opened or mounted for writing
@@ -54,7 +54,7 @@ use abi::errno::Errno;
 use geom::table::Scheme;
 use geom::{Access, Field, GeomRef, Kind, Media, Mesh, ProviderRef};
 use sched::{Sleepable, WaitQueue};
-use storage::{Disk, Rotation};
+use storage::{Disk, Rotation, Who};
 use sync::SpinLock;
 use vfs::{CharDevice, Uio};
 
@@ -156,6 +156,11 @@ pub(crate) fn debugflags() -> u32 {
     u32::from_ne_bytes(DEBUGFLAGS.load(Ordering::Relaxed).to_ne_bytes())
 }
 
+fn set_debugflags(n: i32) {
+    DEBUGFLAGS.store(n, Ordering::Relaxed);
+    storage::set_foot_shooting(footshooting());
+}
+
 /// Whether opens and resizes that would shoot one's foot are allowed
 /// (`G_F_FOOTSHOOTING`).
 fn footshooting() -> bool {
@@ -189,7 +194,7 @@ struct Open {
     name: String,
     write: bool,
     /// An open for writing holds off a claim of the disk (ZFS's).
-    _hold: Option<storage::Hold>,
+    _hold: storage::Hold,
 }
 
 static OPENS: SpinLock<Vec<Open>> = SpinLock::new(Vec::new());
@@ -221,57 +226,19 @@ pub(crate) fn in_use(disk: &Arc<Disk>) -> bool {
     busy(disk)
 }
 
-/// `disk` and the partitions under it, however deep (a BSD label's in
-/// an MBR slice).
-fn subtree(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
-    let mut out = vec![Arc::clone(disk)];
-    let mut i = 0;
-    while i < out.len() {
-        let next = storage::partitions(&out[i]);
-        out.extend(next);
-        i += 1;
-    }
-    out
-}
-
 /// Whether `disk` or anything under it is open or mounted, under any of
 /// its names, or holds a table with changes to commit (its provider's
 /// access counts are not all zero).
 pub(crate) fn busy(disk: &Arc<Disk>) -> bool {
-    let tree = subtree(disk);
-    let serials: Vec<u64> = tree.iter().map(|d| d.serial()).collect();
-    disk.is_claimed()
-        || tree
-            .iter()
-            .any(|d| d.table().is_some_and(|t| t.part.opened))
-        || OPENS.lock().iter().any(|o| serials.contains(&o.serial))
-        || mounts().iter().any(|(_, from, _, _)| {
-            storage::find(from).is_some_and(|d| serials.contains(&d.serial()))
-        })
+    disk.in_use()
 }
 
-/// `g_access(cp, 1, 1, 1)` of a table's consumer on whole disk `disk`:
-/// refused (`EPERM`) while another writes the disk (an open of its node
-/// for writing, a read-write mount) or holds it exclusively (a mount),
-/// unless the foot is to be shot (a disk is of rank 1).
+/// `g_access(cp, 1, 1, 1)` of a table's consumer on disk `disk`:
+/// refused (`EPERM`) while another writes it (an open of its node
+/// for writing, a read-write mount) or holds it exclusively (a mount,
+/// ZFS), unless the foot is to be shot (a disk is of rank 1).
 pub(crate) fn table_access(disk: &Arc<Disk>) -> Result<(), Errno> {
-    if footshooting() {
-        return Ok(());
-    }
-    let serial = disk.serial();
-    let written = OPENS.lock().iter().any(|o| o.serial == serial && o.write);
-    let mounted = mounts()
-        .iter()
-        .any(|(_, from, _, _)| storage::find(from).is_some_and(|d| d.serial() == serial));
-    if written || mounted || !disk.claims().is_empty() {
-        return Err(Errno::EPERM);
-    }
-    Ok(())
-}
-
-/// Whether a partition of `disk` (or one under it) is in use.
-fn partitions_in_use(disk: &Arc<Disk>) -> bool {
-    storage::partitions(disk).iter().any(busy)
+    disk.may_access(&Who::Table, Access::new(1, 1, 1))
 }
 
 /// An open disk node: its I/O goes to the node's device; closing it
@@ -291,10 +258,9 @@ struct Opened {
 
 /// Counts an open of disk node `name` (of `disk`), for writing if
 /// `write`; the returned device serves the open file's I/O through `dev`
-/// until it closes. The first write open of a whole disk spoils its
-/// partition table, unless a partition is in use. `EPERM` for writing a
-/// provider another holds exclusively (`g_access`), but a whole disk with
-/// `kern.geom.debugflags` 0x10.
+/// until it closes. `EPERM` for writing a provider another holds
+/// exclusively (`g_access`), but a whole disk with `kern.geom.debugflags`
+/// 0x10. The first writer of a disk spoils its partition table.
 pub(crate) fn open(
     s: &Sleepable,
     dev: Arc<dyn CharDevice>,
@@ -303,39 +269,23 @@ pub(crate) fn open(
     write: bool,
 ) -> Result<Arc<dyn CharDevice>, Errno> {
     let whole = disk.partition_index().is_none();
-    if write {
-        let node = String::from(name);
-        let held = with_mesh(s, move |m| {
-            m.provider(&node).is_some_and(|p| {
-                m.provider_access(p).e > 0 && !(footshooting() && m.provider_rank(p) == 1)
-            })
-        });
-        if held {
-            return Err(Errno::EPERM);
-        }
-    }
-    let hold = if write {
-        Some(disk.hold_for_write(footshooting() && whole)?)
+    // Through a label name, the label's consumer holds one exclusive count more.
+    let labeled = disk.label_names().iter().any(|l| l == name);
+    let who = if labeled {
+        Who::Label(String::from(name))
     } else {
-        None
+        Who::Node
     };
+    let mode = Access::new(1, u32::from(write), u32::from(labeled));
+    let hold = disk.access(s, who, mode)?;
     let id = NEXT_OPEN.fetch_add(1, Ordering::Relaxed);
-    let first_writer = {
-        let mut opens = OPENS.lock();
-        let first = write && !opens.iter().any(|o| o.serial == disk.serial() && o.write);
-        opens.push(Open {
-            id,
-            serial: disk.serial(),
-            name: String::from(name),
-            write,
-            _hold: hold,
-        });
-        first
-    };
-    // A partition's own table (a label in a slice) goes too.
-    if first_writer && disk.table().is_some() && !partitions_in_use(disk) {
-        storage::spoil(s, disk);
-    }
+    OPENS.lock().push(Open {
+        id,
+        serial: disk.serial(),
+        name: String::from(name),
+        write,
+        _hold: hold,
+    });
     Ok(Arc::new(Opened {
         dev,
         id,
@@ -981,7 +931,7 @@ pub(crate) fn init(s: &Sleepable) {
             t.add_query(g, Number::Auto, name, descr, kind, "", text(f))
                 .expect("kern.geom.conf*");
         }
-        DEBUGFLAGS.store(tunable("kern.geom.debugflags", 0), Ordering::Relaxed);
+        set_debugflags(tunable("kern.geom.debugflags", 0));
         t.add_writable(
             g,
             Number::Auto,
@@ -990,7 +940,7 @@ pub(crate) fn init(s: &Sleepable) {
             ctlflag::TUN,
             sysctl::Value::Int(Box::new(|| DEBUGFLAGS.load(Ordering::Relaxed))),
             sysctl::int_writer(|n| {
-                DEBUGFLAGS.store(n, Ordering::Relaxed);
+                set_debugflags(n);
                 Ok(())
             }),
         )

@@ -161,7 +161,7 @@ impl MsdosFs {
         opts: Opts,
     ) -> Result<Self, Errno> {
         let size = disk.bytes();
-        let fat = Fat::open(s, DiskIo::new(disk)?, size).map_err(errno)?;
+        let fat = Fat::open(s, DiskIo::new(s, disk, !read_only)?, size).map_err(errno)?;
         let alloc = fat.load_alloc(s).map_err(errno)?;
         if !read_only {
             fat.set_clean(s, false).map_err(errno)?;
@@ -554,7 +554,7 @@ impl FileSystem for MsdosFs {
             shared.fat.io().cache.sync(s).map_err(|_| Errno::EIO)?;
         }
         shared.fat.io().cache.invalidate();
-        shared.fat.io().release();
+        shared.fat.io().release(s);
         Ok(())
     }
 

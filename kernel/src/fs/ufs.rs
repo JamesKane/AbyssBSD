@@ -485,21 +485,27 @@ impl UfsFs {
         read_only: bool,
         force: bool,
     ) -> Result<Self, Errno> {
-        let fs = Self::open(s, disk, on)?;
+        let fs = Self::open(s, disk, on, !read_only)?;
         if !read_only {
             fs.shared.make_writable(s, force)?;
         }
         Ok(fs)
     }
 
-    /// The file system on `disk`, read-only. Apart from [`Self::mount`],
+    /// The file system on `disk`, not yet written, its disk held for writing if `writes`
+    /// (`g_vfs_open`, before anything is read). Apart from [`Self::mount`],
     /// and not inlined into it: what is built here by value (the
     /// superblock among it) is a quarter of a kernel stack, which the
     /// read-write mount's own depth then does not stand on.
     #[inline(never)]
-    fn open(s: &Sleepable, disk: Arc<storage::Disk>, on: &[u8]) -> Result<Self, Errno> {
+    fn open(
+        s: &Sleepable,
+        disk: Arc<storage::Disk>,
+        on: &[u8],
+        writes: bool,
+    ) -> Result<Self, Errno> {
         let sector = disk.sector_size();
-        let io = DiskIo::new(disk)?;
+        let io = DiskIo::new(s, disk, writes)?;
         let mut ufs = ufs::Ufs::open(s, io, sector).map_err(errno)?;
         // Check-hashes in hardware where the CPU has it.
         #[cfg(target_arch = "x86_64")]
@@ -631,6 +637,16 @@ impl Shared {
         if self.writable() {
             return Ok(());
         }
+        // The disk's write access first (`ffs_mountfs` opens it so; an update asks for it).
+        self.ufs.io().set_writable(s, true)?;
+        let r = self.start_writing(s, force);
+        if r.is_err() {
+            let _ = self.ufs.io().set_writable(s, false);
+        }
+        r
+    }
+
+    fn start_writing(&self, s: &Sleepable, force: bool) -> Result<(), Errno> {
         let ufs = &self.ufs;
         let reloaded = self.reloaded.lock().clone();
         // As written from here on: with where it is mounted, and when.
@@ -727,7 +743,8 @@ impl Shared {
             self.ufs.stop_journal(s);
         }
         // What was just written, for going read-write again.
-        self.reread_superblock(s)
+        self.reread_superblock(s)?;
+        self.ufs.io().set_writable(s, false)
     }
 
     /// Reads the superblock again into [`Self::reloaded`].
@@ -1406,7 +1423,7 @@ impl FileSystem for UfsFs {
         // A read-only disk may refuse a flush (bhyve's does): a read-only
         // mount only lets its buffers go.
         shared.ufs.io().cache.invalidate();
-        shared.ufs.io().release();
+        shared.ufs.io().release(s);
         Ok(())
     }
 

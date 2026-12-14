@@ -407,23 +407,19 @@ fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
         vd: vd.expose_provenance(),
     });
     // As FreeBSD's vdev does, a few times over: another may be about to let the disk go.
-    let mut claim = disk.claim(OWNER, writes, Some(Arc::clone(&watcher)));
+    let mut claim = disk.claim(s, OWNER, writes, Some(Arc::clone(&watcher)));
     for _ in 0..5 {
         if claim.as_ref().err() != Some(&Errno::EPERM) {
             break;
         }
         spl_usleep_range(500_000, 500_000);
-        claim = disk.claim(OWNER, writes, Some(Arc::clone(&watcher)));
+        claim = disk.claim(s, OWNER, writes, Some(Arc::clone(&watcher)));
     }
     // A disk another holds is one that did not open (`vdev_geom_attach` fails).
     let claim = claim.map_err(|e| match e {
         Errno::EPERM | Errno::ENXIO => Errno::ENOENT,
         e => e,
     })?;
-    // As a first write open in GEOM withers the partitions: the table may be written over.
-    if writes && disk.table().is_some() {
-        storage::disk::spoil(s, &disk);
-    }
     let ss = disk.sector_size() as usize;
     let chunk = disk.max_transfer().min(CHUNK) / ss * ss;
     let slots = (0..SLOTS)

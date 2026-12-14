@@ -223,10 +223,10 @@ impl SwapSpace for Space {
 
 /// `swapon(2)`: adds the disk or partition `path` names (`/dev/gpt/swap0`,
 /// `/dev/ada0p3`) to the swap space.
-pub(crate) fn swapon(path: &str) -> Result<(), Errno> {
+pub(crate) fn swapon(s: &sched::Sleepable, path: &str) -> Result<(), Errno> {
     let name = path.strip_prefix("/dev/").ok_or(Errno::ENOENT)?;
     let disk = storage::disk::find(name).ok_or(Errno::ENOENT)?;
-    let claim = disk.claim_for_mount()?;
+    let claim = disk.claim_for_mount(s, storage::Use::Swap)?;
     let pages = disk.bytes() / PAGE;
     if pages == 0 {
         // `swaponsomething`: "swap device too small".

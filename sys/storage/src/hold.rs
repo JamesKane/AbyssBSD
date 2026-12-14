@@ -1,37 +1,134 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Who holds a disk, so that nothing writes it under a holder that must be alone with it: GEOM's
-//! access counts, as far as they refuse anything (`g_access`).
+//! Who holds a disk, and how: GEOM's access counts (`g_access`).
 //!
-//! There are three holds. An open of a disk node for writing ([`Disk::hold_for_write`]). A
-//! mount, a swap device or a dump device ([`Disk::claim_for_mount`]). And an exclusive claim
-//! ([`Disk::claim`], `r1w1e1`), which ZFS takes on a pool's disks: it is refused while another
-//! writes or mounts the disk, and while it lasts none of those begins. A disk and its partitions
-//! hold each other off, as GEOM's partition class passes its consumers' counts down to the disk;
-//! two partitions of one disk do not.
+//! Each holder is a consumer of a disk or partition with counts of readers, writers and
+//! exclusive holders. Nothing is refused to a reader. A writer is refused while another holds
+//! the provider exclusively, and an exclusive holder while another writes it. A partition table
+//! is one consumer of its disk, which passes its partitions' counts down with an exclusive count
+//! added for every writer (`g_part_access`): so two partitions do not hold each other off,
+//! and a disk and its partitions do.
 //!
-//! Claims of one owner on one disk do not hold each other off, as one GEOM consumer's counts
-//! do not: two pools share a spare disk. A claim of a disk and one of its partition do, whoever
-//! owns them.
+//! | Holder | r | w | e |
+//! |---|---|---|---|
+//! | An open disk node (`g_dev_open`) | 1 | written | 0 |
+//! | Through a label name (`g_slice_access`) | 1 | written | 1 |
+//! | A mounted file system (`g_vfs_open`) | 1 | read-write | read-write |
+//! | A swap device (`swapongeom`) | 1 | 1 | 0 |
+//! | ZFS's claim (`vdev_geom_open`) | 1 | a pool that writes | 1 |
+//! | A partition table with uncommitted edits (`g_part_ctl`) | 1 | 1 | 1 |
 //!
 //! Behavior reference: sys/geom/geom_subr.c (`g_access`), sys/geom/part/g_part.c
 //! (`g_part_access`).
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::errno::Errno;
+use geom::Access;
 use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
 use sync::SpinLock;
 
 use crate::disk::Disk;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    Write,
-    /// An owner's exclusive claim, and whether it writes.
-    Claim(&'static str, bool),
+/// Which consumer a hold is. Holds of one consumer do not hold each other off.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Who {
+    /// The opens of the disk's own node (its DEV geom).
+    Node,
+    /// The opens through a label name (its LABEL geom).
+    Label(String),
+    /// A mounted file system: each is a consumer of its own.
+    Mount,
+    /// A swap device, likewise.
+    Swap,
+    /// An owner's claims: two pools share a spare disk.
+    Claim(&'static str),
+    /// The disk's partition table.
+    Table,
+}
+
+impl Who {
+    /// Whether a hold by `other` on the same provider is the same consumer's.
+    fn is(&self, other: &Self) -> bool {
+        !matches!(self, Self::Mount | Self::Swap) && self == other
+    }
+}
+
+/// A disk or partition, as the counting sees it.
+trait Provider: Clone {
+    /// The disk it is a partition of.
+    fn parent(&self) -> Option<Self>;
+    fn same(&self, other: &Self) -> bool;
+}
+
+impl Provider for Arc<Disk> {
+    fn parent(&self) -> Option<Self> {
+        // By the index, which is read without copying the entry: a spin lock is held here.
+        self.partition_index().map(|(p, _)| Arc::clone(p))
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self, other)
+    }
+}
+
+/// How many partition tables `below` is under `above`, if it is that disk or in it.
+fn depth<P: Provider>(below: &P, above: &P) -> Option<u32> {
+    let mut at = below.clone();
+    let mut tables = 0;
+    loop {
+        if at.same(above) {
+            return Some(tables);
+        }
+        at = at.parent()?;
+        tables += 1;
+    }
+}
+
+/// Whether `g_access` refuses consumer `who` of `target` the counts `more`, given `holds`
+/// (leaving out the asking hold's own, for one that asks for more). `anyway` is
+/// `kern.geom.debugflags` 0x10, which lets a whole disk be written under an exclusive holder.
+fn refuses<'a, P: Provider + 'a>(
+    holds: impl Iterator<Item = (&'a P, &'a Who, Access)> + Clone,
+    target: &P,
+    who: &Who,
+    more: Access,
+    anyway: bool,
+) -> bool {
+    let (mut at, mut who, mut more) = (target.clone(), who.clone(), more);
+    loop {
+        // The other consumers' writers and exclusive holders of `at`.
+        let (mut w, mut e) = (0, 0);
+        for (on, by, m) in holds.clone() {
+            let Some(tables) = depth(on, &at) else {
+                continue;
+            };
+            // What is below comes through `at`'s table, one consumer.
+            let own = if tables == 0 {
+                who.is(by)
+            } else {
+                who == Who::Table
+            };
+            if !own {
+                w += m.w;
+                e += m.e + tables * m.w;
+            }
+        }
+        let parent = at.parent();
+        let shot = anyway && parent.is_none();
+        if !shot && ((more.e > 0 && w > 0) || (more.w > 0 && e > 0)) {
+            return true;
+        }
+        let Some(parent) = parent else {
+            return false;
+        };
+        more = Access::new(more.r, more.w, more.w + more.e);
+        who = Who::Table;
+        at = parent;
+    }
 }
 
 /// Told that a claimed disk was withdrawn.
@@ -49,13 +146,60 @@ type Watch = Arc<Mutex<Option<Arc<dyn Withdrawn>>>>;
 struct Entry {
     id: u64,
     disk: Arc<Disk>,
-    kind: Kind,
+    who: Who,
+    mode: Access,
     watch: Option<Watch>,
 }
 
-/// Every hold but the mounts', which the disks themselves record; this lock guards those too.
+/// `kern.geom.debugflags` 0x10 (`G_F_FOOTSHOOTING`).
+static FOOT_SHOOTING: AtomicBool = AtomicBool::new(false);
+
+/// Lets a whole disk be written under an exclusive holder, or stops it (the kernel's
+/// `kern.geom.debugflags` 0x10).
+pub fn set_foot_shooting(on: bool) {
+    // A setting; nothing is ordered after it.
+    FOOT_SHOOTING.store(on, Ordering::Relaxed);
+}
+
+fn foot_shooting() -> bool {
+    FOOT_SHOOTING.load(Ordering::Relaxed)
+}
+
 static HOLDS: SpinLock<Vec<Entry>> = SpinLock::new(Vec::new());
 static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// The partition tables with uncommitted edits on `disk`'s whole disk and in it: each holds
+/// its disk `r1w1e1`. Read before the holds are locked: the list of disks has its own.
+fn edited(disk: &Arc<Disk>) -> Vec<Arc<Disk>> {
+    let root = |mut d: Arc<Disk>| {
+        while let Some(p) = d.parent() {
+            d = p;
+        }
+        d
+    };
+    let mine = root(Arc::clone(disk));
+    crate::disk::all()
+        .into_iter()
+        .filter(|d| {
+            d.table().is_some_and(|t| t.part.opened) && Arc::ptr_eq(&root(Arc::clone(d)), &mine)
+        })
+        .collect()
+}
+
+const TABLE_EDIT: Access = Access::new(1, 1, 1);
+
+/// The holds and the edited tables, as [`refuses`] takes them, leaving out hold `skip`.
+fn all<'a>(
+    holds: &'a [Entry],
+    edited: &'a [Arc<Disk>],
+    skip: u64,
+) -> impl Iterator<Item = (&'a Arc<Disk>, &'a Who, Access)> + Clone {
+    holds
+        .iter()
+        .filter(move |e| e.id != skip)
+        .map(|e| (&e.disk, &e.who, e.mode))
+        .chain(edited.iter().map(|d| (d, &Who::Table, TABLE_EDIT)))
+}
 
 /// A hold on a disk, given up when dropped. One with a watcher is given up by
 /// [`Hold::release`], which waits for a call in it.
@@ -100,94 +244,151 @@ impl Hold {
         // Outside the lock: it may be the disk's last reference.
         drop(gone);
     }
-}
 
-/// Whether `a` is `b`, a partition of it, or holds it as one.
-fn overlaps(a: &Arc<Disk>, b: &Arc<Disk>) -> bool {
-    fn within(d: &Arc<Disk>, whole: &Arc<Disk>) -> bool {
-        // By the index, which is read without copying the entry: a spin lock is held here.
-        Arc::ptr_eq(d, whole) || d.partition_index().is_some_and(|(p, _)| within(p, whole))
+    /// Changes the counts of hold `self` (a mount going read-write or back, `ffs_mount`'s
+    /// update): refused as a new hold's would be. A first writer spoils the partition table.
+    pub fn change(&self, s: &Sleepable, mode: Access) -> Result<(), Errno> {
+        let Some(disk) = HOLDS
+            .lock()
+            .iter()
+            .find(|e| e.id == self.id)
+            .map(|e| Arc::clone(&e.disk))
+        else {
+            return Err(Errno::ENXIO);
+        };
+        let edited = edited(&disk);
+        let spoils = {
+            let mut holds = HOLDS.lock();
+            let Some(i) = holds.iter().position(|e| e.id == self.id) else {
+                return Err(Errno::ENXIO);
+            };
+            let old = holds[i].mode;
+            let more = Access::new(
+                mode.r.saturating_sub(old.r),
+                mode.w.saturating_sub(old.w),
+                mode.e.saturating_sub(old.e),
+            );
+            if !more.is_none() && disk.is_gone() {
+                return Err(Errno::ENXIO);
+            }
+            let anyway = foot_shooting();
+            if refuses(
+                all(&holds, &edited, self.id),
+                &disk,
+                &holds[i].who,
+                more,
+                anyway,
+            ) {
+                return Err(Errno::EPERM);
+            }
+            let first = more.w > 0 && !written(&holds, &disk, None);
+            holds[i].mode = mode;
+            first
+        };
+        if spoils {
+            crate::disk::spoil(s, &disk);
+        }
+        Ok(())
     }
-    within(a, b) || within(b, a)
 }
 
-fn add(holds: &mut Vec<Entry>, disk: &Arc<Disk>, kind: Kind, watch: Option<Watch>) -> Hold {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    holds.push(Entry {
-        id,
-        disk: Arc::clone(disk),
-        kind,
-        watch: watch.clone(),
-    });
-    Hold { id, watch }
+/// Whether a hold writes `disk` or a partition of it, leaving out consumer `but`'s of `disk`.
+fn written(holds: &[Entry], disk: &Arc<Disk>, but: Option<&Who>) -> bool {
+    holds.iter().any(|e| {
+        e.mode.w > 0
+            && depth(&e.disk, disk).is_some()
+            && !but.is_some_and(|b| Arc::ptr_eq(&e.disk, disk) && e.who == *b)
+    })
 }
 
 impl Disk {
-    /// Records an open of the disk's node for writing: `EPERM` while it is claimed, unless
-    /// `anyway` (`kern.geom.debugflags` 0x10).
-    pub fn hold_for_write(self: &Arc<Self>, anyway: bool) -> Result<Hold, Errno> {
-        let mut holds = HOLDS.lock();
-        if !anyway
-            && holds
-                .iter()
-                .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, self))
-        {
-            return Err(Errno::EPERM);
-        }
-        Ok(add(&mut holds, self, Kind::Write, None))
+    /// Holds the disk as consumer `who` with counts `mode` (`g_access`): `EPERM` if another
+    /// holder refuses it, `ENXIO` once it has gone. A first writer spoils the partition table,
+    /// whose partitions go (`g_spoil`).
+    pub fn access(self: &Arc<Self>, s: &Sleepable, who: Who, mode: Access) -> Result<Hold, Errno> {
+        self.hold(s, who, mode, None)
     }
 
-    /// Claims the disk for `owner` alone, to write it if `writes`: `EPERM` while another writes
-    /// it, mounts it or has claimed it (or its whole or a partition of it), `EROFS` to write a
-    /// read-only one, `ENXIO` once it has gone. `watcher` is told if the disk is withdrawn
-    /// while claimed.
+    fn hold(
+        self: &Arc<Self>,
+        s: &Sleepable,
+        who: Who,
+        mode: Access,
+        watch: Option<Watch>,
+    ) -> Result<Hold, Errno> {
+        // Both made before the lock: they allocate.
+        let edited = edited(self);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let spoils = {
+            let mut holds = HOLDS.lock();
+            if self.is_gone() {
+                return Err(Errno::ENXIO);
+            }
+            if refuses(all(&holds, &edited, 0), self, &who, mode, foot_shooting()) {
+                return Err(Errno::EPERM);
+            }
+            let first = mode.w > 0 && who != Who::Table && !written(&holds, self, None);
+            holds.push(Entry {
+                id,
+                disk: Arc::clone(self),
+                who,
+                mode,
+                watch: watch.clone(),
+            });
+            first
+        };
+        if spoils {
+            crate::disk::spoil(s, self);
+        }
+        Ok(Hold { id, watch })
+    }
+
+    /// Whether consumer `who` could be given counts `mode` now, without taking them: what a
+    /// partition table's edit asks first (`g_part_ctl`'s `g_access(cp, 1, 1, 1)`).
+    pub fn may_access(self: &Arc<Self>, who: &Who, mode: Access) -> Result<(), Errno> {
+        let edited = edited(self);
+        let holds = HOLDS.lock();
+        if refuses(all(&holds, &edited, 0), self, who, mode, foot_shooting()) {
+            return Err(Errno::EPERM);
+        }
+        Ok(())
+    }
+
+    /// Claims the disk for `owner`, with `r1e1` and `w1` if it `writes`, as FreeBSD's ZFS
+    /// does: `EPERM` while another holder refuses it, `EROFS` to write a read-only one,
+    /// `ENXIO` once it has gone. `watcher` is told if the disk is withdrawn while claimed.
     pub fn claim(
         self: &Arc<Self>,
+        s: &Sleepable,
         owner: &'static str,
         writes: bool,
         watcher: Option<Arc<dyn Withdrawn>>,
     ) -> Result<Hold, Errno> {
-        // Made before the lock: it allocates.
-        let watch = watcher.map(|w| Arc::new(Mutex::new(&WATCH, Some(w))));
-        // Read before the lock: the list of disks has its own.
-        let mounted: Vec<Arc<Disk>> = crate::disk::all()
-            .into_iter()
-            .filter(|d| overlaps(d, self))
-            .collect();
-        if crate::dump::overlaps(self) {
-            return Err(Errno::EPERM);
-        }
-        let mut holds = HOLDS.lock();
-        if self.is_gone() {
-            return Err(Errno::ENXIO);
-        }
         if writes && self.is_read_only() {
             return Err(Errno::EROFS);
         }
-        // Edits of the table not yet committed hold the disk (`g_part`'s own open).
-        if writes && self.table().is_some_and(|t| t.part.opened) {
+        if crate::dump::overlaps(self) {
             return Err(Errno::EPERM);
         }
-        if mounted.iter().any(|d| d.is_mounted())
-            || holds.iter().any(|e| {
-                // Only the owner's own claim of this very disk is shared.
-                let shared =
-                    matches!(e.kind, Kind::Claim(o, _) if o == owner) && Arc::ptr_eq(&e.disk, self);
-                !shared && overlaps(&e.disk, self)
-            })
-        {
-            return Err(Errno::EPERM);
-        }
-        Ok(add(&mut holds, self, Kind::Claim(owner, writes), watch))
+        let watch = watcher.map(|w| Arc::new(Mutex::new(&WATCH, Some(w))));
+        let mode = Access::new(1, u32::from(writes), 1);
+        self.hold(s, Who::Claim(owner), mode, watch)
     }
 
-    /// Whether the disk, its whole or a partition of it is claimed.
+    /// Whether the disk or a partition of it is held by anyone, or has uncommitted edits of
+    /// its table: its provider's counts are not all zero.
     #[must_use]
-    pub fn is_claimed(self: &Arc<Self>) -> bool {
-        HOLDS
-            .lock()
-            .iter()
-            .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, self))
+    pub fn in_use(self: &Arc<Self>) -> bool {
+        if !edited(self).iter().all(|d| depth(d, self).is_none()) {
+            return true;
+        }
+        HOLDS.lock().iter().any(|e| depth(&e.disk, self).is_some())
+    }
+
+    /// Whether a writer holds the disk or a partition of it, other than its own table.
+    #[must_use]
+    pub fn is_written(self: &Arc<Self>) -> bool {
+        written(&HOLDS.lock(), self, Some(&Who::Table))
     }
 
     /// The claims on exactly this disk: each one's owner, and whether it writes.
@@ -197,29 +398,12 @@ impl Disk {
             .lock()
             .iter()
             .filter(|e| Arc::ptr_eq(&e.disk, self))
-            .filter_map(|e| match e.kind {
-                Kind::Claim(owner, writes) => Some((owner, writes)),
-                Kind::Write => None,
+            .filter_map(|e| match e.who {
+                Who::Claim(owner) => Some((owner, e.mode.w > 0)),
+                _ => None,
             })
             .collect()
     }
-}
-
-/// Whether exactly this disk is claimed by one that writes it.
-pub(crate) fn claimed_to_write(disk: &Arc<Disk>) -> bool {
-    HOLDS
-        .lock()
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Claim(_, true)) && Arc::ptr_eq(&e.disk, disk))
-}
-
-/// Runs `f` with no claim being made, if none holds `disk`, its whole or a part of it.
-pub(crate) fn unless_claimed<T>(disk: &Arc<Disk>, f: impl FnOnce() -> T) -> Option<T> {
-    let holds = HOLDS.lock();
-    let claimed = holds
-        .iter()
-        .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, disk));
-    (!claimed).then(f)
 }
 
 /// Tells whoever watches a claim on `gone` that it has been withdrawn.
@@ -238,3 +422,6 @@ pub(crate) fn tell_withdrawn(s: &Sleepable, gone: &Arc<Disk>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
