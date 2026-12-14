@@ -178,12 +178,13 @@ modules/zfs/src/os/arc.rs	022058a47adff2fe	12	7a9d55ef+	review agent (Claude Son
 modules/zfs/src/os/control.rs	c9311b429f0e7053	17	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/create.rs	383c94c824d44b0e	9	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/cred.rs	52ff95f8f1fb0c1c	27	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
+modules/zfs/src/os/disk.rs	0003520249757645	19	52b5349e+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/file.rs	21e6b6455ad3a275	19	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/params.rs	dd1de7651a9e6da9	15	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/params/setters.rs	aaa9d4001f2c2f3e	11	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/refused.rs	917f991394f82579	4	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/sha2.rs	dc2fe756a654c87d	6	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/src/os/spa.rs	ad44f844b611a6fa	11	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
+modules/zfs/src/os/spa.rs	bb4e9c4f99d5866f	10	52b5349e+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/stack.rs	af0a60a2359c8eb0	3	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/system.rs	4b0192a00296048e	11	2ad04cd7+	lead: two calls removed, nothing added
 modules/zfs/src/os/unmounted.rs	fa8bdba045ecde9c	17	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
