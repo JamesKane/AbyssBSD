@@ -90,6 +90,11 @@ listing() {
         doas find . -type f -print0 | sort -z | doas xargs -0 sha256 -r || true
         echo "# getconf"
         getconf -a .
+        # Each dataset's st_dev (vn_fsid of its f_fsid) and the f_fsid itself (mount -v).
+        echo "# st_dev"
+        doas find . -type d -print0 | sort -z | doas xargs -0 stat -f '%d %N' || true
+        echo "# fsid"
+        mount -v | grep " $(realpath .)" || true
     ) >"$2"
 }
 

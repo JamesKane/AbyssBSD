@@ -374,3 +374,17 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   Open, for step 10: K9's `unmount` after reclaim is still fallible, and UFS's final write can
   fail there, leaving the mount in place with its files gone; FreeBSD's `ffs_unmount` flushes
   before it lets anything go, and fails whole.
+- **Step 4** (under way). Ground truth: FreeBSD 15.1 passes `tests/sys/acl` 00 (POSIX lists on
+  UFS, 106 commands) and 02 (NFSv4 lists on UFS with `-o nfsv4acls`: `tools-nfs4-psarc` and
+  `tools-nfs4`, 187 commands) whole, run from 15.1's sources on the build server (its tests
+  package lacks them; they need perl, which our roots lack, so ours run them the same way).
+  pjdfstest's `FreeBSD:ZFS` branches, which `ktest_fs` must be able to answer: the flags
+  `chflags` accepts (`chflags/00`, `12`), and append-only files that ZFS lets be renamed,
+  removed, truncated and opened with `O_TRUNC` (`rename/06`, `07`, `unlink/09`, `10`,
+  `rmdir/09`, `10`, `truncate/08`, `ftruncate/08`, `open/11`), plus the flag groups of `chmod/08`,
+  `chown/08`, `link/12`, `13`, `mkdir/08`, `mkfifo/10`, `open/09`, `10`, `rename/08`,
+  `symlink/09`. Search permission: our lockless walk serves only the superuser, and the locked
+  walk's check goes through `acl::access`, which a file system that checks access answers, so
+  a deny entry on a directory cannot be passed by. For step 6: FreeBSD's ZFS sets `st_dev` by
+  `vn_fsid`, `(u32)f_fsid[1] << 32 | (u32)f_fsid[0]`, unsigned, and `f_fsid` from the dataset's
+  `fsid_guid` (`zfs_vfsops.c:1264`); the capture's `pop` section is to record both for a dataset.
