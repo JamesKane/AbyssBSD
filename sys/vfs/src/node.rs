@@ -308,6 +308,13 @@ pub trait RegularNode: Node {
     /// written.
     fn write(&mut self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno>;
 
+    /// Makes `[offset, end)`, within the file, read as zeros by giving its space back
+    /// (`VOP_DEALLOCATE`); `EOPNOTSUPP` on a file system that cannot, whose holes the
+    /// generic layer then leaves and whose data it writes over.
+    fn deallocate(&mut self, _s: &Sleepable, _offset: u64, _end: u64) -> Result<(), Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
     /// The whole contents, if they sit in memory for the kernel's
     /// lifetime (the memory disk's files): mapping them needs no I/O.
     fn resident(&self, _s: &Sleepable) -> Option<&'static [u8]> {

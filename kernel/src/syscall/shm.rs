@@ -234,12 +234,10 @@ pub(super) fn fspacectl(
             if vf.vnode.kind() != vfs::Kind::Regular {
                 return Err(Errno::ENODEV);
             }
-            let end = deallocate_file(
-                s,
-                vf.vnode.vnode(),
-                offset.cast_unsigned(),
-                len.cast_unsigned(),
-            )?;
+            let end =
+                vf.vnode
+                    .vnode()
+                    .deallocate(s, offset.cast_unsigned(), len.cast_unsigned())?;
             put([end.cast_signed(), 0])?;
             return Ok(0);
         }
@@ -250,41 +248,6 @@ pub(super) fn fspacectl(
     let (off, left) = shm.deallocate(s, offset.cast_unsigned(), len.cast_unsigned())?;
     put([off.cast_signed(), left.cast_signed()])?;
     Ok(0)
-}
-
-/// `vop_stddeallocate`: the part of `len` bytes at `offset` that is
-/// within the file reads as zeros afterwards; the file keeps its size.
-/// No file system here gives the blocks back, so zeros are written over
-/// all of it, as FreeBSD writes them over what is not already a hole.
-/// Returns where it ended: the range's end, or the file's.
-pub(crate) fn deallocate_file(
-    s: &Sleepable,
-    v: &vfs::Vnode,
-    offset: u64,
-    len: u64,
-) -> Result<u64, Errno> {
-    /// `vp_zerofill` writes at most this much at once (`ZERO_REGION_SIZE`).
-    const PIECE: usize = 65536;
-    let size = v.size(s)?;
-    let end = size.min(offset.saturating_add(len));
-    if end <= offset {
-        return Ok(offset);
-    }
-    let mut zeros = alloc::vec::Vec::new();
-    let want = usize::try_from(end - offset).unwrap_or(PIECE).min(PIECE);
-    zeros.try_reserve_exact(want).map_err(|_| Errno::ENOMEM)?;
-    zeros.resize(want, 0u8);
-    let mut at = offset;
-    while at < end {
-        let n = usize::try_from(end - at).unwrap_or(PIECE).min(want);
-        let mut w = vfs::WriteBuf::new(&zeros[..n]);
-        let done = v.write_at(s, at, &mut w)?;
-        if done == 0 {
-            return Err(Errno::EIO);
-        }
-        at += u64::try_from(done).map_err(|_| Errno::EIO)?;
-    }
-    Ok(end)
 }
 
 static REGS_LOCK: LockClass = LockClass::new("umtx shm", 320);

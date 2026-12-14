@@ -1040,6 +1040,24 @@ mount_scratch_disk(void)
 	CHECK(shell(command) == 0, "the scratch disk");
 }
 
+/* How much of the file is data, not holes. */
+static off_t
+data_bytes(const char *path)
+{
+	off_t at = 0, data, hole, total = 0;
+	int fd;
+
+	fd = open(path, O_RDONLY);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	while (fd >= 0 && (data = lseek(fd, at, SEEK_DATA)) >= 0 &&
+	    (hole = lseek(fd, data, SEEK_HOLE)) > data) {
+		total += hole - data;
+		at = hole;
+	}
+	close(fd);
+	return (total);
+}
+
 static void
 zfs_pool(void)
 {
@@ -1078,7 +1096,16 @@ zfs_pool(void)
 	SAYS("scrub repaired 0B");
 	SAYS("with 0 errors");
 	/* A file vdev gives the range back to its file system (`vn_deallocate`). */
-	ZPOOL("trim", "-w", "tank", NULL, NULL, NULL);
+	{
+		off_t was = data_bytes("/tmp/pool"), is;
+
+		ZPOOL("trim", "-w", "tank", NULL, NULL, NULL);
+		is = data_bytes("/tmp/pool");
+		printf("kld: zfs file pool %jd bytes of data, %jd after a trim\n",
+		    (intmax_t)was, (intmax_t)is);
+		/* What was never written stays a hole; the trim writes its own state. */
+		CHECK(is <= was + (8 << 20), "the trim filled the file");
+	}
 	ZPOOL("status", "-t", "tank", NULL, NULL, NULL);
 	SAYS("100% trimmed");
 	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
@@ -1129,6 +1156,35 @@ geom_has(const char *what)
 	    "%s", strerror(errno));
 	xml[len < sizeof(xml) - 1 ? len : sizeof(xml) - 1] = '\0';
 	return (strstr(xml, what) != NULL);
+}
+
+/*
+ * `fspacectl` on tmpfs gives whole pages back (`tmpfs_deallocate`) and zeroes
+ * what it covers of the others.
+ */
+static void
+tmpfs_punch(void)
+{
+	static char data[5 * 4096], back[5 * 4096];
+	struct spacectl_range range = { .r_offset = 100, .r_len = 3 * 4096 };
+	int fd;
+
+	fd = open("/tmp/holes", O_RDWR | O_CREAT, 0600);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	memset(data, 0xa5, sizeof(data));
+	CHECK(write(fd, data, sizeof(data)) == sizeof(data), "%s",
+	    strerror(errno));
+	CHECK(fspacectl(fd, SPACECTL_DEALLOC, &range, 0, NULL) == 0, "%s",
+	    strerror(errno));
+	CHECK(pread(fd, back, sizeof(back), 0) == sizeof(back), "%s",
+	    strerror(errno));
+	memset(data + 100, 0, 3 * 4096);
+	CHECK(memcmp(back, data, sizeof(data)) == 0, "what a punch leaves");
+	/* Pages 1 and 2 lie wholly inside, and are holes. */
+	CHECK(lseek(fd, 0, SEEK_HOLE) == 4096, "no hole");
+	CHECK(lseek(fd, 4096, SEEK_DATA) == 3 * 4096, "no data after it");
+	close(fd);
+	CHECK(unlink("/tmp/holes") == 0, "%s", strerror(errno));
 }
 
 /*
@@ -1451,6 +1507,74 @@ zfs_cache_file(void)
 	printf("kld: zfs pools on disks\n");
 }
 
+/*
+ * One round of the exit's loop (docs/ZFS.md §8 step 8): load, pools on a file and
+ * on a disk made, exported, imported and destroyed, unload. The unload's ledger
+ * checks what the module's layer counts.
+ */
+static int
+zfs_exit_round(void)
+{
+	int id;
+
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return (0);
+	ZPOOL("create", "-mnone", "abzloopf", "/tmp/vloop", NULL, NULL);
+	ZPOOL("create", "-mnone", "abzloopd", "md22", NULL, NULL);
+	ZFS("create", "abzloopf/a", NULL, NULL, NULL, NULL);
+	ZFS("create", "abzloopd/a", NULL, NULL, NULL, NULL);
+	ZPOOL("export", "abzloopf", NULL, NULL, NULL, NULL);
+	ZPOOL("export", "abzloopd", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-N", "-d", "/tmp", "abzloopf", NULL);
+	ZPOOL("import", "-N", "abzloopd", NULL, NULL, NULL);
+	ZPOOL("destroy", "abzloopf", NULL, NULL, NULL, NULL);
+	ZPOOL("destroy", "abzloopd", NULL, NULL, NULL, NULL);
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	return (1);
+}
+
+static void
+zfs_exit_loop(void)
+{
+	long before = 0, after, pages = 0, pages_after;
+	int fd, i;
+
+	fd = open("/tmp/vloop", O_RDWR | O_CREAT, 0600);
+	CHECK(fd >= 0 && ftruncate(fd, 96 << 20) == 0 && close(fd) == 0,
+	    "%s", strerror(errno));
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 96m -u 22") == 0,
+	    "mdconfig");
+	/*
+	 * After a warm-up, eight more rounds.  The counts are not exact: the name
+	 * cache frees what it drops 256 at a time, a userland mutex's chain keeps
+	 * its queue, and both grow for longer than a test can run.  A round that
+	 * left a few dozen allocations, or a page, would still show; what the
+	 * module's layer makes, each unload's ledger counts exactly.
+	 */
+	for (i = 0; i < 12; i++) {
+		if (!zfs_exit_round())
+			return;
+		if (i == 3) {
+			sleep(1);
+			drain_devctl();
+			before = heap_count("vm.heap_live");
+			pages = heap_count("vm.heap_pages");
+		}
+	}
+	sleep(1);
+	drain_devctl();
+	after = heap_count("vm.heap_live");
+	pages_after = heap_count("vm.heap_pages");
+	printf("kld: heap %ld before 8 rounds of zfs, %ld after\n", before, after);
+	printf("kld: and %ld pages before, %ld after\n", pages, pages_after);
+	CHECK(after - before < 768, "%ld allocations more", after - before);
+	CHECK(pages_after - pages < 16, "%ld pages more", pages_after - pages);
+	CHECK(shell("/rescue/mdconfig -d -u 22") == 0, "mdconfig -d");
+	CHECK(unlink("/tmp/vloop") == 0, "%s", strerror(errno));
+}
+
 /* Whether the case has disks for ZFS, as the -kld cases do (xtask's zfs_disks). */
 static int
 with_disks(void)
@@ -1473,6 +1597,7 @@ zfs_disks(void)
 
 	status = run(mount, out, sizeof(out));
 	CHECK(status == 0, "mount: %s", out);
+	tmpfs_punch();
 	disk_trim();
 	zfs_disk_pool();
 	zfs_disk_grown();
@@ -1564,6 +1689,7 @@ zfs_device(void)
 	printf("kld: zfs control device answers\n");
 	if (with_disks()) {
 		zfs_cache_file();
+		zfs_exit_loop();
 		CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
 	}
 }

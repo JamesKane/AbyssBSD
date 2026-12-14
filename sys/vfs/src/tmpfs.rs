@@ -608,6 +608,38 @@ impl RegularNode for TmpNode {
         Ok(n)
     }
 
+    /// `tmpfs_deallocate`: the pages wholly inside the range go, with their swap, and
+    /// what a page at either end holds of it is zeroed.
+    fn deallocate(&mut self, s: &Sleepable, offset: u64, end: u64) -> Result<(), Errno> {
+        let Data::Regular(object, size) = &self.data else {
+            return Err(Errno::EINVAL);
+        };
+        let first = offset.div_ceil(4096);
+        // The last page is wholly the range's when the range reaches the file's end.
+        let last = if end == *size {
+            end.div_ceil(4096)
+        } else {
+            end / 4096
+        };
+        let head = offset..end.min(first * 4096);
+        let tail = (last * 4096).max(head.end.max(offset))..end;
+        for piece in [head, tail] {
+            let page = piece.start / 4096;
+            if piece.start < piece.end && object.next_held(page, page + 1, true).is_some() {
+                let zeros = [0u8; 4096];
+                let n = usize::try_from(piece.end - piece.start).map_err(|_| Errno::EINVAL)?;
+                let mut w = crate::WriteBuf::new(&zeros[..n]);
+                pagecache::write(s, object, piece.start, &mut w)?;
+            }
+        }
+        if first < last {
+            object.deallocate(s, first, last);
+        }
+        *self.pending.state.get_mut() = DUE;
+        *self.accessed.state.get_mut() = DUE;
+        Ok(())
+    }
+
     fn object(&self, _s: &Sleepable) -> Option<Arc<vm::object::Object>> {
         match &self.data {
             Data::Regular(o, _) => Some(Arc::clone(o)),

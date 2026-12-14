@@ -560,6 +560,67 @@ impl Vnode {
         Ok(n)
     }
 
+    /// Makes the part of `len` bytes at `offset` that is within the file read as zeros;
+    /// the file keeps its size (`vn_deallocate`). A file system that can gives the space
+    /// back; on the others zeros are written over what is not already a hole
+    /// (`vop_stddeallocate`). Returns where it ended: the range's end, or the file's.
+    pub fn deallocate(&self, s: &Sleepable, offset: u64, len: u64) -> Result<u64, Errno> {
+        /// `vp_zerofill` writes at most this much at once (`ZERO_REGION_SIZE`).
+        const PIECE: u64 = 65536;
+        if self.mount.read_only() {
+            return Err(Errno::EROFS);
+        }
+        let size = self.size(s)?;
+        let end = size.min(offset.saturating_add(len));
+        if end <= offset {
+            return Ok(offset);
+        }
+        let given = match self.write(s).live_mut()? {
+            NodeOps::Regular(f) => f.deallocate(s, offset, end),
+            NodeOps::Directory(_) => Err(Errno::EISDIR),
+            _ => Err(Errno::EINVAL),
+        };
+        match given {
+            Ok(()) => {
+                if self.watched() {
+                    self.knote(abi::event::NOTE_WRITE);
+                }
+                crate::inotify::event(self, abi::inotify::IN_MODIFY);
+                return Ok(end);
+            }
+            Err(Errno::EOPNOTSUPP) => {}
+            Err(e) => return Err(e),
+        }
+        let most = usize::try_from((end - offset).min(PIECE)).map_err(|_| Errno::EINVAL)?;
+        let mut zeros = Vec::new();
+        zeros.try_reserve_exact(most).map_err(|_| Errno::ENOMEM)?;
+        zeros.resize(most, 0u8);
+        let mut at = offset;
+        while at < end {
+            // The data from here on, up to the next hole: all of it on a file system that
+            // does not say where its holes are.
+            let data = match self.seek_extent(s, at, true) {
+                Ok(d) => d.unwrap_or(at),
+                Err(Errno::ENXIO) => break,
+                Err(e) => return Err(e),
+            };
+            let stop = self
+                .seek_extent(s, data, false)?
+                .map_or(end, |h| h.min(end));
+            at = data;
+            while at < stop {
+                let n = usize::try_from(stop - at).map_or(most, |n| n.min(most));
+                let mut w = crate::WriteBuf::new(&zeros[..n]);
+                let done = self.write_at(s, at, &mut w)?;
+                if done == 0 {
+                    return Err(Errno::EIO);
+                }
+                at += u64::try_from(done).map_err(|_| Errno::EIO)?;
+            }
+        }
+        Ok(end)
+    }
+
     /// The contents of a memory-resident regular file.
     pub fn resident(&self, s: &Sleepable) -> Option<&'static [u8]> {
         match self.read(s).live().ok()? {

@@ -227,7 +227,7 @@ pub(crate) unsafe fn abyss_file_deallocate(
 ) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     let v = unsafe { file(f) }.vnode().ok_or(Errno::EINVAL)?;
-    crate::syscall::shm::deallocate_file(s, v, offset, len).map(drop)
+    v.deallocate(s, offset, len).map(drop)
 }
 
 /// Removes the file at the absolute `path`.

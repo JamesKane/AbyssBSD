@@ -238,20 +238,11 @@ fn worker(s: &Sleepable, q: &Queue, backing: Option<Backing>, null: bool) {
                     }
                     (BioOp::Flush, Some(b)) => b.vnode.fsync(s).map_err(|_| BioError::Io),
                     (BioOp::Flush, None) => Ok(()),
-                    // The file reads zeros there afterwards (`vn_deallocate`, here by
-                    // writing them).
-                    (BioOp::Delete(len), Some(b)) => {
-                        let mut zeros = alloc::vec![0u8; MAX_TRANSFER];
-                        let mut done = 0;
-                        let mut r = Ok(());
-                        while done < len && r.is_ok() {
-                            let n = (len - done).min(MAX_TRANSFER as u64);
-                            let n = usize::try_from(n).unwrap_or(MAX_TRANSFER);
-                            r = b.transfer(s, bio.offset + done, &mut zeros[..n], true);
-                            done += n as u64;
-                        }
-                        r
-                    }
+                    (BioOp::Delete(len), Some(b)) => b
+                        .vnode
+                        .deallocate(s, bio.offset, len)
+                        .map(drop)
+                        .map_err(|_| BioError::Io),
                     (BioOp::Delete(len), None) => {
                         if !null {
                             pages.delete(bio.offset, len);
