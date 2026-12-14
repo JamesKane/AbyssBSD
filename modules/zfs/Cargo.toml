@@ -18,6 +18,7 @@ module = { path = "../../sys/module" }
 [target.'cfg(target_os = "none")'.dependencies]
 bus = { path = "../../sys/bus" }
 abi = { path = "../../lib/base/abi" }
+crypto = { path = "../../lib/data/crypto" }
 sched = { path = "../../sys/sched" }
 zfs-spl = { path = "spl" }
 

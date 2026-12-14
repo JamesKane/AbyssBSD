@@ -178,6 +178,27 @@ pub(crate) fn init() {
             )
             .expect("vm.pmap.pde");
         }
+        t.add_value(
+            v,
+            Number::Auto,
+            "heap_live",
+            "Allocations of the kernel heap not freed",
+            Value::Ulong(alloc::boxed::Box::new(|| {
+                crate::mm::heap_stats().live_objects
+            })),
+        )
+        .expect("vm.heap_live");
+        t.add_value(
+            v,
+            Number::Auto,
+            "heap_pages",
+            "Pages held by the kernel heap's allocations of a page or more",
+            Value::Ulong(alloc::boxed::Box::new(|| {
+                let heap = crate::mm::heap_stats();
+                heap.large_pages + heap.mapped_pages
+            })),
+        )
+        .expect("vm.heap_pages");
         let stats = t
             .add_node(v, Number::Auto, "stats", "VM meter stats")
             .expect("vm.stats");

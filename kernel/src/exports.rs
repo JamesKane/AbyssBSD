@@ -88,6 +88,7 @@ pub(crate) fn keep() {
         abyss_module_dealloc,
         abyss_alloc_wait,
         abyss_page_counts,
+        abyss_free_target,
         abyss_lowmem_register,
         abyss_lowmem_deregister,
         abyss_lowmem_poke,
@@ -407,6 +408,12 @@ unsafe fn abyss_alloc_wait(s: &sched::Sleepable, layout: core::alloc::Layout) ->
 fn abyss_page_counts() -> (u64, u64) {
     let stats = crate::mm::phys_stats();
     (stats.free, stats.managed)
+}
+
+/// The free pages the page daemon keeps.
+#[unsafe(no_mangle)]
+fn abyss_free_target() -> u64 {
+    crate::mm::pageout::free_target()
 }
 
 /// Registers a cache with the page daemon.

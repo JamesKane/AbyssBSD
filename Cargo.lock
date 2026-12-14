@@ -1126,6 +1126,7 @@ version = "0.0.0"
 dependencies = [
  "abi",
  "bus",
+ "crypto",
  "module",
  "sched",
  "zfs-spl",

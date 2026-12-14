@@ -25,8 +25,9 @@ unsafe extern "Rust" {
 }
 
 /// sys/kmem.h's flags.
+pub(crate) const KM_SLEEP: c_int = 0x0002;
 const KM_NOSLEEP: c_int = 0x0001;
-const KM_ZERO: c_int = 0x0100;
+pub(crate) const KM_ZERO: c_int = 0x0100;
 
 const PAGE: usize = 4096;
 
@@ -36,6 +37,25 @@ static BYTES: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn outstanding() -> (usize, usize) {
     (COUNT.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed))
+}
+
+/// `kmem_zalloc(size, KM_SLEEP)`, for the operating-system layer's own blocks, which the
+/// ledger then counts.
+///
+/// # Safety
+/// The caller may sleep.
+#[must_use]
+pub unsafe fn allocate(size: usize) -> *mut u8 {
+    take(size, 0, KM_SLEEP | KM_ZERO)
+}
+
+/// Frees what [`allocate`] gave for `size`.
+///
+/// # Safety
+/// `p` came from `allocate(size)` and is not used again.
+pub unsafe fn release(p: *mut u8, size: usize) {
+    // SAFETY: the caller's contract.
+    unsafe { give(p, size, 0) };
 }
 
 /// The layout of `size` bytes, which a free works out again: page aligned when it is whole

@@ -16,6 +16,8 @@ pub mod fmt;
 pub mod queue;
 
 #[cfg(target_os = "none")]
+mod kstat;
+#[cfg(target_os = "none")]
 mod lock;
 #[cfg(target_os = "none")]
 mod mem;
@@ -23,6 +25,8 @@ mod mem;
 mod misc;
 #[cfg(target_os = "none")]
 mod print;
+#[cfg(target_os = "none")]
+mod procfs;
 #[cfg(target_os = "none")]
 mod stubs;
 #[cfg(target_os = "none")]
@@ -36,6 +40,8 @@ mod va;
 
 #[cfg(target_os = "none")]
 pub use kernel::{Ledger, ledger, report, start, stop};
+#[cfg(target_os = "none")]
+pub use mem::{allocate, release};
 
 #[cfg(target_os = "none")]
 mod kernel {

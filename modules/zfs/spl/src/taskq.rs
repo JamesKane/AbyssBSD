@@ -528,12 +528,17 @@ pub(crate) fn start(_s: &Sleepable) {
     system_delay_taskq.store(create("system_delay_taskq", 4, 0), Ordering::Release);
 }
 
-pub(crate) fn stop(_s: &Sleepable) {
+pub(crate) fn stop(s: &Sleepable) {
     for queue in [&system_delay_taskq, &system_taskq] {
         let queue = queue.swap(core::ptr::null_mut(), Ordering::AcqRel);
         if !queue.is_null() {
             // SAFETY: made by `start`, and the C that used it is gone.
             unsafe { destroy(queue) };
         }
+    }
+    // An emptied map keeps its root, which would go unfreed with the module.
+    let mut workers = WORKERS.lock(s);
+    if workers.is_empty() {
+        *workers = BTreeMap::new();
     }
 }

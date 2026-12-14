@@ -187,6 +187,7 @@ pub(crate) fn damaged(bytes: &[u8], build: &str) -> Result<Vec<(&'static str, Ve
 const PURE: &[&str] = &[
     "abi",
     "addr",
+    "crypto",
     "drm_fourcc",
     "edid",
     "intmap",

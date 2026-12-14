@@ -109,6 +109,10 @@ pub(crate) fn stop(s: &Sleepable) {
     if state.values.is_empty() {
         state.values = BTreeMap::new();
     }
+    // An emptied map keeps its root, which would go unfreed with the module.
+    if state.keys.is_empty() {
+        state.keys = BTreeMap::new();
+    }
 }
 
 /// Keys of thread-specific data not destroyed.

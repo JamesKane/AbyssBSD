@@ -141,9 +141,11 @@ interface"; there is no narrow one.
 
 8. **Vector instructions come after correctness.** The first build compiles OpenZFS's portable C
    implementations of checksums and parity, and none of its assembly. The portable code refers to
-   some of the assembly even where it never selects it (2 symbols on x86_64, 11 on aarch64), so
-   the Rust side defines those names. Vectorized ones are added
-   under a kernel vector-register section where the performance suite needs them.
+   some of the assembly by name all the same, so the Rust side defines those names. Most are never
+   selected; four are (SHA-256 and SHA-512 on x86_64 and on aarch64), since OpenZFS takes its
+   scalar assembly to run on every processor, and those four are the kernel's own SHA-2
+   compression functions, checked at every load against FIPS 180's answers. Vectorized ones are
+   added under a kernel vector-register section where the performance suite needs them.
 
 9. **The boot loader reads pools with its own code.** `lib/zfs-boot` is Rust and BSD-2-Clause, as
    [INSTALLER.md](../INSTALLER.md) has it, with FreeBSD's `stand/libsa/zfs` as the behavior

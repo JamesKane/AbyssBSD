@@ -3967,3 +3967,56 @@ rest): non-null, initialized, and alive for the call.
 ### kernel/src/mm/pageout.rs (the low-memory hooks, no new unsafe code)
 - Findings:
   - OPEN: a hook that deregisters itself, or another, waits for itself.
+
+## OpenZFS (docs/ZFS.md), stage Z1 step 4
+
+The cache, the buffers and the object layer start and stop, with no device.
+
+### modules/zfs/spl/src/kstat.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A statistic is one block of the ledger's, `kstat_t` first and its own mutex after, freed with the sizes it was made with. The offsets agree with the asserts in `os_layer.c`.
+  - Every caller that changes `ks_data` or `ks_data_size` uses a virtual statistic, whose data is not freed here.
+- Findings:
+  - COMMENT: a null class was left empty instead of `misc`. Resolution: fixed.
+  - OPEN (step 5): there is no default `ks_update`, and a timer statistic panics (no caller).
+
+### modules/zfs/spl/src/procfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The lock and the list are made inside the C's `procfs_list_t`; records are appended under the caller's lock. The node's offset and size are asserted in `os_layer.c`.
+- Findings:
+  - BUG: installing a list cleared `pl_private`, which the C sets before and reads in its clear callbacks. Resolution: left alone.
+
+### modules/zfs/src/os/abd.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `abd_t` is read through two words at asserted offsets and the union's offset and structure size the C hands over, so debug and release builds both fit.
+  - The sizes a structure and its pages are freed with are recomputed from its flags, size and offset, and agree with what allocated them on every path. The buffer of zeros' pages are not freed one by one.
+- Findings: none.
+
+### modules/zfs/src/os/arc.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The page daemon's hook does nothing until the cache is up; `arc_fini` deregisters it first, which waits for the daemon to leave.
+- Findings:
+  - UNSOUND: the hook could run between its registration and the making of the cache's state, and lock a zeroed mutex. Resolution: it looks at a flag set once the start has finished.
+  - OPEN (step 6): the daemon waits for eviction, which allocates with waiting in places; with the heap exhausted neither would end. Nothing is evicted until there are pools (ZFS.md §8).
+
+### modules/zfs/src/os/sha2.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The C gives eight state words and whole blocks, apart from each other; a block is read as bytes, at any alignment.
+  - The names and signatures are those OpenZFS declares for its assembly; every load checks the results against FIPS 180's.
+- Findings: none.
+
+### modules/zfs/src/os/system.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Calls into the volumes' start and stop and the object type's registration, each once a load.
+- Findings: none.
+
+The step also changed `context.rs` (the ZFS start and stop around the porting layer's, in `zfs_modevent`'s order; a start that failed is not stopped again), `mem.rs` (`allocate` and `release`, the same size and alignment both ways) and `exports.rs` (`abyss_free_target`, a safe function of a counter). Findings:
+
+- COMMENT: `KM_SLEEP` was 0 where `sys/kmem.h` has 2, and several `safe` foreign items were not argued. Resolution: fixed.
+- OPEN (step 5): the busy check is not atomic against new users, which `/dev/zfs` will bring.

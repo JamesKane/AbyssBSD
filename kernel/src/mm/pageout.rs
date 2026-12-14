@@ -64,6 +64,11 @@ pub(crate) fn tight() -> bool {
     thresholds().below_min(free_count())
 }
 
+/// `v_free_target`, the pages the daemon frees up to.
+pub(crate) fn free_target() -> u64 {
+    thresholds().free_target
+}
+
 /// A module's cache, given back memory when it is short (FreeBSD's `vm_lowmem` event): the
 /// function and its argument.
 type LowMemory = (fn(&Sleepable, usize), usize);

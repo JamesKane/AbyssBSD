@@ -43,6 +43,11 @@ too loose. The owner accepted all five.
    memory less 1 GiB. Until the cache is shown to give memory back under pressure (§5.3), Z1's
    default is half of memory; FreeBSD's returns by Z5.
 
+Found while building step 4 (2026-12-13), a correction of fact made in decision 8 that the owner
+has not yet seen: the portable code does select four of the assembly functions it names, the
+SHA-256 and SHA-512 block functions of both architectures, so those are real ones (the kernel's
+own), not names that only satisfy the link.
+
 ## 3. Layout
 
 | Where | What |
@@ -267,6 +272,30 @@ beyond §5:
 - **Nor shown**: a signal ending a `_sig` wait or `mutex_enter_interruptible` (only what each
   answers is tested on the host), and thread-specific data's destructors on a user thread. Both
   need a user thread inside a call, which `/dev/zfs` brings at step 5.
+
+**Step 4 is done** (2026-12-13). `zfs_kmod_init` and `zfs_kmod_fini` run at every load and
+unload, with no device: the buffer and object caches, the task queues and threads and the
+statistics objects are made and torn down. The `x86_64-kld` and `aarch64-kld` boot cases load
+and unload `zfs.ko` ten times; every unload passes the ledger, and the kernel heap's count of
+live allocations and of the pages of its large ones (`vm.heap_live` and `vm.heap_pages`,
+sysctls of ours) are the same after the last eight as before them. The operating-system layer is in `modules/zfs/src/os`. What it settled:
+
+- A load also checks the SHA-2 block functions (ADR-0038 decision 8): a wrong one would write
+  pools FreeBSD cannot read.
+- The cache's default ceiling is half of memory (decision 6). Its low-memory hook runs on the page
+  daemon and waits for eviction there, as `arc_lowmem` does; the porting test has the daemon run
+  it with the cache up. It has not run with anything to evict.
+- **Open, for step 6**: eviction allocates with waiting in places (`arc_hdr_realloc` and the
+  second-level cache's headers in `arc.c`, `arc_prune_async`'s dispatch). With the heap
+  exhausted, the daemon would wait in the hook for a thread that is waiting for the daemon.
+  Nothing is evicted until there are pools.
+- **For step 5**: `procfs_list_t`'s `pl_private` is the C's own, so a list's statistic is to be
+  kept elsewhere; a statistic has no default `ks_update` yet.
+- Left for later steps, and doing nothing until then: `/dev/zfs` (step 5); publishing the
+  statistics, the message ring and the parameters as sysctls (step 5); the file system's znodes
+  and the busy checks (step 6).
+- Not kept: the `abdstats` statistics. Not written, outside Z1: the buffers over another's pages
+  that direct input and output use.
 
 **On the build server**, which has pools and files of its own, steps 1, 6 and 7 run by this rule:
 `zpool list` first; test pools on memory disks, with names nothing there uses; `zpool import` with

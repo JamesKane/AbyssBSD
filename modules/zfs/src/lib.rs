@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "none")]
 mod context;
+#[cfg(target_os = "none")]
+mod os;
 
 module::module!(
     name: "zfs",

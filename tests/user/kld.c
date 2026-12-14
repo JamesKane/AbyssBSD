@@ -382,27 +382,77 @@ graphics(void)
 	}
 }
 
+/* A count of the kernel heap's: vm.heap_live's objects, or vm.heap_pages' pages. */
+static long
+heap_count(const char *name)
+{
+	long count = 0;
+	size_t len = sizeof(count);
+
+	CHECK(sysctlbyname(name, &count, &len, NULL, 0) == 0, "%s",
+	    strerror(errno));
+	return (count);
+}
+
+/* Loads and unloads zfs.ko; false if the load failed. */
+static int
+zfs_once(void)
+{
+	int id;
+
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return (0);
+	CHECK(modfind("zfs") > 0, "%s", strerror(errno));
+	FAILS(kldload(DIR "zfs.ko"), EEXIST);
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	FAILS(modfind("zfs"), ENOENT);
+	return (1);
+}
+
 /*
- * zfs.ko, which has no driver (docs/MODULES.md §5.4): its load handler, which checks what C
- * passes to Rust through a va_list, and that nothing of it stays.
+ * zfs.ko, which has no driver (docs/MODULES.md §5.4): OpenZFS starts and stops, with no
+ * device yet (docs/ZFS.md §8 step 4), in a loop that leaves nothing behind.  An unload
+ * with anything of the porting layer's still out fails; what the layer does not count, the
+ * kernel heap's own count shows.
  */
 static void
 zfs(void)
 {
-	int i, id;
+	long before, after, pages, pages_after;
+	int i, id, spl;
 
 	if (access(DIR "zfs.ko", F_OK) != 0)
 		return;
-	for (i = 0; i < 3; i++) {
-		id = kldload(DIR "zfs.ko");
-		CHECK(id > 0, "%s", strerror(errno));
-		if (id <= 0)
+	for (i = 0; i < 2; i++) {
+		if (!zfs_once())
 			return;
-		CHECK(modfind("zfs") > 0, "%s", strerror(errno));
-		FAILS(kldload(DIR "zfs.ko"), EEXIST);
-		CHECK(kldunload(id) == 0, "%s", strerror(errno));
-		FAILS(modfind("zfs"), ENOENT);
 	}
+	sleep(1);
+	before = heap_count("vm.heap_live");
+	pages = heap_count("vm.heap_pages");
+	for (i = 0; i < 8; i++) {
+		if (!zfs_once())
+			return;
+	}
+	sleep(1);
+	after = heap_count("vm.heap_live");
+	pages_after = heap_count("vm.heap_pages");
+	printf("kld: heap %ld before 8 loads of zfs, %ld after\n", before, after);
+	printf("kld: and %ld pages before, %ld after\n", pages, pages_after);
+	/* Eight loads that each left one thing would show eight. */
+	CHECK(after - before < 8, "%ld allocations more", after - before);
+	CHECK(pages_after - pages < 8, "%ld pages more", pages_after - pages);
+
+	/* With the cache up, the porting test has the page daemon run its hook. */
+	id = kldload(DIR "zfs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id > 0 && access(DIR "ktest_spl.ko", F_OK) == 0) {
+		spl = kldload(DIR "ktest_spl.ko");
+		CHECK(spl > 0 && kldunload(spl) == 0, "%s", strerror(errno));
+	}
+	CHECK(id > 0 && kldunload(id) == 0, "%s", strerror(errno));
 	printf("kld: zfs loads and unloads\n");
 }
 

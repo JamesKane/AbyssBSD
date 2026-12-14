@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! What loading and unloading `zfs.ko` does (docs/ZFS.md §5.8).
+//! What loading and unloading `zfs.ko` does (docs/ZFS.md §5.8), in the order of FreeBSD's
+//! `zfs_modevent`.
+//!
+//! Behavior reference: OpenZFS's module/os/freebsd/zfs/kmod_core.c.
+
+use core::ffi::c_int;
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use abi::errno::Errno;
 use sched::Sleepable;
@@ -9,19 +15,77 @@ use sched::Sleepable;
 // which both targets' definitions say and the call confirms: were they to differ, it could
 // fault rather than answer.
 unsafe extern "C" {
-    safe fn zfs_abyss_va_check() -> core::ffi::c_int;
+    safe fn zfs_abyss_va_check() -> c_int;
 }
+
+// SAFETY: OpenZFS's C and modules/zfs/c/os_layer.c define these with these signatures. The
+// `spl_module_` ones are what `module_init` and `module_exit` make (force.h). The check
+// touches only its own locals, and the word C writes is read as an atomic of its size, so
+// both are declared safe.
+unsafe extern "C" {
+    safe fn zfs_abyss_sha2_check() -> c_int;
+    safe static zio_injection_enabled: AtomicU32;
+    fn spl_module_init_zcommon_init();
+    fn spl_module_init_zstd_init();
+    fn spl_module_fini_zstd_fini();
+    fn spl_module_fini_zcommon_fini();
+    fn zfs_kmod_init() -> c_int;
+    fn zfs_kmod_fini();
+}
+
+// SAFETY: the kernel defines it with this signature (kernel/src/exports.rs), and both are of
+// one build.
+unsafe extern "Rust" {
+    safe fn abyss_console_write(text: &[u8]);
+}
+
+/// Whether ZFS itself is up: an unload also follows a load that failed.
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
     // C hands `va_list`s to the porting layer, whose layout differs between the architectures
-    // and which no host test crosses: every load checks it.
-    if zfs_abyss_va_check() != 0 {
+    // and which no host test crosses, and checksums with the block functions here: every load
+    // checks both.
+    if zfs_abyss_va_check() != 0 || zfs_abyss_sha2_check() != 0 {
         return Err(Errno::ENOEXEC);
     }
-    zfs_spl::start(s)
+    zfs_spl::start(s)?;
+    // SAFETY: the porting layer is up, and each runs once, in FreeBSD's order.
+    let error = unsafe {
+        spl_module_init_zcommon_init();
+        spl_module_init_zstd_init();
+        zfs_kmod_init()
+    };
+    if error != 0 {
+        // `zfs_kmod_init` took down what it had made; these remain.
+        // SAFETY: as their starts.
+        unsafe {
+            spl_module_fini_zstd_fini();
+            spl_module_fini_zcommon_fini();
+        }
+        sched::lock::report(format_args!("zfs: initialization failed, error {error}"));
+        return Err(Errno::ENXIO);
+    }
+    crate::os::set_ready(true);
+    RUNNING.store(true, Ordering::Release);
+    abyss_console_write(b"ZFS storage pool version: features support (5000)\n");
+    Ok(())
 }
 
 pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
+    if RUNNING.load(Ordering::Acquire) {
+        if crate::os::busy() || zio_injection_enabled.load(Ordering::Relaxed) != 0 {
+            return Err(Errno::EBUSY);
+        }
+        RUNNING.store(false, Ordering::Release);
+        crate::os::set_ready(false);
+        // SAFETY: up, with nothing using it, and taken down once.
+        unsafe {
+            zfs_kmod_fini();
+            spl_module_fini_zstd_fini();
+            spl_module_fini_zcommon_fini();
+        }
+    }
     let left = zfs_spl::stop(s);
     if left == zfs_spl::Ledger::default() {
         return Ok(());

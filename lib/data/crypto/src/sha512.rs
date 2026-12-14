@@ -161,42 +161,7 @@ impl State {
     }
 
     fn compress(&mut self, b: &[u8; 128]) {
-        let mut w = [0u64; 80];
-        for (i, c) in b.as_chunks::<8>().0.iter().enumerate() {
-            w[i] = u64::from_be_bytes(*c);
-        }
-        for i in 16..80 {
-            let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
-            let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut bb, mut c, mut d, mut e, mut f, mut g, mut h] = self.h;
-        for (k, wi) in K.iter().zip(w) {
-            let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(*k)
-                .wrapping_add(wi);
-            let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
-            let maj = (a & bb) ^ (a & c) ^ (bb & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = bb;
-            bb = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (h, v) in self.h.iter_mut().zip([a, bb, c, d, e, f, g, h]) {
-            *h = h.wrapping_add(v);
-        }
+        compress(&mut self.h, b);
     }
 }
 
@@ -285,5 +250,46 @@ impl Hash for Sha384 {
     }
     fn finish(self) -> [u8; 48] {
         self.finish()
+    }
+}
+
+/// SHA-512's compression of one block into the state words: for a caller that pads and counts
+/// for itself (a module's C).
+pub fn compress(state: &mut [u64; 8], b: &[u8; 128]) {
+    let mut w = [0u64; 80];
+    for (i, c) in b.as_chunks::<8>().0.iter().enumerate() {
+        w[i] = u64::from_be_bytes(*c);
+    }
+    for i in 16..80 {
+        let s0 = w[i - 15].rotate_right(1) ^ w[i - 15].rotate_right(8) ^ (w[i - 15] >> 7);
+        let s1 = w[i - 2].rotate_right(19) ^ w[i - 2].rotate_right(61) ^ (w[i - 2] >> 6);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+    let [mut a, mut bb, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    for (k, wi) in K.iter().zip(w) {
+        let s1 = e.rotate_right(14) ^ e.rotate_right(18) ^ e.rotate_right(41);
+        let ch = (e & f) ^ (!e & g);
+        let t1 = h
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(*k)
+            .wrapping_add(wi);
+        let s0 = a.rotate_right(28) ^ a.rotate_right(34) ^ a.rotate_right(39);
+        let maj = (a & bb) ^ (a & c) ^ (bb & c);
+        let t2 = s0.wrapping_add(maj);
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = bb;
+        bb = a;
+        a = t1.wrapping_add(t2);
+    }
+    for (h, v) in state.iter_mut().zip([a, bb, c, d, e, f, g, h]) {
+        *h = h.wrapping_add(v);
     }
 }

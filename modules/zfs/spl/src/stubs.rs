@@ -38,28 +38,20 @@ macro_rules! variables {
 // `vdev_disk_ops` is `const` in C and becomes a definition of its own with the disk vdev (docs/ZFS.md §8 step 7): while zero, it must not be
 // reached, and a pool's configuration with an empty vdev type would reach it.
 variables! {
-    abd_zero_scatter: usize = 0;
     vdev_disk_ops: [u64; 64] = [0; 64];
     zfs_dbgmsg_enable: c_int = 0;
 }
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    abd_verify_scatter copyinstr copyout crfree crgetgid crgetgroups crgetngroups crgetruid
-    crgetuid crgetzoneid crhold crypto_mech2id groupmember ksid_lookupdomain ksiddomain_rele
-    kstat_create kstat_set_raw_ops longjmp sbuf_new_for_sysctl setjmp simd_stat_fini
-    simd_stat_init spl_getpid spl_iftovt spl_inglobalzone spl_xcopyout sysctl_handle_string
-    vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
+    copyinstr copyout crfree crgetgid crgetgroups crgetngroups crgetruid crgetuid crgetzoneid
+    crhold crypto_mech2id groupmember ksid_lookupdomain ksiddomain_rele longjmp
+    sbuf_new_for_sysctl setjmp spl_getpid spl_iftovt spl_inglobalzone spl_xcopyout
+    sysctl_handle_string vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
-    zfs_blake3_hash_many_sse41 zfs_curcred zfs_kcred zfs_proc_is_caller zfs_sha256_block_armv7
-    zfs_sha256_block_armv8 zfs_sha256_block_neon zfs_sha256_transform_x64 zfs_sha512_block_armv7
-    zfs_sha512_block_armv8 zfs_sha512_transform_x64 zfs_vn_unlock
-}
-
-// spl/spl_kstat.c: implement.
-unwritten! {
-    kstat_delete kstat_install
+    zfs_blake3_hash_many_sse41 zfs_curcred zfs_kcred zfs_proc_is_caller zfs_sha256_block_armv8
+    zfs_sha256_block_neon zfs_sha512_block_armv8 zfs_vn_unlock
 }
 
 // spl/spl_misc.c: implement.
@@ -74,7 +66,7 @@ unwritten! {
 
 // spl/spl_procfs_list.c: implement.
 unwritten! {
-    procfs_list_add procfs_list_destroy procfs_list_install procfs_list_uninstall seq_printf
+    seq_printf
 }
 
 // spl/spl_uio.c: implement.
@@ -95,17 +87,7 @@ unwritten! {
 
 // zfs/abd_os.c: implement.
 unwritten! {
-    abd_alloc_chunks abd_alloc_for_io abd_alloc_from_pages abd_alloc_struct_impl abd_borrow_buf
-    abd_borrow_buf_copy abd_cache_reap_now abd_fini abd_free_chunks abd_free_linear_page
-    abd_free_struct_impl abd_get_offset_scatter abd_init abd_iter_advance abd_iter_at_end
-    abd_iter_init abd_iter_map abd_iter_unmap abd_return_buf abd_return_buf_copy
-    abd_size_alloc_linear abd_update_linear_stats abd_update_scatter_stats
-}
-
-// zfs/arc_os.c: implement.
-unwritten! {
-    arc_all_memory arc_available_memory arc_default_max arc_free_memory arc_lowmem_fini
-    arc_lowmem_init arc_memory_throttle arc_register_hotplug arc_unregister_hotplug
+    abd_alloc_from_pages abd_free_linear_page
 }
 
 // zfs/crypto_os.c: refuse.
@@ -115,7 +97,7 @@ unwritten! {
 
 // zfs/kmod_core.c: implement.
 unwritten! {
-    zfsdev_attach zfsdev_detach zfsdev_private_get_state zfsdev_private_set_state
+    zfsdev_private_get_state zfsdev_private_set_state
 }
 
 // zfs/spa_os.c: implement.
@@ -147,11 +129,6 @@ unwritten! {
     zfsctl_snapshot_unmount
 }
 
-// zfs/zfs_debug.c: implement.
-unwritten! {
-    zfs_dbgmsg_fini zfs_dbgmsg_init
-}
-
 // zfs/zfs_dir.c: refuse.
 unwritten! {
     zfs_make_xattrdir
@@ -166,8 +143,8 @@ unwritten! {
 
 // zfs/zfs_ioctl_os.c: implement.
 unwritten! {
-    zfs_ioctl_init_os zfs_ioctl_update_mount_cache zfs_max_nvlist_src_size_os zfs_vfs_held
-    zfs_vfs_ref zfs_vfs_rele
+    zfs_ioctl_update_mount_cache zfs_max_nvlist_src_size_os zfs_vfs_held zfs_vfs_ref
+    zfs_vfs_rele
 }
 
 // zfs/zfs_racct.c: nothing to do.
@@ -177,9 +154,9 @@ unwritten! {
 
 // zfs/zfs_vfsops.c: implement init and fini, refuse the rest.
 unwritten! {
-    zfs_end_fs zfs_fini zfs_get_temporary_prop zfs_get_vfs_flag_unmounted zfs_init
-    zfs_is_readonly zfs_resume_fs zfs_set_default_quota zfs_set_version zfs_suspend_fs
-    zfsvfs_create zfsvfs_create_impl zfsvfs_free zfsvfs_update_fromname
+    zfs_end_fs zfs_get_temporary_prop zfs_get_vfs_flag_unmounted zfs_is_readonly zfs_resume_fs
+    zfs_set_default_quota zfs_set_version zfs_suspend_fs zfsvfs_create zfsvfs_create_impl
+    zfsvfs_free zfsvfs_update_fromname
 }
 
 // zfs/zfs_vnops_os.c: refuse.
@@ -206,7 +183,6 @@ unwritten! {
 
 // zfs/zvol_os.c: implement init and fini; a volume gets no device node.
 unwritten! {
-    zvol_fini zvol_init zvol_os_create_minor zvol_os_free zvol_os_is_zvol zvol_os_remove_minor
-    zvol_os_rename_minor zvol_os_set_capacity zvol_os_set_disk_ro zvol_os_update_volsize
-    zvol_wait_close
+    zvol_os_create_minor zvol_os_free zvol_os_is_zvol zvol_os_remove_minor zvol_os_rename_minor
+    zvol_os_set_capacity zvol_os_set_disk_ro zvol_os_update_volsize zvol_wait_close
 }
