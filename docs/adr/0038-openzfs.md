@@ -1,7 +1,8 @@
 # ADR-0038: OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust
 
 - Status: Accepted (the owner, 2026-12-13); decision 5 replaced the same day, after stage Z0; decisions 6,
-  7 and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md))
+  7 and 10 and the stages amended with stage Z1's design ([ZFS.md](../ZFS.md)); decision 8's
+  account of the assembly corrected, accepted by the owner 2026-12-14
 - Date: 2026-12-13
 - Amends: [ADR-0002](0002-dependency-policy.md),
   [ADR-0003](0003-stable-rust-builtin-targets.md),

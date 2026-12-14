@@ -43,8 +43,8 @@ too loose. The owner accepted all five.
    memory less 1 GiB. Until the cache is shown to give memory back under pressure (§5.3), Z1's
    default is half of memory; FreeBSD's returns by Z5.
 
-Found while building step 4 (2026-12-13), a correction of fact made in decision 8 that the owner
-has not yet seen: the portable code does select four of the assembly functions it names, the
+Found while building step 4 (2026-12-13), a correction of fact made in decision 8, which the owner
+accepted (2026-12-14): the portable code does select four of the assembly functions it names, the
 SHA-256 and SHA-512 block functions of both architectures, so those are real ones (the kernel's
 own), not names that only satisfy the link.
 
