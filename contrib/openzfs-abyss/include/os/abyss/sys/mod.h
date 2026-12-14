@@ -3,9 +3,24 @@
 #include <sys/types.h>
 #include <sys/sbuf.h>
 typedef int zfs_kernel_param_t;
+/*
+ * A tunable as the operating-system layer finds it (modules/zfs/src/os/params.rs): where it
+ * is under vfs., its variable (none for a virtual one), the handler of one that has one, and
+ * the variable's C type, which a handler's record takes from its getter's name.
+ */
 struct zfs_param { const char *zp_scope, *zp_name, *zp_desc; void *zp_var; void *zp_handler; int zp_type, zp_perm; };
 #define ZMOD_RW 1
 #define ZMOD_RD 0
+#define ZP_INT 1
+#define ZP_UINT 2
+#define ZP_U64 3
+#define ZP_ULONG 4
+#define ZP_STRING 5
+#define ZP_GET_param_get_uint ZP_UINT
+#define ZP_GET_param_get_int ZP_INT
+#define ZP_GET_spl_param_get_u64 ZP_U64
+#define ZP_GET_param_get_charp ZP_STRING
+#define ZP_GET_param_get_raidz_impl ZP_STRING
 #define ZFS_PARAM_RECORD(scope, name, var, handler, type, perm, desc) \
 	static const struct zfs_param __CONCAT2(zfs_param_, __LINE__) \
 	__attribute__((__section__("set_zfs_params"), __used__, __retain__)) = \
@@ -13,10 +28,12 @@ struct zfs_param { const char *zp_scope, *zp_name, *zp_desc; void *zp_var; void 
 #define __CONCAT3(a, b) a##b
 #define __CONCAT2(a, b) __CONCAT3(a, b)
 #define ZFS_MODULE_PARAM(scope, prefix, name, type, perm, desc) \
-	ZFS_PARAM_RECORD(scope, name, (void *)&prefix##name, 0, 0, perm, desc)
+	ZFS_PARAM_RECORD(scope, name, (void *)&prefix##name, 0, ZP_##type, perm, desc)
 #define ZFS_MODULE_PARAM_CALL(scope, prefix, name, setfunc, getfunc, perm, desc) \
-	ZFS_PARAM_RECORD(scope, name, 0, (void *)setfunc##_handler, 1, perm, desc)
-#define ZFS_MODULE_VIRTUAL_PARAM_CALL ZFS_MODULE_PARAM_CALL
+	ZFS_PARAM_RECORD(scope, name, (void *)&prefix##name, (void *)setfunc##_handler, \
+	    ZP_GET_##getfunc, perm, desc)
+#define ZFS_MODULE_VIRTUAL_PARAM_CALL(scope, prefix, name, setfunc, getfunc, perm, desc) \
+	ZFS_PARAM_RECORD(scope, name, 0, (void *)setfunc##_handler, ZP_STRING, perm, desc)
 /* The portable parameter handlers are written to FreeBSD's sysctl handlers. */
 struct sysctl_oid { int oid_kind_unused; };
 struct sysctl_req { const void *newptr; size_t newlen; void *oldptr; size_t oldlen; };

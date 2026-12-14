@@ -491,6 +491,7 @@ const BOOT_CASES: &[BootCase] = &[
         expect: &[
             "kld: graphics held",
             "kld: zfs loads and unloads",
+            "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
             "kld: passed",
@@ -518,6 +519,7 @@ const BOOT_CASES: &[BootCase] = &[
         expect: &[
             "kld: graphics held",
             "kld: zfs loads and unloads",
+            "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
             "kld: passed",

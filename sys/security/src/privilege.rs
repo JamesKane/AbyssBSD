@@ -176,6 +176,12 @@ pub enum Priv {
     UfsQuotaon = 272,
     /// `PRIV_UFS_SETUSE`: setuse().
     UfsSetuse = 273,
+    /// `PRIV_ZFS_POOL_CONFIG`: Can configure ZFS pools.
+    ZfsPoolConfig = 280,
+    /// `PRIV_ZFS_INJECT`: Can inject faults in the ZFS fault injection framework.
+    ZfsInject = 281,
+    /// `PRIV_ZFS_JAIL`: Can attach/detach ZFS file systems to/from jails.
+    ZfsJail = 282,
     /// `PRIV_VFS_READ`: Override vnode DAC read perm.
     VfsRead = 310,
     /// `PRIV_VFS_WRITE`: Override vnode DAC write perm.

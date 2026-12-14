@@ -4,6 +4,9 @@
 #![no_std]
 
 #[cfg(target_os = "none")]
+extern crate alloc;
+
+#[cfg(target_os = "none")]
 mod context;
 #[cfg(target_os = "none")]
 mod os;

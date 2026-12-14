@@ -50,6 +50,7 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
         return Err(Errno::ENOEXEC);
     }
     zfs_spl::start(s)?;
+    crate::os::tune();
     // SAFETY: the porting layer is up, and each runs once, in FreeBSD's order.
     let error = unsafe {
         spl_module_init_zcommon_init();
@@ -67,6 +68,7 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
         return Err(Errno::ENXIO);
     }
     crate::os::set_ready(true);
+    crate::os::publish(s);
     RUNNING.store(true, Ordering::Release);
     abyss_console_write(b"ZFS storage pool version: features support (5000)\n");
     Ok(())
@@ -79,6 +81,7 @@ pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
         }
         RUNNING.store(false, Ordering::Release);
         crate::os::set_ready(false);
+        crate::os::retire(s);
         // SAFETY: up, with nothing using it, and taken down once.
         unsafe {
             zfs_kmod_fini();

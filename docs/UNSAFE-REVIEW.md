@@ -4020,3 +4020,73 @@ The step also changed `context.rs` (the ZFS start and stop around the porting la
 
 - COMMENT: `KM_SLEEP` was 0 where `sys/kmem.h` has 2, and several `safe` foreign items were not argued. Resolution: fixed.
 - OPEN (step 5): the busy check is not atomic against new users, which `/dev/zfs` will bring.
+
+## OpenZFS (docs/ZFS.md), stage Z1 step 5
+
+`/dev/zfs`, the parameters and the statistics as sysctls. A review agent read the step, and found
+no unprivileged memory-safety hole with no pools; the fixes below are the lead's, tested.
+
+### modules/zfs/src/os/control.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `zfs_cmd_t` is a zeroed heap block of C's `sizeof`, filled by `copyin`, copied out whatever the call answered, and freed once on every path.
+  - Each open's state is made once and destroyed once, at its close or at the node's revocation. `Send` and `Sync` rest on OpenZFS's own locking, as in FreeBSD.
+- Findings:
+  - NOTE: the legacy interface version is not checked, as in FreeBSD 15.1, which is built without legacy support.
+
+### modules/zfs/src/os/cred.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `cred_t *` is a credential's address, counted by the kernel. A call holds a count across the handler and clears the thread's value before giving it back; calls do not nest. The superuser's credential lasts for ever, so a hold on it balances. The accessors rely on the C holding a count, as in FreeBSD.
+- Findings: none.
+
+### modules/zfs/src/os/user.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A user address stays a number that the kernel checks. `copyinstr` zeroes its destination before making a slice of it. The kernel-to-kernel copies are chosen by a flag only the kernel sets.
+- Findings: none.
+
+### modules/zfs/src/os/params.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The records are the section between the bounds the linker gives, read as `struct zfs_param`; each variable is accessed as an atomic of its record's width, and a string's is a `char *`.
+  - The nodes are removed, and writers waited for, before ZFS stops.
+- Findings:
+  - BUG: the kernel environment's values for the names FreeBSD keeps at `vfs.zfs` were ignored. Resolution: fixed.
+
+### modules/zfs/src/os/params/setters.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A handler's signature is `SYSCTL_HANDLER_ARGS`; `sysctl_handle_string` bounds and ends what it copies; the C's variables are declared with their widths.
+- Findings:
+  - BUG: `arc.min`, set before the cache was made, was written back as zero and lost. Resolution: fixed.
+  - COMMENT: a buffer the C writes was passed from a shared pointer. Resolution: fixed.
+  - NOTE: a longer write than the number takes its first bytes, as `sysctl_handle_int` does.
+
+### modules/zfs/src/os/stack.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A debug build paints the calling thread's own stack below every live frame, 512 bytes under a local, which the call's frames are assumed to fit in; an interrupt has returned before the next write. Not checked in the disassembly.
+- Findings: none.
+
+### modules/zfs/spl/src/kstat.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The `Kstat` layout, the named record's size and its value's offset agree with the header. A statistic's nodes are removed, under the tree's write lock, before it is freed.
+- Findings:
+  - COMMENT: a reference to the statistic was live across `ks_update`, which writes it. Resolution: fixed.
+  - OPEN (step 6): OpenZFS frees some virtual statistics' data before `kstat_delete`, so a reader could reach freed memory once pools exist.
+
+### kernel/src/exports.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A module's credential pointer is an `Arc`'s, from `into_raw`; `abyss_cred_retain` and `abyss_cred_release` require a count held. The copies check the user's range.
+- Findings: none.
+
+### kernel/src/uaccess.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `copy_out_raw` checks the whole user range before copying; `copy_out` is it with a slice.
+- Findings: none.
+
+The step also changed `system.rs` (the device's two calls moved to `control.rs`).

@@ -690,6 +690,13 @@ impl Thread {
         Some(f(fp, top))
     }
 
+    /// The lowest usable byte of its kernel stack and the top; `None` for a thread with no
+    /// stack of its own, or whose stack is freed already.
+    #[must_use]
+    pub fn stack_bounds(&self) -> Option<(u64, u64)> {
+        self.stack.lock().as_ref().map(|s| (s.bottom, s.top))
+    }
+
     /// Whether this is a per-CPU idle thread.
     #[must_use]
     pub fn is_idle(&self) -> bool {

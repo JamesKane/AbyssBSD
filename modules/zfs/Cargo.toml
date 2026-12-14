@@ -21,6 +21,10 @@ abi = { path = "../../lib/base/abi" }
 crypto = { path = "../../lib/data/crypto" }
 sched = { path = "../../sys/sched" }
 zfs-spl = { path = "spl" }
+security = { path = "../../sys/security" }
+sync = { path = "../../sys/sync" }
+sysctl = { path = "../../sys/sysctl" }
+vfs = { path = "../../sys/vfs" }
 
 [lints]
 workspace = true

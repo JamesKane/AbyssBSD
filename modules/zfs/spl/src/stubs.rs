@@ -44,24 +44,17 @@ variables! {
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    copyinstr copyout crfree crgetgid crgetgroups crgetngroups crgetruid crgetuid crgetzoneid
-    crhold crypto_mech2id groupmember ksid_lookupdomain ksiddomain_rele longjmp
-    sbuf_new_for_sysctl setjmp spl_getpid spl_iftovt spl_inglobalzone spl_xcopyout
-    sysctl_handle_string vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
+    crypto_mech2id ksid_lookupdomain ksiddomain_rele longjmp setjmp spl_getpid spl_iftovt
+    vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
-    zfs_blake3_hash_many_sse41 zfs_curcred zfs_kcred zfs_proc_is_caller zfs_sha256_block_armv8
-    zfs_sha256_block_neon zfs_sha512_block_armv8 zfs_vn_unlock
+    zfs_blake3_hash_many_sse41 zfs_proc_is_caller zfs_sha256_block_armv8 zfs_sha256_block_neon
+    zfs_sha512_block_armv8 zfs_vn_unlock
 }
 
 // spl/spl_misc.c: implement.
 unwritten! {
-    current_is_reclaim_thread ddi_copyin ddi_copyout
-}
-
-// spl/spl_policy.c: implement.
-unwritten! {
-    secpolicy_sys_config secpolicy_vnode_setid_retain secpolicy_zfs secpolicy_zinject
+    current_is_reclaim_thread
 }
 
 // spl/spl_procfs_list.c: implement.
@@ -80,11 +73,6 @@ unwritten! {
     z_compress_level z_uncompress
 }
 
-// spl/spl_zone.c: implement.
-unwritten! {
-    zone_dataset_visible zone_get_hostid
-}
-
 // zfs/abd_os.c: implement.
 unwritten! {
     abd_alloc_from_pages abd_free_linear_page
@@ -95,22 +83,9 @@ unwritten! {
     crypto_mac crypto_mac_final crypto_mac_init crypto_mac_update
 }
 
-// zfs/kmod_core.c: implement.
-unwritten! {
-    zfsdev_private_get_state zfsdev_private_set_state
-}
-
 // zfs/spa_os.c: implement.
 unwritten! {
     spa_activate_os spa_deactivate_os spa_export_os spa_history_zone spa_import_os
-}
-
-// zfs/sysctl_os.c: implement.
-unwritten! {
-    param_set_active_allocator param_set_arc_int param_set_arc_max param_set_arc_min
-    param_set_arc_u64 param_set_deadman_failmode param_set_deadman_synctime
-    param_set_deadman_ziotime param_set_max_auto_ashift param_set_min_auto_ashift
-    param_set_multihost_interval param_set_raidz_impl param_set_slop_shift
 }
 
 // zfs/vdev_label_os.c: implement.
@@ -136,15 +111,14 @@ unwritten! {
 
 // zfs/zfs_file_os.c: implement.
 unwritten! {
-    zfs_file_close zfs_file_deallocate zfs_file_fsync zfs_file_get zfs_file_getattr zfs_file_off
-    zfs_file_open zfs_file_pread zfs_file_private zfs_file_put zfs_file_pwrite zfs_file_read
-    zfs_file_unlink zfs_file_write
+    zfs_file_close zfs_file_deallocate zfs_file_fsync zfs_file_getattr zfs_file_off
+    zfs_file_open zfs_file_pread zfs_file_private zfs_file_pwrite zfs_file_read zfs_file_unlink
+    zfs_file_write
 }
 
 // zfs/zfs_ioctl_os.c: implement.
 unwritten! {
-    zfs_ioctl_update_mount_cache zfs_max_nvlist_src_size_os zfs_vfs_held zfs_vfs_ref
-    zfs_vfs_rele
+    zfs_ioctl_update_mount_cache zfs_vfs_held zfs_vfs_ref zfs_vfs_rele
 }
 
 // zfs/zfs_racct.c: nothing to do.

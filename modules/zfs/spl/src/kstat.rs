@@ -1,16 +1,45 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! Kernel statistics, `kstat(9)`: the objects the C fills and keeps. Publishing them as
-//! `kstat.zfs.*` sysctls comes with the sysctls (docs/ZFS.md §8 step 5); until then they are
-//! made and freed, and nothing reads them.
+//! Kernel statistics, `kstat(9)`: the objects the C fills and keeps. A named one is shown as
+//! `kstat.<module>.<class>.<name>.<statistic>` sysctls from when it is installed until it is
+//! deleted. The raw ones, message rings and lists of records, are not shown yet.
 //!
 //! Behavior reference: OpenZFS's module/os/freebsd/spl/spl_kstat.c, for what a new one holds.
 
+use alloc::boxed::Box;
+use alloc::string::String;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::MaybeUninit;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
+use sched::Sleepable;
 use sched::lock::{LockClass, RawMutex};
+use sysctl::{NodeId, Number, Tree, Value};
 
 use crate::{mem, time};
+
+// SAFETY: the kernel defines it with this signature (kernel/src/exports.rs), and both are of
+// one build.
+unsafe extern "Rust" {
+    safe fn abyss_with_sysctls(s: &Sleepable, f: &mut dyn FnMut(&mut Tree));
+}
+
+/// The statistics now shown.
+static SHOWN: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn shown() -> usize {
+    SHOWN.load(Ordering::Relaxed)
+}
+
+/// Removes `kstat`, the top node, once nothing is shown under it; at unload.
+pub(crate) fn stop(s: &Sleepable) {
+    if shown() == 0 {
+        abyss_with_sysctls(s, &mut |t| {
+            if let Some(top) = t.child(t.root(), "kstat") {
+                t.remove(top);
+            }
+        });
+    }
+}
 
 static KSTAT_LOCK: LockClass = LockClass::new_untracked("zfs kstat");
 
@@ -58,6 +87,8 @@ struct Full {
     kstat: Kstat,
     /// The `ks_lock` of one whose maker sets none.
     lock: [u64; MUTEX_SIZE / 8],
+    /// Its node, once shown.
+    node: Option<NodeId>,
     /// How a raw one is shown (`kstat_set_raw_ops`): headers, a record, and where the next
     /// is.
     raw: [*const c_void; 3],
@@ -79,7 +110,7 @@ unsafe fn copy_name(to: &mut [u8; STRLEN], from: *const c_char) {
 /// As `__kstat_create`: `name` and `class` are strings or `class` is null.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kstat_create(
-    _module: *const c_char,
+    module: *const c_char,
     instance: c_int,
     name: *const c_char,
     class: *const c_char,
@@ -108,6 +139,7 @@ unsafe extern "C" fn kstat_create(
     held.kstat.instance = instance;
     // SAFETY: the caller's contract.
     unsafe {
+        copy_name(&mut held.kstat.module, module);
         copy_name(&mut held.kstat.name, name);
         let class = if class.is_null() {
             c"misc".as_ptr()
@@ -127,9 +159,171 @@ unsafe extern "C" fn kstat_create(
     full.cast()
 }
 
-/// Publishes a statistic: nothing until there are sysctls.
+/// `kstat_named_t`: its name, its type, and its value.
+const NAMED_TYPE: usize = 255;
+const NAMED_VALUE: usize = 256;
+
+/// `KSTAT_DATA_*`, on a 64-bit machine.
+const DATA_CHAR: u8 = 0;
+const DATA_INT32: u8 = 1;
+const DATA_UINT32: u8 = 2;
+const DATA_INT64: u8 = 3;
+const DATA_UINT64: u8 = 4;
+
+/// One statistic of an installed `kstat_t`'s data, for its sysctl to read.
+#[derive(Clone, Copy)]
+struct Field {
+    kstat: *mut Kstat,
+    index: usize,
+}
+
+// SAFETY: read only under the statistic's lock, while its node is there, which is removed
+// before the statistic is freed.
+unsafe impl Send for Field {}
+// SAFETY: as `Send`.
+unsafe impl Sync for Field {}
+
+// SAFETY: the porting layer's own, with these signatures.
+unsafe extern "C" {
+    fn mutex_enter(mutex: *mut c_void);
+    fn mutex_exit(mutex: *mut c_void);
+}
+
+impl Field {
+    /// Runs `f` on the statistic's `kstat_named_t`, brought up to date and locked.
+    fn read<R>(self, f: impl FnOnce(*const u8) -> R) -> R {
+        // SAFETY: the node is there, so the statistic is; its maker's lock guards its data,
+        // and its `ks_update` is called with it held.
+        unsafe {
+            // Read by value: `ks_update` writes the statistic.
+            let (lock, update) = ((*self.kstat).lock, (*self.kstat).update);
+            if !lock.is_null() {
+                mutex_enter(lock);
+            }
+            if let Some(update) = core::mem::transmute::<
+                *const c_void,
+                Option<unsafe extern "C" fn(*mut Kstat, c_int) -> c_int>,
+            >(update)
+            {
+                update(self.kstat, 0);
+            }
+            let result = f((*self.kstat).data.add(self.index * NAMED_SIZE));
+            if !lock.is_null() {
+                mutex_exit(lock);
+            }
+            result
+        }
+    }
+
+    fn word(self) -> u64 {
+        // SAFETY: the value is eight bytes into the record, aligned.
+        self.read(|named| unsafe { named.add(NAMED_VALUE).cast::<u64>().read() })
+    }
+
+    fn value(self, kind: u8) -> Option<Value> {
+        Some(match kind {
+            DATA_CHAR => Value::Str(Box::new(move |out| {
+                self.read(|named| {
+                    // SAFETY: sixteen bytes of value.
+                    let c = unsafe { core::slice::from_raw_parts(named.add(NAMED_VALUE), 16) };
+                    let end = c.iter().position(|&b| b == 0).unwrap_or(c.len());
+                    out.push_str(&String::from_utf8_lossy(&c[..end]));
+                });
+            })),
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a 32-bit value is the low half of the word: these targets are little-endian"
+            )]
+            DATA_INT32 => Value::Int(Box::new(move || (self.word() as u32).cast_signed())),
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a 32-bit value is the low half of the word"
+            )]
+            DATA_UINT32 => Value::Uint(Box::new(move || self.word() as u32)),
+            DATA_INT64 => Value::S64(Box::new(move || self.word() as i64)),
+            DATA_UINT64 => Value::U64(Box::new(move || self.word())),
+            _ => return None,
+        })
+    }
+}
+
+/// The child of `parent` named by `name`'s string, made if it is not there.
+fn node(t: &mut Tree, parent: NodeId, name: &str) -> Option<NodeId> {
+    t.child(parent, name).or_else(|| {
+        t.add_node(parent, Number::Auto, name, "Kernel statistics")
+            .ok()
+    })
+}
+
+fn string(name: &[u8]) -> &str {
+    let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    core::str::from_utf8(&name[..end]).unwrap_or("")
+}
+
+/// Publishes a named statistic's records.
+///
+/// # Safety
+/// `kstat` came from `kstat_create`, its data filled and, if virtual, set; the caller may
+/// sleep.
 #[unsafe(no_mangle)]
-extern "C" fn kstat_install(_kstat: *mut Kstat) {}
+unsafe extern "C" fn kstat_install(kstat: *mut Kstat) {
+    let full = kstat.cast::<Full>();
+    // SAFETY: the caller's contract.
+    let k = unsafe { &*kstat };
+    if k.kind != 1 || k.data.is_null() {
+        return;
+    }
+    let mut shown = None;
+    // SAFETY: a thread that is making a statistic may sleep.
+    abyss_with_sysctls(&unsafe { Sleepable::assume() }, &mut |t| {
+        let root = t.root();
+        let parent = node(t, root, "kstat")
+            .and_then(|top| node(t, top, string(&k.module)))
+            .and_then(|module| node(t, module, string(&k.class)));
+        // One of this name already, from another pool's instance, keeps the name.
+        let Some(group) = parent.and_then(|p| {
+            t.add_node(p, Number::Auto, string(&k.name), "Kernel statistics")
+                .ok()
+        }) else {
+            return;
+        };
+        for index in 0..k.records as usize {
+            // SAFETY: `records` records are there; each begins with its name.
+            let (name, kind) = unsafe {
+                let named = k.data.add(index * NAMED_SIZE);
+                (
+                    core::slice::from_raw_parts(named, STRLEN),
+                    named.add(NAMED_TYPE).read(),
+                )
+            };
+            if let Some(value) = (Field { kstat, index }).value(kind) {
+                let _ = t.add_value(group, Number::Auto, string(name), "Statistic", value);
+            }
+        }
+        shown = Some(group);
+    });
+    if shown.is_some() {
+        SHOWN.fetch_add(1, Ordering::Relaxed);
+    }
+    // SAFETY: the maker's, which no one else changes.
+    unsafe { (*full).node = shown };
+}
+
+/// Takes a statistic's sysctls away, waiting for a reader.
+///
+/// # Safety
+/// `kstat` came from `kstat_create`; the caller may sleep.
+unsafe fn hide(kstat: *mut Kstat) {
+    let full = kstat.cast::<Full>();
+    // SAFETY: the caller's contract.
+    if let Some(node) = unsafe { (*full).node.take() } {
+        // SAFETY: as above.
+        abyss_with_sysctls(&unsafe { Sleepable::assume() }, &mut |t| {
+            t.remove(node);
+        });
+        SHOWN.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// # Safety
 /// `kstat` came from `kstat_create`, and is not used again.
@@ -138,6 +332,7 @@ unsafe extern "C" fn kstat_delete(kstat: *mut Kstat) {
     let full = kstat.cast::<Full>();
     // SAFETY: the caller's contract: the `Full` that `kstat_create` made.
     unsafe {
+        hide(kstat);
         (*(&raw const (*full).lock).cast::<RawMutex>()).retire();
         let k = &(*full).kstat;
         if k.flags & FLAG_VIRTUAL == 0 {

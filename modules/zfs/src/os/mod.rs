@@ -7,8 +7,14 @@
 
 mod abd;
 mod arc;
+mod control;
+mod cred;
+mod params;
 mod sha2;
+mod stack;
 mod system;
+mod user;
 
 pub(crate) use arc::set_ready;
+pub(crate) use params::{publish, retire, tune};
 pub(crate) use system::busy;

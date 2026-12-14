@@ -394,6 +394,320 @@ heap_count(const char *name)
 	return (count);
 }
 
+/* Runs a command of FreeBSD's, /rescue's, and gives what it said and how it ended. */
+static int
+run(char *const argv[], char *out, size_t size)
+{
+	int p[2], status;
+	size_t have = 0;
+	ssize_t n;
+	pid_t pid;
+
+	CHECK(pipe(p) == 0, "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		dup2(p[1], 1);
+		dup2(p[1], 2);
+		close(p[0]);
+		close(p[1]);
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	close(p[1]);
+	while (have < size - 1 &&
+	    (n = read(p[0], out + have, size - 1 - have)) > 0)
+		have += n;
+	out[have] = '\0';
+	close(p[0]);
+	CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+	return (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
+/* FreeBSD's ioctl of /dev/zfs: the command is elsewhere, at cmd. */
+struct iocparm {
+	uint32_t version;
+	uint64_t cmd;
+	uint64_t cmd_size;
+};
+#define ZFS_IOC_POOL_CONFIGS_REQUEST	_IOWR('Z', 0x04, struct iocparm)
+
+/* Asks for the pools' configurations; answers the ioctl's errno. */
+static void *
+ask(void *arg)
+{
+	static char cmd[32768], configs[4096];
+	struct iocparm parm = { .version = 15, .cmd = (uintptr_t)cmd };
+	int fd = (int)(intptr_t)arg;
+
+	memset(cmd, 0, sizeof(cmd));
+	/*
+	 * zc_nvlist_dst and zc_nvlist_dst_size, after zc_name and the source
+	 * list's address and size.
+	 */
+	*(uint64_t *)(void *)(cmd + 1040) = (uintptr_t)configs;
+	*(uint64_t *)(void *)(cmd + 1048) = sizeof(configs);
+	return ((void *)(intptr_t)(ioctl(fd, ZFS_IOC_POOL_CONFIGS_REQUEST,
+	    &parm) == 0 ? 0 : errno));
+}
+
+static uint64_t
+number(const char *name)
+{
+	uint64_t v = 0;
+	size_t len = sizeof(v);
+
+	CHECK(sysctlbyname(name, &v, &len, NULL, 0) == 0, "%s: %s", name,
+	    strerror(errno));
+	return (v);
+}
+
+/* vfs.zfs.* and kstat.zfs.*: the values libzfs asks for, writes, a tunable. */
+static void
+zfs_sysctls(void)
+{
+	char *all[] = { __DECONST(char *, "/rescue/sysctl"),
+	    __DECONST(char *, "-a"), __DECONST(char *, "vfs.zfs"),
+	    __DECONST(char *, "kstat.zfs"), NULL };
+	static char out[65536];
+	char s[32];
+	uint64_t max;
+	u_int u;
+	size_t len;
+
+	CHECK(number("vfs.zfs.version.ioctl") == 15, "version");
+	/* The kernel environment set it before the load. */
+	CHECK(number("vfs.zfs.txg.timeout") == 7, "the tunable");
+	CHECK(number("kstat.zfs.misc.arcstats.c_max") == 256 << 20 &&
+	    number("kstat.zfs.misc.arcstats.c_min") == 64 << 20,
+	    "the cache's tunables: %ju, %ju",
+	    (uintmax_t)number("kstat.zfs.misc.arcstats.c_max"),
+	    (uintmax_t)number("kstat.zfs.misc.arcstats.c_min"));
+	u = 9;
+	CHECK(sysctlbyname("vfs.zfs.txg.timeout", NULL, NULL, &u,
+	    sizeof(u)) == 0, "%s", strerror(errno));
+	CHECK(number("vfs.zfs.txg.timeout") == 9, "a written value");
+
+	max = 1;
+	FAILS(sysctlbyname("vfs.zfs.arc.max", NULL, NULL, &max, sizeof(max)),
+	    EINVAL);
+	max = 128 << 20;
+	CHECK(sysctlbyname("vfs.zfs.arc_max", NULL, NULL, &max,
+	    sizeof(max)) == 0, "%s", strerror(errno));
+	CHECK(number("vfs.zfs.arc.max") == max, "both names");
+	CHECK(number("kstat.zfs.misc.arcstats.c_max") == max, "the statistic");
+
+	CHECK(sysctlbyname("vfs.zfs.deadman.failmode", NULL, NULL, "continue",
+	    9) == 0, "%s", strerror(errno));
+	len = sizeof(s);
+	CHECK(sysctlbyname("vfs.zfs.deadman.failmode", s, &len, NULL, 0) == 0 &&
+	    strcmp(s, "continue") == 0, "failmode");
+	CHECK(sysctlbyname("vfs.zfs.vdev.raidz_impl", NULL, NULL, "scalar",
+	    7) == 0, "%s", strerror(errno));
+	CHECK(sysctlbyname("vfs.zfs.vdev.raidz_impl", NULL, NULL, "none", 5) ==
+	    -1, "an implementation there is not");
+
+	/* Every node reads. */
+	CHECK(run(all, out, sizeof(out)) == 0, "%s", out);
+	CHECK(strstr(out, "vfs.zfs.version.module: 2.4.2") != NULL, "listed");
+}
+
+/*
+ * Every ioctl with an empty command, as one with no privilege and as the
+ * superuser: each answers.  One that waits, as the next event's does, is
+ * ended by a signal.
+ */
+static void
+rang(int sig __unused)
+{
+}
+
+static void
+zfs_every_ioctl(int unprivileged)
+{
+	static char cmd[32768];
+	struct sigaction sa = { .sa_handler = rang };
+	struct iocparm parm = { .version = 15, .cmd = (uintptr_t)cmd };
+	int fd, n, status, interrupted = 0;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		if (unprivileged && setuid(65534) != 0)
+			_exit(1);
+		fd = open("/dev/zfs", O_RDWR);
+		if (fd < 0)
+			_exit(2);
+		sigaction(SIGALRM, &sa, NULL);
+		for (n = 0; n < 0x100; n++) {
+			memset(cmd, 0, sizeof(cmd));
+			alarm(1);
+			if (ioctl(fd, _IOWR('Z', n, struct iocparm), &parm) !=
+			    0 && errno == EINTR)
+				interrupted++;
+			alarm(0);
+		}
+		_exit(10 + interrupted);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	    WEXITSTATUS(status) >= 10, "status %#x", status);
+	if (!(WIFEXITED(status) && WEXITSTATUS(status) >= 10))
+		return;
+	printf("kld: zfs ioctls answer %s, %d after a signal\n",
+	    unprivileged ? "a user" : "root", WEXITSTATUS(status) - 10);
+}
+
+static void drain_devctl(void);
+
+static void *
+ask_pools(void *arg)
+{
+	static char cmd[32768];
+	struct iocparm parm = { .version = 15, .cmd = (uintptr_t)cmd };
+
+	(void)ioctl(*(int *)arg, _IOWR('Z', 4, struct iocparm), &parm);
+	return (NULL);
+}
+
+/*
+ * A process of its own, with a credential of its own, opens the node, asks from
+ * the main thread and from one that exits, and ends.
+ */
+static void
+zfs_round(void)
+{
+	pthread_t thread;
+	int fd, status;
+	pid_t pid;
+
+	pid = fork();
+	if (pid == 0) {
+		if (setuid(65534) != 0 ||
+		    (fd = open("/dev/zfs", O_RDWR)) < 0)
+			_exit(1);
+		ask_pools(&fd);
+		if (pthread_create(&thread, NULL, ask_pools, &fd) != 0 ||
+		    pthread_join(thread, NULL) != 0)
+			_exit(2);
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "status %#x",
+	    status);
+}
+
+/*
+ * The opens, their states, the credentials held and the threads' data leave
+ * nothing: anything left by each of 512 rounds would show 512 times, far above
+ * how the kernel heap's count drifts (by under 100 either way).
+ */
+static void
+zfs_rounds_leave_nothing(void)
+{
+	long before, after;
+	int i;
+
+	for (i = 0; i < 16; i++)
+		zfs_round();
+	sleep(1);
+	drain_devctl();
+	before = heap_count("vm.heap_live");
+	for (i = 0; i < 512; i++)
+		zfs_round();
+	sleep(1);
+	drain_devctl();
+	after = heap_count("vm.heap_live");
+	printf("kld: heap %ld before 512 opens of /dev/zfs, %ld after\n", before,
+	    after);
+	CHECK(after - before < 256, "%ld allocations more", after - before);
+}
+
+/*
+ * /dev/zfs (docs/ZFS.md §8 step 5): FreeBSD's zpool finds no pools, a call from
+ * a thread that exits, and an unload with the device open, which the file
+ * outlives.
+ */
+static void
+zfs_device(void)
+{
+	char *list[] = { __DECONST(char *, "/rescue/zpool"),
+	    __DECONST(char *, "list"), NULL };
+	char *datasets[] = { __DECONST(char *, "/rescue/zfs"), NULL, NULL };
+	char out[512];
+	pthread_t t;
+	void *answer;
+	int fd, id, status;
+
+	if (access("/rescue/zpool", X_OK) != 0)
+		return;
+	CHECK(kenv(KENV_SET, "vfs.zfs.txg.timeout", "7", 2) == 0, "%s",
+	    strerror(errno));
+	/* A legacy name, and one the cache has not been made to tune yet. */
+	CHECK(kenv(KENV_SET, "vfs.zfs.arc_max", "256M", 5) == 0 &&
+	    kenv(KENV_SET, "vfs.zfs.arc.min", "64M", 4) == 0, "%s",
+	    strerror(errno));
+	id = kldload(DIR "zfs.ko");
+	CHECK(kenv(KENV_UNSET, "vfs.zfs.txg.timeout", NULL, 0) == 0 &&
+	    kenv(KENV_UNSET, "vfs.zfs.arc_max", NULL, 0) == 0 &&
+	    kenv(KENV_UNSET, "vfs.zfs.arc.min", NULL, 0) == 0, "kenv");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	status = run(list, out, sizeof(out));
+	printf("kld: zpool list, status %d: %s", status, out);
+	CHECK(status == 0 && strcmp(out, "no pools available\n") == 0,
+	    "status %d", status);
+	list[1] = __DECONST(char *, "status");
+	status = run(list, out, sizeof(out));
+	CHECK(status == 0 && strcmp(out, "no pools available\n") == 0,
+	    "status: %d %s", status, out);
+	datasets[1] = __DECONST(char *, "list");
+	status = run(datasets, out, sizeof(out));
+	CHECK(status == 0 && strcmp(out, "no datasets available\n") == 0,
+	    "zfs list: %d %s", status, out);
+
+	zfs_sysctls();
+	zfs_every_ioctl(1);
+	zfs_every_ioctl(0);
+	zfs_rounds_leave_nothing();
+
+	fd = open("/dev/zfs", O_RDWR);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	CHECK(pthread_create(&t, NULL, ask, (void *)(intptr_t)fd) == 0, "create");
+	CHECK(pthread_join(t, &answer) == 0, "join");
+	CHECK(answer == NULL, "%s", strerror((int)(intptr_t)answer));
+
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	FAILS(open("/dev/zfs", O_RDWR), ENOENT);
+	answer = ask((void *)(intptr_t)fd);
+	/*
+	 * The node is revoked with the module: the kernel answers as for any
+	 * revoked node.
+	 */
+	CHECK((int)(intptr_t)answer == ENOTTY ||
+	    (int)(intptr_t)answer == ENXIO, "after the unload: %s",
+	    strerror((int)(intptr_t)answer));
+	CHECK(close(fd) == 0, "%s", strerror(errno));
+	printf("kld: zfs control device answers\n");
+}
+
+/*
+ * Reads the queue of events for devd, which nothing reads here: each node made
+ * or destroyed, /dev/zfs at each load and unload, is an allocation until then.
+ */
+static void
+drain_devctl(void)
+{
+	char event[8192];
+	int fd;
+
+	fd = open("/dev/devctl", O_RDONLY | O_NONBLOCK);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	if (fd < 0)
+		return;
+	while (read(fd, event, sizeof(event)) > 0)
+		;
+	close(fd);
+}
+
 /* Loads and unloads zfs.ko; false if the load failed. */
 static int
 zfs_once(void)
@@ -430,6 +744,7 @@ zfs(void)
 			return;
 	}
 	sleep(1);
+	drain_devctl();
 	before = heap_count("vm.heap_live");
 	pages = heap_count("vm.heap_pages");
 	for (i = 0; i < 8; i++) {
@@ -437,6 +752,7 @@ zfs(void)
 			return;
 	}
 	sleep(1);
+	drain_devctl();
 	after = heap_count("vm.heap_live");
 	pages_after = heap_count("vm.heap_pages");
 	printf("kld: heap %ld before 8 loads of zfs, %ld after\n", before, after);
@@ -454,6 +770,7 @@ zfs(void)
 	}
 	CHECK(id > 0 && kldunload(id) == 0, "%s", strerror(errno));
 	printf("kld: zfs loads and unloads\n");
+	zfs_device();
 }
 
 static void *

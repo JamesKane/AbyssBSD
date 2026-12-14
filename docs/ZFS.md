@@ -89,7 +89,7 @@ function exports. These are missing today (§10):
 | Low-memory registration; free and total page counts | the cache's size (`arc_os.c`) | New in `sys/vm`: the hook runs on the page daemon and what it frees counts as a pass's progress; deregistered at unload |
 | Disks for modules | the disk vdev | Export `sys/storage`: find, list, `strategy`, flush, size, sector, stripe; more than one removal listener |
 | One rule for exclusive use of a disk | FreeBSD's `r1w1e1`: nothing else writes a pool's disk or its partitions | Move GEOM's open accounting from the kernel crate to `sys/storage`, used by mounts, `/dev` and ZFS |
-| A control device with no driver, with per-open state | `/dev/zfs` | A module-published node whose calls are gated, as `DevNode`'s are; per-open state destroyed at unload |
+| A control device with no driver, with per-open state | `/dev/zfs` | A module-published node whose calls are gated, as `DevNode`'s are; per-open state destroyed at unload (done at step 5) |
 | Another descriptor's per-open state | `zfs_file_private`, the cleanup descriptor | Lookup by file |
 | `copyin`, `copyout`; credentials, privilege, jail | ioctls, `secpolicy_*` | Export |
 | File input and output from a kernel thread | file vdevs, `/etc/zfs/zpool.cache` | A small in-kernel file API over `vfs` |
@@ -269,7 +269,7 @@ beyond §5:
   (step 4) must be written so.
 - **Not yet shown**: §5.2's "no portable path takes a read hold twice behind a waiting writer".
   No portable path runs until step 4, so that panic is what will show it, in steps 4 to 8.
-- **Nor shown**: a signal ending a `_sig` wait or `mutex_enter_interruptible` (only what each
+- **Nor shown** (at step 3): a signal ending a `_sig` wait or `mutex_enter_interruptible` (only what each
   answers is tested on the host), and thread-specific data's destructors on a user thread. Both
   need a user thread inside a call, which `/dev/zfs` brings at step 5.
 
@@ -296,6 +296,50 @@ sysctls of ours) are the same after the last eight as before them. The operating
   and the busy checks (step 6).
 - Not kept: the `abdstats` statistics. Not written, outside Z1: the buffers over another's pages
   that direct input and output use.
+
+**Step 5 is done** (2026-12-13). `/dev/zfs` answers: stock `zpool list` and `zpool status` say "no
+pools available", `zfs list` says "no datasets available", and the `x86_64-kld` and `aarch64-kld`
+boot cases, debug and release, send every request number with an empty command, as an ordinary
+user and as the superuser, make a call from a thread that then exits (its thread-specific data's
+destructors), and unload the module with the node open. What it settled:
+
+- A character device may keep state for each open behind the unload gate (`sys/bus/src/devnode.rs`);
+  revoking drops the opens' states, then the node's.
+- A file open across the unload answers an ioctl with `ENOTTY` and closes, as FreeBSD's does once
+  devfs has doomed the destroyed node's vnode (`devfs_delete`'s `vgone`, then `vn_ioctl`).
+- The C keeps a credential as its address, and the kernel counts it (`abyss_cred_retain`,
+  `abyss_cred_release`): a release kernel exports no `Arc` of it to a module.
+- The statistics are `kstat.zfs.*` sysctls from each `kstat_install` to its `kstat_delete`, and the
+  ledger counts them. The parameters are `vfs.zfs.*`, placed by the scope each record names, typed
+  as FreeBSD types them, and set before `zfs_kmod_init` from the kernel environment. The names
+  FreeBSD keeps at `vfs.zfs` itself (`arc_max`, the `l2arc_*` ones and so on) are there too, and
+  are tunables. A value for `arc.min` set before the cache is made stays for `arc_init` to apply,
+  where FreeBSD's handler writes back zero over it.
+- **Stack** (§7): a debug build prints each new most an ioctl uses of the caller's 16 KiB. With no
+  pool: about 5,100 bytes on x86_64 and 6,500 on aarch64. The deep paths come with pools, at step 6.
+- **Against FreeBSD** (`tests/corpus/zfs/sysctl-*.txt`): every parameter record is there, with
+  FreeBSD's types, and `reference_tracking_enable` and `reference_history`, which its build
+  leaves out. 52 `vfs.zfs` names are not, all declared by hand in FreeBSD's code rather than by a
+  record: the cache's state sizes (`mru_size` and the like), `arc_free_target` and
+  `arc_no_grow_shift` (`arc_os.c`); `dbgmsg_enable` and `dbgmsg_maxsize` (`zfs_debug.c`); the
+  volume's (`zvol_os.c`); the disk vdev's (`vdev_geom.c`); and `sysctl_os.c`'s older names
+  (metaslab, removal, condense, scan and `zfetch.max_*` among them). Each comes with the code
+  that has its variable, or when something asks for it.
+- **Not shown**: the raw statistics and lists (`dbufs`, `dbgmsg`, the import's progress, the
+  checksum and parity benchmarks); `abdstats`; and `arcstats.other_size`, which FreeBSD has from
+  building with its 11.x compatibility.
+- **For step 6**, all from reading, none reachable with no pool:
+  - `zfs_file_get` finds no descriptor, so a command with a stream or a cleanup descriptor fails
+    with `EBADF`.
+  - A pool's statistics have `/` in their module's name (`zfs/<pool>`), which FreeBSD splits
+    into nodes, and `dataset`'s have a string; neither is done.
+  - OpenZFS frees some statistics' data before `kstat_delete` (`spa_iostats_destroy`,
+    `ddt_table_free`), so a `sysctl` reading them as a pool goes would read freed memory. FreeBSD
+    has the same order; ours is to close it before pools exist.
+  - A signal ending a wait inside an ioctl is still not shown (no call waits without a pool), nor
+    an unload with a call waiting.
+  - A command's name and value list is allocated before its privilege is checked, as FreeBSD's
+    is, with up to about a fifth of memory.
 
 **On the build server**, which has pools and files of its own, steps 1, 6 and 7 run by this rule:
 `zpool list` first; test pools on memory disks, with names nothing there uses; `zpool import` with

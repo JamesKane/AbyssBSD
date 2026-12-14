@@ -122,7 +122,7 @@ pub(crate) fn copy_in(dst: &mut [u8], src: u64) -> Result<(), Fault> {
 /// live meanwhile (the copy is assembly: bytes that a program changes
 /// through its own mapping of them are the machine's business).
 #[inline]
-unsafe fn copy_in_raw(dst: *mut u8, len: usize, src: u64) -> Result<(), Fault> {
+pub(crate) unsafe fn copy_in_raw(dst: *mut u8, len: usize, src: u64) -> Result<(), Fault> {
     if !in_user(src, len) {
         return Err(Fault);
     }
@@ -133,12 +133,23 @@ unsafe fn copy_in_raw(dst: *mut u8, len: usize, src: u64) -> Result<(), Fault> {
 
 /// Copies `src` to user address `dst`.
 pub(crate) fn copy_out(dst: u64, src: &[u8]) -> Result<(), Fault> {
-    if !in_user(dst, src.len()) {
+    // SAFETY: `src` is readable for its length.
+    unsafe { copy_out_raw(dst, src.as_ptr(), src.len()) }
+}
+
+/// Copies `len` bytes at `src` to user address `dst`.
+///
+/// # Safety
+///
+/// `src` is readable for `len` bytes, which need no reference made to them (a
+/// structure of C's, its padding and all).
+pub(crate) unsafe fn copy_out_raw(dst: u64, src: *const u8, len: usize) -> Result<(), Fault> {
+    if !in_user(dst, len) {
         return Err(Fault);
     }
-    // SAFETY: `src` is readable for its length, and the user range was
-    // checked above.
-    unsafe { arch::user::copy_to_user(dst, src.as_ptr(), src.len()) }.map_err(|_| Fault)
+    // SAFETY: `src` is readable for `len` bytes (the caller's contract), and
+    // the user range was checked above.
+    unsafe { arch::user::copy_to_user(dst, src, len) }.map_err(|_| Fault)
 }
 
 /// Copies a page's bytes (which may be changing: no slice of them is

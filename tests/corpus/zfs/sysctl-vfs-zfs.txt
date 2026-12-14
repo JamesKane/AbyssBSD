@@ -1,0 +1,440 @@
+vfs.zfs.abort_size: unsigned integer
+vfs.zfs.earlyabort_pass: unsigned integer
+vfs.zfs.sync_pass_rewrite: unsigned integer
+vfs.zfs.sync_pass_dont_compress: unsigned integer
+vfs.zfs.sync_pass_deferred_free: unsigned integer
+vfs.zfs.immediate_write_sz: unsigned integer
+vfs.zfs.commit_timeout_pct: unsigned integer
+vfs.zfs.dio_strict: integer
+vfs.zfs.dio_enabled: integer
+vfs.zfs.bclone_wait_dirty: integer
+vfs.zfs.bclone_enabled: integer
+vfs.zfs.zil_saxattr: integer
+vfs.zfs.history_output_max: uint64_t
+vfs.zfs.max_nvlist_src_size: uint64_t
+vfs.zfs.zap_micro_max_size: integer
+vfs.zfs.zap_shrink_enabled: integer
+vfs.zfs.zap_iterate_prefetch: integer
+vfs.zfs.rebuild_scrub_enabled: integer
+vfs.zfs.rebuild_vdev_limit: uint64_t
+vfs.zfs.rebuild_max_segment: uint64_t
+vfs.zfs.scrub_after_expand: integer
+vfs.zfs.initialize_chunk_size: uint64_t
+vfs.zfs.initialize_value: uint64_t
+vfs.zfs.embedded_slog_min_ms: unsigned integer
+vfs.zfs.nocacheflush: integer
+vfs.zfs.scan_ignore_errors: integer
+vfs.zfs.checksum_events_per_second: unsigned integer
+vfs.zfs.dio_write_verify_events_per_second: unsigned integer
+vfs.zfs.deadman_events_per_second: unsigned integer
+vfs.zfs.slow_io_events_per_second: unsigned integer
+vfs.zfs.read_history_hits: integer
+vfs.zfs.read_history: unsigned integer
+vfs.zfs.cpus_per_allocator: integer
+vfs.zfs.num_allocators: integer
+vfs.zfs.special_class_metadata_reserve_pct: unsigned integer
+vfs.zfs.user_indirect_is_special: integer
+vfs.zfs.ddt_data_is_special: integer
+vfs.zfs.free_leak_on_eio: integer
+vfs.zfs.recover: integer
+vfs.zfs.flags: unsigned integer
+vfs.zfs.min_metaslabs_to_flush: uint64_t
+vfs.zfs.max_logsm_summary_length: uint64_t
+vfs.zfs.keep_log_spacemaps_at_export: integer
+vfs.zfs.max_log_walking: uint64_t
+vfs.zfs.unflushed_log_block_pct: unsigned integer
+vfs.zfs.unflushed_log_txg_max: uint64_t
+vfs.zfs.unflushed_log_block_min: uint64_t
+vfs.zfs.unflushed_log_block_max: uint64_t
+vfs.zfs.unflushed_max_mem_ppm: uint64_t
+vfs.zfs.unflushed_max_mem_amt: uint64_t
+vfs.zfs.max_missing_tvds: uint64_t
+vfs.zfs.multilist_num_sublists: unsigned integer
+vfs.zfs.active_allocator: string
+vfs.zfs.scrub_error_blocks_per_txg: unsigned integer
+vfs.zfs.resilver_defer_percent: unsigned integer
+vfs.zfs.resilver_disable_defer: integer
+vfs.zfs.scan_report_txgs: unsigned integer
+vfs.zfs.scan_fill_weight: unsigned integer
+vfs.zfs.scan_strict_mem_lim: integer
+vfs.zfs.scan_mem_lim_soft_fact: unsigned integer
+vfs.zfs.scan_max_ext_gap: uint64_t
+vfs.zfs.scan_checkpoint_intval: unsigned integer
+vfs.zfs.import_defer_txgs: unsigned integer
+vfs.zfs.scan_legacy: integer
+vfs.zfs.scan_issue_strategy: unsigned integer
+vfs.zfs.scan_mem_lim_fact: unsigned integer
+vfs.zfs.scan_blkstats: integer
+vfs.zfs.free_bpobj_enabled: integer
+vfs.zfs.async_free_zio_wait_interval: uint64_t
+vfs.zfs.max_async_dedup_frees: uint64_t
+vfs.zfs.async_block_max_blocks: uint64_t
+vfs.zfs.no_scrub_prefetch: integer
+vfs.zfs.no_scrub_io: integer
+vfs.zfs.scan_suspend_progress: integer
+vfs.zfs.resilver_min_time_ms: unsigned integer
+vfs.zfs.free_min_time_ms: unsigned integer
+vfs.zfs.obsolete_min_time_ms: unsigned integer
+vfs.zfs.scrub_min_time_ms: unsigned integer
+vfs.zfs.scan_vdev_limit: uint64_t
+vfs.zfs.delay_scale: uint64_t
+vfs.zfs.dirty_data_sync_percent: unsigned integer
+vfs.zfs.dirty_data_max_max: uint64_t
+vfs.zfs.wrlog_data_max: uint64_t
+vfs.zfs.dirty_data_max: uint64_t
+vfs.zfs.delay_min_dirty_percent: unsigned integer
+vfs.zfs.dirty_data_max_max_percent: unsigned integer
+vfs.zfs.dirty_data_max_percent: unsigned integer
+vfs.zfs.disable_ivset_guid_check: integer
+vfs.zfs.zvol_enforce_quotas: integer
+vfs.zfs.snapshot_history_enabled: integer
+vfs.zfs.allow_redacted_dataset_mount: integer
+vfs.zfs.max_recordsize: unsigned integer
+vfs.zfs.default_ibs: integer
+vfs.zfs.default_bs: integer
+vfs.zfs.send_holes_without_birth_time: integer
+vfs.zfs.traverse_indirect_prefetch_limit: unsigned integer
+vfs.zfs.pd_bytes_max: integer
+vfs.zfs.dmu_object_alloc_chunk_shift: unsigned integer
+vfs.zfs.dmu_ddt_copies: unsigned integer
+vfs.zfs.dmu_prefetch_max: unsigned integer
+vfs.zfs.dmu_offset_next_sync: integer
+vfs.zfs.per_txg_dirty_frees_percent: unsigned integer
+vfs.zfs.nopwrite_enabled: integer
+vfs.zfs.dbuf_state_index: integer
+vfs.zfs.btree_verify_intensity: unsigned integer
+vfs.zfs.compressed_arc_enabled: integer
+vfs.zfs.max_dataset_nesting: integer
+vfs.zfs.fletcher_4_impl: string
+vfs.zfs.vol: node
+vfs.zfs.vol.request_sync: unsigned integer
+vfs.zfs.vol.num_taskqs: unsigned integer
+vfs.zfs.vol.threads: unsigned integer
+vfs.zfs.vol.mode: unsigned integer
+vfs.zfs.vol.prefetch_bytes: unsigned integer
+vfs.zfs.vol.inhibit_dev: unsigned integer
+vfs.zfs.vol.unmap_enabled: integer
+vfs.zfs.vol.recursive: integer
+vfs.zfs.xattr_compat: integer
+vfs.zfs.version: node
+vfs.zfs.version.zpl: integer
+vfs.zfs.version.spa: integer
+vfs.zfs.version.acl: integer
+vfs.zfs.version.module: string
+vfs.zfs.version.ioctl: integer
+vfs.zfs.debug: integer
+vfs.zfs.super_owner: integer
+vfs.zfs.dbgmsg_maxsize: unsigned integer
+vfs.zfs.dbgmsg_enable: integer
+vfs.zfs.top_maxinflight: unsigned integer
+vfs.zfs.validate_skip: integer
+vfs.zfs.standard_sm_blksz: integer
+vfs.zfs.dtl_sm_blksz: integer
+vfs.zfs.max_auto_ashift: unsigned integer
+vfs.zfs.min_auto_ashift: unsigned integer
+vfs.zfs.space_map_ibs: integer
+vfs.zfs.debugflags: unsigned integer
+vfs.zfs.max_missing_tvds_scan: uint64_t
+vfs.zfs.max_missing_tvds_cachefile: uint64_t
+vfs.zfs.ccw_retry_interval: integer
+vfs.zfs.removal_suspend_progress: integer
+vfs.zfs.remove_max_segment: unsigned integer
+vfs.zfs.condense_pct: unsigned integer
+vfs.zfs.zfetch: node
+vfs.zfs.zfetch.max_idistance: unsigned integer
+vfs.zfs.zfetch.max_distance: unsigned integer
+vfs.zfs.l2c_only_size: int64_t
+vfs.zfs.uncached_data_esize: uint64_t
+vfs.zfs.uncached_metadata_esize: uint64_t
+vfs.zfs.uncached_size: int64_t
+vfs.zfs.mfu_ghost_data_esize: uint64_t
+vfs.zfs.mfu_ghost_metadata_esize: uint64_t
+vfs.zfs.mfu_ghost_size: int64_t
+vfs.zfs.mfu_data_esize: uint64_t
+vfs.zfs.mfu_metadata_esize: uint64_t
+vfs.zfs.mfu_size: int64_t
+vfs.zfs.mru_ghost_data_esize: uint64_t
+vfs.zfs.mru_ghost_metadata_esize: uint64_t
+vfs.zfs.mru_ghost_size: int64_t
+vfs.zfs.mru_data_esize: uint64_t
+vfs.zfs.mru_metadata_esize: uint64_t
+vfs.zfs.mru_size: int64_t
+vfs.zfs.anon_data_esize: uint64_t
+vfs.zfs.anon_metadata_esize: uint64_t
+vfs.zfs.anon_size: int64_t
+vfs.zfs.l2arc_norw: integer
+vfs.zfs.l2arc_feed_again: integer
+vfs.zfs.l2arc_noprefetch: integer
+vfs.zfs.l2arc_feed_min_ms: uint64_t
+vfs.zfs.l2arc_feed_secs: uint64_t
+vfs.zfs.l2arc_headroom_boost: uint64_t
+vfs.zfs.l2arc_headroom: uint64_t
+vfs.zfs.l2arc_write_boost: uint64_t
+vfs.zfs.l2arc_write_max: uint64_t
+vfs.zfs.arc_no_grow_shift: integer
+vfs.zfs.arc_free_target: unsigned integer
+vfs.zfs.arc_min: unsigned long
+vfs.zfs.arc_max: unsigned long
+vfs.zfs.zio: node
+vfs.zfs.zio.deadman_log_all: integer
+vfs.zfs.zio.dva_throttle_enabled: integer
+vfs.zfs.zio.requeue_io_start_cut_in_line: integer
+vfs.zfs.zio.slow_io_ms: integer
+vfs.zfs.zio.taskq_write_tpq: unsigned integer
+vfs.zfs.zio.taskq_free: string
+vfs.zfs.zio.taskq_write: string
+vfs.zfs.zio.taskq_read: string
+vfs.zfs.zio.taskq_batch_tpq: unsigned integer
+vfs.zfs.zio.taskq_batch_pct: unsigned integer
+vfs.zfs.zio.exclude_metadata: integer
+vfs.zfs.zil: node
+vfs.zfs.zil.special_is_slog: integer
+vfs.zfs.zil.maxcopied: unsigned integer
+vfs.zfs.zil.maxblocksize: unsigned integer
+vfs.zfs.zil.slog_bulk: uint64_t
+vfs.zfs.zil.nocacheflush: integer
+vfs.zfs.zil.replay_disable: integer
+vfs.zfs.zil.clean_taskq_maxalloc: integer
+vfs.zfs.zil.clean_taskq_minalloc: integer
+vfs.zfs.zil.clean_taskq_nthr_pct: integer
+vfs.zfs.zevent: node
+vfs.zfs.zevent.retain_expire_secs: unsigned integer
+vfs.zfs.zevent.retain_max: unsigned integer
+vfs.zfs.zevent.len_max: unsigned integer
+vfs.zfs.vnops: node
+vfs.zfs.vnops.read_chunk_size: uint64_t
+vfs.zfs.vdev: node
+vfs.zfs.vdev.removal_suspend_progress: unsigned integer
+vfs.zfs.vdev.removal_max_span: unsigned integer
+vfs.zfs.vdev.remove_max_segment: unsigned integer
+vfs.zfs.vdev.removal_ignore_errors: integer
+vfs.zfs.vdev.raidz_outlier_insensitivity: unsigned integer
+vfs.zfs.vdev.raidz_outlier_check_interval_ms: uint64_t
+vfs.zfs.vdev.read_sit_out_secs: unsigned long
+vfs.zfs.vdev.io_aggregate_rows: unsigned long
+vfs.zfs.vdev.expand_max_copy_bytes: unsigned long
+vfs.zfs.vdev.expand_max_reflow_bytes: unsigned long
+vfs.zfs.vdev.nia_delay: unsigned integer
+vfs.zfs.vdev.nia_credit: unsigned integer
+vfs.zfs.vdev.rebuild_min_active: unsigned integer
+vfs.zfs.vdev.rebuild_max_active: unsigned integer
+vfs.zfs.vdev.trim_min_active: unsigned integer
+vfs.zfs.vdev.trim_max_active: unsigned integer
+vfs.zfs.vdev.sync_write_min_active: unsigned integer
+vfs.zfs.vdev.sync_write_max_active: unsigned integer
+vfs.zfs.vdev.sync_read_min_active: unsigned integer
+vfs.zfs.vdev.sync_read_max_active: unsigned integer
+vfs.zfs.vdev.scrub_min_active: unsigned integer
+vfs.zfs.vdev.scrub_max_active: unsigned integer
+vfs.zfs.vdev.removal_min_active: unsigned integer
+vfs.zfs.vdev.removal_max_active: unsigned integer
+vfs.zfs.vdev.initializing_min_active: unsigned integer
+vfs.zfs.vdev.initializing_max_active: unsigned integer
+vfs.zfs.vdev.async_write_min_active: unsigned integer
+vfs.zfs.vdev.async_write_max_active: unsigned integer
+vfs.zfs.vdev.async_read_min_active: unsigned integer
+vfs.zfs.vdev.async_read_max_active: unsigned integer
+vfs.zfs.vdev.async_write_active_min_dirty_percent: unsigned integer
+vfs.zfs.vdev.async_write_active_max_dirty_percent: unsigned integer
+vfs.zfs.vdev.max_active: unsigned integer
+vfs.zfs.vdev.write_gap_limit: unsigned integer
+vfs.zfs.vdev.read_gap_limit: unsigned integer
+vfs.zfs.vdev.aggregation_limit_non_rotating: unsigned integer
+vfs.zfs.vdev.aggregation_limit: unsigned integer
+vfs.zfs.vdev.raidz_impl: string
+vfs.zfs.vdev.max_auto_ashift: unsigned integer
+vfs.zfs.vdev.min_auto_ashift: unsigned integer
+vfs.zfs.vdev.validate_skip: integer
+vfs.zfs.vdev.direct_write_verify: unsigned integer
+vfs.zfs.vdev.ms_count_limit: unsigned integer
+vfs.zfs.vdev.min_ms_count: unsigned integer
+vfs.zfs.vdev.max_ms_shift: unsigned integer
+vfs.zfs.vdev.default_ms_shift: unsigned integer
+vfs.zfs.vdev.default_ms_count: unsigned integer
+vfs.zfs.vdev.bio_delete_disable: integer
+vfs.zfs.vdev.bio_flush_disable: integer
+vfs.zfs.vdev.mirror: node
+vfs.zfs.vdev.mirror.non_rotating_seek_inc: integer
+vfs.zfs.vdev.mirror.non_rotating_inc: integer
+vfs.zfs.vdev.mirror.rotating_seek_offset: integer
+vfs.zfs.vdev.mirror.rotating_seek_inc: integer
+vfs.zfs.vdev.mirror.rotating_inc: integer
+vfs.zfs.vdev.file: node
+vfs.zfs.vdev.file.physical_ashift: unsigned integer
+vfs.zfs.vdev.file.logical_ashift: unsigned integer
+vfs.zfs.txg: node
+vfs.zfs.txg.timeout: unsigned integer
+vfs.zfs.txg.history: unsigned integer
+vfs.zfs.trim: node
+vfs.zfs.trim.queue_limit: unsigned integer
+vfs.zfs.trim.txg_batch: unsigned integer
+vfs.zfs.trim.metaslab_skip: unsigned integer
+vfs.zfs.trim.extent_bytes_min: unsigned integer
+vfs.zfs.trim.extent_bytes_max: unsigned integer
+vfs.zfs.spa: node
+vfs.zfs.spa.slop_shift: integer
+vfs.zfs.spa.asize_inflation: unsigned integer
+vfs.zfs.spa.upgrade_errlog_limit: unsigned integer
+vfs.zfs.spa.discard_memory_limit: uint64_t
+vfs.zfs.spa.flush_txg_time: unsigned integer
+vfs.zfs.spa.note_txg_time: unsigned integer
+vfs.zfs.spa.load_print_vdev_tree: integer
+vfs.zfs.spa.load_verify_data: integer
+vfs.zfs.spa.load_verify_metadata: integer
+vfs.zfs.spa.load_verify_shift: unsigned integer
+vfs.zfs.send: node
+vfs.zfs.send.override_estimate_recordsize: unsigned integer
+vfs.zfs.send.no_prefetch_queue_ff: unsigned integer
+vfs.zfs.send.queue_ff: unsigned integer
+vfs.zfs.send.no_prefetch_queue_length: unsigned integer
+vfs.zfs.send.unmodified_spill_blocks: integer
+vfs.zfs.send.queue_length: unsigned integer
+vfs.zfs.send.corrupt_data: integer
+vfs.zfs.recv: node
+vfs.zfs.recv.best_effort_corrective: integer
+vfs.zfs.recv.write_batch_size: unsigned integer
+vfs.zfs.recv.queue_ff: unsigned integer
+vfs.zfs.recv.queue_length: unsigned integer
+vfs.zfs.reconstruct: node
+vfs.zfs.reconstruct.indirect_combinations_max: unsigned integer
+vfs.zfs.prefetch: node
+vfs.zfs.prefetch.hole_shift: unsigned integer
+vfs.zfs.prefetch.max_reorder: unsigned integer
+vfs.zfs.prefetch.max_idistance: unsigned integer
+vfs.zfs.prefetch.max_distance: unsigned integer
+vfs.zfs.prefetch.min_distance: unsigned integer
+vfs.zfs.prefetch.max_sec_reap: unsigned integer
+vfs.zfs.prefetch.min_sec_reap: unsigned integer
+vfs.zfs.prefetch.max_streams: unsigned integer
+vfs.zfs.prefetch.disable: integer
+vfs.zfs.multihost: node
+vfs.zfs.multihost.history: unsigned integer
+vfs.zfs.multihost.import_intervals: unsigned integer
+vfs.zfs.multihost.fail_intervals: unsigned integer
+vfs.zfs.multihost.interval: uint64_t
+vfs.zfs.mg: node
+vfs.zfs.mg.fragmentation_threshold: unsigned integer
+vfs.zfs.mg.noalloc_threshold: unsigned integer
+vfs.zfs.metaslab: node
+vfs.zfs.metaslab.preload_pct: unsigned integer
+vfs.zfs.metaslab.find_max_tries: unsigned integer
+vfs.zfs.metaslab.try_hard_before_gang: integer
+vfs.zfs.metaslab.mem_limit: unsigned integer
+vfs.zfs.metaslab.max_size_cache_sec: uint64_t
+vfs.zfs.metaslab.df_use_largest_segment: integer
+vfs.zfs.metaslab.df_max_search: unsigned integer
+vfs.zfs.metaslab.force_ganging_pct: unsigned integer
+vfs.zfs.metaslab.force_ganging: uint64_t
+vfs.zfs.metaslab.switch_threshold: integer
+vfs.zfs.metaslab.segment_weight_enabled: integer
+vfs.zfs.metaslab.perf_bias: integer
+vfs.zfs.metaslab.bias_enabled: integer
+vfs.zfs.metaslab.lba_weighting_enabled: integer
+vfs.zfs.metaslab.fragmentation_threshold: unsigned integer
+vfs.zfs.metaslab.fragmentation_factor_enabled: integer
+vfs.zfs.metaslab.unload_delay_ms: unsigned integer
+vfs.zfs.metaslab.unload_delay: unsigned integer
+vfs.zfs.metaslab.preload_limit: unsigned integer
+vfs.zfs.metaslab.preload_enabled: integer
+vfs.zfs.metaslab.debug_unload: integer
+vfs.zfs.metaslab.debug_load: integer
+vfs.zfs.metaslab.aliquot: uint64_t
+vfs.zfs.metaslab.df_free_pct: unsigned integer
+vfs.zfs.metaslab.df_alloc_threshold: int64_t
+vfs.zfs.metaslab.sm_blksz_with_log: integer
+vfs.zfs.metaslab.sm_blksz_no_log: integer
+vfs.zfs.lua: node
+vfs.zfs.lua.max_memlimit: uint64_t
+vfs.zfs.lua.max_instrlimit: uint64_t
+vfs.zfs.livelist: node
+vfs.zfs.livelist.min_percent_shared: integer
+vfs.zfs.livelist.max_entries: uint64_t
+vfs.zfs.livelist.condense: node
+vfs.zfs.livelist.condense.new_alloc: integer
+vfs.zfs.livelist.condense.zthr_cancel: integer
+vfs.zfs.livelist.condense.sync_cancel: integer
+vfs.zfs.livelist.condense.sync_pause: integer
+vfs.zfs.livelist.condense.zthr_pause: integer
+vfs.zfs.l2arc: node
+vfs.zfs.l2arc.exclude_special: integer
+vfs.zfs.l2arc.mfuonly: integer
+vfs.zfs.l2arc.rebuild_blocks_min_l2size: uint64_t
+vfs.zfs.l2arc.rebuild_enabled: integer
+vfs.zfs.l2arc.meta_percent: unsigned integer
+vfs.zfs.l2arc.norw: integer
+vfs.zfs.l2arc.feed_again: integer
+vfs.zfs.l2arc.noprefetch: integer
+vfs.zfs.l2arc.feed_min_ms: uint64_t
+vfs.zfs.l2arc.feed_secs: uint64_t
+vfs.zfs.l2arc.trim_ahead: uint64_t
+vfs.zfs.l2arc.headroom_boost: uint64_t
+vfs.zfs.l2arc.headroom: uint64_t
+vfs.zfs.l2arc.write_boost: uint64_t
+vfs.zfs.l2arc.write_max: uint64_t
+vfs.zfs.dedup: node
+vfs.zfs.dedup.ddt_zap_default_ibs: unsigned integer
+vfs.zfs.dedup.ddt_zap_default_bs: unsigned integer
+vfs.zfs.dedup.log_mem_max_percent: unsigned integer
+vfs.zfs.dedup.log_mem_max: uint64_t
+vfs.zfs.dedup.log_txg_max: unsigned integer
+vfs.zfs.dedup.log_flush_flow_rate_txgs: unsigned integer
+vfs.zfs.dedup.log_hard_cap: unsigned integer
+vfs.zfs.dedup.log_cap: unsigned integer
+vfs.zfs.dedup.log_flush_txgs: unsigned integer
+vfs.zfs.dedup.log_flush_entries_max: unsigned integer
+vfs.zfs.dedup.log_flush_entries_min: unsigned integer
+vfs.zfs.dedup.log_flush_min_time_ms: unsigned integer
+vfs.zfs.dedup.prefetch: integer
+vfs.zfs.deadman: node
+vfs.zfs.deadman.ziotime_ms: uint64_t
+vfs.zfs.deadman.synctime_ms: uint64_t
+vfs.zfs.deadman.failmode: string
+vfs.zfs.deadman.enabled: integer
+vfs.zfs.deadman.checktime_ms: uint64_t
+vfs.zfs.dbuf_cache: node
+vfs.zfs.dbuf_cache.lowater_pct: unsigned integer
+vfs.zfs.dbuf_cache.hiwater_pct: unsigned integer
+vfs.zfs.dbuf_cache.max_bytes: uint64_t
+vfs.zfs.dbuf: node
+vfs.zfs.dbuf.mutex_cache_shift: unsigned integer
+vfs.zfs.dbuf.metadata_cache_shift: unsigned integer
+vfs.zfs.dbuf.cache_shift: unsigned integer
+vfs.zfs.dbuf.metadata_cache_max_bytes: uint64_t
+vfs.zfs.condense: node
+vfs.zfs.condense.indirect_commit_entry_delay_ms: unsigned integer
+vfs.zfs.condense.max_obsolete_bytes: uint64_t
+vfs.zfs.condense.min_mapping_bytes: uint64_t
+vfs.zfs.condense.indirect_obsolete_pct: unsigned integer
+vfs.zfs.condense.indirect_vdevs_enable: integer
+vfs.zfs.brt: node
+vfs.zfs.brt.brt_zap_default_ibs: unsigned integer
+vfs.zfs.brt.brt_zap_default_bs: unsigned integer
+vfs.zfs.brt.brt_zap_prefetch: integer
+vfs.zfs.arc: node
+vfs.zfs.arc.evict_threads: unsigned integer
+vfs.zfs.arc.prune_task_threads: integer
+vfs.zfs.arc.evict_batches_limit: unsigned integer
+vfs.zfs.arc.evict_batch_limit: unsigned integer
+vfs.zfs.arc.eviction_pct: unsigned integer
+vfs.zfs.arc.dnode_reduce_percent: unsigned integer
+vfs.zfs.arc.dnode_limit_percent: integer
+vfs.zfs.arc.dnode_limit: uint64_t
+vfs.zfs.arc.sys_free: uint64_t
+vfs.zfs.arc.lotsfree_percent: integer
+vfs.zfs.arc.min_prescient_prefetch_ms: integer
+vfs.zfs.arc.min_prefetch_ms: integer
+vfs.zfs.arc.average_blocksize: unsigned integer
+vfs.zfs.arc.pc_percent: unsigned integer
+vfs.zfs.arc.shrink_shift: integer
+vfs.zfs.arc.grow_retry: integer
+vfs.zfs.arc.meta_balance: unsigned integer
+vfs.zfs.arc.max: uint64_t
+vfs.zfs.arc.min: uint64_t
+vfs.zfs.arc.no_grow_shift: integer
+vfs.zfs.arc.free_target: unsigned integer
+vfs.zfs.crypt_sessions: integer
+vfs.zfs.abd_scatter_min_size: unsigned long
+vfs.zfs.abd_scatter_enabled: integer
+vfs.zfs.sha512_impl: string
+vfs.zfs.sha256_impl: string
+vfs.zfs.blake3_impl: string

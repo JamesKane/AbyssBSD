@@ -59,6 +59,8 @@ mod kernel {
         pub threads: usize,
         /// Keys of thread-specific data, whose destructors are the C's.
         pub keys: usize,
+        /// Statistics still shown as sysctls, whose readers are the module's code.
+        pub statistics: usize,
     }
 
     /// What is outstanding.
@@ -70,6 +72,7 @@ mod kernel {
             bytes,
             threads: thread::live(),
             keys: thread::keys(),
+            statistics: crate::kstat::shown(),
         }
     }
 
@@ -77,11 +80,13 @@ mod kernel {
     pub fn report(left: &Ledger) {
         crate::print::warn(
             alloc::format!(
-                "zfs: left behind: {} allocations ({} bytes), {} threads, {} data keys\n",
+                "zfs: left behind: {} allocations ({} bytes), {} threads, {} data keys, \
+                 {} statistics\n",
                 left.allocations,
                 left.bytes,
                 left.threads,
-                left.keys
+                left.keys,
+                left.statistics
             )
             .as_bytes(),
         );
@@ -99,6 +104,7 @@ mod kernel {
     pub fn stop(s: &Sleepable) -> Ledger {
         taskq::stop(s);
         thread::stop(s);
+        crate::kstat::stop(s);
         ledger()
     }
 }

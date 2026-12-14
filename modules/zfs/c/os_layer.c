@@ -9,9 +9,15 @@
 #include <sys/abd_impl.h>
 #include <sys/arc_impl.h>
 #include <sys/dmu_objset.h>
+#include <sys/spa.h>
+#include <sys/sbuf.h>
 #include <sys/kstat.h>
 #include <sys/procfs_list.h>
 #include <sys/zfs_quota.h>
+#include <sys/zfs_ioctl.h>
+#include <sys/zfs_vfsops.h>
+#include <sys/zfs_ioctl_impl.h>
+#include <sys/zfs_ioctl_compat.h>
 
 /* abd_t: the Rust reads these two words, and the rest at abd_u's offset. */
 _Static_assert(offsetof(abd_t, abd_flags) == 0, "abd_flags");
@@ -145,4 +151,84 @@ zfs_abyss_sha2_check(void)
 	if (s512[0] != 0xddaf35a193617abaULL || s512[7] != 0x2a9ac94fa54ca49fULL)
 		return (512);
 	return (0);
+}
+
+/* What /dev/zfs needs (os/control.rs). */
+const size_t zfs_abyss_cmd_size = sizeof (zfs_cmd_t);
+_Static_assert(sizeof (zfs_iocparm_t) == 24, "zfs_iocparm_t");
+_Static_assert(offsetof(zfs_iocparm_t, zfs_cmd) == 8, "zfs_cmd");
+
+extern kmutex_t zfsdev_state_lock;
+
+int
+zfs_abyss_state_init(void *priv)
+{
+	int error;
+
+	mutex_enter(&zfsdev_state_lock);
+	error = zfsdev_state_init(priv);
+	mutex_exit(&zfsdev_state_lock);
+	return (error);
+}
+
+uint64_t
+zfs_abyss_max_nvlist_src_size(void)
+{
+	return (zfs_max_nvlist_src_size);
+}
+
+/* The version sysctls' values (os/params.rs). */
+const int zfs_abyss_ioctl_version = ZFS_IOCVER_OZFS;
+const char zfs_abyss_module_version[] = ZFS_META_VERSION "-" ZFS_META_RELEASE;
+
+/* What the setters of parameters need of names that are macros. */
+const uint64_t zfs_abyss_min_arc_max = MIN_ARC_MAX;
+
+uint64_t
+zfs_abyss_arc_c_min(void)
+{
+	return (arc_c_min);
+}
+
+uint64_t
+zfs_abyss_arc_c_max(void)
+{
+	return (arc_c_max);
+}
+
+int
+zfs_abyss_spa_up(void)
+{
+	return (spa_mode_global != SPA_MODE_UNINIT);
+}
+
+/*
+ * The sink of a handler that formats into a string buffer, which sysctl
+ * gives back whole.
+ */
+static int
+zfs_abyss_sysctl_drain(void *req, const char *data, int len)
+{
+	return (spl_sysctl_out(req, data, len) != 0 ? -ENOMEM : len);
+}
+
+struct sbuf *
+sbuf_new_for_sysctl(struct sbuf *s, char *buf, int len,
+    struct sysctl_req *req)
+{
+	s = sbuf_new(s, buf, len, SBUF_AUTOEXTEND);
+	sbuf_set_drain(s, zfs_abyss_sysctl_drain, req);
+	return (s);
+}
+/* tests/user/kld.c writes a command by these. */
+_Static_assert(offsetof(zfs_cmd_t, zc_nvlist_dst) == 1040, "zc_nvlist_dst");
+_Static_assert(offsetof(zfs_cmd_t, zc_nvlist_dst_size) == 1048, "dst_size");
+
+extern uint_t rrw_tsd_key;
+
+/* Whether this thread still holds a reader-writer lock for reading. */
+int
+zfs_abyss_reader_locks_held(void)
+{
+	return (tsd_get(rrw_tsd_key) != NULL);
 }

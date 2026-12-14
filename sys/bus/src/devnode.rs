@@ -8,8 +8,10 @@
 //! before the driver stops. Files left open then answer `ENXIO`, as for a device destroyed under
 //! them.
 //!
-//! Only reads, writes, and `ioctl` are passed on. A per-open device, `mmap`, and event filters
-//! would hand the file an object of the driver's, which the gate could not take back.
+//! Reads, writes, and `ioctl` are passed on, and a per-open device (`devfs_set_cdevpriv`): the
+//! file holds the framework's [`Opened`] in its place, which reaches the driver's through the
+//! same gate, so that detach takes every open's device back. `mmap` and event filters are not:
+//! they would hand the file an object of the driver's, which the gate could not take back.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -23,23 +25,61 @@ use vfs::{CharDevice, Uio};
 
 use crate::gate::Gate;
 
-/// The framework's object: the gate and, while it is open, the driver's device.
-struct Gated {
+/// A driver's device, until the gate takes it back.
+type Held = SpinLock<Option<Arc<dyn CharDevice>>>;
+
+/// What a node and the files open on it share.
+struct Shared {
     gate: Box<Gate>,
-    dev: SpinLock<Option<Arc<dyn CharDevice>>>,
+    /// The per-open devices of the files now open.
+    opens: SpinLock<Vec<Arc<Held>>>,
 }
 
-impl Gated {
-    /// Runs `f` on the driver's device, inside the gate.
-    fn call<R>(&self, f: impl FnOnce(&dyn CharDevice) -> Result<R, Errno>) -> Result<R, Errno> {
-        let _inside = self.gate.enter().map_err(|_| Errno::ENXIO)?;
-        // Dropped before the guard: no reference is left once the gate has drained.
-        let dev = self.dev.lock().clone().ok_or(Errno::ENXIO)?;
-        f(&*dev)
-    }
+/// Runs `f` on the device `held` holds, inside the gate.
+fn call<R>(
+    gate: &Gate,
+    held: &Held,
+    f: impl FnOnce(&dyn CharDevice) -> Result<R, Errno>,
+) -> Result<R, Errno> {
+    let _inside = gate.enter().map_err(|_| Errno::ENXIO)?;
+    // Dropped before the guard: no reference is left once the gate has drained.
+    let dev = held.lock().clone().ok_or(Errno::ENXIO)?;
+    f(&*dev)
+}
+
+/// The framework's object: the gate and, until it is revoked, the driver's device.
+struct Gated {
+    shared: Arc<Shared>,
+    dev: Held,
+}
+
+/// One open file's per-open device.
+struct Opened {
+    shared: Arc<Shared>,
+    held: Arc<Held>,
 }
 
 impl CharDevice for Gated {
+    fn instance_open(
+        &self,
+        s: &Sleepable,
+        nonblock: bool,
+        read: bool,
+        write: bool,
+    ) -> Result<Option<Arc<dyn CharDevice>>, Errno> {
+        call(&self.shared.gate, &self.dev, |d| {
+            let Some(dev) = d.instance_open(s, nonblock, read, write)? else {
+                return Ok(None);
+            };
+            let held = Arc::new(SpinLock::new(Some(dev)));
+            self.shared.opens.lock().push(Arc::clone(&held));
+            Ok(Some(Arc::new(Opened {
+                shared: Arc::clone(&self.shared),
+                held,
+            }) as Arc<dyn CharDevice>))
+        })
+    }
+
     fn read(
         &self,
         s: &Sleepable,
@@ -47,7 +87,9 @@ impl CharDevice for Gated {
         offset: u64,
         nonblock: bool,
     ) -> Result<usize, Errno> {
-        self.call(|d| d.read(s, uio, offset, nonblock))
+        call(&self.shared.gate, &self.dev, |d| {
+            d.read(s, uio, offset, nonblock)
+        })
     }
 
     fn write(
@@ -57,7 +99,9 @@ impl CharDevice for Gated {
         offset: u64,
         nonblock: bool,
     ) -> Result<usize, Errno> {
-        self.call(|d| d.write(s, uio, offset, nonblock))
+        call(&self.shared.gate, &self.dev, |d| {
+            d.write(s, uio, offset, nonblock)
+        })
     }
 
     fn ioctl_file(
@@ -67,7 +111,63 @@ impl CharDevice for Gated {
         arg: &mut [u8],
         fflag: u32,
     ) -> Result<usize, Errno> {
-        self.call(|d| d.ioctl_file(s, req, arg, fflag))
+        call(&self.shared.gate, &self.dev, |d| {
+            d.ioctl_file(s, req, arg, fflag)
+        })
+    }
+}
+
+impl CharDevice for Opened {
+    fn read(
+        &self,
+        s: &Sleepable,
+        uio: &mut dyn Uio,
+        offset: u64,
+        nonblock: bool,
+    ) -> Result<usize, Errno> {
+        call(&self.shared.gate, &self.held, |d| {
+            d.read(s, uio, offset, nonblock)
+        })
+    }
+
+    fn write(
+        &self,
+        s: &Sleepable,
+        uio: &mut dyn Uio,
+        offset: u64,
+        nonblock: bool,
+    ) -> Result<usize, Errno> {
+        call(&self.shared.gate, &self.held, |d| {
+            d.write(s, uio, offset, nonblock)
+        })
+    }
+
+    fn ioctl_file(
+        &self,
+        s: &Sleepable,
+        req: u32,
+        arg: &mut [u8],
+        fflag: u32,
+    ) -> Result<usize, Errno> {
+        call(&self.shared.gate, &self.held, |d| {
+            d.ioctl_file(s, req, arg, fflag)
+        })
+    }
+}
+
+impl Drop for Opened {
+    /// The last close: the driver's per-open device goes, unless the gate has taken it, or is
+    /// about to.
+    fn drop(&mut self) {
+        let Ok(_inside) = self.shared.gate.enter() else {
+            return;
+        };
+        let dev = self.held.lock().take();
+        self.shared
+            .opens
+            .lock()
+            .retain(|h| !Arc::ptr_eq(h, &self.held));
+        drop(dev);
     }
 }
 
@@ -96,7 +196,10 @@ impl DevNode {
         dev: Arc<dyn CharDevice>,
     ) -> Option<Self> {
         let gated = Arc::new(Gated {
-            gate: Gate::boxed(),
+            shared: Arc::new(Shared {
+                gate: Gate::boxed(),
+                opens: SpinLock::new(Vec::new()),
+            }),
             dev: SpinLock::new(Some(dev)),
         });
         let path = path.as_bytes().to_vec();
@@ -117,7 +220,12 @@ impl DevNode {
     #[inline(never)]
     pub fn revoke(self, s: &Sleepable) {
         vfs::devices::destroy_dev(s, &self.path);
-        self.gated.gate.revoke(s);
+        self.gated.shared.gate.revoke(s);
+        let opens = core::mem::take(&mut *self.gated.shared.opens.lock());
+        for held in opens {
+            let dev = held.lock().take();
+            drop(dev);
+        }
         let dev = self.gated.dev.lock().take();
         drop(dev);
         drop(ManuallyDrop::into_inner(self.gated));

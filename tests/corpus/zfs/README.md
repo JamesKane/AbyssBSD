@@ -11,3 +11,8 @@ Made by `tests/zfs/capture.sh` on FreeBSD 15.1 amd64 (`release.txt`), 2026-12-13
 
 The `zfs_cmd_t` and label offsets of §3 are not here: the build checks them against FreeBSD's
 headers.
+
+For step 5, read from the running 15.1 amd64 server (2026-12-13):
+
+- `sysctl-vfs-zfs.txt`: `sysctl -at vfs.zfs`, each name with its type.
+- `sysctl-kstat-misc.txt`: the names of `sysctl -aN kstat.zfs.misc`.

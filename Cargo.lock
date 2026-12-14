@@ -1129,6 +1129,10 @@ dependencies = [
  "crypto",
  "module",
  "sched",
+ "security",
+ "sync",
+ "sysctl",
+ "vfs",
  "zfs-spl",
 ]
 
@@ -1877,4 +1881,5 @@ dependencies = [
  "abi",
  "sched",
  "sync",
+ "sysctl",
 ]

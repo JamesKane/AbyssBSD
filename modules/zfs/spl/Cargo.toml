@@ -16,6 +16,7 @@ bench = false
 abi = { path = "../../../lib/base/abi" }
 sched = { path = "../../../sys/sched" }
 sync = { path = "../../../sys/sync" }
+sysctl = { path = "../../../sys/sysctl" }
 
 [lints]
 workspace = true

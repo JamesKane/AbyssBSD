@@ -67,6 +67,11 @@ pub(crate) fn keep() {
         sysctl::Tree::add_value,
         sysctl::Tree::add_writable,
         sysctl::Tree::child,
+        sysctl::Tree::remove,
+        sysctl::Value::int,
+        sysctl::Value::text,
+        bus::DevNode::publish,
+        security::Cred::priv_check,
         bus::manager::manager,
         drm::card::register,
         drm::page_object,
@@ -94,6 +99,16 @@ pub(crate) fn keep() {
         abyss_lowmem_poke,
         abyss_console_write,
         abyss_random_fill,
+        abyss_copyin,
+        abyss_copyout,
+        abyss_copyinstr,
+        abyss_current_cred,
+        abyss_cred_retain,
+        abyss_cred_release,
+        abyss_root_cred,
+        abyss_getenv,
+        abyss_with_sysctls,
+        abyss_hostid,
     );
     // What the GPU modules use that the others above do not.
     export::keep!(
@@ -101,6 +116,7 @@ pub(crate) fn keep() {
         asmc::on_platform_limit,
         asmc::platform_limit,
         bus::manager::Manager::acpi_table,
+        sched::Thread::stack_bounds,
         bus::manager::Manager::console_framebuffer,
         drm::driver::IoctlCx::new_device_gem,
         drm::gem::Gem::is_device,
@@ -449,4 +465,84 @@ fn abyss_console_write(text: &[u8]) {
 #[unsafe(no_mangle)]
 fn abyss_random_fill(out: &mut [u8]) -> bool {
     crate::random::fill(out).is_ok()
+}
+
+/// `copyin` from the calling process's memory; false for a fault.
+///
+/// # Safety
+/// `to` is writable for `len` bytes, with no reference to them live meanwhile.
+#[unsafe(no_mangle)]
+unsafe fn abyss_copyin(from: u64, to: *mut u8, len: usize) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { crate::uaccess::copy_in_raw(to, len, from) }.is_ok()
+}
+
+/// `copyout` to the calling process's memory; false for a fault.
+///
+/// # Safety
+/// `from` is readable for `len` bytes.
+#[unsafe(no_mangle)]
+unsafe fn abyss_copyout(from: *const u8, to: u64, len: usize) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { crate::uaccess::copy_out_raw(to, from, len) }.is_ok()
+}
+
+/// `copyinstr`: the string at `from` into `to`, its length without the NUL; `Err(true)`
+/// for one that does not fit, `Err(false)` for a fault.
+#[unsafe(no_mangle)]
+fn abyss_copyinstr(from: u64, to: &mut [u8]) -> Result<usize, bool> {
+    crate::uaccess::copy_in_str(from, to)
+        .map_err(|e| matches!(e, crate::uaccess::StrError::TooLong))
+}
+
+/// The calling process's credential (the superuser's for a thread of the kernel), with a count
+/// held: a module's C keeps credentials by address, and does not take them apart.
+#[unsafe(no_mangle)]
+fn abyss_current_cred() -> *const security::Cred {
+    let cred = crate::proc::Process::current().map_or_else(crate::cred::root_shared, |p| p.cred());
+    alloc::sync::Arc::into_raw(cred)
+}
+
+/// Another count on a credential (`crhold`).
+///
+/// # Safety
+/// `cred` is one that a count is held on.
+#[unsafe(no_mangle)]
+unsafe fn abyss_cred_retain(cred: *const security::Cred) {
+    // SAFETY: the caller's contract: an `Arc`'s pointer, alive.
+    unsafe { alloc::sync::Arc::increment_strong_count(cred) };
+}
+
+/// Gives a count back (`crfree`).
+///
+/// # Safety
+/// The caller holds the count, and does not use the address for it again.
+#[unsafe(no_mangle)]
+unsafe fn abyss_cred_release(cred: *const security::Cred) {
+    // SAFETY: the caller's contract.
+    unsafe { alloc::sync::Arc::decrement_strong_count(cred) };
+}
+
+/// The superuser's credential, which lasts as long as the kernel.
+#[unsafe(no_mangle)]
+fn abyss_root_cred() -> *const security::Cred {
+    alloc::sync::Arc::as_ptr(crate::cred::root())
+}
+
+/// `kern_getenv`.
+#[unsafe(no_mangle)]
+fn abyss_getenv(name: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+    crate::kenv::get(name)
+}
+
+/// Runs `f` on the sysctl tree, under its lock.
+#[unsafe(no_mangle)]
+fn abyss_with_sysctls(s: &sched::Sleepable, f: &mut dyn FnMut(&mut sysctl::Tree)) {
+    crate::sysctl::with(s, |t| f(t));
+}
+
+/// The host's id (`kern.hostid`) as the calling process's jail has it.
+#[unsafe(no_mangle)]
+fn abyss_hostid() -> u64 {
+    crate::prison::current().settings().hostid
 }

@@ -49,15 +49,6 @@ extern "C" fn zvol_fini() {
     unsafe { zvol_fini_impl() };
 }
 
-/// `/dev/zfs`, which step 5 makes.
-#[unsafe(no_mangle)]
-extern "C" fn zfsdev_attach() -> c_int {
-    0
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn zfsdev_detach() {}
-
 /// The control requests of the system's own (jails, `nextboot`): none is registered, so each
 /// is refused as unknown.
 #[unsafe(no_mangle)]
