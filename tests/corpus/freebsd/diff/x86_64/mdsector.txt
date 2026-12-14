@@ -1,0 +1,47 @@
+$ mdconfig -a -t malloc -s 600k -S 3072 -u 10
+mdconfig: ioctl(/dev/mdctl): Invalid argument
+(exit 1)
+$ mdconfig -a -t vnode -f md10.file -S 3072 -u 10
+(exit 0)
+$ diskinfo md10
+md10 3072 614400 200 0 0
+(exit 0)
+$ sh -c dd if=in.10 of=/dev/md10 bs=614400 2> /dev/null && echo written
+written
+(exit 0)
+$ sh -c dd if=/dev/md10 bs=614400 2> /dev/null | cmp - in.10 && echo read back
+read back
+(exit 0)
+$ sh -c dd if=/dev/md10 of=/dev/null bs=2m 2>&1 | head -1
+dd: /dev/md10: Invalid argument
+(exit 0)
+$ sh -c trim -f /dev/md10 > /dev/null && echo trimmed
+trimmed
+(exit 0)
+$ sh -c dd if=/dev/md10 bs=614400 2> /dev/null | tr -d '\000' | wc -c
+0
+(exit 0)
+$ mdconfig -d -u 10
+(exit 0)
+$ mdconfig -a -t malloc -s 3m -S 1048576 -u 11
+(exit 0)
+$ diskinfo md11
+md11 1048576 3145728 3 0 0
+(exit 0)
+$ sh -c dd if=in.11 of=/dev/md11 bs=3145728 2> /dev/null && echo written
+written
+(exit 0)
+$ sh -c dd if=/dev/md11 bs=3145728 2> /dev/null | cmp - in.11 && echo read back
+read back
+(exit 0)
+$ sh -c dd if=/dev/md11 of=/dev/null bs=2m 2>&1 | head -1
+1+1 records in
+(exit 0)
+$ sh -c trim -f /dev/md11 > /dev/null && echo trimmed
+trimmed
+(exit 0)
+$ sh -c dd if=/dev/md11 bs=3145728 2> /dev/null | tr -d '\000' | wc -c
+0
+(exit 0)
+$ mdconfig -d -u 11
+(exit 0)

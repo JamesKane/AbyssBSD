@@ -1558,6 +1558,8 @@ pub fn all() -> Vec<Arc<Disk>> {
 /// Publishes a disk, announces it as FreeBSD does, and publishes its GPT
 /// partitions. Call from the driver's `start`, ready for I/O.
 pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Arc<Disk> {
+    let sector = info.sector_size.max(1);
+    let ss = usize::try_from(sector).unwrap_or(usize::MAX);
     let n = queues.queues().max(1);
     let queues = PreemptLock::new(Some(queues));
     let serial = next_serial();
@@ -1566,8 +1568,12 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         serial,
         sector_size: info.sector_size,
         sectors: AtomicU64::new(info.sectors),
-        max_transfer: info.max_transfer,
-        delete_max: info.delete_max,
+        // Whole sectors, so that every piece a request is split into passes `check`: a
+        // driver's limit need not be a multiple of the sector (`vtblk` counts discards in
+        // 512-byte units on a 4 KiB disk; `md` takes sectors of 3 KiB, or larger than its
+        // transfer). A transfer is at least one sector; less than a sector cannot delete.
+        max_transfer: (info.max_transfer / ss * ss).max(ss),
+        delete_max: info.delete_max / u64::from(sector) * u64::from(sector),
         read_only: info.read_only,
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),

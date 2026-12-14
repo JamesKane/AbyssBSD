@@ -252,13 +252,26 @@ impl DiskDev {
         if !offset.is_multiple_of(ss) || !(len as u64).is_multiple_of(ss) {
             return Err(Errno::EINVAL);
         }
+        // `physio` sends at most `maxphys` a request, and `g_io_check` refuses one of part of a
+        // sector: past `maxphys`, a disk whose sectors do not divide it answers `EINVAL`.
+        if len as u64 > crate::aio::MAXPHYS && !crate::aio::MAXPHYS.is_multiple_of(ss) {
+            return Err(Errno::EINVAL);
+        }
         let size = self.0.bytes();
         let n = usize::try_from(size.saturating_sub(offset)).unwrap_or(usize::MAX);
         Ok((offset, len.min(n)))
     }
+
+    /// What one copy through the kernel moves: about [`CHUNK`], in whole sectors.
+    fn chunk(&self) -> usize {
+        let ss = usize::try_from(self.0.sector_size())
+            .unwrap_or(usize::MAX)
+            .max(1);
+        (CHUNK / ss * ss).max(ss)
+    }
 }
 
-/// Transfers at most this much per disk request.
+/// Transfers at most about this much per disk request: whole sectors, at least one.
 const CHUNK: usize = 128 * 1024;
 
 impl CharDevice for DiskDev {
@@ -280,9 +293,10 @@ impl CharDevice for DiskDev {
 
     fn read(&self, s: &Sleepable, uio: &mut dyn Uio, offset: u64, _: bool) -> Result<usize, Errno> {
         let (at, len) = self.range(offset, uio.resid())?;
+        let chunk = self.chunk();
         let mut done = 0;
         while done < len {
-            let n = CHUNK.min(len - done);
+            let n = chunk.min(len - done);
             let data = self.0.read(s, at + done as u64, n).map_err(bio_errno)?;
             let moved = uio.copy_out(&data)?;
             done += moved;
@@ -304,10 +318,11 @@ impl CharDevice for DiskDev {
         if len == 0 && uio.resid() > 0 {
             return Err(Errno::ENOSPC);
         }
-        let mut buf = alloc::vec![0u8; CHUNK.min(len)];
+        let chunk = self.chunk();
+        let mut buf = alloc::vec![0u8; chunk.min(len)];
         let mut done = 0;
         while done < len {
-            let n = CHUNK.min(len - done);
+            let n = chunk.min(len - done);
             let got = uio.copy_in(&mut buf[..n])?;
             self.0
                 .write(s, at + done as u64, &buf[..got])

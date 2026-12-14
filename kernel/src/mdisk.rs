@@ -384,8 +384,9 @@ fn attach(s: &Sleepable, arg: &mut [u8]) -> Result<(), Errno> {
         sectors: size / u64::from(sector_size),
         max_transfer: MAX_TRANSFER,
         read_only: options & MD_READONLY != 0,
-        // Every kind deletes (`sc->candelete`), in `geom_disk`'s default pieces.
-        delete_max: MAX_TRANSFER as u64,
+        // Every kind deletes (`sc->candelete`), any length at once: `md` is its own GEOM
+        // class, not a `geom_disk` with a `d_delmaxsize`.
+        delete_max: u64::MAX,
     };
     // `int`s: a negative one is none.
     let geometry =
