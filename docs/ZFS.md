@@ -424,7 +424,15 @@ made here was imported, mounted and scrubbed by FreeBSD 15.1 (`tests/zfs/exchang
   keeps and stands in for the rest (`kernel/src/exports.rs`).
 - A kernel fault it found: `aio` on a disk answered `EFAULT` for buffers not yet touched, having
   looked at them under a spin lock. `zpool import` reads labels that way.
-- Guest stack marks: 9.3 KiB (`x86_64`) and 10.6 KiB (`aarch64`) of 16 KiB.
+- Guest stack marks: 9,312 bytes (`x86_64`) and 10,640 (`aarch64`) of 16,384.
+- Left as they are, found in review:
+  - `set_table`, `withdraw` and `relabel` are not under the lock that `spoil` and `retaste` share.
+  - A claim can take a partition already spoiled, as `is_gone` follows the disk that held it.
+  - Read-only claims of a disk and of its partition refuse each other, where FreeBSD allows both.
+  - Under a read-only claim of a whole disk, `gpart` can still write a table nested in a partition.
+  - A disk queue's deferred list can still allocate.
+  - The vdev's claim spoils a table even while a partition is open for reading, as FreeBSD's
+    `g_part_spoiled` does. `geom_kern`'s own write open leaves a table with a partition in use.
 
 ## 9. Risks
 
