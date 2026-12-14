@@ -236,7 +236,7 @@ fn a_disk_is_trimmed_by_what_its_pages_offer() {
     let page = |code: u8, payload: &[u8]| {
         let mut p = [0u8; 64];
         p[1] = code;
-        p[3] = payload.len() as u8;
+        p[3] = u8::try_from(payload.len()).expect("a short page");
         p[4..4 + payload.len()].copy_from_slice(payload);
         p
     };

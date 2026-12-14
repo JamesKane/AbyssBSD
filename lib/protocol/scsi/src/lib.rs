@@ -314,12 +314,12 @@ pub mod vpd {
 }
 
 /// An UNMAP parameter list's bytes, with its one descriptor.
-pub const UNMAP_LIST: usize = 24;
+pub const UNMAP_LIST: u16 = 24;
 
 /// The parameter list of an UNMAP of `blocks` blocks from `lba`.
 #[must_use]
-pub fn unmap_list(lba: u64, blocks: u32) -> [u8; UNMAP_LIST] {
-    let mut p = [0; UNMAP_LIST];
+pub fn unmap_list(lba: u64, blocks: u32) -> [u8; UNMAP_LIST as usize] {
+    let mut p = [0; UNMAP_LIST as usize];
     // What follows the length itself, then the descriptors' length.
     p[1] = 22;
     p[3] = 16;

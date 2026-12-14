@@ -396,7 +396,7 @@ impl Inner {
                 let size = usize::try_from(block).unwrap_or(512);
                 let (cdb, data) = match unit.trim {
                     Some(Trim::Unmap) => (
-                        Cdb::unmap(scsi::UNMAP_LIST as u16),
+                        Cdb::unmap(scsi::UNMAP_LIST),
                         scsi::unmap_list(lba, blocks).to_vec(),
                     ),
                     Some(Trim::WriteSame16) => {
