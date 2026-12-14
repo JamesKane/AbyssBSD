@@ -7299,8 +7299,13 @@ mod user_memory {
                      [ \"$(md5 -q /mnt/w$i)\" = \"$(cat /tmp/lowmem.$i)\" ] || exit 5; \
                      i=$((i+1)); done; \
                  stats \"read back\"; rm /mnt/w* /tmp/lowmem.[0-9]*; \
+                 dd if=/dev/zero of=/mnt/big bs=1m count={big} 2>/dev/null || exit 8; \
+                 sync; dd if=/mnt/big of=/dev/null bs=128k || exit 9; \
+                 stats \"one large file read\"; rm /mnt/big; \
                  umount /mnt || exit 6; exit 7",
                 dev = disk.name(),
+                // One file alone larger than memory: all there is to free while it is read.
+                big = 2 * ram_mib,
             );
             let p = Process::spawn(
                 &s,

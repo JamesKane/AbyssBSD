@@ -22,6 +22,7 @@
  * Links with: -lthr
  */
 
+#include <sys/disk.h>
 #include <sys/param.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -785,6 +786,133 @@ arc_floor(unsigned long bytes)
 }
 
 /*
+ * A send stream's record (dmu_replay_record_t) is 312 bytes: its type, its
+ * payload's length, and fields that depend on the type. The last record holds
+ * the Fletcher checksum of every byte before it.
+ */
+#define	RECORD	312
+#define	BIG	(48u << 20)
+#define	BLOCK	(128u << 10)
+
+struct fletcher {
+	uint64_t a, b, c, d;
+};
+
+static void
+put(int fd, struct fletcher *f, const void *data, size_t len)
+{
+	const uint32_t *w = data;
+	size_t i;
+
+	for (i = 0; i < len / sizeof(*w); i++) {
+		f->a += w[i];
+		f->b += f->a;
+		f->c += f->b;
+		f->d += f->c;
+	}
+	CHECK(write(fd, data, len) == (ssize_t)len, "%s", strerror(errno));
+}
+
+static void
+set32(uint8_t *record, size_t at, uint32_t v)
+{
+	memcpy(record + at, &v, sizeof(v));
+}
+
+static void
+set64(uint8_t *record, size_t at, uint64_t v)
+{
+	memcpy(record + at, &v, sizeof(v));
+}
+
+/*
+ * Writes the stream at `from` to `out`, adding before its end an object of BIG
+ * bytes that do not compress. No directory names it; its blocks are the point.
+ */
+static void
+enlarge(const char *from, int out)
+{
+	static uint8_t stream[1 << 20];
+	static uint64_t block[BLOCK / sizeof(uint64_t)];
+	uint8_t record[RECORD];
+	struct fletcher f = { 0 };
+	uint64_t guid, x = 1;
+	uint32_t at, i;
+	ssize_t len;
+	int in;
+
+	in = open(from, O_RDONLY);
+	len = read(in, stream, sizeof(stream));
+	CHECK(in >= 0 && len >= 2 * RECORD &&
+	    len < (ssize_t)sizeof(stream), "stream of %zd bytes", len);
+	close(in);
+	/* The first record holds the snapshot's guid; the last is the end. */
+	memcpy(&guid, stream + 40, sizeof(guid));
+	put(out, &f, stream, len - RECORD);
+
+	memset(record, 0, sizeof(record));
+	set32(record, 0, 1);		/* DRR_OBJECT */
+	set64(record, 8, 200);		/* a number nothing has */
+	set32(record, 16, 19);		/* DMU_OT_PLAIN_FILE_CONTENTS */
+	set32(record, 24, BLOCK);
+	set64(record, 40, guid);
+	put(out, &f, record, sizeof(record));
+	for (at = 0; at < BIG; at += BLOCK) {
+		memset(record, 0, sizeof(record));
+		set32(record, 0, 3);	/* DRR_WRITE */
+		set32(record, 4, BLOCK);
+		set64(record, 8, 200);
+		set32(record, 16, 19);
+		set64(record, 24, at);
+		set64(record, 32, BLOCK);
+		set64(record, 40, guid);
+		put(out, &f, record, sizeof(record));
+		for (i = 0; i < nitems(block); i++) {
+			x ^= x << 13;
+			x ^= x >> 7;
+			x ^= x << 17;
+			block[i] = x;
+		}
+		put(out, &f, block, sizeof(block));
+	}
+
+	memset(record, 0, sizeof(record));
+	set32(record, 0, 5);		/* DRR_END */
+	memcpy(record + 8, &f, sizeof(f));
+	set64(record, 40, guid);
+	CHECK(write(out, record, sizeof(record)) == sizeof(record), "%s",
+	    strerror(errno));
+}
+
+/*
+ * Receives the enlarged stream through a pipe: a copy of it in tmpfs beside the
+ * pool would not fit in a small guest.
+ */
+static void
+receive_enlarged(const char *from)
+{
+	int to[2], status;
+	pid_t pid;
+
+	CHECK(pipe(to) == 0, "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		if (dup2(to[0], 0) == 0 && close(to[0]) == 0 &&
+		    close(to[1]) == 0)
+			execl("/rescue/zfs", "zfs", "receive", "-u", "tank/big",
+			    (char *)NULL);
+		_exit(127);
+	}
+	close(to[0]);
+	signal(SIGPIPE, SIG_IGN);
+	enlarge(from, to[1]);
+	close(to[1]);
+	signal(SIGPIPE, SIG_DFL);
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0, "receive: status %#x", status);
+}
+
+/*
  * In a small guest: takes memory until the kernel, with no swap, kills the
  * process taking it, and checks that the page daemon had the cache give up its
  * target and that the pool still works.
@@ -808,6 +936,16 @@ zfs_under_pressure(void)
 	arc_floor(40ul << 20);
 	before = number("kstat.zfs.misc.arcstats.c");
 	CHECK(before >= (96u << 20), "target %ju", (uintmax_t)before);
+	/*
+	 * Data for the scrub below to read: more, with the hog, than the guest
+	 * has. (A receive does not cache it, and nothing here reads file data
+	 * through the cache.)
+	 */
+	ZFS("snapshot", "tank/a@big", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/zfs send tank/a@big >/tmp/small") == 0, "send");
+	receive_enlarged("/tmp/small");
+	CHECK(unlink("/tmp/small") == 0, "%s", strerror(errno));
+	CHECK(shell("/rescue/zpool sync tank") == 0, "sync");
 	pid = fork();
 	if (pid == 0) {
 		for (;;) {
@@ -828,6 +966,8 @@ zfs_under_pressure(void)
 	ZPOOL("scrub", "-w", "tank", NULL, NULL, NULL);
 	ZFS("create", "tank/pressed", NULL, NULL, NULL, NULL);
 	ZFS("destroy", "tank/pressed", NULL, NULL, NULL, NULL);
+	ZFS("destroy", "-r", "tank/big", NULL, NULL, NULL);
+	ZFS("destroy", "tank/a@big", NULL, NULL, NULL, NULL);
 }
 
 /*
@@ -886,6 +1026,35 @@ zfs_give_away(void)
  * A pool on a file (docs/ZFS.md §8 step 6): made, used, scrubbed and
  * destroyed.
  */
+/*
+ * In a small guest the pool's file is on a disk, not in memory with the cache:
+ * a new file system on the case's scratch disk, known by its size.
+ */
+static void
+mount_scratch_disk(void)
+{
+	char command[128];
+	off_t size;
+	int fd, i;
+
+	for (i = 0; i < 8; i++) {
+		snprintf(command, sizeof(command), "/dev/vtbd%d", i);
+		fd = open(command, O_RDONLY);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, DIOCGMEDIASIZE, &size) != 0)
+			size = 0;
+		close(fd);
+		if (size == (1536 << 20))
+			break;
+	}
+	CHECK(i < 8, "no scratch disk");
+	snprintf(command, sizeof(command),
+	    "/rescue/newfs -U /dev/vtbd%d >/dev/null && "
+	    "/rescue/mount /dev/vtbd%d /tmp", i, i);
+	CHECK(shell(command) == 0, "the scratch disk");
+}
+
 static void
 zfs_pool(void)
 {
@@ -895,10 +1064,14 @@ zfs_pool(void)
 	    __DECONST(char *, "tmpfs"), __DECONST(char *, "/tmp"), NULL };
 	int fd, status;
 
-	status = run(mount, out, sizeof(out));
-	CHECK(status == 0, "mount: %s", out);
+	if (small_guest()) {
+		mount_scratch_disk();
+	} else {
+		status = run(mount, out, sizeof(out));
+		CHECK(status == 0, "mount: %s", out);
+	}
 	fd = open("/tmp/pool", O_RDWR | O_CREAT, 0600);
-	CHECK(fd >= 0 && ftruncate(fd, 128 << 20) == 0, "%s", strerror(errno));
+	CHECK(fd >= 0 && ftruncate(fd, small_guest() ? 512 << 20 : 128 << 20) == 0, "%s", strerror(errno));
 	close(fd);
 	fd = open("/tmp/key", O_WRONLY | O_CREAT, 0600);
 	CHECK(fd >= 0 && write(fd, "passphrase\n", 11) == 11, "%s",

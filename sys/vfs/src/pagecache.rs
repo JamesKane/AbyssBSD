@@ -228,12 +228,13 @@ static ZEROS: [u8; PAGE_BYTES] = [0; PAGE_BYTES];
 /// bytes read (0 at or past the end).
 pub fn read(
     s: &Sleepable,
-    object: &Object,
+    object: &Arc<Object>,
     size: u64,
     offset: u64,
     uio: &mut dyn Uio,
 ) -> Result<usize, Errno> {
-    let _io = object.io();
+    let mut io = object.io();
+    let mut idle = 0;
     let mut done = 0;
     let mut at = offset;
     while at < size && uio.resid() > 0 {
@@ -246,7 +247,28 @@ pub fn read(
             Some(p) => Some(p),
             // A hole in an object with no pager: zeros, made by nobody.
             None if !object.has_pager() => None,
-            None => Some(fill_waiting(s, object, index)?),
+            None => match object.fill(index) {
+                Ok(pfn) => {
+                    idle = 0;
+                    Some(pfn)
+                }
+                // Short of memory. The file's clean pages behind go first. The wait is
+                // made with no transfer open: while one is, the page daemon leaves all
+                // of the file's pages alone, and a file bigger than memory is all
+                // there is to free.
+                Err(LookupError::OutOfMemory) => {
+                    object.drop_clean_behind(&io, index, BEHIND);
+                    drop(io);
+                    let freed = wait_for_memory(s);
+                    io = object.io();
+                    idle = if freed { 0 } else { idle + 1 };
+                    if idle >= WAITS {
+                        return Err(Errno::ENOMEM);
+                    }
+                    continue;
+                }
+                Err(e) => return Err(errno(e)),
+            },
         };
         let moved = match page {
             Some(pfn) => {
@@ -262,6 +284,11 @@ pub fn read(
             break;
         }
     }
+    // As a writer does, short of memory: the pages read go while this reader can let them.
+    if memory_low() {
+        object.drop_clean_behind(&io, at / PAGE, 4 * BEHIND);
+    }
+    drop(io);
     Ok(done)
 }
 

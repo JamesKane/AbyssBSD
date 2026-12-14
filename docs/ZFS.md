@@ -388,14 +388,20 @@ set and get a property, scrub, read the history, export, import, snapshot and de
   The data set statistics come with mounting (Z2), and their string value with them.
 - **Stack** (§7): the most an ioctl used is 8,880 bytes on x86_64 and 9,376 on aarch64.
 - **Little memory**: the `-lowmem` cases run the same test in a 512 MiB guest with 180 MiB of
-  managed memory in a debug build, where `arc_max` of 256M is more than there is and is not
-  applied (a release build has more, and applies it). The test raises the cache's target to
-  96 MiB (within the 128M `arc.max` an earlier part of it wrote), takes memory until the kernel kills the process, and finds
-  the target at its floor of 40 MiB and the pool still working.
-- **Not shown**: eviction of much data under memory pressure. Writing file data takes a mounted
-  file system (Z2), so the cache holds little but metadata here. The open item of step 4 (the
-  page daemon waiting on an eviction that waits for memory) is as before: FreeBSD's code has the
-  same shape, and no run has hit it. It belongs to step 8's loops.
+  managed memory (debug; a release build has more), with the pool's file on the case's disk
+  rather than in `tmpfs`. The test raises the cache's target to 96 MiB (within the 128M `arc.max`
+  an earlier part of it wrote), receives 48 MiB of data, takes memory until the kernel kills the
+  process, finds the target at its floor of 40 MiB, and scrubs the pool without error.
+- **A kernel fault this found**, with no ZFS in it: reading a file larger than memory killed the
+  reader, or hung the machine. `read` kept its transfer open while it waited for a page, so the
+  page daemon left all of that file's pages alone (`sys/vfs/src/pagecache.rs`). It now frees the
+  pages behind it and waits with no transfer open. `page_cache_larger_than_memory` reads one file
+  of twice the memory.
+- **Not shown**: the cache evicting much data. Nothing here puts file data in it: a receive's
+  blocks do not stay (48 MiB received, and then partly rewritten, left under 3 MiB cached), a
+  send does not cache what it reads, and nothing is mounted. It comes with Z2, or step 8's loops.
+  The open item of step 4 (the page daemon waiting on an eviction that waits for memory) is as
+  before: FreeBSD's code has the same shape, and no run has hit it.
 
 ## 9. Risks
 
