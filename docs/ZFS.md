@@ -36,9 +36,9 @@ too loose. The owner accepted all five.
 3. **Z1's exit, exactly** (§1): no mount and no `-f` on our side; ours is exported before FreeBSD
    imports it; FreeBSD mounts what we created, which is the only test of item 1. `zfs list`,
    `create`, `get` and `set`, `destroy` and `kldunload` join the exit.
-4. **What Z1 leaves out of pools.** `gzip` and trim are deferred (§5.7). A pool that holds `gzip`
-   blocks reads with errors until then, so `gzip` joins Z2's exit; `zpool trim` reports that the
-   disk cannot.
+4. **What Z1 leaves out of pools.** `gzip` is deferred (§5.7): a pool that holds `gzip`
+   blocks reads with errors until then, so `gzip` joins Z2's exit. Trim was to be deferred too,
+   and was done in step 8.
 5. **A lower cache ceiling for now.** Decision 6 sizes the cache as FreeBSD's, whose ceiling is
    memory less 1 GiB. Until the cache is shown to give memory back under pressure (§5.3), Z1's
    default is half of memory; FreeBSD's returns by Z5.
@@ -416,23 +416,49 @@ made here was imported, mounted and scrubbed by FreeBSD 15.1 (`tests/zfs/exchang
   partitions. It is told of a withdrawn disk (§5.8's "disk removal listener"). Claiming to write
   spoils the partition table, and the last close has it tasted again. `spoil` and `retaste` now
   exclude each other, as GEOM's one event thread did for them.
-- A removed disk is noticed at the next transaction group. A disk's growth (`autoexpand`), its
-  physical path and trim are not taken up.
-- A claim also refuses a read-only mount, where FreeBSD allows one.
+- A removed disk is noticed at the next transaction group. Growth and trim were not taken up
+  until step 8; a physical path is not reported, as FreeBSD takes one from SES enclosures,
+  which we have none of.
 - A release build inlines into a module what it calls of the kernel's, private parts and all. The
   vdev waits through `sched::wait_for`, which takes its condition by reference, and the kernel
   keeps and stands in for the rest (`kernel/src/exports.rs`).
 - A kernel fault it found: `aio` on a disk answered `EFAULT` for buffers not yet touched, having
   looked at them under a spin lock. `zpool import` reads labels that way.
 - Guest stack marks: 9,312 bytes (`x86_64`) and 10,640 (`aarch64`) of 16,384.
-- Left as they are, found in review:
-  - `set_table`, `withdraw` and `relabel` are not under the lock that `spoil` and `retaste` share.
-  - A claim can take a partition already spoiled, as `is_gone` follows the disk that held it.
-  - Read-only claims of a disk and of its partition refuse each other, where FreeBSD allows both.
-  - Under a read-only claim of a whole disk, `gpart` can still write a table nested in a partition.
-  - A disk queue's deferred list can still allocate.
-  - The vdev's claim spoils a table even while a partition is open for reading, as FreeBSD's
-    `g_part_spoiled` does. `geom_kern`'s own write open leaves a table with a partition in use.
+- The vdev's claim spoils a table even while a partition is open for reading, as FreeBSD's
+  `g_part_spoiled` does.
+- What else step 7's review left open (a read-only mount refused under a claim, claims of a disk
+  and its partition refusing each other, a nested table written under a claim, `set_table`
+  outside the taste lock, a claim of a spoiled partition, a disk queue's allocating list) was
+  closed in step 8.
+
+**Step 8 is under way** (2026-12-14). Done:
+
+- Disks are held by GEOM's access counts (`sys/storage/src/hold.rs`): node opens, mounts, swap,
+  claims and tables refuse each other as FreeBSD's providers do.
+- Trim: a delete request on every disk driver, `DIOCGDELETE`, the disk vdev and the file vdev.
+  tmpfs gives deallocated pages back, and elsewhere zeros are written only over data.
+- `autoexpand`: a claim is told of its disk's new size (`mdconfig -r`, `gpart resize`). A driver
+  that does not notice its device's capacity changing (FreeBSD's `virtio_blk` does) reports
+  nothing.
+- The four `-kld` cases run load, create (file and disk), export, import, destroy and unload
+  twelve times; a signal ending a wait in an ioctl; an unload waiting for a call; and growth.
+- FreeBSD 15.1 imported, mounted, wrote to and scrubbed disk and file pools made by both
+  architectures.
+
+Left:
+
+- All boot cases on both architectures, not only the module cases, since the disk holds and
+  deallocation change the root mount, swap, dumps and `fspacectl`; the release `-kld` cases;
+  unit tests; `abi-check` (`DIOCGDELETE`).
+- `x86_64-virtio-gpu-venus` ended without a verdict once, with EGL initialisation errors on the
+  host: to be run again after the host's driver update.
+- A review of the changed `unsafe` code, which `cargo xtask check` asks for
+  (`kernel/src/fs/kfile.rs`, `modules/zfs/src/os/disk.rs`, `modules/zfs/src/os/file.rs`).
+- **The cache under memory exhaustion is not shown, and Z1 cannot show it**: nothing is mounted,
+  and no command leaves file data in the cache (it stays near 4 MiB). Step 4's open item goes
+  to Z2.
+- The busy check is not atomic against calls, as FreeBSD's `zfs_busy` is not.
 
 ## 9. Risks
 
