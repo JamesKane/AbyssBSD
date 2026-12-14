@@ -7,6 +7,8 @@
   [ADR-0026](adr/0026-desktop-scoria.md): the monorepo desktop's installer, login window, and
   medium recipe are replaced by `scoria-install`, `scoria-greetd`, and `cargo xtask live-image`,
   all in this workspace
+- Revised 2026-12-14 for [ADR-0039](adr/0039-installer-from-the-monorepo.md): the installer and
+  the medium are the monorepo's, and the desktop choice is ADE or tiling (Sway, then Scoria)
 - Inputs: [ADR-0006](adr/0006-uefi-acpi-only-own-loader-and-acpi.md),
   [ADR-0007](adr/0007-license-and-clean-implementation.md),
   [ADR-0026](adr/0026-desktop-scoria.md), [DESKTOP.md](DESKTOP.md) (§2.4, §4, §7, §8.2, M-D.5),
@@ -15,13 +17,13 @@
   monorepo desktop's installer (`de/install`, `de/installrun`, `abyss/mk/live-image.sh` in
   `../AbyssBSD`) for the lessons it learned
 
-The short version: **boot silently from the power button to Scoria's greeter with one mode set,
-show a boot-environment and crash-log menu only when asked, and install from a live Scoria session
-with a graphical installer whose privileged half trusts nothing the interface sends it.**
+The short version: **boot silently from the power button to a login screen with one mode set,
+show a boot-environment and crash-log menu only when asked, and install from a live session with a
+graphical installer whose privileged half trusts nothing the interface sends it.**
 FreeBSD's Forth/Lua `loader.efi` is not used (ADR-0006). `boot/loader-efi` grows a splash screen,
-a boot menu, boot environments read from ZFS, and FreeBSD's `loader.conf`. The installer
-(`scoria-install`, unprivileged, and `scoria-installd`, root) and the login path (`scoria-greetd`,
-root, and `scoria-greet`, unprivileged) are Scoria components in `desk/`. What they write is
+a boot menu, boot environments read from ZFS, and FreeBSD's `loader.conf`. The installer and the
+medium are the monorepo's (ADR-0039). Scoria, when installed, logs in through `scoria-greetd`
+(root) and `scoria-greet` (unprivileged), components in `desk/`. What the installer writes is
 FreeBSD's own layout and configuration, so an installed system is one FreeBSD tools understand.
 
 ---
@@ -47,8 +49,8 @@ FreeBSD's own layout and configuration, so an installed system is one FreeBSD to
 | B2 | **Silent unless asked** | No countdown. The menu appears on a held key, after a crash, or when `autoboot_delay` says so (§3.3) |
 | B3 | **FreeBSD's configuration, read as FreeBSD reads it** | `/boot/loader.conf`, `loader.conf.local`, and `loader.conf.d/*.conf` give tunables and loader variables with FreeBSD's names. `*_load` lines for modules built into the kernel are accepted (ADR-0005) |
 | B4 | **Crash evidence on screen** | On machines with no serial port, the saved `LogRing` is readable from the menu (§3.3) |
-| B5 | **Plan, then act** | The installer changes nothing until the plan is complete and confirmed; `scoria-installd` validates the plan itself, and can print the commands it would run instead of running them (§5.1) |
-| B6 | **No surprise erasure** | Data on a disk is named before it is erased, and erasing needs a hold-to-confirm, not a dialog (§5.3, DESKTOP.md §8.2 rule 7) |
+| B5 | **Plan, then act** | The installer changes nothing until the plan is complete and confirmed; `abyss-install` validates the plan itself, and can print the commands it would run instead of running them (§5.1) |
+| B6 | **No surprise erasure** | Data on a disk is named before it is erased, and erasing needs a confirmation that names what would be lost (§5.3) |
 
 ### 1.3 Non-goals
 
@@ -63,7 +65,7 @@ FreeBSD's own layout and configuration, so an installed system is one FreeBSD to
 
 ## 2. Who builds what
 
-Everything is in this workspace.
+Everything is in this workspace except the installer and the live medium (ADR-0039).
 
 | Piece | Where | Kind | Purpose |
 |---|---|---|---|
@@ -72,10 +74,7 @@ Everything is in this workspace.
 | `lib/loaderconf` | `lib/` | `no_std`, pure, fuzzed | FreeBSD `loader.conf` syntax: variables, `*_load` lines, includes, and the `loader.conf.d` order |
 | `lib/qoi` | `lib/` | `no_std`, pure, fuzzed | QOI decoder for the splash image |
 | `lib/zfs-boot` | `lib/` | `no_std`, pure, fuzzed | Read-only ZFS: vdev labels, uberblocks, the MOS, DSL under `zroot/ROOT/*`, and ZPL files (`lz4`, `zstd`, uncompressed) |
-| `lib/install-plan` | `lib/` | `no_std`, pure, host-tested | The `InstallPlan` type, its validation, and the step list it expands to (§5.1) |
-| `cargo xtask live-image` | `xtask/` | host | The live medium, for QEMU, USB sticks, and release (§4) |
-| `scoria-install` | `desk/install/` | Rust, `scoria-ui` | The installer's interface: builds and confirms a plan |
-| `scoria-installd` | `desk/installd/` | Rust, root | Validates the plan, runs it, reports progress |
+| Installer and live medium | `../AbyssBSD/desktop` | Swift | `Installer`, `abyss-install`, `abyss/mk/live-image.sh` (ADR-0039) |
 | `scoria-greetd` | `desk/greetd/` | Rust, root, from `rc(8)` | PAM, sessions, automatic login, the owner's password and disk key (§6, §7) |
 | `scoria-greet` | `desk/greet/` | Rust, `scoria-ui` | The greeter's interface, in a restricted `scoriad` session |
 
@@ -211,25 +210,15 @@ password unlocks the disk and the session.
 
 ## 4. Live media
 
-`cargo xtask live-image --arch {x86_64,aarch64}` builds the medium, for QEMU, for USB sticks on the
-reference machines, and for release: one recipe, so test and shipping media cannot drift. It uses
-`makefs` and `mkimg` on the build server and contains:
+The monorepo's `abyss/mk/live-image.sh` builds the medium (ADR-0039), from FreeBSD 15.1's `base.txz`
+and this workspace's kernel, modules, `linker.hints` and `loader-efi`, pinned to one commit. It
+carries the packages of every desktop the installer offers, so an install needs no network. The
+live session and the installer's interface are ADE.
 
-- FreeBSD 15.1's `base.txz`, with this kernel as `/boot/kernel/kernel`;
-- `loader-efi` on the ESP (`\EFI\BOOT\BOOTX64.EFI`, `BOOTAA64.EFI`);
-- the Scoria package and its dependencies, installed into the image, plus the same packages as an
-  offline repository (`/usr/local/share/scoria/media/pkg`) for the installer to install from;
-- `base.txz` itself, for the installer to extract;
-- a UFS root, read-only, with tmpfs over `/tmp`, `/var`, and the live user's home.
-
-The live session. With `LIVE_MEDIA` set, `scoria-greetd` logs in the `live` user (no password,
-not in `wheel`) without a greeter, and the session starts `scoria-install` once, which the user may
-close; it stays in the launcher. `scoria-installd` runs only on live media (`rc.conf` there enables
-it).
-
-**Persistence** (decided 2026-10-29). On its first boot from a stick with spare space beyond the
+**Persistence** (decided 2026-10-29; the monorepo's medium does not do this yet, nor the corpus
+capture below). On its first boot from a stick with spare space beyond the
 image, the medium creates a writable UFS partition in that space, labelled `abyss-persist`, and
-mounts it on every later boot. It keeps the live session's settings (`~/.config/scoria/`) and saved
+mounts it on every later boot. It keeps the live session's settings and saved
 files across boots, and corpus captures. A stick with no spare space boots as before, with nothing
 kept.
 
@@ -242,58 +231,27 @@ On new hardware, the medium is also how a board's ground truth is captured (`acp
 
 ### 5.1 Two processes and a plan
 
-`scoria-install` is an ordinary Scoria application: a `scoria-ui` window in the live session, with
-no privilege. It reads what it shows (disks, their contents, keyboard layouts, time zones) through
-`scoria-installd`, builds an **`InstallPlan`**, and sends it for confirmation and execution.
+The monorepo's installer has this shape already: the unprivileged `Installer` builds an
+`InstallPlan`, and `abyss-install` (root, live medium only) checks the caller, checks the plan
+against the machine, expands it into a fixed list of steps, and runs them. Its design and the work
+to realign it are in `../AbyssBSD/desktop/docs/INSTALLER-STRATEGY.md`.
 
-`scoria-installd` is root. It listens on `/var/run/scoria-installd.sock` (`SOCK_SEQPACKET`, the
-framing and CBOR codec of DESKTOP.md §7) and accepts only the live session's user, checked with
-`LOCAL_PEERCRED`. It answers queries, and for a plan:
-
-1. **Validates it again** with `lib/install-plan`: the target disks exist and match the
-   identities (serial number, size) the interface saw, none is excluded by §5.3, sizes fit, the
-   account name is legal, and every option is one this release supports. A plan that fails is
-   refused with the reason; nothing has been touched.
-2. **Expands it** into a fixed list of steps (§5.4, §5.5), each a FreeBSD command with its
-   arguments, and with `--dry-run` prints that list instead of running it. The tests compare the
-   list with stored expectations.
-3. **Runs the steps**, streaming progress events, and stops at the first failure with the step,
-   its command, and its output. A failure before the first write leaves every disk unchanged;
-   after it, the report says what was written.
-
-```rust
-pub struct InstallPlan {
-    pub target: TargetDisks,       // one disk, or two or more for a ZFS mirror
-    pub layout: Layout,            // Ufs | Zfs | ZfsEncrypted
-    pub swap: Bytes,
-    pub owner: Account,            // name, full name, password (never logged)
-    pub host_name: HostName,
-    pub keyboard: KeymapName,
-    pub time_zone: ZoneName,
-    pub boot_entry: BootEntry,     // add a UEFI entry, and the removable-media path
-}
-```
-
-The password crosses the socket once, is held in memory that is zeroed after use, and never
-appears in a log, a dry-run listing, or a progress event.
+What this kernel asks of it: the plan names disks by serial number and size, and the checks use them;
+`--dry-run` prints the steps and the tests compare them; a password never appears in a log, a
+listing, or a progress event.
 
 ### 5.2 Screens
 
-Short, keyboard-complete, and in one window (DESKTOP.md §8): **Disk** (each disk with its model,
-size, serial, and contents), **Layout** (UFS, ZFS, encrypted ZFS; ZFS options appear once M-Z
-exists), **Owner** (name and password, with the note that the password also unlocks the disk when
-encrypted), **Summary** (everything the plan will do, in words, with the disks to erase named
-again), then **Install** with hold-to-confirm, a progress view, and **Restart**. Keyboard layout
-and time zone default from the live session and are editable on the summary.
+The monorepo's (its `PHASE5.md`), with a desktop choice: ADE, or tiling (the Sway profile of RELEASE2.md §3, and Scoria once it is
+ready).
 
 ### 5.3 Disks with data
 
-The installer names what is on each disk and refuses what it must not touch. `scoria-installd`
+The installer names what is on each disk and refuses what it must not touch. `abyss-install`
 refuses a disk that is mounted, holds the running root (the medium itself), or holds a ZFS pool
 that is not imported. It names the partitions on a disk (`ntfs`, `efi`, `linux-data`, `apfs`, …)
-and the file systems it can recognize, and erases them only after the hold-to-confirm on the
-summary. These rules come from the monorepo installer's `safety.rs`, reimplemented in
-`lib/install-plan`.
+and the file systems it can recognize, and erases them only after a confirmation sheet that says
+what would be lost. These rules come from the monorepo installer's safety checks (`de/install`).
 
 That warning is only as good as what the kernel reports, so `geom disk list`, `gpart show`, and
 `zpool import` must describe a disk here exactly as they do on FreeBSD 15.1, which the GEOM work
@@ -313,7 +271,8 @@ All three are GPT with an ESP (FAT32, 260 MiB, as `bsdinstall`), then:
 
 1. The partitions and file systems of §5.4.
 2. `base.txz` extracted to the new root, and this kernel as `/boot/kernel/kernel`.
-3. The Scoria package and its dependencies from the medium's repository (`pkg -r <root> install`).
+3. The chosen desktop's packages from the medium's repository (`pkg -r <root> install`). Items 5
+   and 7 show Scoria's; ADE's are the monorepo's, and the Sway desktop runs `ly`.
 4. The owner with `pw -R`: in `wheel` (for `su`) and `video` (for seatd), with the password.
 5. `rc.conf`: host name, `keymap`, `seatd_enable`, `scoria_greetd_enable`, `devd`, `dumpdev`,
    `zfs_enable` where ZFS; `/etc/localtime`; `fstab`.
@@ -366,7 +325,6 @@ set (§3.5), its targets reach the edges, and its power actions use hold-to-conf
   and `greet.ucl` names an owner, `scoria-greetd` opens the owner's session without the greeter,
   using a separate PAM policy (`scoria-greet-autologin`: `account` and `session` only). A later
   logout returns to the greeter, which then asks.
-- **Live media.** With `LIVE_MEDIA`, the `live` user is logged in the same way on every start.
 - Nothing else logs in automatically. There is no configuration for automatic login without an
   unlocked disk.
 
@@ -393,8 +351,8 @@ On an encrypted install the owner's password is also the GELI passphrase (§3.4)
 |---|---|---|---|
 | **I.1** | `lib/loaderconf`, `lib/qoi`, `bootproto` v3; splash, silence, and the boot menu in `loader-efi`; the quiet console in `fb-console` and `sys/vt` | — | QEMU boots silently through the splash on both arches; a held `Space` opens the menu; FreeBSD 15.1's `loader.conf` from a P6 image is honored |
 | **I.2** | `lib/zfs-boot`, fuzzed against `zpool`-made images from the build server; GELI in `loader-efi` and the boot key buffer | M-Z's on-disk work, or images made on FreeBSD | `loader-efi` lists and boots `zroot/ROOT/*` from images FreeBSD wrote, including a GELI-encrypted one after one passphrase prompt |
-| **I.3** | `cargo xtask live-image`; `scoria-greetd` and `scoria-greet`; the live session with automatic login | DESKTOP.md M-D.2 (a session on `gop-kms`) | The medium boots this kernel to a live Scoria session in QEMU, and an image with a test account boots to the greeter and logs in |
-| **I.4** | `lib/install-plan`, `scoria-install`, `scoria-installd`: UFS, then ZFS, then encrypted ZFS with the one password; §7's password change | I.3, §5.5's rows, DESKTOP.md M-D.3 (`scoria-ui`), M-Z for ZFS, `geom_eli` for encryption | DESKTOP.md M-D.5's exit: each layout installs and boots to the greeter as QEMU boots driven by `xtask`, dry-run step lists match their expectations, and an install to the X870E's second NVMe boots to Scoria |
+| **I.3** | `scoria-greetd` and `scoria-greet`; the monorepo's live medium on this kernel | The monorepo's compositor running on `gop-kms` | The medium boots this kernel to its live session in QEMU, and an image with a test account boots to the greeter and logs in |
+| **I.4** | The monorepo's installer realigned (ADR-0039): UFS, then ZFS, then encrypted ZFS with the one password; §7's password change | I.3, §5.5's rows, M-Z for ZFS, `geom_eli` for encryption | Each layout installs and boots as QEMU boots, dry-run step lists match their expectations, and an install to the X870E's second NVMe boots |
 
 ---
 
@@ -410,16 +368,16 @@ Decided 2026-10-29:
 Decided 2026-11-23 (ADR-0026):
 
 4. **The installer is Scoria's**: `scoria-install` and `scoria-installd` in `desk/`, an
-   unprivileged interface and a root service that validates the plan itself (§5).
+   unprivileged interface and a root service that validates the plan itself (§5). *Superseded 2026-12-14 (ADR-0039): the installer is the monorepo's.*
 5. **Login goes through a greeter**: `scoria-greetd` (root, PAM) and `scoria-greet` (unprivileged,
    in a restricted `scoriad`) (§6).
 6. **The medium is built here**, by `cargo xtask live-image`, for testing and release alike (§4).
+   *Superseded 2026-12-14 (ADR-0039): the monorepo's recipe builds it.*
 
 ## 10. Open questions
 
-1. **Updates.** The monorepo's `abyss update` is gone with it. Updating into a new boot
-   environment (`bectl create`, then upgrade inside it, then activate) needs a tool: `pkg` and
-   `freebsd-update` wrapped by a small Scoria command, or a design of its own with M-U.
+1. **Updates.** The monorepo plans `abyss update` (its `PHASE17.md`): update a new boot
+   environment and reboot into it. It needs a ZFS root (M-Z, I.2).
 2. **Several users at once.** The greeter serves one session at a time. Fast user switching needs
    a `vt` and a seat per session and `scoria-greetd` tracking them; later.
 3. **`passwd(1)` on an encrypted install.** Should a PAM module (in `desk/`) re-key the disk on any

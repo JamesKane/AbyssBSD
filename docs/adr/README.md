@@ -32,19 +32,20 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0023](0023-hardware-scope-consumer-decade.md) | Hardware scope is what consumers could buy in the last decade, where we have a machine; the AMD64 firmware floor is 64-bit EFI 1.10 | Accepted |
 | [0024](0024-zones-as-exact-layout-classes.md) | Zones are exact-layout classes of the one heap, declared at build time; `Zone<T>` and `ZBox<T>` are not built | Accepted |
 | [0025](0025-graphics-abi-and-native-drivers.md) | Graphics: the Direct Rendering Manager interface as FreeBSD's ports see it, implemented natively, with no LinuxKPI | Accepted |
-| [0026](0026-desktop-scoria.md) | The desktop is Scoria, a Rust tiling Wayland desktop built in this workspace; ADR-0002 amended for C libraries in `desk/` | Accepted; amended 2026-11-23 |
+| [0026](0026-desktop-scoria.md) | The desktop is Scoria, a Rust tiling Wayland desktop built in this workspace; ADR-0002 amended for C libraries in `desk/` | Accepted; amended 2026-11-23, and by 0039 |
 | [0027](0027-platform-osi-and-device-properties.md) | Platforms may change `_OSI` before the DSDT loads and supply typed device properties; firmware identity includes SMBIOS (amends ADR-0020) | Accepted |
 | [0028](0028-x870e-p10-exit-syscall-and-p3.md) | The X870E's P10 performance exit accepts `syscall` (1.043) and exempts `p3` (amends ADR-0011 and ADR-0014 for that exit only) | Accepted |
 | [0029](0029-source-layout-by-taxonomy.md) | Drivers by class of hardware, vendors' SoC and board support under `platform/`, a package's kinds of hardware in subdirectories; only directories move | Accepted |
 | [0030](0030-kernel-text-dumps.md) | Panics are kept as FreeBSD text dumps on a disk, written by a polled NVMe queue of their own | Accepted |
 | [0031](0031-self-hosting-toolchain-rustup.md) | AbyssBSD builds itself with the pinned toolchain, installed by FreeBSD's `rustup-init` package | Accepted |
 | [0032](0032-v1-scope-and-performance.md) | v1.0's scope, and full performance compliance at its exit | Accepted |
-| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted; amended by 0036 |
+| [0033](0033-release-2-scope.md) | Release 2: graphics, OpenZFS, a desktop from packages, sound, an installer, and RV64 | Accepted; amended by 0036, 0039 |
 | [0034](0034-v1-closed.md) | v1.0 is closed on `dc057fd`: no physical ARM64 run, and 3 runs a side on the X870E, accepted | Accepted |
 | [0035](0035-sound-engine.md) | Sound: one engine with two faces, FreeBSD 15.1 as recorded, true reported delay, rerouting of `sound(4)` streams only on request | Accepted |
 | [0036](0036-release-2-loadable-modules.md) | Loadable modules in Release 2, for drivers, OpenZFS and `pf` | Accepted |
 | [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
 | [0038](0038-openzfs.md) | OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust | Accepted; amended 2026-12-13 |
+| [0039](0039-installer-from-the-monorepo.md) | The installer and desktop are the monorepo's; the tiling choice is a Sway profile, then Scoria | Accepted |
 
 Template:
 

@@ -10,8 +10,9 @@ architecture:
 
 1. **Graphics** (ROADMAP M-G).
 2. **OpenZFS** (ROADMAP M-Z).
-3. **A desktop from FreeBSD's packages**, set up with configuration files to come close to what
-   [DESKTOP.md](DESKTOP.md) designs.
+3. **A choice of desktops**: the monorepo's traditional one (ADE), and a tiling one from FreeBSD's
+   packages (Sway), set up with configuration files to come close to what [DESKTOP.md](DESKTOP.md)
+   designs.
 4. **Sound** ([AUDIO.md](AUDIO.md), all its stages).
 5. **An installer.**
 6. **RV64** (ROADMAP Phase 12).
@@ -56,7 +57,13 @@ in Rust, and stock `zpool` and `zfs`.
   written by FreeBSD 15.1 imports and the reverse; a ZFS root boots; and a ZFS component joins the
   performance suite under [ADR-0014](adr/0014-performance-parity-per-component.md).
 
-## 3. The desktop, from packages
+## 3. The desktops
+
+The installer offers two ([ADR-0039](adr/0039-installer-from-the-monorepo.md)): **ADE**, the
+monorepo's traditional desktop, and a **tiling** one. The tiling one is the Sway profile below,
+standing in for Scoria until Scoria is ready.
+
+### The Sway profile
 
 Off-the-shelf FreeBSD packages, unmodified, with a set of configuration files ("dot files") kept in
 this repository and installed for a new user. It is a profile, not new programs.
@@ -84,8 +91,8 @@ guarantees as tested requirements; a command palette of every binding; and DESKT
 rules as tests. Some of these packages also bring D-Bus and PipeWire, which Scoria's core session
 does without. All of that remains Scoria's.
 
-**Exit (proposed):** on a machine installed by §5's installer, a new user logs in to the profile
-and has a terminal, a browser, the bar, the launcher, notifications, screen lock, a screenshot and
+**Exit (proposed):** on a machine installed by §5's installer with the tiling choice, a new user
+logs in to the profile and has a terminal, a browser, the bar, the launcher, notifications, screen lock, a screenshot and
 a recording with its sound, accelerated on the X870E; the same profile runs on FreeBSD 15.1 with `drm-kmod`, and
 differences are listed.
 
@@ -115,19 +122,21 @@ questions (its §12) are settled in A0's ADR.
 v1.0 ships a guide of commands ([INSTALL.md](INSTALL.md)). Release 2 replaces the typing with an
 installer on a medium that boots the machine to be installed.
 
-The installer is our own, and a text one: the owner asked for text or graphical, whichever is
-easier, and a graphical one would need a toolkit that Release 2 does not otherwise build.
-[INSTALLER.md](INSTALLER.md)'s graphical installer, made of Scoria components, goes with Scoria.
+The installer is the one the monorepo already has (`../AbyssBSD/desktop`): a graphical interface, a
+root service that checks the plan and carries it out, and its live medium, realigned to this kernel
+and FreeBSD 15.1 ([ADR-0039](adr/0039-installer-from-the-monorepo.md)). It installs either of §3's
+desktops.
 
-- **A live medium** built by `cargo xtask`, booting on both architectures.
+- **A live medium** built by the monorepo's recipe from this kernel and loader: amd64 first.
+  The recipe and the installer's boot step are amd64 only today, and aarch64 is not checked.
 - **Layouts:** UFS first, then ZFS once M-Z allows, then encrypted (`geom_eli`, not yet written).
 - **The same result as the guide:** FreeBSD's own layout and configuration, so FreeBSD's tools
   manage what it made.
-- **Tested like the guide:** a scripted install onto an empty disk that then boots, as
-  `cargo xtask install-test` does today.
+- **Tested like the guide:** a scripted install onto an empty disk that then boots, as the
+  monorepo's harness does on FreeBSD's kernel today.
 
 **Exit (proposed):** each layout installs in QEMU on both architectures and on the X870E's second
-NVMe, and the installed system boots to §3's login.
+NVMe, and the installed system boots to the chosen desktop's login.
 
 ## 6. RV64
 
@@ -266,11 +275,12 @@ not wait for graphics until A4's digital outputs.
 
 The owner, 2026-12-08.
 
-1. **Compositor:** Sway.
-2. **Installer:** our own, in text (§5).
-3. **Login:** `ly`.
+1. **Compositor:** Sway, for the tiling desktop; ADE brings its own (amended 2026-12-14, ADR-0039).
+2. **Installer:** the monorepo's, graphical (§5; amended 2026-12-14, ADR-0039). It was "our own, in
+   text".
+3. **Login:** `ly`, for the Sway desktop; ADE has its own login window.
 4. **CPU idle states and a battery driver:** neither is in Release 2.
-5. **Scoria:** a separate scope from Release 2.
+5. **Scoria:** a separate scope from Release 2. The Sway desktop stands in for it.
 6. **FreeBSD:** be able to install and upgrade 15.x and 16.0, and gate on whichever is released when
    §5 starts. ([ADR-0004](adr/0004-abi-target.md) holds the ABI at 15.x until 16.0-RELEASE.)
 7. **The three machines (§9):** best effort on all.

@@ -1,8 +1,8 @@
 # Installing AbyssBSD
 
 This puts AbyssBSD on a disk of its own: the FreeBSD 15.1 base system as FreeBSD's installer leaves
-it, with AbyssBSD's loader and kernel in place of FreeBSD's. There is no graphical installer yet
-([INSTALLER.md](INSTALLER.md) is its design).
+it, with AbyssBSD's loader and kernel in place of FreeBSD's. The graphical installer is the AbyssBSD
+monorepo's, and is not yet realigned to this kernel ([ADR-0039](adr/0039-installer-from-the-monorepo.md)).
 
 `cargo xtask --remote install-test` runs the commands in the blocks marked `sh install` below, in
 order, against an empty disk, and then boots it. A change to a step here is a change to what is

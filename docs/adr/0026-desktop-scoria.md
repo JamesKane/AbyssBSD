@@ -5,6 +5,8 @@
 - Supersedes: [ADR-0018](0018-desktop-architecture.md)
 - Amended: 2026-11-23. The installer, the greeter, and the live medium are Scoria's, in this
   workspace ([INSTALLER.md](../INSTALLER.md); Consequences).
+- Amended: 2026-12-14 by [ADR-0039](0039-installer-from-the-monorepo.md): the installer and the
+  medium are the monorepo's after all, and Scoria is an install option. The greeter stays Scoria's.
 
 ## Context
 
