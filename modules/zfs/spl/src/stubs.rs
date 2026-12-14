@@ -35,70 +35,26 @@ macro_rules! variables {
     };
 }
 
-// The C's `hz`: its ticks are milliseconds. `vdev_disk_ops` is `const` in C and becomes a
-// definition of its own with the disk vdev (docs/ZFS.md §8 step 7): while zero, it must not be
+// `vdev_disk_ops` is `const` in C and becomes a definition of its own with the disk vdev (docs/ZFS.md §8 step 7): while zero, it must not be
 // reached, and a pool's configuration with an empty vdev type would reach it.
 variables! {
     abd_zero_scatter: usize = 0;
-    p0: [u64; 8] = [0; 8];
-    system_delay_taskq: usize = 0;
-    system_taskq: usize = 0;
     vdev_disk_ops: [u64; 64] = [0; 64];
     zfs_dbgmsg_enable: c_int = 0;
-    zfs_hz: c_int = 1000;
-    zfs_ncpus: c_int = 1;
-}
-
-/// Sets the C's count of processors, before anything of OpenZFS runs.
-pub fn set_cpus(n: usize) {
-    let n = c_int::try_from(n).unwrap_or(c_int::MAX);
-    // SAFETY: only `zfs.ko`'s load calls this, before any C of OpenZFS's has run, so nothing
-    // reads the variable meanwhile.
-    unsafe { (&raw mut zfs_ncpus).write(n) };
 }
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    abd_verify_scatter calloc copyinstr copyout crfree crgetgid crgetgroups crgetngroups crgetruid
-    crgetuid crgetzoneid crhold critical_enter critical_exit crypto_mech2id cv_broadcast cv_destroy
-    cv_init cv_signal cv_timedwait_hires cv_timedwait_idle cv_timedwait_idle_hires cv_timedwait_io
-    cv_timedwait_sig cv_wait cv_wait_idle cv_wait_io cv_wait_io_sig cv_wait_sig delay free
-    gethrestime gethrestime_sec gethrtime getlrtime groupmember issig kmem_cache_reap_now
-    kmem_cache_set_move kpreempt kpreempt_disable kpreempt_enable ksid_lookupdomain ksiddomain_rele
-    kstat_create kstat_set_raw_ops longjmp mutex_destroy mutex_enter mutex_enter_interruptible
-    mutex_enter_nested mutex_exit mutex_init mutex_owned mutex_tryenter panic
-    random_get_pseudo_bytes random_in_range rms_rlock rms_runlock rms_unlock rms_wlock rw_destroy
-    rw_downgrade rw_enter rw_exit rw_init rw_tryenter rw_tryupgrade rw_write_held sbuf_delete
-    sbuf_finish sbuf_new_for_sysctl sbuf_printf setjmp simd_stat_fini simd_stat_init snprintf
-    spl_assert spl_curproc spl_fstrans_mark spl_fstrans_unmark spl_getcomm spl_getpid spl_iftovt
-    spl_inglobalzone spl_thread_create spl_thread_exit spl_thread_join spl_tsd_create
-    spl_usleep_range spl_xcopyout sprintf sysctl_handle_string tsd_destroy tsd_get tsd_set
-    vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele vsnprintf
+    abd_verify_scatter copyinstr copyout crfree crgetgid crgetgroups crgetngroups crgetruid
+    crgetuid crgetzoneid crhold crypto_mech2id groupmember ksid_lookupdomain ksiddomain_rele
+    kstat_create kstat_set_raw_ops longjmp sbuf_new_for_sysctl setjmp simd_stat_fini
+    simd_stat_init spl_getpid spl_iftovt spl_inglobalzone spl_xcopyout sysctl_handle_string
+    vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
-    zfs_blake3_hash_many_sse41 zfs_cpu zfs_curcred zfs_curthread zfs_kcred zfs_lbolt zfs_physmem
-    zfs_proc_is_caller zfs_sha256_block_armv7 zfs_sha256_block_armv8 zfs_sha256_block_neon
-    zfs_sha256_transform_x64 zfs_sha512_block_armv7 zfs_sha512_block_armv8 zfs_sha512_transform_x64
-    zfs_vn_unlock
-}
-
-// spl/list.c: implement.
-unwritten! {
-    list_create list_destroy list_head list_insert_after list_insert_before list_insert_head
-    list_insert_tail list_is_empty list_link_active list_link_init list_move_tail list_next
-    list_prev list_remove list_remove_head list_remove_tail list_tail
-}
-
-// spl/spl_cmn_err.c: implement.
-unwritten! {
-    cmn_err vcmn_err
-}
-
-// spl/spl_kmem.c: implement.
-unwritten! {
-    kmem_cache_alloc kmem_cache_create kmem_cache_destroy kmem_cache_free kmem_cache_reap_active
-    kmem_debugging kmem_vasprintf spl_kmem_cache_entry_size spl_kmem_cache_inuse zfs_kmem_alloc
-    zfs_kmem_free
+    zfs_blake3_hash_many_sse41 zfs_curcred zfs_kcred zfs_proc_is_caller zfs_sha256_block_armv7
+    zfs_sha256_block_armv8 zfs_sha256_block_neon zfs_sha256_transform_x64 zfs_sha512_block_armv7
+    zfs_sha512_block_armv8 zfs_sha512_transform_x64 zfs_vn_unlock
 }
 
 // spl/spl_kstat.c: implement.
@@ -108,7 +64,7 @@ unwritten! {
 
 // spl/spl_misc.c: implement.
 unwritten! {
-    current_is_reclaim_thread ddi_copyin ddi_copyout kmem_strdup spl_panic utsname
+    current_is_reclaim_thread ddi_copyin ddi_copyout
 }
 
 // spl/spl_policy.c: implement.
@@ -119,23 +75,6 @@ unwritten! {
 // spl/spl_procfs_list.c: implement.
 unwritten! {
     procfs_list_add procfs_list_destroy procfs_list_install procfs_list_uninstall seq_printf
-}
-
-// spl/spl_string.c: implement.
-unwritten! {
-    kmem_asprintf kmem_scnprintf kmem_strfree
-}
-
-// spl/spl_sunddi.c: implement.
-unwritten! {
-    ddi_strtol ddi_strtoll ddi_strtoull
-}
-
-// spl/spl_taskq.c: implement.
-unwritten! {
-    taskq_cancel_id taskq_create taskq_create_proc taskq_create_synced taskq_destroy taskq_dispatch
-    taskq_dispatch_delay taskq_dispatch_ent taskq_empty_ent taskq_init_ent taskq_member
-    taskq_of_curthread taskq_wait taskq_wait_id taskq_wait_outstanding
 }
 
 // spl/spl_uio.c: implement.
@@ -210,7 +149,7 @@ unwritten! {
 
 // zfs/zfs_debug.c: implement.
 unwritten! {
-    __dprintf zfs_dbgmsg_fini zfs_dbgmsg_init
+    zfs_dbgmsg_fini zfs_dbgmsg_init
 }
 
 // zfs/zfs_dir.c: refuse.
@@ -238,9 +177,9 @@ unwritten! {
 
 // zfs/zfs_vfsops.c: implement init and fini, refuse the rest.
 unwritten! {
-    zfs_end_fs zfs_fini zfs_get_temporary_prop zfs_get_vfs_flag_unmounted zfs_init zfs_is_readonly
-    zfs_resume_fs zfs_set_default_quota zfs_set_version zfs_suspend_fs zfsvfs_create
-    zfsvfs_create_impl zfsvfs_free zfsvfs_update_fromname
+    zfs_end_fs zfs_fini zfs_get_temporary_prop zfs_get_vfs_flag_unmounted zfs_init
+    zfs_is_readonly zfs_resume_fs zfs_set_default_quota zfs_set_version zfs_suspend_fs
+    zfsvfs_create zfsvfs_create_impl zfsvfs_free zfsvfs_update_fromname
 }
 
 // zfs/zfs_vnops_os.c: refuse.

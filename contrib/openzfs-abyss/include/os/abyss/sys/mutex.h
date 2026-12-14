@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 #pragma once
 #include <sys/types.h>
-typedef struct kmutex { uint64_t m_opaque[4]; } kmutex_t;
+typedef struct kmutex { uint64_t m_opaque[8]; } kmutex_t;
 #define MUTEX_DEFAULT 0
 #define MUTEX_NOLOCKDEP 1
 void mutex_init(kmutex_t *, const char *, int, void *);

@@ -403,6 +403,29 @@ zfs(void)
 	printf("kld: zfs loads and unloads\n");
 }
 
+/*
+ * ktest_spl.ko: zfs.ko's porting layer with a test of it in C (docs/ZFS.md §8 step 3). The
+ * load runs the test, the unload fails if anything of it is still out, and a second round
+ * finds that the first left nothing behind.
+ */
+static void
+porting_layer(void)
+{
+	int i, id;
+
+	if (access(DIR "ktest_spl.ko", F_OK) != 0)
+		return;
+	for (i = 0; i < 2; i++) {
+		id = kldload(DIR "ktest_spl.ko");
+		CHECK(id > 0, "%s", strerror(errno));
+		if (id <= 0)
+			return;
+		CHECK(kldunload(id) == 0, "%s", strerror(errno));
+		FAILS(modfind("ktest_spl"), ENOENT);
+	}
+	printf("kld: zfs porting layer passes\n");
+}
+
 static void
 securelevel(void)
 {
@@ -474,6 +497,7 @@ main(void)
 		stress();
 	graphics();
 	zfs();
+	porting_layer();
 
 	securelevel();
 	if (!failed)

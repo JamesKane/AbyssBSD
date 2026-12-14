@@ -2,7 +2,7 @@
 #pragma once
 #include <sys/mutex.h>
 #include <sys/time.h>
-typedef struct kcondvar { uint64_t cv_opaque[2]; } kcondvar_t;
+typedef struct kcondvar { uint64_t cv_opaque[6]; } kcondvar_t;
 typedef enum { CV_DEFAULT, CV_DRIVER } kcv_type_t;
 #define CALLOUT_FLAG_ROUNDUP 0x1
 #define CALLOUT_FLAG_ABSOLUTE 0x2

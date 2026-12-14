@@ -8,10 +8,14 @@ publish.workspace = true
 # zfs.ko's porting layer (docs/ZFS.md §5): the C symbols FreeBSD's `spl` provides.
 [lib]
 name = "zfs_spl"
-test = false
 bench = false
 
 [dependencies]
+
+[target.'cfg(target_os = "none")'.dependencies]
+abi = { path = "../../../lib/base/abi" }
+sched = { path = "../../../sys/sched" }
+sync = { path = "../../../sys/sync" }
 
 [lints]
 workspace = true

@@ -20,6 +20,25 @@ void spl_assert(const char *, const char *, const char *, int) __attribute__((__
 #define VERIFY0PF(c, ...) VERIFY0P(c)
 #define VERIFY_IMPLY(a, b) VERIFY(!(a) || (b))
 #define VERIFY_EQUIV(a, b) VERIFY(!(a) == !(b))
+#if defined(DEBUG) || defined(ZFS_DEBUG)
+/* A debug build: the assertions are checked, as `VERIFY`'s are. */
+#define ASSERT(c) VERIFY(c)
+#define ASSERTF(c, ...) VERIFYF(c, __VA_ARGS__)
+#define ASSERT3B(l, o, r) VERIFY3B(l, o, r)
+#define ASSERT3S(l, o, r) VERIFY3S(l, o, r)
+#define ASSERT3U(l, o, r) VERIFY3U(l, o, r)
+#define ASSERT3P(l, o, r) VERIFY3P(l, o, r)
+#define ASSERT0(c) VERIFY0(c)
+#define ASSERT0P(c) VERIFY0P(c)
+#define ASSERT3BF(l, o, r, ...) VERIFY3B(l, o, r)
+#define ASSERT3SF(l, o, r, ...) VERIFY3S(l, o, r)
+#define ASSERT3UF(l, o, r, ...) VERIFY3U(l, o, r)
+#define ASSERT3PF(l, o, r, ...) VERIFY3P(l, o, r)
+#define ASSERT0F(c, ...) VERIFY0(c)
+#define ASSERT0PF(c, ...) VERIFY0P(c)
+#define IMPLY(a, b) VERIFY_IMPLY(a, b)
+#define EQUIV(a, b) VERIFY_EQUIV(a, b)
+#else
 /* A release build: the assertions are compiled but not evaluated. */
 #define ASSERT(c) ((void)sizeof (!!(c)))
 #define ASSERTF(c, ...) ((void)sizeof (!!(c)))
@@ -37,5 +56,6 @@ void spl_assert(const char *, const char *, const char *, int) __attribute__((__
 #define ASSERT0PF ASSERT0F
 #define IMPLY(a, b) ((void)sizeof (!(a) || (b)))
 #define EQUIV(a, b) ((void)sizeof (!(a) == !(b)))
+#endif
 #define CTASSERT(c) _Static_assert(c, #c)
 #define CTASSERT_GLOBAL(c) _Static_assert(c, #c)

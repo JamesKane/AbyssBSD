@@ -1081,6 +1081,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-ktest-spl"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "module",
+ "sched",
+ "zfs-spl",
+]
+
+[[package]]
 name = "module-linlondp"
 version = "0.0.0"
 dependencies = [
@@ -1861,3 +1872,8 @@ dependencies = [
 [[package]]
 name = "zfs-spl"
 version = "0.0.0"
+dependencies = [
+ "abi",
+ "sched",
+ "sync",
+]

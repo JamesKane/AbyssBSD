@@ -13,12 +13,13 @@ src=${FREEBSD_SRC:-$HOME/Projects/OS/freebsd-src}
 tag=release/15.1.0
 
 sources="
-lib/libc/string/strpbrk.c
 lib/libc/xdr/xdr.c
 lib/libc/xdr/xdr_array.c
 sys/crypto/skein/skein.c
 sys/crypto/skein/skein_block.c
+sys/kern/subr_sbuf.c
 sys/kern/subr_scanf.c
+sys/sys/sbuf.h
 sys/libkern/explicit_bzero.c
 sys/libkern/memchr.c
 sys/libkern/qsort.c
@@ -72,7 +73,7 @@ done
 
 {
     echo "# FreeBSD's sources that zfs.ko compiles (tools/freebsd/import.sh)."
-    for f in $sources; do echo "$f"; done
+    for f in $sources; do case $f in *.c) echo "$f" ;; esac; done
 } >"$top/contrib/openzfs-abyss/freebsd-files.txt"
 {
     echo "Files of FreeBSD $tag, unchanged, each under its own licence: tools/freebsd/import.sh."

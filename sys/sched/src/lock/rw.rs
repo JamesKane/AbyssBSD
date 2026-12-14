@@ -245,7 +245,7 @@ impl RwCore {
 
     #[inline]
     fn read_unlock(&self) {
-        witness::release(ptr::from_ref(self).addr());
+        witness::release(self.class, ptr::from_ref(self).addr());
         self.read_release();
     }
 
@@ -360,7 +360,7 @@ impl RwCore {
 
     #[inline]
     fn write_unlock(&self) {
-        witness::release(ptr::from_ref(self).addr());
+        witness::release(self.class, ptr::from_ref(self).addr());
         // Release: our writes are visible to the next holder. The word that
         // names only us is the common case; a sleeper, or a reader's count
         // that is about to be given back, is not.
@@ -433,6 +433,163 @@ impl RwCore {
                 }
                 Err(v) => w = v,
             }
+        }
+    }
+}
+
+/// A shared/exclusive lock with no value and no guard, in storage a C caller owns
+/// (`krwlock_t`), whose holders may sleep. A writer that waits bars new readers, so a thread
+/// that takes a second read hold behind one deadlocks, as with [`SxLock`].
+#[derive(Debug)]
+pub struct RawSx {
+    core: RwCore,
+    /// Unlocks that have not finished touching the lock ([`RawSx::retire`]).
+    releasing: AtomicUsize,
+}
+
+impl RawSx {
+    /// A new unlocked lock of `class`, which must be sleepable.
+    #[must_use]
+    pub const fn new(class: &'static LockClass) -> Self {
+        Self {
+            core: RwCore::new(class),
+            releasing: AtomicUsize::new(0),
+        }
+    }
+
+    fn me() -> usize {
+        owner_field(ptr::from_ref(crate::current_ref()).expose_provenance())
+    }
+
+    /// Whether the running thread holds it for writing.
+    #[must_use]
+    pub fn is_write_mine(&self) -> bool {
+        let w = self.core.word.load(Ordering::Relaxed);
+        w & WRITER != 0 && w & OWNER_MASK == Self::me()
+    }
+
+    /// Whether anyone holds it for reading (which threads do is not recorded).
+    #[must_use]
+    pub fn is_read_held(&self) -> bool {
+        let w = self.core.word.load(Ordering::Relaxed);
+        w & WRITER == 0 && readers(w) != 0
+    }
+
+    /// The writer as C code sees a thread, or null.
+    #[must_use]
+    pub fn writer(&self) -> *const crate::CView {
+        let w = self.core.word.load(Ordering::Relaxed);
+        if w & WRITER == 0 {
+            return ptr::null();
+        }
+        Thread::c_view_of(owner_of(w))
+    }
+
+    /// Takes a read hold, sleeping while a writer holds or waits.
+    ///
+    /// # Panics
+    ///
+    /// If the running thread holds it for writing.
+    pub fn read(&self, s: &Sleepable) {
+        assert!(
+            !self.is_write_mine(),
+            "read lock under the thread's own write lock"
+        );
+        self.core.read(s);
+    }
+
+    /// Takes a read hold if readers may enter now. Returns whether it did.
+    pub fn try_read(&self) -> bool {
+        let taken = self.core.try_read();
+        if taken {
+            witness::acquire_try(self.core.class, ptr::from_ref(&self.core).addr());
+        }
+        taken
+    }
+
+    /// Takes the write hold, sleeping while anyone holds it.
+    ///
+    /// # Panics
+    ///
+    /// If the running thread holds it for writing already.
+    pub fn write(&self, s: &Sleepable) {
+        assert!(
+            !self.is_write_mine(),
+            "write lock entered twice by one thread"
+        );
+        self.core.write(s);
+    }
+
+    /// Takes the write hold if nobody holds the lock now. Returns whether it did.
+    pub fn try_write(&self) -> bool {
+        let taken = self.core.try_write(Self::me());
+        if taken {
+            witness::acquire_try(self.core.class, ptr::from_ref(&self.core).addr());
+        }
+        taken
+    }
+
+    /// Gives up the running thread's hold, of whichever kind.
+    ///
+    /// # Panics
+    ///
+    /// If another thread holds it for writing, or nobody holds it.
+    pub fn unlock(&self) {
+        let writing = self.is_write_mine();
+        assert!(writing || self.is_read_held(), "lock left that is not held");
+        // Counted while still held, so whoever takes the lock next sees the count.
+        self.releasing.fetch_add(1, Ordering::Relaxed);
+        if writing {
+            self.core.write_unlock();
+        } else {
+            self.core.read_unlock();
+        }
+        self.releasing.fetch_sub(1, Ordering::Release);
+    }
+
+    /// Turns the running thread's write hold into a read hold, without letting a writer in
+    /// between.
+    ///
+    /// # Panics
+    ///
+    /// If the running thread does not hold it for writing.
+    pub fn downgrade(&self) {
+        assert!(self.is_write_mine(), "downgrade without the write lock");
+        self.releasing.fetch_add(1, Ordering::Relaxed);
+        let mut w = self.core.word.load(Ordering::Relaxed);
+        loop {
+            let wake = w & READ_WAITERS != 0 && w & WRITE_WAITERS == 0;
+            let mut new = (w & !(WRITER | OWNER_MASK)) + ONE_READER;
+            if wake {
+                new &= !READ_WAITERS;
+            }
+            match self
+                .core
+                .word
+                .compare_exchange_weak(w, new, Ordering::Release, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    if wake {
+                        self.core.readers_q.wake_all();
+                    }
+                    break;
+                }
+                Err(v) => w = v,
+            }
+        }
+        self.releasing.fetch_sub(1, Ordering::Release);
+    }
+
+    /// As [`super::RawMutex::retire`].
+    ///
+    /// # Panics
+    ///
+    /// If the lock is held.
+    pub fn retire(&self) {
+        let w = self.core.word.load(Ordering::Acquire);
+        assert!(w & WRITER == 0 && readers(w) == 0, "a held lock destroyed");
+        while self.releasing.load(Ordering::Acquire) != 0 {
+            crate::yield_now();
         }
     }
 }

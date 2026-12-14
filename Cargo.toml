@@ -6,6 +6,7 @@ members = [
     "modules/ktest-edu",
     "modules/linlondp",
     "modules/ktest-nodep",
+    "modules/ktest-spl",
     "modules/nvgpu",
     "modules/panthor",
     "modules/zfs",
@@ -411,6 +412,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.module-ktest-nodep]
+opt-level = 2
+
+[profile.dev.package.module-ktest-spl]
 opt-level = 2
 
 [profile.dev.package.edu]

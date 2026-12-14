@@ -7,6 +7,7 @@
 //! they block.
 
 pub mod contention;
+mod cv;
 mod epoch;
 mod mutex;
 mod rw;
@@ -20,9 +21,10 @@ fn max_backoff() -> u32 {
     cpus.next_power_of_two().saturating_mul(256).min(32_767)
 }
 
+pub use cv::RawCv;
 pub use epoch::{Epoch, EpochGuard};
-pub use mutex::{Mutex, MutexCore, MutexGuard};
-pub use rw::{ReadGuard, RwLock, SxLock, WriteGuard};
+pub use mutex::{Mutex, MutexCore, MutexGuard, RawMutex};
+pub use rw::{RawSx, ReadGuard, RwLock, SxLock, WriteGuard};
 pub use witness::LockClass;
 
 /// Prints a witness report (set by the kernel).
@@ -51,5 +53,32 @@ pub fn report(args: core::fmt::Arguments<'_>) {
 
 /// The lock slow paths a module's inlined locks call.
 pub(crate) fn exports() {
+    // The locks a porting layer keeps in its C's storage (docs/ZFS.md §5.2).
+    export::keep!(
+        RawCv::broadcast,
+        RawCv::new,
+        RawCv::retire,
+        RawCv::signal,
+        RawCv::wait,
+        RawMutex::is_mine,
+        RawMutex::lock,
+        RawMutex::new,
+        RawMutex::retire,
+        RawMutex::try_lock,
+        RawMutex::unlock,
+        RawSx::downgrade,
+        RawSx::is_read_held,
+        RawSx::is_write_mine,
+        RawSx::new,
+        RawSx::read,
+        RawSx::retire,
+        RawSx::try_read,
+        RawSx::try_write,
+        RawSx::unlock,
+        RawSx::writer,
+        RawSx::write,
+        RawMutex::owner,
+        report,
+    );
     mutex::exports();
 }

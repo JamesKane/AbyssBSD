@@ -64,6 +64,67 @@ pub(crate) fn tight() -> bool {
     thresholds().below_min(free_count())
 }
 
+/// A module's cache, given back memory when it is short (FreeBSD's `vm_lowmem` event): the
+/// function and its argument.
+type LowMemory = (fn(&Sleepable, usize), usize);
+/// The most caches that may be registered.
+const LOWMEM_HOOKS: usize = 4;
+static HOOKS: sync::SpinLock<[Option<LowMemory>; LOWMEM_HOOKS]> =
+    sync::SpinLock::new([None; LOWMEM_HOOKS]);
+/// Whether the daemon is inside the hooks.
+static IN_HOOKS: AtomicBool = AtomicBool::new(false);
+/// The hooks were asked for, short of memory or not ([`poke`]).
+static POKED: AtomicBool = AtomicBool::new(false);
+
+/// Has `hook(arg)` run on the page daemon when memory is short, at most every
+/// `vm.lowmem_period`. It may block, and what it frees counts as the daemon's progress.
+pub(crate) fn register(hook: fn(&Sleepable, usize), arg: usize) -> Option<usize> {
+    let mut hooks = HOOKS.lock();
+    let free = hooks.iter().position(Option::is_none)?;
+    hooks[free] = Some((hook, arg));
+    Some(free)
+}
+
+/// Removes a hook and waits until the daemon is not inside it.
+pub(crate) fn deregister(slot: usize) {
+    if let Some(hook) = HOOKS.lock().get_mut(slot) {
+        *hook = None;
+    }
+    while IN_HOOKS.load(Ordering::Acquire) {
+        sched::yield_now();
+    }
+}
+
+/// Has the daemon run the hooks now (FreeBSD's `debug.vm_lowmem`).
+pub(crate) fn poke() {
+    POKED.store(true, Ordering::SeqCst);
+    WANTED.store(true, Ordering::SeqCst);
+    QUEUE.wake_one();
+}
+
+/// Runs the hooks and gives what they freed back to the page allocator. Returns the pages
+/// that became free.
+fn low_memory(s: &Sleepable) -> u64 {
+    let hooks = {
+        let hooks = HOOKS.lock();
+        // Set before the lock goes, so a removal waits for what was copied.
+        IN_HOOKS.store(true, Ordering::Release);
+        *hooks
+    };
+    let before = free_count();
+    let mut ran = false;
+    for (hook, arg) in hooks.into_iter().flatten() {
+        hook(s, arg);
+        ran = true;
+    }
+    IN_HOOKS.store(false, Ordering::Release);
+    if ran {
+        super::heap_reclaim();
+        super::drain_page_cache();
+    }
+    free_count().saturating_sub(before)
+}
+
 /// Wakes the daemon unless it is already running or woken
 /// (`pagedaemon_wakeup`). From thread context, outside the scheduler.
 pub(crate) fn wakeup() {
@@ -84,7 +145,10 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// gives up, since the caller may hold a lock the daemon needs (a map's).
 /// Returns whether a pass freed anything.
 pub(crate) fn wait_for_heap() -> bool {
-    if !STARTED.load(Ordering::Acquire) || sched::preemption_disabled() {
+    if !STARTED.load(Ordering::Acquire)
+        || sched::preemption_disabled()
+        || sched::current().no_wait()
+    {
         return false;
     }
     // The daemon cannot wait for itself.
@@ -158,6 +222,9 @@ fn daemon(s: &Sleepable) {
         }
         WANTED.store(true, Ordering::SeqCst);
         STAGE.store(3, Ordering::Relaxed);
+        if POKED.swap(false, Ordering::SeqCst) {
+            low_memory(s);
+        }
         let t = thresholds();
         if t.paging_needed(free_count()) {
             // Reservations' unused frames go back before any page is
@@ -180,6 +247,9 @@ fn daemon(s: &Sleepable) {
         if last_lowmem.is_none_or(|l| now.saturating_sub(l) >= LOWMEM_PERIOD_NS) {
             last_lowmem = Some(now);
             super::heap_trim();
+            let gained = low_memory(s);
+            DFREE.fetch_add(gained, Ordering::Relaxed);
+            WORKED.fetch_add(gained, Ordering::Relaxed);
         }
         let want = usize::try_from(shortage).unwrap_or(usize::MAX);
         let r = vm::object::reclaim_clean_counted(want);

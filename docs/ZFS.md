@@ -197,8 +197,8 @@ A module with no binding has nothing to count calls into it, so the order is wri
 3. Deregister the low-memory hook and the disk removal listener, waiting for a call in either.
 4. `zfs_kmod_fini`.
 5. Join every module thread. A thread signals its waiter and then calls `thread_exit` from module
-   code, so each starts in a kernel trampoline that counts it as inside the module until it has
-   left.
+   code, so the kernel keeps the module mapped while a thread that began in it has not exited
+   (`sched::threads_from`, which C's threads are recorded in as Rust's are).
 6. The ledger: allocations, threads, callouts, sysctls, thread-specific data destructors, disk
    claims, completion callbacks. Anything left keeps the module mapped and names its holder.
 
@@ -245,6 +245,23 @@ its tests passing; from step 2, a `kldunload` with the ledger check ends every t
 | **8. The exit** | What the loops find | §1 whole, on both architectures; load–create–export–unload in a loop, also with little memory |
 
 The Z1 exit is step 8. No hardware is needed.
+
+**Step 3 is done** (2026-12-13). The layer is `modules/zfs/spl`; its formatter and task list have
+host tests, and `ktest_spl.ko` (`modules/ktest-spl`), which links the layer with C that uses it,
+is loaded and unloaded twice by the `x86_64-kld` and `aarch64-kld` boot cases. What it settled
+beyond §5:
+
+- The locks are `RawMutex`, `RawSx` and `RawCv` in `sys/sched`; the C headers' sizes are asserted
+  on both sides.
+- Delayed tasks are timed waits of the queue's own threads, so callouts stayed where they are.
+- `taskq_wait_id` of a delayed task waits until it has run; FreeBSD's drain stops its callout.
+- A debug build writes each allocation's size before it and checks it at the free (not for blocks
+  aligned to a page), and panics on a read lock of a lock the thread already reads.
+- A low-memory hook runs on the page daemon, which cannot wait for itself: a `KM_SLEEP`
+  allocation there, or a wait for a thread that is waiting for memory, never ends. `arc_lowmem`
+  (step 4) must be written so.
+- **Not yet shown**: §5.2's "no portable path takes a read hold twice behind a waiting writer".
+  No portable path runs until step 4, so that panic is what will show it, in steps 4 to 8.
 
 **On the build server**, which has pools and files of its own, steps 1, 6 and 7 run by this rule:
 `zpool list` first; test pools on memory disks, with names nothing there uses; `zpool import` with

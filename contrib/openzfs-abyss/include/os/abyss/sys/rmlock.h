@@ -2,7 +2,7 @@
 #pragma once
 /* FreeBSD's read-mostly sleepable lock, which the mount's teardown uses. */
 #include <sys/types.h>
-struct rmslock { uint64_t rms_opaque[4]; };
+struct rmslock { uint64_t rms_opaque[12]; };
 void rms_init(struct rmslock *, const char *);
 void rms_destroy(struct rmslock *);
 void rms_rlock(struct rmslock *);

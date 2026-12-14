@@ -62,7 +62,7 @@ pub use crate::fpu::{
 };
 use crate::list::ThreadList;
 use crate::runq::RunQueue;
-pub use crate::thread::{Name, Priority, Report, State, Tally, Thread, Tid};
+pub use crate::thread::{CView, Name, Priority, Report, State, Tally, Thread, Tid};
 pub use crate::wait::{Interrupted, WaitQueue};
 
 /// A kernel stack, owned by the platform's allocator.
@@ -70,6 +70,8 @@ pub use crate::wait::{Interrupted, WaitQueue};
 pub struct Stack {
     /// The initial stack pointer (16-byte aligned).
     pub top: u64,
+    /// The lowest usable byte.
+    pub bottom: u64,
     /// Whatever the platform needs to free it.
     pub handle: usize,
 }
@@ -98,6 +100,105 @@ pub trait Platform: Sync {
     /// let go of the user address space it had loaded. Interrupts are
     /// masked.
     fn load_kernel_tables(&self);
+    /// [`wait_for`], with the platform's timers.
+    fn wait(
+        &self,
+        s: &Sleepable,
+        q: &WaitQueue,
+        done: &mut dyn FnMut() -> bool,
+        ns: Option<u64>,
+        interruptible: bool,
+    ) -> Waited;
+    /// [`realtime_ns`].
+    fn realtime_ns(&self) -> Option<u64>;
+}
+
+/// How a [`wait_for`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// The condition held.
+    Done,
+    /// The time passed.
+    TimedOut,
+    /// The thread was interrupted (a signal).
+    Interrupted,
+}
+
+/// Sleeps on `q` until `done` returns true, `ns` nanoseconds pass (`None`: no limit), or, if
+/// `interruptible`, the thread is interrupted. `done` runs as in [`WaitQueue::wait_until`].
+pub fn wait_for(
+    s: &Sleepable,
+    q: &WaitQueue,
+    done: &mut dyn FnMut() -> bool,
+    ns: Option<u64>,
+    interruptible: bool,
+) -> Waited {
+    platform().wait(s, q, done, ns, interruptible)
+}
+
+/// Nanoseconds since 1970 by the wall clock, if it has been read.
+#[must_use]
+pub fn realtime_ns() -> Option<u64> {
+    PLATFORM.get().and_then(|p| p.realtime_ns())
+}
+
+/// Runs `f` with the thread's allocations told not to wait for memory (`M_NOWAIT`): the heap
+/// then fails rather than sleeping for the page daemon.
+pub fn no_wait<R>(f: impl FnOnce() -> R) -> R {
+    let t = current_ref();
+    let before = t.no_wait.swap(true, Ordering::Relaxed);
+    let r = f();
+    t.no_wait.store(before, Ordering::Relaxed);
+    r
+}
+
+/// The most functions [`add_exit_hook`] holds.
+const EXIT_HOOKS: usize = 4;
+type ExitHooks = [Option<fn()>; EXIT_HOOKS];
+static HOOKS: SpinLock<ExitHooks> = SpinLock::new([None; EXIT_HOOKS]);
+/// How many hooks are set, so that an exit with none takes no lock.
+static HOOKS_SET: AtomicUsize = AtomicUsize::new(0);
+/// Threads running a hook.
+static HOOKS_RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// Has `hook` run on every thread as it exits, on that thread, where it may sleep. Returns
+/// what to give [`remove_exit_hook`], or `None` if no more hooks fit.
+pub fn add_exit_hook(hook: fn()) -> Option<usize> {
+    let mut hooks = HOOKS.lock();
+    let free = hooks.iter().position(Option::is_none)?;
+    hooks[free] = Some(hook);
+    HOOKS_SET.fetch_add(1, Ordering::Release);
+    Some(free)
+}
+
+/// Removes a hook and waits for any thread inside it, so that its code may then be unloaded.
+pub fn remove_exit_hook(slot: usize) {
+    {
+        let mut hooks = HOOKS.lock();
+        if hooks.get_mut(slot).and_then(Option::take).is_none() {
+            return;
+        }
+        HOOKS_SET.fetch_sub(1, Ordering::Relaxed);
+    }
+    while HOOKS_RUNNING.load(Ordering::Acquire) != 0 {
+        yield_now();
+    }
+}
+
+fn run_exit_hooks() {
+    if HOOKS_SET.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let hooks = {
+        let hooks = HOOKS.lock();
+        // Counted before the lock goes, so a removal waits for what was copied.
+        HOOKS_RUNNING.fetch_add(1, Ordering::Relaxed);
+        *hooks
+    };
+    for hook in hooks.into_iter().flatten() {
+        hook();
+    }
+    HOOKS_RUNNING.fetch_sub(1, Ordering::Release);
 }
 
 /// A user address space, as the scheduler sees one: something to load
@@ -767,6 +868,22 @@ impl<'a> Builder<'a> {
         self.start(thread::Entry::Raw(f, arg))
     }
 
+    /// Starts a thread running `f(arg)`, for a module's C. As for a closure, a module's
+    /// memory is kept while a thread that began in it runs ([`threads_from`]).
+    ///
+    /// # Safety
+    ///
+    /// `f(arg)` is sound on a new thread.
+    pub unsafe fn spawn_extern(
+        self,
+        f: unsafe extern "C" fn(*mut core::ffi::c_void),
+        arg: *mut core::ffi::c_void,
+    ) -> Result<Arc<Thread>, SpawnError> {
+        let t = self.start(thread::Entry::Extern(f, arg.expose_provenance()))?;
+        note_origin(f as usize, &t);
+        Ok(t)
+    }
+
     fn start(self, entry: thread::Entry) -> Result<Arc<Thread>, SpawnError> {
         // Exited threads' stacks first, for this one to reuse
         // (`thread_alloc`'s `thread_reap`); not with interrupts masked,
@@ -1183,9 +1300,23 @@ pub fn yield_now() {
 }
 
 /// Disables preemption on this CPU until the guard drops.
+// In the module that calls it: in the kernel its code is the same as other functions', which
+// the linker folds into one, so no name of it would be left to import.
+#[inline]
 pub fn preempt_disable() -> PreemptGuard {
     hal::critical::enter();
     PreemptGuard { _private: () }
+}
+
+/// Ends a [`preempt_disable`] whose guard was forgotten: for code that disables and enables in
+/// separate calls (a porting layer's `kpreempt_enable`).
+///
+/// # Safety
+///
+/// This CPU's preemption was disabled by this thread, with a guard that will not drop.
+#[inline]
+pub unsafe fn preempt_enable() {
+    hal::critical::exit();
 }
 
 /// Whether the current CPU has preemption disabled.
@@ -1808,6 +1939,10 @@ pub(crate) extern "C" fn thread_start(_: usize) -> ! {
     match entry {
         Some(thread::Entry::Closure(f)) => f(&s),
         Some(thread::Entry::Raw(f, arg)) => f(&s, arg),
+        // SAFETY: per `Builder::spawn_extern`'s contract.
+        Some(thread::Entry::Extern(f, arg)) => unsafe {
+            f(core::ptr::with_exposed_provenance_mut(arg));
+        },
         None => {}
     }
     exit()
@@ -1815,6 +1950,7 @@ pub(crate) extern "C" fn thread_start(_: usize) -> ! {
 
 /// Ends the current thread.
 pub fn exit() -> ! {
+    run_exit_hooks();
     let me = current_ref();
     // Release pairs with `has_exited`'s Acquire.
     me.exited.store(true, Ordering::Release);
@@ -2058,6 +2194,19 @@ pub fn exports() {
         crate::wait::WaitQueue::wake_all,
         crate::current_ref,
         crate::note_origin,
+    );
+    // What a porting layer's threads, waits and clocks use.
+    export::keep!(
+        crate::Builder::spawn_extern,
+        crate::thread::Thread::c_view,
+        crate::add_exit_hook,
+        crate::realtime_ns,
+        crate::remove_exit_hook,
+        crate::wait_for,
+        crate::exit,
+        crate::preempt_point,
+        crate::this_cpu,
+        crate::thread::Thread::name,
     );
     lock::exports();
     list::exports();

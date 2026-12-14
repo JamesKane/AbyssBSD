@@ -1,0 +1,3 @@
+# What of OpenZFS the test compiles.
+os/freebsd/spl/list.c
+os/freebsd/spl/spl_string.c

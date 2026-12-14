@@ -277,6 +277,18 @@ pub(crate) enum Entry {
     /// A function that never returns (it leaves for user mode), with its
     /// argument: nothing is left to free on a stack it abandons.
     Raw(fn(&crate::Sleepable, usize) -> !, usize),
+    /// A C function with its argument, which may end the thread from any depth: nothing is
+    /// left to free on the stack it abandons.
+    Extern(unsafe extern "C" fn(*mut core::ffi::c_void), usize),
+}
+
+/// A thread as C code sees one (`kthread_t`): what `curthread` points at, the start of which is
+/// FreeBSD's `td_kstack`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct CView {
+    /// The lowest usable byte of the kernel stack, or 0 for a thread with none of its own.
+    pub kstack: usize,
 }
 
 /// A thread's saved FP/SIMD registers (`hal::fpu`).
@@ -393,6 +405,9 @@ impl Tally {
 #[repr(C)]
 pub struct Thread {
     hal: hal::ThreadLocal,
+    c_view: CView,
+    /// Set while the thread asks for memory without waiting for it ([`crate::no_wait`]).
+    pub(crate) no_wait: AtomicBool,
     tid: Tid,
     name: Name,
     pub(crate) inner: SpinLock<Inner>,
@@ -489,6 +504,27 @@ unsafe impl Send for Thread {}
 static NEXT_TID: AtomicU64 = AtomicU64::new(100_000);
 
 impl Thread {
+    /// The thread as C code sees it, good for as long as the thread is.
+    #[must_use]
+    pub fn c_view(&self) -> *const CView {
+        &raw const self.c_view
+    }
+
+    /// [`Thread::c_view`] of the thread at `t`, which is not read; null for null.
+    pub(crate) fn c_view_of(t: *const Thread) -> *const CView {
+        if t.is_null() {
+            return core::ptr::null();
+        }
+        t.wrapping_byte_add(core::mem::offset_of!(Thread, c_view))
+            .cast()
+    }
+
+    /// Whether the thread asks for memory without waiting for it ([`crate::no_wait`]).
+    #[must_use]
+    pub fn no_wait(&self) -> bool {
+        self.no_wait.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn new(
         name: &str,
         priority: Priority,
@@ -514,8 +550,15 @@ impl Thread {
             None => hal::Context::default(),
         };
         let kstack_top = stack.as_ref().map_or(0, |s| s.top);
+        let c_view = CView {
+            kstack: stack
+                .as_ref()
+                .map_or(0, |s| usize::try_from(s.bottom).unwrap_or(0)),
+        };
         Self {
             hal: hal::ThreadLocal::new(),
+            c_view,
+            no_wait: AtomicBool::new(false),
             // Relaxed: uniqueness is all that matters.
             tid: Tid(NEXT_TID.fetch_add(1, Ordering::Relaxed)),
             name: Name::new(name),

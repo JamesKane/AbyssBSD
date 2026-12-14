@@ -253,7 +253,6 @@ pub(crate) fn start_harvester() {
 }
 
 /// Fills `out` with random bytes, once the generator is seeded.
-#[cfg_attr(not(feature = "ktest"), allow(dead_code))]
 pub(crate) fn fill(out: &mut [u8]) -> Result<(), random::Unseeded> {
     random::fill(sched::this_cpu().id(), out)
 }

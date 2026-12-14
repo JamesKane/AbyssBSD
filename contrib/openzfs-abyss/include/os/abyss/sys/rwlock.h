@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 #pragma once
 #include <sys/types.h>
-typedef struct krwlock { uint64_t rw_opaque[4]; } krwlock_t;
+typedef struct krwlock { uint64_t rw_opaque[12]; } krwlock_t;
 typedef enum { RW_WRITER, RW_READER } krw_t;
 #define RW_DEFAULT 0
 #define RW_NOLOCKDEP 1

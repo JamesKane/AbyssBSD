@@ -3864,3 +3864,95 @@ Nothing of OpenZFS runs yet beyond the load-time check.
 - Findings:
   - UNSOUND: the C's `hz` and processor count were zero, which OpenZFS divides by. Resolution: fixed; `hz` starts at 1000 and the count is set at load.
   - COMMENT: `vdev_disk_ops` is `const` in C, and zeroed, an empty vdev type would match it. Resolution: documented at the site; it is defined with the disk vdev.
+
+## OpenZFS (docs/ZFS.md), stage Z1 step 3
+
+A review agent (Claude Sonnet 5.5), reading only, of the porting layer, its test module and the
+kernel changes under them. It found no memory corruption reachable by a C caller that keeps its
+contract. Its findings are fixed below; the lead alone read the fixes.
+
+Throughout, the `no_mangle` functions C calls take references and pointers into storage the C
+owns, and are sound by the C's own contract for each name (`mutex(9F)`, `taskq(9F)` and the
+rest): non-null, initialized, and alive for the call.
+
+### modules/zfs/spl/src/fmt.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The `va_list` holds what the format says, as `printf` asks.
+  - `%s` is read no further than its NUL or its precision.
+- Findings:
+  - OPEN: an unknown conversion takes no argument, so later ones would be misread. No format of OpenZFS's is known to have one.
+
+### modules/zfs/spl/src/print.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The strings C passes are NUL-terminated and live for the call.
+  - Output is made whole before it is copied out, bounded by the caller's size.
+- Findings:
+  - OPEN: formatting allocates, so printing where a thread may not wait can panic when memory is short.
+
+### modules/zfs/spl/src/lock.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The C's storage is at least as large as the lock in it, asserted on both sides.
+  - A caller may sleep.
+  - Destroying waits for late unlocks and woken waiters; whoever signals a condition variable another may destroy holds its mutex.
+- Findings: none.
+
+### modules/zfs/spl/src/mem.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A free gives the size the allocation had; a debug build checks it for blocks below page alignment.
+  - `malloc` keeps the size in a header of its own.
+- Findings:
+  - UNSOUND: `kmem_cache_free` of null ran the destructor on it. Resolution: null is nothing to free.
+
+### modules/zfs/spl/src/misc.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A buffer is zeroed before it is a slice.
+  - `utsname` is a constant, which C only reads.
+- Findings: none.
+
+### modules/zfs/spl/src/queue.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Each `unsafe fn` states that its entry is valid and on the list it says, under the list's owner's lock.
+  - `Entry` is as large as C's `taskq_ent_t`.
+- Findings: none.
+
+### modules/zfs/spl/src/taskq.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A queue's state is reached only under its lock.
+  - A task's words are read before the lock is dropped, so it may queue itself again.
+  - A queue is freed once its workers have left it.
+  - Nothing waits on or cancels in a queue while it is destroyed, and no queue pointer C passes is null.
+- Findings:
+  - BUG: a `TQ_SLEEP` dispatch panicked when memory was short. Resolution: it waits.
+  - BUG: destroying a queue could take another queue's new worker off the list by a reused address. Resolution: each worker removes itself.
+  - OPEN: a task that queues itself again with a delay while its queue is destroyed leaks its entry.
+
+### modules/zfs/spl/src/thread.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A thread's start is freed before its function runs.
+  - `kpreempt_disable` and `kpreempt_enable` are paired by the C.
+  - A thread stays listed until its thread-specific data's destructors have run.
+- Findings:
+  - BUG: a join could return before the thread's destructors ran. Resolution: the thread is unlisted after them.
+  - OPEN: `tsd_destroy` does not wait for a destructor another thread's exit is running.
+
+### modules/zfs/spl/src/time.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A `timestruc_t` C passes is written, not read.
+- Findings: none.
+
+### modules/ktest-spl/src/context.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The C test is run once, and its unload once after a run that passed.
+  - The low-memory hook is deregistered, which waits for the page daemon, before the load returns.
+- Findings:
+  - COMMENT: a refused unload could run the C's unload twice. Resolution: the flag is taken down by the first.

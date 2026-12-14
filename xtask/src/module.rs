@@ -83,6 +83,15 @@ pub(crate) const MODULES: &[Module] = &[
         test: true,
         c: Some(&cmod::ZFS),
     },
+    // zfs.ko's porting layer and a test of it (docs/ZFS.md §8 step 3).
+    Module {
+        name: "ktest_spl",
+        package: "module-ktest-spl",
+        own: &["module_ktest_spl", "zfs_spl"],
+        arches: &[Arch::X86_64, Arch::Aarch64],
+        test: true,
+        c: Some(&cmod::SPL_TEST),
+    },
     Module {
         name: TEST_MODULE,
         package: "module-ktest-edu",

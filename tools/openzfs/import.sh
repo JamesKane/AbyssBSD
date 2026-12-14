@@ -17,6 +17,9 @@ trap 'rm -rf "$tmp"' EXIT
 paths=""
 for d in zfs zcommon icp nvpair avl unicode lua zstd; do paths="$paths $z/module/$d"; done
 paths="$paths $z/include/sys $z/include/os/freebsd/zfs"
+# Of FreeBSD's porting layer, what stands alone: the lists and the string wrappers.
+spl="list.c spl_string.c spl_sunddi.c"
+for f in $spl; do paths="$paths $z/module/os/freebsd/spl/$f"; done
 paths="$paths $z/COPYRIGHT $z/LICENSE $z/NOTICE $z/META $z/AUTHORS"
 loose=$(git -C "$src" ls-tree "$tag" "$z/include/" | awk '$2 == "blob" {print $4}')
 git -C "$src" archive "$tag" $paths $loose sys/modules/zfs/Makefile | tar -x -C "$tmp"
@@ -58,6 +61,7 @@ for n in names:
     if found:
         print(f"{found[0]}/{n}")
 PY
+for f in $spl; do echo "os/freebsd/spl/$f"; done >>"$top/contrib/openzfs-abyss/files.txt"
 
 rm -rf "$top/contrib/openzfs"
 mv "$tmp/$z" "$top/contrib/openzfs"

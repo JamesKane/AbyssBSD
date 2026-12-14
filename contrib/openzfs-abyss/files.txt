@@ -198,3 +198,6 @@ zstd/lib/compress/zstd_fast.c
 zstd/lib/compress/zstd_lazy.c
 zstd/lib/compress/zstd_ldm.c
 zstd/lib/compress/zstd_opt.c
+os/freebsd/spl/list.c
+os/freebsd/spl/spl_string.c
+os/freebsd/spl/spl_sunddi.c

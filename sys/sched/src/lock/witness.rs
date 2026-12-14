@@ -35,6 +35,10 @@ pub struct LockClass {
     /// their own, which the witness cannot see (vnodes: parent before
     /// child).
     pub dup_ok: bool,
+    /// Whether the checker records holds of this class. It does not for locks a foreign
+    /// component orders by rules no levels describe, and holds more of at once than a thread's
+    /// list has room for (ZFS's). Sleeping where it is not allowed is still caught.
+    pub tracked: bool,
 }
 
 impl LockClass {
@@ -46,6 +50,16 @@ impl LockClass {
             level,
             sleepable: true,
             dup_ok: false,
+            tracked: true,
+        }
+    }
+
+    /// A sleepable class the checker does not record ([`LockClass::tracked`]).
+    #[must_use]
+    pub const fn new_untracked(name: &'static str) -> Self {
+        Self {
+            tracked: false,
+            ..Self::new(name, 0)
         }
     }
 
@@ -67,6 +81,7 @@ impl LockClass {
             level,
             sleepable: false,
             dup_ok: false,
+            tracked: true,
         }
     }
 }
@@ -148,7 +163,7 @@ pub const ENABLED: bool = cfg!(debug_assertions);
 
 /// Checks and records the acquisition of `lock` (of `class`).
 pub(crate) fn acquire(class: &'static LockClass, lock: usize) {
-    if !ENABLED {
+    if !ENABLED || !class.tracked {
         return;
     }
     with_held(|h| {
@@ -176,7 +191,7 @@ pub(crate) fn acquire(class: &'static LockClass, lock: usize) {
 /// succeeded: no order is checked, as a try cannot wait for a lock held
 /// in the other order (FreeBSD's `LOP_TRYLOCK`).
 pub(crate) fn acquire_try(class: &'static LockClass, lock: usize) {
-    if !ENABLED {
+    if !ENABLED || !class.tracked {
         return;
     }
     with_held(|h| {
@@ -190,8 +205,8 @@ pub(crate) fn acquire_try(class: &'static LockClass, lock: usize) {
 }
 
 /// Records the release of `lock`.
-pub(crate) fn release(lock: usize) {
-    if !ENABLED {
+pub(crate) fn release(class: &'static LockClass, lock: usize) {
+    if !ENABLED || !class.tracked {
         return;
     }
     with_held(

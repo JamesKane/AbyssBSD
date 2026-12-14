@@ -1,9 +1,9 @@
 # FreeBSD's sources that zfs.ko compiles (tools/freebsd/import.sh).
-lib/libc/string/strpbrk.c
 lib/libc/xdr/xdr.c
 lib/libc/xdr/xdr_array.c
 sys/crypto/skein/skein.c
 sys/crypto/skein/skein_block.c
+sys/kern/subr_sbuf.c
 sys/kern/subr_scanf.c
 sys/libkern/explicit_bzero.c
 sys/libkern/memchr.c

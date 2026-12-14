@@ -18,8 +18,10 @@ impl sched::Platform for Platform {
         let pages = min_bytes.map_or(STACK_PAGES, |b| (b as u64).div_ceil(4096).max(STACK_PAGES));
         let stack = KernelStack::new(pages).ok()?;
         let top = stack.top().get();
+        let bottom = stack.bottom().get();
         Some(sched::Stack {
             top,
+            bottom,
             handle: Box::into_raw(Box::new(stack)) as usize,
         })
     }
@@ -53,6 +55,35 @@ impl sched::Platform for Platform {
 
     fn load_kernel_tables(&self) {
         crate::mm::space::load_kernel_tables();
+    }
+
+    fn wait(
+        &self,
+        s: &sched::Sleepable,
+        q: &sched::WaitQueue,
+        done: &mut dyn FnMut() -> bool,
+        ns: Option<u64>,
+        interruptible: bool,
+    ) -> sched::Waited {
+        if interruptible {
+            return match crate::time::wait_interruptible(s, q, done, ns) {
+                crate::time::Wait::Done => sched::Waited::Done,
+                crate::time::Wait::TimedOut => sched::Waited::TimedOut,
+                crate::time::Wait::Interrupted => sched::Waited::Interrupted,
+            };
+        }
+        match ns {
+            Some(ns) if !crate::time::wait_timeout(s, q, &mut *done, ns) => sched::Waited::TimedOut,
+            Some(_) => sched::Waited::Done,
+            None => {
+                q.wait_until(s, done);
+                sched::Waited::Done
+            }
+        }
+    }
+
+    fn realtime_ns(&self) -> Option<u64> {
+        crate::time::realtime_ns()
     }
 }
 

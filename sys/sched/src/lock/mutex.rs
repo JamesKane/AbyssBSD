@@ -182,7 +182,7 @@ impl MutexCore {
     fn unlock(&self) {
         let me = crate::current_ref();
         let me_word = ptr::from_ref(me).expose_provenance();
-        witness::release(ptr::from_ref(self).addr());
+        witness::release(self.class, ptr::from_ref(self).addr());
         // Release: our writes are visible to the next owner.
         if self
             .owner
@@ -276,6 +276,95 @@ fn unlend(me: &Thread) {
     let mut inner = me.inner.lock();
     if inner.priority != want {
         crate::set_priority_locked(me, &mut inner, want);
+    }
+}
+
+/// A mutex with no value and no guard, in storage a C caller owns (`kmutex_t`): locked and
+/// unlocked by separate calls, checked as they are made.
+#[derive(Debug)]
+pub struct RawMutex {
+    core: MutexCore,
+    /// Unlocks that have not finished touching the mutex ([`RawMutex::retire`]).
+    releasing: AtomicUsize,
+}
+
+impl RawMutex {
+    /// A new unlocked mutex of `class`, which must be sleepable.
+    #[must_use]
+    pub const fn new(class: &'static LockClass) -> Self {
+        Self {
+            core: MutexCore::new(class),
+            releasing: AtomicUsize::new(0),
+        }
+    }
+
+    /// Whether the running thread holds it.
+    #[must_use]
+    pub fn is_mine(&self) -> bool {
+        ptr::eq(self.core.owner_thread(), crate::current_ref())
+    }
+
+    /// The thread that holds it as C code sees one, or null.
+    #[must_use]
+    pub fn owner(&self) -> *const crate::CView {
+        Thread::c_view_of(self.core.owner_thread())
+    }
+
+    /// Locks, sleeping if needed.
+    ///
+    /// # Panics
+    ///
+    /// If the running thread holds it already, which would never end.
+    pub fn lock(&self, s: &Sleepable) {
+        assert!(!self.is_mine(), "mutex entered twice by one thread");
+        self.core.lock(s);
+    }
+
+    /// Locks if nobody holds it now. Returns whether it did.
+    pub fn try_lock(&self) -> bool {
+        let me = ptr::from_ref(crate::current_ref()).expose_provenance();
+        let taken = self
+            .core
+            .owner
+            .compare_exchange(0, me, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok();
+        if taken {
+            witness::acquire_try(self.core.class, ptr::from_ref(&self.core).addr());
+        }
+        taken
+    }
+
+    /// Unlocks.
+    ///
+    /// # Panics
+    ///
+    /// If the running thread does not hold it.
+    pub fn unlock(&self) {
+        assert!(
+            self.is_mine(),
+            "mutex left by a thread that does not hold it"
+        );
+        // Counted while still held, so whoever takes the mutex next sees the count.
+        self.releasing.fetch_add(1, Ordering::Relaxed);
+        self.core.unlock();
+        self.releasing.fetch_sub(1, Ordering::Release);
+    }
+
+    /// Waits until no unlock is still touching the mutex, after which its storage may be
+    /// freed or used again. A thread may take a mutex, leave it and destroy it while the
+    /// thread that held it before is still returning from its unlock.
+    ///
+    /// # Panics
+    ///
+    /// If the mutex is held.
+    pub fn retire(&self) {
+        assert!(
+            self.core.owner.load(Ordering::Acquire) == 0,
+            "a held mutex destroyed"
+        );
+        while self.releasing.load(Ordering::Acquire) != 0 {
+            crate::yield_now();
+        }
     }
 }
 

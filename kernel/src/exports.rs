@@ -86,6 +86,13 @@ pub(crate) fn keep() {
         Vec::<Vec<u8>>::push,
         abyss_module_alloc,
         abyss_module_dealloc,
+        abyss_alloc_wait,
+        abyss_page_counts,
+        abyss_lowmem_register,
+        abyss_lowmem_deregister,
+        abyss_lowmem_poke,
+        abyss_console_write,
+        abyss_random_fill,
     );
     // What the GPU modules use that the others above do not.
     export::keep!(
@@ -374,3 +381,65 @@ export::witness!(
     "<alloc::raw_vec::RawVec<alloc::sync::Arc<dyn drm::syncobj::Fence>>>::grow_one", 5,
     Vec<Arc<dyn drm::syncobj::Fence>>, p => if let Some(f) = (*p).first().cloned() { (*p).push(f) }
 );
+
+// What a porting layer for foreign code needs of the kernel that no `sys/` crate has
+// (docs/ZFS.md §4).
+
+/// An allocation that waits for the page daemon until it succeeds (`M_WAITOK`), from a thread
+/// that may sleep.
+///
+/// # Safety
+/// As `alloc::alloc::alloc`.
+#[unsafe(no_mangle)]
+unsafe fn abyss_alloc_wait(s: &sched::Sleepable, layout: core::alloc::Layout) -> *mut u8 {
+    loop {
+        // SAFETY: the caller's contract is `alloc`'s.
+        let p = unsafe { alloc::alloc::alloc(layout) };
+        if !p.is_null() {
+            return p;
+        }
+        crate::mm::pageout::wait_for_memory(s);
+    }
+}
+
+/// The pages that are free, and all the pages of memory.
+#[unsafe(no_mangle)]
+fn abyss_page_counts() -> (u64, u64) {
+    let stats = crate::mm::phys_stats();
+    (stats.free, stats.managed)
+}
+
+/// Registers a cache with the page daemon.
+#[unsafe(no_mangle)]
+fn abyss_lowmem_register(hook: fn(&sched::Sleepable, usize), arg: usize) -> Option<usize> {
+    crate::mm::pageout::register(hook, arg)
+}
+
+/// Removes a registration, waiting for the daemon to leave it.
+#[unsafe(no_mangle)]
+fn abyss_lowmem_deregister(slot: usize) {
+    crate::mm::pageout::deregister(slot);
+}
+
+/// Has the page daemon run what is registered now.
+#[unsafe(no_mangle)]
+fn abyss_lowmem_poke() {
+    crate::mm::pageout::poke();
+}
+
+/// Writes text to the console and the message buffer.
+#[unsafe(no_mangle)]
+fn abyss_console_write(text: &[u8]) {
+    for piece in text.utf8_chunks() {
+        kprint!("{}", piece.valid());
+        if !piece.invalid().is_empty() {
+            kprint!("?");
+        }
+    }
+}
+
+/// Fills `out` with random bytes; false if the generator is not seeded yet.
+#[unsafe(no_mangle)]
+fn abyss_random_fill(out: &mut [u8]) -> bool {
+    crate::random::fill(out).is_ok()
+}

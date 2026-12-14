@@ -68,6 +68,8 @@ pub(crate) const ZFS: CSources = CSources {
         ("nvpair/nvpair.c", &["-DHAVE_RPC_TYPES"]),
         // Built as part of the C library, which they are.
         ("lib/libc/", &["-U_KERNEL"]),
+        // The string buffer, as the C library builds it: it needs no more than that does.
+        ("sys/kern/subr_sbuf.c", &["-U_KERNEL"]),
     ],
     keep: &[
         "zfs_kmod_init",
@@ -77,6 +79,22 @@ pub(crate) const ZFS: CSources = CSources {
         "__stop_set_zfs_params",
     ],
     trees: &["contrib", "modules/zfs/c"],
+};
+
+/// The porting layer's test (modules/ktest-spl), compiled as OpenZFS is, with what of the
+/// porting layer's C it uses.
+pub(crate) const SPL_TEST: CSources = CSources {
+    lists: &[
+        ("contrib/openzfs-abyss/freebsd-files.txt", "contrib/freebsd"),
+        (
+            "modules/ktest-spl/c/spl-files.txt",
+            "contrib/openzfs/module",
+        ),
+        ("modules/ktest-spl/c/files.txt", "modules/ktest-spl/c"),
+    ],
+    keep: &[],
+    trees: &["contrib", "modules/ktest-spl/c"],
+    ..ZFS
 };
 
 /// The compiler, `CLANG` or `clang`.
