@@ -432,29 +432,37 @@ made here was imported, mounted and scrubbed by FreeBSD 15.1 (`tests/zfs/exchang
   outside the taste lock, a claim of a spoiled partition, a disk queue's allocating list) was
   closed in step 8.
 
-**Step 8 is under way** (2026-12-14). Done:
+**Step 8 is done** (2026-12-14), and with it stage Z1. What step 7 left: disks held as GEOM's access counts hold them,
+trim, growth, and the loops and exchanges that show them. What it settled:
 
 - Disks are held by GEOM's access counts (`sys/storage/src/hold.rs`): node opens, mounts, swap,
   claims and tables refuse each other as FreeBSD's providers do.
 - Trim: a delete request on every disk driver, `DIOCGDELETE`, the disk vdev and the file vdev.
-  tmpfs gives deallocated pages back, and elsewhere zeros are written only over data.
+  tmpfs gives deallocated pages back; elsewhere zeros are written only over data, as
+  `vop_stddeallocate` does. A kernel file deallocates as `fo_fspacectl` does: a regular file,
+  shared memory, `ENODEV` for any other, and no `FWRITE` check (only the system call's
+  `fget_write` makes one). What a trimmed range reads afterwards is the device's to decide, as
+  `BIO_DELETE` promises nothing: QEMU frees the space on a Linux host and not on FreeBSD, so
+  `disks_trim` asks only that each sector read as before or as zeros.
 - `autoexpand`: a claim is told of its disk's new size (`mdconfig -r`, `gpart resize`). A driver
   that does not notice its device's capacity changing (FreeBSD's `virtio_blk` does) reports
-  nothing.
+  nothing. FreeBSD takes the growth up in GEOM's event thread; here a task on `system_taskq`
+  does, since the vdev's close waits for the report. An unload stops those tasks and waits for
+  them before `zfs_kmod_fini`, which takes down what they use.
+- A disk's largest transfer and delete are whole sectors (at least one sector for a transfer),
+  and so are a disk node's pieces; past `maxphys`, a disk whose sectors do not divide it answers
+  `EINVAL`, as `physio` and `g_io_check` do. `md` deletes any length at once, being no
+  `geom_disk`. The differential scenario `mdsector` (3 KiB and 1 MiB sectors) shows it; before,
+  a 3 KiB-sector disk failed its reads and writes, and a 1 MiB-sector one its trim.
 - The four `-kld` cases run load, create (file and disk), export, import, destroy and unload
   twelve times; a signal ending a wait in an ioctl; an unload waiting for a call; and growth.
+  They pass in debug and release builds on both architectures, as does the boot tier.
 - FreeBSD 15.1 imported, mounted, wrote to and scrubbed disk and file pools made by both
-  architectures.
+  architectures (`tests/zfs/exchange.sh`).
+- The changed `unsafe` code was reviewed twice (`docs/unsafe-review.tsv`).
 
 Left:
 
-- All boot cases on both architectures, not only the module cases, since the disk holds and
-  deallocation change the root mount, swap, dumps and `fspacectl`; the release `-kld` cases;
-  unit tests; `abi-check` (`DIOCGDELETE`).
-- `x86_64-virtio-gpu-venus` ended without a verdict once, with EGL initialisation errors on the
-  host: to be run again after the host's driver update.
-- A review of the changed `unsafe` code, which `cargo xtask check` asks for
-  (`kernel/src/fs/kfile.rs`, `modules/zfs/src/os/disk.rs`, `modules/zfs/src/os/file.rs`).
 - **The cache under memory exhaustion is not shown, and Z1 cannot show it**: nothing is mounted,
   and no command leaves file data in the cache (it stays near 4 MiB). Step 4's open item goes
   to Z2.
