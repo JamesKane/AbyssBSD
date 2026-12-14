@@ -1,11 +1,12 @@
 # OpenZFS: stage Z2
 
-Status: **proposed design**. It works out stage Z2 of [ADR-0038](adr/0038-openzfs.md), mounted
+Status: **proposed design**, revised after review (an independent agent, read-only: "revise"; its
+findings are taken in, §11). It works out stage Z2 of [ADR-0038](adr/0038-openzfs.md), mounted
 datasets, after [ZFS.md](ZFS.md) (stage Z1, done 2026-12-14); §2 lists where it asks that record to
 change and §10 what the owner is asked to decide. The behavior reference is OpenZFS 2.4.2 as
 FreeBSD release/15.1.0 ships it (`git show release/15.1.0:sys/contrib/openzfs/...`, commit
 96841ea), not `../freebsd-src`'s HEAD, which is 2.4.99. `contrib/openzfs` holds none of
-`module/os/freebsd/zfs`; its files are read from that tag.
+`module/os/freebsd/zfs`; its files are read from that tag. Line numbers below are that tag's.
 
 ## 1. What Z2 delivers
 
@@ -13,112 +14,147 @@ Stock FreeBSD 15.1 `zfs` and `zpool`, unchanged, with datasets mounted, on both 
 
 - `zpool import` and `zfs mount -a` mount datasets at their `mountpoint`; `canmount`, `zfs
   unmount` (and `-f`), legacy `mount -t zfs pool/fs /mnt`, `mount -u -o ro|rw`, `mount -p` and
-  `statfs` answer as FreeBSD's do.
-- Every vnode operation FreeBSD's layer has, except those of §5.9's table: files, directories,
-  symbolic and hard links, rename, `setattr`, `fsync` with the intent log and its replay after a
-  crash, holes (`SEEK_DATA`, `fspacectl`), `pathconf`, file flags, extended attributes (`xattr=sa`,
-  the default, and `dir`), NFSv4 access control lists with `aclmode`, `aclinherit` and `acltype`,
-  `mmap` with `read` and `write` kept in step with it, `sendfile`, and `copy_file_range` as block
-  cloning, as FreeBSD's `bclone_enabled=1` does.
-- Properties change a mounted dataset live (`atime`, `readonly`, `exec`, `setuid`, `xattr`,
-  `recordsize`, `acltype`, `aclmode`, `aclinherit`, `longname`) and temporary mount options are
-  reported as FreeBSD's are. Quotas (`userquota@`, `groupquota@`, `projectquota@`, default quotas)
-  and `zfs upgrade` work, since they need the file system state Z2 builds.
-- `zfs rollback` and `zfs receive -F` of a mounted dataset suspend and resume it, as FreeBSD's do;
-  snapshots and receive are portable code that Z1 already reaches.
+  `statfs` answer as FreeBSD's do. Mounting is privileged (`secpolicy_fs_mount`); delegated mounts
+  and mounts from a jail are refused until Z3, with delegation.
+- Every vnode operation FreeBSD's layer has, except those §5.9 names: files, directories, symbolic
+  and hard links, rename, `setattr`, file flags, `fsync` with the intent log and its replay after a
+  crash, holes (`SEEK_DATA`, `fspacectl`), `pathconf`, `posix_fadvise`, extended attributes
+  (`xattr=sa`, the default, and `dir`), NFSv4 access control lists with `aclmode` and
+  `aclinherit`, `mmap` with `read` and `write` kept in step with it, `sendfile`, and
+  `copy_file_range` as block cloning, as FreeBSD's `bclone_enabled=1` does.
+- Properties change a mounted dataset live as FreeBSD's callbacks do (`atime`, `readonly`, `exec`,
+  `setuid`, `xattr`, `recordsize`, `snapdir`, `aclmode`, `aclinherit`, `acltype`, `longname`); the
+  first four change the mount's flags, and temporary mount options are reported as FreeBSD's are.
+- Quotas (`userquota@`, `groupquota@`, default quotas; `projectquota@` with the file `ioctl` that
+  sets project IDs), `zfs upgrade`, and `zfs rollback` and `zfs receive -F` of a mounted dataset,
+  which suspend and resume it.
 - `gzip` compression reads and writes.
 
 **Exit.** As ADR-0038 has it: FreeBSD's `pjdfstest` and `fsx` pass on a mounted dataset as they do
-on FreeBSD 15.1, and `gzip` pools read. In full:
+on FreeBSD 15.1, and `gzip` pools read. In full, on both architectures:
 
 1. `pjdfstest` on a ZFS mount matches FreeBSD 15.1's baseline on ZFS line for line (`cargo xtask
-   pjdfstest`, a third file system beside tmpfs and UFS), both architectures.
-2. `fsx` with mapped reads and writes on, as `ufs_workload` runs it, passes on a mounted dataset,
-   also in the small-memory cases, where the cache must give memory back (step 4's open item).
+   pjdfstest`, a third file system beside tmpfs and UFS), its `FreeBSD:ZFS` branches and
+   `granular` groups included.
+2. `fsx` with mapped reads and writes on, with the seeds and counts of FreeBSD's recorded run,
+   passes on a mounted dataset as it does there, also in the small-memory cases, where the cache
+   must give memory back (Z1's step 4 open item).
 3. FreeBSD mounts a dataset we populated (files, holes, links, extended attributes, non-trivial
    access control lists, `gzip` blocks) and lists it as we do (`ls -lo`, `getfacl`, `lsextattr`,
    `sha256`), scrubbed clean; and the reverse with a dataset FreeBSD populated.
-4. `kldunload` is refused while anything is mounted, and a loop of import, mount, write, unmount,
-   export and unload leaves nothing behind.
-5. Stack high-water marks measured from the system call down (write with the intent log, create
-   with inheritance, rename, remove) are within §7's rule.
-6. Sequential and small-file speed are recorded, not gated.
+4. Differential scenarios (`tests/diff`), recorded on FreeBSD 15.1, for what pjdfstest does not
+   cover: live property changes, quotas, `zfs upgrade`, rollback and `receive -F` of a mounted
+   dataset, block cloning across datasets of one pool, `posix_fallocate`, legacy mounts, intent log
+   replay. FreeBSD's own `cddl/zfs` kyua tests are not usable: they fail on FreeBSD 15.1 too.
+5. Module lifetime: `kldunload` is refused while a dataset is mounted or anything of a past mount
+   remains; a loop of import, mount, write, unmount, export and unload leaves nothing behind; a
+   forced unmount with a file open and mapped, then unload, then touching the file, gives an error
+   or `SIGBUS`, not a panic; a reboot with datasets mounted unmounts them and the pool imports
+   clean.
+6. Stack high-water marks (§7) within 12 KiB on every path it names.
+7. Sequential and small-file speed are recorded, not gated.
 
 Not in Z2: the `.zfs` directory and mounted snapshots, clones' promotion, volumes, `zfs jail`,
 delegation, encryption (Z3); a ZFS root (Z4); speed (Z5).
 
 ## 2. Changes asked of ADR-0038
 
-1. **Decision 7, the zlib licence.** `gzip` needs FreeBSD's zlib (`sys/contrib/zlib`, ten files),
-   which is under the zlib licence, not a BSD, ISC or public domain grant. It is permissive and
-   asks only that its notice stay and altered copies be marked; the files are imported unchanged.
-   `tools/freebsd/import.sh` and the notices file admit it by name.
+1. **Decision 7, the zlib licence.** `gzip` needs FreeBSD's zlib (`sys/contrib/zlib`), under the
+   zlib licence, not a BSD, ISC or public domain grant. It is permissive and asks only that its
+   notice stay and altered copies be marked; the files are imported unchanged. The decision and
+   `tools/freebsd/import.sh` admit it by name (§10 d).
 2. **What moves into Z2.** Suspend and resume, quotas, `zfs upgrade`, `zfs_set_default_quota` and
    block cloning are reached by a mounted dataset, so Z2 does them rather than refusing them. The
-   ADR's Z3 row keeps snapshots' mounting, clones' promotion, send and receive as features.
-3. **Decision 6 in the virtual file system's terms**: §4's K4 and K5.
+   ADR's Z3 row keeps snapshots' mounting, clones' promotion, delegation, send and receive as
+   features.
+3. **Decision 6 in the virtual file system's terms**: §4's K3 to K7.
 
 ## 3. Ground truth (step 1)
 
-On the build server, under Z1's rule (`zpool list` first; test pools on memory disks with names
-nothing there uses; `-o cachefile=none`, `-R` a scratch directory; never `import -a`; export and
-`mdconfig -d` afterwards; its `md0` is the p11 machine's):
+On the build server, under Z1's rule (`zpool list` first; test pools on memory or file disks with
+names nothing there uses; `-o cachefile=none`, `-R` a scratch directory; never `import -a`; export
+and `mdconfig -d` afterwards; its `md0` is the p11 machine's):
 
 - **pjdfstest on ZFS**: `record_baseline` gains a pool made as the run makes it (`zpool create -m`
   on a memory disk, 15.1's defaults), giving `tests/pjdfstest/freebsd-zfs.txt`. 15.1's TAP
-  `pjdfstest`, as for tmpfs and UFS, not 16's Rust one.
-- **fsx** on a mounted dataset, the same seeds and operation counts our runs use.
-- **Images** (`tests/corpus/zfs`): a populated pool, a `gzip` pool, and a pool with an intent log
-  left to replay (written, then the machine stopped before the transaction group synced), each
-  with FreeBSD's listings of it.
-- **Traces**: `ktrace` of `zfs mount`, `zfs unmount`, a live property change and `zfs rollback` of
-  a mounted dataset (the `nmount` options and the order of the control calls); `mount -p`, `df`
-  and `statfs` of a dataset; `getfacl` after `chmod` under each `aclmode`, and of new files under
-  each `aclinherit`.
+  `pjdfstest`, as for tmpfs and UFS.
+- **fsx** on a mounted dataset with the seeds, operation counts and memory sizes our runs use,
+  its results recorded.
+- **Images** (`tests/corpus/zfs`): a populated pool (as §1 exit 3), a `gzip` pool, and a pool with
+  an intent log to replay: a file-backed pool, `zpool freeze`, writes and `fsync`s, export (the
+  ZFS test suite's `slog_replay` method), each with FreeBSD's listings of it after import.
+- **Traces**: `ktrace` of `zfs mount`, `zfs unmount`, legacy `mount -t zfs`, `zfs set readonly=on`
+  and `atime=off` on a live mount, and `zfs rollback` of a mounted dataset (the `nmount` options,
+  the control calls and their order); `mount -p`, `df` and `statfs` of a dataset; `getfacl` after
+  `chmod` under each `aclmode`, of new files under each `aclinherit`, and under `acltype=posix`
+  and `off`; `lsextattr` of both name forms (`xattr_compat`).
+- **The differential scenarios** of §1 exit 4, recorded as Z1's were.
 
 ## 4. Kernel changes
 
-Each is general and tested without ZFS, as Z1's were.
+Each is general and shown without ZFS, by a test module (`ktest_fs`) with a small file system that
+keeps its data outside the pages, and by UFS. Nothing here changes how UFS or tmpfs behave unless
+they opt in.
 
-| | Change | Why | Shown by |
-|---|---|---|---|
-| K1 | **File system types at run time.** A registry replaces the `nmount` match and the fixed lists (`mount(2)`'s, `vfs.conflist`, the jail's mount names, `modfind`'s); a type names itself (copied, not borrowed from a module), takes the raw `nmount` options, answers `MNT_UPDATE`, and keeps its module from unloading while mounted | A module's file system | A test module with a small file system: mount, `lsvfs`, `mount -p`, update, refused unload, unmount, unload |
-| K2 | **Exports for modules** of `vfs` (mounts, vnodes, the name cache, `pagecache`) and of `vm` objects and pagers; `page_ops` public in a `sys/` crate | The layer is in `zfs.ko` | The test module of K1 |
-| K3 | **A credential reaches node operations**: create, `setattr`, remove, rename, link, extended attributes | Quotas, inheritance and ZFS's own permission rules need the caller's | Host tests of `vfs::ops`; pjdfstest on UFS and tmpfs unchanged |
-| K4 | **Access decided by the file system** (FreeBSD's `VOP_ACCESSX`: an access mask, the credential, the node's answer), and **NFSv4 access control lists**: `ACL_TYPE_NFS4` in the `__acl_*` system calls with their layout in `abi-check`, FreeBSD's `acl_nfs4_check` and the trivial-list helpers in `sys/vfs`, `_PC_ACL_NFS4`, `MNT_NFS4ACLS` no longer refused | ZFS's access rules are its lists' | UFS with `-o nfsv4acls` (§10, decision a): FreeBSD's `sys/acl` tests and pjdfstest's NFSv4 cases on UFS |
-| K5 | **A file system's own cache beside the pages.** Copy to and from resident pages without creating them (`mappedread`, `update_pages`); a pager that may sleep, take locks and wait for a transaction group when the page daemon launders it, with a `Sleepable`; size changes and range purges; `fsync` ordering documented (pages pushed, then the file system's log) | Decision 6: `read`, `write` and `mmap` agree | A test file system in the K1 module whose data lives outside the pages: `fsx` with mapping on, under memory pressure |
-| K6 | **`statfs` from the file system**: `fsid`, `f_namemax`, `f_iosize` | `dmu_objset_fsid_guid`, `longname` | The K1 module |
-| K7 | **`copy_file_range` handed to the file system** when both ends are its, falling back to copying | Block cloning | UFS and tmpfs unchanged (fallback); the K1 module's hook |
-
-Nothing here changes how UFS or tmpfs behave unless they take K4's NFSv4 lists.
+| | Change | Shown by |
+|---|---|---|
+| K1 | **File system types at run time.** A registry replaces the `nmount` match and the fixed lists (`mount(2)`'s, `vfs.conflist`, the jail's mount names, `modfind`'s); a type names itself (copied, not borrowed from a module), takes the raw `nmount` options, answers `MNT_UPDATE`, sets and clears its mount's flags itself (FreeBSD's property callbacks do: `zfs_vfsops.c:480-593`), and **pins its module until every `Mount` of the type is gone**, not only while mounted | `ktest_fs`: mount, `lsvfs`, `mount -p`, update, a flag set from the file system, refused unload, unmount, unload |
+| K2 | **Exports for modules** of `vfs` (mounts, vnodes, the name cache, `pagecache`, `Mount::prune` for vnode recycling) and of `vm` objects and pagers; `page_ops` public in a `sys/` crate | `ktest_fs` links against them |
+| K3 | **A file system may take over the namespace and attribute decisions.** `checks_access()` becomes a capability under which `vfs::ops` keeps only the structural checks (read-only mount, `.` and `..`, kinds, mount points, `ETXTBSY`) and leaves to the file system what UFS's rules decide today: access, sticky-bit and flag checks on remove and rename, owner checks and flag rules in `setattr`, the new file's group and set-group-ID bit, inheritance. The caller's credential reaches `create`, `remove`, `rename`, `link`, `setattr`, `attr` (which may then fail), `readdir`, `read`, `write` (with FreeBSD's I/O flags: append, sync, direct), `deallocate`, the extended attribute calls, and new `open` and `close` hooks. The generic checks are restated in FreeBSD's `VOP_ACCESSX` terms (`VADMIN`, `VDELETE`, `VDELETE_CHILD`, `VAPPEND`, `VWRITE_ACL`, `VWRITE_OWNER`). Also: `RegularNode::allocate`, whose default is today's emulation and which a file system may refuse with `EOPNOTSUPP` (FreeBSD's ZFS does, and `posix_fallocate` returns it); an `advise` hook (`posix_fadvise`); a node `ioctl` hook for file `ioctl`s | pjdfstest on UFS and tmpfs unchanged; `ktest_fs` answering differently from UFS where pjdfstest's `FreeBSD:ZFS` branches do |
+| K4 | **NFSv4 access control lists**: `ACL_TYPE_NFS4` in the `__acl_*` system calls with their layout in `abi-check`, FreeBSD's `acl_nfs4_check` and trivial-list helpers in `sys/vfs`, `_PC_ACL_NFS4`, `MNT_NFS4ACLS` no longer refused; access through K3's masks | UFS with `-o nfsv4acls` (§10 a): FreeBSD's `tests/sys/acl` (`tools-nfs4*`) as on FreeBSD |
+| K5 | **A file system's own cache beside the pages.** Copy to and from resident pages without creating them (`mappedread`, `update_pages`); a pager that may sleep, take locks and wait for a transaction group, with a `Sleepable`, from faults, `msync` and the page daemon's laundry; a pager write that leaves pages dirty without error (ZFS's over-quota skip, `zfs_vnops_os.c:4455-4461`) and one that completes later (`VM_PAGER_PEND`); size changes and range purges; the order between page busy and a file system's range lock written down as FreeBSD's `zfs_getpages` has it (unbusy, take the range lock, grab again: `zfs_vnops_os.c:4206-4240`); **at reclaim a dead pager** that answers faults with `SIGBUS`, after pending write-backs drain | `ktest_fs`: `fsx` with mapping on, under memory pressure; a slow pager; forced unmount with a mapped file |
+| K6 | **No page faults under a file system's locks** (FreeBSD's `vn_io_fault`, which ZFS asks for with `MNTK_NO_IOPF`): a file system that opts in gets `read` and `write` with the user's pages faulted in and held first, and copies that do not fault, retried in pieces when they would; `Uio` gains a no-fault mode and a prefault | `ktest_fs`: `write(fd, mmap(fd))` and `read` into a mapping of the same range, which deadlock without it |
+| K7 | **`statfs` and identity from the file system**: `f_fsid` and the `st_dev` of its files (ZFS's are the dataset's GUID), kept apart from the mount's internal key (cross-device checks, name-cache purges, `MNT_BYFSID`); `f_namemax`, `f_iosize` | `ktest_fs` |
+| K8 | **`copy_file_range` handed to the file system** when both files' mounts are of its type (FreeBSD's rule, `vfs_vnops.c:3371`: clones cross datasets of a pool); the generic copy refuses `COPY_FILE_RANGE_CLONE` with `EOPNOTSUPP` (`vfs_vnops.c:3590`; ours copies today); `_PC_CLONE_BLKSIZE` from the file system | `ktest_fs`; UFS and tmpfs answer as FreeBSD's do |
+| K9 | **Unmount in the file system's order.** A `begin_unmount(force)` hook before the busy check, which may refuse, quiesces the file system's own holders (ZFS's asynchronous releases, unlinked drain, intent log) and under force makes new operations fail with `EIO`; `unmount` after reclaim cannot fail; shutdown's unmount of everything forces | `ktest_fs`; the reboot case of §1 exit 5 |
 
 ## 5. The file system layer
 
 Rust in `modules/zfs/src/zpl/`, with FreeBSD's `zfs_vfsops.c`, `zfs_vnops_os.c`, `zfs_znode_os.c`,
 `zfs_dir.c`, `zfs_acl.c`, `dmu_os.c` and the `spl` helpers they use (`spl_vfs.c`, `spl_acl.c`,
-`acl_common.c`, `spl_uio.c`, `spl_vm.c`, `spl_zlib.c`) as the behavior reference: about 16,700 lines
-of C there. The portable ZPL (`zfs_vnops.c`'s `zfs_read`, `zfs_write`, `zfs_fsync`, `zfs_holey`,
-`zfs_clone_range`, `zfs_get_data`; `zfs_log.c`, `zfs_replay.c`, `zfs_sa.c`, `zfs_fuid.c`,
-`zfs_quota.c`, `zfs_rlock.c`, `zil.c`) is compiled already and is called, not rewritten.
+`acl_common.c`, `spl_uio.c`, `spl_vm.c`, `spl_zlib.c`, `spl_policy.c`) as the behavior reference:
+about 17,000 lines of C there. The portable ZPL (`zfs_vnops.c`'s `zfs_read`, `zfs_write`,
+`zfs_fsync`, `zfs_holey`, `zfs_clone_range`, `zfs_get_data`; `zfs_log.c`, `zfs_replay.c`,
+`zfs_sa.c`, `zfs_fuid.c`, `zfs_quota.c`, `zfs_rlock.c`, `zil.c`) is compiled already and is called,
+not rewritten. The layer declares K3's and K6's capabilities and makes every decision FreeBSD's
+does itself.
 
-### 5.1 Structures
+### 5.1 Structures, identity and lifetime
 
 `znode_t` and `zfsvfs_t` are FreeBSD's (`include/os/freebsd/zfs/sys/zfs_znode_impl.h`,
 `zfs_vfsops_os.h`), unchanged, with their layouts in Z1's one table. The portable C reads few vnode
-and mount fields (`v_data`, `v_type`, `vfs_flag`); `include/os/abyss`'s placeholder `vnode` and
-`mount` become small C structures each Rust node and mount owns, so `ZTOV` and `VTOZ` work. `zhold`
-and `zrele` (`vhold`, `vrele`) take and drop the vnode's references; `zfs_zrele_async` drops on a
-task queue, as FreeBSD's does, since a last release may reach the disk.
+and mount fields (`v_data`, `v_type`, `vfs_flag`); `include/os/abyss`'s placeholders become small
+C structures that the znode's allocation holds, so `ZTOV` and `VTOZ` work and no C pointer to them
+outlives the znode.
+
+- **One znode per object.** The znode is the file system's; its node (`NodeOps`) is a handle on
+  it. `zfs_zget` finds a live znode through the system-attribute handle's user pointer, as
+  FreeBSD's does (`zfs_znode_os.c:949-1040`), whether C (the intent log's `zfs_get_data`, replay,
+  the unlinked drain, directory lookups) or `FileSystem::load` asks. A new znode is made under
+  `ZFS_OBJ_HOLD` and handed to the VFS with `Mount::adopt`, so the C path never enters
+  `Mount::vget`: the order is the VFS's load lock, then `ZFS_OBJ_HOLD`, never the reverse.
+- **Doomed znodes.** A znode whose vnode is being reclaimed is waited for and looked up again,
+  except by the thread reclaiming it (FreeBSD's case of the intent log during reclaim).
+- **References.** `zhold` and `zrele` count on the vnode (`VnodeUse`), so `inactive` runs when the
+  last goes and unmount sees them; `zfs_zrele_async` drops on a task queue, since a last release
+  may reach the disk; K9 drains it before the busy check.
+- **Recycling.** `zfs_prune`, registered with the cache as `arc_add_prune_callback` is on FreeBSD
+  (`zfs_vfsops.c:2147-2195`), recycles unused vnodes with `Mount::prune` so the cache can give back
+  the metadata znodes hold.
+
+Shown in step 6 by concurrent lookup, prune and intent-log `zget` stress under `WITNESS`.
 
 ### 5.2 Mounts
 
-`zfs_mount`, `zfs_domount`, `zfsvfs_create`, `zfsvfs_init`, `zfsvfs_setup` (intent log open and
-replay, the unlinked set drained), the property callbacks, `zfs_statfs`, `zfs_root`, `zfs_vget`,
-`zfs_sync`, `zfs_umount` and `zfsvfs_teardown`, `zfs_suspend_fs` and `zfs_resume_fs` (`zfs_rezget`
-of every znode), `zfs_end_fs`, and `zfs_vfs_ref`/`held`/`rele` for the control calls. The teardown
-lock is the porting layer's `rms` lock, as FreeBSD's. The mount privilege is FreeBSD's
-(`secpolicy_fs_mount`, then delegation `mount` and ownership of the covered directory).
-`os::busy()` is true while a dataset is mounted.
+`zfs_mount`, `zfs_domount` (`MNT_NFS4ACLS` always, whatever `acltype` is, as `zfs_vfsops.c:1459`;
+pjdfstest finds the file system by it), `zfsvfs_create`, `zfsvfs_init`, `zfsvfs_setup` (intent
+log open and replay, the unlinked set drained), the property callbacks, `zfs_statfs`, `zfs_root`,
+`zfs_vget`, `zfs_umount` through K9 and `zfsvfs_teardown`, `zfs_suspend_fs` and `zfs_resume_fs`
+(`zfs_rezget` of every znode), `zfs_end_fs`, and `zfs_vfs_ref`/`held`/`rele` for the control calls.
+The two teardown locks (`z_teardown_lock`, `z_teardown_inactive_lock`) are the porting layer's
+`rms` locks, as FreeBSD's. `zfs_sync` ignores the syncer's lazy pass, as FreeBSD's does
+(`MNTK_NOMSYNC`): `sync_aged` does nothing, and pages a mapping dirtied go to disk through the page
+daemon, `fsync` or `msync`. `os::busy()` is true while a dataset is mounted.
 
 ### 5.3 Znodes and names
 
@@ -126,122 +162,174 @@ lock is the porting layer's `rms` lock, as FreeBSD's. The mount privilege is Fre
 the block size, extension, truncation and range freeing; directory entries (`zfs_dirent_lookup`,
 `zfs_link_create`, `zfs_link_destroy`), the unlinked set and `zfs_rmnode`, the extended attribute
 directory. Z1's `create.rs` (file system creation without znodes) is folded into `zfs_mknode`'s
-path. A dataset that is case-insensitive or normalizes names turns the name cache off
-(`name_cache()`), since the cache compares bytes.
+path. The name cache follows FreeBSD's rule (`zfs_vfsops.c:992`): off for a dataset that is
+case-insensitive or normalizes names, on for `casesensitivity=mixed` without normalization, and
+off during intent log replay.
 
 ### 5.4 Vnode operations
 
-The `vfs` node traits over the portable calls: `lookup` (with `..` and the extended attribute
-directory), `create`/`mkdir`/`mknod`/`symlink` (one `create` in our VFS), `link`, `remove`, `rmdir`,
-the file system's `rename` with FreeBSD's checks, `readdir` with ZAP cursors as cookies, `attr` and
-`setattr` (file flags included), `read`/`write` through `zfs_read`/`zfs_write`, `fsync` through
-`zfs_fsync`, `deallocate` through `zfs_space`, `seek_extent` through `zfs_holey`, `pathconf`,
-`vptocnp`, `inactive` and `reclaim`. Access is the file system's (K4): `zfs_zaccess` and its
-`secpolicy_*` rules.
+The `vfs` node traits over the portable calls, each taking the credential K3 passes: `open` and
+`close` (append-only and the sync count, `zfs_vnops_os.c:217-261`), `lookup` (with `..`, the
+extended attribute directory, and `ACE_EXECUTE`), `create`, `mkdir`, `mknod`, `symlink` (one
+`create` in our VFS), `link`, `remove` (`zfs_zaccess_delete`), `rmdir`, the file system's `rename`
+(`zfs_zaccess_rename`, FreeBSD's lock order written down from `zfs_rename_` before code), `readdir`
+with ZAP cursors as cookies, `attr` (`ACE_READ_ATTRIBUTES`) and `setattr`
+(`secpolicy_vnode_setattr` with `zfs_zaccess_unix`, file flags), `read` and `write` through
+`zfs_read` and `zfs_write` with K6, `fsync` through `zfs_fsync`, `deallocate` through
+`zfs_space`, `allocate` refused (`EOPNOTSUPP`, as FreeBSD's vector), `advise` (`WILLNEED` prefetches
+with `dmu_prefetch`, `DONTNEED` evicts with `dmu_evict_range`, the rest ignored: `zfs_vnops_os.c:6728-6785`),
+`seek_extent` through `zfs_holey`, `pathconf` (`_PC_ACL_NFS4` from `acltype`, `_PC_ACL_EXTENDED` 0,
+`_PC_CLONE_BLKSIZE`), `vptocnp`, `inactive` and `reclaim`, and the file `ioctl`s
+`ZFS_IOC_FSGETXATTR` and `FSSETXATTR` (project IDs).
 
 ### 5.5 Pages (decision 6)
 
-FreeBSD's model: data lives in ZFS's cache, and a regular file's VM object holds only pages that
-mapping, `sendfile` or `update_pages` put there. `zfs_write` calls `update_pages` when the file has
-resident pages; `zfs_read` calls `mappedread`, where a resident page wins, since it may hold data
-written through a mapping. The object's pager is `zfs_getpages` (range lock, then `dmu_read_pages`
-into the pages) and `zfs_putpages` (range lock, a transaction, `dmu_write_pages`, `zfs_log_write`,
-the commit callback marking the pages clean), on K5's sleeping pager. `fsync` pushes the object's
-pages first, so the intent log covers what a mapping wrote before `zil_commit`.
+FreeBSD's model: data lives in ZFS's cache, and a regular file's VM object holds the pages that
+faults (`zfs_getpages`) and `sendfile` (`mappedread_sf`) brought in. `zfs_write` calls
+`update_pages` when the file has resident pages, refreshing those only; `zfs_read` calls
+`mappedread`, where a resident page wins, since it may hold data written through a mapping. The
+pager is `zfs_getpages` (K5's order, then `dmu_read_pages`) and `zfs_putpages` (range lock, a
+transaction, `dmu_write_pages`, `zfs_log_write`): a synchronous or invalidating put registers
+`zfs_putpage_commit_cb` and completes when the intent log commits; an asynchronous one logs
+without waiting and marks the pages clean at once (`zfs_vnops_os.c:4497-4541`); over quota it skips
+and the pages stay dirty. `fsync` pushes the object's pages first, so the intent log covers what a
+mapping wrote before `zil_commit`. With direct I/O off (§10 c), `O_DIRECT` reaches `zfs_read` and
+`zfs_write` as K3's flag and goes through the cache uncached, as FreeBSD's does
+(`zfs_vnops.c:265-271`).
+
+**Memory pressure.** Z1's step 4 left the page daemon waiting on cache eviction that itself
+allocates. Z2 settles it before step 9: the cache's low-memory hook evicts without waiting on the
+page daemon (eviction's own allocations from a reserve the hook may use), `zfs_prune` gives back
+znodes' metadata, and the laundry's `zfs_putpages` is the only path that waits for a transaction
+group. Shown by the small-memory `fsx` cases.
 
 ### 5.6 Access control lists and extended attributes
 
 `zfs_acl.c`'s engine in Rust (it is OS code, not portable): reading ACE nodes in each version's
-form, `zfs_acl_chmod` under each `aclmode`, inheritance under each `aclinherit`,
-`zfs_mode_compute`, `zfs_zaccess`, `zfs_zaccess_delete` and `zfs_zaccess_rename`; `getacl` and
-`setacl` with `ACL_TYPE_NFS4` only, as FreeBSD's, converting through `acl_from_aces` and
-`aces_from_acl`; `acltype=posix` answers as FreeBSD's does (no POSIX.1e lists on FreeBSD's ZFS).
-Extended attributes in both forms (`xattr=sa` packed in the system attributes, `dir` as files),
-FreeBSD's namespaces and name rules. Everything read from a pool, ours or someone else's, is
-untrusted: ACEs, system attributes and directory entries are parsed into `Result`s, never
-assertions.
+form, `zfs_zaccess` and its fast paths, `zfs_acl_ids_create` with inheritance under each
+`aclinherit` and the set-group-ID rule of a new subdirectory (`zfs_acl.c:1700-1706`),
+`zfs_acl_chmod` under each `aclmode`, `zfs_mode_compute`, `zfs_zaccess_delete` and
+`zfs_zaccess_rename`; `getacl` and `setacl` with `ACL_TYPE_NFS4` only, as FreeBSD's, converting
+through `acl_from_aces` and `aces_from_acl`. `acltype` changes only what `_PC_ACL_NFS4` answers;
+FreeBSD's ZFS has no POSIX.1e lists. Extended attributes in both forms (`xattr=sa` packed in the
+system attributes, `dir` as files), FreeBSD's namespaces and name rules, and
+`vfs.zfs.xattr_compat=1` (FreeBSD's default, `zfs_vnops_os.c:5851`) with the lookup that tries
+both name forms (`:6073-6080`). Everything read from a pool is untrusted: ACEs, system attributes
+and directory entries are parsed into `Result`s, never assertions.
 
-### 5.7 Pages and data copies
+### 5.7 Data copies
 
-`zfs_uiomove`, `zfs_uiocopy`, `zfs_uioskip` and `zfs_uio_fault_move` over `vfs::Uio`;
+`zfs_uiomove`, `zfs_uiocopy`, `zfs_uioskip` and `zfs_uio_fault_move` over K6's `Uio`;
 `dmu_read_pages` and `dmu_write_pages` (`dmu_os.c`) in Rust.
 
 ### 5.8 Block cloning
 
-`copy_file_range` within one pool reaches `zfs_clone_range` (K7) when `bclone_enabled` is set, as
-FreeBSD's `zfs_freebsd_copy_file_range` does, flushing mapped pages first; otherwise the generic
-copy.
+`copy_file_range` between files of one pool reaches `zfs_clone_range` through K8 when
+`bclone_enabled` is set, as FreeBSD's `zfs_freebsd_copy_file_range` does, flushing mapped pages
+first; otherwise it answers as FreeBSD's.
 
-### 5.9 What is reachable and what refuses
+### 5.9 Every unwritten name
 
-Z1 classed every name (§5.7 there); a mounted dataset reaches more. Each name now in
-`spl/src/stubs.rs` or `os/refused.rs` is either implemented in Z2 or refused with a stated error,
-a test, and a line in `compat-deviations.md`:
+A name a mounted dataset reaches and nobody wrote is a panic on untrusted input. Each name now in
+`spl/src/stubs.rs` or `os/refused.rs`, and each operation FreeBSD's vector has, is one of these:
 
 | Names | Z2 |
 |---|---|
-| `zfs_vnops_os`, `zfs_znode_os`, `zfs_dir`, `zfs_acl`, `zfs_vfsops` stubs; `vrele`, `vhold`, `zfs_vn_unlock`, `vn_has_cached_data`, `vn_flush_cached_data`, `vn_rlimit_fsize`, `spl_iftovt`, `ksid_*`, the `uio` functions; `zfsvfs_create`, `zfs_suspend_fs`, `zfs_resume_fs`, `zfs_end_fs`, `zfs_set_version`, `zfs_set_default_quota`, `zfsvfs_free`, `zfsvfs_update_fromname`, `zfs_get_temporary_prop`, `zfs_vfs_*`, `zfs_ioctl_update_mount_cache`, `zfs_racct_*` | Implemented |
+| `mappedread`, `update_pages`, `zfs_create`, `zfs_link`, `zfs_mkdir`, `zfs_remove`, `zfs_rename`, `zfs_rmdir`, `zfs_setattr`, `zfs_space`, `zfs_symlink`, `zfs_write_simple`, `zfs_zrele_async`, `zfs_make_xattrdir`, `zfs_is_readonly` | Implemented (§5.4, §5.5) |
+| `zfs_zget`, `zfs_cmpldev`, `zfs_grow_blocksize`, `zfs_rlimit_fsize`, `zfs_tstamp_update_setup`, `zfs_tstamp_update_setup_ext`, `zfs_znode_update_vfs` | Implemented (§5.1, §5.3) |
+| `zfs_acl_data_locator`, `zfs_acl_node_read`, `zfs_acl_xform`, `zfs_external_acl`, `zfs_getacl`, `zfs_setacl`, `zfs_zaccess`, `zfs_zaccess_rwx` | Implemented (§5.6) |
+| `vrele`, `zfs_vn_unlock`, `vn_has_cached_data`, `vn_flush_cached_data`, `vn_rlimit_fsize`, `spl_iftovt`, `ksid_lookupdomain`, `ksiddomain_rele` | Implemented |
+| `zfs_uiomove`, `zfs_uiocopy`, `zfs_uioskip`, `zfs_uio_fault_move` | Implemented (§5.7) |
+| `zfsvfs_create`, `zfsvfs_create_impl`, `zfs_set_version`, `zfs_set_default_quota`, `zfs_suspend_fs`, `zfs_resume_fs`, `zfs_end_fs`, `zfsvfs_free`, `zfsvfs_update_fromname`, `zfs_get_temporary_prop`, `zfs_get_vfs_flag_unmounted`, `zfs_vfs_ref`, `zfs_vfs_held`, `zfs_vfs_rele`, `zfs_ioctl_update_mount_cache`, `zfs_racct_*` | Implemented (§5.2) |
 | `z_compress_level`, `z_uncompress` | Implemented (§6) |
-| `zfs_uio_get_dio_pages_alloc`, `zfs_uio_free_dio_pages`, `zfs_uio_page_aligned`, `abd_alloc_from_pages`, `abd_free_linear_page` (direct I/O) | §10, decision c |
-| `.zfs` (`zfsctl_*`), mounted snapshots | Z3; `zfsctl_snapshot_unmount` stays 0. §10, decision b |
-| Volumes (`zvol_os_*`), encryption, raw send and receive | Z3, as in Z1 |
+| `zfs_uio_get_dio_pages_alloc`, `zfs_uio_free_dio_pages`, `zfs_uio_page_aligned`, `abd_alloc_from_pages`, `abd_free_linear_page` | Reached only with direct I/O on, which is refused (§10 c); stay unwritten |
+| Named attributes (`O_NAMEDATTR`, the `named` mount option, `zfs_lookup_nameddir`, `zfs_readdir_named`, `_PC_NAMEDATTR_ENABLED`, `_PC_HAS_NAMEDATTR`; `zfs_vnops_os.c:4865-5010`) | Our kernel has the constants but no `O_NAMEDATTR` lookup; the option is refused, `pathconf` answers 0; a recorded deviation, done with the VFS's named attributes, not here |
+| File handles (`zfs_fid`, `zfs_fhtovp`, `zfs_checkexp`) | Our kernel offers no `getfh` or `fhopen`; not reached |
+| `.zfs` (`zfsctl_*`), mounted snapshots | Z3; `zfsctl_snapshot_unmount` stays 0 (§10 b) |
+| Volumes (`zvol_os_*`), encryption | Refused as in Z1 |
+| `seq_printf`; the BLAKE3 and SHA-2 vector routines (`zfs_blake3_*_sse2`/`sse41`, `zfs_sha256_block_armv8`/`neon`, `zfs_sha512_block_armv8`) | Not reached from a mount: Z1's classing stands, and step 11 checks it again with a link map |
 
 ## 6. `gzip`
 
 FreeBSD's zlib (release/15.1.0 `sys/contrib/zlib`: `adler32.c`, `compress.c`, `crc32.c`,
-`deflate.c`, `inffast.c`, `inflate.c`, `inftrees.c`, `trees.c`, `uncompr.c`, `zutil.c`) imported
-unchanged into `contrib/freebsd` by `tools/freebsd/import.sh`, and compiled into `zfs.ko` as the
-other imported C is. `z_compress_level` and `z_uncompress` are Rust, with `spl_zlib.c`'s behavior
-(a workspace per call from the module's allocator). Z1's `zfs_refusals` stops expecting a `gzip`
-create to fail; it keeps checking encryption.
+`deflate.c`, `inffast.c`, `inflate.c`, `inftrees.c`, `trees.c`, `uncompr.c`, `zutil.c`, and the
+headers they include: `zlib.h`, `zconf.h`, `deflate.h`, `inflate.h`, `inftrees.h`, `inffast.h`,
+`crc32.h`, `trees.h`, `zutil.h`) imported unchanged into `contrib/freebsd` by
+`tools/freebsd/import.sh`, and compiled into `zfs.ko` as the other imported C is. `z_compress_level`
+and `z_uncompress` are Rust, with `spl_zlib.c`'s behavior (a workspace per call from the module's
+allocator). Z1's `zfs_refusals` stops expecting a `gzip` create to fail; it keeps checking
+encryption.
 
 ## 7. Stack
 
-Z1's rule stands: a debug kernel with debug C records each stack's high-water mark. Z2 adds paths
-that start at a system call and go through the VFS, the ZPL, the intent log and the DMU. FreeBSD
-gives a kernel thread 16 KiB (four pages) on both architectures; so do we. If a measured path comes
-within 4 KiB of the end, the owner rules before step 7: larger kernel stacks for user threads.
+Z1's rule stands (a debug kernel with debug C records each stack's high-water mark), and Z1 measured
+10,640 of 16,384 bytes for an `ioctl` on aarch64 (ZFS.md §7). FreeBSD gives a kernel thread 16 KiB
+on both architectures; so do we. Z2's paths start at a system call and go through the VFS, the ZPL,
+the intent log and the DMU. Measured from step 6 on: lookup, `read`, `readdir`, a fault through
+`zfs_getpages`; from step 7: `write` with the intent log, `create` with inheritance, `rename`,
+`remove`, `fsync` through `zil_commit`, last close through `zfs_rmnode`; from step 9: the page
+daemon through `zfs_putpages`. The rule is a number: at most 12 KiB used. A path over it goes to the
+owner at once, not at the step's end; the ruling's choices are larger kernel stacks for user
+threads, or the deep part run on a ZFS thread where the caller's context is not needed (a pager's
+write is such a part; a system call's copy is not).
 
 ## 8. Order of work
 
 | Step | Work | Shown by |
 |---|---|---|
-| **1. Ground truth** | §3 on the build server | Baselines, images and traces in the test corpus |
+| **1. Ground truth** | §3 on the build server | Baselines, images, traces and scenarios in the test corpus |
 | **2. `gzip`** | §6 | FreeBSD's `gzip` pool imports and scrubs; ours with `compression=gzip` is read by FreeBSD |
-| **3. Types at run time** | K1, K2, K6 | The test module's file system, both architectures |
-| **4. Credentials, access, NFSv4 lists** | K3, K4 | pjdfstest on UFS and tmpfs unchanged; NFSv4 cases on UFS as on FreeBSD (decision a) |
-| **5. Pages** | K5, K7 | `fsx` with mapping on the test module's file system, under memory pressure |
-| **6. Read-only mount** | §5.1 to §5.3, lookup, `readdir`, `attr`, `read`, `readlink`, mapped reads, `statfs`, unmount | FreeBSD's populated pool mounts read-only and lists as there |
-| **7. Read and write** | §5.4 whole, the intent log and its replay, the unlinked set, timestamps, file flags | pjdfstest groups without access control lists match; the replay image replays as on FreeBSD |
-| **8. Lists and attributes** | §5.6 | pjdfstest whole matches; `getfacl` traces match |
-| **9. Mapping** | §5.5, §5.7, `sendfile`, §5.8 | `fsx` passes, small-memory cases included; block clone counts as FreeBSD's |
-| **10. The dataset's life** | Live properties, quotas, upgrade, suspend and resume, forced unmount, busy | Traces of step 1 match; rollback of a mounted dataset |
-| **11. The exit** | §1's exit, both architectures, release builds, the load loop with mounts, the `unsafe` review, stack marks | §1 |
+| **3. Types at run time** | K1, K2, K7, K9 | `ktest_fs`, both architectures, the lifetime cases of §1 exit 5 on it |
+| **4. Decisions and lists** | K3, K4 | pjdfstest on UFS and tmpfs unchanged; FreeBSD's `tests/sys/acl` NFSv4 cases on UFS (§10 a); `ktest_fs` answering ZFS's way |
+| **5. Pages** | K5, K6, K8 | `ktest_fs`: `fsx` with mapping under memory pressure, `write` from its own mapping, dead pager after forced unmount |
+| **6. Read-only mount** | §5.1 to §5.3; lookup, `readdir`, `attr`, `read`, `readlink`, mapped reads, `statfs`, unmount; reading ACEs, `zfs_zaccess` and its fast paths | FreeBSD's populated pool mounts read-only and lists as there; identity stress; stack marks |
+| **7. Read and write** | §5.4 whole, `zfs_acl_ids_create` and inheritance, the intent log and its replay, the unlinked set, timestamps, file flags | pjdfstest groups without `granular` match; the replay image replays as on FreeBSD; stack marks |
+| **8. Lists and attributes** | `getacl`, `setacl`, `chmod` under each `aclmode`, extended attributes | pjdfstest whole matches; the `getfacl` and `lsextattr` traces match |
+| **9. Mapping** | §5.5, §5.7, `sendfile`, §5.8, memory pressure | `fsx` as FreeBSD's run, small-memory cases included; cloning scenarios |
+| **10. The dataset's life** | Live properties, quotas and project IDs, upgrade, suspend and resume, forced unmount, shutdown | §1 exit 4's scenarios; exit 5 |
+| **11. The exit** | §1's exit on both architectures, release builds, the `unsafe` review, §5.9's link map | §1 |
 
 ## 9. Risks
 
-- **Locking against the VFS's.** FreeBSD's layer leans on vnode locks (rename takes four), ours
-  takes them for the file system. A wrong order is a rare hang. Guard: rename's and remove's
-  order written down from FreeBSD's before code, `WITNESS` on, and pjdfstest's rename groups.
-- **The pager's context.** `zfs_putpages` opens a transaction and may wait for a transaction group
-  from the page daemon, which must still make progress when memory is short. Guard: K5 is tested
-  with a slow pager under memory pressure before ZFS uses it.
-- **Behavior in FreeBSD's layer** (what a property does to a mount, ACL inheritance, timestamps)
-  is reproduced from reading. Guard: pjdfstest's baseline is FreeBSD's on ZFS, and the corpus
-  traces.
-- **Untrusted pools.** Directory entries, ACEs and system attributes come from disks anyone wrote.
-  Guard: §5.6's rule, and FreeBSD's populated pool and our own exchanged both ways.
-- **Size.** Behavior from 16,700 lines of C. The steps each end in something shown, so a slip is
-  visible early.
+- **Lock order** across our vnode locks, the VFS's load lock, the teardown locks, range locks,
+  page busy and transaction group waits, with C calling back into Rust (`zfs_zget` from the intent
+  log). Guard: the orders of §5.1, K5 and rename written down from FreeBSD's before code, `WITNESS`
+  on, the identity stress of step 6, pjdfstest's rename groups.
+- **Generic rules that differ from ZFS's.** The most likely cause of pjdfstest mismatches. Guard:
+  K3 hands the decisions over whole, and pjdfstest's `FreeBSD:ZFS` branches show where ZFS answers
+  differently.
+- **Faults under the file system's locks.** A copy that faults on a mapping of the file being
+  read or written deadlocks the thread. Guard: K6, and its test before ZFS uses it.
+- **Module code after unload.** Mounts, vnodes and pagers hold trait objects in module text.
+  Guard: K1's pin, K5's dead pager, §1 exit 5.
+- **The pager's context.** `zfs_putpages` waits for a transaction group from the page daemon, which
+  must still make progress when memory is short. Guard: §5.5's rule, tested under pressure.
+- **Untrusted pools.** Guard: §5.6's rule, and pools exchanged both ways.
+- **Size.** Behavior from about 17,000 lines of C, and nine kernel changes. Each step ends in
+  something shown, so a slip is visible early.
 
 ## 10. Decisions asked of the owner
 
 a. **NFSv4 lists on UFS.** K4 needs a test that is not ZFS. FreeBSD's UFS takes `-o nfsv4acls`, and
-   `compat-deviations.md` records our refusal of it. Proposed: implement it on UFS as K4's test,
-   which closes that deviation.
+   `compat-deviations.md` records our refusal of it. Proposed: implement it on UFS, shown by
+   FreeBSD's `tests/sys/acl`, which closes that deviation. (pjdfstest's NFSv4 groups run only on
+   ZFS, `granular/00.t:9`.)
 b. **`.zfs` until Z3.** FreeBSD finds `.zfs` by name even with `snapdir=hidden`. Proposed: it is not
    found until Z3, recorded as a deviation; pjdfstest does not touch it.
 c. **Direct I/O.** FreeBSD 15.1 ships `vfs.zfs.dio_enabled=0` (a range-locking issue in
-   `zfs_getpages`), and the tunable is writable. Proposed: writing 1 is refused (`EINVAL`) until Z5,
-   recorded as a deviation; at 0, `O_DIRECT` behaves as FreeBSD's does (buffered).
+   `zfs_getpages`, `zfs_vnops.c:84-93`), and the tunable is writable. Proposed: writing 1 is refused
+   (`EINVAL`) until Z5, recorded as a deviation; at 0, `O_DIRECT` behaves as FreeBSD's does.
 d. **The zlib licence** of §2.1.
+
+## 11. Review
+
+An independent agent read the first draft against release/15.1.0's sources and ours and asked for a
+revision. Taken in: the generic layer's UFS rules handed to the file system (K3); NFSv4 lists'
+test on UFS by `tests/sys/acl` (K4); faults under the file system's locks (K6); module code after
+a forced unmount (K1, K5, exit 5); znode identity and lifetime (§5.1); unmount's order (K9); vnode
+recycling for the cache (§5.1); putpages' synchronous and asynchronous paths (§5.5); clone across
+datasets and the clone flag (K8); `st_dev` and the fsid (K7); the file system setting its own
+mount's flags (K1); ACL work moved into steps 6 and 7; `zpool freeze` for the replay image; named
+attributes, project-ID `ioctl`s, `posix_fadvise` and `posix_fallocate` (§5.4, §5.9, K3); stack
+threshold and timing (§7); delegation kept in Z3; the name cache rule; `xattr_compat`; both
+teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (exit 4); the syncer.
