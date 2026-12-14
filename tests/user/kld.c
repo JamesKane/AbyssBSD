@@ -1409,12 +1409,13 @@ stream_sum(const char *command, char *sum, size_t len)
  * disk of 160 MiB, gives the streams FreeBSD gave (tests/corpus/zfs,
  * abz2gz-send-md5.txt). Received again with gzip, a stream is compressed as
  * FreeBSD compresses it: the copy sends as FreeBSD's copy does, and so does one
- * received without compression.
+ * received without compression.  With abyss.test.zfs_keep=gzip the gzip copy stays,
+ * for FreeBSD to read (tests/zfs/exchange.sh).
  */
 static void
 zfs_freebsd_gzip(void)
 {
-	char disk[16], sum[64], plain[64];
+	char disk[16], sum[64], plain[64], value[8];
 
 	if (!find_disk(160 << 20, disk, sizeof(disk))) {
 		CHECK(0, "no FreeBSD gzip pool");
@@ -1433,6 +1434,13 @@ zfs_freebsd_gzip(void)
 	    sum);
 	CHECK(shell("/rescue/zfs send abz2gz@capture >/tmp/stream") == 0,
 	    "send");
+	CHECK(shell("/rescue/zfs receive -u -o compression=off abz2gz/again "
+	    "</tmp/stream") == 0, "receive without compression");
+	stream_sum("/rescue/zfs send abz2gz/again@capture", plain,
+	    sizeof(plain));
+	CHECK(strcmp(plain, PLAIN_AGAIN_SUM) == 0,
+	    "the uncompressed copy sends %s", plain);
+	ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
 	CHECK(shell("/rescue/zfs receive -u -o compression=gzip-9 abz2gz/again "
 	    "</tmp/stream") == 0, "receive with gzip");
 	ZPOOL("sync", "abz2gz", NULL, NULL, NULL, NULL);
@@ -1441,14 +1449,10 @@ zfs_freebsd_gzip(void)
 	stream_sum("/rescue/zfs send abz2gz/again@capture", sum, sizeof(sum));
 	CHECK(strcmp(sum, GZIP_AGAIN_SUM) == 0, "the gzip-9 copy sends %s",
 	    sum);
-	ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
-	CHECK(shell("/rescue/zfs receive -u -o compression=off abz2gz/again "
-	    "</tmp/stream") == 0, "receive without compression");
-	stream_sum("/rescue/zfs send abz2gz/again@capture", plain,
-	    sizeof(plain));
-	CHECK(strcmp(plain, PLAIN_AGAIN_SUM) == 0,
-	    "the uncompressed copy sends %s", plain);
-	ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
+	/* Kept for FreeBSD to read (tests/zfs/exchange.sh gzip). */
+	if (kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) <= 0 ||
+	    strcmp(value, "gzip") != 0)
+		ZFS("destroy", "-r", "abz2gz/again", NULL, NULL, NULL);
 	CHECK(unlink("/tmp/stream") == 0, "%s", strerror(errno));
 	ZPOOL("scrub", "-w", "abz2gz", NULL, NULL, NULL);
 	ZPOOL("status", "abz2gz", NULL, NULL, NULL, NULL);

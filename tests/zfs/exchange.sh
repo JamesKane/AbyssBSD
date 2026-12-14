@@ -13,6 +13,11 @@
 # pool "abzfile", made on a 96 MiB file and copied to the disk's start. The second argument
 # says which.
 #
+# With "gzip", the image is build/<arch>/zfs-freebsd-gzip-<arch>-kld.img after a run with
+# abyss.test.zfs_keep=gzip (ABYSS_BOOT_EXTRA): FreeBSD's gzip pool, holding abz2gz/again, which
+# AbyssBSD received and compressed with gzip-9 (zfs_freebsd_gzip); FreeBSD scrubs it and sends it,
+# which must give the sum of its own copy (tests/corpus/zfs/abz2gz-recv-md5.txt).
+#
 # The machine has pools of its own, so: a disk pool's image is put on a memory disk and a
 # file pool's image is a file alone in a directory, the pool is imported from that alone,
 # under a name beginning "abz1", with -R (which keeps mount points under the directory) and
@@ -22,10 +27,12 @@ set -eu
 dir=$1
 kind=$2
 case $kind in
-disk|file) ;;
-*) echo "usage: exchange.sh dir disk|file" >&2; exit 1 ;;
+disk|file|gzip) ;;
+*) echo "usage: exchange.sh dir disk|file|gzip" >&2; exit 1 ;;
 esac
 pool=abz1ours
+# A send stream names its dataset, so the gzip pool keeps its own name for the sums to compare.
+[ $kind = gzip ] && pool=abz2gz
 md=
 
 ! zpool list -H $pool >/dev/null 2>&1 || { echo "a pool named $pool exists" >&2; exit 1; }
@@ -36,6 +43,17 @@ cleanup() {
     if [ -n "$md" ]; then doas mdconfig -d -u "$md" || true; fi
 }
 trap cleanup EXIT
+
+if [ $kind = gzip ]; then
+    md=$(doas mdconfig -a -t vnode -f "$dir/pool.img")
+    doas zpool import -N -o cachefile=none -R "$dir/alt" -d /dev/$md $pool
+    zfs get -H -o name,value compression,compressratio $pool/again
+    doas zpool scrub -w $pool
+    zpool status -v $pool
+    echo "$pool/again@capture sends $(doas zfs send $pool/again@capture | md5)"
+    echo "FreeBSD's copy sends 9ea7eb4b6bde6d71115fccc49c02ee8d"
+    exit 0
+fi
 
 if [ $kind = disk ]; then
     md=$(doas mdconfig -a -t vnode -f "$dir/pool.img")

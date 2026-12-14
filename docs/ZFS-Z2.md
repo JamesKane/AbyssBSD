@@ -349,7 +349,10 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `modules/zfs/src/os/zlib.rs`. The `-kld` cases attach FreeBSD's `gzip` pool: it imports and
   scrubs clean, its streams' sums are FreeBSD's, and the root received again with `gzip-9` and
   without compression sends as FreeBSD's copies do (FreeBSD's differ from each other too, so
-  the first form of the test, which expected them equal, was wrong).
+  the first form of the test, which expected them equal, was wrong). The other way: with
+  `abyss.test.zfs_keep=gzip` the copy our zlib compressed stays on the disk, and FreeBSD imports
+  it, scrubs it clean and sends it to the sum of its own copy (`tests/zfs/exchange.sh gzip`;
+  under its own pool name, since a stream names its dataset).
 - **Step 3** (2026-12-14). K1: `sys/vfs/src/types.rs` holds the types, built in and from modules;
   a mount holds its type (`TypeHold`, dropped after the file system), so `kldunload` is refused
   while any mount of the type remains, including one a forced unmount left to an open file;
