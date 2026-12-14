@@ -174,30 +174,8 @@ pub fn room<'a, T>(
     make_room(s, object, &io, None, index, alloc).map(|t| (t, io))
 }
 
-/// `object.fill(index)`, waiting for the page daemon as a fault does when
-/// there is no page for it (FreeBSD's `vm_page_grab` with `VM_ALLOC_WAITOK`).
-fn fill_waiting(s: &Sleepable, object: &Object, index: PageIndex) -> Result<vm::Pfn, Errno> {
-    let mut idle = 0;
-    loop {
-        match object.fill(index) {
-            Ok(pfn) => return Ok(pfn),
-            Err(LookupError::OutOfMemory) => {
-                if wait_for_memory(s) {
-                    idle = 0;
-                } else {
-                    idle += 1;
-                    if idle >= WAITS {
-                        return Err(Errno::ENOMEM);
-                    }
-                }
-            }
-            Err(e) => return Err(errno(e)),
-        }
-    }
-}
-
-/// `object.page_here_or_swapped(index)`, waiting for the page daemon as [`fill_waiting`] does
-/// when reading a swapped page back finds no memory.
+/// `object.page_here_or_swapped(index)`, waiting for the page daemon as a fault does when
+/// reading a swapped page back finds no memory.
 fn here_waiting(
     s: &Sleepable,
     object: &Object,
