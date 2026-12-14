@@ -707,6 +707,7 @@ shell(const char *command)
 static void
 zfs_send_receive(void)
 {
+	struct stat whole, piped;
 	uint8_t bits = 0;
 	int fd;
 
@@ -717,6 +718,14 @@ zfs_send_receive(void)
 	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
 	CHECK(shell("/rescue/zfs send -w tank/a@one >/tmp/raw") != 0,
 	    "a raw send");
+	/* The same through pipes, both ways. */
+	CHECK(shell("/rescue/zfs send tank/a@one | /rescue/cat >/tmp/piped") == 0 &&
+	    stat("/tmp/stream", &whole) == 0 && stat("/tmp/piped", &piped) == 0 &&
+	    piped.st_size == whole.st_size, "a send to a pipe");
+	CHECK(shell("/rescue/cat /tmp/piped | /rescue/zfs receive -u tank/copy") ==
+	    0, "a receive from a pipe");
+	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
+	CHECK(unlink("/tmp/piped") == 0, "%s", strerror(errno));
 	fd = open("/tmp/stream", O_RDWR);
 	CHECK(fd >= 0 && pread(fd, &bits, 1, 19) == 1, "%s", strerror(errno));
 	bits |= 0x04;
@@ -792,7 +801,8 @@ zfs_under_pressure(void)
 		return;
 	/*
 	 * The target starts at the floor and grows with use, of which this test
-	 * makes little. Raising the floor raises it, and it stays there.
+	 * makes little. Raising the floor raises it, and it stays there. It may
+	 * be raised as far as arc.max, which zfs_sysctls() left at 128M.
 	 */
 	arc_floor(96ul << 20);
 	arc_floor(40ul << 20);

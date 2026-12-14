@@ -315,6 +315,8 @@ the node open. What it settled:
   FreeBSD keeps at `vfs.zfs` itself (`arc_max`, the `l2arc_*` ones and so on) are there too, and
   are tunables. A value for `arc.min` set before the cache is made stays for `arc_init` to apply,
   where FreeBSD's handler writes back zero over it.
+- **Against the server's pools**: its `sysctl.conf` sets `vdev.min_auto_ashift` to 12, so a pool
+  it makes has larger blocks than ours, which has OpenZFS's default of 9.
 - **Stack** (§7): a debug build prints each new most an ioctl uses of the caller's 16 KiB. With no
   pool: about 5,100 bytes on x86_64 and 6,500 on aarch64. The deep paths come with pools, at step 6.
 - **Against FreeBSD** (`tests/corpus/zfs/sysctl-*.txt`): every parameter record is there, with
@@ -373,7 +375,9 @@ set and get a property, scrub, read the history, export, import, snapshot and de
   panic (`--wrap` of `dsl_crypto_params_create_nvlist`).
 - `zfs send` and `receive` through a regular file work, though they are not in §1. A raw stream,
   either way and whatever the data set, is refused (`--wrap` of `dmu_recv_begin`, `dmu_send` and
-  `dmu_send_obj`): it needs the encryption code. A pipe is not a file `zfs_file_*` reaches.
+  `dmu_send_obj`): it needs the encryption code. FreeBSD allows a raw send of a data set that is
+  not encrypted; this refuses that too. A send and a receive through pipes work: the limit to
+  regular files is on opening by path, not on a caller's descriptor.
 - `curproc` is `p0` for every process, so `zfs_proc_is_caller` takes any caller naming the right
   descriptor for the sender of a stream whose progress it asks.
 - `zpool`'s events are not kept: `zfs_file_private` answers nothing, so the events and clean-up
@@ -384,8 +388,9 @@ set and get a property, scrub, read the history, export, import, snapshot and de
   The data set statistics come with mounting (Z2), and their string value with them.
 - **Stack** (§7): the most an ioctl used is 8,880 bytes on x86_64 and 9,376 on aarch64.
 - **Little memory**: the `-lowmem` cases run the same test in a 512 MiB guest with 180 MiB of
-  managed memory, where `arc_max` of 256M is more than there is and is not applied. The test
-  raises the cache's target to 96 MiB, takes memory until the kernel kills the process, and finds
+  managed memory in a debug build, where `arc_max` of 256M is more than there is and is not
+  applied (a release build has more, and applies it). The test raises the cache's target to
+  96 MiB (within the 128M `arc.max` an earlier part of it wrote), takes memory until the kernel kills the process, and finds
   the target at its floor of 40 MiB and the pool still working.
 - **Not shown**: eviction of much data under memory pressure. Writing file data takes a mounted
   file system (Z2), so the cache holds little but metadata here. The open item of step 4 (the

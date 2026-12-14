@@ -4101,7 +4101,7 @@ lead's, tested.
 - Sites: see docs/unsafe-review.tsv
 - Invariants:
   - A handle is an `Arc<File>` from `into_raw`: `abyss_file_get` and `abyss_file_open` give one count, `abyss_file_close` takes it back, and every other call borrows it while the caller holds that count.
-  - A module's buffer is non-null and at most `isize::MAX` bytes for the call's length; paths are bounded strings. Only regular files are reached.
+  - A module's buffer is non-null and at most `isize::MAX` bytes for the call's length; paths are bounded strings. A path opens only a regular file; a descriptor names whatever its process has open.
 - Findings: none.
 
 ### modules/zfs/src/os/create.rs
