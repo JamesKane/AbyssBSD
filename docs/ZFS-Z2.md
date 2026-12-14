@@ -366,6 +366,11 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   mount, read, unmount and unload leave the heap as it was, and a file whose mount was forced
   away reads `ENXIO`, as FreeBSD's `dead_read` gives (ours gave `EBADF`: fixed for every file
   system, writes too). The reboot case is ZFS's, at step 10.
+  `mount -p` lists the module's mount and `modfind` finds its module while loaded, not after.
+  Not done from K1's row: `allow.mount.<type>` for a module's type (FreeBSD's `prison_add_vfs`
+  makes one when a type marked for jails registers; ours stay the five built in), moved to Z3
+  with jails. Found: our `zfs.ko` declares the module `zfs` only, where FreeBSD's also declares
+  `zfsctrl`, `zfs_vdev` and `zfs_zvol` (`kldstat -v`); for step 11.
   Open, for step 10: K9's `unmount` after reclaim is still fallible, and UFS's final write can
   fail there, leaving the mount in place with its files gone; FreeBSD's `ffs_unmount` flushes
   before it lets anything go, and fails whole.

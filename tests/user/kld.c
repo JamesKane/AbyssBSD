@@ -2097,6 +2097,11 @@ fs_module(void)
 	    strerror(errno));
 	CHECK(getvfsbyname("ktestfs", &vfc) == 0 && vfc.vfc_refcount == 1,
 	    "refcount %d", vfc.vfc_refcount);
+	CHECK(modfind("ktest_fs") > 0, "modfind: %s", strerror(errno));
+	/* mount(8) lists it as fstab would have it. */
+	CHECK(zfs_run("/rescue/mount", "-p", NULL, NULL, NULL, NULL, NULL) == 0,
+	    "mount -p");
+	SAYS("kt0\t\t\t/mnt\t\t\tktestfs\tro\t\t0 0");
 	CHECK(statfs("/mnt", &sf) == 0 && strcmp(sf.f_fstypename, "ktestfs") ==
 	    0 && strcmp(sf.f_mntfromname, "kt0") == 0 &&
 	    (sf.f_flags & MNT_RDONLY) != 0 && (sf.f_flags & MNT_NOATIME) == 0,
@@ -2136,6 +2141,7 @@ fs_module(void)
 	}
 	CHECK(unloaded, "the module stayed after its mount went");
 	FAILS(getvfsbyname("ktestfs", &vfc), ENOENT);
+	FAILS(modfind("ktest_fs"), ENOENT);
 	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");
 	printf("kld: a module's file system\n");
 	fs_module_rounds();
