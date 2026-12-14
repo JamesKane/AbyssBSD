@@ -28,10 +28,17 @@ use crate::qemu::{Vm, Vmm};
 use crate::util::{self, Result};
 
 const USAGE: &str = "usage: cargo xtask pjdfstest [--arch A] [--vmm qemu|bhyve] [--release] \
-                     [--groups chmod,open,...] [--debug group/NN.t|command] [--baseline]";
+                     [--groups chmod,open,...] [--debug group/NN.t|command] [--baseline [--fs tmpfs,ufs,zfs]]";
 
 /// The file systems the suite runs on, and the directory each run uses.
 const RUNS: &[(&str, &str)] = &[("tmpfs", "/tmp/pjd"), ("ufs", "/var/tmp/pjd")];
+
+/// The file systems FreeBSD's results are recorded for: [`RUNS`]' and ZFS, whose run here waits
+/// for mounted datasets (docs/ZFS-Z2.md).
+const BASELINES: &[&str] = &["tmpfs", "ufs", "zfs"];
+
+/// The pool FreeBSD's ZFS results are recorded on: a name nothing on the build server uses.
+const ZFS_POOL: &str = "abysspjd";
 
 /// How long one script may take: the slowest sleeps a second at a time
 /// for its timestamp checks, minutes on FreeBSD. A run that reports
@@ -48,6 +55,16 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
     };
     let release = args.take_flag("--release");
     let baseline = args.take_flag("--baseline");
+    let baseline_fs: Vec<String> = match args.take_value("--fs")? {
+        Some(f) => f.split(',').map(str::to_string).collect(),
+        None => BASELINES.iter().map(|f| f.to_string()).collect(),
+    };
+    if let Some(f) = baseline_fs
+        .iter()
+        .find(|f| !BASELINES.contains(&f.as_str()))
+    {
+        return Err(format!("unknown --fs `{f}`; {USAGE}").into());
+    }
     let debug = args.take_value("--debug")?;
     let groups: Vec<String> = args
         .take_value("--groups")?
@@ -61,7 +78,7 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         return Err("pjdfstest needs a FreeBSD host (makefs, and FreeBSD's results)".into());
     }
     if baseline {
-        return record_baseline(arch);
+        return record_baseline(arch, &baseline_fs);
     }
     match run(arch, vmm, release, &groups, debug.as_deref())? {
         Ok(()) => {
@@ -94,34 +111,70 @@ fn baseline_file(fs_name: &str) -> PathBuf {
         .join(format!("freebsd-{fs_name}.txt"))
 }
 
-/// Runs the suite on this FreeBSD host, as root (through `doas`), on a
-/// new tmpfs and a new UFS2 memory disk with soft updates, and writes the
-/// results where [`baseline_file`] says.
-fn record_baseline(arch: Arch) -> Result<()> {
+/// Runs the suite on this FreeBSD host, as root (through `doas`), at once on each of `fs_names`,
+/// each new: a tmpfs, a UFS2 memory disk with soft updates, a pool of 15.1's defaults on a memory
+/// disk; and writes the results where [`baseline_file`] says.
+fn record_baseline(arch: Arch, fs_names: &[String]) -> Result<()> {
     if arch != Arch::X86_64 {
         return Err("the baseline runs on this host, x86_64".into());
     }
     let suite = crate::base::pjdfstest_suite(arch)?;
     let work = util::root().join("build/pjdfstest-baseline");
     let _ = fs::create_dir_all(&work);
-    let script = format!(
-        "set -e\n\
-         w={w}\n\
-         mkdir -p $w/tmpfs $w/ufs\n\
-         mount -t tmpfs tmpfs $w/tmpfs\n\
-         md=$(mdconfig -a -t swap -s 2g)\n\
-         trap 'umount -f $w/tmpfs; umount -f $w/ufs; mdconfig -d -u $md' EXIT\n\
-         newfs -U /dev/$md >/dev/null\n\
-         mount /dev/$md $w/ufs\n\
-         mkdir $w/tmpfs/pjd $w/ufs/pjd\n\
-         sh {s}/run.sh {s} $w/tmpfs/pjd > $w/tmpfs.txt 2>&1 &\n\
-         sh {s}/run.sh {s} $w/ufs/pjd > $w/ufs.txt 2>&1\n\
-         wait\n",
+    // Each file system's setup, and its cleanup in reverse order on any exit. The pool follows
+    // the build server's rule (ZFS.md §8): a name nothing there uses, refused if it exists; a
+    // mount point under the work directory; no cache file; destroyed afterwards.
+    let mut setup = String::new();
+    let mut cleanup = Vec::new();
+    for fs_name in fs_names {
+        match fs_name.as_str() {
+            "tmpfs" => {
+                setup.push_str("mkdir -p $w/tmpfs\nmount -t tmpfs tmpfs $w/tmpfs\n");
+                cleanup.push("umount -f $w/tmpfs".to_string());
+            }
+            "ufs" => {
+                setup.push_str(
+                    "mkdir -p $w/ufs\nufsmd=$(mdconfig -a -t swap -s 2g)\n\
+                     newfs -U /dev/$ufsmd >/dev/null\nmount /dev/$ufsmd $w/ufs\n",
+                );
+                cleanup.push("umount -f $w/ufs; mdconfig -d -u $ufsmd".to_string());
+            }
+            "zfs" => {
+                setup.push_str(&format!(
+                    "mkdir -p $w/zfs\nzfsmd=$(mdconfig -a -t swap -s 2g)\n\
+                     zpool create -o cachefile=none -m $w/zfs {ZFS_POOL} /dev/$zfsmd\n"
+                ));
+                cleanup.push(format!(
+                    "zpool destroy -f {ZFS_POOL}; mdconfig -d -u $zfsmd"
+                ));
+            }
+            _ => unreachable!("checked in cmd"),
+        }
+    }
+    cleanup.reverse();
+    // Checked before the trap is set, which would destroy a pool of that name.
+    let refuse = if fs_names.iter().any(|f| f == "zfs") {
+        format!(
+            "if zpool list {ZFS_POOL} >/dev/null 2>&1; then echo 'pool {ZFS_POOL} exists' >&2; \
+             exit 1; fi\n"
+        )
+    } else {
+        String::new()
+    };
+    let mut script = format!(
+        "set -e\nw={w}\n{refuse}trap '{c}' EXIT\n{setup}",
         w = work.display(),
-        s = suite.display(),
+        c = cleanup.join("; "),
     );
+    for fs_name in fs_names {
+        script.push_str(&format!(
+            "mkdir $w/{fs_name}/pjd\nsh {s}/run.sh {s} $w/{fs_name}/pjd > $w/{fs_name}.txt 2>&1 &\n",
+            s = suite.display(),
+        ));
+    }
+    script.push_str("wait\n");
     util::run(Command::new("doas").args(["sh", "-c", &script]))?;
-    for (fs_name, _) in RUNS {
+    for fs_name in fs_names {
         let text = fs::read_to_string(work.join(format!("{fs_name}.txt")))?;
         let results = parse(&text);
         let mut out = String::new();
