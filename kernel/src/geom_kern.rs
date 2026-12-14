@@ -423,8 +423,8 @@ impl CharDevice for Opened {
 struct Holders {
     opens: Vec<(String, bool)>,
     mounts: Vec<(&'static str, String, bool, u64)>,
-    /// The disks ZFS has claimed: name and serial.
-    claims: Vec<(String, u64)>,
+    /// The disks ZFS has claimed: name, serial, and whether it writes.
+    claims: Vec<(String, u64, bool)>,
 }
 
 impl Holders {
@@ -797,12 +797,13 @@ impl Builder<'_> {
         }
         let c = self.m.add_class(ZFS_IDS, "ZFS::VDEV");
         let g = self.m.add_geom(c, ZFS_IDS | 1, "zfs::vdev", Kind::Vfs);
-        for (name, serial) in &self.held.claims {
+        for (name, serial, writes) in &self.held.claims {
             let Some(p) = self.m.provider(name) else {
                 continue;
             };
             let cp = self.m.attach(g, ZFS_IDS | (serial << 8) | 8, p);
-            self.m.open(cp, Access::new(1, 1, 1));
+            // `vdev_geom_attach` takes `r1e1`, and the open `w1` for a pool that writes.
+            self.m.open(cp, Access::new(1, u32::from(*writes), 1));
         }
     }
 }
@@ -857,8 +858,11 @@ pub(crate) fn build() -> Mesh {
         mounts: mounts(),
         claims: storage::disk::all()
             .into_iter()
-            .filter(|d| !d.claims().is_empty())
-            .map(|d| (String::from(d.name()), d.serial()))
+            .filter_map(|d| {
+                let claims = d.claims();
+                let writes = claims.iter().any(|&(_, w)| w);
+                (!claims.is_empty()).then(|| (String::from(d.name()), d.serial(), writes))
+            })
             .collect(),
     };
     let mut b = Builder {

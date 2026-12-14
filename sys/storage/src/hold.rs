@@ -9,8 +9,9 @@
 //! hold each other off, as GEOM's partition class passes its consumers' counts down to the disk;
 //! two partitions of one disk do not.
 //!
-//! Claims of one owner do not hold each other off, as one GEOM consumer's counts do not: two
-//! pools share a spare disk.
+//! Claims of one owner on one disk do not hold each other off, as one GEOM consumer's counts
+//! do not: two pools share a spare disk. A claim of a disk and one of its partition do, whoever
+//! owns them.
 //!
 //! Behavior reference: sys/geom/geom_subr.c (`g_access`), sys/geom/part/g_part.c
 //! (`g_part_access`).
@@ -29,7 +30,8 @@ use crate::disk::Disk;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Write,
-    Claim(&'static str),
+    /// An owner's exclusive claim, and whether it writes.
+    Claim(&'static str, bool),
 }
 
 /// Told that a claimed disk was withdrawn.
@@ -93,7 +95,8 @@ impl Drop for Hold {
 /// Whether `a` is `b`, a partition of it, or holds it as one.
 fn overlaps(a: &Arc<Disk>, b: &Arc<Disk>) -> bool {
     fn within(d: &Arc<Disk>, whole: &Arc<Disk>) -> bool {
-        Arc::ptr_eq(d, whole) || d.partition().is_some_and(|(p, _)| within(p, whole))
+        // By the index, which is read without copying the entry: a spin lock is held here.
+        Arc::ptr_eq(d, whole) || d.partition_index().is_some_and(|(p, _)| within(p, whole))
     }
     within(a, b) || within(b, a)
 }
@@ -117,19 +120,21 @@ impl Disk {
         if !anyway
             && holds
                 .iter()
-                .any(|e| matches!(e.kind, Kind::Claim(_)) && overlaps(&e.disk, self))
+                .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, self))
         {
             return Err(Errno::EPERM);
         }
         Ok(add(&mut holds, self, Kind::Write, None))
     }
 
-    /// Claims the disk for `owner` alone: `EPERM` while another writes it, mounts it or has
-    /// claimed it, `ENXIO` once it has gone. `watcher` is told if the disk is withdrawn while
-    /// claimed.
+    /// Claims the disk for `owner` alone, to write it if `writes`: `EPERM` while another writes
+    /// it, mounts it or has claimed it (or its whole or a partition of it), `EROFS` to write a
+    /// read-only one, `ENXIO` once it has gone. `watcher` is told if the disk is withdrawn
+    /// while claimed.
     pub fn claim(
         self: &Arc<Self>,
         owner: &'static str,
+        writes: bool,
         watcher: Option<Arc<dyn Withdrawn>>,
     ) -> Result<Hold, Errno> {
         // Made before the lock: it allocates.
@@ -146,14 +151,20 @@ impl Disk {
         if self.is_gone() {
             return Err(Errno::ENXIO);
         }
+        if writes && self.is_read_only() {
+            return Err(Errno::EROFS);
+        }
         if mounted.iter().any(|d| d.is_mounted())
-            || holds
-                .iter()
-                .any(|e| e.kind != Kind::Claim(owner) && overlaps(&e.disk, self))
+            || holds.iter().any(|e| {
+                // Only the owner's own claim of this very disk is shared.
+                let shared =
+                    matches!(e.kind, Kind::Claim(o, _) if o == owner) && Arc::ptr_eq(&e.disk, self);
+                !shared && overlaps(&e.disk, self)
+            })
         {
             return Err(Errno::EPERM);
         }
-        Ok(add(&mut holds, self, Kind::Claim(owner), watch))
+        Ok(add(&mut holds, self, Kind::Claim(owner, writes), watch))
     }
 
     /// Whether the disk, its whole or a partition of it is claimed.
@@ -162,22 +173,30 @@ impl Disk {
         HOLDS
             .lock()
             .iter()
-            .any(|e| matches!(e.kind, Kind::Claim(_)) && overlaps(&e.disk, self))
+            .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, self))
     }
 
-    /// The claims on exactly this disk: each owner's name.
+    /// The claims on exactly this disk: each one's owner, and whether it writes.
     #[must_use]
-    pub fn claims(self: &Arc<Self>) -> Vec<&'static str> {
+    pub fn claims(self: &Arc<Self>) -> Vec<(&'static str, bool)> {
         HOLDS
             .lock()
             .iter()
             .filter(|e| Arc::ptr_eq(&e.disk, self))
             .filter_map(|e| match e.kind {
-                Kind::Claim(owner) => Some(owner),
+                Kind::Claim(owner, writes) => Some((owner, writes)),
                 Kind::Write => None,
             })
             .collect()
     }
+}
+
+/// Whether exactly this disk is claimed by one that writes it.
+pub(crate) fn claimed_to_write(disk: &Arc<Disk>) -> bool {
+    HOLDS
+        .lock()
+        .iter()
+        .any(|e| matches!(e.kind, Kind::Claim(_, true)) && Arc::ptr_eq(&e.disk, disk))
 }
 
 /// Runs `f` with no claim being made, if none holds `disk`, its whole or a part of it.
@@ -185,7 +204,7 @@ pub(crate) fn unless_claimed<T>(disk: &Arc<Disk>, f: impl FnOnce() -> T) -> Opti
     let holds = HOLDS.lock();
     let claimed = holds
         .iter()
-        .any(|e| matches!(e.kind, Kind::Claim(_)) && overlaps(&e.disk, disk));
+        .any(|e| matches!(e.kind, Kind::Claim(..)) && overlaps(&e.disk, disk));
     (!claimed).then(f)
 }
 

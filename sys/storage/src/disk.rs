@@ -412,6 +412,12 @@ impl Disk {
         }
     }
 
+    /// Whether writes to it are refused.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
     /// Size in bytes.
     #[must_use]
     pub fn bytes(&self) -> u64 {
@@ -1328,6 +1334,12 @@ pub fn retaste(s: &Sleepable, disk: &Arc<Disk>) {
         return;
     }
     publish_table(s, disk, true);
+    // This may run late, as an event, after a claim to write has spoiled the table: GEOM
+    // tastes nothing while a writer holds the disk. Looked at once the publishing is done, so
+    // a claim either is seen here or spoils what was published.
+    if crate::hold::claimed_to_write(disk) {
+        spoil(s, disk);
+    }
 }
 
 /// What happened to a disk or partition, for whoever names them in `/dev`.

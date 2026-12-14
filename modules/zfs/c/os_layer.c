@@ -187,6 +187,8 @@ void *zfs_abyss_vdev_tsd(const vdev_t *);
 void zfs_abyss_vdev_set_tsd(vdev_t *, void *);
 int zfs_abyss_vdev_takes_any_label(const vdev_t *);
 int zfs_abyss_vdev_reopening(const vdev_t *);
+int zfs_abyss_vdev_writes(const vdev_t *);
+void zfs_abyss_disk_fini(vdev_t *);
 void zfs_abyss_vdev_open_failed(vdev_t *, int);
 void zfs_abyss_vdev_opened(vdev_t *, int);
 void zfs_abyss_vdev_remove(vdev_t *);
@@ -242,6 +244,12 @@ int
 zfs_abyss_vdev_reopening(const vdev_t *vd)
 {
 	return (vd->vdev_reopening);
+}
+
+int
+zfs_abyss_vdev_writes(const vdev_t *vd)
+{
+	return ((spa_mode(vd->vdev_spa) & FWRITE) != 0);
 }
 
 void
@@ -417,6 +425,8 @@ vdev_ops_t vdev_disk_ops = {
 	.vdev_op_io_done = zfs_abyss_disk_io_done,
 	.vdev_op_open = zfs_abyss_disk_open,
 	.vdev_op_close = zfs_abyss_disk_close,
+	/* For a disk a reopen kept, whose open did not come. */
+	.vdev_op_fini = zfs_abyss_disk_fini,
 	.vdev_op_psize_to_asize = vdev_default_asize,
 	.vdev_op_asize_to_psize = vdev_default_psize,
 	.vdev_op_min_asize = vdev_default_min_asize,
@@ -445,15 +455,18 @@ vdev_check_boot_reserve(spa_t *spa, vdev_t *childvd)
 	size_t size = 1ULL << childvd->vdev_top->vdev_ashift;
 	abd_t *abd = abd_alloc_linear(size, B_FALSE);
 	zio_t *root = zio_root(spa, NULL, NULL, ZIO_FLAG_CANFAIL);
-	int error;
+	int error = 0;
+
+	abd_zero(abd, size);
 
 	/* A child's offsets are counted from the first label's end. */
 	zio_nowait(zio_vdev_child_io(root, NULL, childvd,
 	    VDEV_BOOT_OFFSET - VDEV_LABEL_START_SIZE, abd, size, ZIO_TYPE_READ,
 	    ZIO_PRIORITY_ASYNC_READ, ZIO_FLAG_CANFAIL, zfs_abyss_boot_read_done,
 	    NULL));
-	error = zio_wait(root);
-	if (error == 0 && memcmp(abd_to_buf(abd), btx, sizeof (btx)) == 0)
+	/* As FreeBSD does, a read that fails refuses nothing. */
+	(void) zio_wait(root);
+	if (memcmp(abd_to_buf(abd), btx, sizeof (btx)) == 0)
 		error = SET_ERROR(EBUSY);
 	abd_free(abd);
 	return (error);

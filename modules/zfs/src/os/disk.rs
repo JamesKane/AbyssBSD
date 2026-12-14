@@ -26,7 +26,7 @@ use vm::object::IoBuf;
 /// The most one request carries.
 const CHUNK: usize = 128 * 1024;
 /// How many requests a vdev has under way at once.
-const SLOTS: usize = 16;
+const SLOTS: u32 = 16;
 /// Who claims the disks: two pools may share a spare.
 const OWNER: &str = "zfs";
 
@@ -54,6 +54,7 @@ unsafe extern "C" {
     fn zfs_abyss_vdev_set_tsd(vd: *mut Vd, tsd: *mut c_void);
     fn zfs_abyss_vdev_takes_any_label(vd: *const Vd) -> c_int;
     fn zfs_abyss_vdev_reopening(vd: *const Vd) -> c_int;
+    fn zfs_abyss_vdev_writes(vd: *const Vd) -> c_int;
     fn zfs_abyss_vdev_open_failed(vd: *mut Vd, bad_label: c_int);
     fn zfs_abyss_vdev_opened(vd: *mut Vd, nonrot: c_int);
     fn zfs_abyss_vdev_remove(vd: *mut Vd);
@@ -143,33 +144,37 @@ impl Completion for Queue {
 }
 
 impl Queue {
-    /// Sends the next piece of slot `token`'s zio.
+    /// Sends the next piece of slot `token`'s zio. The slot is the caller's alone until the
+    /// request completes, so its lock is not held over the copy.
     fn send(self: &Arc<Self>, s: &Sleepable, token: u32) {
-        let (op, at, buf) = {
+        let (zio, op, done, size, at, buf) = {
             let mut state = self.state.lock();
             let slot = &mut state.slots[token as usize];
-            let at = slot.offset + slot.done;
-            if slot.op == BioOp::Flush {
-                (slot.op, at, Vec::new())
-            } else {
-                let left = slot.size - slot.done;
-                let len = usize::try_from(left).map_or(self.chunk, |left| left.min(self.chunk));
-                let mut buf = slot
-                    .buf
+            let buf = (slot.op != BioOp::Flush).then(|| {
+                slot.buf
                     .take()
-                    .expect("zfs: a disk request's buffer is here");
-                // Within its capacity, so nothing is allocated.
-                buf.resize(len, 0);
-                if slot.op == BioOp::Write {
-                    let zio = core::ptr::with_exposed_provenance_mut(slot.zio);
-                    // SAFETY: the zio waits for this request, and `buf` holds `len` bytes.
-                    unsafe {
-                        zfs_abyss_zio_write_buf(zio, buf.as_mut_ptr(), slot.done, len as u64);
-                    }
-                }
-                (slot.op, at, buf)
-            }
+                    .expect("zfs: a disk request's buffer is here")
+            });
+            (
+                slot.zio,
+                slot.op,
+                slot.done,
+                slot.size,
+                slot.offset + slot.done,
+                buf,
+            )
         };
+        let buf = buf.map_or_else(Vec::new, |mut buf| {
+            let len = usize::try_from(size - done).map_or(self.chunk, |left| left.min(self.chunk));
+            // Within its capacity, so nothing is allocated.
+            buf.resize(len, 0);
+            if op == BioOp::Write {
+                let zio = core::ptr::with_exposed_provenance_mut(zio);
+                // SAFETY: the zio waits for this request, and `buf` holds `len` bytes.
+                unsafe { zfs_abyss_zio_write_buf(zio, buf.as_mut_ptr(), done, len as u64) };
+            }
+            buf
+        });
         let to: Arc<dyn Completion> = Arc::<Queue>::clone(self);
         self.disk
             .strategy(s, Bio::shared(op, at, buf.into(), to, token));
@@ -198,27 +203,32 @@ impl Queue {
     /// A completed request: the data goes to the zio, and then its next piece is sent or it is
     /// done.
     fn finish(self: &Arc<Self>, s: &Sleepable, token: u32) {
-        let (zio, result, more) = {
+        let (zio, op, mut done, size, result, buf) = {
             let mut state = self.state.lock();
             let slot = &mut state.slots[token as usize];
-            let zio: *mut Zio = core::ptr::with_exposed_provenance_mut(slot.zio);
-            let result = slot.result;
-            if result.is_ok() && slot.op != BioOp::Flush {
-                let buf = slot
-                    .buf
-                    .as_ref()
-                    .expect("zfs: a finished request's buffer is back");
-                if slot.op == BioOp::Read {
-                    // SAFETY: the zio waits for this request, and `buf` holds what was read.
-                    unsafe {
-                        zfs_abyss_zio_read_buf(zio, buf.as_ptr(), slot.done, buf.len() as u64);
-                    }
-                }
-                slot.done += buf.len() as u64;
-            }
-            let more = result.is_ok() && slot.done < slot.size;
-            (zio, result, more)
+            // A flush left the reserved buffer where it was.
+            let buf = (slot.op != BioOp::Flush).then(|| {
+                slot.buf
+                    .take()
+                    .expect("zfs: a finished request's buffer is back")
+            });
+            (slot.zio, slot.op, slot.done, slot.size, slot.result, buf)
         };
+        let zio: *mut Zio = core::ptr::with_exposed_provenance_mut(zio);
+        if let Some(buf) = buf {
+            if result.is_ok() {
+                if op == BioOp::Read {
+                    // SAFETY: the zio waits for this request, and `buf` holds what was read.
+                    unsafe { zfs_abyss_zio_read_buf(zio, buf.as_ptr(), done, buf.len() as u64) };
+                }
+                done += buf.len() as u64;
+            }
+            let mut state = self.state.lock();
+            let slot = &mut state.slots[token as usize];
+            slot.done = done;
+            slot.buf = Some(buf);
+        }
+        let more = result.is_ok() && done < size;
         if more {
             self.send(s, token);
             return;
@@ -258,7 +268,7 @@ impl Queue {
     /// Ends the thread, once every request is done.
     fn stop(&self, s: &Sleepable) {
         self.room
-            .wait_until(s, || self.state.lock().free.len() == SLOTS);
+            .wait_until(s, || self.state.lock().free.len() == SLOTS as usize);
         self.state.lock().stop = true;
         self.work.wake_all();
         self.room.wait_until(s, || self.state.lock().ended);
@@ -292,6 +302,7 @@ impl Withdrawn for Removal {
 struct Open {
     queue: Arc<Queue>,
     claim: Hold,
+    writes: bool,
 }
 
 /// Which of a disk's labels say it is the vdev (`vdev_attach_ok`): more is better.
@@ -382,20 +393,30 @@ fn choose(s: &Sleepable, vd: *mut Vd, path: &str, name: &str) -> Option<Arc<Disk
 }
 
 /// Claims the disk and starts the vdev's thread.
-fn attach(vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
+fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
+    // SAFETY: the caller's vdev.
+    let writes = unsafe { zfs_abyss_vdev_writes(vd) } != 0;
     let watcher: Arc<dyn Withdrawn> = Arc::new(Removal {
         vd: vd.expose_provenance(),
     });
     // As FreeBSD's vdev does, a few times over: another may be about to let the disk go.
-    let mut claim = disk.claim(OWNER, Some(Arc::clone(&watcher)));
+    let mut claim = disk.claim(OWNER, writes, Some(Arc::clone(&watcher)));
     for _ in 0..5 {
         if claim.as_ref().err() != Some(&Errno::EPERM) {
             break;
         }
         spl_usleep_range(500_000, 500_000);
-        claim = disk.claim(OWNER, Some(Arc::clone(&watcher)));
+        claim = disk.claim(OWNER, writes, Some(Arc::clone(&watcher)));
     }
-    let claim = claim?;
+    // A disk another holds is one that did not open (`vdev_geom_attach` fails).
+    let claim = claim.map_err(|e| match e {
+        Errno::EPERM | Errno::ENXIO => Errno::ENOENT,
+        e => e,
+    })?;
+    // As a first write open in GEOM withers the partitions: the table may be written over.
+    if writes && disk.table().is_some() {
+        storage::disk::spoil(s, &disk);
+    }
     let ss = disk.sector_size() as usize;
     let chunk = disk.max_transfer().min(CHUNK) / ss * ss;
     let slots = (0..SLOTS)
@@ -415,8 +436,8 @@ fn attach(vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
         vd: vd.expose_provenance(),
         state: SpinLock::new(State {
             slots,
-            free: (0..SLOTS as u32).collect(),
-            finished: VecDeque::with_capacity(SLOTS),
+            free: (0..SLOTS).collect(),
+            finished: VecDeque::with_capacity(SLOTS as usize),
             stop: false,
             ended: false,
         }),
@@ -435,7 +456,11 @@ fn attach(vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
             0,
         );
     }
-    Ok(Open { queue, claim })
+    Ok(Open {
+        queue,
+        claim,
+        writes,
+    })
 }
 
 /// # Safety
@@ -476,7 +501,7 @@ unsafe extern "C" fn zfs_abyss_disk_open(
                 if ss > VDEV_PAD_SIZE || !ss.is_power_of_two() {
                     return Err(Errno::EINVAL);
                 }
-                attach(vd, disk)
+                attach(&s, vd, disk)
             });
         match opened {
             Ok(open) => {
@@ -500,11 +525,17 @@ unsafe extern "C" fn zfs_abyss_disk_open(
     };
     let ss = u64::from(disk.sector_size());
     let logical = u64::from(ss.trailing_zeros()).max(SPA_MINBLOCKSHIFT);
-    let d = disk
-        .partition()
-        .map_or_else(|| disk.description(), |(p, _)| p.description());
+    // A partition's stripes are its disk's, counted from where it starts.
+    let (mut whole, mut start) = (Arc::clone(&disk), 0);
+    while let Some((parent, entry)) = whole.partition() {
+        start += entry.first_lba * u64::from(parent.sector_size());
+        let parent = Arc::clone(parent);
+        whole = parent;
+    }
+    let d = whole.description();
     let stripe = d.stripesize;
-    let physical = if stripe > 1 << logical && stripe.is_power_of_two() && d.stripeoffset == 0 {
+    let aligned = stripe != 0 && (d.stripeoffset + start) % stripe == 0;
+    let physical = if stripe > 1 << logical && stripe.is_power_of_two() && aligned {
         u64::from(stripe.trailing_zeros())
     } else {
         0
@@ -518,6 +549,34 @@ unsafe extern "C" fn zfs_abyss_disk_open(
         zfs_abyss_vdev_opened(vd, c_int::from(d.rotation == Rotation::NonRotating));
     }
     0
+}
+
+/// Closes an open vdev: gives its disk up and ends its thread.
+///
+/// # Safety
+/// `vd` is a disk vdev with no input or output to come, and `tsd` its open's.
+unsafe fn detach(vd: *mut Vd, tsd: *mut c_void) {
+    let s = sleepable();
+    // SAFETY: the caller's vdev.
+    unsafe { zfs_abyss_vdev_set_tsd(vd, core::ptr::null_mut()) };
+    // SAFETY: the box the open left there, which the vdev no longer names.
+    let open = unsafe { alloc::boxed::Box::from_raw(tsd.cast::<Open>()) };
+    let Open {
+        queue,
+        claim,
+        writes,
+    } = *open;
+    // First, so that the vdev is told of nothing from here on.
+    claim.release(&s);
+    queue.stop(&s);
+    // A completion still returning holds the queue, and runs this module's code.
+    while Arc::strong_count(&queue) > 1 {
+        spl_usleep_range(1000, 1000);
+    }
+    // The last writer's close has the disk tasted again.
+    if writes && queue.disk.partition_index().is_none() {
+        storage::disk::retaste(&s, &queue.disk);
+    }
 }
 
 /// # Safety
@@ -538,15 +597,23 @@ unsafe extern "C" fn zfs_abyss_disk_close(vd: *mut Vd) {
             return;
         }
     }
-    let s = sleepable();
+    // SAFETY: the caller's contract.
+    unsafe { detach(vd, tsd) };
+}
+
+/// The vdev is being freed. A reopen whose open never reached the disk (a faulted vdev's)
+/// leaves it kept, and the close that follows keeps it too.
+///
+/// # Safety
+/// As [`zfs_abyss_disk_close`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_abyss_disk_fini(vd: *mut Vd) {
     // SAFETY: the caller's vdev.
-    unsafe { zfs_abyss_vdev_set_tsd(vd, core::ptr::null_mut()) };
-    // SAFETY: the box the open left there, which the vdev no longer names.
-    let open = unsafe { alloc::boxed::Box::from_raw(tsd.cast::<Open>()) };
-    let Open { queue, claim } = *open;
-    // First, so that the vdev is told of nothing from here on.
-    claim.release(&s);
-    queue.stop(&s);
+    let tsd = unsafe { zfs_abyss_vdev_tsd(vd) };
+    if !tsd.is_null() {
+        // SAFETY: the caller's contract.
+        unsafe { detach(vd, tsd) };
+    }
 }
 
 /// A zio's input or output: `op` 0 reads, 1 writes, 2 flushes.

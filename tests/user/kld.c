@@ -1240,6 +1240,50 @@ zfs_disk_removed(void)
 }
 
 /*
+ * A disk faulted and reopened is let go with its pool; a claim of a disk holds
+ * off one of its partition; and a read-only disk opens only read-only.
+ */
+static void
+zfs_disk_holds(void)
+{
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 96m -u 18 && "
+	    "/rescue/mdconfig -a -t swap -s 96m -u 19") == 0, "mdconfig");
+	ZPOOL("create", "-mnone", "abzfault", "mirror", "md18", "md19");
+	ZPOOL("offline", "-f", "abzfault", "md18", NULL, NULL);
+	ZPOOL("reopen", "abzfault", NULL, NULL, NULL, NULL);
+	ZPOOL("export", "abzfault", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 18 && "
+	    "/rescue/mdconfig -d -u 19") == 0, "a disk is still held");
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 256m -u 20 && "
+	    "/rescue/gpart create -s gpt md20 && "
+	    "/rescue/gpart add -t freebsd-zfs -s 96m md20") == 0, "gpart");
+	ZPOOL("create", "-mnone", "abzpart", "md20p1", NULL, NULL);
+	CHECK(zfs_run("/rescue/zpool", "create", "-f", "-mnone", "abzwhole",
+	    "md20", NULL) != 0, "a pool over another's partition");
+	ZPOOL("destroy", "abzpart", NULL, NULL, NULL, NULL);
+	/* A pool on the whole disk takes the partitions away. */
+	ZPOOL("create", "-f", "-mnone", "abzwhole", "md20", NULL);
+	CHECK(access("/dev/md20p1", F_OK) != 0, "a partition under the pool");
+	ZPOOL("destroy", "abzwhole", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 20") == 0, "mdconfig -d");
+
+	CHECK(shell("/rescue/dd if=/dev/zero of=/tmp/rodisk bs=1m count=0 "
+	    "seek=96 status=none && "
+	    "/rescue/mdconfig -a -t vnode -f /tmp/rodisk -u 21") == 0, "md");
+	ZPOOL("create", "-mnone", "abzro", "md21", NULL, NULL);
+	ZPOOL("export", "abzro", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 21 && /rescue/mdconfig -a -t vnode "
+	    "-o readonly -f /tmp/rodisk -u 21") == 0, "read-only");
+	CHECK(zfs_run("/rescue/zpool", "import", "-N", "abzro", NULL, NULL,
+	    NULL) != 0, "a read-only disk was opened to write");
+	ZPOOL("import", "-N", "-oreadonly=on", "abzro", NULL, NULL);
+	ZPOOL("export", "abzro", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mdconfig -d -u 21") == 0, "mdconfig -d");
+	CHECK(unlink("/tmp/rodisk") == 0, "%s", strerror(errno));
+}
+
+/*
  * A raidz group is not expanded while a disk of it holds FreeBSD's boot code,
  * which the expansion would write over.
  */
@@ -1310,6 +1354,16 @@ zfs_cache_file(void)
 	printf("kld: zfs pools on disks\n");
 }
 
+/* Whether the case has disks for ZFS, as the -kld cases do (xtask's zfs_disks). */
+static int
+with_disks(void)
+{
+	char value[8];
+
+	return (kenv(KENV_GET, "abyss.test.zfs_disks", value,
+	    sizeof(value)) > 0);
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -1326,6 +1380,7 @@ zfs_disks(void)
 	zfs_freebsd_pool();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
+	zfs_disk_holds();
 }
 
 /*
@@ -1376,7 +1431,8 @@ zfs_device(void)
 	zfs_every_ioctl(1);
 	zfs_every_ioctl(0);
 	zfs_pool();
-	zfs_disks();
+	if (with_disks())
+		zfs_disks();
 	{
 		/* A number past the table: ZFS_ERR_IOC_CMD_UNAVAIL, which libzfs_core knows. */
 		static char cmd[32768];
@@ -1407,8 +1463,10 @@ zfs_device(void)
 	    strerror((int)(intptr_t)answer));
 	CHECK(close(fd) == 0, "%s", strerror(errno));
 	printf("kld: zfs control device answers\n");
-	zfs_cache_file();
-	CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
+	if (with_disks()) {
+		zfs_cache_file();
+		CHECK(unmount("/tmp", 0) == 0, "%s", strerror(errno));
+	}
 }
 
 /*

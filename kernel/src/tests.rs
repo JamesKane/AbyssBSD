@@ -8464,6 +8464,31 @@ ktest! {
         }
         // A writer of the partition: counted, and its labels wither.
         let part = storage::find("vtbd1p1").unwrap();
+        // A claim (ZFS's) is alone with its disk and what holds it or is in it.
+        let refused = Some(abi::errno::Errno::EPERM);
+        let claim = part.claim("test", true, None).expect("claimed");
+        assert!(read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
+        assert!(part.is_claimed() && scratch.is_claimed());
+        assert_eq!(scratch.hold_for_write(false).err(), refused);
+        let writer = crate::geom_kern::open(&s, nothing(), &scratch, "vtbd1", true);
+        assert_eq!(writer.err(), refused);
+        assert_eq!(part.claim_for_mount().err(), refused);
+        assert_eq!(scratch.claim_for_mount().err(), refused);
+        assert_eq!(scratch.claim("other", true, None).err(), refused);
+        // The same owner shares its claim of this disk, not one of its whole.
+        assert_eq!(scratch.claim("test", true, None).err(), refused);
+        drop(part.claim("test", false, None).expect("the same owner's"));
+        claim.release(&s);
+        assert!(!scratch.is_claimed());
+        assert!(!read("kern.geom.confxml").contains("<name>ZFS::VDEV</name>"));
+        // And is refused over a mount or a writer.
+        let mount = part.claim_for_mount().expect("free again");
+        assert_eq!(scratch.claim("test", true, None).err(), refused);
+        drop(mount);
+        let hold = part.hold_for_write(false).expect("written");
+        assert_eq!(scratch.claim("test", true, None).err(), refused);
+        drop(hold);
+        drop(scratch.claim("test", true, None).expect("and free once more"));
         let writer = crate::geom_kern::open(&s, nothing(), &part, "vtbd1p1", true).expect("opened for writing");
         let xml = read("kern.geom.confxml");
         assert!(!xml.contains("gpt/geom%20test"), "labels wither while written");

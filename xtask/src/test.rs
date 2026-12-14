@@ -516,7 +516,7 @@ const BOOT_CASES: &[BootCase] = &[
         // tests/user/kld.c alone, with the driver framework's verifier, raising
         // kern.securelevel at its end.
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
-                  abyss.test.user=kld abyss.test.kld_securelevel=1",
+                  abyss.test.user=kld abyss.test.kld_securelevel=1 abyss.test.zfs_disks=1",
         pass_status: 33,
         expect: &[
             "kld: graphics held",
@@ -545,7 +545,7 @@ const BOOT_CASES: &[BootCase] = &[
         warm_reset: false,
         // The same in a small guest, where ZFS's cache gives way to the page daemon.
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
-                  abyss.test.user=kld abyss.test.kld_securelevel=1 \
+                  abyss.test.user=kld abyss.test.kld_securelevel=1 abyss.test.zfs_disks=1 \
                   abyss.test.kld_small=1",
         pass_status: 33,
         expect: &[
@@ -577,7 +577,7 @@ const BOOT_CASES: &[BootCase] = &[
         // tests/user/kld.c alone, with the driver framework's verifier, raising
         // kern.securelevel at its end.
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
-                  abyss.test.user=kld abyss.test.kld_securelevel=1",
+                  abyss.test.user=kld abyss.test.kld_securelevel=1 abyss.test.zfs_disks=1",
         pass_status: 0,
         expect: &[
             "kld: graphics held",
@@ -606,7 +606,7 @@ const BOOT_CASES: &[BootCase] = &[
         warm_reset: false,
         // The same in a small guest, where ZFS's cache gives way to the page daemon.
         cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
-                  abyss.test.user=kld abyss.test.kld_securelevel=1 \
+                  abyss.test.user=kld abyss.test.kld_securelevel=1 abyss.test.zfs_disks=1 \
                   abyss.test.kld_small=1",
         pass_status: 0,
         expect: &[
@@ -2058,7 +2058,7 @@ fn boot(
             }
         }
     }
-    if case.name.contains("-kld") {
+    if case.cmdline.contains("abyss.test.zfs_disks=1") {
         zfs_disks(case, &disk, &mut devices)?;
     }
     // The low-memory cases' disk, sparse.
