@@ -56,6 +56,15 @@ impl Entry {
         }
     }
 
+    /// [`is_idle`](Entry::is_idle) of an entry another thread may be queueing.
+    ///
+    /// # Safety
+    /// `e` points to an entry that lives for the call.
+    pub unsafe fn is_idle_at(e: *const Entry) -> bool {
+        // SAFETY: the caller's contract.
+        unsafe { (&raw const (*e).queued).read_volatile() == 0 }
+    }
+
     /// Whether it is on no list.
     pub fn is_idle(&self) -> bool {
         self.queued == 0

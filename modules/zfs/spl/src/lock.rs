@@ -98,7 +98,7 @@ const RW_WRITER: c_int = 0;
 /// a waiting writer it would never get it. The holds are kept in a table of fixed size, which
 /// drops what does not fit.
 #[cfg(debug_assertions)]
-mod reads {
+pub(crate) mod reads {
     use sync::SpinLock;
 
     const SLOTS: usize = 1024;
@@ -115,6 +115,13 @@ mod reads {
 
     fn me() -> usize {
         sched::current().c_view().addr()
+    }
+
+    /// Drops an exiting thread's holds, whose address the next thread may have.
+    pub(crate) fn forget(thread: usize) {
+        for held in HELD.lock().iter_mut().filter(|held| held.0 == thread) {
+            *held = (0, 0, 0);
+        }
     }
 
     /// Before a read lock that may wait.
@@ -150,7 +157,8 @@ mod reads {
 }
 
 #[cfg(not(debug_assertions))]
-mod reads {
+pub(crate) mod reads {
+    pub(crate) fn forget(_: usize) {}
     pub(super) fn check(_: usize) {}
     pub(super) fn taken(_: usize) {}
     pub(super) fn left(_: usize) {}

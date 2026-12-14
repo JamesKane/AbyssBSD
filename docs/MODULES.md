@@ -580,7 +580,8 @@ needs one.
   `aarch64-kld` run it alone, verifier on, and end with the securelevel refusal. `xtask` puts
   the test modules on the test kernels' memory disk, with the damaged copies it makes of one.
   `ktest_edu` also has a thread it does not join and a slow sysctl, so the stress loop unloads
-  with both to wait for. `amdgpu` is on the memory disk too: it binds nothing in a guest, and with
+  with both to wait for. `ktest_spl` (`modules/ktest-spl`) is `zfs.ko`'s porting layer with a
+  test of it in C (ZFS.md §8 step 3). `amdgpu` is on the memory disk too: it binds nothing in a guest, and with
   the firmware framebuffer's card open `kldunload` of it must answer `EBUSY`, forced or not.
 - **`devmatch`** (S6): the multi-user boot, both ISAs, has QEMU's `edu` device and the test
   module among the installed ones; stock `devmatch` loads it, names `amdgpu` and `nvgpu` for

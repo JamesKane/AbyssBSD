@@ -18,6 +18,8 @@
  * loads or unloads then.  Only a boot that runs no other program sets it.
  *
  * Exits 0 on success; prints what failed otherwise.
+ *
+ * Links with: -lthr
  */
 
 #include <sys/param.h>
@@ -32,6 +34,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <kenv.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -403,6 +406,12 @@ zfs(void)
 	printf("kld: zfs loads and unloads\n");
 }
 
+static void *
+ends(void *arg)
+{
+	return (arg);
+}
+
 /*
  * ktest_spl.ko: zfs.ko's porting layer with a test of it in C (docs/ZFS.md §8 step 3). The
  * load runs the test, the unload fails if anything of it is still out, and a second round
@@ -411,7 +420,9 @@ zfs(void)
 static void
 porting_layer(void)
 {
-	int i, id;
+	int i, id, status;
+	pid_t pid;
+	pthread_t thread;
 
 	if (access(DIR "ktest_spl.ko", F_OK) != 0)
 		return;
@@ -420,6 +431,14 @@ porting_layer(void)
 		CHECK(id > 0, "%s", strerror(errno));
 		if (id <= 0)
 			return;
+		/* The layer's exit hook runs on every exit, a user process's too. */
+		pid = fork();
+		if (pid == 0)
+			_exit(0);
+		CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && status == 0,
+		    "%s", strerror(errno));
+		CHECK(pthread_create(&thread, NULL, ends, NULL) == 0 &&
+		    pthread_join(thread, NULL) == 0, "pthread");
 		CHECK(kldunload(id) == 0, "%s", strerror(errno));
 		FAILS(modfind("ktest_spl"), ENOENT);
 	}

@@ -137,6 +137,7 @@ fn exiting() {
         // SAFETY: the key's creator gave the destructor for the values set under it.
         unsafe { destructor(core::ptr::with_exposed_provenance_mut(value)) };
     }
+    crate::lock::reads::forget(me);
     let mut state = state();
     // A destructor may have set data again, or asked the thread's name. None of it outlives
     // the thread, whose address the next one may have.
@@ -257,15 +258,20 @@ unsafe extern "C" fn spl_tsd_create(key: *mut u32, destructor: Option<Function>)
 }
 
 /// Runs the destructor on every thread's value of the key, and forgets it.
+///
+/// # Safety
+/// `key` is a key's storage, which other threads may read.
 #[unsafe(no_mangle)]
-extern "C" fn tsd_destroy(key: &mut u32) {
+unsafe extern "C" fn tsd_destroy(key: *mut u32) {
+    // SAFETY: the caller's contract.
+    let number = unsafe { key.read() };
     let (destructor, values) = {
         let mut state = state();
-        let destructor = state.keys.remove(key).flatten();
+        let destructor = state.keys.remove(&number).flatten();
         let held: Vec<(usize, u32)> = state
             .values
             .keys()
-            .filter(|&&(_, k)| k == *key)
+            .filter(|&&(_, k)| k == number)
             .copied()
             .collect();
         let values: Vec<usize> = held
@@ -280,7 +286,8 @@ extern "C" fn tsd_destroy(key: &mut u32) {
             unsafe { destructor(core::ptr::with_exposed_provenance_mut(value)) };
         }
     }
-    *key = 0;
+    // SAFETY: the caller's contract.
+    unsafe { key.write(0) };
 }
 
 #[unsafe(no_mangle)]

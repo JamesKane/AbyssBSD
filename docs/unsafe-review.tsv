@@ -158,14 +158,14 @@ lib/base/regs/src/lib.rs	31837123be2519c8	11	46646038+	review agents (Claude Fab
 lib/base/regs/src/shared.rs	4427369d96b09cc1	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 modules/ktest-spl/src/context.rs	b146067c82024c0b	4	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/fmt.rs	c2ea549e731a77bf	10	80e61b08+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/spl/src/lock.rs	65d59e85ce7dca85	48	80e61b08+	review agent (Claude Sonnet 5.5), reading only
+modules/zfs/spl/src/lock.rs	65d59e85ce7dca85	48	4a89af87+	the lead alone, after the review agent's findings
 modules/zfs/spl/src/mem.rs	b2a4841ac262ab54	32	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/misc.rs	a51476612077a80e	8	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/print.rs	fb5e09ca8da71d1d	15	80e61b08+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/spl/src/queue.rs	87d36fa067e84434	12	80e61b08+	review agent (Claude Sonnet 5.5), reading only
+modules/zfs/spl/src/queue.rs	aff2079962f58374	13	4a89af87+	the lead alone, after the review agent's findings
 modules/zfs/spl/src/stubs.rs	aefb3801761591a1	2	80e61b08+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/spl/src/taskq.rs	c25248686c8aedd6	36	80e61b08+	review agent (Claude Sonnet 5.5), reading only
-modules/zfs/spl/src/thread.rs	ae6b596c8acc6da7	28	80e61b08+	review agent (Claude Sonnet 5.5), reading only
+modules/zfs/spl/src/taskq.rs	d6e28426399b2fb1	36	4a89af87+	the lead alone, after the review agent's findings
+modules/zfs/spl/src/thread.rs	c42ba195804198a2	28	4a89af87+	the lead alone, after the review agent's findings
 modules/zfs/spl/src/time.rs	0c2aebacb04c61b1	11	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/va.rs	5e2b5d7bb0b9fdd5	3	24d40dda+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/src/context.rs	affc95dfb7eed460	1	24d40dda+	review agent (Claude Sonnet 5.5), reading only

@@ -254,7 +254,9 @@ beyond §5:
 - The locks are `RawMutex`, `RawSx` and `RawCv` in `sys/sched`; the C headers' sizes are asserted
   on both sides.
 - Delayed tasks are timed waits of the queue's own threads, so callouts stayed where they are.
-- `taskq_wait_id` of a delayed task waits until it has run; FreeBSD's drain stops its callout.
+- `taskq_wait_id` of a delayed task not yet due waits until it has run. FreeBSD's drain
+  (`taskqueue_drain_timeout`) stops the callout instead, so by its code the task never runs
+  and its entry is not freed; ours does not follow that. **For the owner to rule.**
 - A debug build writes each allocation's size before it and checks it at the free (not for blocks
   aligned to a page), and panics on a read lock of a lock the thread already reads.
 - A low-memory hook runs on the page daemon, which cannot wait for itself: a `KM_SLEEP`
@@ -262,6 +264,9 @@ beyond §5:
   (step 4) must be written so.
 - **Not yet shown**: §5.2's "no portable path takes a read hold twice behind a waiting writer".
   No portable path runs until step 4, so that panic is what will show it, in steps 4 to 8.
+- **Nor shown**: a signal ending a `_sig` wait or `mutex_enter_interruptible` (only what each
+  answers is tested on the host), and thread-specific data's destructors on a user thread. Both
+  need a user thread inside a call, which `/dev/zfs` brings at step 5.
 
 **On the build server**, which has pools and files of its own, steps 1, 6 and 7 run by this rule:
 `zpool list` first; test pools on memory disks, with names nothing there uses; `zpool import` with

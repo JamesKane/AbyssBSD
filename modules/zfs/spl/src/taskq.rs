@@ -430,9 +430,13 @@ extern "C" fn taskq_init_ent(e: &mut core::mem::MaybeUninit<Entry>) {
     e.write(Entry::new());
 }
 
+/// # Safety
+/// As `taskq_empty_ent(9F)`.
 #[unsafe(no_mangle)]
-extern "C" fn taskq_empty_ent(e: &Entry) -> c_int {
-    e.is_idle().into()
+unsafe extern "C" fn taskq_empty_ent(e: *const Entry) -> c_int {
+    // SAFETY: C's entry, which lives for the call. A worker may be writing it, as with
+    // FreeBSD's: only the one word is read, and volatile.
+    unsafe { Entry::is_idle_at(e) }.into()
 }
 
 /// Waits for every task queued and running.

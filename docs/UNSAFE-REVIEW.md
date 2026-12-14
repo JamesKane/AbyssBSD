@@ -3869,7 +3869,7 @@ Nothing of OpenZFS runs yet beyond the load-time check.
 
 A review agent (Claude Sonnet 5.5), reading only, of the porting layer, its test module and the
 kernel changes under them. It found no memory corruption reachable by a C caller that keeps its
-contract. Its findings are fixed below; the lead alone read the fixes.
+contract. Each finding is below, fixed or marked open; the lead alone read the fixes.
 
 Throughout, the `no_mangle` functions C calls take references and pointers into storage the C
 owns, and are sound by the C's own contract for each name (`mutex(9F)`, `taskq(9F)` and the
@@ -3897,7 +3897,8 @@ rest): non-null, initialized, and alive for the call.
   - The C's storage is at least as large as the lock in it, asserted on both sides.
   - A caller may sleep.
   - Destroying waits for late unlocks and woken waiters; whoever signals a condition variable another may destroy holds its mutex.
-- Findings: none.
+- Findings:
+  - OPEN: a debug build's read-hold table keeps the hold of a lock another thread releases, and may then panic a thread that reads it again. An exiting thread's holds are dropped.
 
 ### modules/zfs/spl/src/mem.rs
 - Sites: see docs/unsafe-review.tsv
@@ -3906,6 +3907,8 @@ rest): non-null, initialized, and alive for the call.
   - `malloc` keeps the size in a header of its own.
 - Findings:
   - UNSOUND: `kmem_cache_free` of null ran the destructor on it. Resolution: null is nothing to free.
+  - OPEN: a size near `isize::MAX` panics instead of returning null.
+  - OPEN: `kmem_strfree` takes the size from `strlen`, so a string made with a NUL inside it would be freed with the wrong layout.
 
 ### modules/zfs/spl/src/misc.rs
 - Sites: see docs/unsafe-review.tsv
@@ -3932,6 +3935,8 @@ rest): non-null, initialized, and alive for the call.
   - BUG: a `TQ_SLEEP` dispatch panicked when memory was short. Resolution: it waits.
   - BUG: destroying a queue could take another queue's new worker off the list by a reused address. Resolution: each worker removes itself.
   - OPEN: a task that queues itself again with a delay while its queue is destroyed leaks its entry.
+  - COMMENT: `taskq_empty_ent` made a reference to an entry a worker may be writing. Resolution: it reads the one word through the pointer.
+  - OPEN: a worker still holds `&Taskq`, past its last use of it, while `destroy` frees the queue.
 
 ### modules/zfs/spl/src/thread.rs
 - Sites: see docs/unsafe-review.tsv
@@ -3942,6 +3947,8 @@ rest): non-null, initialized, and alive for the call.
 - Findings:
   - BUG: a join could return before the thread's destructors ran. Resolution: the thread is unlisted after them.
   - OPEN: `tsd_destroy` does not wait for a destructor another thread's exit is running.
+  - COMMENT: `tsd_destroy` took `&mut` over a key other threads read. Resolution: it takes the pointer.
+  - OPEN: when `stop` gives up on threads still running, their destructors never run.
 
 ### modules/zfs/spl/src/time.rs
 - Sites: see docs/unsafe-review.tsv
@@ -3956,3 +3963,7 @@ rest): non-null, initialized, and alive for the call.
   - The low-memory hook is deregistered, which waits for the page daemon, before the load returns.
 - Findings:
   - COMMENT: a refused unload could run the C's unload twice. Resolution: the flag is taken down by the first.
+
+### kernel/src/mm/pageout.rs (the low-memory hooks, no new unsafe code)
+- Findings:
+  - OPEN: a hook that deregisters itself, or another, waits for itself.
