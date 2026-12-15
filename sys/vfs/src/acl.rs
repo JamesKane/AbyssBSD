@@ -740,15 +740,9 @@ pub(crate) fn nfs4_after_chmod(s: &Sleepable, v: &Vnode, node: &mut dyn Node) ->
     nfs4_store(s, node, &a, &acl)
 }
 
-/// The parent's list, for a node `cred` makes under `dir` (`ufs_do_nfs4_acl_inheritance`'s
-/// `VOP_GETACL`, which needs `VREAD_ACL`).
-pub(crate) fn nfs4_parent(
-    s: &Sleepable,
-    dir: &Vnode,
-    node: &dyn Node,
-    cred: &Cred,
-) -> Result<Nfs4Acl, Errno> {
-    nfs4_access(s, Kind::Directory, node, cred, nfs4::VREAD_ACL)?;
+/// The parent's list, for a node made under `dir` (`ufs_do_nfs4_acl_inheritance` reads it with
+/// `ufs_getacl_nfs4_internal`, which checks no credential: the maker needs no `VREAD_ACL`).
+pub(crate) fn nfs4_parent(s: &Sleepable, dir: &Vnode, node: &dyn Node) -> Result<Nfs4Acl, Errno> {
     let a = node.attr(s);
     nfs4_of(s, node, dir.kind(), &a)
 }

@@ -2162,6 +2162,39 @@ nfs4_through_nullfs(void)
 	nfs4_text("/tmp/nfs4/ddd/yyy", below, sizeof(below));
 	CHECK(strstr(below, "user:42:") != NULL, "nothing inherited: %s", below);
 
+	/*
+	 * Inheritance reads the parent's list unchecked (ufs_getacl_nfs4_internal): a user
+	 * without read_acl on the directory cannot read its list but may create in it.
+	 */
+	CHECK(mkdir("/tmp/nfs4/eee", 0755) == 0, "%s", strerror(errno));
+	acl = acl_from_text("owner@:rwxpDdaARWcCos:-------:allow,"
+	    "user:4242:rwxpDdaARW-Cos:fd-----:allow,"
+	    "everyone@:------a-R----s:-------:allow");
+	CHECK(acl != NULL && acl_set_file("/tmp/nfs4/eee", ACL_TYPE_NFS4,
+	    acl) == 0, "acl_set_file: %s", strerror(errno));
+	if (acl != NULL)
+		acl_free(acl);
+	{
+		pid_t pid;
+		int status = -1;
+
+		pid = fork();
+		if (pid == 0) {
+			acl_t got;
+
+			if (setuid(4242) != 0)
+				_exit(10);
+			got = acl_get_file("/tmp/nfs4/eee", ACL_TYPE_NFS4);
+			if (got != NULL || errno != EACCES)
+				_exit(11);
+			fd = open("/tmp/nfs4/eee/fff", O_RDWR | O_CREAT, 0644);
+			_exit(fd >= 0 ? 0 : 12);
+		}
+		CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "a creator without read_acl: status %#x", status);
+	}
+
 	CHECK(shell("/rescue/umount /tmp/nfs4null && /rescue/umount /tmp/nfs4 && "
 	    "/rescue/mdconfig -d -u 20 && /rescue/rmdir /tmp/nfs4 /tmp/nfs4null")
 	    == 0, "clean up");

@@ -299,7 +299,7 @@ pub fn create(
         if matches!(node, NewNode::CharDevice(_) | NewNode::BlockDevice(_)) {
             return Err(Errno::EOPNOTSUPP);
         }
-        Some(crate::acl::nfs4_parent(s, dir, st.live()?.node(), cred)?)
+        Some(crate::acl::nfs4_parent(s, dir, st.live()?.node())?)
     } else {
         None
     };
