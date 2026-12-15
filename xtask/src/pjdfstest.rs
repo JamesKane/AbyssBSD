@@ -7,8 +7,9 @@
 //! and runs every pjdfstest script on `/tmp` (tmpfs), in `/var/tmp`
 //! (UFS2 with soft updates), and on a memory disk's UFS2 mounted with
 //! `nfsv4acls` (docs/ZFS-Z2.md K4: the access rules of NFSv4 lists, which
-//! the scripts reach as other users, and the `granular` group) at once,
-//! through `tests/pjdfstest/run.sh`.
+//! the scripts reach as other users, and the `granular` group), and on a
+//! ZFS pool on a memory disk (docs/ZFS-Z2.md step 7, without `granular`
+//! until step 8) at once, through `tests/pjdfstest/run.sh`.
 //! Each script's line (its plan, how many passed, which failed) must
 //! match FreeBSD's in `tests/pjdfstest/freebsd-<fs>.txt`, which
 //! `--baseline` records on the FreeBSD host itself with the same program
@@ -38,17 +39,50 @@ const RUNS: &[(&str, &str)] = &[
     ("tmpfs", "/tmp/pjd"),
     ("ufs", "/var/tmp/pjd"),
     ("ufs-nfs4", "/var/tmp/pjd-nfs4"),
+    ("zfs", "/var/tmp/pjdzfs/pjd"),
 ];
 
-/// The memory disk `ufs-nfs4` runs on in the VM, made before the runs and taken away after.
-const NFS4_SETUP: &str = "mdconfig -a -t swap -s 1g -u 21 && newfs -U /dev/md21 >/dev/null && \
-                          mkdir -p /var/tmp/pjd-nfs4 && \
-                          mount -o nfsv4acls /dev/md21 /var/tmp/pjd-nfs4";
-const NFS4_CLEANUP: &str =
-    "umount /var/tmp/pjd-nfs4 && mdconfig -d -u 21 && rmdir /var/tmp/pjd-nfs4";
+/// The memory disks `ufs-nfs4` and `zfs` run on in the VM, made before the runs and taken away
+/// after: an `nfsv4acls` UFS2, and a pool made as [`record_baseline`] makes FreeBSD's.
+const SETUP: &str = "mdconfig -a -t swap -s 1g -u 21 && newfs -U /dev/md21 >/dev/null && \
+                     mkdir -p /var/tmp/pjd-nfs4 && \
+                     mount -o nfsv4acls /dev/md21 /var/tmp/pjd-nfs4 && \
+                     kldload zfs && mdconfig -a -t swap -s 2g -u 22 && \
+                     zpool create -o cachefile=none -m /var/tmp/pjdzfs abysspjd /dev/md22";
+const CLEANUP: &str = "umount /var/tmp/pjd-nfs4 && mdconfig -d -u 21 && rmdir /var/tmp/pjd-nfs4 && \
+                       zpool destroy abysspjd && mdconfig -d -u 22 && rmdir /var/tmp/pjdzfs && \
+                       kldunload zfs";
 
-/// The file systems FreeBSD's results are recorded for: [`RUNS`]' and ZFS, whose run here waits
-/// for mounted datasets (docs/ZFS-Z2.md).
+/// Groups a file system's run leaves out until it has what they test, each with the step that
+/// brings it: ZFS's lists (`granular`) come with step 8 of docs/ZFS-Z2.md.
+const LATER: &[(&str, &str)] = &[("zfs", "granular")];
+
+/// pjdfstest's groups, as `tests/pjdfstest/run.sh` runs them by default.
+const GROUPS: &[&str] = &[
+    "chflags",
+    "chmod",
+    "chown",
+    "ftruncate",
+    "granular",
+    "link",
+    "mkdir",
+    "mkfifo",
+    "mknod",
+    "open",
+    "rename",
+    "rmdir",
+    "symlink",
+    "truncate",
+    "unlink",
+    "utimensat",
+];
+
+/// Whether `fs_name`'s run leaves `group` out ([`LATER`]).
+fn later(fs_name: &str, group: &str) -> bool {
+    LATER.iter().any(|&(f, g)| f == fs_name && g == group)
+}
+
+/// The file systems FreeBSD's results are recorded for: [`RUNS`]'.
 const BASELINES: &[&str] = &["tmpfs", "ufs", "ufs-nfs4", "zfs"];
 
 /// The pool FreeBSD's ZFS results are recorded on: a name nothing on the build server uses.
@@ -261,8 +295,8 @@ fn run(
             image::STATIC_TOOLS
         ))?;
         session.expect("\nrw-0\r\n", quick)?;
-        session.send(&format!("{NFS4_SETUP}; echo nfs4-$?\n"))?;
-        session.expect("\nnfs4-0\r\n", quick)?;
+        session.send(&format!("{SETUP}; echo setup-$?\n"))?;
+        session.expect("\nsetup-0\r\n", quick)?;
         if let Some(script) = debug {
             for (_, dir) in RUNS {
                 // A command of its own, or a script to trace.
@@ -276,14 +310,24 @@ fn run(
                 ))?;
                 session.expect("\npjd-debug-done\r\n", SCRIPT_TIMEOUT)?;
             }
-            session.send(&format!("{NFS4_CLEANUP}; exit\n"))?;
+            session.send(&format!("{CLEANUP}; exit\n"))?;
             return Ok(());
         }
-        // Both runs at once, each script's line on the console as well as
+        // The runs at once, each script's line on the console as well as
         // in its file.
         let mut cmd = String::new();
-        let only = groups.join(" ");
         for (fs_name, dir) in RUNS {
+            let chosen: Vec<&str> = if groups.is_empty() {
+                GROUPS.to_vec()
+            } else {
+                groups.iter().map(String::as_str).collect()
+            };
+            let only = chosen
+                .iter()
+                .filter(|g| !later(fs_name, g))
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
             cmd.push_str(&format!(
                 "mkdir -p {dir} && (PJD_LABEL={fs_name} sh {suite}/run.sh {suite} {dir} {only} > {dir}.{fs_name}.txt) & "
             ));
@@ -307,8 +351,8 @@ fn run(
             ))?;
             session.expect(&format!("\npjd-end-{fs_name}\r\n"), quick)?;
         }
-        session.send(&format!("{NFS4_CLEANUP}; echo nfs4-gone-$?\n"))?;
-        session.expect("\nnfs4-gone-0\r\n", quick)?;
+        session.send(&format!("{CLEANUP}; echo cleanup-$?\n"))?;
+        session.expect("\ncleanup-0\r\n", quick)?;
         session.send("exit\n")
     })();
     let exited = session.finish(Duration::from_secs(300))?;
@@ -379,13 +423,10 @@ fn compare(console: &str, groups: &[String]) -> std::result::Result<(), String> 
                 continue;
             }
         };
-        if !groups.is_empty() {
-            want.retain(|script, _| {
-                groups
-                    .iter()
-                    .any(|g| script.split('/').next() == Some(g.as_str()))
-            });
-        }
+        want.retain(|script, _| {
+            let group = script.split('/').next().unwrap_or("");
+            !later(fs_name, group) && (groups.is_empty() || groups.iter().any(|g| g == group))
+        });
         if got.is_empty() {
             diffs.push(format!("{fs_name}: no results"));
             continue;

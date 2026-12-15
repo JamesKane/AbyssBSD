@@ -548,7 +548,13 @@ fn ufs_root(
     fs::create_dir_all(stage.join("boot/kernel"))?;
     fs::create_dir_all(stage.join("etc"))?;
     fs::copy(&images.kernel, stage.join("boot/kernel/kernel"))?;
-    for (module, path) in images.modules.iter().filter(|(m, _)| !m.test) {
+    // The test root has ZFS too, a test module until it is part of the release: pjdfstest
+    // runs on a pool (docs/ZFS-Z2.md step 7).
+    for (module, path) in images
+        .modules
+        .iter()
+        .filter(|(m, _)| !m.test || (root == Root::Tests && m.name == "zfs"))
+    {
         fs::copy(path, stage.join(format!("boot/kernel/{}.ko", module.name)))?;
     }
     // What `devmatch` chooses a module by (MODULES.md §8.2).
