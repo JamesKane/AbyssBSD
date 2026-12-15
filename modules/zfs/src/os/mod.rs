@@ -16,7 +16,7 @@ mod params;
 mod refused;
 mod sha2;
 mod spa;
-mod stack;
+pub(crate) mod stack;
 mod system;
 mod unmounted;
 mod user;

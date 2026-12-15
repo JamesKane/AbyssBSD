@@ -989,10 +989,14 @@ _Static_assert(ZPL_ATIME == 0 && ZPL_MTIME == 1 && ZPL_CTIME == 2 && ZPL_CRTIME 
     ZPL_XATTR == 9 && ZPL_RDEV == 10 && ZPL_FLAGS == 11 && ZPL_UID == 12 &&
     ZPL_GID == 13 && ZPL_SYMLINK == 17 && ZPL_PROJID == 21 && ZPL_END == 22,
     "zpl_attr_t");
-_Static_assert(sizeof (struct uio) == 48 && offsetof(struct uio, uio_offset) == 16 &&
+_Static_assert(sizeof (struct uio) == 56 && offsetof(struct uio, uio_offset) == 16 &&
     offsetof(struct uio, uio_resid) == 24 && offsetof(struct uio, uio_segflg) == 32 &&
-    offsetof(struct uio, uio_rw) == 36 && sizeof (iovec_t) == 16 &&
-    UIO_SYSSPACE == 1 && UIO_NOCOPY == 2 && UIO_READ == 0, "struct uio (spl/src/uio.rs)");
+    offsetof(struct uio, uio_rw) == 36 && offsetof(struct uio, uio_abyss) == 48 &&
+    sizeof (iovec_t) == 16 && UIO_USERSPACE == 0 && UIO_SYSSPACE == 1 && UIO_NOCOPY == 2 &&
+    UIO_READ == 0 && UIO_WRITE == 1, "struct uio (spl/src/uio.rs, zpl/sys.rs)");
+_Static_assert(sizeof (zfs_uio_t) == 40 && offsetof(zfs_uio_t, uio_soffset) == 8 &&
+    offsetof(zfs_uio_t, uio_extflg) == 16 && offsetof(zfs_uio_t, uio_dio) == 24,
+    "zfs_uio_t (zpl/sys.rs)");
 _Static_assert(VREG == 1 && VDIR == 2 && VBLK == 3 && VCHR == 4 && VLNK == 5 &&
     VSOCK == 6 && VFIFO == 7, "vtype");
 _Static_assert(offsetof(struct vnode, v_data) == 0 &&
@@ -1147,7 +1151,7 @@ zfs_abyss_readlink(znode_t *zp, void *buf, size_t len, size_t *done)
 	iovec_t iov = { .iov_base = buf, .iov_len = len };
 	struct uio auio = { .uio_iov = &iov, .uio_iovcnt = 1,
 	    .uio_offset = 0, .uio_resid = len, .uio_segflg = UIO_SYSSPACE,
-	    .uio_rw = UIO_READ, .uio_td = NULL };
+	    .uio_rw = UIO_READ, .uio_td = NULL, .uio_abyss = NULL };
 	zfs_uio_t uio;
 	int error;
 
@@ -1170,4 +1174,59 @@ zfs_abyss_clone_blksize(zfsvfs_t *zfsvfs)
 		return (0);
 	return (dsl_dataset_feature_is_active(zfsvfs->z_os->os_dsl_dataset,
 	    SPA_FEATURE_LARGE_BLOCKS) ? SPA_MAXBLOCKSIZE : SPA_OLD_MAXBLOCKSIZE);
+}
+
+/*
+ * zfs_getpages for the pages from byte `start`, `len` bytes, whole pages, into `buf`: under
+ * the range lock over the blocks they lie in (taken again if the block size changed
+ * meanwhile), the file's bytes from the cache, zeros past its end. Pages wholly past the
+ * end are refused (FreeBSD's VM_PAGER_BAD).
+ *
+ * FreeBSD tries the range lock first, and on failure lets the pages' busy go before waiting,
+ * against update_pages, which holds the range lock and busies pages. A read-only mount has
+ * no writer: the wait is taken outright until step 7 writes (docs/ZFS-Z2.md §5.5, K5).
+ */
+int
+zfs_abyss_getpages(znode_t *zp, uint64_t start, void *buf, uint64_t len)
+{
+	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
+	zfs_locked_range_t *lr;
+	uint64_t end = start + len, size;
+	uint_t blksz;
+	int error;
+
+	if ((error = zfs_enter_verify_zp(zfsvfs, zp, FTAG)) != 0)
+		return (error);
+	for (;;) {
+		blksz = zp->z_blksz;
+		lr = zfs_rangelock_enter(&zp->z_rangelock, rounddown(start, blksz),
+		    roundup(end, blksz) - rounddown(start, blksz), RL_READER);
+		if (blksz == zp->z_blksz)
+			break;
+		zfs_rangelock_exit(lr);
+	}
+	size = zp->z_size;
+	if (start >= size) {
+		error = SET_ERROR(EFAULT);
+	} else {
+		uint64_t n = MIN(end, size) - start;
+
+		/* The exact bytes: the DMU must not read past the last block. */
+		error = dmu_read(zfsvfs->z_os, zp->z_id, start, n, buf,
+		    DMU_READ_PREFETCH);
+		if (error == 0)
+			memset((char *)buf + n, 0, len - n);
+	}
+	zfs_rangelock_exit(lr);
+	ZFS_ACCESSTIME_STAMP(zfsvfs, zp);
+	zfs_exit(zfsvfs, FTAG);
+	return (error);
+}
+
+/* mappedread's piece that has no resident page: from the cache, as zfs_read's own. */
+int
+zfs_abyss_read_dbuf(znode_t *zp, zfs_uio_t *uio, uint64_t n)
+{
+	return (dmu_read_uio_dbuf(sa_get_db(zp->z_sa_hdl), uio, n,
+	    DMU_READ_PREFETCH));
 }

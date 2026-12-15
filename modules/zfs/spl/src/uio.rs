@@ -4,7 +4,9 @@
 //! (contrib/openzfs-abyss/include/os/abyss/sys/uio.h).
 //!
 //! A kernel-space transfer copies; one that skips (`UIO_NOCOPY`) only advances. A user-space
-//! transfer is the file system layer's reads and writes (docs/ZFS-Z2.md step 6.4).
+//! one is the file system layer's `read` and `write`: `uio_abyss` is its transfer, which the
+//! ZPL moves (`zfs_abyss_uio_move`, modules/zfs/src/zpl/znode.rs), with the copies that do not
+//! fault of FreeBSD's `vn_io_fault_uiomove` when the VFS asks for them.
 
 use core::ffi::{c_int, c_void};
 use core::mem::offset_of;
@@ -30,6 +32,7 @@ struct Uio {
     segflg: c_int,
     rw: c_int,
     td: *mut c_void,
+    abyss: *mut c_void,
 }
 
 /// `zfs_uio_t`, as far as these read it.
@@ -39,12 +42,26 @@ struct ZfsUio {
 }
 
 const _: () = {
-    assert!(size_of::<Iovec>() == 16 && size_of::<Uio>() == 48);
+    assert!(size_of::<Iovec>() == 16 && size_of::<Uio>() == 56);
     assert!(offset_of!(Uio, offset) == 16 && offset_of!(Uio, resid) == 24);
     assert!(offset_of!(Uio, segflg) == 32 && offset_of!(Uio, rw) == 36);
+    assert!(offset_of!(Uio, abyss) == 48);
 };
 
+unsafe extern "C" {
+    /// Moves `n` bytes between `cp` and the file system layer's transfer `abyss` in `rw`'s
+    /// direction, the count moved in `*moved`; `EFAULT` where a copy stopped short.
+    fn zfs_abyss_uio_move(
+        abyss: *mut c_void,
+        cp: *mut u8,
+        n: usize,
+        rw: c_int,
+        moved: *mut usize,
+    ) -> c_int;
+}
+
 /// `enum uio_seg`.
+const UIO_USERSPACE: c_int = 0;
 const UIO_SYSSPACE: c_int = 1;
 const UIO_NOCOPY: c_int = 2;
 /// `enum uio_rw`.
@@ -57,6 +74,19 @@ const UIO_READ: c_int = 0;
 /// `uio`'s vectors describe buffers good for their lengths, and `cp` is good for `n` bytes
 /// (unless the transfer only skips).
 unsafe fn uiomove(mut cp: *mut u8, mut n: usize, uio: &mut Uio) -> Result<(), Errno> {
+    if uio.segflg == UIO_USERSPACE {
+        let n = n.min(usize::try_from(uio.resid).unwrap_or(0));
+        let mut moved = 0;
+        // SAFETY: the caller's contract; a user-space `struct uio` is the ZPL's, `abyss` its
+        // transfer, alive for the call that made it.
+        let error = unsafe { zfs_abyss_uio_move(uio.abyss, cp, n, uio.rw, &raw mut moved) };
+        uio.resid -= moved.cast_signed();
+        uio.offset += i64::try_from(moved).unwrap_or(i64::MAX);
+        return match error {
+            0 => Ok(()),
+            e => Err(Errno::from_raw(e).unwrap_or(Errno::EFAULT)),
+        };
+    }
     while n > 0 && uio.resid > 0 {
         if uio.iovcnt <= 0 {
             break;
@@ -80,7 +110,6 @@ unsafe fn uiomove(mut cp: *mut u8, mut n: usize, uio: &mut Uio) -> Result<(), Er
                 }
             },
             UIO_NOCOPY => {}
-            // A user-space transfer comes with the file system's reads (step 6.4).
             _ => return Err(Errno::EFAULT),
         }
         // SAFETY: within the vector and within `cp`'s `n` bytes.
@@ -111,7 +140,24 @@ unsafe extern "C" fn zfs_uiomove(cp: *mut u8, n: usize, _rw: c_int, uio: *mut Zf
     result(unsafe { uiomove(cp, n, &mut *(*uio).uio) })
 }
 
-/// A copy that leaves `uio` as it was, the bytes moved in `*cbytes`.
+/// `vn_io_fault_uiomove`: the VFS has set the transfer's copies not to fault where it wants
+/// them so (`Uio::set_no_fault`), so this is `zfs_uiomove`.
+///
+/// # Safety
+/// As `zfs_uiomove`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_uio_fault_move(
+    cp: *mut u8,
+    n: usize,
+    rw: c_int,
+    uio: *mut ZfsUio,
+) -> c_int {
+    // SAFETY: the caller's contract.
+    unsafe { zfs_uiomove(cp, n, rw, uio) }
+}
+
+/// A copy that leaves `uio` as it was, the bytes moved in `*cbytes`. A user-space one is
+/// `zfs_write`'s (step 7), whose transfer has no copy that stays put yet: refused.
 ///
 /// # Safety
 /// As `zfs_uiomove`, and `cbytes` is writable.
@@ -125,6 +171,9 @@ unsafe extern "C" fn zfs_uiocopy(
 ) -> c_int {
     // SAFETY: the caller's contract.
     let orig = unsafe { &*(*uio).uio };
+    if orig.segflg == UIO_USERSPACE {
+        return Errno::EOPNOTSUPP as c_int;
+    }
     let count = usize::try_from(orig.iovcnt).unwrap_or(0);
     let mut iovs = alloc::vec::Vec::with_capacity(count);
     // SAFETY: `iovcnt` vectors from `iov`.
@@ -146,7 +195,8 @@ unsafe extern "C" fn zfs_uiocopy(
 unsafe extern "C" fn zfs_uioskip(uio: *mut ZfsUio, n: usize) {
     // SAFETY: the caller's contract.
     let u = unsafe { &mut *(*uio).uio };
-    if n > u.resid.cast_unsigned() {
+    // A user-space skip follows `zfs_uiocopy`, which refuses one.
+    if n > u.resid.cast_unsigned() || u.segflg == UIO_USERSPACE {
         return;
     }
     let seg = u.segflg;

@@ -42,7 +42,7 @@ variables! {
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
     ksid_lookupdomain ksiddomain_rele spl_iftovt
-    vn_flush_cached_data vn_has_cached_data vn_rlimit_fsize vrele
+    vn_flush_cached_data vn_rlimit_fsize vrele
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
     zfs_blake3_hash_many_sse41 zfs_sha256_block_armv8 zfs_sha256_block_neon
@@ -56,7 +56,7 @@ unwritten! {
 
 // spl/spl_uio.c: implement (src/uio.rs has the moves).
 unwritten! {
-    zfs_uio_fault_move zfs_uio_free_dio_pages zfs_uio_get_dio_pages_alloc zfs_uio_page_aligned
+    zfs_uio_free_dio_pages zfs_uio_get_dio_pages_alloc zfs_uio_page_aligned
 }
 
 // zfs/abd_os.c: implement.
@@ -84,7 +84,7 @@ unwritten! {
 
 // zfs/zfs_vnops_os.c: refuse.
 unwritten! {
-    mappedread update_pages zfs_create zfs_link zfs_mkdir zfs_remove zfs_rename zfs_rmdir
+    update_pages zfs_create zfs_link zfs_mkdir zfs_remove zfs_rename zfs_rmdir
     zfs_setattr zfs_space zfs_symlink zfs_write_simple zfs_zrele_async
 }
 

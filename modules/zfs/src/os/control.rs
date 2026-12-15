@@ -80,7 +80,7 @@ impl CharDevice for Control {
 impl CharDevice for Open {
     fn ioctl_file(
         &self,
-        s: &Sleepable,
+        _s: &Sleepable,
         request: u32,
         argument: &mut [u8],
         _fflag: u32,
@@ -98,7 +98,7 @@ impl CharDevice for Open {
         // SAFETY: `command` has room for `size` bytes, just allocated.
         let result = if unsafe { user::copyin(from, command.cast(), size) } == 0 {
             let error = cred::with_current(|| {
-                super::stack::measure(s, vector, || {
+                super::stack::measure(super::stack::Path::Ioctl(vector), || {
                     // SAFETY: a `zfs_cmd_t` filled from the caller, which the handler
                     // checks.
                     unsafe { zfsdev_ioctl_common(vector, command.cast(), 0) }

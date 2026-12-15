@@ -5,7 +5,9 @@
 typedef struct iovec { void *iov_base; size_t iov_len; } iovec_t;
 typedef enum uio_rw { UIO_READ, UIO_WRITE } zfs_uio_rw_t;
 typedef enum uio_seg { UIO_USERSPACE, UIO_SYSSPACE, UIO_NOCOPY } zfs_uio_seg_t;
-struct uio { iovec_t *uio_iov; int uio_iovcnt; off_t uio_offset; ssize_t uio_resid; enum uio_seg uio_segflg; enum uio_rw uio_rw; kthread_t *uio_td; };
+struct uio { iovec_t *uio_iov; int uio_iovcnt; off_t uio_offset; ssize_t uio_resid; enum uio_seg uio_segflg; enum uio_rw uio_rw; kthread_t *uio_td;
+	/* UIO_USERSPACE: the file system layer's transfer (modules/zfs/src/zpl/znode.rs). */
+	void *uio_abyss; };
 typedef struct zfs_uio { struct uio *uio; offset_t uio_soffset; uint32_t uio_extflg; struct { vm_page_t *pages; long npages; } uio_dio; } zfs_uio_t;
 #define GET_UIO_STRUCT(u) (u)->uio
 #define zfs_uio_segflg(u) GET_UIO_STRUCT(u)->uio_segflg

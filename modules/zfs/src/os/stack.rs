@@ -1,19 +1,33 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! How deep an ioctl goes into its caller's kernel stack (docs/ZFS.md §7), measured in debug
-//! builds: the stack below the call is painted, and what is no longer painted afterwards
-//! counts, interrupts taken meanwhile and all.
+//! How deep a call into ZFS goes into its caller's kernel stack (docs/ZFS.md §7,
+//! docs/ZFS-Z2.md §7), measured in debug builds: the stack below the call is painted, and what
+//! is no longer painted afterwards counts, interrupts taken meanwhile and all. Each path keeps
+//! its own deepest, printed when it grows.
 
 #![allow(
     clippy::cast_possible_truncation,
     reason = "an address of these 64-bit targets"
 )]
 
-use sched::Sleepable;
+/// The paths measured.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Path {
+    /// `/dev/zfs`'s, with its vector.
+    Ioctl(u32),
+    Lookup,
+    Readdir,
+    Readlink,
+    Read,
+    /// A page fault's fill (`zfs_getpages`).
+    Fill,
+}
 
 #[cfg(debug_assertions)]
 mod marks {
     use alloc::format;
     use core::sync::atomic::{AtomicU32, Ordering};
+
+    use super::Path;
 
     // SAFETY: the kernel defines it with this signature (kernel/src/exports.rs), and both
     // are of one build.
@@ -25,10 +39,10 @@ mod marks {
     /// What is left unpainted below the frame that paints.
     const MARGIN: u64 = 512;
 
-    /// The deepest so far.
-    static DEEPEST: AtomicU32 = AtomicU32::new(0);
+    /// The deepest so far, by path.
+    static DEEPEST: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
 
-    pub(super) fn measure<R>(vector: u32, f: impl FnOnce() -> R) -> R {
+    pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
         let Some((bottom, top)) = sched::current().stack_bounds() else {
             return f();
         };
@@ -50,9 +64,17 @@ mod marks {
             }
         });
         let used = u32::try_from(top - touched.unwrap_or(low)).unwrap_or(u32::MAX);
-        if used > DEEPEST.fetch_max(used, Ordering::Relaxed) {
+        let (slot, name) = match path {
+            Path::Ioctl(vector) => (0, format!("ioctl {vector:#x}")),
+            Path::Lookup => (1, "lookup".into()),
+            Path::Readdir => (2, "readdir".into()),
+            Path::Readlink => (3, "readlink".into()),
+            Path::Read => (4, "read".into()),
+            Path::Fill => (5, "a page fill".into()),
+        };
+        if used > DEEPEST[slot].fetch_max(used, Ordering::Relaxed) {
             let line = format!(
-                "zfs: ioctl {vector:#x} used {used} of {} bytes of its caller's stack\n",
+                "zfs: {name} used {used} of {} bytes of its caller's stack\n",
                 top - bottom
             );
             abyss_console_write(line.as_bytes());
@@ -61,12 +83,13 @@ mod marks {
     }
 }
 
-pub(super) fn measure<R>(_s: &Sleepable, vector: u32, f: impl FnOnce() -> R) -> R {
+/// `f`, its stack use measured as `path`'s in a debug build.
+pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
     #[cfg(debug_assertions)]
-    return marks::measure(vector, f);
+    return marks::measure(path, f);
     #[cfg(not(debug_assertions))]
     {
-        let _ = vector;
+        let _ = path;
         f()
     }
 }

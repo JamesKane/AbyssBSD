@@ -9,7 +9,8 @@
 
 #![allow(dead_code)]
 
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_long, c_void};
+use core::mem::offset_of;
 
 /// Bytes the C owns, aligned as its structures are.
 #[repr(C, align(8))]
@@ -329,6 +330,43 @@ pub(crate) type Emit = unsafe extern "C" fn(
     next: u64,
 ) -> c_int;
 
+/// `struct uio` (`include/os/abyss/sys/uio.h`), as a user-space transfer has it: no vectors,
+/// the file system layer's transfer in `abyss`.
+#[repr(C)]
+pub(crate) struct CUio {
+    pub(crate) iov: *mut c_void,
+    pub(crate) iovcnt: c_int,
+    pub(crate) offset: i64,
+    pub(crate) resid: isize,
+    pub(crate) segflg: c_int,
+    pub(crate) rw: c_int,
+    pub(crate) td: *mut c_void,
+    pub(crate) abyss: *mut c_void,
+}
+
+/// `zfs_uio_t`.
+#[repr(C)]
+pub(crate) struct ZfsUio {
+    pub(crate) uio: *mut CUio,
+    pub(crate) soffset: i64,
+    pub(crate) extflg: u32,
+    pub(crate) dio_pages: *mut c_void,
+    pub(crate) dio_npages: c_long,
+}
+
+const _: () = {
+    assert!(size_of::<CUio>() == 56 && offset_of!(CUio, offset) == 16);
+    assert!(offset_of!(CUio, resid) == 24 && offset_of!(CUio, segflg) == 32);
+    assert!(offset_of!(CUio, rw) == 36 && offset_of!(CUio, abyss) == 48);
+    assert!(size_of::<ZfsUio>() == 40 && offset_of!(ZfsUio, soffset) == 8);
+    assert!(offset_of!(ZfsUio, extflg) == 16 && offset_of!(ZfsUio, dio_pages) == 24);
+};
+
+/// `enum uio_seg`'s `UIO_USERSPACE` and `enum uio_rw`.
+pub(crate) const UIO_USERSPACE: c_int = 0;
+pub(crate) const UIO_READ: c_int = 0;
+pub(crate) const UIO_WRITE: c_int = 1;
+
 /// A property callback (`dsl_prop_changed_cb_t`).
 pub(crate) type PropCallback = unsafe extern "C" fn(arg: *mut c_void, value: u64);
 
@@ -494,6 +532,14 @@ unsafe extern "C" {
         len: usize,
         done: *mut usize,
     ) -> c_int;
+    pub(crate) fn zfs_read(
+        zp: *mut Znode,
+        uio: *mut ZfsUio,
+        ioflag: c_int,
+        cr: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn zfs_abyss_getpages(zp: *mut Znode, start: u64, buf: *mut u8, len: u64) -> c_int;
+    pub(crate) fn zfs_abyss_read_dbuf(zp: *mut Znode, uio: *mut ZfsUio, n: u64) -> c_int;
 }
 
 /// The tag the C's holds are taken under (`FTAG`): any address of the layer's.

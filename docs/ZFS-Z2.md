@@ -594,3 +594,30 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   that it cannot read one masked until step 8), and every `pathconf` name of the listing's
   `getconf -a` matches. The C's `zfs_zget` is written when a caller of it is (the access checks
   of extended attribute files, step 6.5, and writing).
+- **Step 6.4, reads and mapped reads** (2026-12-15). `read` is `zfs_read` over the VFS's
+  transfer: the porting layer's `struct uio` gains `uio_abyss`, and a user-space move
+  (`zfs_uiomove`, `zfs_uio_fault_move`) goes through it to `Uio::copy_out` or `copy_in`, a copy
+  that stops short answering `EFAULT` as `vn_io_fault_uiomove` does, which the VFS's `io_fault`
+  takes up. ZFS asks for that (`no_fault_io`, `zfs_domount`'s `MNTK_NO_IOPF`). A file's VM
+  object is made at the first need through the kernel's `Detachable`; its pager is
+  `zfs_getpages` (the range lock over the blocks, read as reader, taken again if the block size
+  changed; the exact bytes from the cache, zeros past the end; a whole record per fill, as its
+  read-ahead), and reclaim takes the pager back and gives the clean pages up, as for
+  `ktest_fs`. FreeBSD's `zfs_getpages` tries the range lock first and lets the pages' busy go
+  before waiting, against `update_pages`; with no writer on a read-only mount the wait is taken
+  outright, for step 7 to settle (K5's order). `vn_has_cached_data` asks the object for
+  resident pages, and `mappedread` copies those from the pages, the rest from the cache. The
+  pager's size is the file's when the object was made: step 7 sets it as `vnode_pager_setsize`.
+  `zfs_uiocopy` of a user-space transfer (`zfs_write`'s) is refused until step 7 gives `Uio` a
+  copy that leaves it as it was. `mappedread_sf` stays out, as in FreeBSD's build: its
+  `#ifdef UIO_NOCOPY` is false there too (`UIO_NOCOPY` is an enumerator). With direct I/O off
+  (§10 c), `O_DIRECT` changes nothing a read returns; `RegularNode::read` carries no I/O flags
+  yet, so it does not reach `zfs_read` as `DMU_UNCACHEDIO`: for step 7, with K3's flags. The
+  `kld` case sums each of the listing's twelve files, read in pieces of odd sizes and then
+  mapped, against its `sha256` (FreeBSD's `sha256c.c` in `tests/user/lib`, the sysroot having
+  no `libmd`): the `gz` dataset's files are the `gzip` exit item. It also reads into a private
+  mapping of the file itself, and leaves a mapping across a forced unmount and the pool's
+  export, which then reads zeros with no signal. Stack marks (debug builds, bytes of 16,384;
+  the rule is 12,288): lookup 6,992 on aarch64; `readdir` 6,368; `readlink` 3,136; `read`
+  7,696 on aarch64 and 6,272 on x86_64; a page fill 5,296 and 3,920. The deepest call
+  is still the pool import, `ioctl 0x2`, at 11,392 on aarch64.

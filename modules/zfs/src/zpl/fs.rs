@@ -302,6 +302,12 @@ impl FileSystem for Zfs {
         Some((self.fsid, self.dev))
     }
 
+    /// `zfs_domount`'s `MNTK_NO_IOPF`: `zfs_read` and `zfs_write` copy under the range lock
+    /// and the cache's buffers, which a fault on the file's own mapping would take again.
+    fn no_fault_io(&self) -> bool {
+        true
+    }
+
     /// FreeBSD's ZFS uses the name cache unless names are normalized or folded.
     fn name_cache(&self) -> bool {
         self.z().z_use_namecache != 0

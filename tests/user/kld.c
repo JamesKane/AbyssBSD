@@ -48,6 +48,9 @@
 #include <string.h>
 #include <unistd.h>
 
+/* SHA-256 (libmd), for files read from ZFS pools: the sysroot has no libmd. */
+#include "lib/sha256c.c"
+
 #define	DIR	"/boot/kernel/"
 #define	MODULE	"ktest_edu"
 #define	NODE	"/dev/edu0"
@@ -1989,10 +1992,98 @@ zfs_listing(void)
 		}
 	}
 	printf("kld: FreeBSD's pool lists as there\n");
-	CHECK(unmount("/tmp/zmnt/gz", 0) == 0, "%s", strerror(errno));
-	CHECK(unmount("/tmp/zmnt/xdir", 0) == 0, "%s", strerror(errno));
-	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
-	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	{
+		/* The listing's sha256 -r, read in pieces of odd sizes. */
+		static const struct {
+			const char *path, *sum;
+		} sums[] = {
+			{ "./dir/hard", "2ec81588aed9683707f1d3060b8baba59ef7339a233dea89159b9307c5fa3495" },
+			{ "./dir/inherited", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+			{ "./gz/random", "c27b3a012364f19785b0330e0dabcd625060975132b208dfdff47d1c5f3c90ca" },
+			{ "./gz/text", "98fb6149d3ecb89dde6ef443f5273d5f5251a7e21d8fb3283f46ce51cbcd5319" },
+			{ "./holes", "bb6a818585a458a7e93c8319e39fef1f791e3984e1b7dcb02c82cbc6afdb9dda" },
+			{ "./random", "2ec81588aed9683707f1d3060b8baba59ef7339a233dea89159b9307c5fa3495" },
+			{ "./text", "6f82cf901493a2e86e6e36de2d8f0ddcb7abc456f4bf570d1013bcb29312bd8e" },
+			{ "./xdir/dir/hard", "42d39355c52484dfe768d7a85cd9268e0e5fc08af96ed079e06e27a93c774007" },
+			{ "./xdir/dir/inherited", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+			{ "./xdir/holes", "bb6a818585a458a7e93c8319e39fef1f791e3984e1b7dcb02c82cbc6afdb9dda" },
+			{ "./xdir/random", "42d39355c52484dfe768d7a85cd9268e0e5fc08af96ed079e06e27a93c774007" },
+			{ "./xdir/text", "6f82cf901493a2e86e6e36de2d8f0ddcb7abc456f4bf570d1013bcb29312bd8e" },
+		};
+		static unsigned char buf[70001];
+		unsigned char digest[SHA256_DIGEST_LENGTH];
+		char hex[2 * SHA256_DIGEST_LENGTH + 1], path[64];
+		SHA256_CTX ctx;
+		size_t i, j, piece;
+		ssize_t n;
+		int fd;
+
+		struct stat st;
+		unsigned char *map;
+		int mapped;
+
+		/* Each file read, then mapped (its pages through the pager, zfs_getpages). */
+		for (mapped = 0; mapped < 2; mapped++)
+		for (i = 0; i < nitems(sums); i++) {
+			snprintf(path, sizeof(path), "/tmp/zmnt/%s", sums[i].path + 2);
+			fd = open(path, O_RDONLY);
+			CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+			SHA256_Init(&ctx);
+			if (mapped) {
+				CHECK(fstat(fd, &st) == 0, "%s", strerror(errno));
+				if (st.st_size > 0) {
+					map = mmap(NULL, (size_t)st.st_size, PROT_READ,
+					    MAP_SHARED, fd, 0);
+					CHECK(map != MAP_FAILED, "%s: %s", path, strerror(errno));
+					SHA256_Update(&ctx, map, (size_t)st.st_size);
+					CHECK(munmap(map, (size_t)st.st_size) == 0, "%s",
+					    strerror(errno));
+				}
+			} else {
+				piece = 4096 + 977 * i;
+				while ((n = read(fd, buf, piece)) > 0) {
+					SHA256_Update(&ctx, buf, (size_t)n);
+					piece = piece * 3 % sizeof(buf) + 1;
+				}
+				CHECK(n == 0, "%s: %s", path, strerror(errno));
+			}
+			close(fd);
+			SHA256_Final(digest, &ctx);
+			for (j = 0; j < sizeof(digest); j++)
+				snprintf(hex + 2 * j, 3, "%02x", digest[j]);
+			CHECK(strcmp(hex, sums[i].sum) == 0, "%s%s: sum %s, not %s",
+			    mapped ? "mapped " : "", path, hex, sums[i].sum);
+		}
+
+		/*
+		 * A read into a private mapping of the file itself: the copy faults on
+		 * the file's own pages, under zfs_read's range lock (vn_io_fault, K6),
+		 * and what is read is the file, in pages that were resident (mappedread).
+		 */
+		fd = open("/tmp/zmnt/random", O_RDONLY);
+		CHECK(fd >= 0, "%s", strerror(errno));
+		map = mmap(NULL, 524288, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+		CHECK(map != MAP_FAILED, "%s", strerror(errno));
+		CHECK(pread(fd, map + 65536, 131072, 0) == 131072, "%s", strerror(errno));
+		CHECK(pread(fd, buf, 65536, 0) == 65536, "%s", strerror(errno));
+		CHECK(memcmp(map + 65536, buf, 65536) == 0, "the file's own mapping");
+		CHECK(munmap(map, 524288) == 0, "%s", strerror(errno));
+		CHECK(pread(fd, buf, 4096, 4096) == 4096, "%s", strerror(errno));
+		map = mmap(NULL, 524288, PROT_READ, MAP_SHARED, fd, 0);
+		CHECK(map != MAP_FAILED, "%s", strerror(errno));
+		CHECK(memcmp(map + 4096, buf, 4096) == 0, "the mapping, after");
+		close(fd);
+		/* Left mapped across a forced unmount: plain memory, zeros, no signal. */
+		CHECK(unmount("/tmp/zmnt/gz", 0) == 0, "%s", strerror(errno));
+		CHECK(unmount("/tmp/zmnt/xdir", 0) == 0, "%s", strerror(errno));
+		CHECK(unmount("/tmp/zmnt", MNT_FORCE) == 0, "%s", strerror(errno));
+		ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+		for (j = 0; j < 524288; j += 4096)
+			CHECK(map[j] == 0, "mapped page %zu after the unmount: %d", j / 4096,
+			    map[j]);
+		CHECK(munmap(map, 524288) == 0, "%s", strerror(errno));
+	}
+	printf("kld: FreeBSD's pool's files read and map as there\n");
 }
 
 /*
