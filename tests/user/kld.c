@@ -2591,8 +2591,32 @@ fs_module_doomed_mapping_as(const char *opt, int page2)
 static void
 fs_module_doomed_mapping(void)
 {
+	long before, after, pages, pages_after, held, held_after;
+	int i;
+
 	fs_module_doomed_mapping_as(NULL, 0);
 	fs_module_doomed_mapping_as("failputs", 'w');
+	/* And they leave nothing behind (§1 exit 5), a page kept dirty included. */
+	before = heap_count("vm.heap_live");
+	pages = heap_count("vm.heap_pages");
+	held = (long)number("vm.stats.vm.v_active_count");
+	for (i = 0; i < 8; i++) {
+		fs_module_doomed_mapping_as(NULL, 0);
+		fs_module_doomed_mapping_as("failputs", 'w');
+	}
+	after = heap_count("vm.heap_live");
+	pages_after = heap_count("vm.heap_pages");
+	held_after = (long)number("vm.stats.vm.v_active_count");
+	printf("kld: 16 doomed mappings: heap %ld to %ld, heap pages %ld to %ld, "
+	    "object pages %ld to %ld\n", before, after, pages, pages_after, held,
+	    held_after);
+	/*
+	 * Each round's object, gone, leaves its allocation on the page daemon's list of pager
+	 * objects until the list's next pruning (sys/vm's PAGED): one each, no more.
+	 */
+	CHECK(after - before < 8 + 16, "%ld allocations more", after - before);
+	CHECK(pages_after - pages < 8, "%ld heap pages more", pages_after - pages);
+	CHECK(held_after - held < 8, "%ld object pages more", held_after - held);
 	printf("kld: a mapping across a forced unmount and the unload\n");
 }
 

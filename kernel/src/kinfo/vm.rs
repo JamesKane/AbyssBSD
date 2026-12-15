@@ -16,13 +16,11 @@
 //! `vm_object_kvme_type`).
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
 use abi::kinfo::*;
 use sched::Sleepable;
-use sync::PreemptLock;
 use sysctl::{Number, Tree};
 use vm::map::{Entry, Prot, Role};
 use vm::object::Object;
@@ -35,7 +33,7 @@ use crate::uaccess::{Plain, bytes_of};
 // `abi-check` the layout).
 unsafe impl Plain for KinfoVmentry {}
 
-/// What a memory object holds the pages of.
+/// What a memory object holds the pages of, its [`Object::handle`].
 enum Owner {
     /// A file: its file system and inode (looked up again when asked).
     File { mount: Weak<vfs::Mount>, ino: u64 },
@@ -43,24 +41,9 @@ enum Owner {
     Shm(Weak<crate::fs::shm::Shm>),
 }
 
-/// Memory objects' owners, by object.
-static OWNERS: PreemptLock<BTreeMap<usize, (Weak<Object>, Owner)>> =
-    PreemptLock::new(BTreeMap::new());
-/// The table's size when it was last pruned.
-static PRUNED: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(64);
-
 fn note(o: &Arc<Object>, owner: Owner) {
-    let key = Arc::as_ptr(o).addr();
-    let mut t = OWNERS.lock();
-    if t.get(&key).is_some_and(|(w, _)| w.strong_count() > 0) {
-        return;
-    }
-    t.insert(key, (Arc::downgrade(o), owner));
-    // Objects gone since leave their entries: drop them now and then.
-    let at = PRUNED.load(core::sync::atomic::Ordering::Relaxed);
-    if t.len() > 2 * at {
-        t.retain(|_, (w, _)| w.strong_count() > 0);
-        PRUNED.store(t.len().max(64), core::sync::atomic::Ordering::Relaxed);
+    if o.handle().is_none() {
+        o.set_handle(Box::new(owner));
     }
 }
 
@@ -87,16 +70,9 @@ enum Found {
 }
 
 fn owner_of(s: &Sleepable, o: &Arc<Object>) -> Option<Found> {
-    let (mount, ino, shm) = {
-        let t = OWNERS.lock();
-        let (w, owner) = t.get(&Arc::as_ptr(o).addr())?;
-        if !w.upgrade().is_some_and(|x| Arc::ptr_eq(&x, o)) {
-            return None;
-        }
-        match owner {
-            Owner::File { mount, ino } => (mount.upgrade(), *ino, None),
-            Owner::Shm(w) => (None, 0, w.upgrade()),
-        }
+    let (mount, ino, shm) = match o.handle()?.downcast_ref::<Owner>()? {
+        Owner::File { mount, ino } => (mount.upgrade(), *ino, None),
+        Owner::Shm(w) => (None, 0, w.upgrade()),
     };
     if let Some(shm) = shm {
         return Some(Found::Shm(shm));

@@ -1151,6 +1151,9 @@ pub struct Object {
     /// Pages a mapping may reach (`object->size` of a sized anonymous
     /// object, as POSIX shared memory's); past them a fault is `SIGBUS`.
     limit: AtomicU64,
+    /// What it holds the pages of (`handle`), set once by whoever hands it
+    /// out for mapping: the kernel's, for `kern.proc.vmmap`.
+    handle: sync::Once<Box<dyn core::any::Any + Send + Sync>>,
 }
 
 /// How memory is mapped (`vm_memattr_t`).
@@ -1989,6 +1992,7 @@ impl Object {
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
+            handle: sync::Once::new(),
             evict_from: AtomicU64::new(0),
             take_from: AtomicU64::new(0),
             mappers: AtomicUsize::new(0),
@@ -2215,6 +2219,7 @@ impl Object {
             color: AtomicU64::new(reserv::UNSET),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
+            handle: sync::Once::new(),
             evict_from: AtomicU64::new(0),
             take_from: AtomicU64::new(0),
             mappers: AtomicUsize::new(0),
@@ -2253,6 +2258,7 @@ impl Object {
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
+            handle: sync::Once::new(),
             evict_from: AtomicU64::new(0),
             take_from: AtomicU64::new(0),
             mappers: AtomicUsize::new(0),
@@ -3739,6 +3745,18 @@ impl Object {
     /// Calls `f` with page `pfn`'s contents (a page of this object).
     pub fn access(&self, pfn: Pfn, f: &mut dyn FnMut(PageBytes<'_>)) {
         self.pages_ops.access(pfn, f);
+    }
+
+    /// Notes what the object holds the pages of (`handle`), if nothing was
+    /// noted yet.
+    pub fn set_handle(&self, handle: Box<dyn core::any::Any + Send + Sync>) {
+        let _ = self.handle.set(handle);
+    }
+
+    /// What [`Self::set_handle`] noted.
+    #[must_use]
+    pub fn handle(&self) -> Option<&(dyn core::any::Any + Send + Sync)> {
+        self.handle.get().map(|h| &**h)
     }
 
     /// Whether a pager supplies this object's pages.
