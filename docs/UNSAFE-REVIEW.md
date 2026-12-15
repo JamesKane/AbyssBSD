@@ -4421,3 +4421,52 @@ in the commit after it, tested, not reviewed again.
 - Invariants:
   - `is_write_mine` reads the owner word only, as the untyped lock's does.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.2
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (names made). The
+lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/dir.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_create`, `zfs_mkdir`, `zfs_symlink` and `zfs_link` have FreeBSD's prototypes; `vattr_t` is mirrored and its layout asserted in os_layer.c, as are the record types, object types, attribute indices and timestamp states used.
+  - Every attribute list given to `sa_replace_all_by_template` or `sa_bulk_update` points at locals or at the identifiers, which live until the call returns; the list's bytes outlive their locator.
+  - The znodes are reached through their raw places in `link_create`, as the C calls it makes write them too.
+  - Every exit of `mknode` after the object is allocated frees it in the same transaction (and the handle and znode where made); `zfs_link_create`'s failure deletes the new znode as `zfs_znode_delete` does.
+- Findings:
+  - BUG: an error after the object's allocation left it allocated, and after the znode's allocation left a znode no load could take (a later load of the number would spin under the load lock). Resolution: freed on every exit (`delete_held` under the object's hold).
+  - NIT: `zfs_mkdir` refused a list given, which FreeBSD's ignores. Resolution: ignored.
+  - NIT: `*zpp` was not cleared where FreeBSD's `zfs_create` clears it. Resolution: cleared at FreeBSD's point.
+  - NIT: references to the znodes were held across C calls writing them. Resolution: raw places.
+  - NIT: the directory's size and links could overflow-panic. Resolution: wrapping, as the C.
+  - COMMENT: a replayed dnode size is not checked. Resolution: replay is step 7.6, which checks it.
+  - COMMENT: `secpolicy_fs_owner` (`zfs_super_owner`, off by default) is not consulted. Resolution: none; acl.rs's `fs_owner` is false the same way.
+
+### modules/zfs/src/zpl/aclset.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_aclset_common` writes the list inline (at most `ZFS_ACE_SPACE` bytes, checked) or to its own object, and the old form's size and count as FreeBSD's version 0 swaps them.
+  - The locator hands back the encoded list in one piece, the `Locate` living across the update.
+- Findings:
+  - BUG: `zfs_acl_inherit`'s last rule (`aclmode=restricted` keeps an inherited list without `chmod`'s entries) was missing. Resolution: added.
+  - NIT: the znode was held by reference across C calls. Resolution: raw places.
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A made znode is marked under its object's hold after its transaction commits, and taken by exactly one load, under the same hold. Once marked, the creator does not touch it unless the object's handle still names it under the hold (a znode's handle is destroyed under that hold before the znode is freed).
+  - `alloc` with a handle given sets the handle's user pointer; on failure it destroys the handle.
+- Findings:
+  - BUG: `adopt_new`'s error path read the made znode after marking it, which another load may have taken and a reclaim freed. Resolution: the mount is resolved before marking, and afterwards the znode is reached only through the handle under the hold.
+  - NIT: a doomed vnode of the number could be returned and held for the new file. Resolution: retried until the table's vnode is live; the use goes to the znode the handle names.
+  - NIT: a null user pointer was not checked in `load`. Resolution: checked.
+  - COMMENT: a load before the commit yields under the load lock. Resolution: none; it is the reclaim case's wait, and short.
+
+### modules/zfs/src/zpl/acl.rs, modules/zfs/src/zpl/sys.rs, modules/zfs/src/os/create.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The new externs match the C's prototypes; `sa_bulk_attr_t` is one Rust type for both users, its size asserted.
+  - A stored list's version other than the FUID form's is read and kept as version 0's.
+- Findings:
+  - NIT: a stored version of 2 or more was parsed as version 0 but kept as itself. Resolution: normalised.
