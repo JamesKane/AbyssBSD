@@ -4317,3 +4317,9 @@ a1bf9025 (reads, mapped reads). The lead made the fixes, tested, not reviewed ag
 - Findings:
   - COMMENT: `_PC_CLONE_BLKSIZE` read the dataset without entering the file system, which a forced unmount may be letting go. Resolution: entered first.
   - COMMENT (os_layer.c): `readdir` and `readlink` did not stamp the access time as FreeBSD's do. Resolution: stamped (nothing on a read-only mount).
+
+### modules/zfs/src/zpl/zfsvfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: as reviewed for step 6.1.
+- Findings:
+  - The lead, with the fixes above: `flags_of` reads the placeholder mount's pointer in place instead of through a reference to the whole `zfsvfs_t`. Not reviewed by the agent.
