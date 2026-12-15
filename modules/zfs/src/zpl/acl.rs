@@ -445,7 +445,7 @@ unsafe fn common(
 
 /// `secpolicy_fs_owner`: the mount's owner is the superuser of its files only with
 /// `vfs.zfs.super_owner`, which is off (FreeBSD's default; the tunable is not offered yet).
-fn fs_owner(_cr: &Cred) -> bool {
+pub(crate) fn fs_owner(_cr: &Cred) -> bool {
     false
 }
 
@@ -474,7 +474,7 @@ fn policy_chown(cr: &Cred) -> Result<(), Errno> {
 }
 
 /// `secpolicy_vnode_setdac`.
-fn policy_setdac(cr: &Cred, owner: u32) -> Result<(), Errno> {
+pub(crate) fn policy_setdac(cr: &Cred, owner: u32) -> Result<(), Errno> {
     if owner == cr.uid || fs_owner(cr) {
         return Ok(());
     }

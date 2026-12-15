@@ -30,6 +30,8 @@ pub(crate) enum Path {
     /// An unlinked file freed at its vnode's reclaim (`zfs_rmnode`).
     Free,
     Rename,
+    /// `zfs_setattr`, a truncate's frees among it.
+    Setattr,
 }
 
 #[cfg(debug_assertions)]
@@ -50,7 +52,7 @@ mod marks {
     const MARGIN: u64 = 512;
 
     /// The deepest so far, by path.
-    static DEEPEST: [AtomicU32; 13] = [const { AtomicU32::new(0) }; 13];
+    static DEEPEST: [AtomicU32; 14] = [const { AtomicU32::new(0) }; 14];
 
     pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
         let Some((bottom, top)) = sched::current().stack_bounds() else {
@@ -88,6 +90,7 @@ mod marks {
             Path::Remove => (10, "remove".into()),
             Path::Free => (11, "an unlinked file's free".into()),
             Path::Rename => (12, "rename".into()),
+            Path::Setattr => (13, "setattr".into()),
         };
         if used > DEEPEST[slot].fetch_max(used, Ordering::Relaxed) {
             let line = format!(

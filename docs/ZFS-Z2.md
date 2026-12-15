@@ -802,3 +802,35 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   is the VFS's `EBUSY`, where FreeBSD's file systems answer `EXDEV` (`kern_renameat` checks
   none). Stack marks (debug): rename 4,512 on x86_64, 5,616 on aarch64 (remove 4,960, an
   unlinked file's free 5,424 there).
+- **Step 7.5, attributes changed** (2026-12-15). `zfs_setattr` is written in Rust
+  (zpl/setattr.rs) under its C name (replay passes an `xvattr_t`, mirrored and asserted in
+  os_layer.c) and as the node operation (`zfs_freebsd_setattr`, which makes `chflags`' flags the
+  optional attributes, refusing those ZFS does not keep and, without `PRIV_VFS_SYSFLAGS`, the
+  system flags), with `secpolicy_vnode_setattr` and its set-ID rules, `zfs_acl_chmod_setattr`
+  and `zfs_acl_chown_setattr` (aclset.rs; the kept list is let go where FreeBSD replaces
+  `z_acl_cached`, and read again), `zfs_xvattr_set`, `zfs_setattr_dir` for an extended attribute
+  directory's files, and `zfs_freesp` with `zfs_extend`, `zfs_trunc` and `zfs_free_range`;
+  `zfs_space` (replay's truncate) comes with it. The pager's size moves and a freed range's
+  pages are purged under the range lock, as FreeBSD's `vnode_pager_setsize` and
+  `vnode_pager_purge_range` are. A fill that read the file before a write, a truncate or a
+  purge changed it no longer puts the old bytes in a page: the pager has a stamp (`Pager::stamp`)
+  the change moves first, and the VM reads again when the stamp it took before the fill has
+  moved by the time the page goes in (FreeBSD keeps the page busy in the object instead; this
+  was open since step 5 for writes). The shim's `ATTR_XVATTR` was Linux's bit, not
+  `AT_XVATTR` as FreeBSD's is, so logged creates with optional attributes and replayed records
+  read the wrong bit; fixed. In the VFS, `truncate(2)` by path asks a file system that decides
+  for write access as `kern_truncate` does (`EISDIR`, then `VOP_ACCESS`), a negative length is
+  refused before the lookup for every file system, and a read-only mount's `EROFS` is left to a
+  file system that decides (not to a layer over one), which gives it after its own earlier
+  refusals. The `kld` case changes a file's mode, owner and times, cuts it with pages resident
+  and grows it again (the cut part reads as zeros, mapped and read), has another user's
+  truncate, `chmod` and `chown` refused, sets the same flags again (the change time moves),
+  refuses a flag ZFS does not keep (`EOPNOTSUPP`) and an immutable file's `chmod` and truncate
+  (`EPERM`); the pool imported again keeps all of it. The static asserts caught `TX_SETATTR`
+  and `DMU_NEW_OBJECT` written wrong before any run. The review (docs/UNSAFE-REVIEW.md) found
+  the owner's access list read after the transaction's assignment (now before, so a failure
+  cannot store a new owner with the old mode), `zfs_setattr_dir`'s check of each entry's integer
+  (`ENXIO`) missing, and a stale fill's retry with no pause (it yields first now); all fixed.
+  Not yet: page write-back for mapped ZFS files (step 9) must take FreeBSD's order against a
+  truncate that holds the range lock; `zfs_write_simple` comes with replay (7.6). Stack marks
+  (debug): setattr 7,584 on x86_64, 8,528 on aarch64 (a truncate's free).

@@ -880,7 +880,11 @@ pub fn setattr(
     if let Some(r) = v.mount().fs().setattr_unlocked(s, v, a, cred) {
         return r;
     }
-    if v.mount().read_only() {
+    // A file system that decides refuses a read-only mount's change in its own order, after
+    // the refusals that come first (ZFS's `zfs_setattr`: a size on a directory, an immutable
+    // file); a layer over one still refuses its own read-only mount (`null_setattr`).
+    let decides_here = v.mount().decides() && v.lower().is_none();
+    if v.mount().read_only() && !decides_here {
         return Err(Errno::EROFS);
     }
     let mut st = v.write(s);

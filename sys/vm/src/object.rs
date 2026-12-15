@@ -315,6 +315,17 @@ pub trait Pager: Send + Sync {
     /// The object's size in pages; a page past it does not exist. Read
     /// under the object's spin lock: it must not sleep or take a lock.
     fn size(&self) -> PageIndex;
+    /// A count that moves whenever the pager's data changes under pages it does not hold
+    /// (a file system that keeps its own cache beside the pages, as ZFS does: a write or a
+    /// truncate moves it before it updates or cuts the resident pages). Taken before a fill
+    /// reads, and read again under the object's spin lock as the filled page goes in: if it
+    /// moved, the page is dropped and read again (FreeBSD keeps the page busy in the object
+    /// while it is read instead, which the writer waits for). Read under the object's spin
+    /// lock: it must not sleep or take a lock. A pager whose data changes only through its
+    /// pages keeps 0.
+    fn stamp(&self) -> u64 {
+        0
+    }
     /// Writes page `index`'s contents into `page` (a whole page, zero
     /// past the end of the data). May sleep.
     fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError>;
@@ -417,6 +428,15 @@ pub enum LookupError {
     PastEnd,
     /// The pager could not read the page (`SIGBUS`, or `EIO` to a read).
     Io,
+}
+
+/// Why [`Object::insert_filled`] did not put a page in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// The pager's data ends before it.
+    PastEnd,
+    /// The pager's data moved while it was read.
+    Stale,
 }
 
 /// A page index within an object.
@@ -3059,109 +3079,135 @@ impl Object {
         fill: bool,
         around: bool,
     ) -> Result<Option<Pfn>, LookupError> {
-        loop {
-            let inner = self.inner.lock();
-            match inner.pages.get(&index) {
-                Some(&Page { paging: true, .. }) => {
+        // Again from the top when what a fill read went stale before it was put in
+        // ([`Pager::stamp`]).
+        let mut again = false;
+        'again: loop {
+            // A change came while the last try read: the writer is let run before reading
+            // again, so a reader and a writer of one file take turns.
+            if again {
+                sched::yield_now();
+            }
+            again = true;
+            loop {
+                let inner = self.inner.lock();
+                match inner.pages.get(&index) {
+                    Some(&Page { paging: true, .. }) => {
+                        drop(inner);
+                        if !fill {
+                            return Ok(None);
+                        }
+                        // Out for the swap device: wait for that to end.
+                        sched::yield_now();
+                        continue;
+                    }
+                    Some(&Page { pfn, .. }) => return Ok(Some(pfn)),
+                    None => {}
+                }
+                if self.pager.is_none() && inner.is_swapped(index) {
                     drop(inner);
                     if !fill {
                         return Ok(None);
                     }
-                    // Out for the swap device: wait for that to end.
-                    sched::yield_now();
-                    continue;
+                    match self.swap_in(index)? {
+                        Some(pfn) => return Ok(Some(pfn)),
+                        None => continue,
+                    }
                 }
-                Some(&Page { pfn, .. }) => return Ok(Some(pfn)),
-                None => {}
+                break;
             }
-            if self.pager.is_none() && inner.is_swapped(index) {
-                drop(inner);
-                if !fill {
-                    return Ok(None);
-                }
-                match self.swap_in(index)? {
+            let Some(pager) = &self.pager else {
+                return Ok(None);
+            };
+            if index >= pager.size() {
+                return Err(LookupError::PastEnd);
+            }
+            if !fill {
+                return Ok(None);
+            }
+            if let Some(pfn) = self.take_ahead(pager.as_ref(), index)? {
+                return Ok(Some(pfn));
+            }
+            // Before any of the pager's data is read.
+            let stamp = pager.stamp();
+            let (start, run) = self.run_at(pager.as_ref(), index, around);
+            if run == pager.max_run() {
+                // A stream: the next window goes out before this one is waited
+                // for, so the disk has it in hand by the time it is asked.
+                self.start_ahead(pager.as_ref(), start + run);
+            }
+            if run == 1 {
+                match self.fill_one(pager.as_ref(), index, stamp)? {
                     Some(pfn) => return Ok(Some(pfn)),
-                    None => continue,
+                    None => continue 'again,
                 }
             }
-            break;
-        }
-        let Some(pager) = &self.pager else {
-            return Ok(None);
-        };
-        if index >= pager.size() {
-            return Err(LookupError::PastEnd);
-        }
-        if !fill {
-            return Ok(None);
-        }
-        if let Some(pfn) = self.take_ahead(pager.as_ref(), index)? {
-            return Ok(Some(pfn));
-        }
-        let (start, run) = self.run_at(pager.as_ref(), index, around);
-        if run == pager.max_run() {
-            // A stream: the next window goes out before this one is waited
-            // for, so the disk has it in hand by the time it is asked.
-            self.start_ahead(pager.as_ref(), start + run);
-        }
-        if run == 1 {
-            return self.fill_one(pager.as_ref(), index);
-        }
-        // A cluster: one transfer into fresh pages where they lie.
-        if let Some(pfn) = self.fill_fresh(pager.as_ref(), start, run, index)? {
-            return Ok(Some(pfn));
-        }
-        // Or into a buffer, copied into pages (a copy costs far less than
-        // the transfer saved).
-        // Short of a block that size (the heap needs pages in a row), in a
-        // smaller one, down to the one page.
-        let mut run = run;
-        let mut buf: Vec<u8> = Vec::new();
-        while run > 1 {
-            let bytes = usize::try_from(run).unwrap_or(1) * PAGE_BYTES;
-            if buf.try_reserve_exact(bytes).is_ok() {
-                buf.resize(bytes, 0);
-                break;
+            // A cluster: one transfer into fresh pages where they lie.
+            if let Some(pfn) = self.fill_fresh(pager.as_ref(), start, run, index)? {
+                return Ok(Some(pfn));
             }
-            run /= 2;
-        }
-        if run <= 1 {
-            return self.fill_one(pager.as_ref(), index);
-        }
-        pager
-            .fill_run(start, &mut buf)
-            .map_err(|_| LookupError::Io)?;
-        let mut first = None;
-        for (i, chunk) in (start..).zip(buf.as_chunks::<PAGE_BYTES>().0) {
-            let Some(new) = self
-                .pages_ops
-                .alloc_filled(&mut |page| page.copy_from_slice(chunk))
-            else {
-                // Pages before the one asked for are only read around it.
-                if i < index {
-                    continue;
+            // Or into a buffer, copied into pages (a copy costs far less than
+            // the transfer saved).
+            // Short of a block that size (the heap needs pages in a row), in a
+            // smaller one, down to the one page.
+            let mut run = run;
+            let mut buf: Vec<u8> = Vec::new();
+            while run > 1 {
+                let bytes = usize::try_from(run).unwrap_or(1) * PAGE_BYTES;
+                if buf.try_reserve_exact(bytes).is_ok() {
+                    buf.resize(bytes, 0);
+                    break;
                 }
-                // The page asked for is in; read-ahead may stop short.
-                if first.is_none() {
-                    return Err(LookupError::OutOfMemory);
+                run /= 2;
+            }
+            if run <= 1 {
+                match self.fill_one(pager.as_ref(), index, stamp)? {
+                    Some(pfn) => return Ok(Some(pfn)),
+                    None => continue 'again,
                 }
-                break;
-            };
-            let Some(pfn) = self.insert_filled(i, new) else {
+            }
+            pager
+                .fill_run(start, &mut buf)
+                .map_err(|_| LookupError::Io)?;
+            let mut first = None;
+            for (i, chunk) in (start..).zip(buf.as_chunks::<PAGE_BYTES>().0) {
+                let Some(new) = self
+                    .pages_ops
+                    .alloc_filled(&mut |page| page.copy_from_slice(chunk))
+                else {
+                    // Pages before the one asked for are only read around it.
+                    if i < index {
+                        continue;
+                    }
+                    // The page asked for is in; read-ahead may stop short.
+                    if first.is_none() {
+                        return Err(LookupError::OutOfMemory);
+                    }
+                    break;
+                };
+                let pfn = match self.insert_filled(i, new, Some(stamp)) {
+                    Ok(pfn) => pfn,
+                    Err(Refused::PastEnd) if i == index => return Err(LookupError::PastEnd),
+                    // Read again, this time after the change.
+                    Err(Refused::Stale) if i == index => continue 'again,
+                    Err(_) => continue,
+                };
                 if i == index {
-                    return Err(LookupError::PastEnd);
+                    first = Some(pfn);
                 }
-                continue;
-            };
-            if i == index {
-                first = Some(pfn);
             }
+            return first.map(Some).ok_or(LookupError::OutOfMemory);
         }
-        first.map(Some).ok_or(LookupError::OutOfMemory)
     }
 
-    /// Page `index` read from `pager` into a new page, put in the object.
-    fn fill_one(&self, pager: &dyn Pager, index: PageIndex) -> Result<Option<Pfn>, LookupError> {
+    /// Page `index` read from `pager` into a new page, put in the object; `None` if what was
+    /// read went stale meanwhile (the pager's `stamp` moved from `stamp`), the page freed.
+    fn fill_one(
+        &self,
+        pager: &dyn Pager,
+        index: PageIndex,
+        stamp: u64,
+    ) -> Result<Option<Pfn>, LookupError> {
         // Fill outside the lock; a racing fill of the same page loses.
         let mut failed = false;
         let new = self
@@ -3175,9 +3221,11 @@ impl Object {
             self.pages_ops.free(new);
             return Err(LookupError::Io);
         }
-        self.insert_filled(index, new)
-            .map(Some)
-            .ok_or(LookupError::PastEnd)
+        match self.insert_filled(index, new, Some(stamp)) {
+            Ok(pfn) => Ok(Some(pfn)),
+            Err(Refused::PastEnd) => Err(LookupError::PastEnd),
+            Err(Refused::Stale) => Ok(None),
+        }
     }
 
     /// Fills the `run` pages from `start` on with one transfer into fresh
@@ -3224,7 +3272,7 @@ impl Object {
         let mut first = None;
         let committed = fill.commit(&mut || {
             for (i, &new) in (start..).zip(&pfns) {
-                if let Some(pfn) = self.insert_filled(i, new)
+                if let Ok(pfn) = self.insert_filled(i, new, None)
                     && i == index
                 {
                     first = Some(pfn);
@@ -3329,15 +3377,30 @@ impl Object {
     }
 
     /// Inserts a page just filled at `index`, unless a racing fill got
-    /// there first (then that page wins and this one is freed). `None`,
-    /// the page freed, if the pager's data ends before it by now: a
-    /// truncate overtook the read.
-    fn insert_filled(&self, index: PageIndex, new: Pfn) -> Option<Pfn> {
+    /// there first (then that page wins and this one is freed). Refused,
+    /// the page freed, if the pager's data ends before it by now (a
+    /// truncate overtook the read), or with `stamp`, the pager's
+    /// [`Pager::stamp`] before the read, if its data moved since.
+    fn insert_filled(
+        &self,
+        index: PageIndex,
+        new: Pfn,
+        stamp: Option<u64>,
+    ) -> Result<Pfn, Refused> {
         let mut inner = self.inner.lock();
-        if self.pager.as_ref().is_some_and(|p| index >= p.size()) {
+        let refused = self.pager.as_ref().and_then(|p| {
+            if index >= p.size() {
+                Some(Refused::PastEnd)
+            } else if stamp.is_some_and(|s| s != p.stamp()) {
+                Some(Refused::Stale)
+            } else {
+                None
+            }
+        });
+        if let Some(why) = refused {
             drop(inner);
             self.pages_ops.free(new);
-            return None;
+            return Err(why);
         }
         // The look and the insert under one hold of the lock.
         match inner.pages.entry(index) {
@@ -3345,11 +3408,11 @@ impl Object {
                 let pfn = held.get().pfn;
                 drop(inner);
                 self.pages_ops.free(new);
-                Some(pfn)
+                Ok(pfn)
             }
             Entry::Vacant(slot) => {
                 slot.insert(Page::new(new));
-                Some(new)
+                Ok(new)
             }
         }
     }

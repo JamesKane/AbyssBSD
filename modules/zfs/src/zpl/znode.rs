@@ -49,6 +49,10 @@ pub(crate) struct ZBox {
     /// The size the pager answers (`vnp_size`), set as `vnode_pager_setsize` sets it; zero
     /// from the zeroed allocation until the object is made.
     psize: AtomicU64,
+    /// Moved before the file's data changes under its resident pages (a write's
+    /// `update_pages`, a size change, a purge): the pager's [`Pager::stamp`], which a fill that
+    /// read before it finds moved and reads again.
+    stamp: AtomicU64,
     /// The C's references (`zfs_zget`'s, which `zrele` drops): uses of the vnode, so the last
     /// going runs `inactive` as FreeBSD's `vrele` does.
     holds: sync::PreemptLock<Vec<vfs::VnodeUse>>,
@@ -760,8 +764,13 @@ impl Node for ZNode {
         }
     }
 
-    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+    /// `zfs_freebsd_setattr` ([`super::setattr::vop`]).
+    fn setattr(&mut self, _s: &Sleepable, cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
+        let zp = self.zp();
+        // SAFETY: the vnode is locked for writing by the caller and holds the znode.
+        measure(Path::Setattr, || unsafe {
+            super::setattr::vop(zp, a, cred)
+        })
     }
 
     /// `VOP_ACCESSX`: the file system decides ([`super::acl::access`]).
@@ -1338,9 +1347,13 @@ unsafe extern "C" fn vn_rlimit_fsize(vp: *mut CVnode, uio: *mut CUio, _td: *mut 
 /// `zp` is a live znode whose file system is entered, with the range locked for writing.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn update_pages(zp: *mut Znode, start: i64, len: c_int, _os: *mut c_void) {
-    let Some(o) = slot(zbox(zp)).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
+    let zb = zbox(zp);
+    let Some(o) = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
         return;
     };
+    // Before the pages are looked at: a fill that read the old bytes puts in nothing.
+    // SAFETY: the caller's contract.
+    unsafe { (*zb).stamp.fetch_add(1, Ordering::AcqRel) };
     let _io = o.io();
     let (mut at, mut left) = (start.cast_unsigned(), u64::try_from(len).unwrap_or(0));
     while left > 0 {
@@ -1361,21 +1374,33 @@ unsafe extern "C" fn update_pages(zp: *mut Znode, start: i64, len: c_int, _os: *
     }
 }
 
-/// `zfs_znode_update_vfs`: the pager's size follows the file's (`vnode_pager_setsize`), its
-/// pages past a smaller end freed and the last one's tail zeroed.
+/// `zfs_znode_update_vfs`: the pager's size follows the file's ([`pager_setsize`]).
 ///
 /// # Safety
 /// `zp` is a live znode.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn zfs_znode_update_vfs(zp: *mut Znode) {
+    // SAFETY: the caller's contract.
+    unsafe { pager_setsize(zp, rd!(zp, z_size)) };
+}
+
+/// `vnode_pager_setsize`: the pager's size `size`, its pages past a smaller end freed and the
+/// last one's tail zeroed.
+///
+/// # Safety
+/// `zp` is a live znode; the caller may sleep.
+pub(crate) unsafe fn pager_setsize(zp: *mut Znode, size: u64) {
     let zb = zbox(zp);
     let Some(o) = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
         return;
     };
-    let size = rd!(zp, z_size);
     // SAFETY: the caller's contract.
     let old = unsafe { (*zb).psize.swap(size, Ordering::AcqRel) };
     if size < old {
+        // Before the pages are cut: a fill of the last page that read past the new end puts
+        // in nothing.
+        // SAFETY: as above.
+        unsafe { (*zb).stamp.fetch_add(1, Ordering::AcqRel) };
         // SAFETY: the callers are vnode and file operations, which may sleep.
         let s = unsafe { Sleepable::assume() };
         o.truncate(&s, size.div_ceil(PAGE));
@@ -1385,6 +1410,48 @@ unsafe extern "C" fn zfs_znode_update_vfs(zp: *mut Znode) {
             if let Some(pfn) = o.resident_page(size / PAGE) {
                 o.access(pfn, &mut |p| p.from(within).fill(0));
             }
+        }
+    }
+}
+
+/// `vnode_pager_purge_range`: the file's bytes `[start, end)` read as zeros from its pages:
+/// the whole pages among them dropped, the rest of the resident ones zeroed there.
+///
+/// # Safety
+/// `zp` is a live znode, its range locked for writing; the caller may sleep.
+pub(crate) unsafe fn pager_purge(zp: *mut Znode, start: u64, end: u64) {
+    let zb = zbox(zp);
+    let Some(o) = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
+        return;
+    };
+    // Before the pages are dropped: a fill that read the freed bytes puts in nothing.
+    // SAFETY: the caller's contract.
+    unsafe { (*zb).stamp.fetch_add(1, Ordering::AcqRel) };
+    let (first, last) = (start.div_ceil(PAGE), end / PAGE);
+    if first < last {
+        // SAFETY: the callers are vnode operations, which may sleep.
+        let s = unsafe { Sleepable::assume() };
+        o.deallocate(&s, first, last);
+    }
+    let _io = o.io();
+    // Only the pages at the two ends can be partly in the range.
+    let zero = |page: u64| {
+        let from = start.max(page * PAGE);
+        let to = end.min((page + 1) * PAGE);
+        if from < to
+            && to - from != PAGE
+            && let Some(pfn) = o.resident_page(page)
+        {
+            #[allow(clippy::cast_possible_truncation)] // within a page
+            o.access(pfn, &mut |p| {
+                p.sub((from % PAGE) as usize, (to - from) as usize).fill(0);
+            });
+        }
+    };
+    if start < end {
+        zero(start / PAGE);
+        if (end - 1) / PAGE != start / PAGE {
+            zero((end - 1) / PAGE);
         }
     }
 }
@@ -1722,6 +1789,11 @@ impl Pager for ZPager {
 
     fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
         self.fill_run(index, page)
+    }
+
+    fn stamp(&self) -> u64 {
+        // SAFETY: as in `size`.
+        unsafe { (*self.zb).stamp.load(Ordering::Acquire) }
     }
 
     fn max_run(&self) -> PageIndex {

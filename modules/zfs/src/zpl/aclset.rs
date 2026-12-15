@@ -37,7 +37,7 @@ const ACL_DISCARD: u32 = 0;
 const ACL_NOALLOW: u32 = 1;
 const ACL_GROUPMASK: u32 = 2;
 const ACL_PASSTHROUGH: u32 = 3;
-const ACL_RESTRICTED: u32 = 4;
+pub(crate) const ACL_RESTRICTED: u32 = 4;
 const ACL_PASSTHROUGH_X: u32 = 5;
 /// What `aclinherit=restricted` takes from an inherited allow.
 const RESTRICTED_CLEAR: u32 = WRITE_ACL | WRITE_OWNER;
@@ -60,7 +60,7 @@ const PF_ACL_WIDE: u64 = PF_ACL_AUTO_INHERIT
 pub(crate) const VERSION_INITIAL: u64 = 0;
 pub(crate) const VERSION_FUID_FORM: u64 = 1;
 /// `ZPL_VERSION_FUID`.
-const ZPL_VERSION_FUID: u64 = 3;
+pub(crate) const ZPL_VERSION_FUID: u64 = 3;
 /// `ZFS_ACE_SPACE`: what an old znode holds inside it, six `zfs_oldace_t`.
 pub(crate) const ACE_SPACE: usize = 6 * 12;
 
@@ -454,6 +454,67 @@ pub(crate) struct AclIds {
     /// The domains of the identifiers (`z_fuidp`): none without ephemeral identifiers, which
     /// FreeBSD has none of (`zfs_fuid_create` returns the identifier itself).
     pub(crate) fuidp: *mut c_void,
+}
+
+/// The flags of a list's own that a `chmod` keeps (`V4_ACL_WIDE_FLAGS`).
+const V4_ACL_WIDE: u64 = PF_ACL_AUTO_INHERIT | PF_ACL_DEFAULTED | PF_ACL_PROTECTED;
+
+/// A list as read, to be changed (`zfs_acl_node_read` with `will_modify`: a copy).
+fn copy_of(list: &super::acl::List) -> NewAcl {
+    NewAcl {
+        version: list.version,
+        aces: list.aces.clone(),
+        hints: 0,
+    }
+}
+
+/// `zfs_acl_chmod_setattr`: the znode's list made to say `mode`, to be stored by
+/// [`set_common`]. With `aclmode=discard` the list starts empty; with `groupmask` its allows
+/// are cut to the group's permissions.
+///
+/// # Safety
+/// `zp` is a live znode of an entered file system, locked for writing.
+pub(crate) unsafe fn chmod_setattr(zp: *mut Znode, mode: u64) -> Result<NewAcl, Errno> {
+    let z = rd!(zp, z_zfsvfs);
+    let aclmode = rd!(z, z_acl_mode);
+    let mut acl = if aclmode == ACL_DISCARD {
+        NewAcl::new(version_of(z))
+    } else {
+        // SAFETY: the caller's contract.
+        copy_of(&*unsafe { read_list(zp) }?)
+    };
+    acl.hints = rd!(zp, z_pflags) & V4_ACL_WIDE;
+    let isdir = u32::from(rd!(zp, z_mode) & S_IFMT) == u32::from(abi::stat::S_IFDIR);
+    acl.chmod(isdir, mode, true, aclmode == ACL_GROUPMASK);
+    Ok(acl)
+}
+
+/// `zfs_acl_chown_setattr`: the znode's mode computed again from its list for its new owner
+/// and group (`zfs_mode_compute`), as are its flags.
+///
+/// # Safety
+/// `zp` is a live znode of an entered file system, locked for writing.
+pub(crate) unsafe fn chown_setattr(zp: *mut Znode) -> Result<(), Errno> {
+    // SAFETY: the caller's contract.
+    let acl = copy_of(&*unsafe { read_list(zp) }?);
+    let mut pflags = rd!(zp, z_pflags);
+    let mode = mode_compute(
+        u64::from(rd!(zp, z_mode)),
+        &acl,
+        &mut pflags,
+        rd!(zp, z_uid),
+        rd!(zp, z_gid),
+    );
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a mode, as the C's `mode_t`"
+    )]
+    // SAFETY: the caller's contract: the znode is the writer's.
+    unsafe {
+        (*zp).z_pflags = pflags;
+        (*zp).z_mode = mode as u16;
+    }
+    Ok(())
 }
 
 /// `zfs_acl_version_zp`: the form a file system's new lists take.

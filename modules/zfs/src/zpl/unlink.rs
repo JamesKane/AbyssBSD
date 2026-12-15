@@ -35,7 +35,7 @@ const NO_OBJECT: u64 = 0;
 /// `DMU_OBJECT_END`: to the end of the object.
 const OBJECT_END: u64 = u64::MAX;
 /// `ZFS_DIRENT_OBJ`: a directory entry's object, below its type.
-const DIRENT_OBJ_MASK: u64 = (1 << 48) - 1;
+pub(crate) const DIRENT_OBJ_MASK: u64 = (1 << 48) - 1;
 /// `VFS_RDONLY`.
 const VFS_RDONLY: u64 = 0x1;
 
@@ -475,7 +475,7 @@ unsafe fn rmnode(zp: *mut Znode) {
 ///
 /// # Safety
 /// `zp` is a live znode with its handle.
-unsafe fn external_acl(zp: *mut Znode) -> u64 {
+pub(crate) unsafe fn external_acl(zp: *mut Znode) -> u64 {
     if rd!(zp, z_is_sa) != 0 {
         return 0;
     }
@@ -491,6 +491,35 @@ unsafe fn external_acl(zp: *mut Znode) -> u64 {
         )
     };
     if e == 0 { old.external } else { 0 }
+}
+
+/// `zfs_znode_acl_version`: the form of the file's list, the FUID form's for a file with
+/// system attributes.
+///
+/// # Safety
+/// `zp` is a live znode with its handle.
+pub(crate) unsafe fn acl_version(zp: *mut Znode) -> u64 {
+    if rd!(zp, z_is_sa) != 0 {
+        return super::aclset::VERSION_FUID_FORM;
+    }
+    let z = rd!(zp, z_zfsvfs);
+    let mut old = OldAclPhys::default();
+    // SAFETY: the caller's contract; the place is the attribute's size.
+    let e = unsafe {
+        sa_lookup(
+            rd!(zp, z_sa_hdl),
+            attr(z, ZPL_ZNODE_ACL),
+            (&raw mut old).cast(),
+            u32::try_from(size_of::<OldAclPhys>()).unwrap_or(0),
+        )
+    };
+    // FreeBSD verifies a lookup that fails is a file with system attributes'; on a damaged
+    // pool it is taken for the FUID form.
+    if e == 0 {
+        u64::from(old.version)
+    } else {
+        super::aclset::VERSION_FUID_FORM
+    }
 }
 
 /// What [`purgedir`]'s walk keeps.
@@ -544,7 +573,8 @@ unsafe fn purgedir(dzp: *mut Znode) -> u32 {
     let mut p = Purge { dzp, skipped: 0 };
     let z = rd!(dzp, z_zfsvfs);
     // SAFETY: the caller's contract; `each` gets `p` for this call only.
-    let e = unsafe { zfs_abyss_zap_each(rd!(z, z_os), rd!(dzp, z_id), each, (&raw mut p).cast()) };
+    let e =
+        unsafe { zfs_abyss_zap_each(rd!(z, z_os), rd!(dzp, z_id), each, (&raw mut p).cast(), 0) };
     if e != Errno::ENOENT as c_int {
         p.skipped += 1;
     }
@@ -616,6 +646,7 @@ pub(crate) unsafe fn unlinked_drain(zfsvfs: *mut Zfsvfs) {
             rd!(zfsvfs, z_unlinkedobj),
             each,
             zfsvfs.cast(),
+            0,
         )
     };
 }

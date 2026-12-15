@@ -75,4 +75,4 @@ int vn_rdwr(int, struct vnode *, void *, int, off_t, int, int, cred_t *, cred_t 
 int VOP_SETATTR(struct vnode *, vattr_t *, cred_t *);
 int zfs_vop_setsecattr(struct vnode *, void *, int, cred_t *);
 void *vn_load_v_data_smr(struct vnode *);
-#define ATTR_XVATTR 0x10000000
+#define ATTR_XVATTR AT_XVATTR

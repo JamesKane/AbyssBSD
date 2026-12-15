@@ -633,9 +633,19 @@ fn size_of_len(len: u64) -> Result<SetAttr, Errno> {
 
 /// `truncate(path, length)`.
 pub(super) fn truncate(s: &Sleepable, path: u64, len: u64) -> SysResult {
+    let a = size_of_len(len)?;
     let p = process()?;
     let v = target(s, &p, cwd(), path, 0, &crate::capsicum::rights::NO)?;
-    setattr(s, &v, &size_of_len(len)?)
+    // `kern_truncate`: a directory is refused, then the caller must be let write. A file
+    // system that decides has that asked of it here, as FreeBSD's `VOP_ACCESS`; the VFS's own
+    // rules check it for the others, in `setattr`.
+    if v.mount().decides() {
+        if v.kind() == vfs::Kind::Directory {
+            return Err(Errno::EISDIR);
+        }
+        vfs::acl::access(s, &v, crate::fs::cred(s), vfs::ops::VWRITE)?;
+    }
+    setattr(s, &v, &a)
 }
 
 /// `ftruncate(fd, length)`: the file must be open for writing.

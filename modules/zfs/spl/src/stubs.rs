@@ -74,9 +74,10 @@ unwritten! {
     zfs_make_xattrdir
 }
 
-// zfs/zfs_vnops_os.c: refuse (zfs_create, zfs_mkdir, zfs_symlink and zfs_link are zpl/dir.rs).
+// zfs/zfs_vnops_os.c: refuse (zfs_create, zfs_mkdir, zfs_symlink and zfs_link are zpl/dir.rs,
+// zfs_setattr and zfs_space zpl/setattr.rs).
 unwritten! {
-    zfs_setattr zfs_space zfs_write_simple
+    zfs_write_simple
 }
 
 // zfs/zfs_znode_os.c: implement file system creation, refuse the rest.

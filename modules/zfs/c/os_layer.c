@@ -1531,7 +1531,7 @@ zfs_abyss_unlinked_remove(zfsvfs_t *zfsvfs, uint64_t obj, dmu_tx_t *tx)
  */
 int
 zfs_abyss_zap_each(objset_t *os, uint64_t obj,
-    void (*each)(void *, const char *, uint64_t), void *arg)
+    void (*each)(void *, const char *, uint64_t), void *arg, int strict)
 {
 	zap_cursor_t zc;
 	zap_attribute_t *zap = zap_attribute_alloc();
@@ -1539,8 +1539,14 @@ zfs_abyss_zap_each(objset_t *os, uint64_t obj,
 
 	for (zap_cursor_init(&zc, os, obj);
 	    (error = zap_cursor_retrieve(&zc, zap)) == 0;
-	    zap_cursor_advance(&zc))
+	    zap_cursor_advance(&zc)) {
+		/* zfs_setattr_dir's check: an entry of one 64-bit integer, else ENXIO. */
+		if (strict && (zap->za_integer_length != 8 || zap->za_num_integers != 1)) {
+			error = SET_ERROR(ENXIO);
+			break;
+		}
 		each(arg, zap->za_name, zap->za_first_integer);
+	}
 	zap_cursor_fini(&zc);
 	zap_attribute_free(zap);
 	return (error);
@@ -1550,6 +1556,35 @@ zfs_abyss_zap_each(objset_t *os, uint64_t obj,
 _Static_assert(ZEXISTS == 0x2 && ZRENAMING == 0x10 && TX_REMOVE == 5 && TX_RMDIR == 6 &&
     ZFS_NO_OBJECT == 0 && DMU_OT_PLAIN_FILE_CONTENTS == 19 && TX_RENAME == 8 &&
     ZFS_PROJINHERIT == 0x400000000000ull, "zfs_remove's constants (zpl/unlink.rs)");
+
+#include <sys/xvattr.h>
+_Static_assert(sizeof (xoptattr_t) == 88 && offsetof(xoptattr_t, xoa_archive) == 16 &&
+    offsetof(xoptattr_t, xoa_av_scanstamp) == 27 && offsetof(xoptattr_t, xoa_reparse) == 59 &&
+    offsetof(xoptattr_t, xoa_generation) == 64 && offsetof(xoptattr_t, xoa_offline) == 72 &&
+    offsetof(xoptattr_t, xoa_projid) == 80 && sizeof (xvattr_t) == 280 &&
+    offsetof(xvattr_t, xva_magic) == 152 && offsetof(xvattr_t, xva_rtnattrmapp) == 160 &&
+    offsetof(xvattr_t, xva_reqattrmap) == 168 && offsetof(xvattr_t, xva_rtnattrmap) == 180 &&
+    offsetof(xvattr_t, xva_xoptattrs) == 192 && XVA_MAGIC == 0x78766174 &&
+    XVA_MAPSIZE == 3 && ATTR_XVATTR == AT_XVATTR, "xvattr_t (zpl/setattr.rs)");
+_Static_assert(XAT_CREATETIME == 0x1 && XAT_ARCHIVE == 0x2 && XAT_SYSTEM == 0x4 &&
+    XAT_READONLY == 0x8 && XAT_HIDDEN == 0x10 && XAT_NOUNLINK == 0x20 &&
+    XAT_IMMUTABLE == 0x40 && XAT_APPENDONLY == 0x80 && XAT_NODUMP == 0x100 &&
+    XAT_OPAQUE == 0x200 && XAT_AV_QUARANTINED == 0x400 && XAT_AV_MODIFIED == 0x800 &&
+    XAT_AV_SCANSTAMP == 0x1000 && XAT_REPARSE == 0x2000 && XAT_OFFLINE == 0x8000 &&
+    XAT_SPARSE == 0x10000 && XAT_PROJINHERIT == 0x20000 && XAT_PROJID == 0x40000,
+    "the optional attributes' requests (zpl/setattr.rs)");
+_Static_assert(ZFS_HIDDEN == 0x200000000ull && ZFS_SYSTEM == 0x400000000ull &&
+    ZFS_ARCHIVE == 0x800000000ull && ZFS_APPENDONLY == 0x4000000000ull &&
+    ZFS_NODUMP == 0x8000000000ull && ZFS_OPAQUE == 0x10000000000ull &&
+    ZFS_REPARSE == 0x80000000000ull && ZFS_OFFLINE == 0x100000000000ull &&
+    ZFS_SPARSE == 0x200000000000ull && ZFS_PROJID == 0x800000000000ull &&
+    ZFS_IMMUTABLE == 0x1000000000ull && ZFS_NOUNLINK == 0x2000000000ull &&
+    ZFS_READONLY == 0x100000000ull && ZFS_AV_QUARANTINED == 0x20000000000ull &&
+    ZFS_AV_MODIFIED == 0x40000000000ull, "the optional attributes' flags (zpl/setattr.rs)");
+_Static_assert(TX_SETATTR == 11 && TX_TRUNCATE == 10 && F_FREESP == 11 && RL_WRITER == 1 &&
+    ATTR_NOACLCHECK == 0x20 && DMU_NEW_OBJECT == -1ULL && DMU_OBJECT_END == -1ULL &&
+    offsetof(flock64_t, l_start) == 0 && offsetof(flock64_t, l_len) == 8 &&
+    AT_NOSET == 0xb871, "zfs_setattr's constants (zpl/setattr.rs)");
 
 _Static_assert(sizeof (vattr_t) == 152 && offsetof(vattr_t, va_mode) == 8 &&
     offsetof(vattr_t, va_uid) == 12 && offsetof(vattr_t, va_fsid) == 24 &&

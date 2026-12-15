@@ -32,6 +32,7 @@
 #include <sys/linker.h>
 #include <sys/module.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/sysctl.h>
 #include <sys/resource.h>
@@ -2535,6 +2536,135 @@ zfs_renamed_kept(void)
 	CHECK(stat("/tmp/zmnt/ren/b", &st) == 0 && st.st_nlink == 2, "kept: b");
 }
 
+/*
+ * Attributes changed (docs/ZFS-Z2.md step 7.5): mode, owner and times; a size cut then grown
+ * again under a mapping, whose cut part reads as zeros; a truncate by path and a mode
+ * change refused to another user; flags, the same ones again still a change; an immutable
+ * file's other attributes refused.
+ */
+static void
+zfs_attrs(void)
+{
+	static unsigned char pat[10000];
+	struct timeval tv[2];
+	struct stat st, st0;
+	unsigned char *map;
+	size_t i;
+	int fd, status;
+	pid_t pid;
+
+	for (i = 0; i < sizeof(pat); i++)
+		pat[i] = (unsigned char)(i * 13 + 1);
+	CHECK(mkdir("/tmp/zmnt/attr", 0755) == 0, "%s", strerror(errno));
+	fd = open("/tmp/zmnt/attr/f", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(fd >= 0 && write(fd, pat, sizeof(pat)) == (ssize_t)sizeof(pat), "%s",
+	    strerror(errno));
+	CHECK(fstat(fd, &st0) == 0, "%s", strerror(errno));
+	usleep(2000);
+	CHECK(chmod("/tmp/zmnt/attr/f", 0640) == 0 && stat("/tmp/zmnt/attr/f", &st) == 0 &&
+	    (st.st_mode & 07777) == 0640, "mode %o", st.st_mode);
+	CHECK(timespeccmp(&st.st_ctim, &st0.st_ctim, >), "ctime after chmod");
+	CHECK(chown("/tmp/zmnt/attr/f", 1234, 5678) == 0 && stat("/tmp/zmnt/attr/f", &st) == 0 &&
+	    st.st_uid == 1234 && st.st_gid == 5678, "owner %u:%u", st.st_uid, st.st_gid);
+
+	/* Cut to 5000 with its pages resident, then grown back: the cut part is zeros. */
+	map = mmap(NULL, 3 * 4096, PROT_READ, MAP_SHARED, fd, 0);
+	CHECK(map != MAP_FAILED, "%s", strerror(errno));
+	CHECK(map[5000] == pat[5000] && map[9000] == pat[9000], "the mapping before");
+	CHECK(ftruncate(fd, 5000) == 0 && fstat(fd, &st) == 0 && st.st_size == 5000, "cut: %s",
+	    strerror(errno));
+	CHECK(ftruncate(fd, 10000) == 0, "%s", strerror(errno));
+	for (i = 5000; i < 10000; i++)
+		CHECK(map[i] == 0, "mapped byte %zu after cut and growth: %#x", i, map[i]);
+	CHECK(memcmp(map, pat, 5000) == 0, "the kept part, mapped");
+	{
+		static unsigned char back[10000];
+		CHECK(pread(fd, back, sizeof(back), 0) == (ssize_t)sizeof(back) &&
+		    memcmp(back, pat, 5000) == 0, "the kept part, read");
+		for (i = 5000; i < sizeof(back); i++)
+			CHECK(back[i] == 0, "read byte %zu after cut and growth: %#x", i, back[i]);
+	}
+	CHECK(munmap(map, 3 * 4096) == 0, "%s", strerror(errno));
+	close(fd);
+	/* After the cut, which sets the modification time. */
+	tv[0].tv_sec = 1000000;
+	tv[0].tv_usec = 5;
+	tv[1].tv_sec = 2000000;
+	tv[1].tv_usec = 7;
+	CHECK(utimes("/tmp/zmnt/attr/f", tv) == 0 && stat("/tmp/zmnt/attr/f", &st) == 0 &&
+	    st.st_atim.tv_sec == 1000000 && st.st_mtim.tv_sec == 2000000 &&
+	    st.st_mtim.tv_nsec == 7000, "times %jd %jd", (intmax_t)st.st_atim.tv_sec,
+	    (intmax_t)st.st_mtim.tv_sec);
+
+	/* Another user: no write permission (0640, not the group), not the owner. */
+	pid = fork();
+	CHECK(pid >= 0, "%s", strerror(errno));
+	if (pid == 0) {
+		if (setgid(4321) != 0 || setuid(4321) != 0)
+			_exit(2);
+		errno = 0;
+		if (truncate("/tmp/zmnt/attr/f", 0) != -1 || errno != EACCES)
+			_exit(3);
+		errno = 0;
+		if (chmod("/tmp/zmnt/attr/f", 0666) != -1 || errno != EPERM)
+			_exit(4);
+		errno = 0;
+		if (chown("/tmp/zmnt/attr/f", 4321, -1) != -1 || errno != EPERM)
+			_exit(5);
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "another user's changes: %#x", status);
+	CHECK(stat("/tmp/zmnt/attr/f", &st) == 0 && st.st_size == 10000 &&
+	    (st.st_mode & 07777) == 0640, "unchanged by another user");
+
+	CHECK(chflags("/tmp/zmnt/attr/f", UF_NODUMP) == 0 && stat("/tmp/zmnt/attr/f", &st0) == 0 &&
+	    st0.st_flags == UF_NODUMP, "flags %#x", st0.st_flags);
+	usleep(2000);
+	CHECK(chflags("/tmp/zmnt/attr/f", UF_NODUMP) == 0 && stat("/tmp/zmnt/attr/f", &st) == 0 &&
+	    timespeccmp(&st.st_ctim, &st0.st_ctim, >), "ctime after the same flags");
+	errno = 0;
+	CHECK(chflags("/tmp/zmnt/attr/f", UF_NODUMP | UF_OPAQUE) == -1 && errno == EOPNOTSUPP,
+	    "a flag ZFS does not keep: %s", strerror(errno));
+	CHECK(chflags("/tmp/zmnt/attr/f", UF_NODUMP | SF_IMMUTABLE) == 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(chmod("/tmp/zmnt/attr/f", 0600) == -1 && errno == EPERM, "immutable chmod: %s",
+	    strerror(errno));
+	errno = 0;
+	CHECK(truncate("/tmp/zmnt/attr/f", 0) == -1 && errno == EPERM, "immutable truncate: %s",
+	    strerror(errno));
+	/*
+	 * Archive comes back: any change of the change time sets it (zfs_tstamp_update_setup),
+	 * and this request leaves it as the file has it.
+	 */
+	CHECK(chflags("/tmp/zmnt/attr/f", UF_NODUMP) == 0 && stat("/tmp/zmnt/attr/f", &st) == 0 &&
+	    st.st_flags == (UF_NODUMP | UF_ARCHIVE), "flags at the end %#x", st.st_flags);
+}
+
+/* What zfs_attrs changed, as it left it, in the pool imported again. */
+static void
+zfs_attrs_kept(void)
+{
+	static unsigned char back[10000];
+	struct stat st;
+	size_t i;
+	int fd;
+
+	CHECK(stat("/tmp/zmnt/attr/f", &st) == 0, "%s", strerror(errno));
+	CHECK((st.st_mode & 07777) == 0640 && st.st_uid == 1234 && st.st_gid == 5678 &&
+	    st.st_size == 10000 && st.st_mtim.tv_sec == 2000000 &&
+	    st.st_flags == (UF_NODUMP | UF_ARCHIVE),
+	    "kept: mode %o owner %u:%u size %jd mtime %jd flags %#x", st.st_mode, st.st_uid,
+	    st.st_gid, (intmax_t)st.st_size, (intmax_t)st.st_mtim.tv_sec, st.st_flags);
+	fd = open("/tmp/zmnt/attr/f", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, back, sizeof(back)) == (ssize_t)sizeof(back), "%s",
+	    strerror(errno));
+	for (i = 0; i < sizeof(back); i++)
+		CHECK(back[i] == (i < 5000 ? (unsigned char)(i * 13 + 1) : 0),
+		    "kept: byte %zu %#x", i, back[i]);
+	close(fd);
+}
+
 static void
 zfs_writes(void)
 {
@@ -2656,6 +2786,7 @@ zfs_writes(void)
 	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write again");
 	zfs_removed();
 	zfs_renamed();
+	zfs_attrs();
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
@@ -2664,6 +2795,8 @@ zfs_writes(void)
 	printf("kld: FreeBSD's pool lets names go and frees what they named\n");
 	zfs_renamed_kept();
 	printf("kld: FreeBSD's pool moves names and keeps them moved\n");
+	zfs_attrs_kept();
+	printf("kld: FreeBSD's pool changes attributes and keeps them changed\n");
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	printf("kld: FreeBSD's pool takes writes and keeps them\n");

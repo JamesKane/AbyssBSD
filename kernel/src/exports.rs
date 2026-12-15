@@ -171,6 +171,7 @@ pub(crate) fn keep() {
         security::Cred::is_root,
         security::knobs::hardlink_check_uid,
         security::Cred::in_group,
+        security::Cred::securelevel_gt,
         vfs::types::MountRequest::get,
         vfs::types::register,
         vfs::types::unregister,

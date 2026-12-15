@@ -738,6 +738,7 @@ unsafe extern "C" {
         obj: u64,
         each: unsafe extern "C" fn(*mut c_void, *const c_char, u64),
         arg: *mut c_void,
+        strict: c_int,
     ) -> c_int;
     pub(crate) fn zfs_log_remove(
         zilog: *mut Zilog,
@@ -768,6 +769,34 @@ unsafe extern "C" {
     pub(crate) fn sa_object_size(hdl: *mut SaHandle, blksize: *mut u32, nblocks: *mut u64);
     pub(crate) fn nvlist_free(nvl: *mut Nvlist);
     pub(crate) fn sa_lookup(hdl: *mut SaHandle, attr: u16, buf: *mut c_void, len: u32) -> c_int;
+    pub(crate) fn zfs_rangelock_enter(
+        rl: *mut RangeLock,
+        off: u64,
+        len: u64,
+        kind: c_int,
+    ) -> *mut LockedRange;
+    pub(crate) fn zfs_rangelock_exit(lr: *mut LockedRange);
+    pub(crate) fn sa_add_projid(hdl: *mut SaHandle, tx: *mut Tx, projid: u64) -> c_int;
+    pub(crate) fn zfs_sa_set_scanstamp(zp: *mut Znode, xvap: *mut c_void, tx: *mut Tx);
+    pub(crate) fn zfs_log_setattr(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: c_int,
+        zp: *mut Znode,
+        vap: *mut c_void,
+        mask: u32,
+        fuidp: *mut c_void,
+    );
+    pub(crate) fn zfs_log_truncate(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: c_int,
+        zp: *mut Znode,
+        off: u64,
+        len: u64,
+    );
+    pub(crate) fn zfs_grow_blocksize(zp: *mut Znode, size: u64, tx: *mut Tx);
+    pub(crate) fn zfs_is_readonly(z: *mut Zfsvfs) -> Bool;
 
     // modules/zfs/c/os_layer.c.
     pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);

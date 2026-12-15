@@ -4536,3 +4536,39 @@ lead made the fixes, tested, not reviewed again.
   - `zfs_log_rename` has OpenZFS's prototype.
 - Findings:
   - BUG (sys/vfs): `kern_renameat`'s `fvp == tdvp` (`EINVAL`) was missing; a file system that decides answered it after its access checks (`EACCES` for a caller without write on the directory). Resolution: checked in the VFS for every file system, the layered one's too.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.5
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (attributes changed).
+The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/setattr.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_setattr` and `zfs_space` have FreeBSD's prototypes; `xoptattr_t` and `xvattr_t` are mirrored (`XoptAttr`, `XVattr`) with their sizes and offsets asserted on both sides, and the record types, `F_FREESP`, `RL_WRITER`, `ATTR_NOACLCHECK`, `DMU_NEW_OBJECT`, `DMU_OBJECT_END`, `AT_NOSET`, the `XAT_*` bits and the `ZFS_*` flags in os_layer.c.
+  - A caller's `vattr_t` is read as an `xvattr_t` only when `AT_XVATTR` is set (replay passes one then); `fix` sets the return map's self-pointer again before every hand-off, and the mirror is not moved after it.
+  - Every bulk attribute points at a local that outlives `sa_bulk_update` or at a field of the held znode; the vector is not read after a push could have moved it.
+  - The extended attribute directory's znode (`attrzp`) is held from `zfs_zget` to `zrele` on every path; the transaction is aborted on every return before its assignment and committed on every one after.
+  - The range lock (`Ranged`) lets go on drop, after `pager_setsize`; `extend` lets it go before the commit, as FreeBSD's does.
+- Findings:
+  - BUG: `TX_SETATTR` was 9 (`TX_WRITE`'s value) and `DMU_NEW_OBJECT` 0; caught by the static asserts before a run. Resolution: OpenZFS's values, `DMU_NEW_OBJECT` from sys.rs.
+  - BUG: `chown_setattr` could read the access list after the transaction was assigned, its failure leaving the new owner stored with the old mode (FreeBSD asserts it cannot fail, its list kept from the access checks). Resolution: both lists read before the transaction.
+  - BUG: `setattr_dir` took entries without FreeBSD's check of one 64-bit integer (`ENXIO`), so a damaged directory could name any object to change. Resolution: `zfs_abyss_zap_each` checks it when asked.
+  - NIT: `off + len` could overflow before `pager_purge` on a replayed record. Resolution: saturating.
+  - NIT: `mtime` and `ctime` were passed through new `&mut` borrows after raw pointers to them went into bulk entries. Resolution: raw pointers throughout.
+
+### modules/zfs/src/zpl/znode.rs, sys/vm/src/object.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A file's stamp moves before any change to its bytes reaches its pages (`update_pages`), before a shrink (`pager_setsize`) and before a purge (`pager_purge`); the VM compares it under the object's lock as the filled page goes in, so a fill that read before the change never inserts its page (no stale page, no wakeup lost: the waiter retries from the top).
+  - `pager_purge` runs under the file's range lock, which holds off fills' writers but not fills; the stamp covers those.
+- Findings:
+  - BUG: the stale fill's retry had no pause, so a reader under a steady writer could spin re-reading. Resolution: a retry yields first, as a page busied by FreeBSD's writer would make the reader wait.
+  - NIT: `pager_purge` visited every page of the range; only the two ends can be partial. Resolution: the ends only.
+
+### modules/zfs/src/zpl/aclset.rs, unlink.rs, sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `chmod_setattr` and `chown_setattr` follow `zfs_acl_chmod_setattr` and `zfs_acl_chown_setattr`; the kept list is let go wherever FreeBSD replaces `z_acl_cached`.
+  - The new externs have OpenZFS's prototypes.
+- Findings: none.
