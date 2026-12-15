@@ -292,7 +292,13 @@ pub fn create(
     };
     // Under NFSv4 lists, the new node inherits from its directory's list after it is made
     // (`ufs_do_nfs4_acl_inheritance`).
-    let parent = if !dir.mount().decides() && crate::acl::nfs4_enabled(dir) {
+    let parent = if !dir.mount().decides() && dir.lower().is_none() && crate::acl::nfs4_enabled(dir)
+    {
+        // UFS keeps no extended attributes on a device's inode (`ffs_*extattr`), so the list
+        // cannot be stored and `ufs_makeinode` gives up before the entry is made.
+        if matches!(node, NewNode::CharDevice(_) | NewNode::BlockDevice(_)) {
+            return Err(Errno::EOPNOTSUPP);
+        }
         Some(crate::acl::nfs4_parent(s, dir, st.live()?.node(), cred)?)
     } else {
         None
@@ -709,17 +715,14 @@ pub fn rename(
         let fda = perm_of(s, guard_of(&mut held, fdir))?;
         let fa = perm_of(s, guard_of(&mut held, &from))?;
         unlink_flags(&fda, &fa)?;
-        match &to {
-            Some(t) => {
-                nfs4_may_delete(s, tdir, state_of(&held, tdir), t, state_of(&held, t), cred)?;
-                let tda = perm_of(s, guard_of(&mut held, tdir))?;
-                let ta = perm_of(s, guard_of(&mut held, t))?;
-                unlink_flags(&tda, &ta)?;
-            }
-            None => {
-                let want = add_entry_mode(tdir, from.is_dir()) | VEXEC;
-                access_st(s, tdir, guard_of(&mut held, tdir), cred, want)?;
-            }
+        // The target's directory takes a new entry either way (`ufs_lookup_ino`'s `RENAME`).
+        let want = add_entry_mode(tdir, from.is_dir()) | VEXEC;
+        access_st(s, tdir, guard_of(&mut held, tdir), cred, want)?;
+        if let Some(t) = &to {
+            nfs4_may_delete(s, tdir, state_of(&held, tdir), t, state_of(&held, t), cred)?;
+            let tda = perm_of(s, guard_of(&mut held, tdir))?;
+            let ta = perm_of(s, guard_of(&mut held, t))?;
+            unlink_flags(&tda, &ta)?;
         }
         if perm_of(s, guard_of(&mut held, tdir))?.flags & IMMUTABLE != 0 {
             return Err(Errno::EPERM);
@@ -746,7 +749,7 @@ pub fn rename(
         return Err(Errno::ENOTEMPTY);
     }
     // Moving a directory to another parent rewrites its `..`.
-    if !decides && !crate::acl::nfs4_enabled(fdir) && from.is_dir() && !same_dir {
+    if !decides && from.is_dir() && !same_dir {
         access_st(s, &from, guard_of(&mut held, &from), cred, VWRITE)?;
     }
     // Take the guards apart for the file system.
@@ -900,7 +903,11 @@ pub fn setattr(
         }
     }
     st.live_mut()?.node_mut().setattr(s, cred, &a)?;
-    if a.mode.is_some() && !v.mount().decides() && crate::acl::nfs4_enabled(v) {
+    if a.mode.is_some()
+        && !v.mount().decides()
+        && v.lower().is_none()
+        && crate::acl::nfs4_enabled(v)
+    {
         crate::acl::nfs4_after_chmod(s, v, st.live_mut()?.node_mut())?;
     }
     drop(st);

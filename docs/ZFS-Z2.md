@@ -98,7 +98,7 @@ they opt in.
 
 | | Change | Shown by |
 |---|---|---|
-| K1 | **File system types at run time.** A registry replaces the `nmount` match and the fixed lists (`mount(2)`'s, `vfs.conflist`, the jail's mount names, `modfind`'s); a type names itself (copied, not borrowed from a module), takes the raw `nmount` options, answers `MNT_UPDATE`, sets and clears its mount's flags itself (FreeBSD's property callbacks do: `zfs_vfsops.c:480-593`), and **pins its module until every `Mount` of the type is gone**, not only while mounted | `ktest_fs`: mount, `lsvfs`, `mount -p`, update, a flag set from the file system, refused unload, unmount, unload |
+| K1 | **File system types at run time.** A registry replaces the `nmount` match and the fixed lists (`mount(2)`'s, `vfs.conflist`, the jail's mount names, `modfind`'s); a type names itself (copied, not borrowed from a module), takes the raw `nmount` options, answers `MNT_UPDATE`, sets and clears its mount's flags itself (FreeBSD's property callbacks do: `zfs_vfsops.c:480-593`), and **pins its module until every `Mount` of the type is gone**, not only while mounted; a forced unmount ends its `Mount` with its vnodes (`delmntque`; `vfs_mount_destroy` drains the references, then lowers `vfc_refcount`, all `vfs_unregister` checks), so an open file left doomed does not pin it | `ktest_fs`: mount, `lsvfs`, `mount -p`, update, a flag set from the file system, refused unload, unmount, unload |
 | K2 | **Exports for modules** of `vfs` (mounts, vnodes, the name cache, `pagecache`, `Mount::prune` for vnode recycling) and of `vm` objects and pagers; `page_ops` public in a `sys/` crate | `ktest_fs` links against them |
 | K3 | **A file system may take over the namespace and attribute decisions.** `checks_access()` becomes a capability under which `vfs::ops` keeps only the structural checks (read-only mount, `.` and `..`, kinds, mount points, `ETXTBSY`) and leaves to the file system what UFS's rules decide today: access, sticky-bit and flag checks on remove and rename, owner checks and flag rules in `setattr`, the new file's group and set-group-ID bit, inheritance. The caller's credential reaches `create`, `remove`, `rename`, `link`, `setattr`, `attr` (which may then fail), `readdir`, `read`, `write` (with FreeBSD's I/O flags: append, sync, direct), `deallocate`, the extended attribute calls, and new `open` and `close` hooks. The generic checks are restated in FreeBSD's `VOP_ACCESSX` terms (`VADMIN`, `VDELETE`, `VDELETE_CHILD`, `VAPPEND`, `VWRITE_ACL`, `VWRITE_OWNER`). Also: `RegularNode::allocate`, whose default is today's emulation and which a file system may refuse with `EOPNOTSUPP` (FreeBSD's ZFS does, and `posix_fallocate` returns it); an `advise` hook (`posix_fadvise`); a node `ioctl` hook for file `ioctl`s | pjdfstest on UFS and tmpfs unchanged; `ktest_fs` answering differently from UFS where pjdfstest's `FreeBSD:ZFS` branches do |
 | K4 | **NFSv4 access control lists**: `ACL_TYPE_NFS4` in the `__acl_*` system calls with their layout in `abi-check`, FreeBSD's `acl_nfs4_check` and trivial-list helpers in `sys/vfs`, `_PC_ACL_NFS4`, `MNT_NFS4ACLS` no longer refused; access through K3's masks | UFS with `-o nfsv4acls` (§10 a): FreeBSD's `tests/sys/acl` (`tools-nfs4*`) as on FreeBSD |
@@ -355,7 +355,8 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   under its own pool name, since a stream names its dataset).
 - **Step 3** (2026-12-14). K1: `sys/vfs/src/types.rs` holds the types, built in and from modules;
   a mount holds its type (`TypeHold`, dropped after the file system), so `kldunload` is refused
-  while any mount of the type remains, including one a forced unmount left to an open file;
+  while any mount of the type remains, for now including one a forced unmount left to an open
+  file (on FreeBSD the unload goes ahead there: step 5 ends the `Mount` at a forced unmount);
   `vfs.conflist` and `getvfsbyname` list module types with their counts; the old `mount(2)`
   refuses them (`EOPNOTSUPP`, no interface for it); an update goes to the type's own `update`
   first. K2: the exports `ktest_fs` needs. K7: `FileSystem::fsid` gives `f_fsid` and `st_dev`;
@@ -395,8 +396,7 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   credential down (`null_bypass`). pjdfstest on tmpfs and UFS before and after: the same counts
   as FreeBSD's, with the one known difference (`chflags/09`). `ktest_fs` decides as ZFS does
   for `unlink/09`: an append-only file goes, directly and through nullfs, where tmpfs refuses
-  it. Not yet: the masks of `VOP_ACCESSX` past read, write and search (`VADMIN`, `VDELETE` and the
-  rest), which K4's lists need, and K3's `read`, `write`, `deallocate`, `readdir`, `open`,
+  it. Not yet: K3's `read`, `write`, `deallocate`, `readdir`, `open`,
   `close`, `advise`, `ioctl` and `allocate` hooks, which come with the steps that use them (5, 7
   and 9).
   K4: `sys/vfs/src/acl_nfs4.rs` holds the rules (`acl_nfs4_check`, the trivial list, a mode to a
@@ -408,4 +408,22 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   rewritten after a `chmod`, inheritance at creation. UFS mounts with `nfsv4acls`; `_PC_ACL_NFS4`
   answers 1; `vfs.acl_nfs4_old_semantics` exists (0 only, a recorded deviation), which test 02
   reads to choose its file. kyua's packages gain Perl, so `sys/acl` runs: 00 and 02 pass in
-  bhyve, as on FreeBSD; 01, 03 and 04 wait for ZFS (step 8).
+  bhyve, as on FreeBSD; 01, 03 and 04 wait for ZFS (step 8). Through nullfs the list calls go
+  to the file system below, as `null_bypass` takes `VOP_GETACL`, `VOP_SETACL` and
+  `VOP_ACLCHECK` there, and only that file system inherits and rewrites lists (a `kld` case:
+  set, read and inherit through a null mount over an `nfsv4acls` UFS). Rename checks the
+  target directory's `VWRITE` (with `VAPPEND` for a directory) before `ufs_delete_denied`, and
+  a directory moving to a new parent needs `VWRITE` on itself, on every kind of list.
+  pjdfstest gains a third run, UFS on a memory disk mounted with `nfsv4acls`, recorded on
+  FreeBSD too: its scripts work as other users, so it holds the rules past root's privileges
+  (`granular`, which tests the lists themselves, runs only on ZFS). On FreeBSD a device cannot be made there (UFS keeps no extended attributes on a device's
+  inode, so `ufs_makeinode` cannot store the inherited list), which whole blocks of its
+  `chflags`, `chmod` and `chown` scripts show; ours refuses the same way, before the entry is
+  made. Still different: a new file whose inherited list finds no space stays, with the error,
+  where `ufs_makeinode` stores the list before the entry and frees the inode.
+  Open, for later steps: `Node::attr` takes no credential and cannot fail, where ZFS's
+  `zfs_getattr` checks `ACE_READ_ATTRIBUTES` for a non-owner on a non-trivial list (step 6);
+  for a file system that decides, rename's `ENOTEMPTY` is still the generic layer's, ahead of
+  the file system's access check, where ZFS checks access first (pjdfstest at step 7 may show
+  the order); and with Perl in kyua's packages, the next full suite runs the other tests Perl
+  gates (step 11).

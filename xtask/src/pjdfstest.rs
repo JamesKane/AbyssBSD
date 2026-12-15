@@ -4,8 +4,11 @@
 //! (ROADMAP P5.9).
 //!
 //! The VM boots the UFS2 root (all of `base.txz`), makes it read-write,
-//! and runs every pjdfstest script on `/tmp` (tmpfs) and in `/var/tmp`
-//! (UFS2 with soft updates) at once, through `tests/pjdfstest/run.sh`.
+//! and runs every pjdfstest script on `/tmp` (tmpfs), in `/var/tmp`
+//! (UFS2 with soft updates), and on a memory disk's UFS2 mounted with
+//! `nfsv4acls` (docs/ZFS-Z2.md K4: the access rules of NFSv4 lists, which
+//! the scripts reach as other users, and the `granular` group) at once,
+//! through `tests/pjdfstest/run.sh`.
 //! Each script's line (its plan, how many passed, which failed) must
 //! match FreeBSD's in `tests/pjdfstest/freebsd-<fs>.txt`, which
 //! `--baseline` records on the FreeBSD host itself with the same program
@@ -28,14 +31,25 @@ use crate::qemu::{Vm, Vmm};
 use crate::util::{self, Result};
 
 const USAGE: &str = "usage: cargo xtask pjdfstest [--arch A] [--vmm qemu|bhyve] [--release] \
-                     [--groups chmod,open,...] [--debug group/NN.t|command] [--baseline [--fs tmpfs,ufs,zfs]]";
+                     [--groups chmod,open,...] [--debug group/NN.t|command] [--baseline [--fs tmpfs,ufs,ufs-nfs4,zfs]]";
 
 /// The file systems the suite runs on, and the directory each run uses.
-const RUNS: &[(&str, &str)] = &[("tmpfs", "/tmp/pjd"), ("ufs", "/var/tmp/pjd")];
+const RUNS: &[(&str, &str)] = &[
+    ("tmpfs", "/tmp/pjd"),
+    ("ufs", "/var/tmp/pjd"),
+    ("ufs-nfs4", "/var/tmp/pjd-nfs4"),
+];
+
+/// The memory disk `ufs-nfs4` runs on in the VM, made before the runs and taken away after.
+const NFS4_SETUP: &str = "mdconfig -a -t swap -s 1g -u 21 && newfs -U /dev/md21 >/dev/null && \
+                          mkdir -p /var/tmp/pjd-nfs4 && \
+                          mount -o nfsv4acls /dev/md21 /var/tmp/pjd-nfs4";
+const NFS4_CLEANUP: &str =
+    "umount /var/tmp/pjd-nfs4 && mdconfig -d -u 21 && rmdir /var/tmp/pjd-nfs4";
 
 /// The file systems FreeBSD's results are recorded for: [`RUNS`]' and ZFS, whose run here waits
 /// for mounted datasets (docs/ZFS-Z2.md).
-const BASELINES: &[&str] = &["tmpfs", "ufs", "zfs"];
+const BASELINES: &[&str] = &["tmpfs", "ufs", "ufs-nfs4", "zfs"];
 
 /// The pool FreeBSD's ZFS results are recorded on: a name nothing on the build server uses.
 const ZFS_POOL: &str = "abysspjd";
@@ -139,6 +153,13 @@ fn record_baseline(arch: Arch, fs_names: &[String]) -> Result<()> {
                 );
                 cleanup.push("umount -f $w/ufs; mdconfig -d -u $ufsmd".to_string());
             }
+            "ufs-nfs4" => {
+                setup.push_str(
+                    "mkdir -p $w/ufs-nfs4\nnfs4md=$(mdconfig -a -t swap -s 1g)\n\
+                     newfs -U /dev/$nfs4md >/dev/null\nmount -o nfsv4acls /dev/$nfs4md $w/ufs-nfs4\n",
+                );
+                cleanup.push("umount -f $w/ufs-nfs4; mdconfig -d -u $nfs4md".to_string());
+            }
             "zfs" => {
                 setup.push_str(&format!(
                     "mkdir -p $w/zfs\nzfsmd=$(mdconfig -a -t swap -s 2g)\n\
@@ -240,6 +261,8 @@ fn run(
             image::STATIC_TOOLS
         ))?;
         session.expect("\nrw-0\r\n", quick)?;
+        session.send(&format!("{NFS4_SETUP}; echo nfs4-$?\n"))?;
+        session.expect("\nnfs4-0\r\n", quick)?;
         if let Some(script) = debug {
             for (_, dir) in RUNS {
                 // A command of its own, or a script to trace.
@@ -253,7 +276,8 @@ fn run(
                 ))?;
                 session.expect("\npjd-debug-done\r\n", SCRIPT_TIMEOUT)?;
             }
-            return session.send("exit\n");
+            session.send(&format!("{NFS4_CLEANUP}; exit\n"))?;
+            return Ok(());
         }
         // Both runs at once, each script's line on the console as well as
         // in its file.
@@ -283,6 +307,8 @@ fn run(
             ))?;
             session.expect(&format!("\npjd-end-{fs_name}\r\n"), quick)?;
         }
+        session.send(&format!("{NFS4_CLEANUP}; echo nfs4-gone-$?\n"))?;
+        session.expect("\nnfs4-gone-0\r\n", quick)?;
         session.send("exit\n")
     })();
     let exited = session.finish(Duration::from_secs(300))?;

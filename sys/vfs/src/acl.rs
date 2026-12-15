@@ -454,7 +454,8 @@ pub(crate) fn access_locked(
 /// an `ACL_TYPE_NFS4` request on a POSIX.1e mount (and the reverse), or
 /// a default ACL asked of anything but a directory.
 fn supported(v: &Vnode, ty: Type) -> Result<(), Errno> {
-    let flags = v.mount().flags();
+    // Through a layer, the file system below answers (nullfs passes the list calls down).
+    let flags = lowest(v).mount().flags();
     if flags & (MNT_ACLS | MNT_NFS4ACLS) == 0 {
         return Err(Errno::EOPNOTSUPP);
     }
@@ -710,7 +711,10 @@ fn nfs4_access(
     want: u32,
 ) -> Result<(), Errno> {
     let a = node.attr(s);
-    if want & nfs4::VMODIFY_PERMS != 0 && a.flags & (IMMUTABLE | abi::stat::SF_SNAPSHOT) != 0 {
+    // The administrative rights stay, so the immutable flag can be taken off again.
+    if want & (nfs4::VMODIFY_PERMS & !nfs4::VADMIN_PERMS) != 0
+        && a.flags & (IMMUTABLE | abi::stat::SF_SNAPSHOT) != 0
+    {
         return Err(Errno::EPERM);
     }
     match nfs4_of(s, node, kind, &a) {
@@ -764,8 +768,18 @@ pub(crate) fn nfs4_inherit(
     nfs4_store(s, node, &a, &acl)
 }
 
+/// The vnode a list is kept on: a layer's is the file system's below, as nullfs passes
+/// `VOP_GETACL`, `VOP_SETACL` and `VOP_ACLCHECK` down.
+fn lowest(v: &Vnode) -> &Vnode {
+    match v.lower() {
+        Some(l) => lowest(l),
+        None => v,
+    }
+}
+
 /// `__acl_get_*` of `ACL_TYPE_NFS4` (`ufs_getacl_nfs4`): needs `VREAD_ACL`.
 fn nfs4_get(s: &Sleepable, v: &Vnode, cred: &Cred) -> Result<Acl, Errno> {
+    let v = lowest(v);
     let st = v.read(s);
     let node = st.live()?.node();
     nfs4_access(s, v.kind(), node, cred, nfs4::VREAD_ACL)?;
@@ -776,6 +790,7 @@ fn nfs4_get(s: &Sleepable, v: &Vnode, cred: &Cred) -> Result<Acl, Errno> {
 /// `__acl_aclcheck_*` of `ACL_TYPE_NFS4` (`ufs_aclcheck_nfs4`): room for what a `chmod` may
 /// add (each entry split in two and six more), and a valid list.
 fn nfs4_check(v: &Vnode, acl: &Acl) -> Result<(), Errno> {
+    let v = lowest(v);
     if acl.0.len() > (abi::acl::ACL_MAX_ENTRIES - 6) / 2 {
         return Err(Errno::ENOSPC);
     }
@@ -784,6 +799,12 @@ fn nfs4_check(v: &Vnode, acl: &Acl) -> Result<(), Errno> {
 
 /// `__acl_set_*` of `ACL_TYPE_NFS4` (`ufs_setacl_nfs4`); deleting one is `EINVAL`.
 fn nfs4_set(s: &Sleepable, v: &Vnode, cred: &Cred, acl: Option<&Acl>) -> Result<(), Errno> {
+    // A read-only layer refuses before the file system below is asked.
+    if v.mount().read_only() {
+        return Err(Errno::EROFS);
+    }
+    let upper = v;
+    let v = lowest(v);
     if v.mount().read_only() {
         return Err(Errno::EROFS);
     }
@@ -798,6 +819,9 @@ fn nfs4_set(s: &Sleepable, v: &Vnode, cred: &Cred, acl: Option<&Acl>) -> Result<
         }
         nfs4_access(s, v.kind(), node, cred, nfs4::VWRITE_ACL)?;
         nfs4_store(s, node, &a, &Nfs4Acl(acl.0.clone()))?;
+    }
+    if !core::ptr::eq(upper, v) {
+        upper.knote(NOTE_ATTRIB);
     }
     v.knote(NOTE_ATTRIB);
     crate::inotify::event(v, abi::inotify::IN_ATTRIB);

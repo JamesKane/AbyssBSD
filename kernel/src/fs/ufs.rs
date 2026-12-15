@@ -1459,6 +1459,15 @@ struct UfsNode {
 }
 
 /// A directory entry's type as a node kind (`None` for a whiteout).
+/// A device's inode keeps no extended attributes (`ffs_*extattr`'s `VN_ISDEV`): nor, so, an
+/// access control list.
+fn not_device(ip: &ufs::Inode) -> Result<(), Errno> {
+    match ip.kind() {
+        ufs::Kind::CharDevice | ufs::Kind::BlockDevice => Err(Errno::EOPNOTSUPP),
+        _ => Ok(()),
+    }
+}
+
 fn kind_of(dtype: u8) -> Option<Kind> {
     use abi::dirent::{DT_BLK, DT_CHR, DT_DIR, DT_FIFO, DT_LNK, DT_REG, DT_SOCK};
     Some(match dtype {
@@ -1874,6 +1883,7 @@ impl Node for UfsNode {
         name: &[u8],
     ) -> Result<Vec<u8>, Errno> {
         let st = self.cell.lock(s);
+        not_device(&st.ip)?;
         self.fs
             .ufs
             .get_extattr(s, &st.ip, ns, name)
@@ -1902,6 +1912,7 @@ impl Node for UfsNode {
         };
         let t = now();
         let mut st = self.cell.lock(s);
+        not_device(&st.ip)?;
         let mut sum = sum.lock(s);
         shared
             .ufs
@@ -1930,6 +1941,7 @@ impl Node for UfsNode {
         let sum = shared.sum()?;
         let t = now();
         let mut st = self.cell.lock(s);
+        not_device(&st.ip)?;
         let mut sum = sum.lock(s);
         let found = shared
             .ufs
@@ -1940,6 +1952,7 @@ impl Node for UfsNode {
 
     fn list_extattr(&self, s: &Sleepable, _cred: &Cred, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
         let st = self.cell.lock(s);
+        not_device(&st.ip)?;
         self.fs.ufs.list_extattr(s, &st.ip, ns).map_err(errno)
     }
 

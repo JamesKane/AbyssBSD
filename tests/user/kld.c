@@ -22,6 +22,7 @@
  * Links with: -lthr
  */
 
+#include <sys/acl.h>
 #include <sys/disk.h>
 #include <sys/param.h>
 #include <sys/mman.h>
@@ -2086,6 +2087,87 @@ fs_module_decides(void)
 	    sf.f_fstypename);
 }
 
+/* The NFSv4 list of `path`, as getfacl -n would print it, into `out`. */
+static void
+nfs4_text(const char *path, char *out, size_t size)
+{
+	acl_t acl;
+	char *text;
+
+	out[0] = '\0';
+	acl = acl_get_file(path, ACL_TYPE_NFS4);
+	CHECK(acl != NULL, "acl_get_file %s: %s", path, strerror(errno));
+	if (acl == NULL)
+		return;
+	text = acl_to_text_np(acl, NULL, ACL_TEXT_NUMERIC_IDS);
+	if (text != NULL) {
+		snprintf(out, size, "%s", text);
+		acl_free(text);
+	}
+	acl_free(acl);
+}
+
+/*
+ * NFSv4 lists on UFS (docs/ZFS-Z2.md §4, K4) through a null mount over it: nullfs passes
+ * the list calls to the file system below, so what is set through it is kept, a chmod
+ * through it rewrites the list once, and a file made through it inherits as one made
+ * below does.
+ */
+static void
+nfs4_through_nullfs(void)
+{
+	static const char list[] =
+	    "user:42:r-----a-R-c--s:-------:allow,"
+	    "owner@:rw-p--aARWcCos:-------:allow,"
+	    "group@:r-----a-R-c--s:-------:allow,"
+	    "everyone@:r-----a-R-c--s:-------:allow";
+	static const char inheriting[] =
+	    "user:42:r-----a-R-c--s:f------:allow,"
+	    "owner@:rwxp--aARWcCos:-------:allow,"
+	    "group@:r-x---a-R-c--s:-------:allow,"
+	    "everyone@:r-x---a-R-c--s:-------:allow";
+	char below[1024], above[1024];
+	acl_t acl;
+	int fd;
+
+	CHECK(shell("/rescue/mdconfig -a -t swap -s 32m -u 20 && "
+	    "/rescue/newfs /dev/md20 >/dev/null && "
+	    "/rescue/mkdir -p /tmp/nfs4 /tmp/nfs4null && "
+	    "/rescue/mount -o nfsv4acls /dev/md20 /tmp/nfs4 && "
+	    "/rescue/mount -t nullfs /tmp/nfs4 /tmp/nfs4null") == 0,
+	    "an NFSv4 UFS under nullfs");
+	CHECK(pathconf("/tmp/nfs4null", _PC_ACL_NFS4) == 1, "_PC_ACL_NFS4");
+	fd = open("/tmp/nfs4null/xxx", O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && close(fd) == 0, "%s", strerror(errno));
+	acl = acl_from_text(list);
+	CHECK(acl != NULL && acl_set_file("/tmp/nfs4null/xxx", ACL_TYPE_NFS4,
+	    acl) == 0, "acl_set_file: %s", strerror(errno));
+	if (acl != NULL)
+		acl_free(acl);
+	nfs4_text("/tmp/nfs4/xxx", below, sizeof(below));
+	nfs4_text("/tmp/nfs4null/xxx", above, sizeof(above));
+	CHECK(strstr(below, "user:42:") != NULL, "the list set through nullfs "
+	    "is not kept: %s", below);
+	CHECK(strcmp(below, above) == 0, "below %s, above %s", below, above);
+
+	/* Through nullfs, as below, a new file inherits. */
+	CHECK(mkdir("/tmp/nfs4null/ddd", 0755) == 0, "%s", strerror(errno));
+	acl = acl_from_text(inheriting);
+	CHECK(acl != NULL && acl_set_file("/tmp/nfs4null/ddd", ACL_TYPE_NFS4,
+	    acl) == 0, "acl_set_file: %s", strerror(errno));
+	if (acl != NULL)
+		acl_free(acl);
+	fd = open("/tmp/nfs4null/ddd/yyy", O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 0 && close(fd) == 0, "%s", strerror(errno));
+	nfs4_text("/tmp/nfs4/ddd/yyy", below, sizeof(below));
+	CHECK(strstr(below, "user:42:") != NULL, "nothing inherited: %s", below);
+
+	CHECK(shell("/rescue/umount /tmp/nfs4null && /rescue/umount /tmp/nfs4 && "
+	    "/rescue/mdconfig -d -u 20 && /rescue/rmdir /tmp/nfs4 /tmp/nfs4null")
+	    == 0, "clean up");
+	printf("kld: NFSv4 lists through nullfs\n");
+}
+
 /* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
 static void
 fs_module_rounds(void)
@@ -2187,6 +2269,7 @@ fs_module(void)
 	FAILS(modfind("ktest_fs"), ENOENT);
 	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");
 	printf("kld: a module's file system\n");
+	nfs4_through_nullfs();
 	fs_module_decides();
 	fs_module_rounds();
 }
