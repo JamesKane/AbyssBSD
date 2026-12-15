@@ -74,6 +74,34 @@ impl State {
     }
 }
 
+/// `f` with what `shared` and `exclusive` hold, the first locked shared and the second
+/// exclusive (`vn_lock_pair`): neither is waited for while the other is held, and the one that
+/// was busy is waited for next. The two may be one vnode, then locked exclusive.
+pub fn locked_pair(
+    s: &Sleepable,
+    shared: &Vnode,
+    exclusive: &Vnode,
+    f: &mut dyn FnMut(&State, &State),
+) {
+    if core::ptr::eq(shared, exclusive) {
+        let w = exclusive.write(s);
+        return f(&w, &w);
+    }
+    loop {
+        let r = shared.read(s);
+        if let Some(w) = exclusive.try_write() {
+            return f(&r, &w);
+        }
+        drop(r);
+        let w = exclusive.write(s);
+        if let Some(r) = shared.try_read() {
+            return f(&r, &w);
+        }
+        drop(w);
+        sched::yield_now();
+    }
+}
+
 /// A file system object in core.
 pub struct Vnode {
     mount: Arc<Mount>,
@@ -432,6 +460,11 @@ impl Vnode {
     /// Exclusive access to the node.
     pub fn write(&self, s: &Sleepable) -> WriteGuard<'_, State> {
         self.state.write(s)
+    }
+
+    /// Shared access if it needs no wait.
+    pub fn try_read(&self) -> Option<ReadGuard<'_, State>> {
+        self.state.try_read()
     }
 
     /// Exclusive access if nobody holds the lock now.

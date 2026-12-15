@@ -4671,3 +4671,24 @@ back, holes and data). The lead made the fixes, tested, not reviewed again.
   - BUG: `vn_flush_cached_data` wrote pages back inside `zfs_holey`'s entry of the file system, and the put's nested entry would wait for ever behind a forced unmount waiting for the first. Resolution: it does nothing; the VFS pushes the pages first.
   - RISK: the put allocated its page with a transaction assigned. Resolution: allocated before the range lock and the transaction. That it allocates at all, and that a block is written page by page, is open (ZFS-Z2.md, step 9.1).
   - NIT: the log record covers pages skipped as cut. Resolution: none needed; replay writes the file's data as it then is.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 9.2
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (block cloning, the
+check of logged clones, the delete rule). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/znode.rs, sys.rs, zfsvfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `clone_range` calls `zfs_clone_range` with both vnodes locked and live, so their znodes stay; nothing of either file system is entered before it, and nothing it calls enters one again (`vn_flush_cached_data` does nothing).
+  - The replay's vector is the C side's, on its stack for the call (`zfs_abyss_zil_replay`); no Rust declaration of `zfs_replay_vector` is left.
+- Findings:
+  - RISK: the pair's loop only tried the destination, so a steady stream of readers could keep a clone out. Resolution: it waits for each side in turn (`vfs::vnode::locked_pair`).
+  - RISK: a logged clone whose block size is not its file's had `dmu_brt_clone` read past the record's block pointers. Resolution: checked against the file before its replay; a block size not a power of two is let through for one block at offset 0 only. No test replays a clone yet.
+  - RISK: `update_pages`' `int` length, as FreeBSD's. Resolution: cloned in pieces of 1 GiB.
+  - NIT: the hook's contract said the file system tells knotes. Resolution: FreeBSD's does not; the contract says so.
+
+### modules/zfs/src/zpl/acl.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: as at step 8.1; only what `common` answers changed (`Undecided` apart from `Privs`).
+- Findings: none; `zaccess_delete` compared branch by branch with FreeBSD's `zfs_zaccess_delete`.

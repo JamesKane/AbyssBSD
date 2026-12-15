@@ -631,7 +631,7 @@ pub(crate) unsafe fn replay(zfsvfs: *mut Zfsvfs) {
         let namecache = (*zfsvfs).z_use_namecache;
         (*zfsvfs).z_use_namecache = 0;
         (*zfsvfs).z_replay = 1;
-        let _ = zil_replay(os, zfsvfs.cast(), (&raw const zfs_replay_vector).cast());
+        let _ = zfs_abyss_zil_replay(os, zfsvfs);
         (*zfsvfs).z_replay = 0;
         (*zfsvfs).z_use_namecache = namecache;
         (*vfs).vfs_flag |= readonly;

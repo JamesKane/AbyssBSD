@@ -35,10 +35,12 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
+#include <netinet/in.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -3682,6 +3684,234 @@ zfs_mapped(void)
 	printf("kld: what a mapping writes reaches the pool\n");
 }
 
+/* What clone_fill put at `i`: no two records alike. */
+static unsigned char
+clone_byte(size_t i)
+{
+	return ((unsigned char)(i * 31 + (i >> 9) * 7 + (i >> 17)));
+}
+
+/* Whether `path` is `size` bytes of clone_byte, but for `edit` at `at` (none if size). */
+static void
+clone_check(const char *path, size_t size, size_t at, unsigned char edit)
+{
+	static unsigned char buf[65536];
+	struct stat st;
+	size_t off = 0, i;
+	ssize_t n;
+	int fd;
+
+	fd = open(path, O_RDONLY);
+	CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+	if (fd < 0)
+		return;
+	CHECK(fstat(fd, &st) == 0 && st.st_size == (off_t)size, "%s: size %jd, not %zu", path,
+	    (intmax_t)st.st_size, size);
+	while ((n = read(fd, buf, sizeof(buf))) > 0) {
+		for (i = 0; i < (size_t)n; i++)
+			if (buf[i] != (off + i == at ? edit : clone_byte(off + i)))
+				break;
+		CHECK(i == (size_t)n, "%s: differs at %zu", path, off + i);
+		if (i != (size_t)n)
+			break;
+		off += (size_t)n;
+	}
+	CHECK(n >= 0, "%s: %s", path, strerror(errno));
+	close(fd);
+}
+
+/* `len` bytes of `in` from `inoff` to `out` at `outoff`, in as many calls as it takes. */
+static int
+clone_to(int in, off_t inoff, int out, off_t outoff, size_t len, unsigned flags)
+{
+	ssize_t n;
+
+	while (len > 0) {
+		n = copy_file_range(in, &inoff, out, &outoff, len, flags);
+		if (n <= 0)
+			return (n == 0 ? EIO : errno);
+		len -= (size_t)n;
+	}
+	return (0);
+}
+
+/*
+ * Block cloning (zfs_clone_range): a file of three records and a tail cloned in its dataset
+ * and to another, with a byte a mapping stored and nobody pushed; onto a file that is mapped;
+ * refused where blocks cannot be shared, which the plain copy then does; the copies their own
+ * afterwards, and kept across an export and an import.
+ */
+static void
+zfs_cloned(void)
+{
+	static unsigned char buf[65536];
+	const size_t rec = 131072, size = 3 * rec + 100;
+	const char *src = "/tmp/zmnt/cl-src", *dst = "/tmp/zmnt/cl-dst";
+	const char *far = "/tmp/zmnt/xdir/cl-far", *old = "/tmp/zmnt/cl-old";
+	const char *part = "/tmp/zmnt/cl-part";
+	unsigned char *m, c;
+	size_t i, n, off;
+	int in, out;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(shell("/rescue/mount -t zfs abz2pop/xdir /tmp/zmnt/xdir") == 0, "mount");
+	CHECK(pathconf("/tmp/zmnt", _PC_CLONE_BLKSIZE) > 0, "the pool does not clone");
+	in = open(src, O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(in >= 0, "%s: %s", src, strerror(errno));
+	for (off = 0; off < size; off += n) {
+		n = MIN(sizeof(buf), size - off);
+		for (i = 0; i < n; i++)
+			buf[i] = clone_byte(off + i);
+		CHECK(write(in, buf, n) == (ssize_t)n, "%s", strerror(errno));
+	}
+	/* Stored through a mapping, and left there: the clone must have it. */
+	m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, in, 0);
+	CHECK(m != MAP_FAILED, "mmap: %s", strerror(errno));
+	if (m != MAP_FAILED)
+		m[rec + 5] = 0xa5;
+
+	out = open(dst, O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(clone_to(in, 0, out, 0, size, COPY_FILE_RANGE_CLONE) == 0, "clone: %s",
+	    strerror(errno));
+	close(out);
+	clone_check(dst, size, rec + 5, 0xa5);
+	out = open(far, O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(clone_to(in, 0, out, 0, size, COPY_FILE_RANGE_CLONE) == 0,
+	    "clone to another dataset: %s", strerror(errno));
+	close(out);
+	clone_check(far, size, rec + 5, 0xa5);
+	/* What is allocated, so after compression: how much is not the point. */
+	CHECK(shell("/rescue/zpool sync abz2pop; "
+	    "v=$(/rescue/zpool get -Hp -o value bcloneused abz2pop); echo \"shared $v\"; "
+	    "/rescue/test \"$v\" -gt 0") == 0, "the blocks are not shared");
+
+	/* A part that is not whole blocks is not cloned, and is copied. */
+	out = open(part, O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(clone_to(in, 1, out, 0, 5000, COPY_FILE_RANGE_CLONE) == EOPNOTSUPP,
+	    "a part cloned");
+	CHECK(clone_to(in, 1, out, 0, 5000, 0) == 0, "copy: %s", strerror(errno));
+	CHECK(pread(out, buf, 5000, 0) == 5000, "%s", strerror(errno));
+	for (i = 0; i < 5000 && buf[i] == clone_byte(i + 1); i++)
+		;
+	CHECK(i == 5000, "the copy differs at %zu", i);
+	close(out);
+
+	/* Over a file whose pages are mapped: the mapping shows what was cloned. */
+	out = open(old, O_CREAT | O_EXCL | O_RDWR, 0644);
+	memset(buf, 0x11, sizeof(buf));
+	for (off = 0; off < size; off += n) {
+		n = MIN(sizeof(buf), size - off);
+		CHECK(write(out, buf, n) == (ssize_t)n, "%s", strerror(errno));
+	}
+	if (m != MAP_FAILED) {
+		unsigned char *o = mmap(NULL, size, PROT_READ, MAP_SHARED, out, 0);
+
+		CHECK(o != MAP_FAILED && o[0] == 0x11 && o[rec + 5] == 0x11, "mmap");
+		CHECK(clone_to(in, 0, out, 0, size, COPY_FILE_RANGE_CLONE) == 0,
+		    "clone over a file: %s", strerror(errno));
+		CHECK(o != MAP_FAILED && o[0] == clone_byte(0) && o[rec + 5] == 0xa5,
+		    "the mapping keeps what was there");
+		munmap(o, size);
+		munmap(m, size);
+	}
+	close(out);
+
+	/* The source changed: the clones are their own. */
+	c = 0x5a;
+	CHECK(pwrite(in, &c, 1, (off_t)(rec + 5)) == 1, "%s", strerror(errno));
+	close(in);
+	clone_check(src, size, rec + 5, 0x5a);
+	clone_check(dst, size, rec + 5, 0xa5);
+	CHECK(shell("/rescue/umount /tmp/zmnt/xdir") == 0, "unmount");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop/xdir /tmp/zmnt/xdir") == 0, "mount");
+	clone_check(src, size, rec + 5, 0x5a);
+	clone_check(dst, size, rec + 5, 0xa5);
+	clone_check(old, size, rec + 5, 0xa5);
+	clone_check(far, size, rec + 5, 0xa5);
+	CHECK(shell("/rescue/umount /tmp/zmnt/xdir") == 0, "unmount");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: blocks cloned in a pool's datasets\n");
+}
+
+/* What the other end of `sv[0]` gets of sendfile(2) of `fd` from `from`, compared. */
+static void
+sent_is(int fd, int to, int from_sock, off_t from, size_t size, const char *what)
+{
+	static unsigned char buf[65536];
+	size_t got = 0, i;
+	off_t sent = 0;
+	int status;
+	ssize_t n;
+	pid_t pid;
+
+	pid = fork();
+	CHECK(pid >= 0, "fork: %s", strerror(errno));
+	if (pid == 0) {
+		close(to);
+		while ((n = read(from_sock, buf, sizeof(buf))) > 0) {
+			for (i = 0; i < (size_t)n; i++)
+				if (buf[i] != clone_byte((size_t)from + got + i))
+					_exit(2);
+			got += (size_t)n;
+		}
+		_exit(got == size - (size_t)from ? 0 : 3);
+	}
+	close(from_sock);
+	CHECK(sendfile(fd, to, from, 0, NULL, &sent, 0) == 0, "%s: sendfile: %s", what,
+	    strerror(errno));
+	CHECK(sent == (off_t)size - from, "%s: sent %jd", what, (intmax_t)sent);
+	close(to);
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "%s: the reader: %#x", what,
+	    status);
+}
+
+/* sendfile(2) of a dataset's file (its pages filled by zfs_getpages), to both socket kinds. */
+static void
+zfs_sendfile(void)
+{
+	static unsigned char buf[65536];
+	const size_t size = 3 * 131072 + 100;
+	struct sockaddr_in sin = { .sin_len = sizeof(sin), .sin_family = AF_INET,
+	    .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+	socklen_t slen = sizeof(sin);
+	size_t off, i, n;
+	int fd, l, c, a, sv[2];
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(shell("/rescue/ifconfig lo0 inet 127.0.0.1/8 up") == 0, "lo0");
+	fd = open("/tmp/zmnt/sent", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	for (off = 0; off < size; off += n) {
+		n = MIN(sizeof(buf), size - off);
+		for (i = 0; i < n; i++)
+			buf[i] = clone_byte(off + i);
+		CHECK(write(fd, buf, n) == (ssize_t)n, "%s", strerror(errno));
+	}
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "%s", strerror(errno));
+	sent_is(fd, sv[0], sv[1], 0, size, "unix");
+	l = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(bind(l, (struct sockaddr *)&sin, sizeof(sin)) == 0 && listen(l, 2) == 0 &&
+	    getsockname(l, (struct sockaddr *)&sin, &slen) == 0, "%s", strerror(errno));
+	c = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(connect(c, (struct sockaddr *)&sin, sizeof(sin)) == 0, "%s", strerror(errno));
+	a = accept(l, NULL, NULL);
+	CHECK(a >= 0, "%s", strerror(errno));
+	sent_is(fd, c, a, 4097, size, "tcp");
+	close(l);
+	close(fd);
+	CHECK(unlink("/tmp/zmnt/sent") == 0, "%s", strerror(errno));
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: sendfile of a dataset's file\n");
+}
+
 /*
  * FreeBSD's fsx on a writable dataset, mapped reads and writes on, with the first seed of
  * FreeBSD's recorded run (tests/corpus/zfs/z2/fsx.txt); its own files go to /tmp.
@@ -3716,6 +3946,8 @@ zfs_mounts(int id)
 	zfs_lists();
 	zfs_xattrs();
 	zfs_mapped();
+	zfs_cloned();
+	zfs_sendfile();
 	zfs_fsx();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");

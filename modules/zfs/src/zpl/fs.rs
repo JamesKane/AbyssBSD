@@ -360,6 +360,31 @@ impl FileSystem for Zfs {
         }
     }
 
+    /// `zfs_freebsd_copy_file_range`: the blocks cloned, between any two datasets of a pool.
+    #[allow(clippy::too_many_arguments, reason = "the trait's")]
+    fn copy_file_range(
+        &self,
+        s: &Sleepable,
+        inv: &vfs::Vnode,
+        inoff: u64,
+        outv: &vfs::Vnode,
+        outoff: u64,
+        len: u64,
+        _flags: u32,
+        _incred: &vfs::Cred,
+        outcred: &vfs::Cred,
+    ) -> Option<Result<u64, Errno>> {
+        // Whether this pool clones; the destination's is the same one, or `zfs_clone_range`
+        // refuses.
+        if !matches!(
+            self.pathconf(Kind::Regular, abi::fcntl::_PC_CLONE_BLKSIZE),
+            Ok(1..)
+        ) {
+            return None;
+        }
+        super::znode::clone_range(s, inv, inoff, outv, outoff, len, outcred)
+    }
+
     /// The first step of `zfs_umount`: with `force`, the file system is marked unmounted
     /// before the vnodes go, so no new operation reaches a doomed one.
     fn begin_unmount(&self, _s: &Sleepable, force: bool) -> Result<(), Errno> {

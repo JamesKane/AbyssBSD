@@ -69,8 +69,3 @@ unwritten! {
 unwritten! {
     zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform
 }
-
-// zfs/zfs_znode_os.c: nothing reaches it (zfs_cmpldev is zpl/znode.rs).
-unwritten! {
-    zfs_rlimit_fsize
-}

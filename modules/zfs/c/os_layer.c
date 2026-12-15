@@ -8,6 +8,8 @@
 #include <sys/zfs_context.h>
 #include <sys/abd_impl.h>
 #include <sys/arc_impl.h>
+#include <sys/dbuf.h>
+#include <sys/dnode.h>
 #include <sys/dmu_objset.h>
 #include <sys/spa.h>
 #include <sys/spa_impl.h>
@@ -1035,14 +1037,17 @@ zfs_abyss_zil_header_flags(zilog_t *zilog)
 /*
  * The first record of a log to replay that this layer cannot replay yet, its type, or 0
  * (zil_parse over what zil_replay_log_record would replay): a TX_SETATTR asking for a project
- * identifier (sa_add_projid needs z_acl_cached), and a create whose dnode is not one to
- * DNODE_MAX_SLOTS slots (dnode_hold_impl asserts on it). zil_replay destroys the log however
+ * identifier (sa_add_projid needs z_acl_cached), a create whose dnode is not one to
+ * DNODE_MAX_SLOTS slots (dnode_hold_impl asserts on it), and a clone whose block size, range
+ * or count of block pointers is not one zfs_log_clone_range writes (zfs_clone_range_replay
+ * divides by the first and asserts the rest). zil_replay destroys the log however
  * its records end, so the mount is refused instead, the log kept.
  */
 struct zfs_abyss_scan {
 	uint64_t claim_txg;
 	uint64_t replay_seq;
 	boolean_t swap;
+	boolean_t cloning;
 	uint64_t found;
 };
 
@@ -1087,6 +1092,29 @@ zfs_abyss_scan_lr(zilog_t *zilog, const lr_t *lr, void *arg, uint64_t txg)
 		}
 		return (0);
 	}
+	case TX_CLONE_RANGE: {
+		const lr_clone_range_t *lc = (const lr_clone_range_t *)lr;
+		uint64_t off, len, blksz, nbps;
+
+		sc->found = type;
+		/* An other-endian one's block pointers are not swapped by the replay. */
+		if (!sc->cloning || sc->swap || reclen < sizeof (*lc))
+			return (EINVAL);
+		off = lc->lr_offset;
+		len = lc->lr_length;
+		blksz = lc->lr_blksz;
+		nbps = lc->lr_nbps;
+		if (blksz < SPA_MINBLOCKSIZE || blksz > SPA_MAXBLOCKSIZE ||
+		    blksz % SPA_MINBLOCKSIZE != 0 || off % blksz != 0 || len == 0 ||
+		    off >= MAXOFFSET_T || len > MAXOFFSET_T - off ||
+		    nbps != (len - 1) / blksz + 1 ||
+		    /* A block not a power of two is a file's only one. */
+		    (!ISP2(blksz) && (off != 0 || nbps != 1)) ||
+		    nbps > (reclen - sizeof (*lc)) / sizeof (blkptr_t))
+			return (EINVAL);
+		sc->found = 0;
+		return (0);
+	}
 	case TX_SETATTR: {
 		const lr_setattr_t *ls = (const lr_setattr_t *)lr;
 		const lr_attr_t *la = (const lr_attr_t *)(ls + 1);
@@ -1128,6 +1156,8 @@ zfs_abyss_zil_unreplayable(zilog_t *zilog)
 		.claim_txg = zh->zh_claim_txg,
 		.replay_seq = zh->zh_replay_seq,
 		.swap = BP_SHOULD_BYTESWAP(&zh->zh_log),
+		.cloning = spa_feature_is_enabled(zilog->zl_spa,
+		    SPA_FEATURE_BLOCK_CLONING),
 		.found = 0,
 	};
 
@@ -1136,6 +1166,51 @@ zfs_abyss_zil_unreplayable(zilog_t *zilog)
 	(void) zil_parse(zilog, zfs_abyss_scan_blk, zfs_abyss_scan_lr, &sc,
 	    zh->zh_claim_txg, B_TRUE);
 	return (sc.found);
+}
+
+/*
+ * A TX_CLONE_RANGE record replayed, if its file has blocks of the record's size, or one block
+ * that can grow to it, as it had when the record was written. Otherwise dmu_brt_clone, which
+ * takes the count of blocks from the file, would read past the record's block pointers. The
+ * scan above checked the record in itself.
+ */
+static int
+zfs_abyss_replay_clone(void *arg1, void *arg2, boolean_t byteswap)
+{
+	zfsvfs_t *zfsvfs = arg1;
+	const lr_clone_range_t *lr = arg2;
+	dmu_buf_impl_t *db;
+	znode_t *zp;
+	boolean_t fits;
+	int error;
+
+	if (byteswap)
+		return (SET_ERROR(EINVAL));
+	error = zfs_zget(zfsvfs, lr->lr_foid, &zp);
+	if (error != 0)
+		return (error == ENOENT ? 0 : error);
+	db = (dmu_buf_impl_t *)sa_get_db(zp->z_sa_hdl);
+	DB_DNODE_ENTER(db);
+	fits = zp->z_blksz == lr->lr_blksz || (zp->z_blksz < lr->lr_blksz &&
+	    zp->z_size <= zp->z_blksz && DB_DNODE(db)->dn_maxblkid == 0);
+	DB_DNODE_EXIT(db);
+	zrele(zp);
+	if (!fits)
+		return (SET_ERROR(EINVAL));
+	return (zfs_replay_vector[TX_CLONE_RANGE](arg1, arg2, byteswap));
+}
+
+/* zil_replay with zfs_replay.c's functions, a clone's through the check above. */
+boolean_t
+zfs_abyss_zil_replay(objset_t *os, zfsvfs_t *zfsvfs)
+{
+	zil_replay_func_t *vector[TX_MAX_TYPE];
+	int i;
+
+	for (i = 0; i < TX_MAX_TYPE; i++)
+		vector[i] = zfs_replay_vector[i];
+	vector[TX_CLONE_RANGE] = zfs_abyss_replay_clone;
+	return (zil_replay(os, zfsvfs, vector));
 }
 
 /*

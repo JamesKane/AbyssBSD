@@ -460,8 +460,6 @@ unsafe extern "C" {
     pub(crate) static zfs_attr_table: u8;
     pub(crate) static zfs_userquota_prop_prefixes: [*const c_char; 12];
     pub(crate) static zil_replay_disable: c_int;
-    /// The replay functions by record type (`zfs_replay.c`), handed whole to `zil_replay`.
-    pub(crate) static zfs_replay_vector: [*const c_void; 0];
 
     pub(crate) fn mutex_init(m: *mut KMutex, name: *const c_char, kind: c_int, arg: *mut c_void);
     pub(crate) fn mutex_destroy(m: *mut KMutex);
@@ -537,7 +535,6 @@ unsafe extern "C" {
     pub(crate) fn zil_open(os: *mut Objset, get_data: GetData, sums: *mut c_void) -> *mut Zilog;
     pub(crate) fn zil_close(zilog: *mut Zilog);
     pub(crate) fn zil_commit(zilog: *mut Zilog, oid: u64) -> c_int;
-    pub(crate) fn zil_replay(os: *mut Objset, arg: *mut c_void, vector: *const c_void) -> Bool;
     pub(crate) fn zil_destroy(zilog: *mut Zilog, keep_first: Bool) -> Bool;
     pub(crate) fn zfs_get_data(
         arg: *mut c_void,
@@ -856,6 +853,7 @@ unsafe extern "C" {
     pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);
     pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
     pub(crate) fn zfs_abyss_zil_header_flags(zilog: *mut Zilog) -> u64;
+    pub(crate) fn zfs_abyss_zil_replay(os: *mut Objset, zfsvfs: *mut Zfsvfs) -> Bool;
     pub(crate) fn zfs_abyss_zil_unreplayable(zilog: *mut Zilog) -> u64;
     // modules/zfs/spl/src/mem.rs.
     pub(crate) fn zfs_kmem_alloc(size: usize, flags: c_int) -> *mut u8;
@@ -896,6 +894,14 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn zfs_abyss_getpages(zp: *mut Znode, start: u64, buf: *mut u8, len: u64) -> c_int;
     pub(crate) fn zfs_holey(zp: *mut Znode, cmd: c_ulong, off: *mut i64) -> c_int;
+    pub(crate) fn zfs_clone_range(
+        inzp: *mut Znode,
+        inoff: *mut u64,
+        outzp: *mut Znode,
+        outoff: *mut u64,
+        len: *mut u64,
+        cr: *mut c_void,
+    ) -> c_int;
     pub(crate) fn zfs_abyss_putpages(
         zp: *mut Znode,
         off: u64,

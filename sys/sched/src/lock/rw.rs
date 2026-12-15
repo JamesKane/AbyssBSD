@@ -651,6 +651,19 @@ macro_rules! shared_exclusive {
                 }
             }
 
+            /// Shared access if readers may enter now, without waiting.
+            pub fn try_read(&self) -> Option<ReadGuard<'_, T>> {
+                if !self.core.try_read() {
+                    return None;
+                }
+                witness::acquire_try(self.core.class, ptr::from_ref(&self.core).addr());
+                Some(ReadGuard {
+                    core: &self.core,
+                    value: &self.value,
+                    _not_send: PhantomData,
+                })
+            }
+
             /// Whether the running thread holds it for writing (`sx_xlocked`).
             #[must_use]
             pub fn is_write_mine(&self) -> bool {

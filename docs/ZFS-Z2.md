@@ -943,3 +943,31 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   expected offsets are ZFS's 128 KiB records, not yet FreeBSD's recorded answers: the next
   capture adds them); and runs FreeBSD's fsx (`-N 20000 -S 7`) on a writable dataset. Not yet:
   the other fsx seeds, the small-memory cases, `sendfile`, block cloning.
+- **Step 9.2, block cloning and `sendfile`** (2026-12-15). `copy_file_range` between files of
+  one pool, across its datasets too, is `zfs_clone_range` (K8's hook; znode.rs `clone_range`):
+  the source's dirty pages pushed first with nothing held, then the source's vnode shared and
+  the destination's exclusive (`vfs::vnode::locked_pair`, FreeBSD's `vn_lock_pair`). Where FreeBSD answers `ENOSYS` (a
+  range not of whole blocks, another pool, cloning off) the generic copy does it, or
+  `COPY_FILE_RANGE_CLONE` is refused (`EOPNOTSUPP`). `zfs_rlimit_fsize` is written. Differs from
+  FreeBSD: where the source's pages cannot be pushed the generic copy is used (FreeBSD clones
+  without them), and a range past 1 GiB is cloned in pieces, since `update_pages` takes its
+  length as an `int`, which one chunk of 16 MiB blocks overflows (FreeBSD's leaves the
+  destination's mapped pages stale). A log's `TX_CLONE_RANGE` is checked before it is replayed:
+  the record in itself before the mount (which is refused, the log kept), and against its
+  file's block size at its turn (`zfs_abyss_replay_clone`), since `dmu_brt_clone` takes its
+  count of blocks from the file and only asserts that the record has as many. A byte-swapped one
+  is refused. `sendfile` needed nothing: it sends the file's object's pages, filled by
+  `zfs_getpages`. The `kld` case clones within a dataset and to another, with a byte stored
+  through a mapping and not pushed, over a file that is mapped; finds the blocks shared
+  (`bcloneused`), the copies independent and all kept across an export and an import; and sends
+  a file to a UNIX and a TCP socket. Not yet: a log with `TX_CLONE_RANGE` to replay (the next
+  capture).
+- **Step 7.7, pjdfstest on a dataset** (2026-12-15, x86_64). The first run, `mkdir` only, found
+  that an unprivileged user could not remove a file of theirs: `zfs_zaccess_common`'s `-1`
+  (the list says nothing of the access) was taken for `EACCES` (an entry denies it), so
+  `zaccess_delete` asked for privilege where FreeBSD goes on to write and search on the
+  directory. Fixed (`Common::Undecided`); every earlier test ran as root. With it all 230
+  scripts give FreeBSD's results on a dataset, `granular` (NFSv4 lists), no longer left out,
+  among them. `chflags/09.t`, a known difference on every file system for want of a jail's
+  address, only lacked `/usr/sbin` (`jail(8)`) in the run's `PATH`: it passes on all four, and
+  tests/pjdfstest/known-differences.txt is empty. Not yet: aarch64 (step 11).

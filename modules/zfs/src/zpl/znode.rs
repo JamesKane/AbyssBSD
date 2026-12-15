@@ -1163,6 +1163,96 @@ impl DirectoryNode for ZNode {
     }
 }
 
+/// `zfs_freebsd_copy_file_range`: `len` bytes of `inv` from `inoff` cloned to `outv` at
+/// `outoff`, the bytes cloned; `None` (FreeBSD's `ENOSYS`) where the generic copy is to do it:
+/// cloning off or not enabled on the pool, another pool, a range not of whole blocks.
+pub(crate) fn clone_range(
+    s: &Sleepable,
+    inv: &vfs::Vnode,
+    inoff: u64,
+    outv: &vfs::Vnode,
+    outoff: u64,
+    len: u64,
+    cred: &Cred,
+) -> Option<Result<u64, Errno>> {
+    // What a mapping stored in the source goes to the pool first, with nothing held
+    // (`zfs_clone_range`'s flush: [`vn_flush_cached_data`]). If it cannot, the generic copy
+    // reads the pages; FreeBSD's would clone the blocks without it.
+    if let Some(o) = inv.object(s) {
+        let end = inoff.saturating_add(len).div_ceil(PAGE);
+        if o.sync_waiting(s, inoff / PAGE, end).is_err() {
+            return None;
+        }
+    }
+    let mut result = None;
+    vfs::vnode::locked_pair(s, inv, outv, &mut |ing, outg| {
+        let zp_of = |st: &vfs::vnode::State| {
+            let n = st.live().ok()?.node().as_any().downcast_ref::<ZNode>()?;
+            Some(n.zp())
+        };
+        let (Some(inzp), Some(outzp)) = (zp_of(ing), zp_of(outg)) else {
+            return;
+        };
+        // SAFETY: both vnodes are live and locked, so their znodes stay for the call.
+        result = unsafe { clone_locked(inzp, inoff, outzp, outoff, len, cred) };
+        if outv.watched() {
+            // A knote's view of the size; FreeBSD's clone tells its knotes nothing.
+            outv.size_changed(rd!(outzp, z_size));
+        }
+    });
+    result
+}
+
+/// [`clone_range`] with both vnodes locked.
+///
+/// # Safety
+/// Live znodes, the source's vnode locked and the destination's exclusively.
+unsafe fn clone_locked(
+    inzp: *mut Znode,
+    mut inoff: u64,
+    outzp: *mut Znode,
+    mut outoff: u64,
+    len: u64,
+    cred: &Cred,
+) -> Option<Result<u64, Errno>> {
+    // In pieces (of whole blocks, whatever their size): `zfs_clone_range` refreshes the
+    // destination's resident pages through `update_pages`, whose length is an `int`, and one
+    // of its own chunks of 16 MiB blocks is more than that holds.
+    const PIECE: u64 = 1 << 30;
+    let mut done = 0;
+    let mut result = Ok(());
+    while done < len {
+        let asked = (len - done).min(PIECE);
+        let mut n = asked;
+        // SAFETY: the caller's contract; `zfs_clone_range` enters their file systems itself;
+        // the offsets, the length and the credential outlive it.
+        let error = measure(Path::Clone, || unsafe {
+            zfs_clone_range(
+                inzp,
+                &raw mut inoff,
+                outzp,
+                &raw mut outoff,
+                &raw mut n,
+                core::ptr::from_ref(cred).cast_mut().cast(),
+            )
+        });
+        if error != 0 {
+            result = Err(errno(error));
+            break;
+        }
+        done += n;
+        if n < asked {
+            break;
+        }
+    }
+    match result {
+        Err(Errno::EXDEV | Errno::EAGAIN | Errno::EINVAL | Errno::EOPNOTSUPP) if done == 0 => None,
+        Err(e) if done == 0 => Some(Err(e)),
+        // What was cloned before an error is what was copied, as `zfs_clone_range` has it.
+        _ => Some(Ok(done)),
+    }
+}
+
 /// `zfs_freebsd_rename`: the VFS's ends of a rename as znodes (`EXDEV` for another file
 /// system's), then `zfs_do_rename_impl`, every vnode locked by the caller.
 pub(crate) fn rename(zfsvfs: *mut Zfsvfs, r: vfs::Rename<'_>) -> Result<(), Errno> {
@@ -1214,12 +1304,13 @@ fn slot<'a>(zb: *mut ZBox) -> &'a sync::PreemptLock<Option<(Arc<Object>, Arc<Det
     unsafe { &(*zb).object }
 }
 
-/// `vn_flush_cached_data`: nothing to do. Its one caller reached here is `zfs_holey`, whose
-/// dirty pages [`vfs::Vnode::seek_extent`] wrote back first, with nothing held. FreeBSD's
-/// writes them here, inside `zfs_holey`'s entry of the file system; the put enters it again,
-/// and this teardown lock, unlike FreeBSD's, does not let a reader in past a waiting writer
-/// (a forced unmount), so the nested entry would never return. `zfs_rewrite`, the other
-/// caller, must push its pages before it enters when it is brought in.
+/// `vn_flush_cached_data`: nothing to do. Its callers reached here are `zfs_holey` and
+/// `zfs_clone_range`, whose dirty pages [`vfs::Vnode::seek_extent`] and [`clone_range`] wrote
+/// back first, with nothing held. FreeBSD's writes them here, inside the caller's entry of the
+/// file system; the put enters it again, and this teardown lock, unlike FreeBSD's, does not
+/// let a reader in past a waiting writer (a forced unmount), so the nested entry would never
+/// return. `zfs_rewrite`, the last caller, must push its pages before it enters when it is
+/// brought in.
 #[unsafe(no_mangle)]
 extern "C" fn vn_flush_cached_data(_vp: *mut CVnode, _sync: Bool) {}
 
@@ -1421,6 +1512,16 @@ unsafe extern "C" fn zfs_abyss_uio_skip(abyss: *mut c_void, n: usize) -> c_int {
 unsafe extern "C" fn zfs_abyss_vfs_timestamp(ts: *mut Timespec) {
     // SAFETY: the caller's contract.
     unsafe { ts.write(vfs::now()) };
+}
+
+/// `zfs_rlimit_fsize`: a clone ending at `end` refused past the running thread's
+/// `RLIMIT_FSIZE`, `EFBIG` with `SIGXFSZ` sent.
+#[unsafe(no_mangle)]
+extern "C" fn zfs_rlimit_fsize(end: i64) -> c_int {
+    match vfs::rlimit_fsize(end.cast_unsigned()) {
+        Ok(()) => 0,
+        Err(e) => e as c_int,
+    }
 }
 
 /// `vn_rlimit_fsize` (FreeBSD's `vn_rlimit_fsizex` without adjustment): a user's write to a

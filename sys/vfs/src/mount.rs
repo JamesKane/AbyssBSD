@@ -249,8 +249,8 @@ pub trait FileSystem: Send + Sync + Any {
     /// layer (FreeBSD's `VOP_COPY_FILE_RANGE`, asked when both mounts are of this type: ZFS
     /// clones blocks across the datasets of a pool); the bytes copied, `len` at most. Both
     /// ranges are range-locked, and `len` already cut to `RLIMIT_FSIZE`; the file system
-    /// clears set-id bits and tells knotes as its `write` does, the caller sends inotify's
-    /// events. `incred` and `outcred` are FreeBSD's, the files' (for now both the caller's: the
+    /// clears set-id bits as its `write` does and keeps [`Vnode::cached_size`] (FreeBSD's
+    /// clone tells its knotes nothing), the caller sends inotify's events. `incred` and `outcred` are FreeBSD's, the files' (for now both the caller's: the
     /// files keep no credential of their opener). `None` leaves it to the generic copy
     /// (`ENOSYS`), which refuses `COPY_FILE_RANGE_CLONE`.
     #[allow(clippy::too_many_arguments)] // `VOP_COPY_FILE_RANGE`'s
