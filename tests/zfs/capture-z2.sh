@@ -6,7 +6,9 @@
 #
 #     ssh abyss-build sh -s -- /var/tmp/abz2-capture /path/to/fsx.c [section...] < tests/zfs/capture-z2.sh
 #
-# The sections are pop, gz, zil and work (the traces, access control lists and fsx); all by default.
+# The sections are pop, gz, zil, work (the traces, access control lists and fsx) and log; these by
+# default. A further one, ask, makes no pool: it asks FreeBSD about the image of pop kept before
+# (POP_IMG, its abz2pop.img.zst), imported read-only from a copy.
 #
 # The machine has pools of its own, so, as Z1's capture.sh: the pools are on memory disks over
 # files in the output directory, under names beginning "abz2"; every create and import takes -R,
@@ -17,17 +19,19 @@ set -eu
 out=$1
 fsx_c=$2
 shift 2
-sections=${*:-pop gz zil work}
+sections=${*:-pop gz zil work log}
 want() { case " $sections " in *" $1 "*) return 0 ;; esac; return 1; }
 pop=abz2pop     # populated: what a mount must list as FreeBSD does
 gz=abz2gz       # gzip-compressed
 zil=abz2zil     # an intent log left to replay
 work=abz2work   # traces, access control lists, fsx
+log=abz2log     # an intent log with clones and a directory-form attribute, left to replay
 # Only the chosen sections' pools are checked for and cleaned up: another capture may hold the rest.
 pools=
-for sec in pop gz zil work; do
+for sec in pop gz zil work log; do
     if want $sec; then eval "pools=\"\$pools \$$sec\""; fi
 done
+if want ask && ! want pop; then pools="$pools $pop"; fi
 mds=
 
 [ -e "$out" ] && { echo "$out exists; give a new directory" >&2; exit 1; }
@@ -200,6 +204,122 @@ listing "$out/alt/$zil" "$out/$zil-listing.txt"
 doas zpool export $zil
 detach "$md"
 rm "$out/img/$zil-replayed.img"
+
+fi
+# --- an intent log with TX_CLONE_RANGE and TX_MKXATTR -------------------------------------------
+if want log; then
+# 224 MiB: a size of its own, as gz's.
+attach $log 224m
+log_md=$md
+doas zpool create -R "$out/alt" -O sync=always $log "/dev/$log_md"
+doas zfs create -o xattr=dir $log/xdir
+l="$out/alt/$log"
+# What is cloned must be on the disk before the freeze: a dirty block is copied instead.
+doas sh -c "cd '$l' && dd if=/dev/random of=source bs=1000 count=400 status=none &&
+    dd if=/dev/random of=over bs=128k count=2 status=none && echo plain >xdir/file"
+doas zpool sync $log
+doas zpool freeze $log
+doas sh -c "
+    cd '$l'
+    cp source cloned
+    cp source xdir/cloned
+    cp source over
+    setextattr user color blue xdir/file
+    setextattr system kept yes xdir/file
+    touch done
+"
+doas zpool export $log
+detach "$log_md"
+cp "$out/img/$log.img" "$out/img/$log-replayed.img"
+keep $log
+md=$(doas mdconfig -a -t vnode -f "$out/img/$log-replayed.img")
+mds="$mds $md"
+# The records themselves, to show the clones were logged as clones.
+doas zdb -iii -e -p "/dev/$md" $log 2>&1 | grep -oE 'TX_[A-Z_]+' | sort | uniq -c >"$out/$log-records.txt" || true
+doas zpool import -R "$out/alt" -d "/dev/$md" $log
+(
+    cd "$l"
+    doas find . -type f -print0 | sort -z | doas xargs -0 sha256 -r
+    doas find . -type f -print0 | sort -z | doas xargs -0 stat -f '%z %Sp %u %g %N'
+    for ns in user system; do
+        doas find . -type f | sort | while read -r f; do
+            for n in $(doas lsextattr -qh $ns "$f"); do
+                echo "$f $ns $n=$(doas getextattr -qh $ns "$n" "$f")"
+            done
+        done
+    done
+) >"$out/$log-listing.txt" 2>&1
+doas zpool sync $log
+doas zpool get -Hp -o property,value bcloneused,bclonesaved $log >>"$out/$log-listing.txt"
+doas zpool export $log
+detach "$md"
+rm "$out/img/$log-replayed.img"
+
+fi
+# --- FreeBSD's answers about the kept pop image --------------------------------------------------
+if want ask; then
+zstd -dq "$POP_IMG" -o "$out/img/ask.img"
+md=$(doas mdconfig -a -t vnode -o readonly -f "$out/img/ask.img")
+mds="$mds $md"
+doas zpool import -N -o readonly=on -o cachefile=none -R "$out/ask" -d "/dev/$md" $pop
+doas mkdir -p "$out/ask"
+cat >"$out/seek.c" <<'C'
+#include <sys/types.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+/* Every stretch of data and hole of each file, up to the answer that ends them. */
+int
+main(int argc, char **argv)
+{
+	for (int i = 1; i < argc; i++) {
+		int fd = open(argv[i], O_RDONLY), whence = SEEK_DATA;
+		off_t end = lseek(fd, 0, SEEK_END), at = 0;
+
+		printf("%s size %jd:", argv[i], (intmax_t)end);
+		for (int n = 0; n < 64; n++) {
+			off_t to = lseek(fd, at, whence);
+
+			printf(" %s(%jd)=", whence == SEEK_DATA ? "data" : "hole", (intmax_t)at);
+			if (to < 0) {
+				printf("%s", errno == ENXIO ? "ENXIO" : strerror(errno));
+				break;
+			}
+			printf("%jd", (intmax_t)to);
+			at = to;
+			whence = whence == SEEK_DATA ? SEEK_HOLE : SEEK_DATA;
+		}
+		printf("\n");
+		close(fd);
+	}
+	return (0);
+}
+C
+cc -O2 -o "$out/seek" "$out/seek.c"
+doas zfs mount $pop
+doas zfs mount $pop/xdir
+(
+    cd "$out/ask/$pop"
+    echo "# seek"
+    doas "$out/seek" holes xdir/holes text random xdir/text xdir/random
+    for ns in user system; do
+        echo "# $ns"
+        doas find . | sort | while read -r f; do
+            if names=$(doas lsextattr -qh $ns "$f" 2>&1); then
+                for n in $names; do echo "$f $n=$(doas getextattr -qh $ns "$n" "$f" 2>&1)"; done
+            else
+                echo "$f: $names"
+            fi
+        done
+    done
+) >"$out/$pop-asked.txt" 2>&1
+doas zpool export $pop
+detach "$md"
+rm "$out/img/ask.img" "$out/seek" "$out/seek.c"
+doas rm -rf "$out/ask"
 
 fi
 # --- traces, access control lists, fsx -----------------------------------------------------------

@@ -462,6 +462,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     let gzip = fresh("freebsd-gzip", "abz2gz.img.zst")?;
     let pop = fresh("freebsd-pop", "z2/abz2pop.img.zst")?;
     let zil = fresh("freebsd-zil", "z2/abz2zil.img.zst")?;
+    let log = fresh("freebsd-log", "z2/abz2log.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
     for (id, img) in [
@@ -469,6 +470,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
         ("zfsgzip", &gzip),
         ("zfspop", &pop),
         ("zfszil", &zil),
+        ("zfslog", &log),
         ("zfsblank", &blank),
     ] {
         devices.extend([
@@ -553,6 +555,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: extended attributes set on FreeBSD's pool read as there",
             "kld: what a mapping writes reaches the pool",
             "kld: blocks cloned in a pool's datasets",
+            "kld: a log's clones and attribute directory replayed as on FreeBSD",
             "kld: sendfile of a dataset's file",
             "kld: fsx on a dataset as on FreeBSD",
             "kld: zfs datasets mount",
@@ -601,6 +604,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: extended attributes set on FreeBSD's pool read as there",
             "kld: what a mapping writes reaches the pool",
             "kld: blocks cloned in a pool's datasets",
+            "kld: a log's clones and attribute directory replayed as on FreeBSD",
             "kld: sendfile of a dataset's file",
             "kld: fsx on a dataset as on FreeBSD",
             "kld: zfs datasets mount",
@@ -648,6 +652,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: extended attributes set on FreeBSD's pool read as there",
             "kld: what a mapping writes reaches the pool",
             "kld: blocks cloned in a pool's datasets",
+            "kld: a log's clones and attribute directory replayed as on FreeBSD",
             "kld: sendfile of a dataset's file",
             "kld: fsx on a dataset as on FreeBSD",
             "kld: zfs datasets mount",
@@ -696,6 +701,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: extended attributes set on FreeBSD's pool read as there",
             "kld: what a mapping writes reaches the pool",
             "kld: blocks cloned in a pool's datasets",
+            "kld: a log's clones and attribute directory replayed as on FreeBSD",
             "kld: sendfile of a dataset's file",
             "kld: fsx on a dataset as on FreeBSD",
             "kld: zfs datasets mount",

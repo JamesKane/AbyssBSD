@@ -38,6 +38,14 @@ Made by `tests/zfs/capture-z2.sh` on FreeBSD 15.1 amd64, 2026-12-14 (`z2/release
   writes, links, renames, removals, truncations, owners, modes, attributes and an access control
   list, then exported: its intent log holds them all, to replay at import.
   `z2/abz2zil-listing.txt` is the pool as FreeBSD left it after replaying.
+- `z2/abz2log.img.zst`: a 224 MiB pool frozen as `abz2zil`, its logs holding three
+  `TX_CLONE_RANGE` (a file cloned within its dataset, to the child `xdir`, and over another file)
+  and a `TX_MKXATTR` (the child is `xattr=dir`), to replay at mount. `z2/abz2log-listing.txt` is
+  the pool as FreeBSD left it after replaying, with the blocks shared;
+  `z2/abz2log-records.txt` counts the record types `zdb -iii` names (two of each are the names
+  of its summaries).
+- `z2/abz2pop-asked.txt`: FreeBSD's answers about `abz2pop`, read-only: the data and holes
+  `lseek` finds in its files, and each path's extended attributes.
 - `z2/trace/`: each command's output (`.txt`) and its system calls that ask of the kernel
   (`.calls`: `nmount`, `unmount`, ZFS `ioctl`s, `statfs`), from `truss -f` and `ZFS_IOC_TRACE`:
   mounting and unmounting (and forced), a legacy `mount -t zfs`, `readonly` and `atime` changed on

@@ -960,8 +960,10 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `zfs_getpages`. The `kld` case clones within a dataset and to another, with a byte stored
   through a mapping and not pushed, over a file that is mapped; finds the blocks shared
   (`bcloneused`), the copies independent and all kept across an export and an import; and sends
-  a file to a UNIX and a TCP socket. Not yet: a log with `TX_CLONE_RANGE` to replay (the next
-  capture).
+  a file to a UNIX and a TCP socket. FreeBSD's `abz2log`, whose
+  logs hold three clones and a `TX_MKXATTR`, is replayed with FreeBSD's outcome, the blocks
+  shared and saved to the byte; FreeBSD's `lseek` answers and each path's attributes in
+  `abz2pop` are recorded (`abz2pop-asked.txt`) and are what the case expects.
 - **Step 7.7, pjdfstest on a dataset** (2026-12-15, x86_64). The first run, `mkdir` only, found
   that an unprivileged user could not remove a file of theirs: `zfs_zaccess_common`'s `-1`
   (the list says nothing of the access) was taken for `EACCES` (an entry denies it), so

@@ -1,0 +1,16 @@
+a8275789fa7502968df24be3e03842f94453e554307a29ea22f72f83f3e21cc7 ./cloned
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ./done
+a8275789fa7502968df24be3e03842f94453e554307a29ea22f72f83f3e21cc7 ./over
+a8275789fa7502968df24be3e03842f94453e554307a29ea22f72f83f3e21cc7 ./source
+a8275789fa7502968df24be3e03842f94453e554307a29ea22f72f83f3e21cc7 ./xdir/cloned
+dacf36547c7774a0a170806363b5d412991fbc0d6260b2c00b1d3a80a816c23f ./xdir/file
+400000 -rw-r--r-- 0 0 ./cloned
+0 -rw-r--r-- 0 0 ./done
+400000 -rw-r--r-- 0 0 ./over
+400000 -rw-r--r-- 0 0 ./source
+400000 -rw-r--r-- 0 0 ./xdir/cloned
+6 -rw-r--r-- 0 0 ./xdir/file
+./xdir/file user color=blue
+./xdir/file system kept=yes
+bcloneused	401408
+bclonesaved	1204224

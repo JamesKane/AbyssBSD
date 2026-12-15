@@ -1,0 +1,23 @@
+# seek
+holes size 4194304: data(0)=0 hole(0)=131072 data(131072)=2097152 hole(2097152)=2228224 data(2228224)=ENXIO
+xdir/holes size 4194304: data(0)=0 hole(0)=131072 data(131072)=2097152 hole(2097152)=2228224 data(2228224)=ENXIO
+text size 880000: data(0)=0 hole(0)=880000 data(880000)=ENXIO
+random size 524288: data(0)=0 hole(0)=524288 data(524288)=ENXIO
+xdir/text size 880000: data(0)=0 hole(0)=880000 data(880000)=ENXIO
+xdir/random size 524288: data(0)=0 hole(0)=524288 data(524288)=ENXIO
+# user
+./dir/fifo: 
+./dir/hard color=green
+./random color=green
+./text empty=
+./xdir/dir/fifo: 
+./xdir/dir/hard color=green
+./xdir/random color=green
+./xdir/text empty=
+# system
+./dir/fifo: 
+./dir/hard acl-free=yes
+./random acl-free=yes
+./xdir/dir/fifo: 
+./xdir/dir/hard acl-free=yes
+./xdir/random acl-free=yes

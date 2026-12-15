@@ -2283,8 +2283,8 @@ zfs_listing(void)
 		CHECK(strcmp(out, pop_xattrs) == 0, "extended attributes:\n%s", out);
 		/*
 		 * Holes and data as ZFS finds them, a record (128 KiB) at a time: tests/zfs/
-		 * capture-z2.sh wrote "head" at 0 and "middle" at 2 MiB of a 4 MiB file. (Not yet
-		 * in the corpus: the next capture records FreeBSD's answers.)
+		 * capture-z2.sh wrote "head" at 0 and "middle" at 2 MiB of a 4 MiB file, and
+		 * FreeBSD answers so (abz2pop-asked.txt).
 		 */
 		{
 			static const char *const holey[] = { "/tmp/zmnt/holes",
@@ -3839,6 +3839,77 @@ zfs_cloned(void)
 	printf("kld: blocks cloned in a pool's datasets\n");
 }
 
+/*
+ * A log of FreeBSD's with three TX_CLONE_RANGE (within a dataset, to another, over a file of
+ * other blocks) and a TX_MKXATTR replayed at the mounts of its pool's two datasets: the files,
+ * the attributes and the blocks shared are as FreeBSD's replay leaves them
+ * (tests/corpus/zfs/z2/abz2log-listing.txt), and so after a second import.
+ */
+static void
+zfs_log_clones(void)
+{
+	static const char blob[] =
+	    "a8275789fa7502968df24be3e03842f94453e554307a29ea22f72f83f3e21cc7";
+	static const struct {
+		const char *path, *sum;
+		off_t size;
+	} files[] = {
+		{ "/tmp/zmnt/source", blob, 400000 },
+		{ "/tmp/zmnt/cloned", blob, 400000 },
+		{ "/tmp/zmnt/over", blob, 400000 },
+		{ "/tmp/zmnt/xdir/cloned", blob, 400000 },
+		{ "/tmp/zmnt/xdir/file",
+		    "dacf36547c7774a0a170806363b5d412991fbc0d6260b2c00b1d3a80a816c23f", 6 },
+		{ "/tmp/zmnt/done",
+		    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0 },
+	};
+	static unsigned char buf[65536];
+	unsigned char digest[SHA256_DIGEST_LENGTH];
+	char hex[2 * SHA256_DIGEST_LENGTH + 1], v[16];
+	struct stat st;
+	SHA256_CTX ctx;
+	size_t i, j;
+	ssize_t n;
+	int fd, round;
+
+	for (round = 0; round < 2; round++) {
+		ZPOOL("import", "-fN", "-ocachefile=none", "abz2log", NULL, NULL);
+		CHECK(shell("/rescue/mount -t zfs abz2log /tmp/zmnt") == 0, "mount");
+		CHECK(shell("/rescue/mount -t zfs abz2log/xdir /tmp/zmnt/xdir") == 0, "mount");
+		for (i = 0; i < nitems(files); i++) {
+			fd = open(files[i].path, O_RDONLY);
+			CHECK(fd >= 0 && fstat(fd, &st) == 0 && st.st_size == files[i].size,
+			    "%s, round %d: %s, size %jd", files[i].path, round, strerror(errno),
+			    fd >= 0 ? (intmax_t)st.st_size : -1);
+			if (fd < 0)
+				continue;
+			SHA256_Init(&ctx);
+			while ((n = read(fd, buf, sizeof(buf))) > 0)
+				SHA256_Update(&ctx, buf, (size_t)n);
+			close(fd);
+			SHA256_Final(digest, &ctx);
+			for (j = 0; j < sizeof(digest); j++)
+				snprintf(hex + 2 * j, 3, "%02x", digest[j]);
+			CHECK(n == 0 && strcmp(hex, files[i].sum) == 0, "%s, round %d: %s",
+			    files[i].path, round, hex);
+		}
+		memset(v, 0, sizeof(v));
+		CHECK(extattr_get_file("/tmp/zmnt/xdir/file", EXTATTR_NAMESPACE_USER, "color", v,
+		    sizeof(v) - 1) == 4 && strcmp(v, "blue") == 0, "color %d: %s", round, v);
+		memset(v, 0, sizeof(v));
+		CHECK(extattr_get_file("/tmp/zmnt/xdir/file", EXTATTR_NAMESPACE_SYSTEM, "kept", v,
+		    sizeof(v) - 1) == 3 && strcmp(v, "yes") == 0, "kept %d: %s", round, v);
+		CHECK(shell("/rescue/zpool sync abz2log; "
+		    "s=$(/rescue/zpool get -Hp -o value bcloneused,bclonesaved abz2log); "
+		    "/rescue/echo $s; /rescue/test \"$(/rescue/echo $s)\" = '401408 1204224'")
+		    == 0, "the blocks shared are not FreeBSD's");
+		CHECK(shell("/rescue/umount /tmp/zmnt/xdir") == 0, "unmount");
+		CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+		ZPOOL("export", "abz2log", NULL, NULL, NULL, NULL);
+	}
+	printf("kld: a log's clones and attribute directory replayed as on FreeBSD\n");
+}
+
 /* What the other end of `sv[0]` gets of sendfile(2) of `fd` from `from`, compared. */
 static void
 sent_is(int fd, int to, int from_sock, off_t from, size_t size, const char *what)
@@ -3947,6 +4018,7 @@ zfs_mounts(int id)
 	zfs_xattrs();
 	zfs_mapped();
 	zfs_cloned();
+	zfs_log_clones();
 	zfs_sendfile();
 	zfs_fsx();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
