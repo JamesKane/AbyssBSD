@@ -527,3 +527,13 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
     `devclass_driver_added`), and the old buses attached again and wrote to the freed pages,
     on every run, once onto a device gate's counts. The tests now delete their buses
     (`device_delete_child`) before the pages go.
+- **Step 5, memory pressure** (2026-12-14). The `kld` case `fs_module_pages_pressed`, in the small
+  guest (`x86_64-kld-lowmem`): fsx with mapping on `ktest_fs`'s `data` while hogs, one after
+  another, take memory until the kernel (no swap) kills them; fsx passes, the page daemon works
+  meanwhile (`v_pdpages` rises). A release build needed the vm calls the pager uses named in the
+  kernel's export table, and two stand-ins (reviewed). Found on the way, open: `v_free_count`
+  counts the kernel zone's free pages (at least 32 MiB, an eighth of memory), which user pages
+  never come from, so a small guest's processes are killed with some 40 MiB "free"; FreeBSD has no
+  such zone, and its count is what a process can have. K5's two remaining items move to step 9,
+  where ZFS's pager needs them and shows them: a `Sleepable` handed to pagers, and pager writes
+  that leave pages dirty (over quota) or complete when the intent log commits.

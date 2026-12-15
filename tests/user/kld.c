@@ -2206,6 +2206,54 @@ nfs4_through_nullfs(void)
  * on, on ktestfs's `data`, whose bytes are the file system's and whose pager is its own; then
  * with a slow pager. fsx's own files go to /tmp.
  */
+/*
+ * fsx on ktestfs's own pages while hogs, one after another, take memory until the kernel (no
+ * swap) kills them, as zfs_under_pressure's does: each time the page daemon takes clean file
+ * pages, the file's among them, whose pager wrote them back and fills them again
+ * (docs/ZFS-Z2.md step 5). The killer takes the process with the most memory, a hog, never
+ * fsx.
+ */
+static void
+fs_module_pages_pressed(void)
+{
+	const size_t chunk = 4 << 20;
+	uint64_t before;
+	int status;
+	pid_t pid;
+
+	before = number("vm.stats.vm.v_pdpages");
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		for (;;) {
+			pid_t hog = fork();
+
+			if (hog == 0) {
+				for (;;) {
+					char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE,
+					    MAP_ANON | MAP_PRIVATE, -1, 0);
+
+					if (p == MAP_FAILED)
+						_exit(1);
+					memset(p, 1, chunk);
+				}
+			}
+			if (hog < 0 || waitpid(hog, &status, 0) != hog)
+				_exit(2);
+			usleep(200000);
+		}
+	}
+	CHECK(shell("cd /mnt && /usr/tests/fsx/fsx -q -N 20000 -S 3 -P /tmp data "
+	    ">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; "
+	    "exit $r") == 0, "fsx under memory pressure");
+	kill(pid, SIGKILL);
+	CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+	CHECK(number("vm.stats.vm.v_pdpages") > before,
+	    "the page daemon looked at no page");
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	printf("kld: fsx on a module's own pages under memory pressure\n");
+}
+
 static void
 fs_module_pages(void)
 {
@@ -2233,6 +2281,8 @@ fs_module_pages(void)
 		    i < nitems(runs) ? "" : " (slow pager)");
 		CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
 	}
+	if (small_guest())
+		fs_module_pages_pressed();
 	CHECK(kldunload(id) == 0, "unload: %s", strerror(errno));
 	(void)unlink("/tmp/data.fsxgood");
 	(void)unlink("/tmp/data.fsxlog");
