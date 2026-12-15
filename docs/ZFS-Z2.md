@@ -760,3 +760,28 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   found the object leaked on a late failure in `zfs_mknode`, the made znode touched after
   another load could have taken it, and `zfs_acl_inherit`'s `aclmode=restricted` rule missing;
   all fixed. Stack marks (debug): create 5,280 and link 3,168 on x86_64, 6,992 and 4,216 on aarch64.
+- **Step 7.3, names removed** (2026-12-15). `zfs_remove` and `zfs_rmdir` are written in
+  Rust (zpl/unlink.rs) under their C names (replay finds the file by name, as
+  `zfs_lookup_internal` does) and as the node operations (`zfs_remove_`, `zfs_rmdir_`), with
+  `zfs_link_destroy`, `zfs_dropname`'s normalized match, `zfs_zaccess_delete` with
+  `zfs_delete_final_check` and the sticky rule (acl.rs), the unlinked set
+  (`zfs_unlinked_add`), and `zfs_rmnode` run from the vnode's reclaim (`zfs_zinactive`, skipped
+  on a read-only mount) with `zfs_purgedir` for an extended attribute directory; the porting
+  layer's two refusals go. An unlinked file's pages are not written back at its reclaim
+  (`VV_NOSYNC`). The drain (`zfs_unlinked_drain`) runs synchronously at a read-write mount, as
+  FreeBSD's `zfsvfs_setup` runs it, from `Zfs::mounted`, the first point `zfs_zget` can reach the
+  mount (the mount is not attached yet); step 7.6 puts the replay after it. The drain an
+  extended attribute directory queues runs on the pool's release queue, which the teardown
+  now waits for at least once. `zfs_zget` keeps taking its use before it reads the znode under
+  the object's hold, and lets an unlinked file's use go on the release queue, so its last
+  going never frees the file inside the C's caller. The `kld` case removes one of a hard link's
+  names, refuses a directory with an entry (`ENOTEMPTY`) then removes it empty, refuses the
+  wrong kinds (`ENOTDIR`, `EPERM`), removes a file while open (it reads and writes with no
+  links, and the dataset's `nunlinked` count rises at its last close, not before), refuses names
+  in a removed directory (`ENOENT`), and mounts a clone of a snapshot taken while that file was
+  open, whose drain frees it (`nunlinked` 1); the pool imported again has none of the names.
+  Not yet: the sticky rule and the access rules are exercised by pjdfstest (7.7); extended
+  attribute directories (`xattr=dir`) come with step 8, which tests `zfs_purgedir`. The review
+  (docs/UNSAFE-REVIEW.md) found that the step had moved `zfs_zget`'s use after its unlinked
+  check, which let a concurrent unlink and last close free the znode it returned; fixed. Stack
+  marks (debug, x86_64): remove 3,904, an unlinked file's free 4,272.

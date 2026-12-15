@@ -4470,3 +4470,43 @@ lead made the fixes, tested, not reviewed again.
   - A stored list's version other than the FUID form's is read and kept as version 0's.
 - Findings:
   - NIT: a stored version of 2 or more was parsed as version 0 but kept as itself. Resolution: normalised.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.3
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (names removed).
+The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/unlink.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_remove` and `zfs_rmdir` have FreeBSD's prototypes; the record types, `Z*` flags and `ZFS_NO_OBJECT` are asserted in os_layer.c.
+  - `link_destroy` reaches the znodes through their raw places, every bulk list's places living until its update returns; the link count is clamped before it is lowered, and the directory's counts wrap as the C's.
+  - `rmnode` runs only from a vnode's reclaim, on a znode nothing else reaches, its file system live; on every failure the file stays in the unlinked set and the handle goes with the znode (`Drop`); the object is deleted under its hold, the box freed after by its node.
+  - The ZAP walks (`zfs_abyss_zap_each`) hand their callbacks a pointer valid for the walk only; a callback may remove entries, which the cursor survives.
+  - The drain runs without entering the file system, as FreeBSD's: at mount before the mount is attached, and from the release queue, which an unmount's teardown waits for.
+- Findings:
+  - NIT: debug assertions on the extended attribute directory's lookup, the drain's object type and its link update would stop a debug build on a damaged pool. Resolution: removed; the cases go on as FreeBSD's release build does, the directory's re-add to the set ignored where FreeBSD verifies (commented).
+  - NIT: an unlinked file's dirty pages were written back at reclaim, which FreeBSD skips (`VV_NOSYNC`). Resolution: skipped.
+  - COMMENT: freeing an extended attribute directory takes the teardown's inactive lock again, nested, for its files' reclaims; the lock prefers writers. Resolution: none; FreeBSD nests the same way, and the teardown takes it for writing only after every vnode is reclaimed (commented).
+  - COMMENT: the drain comes after `zil_destroy` here, before it on FreeBSD. Resolution: harmless while there is no replay; step 7.6 puts it before the replay.
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_zget` takes its use before reading the znode's state under the object's hold, so a racing last use sees it and does not reclaim; an unlinked file's use goes to the release queue, never dropped inside the C's caller.
+  - Reclaim runs `zfs_zinactive` under the teardown's inactive lock and lets it go before the node's drop takes it again.
+- Findings:
+  - BUG: the step first took `zfs_zget`'s use after the unlinked check, so a concurrent unlink and last close could reclaim and free the znode it returned. Resolution: the use is taken first again; an unlinked file's is let go on the release queue.
+
+### modules/zfs/src/zpl/acl.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zaccess_delete` and `sticky_remove_access` follow `zfs_zaccess_delete`, `zfs_delete_final_check` and `zfs_sticky_remove_access`, their credentials and znodes live for the call.
+- Findings: none.
+
+### modules/zfs/src/zpl/sys.rs, fs.rs, zfsvfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The new externs have OpenZFS's prototypes (`zfs_panic_recover` variadic, called with three 64-bit numbers for three `%llu`).
+  - `Zfs::mounted` drains only a read-write mount, before anything else reaches it; the teardown waits for the release queue at least once, so a queued drain ends before it.
+- Findings: none.
