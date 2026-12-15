@@ -871,5 +871,6 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   waits for (`spa_evicting_os_wait`) only on a pool that syncs. Open, not the file system's: once in
   the runs (release, aarch64), `zpool list` just after the load exited 0 with nothing on the
   test's pipe where it prints `no pools available` (its `printf`, flushed at exit); the case
-  passed on its rerun. A pipe that loses a writer's last data at its exit, or ends its read
-  early, would explain it.
+  passed on its rerun. With no pools `zpool_do_list` always prints it before returning 0, and
+  the test has no signal handler then: a kernel defect (a pipe that loses a writer's last data at
+  its exit, or ends a read early), open.
