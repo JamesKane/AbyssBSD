@@ -24,6 +24,7 @@
 
 #include <sys/acl.h>
 #include <sys/disk.h>
+#include <sys/extattr.h>
 #include <sys/param.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
@@ -2164,6 +2165,61 @@ paths_under(const char *dir, char **paths, int max)
 }
 
 /*
+ * The extended attributes of each of paths (not followed), as `lsextattr -h` and
+ * `getextattr -h` give them: a line for each path with any, or with an error, naming each
+ * namespace's attributes with their values (or its error), into out.
+ */
+static void
+xattr_lines(char **paths, int n, char *out, size_t size)
+{
+	static const struct {
+		int ns;
+		const char *name;
+	} nss[] = {
+		{ EXTATTR_NAMESPACE_USER, "user" },
+		{ EXTATTR_NAMESPACE_SYSTEM, "system" },
+	};
+	char names[1024], name[256], value[256], line[2048];
+	ssize_t len, v, off;
+	size_t k, used = 0;
+	int i, l;
+
+	out[0] = '\0';
+	for (i = 0; i < n; i++) {
+		line[0] = '\0';
+		for (k = 0; k < nitems(nss); k++) {
+			len = extattr_list_link(paths[i], nss[k].ns, names, sizeof(names));
+			if (len < 0) {
+				snprintf(line + strlen(line), sizeof(line) - strlen(line),
+				    " %s: %s", nss[k].name, strerror(errno));
+				continue;
+			}
+			for (off = 0; off < len; off += 1 + l) {
+				l = (unsigned char)names[off];
+				CHECK(off + 1 + l <= len, "%s: a name past the list", paths[i]);
+				if (off + 1 + l > len)
+					break;
+				memcpy(name, names + off + 1, (size_t)l);
+				name[l] = '\0';
+				v = extattr_get_link(paths[i], nss[k].ns, name, value,
+				    sizeof(value) - 1);
+				if (v < 0) {
+					snprintf(line + strlen(line), sizeof(line) - strlen(line),
+					    " %s %s: %s", nss[k].name, name, strerror(errno));
+					continue;
+				}
+				value[v] = '\0';
+				snprintf(line + strlen(line), sizeof(line) - strlen(line),
+				    " %s %s=%s", nss[k].name, name, value);
+			}
+		}
+		if (line[0] != '\0' && used < size)
+			used += (size_t)snprintf(out + used, size - used, "%s:%s\n", paths[i],
+			    line);
+	}
+}
+
+/*
  * FreeBSD's populated pool, mounted read-only as FreeBSD listed it (its datasets xdir and gz
  * over their directories), lists as there (tests/corpus/zfs/z2/abz2pop-listing.txt): `ls`,
  * with the `+` of a file with an access list, and every file's list (`getfacl -h`).
@@ -2171,6 +2227,15 @@ paths_under(const char *dir, char **paths, int max)
 static void
 zfs_listing(void)
 {
+	static const char pop_xattrs[] =
+	    "./dir/fifo: user: Operation not supported system: Operation not supported\n"
+	    "./dir/hard: user color=green system acl-free=yes\n"
+	    "./random: user color=green system acl-free=yes\n"
+	    "./text: user empty=\n"
+	    "./xdir/dir/fifo: user: Operation not supported system: Operation not supported\n"
+	    "./xdir/dir/hard: user color=green system acl-free=yes\n"
+	    "./xdir/random: user color=green system acl-free=yes\n"
+	    "./xdir/text: user empty=\n";
 	static char out[16384];
 	char *ls[] = { __DECONST(char *, "/rescue/ls"), __DECONST(char *, "-loR"),
 	    __DECONST(char *, "."), NULL };
@@ -2206,6 +2271,14 @@ zfs_listing(void)
 		CHECK(chdir("/") == 0, "%s", strerror(errno));
 		CHECK(status == 0 && strcmp(out, pop_getfacl) == 0,
 		    "getfacl -h, status %d:\n%s", status, out);
+		/*
+		 * The extended attributes tests/zfs/capture-z2.sh set, in the system attributes
+		 * (the pool's root) and in attribute directories (xattr=dir); a fifo has none.
+		 */
+		CHECK(chdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+		xattr_lines(paths, n, out, sizeof(out));
+		CHECK(chdir("/") == 0, "%s", strerror(errno));
+		CHECK(strcmp(out, pop_xattrs) == 0, "extended attributes:\n%s", out);
 		for (i = 0; i < n; i++)
 			free(paths[i]);
 	}
@@ -3323,6 +3396,14 @@ zfs_replayed(void)
 		CHECK(chdir("/") == 0, "%s", strerror(errno));
 		CHECK(status == 0 && strcmp(out, zil_getfacl) == 0,
 		    "replayed getfacl %d, status %d:\n%s", round, status, out);
+		{
+			char v[16] = "";
+			ssize_t got = extattr_get_file("/tmp/zmnt/made/file",
+			    EXTATTR_NAMESPACE_USER, "replayed", v, sizeof(v) - 1);
+
+			CHECK(got == 3 && strcmp(v, "yes") == 0, "replayed attribute %d: %zd %s",
+			    round, got, got < 0 ? strerror(errno) : v);
+		}
 		/*
 		 * The times the records carry: the creates' (their record's), and what the
 		 * log did not touch; FreeBSD's listing shows them in the minute 15:20 of
@@ -3356,6 +3437,154 @@ zfs_replayed(void)
 }
 
 /*
+ * Extended attributes set, replaced, listed and removed on FreeBSD's pool, in its root's
+ * system attributes (xattr=sa, where a value past 32 KiB goes to the attribute directory
+ * and a later small one comes back, removing the other copy) and in attribute directories
+ * (its xdir dataset); refused names, a fifo's refusal, a file with an attribute directory
+ * removed; kept across an export, and refused on a read-only import.
+ */
+static void
+zfs_xattrs(void)
+{
+	static const char *const dirs[] = { "/tmp/zmnt", "/tmp/zmnt/xdir" };
+	static char big[40000], buf[40001];
+	static const char *const bad[] = { "a/b", "user.x", "freebsd:x", "system.x",
+	    "security.x", "trusted.x" };
+	char path[64], list[64];
+	ssize_t r;
+	size_t d, i;
+	int fd;
+
+	memset(big, 'x', sizeof(big));
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt && "
+	    "/rescue/mount -t zfs abz2pop/xdir /tmp/zmnt/xdir") == 0, "read-write mounts");
+	for (d = 0; d < nitems(dirs); d++) {
+		snprintf(path, sizeof(path), "%s/xa-file", dirs[d]);
+		fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
+		CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+		if (fd >= 0)
+			close(fd);
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "k", "v1", 2);
+		CHECK(r == 2, "%s: set: %zd %s", path, r, strerror(errno));
+		memset(buf, 0, sizeof(buf));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "k", buf, sizeof(buf));
+		CHECK(r == 2 && strcmp(buf, "v1") == 0, "%s: get: %zd %s", path, r, buf);
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "k", big, sizeof(big));
+		CHECK(r == (ssize_t)sizeof(big), "%s: a large set: %zd %s", path, r,
+		    strerror(errno));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "k", NULL, 0);
+		CHECK(r == (ssize_t)sizeof(big), "%s: a large size: %zd %s", path, r,
+		    strerror(errno));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "k", buf, sizeof(buf));
+		CHECK(r == (ssize_t)sizeof(big) && memcmp(buf, big, sizeof(big)) == 0,
+		    "%s: a large get: %zd", path, r);
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "k", "v2", 2);
+		CHECK(r == 2, "%s: set again: %zd %s", path, r, strerror(errno));
+		memset(buf, 0, sizeof(buf));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "k", buf, sizeof(buf));
+		CHECK(r == 2 && strcmp(buf, "v2") == 0, "%s: get again: %zd %s", path, r, buf);
+		r = extattr_list_file(path, EXTATTR_NAMESPACE_USER, list, sizeof(list));
+		CHECK(r == 2 && memcmp(list, "\001k", 2) == 0, "%s: one copy: %zd", path, r);
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_SYSTEM, "s", "sys", 3);
+		CHECK(r == 3, "%s: a system set: %zd %s", path, r, strerror(errno));
+		r = extattr_list_file(path, EXTATTR_NAMESPACE_SYSTEM, list, sizeof(list));
+		CHECK(r == 2 && memcmp(list, "\001s", 2) == 0, "%s: system list: %zd", path, r);
+		for (i = 0; i < nitems(bad); i++) {
+			errno = 0;
+			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, bad[i], "v", 1);
+			CHECK(r == -1 && errno == EINVAL, "%s: name %s: %zd %s", path, bad[i], r,
+			    strerror(errno));
+		}
+		CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, "k") == 0,
+		    "%s: delete: %s", path, strerror(errno));
+		errno = 0;
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "k", buf, sizeof(buf));
+		CHECK(r == -1 && errno == ENOATTR, "%s: deleted: %zd %s", path, r,
+		    strerror(errno));
+		errno = 0;
+		CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, "k") == -1 &&
+		    errno == ENOATTR, "%s: deleted twice: %s", path, strerror(errno));
+		r = extattr_list_file(path, EXTATTR_NAMESPACE_USER, list, sizeof(list));
+		CHECK(r == 0, "%s: none left: %zd %s", path, r, strerror(errno));
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "kept", "yes", 3);
+		CHECK(r == 3, "%s: kept: %zd %s", path, r, strerror(errno));
+		if (d == 1) {
+			/*
+			 * In an attribute directory, `.` is the directory (EISDIR, as FreeBSD's
+			 * open of it); `..`, the file itself on FreeBSD, is refused.
+			 */
+			errno = 0;
+			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, ".", "v", 1);
+			CHECK(r == -1 && errno == EISDIR, "%s: set .: %zd %s", path, r,
+			    strerror(errno));
+			errno = 0;
+			r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, ".", buf, sizeof(buf));
+			CHECK(r == -1 && errno == EISDIR, "%s: get .: %zd %s", path, r,
+			    strerror(errno));
+			errno = 0;
+			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "..", "v", 1);
+			CHECK(r == -1 && errno == EINVAL, "%s: set ..: %zd %s", path, r,
+			    strerror(errno));
+			errno = 0;
+			CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, ".") == -1 &&
+			    errno == EINVAL, "%s: delete .: %s", path, strerror(errno));
+		}
+		/* A file with an attribute directory, removed; and a fifo, which has none. */
+		snprintf(path, sizeof(path), "%s/xa-gone", dirs[d]);
+		fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
+		CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+		if (fd >= 0)
+			close(fd);
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "k", big, sizeof(big));
+		CHECK(r == (ssize_t)sizeof(big), "%s: set: %zd %s", path, r, strerror(errno));
+		CHECK(unlink(path) == 0, "%s: %s", path, strerror(errno));
+		snprintf(path, sizeof(path), "%s/xa-fifo", dirs[d]);
+		CHECK(mkfifo(path, 0644) == 0, "%s: %s", path, strerror(errno));
+		errno = 0;
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "k", "v", 1);
+		CHECK(r == -1 && errno == EOPNOTSUPP, "%s: %zd %s", path, r, strerror(errno));
+		CHECK(unlink(path) == 0, "%s: %s", path, strerror(errno));
+	}
+	CHECK(shell("/rescue/umount /tmp/zmnt/xdir && /rescue/umount /tmp/zmnt") == 0,
+	    "unmounts");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt && "
+	    "/rescue/mount -t zfs -o ro abz2pop/xdir /tmp/zmnt/xdir") == 0,
+	    "read-only mounts");
+	for (d = 0; d < nitems(dirs); d++) {
+		snprintf(path, sizeof(path), "%s/xa-file", dirs[d]);
+		memset(buf, 0, sizeof(buf));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "kept", buf, sizeof(buf));
+		CHECK(r == 3 && strcmp(buf, "yes") == 0, "%s: kept: %zd %s", path, r, buf);
+		memset(buf, 0, sizeof(buf));
+		r = extattr_get_file(path, EXTATTR_NAMESPACE_SYSTEM, "s", buf, sizeof(buf));
+		CHECK(r == 3 && strcmp(buf, "sys") == 0, "%s: system kept: %zd %s", path, r,
+		    buf);
+		errno = 0;
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "kept", "no", 2);
+		CHECK(r == -1 && errno == EROFS, "%s: read-only set: %zd %s", path, r,
+		    strerror(errno));
+		errno = 0;
+		CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, "kept") == -1 &&
+		    errno == EROFS, "%s: read-only delete: %s", path, strerror(errno));
+		/* The system namespace checks no access: the pool refuses (FreeBSD asserts). */
+		errno = 0;
+		r = extattr_set_file(path, EXTATTR_NAMESPACE_SYSTEM, "s", "new", 3);
+		CHECK(r == -1 && errno == EROFS, "%s: read-only system set: %zd %s", path, r,
+		    strerror(errno));
+		errno = 0;
+		CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_SYSTEM, "s") == -1 &&
+		    errno == EROFS, "%s: read-only system delete: %s", path, strerror(errno));
+	}
+	CHECK(shell("/rescue/umount /tmp/zmnt/xdir && /rescue/umount /tmp/zmnt") == 0,
+	    "unmounts");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: extended attributes set on FreeBSD's pool read as there\n");
+}
+
+/*
  * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, which mounts on a read-only
  * import, replaying nothing, and replays on a writable one (step 7.6).
@@ -3370,6 +3599,7 @@ zfs_mounts(int id)
 	zfs_writes();
 	zfs_replayed();
 	zfs_lists();
+	zfs_xattrs();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }

@@ -892,3 +892,29 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   FreeBSD gives (`restricted` refusing, `EPERM`), refuses POSIX.1e lists (`EINVAL`), a check
   (`EOPNOTSUPP`) and a delete (`EINVAL`), and finds the list kept on a read-only import, where
   a set is refused (`EROFS`).
+- **Step 8.2, extended attributes** (2026-12-15). `zfs_getextattr`, `zfs_setextattr`,
+  `zfs_deleteextattr` and `zfs_listextattr` are the node's extended attribute operations
+  (zpl/xattr.rs), in both of ZFS's forms: an nvlist in the file's system attributes
+  (`xattr=sa`; the common `zfs_sa_get_xattr` and `zfs_sa_set_xattr`) and files in a hidden
+  attribute directory (`xattr=dir`, `zfs_get_xattrdir`), with FreeBSD's names (`freebsd:system:`
+  for the system namespace, none for the user one under `xattr_compat=1`, and `user.` looked
+  for too), its checks in its order, its moves between the forms (a value past 32 KiB goes to
+  the directory and removes the other copy; a later one that fits comes back), and a fifo's
+  `EOPNOTSUPP`. `zfs_make_xattrdir` is written (dir.rs; `zfs_mknode` takes its `IS_XATTR`), so
+  replay's `TX_MKXATTR` is no longer refused. Every call takes the file's attribute lock as a
+  writer (FreeBSD reads under a reader): it is what keeps the attribute directory's other
+  callers out, whose vnodes are not locked. Where FreeBSD differs and would do harm: an
+  attribute named `..` reaches the file itself on FreeBSD, whose data a set would truncate and
+  replace (refused, `EINVAL`, as a delete of `.` or `..` is); a change on a pool imported
+  read-only, which FreeBSD's system namespace lets through to a transaction group that never
+  syncs and an assertion at its log's commit, is `EROFS`; a value's size read from the pool is
+  allocated fallibly (`ENOMEM`). The `kld` case reads every path's attributes on FreeBSD's
+  pool, in both forms, as its capture script set them (the capture's own `lsextattr` stopped at
+  the first fifo); sets, replaces, moves, lists and removes them on both datasets, refuses
+  FreeBSD's forbidden names, removes a file with an attribute directory (`zfs_purgedir`), and
+  finds them kept on a read-only import, where changes are refused; the replayed log's
+  attribute reads. Not yet: a log with `TX_MKXATTR` to replay (FreeBSD's capture has none: the
+  next capture adds an `xattr=dir` dataset to its intent log pool), and the attribute
+  operations under a credential other than root's (pjdfstest, 7.7). Open, the kernel's: a value
+  past 16 MiB is refused by the system call (`MAX_VALUE`), where FreeBSD passes any size to the
+  file system through its `uio`.

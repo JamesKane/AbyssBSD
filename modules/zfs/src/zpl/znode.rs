@@ -785,6 +785,49 @@ impl Node for ZNode {
         Some(unsafe { super::acl::access(self.zp(), cred, want) })
     }
 
+    /// `zfs_getextattr` ([`super::xattr::get`]).
+    fn get_extattr(
+        &self,
+        _s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<Vec<u8>, Errno> {
+        // SAFETY: the vnode holds the znode.
+        unsafe { super::xattr::get(self.zp(), cred, ns, name) }
+    }
+
+    /// `zfs_setextattr` ([`super::xattr::set`]).
+    fn set_extattr(
+        &mut self,
+        _s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+        value: &[u8],
+    ) -> Result<(), Errno> {
+        // SAFETY: the vnode is locked for writing by the caller and holds the znode.
+        unsafe { super::xattr::set(self.zp(), cred, ns, name, value) }
+    }
+
+    /// `zfs_deleteextattr` ([`super::xattr::delete`]).
+    fn delete_extattr(
+        &mut self,
+        _s: &Sleepable,
+        cred: &Cred,
+        ns: u8,
+        name: &[u8],
+    ) -> Result<(), Errno> {
+        // SAFETY: as above.
+        unsafe { super::xattr::delete(self.zp(), cred, ns, name) }
+    }
+
+    /// `zfs_listextattr` ([`super::xattr::list`]).
+    fn list_extattr(&self, _s: &Sleepable, cred: &Cred, ns: u8) -> Result<Vec<Vec<u8>>, Errno> {
+        // SAFETY: the vnode holds the znode.
+        unsafe { super::xattr::list(self.zp(), cred, ns) }
+    }
+
     /// `zfs_freebsd_getacl` ([`super::aclvop::get`]).
     fn get_acl(
         &self,
@@ -1815,17 +1858,57 @@ pub(crate) unsafe extern "C" fn zfs_write_simple(
     pos: i64,
     presid: *mut usize,
 ) -> c_int {
+    // SAFETY: the caller's contract; the kernel's credential lives for ever.
+    let left = match unsafe {
+        kernel_io(
+            zp,
+            data.cast::<u8>().cast_mut(),
+            len,
+            pos,
+            UIO_WRITE,
+            O_SYNC,
+            crate::os::cred::kcred().cast_mut().cast(),
+        )
+    } {
+        Ok(left) => left,
+        Err(e) => return e as c_int,
+    };
+    if presid.is_null() {
+        if left != 0 {
+            return Errno::EIO as c_int;
+        }
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { presid.write(left) };
+    }
+    0
+}
+
+/// One transfer between the kernel's buffer `buf` of `len` bytes and the file at `pos`
+/// (`zfs_read` for `UIO_READ`, `zfs_write` for `UIO_WRITE`), as `VOP_READ` and `VOP_WRITE`
+/// of a kernel `uio` make it: what was not transferred.
+///
+/// # Safety
+/// `zp` is a live znode of an entered file system; `buf` is readable (a write) or writable (a
+/// read) for `len` bytes; `cr` is a live credential.
+pub(crate) unsafe fn kernel_io(
+    zp: *mut Znode,
+    buf: *mut u8,
+    len: usize,
+    pos: i64,
+    rw: c_int,
+    ioflag: c_int,
+    cr: *mut c_void,
+) -> Result<usize, Errno> {
     /// `struct iovec`.
     #[repr(C)]
     struct Iovec {
         base: *mut c_void,
         len: usize,
     }
-    let Ok(resid) = isize::try_from(len) else {
-        return Errno::EINVAL as c_int;
-    };
+    let resid = isize::try_from(len).map_err(|_| Errno::EINVAL)?;
     let mut iov = Iovec {
-        base: data.cast_mut(),
+        base: buf.cast(),
         len,
     };
     let mut cu = CUio {
@@ -1834,7 +1917,7 @@ pub(crate) unsafe extern "C" fn zfs_write_simple(
         offset: pos,
         resid,
         segflg: UIO_SYSSPACE,
-        rw: UIO_WRITE,
+        rw,
         td: null_mut(),
         abyss: null_mut(),
     };
@@ -1848,26 +1931,16 @@ pub(crate) unsafe extern "C" fn zfs_write_simple(
     // SAFETY: the caller's contract; the transfer's vector is the caller's buffer, and `cu`
     // and `zu` live across the call.
     let e = unsafe {
-        zfs_write(
-            zp,
-            &raw mut zu,
-            O_SYNC,
-            crate::os::cred::kcred().cast_mut().cast(),
-        )
+        if rw == UIO_READ {
+            zfs_read(zp, &raw mut zu, ioflag, cr)
+        } else {
+            zfs_write(zp, &raw mut zu, ioflag, cr)
+        }
     };
     if e != 0 {
-        return e;
+        return Err(super::zfsvfs::errno(e));
     }
-    let left = cu.resid.cast_unsigned();
-    if presid.is_null() {
-        if left != 0 {
-            return Errno::EIO as c_int;
-        }
-    } else {
-        // SAFETY: the caller's contract.
-        unsafe { presid.write(left) };
-    }
-    0
+    Ok(cu.resid.cast_unsigned())
 }
 
 /// A file's pager (`zfs_getpages`). The file's size is the box's `psize`, which

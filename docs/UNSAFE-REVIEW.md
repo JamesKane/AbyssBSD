@@ -4628,3 +4628,29 @@ node hooks). The lead made the fixes, tested, not reviewed again.
   - The node hooks call aclvop.rs on the vnode's own live znode.
   - `KM_SLEEP` is the shim's value; `zfs_kmem_alloc` and `zfs_kmem_free` moved from zfsvfs.rs unchanged, as did their callers.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 8.2
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (extended
+attributes). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/xattr.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Every call admits, enters (`enter_verify`), then takes the file's attribute lock as a writer; the guards drop in the reverse order, the held attribute files before their directory, all inside the file system's entry.
+  - `z_xattr_cached` is read and changed only under that lock; `zfs_sa_set_xattr` does not replace it, and a failed change frees it after clearing the field, as FreeBSD's does.
+  - The attribute directory is reached only through the file's `ZPL_XATTR` under that lock (replay is single-threaded; `zfs_rmnode` and `zfs_purgedir` run after the file's last reference), which is what stands for the directory's and its files' vnode locks that `dir::create`, `setattr::vop` and `unlink::remove` document.
+  - Values copied out of the nvlist are copied under the lock; a directory walk's callback state lives only for its call.
+- Findings:
+  - BUG: an attribute file's size, read from the pool, sized an infallible allocation (an abort on a damaged or foreign pool). Resolution: reserved fallibly, `ENOMEM`.
+  - BUG: on a pool imported read-only, a system namespace change (no access check to refuse it) reached a transaction that never syncs. Resolution: `EROFS` where the pool is not writable; a writable pool mounted read-only takes it, as FreeBSD's.
+  - NIT: `.` and `..` reached `create`'s `EEXIST` and `ENOATTR`. Resolution: `.` is `EISDIR` on a get or set, as FreeBSD's open; `..`, the file itself on FreeBSD, is refused (`EINVAL`), as a delete of either is.
+  - NIT: no test replays `TX_MKXATTR`, and none runs as another credential. Resolution: the next capture adds one; pjdfstest (7.7).
+
+### modules/zfs/src/zpl/dir.rs, znode.rs, sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_make_xattrdir` follows FreeBSD's: the identifiers forced, the quota with the file's project, the holds (`sa_create`, the file's attributes growing, a new zap), `mknode` with `IS_XATTR` (two links), the file's `ZPL_XATTR` updated in the same transaction, `TX_MKXATTR` logged; on a failed update the new object is deleted in that transaction.
+  - `kernel_io` is `zfs_write_simple`'s transfer for both directions: one kernel vector of the caller's buffer, alive across `zfs_read` or `zfs_write`.
+  - The new externs have OpenZFS's and the spl's prototypes (`krw_t`'s writer is 0).
+- Findings: none.

@@ -32,7 +32,9 @@ use super::aclset::{
     ACE_SPACE, ACL_RESTRICTED, PF_ACL_TRIVIAL, VERSION_INITIAL, ZPL_VERSION_FUID, chmod_setattr,
     chown_setattr, set_common,
 };
-use super::dir::{AT_ATIME, AT_GID, AT_MODE, AT_MTIME, AT_XVATTR, CONTENT_MODIFIED, CTime, Vattr};
+use super::dir::{
+    AT_ATIME, AT_GID, AT_MODE, AT_MTIME, AT_UID, AT_XVATTR, CONTENT_MODIFIED, CTime, Vattr,
+};
 use super::dir::{PF_AV_MODIFIED, PF_PROJINHERIT, enter_verify, sync_always};
 use super::sys::*;
 use super::unlink::{DIRENT_OBJ_MASK, acl_version, external_acl};
@@ -41,7 +43,6 @@ use super::znode::{pager_purge, pager_setsize, zfs_zget, zrele};
 
 /// `vattr_t`'s mask bits this needs beside [`super::dir`]'s.
 const AT_TYPE: u32 = 0x1;
-const AT_UID: u32 = 0x4;
 const AT_FSID: u32 = 0x10;
 const AT_NODEID: u32 = 0x20;
 const AT_NLINK: u32 = 0x40;

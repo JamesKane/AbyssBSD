@@ -15,6 +15,7 @@ mod rename;
 mod setattr;
 pub(crate) mod sys;
 mod unlink;
+mod xattr;
 mod zfsvfs;
 mod znode;
 

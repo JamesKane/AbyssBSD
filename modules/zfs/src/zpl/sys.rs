@@ -9,7 +9,7 @@
 
 #![allow(dead_code)]
 
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::mem::offset_of;
 
 /// Bytes the C owns, aligned as its structures are.
@@ -44,7 +44,7 @@ macro_rules! opaque {
     };
 }
 
-opaque!(Objset Spa DslPool DslDataset DslDir Zilog DmuBuf SaHandle Nvlist Taskq Tx);
+opaque!(Objset Spa DslPool DslDataset DslDir Zilog DmuBuf SaHandle Nvlist Nvpair Taskq Tx);
 
 /// The placeholder `struct vnode` (`include/os/abyss/sys/vnode.h`) a znode points to: the C
 /// reads its type and data, nothing else.
@@ -791,6 +791,32 @@ unsafe extern "C" {
     pub(crate) fn sa_bulk_lookup(hdl: *mut SaHandle, bulk: *mut Bulk, count: c_int) -> c_int;
     pub(crate) fn sa_object_size(hdl: *mut SaHandle, blksize: *mut u32, nblocks: *mut u64);
     pub(crate) fn nvlist_free(nvl: *mut Nvlist);
+    pub(crate) fn nvlist_lookup_byte_array(
+        nvl: *mut Nvlist,
+        name: *const c_char,
+        value: *mut *mut u8,
+        size: *mut c_uint,
+    ) -> c_int;
+    pub(crate) fn nvlist_add_byte_array(
+        nvl: *mut Nvlist,
+        name: *const c_char,
+        value: *const u8,
+        size: c_uint,
+    ) -> c_int;
+    pub(crate) fn nvlist_remove(nvl: *mut Nvlist, name: *const c_char, kind: c_int) -> c_int;
+    pub(crate) fn nvlist_size(nvl: *mut Nvlist, size: *mut usize, encoding: c_int) -> c_int;
+    pub(crate) fn nvlist_next_nvpair(nvl: *mut Nvlist, nvp: *mut Nvpair) -> *mut Nvpair;
+    pub(crate) fn nvpair_name(nvp: *mut Nvpair) -> *const c_char;
+    pub(crate) fn zfs_sa_get_xattr(zp: *mut Znode) -> c_int;
+    pub(crate) fn zfs_sa_set_xattr(
+        zp: *mut Znode,
+        name: *const c_char,
+        value: *const c_void,
+        size: usize,
+    ) -> c_int;
+    /// The spl's `rw_enter` and `rw_exit` (`krw_t`'s writer is 0).
+    pub(crate) fn rw_enter(l: *mut KRwLock, rw: c_int);
+    pub(crate) fn rw_exit(l: *mut KRwLock);
     pub(crate) fn sa_lookup(hdl: *mut SaHandle, attr: u16, buf: *mut c_void, len: u32) -> c_int;
     pub(crate) fn zfs_rangelock_enter(
         rl: *mut RangeLock,

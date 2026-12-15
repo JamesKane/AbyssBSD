@@ -39,6 +39,7 @@ pub(crate) const VFIFO: c_int = 7;
 /// `vattr_t`'s mask bits.
 pub(crate) const AT_TYPE: u32 = 0x1;
 pub(crate) const AT_MODE: u32 = 0x2;
+pub(crate) const AT_UID: u32 = 0x4;
 pub(crate) const AT_GID: u32 = 0x8;
 pub(crate) const AT_ATIME: u32 = 0x100;
 pub(crate) const AT_MTIME: u32 = 0x200;
@@ -92,6 +93,8 @@ pub(crate) const ZRENAMING: c_int = 0x10;
 /// `zfs_mknode`'s flags.
 const IS_ROOT_NODE: u32 = 0x1;
 const IS_XATTR: u32 = 0x2;
+/// `TX_MKXATTR`.
+const TX_MKXATTR: u64 = 3;
 
 /// `MAXPATHLEN`.
 const MAXPATHLEN: usize = 1024;
@@ -293,6 +296,7 @@ unsafe fn mknode(
     va: &Vattr,
     tx: *mut Tx,
     ids: &mut AclIds,
+    mut flag: u32,
 ) -> Result<*mut Znode, Errno> {
     let z = rd!(dzp, z_zfsvfs);
     let os = rd!(z, z_os);
@@ -399,7 +403,6 @@ unsafe fn mknode(
         return Err(errno(e));
     }
     let dzp_pflags = rd!(dzp, z_pflags);
-    let mut flag = 0u32;
     if dzp_pflags & PF_XATTR_FLAG != 0 {
         flag |= IS_XATTR;
     }
@@ -683,7 +686,7 @@ unsafe fn make(
             dmu_tx_abort(tx);
             return Err(errno(e));
         }
-        let zp = match mknode(dzp, va, tx, ids) {
+        let zp = match mknode(dzp, va, tx, ids, 0) {
             Ok(zp) => zp,
             Err(e) => {
                 dmu_tx_commit(tx);
@@ -894,20 +897,111 @@ pub(crate) unsafe fn name_check(zfsvfs: *mut Zfsvfs, name: &CStr) -> Result<(), 
     }
 }
 
-/// `zfs_make_xattrdir`, replay's `TX_MKXATTR`: refused until extended attribute directories
-/// are written (docs/ZFS-Z2.md step 8). A log holding one is refused before its replay
-/// starts (`zfs_abyss_zil_unreplayable`), so this is not reached from a mount.
+/// `zfs_make_xattrdir`: the extended attribute directory of `zp`, made from `vap` (its owner
+/// and group taken as given, as `zfs_acl_ids_create` takes an attribute directory's) and
+/// recorded in the file's attributes, logged as `TX_MKXATTR`; held, in `*xzpp`. Replay's
+/// `TX_MKXATTR` comes here too.
 ///
 /// # Safety
-/// None: nothing is read.
+/// The C's contract: `zp` a live znode of an entered file system, its attribute lock held as
+/// a writer (or replaying); `vap` and `cr` live; `xzpp` writable.
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn zfs_make_xattrdir(
-    _zp: *mut Znode,
-    _vap: *mut Vattr,
-    _xzpp: *mut *mut Znode,
-    _cr: *mut c_void,
+    zp: *mut Znode,
+    vap: *mut Vattr,
+    xzpp: *mut *mut Znode,
+    cr: *mut c_void,
 ) -> c_int {
-    Errno::EOPNOTSUPP as c_int
+    // SAFETY: the caller's contract.
+    unsafe { xzpp.write(null_mut()) };
+    // SAFETY: the caller's contract.
+    match unsafe { make_xattrdir(zp, &*vap, cr.cast()) } {
+        Ok(xzp) => {
+            // SAFETY: the caller's contract.
+            unsafe { xzpp.write(xzp) };
+            0
+        }
+        Err(e) => e as c_int,
+    }
+}
+
+/// The body of [`zfs_make_xattrdir`].
+///
+/// # Safety
+/// As [`zfs_make_xattrdir`].
+pub(crate) unsafe fn make_xattrdir(
+    zp: *mut Znode,
+    va: &Vattr,
+    cr: *const Cred,
+) -> Result<*mut Znode, Errno> {
+    let z = rd!(zp, z_zfsvfs);
+    let f = NewFile {
+        forced: true,
+        ..new_file(va, z)
+    };
+    // SAFETY: the caller's contract.
+    let mut ids = unsafe { aclset::ids_create(zp, &f, cr, None) }?;
+    // SAFETY: entered.
+    if unsafe { aclset::overquota(z, &ids, rd!(zp, z_projid)) } {
+        return Err(Errno::EDQUOT);
+    }
+    let acl_bytes = ids.acl.bytes() as u64;
+    // SAFETY: the caller's contract, throughout.
+    unsafe {
+        let tx = dmu_tx_create(rd!(z, z_os));
+        dmu_tx_hold_sa_create(
+            tx,
+            c_int::try_from(acl_bytes + SA_BASE_ATTR_SIZE).unwrap_or(0),
+        );
+        dmu_tx_hold_sa(tx, rd!(zp, z_sa_hdl), 1);
+        dmu_tx_hold_zap(tx, DMU_NEW_OBJECT, 0, core::ptr::null());
+        let fuid_dirtied = rd!(z, z_fuid_dirty) != 0;
+        if fuid_dirtied {
+            zfs_fuid_txhold(z, tx);
+        }
+        let e = dmu_tx_assign(tx, DMU_TX_WAIT);
+        if e != 0 {
+            dmu_tx_abort(tx);
+            return Err(errno(e));
+        }
+        let xzp = match mknode(zp, va, tx, &mut ids, IS_XATTR) {
+            Ok(xzp) => xzp,
+            Err(e) => {
+                dmu_tx_commit(tx);
+                return Err(e);
+            }
+        };
+        if fuid_dirtied {
+            zfs_fuid_sync(z, tx);
+        }
+        let mut xoid = rd!(xzp, z_id);
+        // FreeBSD's `VERIFY0`: the file's attributes were held for this update.
+        let e = sa_update(
+            rd!(zp, z_sa_hdl),
+            *rd!(z, z_attr_table).add(ZPL_XATTR),
+            (&raw mut xoid).cast(),
+            8,
+            tx,
+        );
+        if e != 0 {
+            znode_delete(xzp, tx);
+            dmu_tx_commit(tx);
+            return Err(errno(e));
+        }
+        zfs_log_create(
+            rd!(z, z_log),
+            tx,
+            TX_MKXATTR,
+            zp,
+            xzp,
+            c"".as_ptr(),
+            null_mut(),
+            ids.fuidp,
+            (&raw const *va).cast_mut().cast(),
+        );
+        dmu_tx_commit(tx);
+        super::znode::adopt_new(xzp)
+    }
 }
 
 /// `zfs_mkdir`: a directory named `name` in `dzp`.

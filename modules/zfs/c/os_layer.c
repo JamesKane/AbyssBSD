@@ -1034,8 +1034,7 @@ zfs_abyss_zil_header_flags(zilog_t *zilog)
 
 /*
  * The first record of a log to replay that this layer cannot replay yet, its type, or 0
- * (zil_parse over what zil_replay_log_record would replay): an extended attribute
- * directory's create (TX_MKXATTR, until step 8), a TX_SETATTR asking for a project
+ * (zil_parse over what zil_replay_log_record would replay): a TX_SETATTR asking for a project
  * identifier (sa_add_projid needs z_acl_cached), and a create whose dnode is not one to
  * DNODE_MAX_SLOTS slots (dnode_hold_impl asserts on it). zil_replay destroys the log however
  * its records end, so the mount is refused instead, the log kept.
@@ -1072,10 +1071,7 @@ zfs_abyss_scan_lr(zilog_t *zilog, const lr_t *lr, void *arg, uint64_t txg)
 		return (0);
 	type &= ~TX_CI;
 	switch (type) {
-	case TX_MKXATTR:
-		sc->found = type;
-		return (EOPNOTSUPP);
-	case TX_CREATE: case TX_MKDIR: case TX_SYMLINK:
+	case TX_CREATE: case TX_MKDIR: case TX_MKXATTR: case TX_SYMLINK:
 	case TX_CREATE_ACL: case TX_CREATE_ATTR: case TX_CREATE_ACL_ATTR:
 	case TX_MKDIR_ACL: case TX_MKDIR_ATTR: case TX_MKDIR_ACL_ATTR: {
 		uint64_t foid;
