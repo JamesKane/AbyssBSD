@@ -668,3 +668,24 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   corpus pool cannot make, and it reaches the same `Mount::prune`. The intent log's `zfs_zget`
   (replay, `zfs_get_data`) has no caller on a read-only mount: its stress joins step 7, with
   the write path that calls it.
+- **Step 7's plan** (2026-12-15, before code). Sub-steps, each with ground truth already in the
+  tree: 7.1 K3's write (`RegularNode::write_with`: the credential and FreeBSD's `IO_APPEND`,
+  `IO_SYNC`, `IO_DIRECT`, `IO_NDELAY` as `zfs_freebsd_write`'s `ioflags` maps them), a read-write
+  mount, `zfs_write` and `zfs_fsync` (with `zfs_zget` for `zfs_get_data`), the user-space
+  `zfs_uiocopy` and `zfs_uioskip`, `update_pages`, `zfs_tstamp_update_setup`,
+  `zfs_grow_blocksize`, `zfs_znode_update_vfs`; 7.2 `zfs_create`, `zfs_mkdir`, `zfs_symlink`,
+  `zfs_link` with `zfs_acl_ids_create` and inheritance (the corpus's `aclinherit-*`); 7.3
+  `zfs_remove`, `zfs_rmdir`, the unlinked set and its drain, inactive and `zfs_rmnode`; 7.4
+  `zfs_rename` (its lock order written from `zfs_rename_` first); 7.5 `zfs_setattr`, file
+  flags, `chmod` (the kept list cleared wherever FreeBSD replaces `z_acl_cached`); 7.6 the
+  replay image (`abz2zil`) and the intent log's `zfs_zget` stress; 7.7 pjdfstest without the
+  `granular` groups against `tests/pjdfstest/freebsd-zfs.txt`. Stack marks as each path opens.
+  Each of the replayed operations (`zfs_create` ... `zfs_setattr`, `zfs_space`,
+  `zfs_write_simple`) is written once, under its C name and FreeBSD's signature, as
+  `zfs_replay.c` calls it; the node traits call the same functions. `zfs_acl_t` and
+  `zfs_acl_ids_t` stay Rust: the compiled C reads `zfs_acl_t` only through `z_acl_cached`
+  (`zfs_sa_upgrade`, `sa_add_projid`), and `zfs_log_create` takes the C's FUID list and a
+  null `vsecattr_t`, as FreeBSD's creates pass. With `z_acl_cached` null, `zfs_sa_upgrade`
+  returns at once (`zfs_sa.c:327`): a znode of a pre-system-attribute layout is not upgraded on
+  write, as FreeBSD's would be (a recorded deviation; FreeBSD 15's pools have none).
+  `sa_add_projid`'s read of the list comes with project IDs (step 10).
