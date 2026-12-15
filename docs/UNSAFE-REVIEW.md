@@ -4644,7 +4644,7 @@ attributes). The lead made the fixes, tested, not reviewed again.
 - Findings:
   - BUG: an attribute file's size, read from the pool, sized an infallible allocation (an abort on a damaged or foreign pool). Resolution: reserved fallibly, `ENOMEM`.
   - BUG: on a pool imported read-only, a system namespace change (no access check to refuse it) reached a transaction that never syncs. Resolution: `EROFS` where the pool is not writable; a writable pool mounted read-only takes it, as FreeBSD's.
-  - NIT: `.` and `..` reached `create`'s `EEXIST` and `ENOATTR`. Resolution: `.` is `EISDIR` on a get or set, as FreeBSD's open; `..`, the file itself on FreeBSD, is refused (`EINVAL`), as a delete of either is.
+  - NIT: `.` and `..` reached `create`'s `EEXIST` and `ENOATTR`. Resolution: `.` is `EISDIR` on a get or set, as FreeBSD's open; `..`, the file itself on FreeBSD, was refused (`EINVAL`), as a delete of either is, and since the owner's ruling of 2026-12-15 is the file itself here too.
   - NIT: no test replays `TX_MKXATTR`, and none runs as another credential. Resolution: the next capture adds one; pjdfstest (7.7).
 
 ### modules/zfs/src/zpl/dir.rs, znode.rs, sys.rs
@@ -4692,3 +4692,37 @@ check of logged clones, the delete rule). The lead made the fixes, tested, not r
 - Sites: see docs/unsafe-review.tsv
 - Invariants: as at step 8.1; only what `common` answers changed (`Undecided` apart from `Privs`).
 - Findings: none; `zaccess_delete` compared branch by branch with FreeBSD's `zfs_zaccess_delete`.
+
+## Memory pressure (docs/ZFS-Z2.md, stage Z2 step 9.3)
+
+A review agent (Claude Sonnet 5.5), reading only, in two rounds of the uncommitted step. The lead
+made the fixes, tested; those after the second round (what counts as progress, one victim at a
+time) and the `..` attribute were not reviewed again.
+
+### kernel/src/mm/pageout.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `LAUNDRY_THREAD` is set once, from the laundry thread itself, which never exits, so the NMI report may follow it, as it does the daemon's.
+- Findings (the step's, not the unsafe code's):
+  - BUG: a laundry that could write nothing kept the out-of-memory kill away for ever, and one slow write let it come too soon. Resolution: 15 seconds without an eighth of the shortage freed, 2 once writing fails.
+  - RISK: pages written over and over counted as progress. Resolution: only what is freed counts.
+
+### sys/sched/src/lib.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `wait_out` assumes a thread that may sleep: its callers yielded there before, which has the same needs (no spin lock, no critical section, no interrupt handler).
+- Findings: none.
+
+### sys/vm/src/object/tests.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: host tests; the new ones take their `Sleepable` as the others do.
+- Findings (in what they test, `object.rs` and `fault.rs`):
+  - BUG: a write fault could map a page the laundry had freed since the lookup, and lose the store. Resolution: `mark_mapped_writable` answers with the page to map.
+
+### modules/zfs/src/os/arc.rs, modules/zfs/src/zpl/zfsvfs.rs, modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: the low-memory hook asks the C how far the cache is over its target and waits in bounded steps; the retry loops assume a thread that may sleep, as the code around them does.
+- Findings: none.
+
+### modules/zfs/src/zpl/xattr.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: as at step 8; the file itself, as the attribute `..`, is held by the caller's locked vnode, not by a reference of its own (the drop of a last use would lock the vnode again).
+- Findings: none; not reviewed by an agent.

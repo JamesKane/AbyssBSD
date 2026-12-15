@@ -350,15 +350,13 @@ unsafe fn xattr_dir(zp: *mut Znode, cred: &Cred, create: bool) -> Result<*mut Zn
     Ok(xzp)
 }
 
-/// `.` and `..` in an attribute directory: FreeBSD's open of `.` is the directory's own
-/// (`EISDIR`, from the open for a set or from `zfs_read`), and of `..` the file itself, whose
-/// data a set would truncate and replace: refused here (`EINVAL`), as a delete of either is.
-fn dots(name: &[u8], dot: Errno) -> Result<(), Errno> {
-    match as_cstr(name).to_bytes() {
-        b"." => Err(dot),
-        b".." => Err(Errno::EINVAL),
-        _ => Ok(()),
+/// `.` in an attribute directory: FreeBSD's open of it is the directory's own (`EISDIR`, from
+/// the open for a set or from `zfs_read`).
+fn dot(name: &[u8]) -> Result<(), Errno> {
+    if as_cstr(name).to_bytes() == b"." {
+        return Err(Errno::EISDIR);
     }
+    Ok(())
 }
 
 /// Whether changes can reach the pool: on one imported read-only, FreeBSD's would dirty a
@@ -383,12 +381,27 @@ impl Drop for Held {
     }
 }
 
-/// The file `name` in the attribute directory `xzp`, held, or `ENOENT`.
+/// An attribute's file, and the reference that keeps it: none for the file itself.
+struct Found(
+    *mut Znode,
+    #[allow(dead_code, reason = "held for its drop")] Option<Held>,
+);
+
+/// The file `name` in the attribute directory `xzp` of `zp`, or `ENOENT`. `..` is `zp`
+/// itself, as on FreeBSD, whose lookup goes to the directory's parent: reading that attribute
+/// reads the file's data, and setting it replaces them. The caller's vnode, locked, holds it: no
+/// reference is taken, whose drop, if it were the last use, would lock the vnode again.
 ///
 /// # Safety
-/// `xzp` is live and entered.
-unsafe fn dir_file(xzp: *mut Znode, name: &[u8]) -> Result<Held, Errno> {
+/// `zp` and `xzp` are live and entered.
+unsafe fn dir_file(zp: *mut Znode, xzp: *mut Znode, name: &[u8]) -> Result<Found, Errno> {
     let mut oid = 0u64;
+    if as_cstr(name).to_bytes() == b".." {
+        if rd!(zp, z_unlinked) != 0 {
+            return Err(Errno::ENOENT);
+        }
+        return Ok(Found(zp, None));
+    }
     // SAFETY: the caller's contract; a C string and a place for the answer.
     let e = unsafe { zfs_abyss_dirlook(xzp, as_cstr(name).as_ptr(), &raw mut oid) };
     if e != 0 {
@@ -400,7 +413,7 @@ unsafe fn dir_file(xzp: *mut Znode, name: &[u8]) -> Result<Held, Errno> {
     if e != 0 {
         return Err(errno(e));
     }
-    Ok(Held(zp))
+    Ok(Found(zp, Some(Held(zp))))
 }
 
 /// `zfs_getextattr_dir`: the attribute's file opened for reading (`vn_open_cred`, `FREAD`),
@@ -411,9 +424,9 @@ unsafe fn dir_file(xzp: *mut Znode, name: &[u8]) -> Result<Held, Errno> {
 unsafe fn get_dir(zp: *mut Znode, cred: &Cred, name: &[u8]) -> Result<Vec<u8>, Errno> {
     // SAFETY: the caller's contract.
     let xdir = Held(unsafe { xattr_dir(zp, cred, false) }?);
-    dots(name, Errno::EISDIR)?;
+    dot(name)?;
     // SAFETY: held.
-    let f = unsafe { dir_file(xdir.0, name) }?;
+    let f = unsafe { dir_file(zp, xdir.0, name) }?;
     // SAFETY: held; `vn_open_cred`'s access check, which an attribute's file answers itself.
     unsafe { super::acl::access(f.0, cred, vfs::ops::VREAD) }?;
     // The size is the pool's: a buffer that cannot be had is `ENOMEM`, not an abort.
@@ -447,9 +460,9 @@ unsafe fn get_dir(zp: *mut Znode, cred: &Cred, name: &[u8]) -> Result<Vec<u8>, E
 unsafe fn set_dir(zp: *mut Znode, cred: &Cred, name: &[u8], value: &[u8]) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     let xdir = Held(unsafe { xattr_dir(zp, cred, true) }?);
-    dots(name, Errno::EISDIR)?;
+    dot(name)?;
     // SAFETY: held.
-    let f = match unsafe { dir_file(xdir.0, name) } {
+    let f = match unsafe { dir_file(zp, xdir.0, name) } {
         Ok(f) => {
             if rd!(f.0, z_mode) & abi::stat::S_IFMT == abi::stat::S_IFDIR {
                 return Err(Errno::EISDIR);
@@ -468,7 +481,7 @@ unsafe fn set_dir(zp: *mut Znode, cred: &Cred, name: &[u8], value: &[u8]) -> Res
             };
             // SAFETY: held, entered; the attribute lock, held as a writer, is what keeps the
             // directory's other callers out (nothing else names it).
-            Held(unsafe {
+            let made = unsafe {
                 super::dir::create(
                     xdir.0,
                     as_cstr(name),
@@ -478,7 +491,8 @@ unsafe fn set_dir(zp: *mut Znode, cred: &Cred, name: &[u8], value: &[u8]) -> Res
                     null_mut(),
                     null_mut(),
                 )
-            }?)
+            }?;
+            Found(made, Some(Held(made)))
         }
         Err(e) => return Err(e),
     };
@@ -512,9 +526,12 @@ unsafe fn set_dir(zp: *mut Znode, cred: &Cred, name: &[u8], value: &[u8]) -> Res
 unsafe fn delete_dir(zp: *mut Znode, cred: &Cred, name: &[u8]) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     let xdir = Held(unsafe { xattr_dir(zp, cred, false) }?);
-    dots(name, Errno::EINVAL)?;
+    // `vfs_lookup`'s answer to a delete of either.
+    if matches!(as_cstr(name).to_bytes(), b"." | b"..") {
+        return Err(Errno::EINVAL);
+    }
     // SAFETY: held.
-    let f = unsafe { dir_file(xdir.0, name) }?;
+    let f = unsafe { dir_file(zp, xdir.0, name) }?;
     // SAFETY: both held, entered; as in [`set_dir`] for their locks.
     unsafe { super::unlink::remove(xdir.0, f.0, as_cstr(name), cred) }
 }

@@ -3552,7 +3552,8 @@ zfs_xattrs(void)
 		if (d == 1) {
 			/*
 			 * In an attribute directory, `.` is the directory (EISDIR, as FreeBSD's
-			 * open of it); `..`, the file itself on FreeBSD, is refused.
+			 * open of it) and `..` the file itself, whose data a set replaces; a
+			 * delete of either is refused (from FreeBSD's source, not captured).
 			 */
 			errno = 0;
 			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, ".", "v", 1);
@@ -3563,9 +3564,22 @@ zfs_xattrs(void)
 			CHECK(r == -1 && errno == EISDIR, "%s: get .: %zd %s", path, r,
 			    strerror(errno));
 			errno = 0;
-			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "..", "v", 1);
-			CHECK(r == -1 && errno == EINVAL, "%s: set ..: %zd %s", path, r,
-			    strerror(errno));
+			CHECK(shell("echo -n the file itself >/tmp/zmnt/xdir/xa-file") == 0,
+			    "write");
+			memset(buf, 0, sizeof(buf));
+			r = extattr_get_file(path, EXTATTR_NAMESPACE_USER, "..", buf, sizeof(buf));
+			CHECK(r == 15 && strcmp(buf, "the file itself") == 0, "%s: get ..: %zd %s",
+			    path, r, buf);
+			r = extattr_set_file(path, EXTATTR_NAMESPACE_USER, "..", "value", 5);
+			CHECK(r == 5, "%s: set ..: %zd %s", path, r, strerror(errno));
+			memset(buf, 0, sizeof(buf));
+			fd = open(path, O_RDONLY);
+			CHECK(fd >= 0 && read(fd, buf, sizeof(buf)) == 5 &&
+			    strcmp(buf, "value") == 0, "%s: after a set of ..: %s", path, buf);
+			close(fd);
+			errno = 0;
+			CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, "..") == -1 &&
+			    errno == EINVAL, "%s: delete ..: %s", path, strerror(errno));
 			errno = 0;
 			CHECK(extattr_delete_file(path, EXTATTR_NAMESPACE_USER, ".") == -1 &&
 			    errno == EINVAL, "%s: delete .: %s", path, strerror(errno));

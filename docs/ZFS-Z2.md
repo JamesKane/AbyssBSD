@@ -907,9 +907,10 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `EOPNOTSUPP`. `zfs_make_xattrdir` is written (dir.rs; `zfs_mknode` takes its `IS_XATTR`), so
   replay's `TX_MKXATTR` is no longer refused. Every call takes the file's attribute lock as a
   writer (FreeBSD reads under a reader): it is what keeps the attribute directory's other
-  callers out, whose vnodes are not locked. Where FreeBSD differs and would do harm: an
-  attribute named `..` reaches the file itself on FreeBSD, whose data a set would truncate and
-  replace (refused, `EINVAL`, as a delete of `.` or `..` is); a change on a pool imported
+  callers out, whose vnodes are not locked. An attribute named `..` in the directory form
+  reaches the file itself, whose data a set truncates and replaces, as on FreeBSD (ruled by the
+  owner 2026-12-15; refused before); a delete of `.` or `..` is `EINVAL` (`vfs_lookup`). Where
+  FreeBSD differs and would do harm: a change on a pool imported
   read-only, which FreeBSD's system namespace lets through to a transaction group that never
   syncs and an assertion at its log's commit, is `EROFS`; a value's size read from the pool is
   allocated fallibly (`ENOMEM`). The `kld` case reads every path's attributes on FreeBSD's
@@ -1020,3 +1021,10 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   Not as FreeBSD: the laundry takes a file's dirty pages in index order, going round, not least
   recently used first (there are no page queues), and removes the translations where FreeBSD only
   write-protects them.
+
+  **Runs** (2026-12-15): `kld` and `kld-lowmem` on both architectures, in debug and release, and the
+  plain and `lowmem` boot cases. The small aarch64 guest, emulated, runs the first two seeds only.
+- **Where Z2 stands** (2026-12-15): steps 1 to 9 are done. Step 10 is not begun. Left for it or
+  step 11, beside their own text: `-N 1000000 -S 6` under pressure on aarch64, by hand; a set of the
+  attribute `..` on a running program's file, `ETXTBSY` on FreeBSD (`VOP_ADD_WRITECOUNT`), which is
+  not looked at here.
