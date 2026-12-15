@@ -390,6 +390,13 @@ pub trait Pager: Send + Sync {
     ) -> Result<(), IoBuf> {
         Err(buf)
     }
+    /// Whether [`Self::start_write_back_run`] starts writes. A pager that
+    /// writes back but starts none (its writes may wait long, as ZFS's do
+    /// for a transaction group) has its pages written by the laundry
+    /// thread ([`launder_waiting`]), not by the page daemon.
+    fn starts_writes(&self) -> bool {
+        false
+    }
 }
 
 /// A fill [`Pager::start_run`] started.
@@ -808,7 +815,8 @@ pub fn take_chosen(chosen: Vec<Evicted>) -> Vec<Evicted> {
                 continue;
             };
             let removable = e.object.is_mapped()
-                && e.object.io.load(Ordering::SeqCst) == 0
+                && e.object.only_walks(&inner, 0)
+                && !inner.walked_now(e.index)
                 && !held(&inner.lent, e.index)
                 && inner
                     .pages
@@ -1070,40 +1078,86 @@ pub fn swap_in_range(lo: u64, hi: u64) -> Result<(), PagerError> {
     }
 }
 
+/// What [`launder`] did.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Laundered {
+    /// Pages whose writing it started.
+    pub started: usize,
+    /// Dirty pages it left to [`launder_waiting`], and those of writes
+    /// under way: to be free in time, but not by this pass.
+    pub waiting: usize,
+}
+
+/// The `i`th listed pager object: `None` past the last, `Some(None)` for a
+/// dead one. (The lock is only tried: the caller is what others wait for.)
+fn paged(i: usize) -> Option<Option<Arc<Object>>> {
+    Some(PAGED.try_lock()?.get(i)?.upgrade())
+}
+
 /// Starts writing back dirty pages of files, oldest objects first, until
 /// about `want` pages are under way (the laundry: `vm_pageout_launder`):
 /// each file's own dirty pages all at once, as its pager takes them. They
 /// are clean from the start of their write, and the page daemon frees
-/// them on a later pass. Returns how many it started.
-pub fn launder(want: usize) -> usize {
+/// them on a later pass. Pages whose writing must wait are only counted:
+/// the page daemon never does.
+pub fn launder(want: usize) -> Laundered {
+    let mut done = Laundered::default();
     {
         let Some(mut list) = PAGED.try_lock() else {
-            return 0;
+            return done;
         };
         list.retain(|w| w.strong_count() > 0);
     }
-    let mut started = 0;
     let mut i = 0;
-    while started < want {
-        let o = {
-            let Some(list) = PAGED.try_lock() else {
-                break;
-            };
-            let Some(w) = list.get(i) else {
-                break;
-            };
-            w.upgrade()
-        };
+    while done.started < want
+        && let Some(o) = paged(i)
+    {
         i += 1;
         if let Some(o) = o {
+            done.waiting += o.flying.load(Ordering::Relaxed);
             let n = o.dirty_pages();
-            if n != 0 {
+            if n == 0 {
+                continue;
+            }
+            if o.launders_waiting() {
+                done.waiting += n;
+            } else {
                 o.start_sync(0, PageIndex::MAX);
-                started += n;
+                // What the pager refused is the laundry thread's from now.
+                let left = o.dirty_pages().min(n);
+                done.started += n - left;
+                done.waiting += left;
             }
         }
     }
-    started
+    done
+}
+
+/// Writes back about `want` of the pages [`launder`] leaves, waiting as
+/// their pagers and maps make it: the laundry thread's work (FreeBSD's
+/// `vm_pageout_laundry_worker`), which the page daemon never waits for.
+/// `wrote` is told of the pages as they are written, and how many of them
+/// it freed. Returns how many are left where writing failed. Call with no
+/// lock held that a pager or a map may want.
+pub fn launder_waiting(s: &Sleepable, want: usize, wrote: &mut dyn FnMut(usize, usize)) -> usize {
+    let mut done = 0;
+    let mut left = 0;
+    let mut i = 0;
+    while done < want
+        && let Some(o) = paged(i)
+    {
+        i += 1;
+        if let Some(o) = o
+            && o.dirty_pages() != 0
+            && o.launders_waiting()
+        {
+            left += o.launder_some(s, want - done, &mut |n, freed| {
+                done += n;
+                wrote(n, freed);
+            });
+        }
+    }
+    left
 }
 
 /// How many pages [`Object::drop_clean`] takes out under the lock at a
@@ -1146,6 +1200,12 @@ pub struct Object {
     /// Bytes of shared mappings that may be made writable
     /// (`writemappings`), which a write seal must wait out.
     writemappings: AtomicU64,
+    /// Its pager would not start the write of a dirty page (a hole's, with
+    /// blocks to allocate): the laundry thread is to write it, waiting.
+    refused: AtomicBool,
+    /// Pages of writes under way ([`PageRun`]): clean, but not to be freed
+    /// yet.
+    flying: AtomicUsize,
     /// Map entries and shadows holding the object ([`Held`]s alive).
     mappers: AtomicUsize,
     /// Pages of it out on the swap device, so that a lookup that finds
@@ -1331,11 +1391,15 @@ impl PageRun {
     /// Bytes `from..from + len` of the run, as a run of their own.
     #[must_use]
     pub fn slice(&self, from: usize, len: usize) -> Self {
+        let ranges = slice_ranges(&self.ranges, from, len);
         if self.hold.is_none() {
             self.object.io.fetch_add(1, Ordering::SeqCst);
+            self.object
+                .flying
+                .fetch_add(ranges.len(), Ordering::Relaxed);
         }
         Self {
-            ranges: slice_ranges(&self.ranges, from, len),
+            ranges,
             object: Arc::clone(&self.object),
             hold: self.hold.clone(),
         }
@@ -1394,9 +1458,25 @@ impl Drop for PageRun {
         // A page's hold goes with its field, taking no lock: a run may be
         // dropped as a socket's buffer is, with its locks held.
         if self.hold.is_none() {
-            self.object.io.fetch_sub(1, Ordering::SeqCst);
+            let object = &self.object;
+            object
+                .flying
+                .fetch_sub(self.ranges.len(), Ordering::Relaxed);
+            object.io.fetch_sub(1, Ordering::SeqCst);
         }
     }
+}
+
+/// A walk writing dirty pages back ([`Object::sync`]), one of the object's
+/// transfers.
+#[derive(Debug)]
+struct Walk {
+    number: u64,
+    /// What it has yet to reach.
+    ahead: core::ops::Range<PageIndex>,
+    /// What it is writing now: of all the object's pages, those it needs
+    /// held in place (the pages FreeBSD's `vm_pageout_flush` has busy).
+    piece: core::ops::Range<PageIndex>,
 }
 
 /// Whether page `index` is lent ([`Object::lend_page`]) to someone still
@@ -1722,6 +1802,10 @@ struct Page {
     /// object's last writable shared mapping goes
     /// ([`Object::sub_writemappings`]). Only ever set on a dirty page.
     mapped_writable: bool,
+    /// The [`Object::remove_write_in`] under way for the page, by its
+    /// number, 0 for none: a fault that maps the page writable again
+    /// meanwhile clears it.
+    revoking: u32,
     /// The page daemon cleared its mappings' referenced bits on an earlier
     /// pass: if they are still clear on the next, nothing has used it
     /// since, and it goes (the inactive queue's second look).
@@ -1740,6 +1824,7 @@ impl Page {
             synced: false,
             dirty: false,
             mapped_writable: false,
+            revoking: 0,
             aged: false,
             paging: false,
         }
@@ -1754,6 +1839,7 @@ impl Page {
             synced: false,
             dirty: true,
             mapped_writable: false,
+            revoking: 0,
             aged: false,
             paging: false,
         }
@@ -1771,9 +1857,13 @@ struct Inner {
     dirty_hi: PageIndex,
     /// What each [`Object::sync`] walking the object has yet to take, under
     /// its number, the oldest first.
-    cleaning: Vec<(u64, core::ops::Range<PageIndex>)>,
+    cleaning: Vec<Walk>,
     /// The next such walk's number.
     walks: u64,
+    /// The last [`Object::remove_write_in`]'s number.
+    revokes: u32,
+    /// Where the laundry goes on ([`Object::launder_some`]).
+    laundry_next: PageIndex,
     /// The object this one shadows, and where this one's index 0 falls in
     /// it.
     backing: Option<(Held, PageIndex)>,
@@ -1834,6 +1924,8 @@ impl Inner {
             dirty_hi: 0,
             cleaning: Vec::new(),
             walks: 0,
+            revokes: 0,
+            laundry_next: 0,
             backing,
             reserved: reserv::Blocks::new(),
             swapped: alloc::collections::BTreeMap::new(),
@@ -1906,19 +1998,21 @@ impl Inner {
         out: &mut Vec<(PageIndex, Pfn)>,
     ) -> PageIndex {
         out.clear();
-        let mine = walk.and_then(|n| self.cleaning.iter().position(|c| c.0 == n));
+        let mine = walk.and_then(|n| self.cleaning.iter().position(|c| c.number == n));
         let older = &self.cleaning[..mine.unwrap_or(self.cleaning.len())];
         let mut open = span;
         while !open.is_empty()
-            && let Some((_, theirs)) = older.iter().find(|c| c.1.contains(&open.start))
+            && let Some(Walk { ahead: theirs, .. }) =
+                older.iter().find(|c| c.ahead.contains(&open.start))
         {
             open.start = theirs.end.min(open.end);
         }
-        for (_, theirs) in older {
+        for Walk { ahead: theirs, .. } in older {
             if !theirs.is_empty() && theirs.start > open.start {
                 open.end = open.end.min(theirs.start);
             }
         }
+        let first = open.start;
         let mut next = open.end;
         let mut cleaned = 0;
         for (i, p) in self.pages.range_mut(open) {
@@ -1940,9 +2034,16 @@ impl Inner {
         }
         self.cleaned(cleaned);
         if let Some(mine) = mine {
-            self.cleaning[mine].1.start = next;
+            let mine = &mut self.cleaning[mine];
+            mine.ahead.start = next;
+            mine.piece = first..next;
         }
         next
+    }
+
+    /// Whether a walk is writing page `index` now.
+    fn walked_now(&self, index: PageIndex) -> bool {
+        self.cleaning.iter().any(|w| w.piece.contains(&index))
     }
 
     /// No mapping writes any page now. Only dirty pages are held for
@@ -2009,6 +2110,8 @@ impl Object {
             pages_ops: ops,
             one_mapping: AtomicBool::new(true),
             writemappings: AtomicU64::new(0),
+            refused: AtomicBool::new(false),
+            flying: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2236,6 +2339,8 @@ impl Object {
             pages_ops: ops,
             one_mapping: AtomicBool::new(true),
             writemappings: AtomicU64::new(0),
+            refused: AtomicBool::new(false),
+            flying: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::UNSET),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2275,6 +2380,8 @@ impl Object {
             pages_ops: ops,
             one_mapping: AtomicBool::new(false),
             writemappings: AtomicU64::new(0),
+            refused: AtomicBool::new(false),
+            flying: AtomicUsize::new(0),
             color: AtomicU64::new(reserv::NEVER),
             reserver: AtomicU64::new(0),
             limit: AtomicU64::new(u64::MAX),
@@ -2372,14 +2479,19 @@ impl Object {
                 // No map entry or shadow reaches it, and a new one finds the
                 // pages gone when it looks (under this lock). A transfer
                 // takes its guard before it looks.
-                if self.is_mapped() || self.io.load(Ordering::SeqCst) != io_held {
+                if self.is_mapped() || !self.only_walks(&inner, io_held) {
                     break;
                 }
-                let Inner { pages, lent, .. } = &mut *inner;
+                let Inner {
+                    pages,
+                    lent,
+                    cleaning,
+                    ..
+                } = &mut *inner;
                 let room = DROP_BATCH.min(want - r.freed);
                 for (i, &Page { pfn, dirty, .. }) in pages.range(from..below) {
                     r.scanned += 1;
-                    if !dirty && !held(lent, i) {
+                    if !dirty && !held(lent, i) && !cleaning.iter().any(|w| w.piece.contains(&i)) {
                         batch[k] = (i, pfn);
                         k += 1;
                     }
@@ -2409,6 +2521,17 @@ impl Object {
         r
     }
 
+    /// Whether no transfer is under way but `others` of the caller's and
+    /// walks writing pages back, which need only [`Walk::piece`] kept: a
+    /// walk of a whole file would otherwise keep every page of it until the
+    /// last is written. Asked with the object's lock held, as `inner` shows:
+    /// a walk counts itself in `io` before it is listed and is off the list
+    /// before it stops, so `io` is never the smaller of the two, and it
+    /// looks its pages up, and says which, under that lock.
+    fn only_walks(&self, inner: &Inner, others: usize) -> bool {
+        self.io.load(Ordering::SeqCst) == inner.cleaning.len() + others
+    }
+
     /// Whether a map entry or a shadow holds the object, so that a page
     /// table may map its pages.
     #[must_use]
@@ -2431,7 +2554,7 @@ impl Object {
         };
         // A map entry or a shadow holds it: the case here; `drop_clean`
         // has the rest.
-        if !self.is_mapped() || self.io.load(Ordering::SeqCst) != 0 {
+        if !self.is_mapped() || !self.only_walks(&inner, 0) {
             return;
         }
         // As `pick_anon_here`: taking goes on behind the aging, each from
@@ -2453,7 +2576,12 @@ impl Object {
                     Pick::Aged => p.aged,
                     Pick::Fresh => !p.aged,
                 };
-                if wanted && !p.dirty && !p.mapped_writable && !held(&inner.lent, i) {
+                if wanted
+                    && !p.dirty
+                    && !p.mapped_writable
+                    && !held(&inner.lent, i)
+                    && !inner.walked_now(i)
+                {
                     picked.push(i);
                 }
             }
@@ -3977,20 +4105,23 @@ impl Object {
     /// Records that a shared mapping maps page `index` writable (it was
     /// just marked dirty): it stays dirty while any writable shared
     /// mapping does. That mapping must be counted among them
-    /// (`Entry::counting_writes`).
-    pub fn mark_mapped_writable(&self, index: PageIndex) {
+    /// (`Entry::counting_writes`). Returns the page to map: the one here
+    /// now, under the lock, as the one the caller looked up may have been
+    /// freed since; none if so, and then nothing may be mapped.
+    pub fn mark_mapped_writable(&self, index: PageIndex) -> Option<Pfn> {
+        let mut inner = self.inner.lock();
+        let p = inner.pages.get_mut(&index)?;
+        let pfn = p.pfn;
         if self.tracks_dirty() {
-            let mut inner = self.inner.lock();
-            let Some(p) = inner.pages.get_mut(&index) else {
-                return;
-            };
             p.synced = false;
             p.mapped_writable = true;
+            p.revoking = 0;
             if !p.dirty {
                 p.dirty = true;
                 inner.dirtied(index, index.saturating_add(1), 1);
             }
         }
+        Some(pfn)
     }
 
     /// Whether page `index` was written since it was last written back.
@@ -4040,7 +4171,11 @@ impl Object {
             let mut inner = self.inner.lock();
             let walk = inner.walks;
             inner.walks += 1;
-            inner.cleaning.push((walk, span.clone()));
+            inner.cleaning.push(Walk {
+                number: walk,
+                ahead: span.clone(),
+                piece: 0..0,
+            });
             walk
         };
         let mut result = Ok(());
@@ -4067,14 +4202,14 @@ impl Object {
                 }
             }
         }
-        self.inner.lock().cleaning.retain(|c| c.0 != walk);
+        self.inner.lock().cleaning.retain(|c| c.number != walk);
         self.walked.wake_all();
         result
     }
 
     /// Whether a walk numbered below `n` is still under way.
     fn walking_before(&self, n: u64) -> bool {
-        self.inner.lock().cleaning.iter().any(|c| c.0 < n)
+        self.inner.lock().cleaning.iter().any(|c| c.number < n)
     }
 
     /// [`Object::sync`], and then, for the pages an older walk had yet to
@@ -4201,6 +4336,7 @@ impl Object {
                     .is_err()
                 {
                     self.redirty(first, PageIndex::try_from(len).map_or(end, |n| first + n));
+                    self.refused.store(true, Ordering::Release);
                 }
             }
         }
@@ -4214,6 +4350,7 @@ impl Object {
             .map(|&(_, pfn)| self.pages_ops.page_ptr(pfn).map(|p| (p, PAGE_BYTES)))
             .collect::<Option<Vec<_>>>()?;
         self.io.fetch_add(1, Ordering::SeqCst);
+        self.flying.fetch_add(ranges.len(), Ordering::Relaxed);
         Some(IoBuf::Lent(PageRun {
             ranges,
             object: Arc::clone(self),
@@ -4317,34 +4454,196 @@ impl Object {
         }
     }
 
-    /// Takes write access from every mapping of the object's pages, as
-    /// `vm_object_page_clean` does before writing them (`pmap_remove_write`):
-    /// their translations go, so a later store faults and marks its page
-    /// dirty again, and what was held dirty only for a writable mapping is
-    /// clean after the next write-back. Takes the locks of the maps that
-    /// hold the object: call with none of them held.
+    /// Takes write access from every mapping of the object's pages:
+    /// [`Self::remove_write_in`] for all of them.
     pub fn remove_write(self: &Arc<Self>, s: &Sleepable) {
-        if !self.is_mapped() {
-            return;
-        }
-        let pages: Vec<Evicted> = {
+        self.remove_write_in(s, 0, PageIndex::MAX);
+    }
+
+    /// Takes write access from every mapping of the pages in `[start,
+    /// end)`, as `vm_object_page_clean` and the laundry do before writing
+    /// them (`pmap_remove_write`): the translations of those mapped
+    /// writable go, so a later store faults and marks its page dirty
+    /// again, and what was held dirty only for a writable mapping is clean
+    /// after the next write-back. Takes the locks of the maps that hold
+    /// the object: call with none of them held.
+    ///
+    /// A page stays held dirty until its translations are gone, so a
+    /// write-back meanwhile does not call it clean while a store may still
+    /// land; and one a fault maps writable again meanwhile stays held. (A
+    /// fault marks the page and enters the translation under its map's
+    /// lock, which removing it takes: no marked page is entered after.)
+    pub fn remove_write_in(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) {
+        let mut from = start;
+        while self.is_mapped() {
+            // Room first: made under the lock it could reclaim.
+            let mut batch: Vec<Evicted> = Vec::with_capacity(DROP_BATCH);
+            let number = {
+                let mut inner = self.inner.lock();
+                let Some(span) = inner.dirty_span(from, end) else {
+                    return;
+                };
+                inner.revokes = inner.revokes.checked_add(1).unwrap_or(1);
+                let number = inner.revokes;
+                from = span.end;
+                for (index, p) in inner.pages.range_mut(span) {
+                    if !p.mapped_writable {
+                        continue;
+                    }
+                    if batch.len() == DROP_BATCH {
+                        from = index;
+                        break;
+                    }
+                    p.revoking = number;
+                    batch.push(Evicted {
+                        object: Arc::clone(self),
+                        index,
+                        pfn: p.pfn,
+                    });
+                }
+                number
+            };
+            if batch.is_empty() {
+                return;
+            }
+            self.pages_ops.unmap(s, &batch);
             let mut inner = self.inner.lock();
-            // Before the translations go: a store meanwhile lands in a page
-            // still dirty, which the write-back after this takes.
-            inner.forget_mapped_writes();
-            inner
-                .pages
-                .iter()
-                .map(|(index, p)| Evicted {
-                    object: Arc::clone(self),
-                    index,
-                    pfn: p.pfn,
-                })
-                .collect()
-        };
-        for batch in pages.chunks(DROP_BATCH) {
-            self.pages_ops.unmap(s, batch);
+            for e in &batch {
+                if let Some(p) = inner.pages.get_mut(&e.index)
+                    && p.revoking == number
+                {
+                    p.revoking = 0;
+                    p.mapped_writable = false;
+                }
+            }
         }
+    }
+
+    /// Frees the clean, aged pages in `[start, end)` that no transfer uses,
+    /// their mappings removed, if the object is mapped (the page daemon
+    /// frees them if not). Returns how many. Takes the maps' locks.
+    fn free_clean(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) -> usize {
+        let mut freed = 0;
+        let mut from = start;
+        while from < end {
+            let mut batch: Vec<Evicted> = Vec::with_capacity(DROP_BATCH);
+            {
+                let mut inner = self.inner.lock();
+                let mut next = end;
+                for (index, p) in inner.pages.range_mut(from..end) {
+                    if batch.len() == DROP_BATCH {
+                        next = index;
+                        break;
+                    }
+                    if !p.dirty && p.aged {
+                        batch.push(Evicted {
+                            object: Arc::clone(self),
+                            index,
+                            pfn: p.pfn,
+                        });
+                    }
+                }
+                from = next;
+            }
+            let taken = take_chosen(batch);
+            if !taken.is_empty() {
+                self.pages_ops.unmap(s, &taken);
+            }
+            freed += taken.len();
+            for page in taken {
+                page.free();
+            }
+        }
+        freed
+    }
+
+    /// Whether the laundry thread, not the page daemon, writes the
+    /// object's dirty pages: its pager starts no writes, or refused one, or
+    /// a mapping may write the pages, which are not clean until it no
+    /// longer may.
+    fn launders_waiting(&self) -> bool {
+        self.pager.as_ref().is_some_and(|p| !p.starts_writes())
+            || self.refused.load(Ordering::Acquire)
+            || self.writemappings.load(Ordering::Acquire) != 0
+    }
+
+    /// Has about `want` dirty pages written back, from where the last call
+    /// left off, round the object once at most: write access is taken from
+    /// their mappings first, so they are clean after. Where the pager
+    /// starts no writes this waits for them, and then frees the pages, as
+    /// the page daemon cannot while a write-back holds the object; where it
+    /// does, the daemon takes them once written. They are aged first: the
+    /// clean pages among them, perhaps in use, are not the laundry's.
+    /// `wrote` is told how many pages were written or are under way, and
+    /// how many of them freed, as they are. Returns how many are dirty
+    /// still in the pieces whose writing failed; what another walk has yet
+    /// to write is its own.
+    fn launder_some(
+        self: &Arc<Self>,
+        s: &Sleepable,
+        want: usize,
+        wrote: &mut dyn FnMut(usize, usize),
+    ) -> usize {
+        let mut left = 0;
+        // Set again if a write is refused again, here or by the daemon.
+        self.refused.store(false, Ordering::Release);
+        let starts = self.pager.as_ref().is_some_and(|p| p.starts_writes());
+        let first = self.inner.lock().laundry_next;
+        let mut done = 0;
+        for (mut from, end) in [(first, PageIndex::MAX), (0, first)] {
+            while done < want {
+                let run = {
+                    let mut inner = self.inner.lock();
+                    let Some(span) = inner.dirty_span(from, end) else {
+                        break;
+                    };
+                    let dirty = inner.pages.range_mut(span).find(|(_, p)| p.dirty);
+                    let Some(at) = dirty.map(|(i, _)| i) else {
+                        break;
+                    };
+                    let stop = at.saturating_add(PIECE).min(end);
+                    let n = inner
+                        .pages
+                        .range_mut(at..stop)
+                        .filter(|(_, p)| p.dirty)
+                        .map(|(_, p)| p.aged = true)
+                        .count();
+                    inner.laundry_next = stop;
+                    (at, stop, n)
+                };
+                let (at, stop, n) = run;
+                self.remove_write_in(s, at, stop);
+                let dirty_left = || {
+                    let mut inner = self.inner.lock();
+                    let pages = inner.pages.range_mut(at..stop);
+                    pages.filter(|(_, p)| p.dirty).count()
+                };
+                if starts {
+                    self.start_sync(at, stop);
+                }
+                // What the pager would not start (a hole, whose blocks are
+                // yet to be allocated) is written waiting.
+                let waited = !starts || dirty_left() != 0;
+                let failed = waited && self.sync(at, stop).is_err();
+                // What failed, or was stored to again, is dirty still.
+                let still = dirty_left();
+                if failed {
+                    left += still;
+                }
+                let n = n.saturating_sub(still);
+                if n != 0 {
+                    let freed = if waited {
+                        self.free_clean(s, at, stop)
+                    } else {
+                        0
+                    };
+                    done += n;
+                    wrote(n, freed);
+                }
+                from = stop;
+            }
+        }
+        left
     }
 
     /// Gives up the clean pages of `[start, end)` and keeps the dirty ones

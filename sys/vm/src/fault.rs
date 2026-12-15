@@ -176,8 +176,13 @@ pub fn resolve(map: &mut VmMap, va: VirtAddr, access: Access) -> Result<Outcome,
                     entry.counts_writes(),
                     "a writable shared mapping of a file that is not counted"
                 );
-                object.mark_mapped_writable(index);
-                (pfn, entry.prot)
+                // The page daemon or the laundry may have freed the page
+                // since the lookup: a store through a mapping of it would
+                // be lost.
+                let Some(now) = object.mark_mapped_writable(index) else {
+                    return Ok(Outcome::Fill(Arc::clone(object), index));
+                };
+                (now, entry.prot)
             } else {
                 (pfn, read_only)
             }

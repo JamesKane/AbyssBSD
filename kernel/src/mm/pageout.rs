@@ -8,9 +8,11 @@
 //! (`VM_INACT_SCAN_RATE`), then frees clean file pages nothing maps until
 //! `v_free_target` pages are free. With no swap and no inactive queue,
 //! what it frees is what FreeBSD's inactive scan frees first: clean pages
-//! of files, oldest objects first. Dirty pages are not its business: the
-//! syncer and the writers' own dirty limit write them back
-//! (`vfs::pagecache`), after which they are clean.
+//! of files, oldest objects first. Dirty pages are written back by the
+//! syncer and the writers' own dirty limit (`vfs::pagecache`), and, short
+//! of memory, by the daemon, which starts their writes but waits for none.
+//! Those whose writing waits are the laundry thread's ([`laundry`],
+//! `vm_pageout_laundry_worker`).
 //!
 //! Short of its target, it trims the heap's caches every ten seconds
 //! (`vm_pageout_lowmem`'s `lowmem_period`), and drains them past
@@ -146,6 +148,13 @@ pub(crate) fn is_daemon() -> bool {
     DAEMON.load(Ordering::Relaxed) == core::ptr::from_ref(&*sched::current()) as usize
 }
 
+/// Whether the calling thread is the daemon or the laundry thread (both are in FreeBSD's
+/// `pageproc`), which may go deeper into the free pages: what they need a page for frees more.
+pub(crate) fn is_pageout() -> bool {
+    let me = core::ptr::from_ref(&*sched::current()) as usize;
+    me == DAEMON.load(Ordering::Relaxed) || me == LAUNDRY_THREAD.load(Ordering::Relaxed)
+}
+
 /// The daemon exists, so waiting for it can end.
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -193,6 +202,60 @@ pub(crate) fn start() {
     {
         kprintln!("vm: no page daemon (out of memory)");
     }
+    if sched::Builder::new("laundry")
+        .priority(sched::Priority::KERNEL)
+        .spawn(laundry)
+        .is_err()
+    {
+        kprintln!("vm: no laundry thread (out of memory)");
+    }
+}
+
+/// Dirty pages the daemon has asked the laundry thread to write back, and where that thread
+/// waits to be asked.
+static LAUNDRY_WANTED: AtomicU64 = AtomicU64::new(0);
+static LAUNDRY: sched::WaitQueue = sched::WaitQueue::new();
+/// Pages it has freed since the daemon's last pass: progress, as the daemon's own.
+static LAUNDRY_FREED: AtomicU64 = AtomicU64::new(0);
+/// The laundry thread ([`is_pageout`], and for a hang's NMI report).
+static LAUNDRY_THREAD: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+/// The laundry could write nothing of what it last tried (a full quota, a failing disk).
+static LAUNDRY_FAILED: AtomicBool = AtomicBool::new(false);
+/// How long pages may be on their way out without enough of them going before the daemon calls
+/// the machine out of memory: more than a transaction group takes to be synced
+/// (`vfs.zfs.txg.timeout` is 5 s) on a slow disk.
+const LAUNDRY_WAIT_NS: u64 = 15_000_000_000;
+/// The same once the laundry has failed to write any.
+const LAUNDRY_FAILED_NS: u64 = 2_000_000_000;
+
+/// The laundry thread (`vm_pageout_laundry_worker`): writes back the dirty pages whose writing
+/// waits, for a transaction group or the locks of the maps that may store to them, which the
+/// daemon must not. It may itself wait for memory, since the daemon never waits for it.
+fn laundry(s: &Sleepable) {
+    LAUNDRY_THREAD.store(
+        core::ptr::from_ref(&*sched::current()) as usize,
+        Ordering::Relaxed,
+    );
+    loop {
+        LAUNDRY.wait_until(s, || LAUNDRY_WANTED.load(Ordering::SeqCst) != 0);
+        let want = LAUNDRY_WANTED.swap(0, Ordering::SeqCst);
+        let mut wrote = false;
+        let want = usize::try_from(want).unwrap_or(usize::MAX);
+        let left = vm::object::launder_waiting(s, want, &mut |n, freed| {
+            wrote = true;
+            LAUNDRY_FAILED.store(false, Ordering::Relaxed);
+            super::drain_page_cache();
+            DFREE.fetch_add(freed as u64, Ordering::Relaxed);
+            LAUNDRY_FREED.fetch_add(freed as u64, Ordering::Relaxed);
+            LAUNDERED.fetch_add(n as u64, Ordering::Relaxed);
+            WORKED.fetch_add(n as u64, Ordering::Relaxed);
+        });
+        if !wrote {
+            // Nothing can be written now (over a quota, say), or another has the pages to write.
+            LAUNDRY_FAILED.store(left != 0, Ordering::Relaxed);
+            crate::time::sleep_ns(s, SCAN_PERIOD_NS);
+        }
+    }
 }
 
 fn daemon(s: &Sleepable) {
@@ -206,6 +269,9 @@ fn daemon(s: &Sleepable) {
     // the daemon is what makes it when it is not.
     let mut swap_buf = alloc::vec![0u8; SWAP_RUN * 4096];
     let mut stuck = 0;
+    // When enough was last freed, and how much has been since.
+    let mut washed_at: Option<u64> = None;
+    let mut washed = 0;
     let mut last_lowmem: Option<u64> = None;
     loop {
         // Cleared before the limits are looked at, so a waker that
@@ -249,6 +315,7 @@ fn daemon(s: &Sleepable) {
         let free = free_count();
         if !t.paging_needed(free) {
             target_met = true;
+            washed_at = None;
             finish_pass();
             continue;
         }
@@ -267,13 +334,21 @@ fn daemon(s: &Sleepable) {
         DFREE.fetch_add(r.freed as u64, Ordering::Relaxed);
         let mut freed = r.freed;
         let mut aged = 0;
+        let mut waiting = 0;
         if freed < want {
             // Dirty pages of files that are short of memory go to the disk
             // first, to be freed on a later pass (the laundry).
             STAGE.store(4, Ordering::Relaxed);
-            let started = vm::object::launder(want - freed);
-            LAUNDERED.fetch_add(started as u64, Ordering::Relaxed);
-            WORKED.fetch_add(started as u64, Ordering::Relaxed);
+            let washed = vm::object::launder(want - freed);
+            LAUNDERED.fetch_add(washed.started as u64, Ordering::Relaxed);
+            WORKED.fetch_add(washed.started as u64, Ordering::Relaxed);
+            waiting = washed.waiting;
+            if waiting > 0 {
+                let ask = (want - freed) as u64;
+                if LAUNDRY_WANTED.swap(ask, Ordering::SeqCst) == 0 {
+                    LAUNDRY.wake_one();
+                }
+            }
             STAGE.store(5, Ordering::Relaxed);
             let (mapped, looked) = reclaim_mapped(s, want - freed);
             PDPAGES.fetch_add(looked as u64, Ordering::Relaxed);
@@ -302,7 +377,23 @@ fn daemon(s: &Sleepable) {
         // No swap left and short: aging memory that has nowhere to go is no work, and a pass that
         // frees little of what it needs is as stuck as one that frees none (`vm_pageout_oom`'s
         // caller counts passes that make no headway).
-        if (freed as u64) * 8 < shortage && t.severe(free_count()) && !swap_has_room() {
+        // Nor is a pass stuck while as much as it lacks is being written back, as long as that goes
+        // on: an eighth of the shortage freed (not written: a page may be dirtied again for ever) starts the time allowed again.
+        let gained = freed as u64 + LAUNDRY_FREED.swap(0, Ordering::Relaxed);
+        washed += gained;
+        let now = crate::time::now_ns();
+        if washed * 8 >= shortage || washed_at.is_none() {
+            washed_at = Some(now);
+            washed = 0;
+        }
+        let allowed = if LAUNDRY_FAILED.load(Ordering::Relaxed) {
+            LAUNDRY_FAILED_NS
+        } else {
+            LAUNDRY_WAIT_NS
+        };
+        let washing = (waiting as u64) * 8 >= shortage
+            && washed_at.is_some_and(|at| now.saturating_sub(at) < allowed);
+        if gained * 8 < shortage && !washing && t.severe(free_count()) && !swap_has_room() {
             stuck += 1;
             if stuck >= OOM_PASSES {
                 stuck = 0;
@@ -351,6 +442,21 @@ pub(crate) fn debug_state() {
             WANTED.load(Ordering::Relaxed),
             free_count(),
             needed()
+        );
+    }
+    let l = LAUNDRY_THREAD.load(Ordering::Relaxed);
+    if l != 0 {
+        // SAFETY: set from `sched::current()` of the laundry thread, which never exits.
+        let t = unsafe { &*(l as *const sched::Thread) };
+        let r = t.report();
+        kprintln!(
+            "  laundry {:?} wmesg {:?} wchan {:#x} asked {} laundered {} failed {}\n",
+            r.state,
+            r.wmesg,
+            r.wchan,
+            LAUNDRY_WANTED.load(Ordering::Relaxed),
+            LAUNDERED.load(Ordering::Relaxed),
+            LAUNDRY_FAILED.load(Ordering::Relaxed)
         );
     }
 }
@@ -583,6 +689,8 @@ fn reclaim_anon(s: &Sleepable, want: usize, bytes: &mut [u8]) -> (usize, usize) 
 /// Passes in a row that find no memory and no swap before a process is
 /// killed.
 const OOM_PASSES: u32 = 2;
+/// How long a killed process may take to exit before another is killed (`vm.oom_pf_secs`).
+const VICTIM_WAIT_NS: u64 = 10_000_000_000;
 
 /// Whether some swap device has a free slot.
 fn swap_has_room() -> bool {
@@ -594,10 +702,30 @@ fn swap_has_room() -> bool {
 /// is busy is counted by its resident pages alone, as FreeBSD skips one it cannot lock.
 fn oom_kill() {
     use abi::signal::{SIGKILL, Siginfo, code::SI_KERNEL};
+    /// The last process killed, and when.
+    static VICTIM: sync::SpinLock<Option<(alloc::sync::Weak<crate::proc::Process>, u64)>> =
+        sync::SpinLock::new(None);
     let range = addr::VirtAddr::new(0)..addr::VirtAddr::new(1 << 47);
+    let now = crate::time::now_ns();
+    // One at a time: while the last one's memory is on its way back, the next largest is not
+    // killed for it, nor just after, when a pass has yet to see what came (FreeBSD's passes without
+    // progress, `vm.pageout_oom_seq`, are more than ours). One that does not die is passed over,
+    // as `P_KILLED` is there.
+    let last = VICTIM.lock().take();
+    let mut dying = None;
+    if let Some((victim, at)) = last {
+        match victim.upgrade().filter(|p| !p.is_zombie()) {
+            None => return,
+            Some(p) if now.saturating_sub(at) < VICTIM_WAIT_NS => {
+                *VICTIM.lock() = Some((alloc::sync::Arc::downgrade(&p), at));
+                return;
+            }
+            Some(p) => dying = Some(p.pid()),
+        }
+    }
     let mut worst: Option<(u64, alloc::sync::Arc<crate::proc::Process>)> = None;
     for p in crate::proc::all() {
-        if p.pid() <= crate::proc::INIT || p.is_zombie() {
+        if p.pid() <= crate::proc::INIT || p.is_zombie() || dying == Some(p.pid()) {
             continue;
         }
         let pages = p.space().resident(range.clone());
@@ -609,17 +737,7 @@ fn oom_kill() {
     let Some((pages, p)) = worst else {
         return;
     };
-    // The same victim again, while its death is on its way, is the same kill.
-    static LAST_PID: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
-    static LAST_AT: AtomicU64 = AtomicU64::new(0);
-    let now = crate::time::now_ns();
-    if LAST_PID.load(Ordering::Relaxed) == p.pid()
-        && now.saturating_sub(LAST_AT.load(Ordering::Relaxed)) < 3_000_000_000
-    {
-        return;
-    }
-    LAST_PID.store(p.pid(), Ordering::Relaxed);
-    LAST_AT.store(now, Ordering::Relaxed);
+    *VICTIM.lock() = Some((alloc::sync::Arc::downgrade(&p), now));
     kprintln!(
         "pid {} ({}), jid 0, uid {}: out of swap space; killed ({} pages)",
         p.pid(),

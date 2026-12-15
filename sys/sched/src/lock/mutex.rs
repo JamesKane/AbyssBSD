@@ -362,9 +362,7 @@ impl RawMutex {
             self.core.owner.load(Ordering::Acquire) == 0,
             "a held mutex destroyed"
         );
-        while self.releasing.load(Ordering::Acquire) != 0 {
-            crate::yield_now();
-        }
+        crate::wait_out(|| self.releasing.load(Ordering::Acquire) == 0);
     }
 }
 

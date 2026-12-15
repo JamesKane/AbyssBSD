@@ -1299,6 +1299,39 @@ pub fn yield_now() {
     hal::irq::restore(irq);
 }
 
+/// Lets whatever must run before the caller can go on do so: one turn of a loop that looks
+/// again and again for what another thread does without waking anyone (`tries` counts its
+/// turns, from 0).
+///
+/// [`yield_now`] alone will not do: it gives the CPU only to equal or better threads, so a
+/// thread that waits with it for a worse one, runnable on the same CPU, waits for ever. After
+/// a few yields this sleeps (FreeBSD's `pause(9)`, as its `zfs_zget` does for a doomed vnode).
+pub fn let_run(s: &Sleepable, tries: &mut u32) {
+    const YIELDS: u32 = 8;
+    const PAUSE_NS: u64 = 50_000;
+    if *tries < YIELDS {
+        *tries += 1;
+        yield_now();
+    } else if let Some(p) = PLATFORM.get() {
+        let nobody_wakes = WaitQueue::new();
+        p.wait(s, &nobody_wakes, &mut || false, Some(PAUSE_NS), false);
+    } else {
+        // The host's tests have no clock to sleep by.
+        yield_now();
+    }
+}
+
+/// [`let_run`] until `done`, for the locks' `retire`: whoever destroys a lock may sleep.
+fn wait_out(done: impl Fn() -> bool) {
+    let mut tries = 0;
+    while !done() {
+        // SAFETY: a lock is destroyed by a thread, which holds nothing that forbids sleeping:
+        // the yield this replaced already gave up the CPU.
+        let s = unsafe { Sleepable::assume() };
+        let_run(&s, &mut tries);
+    }
+}
+
 /// Disables preemption on this CPU until the guard drops.
 // In the module that calls it: in the kernel its code is the same as other functions', which
 // the linker folds into one, so no name of it would be left to import.

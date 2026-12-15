@@ -11,9 +11,9 @@ use alloc::sync::{Arc, Weak};
 
 use allocwatch::{Watched, refusing_past, watch};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use super::{IoBuf, Object, PageIndex, PageOps, Pager, PagerError, reserv};
+use super::{Held, IoBuf, Object, PageIndex, PageOps, Pager, PagerError, reserv};
 use crate::Pfn;
 
 #[global_allocator]
@@ -25,6 +25,10 @@ static ALLOCATOR: Watched = Watched;
 struct Frames {
     next: AtomicU64,
     fixed: bool,
+    /// Pages whose mappings were removed.
+    unmapped: AtomicUsize,
+    /// Run once, as mappings are first removed.
+    during_unmap: Mutex<Option<During>>,
 }
 
 impl Frames {
@@ -32,6 +36,8 @@ impl Frames {
         Box::leak(Box::new(Self {
             next: AtomicU64::new(1),
             fixed,
+            unmapped: AtomicUsize::new(0),
+            during_unmap: Mutex::default(),
         }))
     }
 
@@ -44,7 +50,13 @@ impl Frames {
 // a page's: the tests that set it only count and compare what is lent,
 // and none reads or writes through it.
 unsafe impl PageOps for Frames {
-    fn unmap(&self, _s: &sched::Sleepable, _cut: &[crate::object::Evicted]) {}
+    fn unmap(&self, _s: &sched::Sleepable, cut: &[crate::object::Evicted]) {
+        self.unmapped.fetch_add(cut.len(), Ordering::Relaxed);
+        let during = self.during_unmap.lock().unwrap().take();
+        if let Some(during) = during {
+            during();
+        }
+    }
 
     fn alloc_zeroed(&self) -> Option<Pfn> {
         self.take()
@@ -1139,4 +1151,164 @@ fn reclaiming_passes_full_reservations_by() {
     assert_eq!(reserv::reclaim(mem, 1), 1);
     drop(o);
     assert_eq!((mem.live(), mem.reserved()), (0, 0));
+}
+
+/// What laundering an object takes from its mappings, and what stays dirty.
+#[test]
+fn a_page_stays_dirty_until_no_mapping_can_store_to_it() {
+    let pager = Recorder::new(8, 1, None);
+    let frames = Frames::leak(false);
+    let o = dirty(frames, &pager, 0, 10);
+    let mapped = Held::new(Arc::clone(&o));
+    for i in 0..10 {
+        o.mark_mapped_writable(i);
+    }
+    // While the translations go, a write-back does not call the pages clean, and a fault maps
+    // page 3 writable again.
+    let again = Arc::clone(&o);
+    *frames.during_unmap.lock().unwrap() = Some(Box::new(move || {
+        again.sync(0, u64::MAX).unwrap();
+        assert_eq!(again.dirty_pages(), 10);
+        again.mark_mapped_writable(3);
+    }));
+    let s = sleeper();
+    o.remove_write_in(&s, 0, 8);
+    assert_eq!(frames.unmapped.load(Ordering::Relaxed), 8);
+    o.sync(0, u64::MAX).unwrap();
+    // Page 3's new mapping, and the two beyond the range, hold theirs.
+    let held: std::vec::Vec<_> = (0..10).filter(|&i| o.is_dirty(i)).collect();
+    assert_eq!(held, [3, 8, 9]);
+    o.remove_write(&s);
+    o.sync(0, u64::MAX).unwrap();
+    assert_eq!(o.dirty_pages(), 0);
+    drop(mapped);
+}
+
+/// The laundry goes round the object, writes about what it is asked and frees what it wrote;
+/// what cannot be written stays, and does not keep it.
+#[test]
+fn laundering_goes_round_and_passes_what_fails() {
+    let pager = Waiting(Recorder::new(8, 1, Some(5)));
+    let recorder = Arc::clone(&pager.0);
+    let o = Object::with_pager(Frames::leak(false), Arc::new(pager) as Arc<dyn Pager>);
+    let mapped = Held::new(Arc::clone(&o));
+    for i in 0..1000 {
+        o.page_for_overwrite(i).unwrap();
+        o.mark_dirty(i);
+    }
+    let s = sleeper();
+    let (mut wrote, mut freed) = (0, 0);
+    let mut launder = |want| {
+        o.launder_some(&s, want, &mut |n, f| {
+            wrote += n;
+            freed += f;
+        });
+        (wrote, freed, o.dirty_pages())
+    };
+    // The first piece holds the transfer that fails: the rest of it is written and freed.
+    assert_eq!(launder(1), (248, 248, 752));
+    assert_eq!(launder(10_000), (992, 992, 8));
+    // Once round, not for ever.
+    assert_eq!(launder(10_000), (992, 992, 8));
+    assert!(o.is_dirty(5));
+    assert_eq!(recorder.written.lock().unwrap().times.get(&999), Some(&1));
+    drop(mapped);
+}
+
+/// The laundry frees what it wrote, not the clean pages beside it, which may be in use; and a
+/// fault that looked a page up before it went is told so, and maps nothing.
+#[test]
+fn laundering_leaves_clean_pages_and_a_fault_sees_one_gone() {
+    let pager = Waiting(Recorder::new(8, 1, None));
+    let o = Object::with_pager(Frames::leak(false), Arc::new(pager) as Arc<dyn Pager>);
+    let mapped = Held::new(Arc::clone(&o));
+    for i in 0..8 {
+        o.page_for_overwrite(i).unwrap();
+    }
+    o.mark_dirty(3);
+    let looked_up = o.resident_page(3);
+    assert!(looked_up.is_some());
+    let mut freed = 0;
+    assert_eq!(o.launder_some(&sleeper(), 100, &mut |_, f| freed += f), 0);
+    assert_eq!(freed, 1);
+    assert_eq!(o.mark_mapped_writable(3), None);
+    assert!(!o.is_dirty(3));
+    assert!(o.resident_page(4).is_some());
+    assert_eq!(o.mark_mapped_writable(4), o.resident_page(4));
+    assert!(o.is_dirty(4));
+    drop(mapped);
+}
+
+/// A pager that starts no writes, so the laundry waits for them.
+struct Waiting(Arc<Recorder>);
+
+impl Pager for Waiting {
+    fn size(&self) -> PageIndex {
+        self.0.size()
+    }
+    fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
+        self.0.fill(index, page)
+    }
+    fn max_run(&self) -> PageIndex {
+        self.0.max_run()
+    }
+    fn writes_back(&self) -> bool {
+        true
+    }
+    fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
+        self.0.write_back(index, page)
+    }
+    fn write_back_run(&self, index: PageIndex, buf: &[u8]) -> Result<(), PagerError> {
+        self.0.write_back_run(index, buf)
+    }
+}
+
+/// While a file's dirty pages are written back, the ones written already can be freed, and the
+/// ones being written cannot.
+#[test]
+fn a_walk_holds_only_the_pages_it_is_writing() {
+    let pager = Arc::new(FreesMeanwhile::default());
+    let o = Object::with_pager(Frames::leak(false), Arc::clone(&pager) as Arc<dyn Pager>);
+    *pager.object.lock().unwrap() = Arc::downgrade(&o);
+    for i in 0..3 * super::PIECE {
+        o.page_for_overwrite(i).unwrap();
+        o.mark_dirty(i);
+    }
+    o.sync(0, PageIndex::MAX).unwrap();
+    let piece = usize::try_from(super::PIECE).unwrap();
+    let freed = pager.freed.lock().unwrap();
+    assert_eq!(freed.iter().sum::<usize>(), 2 * piece);
+    assert_eq!(o.drop_clean(usize::MAX), piece);
+}
+
+/// A pager under whose writes the page daemon frees what it can.
+#[derive(Default)]
+struct FreesMeanwhile {
+    object: std::sync::Mutex<std::sync::Weak<Object>>,
+    freed: std::sync::Mutex<std::vec::Vec<usize>>,
+}
+
+impl Pager for FreesMeanwhile {
+    fn size(&self) -> PageIndex {
+        3 * super::PIECE
+    }
+    fn fill(&self, _: PageIndex, _: &mut [u8]) -> Result<(), PagerError> {
+        Ok(())
+    }
+    fn max_run(&self) -> PageIndex {
+        super::PIECE
+    }
+    fn writes_back(&self) -> bool {
+        true
+    }
+    fn write_back(&self, _: PageIndex, _: &[u8]) -> Result<(), PagerError> {
+        Err(PagerError)
+    }
+    fn write_back_run(&self, index: PageIndex, buf: &[u8]) -> Result<(), PagerError> {
+        let o = self.object.lock().unwrap().upgrade().unwrap();
+        self.freed.lock().unwrap().push(o.drop_clean(usize::MAX));
+        let pages = PageIndex::try_from(buf.len() / super::PAGE_BYTES).unwrap();
+        assert!((index..index + pages).all(|i| o.resident_page(i).is_some()));
+        Ok(())
+    }
 }

@@ -253,7 +253,15 @@ pub(crate) fn alloc_pages_for(order: Order, class: AllocClass) -> Option<PhysAdd
                 let page = t
                     .allows(a.domain_stats(USER_ZONE).free, class, 1)
                     .then(|| a.alloc_only(Order::ZERO, USER_ZONE))
-                    .flatten();
+                    .flatten()
+                    // The kernel's own zone when the objects have used up theirs: only now, as
+                    // single pages break up the blocks it is for.
+                    .or_else(|| {
+                        let free = a.domain_stats(KERNEL_ZONE).free;
+                        (class != AllocClass::Normal && t.allows(free, class, 1))
+                            .then(|| a.alloc_only(Order::ZERO, KERNEL_ZONE))
+                            .flatten()
+                    });
                 publish(a);
                 return page.map(Pfn::addr);
             }
@@ -402,7 +410,7 @@ pub(crate) fn free_pages(pa: PhysAddr, order: Order) {
         !reservation_table().is_some_and(|t| t.covers(pfn)),
         "{pfn:?} freed past its reservation"
     );
-    if order == Order::ZERO && !hal::interrupt::active() {
+    if order == Order::ZERO && !hal::interrupt::active() && !in_kernel_zone(pfn) {
         let cached = with_page_cache(|m| {
             if m.push(pfn).is_ok() {
                 return true;
@@ -742,9 +750,20 @@ pub(crate) fn init(info: &BootInfo) -> Tables {
 /// RAM, where single pages come from and go to.
 const USER_ZONE: DomainId = DomainId(0);
 /// The domain of the kernel's blocks of pages in a row, which nothing takes
-/// single pages from, so that they stay whole: an eighth of RAM (at least
-/// 32 MiB), at the low end of the first range that holds it.
+/// single pages from while the objects' zone has any, so that they stay
+/// whole: an eighth of RAM (at least 32 MiB), at the low end of the first
+/// range that holds it.
 const KERNEL_ZONE: DomainId = DomainId(1);
+/// The kernel zone's frames, one range, set before the allocator is there.
+static KERNEL_ZONE_FRAMES: sync::Once<(Pfn, Pfn)> = sync::Once::new();
+
+/// Whether `pfn` is the kernel zone's: a single page of it, taken when the objects' zone had
+/// none, goes back to its block, not to a CPU's cache, from which an object would get it.
+fn in_kernel_zone(pfn: Pfn) -> bool {
+    KERNEL_ZONE_FRAMES
+        .get()
+        .is_some_and(|&(start, end)| start <= pfn && pfn < end)
+}
 
 /// Builds the buddy allocator over all RAM above [`LOW_RESERVE`] and hands
 /// it every free frame the boot allocator has not used.
@@ -787,6 +806,7 @@ fn init_phys(map: &[MemoryRegion]) {
             end: whole.start.add(zone),
             domain: KERNEL_ZONE,
         };
+        let _ = KERNEL_ZONE_FRAMES.set((segs[i].start, segs[i].end));
         segs[i + 1] = Segment {
             start: whole.start.add(zone),
             end: whole.end,

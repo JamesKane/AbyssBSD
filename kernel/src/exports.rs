@@ -79,6 +79,7 @@ pub(crate) fn keep() {
         irq::install,
         sched::now_ns,
         sched::yield_now,
+        sched::let_run,
         core::ptr::drop_in_place::<Arc<bus::gpio::GpioSource>>,
         core::ptr::drop_in_place::<Arc<bus::provider::ClockSource>>,
         core::ptr::drop_in_place::<Arc<bus::provider::DomainSource>>,

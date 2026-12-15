@@ -81,9 +81,7 @@ impl RawCv {
     /// Waits until the waiters that were woken are done with the variable, after which its
     /// storage may be freed or used again. The caller must not have anyone still asleep on it.
     pub fn retire(&self) {
-        while self.inside.load(Ordering::Acquire) != 0 {
-            crate::yield_now();
-        }
+        crate::wait_out(|| self.inside.load(Ordering::Acquire) == 0);
     }
 }
 

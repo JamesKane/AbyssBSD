@@ -87,6 +87,7 @@ pub fn locked_pair(
         let w = exclusive.write(s);
         return f(&w, &w);
     }
+    let mut tries = 0;
     loop {
         let r = shared.read(s);
         if let Some(w) = exclusive.try_write() {
@@ -98,7 +99,7 @@ pub fn locked_pair(
             return f(&r, &w);
         }
         drop(w);
-        sched::yield_now();
+        sched::let_run(s, &mut tries);
     }
 }
 

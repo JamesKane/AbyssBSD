@@ -308,6 +308,10 @@ We follow FreeBSD's Mach-derived design, adapted to Rust ownership:
     free. While short, it trims the heap's caches every 10 s (`vm_pageout_lowmem`) and drains
     them below `v_free_severe`. `v_pdwakeups`, `v_pdpages`, `v_dfree`, and `v_pdshortfalls` count
     what it does.
+  - The laundry thread (`vm_pageout_laundry_worker`). The page daemon starts a file's writes but
+    never waits for one. Dirty pages whose pager starts none (ZFS's), or that a writable shared
+    mapping maps, are the laundry thread's: it takes write access from the mappings, writes the
+    pages, waiting as it must, and frees them.
   - Synchronous reclaim instead of `vm_wait`. FreeBSD's allocations sleep for the page daemon.
     Here an object-page allocation at the reserve reclaims clean file pages itself, then has the
     heap give back its caches. A heap allocation the buddy allocator cannot serve drains the

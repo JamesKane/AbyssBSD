@@ -473,6 +473,7 @@ fn lock_all<'a>(s: &Sleepable, vs: &[&'a Vnode; 4]) -> Locked<'a> {
         }
     }
     let uniq = &uniq[..n];
+    let mut tries = 0;
     loop {
         let mut held: Locked<'a> = Default::default();
         held[0] = Some((uniq[0], uniq[0].write(s)));
@@ -490,7 +491,7 @@ fn lock_all<'a>(s: &Sleepable, vs: &[&'a Vnode; 4]) -> Locked<'a> {
             return held;
         }
         drop(held);
-        sched::yield_now();
+        sched::let_run(s, &mut tries);
     }
 }
 

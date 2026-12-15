@@ -2951,6 +2951,10 @@ impl Pager for FilePager {
         r
     }
 
+    fn starts_writes(&self) -> bool {
+        true
+    }
+
     fn start_write_back_run(
         &self,
         index: PageIndex,

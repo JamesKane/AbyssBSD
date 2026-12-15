@@ -110,6 +110,11 @@ impl Pager for Detachable {
         }
     }
 
+    /// Moved for good by the detach, so a fill that began before it is read again: zeros.
+    fn stamp(&self) -> u64 {
+        self.inner.lock().as_ref().map_or(u64::MAX, |p| p.stamp())
+    }
+
     fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
         match self.lend() {
             Some(l) => l.pager.as_ref().map_or(Ok(()), |p| p.fill(index, page)),
@@ -164,5 +169,35 @@ impl Pager for Detachable {
                 .map_or(Err(PagerError), |p| p.write_back_run(index, buf)),
             None => Err(PagerError),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pager that answers with numbers of its own.
+    struct Numbered;
+
+    impl Pager for Numbered {
+        fn size(&self) -> PageIndex {
+            3
+        }
+        fn stamp(&self) -> u64 {
+            7
+        }
+        fn fill(&self, _index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
+            page.fill(1);
+            Ok(())
+        }
+    }
+
+    /// Without it a fill cannot tell that the file changed while it read (`Pager::stamp`).
+    #[test]
+    fn the_stamp_is_the_pagers_until_it_is_detached() {
+        let d = Detachable::new(Arc::new(Numbered));
+        assert_eq!((d.stamp(), d.size()), (7, 3));
+        *d.inner.lock() = None;
+        assert_ne!(d.stamp(), 7);
     }
 }

@@ -588,9 +588,7 @@ impl RawSx {
     pub fn retire(&self) {
         let w = self.core.word.load(Ordering::Acquire);
         assert!(w & WRITER == 0 && readers(w) == 0, "a held lock destroyed");
-        while self.releasing.load(Ordering::Acquire) != 0 {
-            crate::yield_now();
-        }
+        crate::wait_out(|| self.releasing.load(Ordering::Acquire) == 0);
     }
 }
 
