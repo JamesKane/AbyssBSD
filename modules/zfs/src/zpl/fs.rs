@@ -303,6 +303,12 @@ impl FileSystem for Zfs {
         true
     }
 
+    /// FreeBSD's ZFS makes the access, ownership and flag decisions in its own vnode
+    /// operations (docs/ZFS-Z2.md §4, K3).
+    fn decides(&self) -> bool {
+        true
+    }
+
     /// FreeBSD's ZFS uses the name cache unless names are normalized or folded.
     fn name_cache(&self) -> bool {
         rd!(self.zfsvfs, z_use_namecache) != 0

@@ -542,6 +542,18 @@ unsafe extern "C" {
     ) -> c_int;
     pub(crate) fn zfs_abyss_getpages(zp: *mut Znode, start: u64, buf: *mut u8, len: u64) -> c_int;
     pub(crate) fn zfs_abyss_read_dbuf(zp: *mut Znode, uio: *mut ZfsUio, n: u64) -> c_int;
+    pub(crate) fn zfs_abyss_acl_read(
+        zp: *mut Znode,
+        data: *mut *mut c_void,
+        size: *mut c_int,
+        count: *mut c_int,
+        version: *mut c_int,
+    ) -> c_int;
+    pub(crate) fn zfs_abyss_acl_free(data: *mut c_void, size: c_int);
+    pub(crate) fn zfs_fuid_map_ids(zp: *mut Znode, cr: *mut c_void, uid: *mut u32, gid: *mut u32);
+    pub(crate) fn zfs_fuid_map_id(z: *mut Zfsvfs, fuid: u64, cr: *mut c_void, kind: c_int) -> u32;
+    pub(crate) fn zfs_groupmember(z: *mut Zfsvfs, id: u64, cr: *mut c_void) -> c_int;
+    pub(crate) fn zfs_access(zp: *mut Znode, mode: c_int, flag: c_int, cr: *mut c_void) -> c_int;
 }
 
 /// Member `$f` of the C structure `$p` points to, read in place: the C writes some members of a

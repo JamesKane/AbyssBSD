@@ -621,3 +621,31 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   the rule is 12,288): lookup 6,992 on aarch64; `readdir` 6,368; `readlink` 3,136; `read`
   7,696 on aarch64 and 6,272 on x86_64; a page fill 5,296 and 3,920. The deepest call
   is still the pool import, `ioctl 0x2`, at 11,392 on aarch64.
+- **Step 6.5, access** (2026-12-15). ZFS decides (`FileSystem::decides`, K3), and a znode's
+  `access` is FreeBSD's chain: `vop_stdaccessx`'s `vfs_unixify_accmode`, then
+  `zfs_freebsd_access` (the search fast path on `ZFS_NO_EXECS_DENIED`, the portable `zfs_access`
+  for `VREAD`, `VWRITE`, `VEXEC` and `VAPPEND`, `vaccess` for `VADMIN`, and no execution of a
+  file without an execute bit, even for the superuser). `zfs_zaccess` and `zfs_zaccess_rwx`
+  are Rust (`zpl/acl.rs`) under the C's names, so the portable callers reach them: the dataset
+  check, the DOS read-only flag, the walk of the stored list (`zfs_zaccess_aces_check`, with the
+  compiled `zfs_fuid_map_id` and `zfs_groupmember`), then the privileges of `spl_policy.c` for
+  what it did not grant. The list is read in both stored forms (a system-attribute znode's
+  `DACL_ACES`; an old znode's `ZNODE_ACL`, inline or external, with version 0's `ace_t`), parsed
+  into entries that stop where one would run past the bytes, and kept in the `ZBox`; the C's
+  `z_acl_cached` stays null, which step 7's callers in the C (`zfs_sa_upgrade` through
+  `zfs_acl_node_read` and `zfs_acl_data_locator`) will need answered in the C's layout. Where
+  FreeBSD VERIFYs that a znode lacking its `ZNODE_ACL` attribute became a system-attribute one,
+  a damaged pool answers `EIO`. The attribute directory's branch of `zfs_zaccess` follows a
+  named-attribute lookup (`V_NAMEDATTR`), which nothing here makes: every extended attribute's
+  znode takes the early return, as FreeBSD's does without that flag, and `zfs_zget` waits for a
+  caller. `vfs.zfs.super_owner` is not offered: its default, off, is what `secpolicy_fs_owner`
+  answers. Open (K3): FreeBSD's `zfs_getattr` checks `ACE_READ_ATTRIBUTES` for a caller who is
+  not the owner when the list is not trivial; `Node::attr` takes no credential and cannot fail,
+  so that check waits for K3's credential-taking `attr` (no list in the corpus denies it).
+  `getacl`, and with it the `+` of `ls -l`, stays step 8. The build server being unreachable,
+  the `kld` case checks only the answers the corpus's `getfacl` section and the modes settle,
+  as root, nobody and a member of wheel, and a stranger: the superuser cannot execute a file
+  with no execute bit, nobody may read `dir` but not search it, wheel searches it and
+  `dir/sub` (nobody's, 0750), writes answer `EROFS`. FreeBSD's own answers for the lists that
+  differ from their modes (`random`'s and `text`'s entries) need the server: for step 8, with
+  `getacl`.

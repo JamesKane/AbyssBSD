@@ -67,7 +67,6 @@ unwritten! {
 // zfs/zfs_acl.c: implement file system creation, refuse the rest.
 unwritten! {
     zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform zfs_external_acl zfs_getacl zfs_setacl
-    zfs_zaccess zfs_zaccess_rwx
 }
 
 // zfs/zfs_dir.c: refuse.

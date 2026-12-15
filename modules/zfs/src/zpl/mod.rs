@@ -5,6 +5,7 @@
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_vfsops.c,
 //! zfs_znode_os.c and zfs_vnops_os.c.
 
+mod acl;
 mod fs;
 mod sys;
 mod zfsvfs;

@@ -1251,3 +1251,94 @@ zfs_abyss_read_dbuf(znode_t *zp, zfs_uio_t *uio, uint64_t n)
 	return (dmu_read_uio_dbuf(sa_get_db(zp->z_sa_hdl), uio, n,
 	    DMU_READ_PREFETCH));
 }
+
+/*
+ * zfs_acl_node_read's data, for the layer's access checks (modules/zfs/src/zpl/acl.rs):
+ * the znode's access list as stored, in a buffer of *sizep bytes the caller frees with
+ * kmem_free, with its entry count and its version (zfs_znode_acl_version,
+ * zfs_acl_znode_info). A system-attribute znode keeps it in DACL_ACES and DACL_COUNT; an old
+ * one in its ZNODE_ACL attribute, inline or in an external object. Where FreeBSD VERIFYs
+ * that a znode without its ZNODE_ACL attribute has become a system-attribute one, a damaged
+ * pool answers EIO here.
+ */
+int
+zfs_abyss_acl_read(znode_t *zp, void **datap, int *sizep, int *countp, int *versionp)
+{
+	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
+	zfs_acl_phys_t phys;
+	uint64_t count;
+	void *data;
+	int size, error;
+
+	*datap = NULL;
+	*sizep = 0;
+	if (zp->z_is_sa) {
+		*versionp = ZFS_ACL_VERSION_FUID;
+		if ((error = sa_size(zp->z_sa_hdl, SA_ZPL_DACL_ACES(zfsvfs),
+		    &size)) != 0)
+			return (error);
+		if ((error = sa_lookup(zp->z_sa_hdl, SA_ZPL_DACL_COUNT(zfsvfs),
+		    &count, sizeof (count))) != 0)
+			return (error);
+		*countp = (int)count;
+	} else {
+		error = sa_lookup(zp->z_sa_hdl, SA_ZPL_ZNODE_ACL(zfsvfs), &phys,
+		    sizeof (phys));
+		if (error != 0)
+			return (SET_ERROR(error == ENOENT ? EIO : error));
+		*versionp = phys.z_acl_version;
+		if (phys.z_acl_version == ZFS_ACL_VERSION_INITIAL) {
+			size = ZFS_ACL_SIZE(phys.z_acl_size);
+			*countp = phys.z_acl_size;
+		} else {
+			size = phys.z_acl_size;
+			*countp = phys.z_acl_count;
+		}
+		if (size < 0 || (phys.z_acl_extern_obj == 0 &&
+		    size > (int)sizeof (phys.z_ace_data)))
+			return (SET_ERROR(EIO));
+	}
+	if (size == 0)
+		return (0);
+	data = kmem_alloc(size, KM_SLEEP);
+	if (!zp->z_is_sa) {
+		if (phys.z_acl_extern_obj != 0)
+			error = dmu_read(zfsvfs->z_os, phys.z_acl_extern_obj, 0,
+			    size, data, DMU_READ_PREFETCH);
+		else
+			memcpy(data, phys.z_ace_data, size);
+	} else {
+		error = sa_lookup(zp->z_sa_hdl, SA_ZPL_DACL_ACES(zfsvfs), data,
+		    size);
+	}
+	if (error != 0) {
+		kmem_free(data, size);
+		return (error == ECKSUM ? SET_ERROR(EIO) : error);
+	}
+	*datap = data;
+	*sizep = size;
+	return (0);
+}
+
+/* The C's numbers acl.rs uses. */
+_Static_assert(ZFS_ACL_VERSION_INITIAL == 0 && ZFS_ACL_VERSION_FUID == 1 &&
+    sizeof (ace_t) == 12 && sizeof (zfs_ace_hdr_t) == 8 && sizeof (zfs_ace_t) == 16 &&
+    sizeof (zfs_object_ace_t) == 48 && offsetof(zfs_ace_t, z_fuid) == 8 &&
+    offsetof(zfs_object_ace_t, z_ace.z_fuid) == 8 &&
+    ACE_OWNER == 0x1000 && ACE_GROUP == 0x2000 && ACE_EVERYONE == 0x4000 &&
+    ACE_IDENTIFIER_GROUP == 0x40 && ACE_TYPE_FLAGS == 0x7040 &&
+    ACE_INHERIT_ONLY_ACE == 0x8 && ACE_ACCESS_ALLOWED_ACE_TYPE == 0 &&
+    ACE_ACCESS_DENIED_ACE_TYPE == 1 && ACE_SYSTEM_AUDIT_ACE_TYPE == 2 &&
+    ACE_SYSTEM_ALARM_ACE_TYPE == 3 && ACE_ACCESS_ALLOWED_OBJECT_ACE_TYPE == 5 &&
+    ACE_SYSTEM_ALARM_OBJECT_ACE_TYPE == 8 && ZFS_XATTR == 0x1 &&
+    ZFS_NO_EXECS_DENIED == 0x100 && ZFS_READONLY == 0x100000000ull &&
+    ZFS_IMMUTABLE == 0x1000000000ull && ZFS_NOUNLINK == 0x2000000000ull &&
+    ZFS_AV_QUARANTINED == 0x20000000000ull && V_ACE_MASK == 0x1 && V_APPEND == 0x2,
+    "access lists (zpl/acl.rs)");
+
+/* Frees what zfs_abyss_acl_read gave. */
+void
+zfs_abyss_acl_free(void *data, int size)
+{
+	kmem_free(data, size);
+}

@@ -43,6 +43,8 @@ pub(crate) struct ZBox {
     /// (`vnode_create_vobject`), and the kernel's hold on its pager, which reclaim takes back.
     /// Here, beside the vnode, for the C's `vn_has_cached_data`.
     object: sync::PreemptLock<Option<(Arc<Object>, Arc<Detachable>)>>,
+    /// The access list as read (`z_acl_cached`, which the C's own code leaves null).
+    acl: sync::PreemptLock<Option<super::acl::Acl>>,
 }
 
 /// A page's size, in bytes.
@@ -130,6 +132,7 @@ fn new_box() -> *mut ZBox {
         (*zp).z_vnode = &raw mut (*zb).vn;
         (*zb).vn.v_data = zp;
         (&raw mut (*zb).object).write(sync::PreemptLock::new(None));
+        (&raw mut (*zb).acl).write(sync::PreemptLock::new(None));
     }
     zb
 }
@@ -153,6 +156,7 @@ unsafe fn free_box(zb: *mut ZBox) {
         rw_destroy(&raw mut (*zp).z_xattr_lock);
         zfs_rangelock_fini(&raw mut (*zp).z_rangelock);
         core::ptr::drop_in_place(&raw mut (*zb).object);
+        core::ptr::drop_in_place(&raw mut (*zb).acl);
         alloc::alloc::dealloc(zb.cast(), core::alloc::Layout::new::<ZBox>());
     }
 }
@@ -519,6 +523,12 @@ impl Node for ZNode {
         Err(Errno::EROFS)
     }
 
+    /// `VOP_ACCESSX`: the file system decides ([`super::acl::access`]).
+    fn access(&self, _s: &Sleepable, cred: &Cred, want: u32) -> Option<Result<(), Errno>> {
+        // SAFETY: the vnode holds the znode.
+        Some(unsafe { super::acl::access(self.zp(), cred, want) })
+    }
+
     /// `zfs_pathconf`'s `_PC_MIN_HOLE_SIZE`: a file's block size, or the record size for a
     /// file of one block (which may grow) and a directory.
     fn pathconf(&self, _s: &Sleepable, name: u32) -> Option<Result<i64, Errno>> {
@@ -720,6 +730,13 @@ impl DirectoryNode for ZNode {
 /// The `ZBox` a znode is the first member of.
 fn zbox(zp: *mut Znode) -> *mut ZBox {
     zp.cast()
+}
+
+/// The access list slot of a live znode's `ZBox`, borrowed alone.
+pub(crate) fn acl_slot<'a>(zp: *mut Znode) -> &'a sync::PreemptLock<Option<super::acl::Acl>> {
+    // SAFETY: the callers' znode is live, in its `ZBox`, whose slot `new_box` wrote before
+    // any use; only the slot is referenced.
+    unsafe { &(*zbox(zp)).acl }
 }
 
 /// The object slot of a live `ZBox`, borrowed alone: the C writes the znode beside it.

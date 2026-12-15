@@ -2073,6 +2073,61 @@ zfs_listing(void)
 		CHECK(map != MAP_FAILED, "%s", strerror(errno));
 		CHECK(memcmp(map + 4096, buf, 4096) == 0, "the mapping, after");
 		close(fd);
+		/*
+		 * Access as the stored lists and the modes decide it, by credential
+		 * (zfs_freebsd_access, zfs_zaccess): FreeBSD's answers where the
+		 * corpus's getfacl section and the modes settle them.
+		 */
+		{
+			static const struct {
+				uid_t uid;
+				gid_t gid;
+				const char *path;
+				int mode, error;
+			} cases[] = {
+				{ 0, 0, "random", R_OK, 0 },
+				/* No execute bit: not even the superuser. */
+				{ 0, 0, "random", X_OK, EACCES },
+				{ 0, 0, "random", W_OK, EROFS },
+				{ 0, 0, "dir/sub", X_OK, 0 },
+				/* everyone@ may only read dir, so not reach into it. */
+				{ 65534, 65534, "dir", R_OK, 0 },
+				{ 65534, 65534, "dir", X_OK, EACCES },
+				{ 65534, 65534, "dir/hard", R_OK, EACCES },
+				{ 65534, 65534, "random", R_OK, 0 },
+				{ 65534, 65534, "random", W_OK, EROFS },
+				/* group@ (wheel) may search dir; dir/sub is nobody's, 0750. */
+				{ 1001, 0, "dir/sub", X_OK, 0 },
+				{ 1001, 0, "dir/sub", R_OK, 0 },
+				{ 1001, 0, "dir/sub", W_OK, EROFS },
+				{ 1001, 1001, "text", R_OK, 0 },
+				{ 1001, 1001, "dir", X_OK, EACCES },
+			};
+			char at[64];
+			pid_t pid;
+			int status;
+
+			for (i = 0; i < nitems(cases); i++) {
+				snprintf(at, sizeof(at), "/tmp/zmnt/%s", cases[i].path);
+				pid = fork();
+				CHECK(pid >= 0, "%s", strerror(errno));
+				if (pid == 0) {
+					gid_t g = cases[i].gid;
+
+					if (cases[i].uid != 0 && (setgroups(1, &g) != 0 ||
+					    setgid(g) != 0 || setuid(cases[i].uid) != 0))
+						_exit(255);
+					_exit(access(at, cases[i].mode) == 0 ? 0 : errno);
+				}
+				CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+				CHECK(WIFEXITED(status) && WEXITSTATUS(status) == cases[i].error,
+				    "access(%s, %d) as %u: %d, not %d", at, cases[i].mode,
+				    cases[i].uid, WIFEXITED(status) ? WEXITSTATUS(status) : -1,
+				    cases[i].error);
+			}
+		}
+		printf("kld: FreeBSD's pool's access lists decide as there\n");
+
 		/* Left mapped across a forced unmount: plain memory, zeros, no signal. */
 		CHECK(unmount("/tmp/zmnt/gz", 0) == 0, "%s", strerror(errno));
 		CHECK(unmount("/tmp/zmnt/xdir", 0) == 0, "%s", strerror(errno));
