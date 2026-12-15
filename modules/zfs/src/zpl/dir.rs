@@ -86,7 +86,7 @@ const _: () = {
 
 /// `zfs_dirent_lookup`'s and `zfs_link_create`'s flags.
 const ZNEW: c_int = 0x1;
-const ZRENAMING: c_int = 0x10;
+pub(crate) const ZRENAMING: c_int = 0x10;
 
 /// `zfs_mknode`'s flags.
 const IS_ROOT_NODE: u32 = 0x1;
@@ -119,7 +119,7 @@ const PF_READONLY_FLAG: u64 = 0x1_0000_0000;
 const PF_IMMUTABLE_FLAG: u64 = 0x10_0000_0000;
 
 /// `zfs_tstamp_update_setup`'s states.
-const CONTENT_MODIFIED: u32 = 0x600;
+pub(crate) const CONTENT_MODIFIED: u32 = 0x600;
 
 /// `ZPL_VERSION_DIRENT_TYPE`.
 const ZPL_VERSION_DIRENT_TYPE: u64 = 2;
@@ -276,7 +276,7 @@ unsafe fn link_create(
     Ok(())
 }
 
-fn bulk_count(b: &[Bulk]) -> c_int {
+pub(crate) fn bulk_count(b: &[Bulk]) -> c_int {
     c_int::try_from(b.len()).unwrap_or(0)
 }
 
@@ -604,7 +604,7 @@ unsafe fn znode_delete(zp: *mut Znode, tx: *mut Tx) {
 ///
 /// # Safety
 /// As [`znode_delete`], with the object's hold held.
-unsafe fn delete_held(zp: *mut Znode, tx: *mut Tx) {
+pub(crate) unsafe fn delete_held(zp: *mut Znode, tx: *mut Tx) {
     let z = rd!(zp, z_zfsvfs);
     let os = rd!(z, z_os);
     let obj = rd!(zp, z_id);
@@ -633,7 +633,7 @@ unsafe fn delete_held(zp: *mut Znode, tx: *mut Tx) {
 ///
 /// # Safety
 /// `zfsvfs` is entered.
-unsafe fn sync_always(zfsvfs: *mut Zfsvfs) -> c_int {
+pub(crate) unsafe fn sync_always(zfsvfs: *mut Zfsvfs) -> c_int {
     // SAFETY: the caller's contract.
     unsafe {
         if zfs_abyss_sync_always(zfsvfs) != 0 {

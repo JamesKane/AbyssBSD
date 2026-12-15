@@ -243,9 +243,19 @@ impl FileSystem for Zfs {
         Ok(Some(Box::new(Entered::new(self.zfsvfs)?)))
     }
 
+    /// The mount reachable from the C's `zfs_zget`; then, on a read-write mount,
+    /// `zfsvfs_setup`'s drain of the unlinked set, which FreeBSD runs before the mount is
+    /// attached, as this is (before a replay, when it comes: docs/ZFS-Z2.md step 7.6).
     fn mounted(&self, m: &Arc<Mount>) {
         let _ = self.flags.mount.set(Arc::downgrade(m));
         super::prune::add(m);
+        // SAFETY: set up and owning its objset; nothing else reaches the mount yet.
+        unsafe {
+            let z = self.zfsvfs;
+            if (*(*z).z_vfs).vfs_flag & 0x1 == 0 {
+                super::unlink::unlinked_drain(z);
+            }
+        }
         // What a callback changed between the mount's making and now.
         let now = self.flags.flags.load(Ordering::Acquire);
         m.set_flags(

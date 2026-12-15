@@ -40,6 +40,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <kenv.h>
 #include <pthread.h>
 #include <signal.h>
@@ -2348,6 +2349,109 @@ zfs_made_kept(void)
 	    "kept: madefifo");
 }
 
+/* A dataset's count of unlinked files freed (dataset_kstats' nunlinked). */
+static uint64_t
+zfs_nunlinked(const char *dataset)
+{
+	char name[128];
+
+	ZFS("get", "-Hpo", "value", "objsetid", dataset, NULL);
+	snprintf(name, sizeof(name), "kstat.zfs.abz2pop.dataset.objset-0x%jx.nunlinked",
+	    strtoumax(zfs_out, NULL, 10));
+	return (number(name));
+}
+
+/*
+ * Names removed (docs/ZFS-Z2.md step 7.3): one of a hard link's two names; a directory with
+ * an entry refused (ENOTEMPTY), then removed empty; the kinds refused; a file removed while
+ * open, which still reads and writes with no links and is freed at its last close (the
+ * dataset's nunlinked count); nothing made in a removed directory. A snapshot taken while
+ * the removed file was open keeps it in its unlinked set, which its clone's read-write mount
+ * drains (zfs_unlinked_drain).
+ */
+static void
+zfs_removed(void)
+{
+	struct stat st, d0, d1;
+	char back[8];
+	uint64_t freed0;
+	int fd, dfd;
+
+	CHECK(stat("/tmp/zmnt/dir", &d0) == 0, "%s", strerror(errno));
+	CHECK(unlink("/tmp/zmnt/dir/madehard") == 0, "%s", strerror(errno));
+	CHECK(stat("/tmp/zmnt/dir/made", &st) == 0 && st.st_nlink == 1, "made: %ju links",
+	    (uintmax_t)st.st_nlink);
+	CHECK(mkdir("/tmp/zmnt/dir/madedir/sub", 0755) == 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(rmdir("/tmp/zmnt/dir/madedir") == -1 && errno == ENOTEMPTY, "%s",
+	    strerror(errno));
+	CHECK(rmdir("/tmp/zmnt/dir/madedir/sub") == 0 && rmdir("/tmp/zmnt/dir/madedir") == 0,
+	    "%s", strerror(errno));
+	errno = 0;
+	CHECK(rmdir("/tmp/zmnt/dir/made") == -1 && errno == ENOTDIR, "%s", strerror(errno));
+	errno = 0;
+	CHECK(unlink("/tmp/zmnt/dir") == -1 && errno == EPERM, "%s", strerror(errno));
+	CHECK(unlink("/tmp/zmnt/dir/madelink") == 0 && unlink("/tmp/zmnt/dir/madefifo") == 0,
+	    "%s", strerror(errno));
+
+	freed0 = zfs_nunlinked("abz2pop");
+	fd = open("/tmp/zmnt/dir/made", O_RDWR);
+	CHECK(fd >= 0 && unlink("/tmp/zmnt/dir/made") == 0, "%s", strerror(errno));
+	CHECK(fstat(fd, &st) == 0 && st.st_nlink == 0, "open, removed: %ju links",
+	    (uintmax_t)st.st_nlink);
+	errno = 0;
+	CHECK(stat("/tmp/zmnt/dir/made", &st) == -1 && errno == ENOENT, "%s", strerror(errno));
+	CHECK(pwrite(fd, "more", 4, 4) == 4 && pread(fd, back, 8, 0) == 8 &&
+	    memcmp(back, "mademore", 8) == 0, "open, removed: read and write");
+	ZFS("snapshot", "abz2pop@open", NULL, NULL, NULL, NULL);
+	CHECK(zfs_nunlinked("abz2pop") == freed0, "freed while open");
+	close(fd);
+	CHECK(zfs_nunlinked("abz2pop") == freed0 + 1, "not freed at its last close");
+
+	CHECK(mkdir("/tmp/zmnt/dir/gone", 0755) == 0, "%s", strerror(errno));
+	dfd = open("/tmp/zmnt/dir/gone", O_RDONLY | O_DIRECTORY);
+	CHECK(dfd >= 0 && rmdir("/tmp/zmnt/dir/gone") == 0, "%s", strerror(errno));
+	CHECK(fstat(dfd, &st) == 0 && st.st_nlink == 0, "removed directory: %ju links",
+	    (uintmax_t)st.st_nlink);
+	errno = 0;
+	CHECK(openat(dfd, "x", O_CREAT | O_EXCL | O_WRONLY, 0644) == -1 && errno == ENOENT,
+	    "%s", strerror(errno));
+	errno = 0;
+	CHECK(mkdirat(dfd, "y", 0755) == -1 && errno == ENOENT, "%s", strerror(errno));
+	close(dfd);
+	CHECK(stat("/tmp/zmnt/dir", &d1) == 0 && d1.st_nlink == d0.st_nlink - 1 &&
+	    d1.st_size == d0.st_size - 5, "dir: %ju links, %jd entries",
+	    (uintmax_t)d1.st_nlink, (intmax_t)d1.st_size);
+
+	ZFS("clone", "-o", "canmount=noauto", "abz2pop@open", "abz2pop/drained", NULL);
+	(void)mkdir("/tmp/zdrained", 0755);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/drained /tmp/zdrained") == 0, "the clone");
+	CHECK(zfs_nunlinked("abz2pop/drained") == 1, "the clone's drain");
+	CHECK(unmount("/tmp/zdrained", 0) == 0, "%s", strerror(errno));
+	ZFS("destroy", "abz2pop/drained", NULL, NULL, NULL, NULL);
+	ZFS("destroy", "abz2pop@open", NULL, NULL, NULL, NULL);
+}
+
+/* What zfs_removed removed, gone from the pool imported again. */
+static void
+zfs_removed_kept(void)
+{
+	static const char *const gone[] = { "made", "madehard", "madedir", "madelink",
+		"madefifo", "gone" };
+	struct stat st;
+	size_t i;
+
+	for (i = 0; i < nitems(gone); i++) {
+		char at[64];
+
+		snprintf(at, sizeof(at), "/tmp/zmnt/dir/%s", gone[i]);
+		errno = 0;
+		CHECK(lstat(at, &st) == -1 && errno == ENOENT, "kept: %s: %s", gone[i],
+		    strerror(errno));
+	}
+	CHECK(stat("/tmp/zmnt/dir/private", &st) == 0, "kept: private");
+}
+
 static void
 zfs_writes(void)
 {
@@ -2462,6 +2566,18 @@ zfs_writes(void)
 	close(fd);
 	zfs_made_kept();
 	printf("kld: FreeBSD's pool takes new names and keeps them\n");
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write again");
+	zfs_removed();
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "read-only again");
+	zfs_removed_kept();
+	printf("kld: FreeBSD's pool lets names go and frees what they named\n");
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	printf("kld: FreeBSD's pool takes writes and keeps them\n");

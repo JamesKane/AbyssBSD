@@ -1477,6 +1477,79 @@ zfs_abyss_activate_longname(zfsvfs_t *zfsvfs)
 	ds->ds_feature_activation[SPA_FEATURE_LONGNAME] = (void *)B_TRUE;
 }
 
+/*
+ * zfs_dropname: `name` taken out of the directory `dzp`, matched as zfs_dirent_lookup
+ * matches it.
+ */
+int
+zfs_abyss_dropname(znode_t *dzp, const char *name, dmu_tx_t *tx)
+{
+	zfsvfs_t *zfsvfs = dzp->z_zfsvfs;
+
+	if (zfsvfs->z_norm) {
+		matchtype_t mt = MT_NORMALIZE;
+
+		if (zfsvfs->z_case == ZFS_CASE_MIXED)
+			mt |= MT_MATCH_CASE;
+		return (zap_remove_norm(zfsvfs->z_os, dzp->z_id, name, mt, tx));
+	}
+	return (zap_remove(zfsvfs->z_os, dzp->z_id, name, tx));
+}
+
+/* zfs_unlinked_add's entry: `obj` into the unlinked set, and the dataset's count. */
+void
+zfs_abyss_unlinked_add(zfsvfs_t *zfsvfs, uint64_t obj, dmu_tx_t *tx)
+{
+	VERIFY0(zap_add_int(zfsvfs->z_os, zfsvfs->z_unlinkedobj, obj, tx));
+	dataset_kstats_update_nunlinks_kstat(&zfsvfs->z_kstat, 1);
+}
+
+/*
+ * zfs_rmnode's: `obj` out of the unlinked set under the dataset directory's activity lock,
+ * whose waiters (a destroy waiting for the set to empty) are woken when it is empty, and
+ * the dataset's count of files freed.
+ */
+void
+zfs_abyss_unlinked_remove(zfsvfs_t *zfsvfs, uint64_t obj, dmu_tx_t *tx)
+{
+	objset_t *os = zfsvfs->z_os;
+	dsl_dir_t *dd = os->os_dsl_dataset->ds_dir;
+	uint64_t count;
+
+	mutex_enter(&dd->dd_activity_lock);
+	VERIFY0(zap_remove_int(os, zfsvfs->z_unlinkedobj, obj, tx));
+	if (zap_count(os, zfsvfs->z_unlinkedobj, &count) == 0 && count == 0)
+		cv_broadcast(&dd->dd_activity_cv);
+	mutex_exit(&dd->dd_activity_lock);
+	dataset_kstats_update_nunlinked_kstat(&zfsvfs->z_kstat, 1);
+}
+
+/*
+ * The entries of the ZAP object `obj`, in a cursor's order, as zfs_unlinked_drain and
+ * zfs_purgedir walk them: `each` gets each one's name and first integer, and may remove
+ * entries, which the cursor survives. The cursor's last error: ENOENT at the end.
+ */
+int
+zfs_abyss_zap_each(objset_t *os, uint64_t obj,
+    void (*each)(void *, const char *, uint64_t), void *arg)
+{
+	zap_cursor_t zc;
+	zap_attribute_t *zap = zap_attribute_alloc();
+	int error;
+
+	for (zap_cursor_init(&zc, os, obj);
+	    (error = zap_cursor_retrieve(&zc, zap)) == 0;
+	    zap_cursor_advance(&zc))
+		each(arg, zap->za_name, zap->za_first_integer);
+	zap_cursor_fini(&zc);
+	zap_attribute_free(zap);
+	return (error);
+}
+
+#include <sys/zfs_dir.h>
+_Static_assert(ZEXISTS == 0x2 && ZRENAMING == 0x10 && TX_REMOVE == 5 && TX_RMDIR == 6 &&
+    ZFS_NO_OBJECT == 0 && DMU_OT_PLAIN_FILE_CONTENTS == 19, "zfs_remove's constants (zpl/unlink.rs)");
+
 _Static_assert(sizeof (vattr_t) == 152 && offsetof(vattr_t, va_mode) == 8 &&
     offsetof(vattr_t, va_uid) == 12 && offsetof(vattr_t, va_fsid) == 24 &&
     offsetof(vattr_t, va_atime) == 56 && offsetof(vattr_t, va_ctime) == 88 &&

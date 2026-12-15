@@ -551,8 +551,8 @@ pub(crate) unsafe fn unregister_callbacks(zfsvfs: *mut Zfsvfs) {
 }
 
 /// `zfsvfs_setup` for a mount: the callbacks, the statistics, the intent log, and on a
-/// read-write mount the unlinked set's count (its drain comes with `zfs_rmnode`, step 7.3; it
-/// is asynchronous on FreeBSD too). A log to replay is refused until replay (step 7.6).
+/// read-write mount the unlinked set's count (its drain runs once the mount is reachable from
+/// `zfs_zget`: `Zfs::mounted`). A log to replay is refused until replay (step 7.6).
 ///
 /// # Safety
 /// `zfsvfs` is made and owns its objset, and its placeholder mount is set.
@@ -623,11 +623,15 @@ pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs) {
     // whole structure is made, only its members are read and written.
     // SAFETY: (through this function) the caller's contract: the objset is owned.
     unsafe {
-        // Releases a last reference may have queued run first.
+        // Releases a last reference may have queued run first, and a drain a freed file's
+        // extended attribute directory queued (FreeBSD's unmount waits for its task too).
         if !(*zfsvfs).z_os.is_null() {
             let tq = dsl_pool_zrele_taskq(dmu_objset_pool((*zfsvfs).z_os));
-            while list_is_empty(&raw mut (*zfsvfs).z_all_znodes) == 0 {
+            loop {
                 taskq_wait_outstanding(tq, 0);
+                if list_is_empty(&raw mut (*zfsvfs).z_all_znodes) != 0 {
+                    break;
+                }
             }
         }
         rms_wlock(&raw mut (*zfsvfs).z_teardown_lock);

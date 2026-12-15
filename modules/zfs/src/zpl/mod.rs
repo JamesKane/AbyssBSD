@@ -11,6 +11,7 @@ mod dir;
 mod fs;
 pub(crate) mod prune;
 pub(crate) mod sys;
+mod unlink;
 mod zfsvfs;
 mod znode;
 

@@ -585,6 +585,94 @@ pub(crate) unsafe fn zaccess(
     Ok(())
 }
 
+/// `zfs_zaccess_delete`: whether `cr` may remove `zp` from the directory `dzp`: the
+/// directory's `delete_child` or the file's `delete`; failing both, write and search on the
+/// directory, by its list or by privilege, and the sticky bit's rule
+/// (`zfs_delete_final_check`).
+///
+/// # Safety
+/// Live znodes of an entered file system; `cr` is a live credential.
+pub(crate) unsafe fn zaccess_delete(
+    dzp: *mut Znode,
+    zp: *mut Znode,
+    cr: *const Cred,
+) -> Result<(), Errno> {
+    if rd!(zp, z_pflags) & (PF_IMMUTABLE | PF_NOUNLINK) != 0 {
+        return Err(Errno::EPERM);
+    }
+    // SAFETY: the caller's contract.
+    let c = unsafe { &*cr };
+    let (mut dworking, mut working) = (0, 0);
+    // SAFETY: as above.
+    let derror = match unsafe { common(dzp, DELETE_CHILD, &mut dworking, false, cr) } {
+        Common::Granted => return Ok(()),
+        e => e,
+    };
+    // SAFETY: as above.
+    let error = match unsafe { common(zp, DELETE, &mut working, false, cr) } {
+        Common::Granted => return Ok(()),
+        e => e,
+    };
+    // A refusal no privilege overrides.
+    let derror = match derror {
+        Common::Final(e) => return Err(e),
+        Common::Privs(e) => e,
+        Common::Granted => Errno::EACCES,
+    };
+    if let Common::Final(e) = error {
+        return Err(e);
+    }
+    if derror == Errno::EACCES {
+        return policy_remove(c);
+    }
+    // SAFETY: as above.
+    if let Common::Final(e) = unsafe { common(dzp, EXECUTE | WRITE_DATA, &mut dworking, false, cr) }
+    {
+        return Err(e);
+    }
+    let available = if dworking & WRITE_DATA != 0 {
+        0
+    } else {
+        VWRITE
+    } | if dworking & EXECUTE != 0 { 0 } else { VEXEC };
+    // `zfs_delete_final_check`.
+    policy_access2(c, true, available, VWRITE | VEXEC)?;
+    // SAFETY: as above.
+    unsafe { sticky_remove_access(dzp, zp, cr) }
+}
+
+/// `zfs_sticky_remove_access`: in a sticky directory, only the directory's owner, the file's,
+/// a writer of a regular file, or privilege removes it.
+///
+/// # Safety
+/// As [`zaccess_delete`].
+pub(crate) unsafe fn sticky_remove_access(
+    dzp: *mut Znode,
+    zp: *mut Znode,
+    cr: *const Cred,
+) -> Result<(), Errno> {
+    let z = rd!(dzp, z_zfsvfs);
+    if rd!(z, z_replay) != 0 || rd!(dzp, z_mode) & abi::stat::S_ISVTX == 0 {
+        return Ok(());
+    }
+    // SAFETY: the caller's contract.
+    let c = unsafe { &*cr };
+    // SAFETY: as above.
+    let (downer, fowner) = unsafe {
+        (
+            zfs_fuid_map_id(z, rd!(dzp, z_uid), cr.cast_mut().cast(), ZFS_OWNER),
+            zfs_fuid_map_id(z, rd!(zp, z_uid), cr.cast_mut().cast(), ZFS_OWNER),
+        )
+    };
+    let regular = rd!(zp, z_mode) & abi::stat::S_IFMT == abi::stat::S_IFREG;
+    // SAFETY: as above.
+    let writer = regular && unsafe { zaccess(zp, WRITE_DATA, 0, false, cr) }.is_ok();
+    if c.uid == downer || c.uid == fowner || writer {
+        return Ok(());
+    }
+    policy_remove(c)
+}
+
 /// `zfs_zaccess`, for the C.
 ///
 /// # Safety

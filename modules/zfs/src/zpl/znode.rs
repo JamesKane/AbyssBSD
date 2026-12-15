@@ -643,7 +643,7 @@ unsafe extern "C" fn emit(
 }
 
 /// `name` with its terminating NUL, for the C.
-fn c_name(name: &[u8]) -> Result<Vec<u8>, Errno> {
+pub(crate) fn c_name(name: &[u8]) -> Result<Vec<u8>, Errno> {
     if name.contains(&0) {
         return Err(Errno::EINVAL);
     }
@@ -663,6 +663,14 @@ fn fuid(id: u64) -> u32 {
 }
 
 impl ZNode {
+    /// Another node's znode, if it is of this file system (`EXDEV` otherwise).
+    fn same_fs(&self, other: &mut dyn Any) -> Result<*mut Znode, Errno> {
+        match other.downcast_mut::<ZNode>() {
+            Some(n) if n.zfsvfs == self.zfsvfs => Ok(n.zp()),
+            _ => Err(Errno::EXDEV),
+        }
+    }
+
     /// The znode, owned until the reclaim, its members read with `rd!`.
     fn zp(&self) -> *mut Znode {
         // SAFETY: the box is live until the reclaim; no reference is made.
@@ -794,9 +802,26 @@ impl Node for ZNode {
         if let Some((o, pager)) = taken {
             let pages = pager.size();
             o.remove_write(s);
-            let _ = o.sync(0, pages);
+            // An unlinked file's pages are not written back: its objects are freed next
+            // (FreeBSD's `zfs_remove_` sets `VV_NOSYNC`, which `vinactivef` honours).
+            // SAFETY: the vnode's last moment: nothing else changes the znode.
+            if unsafe { (*self.zp()).z_unlinked } == 0 {
+                let _ = o.sync(0, pages);
+            }
             drop(pager.detach(s));
             o.remove_clean(s, 0, pages);
+        }
+        // `zfs_zinactive`, under the teardown's inactive lock as FreeBSD's reclaim takes it.
+        // Freeing an extended attribute directory takes it again, nested, for its files'
+        // reclaims, as FreeBSD's does: no writer waits meanwhile, since the teardown takes it
+        // only once every vnode of the mount is reclaimed.
+        // SAFETY: the vnode's last moment: nothing else reaches the znode, and its file system
+        // outlives it.
+        unsafe {
+            let z = self.zfsvfs;
+            rms_rlock(&raw mut (*z).z_teardown_inactive_lock);
+            super::unlink::zinactive(self.zp());
+            rms_runlock(&raw mut (*z).z_teardown_inactive_lock);
         }
         drop(self);
     }
@@ -951,15 +976,10 @@ impl DirectoryNode for ZNode {
         _ino: u64,
         target: &mut dyn Node,
     ) -> Result<(), Errno> {
-        let Some(t) = target.as_any_mut().downcast_mut::<ZNode>() else {
-            return Err(Errno::EXDEV);
-        };
-        if t.zfsvfs != self.zfsvfs {
-            return Err(Errno::EXDEV);
-        }
+        let szp = self.same_fs(target.as_any_mut())?;
         let cname = c_name(name)?;
         let cname = core::ffi::CStr::from_bytes_with_nul(&cname).map_err(|_| Errno::EINVAL)?;
-        let (dzp, szp) = (self.zp(), t.zp());
+        let dzp = self.zp();
         // SAFETY: both vnodes are locked by the caller; the name and credential live across
         // the call.
         measure(Path::Link, || unsafe {
@@ -967,24 +987,41 @@ impl DirectoryNode for ZNode {
         })
     }
 
+    /// `zfs_freebsd_remove`: `zfs_remove_` of the child's znode.
     fn remove(
         &mut self,
         _s: &Sleepable,
-        _cred: &Cred,
-        _name: &[u8],
-        _child: &mut dyn Node,
+        cred: &Cred,
+        name: &[u8],
+        child: &mut dyn Node,
     ) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+        let zp = self.same_fs(child.as_any_mut())?;
+        let cname = c_name(name)?;
+        let cname = core::ffi::CStr::from_bytes_with_nul(&cname).map_err(|_| Errno::EINVAL)?;
+        let dzp = self.zp();
+        // SAFETY: both vnodes are locked by the caller; the name and credential live across
+        // the call.
+        measure(Path::Remove, || unsafe {
+            super::unlink::remove(dzp, zp, cname, cred)
+        })
     }
 
+    /// `zfs_freebsd_rmdir`: `zfs_rmdir_` of the child's znode.
     fn rmdir(
         &mut self,
         _s: &Sleepable,
-        _cred: &Cred,
-        _name: &[u8],
-        _child: &mut dyn DirectoryNode,
+        cred: &Cred,
+        name: &[u8],
+        child: &mut dyn DirectoryNode,
     ) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+        let zp = self.same_fs(child.as_any_mut())?;
+        let cname = c_name(name)?;
+        let cname = core::ffi::CStr::from_bytes_with_nul(&cname).map_err(|_| Errno::EINVAL)?;
+        let dzp = self.zp();
+        // SAFETY: as in `remove`.
+        measure(Path::Remove, || unsafe {
+            super::unlink::rmdir(dzp, zp, cname, cred)
+        })
     }
 
     /// `zfs_readdir`: `.`, `..`, then the directory's entries in its ZAP's order, each with
@@ -1334,7 +1371,11 @@ unsafe extern "C" fn zfs_znode_update_vfs(zp: *mut Znode) {
 /// # Safety
 /// `zfsvfs` is mounted and entered; `zpp` is writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn zfs_zget(zfsvfs: *mut Zfsvfs, obj: u64, zpp: *mut *mut Znode) -> c_int {
+pub(crate) unsafe extern "C" fn zfs_zget(
+    zfsvfs: *mut Zfsvfs,
+    obj: u64,
+    zpp: *mut *mut Znode,
+) -> c_int {
     // SAFETY: the caller's contract.
     let Some(flags) = (unsafe { super::zfsvfs::flags_of(zfsvfs.cast()) }) else {
         return Errno::EIO as c_int;
@@ -1371,6 +1412,9 @@ unsafe extern "C" fn zfs_zget(zfsvfs: *mut Zfsvfs, obj: u64, zpp: *mut *mut Znod
         // reclaimed from inside: the intent log's commit as its pages go (FreeBSD's
         // `zfs_zget` returns it then). It takes no use, whose last going would run `inactive`
         // under the lock this thread holds; `zrele` finds none to drop.
+        // The use is taken first: the last use of an unlinked vnode going reclaims it at once
+        // (`Vnode::inactive`), which a reference alone does not stop, and this use is then
+        // seen there.
         let mine = v.is_write_mine();
         let held = if mine { None } else { Some(v.into_use()) };
         let z = zfsvfs;
@@ -1406,10 +1450,16 @@ unsafe extern "C" fn zfs_zget(zfsvfs: *mut Zfsvfs, obj: u64, zpp: *mut *mut Znod
             sched::yield_now();
             continue;
         }
+        // An unlinked file is not found. The use taken may be its last, whose going frees the
+        // file: let go on the release queue, not here inside the C's caller (FreeBSD's
+        // `zfs_zget` checks before its `vhold`, its `zfs_zinactive` under the object's hold).
         // SAFETY: the handle's znode, kept by the object's hold.
         if unsafe { (*zp).z_unlinked } != 0 {
             drop(hold);
-            drop(held);
+            if let Some(u) = held {
+                // SAFETY: entered, so the file system is live.
+                unsafe { release_later(z, u) };
+            }
             return Errno::ENOENT as c_int;
         }
         if let Some(u) = held {
@@ -1456,8 +1506,16 @@ unsafe extern "C" fn zfs_zrele_async(zp: *mut Znode) {
     let Some(held) = (unsafe { (*zbox(zp)).holds.lock().pop() }) else {
         return;
     };
-    let z = rd!(zp, z_zfsvfs);
     // SAFETY: the file system is mounted while the reference is held.
+    unsafe { release_later(rd!(zp, z_zfsvfs), held) };
+}
+
+/// A use dropped on the pool's release queue, which an unmount waits for.
+///
+/// # Safety
+/// `z` is mounted.
+unsafe fn release_later(z: *mut Zfsvfs, held: vfs::VnodeUse) {
+    // SAFETY: the caller's contract.
     let tq = unsafe { dsl_pool_zrele_taskq(dmu_objset_pool(rd!(z, z_os))) };
     let arg = Box::into_raw(Box::new(held));
     // SAFETY: the queue runs the task once with `arg`; `TQ_SLEEP` (0) waits for memory.

@@ -730,6 +730,30 @@ unsafe extern "C" {
     pub(crate) fn zfs_abyss_name_valid(z: *mut Zfsvfs, name: *const c_char) -> c_int;
     pub(crate) fn zfs_abyss_sync_always(z: *mut Zfsvfs) -> c_int;
     pub(crate) fn zfs_abyss_activate_longname(z: *mut Zfsvfs);
+    pub(crate) fn zfs_abyss_dropname(dzp: *mut Znode, name: *const c_char, tx: *mut Tx) -> c_int;
+    pub(crate) fn zfs_abyss_unlinked_add(z: *mut Zfsvfs, obj: u64, tx: *mut Tx);
+    pub(crate) fn zfs_abyss_unlinked_remove(z: *mut Zfsvfs, obj: u64, tx: *mut Tx);
+    pub(crate) fn zfs_abyss_zap_each(
+        os: *mut Objset,
+        obj: u64,
+        each: unsafe extern "C" fn(*mut c_void, *const c_char, u64),
+        arg: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn zfs_log_remove(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: u64,
+        dzp: *mut Znode,
+        name: *const c_char,
+        foid: u64,
+        unlinked: Bool,
+    );
+    pub(crate) fn zfs_panic_recover(fmt: *const c_char, ...);
+    pub(crate) fn dmu_tx_hold_free(tx: *mut Tx, obj: u64, off: u64, len: u64);
+    pub(crate) fn dmu_tx_mark_netfree(tx: *mut Tx);
+    pub(crate) fn zap_add_int(os: *mut Objset, obj: u64, value: u64, tx: *mut Tx) -> c_int;
+    pub(crate) fn dmu_free_long_range(os: *mut Objset, obj: u64, off: u64, len: u64) -> c_int;
+    pub(crate) fn dmu_object_info(os: *mut Objset, obj: u64, doi: *mut ObjectInfo) -> c_int;
     pub(crate) fn sa_bulk_lookup(hdl: *mut SaHandle, bulk: *mut Bulk, count: c_int) -> c_int;
     pub(crate) fn sa_object_size(hdl: *mut SaHandle, blksize: *mut u32, nblocks: *mut u64);
     pub(crate) fn nvlist_free(nvl: *mut Nvlist);
