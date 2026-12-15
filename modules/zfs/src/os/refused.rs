@@ -36,12 +36,9 @@ macro_rules! nothing {
 // The C calls these with arguments these do not read: in the C calling convention of both
 // architectures the caller places and removes them, so a definition may take fewer.
 
-// A file system's state, for properties such as `userused@`, `userquota@` and `version`.
-refused! {
-    zfsvfs_create zfsvfs_create_impl zfs_set_version zfs_set_default_quota zfs_suspend_fs
-    zfs_resume_fs zfs_end_fs
-}
-nothing! { zfsvfs_free zfsvfs_update_fromname }
+// A file system's changes, which come with writing (docs/ZFS-Z2.md step 7) and receiving.
+refused! { zfs_set_version zfs_set_default_quota zfs_suspend_fs zfs_resume_fs zfs_end_fs }
+nothing! { zfsvfs_update_fromname }
 
 // Encryption: a key cannot be made or unwrapped, so nothing encrypted is read or written.
 refused! {

@@ -14,6 +14,8 @@ extern crate arch_setjmp;
 mod context;
 #[cfg(target_os = "none")]
 mod os;
+#[cfg(target_os = "none")]
+mod zpl;
 
 module::module!(
     name: "zfs",

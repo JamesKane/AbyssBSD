@@ -1,0 +1,423 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! The `zfs` file system type and its mounts: `zfs_mount` and `zfs_domount` (a dataset's
+//! `zfsvfs_t` made, owned and set up), `zfs_statfs`, `zfs_root`, and `zfs_umount` through the
+//! VFS's unmount (docs/ZFS-Z2.md §4, K9).
+//!
+//! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_vfsops.c.
+
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::ffi::c_int;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+use abi::errno::Errno;
+use abi::mount::{MNT_LOCAL, MNT_NFS4ACLS, MNT_RDONLY};
+use sched::Sleepable;
+use vfs::node::{Kind, NodeOps};
+use vfs::types::{FsType, MountRequest};
+use vfs::{FileSystem, FsStats, Mount, MountInfo, Rename};
+
+use super::sys::*;
+use super::zfsvfs::{self, Flags, Options, errno};
+
+/// Datasets mounted now (`zfs_active_fs_count`): the module stays while there are any.
+pub(crate) static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// The type `nmount` reaches.
+pub(crate) struct Type;
+
+impl FsType for Type {
+    /// `zfs_mount`: the dataset `from` names, mounted. Privilege is the kernel's `nmount`
+    /// check (no delegated mounts: `vfs.usermount` is 0).
+    fn mount(
+        &self,
+        s: &Sleepable,
+        req: &MountRequest<'_>,
+    ) -> Result<(MountInfo, Box<dyn FileSystem>), Errno> {
+        let from = req.get(b"from").ok_or(Errno::EINVAL)?;
+        // A pool's checkpoint is rewound to only at import (`!` before the name), which
+        // `zfs_mount` does for the root file system alone.
+        let name = from.strip_prefix(b"!").unwrap_or(from);
+        let opts = options(req);
+        if opts.readonly != Some(true) {
+            // Writing comes with step 7 of docs/ZFS-Z2.md: until then a read-write mount would
+            // reach what is not written.
+            sched::lock::report(format_args!("zfs: only read-only mounts are made yet"));
+            return Err(Errno::EOPNOTSUPP);
+        }
+        domount(s, name, &opts)
+    }
+}
+
+/// The mount's options that override properties (`vfs_optionisset`): `ro` and `rw`, set-id,
+/// exec, extended attributes and access times; `MNT_RDONLY` asks `ro`.
+fn options(req: &MountRequest<'_>) -> Options {
+    let has = |name: &[u8]| req.get(name).is_some();
+    let pick = |on: &[u8], off: &[u8]| {
+        if has(off) {
+            Some(false)
+        } else if has(on) {
+            Some(true)
+        } else {
+            None
+        }
+    };
+    let readonly = if req.flags & MNT_RDONLY != 0 || has(b"ro") || has(b"rdonly") {
+        Some(true)
+    } else if has(b"rw") {
+        Some(false)
+    } else {
+        None
+    };
+    let xattr = if has(b"noxattr") {
+        Some(XATTR_OFF)
+    } else if has(b"xattr") || has(b"dirxattr") {
+        Some(XATTR_DIR)
+    } else if has(b"saxattr") {
+        Some(XATTR_SA)
+    } else {
+        None
+    };
+    Options {
+        readonly,
+        setuid: pick(b"setuid", b"nosetuid").or_else(|| pick(b"suid", b"nosuid")),
+        exec: pick(b"exec", b"noexec"),
+        xattr,
+        atime: pick(b"atime", b"noatime"),
+    }
+}
+
+/// A mounted dataset.
+pub(crate) struct Zfs {
+    pub(crate) zfsvfs: *mut Zfsvfs,
+    /// The placeholder mount the C sees, and the flags the property callbacks set through it.
+    cmount: Box<CMount>,
+    flags: Box<Flags>,
+    fsid: [i32; 2],
+    dev: u64,
+    namemax: u32,
+}
+
+// SAFETY: the `zfsvfs_t` is the C's, made for concurrent use under its own locks; the rest is
+// read only, or atomic.
+unsafe impl Send for Zfs {}
+// SAFETY: as `Send`.
+unsafe impl Sync for Zfs {}
+
+/// `zfs_domount`.
+fn domount(
+    s: &Sleepable,
+    name: &[u8],
+    opts: &Options,
+) -> Result<(MountInfo, Box<dyn FileSystem>), Errno> {
+    let _ = s;
+    let mut cname: Vec<u8> = name.to_vec();
+    cname.push(0);
+    let readonly = opts.readonly == Some(true);
+    let mut zfsvfs = core::ptr::null_mut();
+    // SAFETY: a C string and a place for the result.
+    let error = unsafe {
+        zfsvfs::zfsvfs_create(cname.as_ptr().cast(), Bool::from(readonly), &raw mut zfsvfs)
+    };
+    if error != 0 {
+        return Err(errno(error));
+    }
+    let flags = Box::new(Flags::new(MNT_LOCAL | MNT_NFS4ACLS));
+    let mut cmount = Box::new(CMount {
+        vfs_data: zfsvfs,
+        vfs_flag: 0,
+        mnt_opaque: [core::ptr::from_ref::<Flags>(&flags) as usize, 0],
+    });
+    // SAFETY: made above and not shared yet.
+    unsafe { (*zfsvfs).z_vfs = &raw mut *cmount };
+    let undo = |e: Errno| {
+        // SAFETY: as FreeBSD's `out:` path: the objset let go, then the `zfsvfs_t` freed.
+        unsafe {
+            dmu_objset_disown((*zfsvfs).z_os, 1, zfsvfs.cast());
+            zfsvfs::zfsvfs_free(zfsvfs);
+        }
+        e
+    };
+    let mut recordsize = 0u64;
+    // SAFETY: a C string and a place for the value.
+    let error = unsafe {
+        dsl_prop_get_integer(
+            cname.as_ptr().cast(),
+            c"recordsize".as_ptr(),
+            &raw mut recordsize,
+            core::ptr::null_mut(),
+        )
+    };
+    if error != 0 {
+        return Err(undo(errno(error)));
+    }
+    // SAFETY: owned by `zfsvfs`.
+    let os = unsafe { (*zfsvfs).z_os };
+    // The 64-bit file system ID: a 56-bit ID of the objset unique among those open, and the
+    // type's number in the low byte of the second word.
+    // SAFETY: as above.
+    let guid = unsafe { dmu_objset_fsid_guid(os) };
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the words of the ID, as FreeBSD's"
+    )]
+    let fsid = [
+        guid as u32 as i32,
+        ((((guid >> 32) << 8) as u32) | (vfs::type_num("zfs") & 0xff)) as i32,
+    ];
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "`st_dev` is the ID's words, as FreeBSD's"
+    )]
+    let dev = u64::from(fsid[0] as u32) | (u64::from(fsid[1] as u32) << 32);
+    // SAFETY: as above.
+    if unsafe { dmu_objset_is_snapshot(os) } != 0 {
+        // Snapshots mount under `.zfs`, which comes with stage Z3 (docs/ZFS-Z2.md §10 b).
+        return Err(undo(Errno::EOPNOTSUPP));
+    }
+    // SAFETY: made, owning its objset, with its placeholder mount set.
+    if let Err(e) = unsafe { zfsvfs::setup(zfsvfs, opts) } {
+        return Err(undo(e));
+    }
+    // SAFETY: set up above.
+    let longname = unsafe { (*zfsvfs).z_longname } != 0;
+    ACTIVE.fetch_add(1, Ordering::AcqRel);
+    let info = MountInfo {
+        type_name: "zfs",
+        flags: flags.flags.load(Ordering::Acquire),
+        from: name.to_vec(),
+        io_size: u32::try_from(recordsize).unwrap_or(u32::MAX),
+    };
+    let namemax = if longname {
+        u32::try_from(ZAP_MAXNAMELEN_NEW - 1).unwrap_or(u32::MAX)
+    } else {
+        u32::try_from(MAXNAMELEN - 1).unwrap_or(255)
+    };
+    Ok((
+        info,
+        Box::new(Zfs {
+            zfsvfs,
+            cmount,
+            flags,
+            fsid,
+            dev,
+            namemax,
+        }),
+    ))
+}
+
+impl Zfs {
+    fn z(&self) -> &Zfsvfs {
+        // SAFETY: the `zfsvfs_t` lives as long as the mount.
+        unsafe { &*self.zfsvfs }
+    }
+}
+
+/// `zfs_enter`'s hold on a `zfsvfs_t` against its teardown: `EIO` once it is unmounted.
+pub(crate) struct Entered(*mut Zfsvfs);
+
+impl Entered {
+    pub(crate) fn new(zfsvfs: *mut Zfsvfs) -> Result<Self, Errno> {
+        // SAFETY: the `zfsvfs_t` lives as long as its mount, and the caller holds the mount.
+        unsafe {
+            rms_rlock(&raw mut (*zfsvfs).z_teardown_lock);
+            if (*zfsvfs).z_unmounted != 0 {
+                rms_runlock(&raw mut (*zfsvfs).z_teardown_lock);
+                return Err(Errno::EIO);
+            }
+        }
+        Ok(Self(zfsvfs))
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        // SAFETY: taken in `new`.
+        unsafe { rms_runlock(&raw mut (*self.0).z_teardown_lock) };
+    }
+}
+
+impl FileSystem for Zfs {
+    fn root(&self) -> u64 {
+        self.z().z_root
+    }
+
+    fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
+        let _in = Entered::new(self.zfsvfs)?;
+        super::znode::load(s, self.zfsvfs, ino)
+    }
+
+    fn mounted(&self, m: &Arc<Mount>) {
+        let _ = self.flags.mount.set(Arc::downgrade(m));
+        // What a callback changed between the mount's making and now.
+        let now = self.flags.flags.load(Ordering::Acquire);
+        m.set_flags(
+            now,
+            !now & (abi::mount::MNT_NOATIME
+                | abi::mount::MNT_NOEXEC
+                | abi::mount::MNT_NOSUID
+                | MNT_RDONLY),
+        );
+    }
+
+    /// `zfs_statfs`.
+    fn statfs(&self, _s: &Sleepable) -> Result<FsStats, Errno> {
+        let _in = Entered::new(self.zfsvfs)?;
+        let (mut refd, mut avail, mut usedobjs, mut availobjs) = (0, 0, 0, 0);
+        // SAFETY: the objset is owned while mounted, and entered.
+        unsafe {
+            dmu_objset_space(
+                self.z().z_os,
+                &raw mut refd,
+                &raw mut avail,
+                &raw mut usedobjs,
+                &raw mut availobjs,
+            );
+        }
+        // The pool uses many block sizes: the fragment is the smallest, and the counts are in
+        // it; the preferred I/O size is the record size.
+        let bfree = avail / SPA_MINBLOCKSIZE;
+        // Each object takes a block at least, and none is made ahead.
+        let ffree = availobjs.min(bfree);
+        Ok(FsStats {
+            bsize: SPA_MINBLOCKSIZE,
+            iosize: self.z().z_max_blksz,
+            blocks: (refd + avail) >> SPA_MINBLOCKSHIFT,
+            bfree,
+            bavail: i64::try_from(bfree).unwrap_or(i64::MAX),
+            files: ffree + usedobjs,
+            ffree: i64::try_from(ffree).unwrap_or(i64::MAX),
+            namemax: Some(self.namemax),
+            ..FsStats::default()
+        })
+    }
+
+    fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+
+    fn fsid(&self) -> Option<([i32; 2], u64)> {
+        Some((self.fsid, self.dev))
+    }
+
+    /// FreeBSD's ZFS uses the name cache unless names are normalized or folded.
+    fn name_cache(&self) -> bool {
+        self.z().z_use_namecache != 0
+    }
+
+    /// `zfs_freebsd_pathconf` for what does not depend on the file.
+    fn pathconf(&self, kind: Kind, name: u32) -> Result<i64, Errno> {
+        use abi::fcntl::*;
+        match name {
+            _PC_LINK_MAX => Ok(i64::MAX),
+            _PC_FILESIZEBITS => Ok(64),
+            _PC_ACL_EXTENDED => Ok(0),
+            // `ZFS_ACLTYPE_NFSV4`.
+            _PC_ACL_NFS4 => Ok(i64::from(self.z().z_acl_type == 2)),
+            // `ACL_MAX_ENTRIES`.
+            _PC_ACL_PATH_MAX => Ok(254),
+            _PC_NAME_MAX => Ok(255),
+            _PC_DEALLOC_PRESENT => Ok(1),
+            _PC_PIPE_BUF if matches!(kind, Kind::Directory | Kind::Fifo) => Ok(512),
+            _PC_PIPE_BUF => Err(Errno::EINVAL),
+            _ => vfs::mount::std_pathconf(name),
+        }
+    }
+
+    /// The first step of `zfs_umount`: with `force`, the file system is marked unmounted
+    /// before the vnodes go, so no new operation reaches a doomed one.
+    fn begin_unmount(&self, _s: &Sleepable, force: bool) -> Result<(), Errno> {
+        self.flags.begin_going();
+        if force {
+            // SAFETY: the `zfsvfs_t` lives as long as the mount.
+            unsafe {
+                rms_wlock(&raw mut (*self.zfsvfs).z_teardown_lock);
+                (*self.zfsvfs).z_unmounted = 1;
+                rms_wunlock(&raw mut (*self.zfsvfs).z_teardown_lock);
+            }
+        }
+        Ok(())
+    }
+
+    fn unmount_aborted(&self, _s: &Sleepable) {
+        self.flags
+            .going
+            .store(false, core::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The rest of `zfs_umount`, every vnode reclaimed: torn down, the objset let go.
+    fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
+        // SAFETY: mounted, every vnode reclaimed; torn down and freed once, here.
+        unsafe {
+            zfsvfs::teardown(self.zfsvfs);
+            let os = (*self.zfsvfs).z_os;
+            if !os.is_null() {
+                zfs_abyss_objset_set_user(os, core::ptr::null_mut());
+                dmu_objset_disown(os, 1, self.zfsvfs.cast());
+            }
+        }
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Drop for Zfs {
+    /// `zfs_freevfs`: the `zfsvfs_t` freed once the mount is ended, after its unmount (or with
+    /// the mount that never was).
+    fn drop(&mut self) {
+        // SAFETY: nothing reaches the `zfsvfs_t` once its mount is gone; it was torn down and
+        // let go of its objset by `unmount`.
+        unsafe {
+            (*self.zfsvfs).z_vfs = core::ptr::null_mut();
+            zfsvfs::zfsvfs_free(self.zfsvfs);
+        }
+        let _ = &self.cmount;
+        ACTIVE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// `zfs_vfs_held`: whether `zfsvfs` is a mounted one's.
+#[unsafe(no_mangle)]
+extern "C" fn zfs_vfs_held(zfsvfs: *const Zfsvfs) -> c_int {
+    // SAFETY: the C passes a live `zfsvfs_t`.
+    c_int::from(!unsafe { (*zfsvfs).z_vfs }.is_null())
+}
+
+/// `zfs_vfs_ref`: a hold on a mounted file system for a control request, which the C finds
+/// through the objset's user pointer under that pointer's lock; `ESRCH` when it is not
+/// mounted, or going.
+///
+/// # Safety
+/// `zfvp` points at a `zfsvfs_t` pointer, null or live.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_vfs_ref(zfvp: *mut *mut Zfsvfs) -> c_int {
+    // SAFETY: the caller's contract.
+    let z = unsafe { *zfvp };
+    // SAFETY: a mounted `zfsvfs_t`'s placeholder mount keeps its state while the objset's
+    // user pointer names it, which the C reads under that pointer's lock, as the unmount
+    // clears it.
+    let held = !z.is_null() && unsafe { zfsvfs::flags_of(z.cast()) }.is_some_and(Flags::hold);
+    if !held {
+        // SAFETY: as above.
+        unsafe { zfvp.write(core::ptr::null_mut()) };
+        return Errno::ESRCH.get();
+    }
+    0
+}
+
+/// `zfs_vfs_rele`.
+///
+/// # Safety
+/// `zfsvfs` was held by `zfs_vfs_ref`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_vfs_rele(zfsvfs: *mut Zfsvfs) {
+    // SAFETY: the caller's contract: held, so still mounted.
+    if let Some(f) = unsafe { zfsvfs::flags_of(zfsvfs.cast()) } {
+        f.release();
+    }
+}

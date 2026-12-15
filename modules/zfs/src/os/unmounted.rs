@@ -10,24 +10,6 @@ use core::ffi::{c_char, c_int, c_void};
 
 use abi::errno::Errno;
 
-/// `zfs_vfs_held`.
-#[unsafe(no_mangle)]
-extern "C" fn zfs_vfs_held(_fs: *const c_void) -> c_int {
-    0
-}
-
-/// # Safety
-/// `fs` is writable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn zfs_vfs_ref(fs: *mut *mut c_void) -> c_int {
-    // SAFETY: the caller's contract.
-    unsafe { fs.write(core::ptr::null_mut()) };
-    Errno::ESRCH.get()
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn zfs_vfs_rele(_fs: *mut c_void) {}
-
 #[unsafe(no_mangle)]
 extern "C" fn zfs_ioctl_update_mount_cache(_dataset: *const c_char) {}
 

@@ -85,6 +85,12 @@ pub trait FileSystem: Send + Sync + Any {
 
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno>;
 
+    /// Told the mount it is, once that is made (a module's: [`crate::types::mount`]), for what
+    /// it changes of the mount itself later, as FreeBSD's ZFS sets its mount's flags from its
+    /// property callbacks ([`Mount::set_flags`]). Hold it weakly: the mount holds the file
+    /// system.
+    fn mounted(&self, _m: &Arc<Mount>) {}
+
     /// Moves `r.from` from one name to another.
     fn rename(&self, s: &Sleepable, r: Rename<'_>) -> Result<(), Errno>;
 

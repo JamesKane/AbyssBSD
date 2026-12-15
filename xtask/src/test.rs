@@ -460,11 +460,15 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     };
     let pool = fresh("freebsd", "abz1ord.img.zst")?;
     let gzip = fresh("freebsd-gzip", "abz2gz.img.zst")?;
+    let pop = fresh("freebsd-pop", "z2/abz2pop.img.zst")?;
+    let zil = fresh("freebsd-zil", "z2/abz2zil.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
     for (id, img) in [
         ("zfsfreebsd", &pool),
         ("zfsgzip", &gzip),
+        ("zfspop", &pop),
+        ("zfszil", &zil),
         ("zfsblank", &blank),
     ] {
         devices.extend([
@@ -535,6 +539,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs loads and unloads",
             "kld: zfs pool on a file",
             "kld: zfs pools on disks",
+            "kld: zfs datasets mount",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -566,6 +571,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs cache target",
             "kld: zfs pool on a file",
             "kld: zfs pools on disks",
+            "kld: zfs datasets mount",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -596,6 +602,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs loads and unloads",
             "kld: zfs pool on a file",
             "kld: zfs pools on disks",
+            "kld: zfs datasets mount",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",
@@ -627,6 +634,7 @@ const BOOT_CASES: &[BootCase] = &[
             "kld: zfs cache target",
             "kld: zfs pool on a file",
             "kld: zfs pools on disks",
+            "kld: zfs datasets mount",
             "kld: zfs control device answers",
             "kld: zfs porting layer passes",
             "kld: securelevel refused",

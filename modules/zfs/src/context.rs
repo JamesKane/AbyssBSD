@@ -75,6 +75,11 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
     }
     crate::os::set_ready(true);
     crate::os::publish(s);
+    if let Err(e) = crate::zpl::register() {
+        sched::lock::report(format_args!(
+            "zfs: the file system type was not registered: {e:?}"
+        ));
+    }
     RUNNING.store(true, Ordering::Release);
     abyss_console_write(b"ZFS storage pool version: features support (5000)\n");
     Ok(())
@@ -83,6 +88,11 @@ pub(crate) fn load(s: &Sleepable) -> Result<(), Errno> {
 pub(crate) fn unload(s: &Sleepable) -> Result<(), Errno> {
     if RUNNING.load(Ordering::Acquire) {
         if crate::os::busy() || zio_injection_enabled.load(Ordering::Relaxed) != 0 {
+            return Err(Errno::EBUSY);
+        }
+        // A mount made between the check and here would find no type: `nmount` holds the
+        // type's table while it mounts, and `unregister` refuses a type with mounts.
+        if crate::zpl::unregister() == Err(Errno::EBUSY) {
             return Err(Errno::EBUSY);
         }
         RUNNING.store(false, Ordering::Release);

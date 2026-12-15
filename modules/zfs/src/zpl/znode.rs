@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! Znodes: a file's in-memory state, which the C reads and writes as `znode_t`, made when the
+//! VFS loads a file it has no vnode for (`zfs_zget`'s new-znode path, `zfs_znode_alloc`) and
+//! freed when the VFS reclaims the vnode (`zfs_freebsd_reclaim`). The VFS's vnode table is the
+//! identity: one vnode, so one znode, per object while it is in use.
+//!
+//! Each znode sits in one allocation with the placeholder vnode its `z_vnode` points to, which
+//! the C reads only for the file's type.
+//!
+//! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_znode_os.c and
+//! zfs_vnops_os.c.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::ffi::{c_int, c_void};
+use core::ptr::null_mut;
+
+use abi::errno::Errno;
+use abi::stat::{S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
+use abi::time::Timespec;
+use sched::Sleepable;
+use vfs::node::{
+    Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode,
+    SetAttr, SymlinkNode,
+};
+use vfs::{Cred, Uio};
+
+use super::sys::*;
+use super::zfsvfs::errno;
+
+/// A znode and its placeholder vnode, in one allocation that does not move while the C may
+/// reach it.
+#[repr(C)]
+pub(crate) struct ZBox {
+    pub(crate) zn: Znode,
+    pub(crate) vn: CVnode,
+}
+
+/// `IFTOVT`, as the C's `vtype_t`.
+fn vtype(mode: u16) -> c_int {
+    match mode & S_IFMT {
+        S_IFREG => 1,
+        S_IFDIR => 2,
+        S_IFBLK => 3,
+        S_IFCHR => 4,
+        S_IFLNK => 5,
+        S_IFSOCK => 6,
+        S_IFIFO => 7,
+        _ => 0,
+    }
+}
+
+/// `ZFS_OBJ_MUTEX`: the lock that keeps one object's znode from being made twice, or freed
+/// while made.
+struct ObjHold(*mut KMutex);
+
+impl ObjHold {
+    /// # Safety
+    /// `zfsvfs` is live.
+    unsafe fn enter(zfsvfs: *mut Zfsvfs, obj: u64) -> Self {
+        #[allow(clippy::cast_possible_truncation, reason = "a hash within the table")]
+        let i = (obj as usize) & (OBJ_MTX_SZ - 1);
+        // SAFETY: the caller's contract; the table's locks live as long as it.
+        let m = unsafe { &raw mut (*zfsvfs).z_hold_mtx[i] };
+        // SAFETY: made with the `zfsvfs_t`.
+        unsafe { mutex_enter(m) };
+        Self(m)
+    }
+}
+
+impl Drop for ObjHold {
+    fn drop(&mut self) {
+        // SAFETY: entered in `enter`.
+        unsafe { mutex_exit(self.0) };
+    }
+}
+
+/// `zfs_rangelock_cb`: an append is a write at the end, and a write that may grow the
+/// file's one block locks the whole file.
+unsafe extern "C" fn rangelock_cb(new: *mut LockedRange, arg: *mut c_void) {
+    // SAFETY: the range lock passes the range it is taking and the znode it was made with.
+    let (new, zp) = unsafe { (&mut *new, &*arg.cast::<Znode>()) };
+    if new.lr_type == RL_APPEND {
+        new.lr_offset = zp.z_size;
+        new.lr_type = RL_WRITER;
+    }
+    let blksz = u64::from(zp.z_blksz);
+    let end = zp.z_size.max(new.lr_offset.saturating_add(new.lr_length));
+    // SAFETY: a znode's file system outlives it.
+    let max = unsafe { (*zp.z_zfsvfs).z_max_blksz };
+    if zp.z_size <= blksz && end > blksz && (!blksz.is_power_of_two() || blksz < max) {
+        new.lr_offset = 0;
+        new.lr_length = u64::MAX;
+    }
+}
+
+/// A new `ZBox`, its locks made (`zfs_znode_cache_constructor`).
+fn new_box() -> *mut ZBox {
+    let layout = core::alloc::Layout::new::<ZBox>();
+    // SAFETY: a nonzero size; zeroed is the C's starting state of every member.
+    let zb = unsafe { alloc::alloc::alloc_zeroed(layout) }.cast::<ZBox>();
+    if zb.is_null() {
+        alloc::alloc::handle_alloc_error(layout);
+    }
+    // SAFETY: just allocated, and the C's functions make each member in place.
+    unsafe {
+        let zp = &raw mut (*zb).zn;
+        list_link_init(&raw mut (*zp).z_link_node);
+        mutex_init(&raw mut (*zp).z_lock, core::ptr::null(), 0, null_mut());
+        mutex_init(&raw mut (*zp).z_acl_lock, core::ptr::null(), 0, null_mut());
+        rw_init(
+            &raw mut (*zp).z_xattr_lock,
+            core::ptr::null(),
+            0,
+            null_mut(),
+        );
+        zfs_rangelock_init(&raw mut (*zp).z_rangelock, rangelock_cb, zp.cast());
+        (*zp).z_vnode = &raw mut (*zb).vn;
+        (*zb).vn.v_data = zp;
+    }
+    zb
+}
+
+/// Frees a `ZBox` (`zfs_znode_cache_destructor`, `zfs_znode_free_kmem`).
+///
+/// # Safety
+/// `zb` came from `new_box`, has no attribute handle, and nothing reaches it.
+unsafe fn free_box(zb: *mut ZBox) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let zp = &raw mut (*zb).zn;
+        if !(*zp).z_xattr_cached.is_null() {
+            nvlist_free((*zp).z_xattr_cached);
+        }
+        // Only the access-list code caches a list, and it comes with `zfs_zaccess` (docs/ZFS-Z2.md
+        // step 6.5), which frees it here.
+        debug_assert!((*zp).z_acl_cached.is_null());
+        mutex_destroy(&raw mut (*zp).z_lock);
+        mutex_destroy(&raw mut (*zp).z_acl_lock);
+        rw_destroy(&raw mut (*zp).z_xattr_lock);
+        zfs_rangelock_fini(&raw mut (*zp).z_rangelock);
+        alloc::alloc::dealloc(zb.cast(), core::alloc::Layout::new::<ZBox>());
+    }
+}
+
+/// `zfs_zget` for an object the VFS has no vnode for: its znode made from its attributes
+/// (`zfs_znode_alloc`), as the node of the kind its mode says.
+pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<NodeOps, Errno> {
+    // SAFETY: (through this function) the caller entered the file system, which is live.
+    let z = unsafe { &*zfsvfs };
+    let zb = loop {
+        // SAFETY: as above.
+        let _hold = unsafe { ObjHold::enter(zfsvfs, obj) };
+        let mut db = null_mut();
+        // SAFETY: the objset is owned while mounted.
+        let error = unsafe { sa_buf_hold(z.z_os, obj, core::ptr::null(), &raw mut db) };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        // SAFETY: zeroed is a valid `dmu_object_info_t` to fill.
+        let mut doi: ObjectInfo = unsafe { core::mem::zeroed() };
+        // SAFETY: held above.
+        unsafe { dmu_object_info_from_db(db, &raw mut doi) };
+        if doi.doi_bonus_type != DMU_OT_SA
+            && (doi.doi_bonus_type != DMU_OT_ZNODE || doi.doi_bonus_size < ZNODE_PHYS_SIZE)
+        {
+            // SAFETY: held above.
+            unsafe { sa_buf_rele(db, core::ptr::null()) };
+            return Err(Errno::EINVAL);
+        }
+        // SAFETY: held above.
+        if !unsafe { dmu_buf_get_user(db) }.is_null() {
+            // The vnode table had none, so this is a znode being reclaimed: its reclaim lets
+            // its handle go under this object's hold, which this thread waits out.
+            // SAFETY: held above.
+            unsafe { sa_buf_rele(db, core::ptr::null()) };
+            drop(_hold);
+            sched::yield_now();
+            continue;
+        }
+        // SAFETY: held above, and no znode has the object.
+        match unsafe { alloc(zfsvfs, db, doi.doi_data_block_size, doi.doi_bonus_type) } {
+            Some(zb) => break zb,
+            None => return Err(Errno::ENOENT),
+        }
+    };
+    let node = ZNode { zb, zfsvfs };
+    // SAFETY: made above.
+    let mode = unsafe { (*zb).zn.z_mode };
+    Ok(match mode & S_IFMT {
+        S_IFDIR => NodeOps::Directory(Box::new(node)),
+        S_IFREG => NodeOps::Regular(Box::new(node)),
+        S_IFLNK => NodeOps::Symlink(Box::new(node)),
+        S_IFCHR => NodeOps::Other(Kind::CharDevice, Box::new(node)),
+        S_IFBLK => NodeOps::Other(Kind::BlockDevice, Box::new(node)),
+        S_IFIFO => NodeOps::Other(Kind::Fifo, Box::new(node)),
+        S_IFSOCK => NodeOps::Other(Kind::Socket, Box::new(node)),
+        _ => NodeOps::Other(Kind::Regular, Box::new(node)),
+    })
+}
+
+/// `zfs_znode_alloc`: a znode for the object of bonus buffer `db`, read from its attributes;
+/// `None` (and the buffer let go) if they cannot be read, or say it was never made.
+///
+/// # Safety
+/// `zfsvfs` is live, `db` held, and the object's hold entered.
+unsafe fn alloc(
+    zfsvfs: *mut Zfsvfs,
+    db: *mut DmuBuf,
+    blksz: u32,
+    bonus: c_int,
+) -> Option<*mut ZBox> {
+    // SAFETY: (through this function) the caller's contract.
+    let z = unsafe { &*zfsvfs };
+    let zb = new_box();
+    // SAFETY: made above, and the C's.
+    let zp = unsafe { &mut (*zb).zn };
+    // SAFETY: `db_object` is a `dmu_buf_t`'s first member (asserted in os_layer.c).
+    zp.z_id = unsafe { *db.cast::<u64>() };
+    zp.z_blksz = blksz;
+    zp.z_seq = 0x7A_4653;
+    // `zfs_znode_sa_init`.
+    // SAFETY: the bonus buffer is held; the handle takes the hold over.
+    let error = unsafe {
+        sa_handle_get_from_db(
+            z.z_os,
+            db,
+            (&raw mut *zp).cast(),
+            SA_HDL_SHARED,
+            &raw mut zp.z_sa_hdl,
+        )
+    };
+    if error != 0 {
+        // SAFETY: as above.
+        unsafe {
+            sa_buf_rele(db, core::ptr::null());
+            free_box(zb);
+        }
+        return None;
+    }
+    zp.z_is_sa = Bool::from(bonus == DMU_OT_SA);
+    let (mut mode, mut parent) = (0u64, 0u64);
+    let mut bulk = [
+        Bulk::of(z, ZPL_MODE, (&raw mut mode).cast(), 8),
+        Bulk::of(z, ZPL_GEN, (&raw mut zp.z_gen).cast(), 8),
+        Bulk::of(z, ZPL_SIZE, (&raw mut zp.z_size).cast(), 8),
+        Bulk::of(z, ZPL_LINKS, (&raw mut zp.z_links).cast(), 8),
+        Bulk::of(z, ZPL_FLAGS, (&raw mut zp.z_pflags).cast(), 8),
+        Bulk::of(z, ZPL_PARENT, (&raw mut parent).cast(), 8),
+        Bulk::of(z, ZPL_ATIME, (&raw mut zp.z_atime).cast(), 16),
+        Bulk::of(z, ZPL_UID, (&raw mut zp.z_uid).cast(), 8),
+        Bulk::of(z, ZPL_GID, (&raw mut zp.z_gid).cast(), 8),
+    ];
+    let mut projid = DEFAULT_PROJID;
+    // SAFETY: the handle is made, and each entry points at a place of its length.
+    let failed = unsafe {
+        sa_bulk_lookup(zp.z_sa_hdl, bulk.as_mut_ptr(), 9) != 0
+            || zp.z_gen == 0
+            || (dmu_objset_projectquota_enabled(z.z_os) != 0
+                && zp.z_pflags & PFLAG_PROJID != 0
+                && sa_lookup(
+                    zp.z_sa_hdl,
+                    *z.z_attr_table.add(ZPL_PROJID),
+                    (&raw mut projid).cast(),
+                    8,
+                ) != 0)
+    };
+    if failed {
+        // SAFETY: made above; the handle's destroy lets the buffer go.
+        unsafe {
+            sa_handle_destroy(zp.z_sa_hdl);
+            zp.z_sa_hdl = null_mut();
+            free_box(zb);
+        }
+        return None;
+    }
+    zp.z_projid = projid;
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a mode, as the C's `mode_t`"
+    )]
+    {
+        zp.z_mode = mode as u16;
+    }
+    if zp.z_pflags & PFLAG_XATTR != 0 {
+        zp.z_xattr_parent = parent;
+    }
+    // SAFETY: made above.
+    unsafe { (*zb).vn.v_type = vtype(zp.z_mode) };
+    if zp.z_mode & S_IFMT == S_IFDIR {
+        zp.z_zn_prefetch = 1;
+    }
+    // SAFETY: the list's lock, as the C's.
+    unsafe {
+        let z = zfsvfs;
+        mutex_enter(&raw mut (*z).z_znodes_lock);
+        list_insert_tail(&raw mut (*z).z_all_znodes, (&raw mut *zp).cast());
+        zp.z_zfsvfs = z;
+        mutex_exit(&raw mut (*z).z_znodes_lock);
+    }
+    Some(zb)
+}
+
+/// A file's node: its znode, which it owns until its reclaim.
+pub(crate) struct ZNode {
+    zb: *mut ZBox,
+    zfsvfs: *mut Zfsvfs,
+}
+
+// SAFETY: the znode is the C's, made for concurrent use under its own locks; the vnode's lock
+// orders this node's own calls.
+unsafe impl Send for ZNode {}
+// SAFETY: as `Send`.
+unsafe impl Sync for ZNode {}
+
+/// `ZFS_TIME_DECODE`.
+fn time(stamp: [u64; 2]) -> Timespec {
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "the on-disk stamp's words, as the C's"
+    )]
+    Timespec {
+        tv_sec: stamp[0] as i64,
+        tv_nsec: stamp[1] as i64,
+    }
+}
+
+/// `zfs_cmpldev`: the 64-bit on-disk device number as FreeBSD's `dev_t` (`makedev`).
+fn cmpldev(dev: u64) -> u64 {
+    let (x, y) = (dev >> 32, dev & 0xffff_ffff);
+    ((x & 0xffff_ff00) << 32) | ((x & 0xff) << 8) | ((y & 0xff00) << 24) | (y & 0xffff_00ff)
+}
+
+/// The `chflags` flags of the znode's (`zfs_freebsd_getattr`).
+fn chflags(pflags: u64) -> u32 {
+    use abi::stat::{
+        SF_APPEND, SF_IMMUTABLE, SF_NOUNLINK, UF_ARCHIVE, UF_HIDDEN, UF_NODUMP, UF_OFFLINE,
+        UF_READONLY, UF_REPARSE, UF_SPARSE, UF_SYSTEM,
+    };
+    const MAP: [(u64, u32); 11] = [
+        (0x10_0000_0000, SF_IMMUTABLE),
+        (0x40_0000_0000, SF_APPEND),
+        (0x20_0000_0000, SF_NOUNLINK),
+        (0x08_0000_0000, UF_ARCHIVE),
+        (0x80_0000_0000, UF_NODUMP),
+        (0x01_0000_0000, UF_READONLY),
+        (0x04_0000_0000, UF_SYSTEM),
+        (0x02_0000_0000, UF_HIDDEN),
+        (0x0800_0000_0000, UF_REPARSE),
+        (0x1000_0000_0000, UF_OFFLINE),
+        (0x2000_0000_0000, UF_SPARSE),
+    ];
+    MAP.iter()
+        .filter(|(z, _)| pflags & z != 0)
+        .fold(0, |f, (_, ours)| f | ours)
+}
+
+/// `zfs_fuid_map_id`: an ID with no domain is itself; any other is nobody.
+fn fuid(id: u64) -> u32 {
+    if id >> 32 == 0 {
+        #[allow(clippy::cast_possible_truncation, reason = "checked above")]
+        return id as u32;
+    }
+    65_534
+}
+
+impl ZNode {
+    fn zp(&self) -> &Znode {
+        // SAFETY: owned until the reclaim.
+        unsafe { &(*self.zb).zn }
+    }
+
+    fn zfsvfs(&self) -> &Zfsvfs {
+        // SAFETY: a znode's file system outlives it.
+        unsafe { &*self.zfsvfs }
+    }
+
+    /// `zfs_getattr`, with `zfs_freebsd_getattr`'s flags.
+    fn getattr(&self) -> Result<Attr, Errno> {
+        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        let (z, zp) = (self.zfsvfs(), self.zp());
+        let (mut mtime, mut ctime, mut crtime, mut rdev) = ([0u64; 2], [0u64; 2], [0u64; 2], 0u64);
+        let device = matches!(zp.z_mode & S_IFMT, S_IFBLK | S_IFCHR);
+        let mut bulk = [
+            Bulk::of(z, ZPL_MTIME, (&raw mut mtime).cast(), 16),
+            Bulk::of(z, ZPL_CTIME, (&raw mut ctime).cast(), 16),
+            Bulk::of(z, ZPL_CRTIME, (&raw mut crtime).cast(), 16),
+            Bulk::of(z, ZPL_RDEV, (&raw mut rdev).cast(), 8),
+        ];
+        let count = if device { 4 } else { 3 };
+        // SAFETY: the handle is the znode's, and each entry points at a place of its length.
+        let error = unsafe { sa_bulk_lookup(zp.z_sa_hdl, bulk.as_mut_ptr(), count) };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        // A non-trivial access list is checked for the right to read attributes with
+        // `zfs_zaccess`, which comes with step 6.5 of docs/ZFS-Z2.md.
+        let (mut blksize, mut nblocks) = (0u32, 0u64);
+        // SAFETY: as above.
+        unsafe { sa_object_size(zp.z_sa_hdl, &raw mut blksize, &raw mut nblocks) };
+        let mut nlink = zp.z_links;
+        // The root counts `.zfs` among its links when that is shown (`zfs_show_ctldir`).
+        if zp.z_id == z.z_root && z.z_show_ctldir != 0 && nlink < u64::from(u32::MAX) {
+            nlink += 1;
+        }
+        Ok(Attr {
+            mode: zp.z_mode & !S_IFMT,
+            uid: fuid(zp.z_uid),
+            gid: fuid(zp.z_gid),
+            nlink,
+            size: zp.z_size,
+            bytes: nblocks << 9,
+            atime: time(zp.z_atime),
+            mtime: time(mtime),
+            ctime: time(ctime),
+            birthtime: time(crtime),
+            flags: if z.z_use_fuids != 0 {
+                chflags(zp.z_pflags)
+            } else {
+                0
+            },
+            generation: zp.z_gen,
+            rdev: if device { cmpldev(rdev) } else { u64::MAX },
+            blksize: if zp.z_blksz == 0 {
+                u32::try_from(z.z_max_blksz).unwrap_or(u32::MAX)
+            } else {
+                blksize
+            },
+            ..Attr::default()
+        })
+    }
+}
+
+impl Node for ZNode {
+    fn attr(&self, _s: &Sleepable) -> Attr {
+        // A file system torn down under a forced unmount has no attributes to give: its vnodes
+        // are reclaimed before anything asks again.
+        self.getattr().unwrap_or_default()
+    }
+
+    fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+
+    /// `zfs_freebsd_reclaim`: the attribute handle let go under the object's hold, then the
+    /// znode freed (`zfs_znode_dmu_fini`, `zfs_znode_free`).
+    fn reclaim(self: Box<Self>, _s: &Sleepable) {
+        let (zfsvfs, zb) = (self.zfsvfs, self.zb);
+        // SAFETY: the vnode's last moment: nothing else reaches the znode, and its file system
+        // outlives it.
+        unsafe {
+            rms_rlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+            let zp = &raw mut (*zb).zn;
+            {
+                let _hold = ObjHold::enter(zfsvfs, (*zp).z_id);
+                if !(*zp).z_sa_hdl.is_null() {
+                    sa_handle_destroy((*zp).z_sa_hdl);
+                    (*zp).z_sa_hdl = null_mut();
+                }
+            }
+            rms_runlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+            (*zp).z_vnode = null_mut();
+            mutex_enter(&raw mut (*zfsvfs).z_znodes_lock);
+            list_remove(&raw mut (*zfsvfs).z_all_znodes, zp.cast());
+            (*zp).z_zfsvfs = null_mut();
+            mutex_exit(&raw mut (*zfsvfs).z_znodes_lock);
+            free_box(zb);
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+impl DirectoryNode for ZNode {
+    /// Names are looked up with step 6.2 of docs/ZFS-Z2.md.
+    fn lookup(&self, _s: &Sleepable, _name: &[u8]) -> Result<u64, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    /// The parent, from the znode's attributes; the root is its own.
+    fn parent(&self, _s: &Sleepable) -> u64 {
+        let (z, zp) = (self.zfsvfs(), self.zp());
+        if zp.z_id == z.z_root {
+            return zp.z_id;
+        }
+        let mut parent = zp.z_id;
+        // SAFETY: the handle is the znode's; one 8-byte attribute into `parent`.
+        let _ = unsafe {
+            sa_lookup(
+                zp.z_sa_hdl,
+                *z.z_attr_table.add(ZPL_PARENT),
+                (&raw mut parent).cast(),
+                8,
+            )
+        };
+        parent
+    }
+
+    fn create(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _node: &NewNode,
+        _c: &Create,
+    ) -> Result<Made, Errno> {
+        Err(Errno::EROFS)
+    }
+
+    fn link(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _ino: u64,
+        _target: &mut dyn Node,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _child: &mut dyn Node,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+
+    fn rmdir(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _name: &[u8],
+        _child: &mut dyn DirectoryNode,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+
+    /// Entries are listed with step 6.3 of docs/ZFS-Z2.md.
+    fn readdir(
+        &self,
+        _s: &Sleepable,
+        _from: u64,
+        _f: &mut dyn FnMut(DirEntry<'_>) -> bool,
+    ) -> Result<(), Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+}
+
+impl RegularNode for ZNode {
+    /// Files are read with step 6.4 of docs/ZFS-Z2.md.
+    fn read(&self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+
+    fn write(&mut self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
+        Err(Errno::EROFS)
+    }
+}
+
+impl SymlinkNode for ZNode {
+    /// Links are read with step 6.3 of docs/ZFS-Z2.md.
+    fn target(&self, _s: &Sleepable) -> Result<Vec<u8>, Errno> {
+        Err(Errno::EOPNOTSUPP)
+    }
+}

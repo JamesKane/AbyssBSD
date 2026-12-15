@@ -222,7 +222,9 @@ pub fn mount(s: &Sleepable, e: &Arc<Entry>, req: &MountRequest<'_>) -> Result<Ar
     let held = hold(e).ok_or(Errno::ENODEV)?;
     let (mut info, fs) = ops.mount(s, req)?;
     info.type_name = e.name;
-    Ok(Mount::new_held(info, fs, Some(held)))
+    let m = Mount::new_held(info, fs, Some(held));
+    m.fs().mounted(&m);
+    Ok(m)
 }
 
 /// `MNT_UPDATE` of `m`, a mount of a module's type: the type's own, or `None` for the generic.

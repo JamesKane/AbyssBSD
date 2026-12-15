@@ -32,6 +32,12 @@
 #include <sys/zfs_ioctl_impl.h>
 #include <sys/zfs_ioctl_compat.h>
 #include <contrib/zlib/zlib.h>
+#include <sys/zil_impl.h>
+#include <sys/dsl_dataset.h>
+#include <sys/dataset_kstats.h>
+#include <sys/zfs_rlock.h>
+#include <sys/vnode.h>
+#include <sys/vfs.h>
 
 /* abd_t: the Rust reads these two words, and the rest at abd_u's offset. */
 _Static_assert(offsetof(abd_t, abd_flags) == 0, "abd_flags");
@@ -819,4 +825,184 @@ int
 zfs_abyss_reader_locks_held(void)
 {
 	return (tsd_get(rrw_tsd_key) != NULL);
+}
+
+/*
+ * The file system layer's mirrors (modules/zfs/src/zpl/sys.rs), which asserts the same
+ * numbers on its side: zfsvfs_t, znode_t and the rest at the C's offsets and sizes, and the
+ * constants it uses.
+ */
+_Static_assert(offsetof(zfsvfs_t, z_vfs) == 0, "z_vfs");
+_Static_assert(offsetof(zfsvfs_t, z_parent) == 8, "z_parent");
+_Static_assert(offsetof(zfsvfs_t, z_os) == 16, "z_os");
+_Static_assert(offsetof(zfsvfs_t, z_flags) == 24, "z_flags");
+_Static_assert(offsetof(zfsvfs_t, z_root) == 32, "z_root");
+_Static_assert(offsetof(zfsvfs_t, z_unlinkedobj) == 40, "z_unlinkedobj");
+_Static_assert(offsetof(zfsvfs_t, z_max_blksz) == 48, "z_max_blksz");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_obj) == 56, "z_fuid_obj");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_size) == 64, "z_fuid_size");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_idx) == 72, "z_fuid_idx");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_domain) == 104, "z_fuid_domain");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_lock) == 136, "z_fuid_lock");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_loaded) == 232, "z_fuid_loaded");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_dirty) == 236, "z_fuid_dirty");
+_Static_assert(offsetof(zfsvfs_t, z_fuid_replay) == 240, "z_fuid_replay");
+_Static_assert(offsetof(zfsvfs_t, z_log) == 248, "z_log");
+_Static_assert(offsetof(zfsvfs_t, z_acl_type) == 256, "z_acl_type");
+_Static_assert(offsetof(zfsvfs_t, z_acl_mode) == 260, "z_acl_mode");
+_Static_assert(offsetof(zfsvfs_t, z_acl_inherit) == 264, "z_acl_inherit");
+_Static_assert(offsetof(zfsvfs_t, z_case) == 268, "z_case");
+_Static_assert(offsetof(zfsvfs_t, z_utf8) == 272, "z_utf8");
+_Static_assert(offsetof(zfsvfs_t, z_norm) == 276, "z_norm");
+_Static_assert(offsetof(zfsvfs_t, z_atime) == 280, "z_atime");
+_Static_assert(offsetof(zfsvfs_t, z_unmounted) == 284, "z_unmounted");
+_Static_assert(offsetof(zfsvfs_t, z_teardown_lock) == 288, "z_teardown_lock");
+_Static_assert(offsetof(zfsvfs_t, z_teardown_inactive_lock) == 384, "z_teardown_inactive_lock");
+_Static_assert(offsetof(zfsvfs_t, z_all_znodes) == 480, "z_all_znodes");
+_Static_assert(offsetof(zfsvfs_t, z_znodes_lock) == 504, "z_znodes_lock");
+_Static_assert(offsetof(zfsvfs_t, z_ctldir) == 568, "z_ctldir");
+_Static_assert(offsetof(zfsvfs_t, z_show_ctldir) == 576, "z_show_ctldir");
+_Static_assert(offsetof(zfsvfs_t, z_issnap) == 580, "z_issnap");
+_Static_assert(offsetof(zfsvfs_t, z_use_fuids) == 584, "z_use_fuids");
+_Static_assert(offsetof(zfsvfs_t, z_replay) == 588, "z_replay");
+_Static_assert(offsetof(zfsvfs_t, z_use_sa) == 592, "z_use_sa");
+_Static_assert(offsetof(zfsvfs_t, z_xattr_sa) == 596, "z_xattr_sa");
+_Static_assert(offsetof(zfsvfs_t, z_use_namecache) == 600, "z_use_namecache");
+_Static_assert(offsetof(zfsvfs_t, z_longname) == 604, "z_longname");
+_Static_assert(offsetof(zfsvfs_t, z_xattr) == 608, "z_xattr");
+_Static_assert(offsetof(zfsvfs_t, z_version) == 616, "z_version");
+_Static_assert(offsetof(zfsvfs_t, z_shares_dir) == 624, "z_shares_dir");
+_Static_assert(offsetof(zfsvfs_t, z_kstat) == 632, "z_kstat");
+_Static_assert(offsetof(zfsvfs_t, z_lock) == 856, "z_lock");
+_Static_assert(offsetof(zfsvfs_t, z_userquota_obj) == 920, "z_userquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_groupquota_obj) == 928, "z_groupquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_userobjquota_obj) == 936, "z_userobjquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_groupobjquota_obj) == 944, "z_groupobjquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_projectquota_obj) == 952, "z_projectquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_projectobjquota_obj) == 960, "z_projectobjquota_obj");
+_Static_assert(offsetof(zfsvfs_t, z_defaultuserquota) == 968, "z_defaultuserquota");
+_Static_assert(offsetof(zfsvfs_t, z_defaultgroupquota) == 976, "z_defaultgroupquota");
+_Static_assert(offsetof(zfsvfs_t, z_defaultprojectquota) == 984, "z_defaultprojectquota");
+_Static_assert(offsetof(zfsvfs_t, z_defaultuserobjquota) == 992, "z_defaultuserobjquota");
+_Static_assert(offsetof(zfsvfs_t, z_defaultgroupobjquota) == 1000, "z_defaultgroupobjquota");
+_Static_assert(offsetof(zfsvfs_t, z_defaultprojectobjquota) == 1008, "z_defaultprojectobjquota");
+_Static_assert(offsetof(zfsvfs_t, z_replay_eof) == 1016, "z_replay_eof");
+_Static_assert(offsetof(zfsvfs_t, z_attr_table) == 1024, "z_attr_table");
+_Static_assert(offsetof(zfsvfs_t, z_hold_mtx) == 1032, "z_hold_mtx");
+_Static_assert(offsetof(zfsvfs_t, z_unlinked_drain_task) == 5128, "z_unlinked_drain_task");
+_Static_assert(offsetof(znode_t, z_id) == 0, "z_id");
+_Static_assert(offsetof(znode_t, z_lock) == 8, "z_lock");
+_Static_assert(offsetof(znode_t, z_parent_lock) == 72, "z_parent_lock");
+_Static_assert(offsetof(znode_t, z_name_lock) == 168, "z_name_lock");
+_Static_assert(offsetof(znode_t, z_dirlocks) == 264, "z_dirlocks");
+_Static_assert(offsetof(znode_t, z_rangelock) == 272, "z_rangelock");
+_Static_assert(offsetof(znode_t, z_unlinked) == 384, "z_unlinked");
+_Static_assert(offsetof(znode_t, z_atime_dirty) == 388, "z_atime_dirty");
+_Static_assert(offsetof(znode_t, z_zn_prefetch) == 392, "z_zn_prefetch");
+_Static_assert(offsetof(znode_t, z_is_sa) == 396, "z_is_sa");
+_Static_assert(offsetof(znode_t, z_is_ctldir) == 400, "z_is_ctldir");
+_Static_assert(offsetof(znode_t, z_suspended) == 404, "z_suspended");
+_Static_assert(offsetof(znode_t, z_blksz) == 408, "z_blksz");
+_Static_assert(offsetof(znode_t, z_seq) == 412, "z_seq");
+_Static_assert(offsetof(znode_t, z_mapcnt) == 416, "z_mapcnt");
+_Static_assert(offsetof(znode_t, z_dnodesize) == 424, "z_dnodesize");
+_Static_assert(offsetof(znode_t, z_size) == 432, "z_size");
+_Static_assert(offsetof(znode_t, z_pflags) == 440, "z_pflags");
+_Static_assert(offsetof(znode_t, z_sync_cnt) == 448, "z_sync_cnt");
+_Static_assert(offsetof(znode_t, z_mode) == 452, "z_mode");
+_Static_assert(offsetof(znode_t, z_acl_lock) == 456, "z_acl_lock");
+_Static_assert(offsetof(znode_t, z_acl_cached) == 520, "z_acl_cached");
+_Static_assert(offsetof(znode_t, z_xattr_lock) == 528, "z_xattr_lock");
+_Static_assert(offsetof(znode_t, z_xattr_cached) == 624, "z_xattr_cached");
+_Static_assert(offsetof(znode_t, z_xattr_parent) == 632, "z_xattr_parent");
+_Static_assert(offsetof(znode_t, z_projid) == 640, "z_projid");
+_Static_assert(offsetof(znode_t, z_link_node) == 648, "z_link_node");
+_Static_assert(offsetof(znode_t, z_sa_hdl) == 664, "z_sa_hdl");
+_Static_assert(offsetof(znode_t, z_zfsvfs) == 672, "z_zfsvfs");
+_Static_assert(offsetof(znode_t, z_vnode) == 680, "z_vnode");
+_Static_assert(offsetof(znode_t, z_cached_symlink) == 688, "z_cached_symlink");
+_Static_assert(offsetof(znode_t, z_uid) == 696, "z_uid");
+_Static_assert(offsetof(znode_t, z_gid) == 704, "z_gid");
+_Static_assert(offsetof(znode_t, z_gen) == 712, "z_gen");
+_Static_assert(offsetof(znode_t, z_atime) == 720, "z_atime");
+_Static_assert(offsetof(znode_t, z_links) == 736, "z_links");
+_Static_assert(offsetof(zfs_locked_range_t, lr_offset) == 32, "lr_offset");
+_Static_assert(offsetof(zfs_locked_range_t, lr_length) == 40, "lr_length");
+_Static_assert(offsetof(zfs_locked_range_t, lr_type) == 52, "lr_type");
+_Static_assert(offsetof(dmu_object_info_t, doi_data_block_size) == 0, "doi_data_block_size");
+_Static_assert(offsetof(dmu_object_info_t, doi_type) == 8, "doi_type");
+_Static_assert(offsetof(dmu_object_info_t, doi_bonus_type) == 12, "doi_bonus_type");
+_Static_assert(offsetof(dmu_object_info_t, doi_bonus_size) == 16, "doi_bonus_size");
+_Static_assert(sizeof (zfsvfs_t) == 5160, "zfsvfs_t");
+_Static_assert(sizeof (znode_t) == 744, "znode_t");
+_Static_assert(sizeof (zfs_locked_range_t) == 160, "zfs_locked_range_t");
+_Static_assert(sizeof (dmu_object_info_t) == 64, "dmu_object_info_t");
+_Static_assert(sizeof (kmutex_t) == 64, "kmutex_t");
+_Static_assert(sizeof (krwlock_t) == 96, "krwlock_t");
+_Static_assert(sizeof (zfs_teardown_lock_t) == 96, "zfs_teardown_lock_t");
+_Static_assert(sizeof (list_t) == 24, "list_t");
+_Static_assert(sizeof (list_node_t) == 16, "list_node_t");
+_Static_assert(sizeof (avl_tree_t) == 32, "avl_tree_t");
+_Static_assert(sizeof (dataset_kstats_t) == 224, "dataset_kstats_t");
+_Static_assert(sizeof (zfs_rangelock_t) == 112, "zfs_rangelock_t");
+_Static_assert(sizeof (sa_bulk_attr_t) == 40, "sa_bulk_attr_t");
+_Static_assert(sizeof (struct vnode) == 48, "struct vnode");
+_Static_assert(sizeof (struct mount) == 32, "struct mount");
+_Static_assert(offsetof(sa_bulk_attr_t, sa_attr) == 18 &&
+    offsetof(sa_bulk_attr_t, sa_addr) == 24, "sa_bulk_attr_t");
+_Static_assert(offsetof(dataset_kstats_t, dk_zil_sums) == 48, "dk_zil_sums");
+_Static_assert(offsetof(dmu_buf_t, db_object) == 0, "db_object");
+_Static_assert(ZFS_PROP_RECORDSIZE == 12 && ZFS_PROP_ATIME == 17 && ZFS_PROP_EXEC == 19 &&
+    ZFS_PROP_SETUID == 20 && ZFS_PROP_READONLY == 21 && ZFS_PROP_SNAPDIR == 23 &&
+    ZFS_PROP_ACLMODE == 24 && ZFS_PROP_ACLINHERIT == 25 && ZFS_PROP_XATTR == 30 &&
+    ZFS_PROP_VERSION == 33 && ZFS_PROP_UTF8ONLY == 34 && ZFS_PROP_NORMALIZE == 35 &&
+    ZFS_PROP_CASE == 36 && ZFS_PROP_ACLTYPE == 72 && ZFS_PROP_LONGNAME == 99 &&
+    ZFS_PROP_DEFAULTUSERQUOTA == 100 && ZFS_PROP_DEFAULTGROUPQUOTA == 101 &&
+    ZFS_PROP_DEFAULTPROJECTQUOTA == 102 && ZFS_PROP_DEFAULTUSEROBJQUOTA == 103 &&
+    ZFS_PROP_DEFAULTGROUPOBJQUOTA == 104 && ZFS_PROP_DEFAULTPROJECTOBJQUOTA == 105,
+    "zfs_prop_t");
+_Static_assert(ZFS_PROP_USERQUOTA == 1 && ZFS_PROP_GROUPQUOTA == 3 &&
+    ZFS_PROP_USEROBJQUOTA == 5 && ZFS_PROP_GROUPOBJQUOTA == 7 &&
+    ZFS_PROP_PROJECTQUOTA == 9 && ZFS_PROP_PROJECTOBJQUOTA == 11 &&
+    ZFS_NUM_USERQUOTA_PROPS == 12, "zfs_userquota_prop_t");
+_Static_assert(ZFS_XATTR_OFF == 0 && ZFS_XATTR_DIR == 1 && ZFS_XATTR_SA == 2 &&
+    ZSB_XATTR == 1, "xattr");
+_Static_assert(U8_TEXTPREP_TOUPPER == 2 && ZFS_CASE_INSENSITIVE == 1 &&
+    ZFS_CASE_MIXED == 2, "case");
+_Static_assert(SPA_OLD_MAXBLOCKSIZE == 131072 && SPA_MINBLOCKSIZE == 512 &&
+    SPA_MINBLOCKSHIFT == 9 && ZFS_SNAPDIR_VISIBLE == 1, "sizes");
+_Static_assert(RL_WRITER == 1 && RL_APPEND == 2 && ZIL_REPLAY_NEEDED == 1 &&
+    DMU_OST_ZFS == 2 && DMU_OT_ZNODE == 17 && DMU_OT_SA == 44 &&
+    MASTER_NODE_OBJ == 1, "objects");
+_Static_assert(ZAP_MAXNAMELEN_NEW == 1024 && MAXNAMELEN == 256 && TXG_SIZE == 4 &&
+    ZPL_VERSION_SA == 5 && sizeof (znode_phys_t) == 264 && SA_HDL_SHARED == 0,
+    "limits");
+_Static_assert(ZFS_XATTR == 0x1 && ZFS_PROJID == (1ULL << 47) &&
+    ZFS_DEFAULT_PROJID == 0, "pflags");
+_Static_assert(ZPL_ATIME == 0 && ZPL_MTIME == 1 && ZPL_CTIME == 2 && ZPL_CRTIME == 3 &&
+    ZPL_GEN == 4 && ZPL_MODE == 5 && ZPL_SIZE == 6 && ZPL_PARENT == 7 && ZPL_LINKS == 8 &&
+    ZPL_XATTR == 9 && ZPL_RDEV == 10 && ZPL_FLAGS == 11 && ZPL_UID == 12 &&
+    ZPL_GID == 13 && ZPL_SYMLINK == 17 && ZPL_PROJID == 21 && ZPL_END == 22,
+    "zpl_attr_t");
+_Static_assert(VREG == 1 && VDIR == 2 && VLNK == 5, "vtype");
+
+/* The objset's pointer to its mounted file system, set under its lock. */
+void
+zfs_abyss_objset_set_user(objset_t *os, void *user)
+{
+	mutex_enter(&os->os_user_ptr_lock);
+	dmu_objset_set_user(os, user);
+	mutex_exit(&os->os_user_ptr_lock);
+}
+
+dsl_dir_t *
+zfs_abyss_objset_dir(objset_t *os)
+{
+	return (os->os_dsl_dataset->ds_dir);
+}
+
+uint64_t
+zfs_abyss_zil_header_flags(zilog_t *zilog)
+{
+	return (zilog->zl_header->zh_flags);
 }

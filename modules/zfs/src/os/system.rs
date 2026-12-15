@@ -20,10 +20,10 @@ unsafe extern "Rust" {
 }
 
 /// Whether something of ZFS's is in use, which refuses an unload: a mounted file system
-/// (`zfs_busy`) or a volume's device node (`zvol_busy`). Nothing mounts one until Z2 and no
-/// volume has a node until Z3 (ZFS.md §1).
+/// (`zfs_busy`) or a volume's device node (`zvol_busy`). No volume has a node until Z3
+/// (ZFS.md §1).
 pub(crate) fn busy() -> bool {
-    false
+    crate::zpl::mounted()
 }
 
 /// The file system's own start: its znodes and mounts come with file system creation (ZFS.md

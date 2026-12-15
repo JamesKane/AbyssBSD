@@ -1,0 +1,598 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//! What the file system layer shares with OpenZFS's C: `zfsvfs_t` and `znode_t` as FreeBSD's
+//! headers lay them out (`include/os/freebsd/zfs/sys/zfs_vfsops_os.h`, `sys/zfs_znode.h`), the
+//! C's functions it calls, and its constants. modules/zfs/c/os_layer.c asserts every offset,
+//! size and constant here against the C's own, on both architectures.
+//!
+//! The members the layer never reads itself (the C's locks, lists, trees and statistics) are
+//! opaque bytes of their size, made and taken down by the C's own functions.
+
+#![allow(dead_code)]
+
+use core::ffi::{c_char, c_int, c_void};
+
+/// Bytes the C owns, aligned as its structures are.
+#[repr(C, align(8))]
+pub(crate) struct Opaque<const N: usize>([u8; N]);
+
+pub(crate) type KMutex = Opaque<64>;
+pub(crate) type KRwLock = Opaque<96>;
+/// `struct rmslock`, the teardown locks.
+pub(crate) type Rms = Opaque<96>;
+pub(crate) type List = Opaque<24>;
+pub(crate) type ListNode = Opaque<16>;
+pub(crate) type Avl = Opaque<32>;
+pub(crate) type DatasetKstats = Opaque<224>;
+pub(crate) type Task = Opaque<32>;
+pub(crate) type RangeLock = Opaque<112>;
+
+/// `boolean_t`.
+pub(crate) type Bool = c_int;
+
+macro_rules! opaque {
+    ($($name:ident)*) => {
+        $(
+            #[repr(C)]
+            pub(crate) struct $name {
+                _opaque: [u8; 0],
+            }
+        )*
+    };
+}
+
+opaque!(Objset Spa DslPool DslDataset DslDir Zilog DmuBuf SaHandle Nvlist Taskq Tx);
+
+/// The placeholder `struct vnode` (`include/os/abyss/sys/vnode.h`) a znode points to: the C
+/// reads its type and data, nothing else.
+#[repr(C)]
+pub(crate) struct CVnode {
+    pub(crate) v_data: *mut Znode,
+    pub(crate) v_type: c_int,
+    pub(crate) v_opaque: [usize; 4],
+}
+
+/// The placeholder `struct mount` (`include/os/abyss/sys/vfs.h`) a `zfsvfs_t` points to.
+#[repr(C)]
+pub(crate) struct CMount {
+    pub(crate) vfs_data: *mut Zfsvfs,
+    pub(crate) vfs_flag: u64,
+    pub(crate) mnt_opaque: [usize; 2],
+}
+
+/// `zfsvfs_t`.
+#[repr(C)]
+pub(crate) struct Zfsvfs {
+    pub(crate) z_vfs: *mut CMount,
+    pub(crate) z_parent: *mut Zfsvfs,
+    pub(crate) z_os: *mut Objset,
+    pub(crate) z_flags: u64,
+    pub(crate) z_root: u64,
+    pub(crate) z_unlinkedobj: u64,
+    pub(crate) z_max_blksz: u64,
+    pub(crate) z_fuid_obj: u64,
+    pub(crate) z_fuid_size: u64,
+    pub(crate) z_fuid_idx: Avl,
+    pub(crate) z_fuid_domain: Avl,
+    pub(crate) z_fuid_lock: KRwLock,
+    pub(crate) z_fuid_loaded: Bool,
+    pub(crate) z_fuid_dirty: Bool,
+    pub(crate) z_fuid_replay: *mut c_void,
+    pub(crate) z_log: *mut Zilog,
+    pub(crate) z_acl_type: u32,
+    pub(crate) z_acl_mode: u32,
+    pub(crate) z_acl_inherit: u32,
+    pub(crate) z_case: u32,
+    pub(crate) z_utf8: Bool,
+    pub(crate) z_norm: c_int,
+    pub(crate) z_atime: Bool,
+    pub(crate) z_unmounted: Bool,
+    pub(crate) z_teardown_lock: Rms,
+    pub(crate) z_teardown_inactive_lock: Rms,
+    pub(crate) z_all_znodes: List,
+    pub(crate) z_znodes_lock: KMutex,
+    pub(crate) z_ctldir: *mut c_void,
+    pub(crate) z_show_ctldir: u32,
+    pub(crate) z_issnap: Bool,
+    pub(crate) z_use_fuids: Bool,
+    pub(crate) z_replay: Bool,
+    pub(crate) z_use_sa: Bool,
+    pub(crate) z_xattr_sa: Bool,
+    pub(crate) z_use_namecache: Bool,
+    pub(crate) z_longname: Bool,
+    pub(crate) z_xattr: u8,
+    pub(crate) z_version: u64,
+    pub(crate) z_shares_dir: u64,
+    pub(crate) z_kstat: DatasetKstats,
+    pub(crate) z_lock: KMutex,
+    pub(crate) z_userquota_obj: u64,
+    pub(crate) z_groupquota_obj: u64,
+    pub(crate) z_userobjquota_obj: u64,
+    pub(crate) z_groupobjquota_obj: u64,
+    pub(crate) z_projectquota_obj: u64,
+    pub(crate) z_projectobjquota_obj: u64,
+    pub(crate) z_defaultuserquota: u64,
+    pub(crate) z_defaultgroupquota: u64,
+    pub(crate) z_defaultprojectquota: u64,
+    pub(crate) z_defaultuserobjquota: u64,
+    pub(crate) z_defaultgroupobjquota: u64,
+    pub(crate) z_defaultprojectobjquota: u64,
+    pub(crate) z_replay_eof: u64,
+    pub(crate) z_attr_table: *mut u16,
+    pub(crate) z_hold_mtx: [KMutex; OBJ_MTX_SZ],
+    pub(crate) z_unlinked_drain_task: Task,
+}
+
+/// `ZFS_OBJ_MTX_SZ`.
+pub(crate) const OBJ_MTX_SZ: usize = 64;
+
+/// `znode_t`, with FreeBSD's `ZNODE_OS_FIELDS`.
+#[repr(C)]
+pub(crate) struct Znode {
+    pub(crate) z_id: u64,
+    pub(crate) z_lock: KMutex,
+    pub(crate) z_parent_lock: KRwLock,
+    pub(crate) z_name_lock: KRwLock,
+    pub(crate) z_dirlocks: *mut c_void,
+    pub(crate) z_rangelock: RangeLock,
+    pub(crate) z_unlinked: Bool,
+    pub(crate) z_atime_dirty: Bool,
+    pub(crate) z_zn_prefetch: Bool,
+    pub(crate) z_is_sa: Bool,
+    pub(crate) z_is_ctldir: Bool,
+    pub(crate) z_suspended: Bool,
+    pub(crate) z_blksz: u32,
+    pub(crate) z_seq: u32,
+    pub(crate) z_mapcnt: u64,
+    pub(crate) z_dnodesize: u64,
+    pub(crate) z_size: u64,
+    pub(crate) z_pflags: u64,
+    pub(crate) z_sync_cnt: u32,
+    pub(crate) z_mode: u16,
+    pub(crate) z_acl_lock: KMutex,
+    pub(crate) z_acl_cached: *mut c_void,
+    pub(crate) z_xattr_lock: KRwLock,
+    pub(crate) z_xattr_cached: *mut Nvlist,
+    pub(crate) z_xattr_parent: u64,
+    pub(crate) z_projid: u64,
+    pub(crate) z_link_node: ListNode,
+    pub(crate) z_sa_hdl: *mut SaHandle,
+    pub(crate) z_zfsvfs: *mut Zfsvfs,
+    pub(crate) z_vnode: *mut CVnode,
+    pub(crate) z_cached_symlink: *mut c_char,
+    pub(crate) z_uid: u64,
+    pub(crate) z_gid: u64,
+    pub(crate) z_gen: u64,
+    pub(crate) z_atime: [u64; 2],
+    pub(crate) z_links: u64,
+}
+
+/// `zfs_locked_range_t`, as far as the range lock's callback reads it.
+#[repr(C)]
+pub(crate) struct LockedRange {
+    _head: [u64; 4],
+    pub(crate) lr_offset: u64,
+    pub(crate) lr_length: u64,
+    _count: u32,
+    pub(crate) lr_type: c_int,
+    _rest: [u64; 13],
+}
+
+/// `dmu_object_info_t`.
+#[repr(C)]
+pub(crate) struct ObjectInfo {
+    pub(crate) doi_data_block_size: u32,
+    pub(crate) doi_metadata_block_size: u32,
+    pub(crate) doi_type: c_int,
+    pub(crate) doi_bonus_type: c_int,
+    pub(crate) doi_bonus_size: u64,
+    _rest: [u64; 5],
+}
+
+/// `sa_bulk_attr_t`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Bulk {
+    pub(crate) data: *mut c_void,
+    pub(crate) locator: *const c_void,
+    pub(crate) length: u16,
+    pub(crate) attr: u16,
+    pub(crate) addr: *mut c_void,
+    pub(crate) buftype: u16,
+    pub(crate) size: u16,
+}
+
+impl Bulk {
+    /// `SA_ADD_BULK_ATTR`: attribute `attr` of `zfsvfs`'s table into `data`, `length` bytes.
+    pub(crate) fn of(zfsvfs: &Zfsvfs, attr: usize, data: *mut c_void, length: u16) -> Self {
+        Self {
+            data,
+            locator: core::ptr::null(),
+            length,
+            // SAFETY: the table has `ZPL_END` entries from `sa_setup` on.
+            attr: unsafe { *zfsvfs.z_attr_table.add(attr) },
+            addr: core::ptr::null_mut(),
+            buftype: 0,
+            size: 0,
+        }
+    }
+}
+
+// `zfs_userquota_prop_t`: the master node's quota objects, by their prefixes.
+pub(crate) const USERQUOTA: usize = 1;
+pub(crate) const GROUPQUOTA: usize = 3;
+pub(crate) const USEROBJQUOTA: usize = 5;
+pub(crate) const GROUPOBJQUOTA: usize = 7;
+pub(crate) const PROJECTQUOTA: usize = 9;
+pub(crate) const PROJECTOBJQUOTA: usize = 11;
+
+// `zfs_prop_t`.
+pub(crate) const PROP_RECORDSIZE: c_int = 12;
+pub(crate) const PROP_ATIME: c_int = 17;
+pub(crate) const PROP_EXEC: c_int = 19;
+pub(crate) const PROP_SETUID: c_int = 20;
+pub(crate) const PROP_READONLY: c_int = 21;
+pub(crate) const PROP_SNAPDIR: c_int = 23;
+pub(crate) const PROP_ACLMODE: c_int = 24;
+pub(crate) const PROP_ACLINHERIT: c_int = 25;
+pub(crate) const PROP_XATTR: c_int = 30;
+pub(crate) const PROP_VERSION: c_int = 33;
+pub(crate) const PROP_UTF8ONLY: c_int = 34;
+pub(crate) const PROP_NORMALIZE: c_int = 35;
+pub(crate) const PROP_CASE: c_int = 36;
+pub(crate) const PROP_ACLTYPE: c_int = 72;
+pub(crate) const PROP_LONGNAME: c_int = 99;
+pub(crate) const PROP_DEFAULTUSERQUOTA: c_int = 100;
+pub(crate) const PROP_DEFAULTGROUPQUOTA: c_int = 101;
+pub(crate) const PROP_DEFAULTPROJECTQUOTA: c_int = 102;
+pub(crate) const PROP_DEFAULTUSEROBJQUOTA: c_int = 103;
+pub(crate) const PROP_DEFAULTGROUPOBJQUOTA: c_int = 104;
+pub(crate) const PROP_DEFAULTPROJECTOBJQUOTA: c_int = 105;
+
+pub(crate) const XATTR_OFF: u64 = 0;
+pub(crate) const XATTR_DIR: u64 = 1;
+pub(crate) const XATTR_SA: u64 = 2;
+/// `ZSB_XATTR`.
+pub(crate) const ZSB_XATTR: u64 = 1;
+/// `U8_TEXTPREP_TOUPPER`.
+pub(crate) const TEXTPREP_TOUPPER: c_int = 2;
+pub(crate) const CASE_INSENSITIVE: u32 = 1;
+pub(crate) const CASE_MIXED: u32 = 2;
+pub(crate) const SPA_OLD_MAXBLOCKSIZE: u64 = 128 << 10;
+pub(crate) const SPA_MINBLOCKSIZE: u64 = 512;
+pub(crate) const SPA_MINBLOCKSHIFT: u32 = 9;
+pub(crate) const SNAPDIR_VISIBLE: u32 = 1;
+pub(crate) const RL_WRITER: c_int = 1;
+pub(crate) const RL_APPEND: c_int = 2;
+/// `ZIL_REPLAY_NEEDED`.
+pub(crate) const ZIL_REPLAY_NEEDED: u64 = 1;
+pub(crate) const DMU_OST_ZFS: c_int = 2;
+pub(crate) const DMU_OT_ZNODE: c_int = 17;
+pub(crate) const DMU_OT_SA: c_int = 44;
+/// `SA_HDL_SHARED`.
+pub(crate) const SA_HDL_SHARED: c_int = 0;
+pub(crate) const MASTER_NODE_OBJ: u64 = 1;
+pub(crate) const ZAP_MAXNAMELEN_NEW: u64 = 1024;
+pub(crate) const MAXNAMELEN: u64 = 256;
+pub(crate) const TXG_SIZE: c_int = 4;
+pub(crate) const ZPL_VERSION_SA: u64 = 5;
+/// `sizeof (znode_phys_t)`.
+pub(crate) const ZNODE_PHYS_SIZE: u64 = 264;
+/// `pflags`: an extended attribute's file (`ZFS_XATTR`), and one with a project ID.
+pub(crate) const PFLAG_XATTR: u64 = 0x1;
+pub(crate) const PFLAG_PROJID: u64 = 1 << 47;
+pub(crate) const DEFAULT_PROJID: u64 = 0;
+
+// The system attributes' indices in a file system's table (`zpl_attr_t`).
+pub(crate) const ZPL_ATIME: usize = 0;
+pub(crate) const ZPL_MTIME: usize = 1;
+pub(crate) const ZPL_CTIME: usize = 2;
+pub(crate) const ZPL_CRTIME: usize = 3;
+pub(crate) const ZPL_GEN: usize = 4;
+pub(crate) const ZPL_MODE: usize = 5;
+pub(crate) const ZPL_SIZE: usize = 6;
+pub(crate) const ZPL_PARENT: usize = 7;
+pub(crate) const ZPL_LINKS: usize = 8;
+pub(crate) const ZPL_XATTR: usize = 9;
+pub(crate) const ZPL_RDEV: usize = 10;
+pub(crate) const ZPL_FLAGS: usize = 11;
+pub(crate) const ZPL_UID: usize = 12;
+pub(crate) const ZPL_GID: usize = 13;
+pub(crate) const ZPL_SYMLINK: usize = 17;
+pub(crate) const ZPL_PROJID: usize = 21;
+pub(crate) const ZPL_END: c_int = 22;
+
+// The master node's names.
+pub(crate) const SA_ATTRS: &[u8] = b"SA_ATTRS\0";
+pub(crate) const ROOT_OBJ: &[u8] = b"ROOT\0";
+pub(crate) const UNLINKED_SET: &[u8] = b"DELETE_QUEUE\0";
+pub(crate) const FUID_TABLES: &[u8] = b"FUID\0";
+pub(crate) const SHARES_DIR: &[u8] = b"SHARES\0";
+
+/// What `zil_open` calls to fetch a write's data (`zfs_get_data`).
+pub(crate) type GetData = unsafe extern "C" fn(
+    arg: *mut c_void,
+    generation: u64,
+    lr: *mut c_void,
+    buf: *mut c_char,
+    lwb: *mut c_void,
+    zio: *mut c_void,
+) -> c_int;
+
+/// A property callback (`dsl_prop_changed_cb_t`).
+pub(crate) type PropCallback = unsafe extern "C" fn(arg: *mut c_void, value: u64);
+
+/// The range lock's callback (`zfs_rangelock_cb_t`).
+pub(crate) type RangeCallback = unsafe extern "C" fn(new: *mut LockedRange, arg: *mut c_void);
+
+// SAFETY: OpenZFS's portable C, its FreeBSD porting layer's C and this module's own C
+// (modules/zfs/c/os_layer.c) define these with these signatures; os_layer.c asserts the layouts
+// and constants they take.
+unsafe extern "C" {
+    pub(crate) static zfs_attr_table: u8;
+    pub(crate) static zfs_userquota_prop_prefixes: [*const c_char; 12];
+    pub(crate) static zil_replay_disable: c_int;
+
+    pub(crate) fn mutex_init(m: *mut KMutex, name: *const c_char, kind: c_int, arg: *mut c_void);
+    pub(crate) fn mutex_destroy(m: *mut KMutex);
+    pub(crate) fn mutex_enter(m: *mut KMutex);
+    pub(crate) fn mutex_exit(m: *mut KMutex);
+    pub(crate) fn rw_init(l: *mut KRwLock, name: *const c_char, kind: c_int, arg: *mut c_void);
+    pub(crate) fn rw_destroy(l: *mut KRwLock);
+    pub(crate) fn rms_init(l: *mut Rms, name: *const c_char);
+    pub(crate) fn rms_destroy(l: *mut Rms);
+    pub(crate) fn rms_rlock(l: *mut Rms);
+    pub(crate) fn rms_runlock(l: *mut Rms);
+    pub(crate) fn rms_wlock(l: *mut Rms);
+    pub(crate) fn rms_wunlock(l: *mut Rms);
+    pub(crate) fn list_create(list: *mut List, size: usize, offset: usize);
+    pub(crate) fn list_destroy(list: *mut List);
+    pub(crate) fn list_insert_tail(list: *mut List, object: *mut c_void);
+    pub(crate) fn list_remove(list: *mut List, object: *mut c_void);
+    pub(crate) fn list_head(list: *mut List) -> *mut c_void;
+    pub(crate) fn list_next(list: *mut List, object: *mut c_void) -> *mut c_void;
+    pub(crate) fn list_is_empty(list: *mut List) -> c_int;
+    pub(crate) fn list_link_init(node: *mut ListNode);
+    pub(crate) fn zfs_rangelock_init(rl: *mut RangeLock, cb: RangeCallback, arg: *mut c_void);
+    pub(crate) fn zfs_rangelock_fini(rl: *mut RangeLock);
+
+    pub(crate) fn dmu_objset_own(
+        name: *const c_char,
+        kind: c_int,
+        readonly: Bool,
+        decrypt: Bool,
+        tag: *const c_void,
+        os: *mut *mut Objset,
+    ) -> c_int;
+    pub(crate) fn dmu_objset_disown(os: *mut Objset, decrypt: Bool, tag: *const c_void);
+    pub(crate) fn dmu_objset_spa(os: *mut Objset) -> *mut Spa;
+    pub(crate) fn dmu_objset_pool(os: *mut Objset) -> *mut DslPool;
+    pub(crate) fn dmu_objset_ds(os: *mut Objset) -> *mut DslDataset;
+    pub(crate) fn dmu_objset_is_snapshot(os: *mut Objset) -> Bool;
+    pub(crate) fn dmu_objset_is_dirty(os: *mut Objset, txg: u64) -> Bool;
+    pub(crate) fn dmu_objset_fsid_guid(os: *mut Objset) -> u64;
+    pub(crate) fn dmu_objset_space(
+        os: *mut Objset,
+        refd: *mut u64,
+        avail: *mut u64,
+        usedobjs: *mut u64,
+        availobjs: *mut u64,
+    );
+    pub(crate) fn dmu_objset_evict_dbufs(os: *mut Objset);
+    pub(crate) fn dmu_objset_projectquota_enabled(os: *mut Objset) -> Bool;
+    pub(crate) fn spa_version(spa: *mut Spa) -> u64;
+    pub(crate) fn spa_writeable(spa: *mut Spa) -> Bool;
+    pub(crate) fn zfs_zpl_version_map(spa_version: c_int) -> c_int;
+    pub(crate) fn zfs_get_zplprop(os: *mut Objset, prop: c_int, value: *mut u64) -> c_int;
+    pub(crate) fn zap_lookup(
+        os: *mut Objset,
+        obj: u64,
+        name: *const c_char,
+        int_size: u64,
+        count: u64,
+        buf: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn sa_setup(
+        os: *mut Objset,
+        sa_obj: u64,
+        registry: *const u8,
+        count: c_int,
+        table: *mut *mut u16,
+    ) -> c_int;
+    pub(crate) fn sa_register_update_callback(os: *mut Objset, callback: *const c_void);
+    pub(crate) fn zfs_sa_upgrade(hdl: *mut SaHandle, tx: *mut Tx);
+    pub(crate) fn zfs_fuid_destroy(zfsvfs: *mut Zfsvfs);
+    pub(crate) fn dataset_kstats_create(kstats: *mut DatasetKstats, os: *mut Objset) -> c_int;
+    pub(crate) fn dataset_kstats_destroy(kstats: *mut DatasetKstats);
+    pub(crate) fn zil_open(os: *mut Objset, get_data: GetData, sums: *mut c_void) -> *mut Zilog;
+    pub(crate) fn zil_close(zilog: *mut Zilog);
+    pub(crate) fn zil_replay(os: *mut Objset, arg: *mut c_void, vector: *const c_void) -> Bool;
+    pub(crate) fn zil_destroy(zilog: *mut Zilog, keep_first: Bool) -> Bool;
+    pub(crate) fn zfs_get_data(
+        arg: *mut c_void,
+        generation: u64,
+        lr: *mut c_void,
+        buf: *mut c_char,
+        lwb: *mut c_void,
+        zio: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn txg_wait_synced(dp: *mut DslPool, txg: u64);
+    pub(crate) fn dsl_dir_cancel_waiters(dd: *mut DslDir);
+    pub(crate) fn dsl_pool_zrele_taskq(dp: *mut DslPool) -> *mut Taskq;
+    pub(crate) fn taskq_wait_outstanding(tq: *mut Taskq, id: u64);
+    pub(crate) fn dsl_prop_get_integer(
+        name: *const c_char,
+        prop: *const c_char,
+        value: *mut u64,
+        setpoint: *mut c_char,
+    ) -> c_int;
+    pub(crate) fn dsl_prop_get_int_ds(
+        ds: *mut DslDataset,
+        prop: *const c_char,
+        v: *mut u64,
+    ) -> c_int;
+    pub(crate) fn dsl_prop_register(
+        ds: *mut DslDataset,
+        prop: *const c_char,
+        callback: PropCallback,
+        arg: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn dsl_prop_unregister_all(ds: *mut DslDataset, arg: *mut c_void);
+    pub(crate) fn dsl_pool_config_enter(dp: *mut DslPool, tag: *const c_void);
+    pub(crate) fn dsl_pool_config_exit(dp: *mut DslPool, tag: *const c_void);
+    pub(crate) fn zfs_prop_to_name(prop: c_int) -> *const c_char;
+
+    pub(crate) fn sa_buf_hold(
+        os: *mut Objset,
+        obj: u64,
+        tag: *const c_void,
+        db: *mut *mut DmuBuf,
+    ) -> c_int;
+    pub(crate) fn sa_buf_rele(db: *mut DmuBuf, tag: *const c_void);
+    pub(crate) fn dmu_object_info_from_db(db: *mut DmuBuf, doi: *mut ObjectInfo);
+    pub(crate) fn dmu_buf_get_user(db: *mut DmuBuf) -> *mut c_void;
+    pub(crate) fn sa_get_userdata(hdl: *mut SaHandle) -> *mut c_void;
+    pub(crate) fn sa_handle_get_from_db(
+        os: *mut Objset,
+        db: *mut DmuBuf,
+        userp: *mut c_void,
+        kind: c_int,
+        hdl: *mut *mut SaHandle,
+    ) -> c_int;
+    pub(crate) fn sa_handle_destroy(hdl: *mut SaHandle);
+    pub(crate) fn sa_bulk_lookup(hdl: *mut SaHandle, bulk: *mut Bulk, count: c_int) -> c_int;
+    pub(crate) fn sa_object_size(hdl: *mut SaHandle, blksize: *mut u32, nblocks: *mut u64);
+    pub(crate) fn nvlist_free(nvl: *mut Nvlist);
+    pub(crate) fn sa_lookup(hdl: *mut SaHandle, attr: u16, buf: *mut c_void, len: u32) -> c_int;
+
+    // modules/zfs/c/os_layer.c.
+    pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);
+    pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
+    pub(crate) fn zfs_abyss_zil_header_flags(zilog: *mut Zilog) -> u64;
+}
+
+/// The tag the C's holds are taken under (`FTAG`): any address of the layer's.
+pub(crate) fn tag() -> *const c_void {
+    static TAG: u8 = 0;
+    (&raw const TAG).cast()
+}
+
+// The same numbers modules/zfs/c/os_layer.c asserts of the C's own.
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    assert!(offset_of!(Zfsvfs, z_vfs) == 0);
+    assert!(offset_of!(Zfsvfs, z_parent) == 8);
+    assert!(offset_of!(Zfsvfs, z_os) == 16);
+    assert!(offset_of!(Zfsvfs, z_flags) == 24);
+    assert!(offset_of!(Zfsvfs, z_root) == 32);
+    assert!(offset_of!(Zfsvfs, z_unlinkedobj) == 40);
+    assert!(offset_of!(Zfsvfs, z_max_blksz) == 48);
+    assert!(offset_of!(Zfsvfs, z_fuid_obj) == 56);
+    assert!(offset_of!(Zfsvfs, z_fuid_size) == 64);
+    assert!(offset_of!(Zfsvfs, z_fuid_idx) == 72);
+    assert!(offset_of!(Zfsvfs, z_fuid_domain) == 104);
+    assert!(offset_of!(Zfsvfs, z_fuid_lock) == 136);
+    assert!(offset_of!(Zfsvfs, z_fuid_loaded) == 232);
+    assert!(offset_of!(Zfsvfs, z_fuid_dirty) == 236);
+    assert!(offset_of!(Zfsvfs, z_fuid_replay) == 240);
+    assert!(offset_of!(Zfsvfs, z_log) == 248);
+    assert!(offset_of!(Zfsvfs, z_acl_type) == 256);
+    assert!(offset_of!(Zfsvfs, z_acl_mode) == 260);
+    assert!(offset_of!(Zfsvfs, z_acl_inherit) == 264);
+    assert!(offset_of!(Zfsvfs, z_case) == 268);
+    assert!(offset_of!(Zfsvfs, z_utf8) == 272);
+    assert!(offset_of!(Zfsvfs, z_norm) == 276);
+    assert!(offset_of!(Zfsvfs, z_atime) == 280);
+    assert!(offset_of!(Zfsvfs, z_unmounted) == 284);
+    assert!(offset_of!(Zfsvfs, z_teardown_lock) == 288);
+    assert!(offset_of!(Zfsvfs, z_teardown_inactive_lock) == 384);
+    assert!(offset_of!(Zfsvfs, z_all_znodes) == 480);
+    assert!(offset_of!(Zfsvfs, z_znodes_lock) == 504);
+    assert!(offset_of!(Zfsvfs, z_ctldir) == 568);
+    assert!(offset_of!(Zfsvfs, z_show_ctldir) == 576);
+    assert!(offset_of!(Zfsvfs, z_issnap) == 580);
+    assert!(offset_of!(Zfsvfs, z_use_fuids) == 584);
+    assert!(offset_of!(Zfsvfs, z_replay) == 588);
+    assert!(offset_of!(Zfsvfs, z_use_sa) == 592);
+    assert!(offset_of!(Zfsvfs, z_xattr_sa) == 596);
+    assert!(offset_of!(Zfsvfs, z_use_namecache) == 600);
+    assert!(offset_of!(Zfsvfs, z_longname) == 604);
+    assert!(offset_of!(Zfsvfs, z_xattr) == 608);
+    assert!(offset_of!(Zfsvfs, z_version) == 616);
+    assert!(offset_of!(Zfsvfs, z_shares_dir) == 624);
+    assert!(offset_of!(Zfsvfs, z_kstat) == 632);
+    assert!(offset_of!(Zfsvfs, z_lock) == 856);
+    assert!(offset_of!(Zfsvfs, z_userquota_obj) == 920);
+    assert!(offset_of!(Zfsvfs, z_groupquota_obj) == 928);
+    assert!(offset_of!(Zfsvfs, z_userobjquota_obj) == 936);
+    assert!(offset_of!(Zfsvfs, z_groupobjquota_obj) == 944);
+    assert!(offset_of!(Zfsvfs, z_projectquota_obj) == 952);
+    assert!(offset_of!(Zfsvfs, z_projectobjquota_obj) == 960);
+    assert!(offset_of!(Zfsvfs, z_defaultuserquota) == 968);
+    assert!(offset_of!(Zfsvfs, z_defaultgroupquota) == 976);
+    assert!(offset_of!(Zfsvfs, z_defaultprojectquota) == 984);
+    assert!(offset_of!(Zfsvfs, z_defaultuserobjquota) == 992);
+    assert!(offset_of!(Zfsvfs, z_defaultgroupobjquota) == 1000);
+    assert!(offset_of!(Zfsvfs, z_defaultprojectobjquota) == 1008);
+    assert!(offset_of!(Zfsvfs, z_replay_eof) == 1016);
+    assert!(offset_of!(Zfsvfs, z_attr_table) == 1024);
+    assert!(offset_of!(Zfsvfs, z_hold_mtx) == 1032);
+    assert!(offset_of!(Zfsvfs, z_unlinked_drain_task) == 5128);
+    assert!(offset_of!(Znode, z_id) == 0);
+    assert!(offset_of!(Znode, z_lock) == 8);
+    assert!(offset_of!(Znode, z_parent_lock) == 72);
+    assert!(offset_of!(Znode, z_name_lock) == 168);
+    assert!(offset_of!(Znode, z_dirlocks) == 264);
+    assert!(offset_of!(Znode, z_rangelock) == 272);
+    assert!(offset_of!(Znode, z_unlinked) == 384);
+    assert!(offset_of!(Znode, z_atime_dirty) == 388);
+    assert!(offset_of!(Znode, z_zn_prefetch) == 392);
+    assert!(offset_of!(Znode, z_is_sa) == 396);
+    assert!(offset_of!(Znode, z_is_ctldir) == 400);
+    assert!(offset_of!(Znode, z_suspended) == 404);
+    assert!(offset_of!(Znode, z_blksz) == 408);
+    assert!(offset_of!(Znode, z_seq) == 412);
+    assert!(offset_of!(Znode, z_mapcnt) == 416);
+    assert!(offset_of!(Znode, z_dnodesize) == 424);
+    assert!(offset_of!(Znode, z_size) == 432);
+    assert!(offset_of!(Znode, z_pflags) == 440);
+    assert!(offset_of!(Znode, z_sync_cnt) == 448);
+    assert!(offset_of!(Znode, z_mode) == 452);
+    assert!(offset_of!(Znode, z_acl_lock) == 456);
+    assert!(offset_of!(Znode, z_acl_cached) == 520);
+    assert!(offset_of!(Znode, z_xattr_lock) == 528);
+    assert!(offset_of!(Znode, z_xattr_cached) == 624);
+    assert!(offset_of!(Znode, z_xattr_parent) == 632);
+    assert!(offset_of!(Znode, z_projid) == 640);
+    assert!(offset_of!(Znode, z_link_node) == 648);
+    assert!(offset_of!(Znode, z_sa_hdl) == 664);
+    assert!(offset_of!(Znode, z_zfsvfs) == 672);
+    assert!(offset_of!(Znode, z_vnode) == 680);
+    assert!(offset_of!(Znode, z_cached_symlink) == 688);
+    assert!(offset_of!(Znode, z_uid) == 696);
+    assert!(offset_of!(Znode, z_gid) == 704);
+    assert!(offset_of!(Znode, z_gen) == 712);
+    assert!(offset_of!(Znode, z_atime) == 720);
+    assert!(offset_of!(Znode, z_links) == 736);
+    assert!(offset_of!(LockedRange, lr_offset) == 32);
+    assert!(offset_of!(LockedRange, lr_length) == 40);
+    assert!(offset_of!(LockedRange, lr_type) == 52);
+    assert!(offset_of!(ObjectInfo, doi_data_block_size) == 0);
+    assert!(offset_of!(ObjectInfo, doi_type) == 8);
+    assert!(offset_of!(ObjectInfo, doi_bonus_type) == 12);
+    assert!(offset_of!(ObjectInfo, doi_bonus_size) == 16);
+    assert!(size_of::<Zfsvfs>() == 5160);
+    assert!(size_of::<Znode>() == 744);
+    assert!(size_of::<LockedRange>() == 160);
+    assert!(size_of::<ObjectInfo>() == 64);
+    assert!(size_of::<KMutex>() == 64);
+    assert!(size_of::<KRwLock>() == 96);
+    assert!(size_of::<Rms>() == 96);
+    assert!(size_of::<List>() == 24);
+    assert!(size_of::<ListNode>() == 16);
+    assert!(size_of::<Avl>() == 32);
+    assert!(size_of::<DatasetKstats>() == 224);
+    assert!(size_of::<RangeLock>() == 112);
+    assert!(size_of::<Bulk>() == 40);
+    assert!(size_of::<CVnode>() == 48);
+    assert!(size_of::<CMount>() == 32);
+};

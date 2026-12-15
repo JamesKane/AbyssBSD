@@ -973,8 +973,10 @@ zfs_under_pressure(void)
 }
 
 /*
- * What is not written yet answers an error: a file system's state, which a
- * user asking after their own space reaches, and encryption.
+ * A file system's state, which a user asking after their own space reaches, and
+ * a quota set on a dataset that is not mounted, through a zfsvfs_t the request
+ * makes of its own (zfsvfs_hold), as on FreeBSD; and what is not written yet,
+ * encryption, answers an error.
  */
 static void
 zfs_refusals(void)
@@ -990,8 +992,12 @@ zfs_refusals(void)
 	}
 	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "status %#x",
 	    status);
-	CHECK(zfs_run("/rescue/zfs", "set", "userquota@0=1G", "tank",
-	    NULL, NULL, NULL) != 0, "a quota was set");
+	ZFS("set", "userquota@0=1G", "tank", NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "userquota@0", "tank", NULL, NULL);
+	SAYS("1G");
+	ZFS("set", "userquota@0=none", "tank", NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "userquota@0", "tank", NULL, NULL);
+	SAYS("none");
 	CHECK(zfs_run("/rescue/zfs", "create",
 	    "-oencryption=on", "-okeyformat=passphrase",
 	    "-okeylocation=file:///tmp/key", "tank/secret", NULL) != 0,
@@ -1762,6 +1768,99 @@ with_disks(void)
 	    sizeof(value)) > 0);
 }
 
+/*
+ * A dataset mounted read-only (docs/ZFS-Z2.md step 6.1) from pool `pool`, imported with
+ * `import_opt` (read-only or not): the mount's statfs as FreeBSD's zfs_statfs gives it,
+ * mount -p's line as FreeBSD's (tests/corpus/zfs/z2/trace/mount-p-readonly.txt), an unload
+ * refused while it is mounted, and the unmount.
+ */
+static void
+zfs_mount_one(const char *pool, const char *import_opt, int id)
+{
+	static char out[4096];
+	char command[160], line[160];
+	struct xvfsconf vfc;
+	struct statfs sf;
+	struct stat st;
+	int status;
+
+	/* FreeBSD left abz2zil imported, for its log: -f. */
+	ZPOOL("import", "-fN", "-ocachefile=none", import_opt, pool, NULL);
+	(void)mkdir("/tmp/zmnt", 0755);
+	snprintf(command, sizeof(command),
+	    "/rescue/mount -t zfs -o ro %s /tmp/zmnt", pool);
+	CHECK(shell(command) == 0, "%s", command);
+	CHECK(statfs("/tmp/zmnt", &sf) == 0, "%s", strerror(errno));
+	CHECK(strcmp(sf.f_fstypename, "zfs") == 0, "type %s", sf.f_fstypename);
+	CHECK(strcmp(sf.f_mntfromname, pool) == 0, "from %s", sf.f_mntfromname);
+	CHECK((sf.f_flags & (MNT_RDONLY | MNT_LOCAL | MNT_NFS4ACLS)) ==
+	    (MNT_RDONLY | MNT_LOCAL | MNT_NFS4ACLS), "flags %#jx",
+	    (uintmax_t)sf.f_flags);
+	CHECK(sf.f_bsize == 512 && sf.f_iosize == 131072, "sizes %ju %ju",
+	    (uintmax_t)sf.f_bsize, (uintmax_t)sf.f_iosize);
+	CHECK(sf.f_namemax == 255, "namemax %u", sf.f_namemax);
+	CHECK(sf.f_blocks > sf.f_bfree && sf.f_bfree > 0 &&
+	    sf.f_files > (uint64_t)sf.f_ffree, "blocks %ju %ju files %ju %jd",
+	    (uintmax_t)sf.f_blocks, (uintmax_t)sf.f_bfree,
+	    (uintmax_t)sf.f_files, (intmax_t)sf.f_ffree);
+	CHECK(getvfsbyname("zfs", &vfc) == 0, "%s", strerror(errno));
+	CHECK((sf.f_fsid.val[1] & 0xff) == (vfc.vfc_typenum & 0xff),
+	    "fsid %#x, type %d", sf.f_fsid.val[1], vfc.vfc_typenum);
+	CHECK(stat("/tmp/zmnt", &st) == 0, "%s", strerror(errno));
+	CHECK(S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0755,
+	    "mode %o", st.st_mode);
+	CHECK(st.st_dev == ((dev_t)(uint32_t)sf.f_fsid.val[0] |
+	    ((dev_t)(uint32_t)sf.f_fsid.val[1] << 32)), "dev %#jx",
+	    (uintmax_t)st.st_dev);
+	CHECK(st.st_uid == 0 && st.st_gid == 0 && st.st_gen != 0 &&
+	    st.st_birthtim.tv_sec > 0, "owner %u:%u gen %ju", st.st_uid,
+	    st.st_gid, (uintmax_t)st.st_gen);
+	{
+		char *argv[] = { __DECONST(char *, "/rescue/mount"),
+		    __DECONST(char *, "-p"), NULL };
+
+		status = run(argv, out, sizeof(out));
+		/* Its columns are padded by tabs to the names' lengths. */
+		snprintf(line, sizeof(line), "\n%s\t", pool);
+		CHECK(status == 0 && strstr(out, line) != NULL &&
+		    strstr(out, "\t/tmp/zmnt\t\tzfs\tro,nfsv4acls \t0 0\n") != NULL,
+		    "mount -p: %s", out);
+	}
+	FAILS(kldunload(id), EBUSY);
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	CHECK(statfs("/tmp/zmnt", &sf) == 0 &&
+	    strcmp(sf.f_fstypename, "tmpfs") == 0, "after: %s", sf.f_fstypename);
+	ZPOOL("export", pool, NULL, NULL, NULL, NULL);
+}
+
+/*
+ * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
+ * writable, and its pool with an intent log left to replay, whose mount on a writable
+ * pool is refused until replay comes with writing (step 7) and which mounts on a
+ * read-only one, which replays nothing.
+ */
+static void
+zfs_mounts(int id)
+{
+	char out[512];
+	char *mount[] = { __DECONST(char *, "/rescue/mount"),
+	    __DECONST(char *, "-t"), __DECONST(char *, "zfs"),
+	    __DECONST(char *, "-o"), __DECONST(char *, "ro"),
+	    __DECONST(char *, "abz2zil"), __DECONST(char *, "/tmp/zmnt"), NULL };
+	int status;
+
+	zfs_mount_one("abz2pop", "-oreadonly=on", id);
+	zfs_mount_one("abz2pop", "-oreadonly=off", id);
+	zfs_mount_one("abz2zil", "-oreadonly=on", id);
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2zil", NULL, NULL);
+	status = run(mount, out, sizeof(out));
+	CHECK(status != 0 && strstr(out, "Operation not supported") != NULL,
+	    "the replay mount: %d %s", status, out);
+	ZPOOL("export", "abz2zil", NULL, NULL, NULL, NULL);
+	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+	printf("kld: zfs datasets mount\n");
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -1833,8 +1932,10 @@ zfs_device(void)
 	zfs_every_ioctl(1);
 	zfs_every_ioctl(0);
 	zfs_pool();
-	if (with_disks())
+	if (with_disks()) {
 		zfs_disks();
+		zfs_mounts(id);
+	}
 	{
 		/* A number past the table: ZFS_ERR_IOC_CMD_UNAVAIL, which libzfs_core knows. */
 		static char cmd[32768];
