@@ -53,10 +53,6 @@ const CLEANUP: &str = "umount /var/tmp/pjd-nfs4 && mdconfig -d -u 21 && rmdir /v
                        zpool destroy abysspjd && mdconfig -d -u 22 && rmdir /var/tmp/pjdzfs && \
                        kldunload zfs";
 
-/// Groups a file system's run leaves out until it has what they test, each with the step that
-/// brings it: ZFS's lists (`granular`) come with step 8 of docs/ZFS-Z2.md.
-const LATER: &[(&str, &str)] = &[("zfs", "granular")];
-
 /// pjdfstest's groups, as `tests/pjdfstest/run.sh` runs them by default.
 const GROUPS: &[&str] = &[
     "chflags",
@@ -76,11 +72,6 @@ const GROUPS: &[&str] = &[
     "unlink",
     "utimensat",
 ];
-
-/// Whether `fs_name`'s run leaves `group` out ([`LATER`]).
-fn later(fs_name: &str, group: &str) -> bool {
-    LATER.iter().any(|&(f, g)| f == fs_name && g == group)
-}
 
 /// The file systems FreeBSD's results are recorded for: [`RUNS`]'.
 const BASELINES: &[&str] = &["tmpfs", "ufs", "ufs-nfs4", "zfs"];
@@ -291,7 +282,8 @@ fn run(
         let quick = Duration::from_secs(60);
         session.expect("# ", Duration::from_secs(600))?;
         session.send(&format!(
-            "PATH=/{}:/rescue; export PATH; mount -u -o rw / && echo rw-$?\n",
+            // `/usr/sbin` for `jail(8)`, which chflags/09.t raises the securelevel in.
+            "PATH=/{}:/rescue:/usr/sbin; export PATH; mount -u -o rw / && echo rw-$?\n",
             image::STATIC_TOOLS
         ))?;
         session.expect("\nrw-0\r\n", quick)?;
@@ -322,12 +314,7 @@ fn run(
             } else {
                 groups.iter().map(String::as_str).collect()
             };
-            let only = chosen
-                .iter()
-                .filter(|g| !later(fs_name, g))
-                .copied()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let only = chosen.join(" ");
             cmd.push_str(&format!(
                 "mkdir -p {dir} && (PJD_LABEL={fs_name} sh {suite}/run.sh {suite} {dir} {only} > {dir}.{fs_name}.txt) & "
             ));
@@ -425,7 +412,7 @@ fn compare(console: &str, groups: &[String]) -> std::result::Result<(), String> 
         };
         want.retain(|script, _| {
             let group = script.split('/').next().unwrap_or("");
-            !later(fs_name, group) && (groups.is_empty() || groups.iter().any(|g| g == group))
+            groups.is_empty() || groups.iter().any(|g| g == group)
         });
         if got.is_empty() {
             diffs.push(format!("{fs_name}: no results"));

@@ -398,11 +398,13 @@ fn dataset_check(zp: *mut Znode, mode: u32) -> Result<(), Errno> {
 }
 
 /// What `zfs_zaccess_common` leaves: granted, refused with no privilege to override, refused
-/// (or undecided) for the privileges to look at.
+/// for the privileges to look at, or nothing said by the list of some of it (`-1`), which the
+/// privileges look at too, but which [`zaccess_delete`] does not take for a refusal.
 enum Common {
     Granted,
     Final(Errno),
     Privs(Errno),
+    Undecided,
 }
 
 /// `zfs_zaccess_common`.
@@ -437,8 +439,7 @@ unsafe fn common(
     match unsafe { aces_check(zp, working, false, cr) } {
         Ok(Aces::Granted) => Common::Granted,
         Ok(Aces::Denied) => Common::Privs(Errno::EACCES),
-        // `-1`, which `zfs_zaccess` takes for an error to look at the privileges for.
-        Ok(Aces::Undecided) => Common::Privs(Errno::EACCES),
+        Ok(Aces::Undecided) => Common::Undecided,
         Err(e) => Common::Privs(e),
     }
 }
@@ -539,6 +540,7 @@ pub(crate) unsafe fn zaccess(
         Common::Granted => return policy_access2(c, dir, needed, needed),
         Common::Final(e) => return Err(e),
         Common::Privs(e) => e,
+        Common::Undecided => Errno::EACCES,
     };
     let mut privs = true;
     if flags & V_APPEND != 0 {
@@ -553,6 +555,7 @@ pub(crate) unsafe fn zaccess(
                     privs = false;
                 }
                 Common::Privs(e) => error = e,
+                Common::Undecided => error = Errno::EACCES,
             }
         } else {
             error = Errno::EACCES;
@@ -614,15 +617,14 @@ pub(crate) unsafe fn zaccess_delete(
         e => e,
     };
     // A refusal no privilege overrides.
-    let derror = match derror {
-        Common::Final(e) => return Err(e),
-        Common::Privs(e) => e,
-        Common::Granted => Errno::EACCES,
-    };
-    if let Common::Final(e) = error {
-        return Err(e);
+    for e in [&derror, &error] {
+        if let Common::Final(e) = e {
+            return Err(*e);
+        }
     }
-    if derror == Errno::EACCES {
+    // `delete_child` denied by an entry, which write and search do not make up for. One the
+    // list says nothing of (a list that is only the mode's never names it) is decided by them.
+    if matches!(derror, Common::Privs(Errno::EACCES)) {
         return policy_remove(c);
     }
     // SAFETY: as above.
