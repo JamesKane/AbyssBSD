@@ -9,7 +9,7 @@ mod abd;
 mod arc;
 mod control;
 mod create;
-mod cred;
+pub(crate) mod cred;
 mod disk;
 mod file;
 mod params;

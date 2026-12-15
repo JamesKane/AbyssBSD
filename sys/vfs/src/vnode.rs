@@ -572,13 +572,35 @@ impl Vnode {
 
     /// Writes a regular file at `offset`.
     pub fn write_at(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
-        if self.mount.no_fault_io() {
-            return io_fault(s, offset, uio, false, |at, u| self.write_once(s, at, u));
-        }
-        self.write_once(s, offset, uio)
+        self.write_with(s, None, offset, uio, crate::IoFlags::default())
     }
 
-    fn write_once(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+    /// [`write_at`](Self::write_at) as a file's `write` makes it (`VOP_WRITE`): the writer's
+    /// credential and FreeBSD's I/O flags reach the file system.
+    pub fn write_with(
+        &self,
+        s: &Sleepable,
+        cred: Option<&crate::Cred>,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
+        if self.mount.no_fault_io() {
+            return io_fault(s, offset, uio, false, |at, u| {
+                self.write_once(s, cred, at, u, io)
+            });
+        }
+        self.write_once(s, cred, offset, uio, io)
+    }
+
+    fn write_once(
+        &self,
+        s: &Sleepable,
+        cred: Option<&crate::Cred>,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
         if self.mount.read_only() {
             return Err(Errno::EROFS);
         }
@@ -590,7 +612,7 @@ impl Vnode {
             0
         };
         let n = match st.live_io()? {
-            NodeOps::Regular(f) => f.write(s, offset, uio),
+            NodeOps::Regular(f) => f.write_with(s, cred, offset, uio, io),
             NodeOps::Directory(_) => Err(Errno::EISDIR),
             _ => Err(Errno::EINVAL),
         }?;
@@ -944,7 +966,14 @@ fn io_fault(
         while uio.resid() > 0 {
             let len = uio.prefault(s, read, PIECE)?;
             let before = uio.resid();
-            let r = once(offset + done as u64, &mut crate::Limited { uio, left: len });
+            let r = once(
+                offset + done as u64,
+                &mut crate::Limited {
+                    uio,
+                    left: len,
+                    marked: len,
+                },
+            );
             let moved = before - uio.resid();
             done += moved;
             let stopped = uio.stopped();

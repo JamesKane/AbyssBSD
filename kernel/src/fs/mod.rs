@@ -208,10 +208,20 @@ fn mount_root(s: &Sleepable) -> (Arc<Mount>, Option<Arc<storage::Disk>>) {
     (root, None)
 }
 
+/// `vfs_timestamp`: the time file systems stamp files with, at FreeBSD's default
+/// `vfs.timestamp_precision` (`TSP_USEC`: the time of day to the microsecond).
+fn vfs_timestamp() -> Timespec {
+    let t = now();
+    Timespec {
+        tv_sec: t.tv_sec,
+        tv_nsec: t.tv_nsec - t.tv_nsec % 1000,
+    }
+}
+
 /// Mounts the root file system and devfs. Runs once, after the memory
 /// disk is found and before any process starts.
 pub(crate) fn init() {
-    vfs::set_clock(now);
+    vfs::set_clock(vfs_timestamp);
     vfs::set_page_ops(crate::mm::space::page_ops());
     for &(name, flags) in TYPES {
         vfs::types::register_builtin(name, flags);

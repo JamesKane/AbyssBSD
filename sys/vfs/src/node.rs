@@ -329,6 +329,31 @@ pub trait Node: Send + Sync + Any {
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
+/// FreeBSD's `VOP_WRITE` I/O flags (`sys/vnode.h`), as `vn_write` makes them from the file's
+/// flags and the mount's, for a file system that acts on them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IoFlags(pub u32);
+
+impl IoFlags {
+    /// `IO_APPEND`: the file was opened `O_APPEND` (the offset is already its end).
+    pub const APPEND: u32 = 0x0002;
+    /// `IO_NDELAY`: the file is non-blocking.
+    pub const NDELAY: u32 = 0x0004;
+    /// `IO_SYNC`: `O_FSYNC`, `O_DSYNC` or a synchronous mount.
+    pub const SYNC: u32 = 0x0080;
+    /// `IO_DIRECT`: `O_DIRECT`.
+    pub const DIRECT: u32 = 0x0100;
+    /// `IO_DATASYNC`: `O_DSYNC`, with `SYNC`.
+    pub const DATASYNC: u32 = 0x8000;
+
+    /// Whether any of `bits` is set.
+    #[must_use]
+    #[inline]
+    pub const fn has(self, bits: u32) -> bool {
+        self.0 & bits != 0
+    }
+}
+
 /// A regular file's contents.
 pub trait RegularNode: Node {
     /// Reads from `offset` into `uio`; returns the bytes read (0 at or
@@ -338,6 +363,20 @@ pub trait RegularNode: Node {
     /// Writes `uio` at `offset`, extending the file; returns the bytes
     /// written.
     fn write(&mut self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno>;
+
+    /// [`write`](Self::write) as `VOP_WRITE` makes it, with the writer's credential (the
+    /// superuser's for the kernel's own writes) and the I/O flags, for a file system that
+    /// decides by them (ZFS: append-only files, synchronous writes).
+    fn write_with(
+        &mut self,
+        s: &Sleepable,
+        _cred: Option<&Cred>,
+        offset: u64,
+        uio: &mut dyn Uio,
+        _io: IoFlags,
+    ) -> Result<usize, Errno> {
+        self.write(s, offset, uio)
+    }
 
     /// Makes `[offset, end)`, within the file, read as zeros by giving its space back
     /// (`VOP_DEALLOCATE`); `EOPNOTSUPP` on a file system that cannot, whose holes the

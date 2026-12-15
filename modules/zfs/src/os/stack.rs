@@ -20,6 +20,8 @@ pub(crate) enum Path {
     Read,
     /// A page fault's fill (`zfs_getpages`).
     Fill,
+    Write,
+    Fsync,
 }
 
 #[cfg(debug_assertions)]
@@ -40,7 +42,7 @@ mod marks {
     const MARGIN: u64 = 512;
 
     /// The deepest so far, by path.
-    static DEEPEST: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+    static DEEPEST: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
 
     pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
         let Some((bottom, top)) = sched::current().stack_bounds() else {
@@ -71,6 +73,8 @@ mod marks {
             Path::Readlink => (3, "readlink".into()),
             Path::Read => (4, "read".into()),
             Path::Fill => (5, "a page fill".into()),
+            Path::Write => (6, "write".into()),
+            Path::Fsync => (7, "fsync".into()),
         };
         if used > DEEPEST[slot].fetch_max(used, Ordering::Relaxed) {
             let line = format!(

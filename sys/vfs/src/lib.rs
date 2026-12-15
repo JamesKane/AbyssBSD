@@ -51,8 +51,8 @@ use abi::time::Timespec;
 pub use event;
 pub use mount::{FileSystem, FsStats, Mount, MountInfo, Rename, type_num};
 pub use node::{
-    Attr, CharDevice, Create, D_DISK, D_TTY, Device, DeviceNode, DirEntry, DirectoryNode, Kind,
-    Made, NewNode, Node, NodeOps, RegularNode, SetAttr, SymlinkNode,
+    Attr, CharDevice, Create, D_DISK, D_TTY, Device, DeviceNode, DirEntry, DirectoryNode, IoFlags,
+    Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr, SymlinkNode,
 };
 pub use ops::Cred;
 pub use vnode::{State, Vnode, VnodeUse};
@@ -143,6 +143,16 @@ pub trait Uio {
     fn stopped(&mut self) -> bool {
         false
     }
+    /// Remembers the position, for [`restore`](Self::restore): a copy that must leave the
+    /// transfer where it was (FreeBSD's `zfs_uiocopy`, which copies from a clone of the
+    /// `uio`). False if this transfer cannot, which leaves nothing remembered.
+    fn mark(&mut self) -> bool {
+        false
+    }
+    /// Goes back to where [`mark`](Self::mark) was, forgetting it.
+    fn restore(&mut self) {}
+    /// Forgets what [`mark`](Self::mark) remembered, staying where it is.
+    fn unmark(&mut self) {}
     /// Brings in the pages of the transfer's next piece: what is left of the buffer it is in,
     /// `max` bytes at most, for writing when `write` (a read's buffer); its length, or
     /// `EFAULT` where a page cannot be had (`vm_fault_quick_hold_pages`). A buffer in kernel
@@ -161,6 +171,8 @@ pub trait Uio {
 pub struct Limited<'a> {
     pub uio: &'a mut dyn Uio,
     pub left: usize,
+    /// `left` at [`Uio::mark`].
+    pub marked: usize,
 }
 
 impl core::fmt::Debug for Limited<'_> {
@@ -214,6 +226,20 @@ impl Uio for Limited<'_> {
 
     fn prefault(&mut self, s: &sched::Sleepable, write: bool, max: usize) -> Result<usize, Errno> {
         self.uio.prefault(s, write, max.min(self.left))
+    }
+
+    fn mark(&mut self) -> bool {
+        self.marked = self.left;
+        self.uio.mark()
+    }
+
+    fn restore(&mut self) {
+        self.left = self.marked;
+        self.uio.restore();
+    }
+
+    fn unmark(&mut self) {
+        self.uio.unmark();
     }
 }
 
@@ -270,12 +296,17 @@ impl Uio for ReadBuf<'_> {
 pub struct WriteBuf<'a> {
     buf: &'a [u8],
     done: usize,
+    marked: usize,
 }
 
 impl<'a> WriteBuf<'a> {
     #[must_use]
     pub const fn new(buf: &'a [u8]) -> Self {
-        Self { buf, done: 0 }
+        Self {
+            buf,
+            done: 0,
+            marked: 0,
+        }
     }
 }
 
@@ -304,6 +335,15 @@ impl Uio for WriteBuf<'_> {
         page.write(&self.buf[self.done..self.done + n]);
         self.done += n;
         Ok(n)
+    }
+
+    fn mark(&mut self) -> bool {
+        self.marked = self.done;
+        true
+    }
+
+    fn restore(&mut self) {
+        self.done = self.marked;
     }
 }
 

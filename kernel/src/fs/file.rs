@@ -530,7 +530,8 @@ impl File {
                 if append {
                     *off = f.vnode.size(s)?;
                 }
-                let n = write_regular(s, &f.vnode, *off, uio)?;
+                let io = self.write_ioflags(&f.vnode);
+                let n = write_regular(s, &f.vnode, *off, uio, io)?;
                 *off += n as u64;
                 Ok(n)
             }
@@ -556,6 +557,32 @@ impl File {
                 Err(Errno::EINVAL)
             }
         }
+    }
+
+    /// `vn_write`'s I/O flags for a write through this file: `IO_APPEND` for an appender of a
+    /// regular file, `IO_NDELAY`, and `get_write_ioflag`'s `IO_DIRECT`, `IO_SYNC` (`O_FSYNC`, a
+    /// synchronous mount) and `IO_SYNC | IO_DATASYNC` (`O_DSYNC`).
+    fn write_ioflags(&self, v: &Vnode) -> vfs::IoFlags {
+        use vfs::IoFlags as F;
+        let flags = self.flags();
+        let mut io = 0;
+        if v.kind() == vfs::Kind::Regular && flags & O_APPEND != 0 {
+            io |= F::APPEND;
+        }
+        if flags & abi::fcntl::O_NONBLOCK != 0 {
+            io |= F::NDELAY;
+        }
+        if flags & abi::fcntl::O_DIRECT != 0 {
+            io |= F::DIRECT;
+        }
+        if flags & abi::fcntl::O_FSYNC != 0 || v.mount().flags() & abi::mount::MNT_SYNCHRONOUS != 0
+        {
+            io |= F::SYNC;
+        }
+        if flags & abi::fcntl::O_DSYNC != 0 {
+            io |= F::SYNC | F::DATASYNC;
+        }
+        F(io)
     }
 
     /// `pwrite` (with `O_APPEND`, FreeBSD writes at the end regardless).
@@ -601,7 +628,8 @@ impl File {
                 let append = self.flags() & O_APPEND != 0;
                 let _range = ranged(s, &f.vnode, (!append).then_some(at?), uio, true);
                 let at = if append { f.vnode.size(s)? } else { at? };
-                write_regular(s, &f.vnode, at, uio)
+                let io = self.write_ioflags(&f.vnode);
+                write_regular(s, &f.vnode, at, uio, io)
             }
         }
     }
@@ -1043,18 +1071,30 @@ pub(crate) fn write_regular(
     v: &Vnode,
     at: u64,
     uio: &mut dyn Uio,
+    io: vfs::IoFlags,
 ) -> Result<usize, Errno> {
     let want = uio.resid() as u64;
+    let cred = Some(super::cred(s));
     let n = if v.kind() == vfs::Kind::Regular {
         let left = fsize_limit(at, want)?;
         if left < want {
             let left = usize::try_from(left).unwrap_or(usize::MAX);
-            v.write_at(s, at, &mut vfs::Limited { uio, left })?
+            v.write_with(
+                s,
+                cred,
+                at,
+                &mut vfs::Limited {
+                    uio,
+                    left,
+                    marked: left,
+                },
+                io,
+            )?
         } else {
-            v.write_at(s, at, uio)?
+            v.write_with(s, cred, at, uio, io)?
         }
     } else {
-        v.write_at(s, at, uio)?
+        v.write_with(s, cred, at, uio, io)?
     };
     clear_set_id(s, v, n)?;
     Ok(n)

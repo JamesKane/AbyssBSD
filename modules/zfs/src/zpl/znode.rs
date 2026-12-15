@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use abi::stat::{S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK};
@@ -45,6 +46,12 @@ pub(crate) struct ZBox {
     object: sync::PreemptLock<Option<(Arc<Object>, Arc<Detachable>)>>,
     /// The access list as read (`z_acl_cached`, which the C's own code leaves null).
     acl: sync::PreemptLock<Option<super::acl::Acl>>,
+    /// The size the pager answers (`vnp_size`), set as `vnode_pager_setsize` sets it; zero
+    /// from the zeroed allocation until the object is made.
+    psize: AtomicU64,
+    /// The C's references (`zfs_zget`'s, which `zrele` drops): uses of the vnode, so the last
+    /// going runs `inactive` as FreeBSD's `vrele` does.
+    holds: sync::PreemptLock<Vec<vfs::VnodeUse>>,
 }
 
 /// A page's size, in bytes.
@@ -133,6 +140,7 @@ fn new_box() -> *mut ZBox {
         (*zb).vn.v_data = zp;
         (&raw mut (*zb).object).write(sync::PreemptLock::new(None));
         (&raw mut (*zb).acl).write(sync::PreemptLock::new(None));
+        (&raw mut (*zb).holds).write(sync::PreemptLock::new(Vec::new()));
     }
     zb
 }
@@ -157,6 +165,7 @@ unsafe fn free_box(zb: *mut ZBox) {
         zfs_rangelock_fini(&raw mut (*zp).z_rangelock);
         core::ptr::drop_in_place(&raw mut (*zb).object);
         core::ptr::drop_in_place(&raw mut (*zb).acl);
+        core::ptr::drop_in_place(&raw mut (*zb).holds);
         alloc::alloc::dealloc(zb.cast(), core::alloc::Layout::new::<ZBox>());
     }
 }
@@ -519,6 +528,21 @@ impl Node for ZNode {
         self.getattr().unwrap_or_default()
     }
 
+    /// `zfs_freebsd_fsync`: the intent log committed for the file (`zfs_fsync`); the VFS
+    /// pushed its pages first.
+    fn fsync(&mut self, _s: &Sleepable) -> Result<(), Errno> {
+        let cr = crate::os::cred::kcred();
+        // SAFETY: the vnode holds the znode; `zfs_fsync` enters the file system itself.
+        let error = measure(Path::Fsync, || unsafe {
+            zfs_fsync(self.zp(), 0, cr.cast_mut().cast())
+        });
+        if error == 0 {
+            Ok(())
+        } else {
+            Err(errno(error))
+        }
+    }
+
     fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EROFS)
     }
@@ -832,6 +856,9 @@ unsafe extern "C" fn mappedread(zp: *mut Znode, nbytes: c_int, uio: *mut ZfsUio)
 /// (`uio_abyss`): what `zfs_abyss_uio_move` moves through.
 struct Transfer<'a> {
     uio: &'a mut dyn Uio,
+    /// Bytes `zfs_abyss_uio_copy` copied and no `zfs_abyss_uio_skip` took yet: the transfer
+    /// is past them, marked where it was.
+    pending: usize,
 }
 
 /// `zfs_uiomove` of a user-space transfer (spl/src/uio.rs): `n` bytes between `cp` and the
@@ -874,6 +901,254 @@ unsafe extern "C" fn zfs_abyss_uio_move(
     error
 }
 
+/// `zfs_uiocopy` of a user-space transfer (spl/src/uio.rs): `n` bytes from the transfer to
+/// `cp`, the transfer then marked where it was and past them, until `zfs_abyss_uio_skip` takes
+/// them or the write ends without (`ZNode::write_with` goes back). A copy that stops short
+/// goes back at once: `EFAULT`, the transfer as it was, as FreeBSD's copy from a clone.
+///
+/// # Safety
+/// `abyss` is a live [`Transfer`] made by [`ZNode::write_with`], and `cp` is good for writing
+/// `n` bytes and is not the transfer's own memory.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_abyss_uio_copy(
+    abyss: *mut c_void,
+    cp: *mut u8,
+    n: usize,
+    copied: *mut usize,
+) -> c_int {
+    // SAFETY: the caller's contract.
+    let t = unsafe { &mut *abyss.cast::<Transfer<'_>>() };
+    // SAFETY: as above.
+    unsafe { copied.write(0) };
+    if t.pending != 0 || !t.uio.mark() {
+        // One copy at a time, as `zfs_write` makes them; a transfer that cannot go back
+        // cannot copy.
+        return Errno::EFAULT as c_int;
+    }
+    // SAFETY: the caller's contract: `cp` is writable for `n` bytes.
+    let dest = unsafe { core::slice::from_raw_parts_mut(cp, n) };
+    match t.uio.copy_in(dest) {
+        Ok(m) if m == n => {
+            t.pending = n;
+            // SAFETY: as above.
+            unsafe { copied.write(n) };
+            0
+        }
+        Ok(_) => {
+            t.uio.restore();
+            Errno::EFAULT as c_int
+        }
+        Err(e) => {
+            t.uio.restore();
+            e as c_int
+        }
+    }
+}
+
+/// `zfs_uioskip` of a user-space transfer: the `n` bytes `zfs_abyss_uio_copy` copied, taken.
+///
+/// # Safety
+/// As [`zfs_abyss_uio_copy`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_abyss_uio_skip(abyss: *mut c_void, n: usize) -> c_int {
+    // SAFETY: the caller's contract.
+    let t = unsafe { &mut *abyss.cast::<Transfer<'_>>() };
+    if t.pending != n {
+        return Errno::EFAULT as c_int;
+    }
+    t.pending = 0;
+    t.uio.unmark();
+    0
+}
+
+/// `vfs_timestamp`, for the C's time stamps (`zfs_tstamp_update_setup_ext`): the VFS's clock,
+/// which every file system stamps with.
+///
+/// # Safety
+/// `ts` is writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_abyss_vfs_timestamp(ts: *mut Timespec) {
+    // SAFETY: the caller's contract.
+    unsafe { ts.write(vfs::now()) };
+}
+
+/// `vn_rlimit_fsize`: the write was already cut to `RLIMIT_FSIZE`, as FreeBSD's `vn_write`
+/// cuts it (`vn_rlimit_fsizex`) before `VOP_WRITE`, and the signal sent where nothing was
+/// left; nothing is left for the file system to refuse.
+#[unsafe(no_mangle)]
+extern "C" fn vn_rlimit_fsize(_vp: *mut c_void, _uio: *mut c_void, _td: *mut c_void) -> c_int {
+    0
+}
+
+/// `update_pages`: the resident pages over `[start, start + len)` take the file's new bytes
+/// from the cache, under `zfs_write`'s range lock; pages that are not resident stay so.
+///
+/// # Safety
+/// `zp` is a live znode whose file system is entered, with the range locked for writing.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn update_pages(zp: *mut Znode, start: i64, len: c_int, _os: *mut c_void) {
+    let Some(o) = slot(zbox(zp)).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
+        return;
+    };
+    let _io = o.io();
+    let (mut at, mut left) = (start.cast_unsigned(), u64::try_from(len).unwrap_or(0));
+    while left > 0 {
+        let within = at % PAGE;
+        let piece = (PAGE - within).min(left);
+        if let Some(pfn) = o.resident_page(at / PAGE) {
+            #[allow(clippy::cast_possible_truncation)] // within a page
+            o.access(pfn, &mut |p| {
+                let p = p.sub(within as usize, piece as usize);
+                // SAFETY: the caller's contract; the piece is within its page, which this
+                // writes alone under the range lock. An error leaves the page as it was, as
+                // FreeBSD's `update_pages` ignores `dmu_read`'s.
+                let _ = unsafe { zfs_abyss_read_into(zp, at, piece, p.as_ptr()) };
+            });
+        }
+        at += piece;
+        left -= piece;
+    }
+}
+
+/// `zfs_znode_update_vfs`: the pager's size follows the file's (`vnode_pager_setsize`), its
+/// pages past a smaller end freed and the last one's tail zeroed.
+///
+/// # Safety
+/// `zp` is a live znode.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_znode_update_vfs(zp: *mut Znode) {
+    let zb = zbox(zp);
+    let Some(o) = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
+        return;
+    };
+    let size = rd!(zp, z_size);
+    // SAFETY: the caller's contract.
+    let old = unsafe { (*zb).psize.swap(size, Ordering::AcqRel) };
+    if size < old {
+        // SAFETY: the callers are vnode and file operations, which may sleep.
+        let s = unsafe { Sleepable::assume() };
+        o.truncate(&s, size.div_ceil(PAGE));
+        let within = usize::try_from(size % PAGE).unwrap_or(0);
+        if within != 0 {
+            let _io = o.io();
+            if let Some(pfn) = o.resident_page(size / PAGE) {
+                o.access(pfn, &mut |p| p.from(within).fill(0));
+            }
+        }
+    }
+}
+
+/// `zfs_zget` for the C (the intent log's `zfs_get_data`, replay, the unlinked drain): the
+/// object's vnode, in core or loaded (`Mount::vget`, which takes the object's hold only to
+/// load, so the order is the VFS's load lock, then `ZFS_OBJ_HOLD`, as §5.1 has it), and its
+/// znode, found as FreeBSD's is through the attribute handle's user pointer, with a use of the
+/// vnode the caller's `zrele` drops.
+///
+/// # Safety
+/// `zfsvfs` is mounted and entered; `zpp` is writable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_zget(zfsvfs: *mut Zfsvfs, obj: u64, zpp: *mut *mut Znode) -> c_int {
+    // SAFETY: the caller's contract.
+    let Some(flags) = (unsafe { super::zfsvfs::flags_of(zfsvfs.cast()) }) else {
+        return Errno::EIO as c_int;
+    };
+    let Some(mount) = flags.mount.get().and_then(alloc::sync::Weak::upgrade) else {
+        return Errno::EIO as c_int;
+    };
+    // SAFETY: the C's callers are threads that may sleep (vnode and file operations, the
+    // intent log's commit, replay at mount).
+    let s = unsafe { Sleepable::assume() };
+    let v = match mount.cached(obj) {
+        Some(v) => v,
+        None => {
+            // A new vnode is refused on a mount being unmounted once its vnodes are gone or
+            // when forced, as FreeBSD's `insmntque` refuses one (`EBUSY`): the intent log's
+            // commit at teardown (`zil_close`) then skips the record, whose data the
+            // transaction group has.
+            use core::sync::atomic::Ordering::SeqCst;
+            if flags.going.load(SeqCst) && (flags.forced.load(SeqCst) || mount.vnodes() == 0) {
+                return Errno::EBUSY as c_int;
+            }
+            match mount.vget(&s, obj) {
+                Ok(v) => v,
+                Err(e) => return e as c_int,
+            }
+        }
+    };
+    let z = zfsvfs;
+    let mut db = null_mut();
+    // SAFETY: entered, so the objset is owned; the buffer is let go below.
+    let error = unsafe { sa_buf_hold(rd!(z, z_os), obj, core::ptr::null(), &raw mut db) };
+    if error != 0 {
+        return error;
+    }
+    // SAFETY: held above; a handle's user pointer is its znode (`alloc`), which the vnode
+    // keeps while `v` is held.
+    let zp = unsafe {
+        let hdl = dmu_buf_get_user(db);
+        let zp = if hdl.is_null() {
+            null_mut()
+        } else {
+            sa_get_userdata(hdl.cast()).cast::<Znode>()
+        };
+        sa_buf_rele(db, core::ptr::null());
+        zp
+    };
+    if zp.is_null() {
+        // The vnode's node let its znode go: it is being reclaimed.
+        return Errno::ENOENT as c_int;
+    }
+    // SAFETY: as above.
+    unsafe {
+        (*zbox(zp)).holds.lock().push(v.into_use());
+        zpp.write(zp);
+    }
+    0
+}
+
+/// `vrele` of a znode's vnode (`zrele`): one of the C's references dropped, after the lock,
+/// since the last use runs `inactive`, which may sleep.
+///
+/// # Safety
+/// `vp` is the placeholder vnode of a live znode the caller holds a reference to.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vrele(vp: *mut CVnode) {
+    // SAFETY: the caller's contract; the placeholder follows the znode in its box.
+    let zb = unsafe { vp.byte_sub(core::mem::offset_of!(ZBox, vn)) }.cast::<ZBox>();
+    // SAFETY: as above.
+    let held = unsafe { (*zb).holds.lock().pop() };
+    drop(held);
+}
+
+/// What `zfs_zrele_async` queued: a reference to drop.
+unsafe extern "C" fn rele_task(arg: *mut c_void) {
+    // SAFETY: `zfs_zrele_async` made it from a box.
+    drop(unsafe { Box::from_raw(arg.cast::<vfs::VnodeUse>()) });
+}
+
+/// `zfs_zrele_async`: a reference dropped on the pool's release queue, as `VN_RELE_ASYNC`
+/// does, since a last use may reach the disk; unmount waits for the queue before tearing down.
+///
+/// # Safety
+/// As [`vrele`], for the znode.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_zrele_async(zp: *mut Znode) {
+    // SAFETY: the caller's contract.
+    let Some(held) = (unsafe { (*zbox(zp)).holds.lock().pop() }) else {
+        return;
+    };
+    let z = rd!(zp, z_zfsvfs);
+    // SAFETY: the file system is mounted while the reference is held.
+    let tq = unsafe { dsl_pool_zrele_taskq(dmu_objset_pool(rd!(z, z_os))) };
+    let arg = Box::into_raw(Box::new(held));
+    // SAFETY: the queue runs the task once with `arg`; `TQ_SLEEP` (0) waits for memory.
+    if unsafe { taskq_dispatch(tq, rele_task, arg.cast(), 0) } == 0 {
+        // Not queued (`TASKQID_INVALID`): dropped here.
+        // SAFETY: the queue did not take it.
+        unsafe { rele_task(arg.cast()) };
+    }
+}
+
 impl RegularNode for ZNode {
     /// `zfs_freebsd_read`: `zfs_read` over the transfer, which moves it from the cache
     /// (`dmu_read_uio_dbuf`), or from resident pages where the file has them (`mappedread`).
@@ -882,7 +1157,7 @@ impl RegularNode for ZNode {
     fn read(&self, _s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
         let before = uio.resid();
         let resid = isize::try_from(before).unwrap_or(isize::MAX);
-        let mut t = Transfer { uio };
+        let mut t = Transfer { uio, pending: 0 };
         let mut cu = CUio {
             iov: null_mut(),
             iovcnt: 0,
@@ -914,8 +1189,74 @@ impl RegularNode for ZNode {
         }
     }
 
-    fn write(&mut self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
-        Err(Errno::EROFS)
+    fn write(&mut self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        self.write_with(s, None, offset, uio, vfs::IoFlags::default())
+    }
+
+    /// `zfs_freebsd_write`: `zfs_write` over the transfer, with `ioflags`' open flags
+    /// (`IO_APPEND`, `IO_DIRECT`, `IO_SYNC`; `IO_NDELAY`'s `O_NONBLOCK` is not one `zfs_write`
+    /// reads). What moved is what the transfer says; a copy `zfs_write` made and did not take
+    /// is given back to the transfer.
+    fn write_with(
+        &mut self,
+        _s: &Sleepable,
+        cred: Option<&Cred>,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: vfs::IoFlags,
+    ) -> Result<usize, Errno> {
+        use vfs::IoFlags as F;
+        let mut ioflag = 0;
+        if io.has(F::APPEND) {
+            ioflag |= O_APPEND;
+        }
+        if io.has(F::DIRECT) {
+            ioflag |= O_DIRECT;
+        }
+        if io.has(F::SYNC) {
+            ioflag |= O_SYNC;
+        }
+        let before = uio.resid();
+        let resid = isize::try_from(before).unwrap_or(isize::MAX);
+        let mut t = Transfer { uio, pending: 0 };
+        let mut cu = CUio {
+            iov: null_mut(),
+            iovcnt: 0,
+            offset: offset.cast_signed(),
+            resid,
+            segflg: UIO_USERSPACE,
+            rw: UIO_WRITE,
+            td: null_mut(),
+            abyss: (&raw mut t).cast(),
+        };
+        let mut zu = ZfsUio {
+            uio: &raw mut cu,
+            soffset: offset.cast_signed(),
+            extflg: 0,
+            dio_pages: null_mut(),
+            dio_npages: 0,
+        };
+        let cr = cred.map_or_else(crate::os::cred::kcred, core::ptr::from_ref);
+        // SAFETY: the znode is live (the vnode holds it); `zfs_write` enters the file system
+        // itself and moves only through `zu`, whose transfer `t` lives across the call; the
+        // credential outlives it.
+        let error = measure(Path::Write, || unsafe {
+            zfs_write(
+                &raw mut (*self.zb).zn,
+                &raw mut zu,
+                ioflag,
+                cr.cast_mut().cast(),
+            )
+        });
+        if t.pending != 0 {
+            t.pending = 0;
+            t.uio.restore();
+        }
+        let done = before - t.uio.resid();
+        match error {
+            0 => Ok(done),
+            e => Err(errno(e)),
+        }
     }
 
     /// The object, made at the first need (`zfs_freebsd_open`'s `vnode_create_vobject`): its
@@ -928,14 +1269,10 @@ impl RegularNode for ZNode {
         let ops = vfs::page_ops()?;
         let (z, zp) = (self.zfsvfs(), self.zp());
         let run = (rd!(z, z_max_blksz) / PAGE).max(1);
-        let made = Detachable::with_object(
-            ops,
-            Arc::new(ZPager {
-                zb: self.zb,
-                size: rd!(zp, z_size),
-                run,
-            }),
-        );
+        // The pager's size from the file's (`vnode_create_vobject`'s), before any fill.
+        // SAFETY: the vnode holds the box.
+        unsafe { (*self.zb).psize.store(rd!(zp, z_size), Ordering::Release) };
+        let made = Detachable::with_object(ops, Arc::new(ZPager { zb: self.zb, run }));
         let mut held = slot.lock();
         if let Some((o, _)) = held.as_ref() {
             // Another thread made one meanwhile: this one goes, after the lock.
@@ -954,7 +1291,6 @@ impl RegularNode for ZNode {
 /// on a read-only mount it does not change (step 7's writes set it, as `vnode_pager_setsize`).
 struct ZPager {
     zb: *mut ZBox,
-    size: u64,
     /// The pages of a record: a fill reads its whole block, as `zfs_getpages`'s read-ahead
     /// and read-behind do.
     run: PageIndex,
@@ -968,7 +1304,8 @@ unsafe impl Sync for ZPager {}
 
 impl Pager for ZPager {
     fn size(&self) -> PageIndex {
-        self.size.div_ceil(PAGE)
+        // SAFETY: the box is live while the pager is attached (reclaim detaches it first).
+        unsafe { (*self.zb).psize.load(Ordering::Acquire) }.div_ceil(PAGE)
     }
 
     fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {

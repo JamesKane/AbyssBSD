@@ -86,6 +86,11 @@ extern "C" fn zfs_kcred() -> *const Cred {
     abyss_root_cred()
 }
 
+/// `kcred`: the superuser's credential, for the kernel's own file operations.
+pub(crate) fn kcred() -> *const Cred {
+    abyss_root_cred()
+}
+
 /// # Safety
 /// `cred` is a `cred_t *` of this layer's that is still held.
 unsafe fn cred<'a>(cred: *const Cred) -> &'a Cred {

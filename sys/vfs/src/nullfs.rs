@@ -365,6 +365,17 @@ impl RegularNode for NullNode {
         self.lower.write_at(s, offset, uio)
     }
 
+    fn write_with(
+        &mut self,
+        s: &Sleepable,
+        cred: Option<&crate::Cred>,
+        offset: u64,
+        uio: &mut dyn Uio,
+        io: crate::IoFlags,
+    ) -> Result<usize, Errno> {
+        self.lower.write_with(s, cred, offset, uio, io)
+    }
+
     fn resident(&self, s: &Sleepable) -> Option<&'static [u8]> {
         self.lower.resident(s)
     }

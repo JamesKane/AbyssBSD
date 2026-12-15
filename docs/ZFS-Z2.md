@@ -689,3 +689,31 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   returns at once (`zfs_sa.c:327`): a znode of a pre-system-attribute layout is not upgraded on
   write, as FreeBSD's would be (a recorded deviation; FreeBSD 15's pools have none).
   `sa_add_projid`'s read of the list comes with project IDs (step 10).
+- **Step 7.1, writing** (2026-12-15). K3's write: `RegularNode::write_with` (default:
+  `write`) takes the writer's credential and FreeBSD's I/O flags, `vn_write`'s
+  (`IO_APPEND`, `IO_NDELAY`, and `get_write_ioflag`'s `IO_DIRECT`, `IO_SYNC` for `O_FSYNC` or a
+  synchronous mount, `IO_SYNC | IO_DATASYNC` for `O_DSYNC`); nullfs passes them down. The
+  generic layer keeps the offset, the appender's end and the `RLIMIT_FSIZE` cut, as `vn_write`
+  does before `VOP_WRITE`, so ZFS's `vn_rlimit_fsize` finds nothing left to refuse. `Uio` gains
+  `mark`, `restore` and `unmark`, so `zfs_uiocopy` copies from user space and leaves the
+  transfer where it was until `zfs_uioskip` takes the bytes, as FreeBSD's copy from a clone
+  does; a copy that stops short goes back at once, and one `zfs_write` never takes (its error
+  paths) goes back when it returns. File systems now stamp to the microsecond, FreeBSD's
+  default `vfs.timestamp_precision` (`TSP_USEC`; the VFS's clock had nanoseconds, for every
+  file system). A read-write mount is made, with `zfsvfs_setup`'s check of the encryption
+  version (`EROFS`) and its read-write bookkeeping; the unlinked set's drain waits for
+  `zfs_rmnode` (7.3), as FreeBSD's is asynchronous anyway. `zfs_write` and `zfs_fsync` run as
+  FreeBSD's, with `update_pages` (resident pages refreshed under the range lock, as K5's
+  `ktest_fs` model does: their dirty bits and write mappings are left, which the pager's later
+  write of the same bytes makes no difference to), `zfs_znode_update_vfs` (the pager's size,
+  and on shrinking its pages freed and the last one's tail zeroed), `zfs_tstamp_update_setup`,
+  `zfs_grow_blocksize`, `zfs_is_readonly`, and `zfs_zget` for the C, which finds the vnode with
+  `Mount::vget` (the load lock before `ZFS_OBJ_HOLD`, as §5.1 has it) and the znode through the
+  attribute handle's user pointer, holding a use of the vnode that `zrele` and
+  `zfs_zrele_async` (on the pool's release queue) drop, so a last release runs `inactive`. As
+  FreeBSD's `insmntque`, a new vnode is refused (`EBUSY`) on a mount being unmounted once its
+  vnodes are gone or when forced, so teardown's `zil_close` skips the record whose data the
+  transaction group has. The `kld` case writes FreeBSD's pool, imported writable: across a
+  record's end under a shared mapping (the mapping sees it), past the end, appended,
+  synchronously, into an empty file whose block grows; `fsync`; and the pool imported again
+  read-only reads all of it back. Stack marks (x86_64, debug): write 6,512, fsync 2,912.

@@ -35,6 +35,8 @@
 #include <sys/zfs_ioctl.h>
 #include <sys/zfs_vfsops.h>
 #include <sys/zfs_ioctl_impl.h>
+#include <sys/dsl_dir.h>
+#include <sys/dsl_dataset.h>
 #include <sys/zfs_ioctl_compat.h>
 #include <contrib/zlib/zlib.h>
 #include <sys/zil_impl.h>
@@ -1348,4 +1350,99 @@ void
 zfs_abyss_acl_free(void *data, int size)
 {
 	kmem_free(data, size);
+}
+
+/* The time file systems stamp files with (vfs_timestamp), from the VFS (zpl/znode.rs). */
+void zfs_abyss_vfs_timestamp(timestruc_t *);
+
+/*
+ * zfs_tstamp_update_setup_ext: the times flag names, now, into the znode's access time
+ * and the caller's modification and change times, which a system-attribute update of the
+ * same transaction writes when have_tx; an access time alone is written later
+ * (z_atime_dirty).
+ */
+void
+zfs_tstamp_update_setup_ext(znode_t *zp, uint_t flag, uint64_t mtime[2],
+    uint64_t ctime[2], boolean_t have_tx)
+{
+	timestruc_t now;
+
+	zfs_abyss_vfs_timestamp(&now);
+	if (have_tx) {
+		zp->z_atime_dirty = 0;
+		zp->z_seq++;
+	} else {
+		zp->z_atime_dirty = 1;
+	}
+	if (flag & ATTR_ATIME)
+		ZFS_TIME_ENCODE(&now, zp->z_atime);
+	if (flag & ATTR_MTIME) {
+		ZFS_TIME_ENCODE(&now, mtime);
+		if (zp->z_zfsvfs->z_use_fuids)
+			zp->z_pflags |= (ZFS_ARCHIVE | ZFS_AV_MODIFIED);
+	}
+	if (flag & ATTR_CTIME) {
+		ZFS_TIME_ENCODE(&now, ctime);
+		if (zp->z_zfsvfs->z_use_fuids)
+			zp->z_pflags |= ZFS_ARCHIVE;
+	}
+}
+
+void
+zfs_tstamp_update_setup(znode_t *zp, uint_t flag, uint64_t mtime[2],
+    uint64_t ctime[2])
+{
+	zfs_tstamp_update_setup_ext(zp, flag, mtime, ctime, B_TRUE);
+}
+
+/*
+ * zfs_grow_blocksize: a file of one block grows its block to size, within the
+ * transaction; the block size the object got is the znode's. A file of more than one block
+ * keeps its size.
+ */
+void
+zfs_grow_blocksize(znode_t *zp, uint64_t size, dmu_tx_t *tx)
+{
+	u_longlong_t dummy;
+	int error;
+
+	if (size <= zp->z_blksz)
+		return;
+	if (zp->z_blksz && zp->z_size > zp->z_blksz)
+		return;
+	error = dmu_object_set_blocksize(zp->z_zfsvfs->z_os, zp->z_id, size, 0, tx);
+	if (error == ENOTSUP)
+		return;
+	ASSERT0(error);
+	dmu_object_size_from_db(sa_get_db(zp->z_sa_hdl), &zp->z_blksz, &dummy);
+}
+
+boolean_t
+zfs_is_readonly(zfsvfs_t *zfsvfs)
+{
+	return (!!(zfsvfs->z_vfs->vfs_flag & VFS_RDONLY));
+}
+
+/* update_pages' read of the file's bytes [off, off + len) into a resident page's. */
+int
+zfs_abyss_read_into(znode_t *zp, uint64_t off, uint64_t len, void *buf)
+{
+	return (dmu_read(zp->z_zfsvfs->z_os, zp->z_id, off, len, buf, DMU_READ_PREFETCH));
+}
+
+_Static_assert(O_APPEND == 0x0008 && O_SYNC == 0x0080 && O_DIRECT == 0x00010000,
+    "zfs_write's open flags (zpl/sys.rs)");
+
+/*
+ * zfsvfs_setup's read-write mount, before the unlinked set's drain: the set's count into
+ * the dataset's statistics, and the dataset's directory open to activity again.
+ */
+void
+zfs_abyss_setup_rw(zfsvfs_t *zfsvfs)
+{
+	zap_stats_t zs;
+
+	if (zap_get_stats(zfsvfs->z_os, zfsvfs->z_unlinkedobj, &zs) == 0)
+		dataset_kstats_update_nunlinks_kstat(&zfsvfs->z_kstat, zs.zs_num_entries);
+	zfsvfs->z_os->os_dsl_dataset->ds_dir->dd_activity_cancelled = B_FALSE;
 }

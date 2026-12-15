@@ -1069,8 +1069,13 @@ fn generic_copy(
         if n == 0 {
             break;
         }
-        let w =
-            crate::fs::file::write_regular(s, outvp, *outoff, &mut vfs::WriteBuf::new(&buf[..n]))?;
+        let w = crate::fs::file::write_regular(
+            s,
+            outvp,
+            *outoff,
+            &mut vfs::WriteBuf::new(&buf[..n]),
+            vfs::IoFlags::default(),
+        )?;
         *inoff += w as u64;
         *outoff += w as u64;
         done += w as u64;

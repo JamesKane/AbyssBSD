@@ -58,6 +58,13 @@ unsafe extern "C" {
         rw: c_int,
         moved: *mut usize,
     ) -> c_int;
+    /// Copies `n` bytes from the transfer `abyss` to `cp` leaving it where it was until
+    /// `zfs_abyss_uio_skip` takes them, the count in `*copied`; `EFAULT` where it stopped
+    /// short, with the transfer as it was.
+    fn zfs_abyss_uio_copy(abyss: *mut c_void, cp: *mut u8, n: usize, copied: *mut usize) -> c_int;
+    /// Moves the transfer `abyss` past `n` bytes, those `zfs_abyss_uio_copy` copied; `EFAULT`
+    /// if it could not.
+    fn zfs_abyss_uio_skip(abyss: *mut c_void, n: usize) -> c_int;
 }
 
 /// `enum uio_seg`.
@@ -164,7 +171,7 @@ unsafe extern "C" fn zfs_uio_fault_move(
 }
 
 /// A copy that leaves `uio` as it was, the bytes moved in `*cbytes`. A user-space one is
-/// `zfs_write`'s (step 7), whose transfer has no copy that stays put yet: refused.
+/// `zfs_write`'s full-block copy, which the transfer leaves pending until `zfs_uioskip`.
 ///
 /// # Safety
 /// As `zfs_uiomove`, and `cbytes` is writable.
@@ -179,7 +186,17 @@ unsafe extern "C" fn zfs_uiocopy(
     // SAFETY: the caller's contract.
     let orig = unsafe { &*(*uio).uio };
     if orig.segflg == UIO_USERSPACE {
-        return Errno::EOPNOTSUPP as c_int;
+        let n = n.min(usize::try_from(orig.resid).unwrap_or(0));
+        if orig.abyss.is_null() {
+            return Errno::EFAULT as c_int;
+        }
+        let mut copied = 0;
+        // SAFETY: the caller's contract; a user-space `struct uio` is the ZPL's, `abyss` its
+        // transfer, alive for the call that made it.
+        let error = unsafe { zfs_abyss_uio_copy(orig.abyss, cp, n, &raw mut copied) };
+        // SAFETY: the caller's contract.
+        unsafe { cbytes.write(copied) };
+        return error;
     }
     let count = usize::try_from(orig.iovcnt).unwrap_or(0);
     let mut iovs = alloc::vec::Vec::with_capacity(count);
@@ -204,8 +221,17 @@ unsafe extern "C" fn zfs_uiocopy(
 unsafe extern "C" fn zfs_uioskip(uio: *mut ZfsUio, n: usize) {
     // SAFETY: the caller's contract.
     let u = unsafe { &mut *(*uio).uio };
-    // A user-space skip follows `zfs_uiocopy`, which refuses one.
-    if n > u.resid.cast_unsigned() || u.segflg == UIO_USERSPACE {
+    if n > u.resid.cast_unsigned() {
+        return;
+    }
+    if u.segflg == UIO_USERSPACE {
+        // `zfs_write`'s, after its `zfs_uiocopy` of the same bytes: the transfer takes them.
+        // SAFETY: as in `zfs_uiocopy`.
+        if u.abyss.is_null() || unsafe { zfs_abyss_uio_skip(u.abyss, n) } != 0 {
+            return;
+        }
+        u.resid -= n.cast_signed();
+        u.offset += i64::try_from(n).unwrap_or(i64::MAX);
         return;
     }
     let seg = u.segflg;

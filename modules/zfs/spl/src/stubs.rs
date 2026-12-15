@@ -42,7 +42,7 @@ variables! {
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
     ksid_lookupdomain ksiddomain_rele spl_iftovt
-    vn_flush_cached_data vn_rlimit_fsize vrele
+    vn_flush_cached_data
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
     zfs_blake3_hash_many_sse41 zfs_sha256_block_armv8 zfs_sha256_block_neon
@@ -74,21 +74,13 @@ unwritten! {
     zfs_make_xattrdir
 }
 
-// zfs/zfs_vfsops.c: implement init and fini, refuse the rest.
-unwritten! {
-    zfs_is_readonly
-
-
-}
-
 // zfs/zfs_vnops_os.c: refuse.
 unwritten! {
-    update_pages zfs_create zfs_link zfs_mkdir zfs_remove zfs_rename zfs_rmdir
-    zfs_setattr zfs_space zfs_symlink zfs_write_simple zfs_zrele_async
+    zfs_create zfs_link zfs_mkdir zfs_remove zfs_rename zfs_rmdir
+    zfs_setattr zfs_space zfs_symlink zfs_write_simple
 }
 
 // zfs/zfs_znode_os.c: implement file system creation, refuse the rest.
 unwritten! {
-    zfs_cmpldev zfs_grow_blocksize zfs_rlimit_fsize zfs_tstamp_update_setup
-    zfs_tstamp_update_setup_ext zfs_zget zfs_znode_update_vfs
+    zfs_cmpldev zfs_rlimit_fsize
 }

@@ -41,12 +41,6 @@ impl FsType for Type {
         // `zfs_mount` does for the root file system alone.
         let name = from.strip_prefix(b"!").unwrap_or(from);
         let opts = options(req);
-        if opts.readonly != Some(true) {
-            // Writing comes with step 7 of docs/ZFS-Z2.md: until then a read-write mount would
-            // reach what is not written.
-            sched::lock::report(format_args!("zfs: only read-only mounts are made yet"));
-            return Err(Errno::EOPNOTSUPP);
-        }
         domount(s, name, &opts)
     }
 }
@@ -346,6 +340,9 @@ impl FileSystem for Zfs {
     /// The first step of `zfs_umount`: with `force`, the file system is marked unmounted
     /// before the vnodes go, so no new operation reaches a doomed one.
     fn begin_unmount(&self, _s: &Sleepable, force: bool) -> Result<(), Errno> {
+        self.flags
+            .forced
+            .store(force, core::sync::atomic::Ordering::SeqCst);
         self.flags.begin_going();
         if force {
             // SAFETY: the `zfsvfs_t` lives as long as the mount.

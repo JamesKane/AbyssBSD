@@ -2247,6 +2247,99 @@ zfs_listing(void)
 }
 
 /*
+ * Writes (docs/ZFS-Z2.md step 7.1) on FreeBSD's populated pool, imported writable and
+ * mounted read-write: across a record's end under a shared mapping, whose pages take the
+ * new bytes (update_pages); past the end; appended; synchronous (the intent log's commit,
+ * zfs_get_data's zfs_zget); into an empty file, whose block grows; then the pool imported
+ * again read-only, where all of it reads back.
+ */
+static void
+zfs_writes(void)
+{
+	static unsigned char buf[300000], back[300000];
+	struct stat st0, st;
+	struct statfs sf;
+	unsigned char *map;
+	off_t size0;
+	size_t i;
+	int fd, fd2;
+
+	for (i = 0; i < sizeof(buf); i++)
+		buf[i] = (unsigned char)(i * 7 + 3);
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	(void)mkdir("/tmp/zmnt", 0755);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write mount");
+	CHECK(statfs("/tmp/zmnt", &sf) == 0 && (sf.f_flags & MNT_RDONLY) == 0,
+	    "flags %#jx", (uintmax_t)sf.f_flags);
+
+	fd = open("/tmp/zmnt/random", O_RDWR);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	CHECK(fstat(fd, &st0) == 0, "%s", strerror(errno));
+	size0 = st0.st_size;
+	map = mmap(NULL, (size_t)size0, PROT_READ, MAP_SHARED, fd, 0);
+	CHECK(map != MAP_FAILED, "%s", strerror(errno));
+	/* Resident before the write: two pages of the range it covers. */
+	(void)*(volatile unsigned char *)(map + 130000);
+	(void)*(volatile unsigned char *)(map + 131072 + 3000);
+	CHECK(pwrite(fd, buf, 5000, 130000) == 5000, "%s", strerror(errno));
+	CHECK(memcmp(map + 130000, buf, 5000) == 0, "the mapping after the write");
+	CHECK(pread(fd, back, 5000, 130000) == 5000 && memcmp(back, buf, 5000) == 0,
+	    "read after write");
+	CHECK(pwrite(fd, buf, sizeof(buf), size0 - 1000) == (ssize_t)sizeof(buf), "%s",
+	    strerror(errno));
+	CHECK(fstat(fd, &st) == 0 && st.st_size == size0 - 1000 + (off_t)sizeof(buf),
+	    "size %jd", (intmax_t)st.st_size);
+	CHECK(st.st_mtim.tv_sec > st0.st_mtim.tv_sec ||
+	    (st.st_mtim.tv_sec == st0.st_mtim.tv_sec &&
+	    st.st_mtim.tv_nsec > st0.st_mtim.tv_nsec), "mtime");
+	CHECK(st.st_mtim.tv_nsec % 1000 == 0, "a stamp to the microsecond: %ld",
+	    st.st_mtim.tv_nsec);
+	CHECK(pread(fd, back, sizeof(back), size0 - 1000) == (ssize_t)sizeof(back) &&
+	    memcmp(back, buf, sizeof(buf)) == 0, "read past the old end");
+	fd2 = open("/tmp/zmnt/random", O_WRONLY | O_APPEND);
+	CHECK(fd2 >= 0 && write(fd2, "tail", 4) == 4, "%s", strerror(errno));
+	close(fd2);
+	CHECK(fstat(fd, &st) == 0 &&
+	    st.st_size == size0 - 1000 + (off_t)sizeof(buf) + 4, "appended");
+	CHECK(fsync(fd) == 0, "%s", strerror(errno));
+	CHECK(munmap(map, (size_t)size0) == 0, "%s", strerror(errno));
+	close(fd);
+	fd = open("/tmp/zmnt/text", O_WRONLY | O_SYNC);
+	CHECK(fd >= 0 && pwrite(fd, buf, 100, 10) == 100, "%s", strerror(errno));
+	close(fd);
+	fd = open("/tmp/zmnt/dir/inherited", O_RDWR);
+	CHECK(fd >= 0 && write(fd, buf, 20000) == 20000, "%s", strerror(errno));
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 20000, "grown: %jd",
+	    (intmax_t)st.st_size);
+	close(fd);
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "again");
+	fd = open("/tmp/zmnt/random", O_RDONLY);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	CHECK(pread(fd, back, 5000, 130000) == 5000 && memcmp(back, buf, 5000) == 0,
+	    "kept: the first write");
+	CHECK(pread(fd, back, sizeof(back), size0 - 1000) == (ssize_t)sizeof(back) &&
+	    memcmp(back, buf, sizeof(buf)) == 0, "kept: the extension");
+	CHECK(pread(fd, back, 4, size0 - 1000 + (off_t)sizeof(buf)) == 4 &&
+	    memcmp(back, "tail", 4) == 0, "kept: the append");
+	close(fd);
+	fd = open("/tmp/zmnt/text", O_RDONLY);
+	CHECK(fd >= 0 && pread(fd, back, 100, 10) == 100 && memcmp(back, buf, 100) == 0,
+	    "kept: the synchronous write");
+	close(fd);
+	fd = open("/tmp/zmnt/dir/inherited", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, back, 30000) == 20000 && memcmp(back, buf, 20000) == 0,
+	    "kept: the grown file");
+	close(fd);
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: FreeBSD's pool takes writes and keeps them\n");
+}
+
+/*
  * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, whose mount on a writable
  * pool is refused until replay comes with writing (step 7) and which mounts on a
@@ -2266,6 +2359,7 @@ zfs_mounts(int id)
 	zfs_mount_one("abz2pop", "-oreadonly=off", id);
 	zfs_mount_one("abz2zil", "-oreadonly=on", id);
 	zfs_listing();
+	zfs_writes();
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz2zil", NULL, NULL);
 	status = run(mount, out, sizeof(out));
 	CHECK(status != 0 && strstr(out, "Operation not supported") != NULL,

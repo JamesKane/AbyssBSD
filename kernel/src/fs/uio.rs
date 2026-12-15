@@ -34,6 +34,9 @@ pub(crate) struct UserIo {
     /// Copies that do not fault ([`vfs::Uio::set_no_fault`]), and whether one stopped.
     no_fault: bool,
     stopped: bool,
+    /// The position [`vfs::Uio::mark`] remembered: the buffers, the first not used up, and
+    /// the residual.
+    marked: Option<alloc::boxed::Box<(Buffers, usize, usize)>>,
 }
 
 /// The buffers: one (`read`, `write`) kept inline, so the common calls
@@ -69,6 +72,7 @@ impl UserIo {
             resid,
             no_fault: false,
             stopped: false,
+            marked: None,
         })
     }
 
@@ -104,6 +108,7 @@ impl UserIo {
             resid,
             no_fault: false,
             stopped: false,
+            marked: None,
         })
     }
 
@@ -228,6 +233,25 @@ impl vfs::Uio for UserIo {
 
     fn stopped(&mut self) -> bool {
         core::mem::replace(&mut self.stopped, false)
+    }
+
+    fn mark(&mut self) -> bool {
+        self.marked = Some(alloc::boxed::Box::new((
+            self.iov.clone(),
+            self.at,
+            self.resid,
+        )));
+        true
+    }
+
+    fn restore(&mut self) {
+        if let Some(m) = self.marked.take() {
+            (self.iov, self.at, self.resid) = *m;
+        }
+    }
+
+    fn unmark(&mut self) {
+        self.marked = None;
     }
 
     /// The pages of the next piece, through the fault handler's own path where one is not

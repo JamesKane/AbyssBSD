@@ -275,6 +275,8 @@ pub(crate) struct Flags {
     pub(crate) mount: sync::Once<alloc::sync::Weak<vfs::Mount>>,
     pub(crate) held: core::sync::atomic::AtomicUsize,
     pub(crate) going: core::sync::atomic::AtomicBool,
+    /// The unmount under way is forced (`MNTK_UNMOUNTF`).
+    pub(crate) forced: core::sync::atomic::AtomicBool,
 }
 
 impl Flags {
@@ -284,6 +286,7 @@ impl Flags {
             mount: sync::Once::new(),
             held: core::sync::atomic::AtomicUsize::new(0),
             going: core::sync::atomic::AtomicBool::new(false),
+            forced: core::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -548,14 +551,23 @@ pub(crate) unsafe fn unregister_callbacks(zfsvfs: *mut Zfsvfs) {
 }
 
 /// `zfsvfs_setup` for a mount: the callbacks, the statistics, the intent log, and on a
-/// read-write mount the unlinked set's drain. A log to replay is refused for now: replay
-/// comes with writing (docs/ZFS-Z2.md step 7).
+/// read-write mount the unlinked set's count (its drain comes with `zfs_rmnode`, step 7.3; it
+/// is asynchronous on FreeBSD too). A log to replay is refused until replay (step 7.6).
 ///
 /// # Safety
 /// `zfsvfs` is made and owns its objset, and its placeholder mount is set.
 pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     unsafe { register_callbacks(zfsvfs, opts)? };
+    // A dataset encrypted with a version this code cannot write is mounted read-only only.
+    // SAFETY: as above; the callbacks set the placeholder's flags.
+    let readonly = unsafe { (*(*zfsvfs).z_vfs).vfs_flag } & 0x1 != 0;
+    // SAFETY: as above.
+    if !readonly && unsafe { dmu_objset_incompatible_encryption_version((*zfsvfs).z_os) } != 0 {
+        // SAFETY: registered above.
+        unsafe { unregister_callbacks(zfsvfs) };
+        return Err(Errno::EROFS);
+    }
     // The callbacks may run on other threads while they are registered: no reference to the
     // whole structure is made, only its members are read and written.
     // SAFETY: (through this function) the caller's contract: the objset is owned.
@@ -582,8 +594,9 @@ pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Er
             unregister_callbacks(zfsvfs);
             return Err(Errno::EOPNOTSUPP);
         }
-        // A read-write mount drains the unlinked set here; that comes with writing (step 7),
-        // and until then every mount is read-only.
+        if !readonly {
+            zfs_abyss_setup_rw(zfsvfs);
+        }
         // Nothing to replay: a log the last owner left is let go (`zil_replay` does this).
         if writable {
             if zil_replay_disable != 0 {

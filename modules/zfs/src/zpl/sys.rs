@@ -368,6 +368,10 @@ const _: () = {
 pub(crate) const UIO_USERSPACE: c_int = 0;
 pub(crate) const UIO_READ: c_int = 0;
 pub(crate) const UIO_WRITE: c_int = 1;
+/// The open flags `zfs_write` reads (the C's `sys/fcntl.h`, asserted in os_layer.c).
+pub(crate) const O_APPEND: c_int = 0x0008;
+pub(crate) const O_SYNC: c_int = 0x0080;
+pub(crate) const O_DIRECT: c_int = 0x0001_0000;
 
 /// A property callback (`dsl_prop_changed_cb_t`).
 pub(crate) type PropCallback = unsafe extern "C" fn(arg: *mut c_void, value: u64);
@@ -470,6 +474,12 @@ unsafe extern "C" {
     pub(crate) fn dsl_dir_cancel_waiters(dd: *mut DslDir);
     pub(crate) fn dsl_pool_zrele_taskq(dp: *mut DslPool) -> *mut Taskq;
     pub(crate) fn taskq_wait_outstanding(tq: *mut Taskq, id: u64);
+    pub(crate) fn taskq_dispatch(
+        tq: *mut Taskq,
+        func: unsafe extern "C" fn(*mut c_void),
+        arg: *mut c_void,
+        flags: u32,
+    ) -> u64;
     pub(crate) fn dsl_prop_get_integer(
         name: *const c_char,
         prop: *const c_char,
@@ -554,6 +564,16 @@ unsafe extern "C" {
     pub(crate) fn zfs_fuid_map_id(z: *mut Zfsvfs, fuid: u64, cr: *mut c_void, kind: c_int) -> u32;
     pub(crate) fn zfs_groupmember(z: *mut Zfsvfs, id: u64, cr: *mut c_void) -> c_int;
     pub(crate) fn zfs_access(zp: *mut Znode, mode: c_int, flag: c_int, cr: *mut c_void) -> c_int;
+    pub(crate) fn zfs_write(
+        zp: *mut Znode,
+        uio: *mut ZfsUio,
+        ioflag: c_int,
+        cr: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn zfs_fsync(zp: *mut Znode, syncflag: c_int, cr: *mut c_void) -> c_int;
+    pub(crate) fn zfs_abyss_read_into(zp: *mut Znode, off: u64, len: u64, buf: *mut u8) -> c_int;
+    pub(crate) fn zfs_abyss_setup_rw(zfsvfs: *mut Zfsvfs);
+    pub(crate) fn dmu_objset_incompatible_encryption_version(os: *mut Objset) -> Bool;
 }
 
 /// Member `$f` of the C structure `$p` points to, read in place: the C writes some members of a
