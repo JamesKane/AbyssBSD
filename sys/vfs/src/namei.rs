@@ -260,6 +260,7 @@ impl Namespace {
         covered.set_mounted(None);
         m.set_covered(None);
         self.mounts.lock().retain(|x| x.id != m.id);
+        m.end(s);
         Ok(())
     }
 

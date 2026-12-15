@@ -18,8 +18,8 @@ use core::any::Any;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use abi::errno::Errno;
-use sched::Sleepable;
 use sched::lock::{LockClass, Mutex};
+use sched::{Sleepable, WaitQueue};
 use security::Cred;
 use sync::{Once, PreemptLock};
 
@@ -290,7 +290,7 @@ pub struct Mount {
     flags: AtomicU64,
     /// Where it is mounted (`f_mntonname`).
     on: PreemptLock<Vec<u8>>,
-    fs: Box<dyn FileSystem>,
+    fs: Fs,
     /// The in-core vnodes by inode.
     table: PreemptLock<intmap::IntMap<u64, Arc<Vnode>>>,
     /// Serializes loads, so an inode is loaded once (docs/VFS.md §4.1).
@@ -314,9 +314,108 @@ pub struct Mount {
     names_cached: bool,
     access_checked: bool,
     decided: bool,
-    /// A module's type, which the mount keeps registered (`types::mount`). Last, so the file
-    /// system, whose code may be the module's, is dropped first.
-    _type: Option<crate::types::TypeHold>,
+}
+
+/// A mount's file system. A built-in type's stays as long as the mount. A module's goes when
+/// the mount ends ([`Mount::end`]), as FreeBSD's `vfs_mount_destroy` frees the mount and lowers
+/// its type's count once the references drain, even while a forced unmount leaves files open:
+/// then the module may be unloaded, and the mount's later callers meet a dead file system.
+enum Fs {
+    BuiltIn(Box<dyn FileSystem>),
+    /// `None` once ended. [`Mount::fs`] lends a clone of the `Arc`, so its count is FreeBSD's
+    /// `mnt_ref`, which the end drains.
+    Module {
+        live: PreemptLock<Option<Arc<Live>>>,
+        ended: AtomicBool,
+        drained: WaitQueue,
+    },
+}
+
+/// A module's file system and the registration of its type (`types::mount`), which it keeps.
+struct Live {
+    /// First, so the file system, whose code is the module's, is dropped before the type.
+    fs: Box<dyn FileSystem>,
+    _type: crate::types::TypeHold,
+}
+
+/// What [`Mount::fs`] lends: the file system, or after a module's mount ended a dead one
+/// (FreeBSD's `dead_vnodeops`, whose calls fail).
+pub struct FsRef<'a> {
+    lent: Lent<'a>,
+}
+
+enum Lent<'a> {
+    Plain(&'a dyn FileSystem),
+    Held(Option<Arc<Live>>, &'a Mount),
+    Dead,
+}
+
+impl core::fmt::Debug for FsRef<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self.lent {
+            Lent::Plain(_) => "FsRef(built in)",
+            Lent::Held(..) => "FsRef(a module's)",
+            Lent::Dead => "FsRef(dead)",
+        })
+    }
+}
+
+impl core::ops::Deref for FsRef<'_> {
+    type Target = dyn FileSystem;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.lent {
+            Lent::Plain(fs) => *fs,
+            Lent::Held(Some(live), _) => &*live.fs,
+            Lent::Held(None, _) | Lent::Dead => &DeadFs,
+        }
+    }
+}
+
+impl Drop for FsRef<'_> {
+    fn drop(&mut self) {
+        if let Lent::Held(live, m) = &mut self.lent {
+            drop(live.take());
+            if let Fs::Module { ended, drained, .. } = &m.fs
+                && ended.load(Ordering::SeqCst)
+            {
+                drained.wake_all();
+            }
+        }
+    }
+}
+
+/// The file system of a mount that ended: every call fails, as a dead vnode's do.
+struct DeadFs;
+
+impl FileSystem for DeadFs {
+    fn root(&self) -> u64 {
+        0
+    }
+
+    fn load(&self, _s: &Sleepable, _ino: u64) -> Result<NodeOps, Errno> {
+        Err(Errno::EBADF)
+    }
+
+    fn statfs(&self, _s: &Sleepable) -> Result<FsStats, Errno> {
+        Err(Errno::EBADF)
+    }
+
+    fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
+        Err(Errno::EBADF)
+    }
+
+    fn sync(&self, _s: &Sleepable, _wait: bool) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
+        Err(Errno::EBADF)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 impl core::fmt::Debug for Mount {
@@ -390,7 +489,14 @@ impl Mount {
             flags: AtomicU64::new(info.flags),
             info,
             on: PreemptLock::new(Vec::new()),
-            fs,
+            fs: match held {
+                None => Fs::BuiltIn(fs),
+                Some(t) => Fs::Module {
+                    live: PreemptLock::new(Some(Arc::new(Live { fs, _type: t }))),
+                    ended: AtomicBool::new(false),
+                    drained: WaitQueue::new(),
+                },
+            },
             table: PreemptLock::new(intmap::IntMap::new()),
             loading: Mutex::new(&VGET, ()),
             rename: Mutex::new(&RENAME, ()),
@@ -399,7 +505,6 @@ impl Mount {
             unmounting: AtomicBool::new(false),
             uppers: PreemptLock::new(Vec::new()),
             has_uppers: AtomicBool::new(false),
-            _type: held,
         })
     }
 
@@ -548,12 +653,12 @@ impl Mount {
         if (old ^ new) & MNT_RDONLY != 0 {
             if new & MNT_RDONLY != 0 {
                 self.flags.fetch_or(MNT_RDONLY, Ordering::AcqRel);
-                if let Err(e) = self.fs.set_read_only(s, true, force) {
+                if let Err(e) = self.fs().set_read_only(s, true, force) {
                     self.flags.fetch_and(!MNT_RDONLY, Ordering::AcqRel);
                     return Err(e);
                 }
             } else {
-                self.fs.set_read_only(s, false, force)?;
+                self.fs().set_read_only(s, false, force)?;
             }
         }
         self.flags.store(new, Ordering::Release);
@@ -572,8 +677,42 @@ impl Mount {
     }
 
     #[must_use]
-    pub fn fs(&self) -> &dyn FileSystem {
-        &*self.fs
+    pub fn fs(&self) -> FsRef<'_> {
+        FsRef {
+            lent: match &self.fs {
+                Fs::BuiltIn(fs) => Lent::Plain(&**fs),
+                Fs::Module { live, .. } => match live.lock().clone() {
+                    Some(l) => Lent::Held(Some(l), self),
+                    None => Lent::Dead,
+                },
+            },
+        }
+    }
+
+    /// Whether its file system is a module's, and goes when the mount ends.
+    #[must_use]
+    pub fn from_module(&self) -> bool {
+        matches!(self.fs, Fs::Module { .. })
+    }
+
+    /// Ends a mount after its unmount (FreeBSD's `vfs_mount_destroy`): a module's file system
+    /// waits until nothing borrows it, then goes with its type's registration, so the module may
+    /// be unloaded though files of a forced unmount stay open. A built-in one stays.
+    pub(crate) fn end(&self, s: &Sleepable) {
+        let Fs::Module {
+            live,
+            ended,
+            drained,
+        } = &self.fs
+        else {
+            return;
+        };
+        let Some(l) = live.lock().take() else {
+            return;
+        };
+        ended.store(true, Ordering::SeqCst);
+        drained.wait_until(s, || Arc::strong_count(&l) == 1);
+        drop(l);
     }
 
     /// Where it is mounted (`f_mntonname`).
@@ -607,7 +746,7 @@ impl Mount {
         {
             return Ok(v);
         }
-        let v = self.vget(s, self.fs.root())?;
+        let v = self.vget(s, self.fs().root())?;
         let _ = self.root.set(Arc::downgrade(&v));
         Ok(v)
     }
@@ -624,7 +763,7 @@ impl Mount {
         if let Some(v) = self.table.lock().get(&ino) {
             return Ok(Arc::clone(v));
         }
-        let ops = self.fs.load(s, ino)?;
+        let ops = self.fs().load(s, ino)?;
         let v = Arc::new(Vnode::new(Arc::clone(self), ino, ops));
         self.table.lock().insert(ino, Arc::clone(&v));
         Ok(v)
@@ -740,6 +879,6 @@ impl Mount {
     }
 
     pub fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {
-        self.fs.statfs(s)
+        self.fs().statfs(s)
     }
 }

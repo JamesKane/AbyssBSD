@@ -2283,12 +2283,12 @@ fs_module(void)
 	CHECK(statfs("/mnt", &sf) == 0 && (sf.f_flags & MNT_NOATIME) != 0,
 	    "flags after the update %#jx", (uintmax_t)sf.f_flags);
 	FAILS(kldunload(id), EBUSY);
-	/* Gone from the namespace, the mount is still held by the open file. */
+	/*
+	 * A forced unmount ends the mount though the file stays open (delmntque,
+	 * vfs_mount_destroy), so the module goes; the file is dead, and answers as
+	 * FreeBSD's do (tests/corpus/zfs/z2/doomed/).
+	 */
 	CHECK(unmount("/mnt", MNT_FORCE) == 0, "%s", strerror(errno));
-	FAILS(kldunload(id), EBUSY);
-	/* A file a forced unmount took is dead: FreeBSD's dead_read. */
-	FAILS(pread(fd, buf, sizeof(buf), 0), ENXIO);
-	CHECK(fd < 0 || close(fd) == 0, "%s", strerror(errno));
 	unloaded = 0;
 	for (i = 0; i < 100 && !unloaded; i++) {
 		unloaded = kldunload(id) == 0;
@@ -2297,7 +2297,17 @@ fs_module(void)
 			usleep(10000);
 		}
 	}
-	CHECK(unloaded, "the module stayed after its mount went");
+	CHECK(unloaded, "the module stayed after a forced unmount");
+	FAILS(pread(fd, buf, sizeof(buf), 0), ENXIO);
+	FAILS((int)read(fd, buf, sizeof(buf)), ENXIO);
+	{
+		struct stat st;
+
+		FAILS(fstat(fd, &st), EBADF);
+		FAILS(fstatfs(fd, &sf), EBADF);
+		FAILS((int)lseek(fd, 0, SEEK_END), EBADF);
+	}
+	CHECK(fd < 0 || close(fd) == 0, "%s", strerror(errno));
 	FAILS(getvfsbyname("ktestfs", &vfc), ENOENT);
 	FAILS(modfind("ktest_fs"), ENOENT);
 	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");

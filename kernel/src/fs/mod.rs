@@ -919,8 +919,9 @@ impl vm::object::Pager for ResidentPager {
 }
 
 /// Each mapped file's memory object, so every mapping of a file shares
-/// its cached pages (FreeBSD's `v_object`). The file systems are never
-/// unmounted, so entries stay.
+/// its cached pages (FreeBSD's `v_object`). Only the memory disk's files are here, whose file
+/// system is never unmounted, so entries stay (a module's file system has none:
+/// `Vnode::resident`).
 static OBJECTS: PreemptLock<BTreeMap<NodeId, Arc<vm::object::Object>>> =
     PreemptLock::new(BTreeMap::new());
 

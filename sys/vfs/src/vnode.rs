@@ -637,8 +637,12 @@ impl Vnode {
         Ok(end)
     }
 
-    /// The contents of a memory-resident regular file.
+    /// The contents of a memory-resident regular file. Not a module's file system's: the kernel
+    /// keeps the contents' pager for good, and the module may go.
     pub fn resident(&self, s: &Sleepable) -> Option<&'static [u8]> {
+        if self.mount.from_module() {
+            return None;
+        }
         match self.read(s).live().ok()? {
             NodeOps::Regular(f) => f.resident(s),
             _ => None,

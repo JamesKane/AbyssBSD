@@ -1266,7 +1266,8 @@ fn get_u16(arg: &[u8]) -> u16 {
 /// on any other file system.
 pub(crate) fn rule_ioctl(v: &Vnode, req: u32, arg: &mut [u8]) -> Result<usize, Errno> {
     use abi::devfs::*;
-    let Some(fs) = v.mount().fs().as_any().downcast_ref::<DevFs>() else {
+    let lent = v.mount().fs();
+    let Some(fs) = lent.as_any().downcast_ref::<DevFs>() else {
         return Err(Errno::ENOTTY);
     };
     crate::fs::priv_check(crate::cred::Priv::DevfsRule)?;

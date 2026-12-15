@@ -459,3 +459,11 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   (d) K8: `copy_file_range` goes to the file system when both mounts are of its type;
   `COPY_FILE_RANGE_CLONE` is refused by the generic copy (`EOPNOTSUPP`); `_PC_CLONE_BLKSIZE`
   comes from the file system.
+- **Step 5 (a1)** (2026-12-14). A module's mount keeps its file system and its type's hold in
+  one `Arc` that `Mount::fs` lends (`FsRef`, FreeBSD's `mnt_ref`); every unmount ends the mount
+  (`Mount::end`, `vfs_mount_destroy`): the `Arc` is taken out, its loans drain, and the file
+  system goes, then the hold, so the module unloads though a forced unmount left a file open.
+  Later calls meet a dead file system. A built-in type's mount lends a plain reference, so the
+  built-in file systems' paths pay nothing. `Vnode::resident` refuses a module's files, whose
+  contents the kernel would keep a pager over for good. `fs_module` now unloads after the
+  forced unmount, and the open file answers FreeBSD's `ENXIO` and `EBADF`.
