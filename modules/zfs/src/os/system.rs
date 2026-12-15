@@ -33,10 +33,13 @@ extern "C" fn zfs_init() {
     abyss_console_write(b"ZFS filesystem version: 5\n");
     // SAFETY: called once, from `zfs_kmod_init`, with the object layer up.
     unsafe { zfs_abyss_register_zfs_type() };
+    crate::zpl::prune::start();
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn zfs_fini() {}
+extern "C" fn zfs_fini() {
+    crate::zpl::prune::stop();
+}
 
 #[unsafe(no_mangle)]
 extern "C" fn zvol_init() -> c_int {

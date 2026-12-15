@@ -7,6 +7,7 @@
 
 mod acl;
 mod fs;
+pub(crate) mod prune;
 mod sys;
 mod zfsvfs;
 mod znode;

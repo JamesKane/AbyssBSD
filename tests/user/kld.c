@@ -36,6 +36,7 @@
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <kenv.h>
@@ -46,6 +47,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 /* SHA-256 (libmd), for files read from ZFS pools: the sysroot has no libmd. */
@@ -2127,6 +2129,109 @@ zfs_listing(void)
 			}
 		}
 		printf("kld: FreeBSD's pool's access lists decide as there\n");
+
+		/*
+		 * Identity under recycling (docs/ZFS-Z2.md §5.1): with kern.maxvnodes at
+		 * its least, the reclaimer prunes the mount's idle vnodes every second
+		 * while eight processes look names up, list, read and read links. Every
+		 * answer stays the one before: the same file, the same bytes; and the
+		 * witness finds no lock taken out of order.
+		 */
+		{
+			static const char *const paths[] = {
+				"random", "text", "holes", "dir", "dir/hard", "dir/inherited",
+				"dir/link", "dir/sub", "gz/random", "gz/text", "xdir/random",
+				"xdir/dir/hard",
+			};
+			static struct {
+				struct stat st;
+				unsigned char head[512];
+				ssize_t n;
+				char link[256];
+				ssize_t linklen;
+			} want[nitems(paths)];
+			u_long maxv, least = 1;
+			size_t len = sizeof(maxv);
+			struct timespec t0, t;
+			struct dirent *de;
+			char at[64];
+			unsigned char got[512];
+			char link[256];
+			struct stat st;
+			pid_t pids[8];
+			struct _dirdesc *dirp;	/* DIR, which this file names the module directory */
+			int status, fd, k, entries, rounds;
+
+			for (i = 0; i < nitems(paths); i++) {
+				snprintf(at, sizeof(at), "/tmp/zmnt/%s", paths[i]);
+				CHECK(lstat(at, &want[i].st) == 0, "%s: %s", at, strerror(errno));
+				want[i].n = -1;
+				if (S_ISREG(want[i].st.st_mode)) {
+					fd = open(at, O_RDONLY);
+					CHECK(fd >= 0, "%s: %s", at, strerror(errno));
+					want[i].n = read(fd, want[i].head, sizeof(want[i].head));
+					close(fd);
+				}
+				want[i].linklen = S_ISLNK(want[i].st.st_mode) ?
+				    readlink(at, want[i].link, sizeof(want[i].link)) : -1;
+			}
+			CHECK(sysctlbyname("kern.maxvnodes", &maxv, &len, &least,
+			    sizeof(least)) == 0, "%s", strerror(errno));
+			for (k = 0; k < (int)nitems(pids); k++) {
+				pids[k] = fork();
+				CHECK(pids[k] >= 0, "%s", strerror(errno));
+				if (pids[k] != 0)
+					continue;
+				clock_gettime(CLOCK_MONOTONIC, &t0);
+				rounds = 0;
+				do {
+					for (i = 0; i < nitems(paths); i++) {
+						size_t m = (i + (size_t)k) % nitems(paths);
+
+						snprintf(at, sizeof(at), "/tmp/zmnt/%s", paths[m]);
+						if (lstat(at, &st) != 0 ||
+						    st.st_ino != want[m].st.st_ino ||
+						    st.st_dev != want[m].st.st_dev ||
+						    st.st_size != want[m].st.st_size ||
+						    st.st_nlink != want[m].st.st_nlink)
+							_exit(10 + (int)m);
+						if (want[m].n >= 0) {
+							fd = open(at, O_RDONLY);
+							if (fd < 0 ||
+							    read(fd, got, sizeof(got)) != want[m].n ||
+							    memcmp(got, want[m].head, (size_t)want[m].n) != 0)
+								_exit(30 + (int)m);
+							close(fd);
+						}
+						if (want[m].linklen >= 0 &&
+						    (readlink(at, link, sizeof(link)) != want[m].linklen ||
+						    memcmp(link, want[m].link, (size_t)want[m].linklen) != 0))
+							_exit(50 + (int)m);
+					}
+					dirp = opendir((k & 1) ? "/tmp/zmnt/dir" : "/tmp/zmnt/xdir");
+					if (dirp == NULL)
+						_exit(70);
+					entries = 0;
+					while ((de = readdir(dirp)) != NULL)
+						entries++;
+					closedir(dirp);
+					if (entries < 3)
+						_exit(71);
+					rounds++;
+					clock_gettime(CLOCK_MONOTONIC, &t);
+				} while (t.tv_sec - t0.tv_sec < 4);
+				_exit(rounds > 0 ? 0 : 72);
+			}
+			for (k = 0; k < (int)nitems(pids); k++) {
+				CHECK(waitpid(pids[k], &status, 0) == pids[k], "%s",
+				    strerror(errno));
+				CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+				    "identity stress %d: status %#x", k, status);
+			}
+			CHECK(sysctlbyname("kern.maxvnodes", NULL, NULL, &maxv,
+			    sizeof(maxv)) == 0, "%s", strerror(errno));
+		}
+		printf("kld: FreeBSD's pool's files keep who they are as vnodes go\n");
 
 		/* Left mapped across a forced unmount: plain memory, zeros, no signal. */
 		CHECK(unmount("/tmp/zmnt/gz", 0) == 0, "%s", strerror(errno));

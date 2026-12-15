@@ -655,3 +655,16 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   16 bits, and an old znode's stored size is bounded before the allocation. The `ZBox` list
   is never invalidated: step 7 clears it wherever FreeBSD replaces or frees `z_acl_cached`
   (`zfs_aclset_common`, `zfs_rezget`, chmod and setacl).
+- **Step 6.6, identity under recycling** (2026-12-15). `zfs_prune_task` is registered with
+  `arc_add_prune_callback` at `zfs_init` and taken away at `zfs_fini`, as FreeBSD's is
+  (`zpl/prune.rs`): one prune at a time (`zfs_vnlru_lock`, a mutex below the vnodes' level),
+  each of ZFS's mounts giving up its longest unused vnodes in proportion to how many it has,
+  where FreeBSD's `vnlru_free_vfsops` takes the longest unused of all of them. The `kld` case
+  sets `kern.maxvnodes` to 1, so the kernel's reclaimer prunes the mount every second, while
+  eight processes look up, read, list and read links for four seconds: every answer is the one
+  before (inode, device, size, links, the first bytes, the link's target), and the debug build's
+  witness reports nothing. A probe counted 42 znode reclaims in that window on x86_64. The
+  cache's own call for vnodes back is not driven by a test: it needs metadata pressure the
+  corpus pool cannot make, and it reaches the same `Mount::prune`. The intent log's `zfs_zget`
+  (replay, `zfs_get_data`) has no caller on a read-only mount: its stress joins step 7, with
+  the write path that calls it.

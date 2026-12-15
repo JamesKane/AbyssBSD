@@ -246,6 +246,7 @@ impl FileSystem for Zfs {
 
     fn mounted(&self, m: &Arc<Mount>) {
         let _ = self.flags.mount.set(Arc::downgrade(m));
+        super::prune::add(m);
         // What a callback changed between the mount's making and now.
         let now = self.flags.flags.load(Ordering::Acquire);
         m.set_flags(
