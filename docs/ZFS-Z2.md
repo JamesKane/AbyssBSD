@@ -552,3 +552,28 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   and write back (`v_vnodein`, `v_vnodepgsin`, `v_vnodeout`, `v_vnodepgsout`, which read 0
   before), and `fs_module_pages_pressed` checks that the page daemon took the file's pages:
   fsx without the hogs fills 35,278 pages, the same on every run, and 35,473 to 35,519 with them.
+- **Step 6.1, the mount** (2026-12-15). `modules/zfs/src/zpl`: the `zfs` type, registered at load
+  (`VFCF_DELEGADMIN | VFCF_JAIL | VFCF_FILEREVINC`, as FreeBSD's) and refused at unload while a
+  dataset is mounted; `zfs_mount` and `zfs_domount` (the file system ID and `f_iosize` as
+  FreeBSD's, `MNT_LOCAL | MNT_NFS4ACLS`), `zfsvfs_create`, `zfsvfs_create_impl`, `zfsvfs_init`,
+  `zfsvfs_setup`, the property callbacks (which set the mount's flags once the VFS has the mount,
+  through the new `FileSystem::mounted`), `zfs_statfs`, `zfs_umount` and `zfsvfs_teardown`, and
+  `zfs_vfs_ref`, `held` and `rele`, which hold a mount against its unmount as `vfs_busy` does.
+  `sys.rs` mirrors `zfsvfs_t` and `znode_t`; it and `os_layer.c` assert the same offsets, sizes
+  and constants. A znode is made when the VFS loads a file (`zfs_znode_alloc`, in one
+  allocation with the placeholder vnode) and freed at reclaim; names, entries and data are 6.2
+  to 6.4. Until step 7, every mount is read-only (`EOPNOTSUPP` for read-write) and one whose
+  intent log needs replay on a writable pool is refused (`EOPNOTSUPP`); on a read-only pool
+  nothing is replayed, as on FreeBSD. The `kld` case `zfs_mounts`: FreeBSD's populated pool,
+  imported read-only and writable, and its replay pool imported read-only, mount; `statfs`,
+  `stat` of the root and `mount -p`'s line are FreeBSD's
+  (`tests/corpus/zfs/z2/trace/mount-p-readonly.txt`), an unload is refused while mounted, and
+  the replay pool on a writable import is refused. With `zfsvfs_create` the layer's, a control
+  request on an unmounted dataset makes its own `zfsvfs_t` (`zfsvfs_hold`), so `zfs set
+  userquota@` now works as on FreeBSD where Z1 refused it.
+  The `unsafe` review found that a mount its type made but the VFS did not attach was dropped
+  without an unmount (a ZFS dataset left owned, its callbacks registered). The VFS now unmounts
+  it as FreeBSD's `vfs_domount_first` does (`Namespace::abandon`). On the way, UFS's `acls` and
+  `nfsv4acls` follow `ffs_mount` and `ffs_mountfs`: both options are refused before the disk is
+  touched, and the superblock's ACL flags win over the options with FreeBSD's warning, where
+  ours refused the mount after making it.

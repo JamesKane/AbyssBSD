@@ -192,13 +192,26 @@ impl Namespace {
     ) -> Result<(), Errno> {
         // A directory, or for nullfs a file over a file
         // (`VFCF_FILEMOUNT`; the caller allows it).
-        let root = m.root(s)?;
+        let root = match m.root(s) {
+            Ok(root) => root,
+            Err(e) => {
+                self.abandon(s, &m);
+                return Err(e);
+            }
+        };
         match (covered.kind(), root.kind()) {
             (Kind::Directory, Kind::Directory) | (Kind::Regular, Kind::Regular) => {}
-            _ => return Err(Errno::ENOTDIR),
+            _ => {
+                drop(root);
+                self.abandon(s, &m);
+                return Err(Errno::ENOTDIR);
+            }
         }
         let mut mounts = self.mounts.lock();
         if covered.mounted().is_some() {
+            drop(mounts);
+            drop(root);
+            self.abandon(s, &m);
             return Err(Errno::EBUSY);
         }
         m.set_on(on);
@@ -207,6 +220,25 @@ impl Namespace {
         covered.set_mounted_root(Some(&root));
         mounts.push(m);
         Ok(())
+    }
+
+    /// Takes down a mount its file system made that is not attached: FreeBSD's
+    /// `vfs_domount_first` after a failure past `VFS_MOUNT`, which unmounts it as forced
+    /// (`MNTK_UNMOUNTF`), so a file system that holds state (ZFS's owned dataset and property
+    /// callbacks) lets it go. An error is reported: the mount is gone either way.
+    pub fn abandon(&self, s: &Sleepable, m: &Arc<Mount>) {
+        if m.fs().begin_unmount(s, true).is_ok() {
+            cache::purge_fs(m.id);
+            for v in m.all_vnodes() {
+                v.reclaim(s);
+            }
+            if let Err(e) = m.fs().unmount(s) {
+                sched::lock::report(format_args!(
+                    "vfs: a mount that failed was not unmounted: {e:?}"
+                ));
+            }
+        }
+        m.end(s);
     }
 
     /// Unmounts `m` (FreeBSD's `dounmount`): `EBUSY` while its files are in

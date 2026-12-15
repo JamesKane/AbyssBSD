@@ -1759,3 +1759,67 @@ fn nullfs_mounts_a_file_over_a_file_and_shares_its_counts() {
     drop(uf);
     ns.unmount(&s, &m, false).unwrap();
 }
+
+/// A tmpfs that counts the steps of its unmount.
+struct Counted {
+    fs: tmpfs::TmpFs,
+    begun: Arc<core::sync::atomic::AtomicUsize>,
+    ended: Arc<core::sync::atomic::AtomicUsize>,
+}
+
+impl FileSystem for Counted {
+    fn root(&self) -> u64 {
+        self.fs.root()
+    }
+    fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
+        self.fs.load(s, ino)
+    }
+    fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno> {
+        self.fs.statfs(s)
+    }
+    fn rename(&self, s: &Sleepable, r: Rename<'_>) -> Result<(), Errno> {
+        self.fs.rename(s, r)
+    }
+    fn begin_unmount(&self, _s: &Sleepable, force: bool) -> Result<(), Errno> {
+        assert!(force, "a mount that failed is unmounted as forced");
+        self.begun
+            .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
+        self.ended
+            .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+#[test]
+fn a_mount_that_cannot_be_attached_is_unmounted() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    // FreeBSD's `vfs_domount_first`: past `VFS_MOUNT`, a failure unmounts the file system, so
+    // what it holds (ZFS's owned dataset and property callbacks) is let go.
+    let ns = tmp();
+    let s = s();
+    let file = mk(&ns, b"/f", NewNode::Regular).unwrap();
+    let (begun, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let m = Mount::new(
+        info("tmpfs", 0),
+        alloc::boxed::Box::new(Counted {
+            fs: tmpfs::TmpFs::new(0o755, 0, 0, heap_pages()),
+            begun: Arc::clone(&begun),
+            ended: Arc::clone(&ended),
+        }),
+    );
+    // Its root, a directory, over a file.
+    assert_eq!(
+        ns.mount(&s, file, Arc::clone(&m), b"/f"),
+        Err(Errno::ENOTDIR)
+    );
+    assert_eq!(begun.load(Ordering::SeqCst), 1);
+    assert_eq!(ended.load(Ordering::SeqCst), 1);
+    // The root vnode it loaded is reclaimed with it.
+    assert_eq!(m.vnodes(), 0);
+}

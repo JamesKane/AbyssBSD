@@ -386,58 +386,70 @@ flag_callback!(setuid_changed, MNT_NOSUID, false);
 flag_callback!(exec_changed, MNT_NOEXEC, false);
 
 unsafe extern "C" fn atime_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_atime = Bool::from(value != 0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_atime = Bool::from(value != 0) };
     // SAFETY: as the callbacks above.
     unsafe { apply(arg, MNT_NOATIME, value == 0) };
 }
 
 unsafe extern "C" fn xattr_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
+    let z = arg.cast::<Zfsvfs>();
     if value == XATTR_OFF {
-        z.z_flags &= !ZSB_XATTR;
+        // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+        // FreeBSD.
+        unsafe { (*z).z_flags &= !ZSB_XATTR };
     } else {
-        z.z_flags |= ZSB_XATTR;
-        z.z_xattr_sa = Bool::from(value == XATTR_SA);
+        // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+        // FreeBSD.
+        unsafe { (*z).z_flags |= ZSB_XATTR };
+        // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+        // FreeBSD.
+        unsafe { (*z).z_xattr_sa = Bool::from(value == XATTR_SA) };
     }
 }
 
 unsafe extern "C" fn blksz_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_max_blksz = value;
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_max_blksz = value };
 }
 
 unsafe extern "C" fn snapdir_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_show_ctldir = u32::try_from(value).unwrap_or(0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_show_ctldir = u32::try_from(value).unwrap_or(0) };
 }
 
 unsafe extern "C" fn acl_mode_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_acl_mode = u32::try_from(value).unwrap_or(0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_acl_mode = u32::try_from(value).unwrap_or(0) };
 }
 
 unsafe extern "C" fn acl_inherit_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_acl_inherit = u32::try_from(value).unwrap_or(0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_acl_inherit = u32::try_from(value).unwrap_or(0) };
 }
 
 unsafe extern "C" fn acl_type_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_acl_type = u32::try_from(value).unwrap_or(0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_acl_type = u32::try_from(value).unwrap_or(0) };
 }
 
 unsafe extern "C" fn longname_changed(arg: *mut c_void, value: u64) {
-    // SAFETY: as the callbacks above.
-    let z = unsafe { &mut *arg.cast::<Zfsvfs>() };
-    z.z_longname = Bool::from(value != 0);
+    let z = arg.cast::<Zfsvfs>();
+    // SAFETY: as the callbacks above; a plain store, which the C reads unlocked as on
+    // FreeBSD.
+    unsafe { (*z).z_longname = Bool::from(value != 0) };
 }
 
 /// The mount options that override properties for this mount (`vfs_optionisset`'s), each
@@ -457,11 +469,11 @@ pub(crate) struct Options {
 /// # Safety
 /// `zfsvfs` is set up for a mount and owns its objset.
 unsafe fn register_callbacks(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Errno> {
-    // SAFETY: the caller's contract.
-    let z = unsafe { &mut *zfsvfs };
-    let os = z.z_os;
-    // SAFETY: (through this function) the objset is owned.
+    // Once a callback is registered, a property change may run it on another thread, so this
+    // makes no reference to the whole structure.
+    // SAFETY: (through this function) the caller's contract: the objset is owned.
     unsafe {
+        let os = (*zfsvfs).z_os;
         if dmu_objset_is_snapshot(os) != 0 {
             return Err(Errno::EOPNOTSUPP);
         }
@@ -512,7 +524,7 @@ unsafe fn register_callbacks(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), 
             exec_changed(arg, u64::from(v));
         }
         if let Some(v) = opts.xattr {
-            z.z_xattr = u8::try_from(v).unwrap_or(0);
+            (*zfsvfs).z_xattr = u8::try_from(v).unwrap_or(0);
             xattr_changed(arg, v);
         }
         if let Some(v) = opts.atime {
@@ -545,22 +557,29 @@ pub(crate) unsafe fn unregister_callbacks(zfsvfs: *mut Zfsvfs) {
 pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     unsafe { register_callbacks(zfsvfs, opts)? };
-    // SAFETY: the caller's contract; set up once, by the mounting thread alone.
-    let z = unsafe { &mut *zfsvfs };
-    // SAFETY: (through this function) the objset is owned and `z` its file system's.
+    // The callbacks may run on other threads while they are registered: no reference to the
+    // whole structure is made, only its members are read and written.
+    // SAFETY: (through this function) the caller's contract: the objset is owned.
     unsafe {
-        check(dataset_kstats_create(&raw mut z.z_kstat, z.z_os)).inspect_err(|_| {
+        check(dataset_kstats_create(
+            &raw mut (*zfsvfs).z_kstat,
+            (*zfsvfs).z_os,
+        ))
+        .inspect_err(|_| {
             unregister_callbacks(zfsvfs);
         })?;
-        let sums = (&raw mut z.z_kstat).cast::<u8>().add(DK_ZIL_SUMS).cast();
-        z.z_log = zil_open(z.z_os, zfs_get_data, sums);
-        let writable = spa_writeable(dmu_objset_spa(z.z_os)) != 0;
-        if writable && zfs_abyss_zil_header_flags(z.z_log) & ZIL_REPLAY_NEEDED != 0 {
+        let sums = (&raw mut (*zfsvfs).z_kstat)
+            .cast::<u8>()
+            .add(DK_ZIL_SUMS)
+            .cast();
+        (*zfsvfs).z_log = zil_open((*zfsvfs).z_os, zfs_get_data, sums);
+        let writable = spa_writeable(dmu_objset_spa((*zfsvfs).z_os)) != 0;
+        if writable && zfs_abyss_zil_header_flags((*zfsvfs).z_log) & ZIL_REPLAY_NEEDED != 0 {
             sched::lock::report(format_args!(
                 "zfs: a file system whose intent log needs replay is not mounted yet"
             ));
-            zil_close(z.z_log);
-            z.z_log = null_mut();
+            zil_close((*zfsvfs).z_log);
+            (*zfsvfs).z_log = null_mut();
             unregister_callbacks(zfsvfs);
             return Err(Errno::EOPNOTSUPP);
         }
@@ -569,12 +588,12 @@ pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Er
         // Nothing to replay: a log the last owner left is let go (`zil_replay` does this).
         if writable {
             if zil_replay_disable != 0 {
-                zil_destroy(z.z_log, 0);
+                zil_destroy((*zfsvfs).z_log, 0);
             } else {
-                zil_destroy(z.z_log, 1);
+                zil_destroy((*zfsvfs).z_log, 1);
             }
         }
-        zfs_abyss_objset_set_user(z.z_os, zfsvfs.cast());
+        zfs_abyss_objset_set_user((*zfsvfs).z_os, zfsvfs.cast());
     }
     Ok(())
 }
@@ -588,33 +607,33 @@ const DK_ZIL_SUMS: usize = 48;
 /// # Safety
 /// `zfsvfs` is mounted, and the VFS has reclaimed every vnode of it.
 pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs) {
-    // SAFETY: the caller's contract.
-    let z = unsafe { &mut *zfsvfs };
-    // SAFETY: (through this function) the objset is owned and `z` mounted.
+    // The callbacks may run on other threads while they are registered: no reference to the
+    // whole structure is made, only its members are read and written.
+    // SAFETY: (through this function) the caller's contract: the objset is owned.
     unsafe {
         // Releases a last reference may have queued run first.
-        if !z.z_os.is_null() {
-            let tq = dsl_pool_zrele_taskq(dmu_objset_pool(z.z_os));
-            while list_is_empty(&raw mut z.z_all_znodes) == 0 {
+        if !(*zfsvfs).z_os.is_null() {
+            let tq = dsl_pool_zrele_taskq(dmu_objset_pool((*zfsvfs).z_os));
+            while list_is_empty(&raw mut (*zfsvfs).z_all_znodes) == 0 {
                 taskq_wait_outstanding(tq, 0);
             }
         }
-        rms_wlock(&raw mut z.z_teardown_lock);
-        if !z.z_log.is_null() {
-            zil_close(z.z_log);
-            z.z_log = null_mut();
+        rms_wlock(&raw mut (*zfsvfs).z_teardown_lock);
+        if !(*zfsvfs).z_log.is_null() {
+            zil_close((*zfsvfs).z_log);
+            (*zfsvfs).z_log = null_mut();
         }
-        rms_wlock(&raw mut z.z_teardown_inactive_lock);
+        rms_wlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
         // No operation is under way, and any new one fails: the vnodes are gone.
-        z.z_unmounted = 1;
-        rms_wunlock(&raw mut z.z_teardown_inactive_lock);
-        rms_wunlock(&raw mut z.z_teardown_lock);
-        if z.z_os.is_null() {
+        (*zfsvfs).z_unmounted = 1;
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+        if (*zfsvfs).z_os.is_null() {
             return;
         }
         unregister_callbacks(zfsvfs);
         // What is dirty is written before the dataset is let go.
-        let os = z.z_os;
+        let os = (*zfsvfs).z_os;
         let txgs = u64::try_from(TXG_SIZE).unwrap_or(0);
         let dirty = (0..txgs).any(|t| dmu_objset_is_dirty(os, t) != 0);
         let readonly = flags_of(zfsvfs.cast())

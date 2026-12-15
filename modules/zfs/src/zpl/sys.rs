@@ -595,4 +595,8 @@ const _: () = {
     assert!(size_of::<Bulk>() == 40);
     assert!(size_of::<CVnode>() == 48);
     assert!(size_of::<CMount>() == 32);
+    assert!(offset_of!(CVnode, v_data) == 0 && offset_of!(CVnode, v_type) == 8);
+    assert!(offset_of!(CVnode, v_opaque) == 16);
+    assert!(offset_of!(CMount, vfs_data) == 0 && offset_of!(CMount, vfs_flag) == 8);
+    assert!(offset_of!(CMount, mnt_opaque) == 16);
 };

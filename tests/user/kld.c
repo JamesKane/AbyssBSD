@@ -1827,6 +1827,18 @@ zfs_mount_one(const char *pool, const char *import_opt, int id)
 		    "mount -p: %s", out);
 	}
 	FAILS(kldunload(id), EBUSY);
+	if (strcmp(pool, "abz2pop") == 0) {
+		/* A second mount stacks on the first, as on FreeBSD. */
+		CHECK(shell("/rescue/mount -t zfs -o ro abz2pop/gz /tmp/zmnt") == 0,
+		    "abz2pop/gz over abz2pop");
+		CHECK(statfs("/tmp/zmnt", &sf) == 0 &&
+		    strcmp(sf.f_mntfromname, "abz2pop/gz") == 0, "top: %s",
+		    sf.f_mntfromname);
+		CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+		CHECK(statfs("/tmp/zmnt", &sf) == 0 &&
+		    strcmp(sf.f_mntfromname, "abz2pop") == 0, "below: %s",
+		    sf.f_mntfromname);
+	}
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	CHECK(statfs("/tmp/zmnt", &sf) == 0 &&
 	    strcmp(sf.f_fstypename, "tmpfs") == 0, "after: %s", sf.f_fstypename);

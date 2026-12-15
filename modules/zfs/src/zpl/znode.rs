@@ -443,9 +443,26 @@ impl Node for ZNode {
         Err(Errno::EROFS)
     }
 
-    /// `zfs_freebsd_reclaim`: the attribute handle let go under the object's hold, then the
-    /// znode freed (`zfs_znode_dmu_fini`, `zfs_znode_free`).
+    /// `zfs_freebsd_reclaim`: the znode goes with the node ([`Drop`]).
     fn reclaim(self: Box<Self>, _s: &Sleepable) {
+        drop(self);
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+impl Drop for ZNode {
+    /// The attribute handle let go under the object's hold, then the znode freed
+    /// (`zfs_znode_dmu_fini`, `zfs_znode_free`). The VFS drops a node only by reclaiming it,
+    /// and every vnode of a mount is reclaimed before its file system is torn down, which
+    /// waits for its znodes to go.
+    fn drop(&mut self) {
         let (zfsvfs, zb) = (self.zfsvfs, self.zb);
         // SAFETY: the vnode's last moment: nothing else reaches the znode, and its file system
         // outlives it.
@@ -468,14 +485,6 @@ impl Node for ZNode {
             free_box(zb);
         }
     }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
 }
 
 impl DirectoryNode for ZNode {
@@ -487,6 +496,10 @@ impl DirectoryNode for ZNode {
     /// The parent, from the znode's attributes; the root is its own.
     fn parent(&self, _s: &Sleepable) -> u64 {
         let (z, zp) = (self.zfsvfs(), self.zp());
+        let Ok(_in) = super::fs::Entered::new(self.zfsvfs) else {
+            // A forced unmount: the vnodes are being reclaimed.
+            return zp.z_id;
+        };
         if zp.z_id == z.z_root {
             return zp.z_id;
         }

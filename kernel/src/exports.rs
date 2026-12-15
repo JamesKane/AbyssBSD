@@ -252,6 +252,7 @@ pub(crate) fn keep() {
         arc_disk,
         arc_table,
         arc_fresh,
+        arc_mount,
         arc_withdrawn,
         arc_claim_watch,
         arc_any,
@@ -369,6 +370,7 @@ drop_slow!(arc_unit, ());
 drop_slow!(arc_disk, storage::Disk, "storage::disk::Disk");
 drop_slow!(arc_table, storage::Table, "storage::disk::Table");
 drop_slow!(arc_fresh, vm::object::FreshPages);
+drop_slow!(arc_mount, vfs::Mount, "vfs::mount::Mount");
 drop_slow!(
     arc_withdrawn,
     dyn storage::Watcher,

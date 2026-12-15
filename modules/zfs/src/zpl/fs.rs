@@ -341,6 +341,8 @@ impl FileSystem for Zfs {
         Ok(())
     }
 
+    /// The unmount did not happen. A forced one leaves the file system marked unmounted, its
+    /// operations failing, as FreeBSD's `zfs_umount` does when its `vflush` fails.
     fn unmount_aborted(&self, _s: &Sleepable) {
         self.flags
             .going
@@ -349,15 +351,8 @@ impl FileSystem for Zfs {
 
     /// The rest of `zfs_umount`, every vnode reclaimed: torn down, the objset let go.
     fn unmount(&self, _s: &Sleepable) -> Result<(), Errno> {
-        // SAFETY: mounted, every vnode reclaimed; torn down and freed once, here.
-        unsafe {
-            zfsvfs::teardown(self.zfsvfs);
-            let os = (*self.zfsvfs).z_os;
-            if !os.is_null() {
-                zfs_abyss_objset_set_user(os, core::ptr::null_mut());
-                dmu_objset_disown(os, 1, self.zfsvfs.cast());
-            }
-        }
+        // SAFETY: mounted, every vnode reclaimed.
+        unsafe { end(self.zfsvfs) };
         Ok(())
     }
 
@@ -366,13 +361,35 @@ impl FileSystem for Zfs {
     }
 }
 
+/// The end of a mounted `zfsvfs_t`'s use of its dataset: torn down, the objset's pointer to it
+/// cleared and the objset let go; once.
+///
+/// # Safety
+/// `zfsvfs` was mounted and every vnode of it is reclaimed.
+unsafe fn end(zfsvfs: *mut Zfsvfs) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let os = (*zfsvfs).z_os;
+        if os.is_null() {
+            return;
+        }
+        zfsvfs::teardown(zfsvfs);
+        zfs_abyss_objset_set_user(os, core::ptr::null_mut());
+        dmu_objset_disown(os, 1, zfsvfs.cast());
+        (*zfsvfs).z_os = core::ptr::null_mut();
+    }
+}
+
 impl Drop for Zfs {
-    /// `zfs_freevfs`: the `zfsvfs_t` freed once the mount is ended, after its unmount (or with
-    /// the mount that never was).
+    /// `zfs_freevfs`: the `zfsvfs_t` freed once the mount is ended, after its unmount. The VFS
+    /// unmounts a mount it did not attach too (`Namespace::abandon`), so the end here finds
+    /// nothing left to do; it is there so that no path frees a `zfsvfs_t` that still owns its
+    /// dataset and has callbacks registered.
     fn drop(&mut self) {
-        // SAFETY: nothing reaches the `zfsvfs_t` once its mount is gone; it was torn down and
-        // let go of its objset by `unmount`.
+        // SAFETY: nothing reaches the `zfsvfs_t` once its mount is gone, and its vnodes went
+        // with the mount.
         unsafe {
+            end(self.zfsvfs);
             (*self.zfsvfs).z_vfs = core::ptr::null_mut();
             zfsvfs::zfsvfs_free(self.zfsvfs);
         }

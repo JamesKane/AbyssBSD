@@ -4210,3 +4210,59 @@ pager in a release build.
   - `arc_pager` is `drop_slow!` for `Arc<dyn vm::object::Pager>`, a trait reached by its own path, as the other `dyn` stand-ins.
 - Findings:
   - COMMENT: "nothing more" holds only while `IoGuard` has no field that needs dropping. Resolution: said at `IoGuard`.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 6.1
+
+A review agent (Claude Sonnet 5.5), reading only, of the file system layer's first files at
+9c0787e8 (the mount). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Every mirrored structure, `zfsvfs_t`, `znode_t`, `zfs_locked_range_t`, `dmu_object_info_t`, `sa_bulk_attr_t` and the placeholder vnode and mount, has each member at the C's offset and the C's size: os_layer.c asserts the numbers against the C's own declarations and sys.rs asserts the same numbers of the mirrors, on both architectures.
+  - Members the layer does not read are opaque bytes of their size and alignment, made and taken down only by the C's functions.
+  - `Bulk::of` reads the attribute table, which `sa_setup` made with `ZPL_END` entries before any znode exists.
+- Findings:
+  - NIT: the placeholder vnode's and mount's member offsets and four of the vnode type numbers were not asserted, only the sizes. Resolution: asserted on both sides.
+
+### modules/zfs/src/zpl/zfsvfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfsvfs_create_impl` and `zfsvfs_free` have the whole `zfsvfs_t` to themselves: before it is published, and after its last user.
+  - Once its property callbacks are registered they may run on another thread (`zfs set`): from then on (`register_callbacks`, `setup`, `teardown`) no reference to the whole structure is made; members are read and written through the pointer, plain stores the C reads unlocked, as on FreeBSD.
+  - The callbacks reach the mount's flags through the placeholder mount's first word, which points at the mount's `Flags` while the `zfsvfs_t` is mounted; they are unregistered (`dsl_prop_unregister_all` waits for any running) before the `Flags` go.
+  - On each error path the objset is disowned and the `zfsvfs_t` freed exactly once.
+- Findings:
+  - COMMENT: the callbacks and `setup` made `&mut Zfsvfs` while other threads could read or run a callback. Resolution: fixed, member access only.
+  - NIT: `zfsvfs_setup`'s encryption-version check for read-write mounts is missing. Resolution: comes with read-write mounts (step 7).
+
+### modules/zfs/src/zpl/fs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The `zfsvfs_t` lives as long as its mount's `Zfs`; `end` (teardown, the objset's pointer cleared under its lock, disown) runs once, at the unmount, or at the drop if no unmount ran.
+  - `zfs_vfs_ref` runs under the objset's user-pointer lock, and the unmount clears that pointer under the same lock before the `Flags` go; `Flags::hold` and `begin_going` are a sequentially consistent pair (count then look; mark then wait), so no hold survives into the teardown.
+  - `Entered` holds the teardown lock as a reader for the length of an operation, and fails once the file system is marked unmounted.
+- Findings:
+  - BUG (as reviewed): a mount its type made but the VFS could not attach (its root failing, a lost race for the directory) was dropped without an unmount: the `zfsvfs_t` was freed still owning its dataset, its callbacks registered and the objset pointing at it. Resolution: fixed in the VFS, as FreeBSD's `vfs_domount_first` (`Namespace::abandon`: a forced unmount of a mount never attached; host test `a_mount_that_cannot_be_attached_is_unmounted`), and `Zfs`'s drop now ends a `zfsvfs_t` that was not.
+  - COMMENT: a forced unmount aborted after `begin_unmount` leaves the file system marked unmounted. Resolution: as FreeBSD's `zfs_umount`; said at `unmount_aborted`.
+  - NIT: the pointers to the boxed `Flags` and placeholder mount are taken before the boxes move into `Zfs`. Resolution: left; a box's contents do not move.
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A znode and its placeholder vnode are one allocation that does not move until freed; `z_vnode` and `v_data` point into it.
+  - A znode is made under its object's hold with no other znode for the object, and freed after its attribute handle is let go under the same hold and the teardown-inactive lock, and after it leaves the file system's list under its lock.
+  - The node is the znode's only owner; the VFS drops a node only by reclaiming it, and every vnode of a mount is reclaimed before the teardown, which waits for the list to empty.
+- Findings:
+  - COMMENT: a znode not reclaimed would leave the load and the teardown waiting forever. Resolution: the free moved to `Drop`, so a node dropped by any path frees its znode.
+  - NIT: `parent` read the attribute without entering the file system. Resolution: fixed.
+
+### modules/zfs/src/os/unmounted.rs (stage Z2 step 6.1)
+- Sites: see docs/unsafe-review.tsv
+- Invariants: as before; `zfs_vfs_ref`, `held` and `rele` moved to zpl/fs.rs, and nothing left here used them.
+- Findings: none.
+
+### kernel/src/exports.rs (stage Z2 step 6.1)
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `arc_mount` is `drop_slow!` for `Arc<vfs::Mount>`, named by its defining path, `vfs::mount::Mount`, as the other re-exported types are.
+- Findings: none (read by the lead only).

@@ -984,7 +984,14 @@ _Static_assert(ZPL_ATIME == 0 && ZPL_MTIME == 1 && ZPL_CTIME == 2 && ZPL_CRTIME 
     ZPL_XATTR == 9 && ZPL_RDEV == 10 && ZPL_FLAGS == 11 && ZPL_UID == 12 &&
     ZPL_GID == 13 && ZPL_SYMLINK == 17 && ZPL_PROJID == 21 && ZPL_END == 22,
     "zpl_attr_t");
-_Static_assert(VREG == 1 && VDIR == 2 && VLNK == 5, "vtype");
+_Static_assert(VREG == 1 && VDIR == 2 && VBLK == 3 && VCHR == 4 && VLNK == 5 &&
+    VSOCK == 6 && VFIFO == 7, "vtype");
+_Static_assert(offsetof(struct vnode, v_data) == 0 &&
+    offsetof(struct vnode, v_type) == 8 && offsetof(struct vnode, v_opaque) == 16,
+    "struct vnode");
+_Static_assert(offsetof(struct mount, vfs_data) == 0 &&
+    offsetof(struct mount, vfs_flag) == 8 && offsetof(struct mount, mnt_opaque) == 16 &&
+    VFS_RDONLY == 0x1 && VFS_NOSETUID == 0x8, "struct mount");
 
 /* The objset's pointer to its mounted file system, set under its lock. */
 void

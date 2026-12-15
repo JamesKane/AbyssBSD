@@ -1038,16 +1038,36 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             let disk = disk_at(s, &p, from)?;
             let read_only = flags & abi::mount::MNT_RDONLY != 0;
             let force = flags & abi::mount::MNT_FORCE != 0 || get(b"force").is_some();
-            let on = crate::fs::namespace().path_of(s, &covered, &crate::fs::root())?;
-            let fs = crate::fs::ufs::UfsFs::mount(s, disk, &on, read_only, force)?;
-            // `acls` and `nfsv4acls` are UFS's own options (`ffs_mount`),
-            // and exclusive; the superblock's `FS_ACLS` (`tunefs -a`) and
-            // `FS_NFS4ACLS` (`tunefs -N`) turn them on too (`ffs_mountfs`).
-            let sb = fs.sb_flags();
-            let nfs4 = get(b"nfsv4acls").is_some() || sb & ufs::sb::FS_NFS4ACLS != 0;
-            let posix = get(b"acls").is_some() || sb & ufs::sb::FS_ACLS != 0;
+            // `acls` and `nfsv4acls` are UFS's own options, and exclusive, which `ffs_mount`
+            // checks before the disk is touched.
+            let mut nfs4 = get(b"nfsv4acls").is_some();
+            let mut posix = get(b"acls").is_some() || flags & abi::mount::MNT_ACLS != 0;
             if nfs4 && posix {
                 return Err(Errno::EINVAL);
+            }
+            let on = crate::fs::namespace().path_of(s, &covered, &crate::fs::root())?;
+            let fs = crate::fs::ufs::UfsFs::mount(s, disk, &on, read_only, force)?;
+            // The superblock's `FS_ACLS` (`tunefs -a`) and `FS_NFS4ACLS` (`tunefs -N`) win over
+            // the options, the latter last (`ffs_mountfs`).
+            let sb = fs.sb_flags();
+            let on_name = alloc::string::String::from_utf8_lossy(&on);
+            if sb & ufs::sb::FS_ACLS != 0 {
+                if nfs4 {
+                    kprintln!(
+                        "WARNING: {on_name}: ACLs flag on fs conflicts with \"nfsv4acls\" \
+                         mount option; option ignored"
+                    );
+                }
+                (nfs4, posix) = (false, true);
+            }
+            if sb & ufs::sb::FS_NFS4ACLS != 0 {
+                if posix {
+                    kprintln!(
+                        "WARNING: {on_name}: NFSv4 ACLs flag on fs conflicts with \"acls\" \
+                         mount option; option ignored"
+                    );
+                }
+                (nfs4, posix) = (true, false);
             }
             let acls = if nfs4 {
                 abi::mount::MNT_NFS4ACLS
@@ -1185,7 +1205,13 @@ fn mount_opts(s: &Sleepable, opts: &[MountOption], flags: u64) -> SysResult {
             vfs::types::mount(s, &t, &req)?
         }
     };
-    let on = crate::fs::namespace().path_of(s, &covered, &crate::fs::root())?;
+    let on = match crate::fs::namespace().path_of(s, &covered, &crate::fs::root()) {
+        Ok(on) => on,
+        Err(e) => {
+            crate::fs::namespace().abandon(s, &m);
+            return Err(e);
+        }
+    };
     if let Err(e) = crate::fs::namespace().mount(s, covered, Arc::clone(&m), &on) {
         // A nullfs let go of the mount below.
         if let Some(n) = m.fs().as_any().downcast_ref::<vfs::nullfs::NullFs>() {
