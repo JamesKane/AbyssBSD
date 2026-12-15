@@ -585,9 +585,14 @@ pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Er
             .cast();
         (*zfsvfs).z_log = zil_open((*zfsvfs).z_os, zfs_get_data, sums);
         let writable = spa_writeable(dmu_objset_spa((*zfsvfs).z_os)) != 0;
-        if writable && zfs_abyss_zil_header_flags((*zfsvfs).z_log) & ZIL_REPLAY_NEEDED != 0 {
+        let refused = if writable && zil_replay_disable == 0 {
+            zfs_abyss_zil_unreplayable((*zfsvfs).z_log)
+        } else {
+            0
+        };
+        if refused != 0 {
             sched::lock::report(format_args!(
-                "zfs: a file system whose intent log needs replay is not mounted yet"
+                "zfs: an intent log with a record of type {refused} is not replayed yet; not mounted"
             ));
             zil_close((*zfsvfs).z_log);
             (*zfsvfs).z_log = null_mut();
@@ -597,17 +602,46 @@ pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Er
         if !readonly {
             zfs_abyss_setup_rw(zfsvfs);
         }
-        // Nothing to replay: a log the last owner left is let go (`zil_replay` does this).
-        if writable {
-            if zil_replay_disable != 0 {
-                zil_destroy((*zfsvfs).z_log, 0);
-            } else {
-                zil_destroy((*zfsvfs).z_log, 1);
-            }
-        }
+        // The unlinked set's drain and the log's replay come once the mount can reach its
+        // files (`Zfs::mounted`, [`replay`]).
         zfs_abyss_objset_set_user((*zfsvfs).z_os, zfsvfs.cast());
     }
     Ok(())
+}
+
+/// `zfsvfs_setup`'s replay of the intent log, after the unlinked set's drain (ziltest's order,
+/// which FreeBSD's comment gives): on a writable pool only, a read-only mount's flag lifted
+/// meanwhile, as FreeBSD's is, so the replayed operations may write. A record that fails is
+/// reported by `zil_replay` and ends the replay, and the log goes all the same (FreeBSD's
+/// does too); a log with a record this layer cannot replay yet was refused before the mount
+/// ([`setup`]'s `zfs_abyss_zil_unreplayable`).
+///
+/// # Safety
+/// `zfsvfs` is set up and mounted, its files reachable through `zfs_zget`, and no one else
+/// reaches the mount yet.
+pub(crate) unsafe fn replay(zfsvfs: *mut Zfsvfs) {
+    // SAFETY: the caller's contract: the objset is owned, the log open, the mount the
+    // caller's alone.
+    unsafe {
+        let os = (*zfsvfs).z_os;
+        if spa_writeable(dmu_objset_spa(os)) == 0 {
+            return;
+        }
+        if zil_replay_disable != 0 {
+            zil_destroy((*zfsvfs).z_log, 0);
+            return;
+        }
+        let vfs = (*zfsvfs).z_vfs;
+        let readonly = (*vfs).vfs_flag & super::unlink::VFS_RDONLY;
+        (*vfs).vfs_flag &= !super::unlink::VFS_RDONLY;
+        let namecache = (*zfsvfs).z_use_namecache;
+        (*zfsvfs).z_use_namecache = 0;
+        (*zfsvfs).z_replay = 1;
+        let _ = zil_replay(os, zfsvfs.cast(), (&raw const zfs_replay_vector).cast());
+        (*zfsvfs).z_replay = 0;
+        (*zfsvfs).z_use_namecache = namecache;
+        (*vfs).vfs_flag |= readonly;
+    }
 }
 
 /// `dk_zil_sums`' offset in `dataset_kstats_t`.

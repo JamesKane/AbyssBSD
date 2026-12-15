@@ -733,7 +733,7 @@ _Static_assert(ZFS_ACL_TRIVIAL == 0x4 && ZFS_ACL_AUTO_INHERIT == 0x40 &&
     ZFS_NO_EXECS_DENIED == 0x100 && ZFS_ARCHIVE == 0x800000000ULL &&
     ZFS_AV_MODIFIED == 0x40000000000ULL &&
     ZFS_PROJID == 0x800000000000ULL, "file flags");
-_Static_assert(ZFS_OLD_ZNODE_PHYS_SIZE == 0x108 && DNODE_MIN_SIZE == 512 &&
+_Static_assert(ZFS_OLD_ZNODE_PHYS_SIZE == 0x108 && DNODE_MIN_SIZE == 512 && DNODE_MAX_SIZE == 16384 &&
     DN_BONUS_SIZE(DNODE_MIN_SIZE) == DNODE_MIN_SIZE - 192, "bonus sizes");
 _Static_assert(sizeof (zfs_ace_hdr_t) == 8 && sizeof (ace_t) == 12 &&
     offsetof(ace_t, a_access_mask) == 4 && offsetof(ace_t, a_flags) == 8 &&
@@ -1030,6 +1030,116 @@ uint64_t
 zfs_abyss_zil_header_flags(zilog_t *zilog)
 {
 	return (zilog->zl_header->zh_flags);
+}
+
+/*
+ * The first record of a log to replay that this layer cannot replay yet, its type, or 0
+ * (zil_parse over what zil_replay_log_record would replay): an extended attribute
+ * directory's create (TX_MKXATTR, until step 8), a TX_SETATTR asking for a project
+ * identifier (sa_add_projid needs z_acl_cached), and a create whose dnode is not one to
+ * DNODE_MAX_SLOTS slots (dnode_hold_impl asserts on it). zil_replay destroys the log however
+ * its records end, so the mount is refused instead, the log kept.
+ */
+struct zfs_abyss_scan {
+	uint64_t claim_txg;
+	uint64_t replay_seq;
+	boolean_t swap;
+	uint64_t found;
+};
+
+static int
+zfs_abyss_scan_blk(zilog_t *zilog, const blkptr_t *bp, void *arg, uint64_t txg)
+{
+	(void) zilog, (void) bp, (void) arg, (void) txg;
+	return (0);
+}
+
+static int
+zfs_abyss_scan_lr(zilog_t *zilog, const lr_t *lr, void *arg, uint64_t txg)
+{
+	struct zfs_abyss_scan *sc = arg;
+	uint64_t seq = lr->lrc_seq, ltxg = lr->lrc_txg, type = lr->lrc_txtype;
+	uint64_t reclen = lr->lrc_reclen;
+
+	(void) zilog, (void) txg;
+	if (sc->swap) {
+		seq = BSWAP_64(seq);
+		ltxg = BSWAP_64(ltxg);
+		type = BSWAP_64(type);
+		reclen = BSWAP_64(reclen);
+	}
+	if (seq <= sc->replay_seq || ltxg < sc->claim_txg)
+		return (0);
+	type &= ~TX_CI;
+	switch (type) {
+	case TX_MKXATTR:
+		sc->found = type;
+		return (EOPNOTSUPP);
+	case TX_CREATE: case TX_MKDIR: case TX_SYMLINK:
+	case TX_CREATE_ACL: case TX_CREATE_ATTR: case TX_CREATE_ACL_ATTR:
+	case TX_MKDIR_ACL: case TX_MKDIR_ATTR: case TX_MKDIR_ACL_ATTR: {
+		uint64_t foid;
+
+		if (reclen < sizeof (_lr_create_t))
+			return (0);
+		foid = ((const _lr_create_t *)lr)->lr_foid;
+		if (sc->swap)
+			foid = BSWAP_64(foid);
+		if (LR_FOID_GET_SLOTS(foid) > DNODE_MAX_SLOTS) {
+			sc->found = type;
+			return (EINVAL);
+		}
+		return (0);
+	}
+	case TX_SETATTR: {
+		const lr_setattr_t *ls = (const lr_setattr_t *)lr;
+		const lr_attr_t *la = (const lr_attr_t *)(ls + 1);
+		uint64_t mask;
+		uint32_t size, word;
+
+		if (reclen < sizeof (*ls))
+			return (0);
+		mask = sc->swap ? BSWAP_64(ls->lr_mask) : ls->lr_mask;
+		if ((mask & AT_XVATTR) == 0)
+			return (0);
+		if (sc->swap || reclen < sizeof (*ls) + sizeof (*la)) {
+			/* An other-endian or short request: refused unread. */
+			sc->found = type;
+			return (EOPNOTSUPP);
+		}
+		size = la->lr_attr_masksize;
+		if (XVA_INDEX(XAT_PROJID) >= size ||
+		    reclen < sizeof (*ls) + sizeof (*la) +
+		    sizeof (uint32_t) * XVA_INDEX(XAT_PROJID))
+			return (0);
+		word = (&la->lr_attr_bitmap)[XVA_INDEX(XAT_PROJID)];
+		if (word & XVA_ATTRBIT(XAT_PROJID)) {
+			sc->found = type;
+			return (EOPNOTSUPP);
+		}
+		return (0);
+	}
+	default:
+		return (0);
+	}
+}
+
+uint64_t
+zfs_abyss_zil_unreplayable(zilog_t *zilog)
+{
+	const zil_header_t *zh = zilog->zl_header;
+	struct zfs_abyss_scan sc = {
+		.claim_txg = zh->zh_claim_txg,
+		.replay_seq = zh->zh_replay_seq,
+		.swap = BP_SHOULD_BYTESWAP(&zh->zh_log),
+		.found = 0,
+	};
+
+	if ((zh->zh_flags & ZIL_REPLAY_NEEDED) == 0)
+		return (0);
+	(void) zil_parse(zilog, zfs_abyss_scan_blk, zfs_abyss_scan_lr, &sc,
+	    zh->zh_claim_txg, B_TRUE);
+	return (sc.found);
 }
 
 /*
@@ -1598,3 +1708,51 @@ _Static_assert(sizeof (sa_bulk_attr_t) == 40 && sizeof (zfs_acl_phys_t) == 88 &&
     TX_LINK == 7 && STATE_CHANGED == 0x400 && CONTENT_MODIFIED == 0x600 &&
     ZPL_PAD == 14 && ZPL_ZNODE_ACL == 15 && ZPL_DACL_COUNT == 16 && ZPL_DACL_ACES == 19,
     "zfs_mknode's and zfs_aclset_common's constants (zpl/dir.rs, aclset.rs, sys.rs)");
+
+/*
+ * FreeBSD's IFTOVT (vfs_subr.c's iftovt_tab): the vnode type of a mode's file type, for
+ * replay's zfs_init_vattr.
+ */
+vtype_t
+spl_iftovt(mode_t mode)
+{
+	static const vtype_t tab[16] = {
+		VNON, VFIFO, VCHR, VNON, VDIR, VNON, VBLK, VNON,
+		VREG, VNON, VLNK, VNON, VSOCK, VNON, VNON, VNON
+	};
+
+	return (tab[(mode & 0170000) >> 12]);	/* S_IFMT */
+}
+
+/*
+ * FreeBSD's ksid_lookupdomain and ksiddomain_rele (its spl's sys/sid.h): a domain of a pool's FUID
+ * table, its name copied.
+ */
+ksiddomain_t *
+ksid_lookupdomain(const char *dom)
+{
+	size_t len = strlen(dom);
+	ksiddomain_t *kd = kmem_zalloc(sizeof (ksiddomain_t), KM_SLEEP);
+
+	kd->kd_name = kmem_zalloc(len + 1, KM_SLEEP);
+	memcpy(kd->kd_name, dom, len);
+	return (kd);
+}
+
+void
+ksiddomain_rele(ksiddomain_t *kd)
+{
+	kmem_free(kd->kd_name, strlen(kd->kd_name) + 1);
+	kmem_free(kd, sizeof (ksiddomain_t));
+}
+
+/*
+ * VOP_UNLOCK of the vnode a create returned (replay's zfs_replay_create): FreeBSD's create
+ * returns it locked; this layer's returns it unlocked (the VFS locks a new vnode where it
+ * takes it), so there is nothing to unlock. Nothing here calls vn_lock.
+ */
+void
+zfs_vn_unlock(struct vnode *vp)
+{
+	(void) vp;
+}

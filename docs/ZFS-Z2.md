@@ -834,3 +834,42 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   Not yet: page write-back for mapped ZFS files (step 9) must take FreeBSD's order against a
   truncate that holds the range lock; `zfs_write_simple` comes with replay (7.6). Stack marks
   (debug): setattr 7,584 on x86_64, 8,528 on aarch64 (a truncate's free).
+- **Step 7.6, the intent log replayed** (2026-12-15). A mount replays its dataset's intent
+  log as `zfsvfs_setup` does: on a writable pool only, after the unlinked set's drain (from
+  `Zfs::mounted`, the first point `zfs_zget` reaches the mount), on a read-only mount too with
+  its flag lifted meanwhile, with `z_replay` set and the name cache off; the refusal of step 6
+  goes. Every record type was followed from `zfs_replay_vector` to code or an error, macros
+  included: the layer gained `zfs_write_simple` (`vn_rdwr`'s write: the kernel's buffer,
+  `IO_SYNC`, the kernel's credential), `zfs_setacl` with `zfs_vsec_2_aclp`,
+  `zfs_copy_ace_2_fuid` and `zfs_ace_valid` (aclset.rs; step 8's `setfacl` comes to it),
+  `zfs_cmpldev` and `zfs_external_acl` under their C names, `IFTOVT`, the FUID table's
+  domains (`ksid_lookupdomain`, which any mount of a pool with domains reached), and
+  `VOP_UNLOCK` of a created vnode (nothing: the layer's creates return theirs unlocked); each
+  was a panic on the pool's own data. `zil_replay` destroys the log however its records end
+  (FreeBSD's too), so a log holding a record this layer cannot replay yet is found first
+  (`zfs_abyss_zil_unreplayable`, a `zil_parse` over what replay would replay) and its mount
+  refused, the log kept: an extended attribute directory's create (`TX_MKXATTR`, step 8), a
+  `TX_SETATTR` asking for a project identifier, and a create whose dnode is not one to 32
+  slots. `sa_add_projid` rewrites a file's attributes with its list from `z_acl_cached`, which
+  stays null here, so it would lose the list (and read it through the unwritten
+  `zfs_acl_node_read`): a project identifier added to a file without one is refused
+  (`EOPNOTSUPP`), which only another system's log asks for on FreeBSD. Creates take a list (`vsecp`, through
+  `zfs_acl_ids_create`) and optional attributes (`secpolicy_xvattr`, then `zfs_xvattr_set` of
+  the new file), as replay's `_ACL` and `_ATTR` records give them; `zfs_mkdir` drops a list as
+  FreeBSD's does. A replayed record's dnode size outside one to 32 slots is refused
+  (`EINVAL`) where FreeBSD's `zfs_mknode` would assert, behind the scan above, which refuses
+  the log first (`dnode_try_claim` in `zfs_replay_create` would assert before it). The `kld` case imports FreeBSD's
+  replay pool writable, mounts it read-only, and finds its files as FreeBSD's replay left them
+  (`ls -loR`, every file's sha256, the times the records carry); a second mount, the log spent,
+  finds the same. Replayed writes, truncations and directory changes take the replay's time,
+  on FreeBSD too (its capture replayed in the minute it was made, so its listing shows one
+  minute throughout). Not yet: the list and the extended attribute the log also set are read
+  from step 8; `zfs_zget` under the intent log's own load (`zfs_get_data`) has its stress with
+  fsx at step 9. Open, shared with FreeBSD: an export of a read-only pool just after its
+  datasets' unmount can answer `EBUSY` (once in the runs): a dataset directory's pool
+  reference goes on the eviction queue (`dsl_dir_evict_async`), which `spa_export_common`
+  waits for (`spa_evicting_os_wait`) only on a pool that syncs. Open, not the file system's: once in
+  the runs (release, aarch64), `zpool list` just after the load exited 0 with nothing on the
+  test's pipe where it prints `no pools available` (its `printf`, flushed at exit); the case
+  passed on its rerun. A pipe that loses a writer's last data at its exit, or ends its read
+  early, would explain it.

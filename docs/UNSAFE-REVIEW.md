@@ -4572,3 +4572,35 @@ The lead made the fixes, tested, not reviewed again.
   - `chmod_setattr` and `chown_setattr` follow `zfs_acl_chmod_setattr` and `zfs_acl_chown_setattr`; the kept list is let go wherever FreeBSD replaces `z_acl_cached`.
   - The new externs have OpenZFS's prototypes.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.6
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (the intent log
+replayed). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/aclset.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `VSecAttr` mirrors `vsecattr_t`, its offsets asserted; `vsec_2_aclp` reads at most `MAX_ACL_ENTRIES` entries of at most `sizeof (ace_object_t)` each (about 44 KiB), unaligned, as `zfs_copy_ace_2_fuid` reads them; replay's records sit in `zil_replay`'s buffer of twice `SPA_MAXBLOCKSIZE`.
+  - `zfs_setacl` follows FreeBSD's order (`ENOSYS`, immutable `EPERM`, `WRITE_ACL`, the list, its wide flags kept); the transaction is aborted only before its assignment and committed after; the domains (`fuidp`) are freed on every path.
+  - `AclIds` frees its domains once, on drop; `ids_create` frees them itself on an early return.
+- Findings: none in the file.
+
+### modules/zfs/src/zpl/zfsvfs.rs, fs.rs, dir.rs, setattr.rs, os_layer.c
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `replay` runs from `Zfs::mounted` after the drain, on a writable pool only, the mount the caller's alone; the read-only flag, `z_replay` and `z_use_namecache` are restored after.
+  - Every type in `zfs_replay_vector` reaches code or an errno, the macros (`IFTOVT`, `VOP_UNLOCK`) included.
+  - A create's optional attributes are a copy (`given`) made from the C's pointer before any reference to its `vattr_t`; the log reads that copy.
+- Findings:
+  - BUG: `zil_replay` destroys the log however its records end, so a record this layer refuses (`TX_MKXATTR`) would have discarded the rest of the log where FreeBSD replays it; the comments said the log was kept. Resolution: the log is scanned first (`zfs_abyss_zil_unreplayable`) and such a mount refused, the log kept.
+  - BUG: `sa_add_projid` calls the unwritten `zfs_acl_node_read` whenever `z_acl_cached` is null (always here), and rewrites the attributes without the list: a replayed `TX_SETATTR` with a project identifier would have panicked. Resolution: a project identifier added to a file without one is refused before the transaction; the scan refuses such a log.
+  - NIT: a replayed dnode size of more than 32 slots asserts in `zfs_replay_create`'s `dnode_try_claim` before `zfs_mknode`'s check. Resolution: the scan refuses it first.
+  - NIT: `ksid_lookupdomain` copies each domain as FreeBSD's `sys/sid.h` does; `HAVE_KSID` is not defined, so `zfs_fuid_create` returns the identifier. Resolution: none needed.
+
+### modules/zfs/src/zpl/znode.rs, unlink.rs, sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_write_simple`'s transfer is one kernel vector of the caller's buffer, alive across `zfs_write`; `uiomove` handles `UIO_SYSSPACE`, and the user-space limit is not reached (no transfer).
+  - `zfs_cmpldev` and `zfs_external_acl` are the existing functions under their C names; the new externs have OpenZFS's prototypes.
+- Findings: none.

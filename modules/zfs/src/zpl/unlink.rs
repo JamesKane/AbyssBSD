@@ -37,7 +37,7 @@ const OBJECT_END: u64 = u64::MAX;
 /// `ZFS_DIRENT_OBJ`: a directory entry's object, below its type.
 pub(crate) const DIRENT_OBJ_MASK: u64 = (1 << 48) - 1;
 /// `VFS_RDONLY`.
-const VFS_RDONLY: u64 = 0x1;
+pub(crate) const VFS_RDONLY: u64 = 0x1;
 
 fn is_dir(zp: *mut Znode) -> bool {
     rd!(zp, z_mode) & S_IFMT == S_IFDIR
@@ -469,6 +469,16 @@ unsafe fn rmnode(zp: *mut Znode) {
             drain_later(z);
         }
     }
+}
+
+/// [`external_acl`] under its C name, for `zfs_sa_upgrade_txholds`.
+///
+/// # Safety
+/// As [`external_acl`].
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn zfs_external_acl(zp: *mut Znode) -> u64 {
+    // SAFETY: the caller's contract.
+    unsafe { external_acl(zp) }
 }
 
 /// `zfs_external_acl`: an old-layout file's access list object, or 0.

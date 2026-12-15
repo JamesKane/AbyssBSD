@@ -41,12 +41,11 @@ variables! {
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    ksid_lookupdomain ksiddomain_rele spl_iftovt
     vn_flush_cached_data
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
     zfs_blake3_hash_many_sse41 zfs_sha256_block_armv8 zfs_sha256_block_neon
-    zfs_sha512_block_armv8 zfs_vn_unlock
+    zfs_sha512_block_armv8
 }
 
 // spl/spl_procfs_list.c: implement.
@@ -64,23 +63,15 @@ unwritten! {
     abd_alloc_from_pages abd_free_linear_page
 }
 
-// zfs/zfs_acl.c: implement file system creation, refuse the rest.
+// zfs/zfs_acl.c: implement (zfs_setacl and zfs_external_acl are zpl/aclset.rs and
+// zpl/unlink.rs). zfs_sa_upgrade reaches the rest only with z_acl_cached set, which stays
+// null; sa_add_projid reads the list (zfs_acl_node_read) whenever it is null, so a project
+// identifier added to a file without one is refused (zpl/setattr.rs).
 unwritten! {
-    zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform zfs_external_acl zfs_getacl zfs_setacl
+    zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform zfs_getacl
 }
 
-// zfs/zfs_dir.c: refuse.
+// zfs/zfs_znode_os.c: nothing reaches it (zfs_cmpldev is zpl/znode.rs).
 unwritten! {
-    zfs_make_xattrdir
-}
-
-// zfs/zfs_vnops_os.c: refuse (zfs_create, zfs_mkdir, zfs_symlink and zfs_link are zpl/dir.rs,
-// zfs_setattr and zfs_space zpl/setattr.rs).
-unwritten! {
-    zfs_write_simple
-}
-
-// zfs/zfs_znode_os.c: implement file system creation, refuse the rest.
-unwritten! {
-    zfs_cmpldev zfs_rlimit_fsize
+    zfs_rlimit_fsize
 }

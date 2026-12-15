@@ -252,9 +252,10 @@ impl FileSystem for Zfs {
         // SAFETY: set up and owning its objset; nothing else reaches the mount yet.
         unsafe {
             let z = self.zfsvfs;
-            if (*(*z).z_vfs).vfs_flag & 0x1 == 0 {
+            if (*(*z).z_vfs).vfs_flag & super::unlink::VFS_RDONLY == 0 {
                 super::unlink::unlinked_drain(z);
             }
+            super::zfsvfs::replay(z);
         }
         // What a callback changed between the mount's making and now.
         let now = self.flags.flags.load(Ordering::Acquire);

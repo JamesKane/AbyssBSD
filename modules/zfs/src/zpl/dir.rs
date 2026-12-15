@@ -21,7 +21,8 @@ use abi::errno::Errno;
 use abi::stat::{S_IFDIR, S_IFMT, S_IFREG, S_ISVTX};
 use security::{Cred, Priv};
 
-use super::aclset::{self, AclIds, Made, NewFile, OldAclPhys};
+use super::aclset::{self, AclIds, Made, NewFile, OldAclPhys, VSecAttr};
+use super::setattr::XVattr;
 use super::sys::*;
 use super::zfsvfs::errno;
 use super::znode::{ObjHold, zbox};
@@ -317,6 +318,14 @@ unsafe fn mknode(
     }
     if dnodesize == 0 {
         dnodesize = DNODE_MIN_SIZE;
+    }
+    // A replayed record's size is the log's: one FreeBSD would assert on (`DNODE_MIN_SLOTS` to
+    // `DNODE_MAX_SLOTS` whole slots) is refused.
+    if replay
+        && (!(DNODE_MIN_SIZE..=DNODE_MAX_SIZE).contains(&dnodesize)
+            || dnodesize % DNODE_MIN_SIZE != 0)
+    {
+        return Err(Errno::EINVAL);
     }
     let sa = rd!(z, z_use_sa) != 0;
     let obj_type = if sa { DMU_OT_SA } else { DMU_OT_ZNODE };
@@ -715,10 +724,12 @@ pub(crate) unsafe extern "C" fn zfs_create(
     vsecp: *mut c_void,
     _mnt_ns: *mut c_void,
 ) -> c_int {
+    // SAFETY: the caller's contract: an `xvattr_t` if its mask says so, copied before `va`.
+    let xva = unsafe { super::setattr::given(vap) };
     // SAFETY: the caller's contract.
     let (name, va) = unsafe { (CStr::from_ptr(name), &mut *vap) };
     // SAFETY: the caller's contract.
-    match unsafe { create(dzp, name, va, cr.cast(), vsecp, zpp) } {
+    match unsafe { create(dzp, name, va, xva.as_ref(), cr.cast(), vsecp.cast(), zpp) } {
         Ok(zp) => {
             // SAFETY: the caller's contract.
             unsafe { zpp.write(zp) };
@@ -736,8 +747,9 @@ pub(crate) unsafe fn create(
     dzp: *mut Znode,
     name: &CStr,
     va: &mut Vattr,
+    xva: Option<&XVattr>,
     cr: *const Cred,
-    vsecp: *mut c_void,
+    vsecp: *mut VSecAttr,
     zpp: *mut *mut Znode,
 ) -> Result<*mut Znode, Errno> {
     let z = rd!(dzp, z_zfsvfs);
@@ -751,10 +763,9 @@ pub(crate) unsafe fn create(
     let _in = unsafe { enter_verify(dzp) }?;
     // SAFETY: entered.
     unsafe { name_check(z, name) }?;
-    if va.va_mask & AT_XVATTR != 0 || !vsecp.is_null() {
-        // An extended attribute set or a list given: replay of records FreeBSD's own creates
-        // never log (docs/ZFS-Z2.md step 7.6).
-        return Err(Errno::EOPNOTSUPP);
+    if xva.is_some() {
+        // SAFETY: the caller's contract.
+        super::setattr::policy_xvattr(unsafe { &*cr })?;
     }
     if !zpp.is_null() {
         // SAFETY: the caller's contract.
@@ -769,8 +780,8 @@ pub(crate) unsafe fn create(
     if rd!(dzp, z_pflags) & PF_XATTR_FLAG != 0 && va.va_type != VREG {
         return Err(Errno::EINVAL);
     }
-    // SAFETY: as above.
-    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr) }?;
+    // SAFETY: as above; a list given is readable (the caller's contract).
+    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr, vsecp.as_ref()) }?;
     // `S_ISREG` and `S_ISDIR` of the mode as given, which a create's is not (its permissions
     // only) and replay's is.
     let projid = match va.va_mode & S_IFMT {
@@ -785,6 +796,7 @@ pub(crate) unsafe fn create(
     let fuidp = ids.fuidp;
     let dz = dzp;
     let vap: *const Vattr = va;
+    let logvap = xva.map_or(vap.cast_mut(), super::setattr::as_vattr);
     // SAFETY: as above, for each closure's call inside `make`.
     let zp = unsafe {
         make(
@@ -808,11 +820,14 @@ pub(crate) unsafe fn create(
                     );
                 }
             },
-            &|_, _| {},
+            &|zp, tx| {
+                if let Some(x) = xva {
+                    super::setattr::set_new(zp, x, tx);
+                }
+            },
             &|zp, tx| {
                 let txtype = u64::from(
-                    zfs_log_create_txtype(Z_FILE, null_mut(), vap.cast_mut().cast())
-                        .cast_unsigned(),
+                    zfs_log_create_txtype(Z_FILE, vsecp.cast(), logvap.cast()).cast_unsigned(),
                 );
                 zfs_log_create(
                     rd!(z, z_log),
@@ -821,9 +836,9 @@ pub(crate) unsafe fn create(
                     dz,
                     zp,
                     name.as_ptr(),
-                    null_mut(),
+                    vsecp.cast(),
                     fuidp,
-                    vap.cast_mut().cast(),
+                    logvap.cast(),
                 );
             },
         )
@@ -879,6 +894,22 @@ pub(crate) unsafe fn name_check(zfsvfs: *mut Zfsvfs, name: &CStr) -> Result<(), 
     }
 }
 
+/// `zfs_make_xattrdir`, replay's `TX_MKXATTR`: refused until extended attribute directories
+/// are written (docs/ZFS-Z2.md step 8). A log holding one is refused before its replay
+/// starts (`zfs_abyss_zil_unreplayable`), so this is not reached from a mount.
+///
+/// # Safety
+/// None: nothing is read.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn zfs_make_xattrdir(
+    _zp: *mut Znode,
+    _vap: *mut Vattr,
+    _xzpp: *mut *mut Znode,
+    _cr: *mut c_void,
+) -> c_int {
+    Errno::EOPNOTSUPP as c_int
+}
+
 /// `zfs_mkdir`: a directory named `name` in `dzp`.
 ///
 /// # Safety
@@ -894,10 +925,12 @@ pub(crate) unsafe extern "C" fn zfs_mkdir(
     _vsecp: *mut c_void,
     _mnt_ns: *mut c_void,
 ) -> c_int {
+    // SAFETY: the caller's contract: an `xvattr_t` if its mask says so, copied.
+    let xva = unsafe { super::setattr::given(vap) };
     // SAFETY: the caller's contract.
     let (name, va) = unsafe { (CStr::from_ptr(name), &*vap) };
     // SAFETY: the caller's contract.
-    match unsafe { mkdir(dzp, name, va, cr.cast(), zpp) } {
+    match unsafe { mkdir(dzp, name, va, xva.as_ref(), cr.cast(), zpp) } {
         Ok(zp) => {
             // SAFETY: the caller's contract.
             unsafe { zpp.write(zp) };
@@ -915,6 +948,7 @@ pub(crate) unsafe fn mkdir(
     dzp: *mut Znode,
     name: &CStr,
     va: &Vattr,
+    xva: Option<&XVattr>,
     cr: *const Cred,
     zpp: *mut *mut Znode,
 ) -> Result<*mut Znode, Errno> {
@@ -932,12 +966,13 @@ pub(crate) unsafe fn mkdir(
     }
     // SAFETY: entered.
     unsafe { name_check(z, name) }?;
-    // FreeBSD's `zfs_mkdir` takes no list (`vsecp`).
-    if va.va_mask & AT_XVATTR != 0 {
-        return Err(Errno::EOPNOTSUPP);
+    if xva.is_some() {
+        // SAFETY: the caller's contract.
+        super::setattr::policy_xvattr(unsafe { &*cr })?;
     }
+    // FreeBSD's `zfs_mkdir` takes no list (`vsecp`): replay's is dropped there too.
     // SAFETY: entered; the directory is locked.
-    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr) }?;
+    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr, None) }?;
     if !zpp.is_null() {
         // SAFETY: the caller's contract.
         unsafe { zpp.write(null_mut()) };
@@ -954,6 +989,7 @@ pub(crate) unsafe fn mkdir(
     let fuidp = ids.fuidp;
     let dz = dzp;
     let vap: *const Vattr = va;
+    let logvap = xva.map_or(vap.cast_mut(), super::setattr::as_vattr);
     // SAFETY: as above, for each closure's call inside `make`.
     let zp = unsafe {
         make(
@@ -977,10 +1013,14 @@ pub(crate) unsafe fn mkdir(
                     c_int::try_from(acl_bytes + SA_BASE_ATTR_SIZE).unwrap_or(0),
                 );
             },
-            &|_, _| {},
+            &|zp, tx| {
+                if let Some(x) = xva {
+                    super::setattr::set_new(zp, x, tx);
+                }
+            },
             &|zp, tx| {
                 let txtype = u64::from(
-                    zfs_log_create_txtype(Z_DIR, null_mut(), vap.cast_mut().cast()).cast_unsigned(),
+                    zfs_log_create_txtype(Z_DIR, null_mut(), logvap.cast()).cast_unsigned(),
                 );
                 zfs_log_create(
                     rd!(z, z_log),
@@ -991,7 +1031,7 @@ pub(crate) unsafe fn mkdir(
                     name.as_ptr(),
                     null_mut(),
                     fuidp,
-                    vap.cast_mut().cast(),
+                    logvap.cast(),
                 );
             },
         )
@@ -1058,7 +1098,7 @@ pub(crate) unsafe fn symlink(
         return Err(Errno::ENAMETOOLONG);
     }
     // SAFETY: entered; the directory is locked.
-    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr) }?;
+    let mut ids = unsafe { aclset::ids_create(dzp, &new_file(va, z), cr, None) }?;
     // SAFETY: as above.
     unsafe { dirent_new(dzp, name) }?;
     // SAFETY: as above.

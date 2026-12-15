@@ -2803,31 +2803,161 @@ zfs_writes(void)
 }
 
 /*
- * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
- * writable, and its pool with an intent log left to replay, whose mount on a writable
- * pool is refused until replay comes with writing (step 7) and which mounts on a
- * read-only one, which replays nothing.
+ * FreeBSD's `ls -loR` of abz2zil after its replay (tests/corpus/zfs/z2/abz2zil-listing.txt),
+ * as listing_mask leaves it, owners by number.
+ */
+static const char zil_listing[] =
+    "drwxr-xr-x 2 0 0 uarch 3 base\n"
+    "drwxr-xr-x 3 0 0 uarch 6 made\n"
+    "-rw-r--r-- 1 0 0 uarch 1048576 random\n"
+    "-rw-r--r-- 2 0 0 uarch 100000 written\n"
+    "\n"
+    "./base:\n"
+    "-rw-r--r-- 1 0 0 uarch 7 renamed\n"
+    "\n"
+    "./made:\n"
+    "drwxr-xr-x 2 0 0 uarch 2 deeper\n"
+    "-rw------- 1 65534 0 uarch 0 file\n"
+    "-rw-r--r-- 2 0 0 uarch 100000 hard\n"
+    "lrwxr-xr-x 1 0 0 uarch 10 sym -> ../written\n"
+    "\n"
+    "./made/deeper:\n"
+    "";
+
+/*
+ * `ls -l`'s times taken out of a masked listing: a replayed write, truncation or change of
+ * a directory takes the replay's time, on FreeBSD too (its capture replayed in the minute
+ * it was made), so only the times a record carries are checked, by stat.
  */
 static void
-zfs_mounts(int id)
+listing_untimed(char *text)
 {
-	char out[512];
+	static const char *const months[] = { "Jan ", "Feb ", "Mar ", "Apr ", "May ",
+	    "Jun ", "Jul ", "Aug ", "Sep ", "Oct ", "Nov ", "Dec " };
+	char *p, *end;
+	size_t m;
+
+	for (p = text; *p != '\0'; p++) {
+		if (p == text || p[-1] != ' ')
+			continue;
+		for (m = 0; m < nitems(months); m++)
+			if (strncmp(p, months[m], 4) == 0)
+				break;
+		if (m == nitems(months))
+			continue;
+		/* "Mon DD HH:MM " or "Mon DD  YYYY ": three fields. */
+		end = p;
+		for (int f = 0; f < 3 && end != NULL; f++) {
+			end = strchr(end, ' ');
+			if (end != NULL)
+				end++;
+		}
+		if (end == NULL)
+			continue;
+		memmove(p, end, strlen(end) + 1);
+	}
+}
+
+/*
+ * The replay pool mounted after a writable import, read-only (FreeBSD replays then too,
+ * its flag lifted meanwhile): the log's writes, names, truncations, owners and modes are
+ * there as FreeBSD's replay left them (the times the records carry), and a second mount,
+ * with the log spent, finds the same. The list and the extended attribute the log also set
+ * are read from step 8.
+ */
+static void
+zfs_replayed(void)
+{
+	static char out[4096];
+	static const struct {
+		const char *path, *sum;
+	} sums[] = {
+		{ "base/renamed", "9160d4be34c8695bd172a76c7c7966587ea5a4d991ad22c87b2b91af54aa9ebb" },
+		{ "made/file", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+		{ "made/hard", "7e7970088224ef68c7df1dc5e46e55f25dcccc207ebfa62c0ba0fa5eb4d2d2cb" },
+		{ "random", "8f7e9e97dd1f9b67cc9d9d264c63f6942480da33e5f0b82517b0131e667d644e" },
+		{ "written", "7e7970088224ef68c7df1dc5e46e55f25dcccc207ebfa62c0ba0fa5eb4d2d2cb" },
+	};
 	char *mount[] = { __DECONST(char *, "/rescue/mount"),
 	    __DECONST(char *, "-t"), __DECONST(char *, "zfs"),
 	    __DECONST(char *, "-o"), __DECONST(char *, "ro"),
 	    __DECONST(char *, "abz2zil"), __DECONST(char *, "/tmp/zmnt"), NULL };
-	int status;
+	char *ls[] = { __DECONST(char *, "/rescue/ls"), __DECONST(char *, "-loR"),
+	    __DECONST(char *, "."), NULL };
+	static const char *const stamped[] = { "base/renamed", "made/deeper", "made/file",
+	    "made/sym" };
+	struct stat st;
+	static unsigned char buf[65536];
+	unsigned char digest[SHA256_DIGEST_LENGTH];
+	char hex[2 * SHA256_DIGEST_LENGTH + 1], path[64];
+	SHA256_CTX ctx;
+	size_t i, j;
+	ssize_t n;
+	int fd, round, status;
 
+	for (round = 0; round < 2; round++) {
+		ZPOOL("import", "-fN", "-ocachefile=none", "abz2zil", NULL, NULL);
+		status = run(mount, out, sizeof(out));
+		CHECK(status == 0, "mount %d: %d %s", round, status, out);
+		if (status != 0) {
+			ZPOOL("export", "abz2zil", NULL, NULL, NULL, NULL);
+			return;
+		}
+		CHECK(chdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+		CHECK(setenv("TZ", "CST6", 1) == 0, "%s", strerror(errno));
+		status = run(ls, out, sizeof(out));
+		CHECK(unsetenv("TZ") == 0, "%s", strerror(errno));
+		CHECK(chdir("/") == 0, "%s", strerror(errno));
+		listing_mask(out);
+		listing_untimed(out);
+		CHECK(status == 0 && strcmp(out, zil_listing) == 0,
+		    "replayed ls -loR %d, status %d:\n%s", round, status, out);
+		/*
+		 * The times the records carry: the creates' (their record's), and what the
+		 * log did not touch; FreeBSD's listing shows them in the minute 15:20 of
+		 * 2026-12-14, US Central.
+		 */
+		for (i = 0; i < nitems(stamped); i++) {
+			snprintf(path, sizeof(path), "/tmp/zmnt/%s", stamped[i]);
+			CHECK(lstat(path, &st) == 0 && st.st_mtim.tv_sec >= 1797283200 &&
+			    st.st_mtim.tv_sec < 1797283260, "%s: mtime %jd", path,
+			    (intmax_t)st.st_mtim.tv_sec);
+		}
+		for (i = 0; i < nitems(sums); i++) {
+			snprintf(path, sizeof(path), "/tmp/zmnt/%s", sums[i].path);
+			fd = open(path, O_RDONLY);
+			CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+			SHA256_Init(&ctx);
+			while (fd >= 0 && (n = read(fd, buf, sizeof(buf))) > 0)
+				SHA256_Update(&ctx, buf, (size_t)n);
+			if (fd >= 0)
+				close(fd);
+			SHA256_Final(digest, &ctx);
+			for (j = 0; j < sizeof(digest); j++)
+				snprintf(hex + 2 * j, 3, "%02x", digest[j]);
+			CHECK(strcmp(hex, sums[i].sum) == 0, "replayed %s: sum %s, not %s",
+			    path, hex, sums[i].sum);
+		}
+		CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+		ZPOOL("export", "abz2zil", NULL, NULL, NULL, NULL);
+	}
+	printf("kld: FreeBSD's pool replays its intent log as there\n");
+}
+
+/*
+ * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
+ * writable, and its pool with an intent log left to replay, which mounts on a read-only
+ * import, replaying nothing, and replays on a writable one (step 7.6).
+ */
+static void
+zfs_mounts(int id)
+{
 	zfs_mount_one("abz2pop", "-oreadonly=on", id);
 	zfs_mount_one("abz2pop", "-oreadonly=off", id);
 	zfs_mount_one("abz2zil", "-oreadonly=on", id);
 	zfs_listing();
 	zfs_writes();
-	ZPOOL("import", "-fN", "-ocachefile=none", "abz2zil", NULL, NULL);
-	status = run(mount, out, sizeof(out));
-	CHECK(status != 0 && strstr(out, "Operation not supported") != NULL,
-	    "the replay mount: %d %s", status, out);
-	ZPOOL("export", "abz2zil", NULL, NULL, NULL, NULL);
+	zfs_replayed();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }

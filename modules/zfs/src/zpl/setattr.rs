@@ -736,6 +736,14 @@ unsafe fn changed(
             }
         }
     }
+    // `sa_add_projid` rewrites a file's attributes with its list from `z_acl_cached`, which
+    // stays null in this layer (it would read the list through the unwritten
+    // `zfs_acl_node_read`, and without it lose the list): a project identifier added to a
+    // file that has none is refused. Only another system's log asks for one on FreeBSD
+    // (replay refuses such a log before it starts, `zfs_abyss_zil_unreplayable`).
+    if projid != INVALID_PROJID && rd!(zp, z_pflags) & PF_PROJID == 0 {
+        return Err(Errno::EOPNOTSUPP);
+    }
     // SAFETY: the caller's contract.
     let tx = unsafe { dmu_tx_create(os) };
     let abort = |e: Errno| -> Result<bool, Errno> {
@@ -1101,6 +1109,10 @@ unsafe fn owner_to(dzp: *mut Znode, zp: *mut Znode) -> c_int {
     {
         return 0;
     }
+    // A project identifier added to a file that has none is refused, as in `changed`.
+    if rd!(zp, z_projid) != rd!(dzp, z_projid) && rd!(zp, z_pflags) & PF_PROJID == 0 {
+        return Errno::EOPNOTSUPP as c_int;
+    }
     let hdl = rd!(zp, z_sa_hdl);
     // SAFETY: the caller's contract.
     unsafe {
@@ -1155,6 +1167,41 @@ unsafe fn owner_to(dzp: *mut Znode, zp: *mut Znode) -> c_int {
         }
         if e == Errno::ENOENT as c_int { 0 } else { e }
     }
+}
+
+/// The optional attributes a create's caller gave with `vap` (`AT_XVATTR`, replay's), copied.
+///
+/// # Safety
+/// `vap` is a readable `vattr_t`, an `xvattr_t` if its mask has `AT_XVATTR`.
+pub(crate) unsafe fn given(vap: *const Vattr) -> Option<XVattr> {
+    // SAFETY: the caller's contract.
+    unsafe { ((*vap).va_mask & AT_XVATTR != 0).then(|| XVattr::from_c(vap)) }
+}
+
+/// `secpolicy_xvattr`: whether `cr` may give a new file optional attributes.
+pub(crate) fn policy_xvattr(cr: &Cred) -> Result<(), Errno> {
+    if fs_owner(cr) {
+        Ok(())
+    } else {
+        cr.priv_check(Priv::VfsSysflags)
+    }
+}
+
+/// `zfs_mknode`'s `zfs_xvattr_set` of a new file's optional attributes; what it returns of
+/// them goes to a copy, which no caller reads.
+///
+/// # Safety
+/// `zp` is the new file's znode, `tx` assigned.
+pub(crate) unsafe fn set_new(zp: *mut Znode, x: &XVattr, tx: *mut Tx) {
+    let mut x = *x;
+    x.fix();
+    // SAFETY: the caller's contract.
+    unsafe { xvattr_set(zp, &mut x, tx) };
+}
+
+/// The `vattr_t` the intent log reads of `x`: the copy's own, with its optional attributes.
+pub(crate) fn as_vattr(x: &XVattr) -> *mut Vattr {
+    core::ptr::from_ref(x).cast_mut().cast()
 }
 
 /// `zfs_space`: `F_FREESP` of the range `bfp` names (`l_len` 0: to the end), logged; for

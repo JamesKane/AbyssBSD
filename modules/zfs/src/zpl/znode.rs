@@ -564,6 +564,12 @@ fn time(stamp: [u64; 2]) -> Timespec {
     }
 }
 
+/// `zfs_cmpldev` under its C name, for replay's creates (`zfs_init_vattr`).
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn zfs_cmpldev(dev: u64) -> u64 {
+    cmpldev(dev)
+}
+
 /// `zfs_cmpldev`: the 64-bit on-disk device number as FreeBSD's `dev_t` (`makedev`).
 fn cmpldev(dev: u64) -> u64 {
     let (x, y) = (dev >> 32, dev & 0xffff_ffff);
@@ -961,13 +967,13 @@ impl DirectoryNode for ZNode {
         // the credential live across the call.
         let zp = measure(Path::Create, || unsafe {
             match node {
-                NewNode::Directory => dir::mkdir(dzp, cname, &va, cr, null_mut()),
+                NewNode::Directory => dir::mkdir(dzp, cname, &va, None, cr, null_mut()),
                 NewNode::Symlink(_) => {
                     let target =
                         core::ffi::CStr::from_bytes_with_nul(&target).map_err(|_| Errno::EINVAL)?;
                     dir::symlink(dzp, cname, &va, target, cr)
                 }
-                _ => dir::create(dzp, cname, &mut va, cr, null_mut(), null_mut()),
+                _ => dir::create(dzp, cname, &mut va, None, cr, null_mut(), null_mut()),
             }
         })?;
         let ino = rd!(zp, z_id);
@@ -1764,6 +1770,76 @@ impl RegularNode for ZNode {
         *held = Some(made);
         Some(o)
     }
+}
+
+/// `zfs_write_simple` (replay's `TX_WRITE`): `len` bytes of the kernel's `data` written at
+/// `pos` as `vn_rdwr` writes them (`IO_SYNC`, the kernel's credential, no `RLIMIT_FSIZE`), what
+/// was not written in `*presid`, or `EIO` for it without `presid`.
+///
+/// # Safety
+/// The C's contract: `zp` is a live znode of an entered file system, `data` readable for
+/// `len` bytes, `presid` null or writable.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn zfs_write_simple(
+    zp: *mut Znode,
+    data: *const c_void,
+    len: usize,
+    pos: i64,
+    presid: *mut usize,
+) -> c_int {
+    /// `struct iovec`.
+    #[repr(C)]
+    struct Iovec {
+        base: *mut c_void,
+        len: usize,
+    }
+    let Ok(resid) = isize::try_from(len) else {
+        return Errno::EINVAL as c_int;
+    };
+    let mut iov = Iovec {
+        base: data.cast_mut(),
+        len,
+    };
+    let mut cu = CUio {
+        iov: (&raw mut iov).cast(),
+        iovcnt: 1,
+        offset: pos,
+        resid,
+        segflg: UIO_SYSSPACE,
+        rw: UIO_WRITE,
+        td: null_mut(),
+        abyss: null_mut(),
+    };
+    let mut zu = ZfsUio {
+        uio: &raw mut cu,
+        soffset: pos,
+        extflg: 0,
+        dio_pages: null_mut(),
+        dio_npages: 0,
+    };
+    // SAFETY: the caller's contract; the transfer's vector is the caller's buffer, and `cu`
+    // and `zu` live across the call.
+    let e = unsafe {
+        zfs_write(
+            zp,
+            &raw mut zu,
+            O_SYNC,
+            crate::os::cred::kcred().cast_mut().cast(),
+        )
+    };
+    if e != 0 {
+        return e;
+    }
+    let left = cu.resid.cast_unsigned();
+    if presid.is_null() {
+        if left != 0 {
+            return Errno::EIO as c_int;
+        }
+    } else {
+        // SAFETY: the caller's contract.
+        unsafe { presid.write(left) };
+    }
+    0
 }
 
 /// A file's pager (`zfs_getpages`). The file's size is the box's `psize`, which
