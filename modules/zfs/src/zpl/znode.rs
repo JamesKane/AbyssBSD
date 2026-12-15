@@ -180,9 +180,10 @@ unsafe fn free_box(zb: *mut ZBox) {
 
 /// `zfs_zget` for an object the VFS has no vnode for: its znode made from its attributes
 /// (`zfs_znode_alloc`), as the node of the kind its mode says.
-pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<NodeOps, Errno> {
+pub(crate) fn load(s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<NodeOps, Errno> {
     // The caller entered the file system, which is live.
     let z = zfsvfs;
+    let mut tries = 0;
     let zb = loop {
         // SAFETY: as above.
         let _hold = unsafe { ObjHold::enter(zfsvfs, obj) };
@@ -226,7 +227,7 @@ pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<Node
             // whose transaction is not yet committed: its handle goes, or its made flag is
             // set, under this object's hold, which this thread waits out.
             drop(_hold);
-            sched::yield_now();
+            sched::let_run(s, &mut tries);
             continue;
         }
         // SAFETY: held above, and no znode has the object.
@@ -345,12 +346,13 @@ pub(crate) unsafe fn adopt_new(zp: *mut Znode) -> Result<*mut Znode, Errno> {
     }
     // SAFETY: the callers are vnode operations and replay, which may sleep.
     let s = unsafe { Sleepable::assume() };
+    let mut tries = 0;
     loop {
         match mount.vget_entered(&s, obj) {
             // The number's last vnode, reclaimed but not yet out of the table.
             Ok(v) if v.gone() => {
                 drop(v);
-                sched::yield_now();
+                sched::let_run(&s, &mut tries);
             }
             Ok(v) => {
                 let held = v.into_use();
@@ -1689,6 +1691,7 @@ pub(crate) unsafe extern "C" fn zfs_zget(
     // SAFETY: the C's callers are threads that may sleep (vnode and file operations, the
     // intent log's commit, replay at mount).
     let s = unsafe { Sleepable::assume() };
+    let mut tries = 0;
     loop {
         // The vnode, from the table, under whose lock a reclaimer that frees an idle one
         // checks it has no other reference: from here on, none starts on it.
@@ -1750,7 +1753,7 @@ pub(crate) unsafe extern "C" fn zfs_zget(
         if doomed {
             drop(hold);
             drop(held);
-            sched::yield_now();
+            sched::let_run(&s, &mut tries);
             continue;
         }
         // An unlinked file is not found. The use taken may be its last, whose going frees the

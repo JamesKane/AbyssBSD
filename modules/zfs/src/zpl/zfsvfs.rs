@@ -305,8 +305,11 @@ impl Flags {
     pub(crate) fn begin_going(&self) {
         use core::sync::atomic::Ordering::SeqCst;
         self.going.store(true, SeqCst);
+        let mut tries = 0;
         while self.held.load(SeqCst) != 0 {
-            sched::yield_now();
+            // SAFETY: an unmount may sleep.
+            let s = unsafe { sched::Sleepable::assume() };
+            sched::let_run(&s, &mut tries);
         }
     }
 

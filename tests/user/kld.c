@@ -3984,20 +3984,204 @@ zfs_sendfile(void)
 }
 
 /*
- * FreeBSD's fsx on a writable dataset, mapped reads and writes on, with the first seed of
- * FreeBSD's recorded run (tests/corpus/zfs/z2/fsx.txt); its own files go to /tmp.
+ * Hogs, one after another, that take memory until the kernel kills them (no swap), in a process
+ * group of their own: hogs_stop ends them all. The killer takes the process with the most
+ * memory, a hog.
+ */
+static pid_t
+hogs_start(void)
+{
+	const size_t chunk = 4 << 20;
+	int status;
+	pid_t pid = fork();
+
+	if (pid != 0) {
+		CHECK(pid > 0 && (setpgid(pid, pid) == 0 || errno == EACCES), "hogs: %s",
+		    strerror(errno));
+		return (pid);
+	}
+	(void)setpgid(0, 0);
+	for (;;) {
+		pid_t hog = fork();
+
+		if (hog == 0) {
+			for (;;) {
+				char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE,
+				    MAP_ANON | MAP_PRIVATE, -1, 0);
+
+				if (p == MAP_FAILED)
+					_exit(1);
+				memset(p, 1, chunk);
+			}
+		}
+		if (hog < 0 || waitpid(hog, &status, 0) != hog)
+			_exit(2);
+		usleep(200000);
+	}
+}
+
+static void
+hogs_stop(pid_t pid)
+{
+	int status;
+
+	CHECK(killpg(pid, SIGKILL) == 0, "%s", strerror(errno));
+	CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status), "the hogs ended: %#x",
+	    status);
+}
+
+/* fsx with `args` on /tmp/zmnt, its own files in /tmp; the pages its pager filled. */
+static uint64_t
+zfs_fsx_run(const char *args)
+{
+	struct timespec t0, t1;
+	uint64_t filled = number("vm.stats.vm.v_vnodepgsin");
+	char cmd[400];
+
+	snprintf(cmd, sizeof(cmd), "cd /tmp/zmnt && /usr/tests/fsx/fsx -q %s -P /tmp fsxdata "
+	    ">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 1200 /tmp/fsx.out; "
+	    "exit $r", args);
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	CHECK(shell(cmd) == 0, "fsx %s on a dataset", args);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	filled = number("vm.stats.vm.v_vnodepgsin") - filled;
+	printf("kld: fsx %s: %jd s, %ju pages filled\n", args,
+	    (intmax_t)(t1.tv_sec - t0.tv_sec), (uintmax_t)filled);
+	return (filled);
+}
+
+/*
+ * FreeBSD's fsx on a writable dataset, mapped reads and writes on, with the seeds and counts of
+ * FreeBSD's recorded run (tests/corpus/zfs/z2/fsx.txt). On a small guest they run again while
+ * hogs take its memory, the longest there only, on amd64: the page daemon then takes the file's pages,
+ * and the cache gives memory up. (zfs_mapped_large has dirty pages taken.)
  */
 static void
 zfs_fsx(void)
 {
+	static const char *const runs[] = { "-N 20000 -S 7", "-N 100000 -S 1", "-N 100000 -S 2",
+	    "-N 100000 -S 3" };
+	uint64_t calm = 0, pressed = 0;
+	size_t i, n = nitems(runs);
+	pid_t hogs;
+
+#ifdef __aarch64__
+	/* Emulated, the small guest has time for two, twice; the larger one runs them all. */
+	if (small_guest())
+		n = 2;
+#endif
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
 	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write mount");
-	CHECK(shell("cd /tmp/zmnt && /usr/tests/fsx/fsx -q -N 20000 -S 7 -P /tmp fsxdata "
-	    ">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 1200 /tmp/fsx.out; "
-	    "exit $r") == 0, "fsx on a dataset");
+	for (i = 0; i < n; i++)
+		calm += zfs_fsx_run(runs[i]);
+	if (small_guest()) {
+		hogs = hogs_start();
+		for (i = 0; i < n; i++)
+			pressed += zfs_fsx_run(runs[i]);
+#ifdef __amd64__
+		/* Emulated, as aarch64 is, it outlasts the case's time. */
+		(void)zfs_fsx_run("-N 1000000 -S 6");
+#endif
+		hogs_stop(hogs);
+		CHECK(pressed > calm, "no page was taken and filled again: %ju calm, %ju pressed",
+		    (uintmax_t)calm, (uintmax_t)pressed);
+		printf("kld: fsx on a dataset under memory pressure\n");
+	}
 	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("scrub", "-w", "abz2pop", NULL, NULL, NULL);
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	printf("kld: fsx on a dataset as on FreeBSD\n");
+}
+
+#define	LARGE_PAGES ((640ul << 20) / 4096)
+
+/*
+ * Every page of `path`, a new file larger than the guest's memory, stored to through a shared
+ * mapping: the page daemon must have pages written back to have any to give, or the kernel
+ * kills the process that does it. Every page reads back as stored.
+ */
+static void
+store_large(const char *path)
+{
+	struct timespec t0, t1;
+	uint64_t *m, put = number("vm.stats.vm.v_vnodepgsout");
+	size_t i, bad;
+	int fd, status;
+	pid_t pid;
+
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	pid = fork();
+	if (pid == 0) {
+		fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0644);
+		if (fd < 0 || ftruncate(fd, (off_t)(LARGE_PAGES * 4096)) != 0)
+			_exit(1);
+		m = mmap(NULL, LARGE_PAGES * 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (m == MAP_FAILED)
+			_exit(2);
+		for (i = 0; i < LARGE_PAGES; i++)
+			m[i * 512 + i % 512] = i + 1;
+		for (i = bad = 0; i < LARGE_PAGES; i++)
+			bad += m[i * 512 + i % 512] != i + 1;
+		_exit(bad == 0 ? 0 : 3);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0,
+	    "%s, a mapping larger than memory: status %#x", path, status);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	put = number("vm.stats.vm.v_vnodepgsout") - put;
+	printf("kld: %s: %lu pages stored through a mapping in %jd s, %ju written back "
+	    "meanwhile\n", path, LARGE_PAGES, (intmax_t)(t1.tv_sec - t0.tv_sec),
+	    (uintmax_t)put);
+}
+
+static void
+read_large(const char *path)
+{
+	static uint64_t page[512];
+	size_t i, bad;
+	int fd = open(path, O_RDONLY);
+
+	for (i = bad = 0; i < LARGE_PAGES; i++)
+		bad += read(fd, page, sizeof(page)) != (ssize_t)sizeof(page) ||
+		    page[i % 512] != i + 1;
+	CHECK(fd >= 0 && bad == 0, "%s: %zu pages are not as stored", path, bad);
+	close(fd);
+}
+
+/*
+ * Mappings larger than memory on UFS (the small guest's scratch disk), whose writes the laundry starts,
+ * and on a dataset, whose writes it waits for (zfs_putpages); the dataset's read again after an
+ * export and an import.
+ */
+static void
+zfs_mapped_large(void)
+{
+	char command[64], disk[16];
+	struct statfs sf;
+
+	if (!small_guest())
+		return;
+	/* The scratch disk zfs_pool() made a file system on; /tmp is a tmpfs by now. */
+	CHECK(find_disk(1536 << 20, disk, sizeof(disk)), "no scratch disk");
+	snprintf(command, sizeof(command), "/rescue/mount /dev/%s /tmp/zmnt", disk);
+	CHECK(shell(command) == 0, "the scratch disk");
+	CHECK(statfs("/tmp/zmnt", &sf) == 0 && strcmp(sf.f_fstypename, "ufs") == 0, "not UFS");
+	store_large("/tmp/zmnt/large");
+	read_large("/tmp/zmnt/large");
+	CHECK(unlink("/tmp/zmnt/large") == 0, "%s", strerror(errno));
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/zfs create -o compression=lz4 -o mountpoint=legacy abz2pop/large && "
+	    "/rescue/mount -t zfs abz2pop/large /tmp/zmnt") == 0, "a dataset");
+	store_large("/tmp/zmnt/large");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/large /tmp/zmnt") == 0, "mount");
+	read_large("/tmp/zmnt/large");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZFS("destroy", "abz2pop/large", NULL, NULL, NULL, NULL);
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: mappings of files larger than memory, on UFS and a dataset\n");
 }
 
 /*
@@ -4021,6 +4205,7 @@ zfs_mounts(int id)
 	zfs_log_clones();
 	zfs_sendfile();
 	zfs_fsx();
+	zfs_mapped_large();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }
@@ -4475,18 +4660,14 @@ nfs4_through_nullfs(void)
 	">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; exit $r"
 
 /*
- * fsx on ktestfs's own pages while hogs, one after another, take memory until the kernel (no
- * swap) kills them, as zfs_under_pressure's does (docs/ZFS-Z2.md step 5). The killer takes the
- * process with the most memory, a hog, never fsx. The file's pager fills more pages than the
+ * fsx on ktestfs's own pages while hogs take memory (docs/ZFS-Z2.md step 5). The file's pager fills more pages than the
  * same run fills without the hogs: the page daemon took the file's pages, and they were filled
  * again (v_vnodepgsin, which the pagers count; without the hogs the count repeats exactly).
  */
 static void
 fs_module_pages_pressed(void)
 {
-	const size_t chunk = 4 << 20;
 	uint64_t calm, pressed;
-	int status;
 	pid_t pid;
 
 	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
@@ -4495,31 +4676,11 @@ fs_module_pages_pressed(void)
 	calm = number("vm.stats.vm.v_vnodepgsin") - calm;
 	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
 	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
-	pid = fork();
-	if (pid == 0) {
-		for (;;) {
-			pid_t hog = fork();
-
-			if (hog == 0) {
-				for (;;) {
-					char *p = mmap(NULL, chunk, PROT_READ | PROT_WRITE,
-					    MAP_ANON | MAP_PRIVATE, -1, 0);
-
-					if (p == MAP_FAILED)
-						_exit(1);
-					memset(p, 1, chunk);
-				}
-			}
-			if (hog < 0 || waitpid(hog, &status, 0) != hog)
-				_exit(2);
-			usleep(200000);
-		}
-	}
+	pid = hogs_start();
 	pressed = number("vm.stats.vm.v_vnodepgsin");
 	CHECK(shell(FSX_PRESSED) == 0, "fsx under memory pressure");
 	pressed = number("vm.stats.vm.v_vnodepgsin") - pressed;
-	kill(pid, SIGKILL);
-	CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+	hogs_stop(pid);
 	printf("kld: pages filled by fsx: %ju calm, %ju under pressure\n", (uintmax_t)calm,
 	    (uintmax_t)pressed);
 	CHECK(pressed > calm, "no page of the file was taken and filled again");

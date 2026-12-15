@@ -151,6 +151,19 @@ zfs_abyss_arc_short(void)
 	    arc_shrink_shift);
 }
 
+/*
+ * The cache's size, and whether it is over its target by what arc_is_overflowing() calls severe
+ * when memory is short, for which arc_wait_for_eviction() would wait. (That also waits while
+ * the dnodes are over their limit, which is arc.c's own.)
+ */
+int
+zfs_abyss_arc_over(uint64_t *size)
+{
+	*size = aggsum_value(&arc_sums.arcstat_size);
+	return ((int64_t)aggsum_lower_bound(&arc_sums.arcstat_size) -
+	    (int64_t)arc_c - (int64_t)zfs_max_recordsize >= 0);
+}
+
 void
 zfs_abyss_register_zfs_type(void)
 {

@@ -402,7 +402,8 @@ set and get a property, scrub, read the history, export, import, snapshot and de
 - **Not shown**: the cache evicting much data. Nothing here puts file data in it: a receive's
   blocks do not stay cached, nor what a send or a scrub reads, and nothing is mounted. It comes with Z2, or step 8's loops.
   The open item of step 4 (the page daemon waiting on an eviction that waits for memory) is as
-  before: FreeBSD's code has the same shape, and no run has hit it.
+  before: FreeBSD's code has the same shape, and no run has hit it. (Settled at Z2's step 9.3:
+  the daemon's wait is bounded, ZFS-Z2.md §5.5.)
 
 **Step 7 is done** (2026-12-14). Pools on disks: `zpool create`, `export`, `import` (by search and
 by `zpool.cache`), `scrub`, a mirror losing a disk, and the 15.1 image of step 1 imported. A pool

@@ -199,10 +199,14 @@ mapping wrote before `zil_commit`. With direct I/O off (§10 c), `O_DIRECT` reac
 (`zfs_vnops.c:265-271`).
 
 **Memory pressure.** Z1's step 4 left the page daemon waiting on cache eviction that itself
-allocates. Z2 settles it before step 9: the cache's low-memory hook evicts without waiting on the
-page daemon (eviction's own allocations from a reserve the hook may use), `zfs_prune` gives back
-znodes' metadata, and the laundry's `zfs_putpages` is the only path that waits for a transaction
-group. Shown by the small-memory `fsx` cases.
+allocates. As built (step 9.3), the daemon waits for neither: the cache's low-memory hook lowers
+the target, wakes the eviction thread and waits for what goes only while it goes (until the amount
+asked has gone, a tenth of a second without any, or a second in all), where FreeBSD's
+`arc_wait_for_eviction` waits without end on its page daemon; the reserve for eviction's own
+allocations this section first promised is then not needed. Dirty pages are written back by a
+laundry thread, as FreeBSD's `vm_pageout_laundry_worker`: ZFS's put may wait for a transaction
+group there. `zfs_prune` gives back znodes' metadata. Shown by the small-memory `fsx` cases and by
+mappings larger than memory.
 
 ### 5.6 Access control lists and extended attributes
 
@@ -973,3 +977,46 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   among them. `chflags/09.t`, a known difference on every file system for want of a jail's
   address, only lacked `/usr/sbin` (`jail(8)`) in the run's `PATH`: it passes on all four, and
   tests/pjdfstest/known-differences.txt is empty. Not yet: aarch64 (step 11).
+- **Step 9.3, memory pressure** (2026-12-15). The small guest's `kld` case runs FreeBSD's recorded
+  fsx seeds on a dataset while hogs take its memory, the longest (`-N 1000000 -S 6`) there only and on x86_64 (emulated aarch64 outlasts the case: step 11),
+  and stores to every page of a 640 MiB file through a shared mapping, in a 512 MiB guest, on UFS
+  and on a dataset, all read back, the dataset's after an export and an import. What it found:
+  - *No dirty page of a ZFS file was ever laundered.* The page daemon only starts writes, and
+    ZFS's pager starts none; the pages stayed until `msync`, `fsync` or the unmount, and the
+    process was killed. Nor, on any file system, was a page a mapping could still store to: it
+    stayed dirty after its write, as nothing took the write access back. The laundry thread
+    (`vm::object::launder_waiting`) takes it first (`Object::remove_write_in`,
+    `vm_page_try_remove_write`), writes, waiting where the pager must (a hole on UFS, a
+    transaction group), and frees what it wrote, which the daemon could not while a write-back
+    held the object. With only its part for mapped files turned off, nothing of the UFS file is
+    written back and the process is killed.
+  - *Memory on its way out counted as gone.* A `sync` of a whole file, the syncer's, kept every
+    page of it until the last was written; it now keeps only the pages it is writing
+    (`Walk::piece`), as FreeBSD's has only those busy. Dirty pages over holes, whose writes UFS
+    does not start, were tried by the daemon on every pass and written by nobody once the file was
+    unmapped; they are the laundry's now. And the daemon calls the machine out of memory only once
+    an eighth of what it lacks has not been freed for 15 seconds (a transaction group's timeout is
+    5) while as much is being written back, or for 2 once writing has failed.
+  - *`remove_write` could lose a store*: it let the pages be called clean before their
+    translations were gone. A page now stays held until they are, and a fault meanwhile keeps it.
+  - *A fill's stamp never reached ZFS's pager* (`Detachable` did not pass it on), so a fault that
+    raced a write or a truncation could put in what it had read before.
+  - *A lock's `retire` could wait for ever*: it yielded, which gives the CPU to equal or better
+    threads only, for a waiter of worse priority on the same CPU (the laundry destroying a range
+    lock's condition variable fsx had just been woken from). `sched::let_run` sleeps after a few
+    yields; the retry loops of ZFS's vnode lookups and of the VFS's lock pairs use it too.
+  - *A write fault could map a page that was no longer the file's*, if the daemon freed it between
+    the fault's lookup and its marking the page dirty; a store before the translation went was
+    lost. `Object::mark_mapped_writable` now answers with the page it marked, and a fault that
+    finds none reads it again. Found by the review, from the code; not seen in a run.
+  - *The out-of-memory killer took a second process while the first was still exiting*: fsx, with
+    195 pages, after a hog of 18,649 (aarch64, debug). It now waits for the last one to be gone, up
+    to 10 seconds, and then passes it over, as FreeBSD passes over one already killed.
+  - *The kernel's single pages came from the objects' zone alone*, and an allocation of 32 bytes
+    failed, a panic, with two of those free and 9,789 of the kernel's own 16,112. They now fall
+    back to the kernel's zone, less what interrupt handlers may need, and go back to it when freed.
+    The pageout threads may now go into the reserve, as `vm_domain_allocate` lets `pageproc`.
+
+  Not as FreeBSD: the laundry takes a file's dirty pages in index order, going round, not least
+  recently used first (there are no page queues), and removes the translations where FreeBSD only
+  write-protects them.

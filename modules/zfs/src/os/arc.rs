@@ -28,7 +28,7 @@ unsafe extern "Rust" {
 unsafe extern "C" {
     fn zfs_abyss_arc_short() -> i64;
     fn arc_reduce_target_size(to_free: u64) -> u64;
-    fn arc_wait_for_eviction(amount: u64, lax: c_int, use_reserve: c_int);
+    fn zfs_abyss_arc_over(size: *mut u64) -> c_int;
 }
 
 /// The hook's slot, plus one.
@@ -42,11 +42,20 @@ pub(crate) fn set_ready(ready: bool) {
     READY.store(ready, Ordering::Release);
 }
 
+/// How often the hook looks at what has been evicted.
+const LOOK_NS: u64 = 2_000_000;
+/// How long it waits for an eviction that gets nowhere, and for any.
+const STALLED_NS: u64 = 100_000_000;
+const LONGEST_NS: u64 = 1_000_000_000;
+
 /// Runs on the page daemon when memory is short: has the cache give some up, and waits there
-/// for it, as `arc_lowmem` does on FreeBSD's page daemon.
+/// for it, as `arc_lowmem` does on FreeBSD's page daemon (`arc_wait_for_eviction`).
 ///
-/// It must not wait for memory: the daemon cannot wait for itself (ZFS.md §8).
-fn low_memory(_: &Sleepable, _: usize) {
+/// FreeBSD's waits without end for the eviction thread, which in places allocates and may then
+/// wait for the daemon. Here the wait ends when nothing more goes, so the daemon comes to free
+/// pages by its other means and neither waits for the other for good (ZFS-Z2.md §5.5). The
+/// daemon itself must not wait for memory here either (ZFS.md §8).
+fn low_memory(s: &Sleepable, _: usize) {
     if !READY.load(Ordering::Acquire) {
         return;
     }
@@ -57,9 +66,32 @@ fn low_memory(_: &Sleepable, _: usize) {
         let shrinkable = zfs_abyss_arc_short();
         let free = arc_available_memory();
         let to_free = shrinkable.saturating_sub(free.min(0)).max(0);
+        // It wakes the eviction thread if the cache is over its new target.
         let to_free = arc_reduce_target_size(to_free.unsigned_abs());
-        arc_wait_for_eviction(to_free, 0, 0);
+        let (mut before, mut waited, mut stalled) = (0, 0, 0);
+        if zfs_abyss_arc_over(&raw mut before) == 0 {
+            return;
+        }
+        let mut least = before;
+        while waited < LONGEST_NS && stalled < STALLED_NS && before - least < to_free {
+            pause(s, LOOK_NS);
+            waited += LOOK_NS;
+            stalled += LOOK_NS;
+            let mut size = 0;
+            if zfs_abyss_arc_over(&raw mut size) == 0 {
+                return;
+            }
+            if size < least {
+                (least, stalled) = (size, 0);
+            }
+        }
     }
+}
+
+/// Sleeps at least `ns` nanoseconds.
+fn pause(s: &Sleepable, ns: u64) {
+    let queue = sched::WaitQueue::new();
+    sched::wait_for(s, &queue, &mut || false, Some(ns), false);
 }
 
 #[unsafe(no_mangle)]
