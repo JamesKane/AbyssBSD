@@ -785,3 +785,20 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   (docs/UNSAFE-REVIEW.md) found that the step had moved `zfs_zget`'s use after its unlinked
   check, which let a concurrent unlink and last close free the znode it returned; fixed. Stack
   marks (debug, x86_64): remove 3,904, an unlinked file's free 4,272.
+- **Step 7.4, names moved** (2026-12-15). `zfs_rename` is written in Rust (zpl/rename.rs)
+  under its C name (replay finds both ends by name, refusing an exchange or a whiteout) and as
+  the node operation (`zfs_do_rename_impl`), with `zfs_zaccess_rename` (acl.rs) and
+  `zfs_rename_check`, which climbs the target directory's parents under the mount's rename lock;
+  FreeBSD's climb has no bound, ours stops at a path's depth (`ELOOP`) so a damaged pool's
+  cycle of parents cannot hang it. For a file system that decides, the VFS leaves the
+  replaced directory's emptiness (`ENOTEMPTY`, from `zfs_link_destroy`) and the subtree check
+  to it, after its access checks, as FreeBSD's ZFS orders them; and for every file system it
+  now refuses a directory renamed into itself (`kern_renameat`'s `fvp == tdvp`, `EINVAL`)
+  before any of them. The `kld` case renames within a directory, over a file (freed at once:
+  the `nunlinked` count), a directory to another parent (both link counts move, `..`
+  follows), into its own subtree and into itself (`EINVAL`), over a directory with an entry
+  (`ENOTEMPTY`) and then an empty one, and the wrong kinds (`EISDIR`, `ENOTDIR`); the pool
+  imported again has them where they went. Open, shared with UFS: a mount point at either end
+  is the VFS's `EBUSY`, where FreeBSD's file systems answer `EXDEV` (`kern_renameat` checks
+  none). Stack marks (debug): rename 4,512 on x86_64, 5,616 on aarch64 (remove 4,960, an
+  unlinked file's free 5,424 there).

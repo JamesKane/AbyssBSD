@@ -4510,3 +4510,29 @@ The lead made the fixes, tested, not reviewed again.
   - The new externs have OpenZFS's prototypes (`zfs_panic_recover` variadic, called with three 64-bit numbers for three `%llu`).
   - `Zfs::mounted` drains only a read-write mount, before anything else reaches it; the teardown waits for the release queue at least once, so a queued drain ends before it.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.4
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (names moved). The
+lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/rename.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_rename` has FreeBSD's prototype; `TX_RENAME` and the flags used are asserted in os_layer.c.
+  - The node operation runs with both directories and both files locked by the VFS, under the mount's rename lock when the directories differ, which keeps the tree's shape still for `rename_check`.
+  - `rename_check` climbs by `zfs_zget` uses, never locks, and never takes a vnode the caller locked (the walk stops at the source directory and the moved directory before taking them); every use it takes is let go on the release queue.
+  - The C name's lookups run entered, the entry let go before the rename enters again; both references are dropped on every exit.
+- Findings:
+  - BUG: the parent walk had no bound, so a damaged pool's cycle of parents would hang the rename holding the rename lock and four vnode locks (FreeBSD's loops the same way; the VFS check it replaces was bounded). Resolution: bounded by a path's depth, `ELOOP`, as `is_under`.
+  - NIT: the same-file return skipped `sync=always`'s commit, which FreeBSD's `out:` makes. Resolution: committed.
+  - NIT: flag constants were defined again. Resolution: dir.rs's used.
+
+### modules/zfs/src/zpl/acl.rs, znode.rs, sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zaccess_rename` follows `zfs_zaccess_rename`; `ACE_ADD_FILE` and `ACE_ADD_SUBDIRECTORY` are the write and append bits.
+  - `znode::rename` takes the VFS's ends as znodes of this file system (`EXDEV` otherwise), their vnodes locked by the caller.
+  - `zfs_log_rename` has OpenZFS's prototype.
+- Findings:
+  - BUG (sys/vfs): `kern_renameat`'s `fvp == tdvp` (`EINVAL`) was missing; a file system that decides answered it after its access checks (`EACCES` for a caller without write on the directory). Resolution: checked in the VFS for every file system, the layered one's too.
