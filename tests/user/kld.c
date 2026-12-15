@@ -2329,6 +2329,198 @@ fs_module_own_mapping(void)
 	printf("kld: a copy from and to the file's own mapping; copy_file_range\n");
 }
 
+/*
+ * A read or write whose buffer stops being mapped partway fails with EFAULT, and a write so
+ * leaves the file as it was (tests/corpus/zfs/z2/partial/, FreeBSD 15.1 on UFS and ZFS).
+ */
+static void
+partial_faults(const char *path)
+{
+	struct stat st;
+	char *buf;
+	long pg = getpagesize();
+	int fd;
+
+	buf = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	CHECK(buf != MAP_FAILED, "%s", strerror(errno));
+	if (buf == MAP_FAILED)
+		return;
+	memset(buf, 'w', 3 * pg);
+	mprotect(buf + 2 * pg, pg, PROT_NONE);
+	fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+	FAILS((int)write(fd, buf + pg / 2, 2 * pg), EFAULT);
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 0, "%s: size %jd after a failed write",
+	    path, (intmax_t)st.st_size);
+	FAILS((int)write(fd, buf + 2 * pg, pg), EFAULT);
+	CHECK(ftruncate(fd, 4 * pg) == 0, "%s", strerror(errno));
+	FAILS((int)pread(fd, buf + pg / 2, 2 * pg, 0), EFAULT);
+	FAILS((int)pread(fd, buf + 2 * pg, pg, 0), EFAULT);
+	close(fd);
+	munmap(buf, 3 * pg);
+}
+
+static void
+fs_module_partial(void)
+{
+	int id;
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	partial_faults("/mnt/data");
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	CHECK(kldunload(id) == 0, "unload: %s", strerror(errno));
+	printf("kld: a transfer faulting partway\n");
+}
+
+/*
+ * Appenders whose writes go in pieces (K6: io_hold_cnt pages at a time, the source's untouched
+ * pages brought in before each) keep their records whole: the range lock holds the file for
+ * each, as vn_io_fault's does.
+ */
+static void
+fs_module_appenders(void)
+{
+	enum { RECORDS = 64, PG = 4096, REC = 40 * PG };
+	char *buf, c;
+	int fd, id, i, i2, k, status, bad, go[2];
+	pid_t pids[2];
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	fd = open("/mnt/data", O_RDWR | O_TRUNC);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	close(fd);
+	CHECK(pipe(go) == 0, "%s", strerror(errno));
+	for (k = 0; k < 2; k++) {
+		pids[k] = fork();
+		if (pids[k] == 0) {
+			close(go[1]);
+			fd = open("/mnt/data", O_WRONLY | O_APPEND);
+			if (fd < 0 || read(go[0], &c, 1) != 0)
+				_exit(10);
+			for (i = 0; i < RECORDS; i++) {
+				buf = mmap(NULL, REC, PROT_READ | PROT_WRITE,
+				    MAP_ANON | MAP_PRIVATE, -1, 0);
+				if (buf == MAP_FAILED)
+					_exit(11);
+				/* The odd pages untouched: a write in three pieces, faulting. */
+				for (i2 = 0; i2 < REC; i2 += 2 * PG)
+					memset(buf + i2, 'p' + k, PG);
+				if (write(fd, buf, REC) != REC)
+					_exit(12);
+				munmap(buf, REC);
+			}
+			_exit(0);
+		}
+	}
+	/* Both start together, as the pipe closes. */
+	usleep(100000);
+	close(go[0]);
+	close(go[1]);
+	for (k = 0; k < 2; k++)
+		CHECK(pids[k] > 0 && waitpid(pids[k], &status, 0) == pids[k] &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0, "appender %d", k);
+	buf = malloc(REC);
+	fd = open("/mnt/data", O_RDONLY);
+	bad = buf == NULL || fd < 0;
+	for (i = 0; !bad && i < 2 * RECORDS; i++) {
+		if (read(fd, buf, REC) != REC)
+			bad = 1;
+		for (k = 1; !bad && k < REC; k++)
+			if (buf[k] != ((k / PG) % 2 == 0 ? buf[0] : 0))
+				bad = 1;
+		if (buf[0] != 'p' && buf[0] != 'q')
+			bad = 1;
+	}
+	CHECK(!bad && read(fd, buf, 1) == 0, "a record torn at %d", i);
+	free(buf);
+	close(fd);
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	CHECK(kldunload(id) == 0, "unload: %s", strerror(errno));
+	printf("kld: appenders in pieces keep their records whole\n");
+}
+
+/*
+ * docs/ZFS-Z2.md §1 exit 5 with a mapping: a file open and mapped across a forced unmount
+ * and the module's unload, then touched. FreeBSD's answer (tests/corpus/zfs/z2/doomed/): the
+ * mapping is plain memory, reading zero, keeping stores, with no signal; the file answers
+ * ENXIO. In a child, so a fault there cannot take the test with it.
+ */
+static void
+fs_module_doomed_mapping(void)
+{
+	char page[4096];
+	int go[2], ready[2], fd, id, status, i, done;
+	pid_t pid;
+	char c = 0;
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	fd = open("/mnt/data", O_RDWR | O_TRUNC);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	memset(page, 'a', sizeof(page));
+	CHECK(write(fd, page, sizeof(page)) == sizeof(page) &&
+	    write(fd, page, sizeof(page)) == sizeof(page), "%s", strerror(errno));
+	CHECK(pipe(go) == 0 && pipe(ready) == 0, "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		volatile char *map;
+
+		map = mmap(NULL, 2 * sizeof(page), PROT_READ | PROT_WRITE, MAP_SHARED,
+		    fd, 0);
+		if (map == MAP_FAILED)
+			_exit(10);
+		if (map[0] != 'a')
+			_exit(11);
+		(void)write(ready[1], &c, 1);
+		if (read(go[0], &c, 1) != 1)
+			_exit(12);
+		if (map[sizeof(page)] != 0 || map[0] != 0)
+			_exit(13);
+		map[sizeof(page)] = 'z';
+		if (map[sizeof(page)] != 'z')
+			_exit(14);
+		if (pread(fd, page, 1, 0) != -1 || errno != ENXIO)
+			_exit(15);
+		_exit(munmap(__DEVOLATILE(void *, map), 2 * sizeof(page)) == 0 ? 0 : 16);
+	}
+	CHECK(pid > 0 && read(ready[0], &c, 1) == 1, "the child did not map");
+	CHECK(unmount("/mnt", MNT_FORCE) == 0, "%s", strerror(errno));
+	done = 0;
+	for (i = 0; i < 100 && !done; i++) {
+		done = kldunload(id) == 0;
+		if (!done)
+			usleep(10000);
+	}
+	CHECK(done, "unload with a mapping left: %s", strerror(errno));
+	(void)write(go[1], &c, 1);
+	done = 0;
+	status = -1;
+	for (i = 0; i < 200 && pid > 0 && !done; i++) {
+		done = waitpid(pid, &status, WNOHANG) == pid;
+		if (!done)
+			usleep(50000);
+	}
+	CHECK(done && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+	    "the doomed mapping: status %#x", status);
+	close(fd);
+	close(go[0]);
+	close(go[1]);
+	close(ready[0]);
+	close(ready[1]);
+	printf("kld: a mapping across a forced unmount and the unload\n");
+}
+
 /* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
 static void
 fs_module_rounds(void)
@@ -2443,6 +2635,9 @@ fs_module(void)
 	nfs4_through_nullfs();
 	fs_module_pages();
 	fs_module_own_mapping();
+	fs_module_partial();
+	fs_module_appenders();
+	fs_module_doomed_mapping();
 	fs_module_decides();
 	fs_module_rounds();
 }

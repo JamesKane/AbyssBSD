@@ -486,6 +486,44 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   refuses the clone and answers 0. Left for (a2), with step 6's pager: the dead pager at
   reclaim, its drain, and the exit-5 case with a mapping (`tests/corpus/zfs/z2/doomed/`); also
   K5's still open items: a `Sleepable` handed to pagers, a pager write that leaves pages dirty
-  without error and one that completes later, fsx under a small memory. Seen once, not since:
-  an aarch64 boot hung in a bus test, a device gate counting 2882338817 calls inside
-  (`sys/bus/src/gate.rs`), in a build made while sources changed.
+  without error and one that completes later, fsx under a small memory. The aarch64 hang in a
+  bus test seen meanwhile is explained in the next entry.
+- **Step 5 (a2), and K6 and K8 made FreeBSD's** (2026-12-14).
+  - (a2): shown first, a file left mapped across a forced unmount and the module's unload
+    took the kernel down at the next touch (the object's pager was the module's code).
+    `vfs::pager::Detachable`, kernel code, now stands between an object and a module's pager;
+    the file system makes the object through it, and at reclaim (`vgone`) writes the pages back
+    (`vinvalbuf(V_SAVE)`), takes the pager back once no call is inside it, drops it in the
+    module, and gives up the resident pages. The mapping is plain memory then, reading zero,
+    keeping stores, with no signal, and the file answers `ENXIO`: FreeBSD's answer
+    (`tests/corpus/zfs/z2/doomed/`), now the `kld` case `fs_module_doomed_mapping`. A mapping
+    keeps a use of its vnode (`crate::fs::mapped`), so reclaim reaches a mapped file only by a
+    forced unmount; the `kinfo` notes hold the mount weakly.
+  - K6, the range lock: `vn_io_fault` holds the vnode's range lock (`kern_rangelock.c`) across
+    a transfer's pieces, and ours had none. `vfs::rangelock` (requests granted in the order they
+    came; readers share, writers exclude overlaps), a vnode's made at first use, is taken by
+    `read`, `write`, `pread` and `pwrite` where the file system asks for transfers that do not
+    fault, all of the file for an appender, which finds the end under it. The `kld` case
+    `fs_module_appenders` (two appenders, records three pieces long) tears a record without it.
+  - K6, the pieces: FreeBSD 15.1's answer for a transfer whose buffer stops being mapped partway
+    is `EFAULT`, a write leaving the file as it was, on UFS and ZFS alike
+    (`tests/corpus/zfs/z2/partial/`); ours counted what moved. `io_fault` now follows
+    `vn_io_fault1`: a read tries the whole transfer first; then, and for a write from the
+    start (FreeBSD's first try at a write is put back, `IO_UNIT`), it goes at most
+    `io_hold_cnt` pages of one buffer at a time, their pages brought in before the piece
+    (`Uio::prefault` over the piece, skipping what is mapped), a page that cannot be had
+    failing the piece with nothing of it moved. `files` (tmpfs, also run on FreeBSD) and `kld`
+    (`ktest_fs`) check it.
+  - K8: the hook takes both credentials and is called with both ranges range-locked
+    (`kern_copy_file_range`'s loop: the output's, then a try at the input's, or the other way
+    round) and both offsets held (`foffset_lock_pair`, which ours did not hold), the length cut
+    to `RLIMIT_FSIZE` first (the file systems' `vn_rlimit_fsizex`), and inotify told after
+    (`vop_copy_file_range_post`). The generic copy now writes as `write` does: it skipped
+    `RLIMIT_FSIZE` and the clearing of set-id bits before. The credentials are both the
+    caller's: our files keep no credential of their opener (`f_cred`); open, for step 7.
+  - The aarch64 hang: 2882338817 is `0xabcd0001`, what the test bus's devices write to their
+    pages. The bus tests freed those pages but left their test buses in the tree, detached;
+    the user tests later add drivers, a driver added probes what has none (as FreeBSD's
+    `devclass_driver_added`), and the old buses attached again and wrote to the freed pages,
+    on every run, once onto a device gate's counts. The tests now delete their buses
+    (`device_delete_child`) before the pages go.

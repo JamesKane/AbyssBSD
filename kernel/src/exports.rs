@@ -144,6 +144,8 @@ pub(crate) fn keep() {
         <sync::SpinGuard<'static, drm::resv::Reservation> as core::ops::DerefMut>::deref_mut,
         vfs::mount::Mount::set_flags,
         vfs::page_ops,
+        vfs::pager::Detachable::with_object,
+        vfs::pager::Detachable::detach,
         vfs::types::MountRequest::get,
         vfs::types::register,
         vfs::types::unregister,

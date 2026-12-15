@@ -230,25 +230,41 @@ impl vfs::Uio for UserIo {
         core::mem::replace(&mut self.stopped, false)
     }
 
-    /// The page of the next byte to move, through the fault handler's own path
-    /// (`vm_fault_quick_hold_pages` brings them in the same way).
-    fn prefault(&mut self, s: &Sleepable, write: bool) -> Result<(), Errno> {
+    /// The pages of the next piece, through the fault handler's own path where one is not
+    /// mapped for `write` already (`vm_fault_quick_hold_pages`, which holds them too).
+    fn prefault(&mut self, s: &Sleepable, write: bool, max: usize) -> Result<usize, Errno> {
         let all: &[Iovec] = match &self.iov {
             Buffers::One(v) => core::slice::from_ref(v),
             Buffers::Many(v) => v,
         };
         let Some(v) = all.iter().skip(self.at).find(|v| v.iov_len > 0) else {
-            return Ok(());
+            return Ok(0);
         };
+        let len = usize::try_from(v.iov_len)
+            .unwrap_or(usize::MAX)
+            .min(max)
+            .min(self.resid);
+        let page = vm::PAGE_SIZE;
+        let start = v.iov_base & !(page - 1);
+        let end = v
+            .iov_base
+            .checked_add(len as u64)
+            .and_then(|e| e.checked_next_multiple_of(page))
+            .ok_or(Errno::EFAULT)?;
         let access = if write {
             vm::fault::Access::Write
         } else {
             vm::fault::Access::Read
         };
         crate::mm::space::AddressSpace::with_current(|space| {
-            space.fault(s, addr::VirtAddr::new(v.iov_base), access)
+            for at in (start..end).step_by(usize::try_from(page).unwrap_or(4096)) {
+                let va = addr::VirtAddr::new(at);
+                if !space.maps_now(va, access) {
+                    space.fault(s, va, access).map_err(|_| Errno::EFAULT)?;
+                }
+            }
+            Ok(len)
         })
         .ok_or(Errno::EFAULT)?
-        .map_err(|_| Errno::EFAULT)
     }
 }

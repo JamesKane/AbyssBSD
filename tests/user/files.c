@@ -391,6 +391,47 @@ mapping(void)
 	    -1 : 0, EBADF);
 }
 
+/*
+ * A read or write whose buffer stops being mapped partway fails with EFAULT, and a write so
+ * leaves the file as it was (tests/corpus/zfs/z2/partial/: FreeBSD 15.1 on UFS and ZFS; tmpfs
+ * resizes back as UFS truncates).
+ */
+static void
+partial_faults(void)
+{
+	struct stat st;
+	char *buf;
+	long pg = getpagesize();
+	int fd;
+
+	buf = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+	CHECK(buf != MAP_FAILED, "%s", strerror(errno));
+	if (buf == MAP_FAILED)
+		return;
+	memset(buf, 'w', 3 * pg);
+	mprotect(buf + 2 * pg, pg, PROT_NONE);
+	fd = open("/tmp/files.partial", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(write(fd, buf + pg / 2, 2 * pg) == -1 && errno == EFAULT, "write: %s",
+	    strerror(errno));
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 0, "size %jd after a failed write",
+	    (intmax_t)st.st_size);
+	errno = 0;
+	CHECK(write(fd, buf + 2 * pg, pg) == -1 && errno == EFAULT, "write: %s",
+	    strerror(errno));
+	CHECK(ftruncate(fd, 4 * pg) == 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(pread(fd, buf + pg / 2, 2 * pg, 0) == -1 && errno == EFAULT, "pread: %s",
+	    strerror(errno));
+	errno = 0;
+	CHECK(pread(fd, buf + 2 * pg, pg, 0) == -1 && errno == EFAULT, "pread: %s",
+	    strerror(errno));
+	close(fd);
+	unlink("/tmp/files.partial");
+	munmap(buf, 3 * pg);
+}
+
 int
 main(void)
 {
@@ -412,6 +453,7 @@ main(void)
 	devices();
 	filesystems();
 	mapping();
+	partial_faults();
 	old = umask(077);
 	CHECK(umask(old) == 077, "umask");
 	if (!failed)

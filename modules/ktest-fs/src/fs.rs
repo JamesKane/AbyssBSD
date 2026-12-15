@@ -24,6 +24,7 @@ use sched::lock::{LockClass, Mutex};
 use vfs::node::{
     Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr,
 };
+use vfs::pager::Detachable;
 use vfs::types::{FsType, MountRequest};
 use vfs::{Cred, FileSystem, FsStats, Mount, MountInfo, Rename, Uio};
 use vm::object::{Object, PageIndex, Pager, PagerError};
@@ -70,7 +71,7 @@ impl FsType for Type {
                     data: Arc::new(Data {
                         bytes: Mutex::new(&DATA_LOCK, Bytes(Vec::new())),
                         size: Arc::new(AtomicU64::new(0)),
-                        object: sync::Once::new(),
+                        object: sync::PreemptLock::new(None),
                         slow: req.get(b"slow").is_some(),
                     }),
                 }),
@@ -107,7 +108,8 @@ struct Shared {
 struct Data {
     bytes: Mutex<Bytes>,
     size: Arc<AtomicU64>,
-    object: sync::Once<Arc<Object>>,
+    /// The object, and the kernel's hold on the pager, which reclaim takes back (K5).
+    object: sync::PreemptLock<Option<(Arc<Object>, Arc<Detachable>)>>,
     slow: bool,
 }
 
@@ -144,25 +146,46 @@ impl Data {
         }
         b.copy_within(from..from + n, to);
         self.size.store(b.len() as u64, Ordering::Release);
-        if let Some(o) = self.object.get() {
-            refresh(o, &b, to, n);
+        if let Some(o) = self.current() {
+            refresh(&o, &b, to, n);
         }
         Ok(n as u64)
     }
 
+    /// The object, if one was made.
+    fn current(&self) -> Option<Arc<Object>> {
+        self.object.lock().as_ref().map(|(o, _)| Arc::clone(o))
+    }
+
     /// The object, made at the first need: its pager holds the data weakly, so the mount's
-    /// end frees both.
+    /// end frees both, and goes to the object through the kernel's [`Detachable`].
     fn object(self: &Arc<Self>) -> Option<Arc<Object>> {
-        if let Some(o) = self.object.get() {
-            return Some(Arc::clone(o));
+        if let Some(o) = self.current() {
+            return Some(o);
         }
         let ops = vfs::page_ops()?;
-        let pager = DataPager {
-            data: Arc::downgrade(self),
-            size: Arc::clone(&self.size),
+        let made = Detachable::with_object(
+            ops,
+            Arc::new(DataPager {
+                data: Arc::downgrade(self),
+                size: Arc::clone(&self.size),
+            }),
+        );
+        let mut slot = self.object.lock();
+        Some(Arc::clone(&slot.get_or_insert(made).0))
+    }
+
+    /// At reclaim (`vgone`): the pages written back (`vinvalbuf(V_SAVE)`), the pager taken back
+    /// from the object and dropped here, in the module, and what was resident given up, so a
+    /// mapping that stays finds plain memory, as FreeBSD's does.
+    fn end_object(&self, s: &Sleepable) {
+        let Some((o, pager)) = self.object.lock().take() else {
+            return;
         };
-        let _ = self.object.set(Object::with_pager(ops, Arc::new(pager)));
-        self.object.get().map(Arc::clone)
+        let pages = self.size.load(Ordering::Acquire).div_ceil(PAGE);
+        let _ = o.sync(0, pages);
+        drop(pager.detach(s));
+        o.deallocate(s, 0, pages);
     }
 }
 
@@ -204,7 +227,8 @@ impl FileSystem for TestFs {
         outoff: u64,
         len: u64,
         _flags: u32,
-        _cred: &Cred,
+        _incred: &Cred,
+        _outcred: &Cred,
     ) -> Option<Result<u64, Errno>> {
         if inv.id().ino != DATA || outv.id().ino != DATA {
             return None;
@@ -490,14 +514,16 @@ impl Node for DataFile {
             b.resize(len, 0);
             self.0.size.store(size, Ordering::Release);
         }
-        if let Some(o) = self.0.object.get() {
+        if let Some(o) = self.0.current() {
             o.truncate(s, size.div_ceil(PAGE));
-            zero_tail(o, size);
+            zero_tail(&o, size);
         }
         Ok(())
     }
 
-    fn reclaim(self: Box<Self>, _s: &Sleepable) {}
+    fn reclaim(self: Box<Self>, s: &Sleepable) {
+        self.0.end_object(s);
+    }
 
     fn as_any(&self) -> &dyn Any {
         self
@@ -541,7 +567,8 @@ impl RegularNode for DataFile {
     /// may hold what a mapping wrote (`mappedread`), else from the bytes.
     fn read(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
         let b = self.0.bytes.lock(s);
-        let object = self.0.object.get();
+        let held = self.0.current();
+        let object = held.as_ref();
         let _io = object.map(|o| o.io());
         let size = b.len() as u64;
         let mut at = offset;
@@ -592,8 +619,8 @@ impl RegularNode for DataFile {
         let size = self.0.size.load(Ordering::Acquire).max((start + n) as u64);
         b.truncate(usize::try_from(size).unwrap_or(usize::MAX));
         self.0.size.store(size, Ordering::Release);
-        if let Some(o) = self.0.object.get() {
-            refresh(o, &b, start, n);
+        if let Some(o) = self.0.current() {
+            refresh(&o, &b, start, n);
         }
         Ok(n)
     }

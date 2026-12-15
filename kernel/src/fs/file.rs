@@ -436,6 +436,7 @@ impl File {
                     return Ok(n);
                 }
                 let mut off = self.offset.lock(s);
+                let _range = ranged(s, &f.vnode, Some(*off), uio, false);
                 let n = f.vnode.read_at(s, *off, uio)?;
                 *off += n as u64;
                 Ok(n)
@@ -481,7 +482,10 @@ impl File {
                 match &f.device {
                     Some(d) if f.dead() => dead_read(d),
                     Some(d) => d.ops.read(s, uio, offset, self.nonblock()),
-                    None => f.vnode.read_at(s, offset, uio),
+                    None => {
+                        let _range = ranged(s, &f.vnode, Some(offset), uio, false);
+                        f.vnode.read_at(s, offset, uio)
+                    }
                 }
             }
             FileKind::Shm(m) => m.read(s, u64::try_from(offset).map_err(|_| Errno::EINVAL)?, uio),
@@ -521,7 +525,9 @@ impl File {
                     return Ok(n);
                 }
                 let mut off = self.offset.lock(s);
-                if self.flags() & O_APPEND != 0 {
+                let append = self.flags() & O_APPEND != 0;
+                let _range = ranged(s, &f.vnode, (!append).then_some(*off), uio, true);
+                if append {
                     *off = f.vnode.size(s)?;
                 }
                 let n = write_regular(s, &f.vnode, *off, uio)?;
@@ -591,11 +597,10 @@ impl File {
                     let at = u64::try_from(offset).map_err(|_| Errno::EINVAL)?;
                     return d.ops.write(s, uio, at, self.nonblock());
                 }
-                let at = if self.flags() & O_APPEND != 0 {
-                    f.vnode.size(s)?
-                } else {
-                    u64::try_from(offset).map_err(|_| Errno::EINVAL)?
-                };
+                let at = u64::try_from(offset).map_err(|_| Errno::EINVAL);
+                let append = self.flags() & O_APPEND != 0;
+                let _range = ranged(s, &f.vnode, (!append).then_some(at?), uio, true);
+                let at = if append { f.vnode.size(s)? } else { at? };
                 write_regular(s, &f.vnode, at, uio)
             }
         }
@@ -990,62 +995,64 @@ impl File {
 }
 
 /// A transfer cut to its first `left` bytes.
-struct Limited<'a> {
-    uio: &'a mut dyn Uio,
-    left: usize,
+/// `vn_io_fault`'s range lock, where the file system asks for transfers that do not fault (a
+/// transfer goes in pieces): the range read or written, or all of the file for an appender
+/// (`at` `None`), which finds the end under it.
+fn ranged<'a>(
+    s: &Sleepable,
+    v: &'a Vnode,
+    at: Option<u64>,
+    uio: &dyn Uio,
+    write: bool,
+) -> Option<vfs::rangelock::RangeGuard<'a>> {
+    let v = v.lowest();
+    if v.kind() != vfs::Kind::Regular || !v.mount().no_fault_io() {
+        return None;
+    }
+    let (start, end) = match at {
+        Some(at) => (at, at.saturating_add(uio.resid() as u64)),
+        None => (0, i64::MAX.cast_unsigned()),
+    };
+    Some(v.ranges().lock(s, start, end, write))
 }
 
-impl Uio for Limited<'_> {
-    fn resid(&self) -> usize {
-        self.uio.resid().min(self.left)
-    }
-
-    fn copy_out(&mut self, data: &[u8]) -> Result<usize, Errno> {
-        let n = data.len().min(self.left);
-        let n = self.uio.copy_out(&data[..n])?;
-        self.left -= n;
-        Ok(n)
-    }
-
-    fn copy_in(&mut self, buf: &mut [u8]) -> Result<usize, Errno> {
-        let n = buf.len().min(self.left);
-        let n = self.uio.copy_in(&mut buf[..n])?;
-        self.left -= n;
-        Ok(n)
-    }
-    fn copy_out_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno> {
-        let n = page.len().min(self.left);
-        let n = self.uio.copy_out_page(page.sub(0, n))?;
-        self.left -= n;
-        Ok(n)
-    }
-
-    fn copy_in_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno> {
-        let n = page.len().min(self.left);
-        let n = self.uio.copy_in_page(page.sub(0, n))?;
-        self.left -= n;
-        Ok(n)
-    }
-}
-
-/// Writes `uio` into file `v` at `at`, held to `RLIMIT_FSIZE`: a write
-/// past the limit stops there, and one starting at or past it is `EFBIG`
-/// with `SIGXFSZ` to the process (FreeBSD's `vn_rlimit_fsizex`).
-fn write_regular(s: &Sleepable, v: &Vnode, at: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+/// What `RLIMIT_FSIZE` lets a write of `len` bytes at `at` write (`vn_rlimit_fsizex`): all, or
+/// what lies below the limit; none, `EFBIG` with `SIGXFSZ`, if `at` is at or past it.
+pub(crate) fn fsize_limit(at: u64, len: u64) -> Result<u64, Errno> {
     let lim = crate::proc::Process::with_current(|p| p.limit_cur(abi::resource::rlimit::FSIZE))
         .unwrap_or(abi::resource::RLIM_INFINITY);
-    let n = if v.kind() == vfs::Kind::Regular && at.saturating_add(uio.resid() as u64) > lim {
-        if at >= lim {
-            if let Some(p) = crate::proc::Process::current() {
-                let _ = crate::signal::post(
-                    &p,
-                    crate::signal::user_info(abi::signal::SIGXFSZ, 0, abi::signal::code::SI_KERNEL),
-                );
-            }
-            return Err(Errno::EFBIG);
+    if at.saturating_add(len) <= lim {
+        return Ok(len);
+    }
+    if at >= lim {
+        if let Some(p) = crate::proc::Process::current() {
+            let _ = crate::signal::post(
+                &p,
+                crate::signal::user_info(abi::signal::SIGXFSZ, 0, abi::signal::code::SI_KERNEL),
+            );
         }
-        let left = usize::try_from(lim - at).unwrap_or(usize::MAX);
-        v.write_at(s, at, &mut Limited { uio, left })?
+        return Err(Errno::EFBIG);
+    }
+    Ok(lim - at)
+}
+
+/// A write of a regular file or the like, as `write` makes it: cut to `RLIMIT_FSIZE`, the
+/// set-id bits cleared after.
+pub(crate) fn write_regular(
+    s: &Sleepable,
+    v: &Vnode,
+    at: u64,
+    uio: &mut dyn Uio,
+) -> Result<usize, Errno> {
+    let want = uio.resid() as u64;
+    let n = if v.kind() == vfs::Kind::Regular {
+        let left = fsize_limit(at, want)?;
+        if left < want {
+            let left = usize::try_from(left).unwrap_or(usize::MAX);
+            v.write_at(s, at, &mut vfs::Limited { uio, left })?
+        } else {
+            v.write_at(s, at, uio)?
+        }
     } else {
         v.write_at(s, at, uio)?
     };

@@ -1,0 +1,11 @@
+# partial.c on FreeBSD 15.1-RELEASE (build server), 2026-12-14; a page is 4096 bytes.
+== ufs (newfs -U on a swap md)
+write 2 pages, last 1/2 none ret=-1 errno=Bad address size=0
+write from none              ret=-1 errno=Bad address size=0
+pread 2 pages, last 1/2 none ret=-1 errno=Bad address size=16384
+pread into none              ret=-1 errno=Bad address size=16384
+== zfs (zroot/var/tmp)
+write 2 pages, last 1/2 none ret=-1 errno=Bad address size=0
+write from none              ret=-1 errno=Bad address size=0
+pread 2 pages, last 1/2 none ret=-1 errno=Bad address size=16384
+pread into none              ret=-1 errno=Bad address size=16384

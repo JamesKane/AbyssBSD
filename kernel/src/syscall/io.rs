@@ -956,22 +956,29 @@ pub(super) fn copy_file_range(
     if invp.kind() != vfs::Kind::Regular || outvp.kind() != vfs::Kind::Regular {
         return Err(Errno::EINVAL);
     }
-    // FreeBSD's `vn_copy_file_range`: the file system's own copy where both files are of its
-    // type, below any layer (`VOP_GETLOWVNODE`); otherwise, or where it declines, the generic one. (FreeBSD's `vn_generic_copy_file_range`): through a
-    // kernel buffer, a chunk at a time, from and to the offsets given or
-    // the files' own, which then advance.
-    let read_off = |ptr: u64, f: &File| -> Result<u64, Errno> {
-        if ptr == 0 {
-            Ok(*f.offset(s))
-        } else {
-            UserPtr::<i64>::new(ptr)
-                .read()
-                .map(i64::cast_unsigned)
-                .map_err(|_| Errno::EFAULT)
-        }
+    // The offsets: those given, or the files' own, held across the copy as a pair, in one
+    // order (`foffset_lock_pair`); a file's own offset advances by what was copied.
+    let user_off = |ptr: u64| -> Result<u64, Errno> {
+        UserPtr::<i64>::new(ptr)
+            .read()
+            .map(i64::cast_unsigned)
+            .map_err(|_| Errno::EFAULT)
     };
-    let mut inoff = read_off(inoffp, &input)?;
-    let mut outoff = read_off(outoffp, &output)?;
+    let (mut ing, mut outg) = match (inoffp == 0, outoffp == 0) {
+        (true, true) if Arc::as_ptr(&input) > Arc::as_ptr(&output) => {
+            let o = output.offset(s);
+            (Some(input.offset(s)), Some(o))
+        }
+        (i, o) => (i.then(|| input.offset(s)), o.then(|| output.offset(s))),
+    };
+    let mut inoff = match &ing {
+        Some(g) => **g,
+        None => user_off(inoffp)?,
+    };
+    let mut outoff = match &outg {
+        Some(g) => **g,
+        None => user_off(outoffp)?,
+    };
     if Arc::ptr_eq(invp, outvp)
         && inoff < outoff.saturating_add(len)
         && outoff < inoff.saturating_add(len)
@@ -983,12 +990,38 @@ pub(super) fn copy_file_range(
     let len = len
         .min(max.saturating_sub(inoff))
         .min(max.saturating_sub(outoff));
+    // Both ranges locked, the output's for writing; where the input's is not to be had at
+    // once, the other way round, so two copies in opposite directions cannot deadlock.
+    let (inr, outr) = (invp.lowest().ranges(), outvp.lowest().ranges());
+    let _ranges = loop {
+        let w = outr.lock(s, outoff, outoff + len, true);
+        if let Some(r) = inr.try_lock(inoff, inoff + len, false) {
+            break (w, r);
+        }
+        drop(w);
+        let r = inr.lock(s, inoff, inoff + len, false);
+        if let Some(w) = outr.try_lock(outoff, outoff + len, true) {
+            break (w, r);
+        }
+    };
+    // FreeBSD's `vn_copy_file_range`: the file system's own copy where both files are of its
+    // type, below any layer (`VOP_GETLOWVNODE`); otherwise, or where it declines (`ENOSYS`),
+    // the generic one.
     let (inl, outl) = (invp.lowest(), outvp.lowest());
     let own = if inl.mount().type_name() == outl.mount().type_name() {
+        // What `RLIMIT_FSIZE` allows, as the file system's `vn_rlimit_fsizex` cuts it.
+        let len = crate::fs::file::fsize_limit(outoff, len)?;
         let cred = crate::fs::cred(s);
-        inl.mount()
+        let r = inl
+            .mount()
             .fs()
-            .copy_file_range(s, inl, inoff, outl, outoff, len, flags, cred)
+            .copy_file_range(s, inl, inoff, outl, outoff, len, flags, cred, cred);
+        if let Some(Ok(_)) = r {
+            // `vop_copy_file_range_post`.
+            vfs::inotify::event(invp, abi::inotify::IN_ACCESS);
+            vfs::inotify::event(outvp, abi::inotify::IN_MODIFY);
+        }
+        r
     } else {
         None
     };
@@ -1001,23 +1034,22 @@ pub(super) fn copy_file_range(
         inoff += done;
         outoff += done;
     }
-    let write_off = |ptr: u64, f: &File, v: u64| -> Result<(), Errno> {
-        if ptr == 0 {
-            *f.offset(s) = v;
+    let write_off = |g: &mut Option<crate::fs::file::OffsetGuard<'_>>, ptr: u64, v: u64| match g {
+        Some(g) => {
+            **g = v;
             Ok(())
-        } else {
-            UserPtr::<i64>::new(ptr)
-                .write(&v.cast_signed())
-                .map_err(|_| Errno::EFAULT)
         }
+        None => UserPtr::<i64>::new(ptr)
+            .write(&v.cast_signed())
+            .map_err(|_| Errno::EFAULT),
     };
-    write_off(inoffp, &input, inoff)?;
-    write_off(outoffp, &output, outoff)?;
+    write_off(&mut ing, inoffp, inoff)?;
+    write_off(&mut outg, outoffp, outoff)?;
     Ok(done)
 }
 
-/// `vn_generic_copy_file_range`: through a kernel buffer, a chunk at a time; the offsets
-/// advance by what was copied.
+/// `vn_generic_copy_file_range`: through a kernel buffer, a chunk at a time, written as `write`
+/// writes (`RLIMIT_FSIZE`, the set-id bits); the offsets advance by what was copied.
 fn generic_copy(
     s: &Sleepable,
     invp: &vfs::Vnode,
@@ -1037,7 +1069,8 @@ fn generic_copy(
         if n == 0 {
             break;
         }
-        let w = outvp.write_at(s, *outoff, &mut vfs::WriteBuf::new(&buf[..n]))?;
+        let w =
+            crate::fs::file::write_regular(s, outvp, *outoff, &mut vfs::WriteBuf::new(&buf[..n]))?;
         *inoff += w as u64;
         *outoff += w as u64;
         done += w as u64;

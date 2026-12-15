@@ -2019,7 +2019,7 @@ impl AddressSpace {
 
     /// Whether the tables, while no one is changing them, allow `access`
     /// to the user page at `va`.
-    fn maps_now(&self, va: VirtAddr, access: Access) -> bool {
+    pub(crate) fn maps_now(&self, va: VirtAddr, access: Access) -> bool {
         self.tables
             .lock()
             .translate(&mut Frames, va)

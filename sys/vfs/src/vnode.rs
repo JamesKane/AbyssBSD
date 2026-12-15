@@ -114,6 +114,8 @@ pub struct Vnode {
     /// Its pollers and knotes, made on first use (FreeBSD's
     /// `v_pollinfo`).
     poll: sync::Once<alloc::boxed::Box<event::Notify>>,
+    /// Its range lock, made on first use (FreeBSD's `v_rl`).
+    ranges: sync::Once<alloc::boxed::Box<crate::rangelock::RangeLock>>,
     /// Its size as the generic layer last saw it, kept while it is
     /// watched (for `EVFILT_READ`, whose filter cannot sleep).
     size_hint: AtomicU64,
@@ -180,6 +182,7 @@ impl Vnode {
             doomed: core::sync::atomic::AtomicBool::new(false),
             writecount: core::sync::atomic::AtomicI64::new(0),
             poll: sync::Once::new(),
+            ranges: sync::Once::new(),
             size_hint: AtomicU64::new(0),
             inotify: PreemptLock::new(Vec::new()),
             inotify_flags: core::sync::atomic::AtomicU8::new(0),
@@ -227,6 +230,18 @@ impl Vnode {
     /// Whether anything polls or watches it.
     pub fn watched(&self) -> bool {
         self.poll.get().is_some_and(|n| n.is_armed())
+    }
+
+    /// Its range lock (`vn_rangelock_*`).
+    pub fn ranges(&self) -> &crate::rangelock::RangeLock {
+        loop {
+            if let Some(r) = self.ranges.get() {
+                return r;
+            }
+            let _ = self
+                .ranges
+                .set(alloc::boxed::Box::new(crate::rangelock::RangeLock::new()));
+        }
     }
 
     /// Its pollers and knotes (`v_addpollinfo`).
@@ -886,11 +901,15 @@ impl Drop for VnodeUse {
     }
 }
 
-/// FreeBSD's `vn_io_fault` for a file system that asks for it (`FileSystem::no_fault_io`):
-/// `once` runs with copies that do not fault; where one would, the transfer so far stands, the
-/// page is brought in with no file system lock held, and the rest goes again from there. A
-/// read's buffer is brought in for writing. What moved is measured on `uio`, whatever `once`
-/// returned of it; an error after some moved reports the count, as `dofileread` does.
+/// FreeBSD's `vn_io_fault1` for a file system that asks for it (`FileSystem::no_fault_io`):
+/// `once` runs with copies that do not fault. A read tries the whole transfer so first; where
+/// it stops, what moved stands. Then, as a write does from the start, it goes a piece at a
+/// time, at most `io_hold_cnt` pages of one buffer, each piece's pages brought in first with
+/// no file system lock held. A piece whose page cannot be had fails the transfer with `EFAULT`
+/// and none of it moves, as FreeBSD's holding fails before its piece: a write that fails so
+/// leaves the pieces before it written, and none of its own (FreeBSD's first try at a write is
+/// put back, `IO_UNIT`). An error after some moved is the error (`dofilewrite` keeps the count
+/// only for an interruption, which these copies do not make).
 fn io_fault(
     s: &Sleepable,
     offset: u64,
@@ -898,31 +917,44 @@ fn io_fault(
     read: bool,
     mut once: impl FnMut(u64, &mut dyn Uio) -> Result<usize, Errno>,
 ) -> Result<usize, Errno> {
-    // Tries in a row that moved nothing although their page was brought in: past a few, the
-    // page keeps going before the copy reaches it, and the transfer fails as a fault.
+    /// `io_hold_cnt`, in bytes.
+    #[allow(clippy::cast_possible_truncation)] // a page's size fits
+    const PIECE: usize = 16 * vm::PAGE_SIZE as usize;
+    /// Pieces in a row that moved nothing although their pages were brought in: past a few, the
+    /// pages keep going before the copy reaches them, and the transfer fails as a fault.
     const IDLE: u32 = 16;
     uio.set_no_fault(true);
     let mut done = 0usize;
-    let mut idle = 0;
-    let r = loop {
-        let before = uio.resid();
-        let r = once(offset + done as u64, uio);
-        let moved = before - uio.resid();
-        done += moved;
-        if !uio.stopped() || matches!(r, Err(e) if e != Errno::EFAULT) {
-            break r.map(|_| done);
+    let r = (|| {
+        if read {
+            let before = uio.resid();
+            let r = once(offset, uio);
+            done = before - uio.resid();
+            if !uio.stopped() || matches!(r, Err(e) if e != Errno::EFAULT) {
+                return r.map(|_| done);
+            }
         }
-        idle = if moved > 0 { 0 } else { idle + 1 };
-        if idle > IDLE {
-            break Err(Errno::EFAULT);
+        let mut idle = 0;
+        while uio.resid() > 0 {
+            let len = uio.prefault(s, read, PIECE)?;
+            let before = uio.resid();
+            let r = once(offset + done as u64, &mut crate::Limited { uio, left: len });
+            let moved = before - uio.resid();
+            done += moved;
+            let stopped = uio.stopped();
+            match r {
+                Err(e) if e != Errno::EFAULT || !stopped => return Err(e),
+                // Short, not for a page: the end of the file, or the file system's own stop.
+                Ok(_) if !stopped && moved < len => break,
+                _ => {}
+            }
+            idle = if moved > 0 { 0 } else { idle + 1 };
+            if idle > IDLE {
+                return Err(Errno::EFAULT);
+            }
         }
-        if let Err(e) = uio.prefault(s, read) {
-            break Err(e);
-        }
-    };
+        Ok(done)
+    })();
     uio.set_no_fault(false);
-    match r {
-        Err(_) if done > 0 => Ok(done),
-        r => r,
-    }
+    r
 }

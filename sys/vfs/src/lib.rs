@@ -37,6 +37,8 @@ pub mod node;
 pub mod nullfs;
 pub mod ops;
 pub mod pagecache;
+pub mod pager;
+pub mod rangelock;
 pub mod tarfs;
 pub mod tmpfs;
 pub mod tree;
@@ -141,10 +143,77 @@ pub trait Uio {
     fn stopped(&mut self) -> bool {
         false
     }
-    /// Brings in the next page the transfer reaches, for writing it when `write` (a read's
-    /// buffer); `EFAULT` where nothing can be.
-    fn prefault(&mut self, _s: &sched::Sleepable, _write: bool) -> Result<(), Errno> {
-        Ok(())
+    /// Brings in the pages of the transfer's next piece: what is left of the buffer it is in,
+    /// `max` bytes at most, for writing when `write` (a read's buffer); its length, or
+    /// `EFAULT` where a page cannot be had (`vm_fault_quick_hold_pages`). A buffer in kernel
+    /// memory is all there: the default gives the piece without looking.
+    fn prefault(
+        &mut self,
+        _s: &sched::Sleepable,
+        _write: bool,
+        max: usize,
+    ) -> Result<usize, Errno> {
+        Ok(self.resid().min(max))
+    }
+}
+
+/// A [`Uio`] cut to its first `left` bytes.
+pub struct Limited<'a> {
+    pub uio: &'a mut dyn Uio,
+    pub left: usize,
+}
+
+impl core::fmt::Debug for Limited<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Limited")
+            .field("left", &self.left)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Uio for Limited<'_> {
+    fn resid(&self) -> usize {
+        self.uio.resid().min(self.left)
+    }
+
+    fn copy_out(&mut self, data: &[u8]) -> Result<usize, Errno> {
+        let n = data.len().min(self.left);
+        let n = self.uio.copy_out(&data[..n])?;
+        self.left -= n;
+        Ok(n)
+    }
+
+    fn copy_in(&mut self, buf: &mut [u8]) -> Result<usize, Errno> {
+        let n = buf.len().min(self.left);
+        let n = self.uio.copy_in(&mut buf[..n])?;
+        self.left -= n;
+        Ok(n)
+    }
+
+    fn copy_out_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno> {
+        let n = page.len().min(self.left);
+        let n = self.uio.copy_out_page(page.sub(0, n))?;
+        self.left -= n;
+        Ok(n)
+    }
+
+    fn copy_in_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno> {
+        let n = page.len().min(self.left);
+        let n = self.uio.copy_in_page(page.sub(0, n))?;
+        self.left -= n;
+        Ok(n)
+    }
+
+    fn set_no_fault(&mut self, on: bool) {
+        self.uio.set_no_fault(on);
+    }
+
+    fn stopped(&mut self) -> bool {
+        self.uio.stopped()
+    }
+
+    fn prefault(&mut self, s: &sched::Sleepable, write: bool, max: usize) -> Result<usize, Errno> {
+        self.uio.prefault(s, write, max.min(self.left))
     }
 }
 
