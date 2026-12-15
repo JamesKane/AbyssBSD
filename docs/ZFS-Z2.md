@@ -427,3 +427,27 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   the file system's access check, where ZFS checks access first (pjdfstest at step 7 may show
   the order); and with Perl in kyua's packages, the next full suite runs the other tests Perl
   gates (step 11).
+- **Step 5, plan** (2026-12-14). What there is: each file system makes its own VM object and
+  pager (`RegularNode::object`, `vm::object::Pager`); `read` and `write` copy through that
+  object's pages (`vfs::pagecache`); a fault fills with no VM lock held and calls the pager
+  directly, never the vnode; reclaim drops the node but the doomed vnode keeps its `Arc<Mount>`,
+  and the `Mount` owns the file system and its `TypeHold`; `Mount::fs()` lends a plain reference;
+  `copy_file_range` is a generic loop and ignores `COPY_FILE_RANGE_CLONE`. In four parts:
+  (a) A forced unmount ends the `Mount`'s file system (`delmntque`, `vfs_mount_destroy`):
+  `Mount::fs()` lends through a count (FreeBSD's `vfs_busy`); a forced unmount, after reclaiming
+  every vnode, waits for the count to drain, then drops the file system and its `TypeHold` and
+  answers later calls with a dead file system (`dead_vnodeops`' errors). At reclaim the object's
+  pager becomes a dead pager after its write-backs drain (faults give `SIGBUS`), and the old
+  pager is dropped once no fill holds it. `fs_module`'s unload after a forced unmount then
+  succeeds, as on FreeBSD, and touching the file gives `ENXIO` or `SIGBUS`.
+  (b) K5: `Object` gains copies to and from resident pages that create none (`mappedread`,
+  `update_pages`), purges and size changes for a file system's own pager. `ktest_fs` gains a
+  read-write file whose data is its own buffer, behind a lock held across the copy in `read`
+  and `write` and taken by its pager (`zfs_read`, `zfs_write`, `zfs_getpages`), with a
+  slow-pager switch; FreeBSD's `fsx` with mapping runs on it under a small memory.
+  (c) K6: `write(fd, mmap(fd))` on that file deadlocks first (shown before the fix); then
+  `vn_io_fault`: a file system that opts in gets its user pages faulted in and held before the
+  call, and copies that do not fault.
+  (d) K8: `copy_file_range` goes to the file system when both mounts are of its type;
+  `COPY_FILE_RANGE_CLONE` is refused by the generic copy (`EOPNOTSUPP`); `_PC_CLONE_BLKSIZE`
+  comes from the file system.
