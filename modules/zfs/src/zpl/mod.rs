@@ -7,6 +7,7 @@
 
 mod acl;
 mod aclset;
+mod aclvop;
 mod dir;
 mod fs;
 pub(crate) mod prune;

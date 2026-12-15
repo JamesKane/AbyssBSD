@@ -63,12 +63,12 @@ unwritten! {
     abd_alloc_from_pages abd_free_linear_page
 }
 
-// zfs/zfs_acl.c: implement (zfs_setacl and zfs_external_acl are zpl/aclset.rs and
-// zpl/unlink.rs). zfs_sa_upgrade reaches the rest only with z_acl_cached set, which stays
+// zfs/zfs_acl.c: implement (zfs_setacl, zfs_getacl and zfs_external_acl are zpl/aclset.rs,
+// zpl/aclvop.rs and zpl/unlink.rs). zfs_sa_upgrade reaches the rest only with z_acl_cached set, which stays
 // null; sa_add_projid reads the list (zfs_acl_node_read) whenever it is null, so a project
 // identifier added to a file without one is refused (zpl/setattr.rs).
 unwritten! {
-    zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform zfs_getacl
+    zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform
 }
 
 // zfs/zfs_znode_os.c: nothing reaches it (zfs_cmpldev is zpl/znode.rs).

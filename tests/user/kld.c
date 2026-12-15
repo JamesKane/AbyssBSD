@@ -1860,18 +1860,18 @@ zfs_mount_one(const char *pool, const char *import_opt, int id)
  * has no password file).
  */
 static const char pop_listing[] =
-    "drwxr-xr-- 4 0 0 uarch 8 Dec 14 15:20 dir\n"
+    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 15:20 dir\n"
     "drwxr-xr-x 2 0 0 uarch 4 Dec 14 15:20 gz\n"
     "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
-    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 random\n"
-    "-rw-r--r-- 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 random\n"
+    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
     "drwxr-xr-x 3 0 0 uarch 6 Dec 14 15:20 xdir\n"
     "\n"
     "./dir:\n"
     "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
-    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 hard\n"
-    "-rw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
-    "drwxr-xr-x 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 hard\n"
+    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
+    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
     "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
     "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
     "\n"
@@ -1884,16 +1884,16 @@ static const char pop_listing[] =
     "-rw-r--r-- 1 0 0 uarch 1200000 Dec 14 15:20 text\n"
     "\n"
     "./xdir:\n"
-    "drwxr-xr-- 4 0 0 uarch 8 Dec 14 15:20 dir\n"
+    "drwxr-xr--+ 4 0 0 uarch 8 Dec 14 15:20 dir\n"
     "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
-    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 random\n"
-    "-rw-r--r-- 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 random\n"
+    "-rw-r--r--+ 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
     "\n"
     "./xdir/dir:\n"
     "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
-    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 hard\n"
-    "-rw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
-    "drwxr-xr-x 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
+    "-rw-r--r--+ 2 0 0 uarch 524288 Jan 2 2000 hard\n"
+    "-rw-r--r--+ 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
+    "drwxr-xr-x+ 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
     "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
     "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
     "\n"
@@ -1903,29 +1903,17 @@ static const char pop_listing[] =
     "";
 
 /*
- * `ls -l`'s output without its `total` lines, its `+` marks of access lists and
- * its complaints that a file has none to read (lists are read from step 8), its
- * columns' runs of blanks as one.
+ * `ls -l`'s output without its `total` lines, its columns' runs of blanks as one.
  */
 static void
 listing_mask(char *text)
 {
-	static const char acl[] = ": Operation not supported\n";
 	char *in = text, *out = text, *eol;
 
 	while (*in != '\0') {
-		if (in == text || in[-1] == '\n') {
+		if ((in == text || in[-1] == '\n') && strncmp(in, "total ", 6) == 0) {
 			eol = strchr(in, '\n');
-			if (strncmp(in, "total ", 6) == 0 || (eol != NULL &&
-			    strncmp(in, "ls: ", 4) == 0 &&
-			    eol + 1 - in >= (ptrdiff_t)sizeof(acl) - 1 &&
-			    strncmp(eol + 2 - sizeof(acl), acl, sizeof(acl) - 1) == 0)) {
-				in = eol != NULL ? eol + 1 : in + strlen(in);
-				continue;
-			}
-		}
-		if (*in == '+') {
-			in++;
+			in = eol != NULL ? eol + 1 : in + strlen(in);
 			continue;
 		}
 		if ((*in == ' ' || *in == '\t') && out > text &&
@@ -1940,9 +1928,245 @@ listing_mask(char *text)
 }
 
 /*
+ * FreeBSD's `getfacl -h` of every file of abz2pop (tests/corpus/zfs/z2/abz2pop-listing.txt),
+ * with the owners' numbers for their names, as for pop_listing.
+ */
+static const char pop_getfacl[] =
+    "# file: .\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-------------:fd-----:allow\n"
+    "\n"
+    "# file: ./dir/fifo\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir/hard\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "        user:65534:rw------------:-------:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir/inherited\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "         everyone@:r-------------:------I:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir/inheriteddir\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "         everyone@:r-------------:fd----I:allow\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir/link\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./dir/sub\n"
+    "# owner: 65534\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:------a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./gz\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./gz/random\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./gz/text\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./holes\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./random\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "        user:65534:rw------------:-------:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./text\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "           group:5:-w------------:-------:deny\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-------------:fd-----:allow\n"
+    "\n"
+    "# file: ./xdir/dir/fifo\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir/hard\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "        user:65534:rw------------:-------:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir/inherited\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "         everyone@:r-------------:------I:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir/inheriteddir\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "         everyone@:r-------------:fd----I:allow\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir/link\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:r-x---a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/dir/sub\n"
+    "# owner: 65534\n"
+    "# group: 0\n"
+    "            owner@:rwxp--aARWcCos:-------:allow\n"
+    "            group@:r-x---a-R-c--s:-------:allow\n"
+    "         everyone@:------a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/holes\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/random\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "        user:65534:rw------------:-------:allow\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "\n"
+    "# file: ./xdir/text\n"
+    "# owner: 0\n"
+    "# group: 0\n"
+    "           group:5:-w------------:-------:deny\n"
+    "            owner@:rw-p--aARWcCos:-------:allow\n"
+    "            group@:r-----a-R-c--s:-------:allow\n"
+    "         everyone@:r-----a-R-c--s:-------:allow\n"
+    "";
+
+static int
+path_order(const void *a, const void *b)
+{
+	return (strcmp(*(char *const *)a, *(char *const *)b));
+}
+
+/*
+ * Every path under dir, dir's own first (at most max), as `find dir | sort` gives them; each
+ * a copy the caller frees.
+ */
+static int
+paths_under(const char *dir, char **paths, int max)
+{
+	struct stat st;
+	struct _dirdesc *d;	/* DIR, which this file names the modules. */
+	struct dirent *e;
+	char path[PATH_MAX];
+	int n = 0, i;
+
+	if (max < 1)
+		return (0);
+	paths[n] = strdup(dir);
+	CHECK(paths[n++] != NULL, "strdup");
+	d = opendir(dir);
+	if (d == NULL)
+		return (n);
+	while ((e = readdir(d)) != NULL && n < max) {
+		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+			continue;
+		snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+		if (lstat(path, &st) == 0 && S_ISDIR(st.st_mode))
+			n += paths_under(path, paths + n, max - n);
+		else {
+			paths[n] = strdup(path);
+			CHECK(paths[n++] != NULL, "strdup");
+		}
+	}
+	closedir(d);
+	for (i = 0; i < n; i++)
+		if (paths[i] == NULL)
+			return (0);
+	qsort(paths, (size_t)n, sizeof(paths[0]), path_order);
+	return (n);
+}
+
+/*
  * FreeBSD's populated pool, mounted read-only as FreeBSD listed it (its datasets xdir and gz
- * over their directories), lists as there (tests/corpus/zfs/z2/abz2pop-listing.txt). The
- * `+` of a file with an access list is masked until lists are read (step 8).
+ * over their directories), lists as there (tests/corpus/zfs/z2/abz2pop-listing.txt): `ls`,
+ * with the `+` of a file with an access list, and every file's list (`getfacl -h`).
  */
 static void
 zfs_listing(void)
@@ -1966,6 +2190,25 @@ zfs_listing(void)
 	listing_mask(out);
 	CHECK(status == 0 && strcmp(out, pop_listing) == 0,
 	    "ls -loR, status %d:\n%s", status, out);
+	{
+		char *paths[64], *argv[68];
+		int n, i;
+
+		CHECK(chdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+		n = paths_under(".", paths, 64);
+		CHECK(n > 0 && n < 64, "%d paths", n);
+		argv[0] = __DECONST(char *, "/rescue/getfacl");
+		argv[1] = __DECONST(char *, "-h");
+		for (i = 0; i < n; i++)
+			argv[2 + i] = paths[i];
+		argv[2 + n] = NULL;
+		status = run(argv, out, sizeof(out));
+		CHECK(chdir("/") == 0, "%s", strerror(errno));
+		CHECK(status == 0 && strcmp(out, pop_getfacl) == 0,
+		    "getfacl -h, status %d:\n%s", status, out);
+		for (i = 0; i < n; i++)
+			free(paths[i]);
+	}
 	{
 		/* getconf -a's names (the listing's getconf); -1 is "undefined". */
 		static const struct {
@@ -2817,7 +3060,7 @@ static const char zil_listing[] =
     "\n"
     "./made:\n"
     "drwxr-xr-x 2 0 0 uarch 2 deeper\n"
-    "-rw------- 1 65534 0 uarch 0 file\n"
+    "-rw-------+ 1 65534 0 uarch 0 file\n"
     "-rw-r--r-- 2 0 0 uarch 100000 hard\n"
     "lrwxr-xr-x 1 0 0 uarch 10 sym -> ../written\n"
     "\n"
@@ -2859,15 +3102,178 @@ listing_untimed(char *text)
 }
 
 /*
+ * Lists set and read on a writable mount (docs/ZFS-Z2.md step 8): setfacl, then chmod 640 and
+ * 755 under each aclmode, as on FreeBSD (tests/corpus/zfs/z2/acl/aclmode-*.txt; restricted
+ * refuses), and what FreeBSD's ZFS refuses: a list of another type (EINVAL), a check of one
+ * (EOPNOTSUPP), a delete (EINVAL). A list set is there after an export and a read-only import.
+ */
+static void
+zfs_lists(void)
+{
+	static const char *const modes[] = { "discard", "groupmask", "passthrough",
+	    "restricted" };
+	static const char *const want[] = {
+	    "# file: /tmp/zmnt/mode-discard\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:r-----a-R-c--s:-------:allow\n"
+	    "         everyone@:------a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-discard\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "            owner@:rwxp--aARWcCos:-------:allow\n"
+	    "            group@:r-x---a-R-c--s:-------:allow\n"
+	    "         everyone@:r-x---a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-groupmask\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:r-------------:-------:allow\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:r-----a-R-c--s:-------:allow\n"
+	    "         everyone@:------a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-groupmask\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:r-------------:-------:allow\n"
+	    "            owner@:rwxp--aARWcCos:-------:allow\n"
+	    "            group@:r-x---a-R-c--s:-------:allow\n"
+	    "         everyone@:r-x---a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-passthrough\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:rw------------:-------:allow\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:r-----a-R-c--s:-------:allow\n"
+	    "         everyone@:------a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-passthrough\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:rw------------:-------:allow\n"
+	    "            owner@:rwxp--aARWcCos:-------:allow\n"
+	    "            group@:r-x---a-R-c--s:-------:allow\n"
+	    "         everyone@:r-x---a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-restricted\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:rw------------:-------:allow\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:r-----a-R-c--s:-------:allow\n"
+	    "         everyone@:r-----a-R-c--s:-------:allow\n",
+	    "# file: /tmp/zmnt/mode-restricted\n"
+	    "# owner: 0\n"
+	    "# group: 0\n"
+	    "           group:5:--x-----------:-------:deny\n"
+	    "        user:65534:rw------------:-------:allow\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:r-----a-R-c--s:-------:allow\n"
+	    "         everyone@:r-----a-R-c--s:-------:allow\n",
+	};
+	static char out[4096];
+	char path[64], *getfacl[] = { __DECONST(char *, "/rescue/getfacl"),
+	    __DECONST(char *, "-h"), path, NULL };
+	char *setfacl[] = { __DECONST(char *, "/rescue/setfacl"), __DECONST(char *, "-a"),
+	    __DECONST(char *, "0"), NULL, path, NULL };
+	char prop[32];
+	acl_t acl;
+	size_t i;
+	int fd, status, k;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write mount");
+	for (i = 0; i < nitems(modes); i++) {
+		snprintf(prop, sizeof(prop), "aclmode=%s", modes[i]);
+		ZFS("set", prop, "abz2pop", NULL, NULL, NULL);
+		snprintf(path, sizeof(path), "/tmp/zmnt/mode-%s", modes[i]);
+		fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
+		CHECK(fd >= 0, "%s: %s", path, strerror(errno));
+		if (fd >= 0)
+			close(fd);
+		setfacl[3] = __DECONST(char *, "u:65534:read_data/write_data::allow");
+		status = run(setfacl, out, sizeof(out));
+		CHECK(status == 0, "setfacl %s: %d %s", path, status, out);
+		setfacl[3] = __DECONST(char *, "g:5:execute::deny");
+		status = run(setfacl, out, sizeof(out));
+		CHECK(status == 0, "setfacl %s: %d %s", path, status, out);
+		for (k = 0; k < 2; k++) {
+			errno = 0;
+			if (strcmp(modes[i], "restricted") == 0)
+				CHECK(chmod(path, k == 0 ? 0640 : 0755) == -1 &&
+				    errno == EPERM, "chmod %s: %s", path, strerror(errno));
+			else
+				CHECK(chmod(path, k == 0 ? 0640 : 0755) == 0, "chmod %s: %s",
+				    path, strerror(errno));
+			status = run(getfacl, out, sizeof(out));
+			CHECK(status == 0 && strcmp(out, want[2 * i + (size_t)k]) == 0,
+			    "aclmode=%s, chmod %o, status %d:\n%s", modes[i],
+			    k == 0 ? 0640 : 0755, status, out);
+		}
+	}
+	ZFS("inherit", "aclmode", "abz2pop", NULL, NULL, NULL);
+	snprintf(path, sizeof(path), "/tmp/zmnt/mode-passthrough");
+	errno = 0;
+	CHECK(acl_get_file(path, ACL_TYPE_ACCESS) == NULL && errno == EINVAL,
+	    "a POSIX.1e list: %s", strerror(errno));
+	acl = acl_get_file(path, ACL_TYPE_NFS4);
+	CHECK(acl != NULL, "%s", strerror(errno));
+	if (acl != NULL) {
+		errno = 0;
+		CHECK(acl_valid_file_np(path, ACL_TYPE_NFS4, acl) == -1 &&
+		    errno == EOPNOTSUPP, "aclcheck: %s", strerror(errno));
+		acl_free(acl);
+	}
+	errno = 0;
+	CHECK(acl_delete_file_np(path, ACL_TYPE_NFS4) == -1 && errno == EINVAL,
+	    "a delete: %s", strerror(errno));
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "read-only mount");
+	status = run(getfacl, out, sizeof(out));
+	CHECK(status == 0 && strcmp(out, want[5]) == 0, "kept, status %d:\n%s", status,
+	    out);
+	/* zfs_zaccess refuses a list's change on a read-only mount; a delete is refused first. */
+	acl = acl_get_file(path, ACL_TYPE_NFS4);
+	CHECK(acl != NULL, "%s", strerror(errno));
+	if (acl != NULL) {
+		errno = 0;
+		CHECK(acl_set_file(path, ACL_TYPE_NFS4, acl) == -1 && errno == EROFS,
+		    "a read-only set: %s", strerror(errno));
+		acl_free(acl);
+	}
+	errno = 0;
+	CHECK(acl_delete_file_np(path, ACL_TYPE_NFS4) == -1 && errno == EINVAL,
+	    "a read-only delete: %s", strerror(errno));
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: lists set on FreeBSD's pool read and chmod as there\n");
+}
+
+/*
  * The replay pool mounted after a writable import, read-only (FreeBSD replays then too,
  * its flag lifted meanwhile): the log's writes, names, truncations, owners and modes are
  * there as FreeBSD's replay left them (the times the records carry), and a second mount,
- * with the log spent, finds the same. The list and the extended attribute the log also set
- * are read from step 8.
+ * with the log spent, finds the same, the list the log set included (its getfacl). The
+ * extended attribute the log also set is read with step 8's attributes.
  */
 static void
 zfs_replayed(void)
 {
+	static const char zil_getfacl[] =
+	    "# file: ./made/file\n"
+	    "# owner: 65534\n"
+	    "# group: 0\n"
+	    "        user:65534:r-------------:-------:allow\n"
+	    "            owner@:rw-p--aARWcCos:-------:allow\n"
+	    "            group@:------a-R-c--s:-------:allow\n"
+	    "         everyone@:------a-R-c--s:-------:allow\n";
+	char *getfacl[] = { __DECONST(char *, "/rescue/getfacl"), __DECONST(char *, "-h"),
+	    __DECONST(char *, "./made/file"), NULL };
 	static char out[4096];
 	static const struct {
 		const char *path, *sum;
@@ -2912,6 +3318,11 @@ zfs_replayed(void)
 		listing_untimed(out);
 		CHECK(status == 0 && strcmp(out, zil_listing) == 0,
 		    "replayed ls -loR %d, status %d:\n%s", round, status, out);
+		CHECK(chdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+		status = run(getfacl, out, sizeof(out));
+		CHECK(chdir("/") == 0, "%s", strerror(errno));
+		CHECK(status == 0 && strcmp(out, zil_getfacl) == 0,
+		    "replayed getfacl %d, status %d:\n%s", round, status, out);
 		/*
 		 * The times the records carry: the creates' (their record's), and what the
 		 * log did not touch; FreeBSD's listing shows them in the minute 15:20 of
@@ -2958,6 +3369,7 @@ zfs_mounts(int id)
 	zfs_listing();
 	zfs_writes();
 	zfs_replayed();
+	zfs_lists();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }

@@ -4604,3 +4604,27 @@ replayed). The lead made the fixes, tested, not reviewed again.
   - `zfs_write_simple`'s transfer is one kernel vector of the caller's buffer, alive across `zfs_write`; `uiomove` handles `UIO_SYSSPACE`, and the user-space limit is not reached (no transfer).
   - `zfs_cmpldev` and `zfs_external_acl` are the existing functions under their C names; the new externs have OpenZFS's prototypes.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 8.1
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (access lists through
+node hooks). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/aclvop.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_getacl` allocates `max(size, 1)` bytes with `zfs_kmem_alloc` and records that size in `vsa_aclentsz`; `get` frees exactly that, once, and reads at most `min(count * 12, vsa_aclentsz)` bytes, in whole entries (`chunks_exact`).
+  - Entries from the pool are checked before use: a count outside 1 to `ACL_MAX_ENTRIES` or an unknown type gives `EINVAL`, never a panic.
+  - `aces_from_acl` writes every byte of each 12-byte entry; the buffer outlives `zfs_setsecattr`.
+  - `KM_SLEEP` is the shim's value; `zfs_kmem_alloc` and `zfs_kmem_free` moved from zfsvfs.rs unchanged.
+- Findings:
+  - NIT: no test covered a set on a read-only mount (refused by `zfs_zaccess`, `EROFS`, as FreeBSD's). Resolution: the `kld` case sets and deletes there.
+  - NIT: the test's `strdup` results were checked after the sort that compares them. Resolution: checked as made; a full table fails the case.
+  - NIT: `get` and `check` hold the vnode shared where FreeBSD's `vacl_get_acl` holds it exclusive; `read_list` is under the znode's list mutex. Resolution: none needed.
+
+### modules/zfs/src/zpl/znode.rs, sys.rs, zfsvfs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The node hooks call aclvop.rs on the vnode's own live znode.
+  - `KM_SLEEP` is the shim's value; `zfs_kmem_alloc` and `zfs_kmem_free` moved from zfsvfs.rs unchanged, as did their callers.
+- Findings: none.

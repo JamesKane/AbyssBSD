@@ -20,12 +20,6 @@ const DEFAULT: c_int = 0;
 /// `KM_SLEEP | KM_ZERO`.
 const KM_ZEROED: c_int = 0x0002 | 0x0100;
 
-// SAFETY: the porting layer defines these with these signatures (modules/zfs/spl/src/mem.rs).
-unsafe extern "C" {
-    fn zfs_kmem_alloc(size: usize, flags: c_int) -> *mut u8;
-    fn zfs_kmem_free(p: *mut u8, size: usize);
-}
-
 /// An error number the C gave, as an `Errno`; one that names none is an I/O error.
 pub(crate) fn errno(n: c_int) -> Errno {
     Errno::from_raw(n).unwrap_or(Errno::EIO)

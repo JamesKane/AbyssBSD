@@ -479,6 +479,14 @@ fn supported(v: &Vnode, ty: Type) -> Result<(), Errno> {
 /// mode, or the three entries the mode stands for; a directory's default
 /// ACL, or an empty one.
 pub fn get(s: &Sleepable, v: &Vnode, cred: &Cred, ty: Type) -> Result<Acl, Errno> {
+    // A file system that keeps its lists answers itself; through a layer, the one below
+    // (nullfs passes `VOP_GETACL` down).
+    {
+        let st = v.lowest().read(s);
+        if let Some(r) = st.live()?.node().get_acl(s, cred, ty) {
+            return r;
+        }
+    }
     supported(v, ty)?;
     if ty == Type::Nfs4 {
         return nfs4_get(s, v, cred);
@@ -498,7 +506,13 @@ pub fn get(s: &Sleepable, v: &Vnode, cred: &Cred, ty: Type) -> Result<Acl, Errno
 
 /// `__acl_aclcheck_*` (`ufs_aclcheck_posix1e`): whether `acl` could be
 /// set on `v` as `ty`, its ids normalized as [`Acl::check`] does.
-pub fn check(v: &Vnode, ty: Type, acl: &mut Acl) -> Result<(), Errno> {
+pub fn check(s: &Sleepable, v: &Vnode, ty: Type, acl: &mut Acl) -> Result<(), Errno> {
+    {
+        let st = v.lowest().read(s);
+        if let Some(r) = st.live()?.node().check_acl(ty, acl) {
+            return r;
+        }
+    }
     supported(v, ty)?;
     if ty == Type::Nfs4 {
         return nfs4_check(v, acl);
@@ -520,6 +534,24 @@ pub fn set(
     ty: Type,
     acl: Option<&Acl>,
 ) -> Result<(), Errno> {
+    // A file system that keeps its lists decides (its own read-only refusal included), after a
+    // read-only layer over it has refused.
+    if v.mount().read_only() && !core::ptr::eq(v, v.lowest()) {
+        return Err(Errno::EROFS);
+    }
+    let own = {
+        let mut st = v.lowest().write(s);
+        st.live_mut()?.node_mut().set_acl(s, cred, ty, acl)
+    };
+    if let Some(r) = own {
+        r?;
+        if !core::ptr::eq(v, v.lowest()) {
+            v.knote(NOTE_ATTRIB);
+        }
+        v.lowest().knote(NOTE_ATTRIB);
+        crate::inotify::event(v.lowest(), abi::inotify::IN_ATTRIB);
+        return Ok(());
+    }
     if ty == Type::Nfs4 {
         supported(v, ty)?;
         return nfs4_set(s, v, cred, acl);
@@ -527,7 +559,7 @@ pub fn set(
     let acl = match acl {
         Some(acl) => {
             let mut acl = acl.clone();
-            check(v, ty, &mut acl)?;
+            check(s, v, ty, &mut acl)?;
             Some(acl)
         }
         None => {

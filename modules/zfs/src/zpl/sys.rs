@@ -30,6 +30,9 @@ pub(crate) type RangeLock = Opaque<112>;
 /// `boolean_t`.
 pub(crate) type Bool = c_int;
 
+/// `KM_SLEEP`: an allocation that may wait for memory.
+pub(crate) const KM_SLEEP: c_int = 0x0002;
+
 macro_rules! opaque {
     ($($name:ident)*) => {
         $(
@@ -823,6 +826,22 @@ unsafe extern "C" {
     pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
     pub(crate) fn zfs_abyss_zil_header_flags(zilog: *mut Zilog) -> u64;
     pub(crate) fn zfs_abyss_zil_unreplayable(zilog: *mut Zilog) -> u64;
+    // modules/zfs/spl/src/mem.rs.
+    pub(crate) fn zfs_kmem_alloc(size: usize, flags: c_int) -> *mut u8;
+    pub(crate) fn zfs_kmem_free(p: *mut u8, size: usize);
+    // zfs/zfs_vnops.c.
+    pub(crate) fn zfs_getsecattr(
+        zp: *mut Znode,
+        vsecp: *mut super::aclset::VSecAttr,
+        flag: c_int,
+        cr: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn zfs_setsecattr(
+        zp: *mut Znode,
+        vsecp: *mut super::aclset::VSecAttr,
+        flag: c_int,
+        cr: *mut c_void,
+    ) -> c_int;
     pub(crate) fn zfs_abyss_clone_blksize(zfsvfs: *mut Zfsvfs) -> u64;
     pub(crate) fn zfs_abyss_dirlook(dzp: *mut Znode, name: *const c_char, zoid: *mut u64) -> c_int;
     pub(crate) fn zfs_abyss_readdir(

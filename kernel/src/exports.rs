@@ -150,6 +150,7 @@ pub(crate) fn keep() {
         vfs::vnode::Vnode::gone,
         vfs::now,
         vfs::rlimit_fsize,
+        vfs::acl_nfs4::check,
         vfs::mount::Mount::cached,
         vfs::mount::Mount::vnodes,
         vfs::page_ops,
@@ -230,6 +231,7 @@ pub(crate) fn keep() {
         witness_vec_u32,
         witness_vec_usize,
         witness_vec_fence,
+        witness_vec_acl_entry,
     );
     // The Sky1 display's.
     #[cfg(target_arch = "aarch64")]
@@ -495,6 +497,10 @@ export::witness!(
     witness_vec_fence,
     "<alloc::raw_vec::RawVec<alloc::sync::Arc<dyn drm::syncobj::Fence>>>::grow_one", 5,
     Vec<Arc<dyn drm::syncobj::Fence>>, p => if let Some(f) = (*p).first().cloned() { (*p).push(f) }
+);
+export::witness!(
+    witness_vec_acl_entry, "<alloc::raw_vec::RawVec<abi::acl::AclEntry>>::grow_one", 6,
+    Vec<abi::acl::AclEntry>, p => (*p).push(core::hint::black_box(abi::acl::AclEntry::default()))
 );
 
 // What a porting layer for foreign code needs of the kernel that no `sys/` crate has

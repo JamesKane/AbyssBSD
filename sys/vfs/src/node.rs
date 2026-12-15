@@ -291,6 +291,41 @@ pub trait Node: Send + Sync + Any {
         Err(Errno::EOPNOTSUPP)
     }
 
+    /// `VOP_GETACL` from a file system that keeps its lists itself (FreeBSD's ZFS, from its
+    /// entries): `None` for the generic code, which keeps a list in an extended attribute
+    /// under the mount's `MNT_ACLS` or `MNT_NFS4ACLS` rules. The file system checks the
+    /// type and the caller.
+    fn get_acl(
+        &self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _ty: crate::acl::Type,
+    ) -> Option<Result<crate::acl::Acl, Errno>> {
+        None
+    }
+
+    /// `VOP_SETACL`, or with no `acl` (`__acl_delete_*`) `VOP_SETACL` of none, from a file
+    /// system that keeps its lists itself: `None` for the generic code.
+    fn set_acl(
+        &mut self,
+        _s: &Sleepable,
+        _cred: &Cred,
+        _ty: crate::acl::Type,
+        _acl: Option<&crate::acl::Acl>,
+    ) -> Option<Result<(), Errno>> {
+        None
+    }
+
+    /// `VOP_ACLCHECK` from a file system that keeps its lists itself: `None` for the
+    /// generic code.
+    fn check_acl(
+        &self,
+        _ty: crate::acl::Type,
+        _acl: &crate::acl::Acl,
+    ) -> Option<Result<(), Errno>> {
+        None
+    }
+
     /// The directory holding this node and its name there, when the file
     /// system knows them itself (FreeBSD's `VOP_VPTOCNP`): a layered file
     /// system answers from the layer below, whose name cache keeps them.

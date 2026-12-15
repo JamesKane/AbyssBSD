@@ -785,6 +785,34 @@ impl Node for ZNode {
         Some(unsafe { super::acl::access(self.zp(), cred, want) })
     }
 
+    /// `zfs_freebsd_getacl` ([`super::aclvop::get`]).
+    fn get_acl(
+        &self,
+        _s: &Sleepable,
+        cred: &Cred,
+        ty: vfs::acl::Type,
+    ) -> Option<Result<vfs::acl::Acl, Errno>> {
+        // SAFETY: the vnode holds the znode.
+        Some(unsafe { super::aclvop::get(self.zp(), cred, ty) })
+    }
+
+    /// `zfs_freebsd_setacl` ([`super::aclvop::set`]).
+    fn set_acl(
+        &mut self,
+        _s: &Sleepable,
+        cred: &Cred,
+        ty: vfs::acl::Type,
+        acl: Option<&vfs::acl::Acl>,
+    ) -> Option<Result<(), Errno>> {
+        // SAFETY: the vnode is locked for writing by the caller and holds the znode.
+        Some(unsafe { super::aclvop::set(self.zp(), cred, ty, acl) })
+    }
+
+    /// `zfs_freebsd_aclcheck`.
+    fn check_acl(&self, _ty: vfs::acl::Type, _acl: &vfs::acl::Acl) -> Option<Result<(), Errno>> {
+        Some(super::aclvop::check())
+    }
+
     /// `zfs_pathconf`'s `_PC_MIN_HOLE_SIZE`: a file's block size, or the record size for a
     /// file of one block (which may grow) and a directory.
     fn pathconf(&self, _s: &Sleepable, name: u32) -> Option<Result<i64, Errno>> {

@@ -194,15 +194,16 @@ modules/zfs/src/os/user.rs	8993a68ea8df81d8	7	2ad04cd7+	review agent (Claude Son
 modules/zfs/src/os/zlib.rs	32878defe711e691	6	e7ce4a01+	review agent (Claude Sonnet 5.5), reading only; fixes read by the lead
 modules/zfs/src/zpl/acl.rs	3ee623bdf5597886	12	b6672331	review agent (Claude Sonnet 5.5), reading only, of the step before b6672331; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/aclset.rs	06b50489eba1385b	10	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
+modules/zfs/src/zpl/aclvop.rs	62094f89fa23f4f0	4	5113a801	review agent (Claude Sonnet 5.5), reading only, of the step before 5113a801; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/dir.rs	5c75e0b2605c6b0f	18	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/fs.rs	1dae1bff9407dd95	23	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/prune.rs	bf2f350c2a00196c	4	51426dce	lead
 modules/zfs/src/zpl/rename.rs	d22a8e0075616986	6	b6672331	review agent (Claude Sonnet 5.5), reading only, of the step before b6672331; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/setattr.rs	9c3b1e83b9b4a6f9	18	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
-modules/zfs/src/zpl/sys.rs	392c59a2d1cefb75	9	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
+modules/zfs/src/zpl/sys.rs	44050073939b7501	9	5113a801	review agent (Claude Sonnet 5.5), reading only, of the step before 5113a801; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/unlink.rs	6ef5debd92e7d993	15	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
-modules/zfs/src/zpl/zfsvfs.rs	cba3a783f49a3746	23	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
-modules/zfs/src/zpl/znode.rs	91d35c7730ef14b6	75	e92eaf4f	review agent (Claude Sonnet 5.5), reading only, of the step before e92eaf4f; fixes by the lead, tested, not reviewed again
+modules/zfs/src/zpl/zfsvfs.rs	3945367155aeaa81	22	5113a801	review agent (Claude Sonnet 5.5), reading only, of the step before 5113a801; fixes by the lead, tested, not reviewed again
+modules/zfs/src/zpl/znode.rs	60c1230838c3200a	77	5113a801	review agent (Claude Sonnet 5.5), reading only, of the step before 5113a801; fixes by the lead, tested, not reviewed again
 platform/cix/sky1/clk/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 platform/cix/sky1/reset/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 sys/acpi/src/opregion.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead

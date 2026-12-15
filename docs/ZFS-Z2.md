@@ -874,3 +874,21 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   passed on its rerun. With no pools `zpool_do_list` always prints it before returning 0, and
   the test has no signal handler then: a kernel defect (a pipe that loses a writer's last data at
   its exit, or ends a read early), open.
+- **Step 8.1, access lists** (2026-12-15). A file system answers the list calls itself through
+  three node hooks (`get_acl`, `set_acl`, `check_acl`, sys/vfs/src/node.rs), asked on the
+  lowest vnode before the generic code, which keeps UFS's lists in extended attributes; UFS,
+  tmpfs and nullfs give none and behave as before. ZFS's are `zfs_freebsd_getacl`,
+  `zfs_freebsd_setacl` and `zfs_freebsd_aclcheck` (zpl/aclvop.rs): `zfs_getacl` is written
+  under its C name, reached through the common `zfs_getsecattr`, and `acl_from_aces` and
+  `aces_from_acl` (spl_acl.c) convert; a set goes through `zfs_setsecattr` to step 7.6's
+  `zfs_setacl`, after FreeBSD's checks in its order (only NFSv4 lists, none to delete:
+  `EINVAL`; 1 to 1,024 entries, room for six more: `ENOSPC`; `acl_nfs4_check`). A read-only
+  mount refuses a change in `zfs_zaccess` (`EROFS`). Where FreeBSD panics on an entry type it
+  cannot convert (compound and callback entries, which no FreeBSD system writes), this answers
+  `EINVAL`, and the count it returns is the entries written, where FreeBSD's counts object
+  entries it leaves out. The `kld` case lists FreeBSD's populated pool with the `+` of every
+  file with a list and compares every file's `getfacl -h` with the capture's; replays the log's
+  list; sets lists under each `aclmode` and compares them after `chmod` 640 and 755 with what
+  FreeBSD gives (`restricted` refusing, `EPERM`), refuses POSIX.1e lists (`EINVAL`), a check
+  (`EOPNOTSUPP`) and a delete (`EINVAL`), and finds the list kept on a read-only import, where
+  a set is refused (`EROFS`).

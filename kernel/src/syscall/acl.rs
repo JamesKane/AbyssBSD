@@ -135,6 +135,6 @@ pub(super) fn check(s: &Sleepable, by: By, target: u64, t: u64, aclp: u64) -> Sy
     let (raw, t) = ty(t)?;
     let v = file(s, by, target, &R::ACL_CHECK)?;
     let mut a = copy_in(aclp, raw)?;
-    acl::check(&v, t, &mut a)?;
+    acl::check(s, &v, t, &mut a)?;
     Ok(0)
 }
