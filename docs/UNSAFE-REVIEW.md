@@ -4354,3 +4354,21 @@ fixes, tested, not reviewed again.
 - Invariants:
   - The new externs match the C's prototypes (`zfs_abyss_acl_read`, `zfs_abyss_acl_free`, `zfs_fuid_map_id(s)`, `zfs_groupmember`, `zfs_access`).
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 6.6
+
+The lead, reading 51426dce (the cache's prune callback).
+
+### modules/zfs/src/zpl/prune.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `arc_add_prune_callback` and `arc_remove_prune_callback` match arc.c's prototypes; the callback is a function of the module, registered at `zfs_init` and taken away at `zfs_fini`, which waits for a prune under way, so it is never called after the module goes.
+  - The callback runs on the cache's prune task queue, a thread that may sleep, so `Sleepable::assume` holds; it takes the prune mutex (level 335) before any vnode lock (340), and no spin or preemption lock across `Mount::prune`.
+  - A prune reaches the disk only through reclaim, which may make the cache call `arc_prune_async` again: that queues and does not wait, so the prune mutex cannot deadlock on itself.
+- Findings: none.
+
+### modules/zfs/src/os/system.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_init` and `zfs_fini` gain only safe calls (`prune::start`, `prune::stop`); the unsafe call to `zfs_abyss_register_zfs_type` is unchanged.
+- Findings: none.

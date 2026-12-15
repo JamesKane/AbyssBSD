@@ -188,12 +188,13 @@ modules/zfs/src/os/refused.rs	917f991394f82579	4	3dd1b3d4+	review agents (Claude
 modules/zfs/src/os/sha2.rs	dc2fe756a654c87d	6	7a9d55ef+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/src/os/spa.rs	bb4e9c4f99d5866f	10	52b5349e+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
 modules/zfs/src/os/stack.rs	af0a60a2359c8eb0	3	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
-modules/zfs/src/os/system.rs	4b0192a00296048e	11	2ad04cd7+	lead: two calls removed, nothing added
+modules/zfs/src/os/system.rs	010655d912f36a3e	11	51426dce	lead
 modules/zfs/src/os/unmounted.rs	ecd8364455838704	14	725a0f66	review agent (Claude Sonnet 5.5), reading only, of 9c0787e8; fixes by the lead, tested, not reviewed again
 modules/zfs/src/os/user.rs	8993a68ea8df81d8	7	2ad04cd7+	review agent (Claude Sonnet 5.5), reading only; its fixes and later changes by the lead, tested
 modules/zfs/src/os/zlib.rs	32878defe711e691	6	e7ce4a01+	review agent (Claude Sonnet 5.5), reading only; fixes read by the lead
 modules/zfs/src/zpl/acl.rs	c574bf245adedca9	7	b4c6c421	review agent (Claude Sonnet 5.5), reading only, of d281e8e8; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/fs.rs	1c060ece3b8f7d36	22	610c2e93	review agent (Claude Sonnet 5.5), reading only, of 7935b4f6 and a1bf9025; fixes by the lead, tested, not reviewed again
+modules/zfs/src/zpl/prune.rs	bf2f350c2a00196c	4	51426dce	lead
 modules/zfs/src/zpl/sys.rs	e4727a533a5a01bb	7	b4c6c421	review agent (Claude Sonnet 5.5), reading only, of d281e8e8; fixes by the lead, tested, not reviewed again
 modules/zfs/src/zpl/zfsvfs.rs	296ec1394d3b1fef	22	610c2e93	the lead (Claude Opus 5.5), with the step 6.2-6.4 review fixes; not reviewed again
 modules/zfs/src/zpl/znode.rs	9efa6b20acc2f3a7	38	b4c6c421	review agent (Claude Sonnet 5.5), reading only, of d281e8e8; fixes by the lead, tested, not reviewed again
