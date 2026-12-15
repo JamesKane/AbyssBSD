@@ -204,13 +204,13 @@ pub(crate) struct Bulk {
 
 impl Bulk {
     /// `SA_ADD_BULK_ATTR`: attribute `attr` of `zfsvfs`'s table into `data`, `length` bytes.
-    pub(crate) fn of(zfsvfs: &Zfsvfs, attr: usize, data: *mut c_void, length: u16) -> Self {
+    pub(crate) fn of(zfsvfs: *mut Zfsvfs, attr: usize, data: *mut c_void, length: u16) -> Self {
         Self {
             data,
             locator: core::ptr::null(),
             length,
             // SAFETY: the table has `ZPL_END` entries from `sa_setup` on.
-            attr: unsafe { *zfsvfs.z_attr_table.add(attr) },
+            attr: unsafe { *rd!(zfsvfs, z_attr_table).add(attr) },
             addr: core::ptr::null_mut(),
             buftype: 0,
             size: 0,
@@ -356,6 +356,8 @@ pub(crate) struct ZfsUio {
 
 const _: () = {
     assert!(size_of::<CUio>() == 56 && offset_of!(CUio, offset) == 16);
+    assert!(offset_of!(CUio, iovcnt) == 8 && offset_of!(CUio, td) == 40);
+    assert!(offset_of!(ZfsUio, uio) == 0);
     assert!(offset_of!(CUio, resid) == 24 && offset_of!(CUio, segflg) == 32);
     assert!(offset_of!(CUio, rw) == 36 && offset_of!(CUio, abyss) == 48);
     assert!(size_of::<ZfsUio>() == 40 && offset_of!(ZfsUio, soffset) == 8);
@@ -541,6 +543,20 @@ unsafe extern "C" {
     pub(crate) fn zfs_abyss_getpages(zp: *mut Znode, start: u64, buf: *mut u8, len: u64) -> c_int;
     pub(crate) fn zfs_abyss_read_dbuf(zp: *mut Znode, uio: *mut ZfsUio, n: u64) -> c_int;
 }
+
+/// Member `$f` of the C structure `$p` points to, read in place: the C writes some members of a
+/// `zfsvfs_t` (its properties, from `zfs set`) and of a znode (its prefetch flag, its access
+/// time) on other threads, so no reference to the whole structure is made.
+macro_rules! rd {
+    ($p:expr, $f:ident) => {{
+        #[allow(unused_unsafe)]
+        // SAFETY: the callers' pointers are live: a znode's file system outlives it, and a
+        // znode lives until its vnode's reclaim; a plain read of one member, as the C's.
+        let v = unsafe { (*$p).$f };
+        v
+    }};
+}
+pub(crate) use rd;
 
 /// The tag the C's holds are taken under (`FTAG`): any address of the layer's.
 pub(crate) fn tag() -> *const c_void {

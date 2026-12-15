@@ -994,7 +994,10 @@ _Static_assert(sizeof (struct uio) == 56 && offsetof(struct uio, uio_offset) == 
     offsetof(struct uio, uio_rw) == 36 && offsetof(struct uio, uio_abyss) == 48 &&
     sizeof (iovec_t) == 16 && UIO_USERSPACE == 0 && UIO_SYSSPACE == 1 && UIO_NOCOPY == 2 &&
     UIO_READ == 0 && UIO_WRITE == 1, "struct uio (spl/src/uio.rs, zpl/sys.rs)");
-_Static_assert(sizeof (zfs_uio_t) == 40 && offsetof(zfs_uio_t, uio_soffset) == 8 &&
+_Static_assert(offsetof(struct uio, uio_iovcnt) == 8 &&
+    offsetof(struct uio, uio_td) == 40, "struct uio (spl/src/uio.rs, zpl/sys.rs)");
+_Static_assert(offsetof(zfs_uio_t, uio) == 0 &&
+    sizeof (zfs_uio_t) == 40 && offsetof(zfs_uio_t, uio_soffset) == 8 &&
     offsetof(zfs_uio_t, uio_extflg) == 16 && offsetof(zfs_uio_t, uio_dio) == 24,
     "zfs_uio_t (zpl/sys.rs)");
 _Static_assert(VREG == 1 && VDIR == 2 && VBLK == 3 && VCHR == 4 && VLNK == 5 &&
@@ -1138,12 +1141,15 @@ zfs_abyss_readdir(znode_t *zp, uint64_t offset, int show_ctldir,
 	zp->z_zn_prefetch = B_FALSE;
 	zap_cursor_fini(&zc);
 	zap_attribute_free(zap);
+	ZFS_ACCESSTIME_STAMP(zfsvfs, zp);
 	return (error);
 }
 
 /*
  * zfs_readlink into a kernel buffer: the link's bytes, at most `len`, and in `*done` how
- * many.
+ * many. An old-layout link (zfs_sa_readlink) is in its bonus buffer or its first block; one
+ * whose size says more than that block holds is refused (EIO): the pool is damaged, and the
+ * copy would read past the block.
  */
 int
 zfs_abyss_readlink(znode_t *zp, void *buf, size_t len, size_t *done)
@@ -1156,12 +1162,22 @@ zfs_abyss_readlink(znode_t *zp, void *buf, size_t len, size_t *done)
 	int error;
 
 	zfs_uio_init(&uio, &auio);
+	if (!zp->z_is_sa) {
+		size_t n = MIN((size_t)zp->z_size, len);
+
+		if (n + ZFS_OLD_ZNODE_PHYS_SIZE > sa_get_db(zp->z_sa_hdl)->db_size &&
+		    n > zp->z_blksz) {
+			*done = 0;
+			return (SET_ERROR(EIO));
+		}
+	}
 	if (zp->z_is_sa)
 		error = sa_lookup_uio(zp->z_sa_hdl,
 		    SA_ZPL_SYMLINK(zp->z_zfsvfs), &uio);
 	else
 		error = zfs_sa_readlink(zp, &uio);
 	*done = len - zfs_uio_resid(&uio);
+	ZFS_ACCESSTIME_STAMP(zp->z_zfsvfs, zp);
 	return (error);
 }
 
@@ -1199,6 +1215,11 @@ zfs_abyss_getpages(znode_t *zp, uint64_t start, void *buf, uint64_t len)
 		return (error);
 	for (;;) {
 		blksz = zp->z_blksz;
+		/* A block size of nothing is a damaged pool's. */
+		if (blksz == 0) {
+			zfs_exit(zfsvfs, FTAG);
+			return (SET_ERROR(EIO));
+		}
 		lr = zfs_rangelock_enter(&zp->z_rangelock, rounddown(start, blksz),
 		    roundup(end, blksz) - rounddown(start, blksz), RL_READER);
 		if (blksz == zp->z_blksz)

@@ -4266,3 +4266,54 @@ A review agent (Claude Sonnet 5.5), reading only, of the file system layer's fir
 - Sites: see docs/unsafe-review.tsv
 - Invariants: `arc_mount` is `drop_slow!` for `Arc<vfs::Mount>`, named by its defining path, `vfs::mount::Mount`, as the other re-exported types are.
 - Findings: none (read by the lead only).
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 steps 6.2 to 6.4
+
+A review agent (Claude Sonnet 5.5), reading only, of 7935b4f6 (names, entries, links) and
+a1bf9025 (reads, mapped reads). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/spl/src/uio.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `struct uio` and `zfs_uio_t` have every member at the C's offset: os_layer.c asserts the numbers against the C's declarations, this file and zpl/sys.rs the same numbers of their mirrors.
+  - A `UIO_USERSPACE` `struct uio` is always the ZPL's: `uio_abyss` is a live `Transfer` for the call that made it, and the C keeps none past it.
+  - A user-space move first clamps to the residual, then moves the residual and offset by exactly what the transfer reports moving; a short copy answers `EFAULT` with what moved kept (`vn_io_fault_uiomove`).
+  - `zfs_uiocopy` copies through a private copy of the vectors; a user-space copy or skip is refused until step 7.
+- Findings:
+  - NIT: a user-space move of nothing, or one with a null transfer, reached the ZPL with possibly null pointers. Resolution: returns at once, and `EFAULT` for a null transfer.
+  - NIT: `from_raw_parts` of a null vector array with no vectors, and `add` on a skip's null base. Resolution: guarded; `wrapping_add`.
+  - COMMENT: an error from the transfer counts nothing moved. Resolution: said; the callers stop at the first error and the ZPL counts from the transfer.
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `ZBox` is `repr(C)` with the znode first and the vnode next; `zbox()` and `vn_has_cached_data` recover it by those offsets. Its object slot is written in place after the zeroed allocation, before any use, and dropped once in `free_box`.
+  - `ZPager`'s box pointer is good while a call is inside the pager: reclaim takes the slot out, then `Detachable::detach` waits for calls inside to leave; the box is freed after.
+  - `Transfer`, `CUio` and `ZfsUio` are locals of `ZNode::read` that outlive `zfs_read`; every read reaches it through the VFS's `io_fault`, with copies that do not fault.
+  - `mappedread` runs under `zfs_read`'s range lock; each piece stays within its page.
+  - Members of the C's structures that other threads write are read in place (`rd!`), with no reference to the whole `zfsvfs_t` or znode.
+- Findings:
+  - BUG (as reviewed): reclaim held the object slot's lock (an `if let` temporary) while `detach` slept waiting for a fill. Resolution: the slot is taken out first.
+  - BUG (as reviewed): a symlink's size from the pool sized the buffer unbounded, and an old-layout link longer than its block was copied past it. Resolution: the buffer is `MAXPATHLEN` at most, as FreeBSD's callers' are; the C refuses (`EIO`) an old-layout link its block cannot hold.
+  - COMMENT: `mappedread` made `&mut` references to the transfer and its `struct uio` that lived across the C's use of the same memory. Resolution: raw pointers, a reference made only for one page's copy.
+  - COMMENT: references to the whole box, `zfsvfs_t` and znode were held while the C wrote members. Resolution: `rd!` reads members in place; the slot is borrowed alone (`slot()`).
+  - COMMENT: `Drop` freed the box without detaching a pager. Resolution: only reclaim drops a node; asserted (debug) that the slot is empty.
+  - COMMENT: `object()` dropped the loser of a creation race under the slot's lock. Resolution: dropped after it.
+  - COMMENT: a block size of zero from a damaged pool divides by zero in `zfs_abyss_getpages`. Resolution: `EIO`.
+  - COMMENT: `ioflag` is 0, so `O_DIRECT` does not reach `zfs_read`. Resolution: left for step 7, with K3's flags (docs/ZFS-Z2.md §12).
+  - NIT: the reclaim comment was doubled. Resolution: merged.
+
+### modules/zfs/src/zpl/sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `CUio` and `ZfsUio` mirror `struct uio` and `zfs_uio_t`, asserted on both sides; `Emit` and the new externs match the C's prototypes.
+- Findings:
+  - NIT: three offsets were left to the total size. Resolution: asserted on both sides.
+
+### modules/zfs/src/zpl/fs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `no_fault_io` is `MNTK_NO_IOPF`: every read and write reaches the file system through `io_fault`.
+- Findings:
+  - COMMENT: `_PC_CLONE_BLKSIZE` read the dataset without entering the file system, which a forced unmount may be letting go. Resolution: entered first.
+  - COMMENT (os_layer.c): `readdir` and `readlink` did not stamp the access time as FreeBSD's do. Resolution: stamped (nothing on a read-only mount).

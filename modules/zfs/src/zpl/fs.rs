@@ -208,12 +208,7 @@ fn domount(
     ))
 }
 
-impl Zfs {
-    fn z(&self) -> &Zfsvfs {
-        // SAFETY: the `zfsvfs_t` lives as long as the mount.
-        unsafe { &*self.zfsvfs }
-    }
-}
+impl Zfs {}
 
 /// `zfs_enter`'s hold on a `zfsvfs_t` against its teardown: `EIO` once it is unmounted.
 pub(crate) struct Entered(*mut Zfsvfs);
@@ -241,7 +236,7 @@ impl Drop for Entered {
 
 impl FileSystem for Zfs {
     fn root(&self) -> u64 {
-        self.z().z_root
+        rd!(self.zfsvfs, z_root)
     }
 
     fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
@@ -269,7 +264,7 @@ impl FileSystem for Zfs {
         // SAFETY: the objset is owned while mounted, and entered.
         unsafe {
             dmu_objset_space(
-                self.z().z_os,
+                rd!(self.zfsvfs, z_os),
                 &raw mut refd,
                 &raw mut avail,
                 &raw mut usedobjs,
@@ -283,7 +278,7 @@ impl FileSystem for Zfs {
         let ffree = availobjs.min(bfree);
         Ok(FsStats {
             bsize: SPA_MINBLOCKSIZE,
-            iosize: self.z().z_max_blksz,
+            iosize: rd!(self.zfsvfs, z_max_blksz),
             blocks: (refd + avail) >> SPA_MINBLOCKSHIFT,
             bfree,
             bavail: i64::try_from(bfree).unwrap_or(i64::MAX),
@@ -310,7 +305,7 @@ impl FileSystem for Zfs {
 
     /// FreeBSD's ZFS uses the name cache unless names are normalized or folded.
     fn name_cache(&self) -> bool {
-        self.z().z_use_namecache != 0
+        rd!(self.zfsvfs, z_use_namecache) != 0
     }
 
     /// `zfs_freebsd_pathconf` for what does not depend on the file.
@@ -321,16 +316,19 @@ impl FileSystem for Zfs {
             _PC_FILESIZEBITS => Ok(64),
             _PC_ACL_EXTENDED => Ok(0),
             // `ZFS_ACLTYPE_NFSV4`.
-            _PC_ACL_NFS4 => Ok(i64::from(self.z().z_acl_type == 2)),
+            _PC_ACL_NFS4 => Ok(i64::from(rd!(self.zfsvfs, z_acl_type) == 2)),
             // `ACL_MAX_ENTRIES`.
             _PC_ACL_PATH_MAX => Ok(254),
             _PC_NAME_MAX => Ok(255),
             _PC_HAS_HIDDENSYSTEM => Ok(1),
-            // SAFETY: the file system is mounted.
-            _PC_CLONE_BLKSIZE => Ok(
-                i64::try_from(unsafe { zfs_abyss_clone_blksize(self.zfsvfs) }).unwrap_or(i64::MAX),
-            ),
-            _PC_CASE_INSENSITIVE => Ok(i64::from(self.z().z_case == CASE_INSENSITIVE)),
+            _PC_CLONE_BLKSIZE => {
+                // Entered: a forced unmount may be letting the dataset go.
+                let _in = Entered::new(self.zfsvfs)?;
+                // SAFETY: entered, so the objset is owned.
+                let size = unsafe { zfs_abyss_clone_blksize(self.zfsvfs) };
+                Ok(i64::try_from(size).unwrap_or(i64::MAX))
+            }
+            _PC_CASE_INSENSITIVE => Ok(i64::from(rd!(self.zfsvfs, z_case) == CASE_INSENSITIVE)),
             _PC_DEALLOC_PRESENT => Ok(1),
             _PC_PIPE_BUF if matches!(kind, Kind::Directory | Kind::Fifo) => Ok(512),
             _PC_PIPE_BUF => Err(Errno::EINVAL),

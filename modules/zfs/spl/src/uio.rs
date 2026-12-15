@@ -76,6 +76,15 @@ const UIO_READ: c_int = 0;
 unsafe fn uiomove(mut cp: *mut u8, mut n: usize, uio: &mut Uio) -> Result<(), Errno> {
     if uio.segflg == UIO_USERSPACE {
         let n = n.min(usize::try_from(uio.resid).unwrap_or(0));
+        if n == 0 {
+            return Ok(());
+        }
+        if uio.abyss.is_null() {
+            return Err(Errno::EFAULT);
+        }
+        // What moved counts even with an error: a transfer that fails after part of a copy
+        // has moved that part, but the callers stop at the first error, and the ZPL's reads
+        // count from the transfer itself.
         let mut moved = 0;
         // SAFETY: the caller's contract; a user-space `struct uio` is the ZPL's, `abyss` its
         // transfer, alive for the call that made it.
@@ -112,11 +121,9 @@ unsafe fn uiomove(mut cp: *mut u8, mut n: usize, uio: &mut Uio) -> Result<(), Er
             UIO_NOCOPY => {}
             _ => return Err(Errno::EFAULT),
         }
-        // SAFETY: within the vector and within `cp`'s `n` bytes.
-        unsafe {
-            iov.base = iov.base.add(cnt);
-            cp = cp.wrapping_add(cnt);
-        }
+        // Past what moved: within the vector, and within `cp`'s `n` bytes (a skip's are null).
+        iov.base = iov.base.wrapping_add(cnt);
+        cp = cp.wrapping_add(cnt);
         iov.len -= cnt;
         uio.resid -= cnt.cast_signed();
         uio.offset += i64::try_from(cnt).unwrap_or(i64::MAX);
@@ -176,8 +183,10 @@ unsafe extern "C" fn zfs_uiocopy(
     }
     let count = usize::try_from(orig.iovcnt).unwrap_or(0);
     let mut iovs = alloc::vec::Vec::with_capacity(count);
-    // SAFETY: `iovcnt` vectors from `iov`.
-    iovs.extend_from_slice(unsafe { core::slice::from_raw_parts(orig.iov, count) });
+    if count > 0 {
+        // SAFETY: `iovcnt` vectors from `iov`.
+        iovs.extend_from_slice(unsafe { core::slice::from_raw_parts(orig.iov, count) });
+    }
     let mut clone = *orig;
     clone.iov = iovs.as_mut_ptr();
     // SAFETY: the clone's vectors describe the original's buffers.

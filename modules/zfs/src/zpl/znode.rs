@@ -93,14 +93,14 @@ unsafe extern "C" fn rangelock_cb(new: *mut LockedRange, arg: *mut c_void) {
     // SAFETY: the range lock passes the range it is taking and the znode it was made with.
     let (new, zp) = unsafe { (&mut *new, &*arg.cast::<Znode>()) };
     if new.lr_type == RL_APPEND {
-        new.lr_offset = zp.z_size;
+        new.lr_offset = rd!(zp, z_size);
         new.lr_type = RL_WRITER;
     }
-    let blksz = u64::from(zp.z_blksz);
-    let end = zp.z_size.max(new.lr_offset.saturating_add(new.lr_length));
+    let blksz = u64::from(rd!(zp, z_blksz));
+    let end = rd!(zp, z_size).max(new.lr_offset.saturating_add(new.lr_length));
     // SAFETY: a znode's file system outlives it.
-    let max = unsafe { (*zp.z_zfsvfs).z_max_blksz };
-    if zp.z_size <= blksz && end > blksz && (!blksz.is_power_of_two() || blksz < max) {
+    let max = unsafe { (*rd!(zp, z_zfsvfs)).z_max_blksz };
+    if rd!(zp, z_size) <= blksz && end > blksz && (!blksz.is_power_of_two() || blksz < max) {
         new.lr_offset = 0;
         new.lr_length = u64::MAX;
     }
@@ -160,14 +160,14 @@ unsafe fn free_box(zb: *mut ZBox) {
 /// `zfs_zget` for an object the VFS has no vnode for: its znode made from its attributes
 /// (`zfs_znode_alloc`), as the node of the kind its mode says.
 pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<NodeOps, Errno> {
-    // SAFETY: (through this function) the caller entered the file system, which is live.
-    let z = unsafe { &*zfsvfs };
+    // The caller entered the file system, which is live.
+    let z = zfsvfs;
     let zb = loop {
         // SAFETY: as above.
         let _hold = unsafe { ObjHold::enter(zfsvfs, obj) };
         let mut db = null_mut();
         // SAFETY: the objset is owned while mounted.
-        let error = unsafe { sa_buf_hold(z.z_os, obj, core::ptr::null(), &raw mut db) };
+        let error = unsafe { sa_buf_hold(rd!(z, z_os), obj, core::ptr::null(), &raw mut db) };
         if error != 0 {
             return Err(errno(error));
         }
@@ -224,8 +224,7 @@ unsafe fn alloc(
     blksz: u32,
     bonus: c_int,
 ) -> Option<*mut ZBox> {
-    // SAFETY: (through this function) the caller's contract.
-    let z = unsafe { &*zfsvfs };
+    let z = zfsvfs;
     let zb = new_box();
     // SAFETY: made above, and the C's.
     let zp = unsafe { &mut (*zb).zn };
@@ -237,7 +236,7 @@ unsafe fn alloc(
     // SAFETY: the bonus buffer is held; the handle takes the hold over.
     let error = unsafe {
         sa_handle_get_from_db(
-            z.z_os,
+            rd!(z, z_os),
             db,
             (&raw mut *zp).cast(),
             SA_HDL_SHARED,
@@ -270,11 +269,11 @@ unsafe fn alloc(
     let failed = unsafe {
         sa_bulk_lookup(zp.z_sa_hdl, bulk.as_mut_ptr(), 9) != 0
             || zp.z_gen == 0
-            || (dmu_objset_projectquota_enabled(z.z_os) != 0
+            || (dmu_objset_projectquota_enabled(rd!(z, z_os)) != 0
                 && zp.z_pflags & PFLAG_PROJID != 0
                 && sa_lookup(
                     zp.z_sa_hdl,
-                    *z.z_attr_table.add(ZPL_PROJID),
+                    *rd!(z, z_attr_table).add(ZPL_PROJID),
                     (&raw mut projid).cast(),
                     8,
                 ) != 0)
@@ -371,8 +370,10 @@ fn chflags(pflags: u64) -> u32 {
 
 /// `zfs_show_ctldir`: the root of a file system whose `.zfs` is made and visible. It is made
 /// with snapshots' mounts, in stage Z3 (docs/ZFS-Z2.md §10 b); until then `z_ctldir` is null.
-fn show_ctldir(z: &Zfsvfs, zp: &Znode) -> bool {
-    zp.z_id == z.z_root && !z.z_ctldir.is_null() && z.z_show_ctldir == SNAPDIR_VISIBLE
+fn show_ctldir(z: *mut Zfsvfs, zp: *mut Znode) -> bool {
+    rd!(zp, z_id) == rd!(z, z_root)
+        && !rd!(z, z_ctldir).is_null()
+        && rd!(z, z_show_ctldir) == SNAPDIR_VISIBLE
 }
 
 /// A directory entry's `DT_*` type as a kind; one of none (`DT_UNKNOWN`, which entries of old
@@ -440,14 +441,15 @@ fn fuid(id: u64) -> u32 {
 }
 
 impl ZNode {
-    fn zp(&self) -> &Znode {
-        // SAFETY: owned until the reclaim.
-        unsafe { &(*self.zb).zn }
+    /// The znode, owned until the reclaim, its members read with `rd!`.
+    fn zp(&self) -> *mut Znode {
+        // SAFETY: the box is live until the reclaim; no reference is made.
+        unsafe { &raw mut (*self.zb).zn }
     }
 
-    fn zfsvfs(&self) -> &Zfsvfs {
-        // SAFETY: a znode's file system outlives it.
-        unsafe { &*self.zfsvfs }
+    /// The file system, which outlives the znode, its members read with `rd!`.
+    fn zfsvfs(&self) -> *mut Zfsvfs {
+        self.zfsvfs
     }
 
     /// `zfs_getattr`, with `zfs_freebsd_getattr`'s flags.
@@ -455,7 +457,7 @@ impl ZNode {
         let _in = super::fs::Entered::new(self.zfsvfs)?;
         let (z, zp) = (self.zfsvfs(), self.zp());
         let (mut mtime, mut ctime, mut crtime, mut rdev) = ([0u64; 2], [0u64; 2], [0u64; 2], 0u64);
-        let device = matches!(zp.z_mode & S_IFMT, S_IFBLK | S_IFCHR);
+        let device = matches!(rd!(zp, z_mode) & S_IFMT, S_IFBLK | S_IFCHR);
         let mut bulk = [
             Bulk::of(z, ZPL_MTIME, (&raw mut mtime).cast(), 16),
             Bulk::of(z, ZPL_CTIME, (&raw mut ctime).cast(), 16),
@@ -464,7 +466,7 @@ impl ZNode {
         ];
         let count = if device { 4 } else { 3 };
         // SAFETY: the handle is the znode's, and each entry points at a place of its length.
-        let error = unsafe { sa_bulk_lookup(zp.z_sa_hdl, bulk.as_mut_ptr(), count) };
+        let error = unsafe { sa_bulk_lookup(rd!(zp, z_sa_hdl), bulk.as_mut_ptr(), count) };
         if error != 0 {
             return Err(errno(error));
         }
@@ -472,32 +474,32 @@ impl ZNode {
         // `zfs_zaccess`, which comes with step 6.5 of docs/ZFS-Z2.md.
         let (mut blksize, mut nblocks) = (0u32, 0u64);
         // SAFETY: as above.
-        unsafe { sa_object_size(zp.z_sa_hdl, &raw mut blksize, &raw mut nblocks) };
-        let mut nlink = zp.z_links;
+        unsafe { sa_object_size(rd!(zp, z_sa_hdl), &raw mut blksize, &raw mut nblocks) };
+        let mut nlink = rd!(zp, z_links);
         // The root counts `.zfs` among its links when that is shown.
         if show_ctldir(z, zp) && nlink < u64::from(u32::MAX) {
             nlink += 1;
         }
         Ok(Attr {
-            mode: zp.z_mode & !S_IFMT,
-            uid: fuid(zp.z_uid),
-            gid: fuid(zp.z_gid),
+            mode: rd!(zp, z_mode) & !S_IFMT,
+            uid: fuid(rd!(zp, z_uid)),
+            gid: fuid(rd!(zp, z_gid)),
             nlink,
-            size: zp.z_size,
+            size: rd!(zp, z_size),
             bytes: nblocks << 9,
-            atime: time(zp.z_atime),
+            atime: time(rd!(zp, z_atime)),
             mtime: time(mtime),
             ctime: time(ctime),
             birthtime: time(crtime),
-            flags: if z.z_use_fuids != 0 {
-                chflags(zp.z_pflags)
+            flags: if rd!(z, z_use_fuids) != 0 {
+                chflags(rd!(zp, z_pflags))
             } else {
                 0
             },
-            generation: zp.z_gen,
+            generation: rd!(zp, z_gen),
             rdev: if device { cmpldev(rdev) } else { u64::MAX },
-            blksize: if zp.z_blksz == 0 {
-                u32::try_from(z.z_max_blksz).unwrap_or(u32::MAX)
+            blksize: if rd!(zp, z_blksz) == 0 {
+                u32::try_from(rd!(z, z_max_blksz)).unwrap_or(u32::MAX)
             } else {
                 blksize
             },
@@ -524,11 +526,11 @@ impl Node for ZNode {
             return None;
         }
         let (z, zp) = (self.zfsvfs(), self.zp());
-        let iosize = i64::try_from(z.z_max_blksz).unwrap_or(i64::MAX);
-        Some(match zp.z_mode & S_IFMT {
+        let iosize = i64::try_from(rd!(z, z_max_blksz)).unwrap_or(i64::MAX);
+        Some(match rd!(zp, z_mode) & S_IFMT {
             S_IFREG => {
-                let blksz = i64::from(zp.z_blksz);
-                Ok(if zp.z_size <= u64::from(zp.z_blksz) {
+                let blksz = i64::from(rd!(zp, z_blksz));
+                Ok(if rd!(zp, z_size) <= u64::from(rd!(zp, z_blksz)) {
                     blksz.max(iosize)
                 } else {
                     blksz
@@ -539,15 +541,14 @@ impl Node for ZNode {
         })
     }
 
-    /// `zfs_freebsd_reclaim`: the znode goes with the node ([`Drop`]).
     /// `zfs_freebsd_reclaim`, after `vgone`'s `vinvalbuf(V_SAVE)`: the object's pages
     /// written back, its pager taken back once no call is inside it and dropped here, in the
     /// module, the clean pages given up, so a mapping that stays finds plain memory, as
     /// FreeBSD's does; then the znode goes.
     fn reclaim(self: Box<Self>, s: &Sleepable) {
-        // SAFETY: the vnode's last moment; the `ZBox` lives until `self` drops.
-        let zb = unsafe { &*self.zb };
-        if let Some((o, pager)) = zb.object.lock().take() {
+        // Taken out first: the pager's detach sleeps, which the slot's lock may not.
+        let taken = slot(self.zb).lock().take();
+        if let Some((o, pager)) = taken {
             let pages = pager.size();
             o.remove_write(s);
             let _ = o.sync(0, pages);
@@ -573,6 +574,8 @@ impl Drop for ZNode {
     /// waits for its znodes to go.
     fn drop(&mut self) {
         let (zfsvfs, zb) = (self.zfsvfs, self.zb);
+        // Reclaim took the object's pager back, which points at the box.
+        debug_assert!(slot(zb).lock().is_none());
         // SAFETY: the vnode's last moment: nothing else reaches the znode, and its file system
         // outlives it.
         unsafe {
@@ -623,17 +626,17 @@ impl DirectoryNode for ZNode {
         let (z, zp) = (self.zfsvfs(), self.zp());
         let Ok(_in) = super::fs::Entered::new(self.zfsvfs) else {
             // A forced unmount: the vnodes are being reclaimed.
-            return zp.z_id;
+            return rd!(zp, z_id);
         };
-        if zp.z_id == z.z_root {
-            return zp.z_id;
+        if rd!(zp, z_id) == rd!(z, z_root) {
+            return rd!(zp, z_id);
         }
-        let mut parent = zp.z_id;
+        let mut parent = rd!(zp, z_id);
         // SAFETY: the handle is the znode's; one 8-byte attribute into `parent`.
         let _ = unsafe {
             sa_lookup(
-                zp.z_sa_hdl,
-                *z.z_attr_table.add(ZPL_PARENT),
+                rd!(zp, z_sa_hdl),
+                *rd!(z, z_attr_table).add(ZPL_PARENT),
                 (&raw mut parent).cast(),
                 8,
             )
@@ -719,6 +722,13 @@ fn zbox(zp: *mut Znode) -> *mut ZBox {
     zp.cast()
 }
 
+/// The object slot of a live `ZBox`, borrowed alone: the C writes the znode beside it.
+fn slot<'a>(zb: *mut ZBox) -> &'a sync::PreemptLock<Option<(Arc<Object>, Arc<Detachable>)>> {
+    // SAFETY: the callers' `ZBox` is live (a vnode's, until its reclaim), and the slot is
+    // written in place by `new_box` before any use; only the slot is referenced.
+    unsafe { &(*zb).object }
+}
+
 /// `vn_has_cached_data`: whether the file has an object with pages resident, which
 /// `zfs_read` must read (`mappedread`) and `zfs_write` refresh (`update_pages`).
 ///
@@ -727,9 +737,9 @@ fn zbox(zp: *mut Znode) -> *mut ZBox {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vn_has_cached_data(vp: *mut CVnode) -> c_int {
     // SAFETY: the caller's contract: the vnode is a `ZBox`'s.
-    let zb = unsafe { &*vp.byte_sub(core::mem::offset_of!(ZBox, vn)).cast::<ZBox>() };
+    let zb = unsafe { vp.byte_sub(core::mem::offset_of!(ZBox, vn)).cast::<ZBox>() };
     c_int::from(
-        zb.object
+        slot(zb)
             .lock()
             .as_ref()
             .is_some_and(|(o, _)| o.resident() > 0),
@@ -744,17 +754,17 @@ unsafe extern "C" fn vn_has_cached_data(vp: *mut CVnode) -> c_int {
 /// [`ZNode::read`] made.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mappedread(zp: *mut Znode, nbytes: c_int, uio: *mut ZfsUio) -> c_int {
+    // Raw pointers only: the C moves the transfer too (`zfs_abyss_read_dbuf`), through these.
     // SAFETY: the caller's contract.
-    let (zb, cu) = unsafe { (&*zbox(zp), &mut *(*uio).uio) };
-    if cu.segflg != UIO_USERSPACE {
+    let cu = unsafe { (*uio).uio };
+    if rd!(cu, segflg) != UIO_USERSPACE {
         // Only `ZNode::read` calls `zfs_read`.
         return Errno::EFAULT as c_int;
     }
-    // SAFETY: a user-space transfer's `abyss` is `ZNode::read`'s `Transfer`, alive for the call.
-    let t = unsafe { &mut *cu.abyss.cast::<Transfer<'_>>() };
-    let object = zb.object.lock().as_ref().map(|(o, _)| Arc::clone(o));
+    let t = rd!(cu, abyss).cast::<Transfer<'_>>();
+    let object = slot(zbox(zp)).lock().as_ref().map(|(o, _)| Arc::clone(o));
     let mut len = u64::try_from(nbytes).unwrap_or(0);
-    let mut start = cu.offset.cast_unsigned();
+    let mut start = rd!(cu, offset).cast_unsigned();
     while len > 0 {
         let off = start % PAGE;
         let bytes = (PAGE - off).min(len);
@@ -767,6 +777,9 @@ unsafe extern "C" fn mappedread(zp: *mut Znode, nbytes: c_int, uio: *mut ZfsUio)
                 let mut r = Ok(0);
                 #[allow(clippy::cast_possible_truncation)] // within a page
                 o.access(pfn, &mut |p| {
+                    // SAFETY: a user-space transfer's `abyss` is `ZNode::read`'s `Transfer`,
+                    // alive for the call; this is its only reference while it lives.
+                    let t = unsafe { &mut *t };
                     r = t.uio.copy_out_page(p.sub(off as usize, bytes as usize));
                 });
                 let (moved, error) = match r {
@@ -774,8 +787,11 @@ unsafe extern "C" fn mappedread(zp: *mut Znode, nbytes: c_int, uio: *mut ZfsUio)
                     Ok(m) => (m, 0),
                     Err(e) => (0, e as c_int),
                 };
-                cu.resid -= moved.cast_signed();
-                cu.offset += i64::try_from(moved).unwrap_or(i64::MAX);
+                // SAFETY: the transfer's `struct uio`, which nothing else touches meanwhile.
+                unsafe {
+                    (*cu).resid -= moved.cast_signed();
+                    (*cu).offset += i64::try_from(moved).unwrap_or(i64::MAX);
+                }
                 error
             }
             // SAFETY: the caller's contract; the piece is within the transfer.
@@ -883,24 +899,32 @@ impl RegularNode for ZNode {
     /// The object, made at the first need (`zfs_freebsd_open`'s `vnode_create_vobject`): its
     /// pager is FreeBSD's `zfs_getpages`, reached through the kernel's [`Detachable`].
     fn object(&self, _s: &Sleepable) -> Option<Arc<Object>> {
-        // SAFETY: the vnode holds the `ZBox`.
-        let zb = unsafe { &*self.zb };
-        if let Some((o, _)) = zb.object.lock().as_ref() {
+        let slot = slot(self.zb);
+        if let Some((o, _)) = slot.lock().as_ref() {
             return Some(Arc::clone(o));
         }
         let ops = vfs::page_ops()?;
         let (z, zp) = (self.zfsvfs(), self.zp());
-        let run = (z.z_max_blksz / PAGE).max(1);
+        let run = (rd!(z, z_max_blksz) / PAGE).max(1);
         let made = Detachable::with_object(
             ops,
             Arc::new(ZPager {
                 zb: self.zb,
-                size: zp.z_size,
+                size: rd!(zp, z_size),
                 run,
             }),
         );
-        let mut slot = zb.object.lock();
-        Some(Arc::clone(&slot.get_or_insert(made).0))
+        let mut held = slot.lock();
+        if let Some((o, _)) = held.as_ref() {
+            // Another thread made one meanwhile: this one goes, after the lock.
+            let o = Arc::clone(o);
+            drop(held);
+            drop(made);
+            return Some(o);
+        }
+        let o = Arc::clone(&made.0);
+        *held = Some(made);
+        Some(o)
     }
 }
 
@@ -953,10 +977,17 @@ impl Pager for ZPager {
 }
 
 impl SymlinkNode for ZNode {
-    /// `zfs_readlink`: the link's text, its size the znode's.
+    /// `zfs_readlink`: the link's text, its size the znode's, read into a buffer of
+    /// `MAXPATHLEN` at most, as FreeBSD's callers give one (`namei`, `kern_readlinkat` reading
+    /// a link no larger: ZFS makes none longer, `zfs_symlink`). The size is the pool's word,
+    /// not to be trusted further.
     fn target(&self, _s: &Sleepable) -> Result<Vec<u8>, Errno> {
+        /// `MAXPATHLEN`.
+        const MAXPATHLEN: u64 = 1024;
         let _in = super::fs::Entered::new(self.zfsvfs)?;
-        let len = usize::try_from(self.zp().z_size).map_err(|_| Errno::EIO)?;
+        let zp = self.zp();
+        #[allow(clippy::cast_possible_truncation, reason = "at most 1024")]
+        let len = rd!(zp, z_size).min(MAXPATHLEN) as usize;
         let mut buf = alloc::vec![0u8; len];
         let mut done = 0usize;
         // SAFETY: the znode is live and entered; the buffer is `len` bytes.

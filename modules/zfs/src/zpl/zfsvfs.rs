@@ -334,8 +334,7 @@ pub(crate) unsafe fn flags_of<'a>(zfsvfs: *mut c_void) -> Option<&'a Flags> {
     // SAFETY: the caller's contract; a mount's placeholder keeps its `Flags` in its first
     // word while the `zfsvfs_t` is mounted (`fs.rs`).
     unsafe {
-        let z = &*zfsvfs.cast::<Zfsvfs>();
-        let m = z.z_vfs.as_ref()?;
+        let m = (*zfsvfs.cast::<Zfsvfs>()).z_vfs.as_ref()?;
         (m.mnt_opaque[0] as *const Flags).as_ref()
     }
 }
