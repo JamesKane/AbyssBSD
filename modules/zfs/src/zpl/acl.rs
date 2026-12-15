@@ -641,6 +641,39 @@ pub(crate) unsafe fn zaccess_delete(
     unsafe { sticky_remove_access(dzp, zp, cr) }
 }
 
+/// `zfs_zaccess_rename`: whether `cr` may move `szp` from `sdzp` into `tdzp`, replacing `tzp`
+/// (null for none): a quarantined file never; a directory moved to another directory needs
+/// write on itself (its `..`); then removal from the source, the target's removal, and a new
+/// entry in the target directory.
+///
+/// # Safety
+/// Live znodes of an entered file system (`tzp` live or null); `cr` is a live credential.
+pub(crate) unsafe fn zaccess_rename(
+    sdzp: *mut Znode,
+    szp: *mut Znode,
+    tdzp: *mut Znode,
+    tzp: *mut Znode,
+    cr: *const Cred,
+) -> Result<(), Errno> {
+    if rd!(szp, z_pflags) & PF_AV_QUARANTINED != 0 {
+        return Err(Errno::EACCES);
+    }
+    let dir = is_dir(szp);
+    // `ACE_ADD_SUBDIRECTORY` and `ACE_ADD_FILE`, the same bits as append and write.
+    let add = if dir { APPEND_DATA } else { WRITE_DATA };
+    // SAFETY: the caller's contract.
+    unsafe {
+        if dir && sdzp != tdzp {
+            zaccess(szp, WRITE_DATA, 0, false, cr)?;
+        }
+        zaccess_delete(sdzp, szp, cr)?;
+        if !tzp.is_null() {
+            zaccess_delete(tdzp, tzp, cr)?;
+        }
+        zaccess(tdzp, add, 0, false, cr)
+    }
+}
+
 /// `zfs_sticky_remove_access`: in a sticky directory, only the directory's owner, the file's,
 /// a writer of a regular file, or privilege removes it.
 ///

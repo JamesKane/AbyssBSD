@@ -1055,6 +1055,33 @@ impl DirectoryNode for ZNode {
     }
 }
 
+/// `zfs_freebsd_rename`: the VFS's ends of a rename as znodes (`EXDEV` for another file
+/// system's), then `zfs_do_rename_impl`, every vnode locked by the caller.
+pub(crate) fn rename(zfsvfs: *mut Zfsvfs, r: vfs::Rename<'_>) -> Result<(), Errno> {
+    let zp_of = |n: &mut dyn Any| match n.downcast_mut::<ZNode>() {
+        Some(n) if n.zfsvfs == zfsvfs => Ok(n.zp()),
+        _ => Err(Errno::EXDEV),
+    };
+    let sdzp = zp_of(r.from_dir.as_any_mut())?;
+    let tdzp = match r.to_dir {
+        Some(d) => zp_of(d.as_any_mut())?,
+        None => sdzp,
+    };
+    let szp = zp_of(r.from.node_mut().as_any_mut())?;
+    let tzp = match r.to {
+        Some((_, ops)) => zp_of(ops.node_mut().as_any_mut())?,
+        None => null_mut(),
+    };
+    let (sname, tname) = (c_name(r.from_name)?, c_name(r.to_name)?);
+    let sname = core::ffi::CStr::from_bytes_with_nul(&sname).map_err(|_| Errno::EINVAL)?;
+    let tname = core::ffi::CStr::from_bytes_with_nul(&tname).map_err(|_| Errno::EINVAL)?;
+    let cred: *const Cred = r.cred;
+    // SAFETY: the caller locked every vnode; the names and credential live across the call.
+    measure(Path::Rename, || unsafe {
+        super::rename::rename(sdzp, szp, sname, tdzp, tzp, tname, cred, false)
+    })
+}
+
 /// The `ZBox` a znode is the first member of.
 pub(crate) fn zbox(zp: *mut Znode) -> *mut ZBox {
     zp.cast()
@@ -1501,7 +1528,7 @@ unsafe extern "C" fn rele_task(arg: *mut c_void) {
 /// # Safety
 /// As [`vrele`], for the znode.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn zfs_zrele_async(zp: *mut Znode) {
+pub(crate) unsafe extern "C" fn zfs_zrele_async(zp: *mut Znode) {
     // SAFETY: the caller's contract.
     let Some(held) = (unsafe { (*zbox(zp)).holds.lock().pop() }) else {
         return;

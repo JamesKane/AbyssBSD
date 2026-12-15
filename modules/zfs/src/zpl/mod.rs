@@ -10,6 +10,7 @@ mod aclset;
 mod dir;
 mod fs;
 pub(crate) mod prune;
+mod rename;
 pub(crate) mod sys;
 mod unlink;
 mod zfsvfs;

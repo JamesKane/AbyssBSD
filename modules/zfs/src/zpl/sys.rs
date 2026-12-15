@@ -748,6 +748,16 @@ unsafe extern "C" {
         foid: u64,
         unlinked: Bool,
     );
+    pub(crate) fn zfs_log_rename(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: u64,
+        sdzp: *mut Znode,
+        sname: *const c_char,
+        tdzp: *mut Znode,
+        tname: *const c_char,
+        szp: *mut Znode,
+    );
     pub(crate) fn zfs_panic_recover(fmt: *const c_char, ...);
     pub(crate) fn dmu_tx_hold_free(tx: *mut Tx, obj: u64, off: u64, len: u64);
     pub(crate) fn dmu_tx_mark_netfree(tx: *mut Tx);

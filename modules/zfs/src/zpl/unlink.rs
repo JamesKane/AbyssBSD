@@ -138,7 +138,7 @@ pub(crate) unsafe fn link_destroy(
 ///
 /// # Safety
 /// `zp` is a live znode of an entered file system, unlinked, in the assigned transaction `tx`.
-unsafe fn unlinked_add(zp: *mut Znode, tx: *mut Tx) {
+pub(crate) unsafe fn unlinked_add(zp: *mut Znode, tx: *mut Tx) {
     debug_assert!(rd!(zp, z_unlinked) != 0 && rd!(zp, z_links) == 0);
     // SAFETY: the caller's contract.
     unsafe { zfs_abyss_unlinked_add(rd!(zp, z_zfsvfs), rd!(zp, z_id), tx) };

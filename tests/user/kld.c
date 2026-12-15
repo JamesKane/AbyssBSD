@@ -2452,6 +2452,89 @@ zfs_removed_kept(void)
 	CHECK(stat("/tmp/zmnt/dir/private", &st) == 0, "kept: private");
 }
 
+/*
+ * Names moved (docs/ZFS-Z2.md step 7.4): within a directory; over a file, which is freed; a
+ * directory to another parent, whose link counts move and whose `..` follows; a directory
+ * into its own subtree (EINVAL); over a directory with an entry (ENOTEMPTY), then over an
+ * empty one; and the kinds refused.
+ */
+static void
+zfs_renamed(void)
+{
+	struct stat st, a, b;
+	char back[8];
+	uint64_t freed0;
+	int fd;
+
+	CHECK(mkdir("/tmp/zmnt/ren", 0755) == 0 && mkdir("/tmp/zmnt/ren/a", 0755) == 0 &&
+	    mkdir("/tmp/zmnt/ren/b", 0755) == 0 && mkdir("/tmp/zmnt/ren/a/sub", 0755) == 0,
+	    "%s", strerror(errno));
+	fd = open("/tmp/zmnt/ren/f", O_CREAT | O_EXCL | O_WRONLY, 0644);
+	CHECK(fd >= 0 && write(fd, "one", 3) == 3, "%s", strerror(errno));
+	close(fd);
+	fd = open("/tmp/zmnt/ren/g", O_CREAT | O_EXCL | O_WRONLY, 0644);
+	CHECK(fd >= 0 && write(fd, "two", 3) == 3, "%s", strerror(errno));
+	close(fd);
+	CHECK(rename("/tmp/zmnt/ren/f", "/tmp/zmnt/ren/f2") == 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(stat("/tmp/zmnt/ren/f", &st) == -1 && errno == ENOENT, "%s", strerror(errno));
+	freed0 = zfs_nunlinked("abz2pop");
+	CHECK(rename("/tmp/zmnt/ren/g", "/tmp/zmnt/ren/f2") == 0, "%s", strerror(errno));
+	fd = open("/tmp/zmnt/ren/f2", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, back, sizeof(back)) == 3 && memcmp(back, "two", 3) == 0,
+	    "f2 after the replacing rename");
+	close(fd);
+	CHECK(zfs_nunlinked("abz2pop") == freed0 + 1, "the replaced file not freed");
+
+	CHECK(rename("/tmp/zmnt/ren/a/sub", "/tmp/zmnt/ren/b/sub") == 0, "%s", strerror(errno));
+	CHECK(stat("/tmp/zmnt/ren/a", &a) == 0 && a.st_nlink == 2 &&
+	    stat("/tmp/zmnt/ren/b", &b) == 0 && b.st_nlink == 3, "links %ju %ju",
+	    (uintmax_t)a.st_nlink, (uintmax_t)b.st_nlink);
+	CHECK(stat("/tmp/zmnt/ren/b/sub/..", &st) == 0 && st.st_ino == b.st_ino,
+	    "moved directory's parent %ju", (uintmax_t)st.st_ino);
+	errno = 0;
+	CHECK(rename("/tmp/zmnt/ren/b", "/tmp/zmnt/ren/b/sub/x") == -1 && errno == EINVAL,
+	    "%s", strerror(errno));
+	errno = 0;
+	CHECK(rename("/tmp/zmnt/ren/b", "/tmp/zmnt/ren/b/x") == -1 && errno == EINVAL,
+	    "into itself: %s", strerror(errno));
+	CHECK(mkdir("/tmp/zmnt/ren/a/full", 0755) == 0 &&
+	    mkdir("/tmp/zmnt/ren/a/full/x", 0755) == 0, "%s", strerror(errno));
+	errno = 0;
+	CHECK(rename("/tmp/zmnt/ren/b/sub", "/tmp/zmnt/ren/a/full") == -1 && errno == ENOTEMPTY,
+	    "%s", strerror(errno));
+	CHECK(rmdir("/tmp/zmnt/ren/a/full/x") == 0 &&
+	    rename("/tmp/zmnt/ren/b/sub", "/tmp/zmnt/ren/a/full") == 0, "%s", strerror(errno));
+	CHECK(stat("/tmp/zmnt/ren/a", &a) == 0 && a.st_nlink == 3 &&
+	    stat("/tmp/zmnt/ren/b", &b) == 0 && b.st_nlink == 2, "links after %ju %ju",
+	    (uintmax_t)a.st_nlink, (uintmax_t)b.st_nlink);
+	errno = 0;
+	CHECK(rename("/tmp/zmnt/ren/f2", "/tmp/zmnt/ren/a") == -1 && errno == EISDIR, "%s",
+	    strerror(errno));
+	errno = 0;
+	CHECK(rename("/tmp/zmnt/ren/a", "/tmp/zmnt/ren/f2") == -1 && errno == ENOTDIR, "%s",
+	    strerror(errno));
+}
+
+/* What zfs_renamed moved, where it went, in the pool imported again. */
+static void
+zfs_renamed_kept(void)
+{
+	struct stat st, a;
+	char back[8];
+	int fd;
+
+	fd = open("/tmp/zmnt/ren/f2", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, back, sizeof(back)) == 3 && memcmp(back, "two", 3) == 0,
+	    "kept: f2");
+	close(fd);
+	errno = 0;
+	CHECK(stat("/tmp/zmnt/ren/g", &st) == -1 && errno == ENOENT, "kept: g");
+	CHECK(stat("/tmp/zmnt/ren/a", &a) == 0 && a.st_nlink == 3 &&
+	    stat("/tmp/zmnt/ren/a/full/..", &st) == 0 && st.st_ino == a.st_ino, "kept: full");
+	CHECK(stat("/tmp/zmnt/ren/b", &st) == 0 && st.st_nlink == 2, "kept: b");
+}
+
 static void
 zfs_writes(void)
 {
@@ -2572,12 +2655,15 @@ zfs_writes(void)
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
 	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write again");
 	zfs_removed();
+	zfs_renamed();
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
 	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "read-only again");
 	zfs_removed_kept();
 	printf("kld: FreeBSD's pool lets names go and frees what they named\n");
+	zfs_renamed_kept();
+	printf("kld: FreeBSD's pool moves names and keeps them moved\n");
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	printf("kld: FreeBSD's pool takes writes and keeps them\n");

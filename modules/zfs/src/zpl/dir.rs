@@ -110,11 +110,11 @@ const TX_LINK: u64 = 7;
 
 /// Znode flags.
 const PF_ARCHIVE: u64 = 0x8_0000_0000;
-const PF_AV_MODIFIED: u64 = 0x400_0000_0000;
+pub(crate) const PF_AV_MODIFIED: u64 = 0x400_0000_0000;
 const PF_APPENDONLY: u64 = 0x40_0000_0000;
-const PF_PROJINHERIT: u64 = 0x4000_0000_0000;
+pub(crate) const PF_PROJINHERIT: u64 = 0x4000_0000_0000;
 const PF_PROJID: u64 = 0x8000_0000_0000;
-const PF_XATTR_FLAG: u64 = 0x1;
+pub(crate) const PF_XATTR_FLAG: u64 = 0x1;
 const PF_READONLY_FLAG: u64 = 0x1_0000_0000;
 const PF_IMMUTABLE_FLAG: u64 = 0x10_0000_0000;
 
@@ -125,7 +125,7 @@ pub(crate) const CONTENT_MODIFIED: u32 = 0x600;
 const ZPL_VERSION_DIRENT_TYPE: u64 = 2;
 
 /// `is_nametoolong`.
-fn name_too_long(zfsvfs: *mut Zfsvfs, name: &CStr) -> bool {
+pub(crate) fn name_too_long(zfsvfs: *mut Zfsvfs, name: &CStr) -> bool {
     let len = name.count_bytes() as u64;
     (rd!(zfsvfs, z_longname) == 0 && len >= MAXNAMELEN) || len >= ZAP_MAXNAMELEN_NEW
 }
@@ -188,7 +188,7 @@ fn dirent(zfsvfs: *mut Zfsvfs, obj: u64, mode: u64) -> u64 {
 ///
 /// # Safety
 /// Both are live znodes of an entered file system, in the assigned transaction `tx`.
-unsafe fn link_create(
+pub(crate) unsafe fn link_create(
     dzp: *mut Znode,
     name: &CStr,
     zp: *mut Znode,
@@ -871,7 +871,7 @@ fn new_file(va: &Vattr, z: *mut Zfsvfs) -> NewFile {
 ///
 /// # Safety
 /// `zfsvfs` is entered.
-unsafe fn name_check(zfsvfs: *mut Zfsvfs, name: &CStr) -> Result<(), Errno> {
+pub(crate) unsafe fn name_check(zfsvfs: *mut Zfsvfs, name: &CStr) -> Result<(), Errno> {
     // SAFETY: the caller's contract; a C string.
     match unsafe { zfs_abyss_name_valid(zfsvfs, name.as_ptr()) } {
         0 => Ok(()),

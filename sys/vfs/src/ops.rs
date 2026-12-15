@@ -622,6 +622,10 @@ pub fn rename(
         if !ends_differ(&from, to.as_ref())? {
             return Ok(());
         }
+        // `kern_renameat`'s `fvp == tdvp`.
+        if Arc::ptr_eq(&from, tdir) {
+            return Err(Errno::EINVAL);
+        }
         rename(s, lf, fname, lt, tname, cred, noreplace)?;
         rename_notes(fdir, tdir, &from, to.as_deref());
         if let Some(t) = to {
@@ -669,9 +673,14 @@ pub fn rename(
         if !ends_differ(&from, to.as_ref())? {
             return Ok(());
         }
+        // `kern_renameat`'s `fvp == tdvp`, before any file system's checks.
+        if Arc::ptr_eq(&from, tdir) {
+            return Err(Errno::EINVAL);
+        }
         // A directory may not move under itself (the rename lock keeps the
-        // tree's shape still meanwhile).
-        if from.is_dir() && is_under(s, tdir, &from)? {
+        // tree's shape still meanwhile). A file system that decides checks it
+        // in its `rename`, after its access checks (`zfs_rename_check`).
+        if from.is_dir() && !fdir.mount().decides() && is_under(s, tdir, &from)? {
             return Err(Errno::EINVAL);
         }
         // Without a target, `from` stands in for it: locked once.
@@ -742,7 +751,10 @@ pub fn rename(
             may_unlink(&tda, &ta, cred)?;
         }
     }
+    // A file system that decides finds a replaced directory's entries itself
+    // (`zfs_link_destroy`), after its access checks.
     if let Some(t) = &to
+        && !decides
         && t.is_dir()
         && !empty_dir(s, guard_of(&mut held, t))?
     {

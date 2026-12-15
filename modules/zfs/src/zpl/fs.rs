@@ -299,8 +299,9 @@ impl FileSystem for Zfs {
         })
     }
 
-    fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+    /// `zfs_freebsd_rename`, the VFS having found and locked both ends.
+    fn rename(&self, _s: &Sleepable, r: Rename<'_>) -> Result<(), Errno> {
+        super::znode::rename(self.zfsvfs, r)
     }
 
     fn fsid(&self) -> Option<([i32; 2], u64)> {

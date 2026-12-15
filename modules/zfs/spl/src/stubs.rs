@@ -76,7 +76,7 @@ unwritten! {
 
 // zfs/zfs_vnops_os.c: refuse (zfs_create, zfs_mkdir, zfs_symlink and zfs_link are zpl/dir.rs).
 unwritten! {
-    zfs_rename zfs_setattr zfs_space zfs_write_simple
+    zfs_setattr zfs_space zfs_write_simple
 }
 
 // zfs/zfs_znode_os.c: implement file system creation, refuse the rest.

@@ -1548,7 +1548,8 @@ zfs_abyss_zap_each(objset_t *os, uint64_t obj,
 
 #include <sys/zfs_dir.h>
 _Static_assert(ZEXISTS == 0x2 && ZRENAMING == 0x10 && TX_REMOVE == 5 && TX_RMDIR == 6 &&
-    ZFS_NO_OBJECT == 0 && DMU_OT_PLAIN_FILE_CONTENTS == 19, "zfs_remove's constants (zpl/unlink.rs)");
+    ZFS_NO_OBJECT == 0 && DMU_OT_PLAIN_FILE_CONTENTS == 19 && TX_RENAME == 8 &&
+    ZFS_PROJINHERIT == 0x400000000000ull, "zfs_remove's constants (zpl/unlink.rs)");
 
 _Static_assert(sizeof (vattr_t) == 152 && offsetof(vattr_t, va_mode) == 8 &&
     offsetof(vattr_t, va_uid) == 12 && offsetof(vattr_t, va_fsid) == 24 &&
