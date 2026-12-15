@@ -3,27 +3,40 @@
 //! read-write mount a file `flagged` (inode 4) whose flags change and which can be removed.
 //! It decides as FreeBSD's ZFS does (docs/ZFS-Z2.md §4, K3): an append-only file may be
 //! removed (pjdfstest's `FreeBSD:ZFS` branch of `unlink/09`), an immutable or no-unlink one
-//! may not.
+//! may not. A file `data` (inode 5) keeps its contents in the mount's own buffer, beside the
+//! pages, as ZFS keeps its in its cache (docs/ZFS-Z2.md §4, K5): `read` and `write` copy
+//! between that buffer and the caller under a lock held across the copy (ZFS's range lock),
+//! taking resident pages first and refreshing them (`mappedread`, `update_pages`), and its
+//! pager fills and writes back under the same lock (`zfs_getpages`, `zfs_putpages`). The mount
+//! option `slow` makes the pager slow.
 
 extern crate alloc;
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
+use alloc::vec::Vec;
 use core::any::Any;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use abi::errno::Errno;
 use sched::Sleepable;
+use sched::lock::{LockClass, Mutex};
 use vfs::node::{
     Attr, Create, DirEntry, DirectoryNode, Kind, Made, NewNode, Node, NodeOps, RegularNode, SetAttr,
 };
 use vfs::types::{FsType, MountRequest};
 use vfs::{Cred, FileSystem, FsStats, Mount, MountInfo, Rename, Uio};
+use vm::object::{Object, PageIndex, Pager, PagerError};
 
 const NAME: &str = "ktestfs";
 const ROOT: u64 = 2;
 const HELLO: u64 = 3;
 const FLAGGED: u64 = 4;
+const DATA: u64 = 5;
+const PAGE: u64 = vm::PAGE_SIZE;
+
+/// `data`'s contents, under the vnode lock and above the pages.
+static DATA_LOCK: LockClass = LockClass::new("ktestfs data", 350);
 const TEXT: &[u8] = b"hello from a module's file system\n";
 
 pub(crate) fn load(_s: &Sleepable) -> Result<(), Errno> {
@@ -54,6 +67,12 @@ impl FsType for Type {
                 shared: Arc::new(Shared {
                     present: AtomicBool::new(true),
                     flags: AtomicU32::new(0),
+                    data: Arc::new(Data {
+                        bytes: Mutex::new(&DATA_LOCK, Bytes(Vec::new())),
+                        size: Arc::new(AtomicU64::new(0)),
+                        object: sync::Once::new(),
+                        slow: req.get(b"slow").is_some(),
+                    }),
                 }),
             }),
         ))
@@ -77,10 +96,74 @@ struct TestFs {
     shared: Arc<Shared>,
 }
 
-/// What `flagged` is, kept by the mount.
+/// What `flagged` and `data` are, kept by the mount.
 struct Shared {
     present: AtomicBool,
     flags: AtomicU32,
+    data: Arc<Data>,
+}
+
+/// `data`: its bytes, its size (which the pager reads without a lock), and its pages' object.
+struct Data {
+    bytes: Mutex<Bytes>,
+    size: Arc<AtomicU64>,
+    object: sync::Once<Arc<Object>>,
+    slow: bool,
+}
+
+/// `data`'s bytes: the module's own type, so the module makes its own code for it (a generic
+/// instance over a kernel type would be the kernel's to export: docs/MODULES.md §5.3).
+struct Bytes(Vec<u8>);
+
+impl core::ops::Deref for Bytes {
+    type Target = Vec<u8>;
+
+    fn deref(&self) -> &Vec<u8> {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Bytes {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
+}
+
+impl Data {
+    /// Copies `len` bytes at most from `from` to `to`, within the file, extending it; the
+    /// resident pages written are refreshed.
+    fn copy(&self, s: &Sleepable, from: u64, to: u64, len: u64) -> Result<u64, Errno> {
+        let mut b = self.bytes.lock(s);
+        let size = b.len();
+        let from = usize::try_from(from).map_err(|_| Errno::EFBIG)?.min(size);
+        let n = usize::try_from(len).unwrap_or(usize::MAX).min(size - from);
+        let to = usize::try_from(to).map_err(|_| Errno::EFBIG)?;
+        let end = to.checked_add(n).ok_or(Errno::EFBIG)?;
+        if end > b.len() {
+            b.resize(end, 0);
+        }
+        b.copy_within(from..from + n, to);
+        self.size.store(b.len() as u64, Ordering::Release);
+        if let Some(o) = self.object.get() {
+            refresh(o, &b, to, n);
+        }
+        Ok(n as u64)
+    }
+
+    /// The object, made at the first need: its pager holds the data weakly, so the mount's
+    /// end frees both.
+    fn object(self: &Arc<Self>) -> Option<Arc<Object>> {
+        if let Some(o) = self.object.get() {
+            return Some(Arc::clone(o));
+        }
+        let ops = vfs::page_ops()?;
+        let pager = DataPager {
+            data: Arc::downgrade(self),
+            size: Arc::clone(&self.size),
+        };
+        let _ = self.object.set(Object::with_pager(ops, Arc::new(pager)));
+        self.object.get().map(Arc::clone)
+    }
 }
 
 /// Its own `f_fsid` and `st_dev`, as ZFS's come from a dataset (docs/ZFS-Z2.md §4, K7).
@@ -97,6 +180,38 @@ impl FileSystem for TestFs {
         Some((FSID, DEV))
     }
 
+    /// `data` holds its lock across the copy, and its pager takes it (K6).
+    fn no_fault_io(&self) -> bool {
+        true
+    }
+
+    /// A clone's block (K8), as ZFS gives its record size.
+    fn pathconf(&self, _kind: Kind, name: u32) -> Result<i64, Errno> {
+        if name == abi::fcntl::_PC_CLONE_BLKSIZE {
+            return Ok(4096);
+        }
+        vfs::mount::std_pathconf(name)
+    }
+
+    /// Its own copy within `data` (K8), under the file's lock, as ZFS clones blocks; the
+    /// generic copy for anything else.
+    fn copy_file_range(
+        &self,
+        s: &Sleepable,
+        inv: &vfs::Vnode,
+        inoff: u64,
+        outv: &vfs::Vnode,
+        outoff: u64,
+        len: u64,
+        _flags: u32,
+        _cred: &Cred,
+    ) -> Option<Result<u64, Errno>> {
+        if inv.id().ino != DATA || outv.id().ino != DATA {
+            return None;
+        }
+        Some(self.shared.data.copy(s, inoff, outoff, len))
+    }
+
     fn root(&self) -> u64 {
         ROOT
     }
@@ -108,6 +223,9 @@ impl FileSystem for TestFs {
             FLAGGED if self.shared.present.load(Ordering::Acquire) => Ok(NodeOps::Regular(
                 Box::new(Flagged(Arc::clone(&self.shared))),
             )),
+            DATA => Ok(NodeOps::Regular(Box::new(DataFile(Arc::clone(
+                &self.shared.data,
+            ))))),
             _ => Err(Errno::ENOENT),
         }
     }
@@ -171,6 +289,7 @@ impl DirectoryNode for Root {
             b"." | b".." => Ok(ROOT),
             b"hello" => Ok(HELLO),
             b"flagged" if self.0.present.load(Ordering::Acquire) => Ok(FLAGGED),
+            b"data" => Ok(DATA),
             _ => Err(Errno::ENOENT),
         }
     }
@@ -237,16 +356,17 @@ impl DirectoryNode for Root {
         from: u64,
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
-        let all: [(&[u8], u64, Kind); 4] = [
+        let all: [(&[u8], u64, Kind); 5] = [
             (b".", ROOT, Kind::Directory),
             (b"..", ROOT, Kind::Directory),
             (b"hello", HELLO, Kind::Regular),
+            (b"data", DATA, Kind::Regular),
             (b"flagged", FLAGGED, Kind::Regular),
         ];
         let entries = if self.0.present.load(Ordering::Acquire) {
             &all[..]
         } else {
-            &all[..3]
+            &all[..4]
         };
         for (i, &(name, ino, kind)) in entries
             .iter()
@@ -342,5 +462,200 @@ impl RegularNode for Flagged {
 
     fn write(&mut self, _s: &Sleepable, _offset: u64, _uio: &mut dyn Uio) -> Result<usize, Errno> {
         Err(Errno::EPERM)
+    }
+}
+
+/// `data` (see the module's comment).
+struct DataFile(Arc<Data>);
+
+impl Node for DataFile {
+    fn attr(&self, _s: &Sleepable) -> Attr {
+        attr(
+            DATA,
+            Kind::Regular,
+            0o666,
+            self.0.size.load(Ordering::Acquire),
+        )
+    }
+
+    /// Only the size changes: as `zfs_freesp`, the bytes under the lock, then the pages past
+    /// the end go and the last one's tail is zeroed (`vnode_pager_setsize`).
+    fn setattr(&mut self, s: &Sleepable, _cred: &Cred, a: &SetAttr) -> Result<(), Errno> {
+        let Some(size) = a.size else {
+            return Ok(());
+        };
+        let len = usize::try_from(size).map_err(|_| Errno::EFBIG)?;
+        {
+            let mut b = self.0.bytes.lock(s);
+            b.resize(len, 0);
+            self.0.size.store(size, Ordering::Release);
+        }
+        if let Some(o) = self.0.object.get() {
+            o.truncate(s, size.div_ceil(PAGE));
+            zero_tail(o, size);
+        }
+        Ok(())
+    }
+
+    fn reclaim(self: Box<Self>, _s: &Sleepable) {}
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+/// The resident pages over `[start, start + n)` take those bytes of `b` (`update_pages`).
+fn refresh(o: &Object, b: &[u8], start: usize, n: usize) {
+    let _io = o.io();
+    let page = usize::try_from(PAGE).unwrap_or(1);
+    let mut at = start;
+    while at < start + n {
+        let within = at % page;
+        let piece = (page - within).min(start + n - at);
+        if let Some(pfn) = o.resident_page(at as u64 / PAGE) {
+            let src = &b[at..at + piece];
+            o.access(pfn, &mut |p| p.sub(within, piece).write(src));
+        }
+        at += piece;
+    }
+}
+
+/// Zeros what lies past `size` in its page, if that page is resident.
+fn zero_tail(o: &Object, size: u64) {
+    let within = usize::try_from(size % PAGE).unwrap_or(0);
+    if within == 0 {
+        return;
+    }
+    let _io = o.io();
+    if let Some(pfn) = o.resident_page(size / PAGE) {
+        o.access(pfn, &mut |p| p.from(within).fill(0));
+    }
+}
+
+impl RegularNode for DataFile {
+    /// `zfs_read`: under the lock, each piece from its resident page if there is one, which
+    /// may hold what a mapping wrote (`mappedread`), else from the bytes.
+    fn read(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        let b = self.0.bytes.lock(s);
+        let object = self.0.object.get();
+        let _io = object.map(|o| o.io());
+        let size = b.len() as u64;
+        let mut at = offset;
+        let mut done = 0;
+        while at < size && uio.resid() > 0 {
+            let within = usize::try_from(at % PAGE).unwrap_or(0);
+            let n = (usize::try_from(PAGE).unwrap_or(0) - within)
+                .min(uio.resid())
+                .min(usize::try_from(size - at).unwrap_or(usize::MAX));
+            let page = object.and_then(|o| o.resident_page(at / PAGE).map(|p| (o, p)));
+            let moved = match page {
+                Some((o, pfn)) => {
+                    let mut r = Ok(0);
+                    o.access(pfn, &mut |p| r = uio.copy_out_page(p.sub(within, n)));
+                    r?
+                }
+                None => {
+                    let from = usize::try_from(at).unwrap_or(usize::MAX);
+                    uio.copy_out(&b[from..from + n])?
+                }
+            };
+            done += moved;
+            at += moved as u64;
+            if moved < n {
+                break;
+            }
+        }
+        Ok(done)
+    }
+
+    /// `zfs_write`: under the lock, from the caller into the bytes, then the resident pages
+    /// it covers are refreshed (`update_pages`).
+    fn write(&mut self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        let mut b = self.0.bytes.lock(s);
+        let start = usize::try_from(offset).map_err(|_| Errno::EFBIG)?;
+        let end = start.checked_add(uio.resid()).ok_or(Errno::EFBIG)?;
+        if end > b.len() {
+            b.resize(end, 0);
+        }
+        let n = uio.copy_in(&mut b[start..end]);
+        let n = match n {
+            Ok(n) => n,
+            Err(e) => {
+                b.truncate(usize::try_from(self.0.size.load(Ordering::Acquire)).unwrap_or(0));
+                return Err(e);
+            }
+        };
+        let size = self.0.size.load(Ordering::Acquire).max((start + n) as u64);
+        b.truncate(usize::try_from(size).unwrap_or(usize::MAX));
+        self.0.size.store(size, Ordering::Release);
+        if let Some(o) = self.0.object.get() {
+            refresh(o, &b, start, n);
+        }
+        Ok(n)
+    }
+
+    fn object(&self, _s: &Sleepable) -> Option<Arc<Object>> {
+        self.0.object()
+    }
+}
+
+/// `data`'s pager: fills and writes back under the file's lock (`zfs_getpages`,
+/// `zfs_putpages`, which take the range lock).
+struct DataPager {
+    data: Weak<Data>,
+    size: Arc<AtomicU64>,
+}
+
+/// A pager runs where it may sleep: a fault fills with no map lock held, the page cache and
+/// the laundry write back in thread context.
+fn sleepable() -> Sleepable {
+    // SAFETY: `Pager::fill` and `write_back` may sleep by the trait's contract, and the VM
+    // calls them only in a thread: a fault after dropping the map lock, `Object::sync` holding
+    // only its transfer count, never under a spin lock, with interrupts masked or from an
+    // interrupt. The token is used only within the call.
+    unsafe { Sleepable::assume() }
+}
+
+impl Pager for DataPager {
+    fn size(&self) -> PageIndex {
+        self.size.load(Ordering::Acquire).div_ceil(PAGE)
+    }
+
+    fn fill(&self, index: PageIndex, page: &mut [u8]) -> Result<(), PagerError> {
+        let d = self.data.upgrade().ok_or(PagerError)?;
+        if d.slow {
+            for _ in 0..64 {
+                sched::yield_now();
+            }
+        }
+        let s = sleepable();
+        let b = d.bytes.lock(&s);
+        let from = usize::try_from(index * PAGE).unwrap_or(usize::MAX);
+        let src = b.get(from..).unwrap_or(&[]);
+        let n = src.len().min(page.len());
+        page[..n].copy_from_slice(&src[..n]);
+        page[n..].fill(0);
+        Ok(())
+    }
+
+    fn writes_back(&self) -> bool {
+        true
+    }
+
+    /// Into the bytes, never past the end: a page's tail beyond it is not the file's.
+    fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
+        let d = self.data.upgrade().ok_or(PagerError)?;
+        let s = sleepable();
+        let mut b = d.bytes.lock(&s);
+        let from = usize::try_from(index * PAGE).unwrap_or(usize::MAX);
+        if let Some(dst) = b.get_mut(from..) {
+            let n = dst.len().min(page.len());
+            dst[..n].copy_from_slice(&page[..n]);
+        }
+        Ok(())
     }
 }

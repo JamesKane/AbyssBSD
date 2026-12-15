@@ -467,3 +467,25 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   built-in file systems' paths pay nothing. `Vnode::resident` refuses a module's files, whose
   contents the kernel would keep a pager over for good. `fs_module` now unloads after the
   forced unmount, and the open file answers FreeBSD's `ENXIO` and `EBADF`.
+- **Step 5 (b), (c), (d)** (2026-12-14). K2: `vfs::page_ops` gives modules the kernel's page
+  operations. K5 (b): `ktest_fs`'s `data` keeps its bytes in the mount's buffer behind a lock
+  held across the copy in `read` and `write`; `read` takes resident pages first (`mappedread`),
+  `write` and its own copy refresh them (`update_pages`), its pager fills and writes back under
+  the same lock, and the mount option `slow` slows the pager. FreeBSD's fsx with mapping passes
+  on it, with either pager, on both architectures. K6 (c): shown first, the `kld` case
+  `fs_module_own_mapping` deadlocked (WITNESS: `ktestfs data` taken while held); then
+  `FileSystem::no_fault_io` (`MNTK_NO_IOPF`, cached by the mount) has `Vnode::read_at` and
+  `write_at` run the transfer with copies that do not fault (`Uio::set_no_fault`: a page at a
+  time in a critical section, where the fault handler resolves nothing), and where one would,
+  bring the page in with no file system lock held (`Uio::prefault`) and go on from there
+  (`vn_io_fault`); a write from the file's own mapping and a read into it now finish. K8 (d):
+  `copy_file_range` goes to the file system when both files' lowest vnodes are of one type
+  (`FileSystem::copy_file_range`, `None` for the generic copy), the generic copy refuses
+  `COPY_FILE_RANGE_CLONE` with `EOPNOTSUPP` and clamps the length to the largest offset as
+  FreeBSD's does; `ktest_fs` clones within `data` and answers `_PC_CLONE_BLKSIZE` 4096, tmpfs
+  refuses the clone and answers 0. Left for (a2), with step 6's pager: the dead pager at
+  reclaim, its drain, and the exit-5 case with a mapping (`tests/corpus/zfs/z2/doomed/`); also
+  K5's still open items: a `Sleepable` handed to pagers, a pager write that leaves pages dirty
+  without error and one that completes later, fsx under a small memory. Seen once, not since:
+  an aarch64 boot hung in a bus test, a device gate counting 2882338817 calls inside
+  (`sys/bus/src/gate.rs`), in a build made while sources changed.

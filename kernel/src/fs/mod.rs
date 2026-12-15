@@ -212,6 +212,7 @@ fn mount_root(s: &Sleepable) -> (Arc<Mount>, Option<Arc<storage::Disk>>) {
 /// disk is found and before any process starts.
 pub(crate) fn init() {
     vfs::set_clock(now);
+    vfs::set_page_ops(crate::mm::space::page_ops());
     for &(name, flags) in TYPES {
         vfs::types::register_builtin(name, flags);
     }

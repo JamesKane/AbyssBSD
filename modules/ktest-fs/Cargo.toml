@@ -19,7 +19,9 @@ module = { path = "../../sys/module" }
 abi = { path = "../../lib/base/abi" }
 bus = { path = "../../sys/bus" }
 sched = { path = "../../sys/sched" }
+sync = { path = "../../sys/sync" }
 vfs = { path = "../../sys/vfs" }
+vm = { path = "../../sys/vm" }
 
 [lints]
 workspace = true

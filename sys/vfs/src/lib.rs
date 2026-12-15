@@ -95,6 +95,22 @@ pub fn set_clock(f: fn() -> Timespec) {
     let _ = CLOCK.set(f);
 }
 
+/// The page operations of the kernel's memory, which a file system's VM objects need; the
+/// kernel sets them at boot, for file systems in modules (docs/ZFS-Z2.md §4, K2).
+static PAGE_OPS: sync::Once<&'static dyn vm::object::PageOps> = sync::Once::new();
+
+/// Sets what [`page_ops`] gives (once).
+pub fn set_page_ops(ops: &'static dyn vm::object::PageOps) {
+    let _ = PAGE_OPS.set(ops);
+}
+
+/// The kernel's page operations, for [`vm::object::Object::with_pager`]; `None` before boot sets
+/// them (and in host tests).
+#[must_use]
+pub fn page_ops() -> Option<&'static dyn vm::object::PageOps> {
+    PAGE_OPS.get().copied()
+}
+
 /// The time now, for file times (FreeBSD's `vfs_timestamp`).
 #[must_use]
 pub fn now() -> Timespec {
@@ -116,6 +132,20 @@ pub trait Uio {
     fn copy_out_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno>;
     /// [`copy_in`](Self::copy_in) to a page's bytes.
     fn copy_in_page(&mut self, page: vm::object::PageBytes<'_>) -> Result<usize, Errno>;
+    /// Copies that do not fault (docs/ZFS-Z2.md §4, K6; FreeBSD's `vm_fault_disable_pagefaults`
+    /// around `vn_io_fault`'s first try): a copy that would stops short, what moved kept, and
+    /// [`stopped`](Self::stopped) says so. A buffer in kernel memory never faults: the default
+    /// does nothing.
+    fn set_no_fault(&mut self, _on: bool) {}
+    /// Whether a copy without faults stopped at a page that was not there; cleared by reading.
+    fn stopped(&mut self) -> bool {
+        false
+    }
+    /// Brings in the next page the transfer reaches, for writing it when `write` (a read's
+    /// buffer); `EFAULT` where nothing can be.
+    fn prefault(&mut self, _s: &sched::Sleepable, _write: bool) -> Result<(), Errno> {
+        Ok(())
+    }
 }
 
 /// A [`Uio`] over a kernel buffer, for reads (`copy_out` fills it).

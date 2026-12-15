@@ -230,6 +230,33 @@ pub trait FileSystem: Send + Sync + Any {
         true
     }
 
+    /// `copy_file_range` between two of its files, `inv` and `outv`, both regular and below any
+    /// layer (FreeBSD's `VOP_COPY_FILE_RANGE`, asked when both mounts are of this type: ZFS
+    /// clones blocks across the datasets of a pool); the bytes copied, `len` at most. `None`
+    /// leaves it to the generic copy (`ENOSYS`), which refuses `COPY_FILE_RANGE_CLONE`.
+    #[allow(clippy::too_many_arguments)] // `VOP_COPY_FILE_RANGE`'s
+    fn copy_file_range(
+        &self,
+        _s: &Sleepable,
+        _inv: &Vnode,
+        _inoff: u64,
+        _outv: &Vnode,
+        _outoff: u64,
+        _len: u64,
+        _flags: u32,
+        _cred: &Cred,
+    ) -> Option<Result<u64, Errno>> {
+        None
+    }
+
+    /// Whether `read` and `write` must reach it with no page fault possible in their copies
+    /// (FreeBSD's `MNTK_NO_IOPF`, which ZFS sets): its own locks, held across the copy, are
+    /// the ones its pager takes, so the copies do not fault and the transfer is retried in
+    /// pieces with the next page brought in between (`vn_io_fault`).
+    fn no_fault_io(&self) -> bool {
+        false
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -314,6 +341,7 @@ pub struct Mount {
     names_cached: bool,
     access_checked: bool,
     decided: bool,
+    no_fault: bool,
 }
 
 /// A mount's file system. A built-in type's stays as long as the mount. A module's goes when
@@ -470,6 +498,7 @@ impl Mount {
         let names_cached = fs.name_cache();
         let access_checked = fs.checks_access();
         let decided = fs.decides();
+        let no_fault = fs.no_fault_io();
         let id = new_fsid(type_num);
         let (fsid, dev) = fs.fsid().unwrap_or((
             [
@@ -482,6 +511,7 @@ impl Mount {
             names_cached,
             access_checked,
             decided,
+            no_fault,
             id,
             fsid,
             dev,
@@ -540,6 +570,12 @@ impl Mount {
     #[must_use]
     pub fn access_checked(&self) -> bool {
         self.access_checked
+    }
+
+    /// [`FileSystem::no_fault_io`], asked once: every `read` and `write` reads it.
+    #[must_use]
+    pub fn no_fault_io(&self) -> bool {
+        self.no_fault
     }
 
     /// Whether its file system decides ([`FileSystem::decides`]), asked once.

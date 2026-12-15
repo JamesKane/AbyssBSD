@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 use abi::errno::Errno;
 use abi::uio::{IOV_MAX, Iovec};
 
+use sched::Sleepable;
+
 use crate::uaccess::{self, Plain, UserPtr};
 
 // SAFETY: two `u64`s, no padding, any bits valid.
@@ -29,6 +31,9 @@ pub(crate) struct UserIo {
     /// The first buffer not yet used up.
     at: usize,
     resid: usize,
+    /// Copies that do not fault ([`vfs::Uio::set_no_fault`]), and whether one stopped.
+    no_fault: bool,
+    stopped: bool,
 }
 
 /// The buffers: one (`read`, `write`) kept inline, so the common calls
@@ -62,6 +67,8 @@ impl UserIo {
             }),
             at: 0,
             resid,
+            no_fault: false,
+            stopped: false,
         })
     }
 
@@ -95,6 +102,8 @@ impl UserIo {
             iov: Buffers::Many(v),
             at: 0,
             resid,
+            no_fault: false,
+            stopped: false,
         })
     }
 
@@ -153,6 +162,25 @@ impl UserIo {
                 self.at += 1;
                 continue;
             }
+            if self.no_fault {
+                // A page at a time, inside a critical section, where the fault handler
+                // resolves nothing and the copy fails instead.
+                let page = vm::PAGE_SIZE;
+                let rest = usize::try_from(page - v.iov_base % page).unwrap_or(usize::MAX);
+                let n = n.min(rest);
+                hal::critical::enter();
+                let r = f(v.iov_base, done, n);
+                hal::critical::exit();
+                if let Err(e) = r {
+                    self.stopped = true;
+                    return if done > 0 { Ok(done) } else { Err(e) };
+                }
+                v.iov_base += n as u64;
+                v.iov_len -= n as u64;
+                self.resid -= n;
+                done += n;
+                continue;
+            }
             f(v.iov_base, done, n)?;
             v.iov_base += n as u64;
             v.iov_len -= n as u64;
@@ -191,5 +219,36 @@ impl vfs::Uio for UserIo {
         self.each(page.len(), |user, from, n| {
             uaccess::copy_in_page(page.sub(from, n), user).map_err(|_| Errno::EFAULT)
         })
+    }
+
+    fn set_no_fault(&mut self, on: bool) {
+        self.no_fault = on;
+        self.stopped = false;
+    }
+
+    fn stopped(&mut self) -> bool {
+        core::mem::replace(&mut self.stopped, false)
+    }
+
+    /// The page of the next byte to move, through the fault handler's own path
+    /// (`vm_fault_quick_hold_pages` brings them in the same way).
+    fn prefault(&mut self, s: &Sleepable, write: bool) -> Result<(), Errno> {
+        let all: &[Iovec] = match &self.iov {
+            Buffers::One(v) => core::slice::from_ref(v),
+            Buffers::Many(v) => v,
+        };
+        let Some(v) = all.iter().skip(self.at).find(|v| v.iov_len > 0) else {
+            return Ok(());
+        };
+        let access = if write {
+            vm::fault::Access::Write
+        } else {
+            vm::fault::Access::Read
+        };
+        crate::mm::space::AddressSpace::with_current(|space| {
+            space.fault(s, addr::VirtAddr::new(v.iov_base), access)
+        })
+        .ok_or(Errno::EFAULT)?
+        .map_err(|_| Errno::EFAULT)
     }
 }

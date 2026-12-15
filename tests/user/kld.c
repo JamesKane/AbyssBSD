@@ -2201,6 +2201,134 @@ nfs4_through_nullfs(void)
 	printf("kld: NFSv4 lists through nullfs\n");
 }
 
+/*
+ * A file system's own cache beside the pages (docs/ZFS-Z2.md §4, K5): FreeBSD's fsx, mapping
+ * on, on ktestfs's `data`, whose bytes are the file system's and whose pager is its own; then
+ * with a slow pager. fsx's own files go to /tmp.
+ */
+static void
+fs_module_pages(void)
+{
+	static const char *const runs[] = {
+	    "cd /mnt && /usr/tests/fsx/fsx -q -N 20000 -S 7 -P /tmp data",
+	    "cd /mnt && /usr/tests/fsx/fsx -q -N 20000 -S 1 -P /tmp data",
+	};
+	char command[256];
+	int id, r;
+	size_t i;
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	for (i = 0; i < 2 * nitems(runs); i++) {
+		r = ktestfs_nmount(0, i < nitems(runs) ? NULL : "slow");
+		CHECK(r == 0, "nmount: %s", strerror(errno));
+		if (r != 0)
+			break;
+		snprintf(command, sizeof(command), "%s >/tmp/fsx.out 2>&1; r=$?; "
+		    "[ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; exit $r",
+		    runs[i % nitems(runs)]);
+		CHECK(shell(command) == 0, "%s%s", runs[i % nitems(runs)],
+		    i < nitems(runs) ? "" : " (slow pager)");
+		CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	}
+	CHECK(kldunload(id) == 0, "unload: %s", strerror(errno));
+	(void)unlink("/tmp/data.fsxgood");
+	(void)unlink("/tmp/data.fsxlog");
+	(void)unlink("/tmp/fsx.out");
+	printf("kld: fsx on a module's own pages\n");
+}
+
+/*
+ * No page faults under a file system's locks (docs/ZFS-Z2.md §4, K6, FreeBSD's vn_io_fault):
+ * ktestfs's `data` holds its lock across the copy, as zfs_write and zfs_read hold the range
+ * lock, and its pager takes the same lock; so a write from a mapping of the file itself, and a
+ * read into one, fault on pages that only that pager can fill. In a child the parent waits
+ * for with a time limit: a deadlock sleeps where no signal reaches.
+ */
+static void
+fs_module_own_mapping(void)
+{
+	char page[4096];
+	char *map;
+	pid_t pid;
+	int fd, id, status, i, done;
+
+	id = kldload(DIR "ktest_fs.ko");
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return;
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	fd = open("/mnt/data", O_RDWR | O_TRUNC);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	memset(page, 'a', sizeof(page));
+	CHECK(write(fd, page, sizeof(page)) == sizeof(page), "%s", strerror(errno));
+	memset(page, 'b', sizeof(page));
+	CHECK(write(fd, page, sizeof(page)) == sizeof(page), "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		/* Fresh: nothing of the file is resident, so each copy faults. */
+		map = mmap(NULL, 2 * sizeof(page), PROT_READ | PROT_WRITE, MAP_SHARED,
+		    fd, 0);
+		if (map == MAP_FAILED)
+			_exit(10);
+		if (pwrite(fd, map, sizeof(page), sizeof(page)) != sizeof(page))
+			_exit(11);
+		if (map[sizeof(page)] != 'a')
+			_exit(12);
+		if (pread(fd, map, sizeof(page), sizeof(page)) != sizeof(page))
+			_exit(13);
+		_exit(map[0] == 'a' ? 0 : 14);
+	}
+	done = 0;
+	status = -1;
+	for (i = 0; i < 200 && pid > 0 && !done; i++) {
+		done = waitpid(pid, &status, WNOHANG) == pid;
+		if (!done)
+			usleep(50000);
+	}
+	CHECK(done, "a copy from the file's own mapping did not finish in 10 s (deadlock)");
+	CHECK(!done || (WIFEXITED(status) && WEXITSTATUS(status) == 0),
+	    "own mapping: status %#x", status);
+	if (!done)
+		return;
+	/*
+	 * copy_file_range goes to the file system when both files are of its type (K8,
+	 * vn_copy_file_range); ktestfs clones, tmpfs's generic copy refuses a clone.
+	 */
+	{
+		off_t in = 0, out = 2 * sizeof(page);
+		int t;
+
+		CHECK(copy_file_range(fd, &in, fd, &out, sizeof(page),
+		    COPY_FILE_RANGE_CLONE) == sizeof(page), "clone: %s", strerror(errno));
+		CHECK(in == sizeof(page) && out == 3 * (off_t)sizeof(page),
+		    "offsets %jd %jd", (intmax_t)in, (intmax_t)out);
+		CHECK(pread(fd, page, sizeof(page), 2 * sizeof(page)) == sizeof(page) &&
+		    page[0] == 'a' && page[sizeof(page) - 1] == 'a', "the clone's bytes");
+		CHECK(pathconf("/mnt/data", _PC_CLONE_BLKSIZE) == 4096,
+		    "ktestfs _PC_CLONE_BLKSIZE");
+		t = open("/tmp/cfr", O_RDWR | O_CREAT | O_TRUNC, 0644);
+		CHECK(t >= 0 && write(t, page, sizeof(page)) == sizeof(page), "%s",
+		    strerror(errno));
+		in = 0;
+		out = sizeof(page);
+		FAILS((int)copy_file_range(t, &in, t, &out, sizeof(page),
+		    COPY_FILE_RANGE_CLONE), EOPNOTSUPP);
+		CHECK(copy_file_range(t, &in, t, &out, sizeof(page), 0) == sizeof(page),
+		    "tmpfs copy: %s", strerror(errno));
+		CHECK(pathconf("/tmp/cfr", _PC_CLONE_BLKSIZE) == 0, "tmpfs _PC_CLONE_BLKSIZE");
+		if (t >= 0)
+			close(t);
+		unlink("/tmp/cfr");
+	}
+	CHECK(close(fd) == 0, "%s", strerror(errno));
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
+	CHECK(kldunload(id) == 0, "unload: %s", strerror(errno));
+	printf("kld: a copy from and to the file's own mapping; copy_file_range\n");
+}
+
 /* Rounds of ktest_fs leave nothing behind (docs/ZFS-Z2.md §1 exit 5). */
 static void
 fs_module_rounds(void)
@@ -2313,6 +2441,8 @@ fs_module(void)
 	CHECK(ktestfs_nmount(MNT_RDONLY, NULL) != 0, "mounted after unload");
 	printf("kld: a module's file system\n");
 	nfs4_through_nullfs();
+	fs_module_pages();
+	fs_module_own_mapping();
 	fs_module_decides();
 	fs_module_rounds();
 }

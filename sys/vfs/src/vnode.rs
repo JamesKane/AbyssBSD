@@ -531,6 +531,13 @@ impl Vnode {
 
     /// Reads a regular file at `offset`.
     pub fn read_at(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        if self.mount.no_fault_io() {
+            return io_fault(s, offset, uio, true, |at, u| self.read_once(s, at, u));
+        }
+        self.read_once(s, offset, uio)
+    }
+
+    fn read_once(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
         let n = match self.read(s).live_io_shared()? {
             NodeOps::Regular(f) => f.read(s, offset, uio),
             NodeOps::Directory(_) => Err(Errno::EISDIR),
@@ -544,6 +551,13 @@ impl Vnode {
 
     /// Writes a regular file at `offset`.
     pub fn write_at(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
+        if self.mount.no_fault_io() {
+            return io_fault(s, offset, uio, false, |at, u| self.write_once(s, at, u));
+        }
+        self.write_once(s, offset, uio)
+    }
+
+    fn write_once(&self, s: &Sleepable, offset: u64, uio: &mut dyn Uio) -> Result<usize, Errno> {
         if self.mount.read_only() {
             return Err(Errno::EROFS);
         }
@@ -869,5 +883,46 @@ impl Drop for VnodeUse {
             let s = unsafe { Sleepable::assume() };
             self.0.inactive(&s);
         }
+    }
+}
+
+/// FreeBSD's `vn_io_fault` for a file system that asks for it (`FileSystem::no_fault_io`):
+/// `once` runs with copies that do not fault; where one would, the transfer so far stands, the
+/// page is brought in with no file system lock held, and the rest goes again from there. A
+/// read's buffer is brought in for writing. What moved is measured on `uio`, whatever `once`
+/// returned of it; an error after some moved reports the count, as `dofileread` does.
+fn io_fault(
+    s: &Sleepable,
+    offset: u64,
+    uio: &mut dyn Uio,
+    read: bool,
+    mut once: impl FnMut(u64, &mut dyn Uio) -> Result<usize, Errno>,
+) -> Result<usize, Errno> {
+    // Tries in a row that moved nothing although their page was brought in: past a few, the
+    // page keeps going before the copy reaches it, and the transfer fails as a fault.
+    const IDLE: u32 = 16;
+    uio.set_no_fault(true);
+    let mut done = 0usize;
+    let mut idle = 0;
+    let r = loop {
+        let before = uio.resid();
+        let r = once(offset + done as u64, uio);
+        let moved = before - uio.resid();
+        done += moved;
+        if !uio.stopped() || matches!(r, Err(e) if e != Errno::EFAULT) {
+            break r.map(|_| done);
+        }
+        idle = if moved > 0 { 0 } else { idle + 1 };
+        if idle > IDLE {
+            break Err(Errno::EFAULT);
+        }
+        if let Err(e) = uio.prefault(s, read) {
+            break Err(e);
+        }
+    };
+    uio.set_no_fault(false);
+    match r {
+        Err(_) if done > 0 => Ok(done),
+        r => r,
     }
 }

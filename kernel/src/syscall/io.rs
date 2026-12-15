@@ -956,7 +956,8 @@ pub(super) fn copy_file_range(
     if invp.kind() != vfs::Kind::Regular || outvp.kind() != vfs::Kind::Regular {
         return Err(Errno::EINVAL);
     }
-    // The generic copy (FreeBSD's `vn_generic_copy_file_range`): through a
+    // FreeBSD's `vn_copy_file_range`: the file system's own copy where both files are of its
+    // type, below any layer (`VOP_GETLOWVNODE`); otherwise, or where it declines, the generic one. (FreeBSD's `vn_generic_copy_file_range`): through a
     // kernel buffer, a chunk at a time, from and to the offsets given or
     // the files' own, which then advance.
     let read_off = |ptr: u64, f: &File| -> Result<u64, Errno> {
@@ -977,24 +978,28 @@ pub(super) fn copy_file_range(
     {
         return Err(Errno::EINVAL);
     }
-    let mut buf = alloc::vec![0u8; 64 * 1024];
-    let mut done: u64 = 0;
-    while done < len {
-        let want = usize::try_from(len - done)
-            .unwrap_or(usize::MAX)
-            .min(buf.len());
-        let mut r = vfs::ReadBuf::new(&mut buf[..want]);
-        let n = invp.read_at(s, inoff, &mut r)?;
-        if n == 0 {
-            break;
-        }
-        let w = outvp.write_at(s, outoff, &mut vfs::WriteBuf::new(&buf[..n]))?;
-        inoff += w as u64;
-        outoff += w as u64;
-        done += w as u64;
-        if w < n {
-            break;
-        }
+    // Neither range may pass the largest offset.
+    let max = i64::MAX.cast_unsigned();
+    let len = len
+        .min(max.saturating_sub(inoff))
+        .min(max.saturating_sub(outoff));
+    let (inl, outl) = (invp.lowest(), outvp.lowest());
+    let own = if inl.mount().type_name() == outl.mount().type_name() {
+        let cred = crate::fs::cred(s);
+        inl.mount()
+            .fs()
+            .copy_file_range(s, inl, inoff, outl, outoff, len, flags, cred)
+    } else {
+        None
+    };
+    let done = match own {
+        Some(r) => r?,
+        None if flags & COPY_FILE_RANGE_CLONE != 0 => return Err(Errno::EOPNOTSUPP),
+        None => generic_copy(s, invp, &mut inoff, outvp, &mut outoff, len)?,
+    };
+    if own.is_some() {
+        inoff += done;
+        outoff += done;
     }
     let write_off = |ptr: u64, f: &File, v: u64| -> Result<(), Errno> {
         if ptr == 0 {
@@ -1008,6 +1013,38 @@ pub(super) fn copy_file_range(
     };
     write_off(inoffp, &input, inoff)?;
     write_off(outoffp, &output, outoff)?;
+    Ok(done)
+}
+
+/// `vn_generic_copy_file_range`: through a kernel buffer, a chunk at a time; the offsets
+/// advance by what was copied.
+fn generic_copy(
+    s: &Sleepable,
+    invp: &vfs::Vnode,
+    inoff: &mut u64,
+    outvp: &vfs::Vnode,
+    outoff: &mut u64,
+    len: u64,
+) -> Result<u64, Errno> {
+    let mut buf = alloc::vec![0u8; 64 * 1024];
+    let mut done: u64 = 0;
+    while done < len {
+        let want = usize::try_from(len - done)
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
+        let mut r = vfs::ReadBuf::new(&mut buf[..want]);
+        let n = invp.read_at(s, *inoff, &mut r)?;
+        if n == 0 {
+            break;
+        }
+        let w = outvp.write_at(s, *outoff, &mut vfs::WriteBuf::new(&buf[..n]))?;
+        *inoff += w as u64;
+        *outoff += w as u64;
+        done += w as u64;
+        if w < n {
+            break;
+        }
+    }
     Ok(done)
 }
 

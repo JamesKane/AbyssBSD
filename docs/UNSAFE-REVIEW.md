@@ -4184,3 +4184,18 @@ the fixes.
 - Findings:
   - BUG: a size above the allocator's limit panicked instead of returning null. Resolution: fixed (capped).
   - COMMENT: the allocation's safety comment named the wrong alignment and left out the header's role; a source too long for zlib is refused where `spl_zlib.c` cuts it short, which was not said. Resolution: fixed.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 5
+
+A review agent (Claude Sonnet 5.5), reading only, of the test module's pager. The lead alone read
+the fix.
+
+### modules/ktest-fs/src/fs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `Pager::fill` and `write_back` may sleep by the trait's contract, and the VM calls them only in a thread: a fault after dropping the map lock, `Object::sync` holding only its transfer count (an atomic, not a lock), the laundry's thread; never under a spin lock, with interrupts masked, or from an interrupt.
+  - The `Sleepable` made is a local, not `Send`, used only to take `data`'s sleeping lock within the call.
+  - No thread holds that lock while a copy may fault on a page its pager must fill: the file system asks for copies that do not fault (`no_fault_io`, K6), so the copy stops and the page is brought in with the lock released.
+- Findings:
+  - COMMENT: the safety comment did not say what makes the callers' context sleepable. Resolution: fixed.
+  - BUG (as reviewed): `read` and `write` held the lock across a copy that could fault on the file's own pages, whose fill takes the same lock: a deadlock, shown by the `kld` case `fs_module_own_mapping` (WITNESS reported the recursion). Resolution: fixed by K6 (`no_fault_io`, `vfs::vnode::io_fault`).

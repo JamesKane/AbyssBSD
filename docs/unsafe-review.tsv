@@ -158,6 +158,7 @@ lib/base/ktest/src/lib.rs	6887811e3af434a4	6	46646038+	review agents (Claude Fab
 lib/base/regs/src/block.rs	18cbcd37515ae24e	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/regs/src/lib.rs	31837123be2519c8	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 lib/base/regs/src/shared.rs	4427369d96b09cc1	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+modules/ktest-fs/src/fs.rs	7341f8cfa54b979f	1	7c5618f8+	review agent (Claude Sonnet 5.5), reading only; fix read by the lead
 modules/ktest-spl/src/context.rs	b146067c82024c0b	4	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/fmt.rs	c2ea549e731a77bf	10	80e61b08+	review agent (Claude Sonnet 5.5), reading only
 modules/zfs/spl/src/kstat.rs	be56ac51c0ea1f03	15	3dd1b3d4+	review agents (Claude Sonnet 5.5), reading only; their fixes and later changes by the lead, tested
