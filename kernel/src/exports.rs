@@ -169,6 +169,7 @@ pub(crate) fn keep() {
         vm::object::PageBytes::write,
         io_guard_drop,
         security::Cred::is_root,
+        security::knobs::hardlink_check_uid,
         security::Cred::in_group,
         vfs::types::MountRequest::get,
         vfs::types::register,

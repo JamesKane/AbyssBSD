@@ -2254,6 +2254,100 @@ zfs_listing(void)
  * zfs_get_data's zfs_zget); into an empty file, whose block grows; then the pool imported
  * again read-only, where all of it reads back.
  */
+/*
+ * Names made (docs/ZFS-Z2.md step 7.2) in FreeBSD's `dir`, whose list has an inheritable
+ * everyone@ read entry (file_inherit/dir_inherit): a file and a directory made there are as
+ * FreeBSD made `dir/inherited` and `dir/inheriteddir` (abz2pop-listing.txt): the asked mode,
+ * root's, the directory's group. A file made 0600 there is 0644: the inherited entry lets
+ * everyone read, which zfs_mode_compute shows in the mode (derived from FreeBSD's source,
+ * not captured), as is a fifo made 0640; under aclinherit=discard, 0600 stays. Then a symbolic link, a hard link, and the names
+ * already taken.
+ */
+static void
+zfs_made(void)
+{
+	struct stat st, d0, d1;
+	char target[16];
+	int fd;
+
+	(void)umask(022);
+	CHECK(stat("/tmp/zmnt/dir", &d0) == 0, "%s", strerror(errno));
+	fd = open("/tmp/zmnt/dir/made", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(fd >= 0 && write(fd, "made", 4) == 4, "%s", strerror(errno));
+	CHECK(fstat(fd, &st) == 0 && st.st_mode == (S_IFREG | 0644) && st.st_uid == 0 &&
+	    st.st_gid == 0 && st.st_nlink == 1 && st.st_size == 4, "made: %#o %u:%u %ju",
+	    st.st_mode, st.st_uid, st.st_gid, (uintmax_t)st.st_nlink);
+	close(fd);
+	CHECK(mkdir("/tmp/zmnt/dir/madedir", 0755) == 0, "%s", strerror(errno));
+	CHECK(stat("/tmp/zmnt/dir/madedir", &st) == 0 && st.st_mode == (S_IFDIR | 0755) &&
+	    st.st_nlink == 2 && st.st_size == 2 && st.st_gid == 0, "madedir: %#o %ju %jd",
+	    st.st_mode, (uintmax_t)st.st_nlink, (intmax_t)st.st_size);
+	fd = open("/tmp/zmnt/dir/private", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	CHECK(fd >= 0 && fstat(fd, &st) == 0 && st.st_mode == (S_IFREG | 0644),
+	    "private: %#o", st.st_mode);
+	close(fd);
+	/* Under aclinherit=discard nothing is inherited: 0600 stays. */
+	ZFS("set", "aclinherit=discard", "abz2pop", NULL, NULL, NULL);
+	fd = open("/tmp/zmnt/dir/private0", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	CHECK(fd >= 0 && fstat(fd, &st) == 0 && st.st_mode == (S_IFREG | 0600),
+	    "private0: %#o", st.st_mode);
+	close(fd);
+	ZFS("inherit", "aclinherit", "abz2pop", NULL, NULL, NULL);
+	CHECK(symlink("made", "/tmp/zmnt/dir/madelink") == 0, "%s", strerror(errno));
+	CHECK(lstat("/tmp/zmnt/dir/madelink", &st) == 0 && S_ISLNK(st.st_mode) &&
+	    st.st_size == 4, "madelink: %#o %jd", st.st_mode, (intmax_t)st.st_size);
+	memset(target, 0, sizeof(target));
+	CHECK(readlink("/tmp/zmnt/dir/madelink", target, sizeof(target)) == 4 &&
+	    strcmp(target, "made") == 0, "target %s", target);
+	CHECK(link("/tmp/zmnt/dir/made", "/tmp/zmnt/dir/madehard") == 0, "%s",
+	    strerror(errno));
+	CHECK(stat("/tmp/zmnt/dir/made", &st) == 0 && st.st_nlink == 2, "links %ju",
+	    (uintmax_t)st.st_nlink);
+	/* A fifo inherits the file entries too: 0640 shows everyone's read. */
+	CHECK(mkfifo("/tmp/zmnt/dir/madefifo", 0640) == 0 &&
+	    stat("/tmp/zmnt/dir/madefifo", &st) == 0 && st.st_mode == (S_IFIFO | 0644),
+	    "madefifo: %#o", st.st_mode);
+	errno = 0;
+	CHECK(mkdir("/tmp/zmnt/dir/made", 0755) == -1 && errno == EEXIST, "%s",
+	    strerror(errno));
+	errno = 0;
+	CHECK(open("/tmp/zmnt/dir/made", O_CREAT | O_EXCL | O_RDWR, 0644) == -1 &&
+	    errno == EEXIST, "%s", strerror(errno));
+	errno = 0;
+	CHECK(link("/tmp/zmnt/dir/madedir", "/tmp/zmnt/dir/dirlink") == -1 && errno == EPERM,
+	    "%s", strerror(errno));
+	CHECK(stat("/tmp/zmnt/dir", &d1) == 0 && d1.st_nlink == d0.st_nlink + 1 &&
+	    d1.st_size == d0.st_size + 7, "dir: %ju links, %jd entries",
+	    (uintmax_t)d1.st_nlink, (intmax_t)d1.st_size);
+}
+
+/* What zfs_made made, read back from the pool imported again. */
+static void
+zfs_made_kept(void)
+{
+	struct stat st;
+	char back[8], target[16];
+	int fd;
+
+	fd = open("/tmp/zmnt/dir/madehard", O_RDONLY);
+	CHECK(fd >= 0 && read(fd, back, sizeof(back)) == 4 && memcmp(back, "made", 4) == 0,
+	    "kept: made");
+	CHECK(fstat(fd, &st) == 0 && st.st_nlink == 2 && st.st_mode == (S_IFREG | 0644),
+	    "kept: made's links and mode");
+	close(fd);
+	CHECK(stat("/tmp/zmnt/dir/madedir", &st) == 0 && st.st_mode == (S_IFDIR | 0755) &&
+	    st.st_nlink == 2, "kept: madedir");
+	CHECK(stat("/tmp/zmnt/dir/private", &st) == 0 && st.st_mode == (S_IFREG | 0644),
+	    "kept: private");
+	CHECK(stat("/tmp/zmnt/dir/private0", &st) == 0 && st.st_mode == (S_IFREG | 0600),
+	    "kept: private0");
+	memset(target, 0, sizeof(target));
+	CHECK(readlink("/tmp/zmnt/dir/madelink", target, sizeof(target)) == 4 &&
+	    strcmp(target, "made") == 0, "kept: madelink");
+	CHECK(stat("/tmp/zmnt/dir/madefifo", &st) == 0 && S_ISFIFO(st.st_mode),
+	    "kept: madefifo");
+}
+
 static void
 zfs_writes(void)
 {
@@ -2343,6 +2437,7 @@ zfs_writes(void)
 	CHECK(fstat(fd, &st) == 0 && st.st_size == 20000, "grown: %jd",
 	    (intmax_t)st.st_size);
 	close(fd);
+	zfs_made();
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 
@@ -2365,6 +2460,8 @@ zfs_writes(void)
 	CHECK(fd >= 0 && read(fd, back, 30000) == 20000 && memcmp(back, buf, 20000) == 0,
 	    "kept: the grown file");
 	close(fd);
+	zfs_made_kept();
+	printf("kld: FreeBSD's pool takes new names and keeps them\n");
 	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
 	printf("kld: FreeBSD's pool takes writes and keeps them\n");

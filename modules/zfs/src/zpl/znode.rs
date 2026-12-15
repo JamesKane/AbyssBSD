@@ -52,6 +52,9 @@ pub(crate) struct ZBox {
     /// The C's references (`zfs_zget`'s, which `zrele` drops): uses of the vnode, so the last
     /// going runs `inactive` as FreeBSD's `vrele` does.
     holds: sync::PreemptLock<Vec<vfs::VnodeUse>>,
+    /// A znode `zfs_mknode` made, its transaction committed, waiting for its vnode: the first
+    /// load of its object takes it (under the object's hold) instead of making another.
+    made: core::sync::atomic::AtomicBool,
 }
 
 /// A page's size, in bytes.
@@ -73,12 +76,12 @@ fn vtype(mode: u16) -> c_int {
 
 /// `ZFS_OBJ_MUTEX`: the lock that keeps one object's znode from being made twice, or freed
 /// while made.
-struct ObjHold(*mut KMutex);
+pub(crate) struct ObjHold(*mut KMutex);
 
 impl ObjHold {
     /// # Safety
     /// `zfsvfs` is live.
-    unsafe fn enter(zfsvfs: *mut Zfsvfs, obj: u64) -> Self {
+    pub(crate) unsafe fn enter(zfsvfs: *mut Zfsvfs, obj: u64) -> Self {
         #[allow(clippy::cast_possible_truncation, reason = "a hash within the table")]
         let i = (obj as usize) & (OBJ_MTX_SZ - 1);
         // SAFETY: the caller's contract; the table's locks live as long as it.
@@ -141,6 +144,7 @@ fn new_box() -> *mut ZBox {
         (&raw mut (*zb).object).write(sync::PreemptLock::new(None));
         (&raw mut (*zb).acl).write(sync::PreemptLock::new(None));
         (&raw mut (*zb).holds).write(sync::PreemptLock::new(Vec::new()));
+        (&raw mut (*zb).made).write(core::sync::atomic::AtomicBool::new(false));
     }
     zb
 }
@@ -196,25 +200,55 @@ pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<Node
             return Err(Errno::EINVAL);
         }
         // SAFETY: held above.
-        if !unsafe { dmu_buf_get_user(db) }.is_null() {
-            // The vnode table had none, so this is a znode being reclaimed: its reclaim lets
-            // its handle go under this object's hold, which this thread waits out.
-            // SAFETY: held above.
-            unsafe { sa_buf_rele(db, core::ptr::null()) };
+        let hdl = unsafe { dmu_buf_get_user(db) };
+        if !hdl.is_null() {
+            // SAFETY: held above; a handle's user pointer is its znode, kept by this hold.
+            let user = unsafe {
+                sa_buf_rele(db, core::ptr::null());
+                sa_get_userdata(hdl.cast()).cast::<Znode>()
+            };
+            // A znode just made, whose vnode this load makes.
+            let taken = !user.is_null()
+                // SAFETY: as above.
+                && unsafe {
+                    (*zbox(user))
+                        .made
+                        .swap(false, core::sync::atomic::Ordering::AcqRel)
+                };
+            if taken {
+                break zbox(user);
+            }
+            // The vnode table had none, so this is a znode being reclaimed, or one being made
+            // whose transaction is not yet committed: its handle goes, or its made flag is
+            // set, under this object's hold, which this thread waits out.
             drop(_hold);
             sched::yield_now();
             continue;
         }
         // SAFETY: held above, and no znode has the object.
-        match unsafe { alloc(zfsvfs, db, doi.doi_data_block_size, doi.doi_bonus_type) } {
+        let made = unsafe {
+            alloc(
+                zfsvfs,
+                db,
+                doi.doi_data_block_size,
+                doi.doi_bonus_type,
+                null_mut(),
+            )
+        };
+        match made {
             Some(zb) => break zb,
             None => return Err(Errno::ENOENT),
         }
     };
+    Ok(node_ops(zb, zfsvfs))
+}
+
+/// The node of a znode, of the kind its mode says.
+fn node_ops(zb: *mut ZBox, zfsvfs: *mut Zfsvfs) -> NodeOps {
     let node = ZNode { zb, zfsvfs };
-    // SAFETY: made above.
+    // SAFETY: a live box.
     let mode = unsafe { (*zb).zn.z_mode };
-    Ok(match mode & S_IFMT {
+    match mode & S_IFMT {
         S_IFDIR => NodeOps::Directory(Box::new(node)),
         S_IFREG => NodeOps::Regular(Box::new(node)),
         S_IFLNK => NodeOps::Symlink(Box::new(node)),
@@ -223,7 +257,174 @@ pub(crate) fn load(_s: &Sleepable, zfsvfs: *mut Zfsvfs, obj: u64) -> Result<Node
         S_IFIFO => NodeOps::Other(Kind::Fifo, Box::new(node)),
         S_IFSOCK => NodeOps::Other(Kind::Socket, Box::new(node)),
         _ => NodeOps::Other(Kind::Regular, Box::new(node)),
-    })
+    }
+}
+
+/// `zfs_znode_alloc` of a znode `zfs_mknode` made, with the handle it wrote the attributes
+/// through.
+///
+/// # Safety
+/// As `alloc`, with `hdl` the object's handle, from `db`.
+pub(crate) unsafe fn alloc_new(
+    zfsvfs: *mut Zfsvfs,
+    db: *mut DmuBuf,
+    hdl: *mut SaHandle,
+    bonus: c_int,
+) -> Option<*mut ZBox> {
+    // SAFETY: the caller's contract.
+    unsafe { alloc(zfsvfs, db, 0, bonus, hdl) }
+}
+
+/// A znode never given a vnode freed (`zfs_znode_free` after `zfs_znode_delete`), its
+/// handle already destroyed.
+///
+/// # Safety
+/// `zb` is live, has no handle, and nothing else reaches it.
+pub(crate) unsafe fn forget_new(zb: *mut ZBox) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let zp = &raw mut (*zb).zn;
+        let z = (*zp).z_zfsvfs;
+        (*zp).z_vnode = null_mut();
+        mutex_enter(&raw mut (*z).z_znodes_lock);
+        list_remove(&raw mut (*z).z_all_znodes, zp.cast());
+        (*zp).z_zfsvfs = null_mut();
+        mutex_exit(&raw mut (*z).z_znodes_lock);
+        free_box(zb);
+    }
+}
+
+/// The mount of an entered file system.
+///
+/// # Safety
+/// `zfsvfs` is entered.
+unsafe fn mount_of(zfsvfs: *mut Zfsvfs) -> Result<Arc<vfs::Mount>, Errno> {
+    // SAFETY: the caller's contract.
+    let flags = unsafe { super::zfsvfs::flags_of(zfsvfs.cast()) }.ok_or(Errno::EIO)?;
+    flags
+        .mount
+        .get()
+        .and_then(alloc::sync::Weak::upgrade)
+        .ok_or(Errno::EIO)
+}
+
+/// A new znode given its vnode, after its transaction is committed (`insmntque` at the end of
+/// `zfs_mknode`): marked as made under its object's hold, then loaded, by this thread or one
+/// that looked its object up first, and held as `zfs_zget` holds it. The znode returned is the
+/// one the vnode has, found through the object's handle: once marked, the made one may have been
+/// taken by another thread's load, and even reclaimed and freed, so it is not touched again
+/// unless its handle shows it is still this thread's (a znode's handle is destroyed under its
+/// object's hold before it is freed).
+///
+/// # Safety
+/// `zp` is a znode `zfs_mknode` made whose transaction is committed, of an entered file
+/// system, with no vnode; no object hold is held.
+pub(crate) unsafe fn adopt_new(zp: *mut Znode) -> Result<*mut Znode, Errno> {
+    use core::sync::atomic::Ordering::{AcqRel, Release};
+    let z = rd!(zp, z_zfsvfs);
+    let obj = rd!(zp, z_id);
+    let zb = zbox(zp);
+    // SAFETY: the caller's contract.
+    let mount = match unsafe { mount_of(z) } {
+        Ok(m) => m,
+        Err(e) => {
+            // SAFETY: not yet marked, so still this thread's alone.
+            unsafe { unmade(zp) };
+            return Err(e);
+        }
+    };
+    {
+        // SAFETY: entered.
+        let _hold = unsafe { ObjHold::enter(z, obj) };
+        // SAFETY: the caller's contract.
+        unsafe { (*zb).made.store(true, Release) };
+    }
+    // SAFETY: the callers are vnode operations and replay, which may sleep.
+    let s = unsafe { Sleepable::assume() };
+    loop {
+        match mount.vget_entered(&s, obj) {
+            // The number's last vnode, reclaimed but not yet out of the table.
+            Ok(v) if v.gone() => {
+                drop(v);
+                sched::yield_now();
+            }
+            Ok(v) => {
+                let held = v.into_use();
+                // SAFETY: entered.
+                let _hold = unsafe { ObjHold::enter(z, obj) };
+                // SAFETY: the use keeps the vnode's znode, which the handle names.
+                let live = unsafe { handle_znode(z, obj) };
+                if live.is_null() {
+                    return Err(Errno::EIO);
+                }
+                // SAFETY: as above.
+                unsafe { (*zbox(live)).holds.lock().push(held) };
+                return Ok(live);
+            }
+            Err(e) => {
+                // SAFETY: entered.
+                let hold = unsafe { ObjHold::enter(z, obj) };
+                // SAFETY: under the hold, a handle naming the box shows it is live.
+                let mine = unsafe { handle_znode(z, obj) } == zp
+                    && unsafe { (*zb).made.swap(false, AcqRel) };
+                drop(hold);
+                if mine {
+                    // Not loaded: the znode is let go, as a reclaim would (its file is made).
+                    // SAFETY: unmarked under the hold by this thread: nothing else has it.
+                    unsafe { unmade(zp) };
+                }
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// The znode the object's attribute handle names, or null (none, or the object unreadable).
+///
+/// # Safety
+/// `zfsvfs` is entered and the object's hold held.
+unsafe fn handle_znode(zfsvfs: *mut Zfsvfs, obj: u64) -> *mut Znode {
+    let mut db = null_mut();
+    // SAFETY: the caller's contract; the buffer is let go at once.
+    unsafe {
+        if sa_buf_hold(rd!(zfsvfs, z_os), obj, core::ptr::null(), &raw mut db) != 0 {
+            return null_mut();
+        }
+        let hdl = dmu_buf_get_user(db);
+        let zp = if hdl.is_null() {
+            null_mut()
+        } else {
+            sa_get_userdata(hdl.cast()).cast::<Znode>()
+        };
+        sa_buf_rele(db, core::ptr::null());
+        zp
+    }
+}
+
+/// A made znode that got no vnode let go: its handle destroyed under its object's hold, then
+/// freed.
+///
+/// # Safety
+/// `zp` is a made znode, unmarked, that nothing else reaches; no object hold is held.
+unsafe fn unmade(zp: *mut Znode) {
+    let z = rd!(zp, z_zfsvfs);
+    // SAFETY: the caller's contract.
+    unsafe {
+        let hold = ObjHold::enter(z, rd!(zp, z_id));
+        sa_handle_destroy((*zp).z_sa_hdl);
+        (*zp).z_sa_hdl = null_mut();
+        drop(hold);
+        forget_new(zbox(zp));
+    }
+}
+
+/// `zrele`: one of the C's references dropped.
+///
+/// # Safety
+/// As [`vrele`], for the znode.
+pub(crate) unsafe fn zrele(zp: *mut Znode) {
+    // SAFETY: the caller's contract.
+    unsafe { vrele(&raw mut (*zbox(zp)).vn) };
 }
 
 /// `zfs_znode_alloc`: a znode for the object of bonus buffer `db`, read from its attributes;
@@ -236,6 +437,7 @@ unsafe fn alloc(
     db: *mut DmuBuf,
     blksz: u32,
     bonus: c_int,
+    hdl: *mut SaHandle,
 ) -> Option<*mut ZBox> {
     let z = zfsvfs;
     let zb = new_box();
@@ -245,16 +447,23 @@ unsafe fn alloc(
     zp.z_id = unsafe { *db.cast::<u64>() };
     zp.z_blksz = blksz;
     zp.z_seq = 0x7A_4653;
-    // `zfs_znode_sa_init`.
-    // SAFETY: the bonus buffer is held; the handle takes the hold over.
-    let error = unsafe {
-        sa_handle_get_from_db(
-            rd!(z, z_os),
-            db,
-            (&raw mut *zp).cast(),
-            SA_HDL_SHARED,
-            &raw mut zp.z_sa_hdl,
-        )
+    // `zfs_znode_sa_init`: the handle made, or the one given pointed at the znode.
+    let error = if hdl.is_null() {
+        // SAFETY: the bonus buffer is held; the handle takes the hold over.
+        unsafe {
+            sa_handle_get_from_db(
+                rd!(z, z_os),
+                db,
+                (&raw mut *zp).cast(),
+                SA_HDL_SHARED,
+                &raw mut zp.z_sa_hdl,
+            )
+        }
+    } else {
+        zp.z_sa_hdl = hdl;
+        // SAFETY: the caller's contract: the object's handle.
+        unsafe { sa_set_userp(hdl, (&raw mut *zp).cast()) };
+        0
     };
     if error != 0 {
         // SAFETY: as above.
@@ -678,26 +887,84 @@ impl DirectoryNode for ZNode {
         parent
     }
 
+    /// `zfs_freebsd_create`, `zfs_freebsd_mknod`, `zfs_freebsd_mkdir`, `zfs_freebsd_symlink`:
+    /// the C's `vattr` of the type and mode (`vattr_init_mask`'s `AT_TYPE | AT_MODE`; a
+    /// device's number), the file made, and its vnode loaded (`Made` without a node).
     fn create(
         &mut self,
         _s: &Sleepable,
-        _cred: &Cred,
-        _name: &[u8],
-        _node: &NewNode,
-        _c: &Create,
+        cred: &Cred,
+        name: &[u8],
+        node: &NewNode,
+        c: &Create,
     ) -> Result<Made, Errno> {
-        Err(Errno::EROFS)
+        use super::dir::{self, Vattr};
+        let cname = c_name(name)?;
+        let cname = core::ffi::CStr::from_bytes_with_nul(&cname).map_err(|_| Errno::EINVAL)?;
+        let (va_type, rdev) = match node {
+            NewNode::Regular => (dir::VREG, 0),
+            NewNode::Directory => (dir::VDIR, 0),
+            NewNode::Symlink(_) => (dir::VLNK, 0),
+            NewNode::CharDevice(d) => (dir::VCHR, *d),
+            NewNode::BlockDevice(d) => (dir::VBLK, *d),
+            NewNode::Fifo => (dir::VFIFO, 0),
+            NewNode::Socket => (dir::VSOCK, 0),
+        };
+        let mut va = Vattr {
+            va_mask: dir::AT_TYPE | dir::AT_MODE,
+            va_type,
+            va_mode: c.mode & 0o7777,
+            va_rdev: rdev,
+            ..Vattr::default()
+        };
+        let cr: *const Cred = cred;
+        let dzp = self.zp();
+        let target = match node {
+            NewNode::Symlink(target) => c_name(target)?,
+            _ => Vec::new(),
+        };
+        // SAFETY: the directory's vnode is locked by the caller; the name, the attributes and
+        // the credential live across the call.
+        let zp = measure(Path::Create, || unsafe {
+            match node {
+                NewNode::Directory => dir::mkdir(dzp, cname, &va, cr, null_mut()),
+                NewNode::Symlink(_) => {
+                    let target =
+                        core::ffi::CStr::from_bytes_with_nul(&target).map_err(|_| Errno::EINVAL)?;
+                    dir::symlink(dzp, cname, &va, target, cr)
+                }
+                _ => dir::create(dzp, cname, &mut va, cr, null_mut(), null_mut()),
+            }
+        })?;
+        let ino = rd!(zp, z_id);
+        // SAFETY: the reference the create gave; the vnode stays in the table.
+        unsafe { zrele(zp) };
+        Ok(Made { ino, ops: None })
     }
 
+    /// `zfs_freebsd_link`: `zfs_link` of the target's znode.
     fn link(
         &mut self,
         _s: &Sleepable,
-        _cred: &Cred,
-        _name: &[u8],
+        cred: &Cred,
+        name: &[u8],
         _ino: u64,
-        _target: &mut dyn Node,
+        target: &mut dyn Node,
     ) -> Result<(), Errno> {
-        Err(Errno::EROFS)
+        let Some(t) = target.as_any_mut().downcast_mut::<ZNode>() else {
+            return Err(Errno::EXDEV);
+        };
+        if t.zfsvfs != self.zfsvfs {
+            return Err(Errno::EXDEV);
+        }
+        let cname = c_name(name)?;
+        let cname = core::ffi::CStr::from_bytes_with_nul(&cname).map_err(|_| Errno::EINVAL)?;
+        let (dzp, szp) = (self.zp(), t.zp());
+        // SAFETY: both vnodes are locked by the caller; the name and credential live across
+        // the call.
+        measure(Path::Link, || unsafe {
+            super::dir::link(dzp, szp, cname, cred)
+        })
     }
 
     fn remove(
@@ -752,7 +1019,7 @@ impl DirectoryNode for ZNode {
 }
 
 /// The `ZBox` a znode is the first member of.
-fn zbox(zp: *mut Znode) -> *mut ZBox {
+pub(crate) fn zbox(zp: *mut Znode) -> *mut ZBox {
     zp.cast()
 }
 

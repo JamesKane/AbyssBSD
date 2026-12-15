@@ -29,42 +29,42 @@ use super::sys::*;
 use super::zfsvfs::errno;
 
 /// ACE types (`sys/acl.h`, `zfs_acl.c`'s `ALLOW`, `DENY`, `MAX_ACE_TYPE`).
-const ALLOW: u16 = 0;
-const DENY: u16 = 1;
-const AUDIT: u16 = 2;
-const ALARM: u16 = 3;
-const ALLOWED_OBJECT: u16 = 5;
-const DENIED_OBJECT: u16 = 6;
-const AUDIT_OBJECT: u16 = 7;
-const ALARM_OBJECT: u16 = 8;
-const MAX_ACE_TYPE: u16 = 0x10;
+pub(crate) const ALLOW: u16 = 0;
+pub(crate) const DENY: u16 = 1;
+pub(crate) const AUDIT: u16 = 2;
+pub(crate) const ALARM: u16 = 3;
+pub(crate) const ALLOWED_OBJECT: u16 = 5;
+pub(crate) const DENIED_OBJECT: u16 = 6;
+pub(crate) const AUDIT_OBJECT: u16 = 7;
+pub(crate) const ALARM_OBJECT: u16 = 8;
+pub(crate) const MAX_ACE_TYPE: u16 = 0x10;
 
 /// ACE flags.
-const INHERIT_ONLY: u16 = 0x8;
-const IDENTIFIER_GROUP: u16 = 0x40;
-const OWNER: u16 = 0x1000;
-const GROUP: u16 = 0x2000;
-const EVERYONE: u16 = 0x4000;
-const TYPE_FLAGS: u16 = OWNER | GROUP | EVERYONE | IDENTIFIER_GROUP;
-const OWNING_GROUP: u16 = GROUP | IDENTIFIER_GROUP;
+pub(crate) const INHERIT_ONLY: u16 = 0x8;
+pub(crate) const IDENTIFIER_GROUP: u16 = 0x40;
+pub(crate) const OWNER: u16 = 0x1000;
+pub(crate) const GROUP: u16 = 0x2000;
+pub(crate) const EVERYONE: u16 = 0x4000;
+pub(crate) const TYPE_FLAGS: u16 = OWNER | GROUP | EVERYONE | IDENTIFIER_GROUP;
+pub(crate) const OWNING_GROUP: u16 = GROUP | IDENTIFIER_GROUP;
 
 /// ACE access masks.
-const READ_DATA: u32 = 0x1;
-const WRITE_DATA: u32 = 0x2;
-const APPEND_DATA: u32 = 0x4;
-const READ_NAMED_ATTRS: u32 = 0x8;
-const WRITE_NAMED_ATTRS: u32 = 0x10;
-const EXECUTE: u32 = 0x20;
-const DELETE_CHILD: u32 = 0x40;
-const READ_ATTRIBUTES: u32 = 0x80;
-const WRITE_ATTRIBUTES: u32 = 0x100;
-const DELETE: u32 = 0x1_0000;
-const READ_ACL: u32 = 0x2_0000;
-const WRITE_ACL: u32 = 0x4_0000;
-const WRITE_OWNER: u32 = 0x8_0000;
-const SYNCHRONIZE: u32 = 0x10_0000;
+pub(crate) const READ_DATA: u32 = 0x1;
+pub(crate) const WRITE_DATA: u32 = 0x2;
+pub(crate) const APPEND_DATA: u32 = 0x4;
+pub(crate) const READ_NAMED_ATTRS: u32 = 0x8;
+pub(crate) const WRITE_NAMED_ATTRS: u32 = 0x10;
+pub(crate) const EXECUTE: u32 = 0x20;
+pub(crate) const DELETE_CHILD: u32 = 0x40;
+pub(crate) const READ_ATTRIBUTES: u32 = 0x80;
+pub(crate) const WRITE_ATTRIBUTES: u32 = 0x100;
+pub(crate) const DELETE: u32 = 0x1_0000;
+pub(crate) const READ_ACL: u32 = 0x2_0000;
+pub(crate) const WRITE_ACL: u32 = 0x4_0000;
+pub(crate) const WRITE_OWNER: u32 = 0x8_0000;
+pub(crate) const SYNCHRONIZE: u32 = 0x10_0000;
 
-const CHECKED_MASKS: u32 = READ_ACL
+pub(crate) const CHECKED_MASKS: u32 = READ_ACL
     | READ_ATTRIBUTES
     | READ_DATA
     | READ_NAMED_ATTRS
@@ -78,43 +78,53 @@ const CHECKED_MASKS: u32 = READ_ACL
     | DELETE
     | DELETE_CHILD
     | SYNCHRONIZE;
-const WRITE_MASK_DATA: u32 = WRITE_DATA | APPEND_DATA | WRITE_NAMED_ATTRS;
-const WRITE_MASK_ATTRS: u32 = WRITE_ACL | WRITE_OWNER | WRITE_ATTRIBUTES | DELETE | DELETE_CHILD;
-const WRITE_MASK: u32 = WRITE_MASK_DATA | WRITE_MASK_ATTRS;
+pub(crate) const WRITE_MASK_DATA: u32 = WRITE_DATA | APPEND_DATA | WRITE_NAMED_ATTRS;
+pub(crate) const WRITE_MASK_ATTRS: u32 =
+    WRITE_ACL | WRITE_OWNER | WRITE_ATTRIBUTES | DELETE | DELETE_CHILD;
+pub(crate) const WRITE_MASK: u32 = WRITE_MASK_DATA | WRITE_MASK_ATTRS;
 
 /// Znode flags (`z_pflags`).
-const PF_XATTR: u64 = 0x1;
-const PF_NO_EXECS_DENIED: u64 = 0x100;
-const PF_READONLY: u64 = 0x1_0000_0000;
-const PF_IMMUTABLE: u64 = 0x10_0000_0000;
-const PF_NOUNLINK: u64 = 0x20_0000_0000;
-const PF_AV_QUARANTINED: u64 = 0x200_0000_0000;
+pub(crate) const PF_XATTR: u64 = 0x1;
+pub(crate) const PF_NO_EXECS_DENIED: u64 = 0x100;
+pub(crate) const PF_READONLY: u64 = 0x1_0000_0000;
+pub(crate) const PF_IMMUTABLE: u64 = 0x10_0000_0000;
+pub(crate) const PF_NOUNLINK: u64 = 0x20_0000_0000;
+pub(crate) const PF_AV_QUARANTINED: u64 = 0x200_0000_0000;
 
 /// `zfs_zaccess`'s flags (`include/os/abyss/sys/vnode.h`).
-const V_APPEND: c_int = 0x2;
+pub(crate) const V_APPEND: c_int = 0x2;
 
 /// `zfs_fuid_type_t`.
-const ZFS_OWNER: c_int = 0;
-const ZFS_ACE_USER: c_int = 2;
+pub(crate) const ZFS_OWNER: c_int = 0;
+pub(crate) const ZFS_ACE_USER: c_int = 2;
 
 /// `UID_NOBODY`.
-const UID_NOBODY: u32 = 65534;
+pub(crate) const UID_NOBODY: u32 = 65534;
 
 /// The stored list's FUID version; any other is read as version 0's `ace_t`, as
 /// `zfs_acl_alloc` chooses its operations.
-const VERSION_FUID: c_int = 1;
+pub(crate) const VERSION_FUID: c_int = 1;
 
 /// One entry, as `zfs_acl_next_ace` gives it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ace {
-    who: u64,
-    mask: u32,
-    flags: u16,
-    kind: u16,
+    pub(crate) who: u64,
+    pub(crate) mask: u32,
+    pub(crate) flags: u16,
+    pub(crate) kind: u16,
+    /// An object entry's two GUIDs (`zfs_object_ace_t`), in the FUID form only.
+    pub(crate) data: [u8; 32],
+}
+
+/// A list as read: its version (`z_version`), which `zfs_acl_inherit` keeps, and its entries.
+#[derive(Debug)]
+pub(crate) struct List {
+    pub(crate) version: u64,
+    pub(crate) aces: Vec<Ace>,
 }
 
 /// A znode's list, as read: FreeBSD's `z_acl_cached`.
-pub(crate) type Acl = Arc<Vec<Ace>>;
+pub(crate) type Acl = Arc<List>;
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_ne_bytes([b[at], b[at + 1]])
@@ -131,7 +141,7 @@ fn u64_at(b: &[u8], at: usize) -> u64 {
 }
 
 /// `zfs_ace_fuid_size`: an entry's bytes in the FUID form, from its header.
-fn fuid_size(kind: u16, flags: u16) -> usize {
+pub(crate) fn fuid_size(kind: u16, flags: u16) -> usize {
     match kind {
         ALLOWED_OBJECT | DENIED_OBJECT | AUDIT_OBJECT | ALARM_OBJECT => 48,
         ALLOW | DENY if matches!(flags & TYPE_FLAGS, OWNER | OWNING_GROUP | EVERYONE) => 8,
@@ -156,6 +166,7 @@ fn parse(version: c_int, data: &[u8], count: usize) -> Vec<Ace> {
                 mask: u32_at(data, at + 4),
                 flags: u16_at(data, at + 8),
                 kind: u16_at(data, at + 10),
+                data: [0; 32],
             };
             at += 12;
             ace
@@ -175,11 +186,16 @@ fn parse(version: c_int, data: &[u8], count: usize) -> Vec<Ace> {
             } else {
                 u64_at(data, at + 8)
             };
+            let mut object = [0u8; 32];
+            if size == 48 {
+                object.copy_from_slice(&data[at + 16..at + 48]);
+            }
             let ace = Ace {
                 who,
                 mask: u32_at(data, at + 4),
                 flags,
                 kind,
+                data: object,
             };
             at += size;
             ace
@@ -224,7 +240,11 @@ unsafe fn read(zp: *mut Znode) -> Result<Acl, Errno> {
         unsafe { zfs_abyss_acl_free(data, size) };
         aces
     };
-    let acl = Arc::new(aces);
+    let acl = Arc::new(List {
+        // As `parse` read it: any version but the FUID form's is version 0's.
+        version: u64::from(version == VERSION_FUID),
+        aces,
+    });
     let mut held = slot.lock();
     // A list another reader kept first wins; this one is dropped after the lock.
     match held.as_ref() {
@@ -236,8 +256,27 @@ unsafe fn read(zp: *mut Znode) -> Result<Acl, Errno> {
     }
 }
 
+/// `zfs_acl_node_read` for a list to inherit from.
+///
+/// # Safety
+/// As `read`.
+pub(crate) unsafe fn read_list(zp: *mut Znode) -> Result<Acl, Errno> {
+    // SAFETY: the caller's contract.
+    unsafe { read(zp) }
+}
+
+/// The kept list let go, where FreeBSD replaces `z_acl_cached` (`zfs_aclset_common`).
+///
+/// # Safety
+/// `zp` is a live znode.
+pub(crate) unsafe fn forget(zp: *mut Znode) {
+    // SAFETY: the caller's contract.
+    let old = unsafe { super::znode::acl_slot(zp) }.lock().take();
+    drop(old);
+}
+
 /// `zfs_acl_valid_ace_type`.
-fn valid_type(kind: u16, flags: u16) -> bool {
+pub(crate) fn valid_type(kind: u16, flags: u16) -> bool {
     match kind {
         ALLOW | DENY | AUDIT | ALARM => matches!(
             flags & TYPE_FLAGS,
@@ -281,7 +320,7 @@ unsafe fn aces_check(
     let acl = unsafe { read(zp) }?;
     let dir = is_dir(zp);
     let mut deny = 0u32;
-    for ace in acl.iter() {
+    for ace in acl.aces.iter() {
         if !valid_type(ace.kind, ace.flags) {
             continue;
         }
@@ -471,7 +510,7 @@ fn vbits(mode: u32) -> u32 {
 ///
 /// # Safety
 /// `zp` is a live znode whose file system is entered; `cr` is a live credential.
-unsafe fn zaccess(
+pub(crate) unsafe fn zaccess(
     zp: *mut Znode,
     mut mode: u32,
     flags: c_int,

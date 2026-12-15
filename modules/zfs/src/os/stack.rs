@@ -22,6 +22,9 @@ pub(crate) enum Path {
     Fill,
     Write,
     Fsync,
+    /// `zfs_create`, `zfs_mkdir`, `zfs_symlink`.
+    Create,
+    Link,
 }
 
 #[cfg(debug_assertions)]
@@ -42,7 +45,7 @@ mod marks {
     const MARGIN: u64 = 512;
 
     /// The deepest so far, by path.
-    static DEEPEST: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+    static DEEPEST: [AtomicU32; 10] = [const { AtomicU32::new(0) }; 10];
 
     pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
         let Some((bottom, top)) = sched::current().stack_bounds() else {
@@ -75,6 +78,8 @@ mod marks {
             Path::Fill => (5, "a page fill".into()),
             Path::Write => (6, "write".into()),
             Path::Fsync => (7, "fsync".into()),
+            Path::Create => (8, "create".into()),
+            Path::Link => (9, "link".into()),
         };
         if used > DEEPEST[slot].fetch_max(used, Ordering::Relaxed) {
             let line = format!(

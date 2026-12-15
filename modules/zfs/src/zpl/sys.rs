@@ -193,8 +193,8 @@ pub(crate) struct ObjectInfo {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Bulk {
-    pub(crate) data: *mut c_void,
-    pub(crate) locator: *const c_void,
+    pub(crate) data: *const c_void,
+    pub(crate) locator: Option<Locator>,
     pub(crate) length: u16,
     pub(crate) attr: u16,
     pub(crate) addr: *mut c_void,
@@ -202,12 +202,46 @@ pub(crate) struct Bulk {
     pub(crate) size: u16,
 }
 
+/// `sa_data_locator_t`.
+pub(crate) type Locator = unsafe extern "C" fn(
+    data: *mut *const c_void,
+    len: *mut u32,
+    total: u32,
+    start: Bool,
+    arg: *mut c_void,
+);
+
+/// A file system's attribute number for index `idx` of its table.
+pub(crate) fn attr(zfsvfs: *mut Zfsvfs, idx: usize) -> u16 {
+    // SAFETY: the table has `ZPL_END` entries from `sa_setup` on.
+    unsafe { *rd!(zfsvfs, z_attr_table).add(idx) }
+}
+
 impl Bulk {
+    /// `SA_ADD_BULK_ATTR` with a locator, which gives the bytes in pieces from `arg`.
+    pub(crate) fn located(
+        zfsvfs: *mut Zfsvfs,
+        idx: usize,
+        locator: Locator,
+        arg: *mut c_void,
+        length: u16,
+    ) -> Self {
+        Self {
+            data: arg.cast_const(),
+            locator: Some(locator),
+            length,
+            attr: attr(zfsvfs, idx),
+            addr: core::ptr::null_mut(),
+            buftype: 0,
+            size: 0,
+        }
+    }
+
     /// `SA_ADD_BULK_ATTR`: attribute `attr` of `zfsvfs`'s table into `data`, `length` bytes.
     pub(crate) fn of(zfsvfs: *mut Zfsvfs, attr: usize, data: *mut c_void, length: u16) -> Self {
         Self {
-            data,
-            locator: core::ptr::null(),
+            data: data.cast_const(),
+            locator: None,
             length,
             // SAFETY: the table has `ZPL_END` entries from `sa_setup` on.
             attr: unsafe { *rd!(zfsvfs, z_attr_table).add(attr) },
@@ -267,8 +301,32 @@ pub(crate) const RL_APPEND: c_int = 2;
 /// `ZIL_REPLAY_NEEDED`.
 pub(crate) const ZIL_REPLAY_NEEDED: u64 = 1;
 pub(crate) const DMU_OST_ZFS: c_int = 2;
+pub(crate) const DMU_OT_NONE: c_int = 0;
 pub(crate) const DMU_OT_ZNODE: c_int = 17;
+pub(crate) const DMU_OT_OLDACL: c_int = 18;
+pub(crate) const DMU_OT_PLAIN_FILE_CONTENTS: c_int = 19;
+pub(crate) const DMU_OT_DIRECTORY_CONTENTS: c_int = 20;
+pub(crate) const DMU_OT_ACL: c_int = 33;
+pub(crate) const DMU_OT_SYSACL: c_int = 34;
 pub(crate) const DMU_OT_SA: c_int = 44;
+/// `DMU_NEW_OBJECT`, and the accounting objects (`DMU_*USED_OBJECT`).
+pub(crate) const DMU_NEW_OBJECT: u64 = u64::MAX;
+pub(crate) const DMU_USERUSED_OBJECT: u64 = u64::MAX;
+pub(crate) const DMU_GROUPUSED_OBJECT: u64 = u64::MAX - 1;
+pub(crate) const DMU_PROJECTUSED_OBJECT: u64 = u64::MAX - 2;
+/// `DMU_TX_WAIT`.
+pub(crate) const DMU_TX_WAIT: c_int = 1;
+/// `DMU_READ_NO_PREFETCH`.
+pub(crate) const DMU_READ_NO_PREFETCH: c_int = 1 << 3;
+/// `DNODE_MIN_SIZE`; a dnode's bytes that are not its bonus (`DN_BONUS_SIZE`'s
+/// `DNODE_CORE_SIZE` and one block pointer); `DN_OLD_MAX_BONUSLEN`.
+pub(crate) const DNODE_MIN_SIZE: c_int = 512;
+pub(crate) const DNODE_NOT_BONUS: c_int = 64 + 128;
+pub(crate) const DN_OLD_MAX_BONUSLEN: c_int = 320;
+/// `ZFS_OLD_ZNODE_PHYS_SIZE`.
+pub(crate) const OLD_ZNODE_PHYS_SIZE: c_int = 0x108;
+/// `zfs_tstamp_update_setup`'s `STATE_CHANGED` (`ATTR_CTIME`).
+pub(crate) const STATE_CHANGED: u32 = 0x400;
 /// `SA_HDL_SHARED`.
 pub(crate) const SA_HDL_SHARED: c_int = 0;
 pub(crate) const MASTER_NODE_OBJ: u64 = 1;
@@ -282,6 +340,7 @@ pub(crate) const ZNODE_PHYS_SIZE: u64 = 264;
 pub(crate) const PFLAG_XATTR: u64 = 0x1;
 pub(crate) const PFLAG_PROJID: u64 = 1 << 47;
 pub(crate) const DEFAULT_PROJID: u64 = 0;
+pub(crate) const INVALID_PROJID: u64 = u64::MAX;
 
 // The system attributes' indices in a file system's table (`zpl_attr_t`).
 pub(crate) const ZPL_ATIME: usize = 0;
@@ -298,7 +357,11 @@ pub(crate) const ZPL_RDEV: usize = 10;
 pub(crate) const ZPL_FLAGS: usize = 11;
 pub(crate) const ZPL_UID: usize = 12;
 pub(crate) const ZPL_GID: usize = 13;
+pub(crate) const ZPL_PAD: usize = 14;
+pub(crate) const ZPL_ZNODE_ACL: usize = 15;
+pub(crate) const ZPL_DACL_COUNT: usize = 16;
 pub(crate) const ZPL_SYMLINK: usize = 17;
+pub(crate) const ZPL_DACL_ACES: usize = 19;
 pub(crate) const ZPL_PROJID: usize = 21;
 pub(crate) const ZPL_END: c_int = 22;
 
@@ -460,6 +523,7 @@ unsafe extern "C" {
     pub(crate) fn dataset_kstats_destroy(kstats: *mut DatasetKstats);
     pub(crate) fn zil_open(os: *mut Objset, get_data: GetData, sums: *mut c_void) -> *mut Zilog;
     pub(crate) fn zil_close(zilog: *mut Zilog);
+    pub(crate) fn zil_commit(zilog: *mut Zilog, oid: u64) -> c_int;
     pub(crate) fn zil_replay(os: *mut Objset, arg: *mut c_void, vector: *const c_void) -> Bool;
     pub(crate) fn zil_destroy(zilog: *mut Zilog, keep_first: Bool) -> Bool;
     pub(crate) fn zfs_get_data(
@@ -520,6 +584,152 @@ unsafe extern "C" {
         hdl: *mut *mut SaHandle,
     ) -> c_int;
     pub(crate) fn sa_handle_destroy(hdl: *mut SaHandle);
+    pub(crate) fn sa_set_userp(hdl: *mut SaHandle, user: *mut c_void);
+    pub(crate) fn sa_update(
+        hdl: *mut SaHandle,
+        attr: u16,
+        buf: *mut c_void,
+        len: u32,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn sa_bulk_update(
+        hdl: *mut SaHandle,
+        attrs: *mut Bulk,
+        count: c_int,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn sa_replace_all_by_template(
+        hdl: *mut SaHandle,
+        attrs: *mut Bulk,
+        count: c_int,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn dmu_tx_create(os: *mut Objset) -> *mut Tx;
+    pub(crate) fn dmu_tx_assign(tx: *mut Tx, flags: c_int) -> c_int;
+    pub(crate) fn dmu_tx_abort(tx: *mut Tx);
+    pub(crate) fn dmu_tx_commit(tx: *mut Tx);
+    pub(crate) fn dmu_tx_get_txg(tx: *mut Tx) -> u64;
+    pub(crate) fn dmu_tx_hold_sa_create(tx: *mut Tx, size: c_int);
+    pub(crate) fn dmu_tx_hold_sa(tx: *mut Tx, hdl: *mut SaHandle, may_grow: Bool);
+    pub(crate) fn dmu_tx_hold_zap(tx: *mut Tx, obj: u64, add: c_int, name: *const c_char);
+    pub(crate) fn dmu_tx_hold_write(tx: *mut Tx, obj: u64, off: u64, len: c_int);
+    pub(crate) fn dmu_objset_dnodesize(os: *mut Objset) -> u64;
+    pub(crate) fn dmu_object_alloc(
+        os: *mut Objset,
+        ot: c_int,
+        blocksize: c_int,
+        bonus_type: c_int,
+        bonus_len: c_int,
+        tx: *mut Tx,
+    ) -> u64;
+    pub(crate) fn dmu_object_alloc_dnsize(
+        os: *mut Objset,
+        ot: c_int,
+        blocksize: c_int,
+        bonus_type: c_int,
+        bonus_len: c_int,
+        dnodesize: c_int,
+        tx: *mut Tx,
+    ) -> u64;
+    pub(crate) fn dmu_object_claim_dnsize(
+        os: *mut Objset,
+        obj: u64,
+        ot: c_int,
+        blocksize: c_int,
+        bonus_type: c_int,
+        bonus_len: c_int,
+        dnodesize: c_int,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn dmu_object_free(os: *mut Objset, obj: u64, tx: *mut Tx) -> c_int;
+    pub(crate) fn dmu_object_set_blocksize(
+        os: *mut Objset,
+        obj: u64,
+        size: u64,
+        ibs: c_int,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn dmu_write(
+        os: *mut Objset,
+        obj: u64,
+        off: u64,
+        size: u64,
+        buf: *const c_void,
+        tx: *mut Tx,
+        flags: c_int,
+    );
+    pub(crate) fn zap_create_norm_dnsize(
+        os: *mut Objset,
+        norm: c_int,
+        ot: c_int,
+        bonus_type: c_int,
+        bonus_len: c_int,
+        dnodesize: c_int,
+        tx: *mut Tx,
+    ) -> u64;
+    pub(crate) fn zap_create_claim_norm_dnsize(
+        os: *mut Objset,
+        obj: u64,
+        norm: c_int,
+        ot: c_int,
+        bonus_type: c_int,
+        bonus_len: c_int,
+        dnodesize: c_int,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn zap_add(
+        os: *mut Objset,
+        obj: u64,
+        name: *const c_char,
+        integer_size: c_int,
+        integers: u64,
+        value: *const c_void,
+        tx: *mut Tx,
+    ) -> c_int;
+    pub(crate) fn zfs_fuid_txhold(z: *mut Zfsvfs, tx: *mut Tx);
+    pub(crate) fn zfs_fuid_sync(z: *mut Zfsvfs, tx: *mut Tx);
+    pub(crate) fn zfs_id_overquota(z: *mut Zfsvfs, usedobj: u64, id: u64) -> Bool;
+    pub(crate) fn zfs_tstamp_update_setup(
+        zp: *mut Znode,
+        flag: u32,
+        mtime: *mut u64,
+        ctime: *mut u64,
+    );
+    pub(crate) fn zfs_sa_symlink(zp: *mut Znode, link: *mut c_char, len: c_int, tx: *mut Tx);
+    pub(crate) fn zfs_sa_upgrade_txholds(tx: *mut Tx, zp: *mut Znode);
+    pub(crate) fn zfs_log_create_txtype(kind: c_int, vsecp: *mut c_void, vap: *mut c_void)
+    -> c_int;
+    pub(crate) fn zfs_log_create(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: u64,
+        dzp: *mut Znode,
+        zp: *mut Znode,
+        name: *const c_char,
+        vsecp: *mut c_void,
+        fuidp: *mut c_void,
+        vap: *mut c_void,
+    );
+    pub(crate) fn zfs_log_symlink(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: u64,
+        dzp: *mut Znode,
+        zp: *mut Znode,
+        name: *const c_char,
+        link: *const c_char,
+    );
+    pub(crate) fn zfs_log_link(
+        zilog: *mut Zilog,
+        tx: *mut Tx,
+        txtype: u64,
+        dzp: *mut Znode,
+        zp: *mut Znode,
+        name: *const c_char,
+    );
+    pub(crate) fn zfs_abyss_name_valid(z: *mut Zfsvfs, name: *const c_char) -> c_int;
+    pub(crate) fn zfs_abyss_sync_always(z: *mut Zfsvfs) -> c_int;
+    pub(crate) fn zfs_abyss_activate_longname(z: *mut Zfsvfs);
     pub(crate) fn sa_bulk_lookup(hdl: *mut SaHandle, bulk: *mut Bulk, count: c_int) -> c_int;
     pub(crate) fn sa_object_size(hdl: *mut SaHandle, blksize: *mut u32, nblocks: *mut u64);
     pub(crate) fn nvlist_free(nvl: *mut Nvlist);

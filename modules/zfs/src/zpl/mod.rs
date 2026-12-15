@@ -6,9 +6,11 @@
 //! zfs_znode_os.c and zfs_vnops_os.c.
 
 mod acl;
+mod aclset;
+mod dir;
 mod fs;
 pub(crate) mod prune;
-mod sys;
+pub(crate) mod sys;
 mod zfsvfs;
 mod znode;
 

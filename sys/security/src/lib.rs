@@ -119,6 +119,13 @@ pub mod knobs {
     pub static HARDLINK_CHECK_UID: AtomicBool = AtomicBool::new(false);
     /// `security.bsd.hardlink_check_gid`.
     pub static HARDLINK_CHECK_GID: AtomicBool = AtomicBool::new(false);
+
+    /// `security.bsd.hardlink_check_uid`'s value, for a module (which reaches functions only).
+    #[must_use]
+    #[inline(never)]
+    pub fn hardlink_check_uid() -> bool {
+        HARDLINK_CHECK_UID.load(core::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// A login class name (`cr_loginclass`); `None` is `default`.

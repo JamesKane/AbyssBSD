@@ -1448,3 +1448,44 @@ zfs_abyss_setup_rw(zfsvfs_t *zfsvfs)
 		dataset_kstats_update_nunlinks_kstat(&zfsvfs->z_kstat, zs.zs_num_entries);
 	zfsvfs->z_os->os_dsl_dataset->ds_dir->dd_activity_cancelled = B_FALSE;
 }
+
+/* zfs_create's and its kind's check of a new name: EILSEQ if the file system wants UTF-8. */
+int
+zfs_abyss_name_valid(zfsvfs_t *zfsvfs, const char *name)
+{
+	int error = 0;
+
+	if (zfsvfs->z_utf8 && u8_validate(name, strlen(name), NULL,
+	    U8_VALIDATE_ENTIRE, &error) < 0)
+		return (SET_ERROR(EILSEQ));
+	return (0);
+}
+
+/* Whether every change commits the intent log at once (`sync=always`). */
+int
+zfs_abyss_sync_always(zfsvfs_t *zfsvfs)
+{
+	return (zfsvfs->z_os->os_sync == ZFS_SYNC_ALWAYS);
+}
+
+/* zfs_link_create's name of ZAP_MAXNAMELEN or more: the dataset's longname feature active. */
+void
+zfs_abyss_activate_longname(zfsvfs_t *zfsvfs)
+{
+	dsl_dataset_t *ds = dmu_objset_ds(zfsvfs->z_os);
+
+	ds->ds_feature_activation[SPA_FEATURE_LONGNAME] = (void *)B_TRUE;
+}
+
+_Static_assert(sizeof (vattr_t) == 152 && offsetof(vattr_t, va_mode) == 8 &&
+    offsetof(vattr_t, va_uid) == 12 && offsetof(vattr_t, va_fsid) == 24 &&
+    offsetof(vattr_t, va_atime) == 56 && offsetof(vattr_t, va_ctime) == 88 &&
+    offsetof(vattr_t, va_rdev) == 120 && offsetof(vattr_t, va_nblocks) == 128 &&
+    offsetof(vattr_t, va_fsflags) == 144, "vattr_t (zpl/dir.rs)");
+_Static_assert(sizeof (sa_bulk_attr_t) == 40 && sizeof (zfs_acl_phys_t) == 88 &&
+    ZFS_SA_BASE_ATTR_SIZE == 176 && DN_OLD_MAX_BONUSLEN == 320 &&
+    DMU_OT_ACL == 33 && DMU_OT_SYSACL == 34 && DMU_OT_DIRECTORY_CONTENTS == 20 &&
+    DMU_OT_PLAIN_FILE_CONTENTS == 19 && DMU_OT_OLDACL == 18 && TX_SYMLINK == 4 &&
+    TX_LINK == 7 && STATE_CHANGED == 0x400 && CONTENT_MODIFIED == 0x600 &&
+    ZPL_PAD == 14 && ZPL_ZNODE_ACL == 15 && ZPL_DACL_COUNT == 16 && ZPL_DACL_ACES == 19,
+    "zfs_mknode's and zfs_aclset_common's constants (zpl/dir.rs, aclset.rs, sys.rs)");

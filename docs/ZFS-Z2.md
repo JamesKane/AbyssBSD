@@ -731,3 +731,32 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   cut to it. The `kld` case checks the refusal (derived from FreeBSD's source, not captured).
   `copy_file_range`'s pair of offset locks (`foffset_lock_pair`, since step 5) is marked as
   such for witness.
+- **Step 7.2, names made** (2026-12-15). `zfs_create`, `zfs_mkdir`, `zfs_symlink` and
+  `zfs_link` are written in Rust (zpl/dir.rs) under their C names and FreeBSD's signatures,
+  in FreeBSD's order of checks, with `zfs_mknode`, `zfs_link_create`, `zfs_dirent_lookup`'s
+  `ZNEW` (`.`, `..` and the root's `.zfs` are `EEXIST`, FreeBSD's control directory being always
+  there) and `zfs_znode_delete`; the porting layer's refusals of the four go. zpl/aclset.rs has
+  `zfs_acl_ids_create` (the creator's owner, the directory's group unless one asked for is
+  allowed, the set-group-ID bit as FreeBSD's `secpolicy_vnode_setids_setgids` decides, and no
+  sticky bit, which `secpolicy_vnode_stky_modify` refuses everyone), `zfs_acl_inherit` under
+  each `aclinherit`, `zfs_acl_chmod`, `zfs_mode_compute` and `zfs_aclset_common` (the
+  system-attribute layout and the old one, inline or in its own object); the list read from a
+  directory keeps its version and object entries' GUIDs. A new znode gets its vnode after its
+  transaction commits: marked as made under its object's hold, it is taken by the first load
+  of its object, the creator's (`Mount::vget_entered`) or a concurrent one's, so the VFS's load
+  lock is never wanted under `ZFS_OBJ_HOLD` (§5.1), and a load that comes before the commit
+  waits as for a reclaim. The node's `create` returns no node, and the VFS finds the vnode in its
+  table. The `kld` case makes, in FreeBSD's `dir` (an inheritable `everyone@` read entry), a
+  file and a directory as FreeBSD made `dir/inherited` and `dir/inheriteddir`, a file made
+  0600 and a fifo made 0640 that come out 0644 (`zfs_mode_compute` of the inherited entry;
+  derived from source, not captured), the same file 0600 again under `aclinherit=discard`, a
+  symbolic link, a hard link, and the refusals (`EEXIST`, a directory's hard link `EPERM`);
+  the pool imported again read-only has them all. Not yet: the `aclinherit-*` captures
+  compare whole lists, which needs `getfacl` (step 8, where they are compared); a list given
+  to a create (`vsecattr_t`) and extended attributes in a create (`AT_XVATTR`) come only from
+  replay (7.6), and are `EOPNOTSUPP` until then; os/create.rs's root-node template is not yet
+  folded into `zfs_mknode` (it shares its `sa_bulk_attr_t` now), left for when the build server
+  is back to check `zfs create`'s pools against FreeBSD's again. The review (docs/UNSAFE-REVIEW.md)
+  found the object leaked on a late failure in `zfs_mknode`, the made znode touched after
+  another load could have taken it, and `zfs_acl_inherit`'s `aclmode=restricted` rule missing;
+  all fixed. Stack marks (debug): create 5,280 and link 3,168 on x86_64, 6,992 and 4,216 on aarch64.

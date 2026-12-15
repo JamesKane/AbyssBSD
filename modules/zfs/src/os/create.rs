@@ -33,20 +33,7 @@ macro_rules! opaque {
 
 opaque!(Objset Tx Spa Nvlist Nvpair DmuBuf SaHandle);
 
-/// `sa_bulk_attr_t`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Bulk {
-    data: *const c_void,
-    locator: Option<Locator>,
-    length: u16,
-    attr: u16,
-    addr: *mut c_void,
-    buftype: u16,
-    size: u16,
-}
-
-type Locator = unsafe extern "C" fn(*mut *const c_void, *mut u32, u32, c_int, *mut c_void);
+use crate::zpl::sys::Bulk;
 
 // SAFETY: the portable C and the porting layer define these with these signatures; nothing
 // checks the declarations against theirs. os_layer.c asserts the layouts and constants.
