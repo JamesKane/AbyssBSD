@@ -222,6 +222,7 @@ fn vfs_timestamp() -> Timespec {
 /// disk is found and before any process starts.
 pub(crate) fn init() {
     vfs::set_clock(vfs_timestamp);
+    vfs::set_rlimit_fsize(file::rlimit_fsize);
     vfs::set_page_ops(crate::mm::space::page_ops());
     for &(name, flags) in TYPES {
         vfs::types::register_builtin(name, flags);

@@ -22,7 +22,9 @@ use vfs::{Device, Kind, Uio, Vnode, VnodeUse};
 
 use super::pipe;
 
-static OFFSET_LOCK: LockClass = LockClass::new("file offset", 300);
+/// Two files' offsets are held at once by `copy_file_range`, in the order of the files'
+/// addresses (FreeBSD's `foffset_lock_pair`).
+static OFFSET_LOCK: LockClass = LockClass::new_dup_ok("file offset", 300);
 
 /// A file's offset (`f_offset`). A transfer on a file holds its lock from
 /// reading it to advancing it (`foffset_lock`), so two cannot write the
@@ -1064,8 +1066,26 @@ pub(crate) fn fsize_limit(at: u64, len: u64) -> Result<u64, Errno> {
     Ok(lim - at)
 }
 
-/// A write of a regular file or the like, as `write` makes it: cut to `RLIMIT_FSIZE`, the
-/// set-id bits cleared after.
+/// `vn_rlimit_fsize`: a write that would end past `RLIMIT_FSIZE` is refused whole, `EFBIG`
+/// with `SIGXFSZ`, for a file system that checks its writes itself
+/// (`FileSystem::limits_writes`).
+pub(crate) fn rlimit_fsize(end: u64) -> Result<(), Errno> {
+    let lim = crate::proc::Process::with_current(|p| p.limit_cur(abi::resource::rlimit::FSIZE))
+        .unwrap_or(abi::resource::RLIM_INFINITY);
+    if end <= lim {
+        return Ok(());
+    }
+    if let Some(p) = crate::proc::Process::current() {
+        let _ = crate::signal::post(
+            &p,
+            crate::signal::user_info(abi::signal::SIGXFSZ, 0, abi::signal::code::SI_KERNEL),
+        );
+    }
+    Err(Errno::EFBIG)
+}
+
+/// A write of a regular file or the like, as `write` makes it: cut to `RLIMIT_FSIZE` unless
+/// the file system checks the limit itself, the set-id bits cleared after.
 pub(crate) fn write_regular(
     s: &Sleepable,
     v: &Vnode,
@@ -1075,7 +1095,7 @@ pub(crate) fn write_regular(
 ) -> Result<usize, Errno> {
     let want = uio.resid() as u64;
     let cred = Some(super::cred(s));
-    let n = if v.kind() == vfs::Kind::Regular {
+    let n = if v.kind() == vfs::Kind::Regular && !v.mount().limits_writes() {
         let left = fsize_limit(at, want)?;
         if left < want {
             let left = usize::try_from(left).unwrap_or(usize::MAX);

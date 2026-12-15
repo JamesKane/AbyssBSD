@@ -97,6 +97,24 @@ pub fn set_clock(f: fn() -> Timespec) {
     let _ = CLOCK.set(f);
 }
 
+/// The kernel's check of a write's end against the writer's `RLIMIT_FSIZE`.
+static FSIZE: sync::Once<fn(u64) -> Result<(), Errno>> = sync::Once::new();
+
+/// Sets what [`rlimit_fsize`] checks with (once).
+pub fn set_rlimit_fsize(f: fn(u64) -> Result<(), Errno>) {
+    let _ = FSIZE.set(f);
+}
+
+/// `vn_rlimit_fsize` for a write by the running thread ending at `end`: `EFBIG`, with
+/// `SIGXFSZ` sent, if it would cross the writer's `RLIMIT_FSIZE`
+/// ([`FileSystem::limits_writes`](crate::mount::FileSystem::limits_writes)).
+///
+/// # Errors
+/// `EFBIG` past the limit.
+pub fn rlimit_fsize(end: u64) -> Result<(), Errno> {
+    FSIZE.get().map_or(Ok(()), |f| f(end))
+}
+
 /// The page operations of the kernel's memory, which a file system's VM objects need; the
 /// kernel sets them at boot, for file systems in modules (docs/ZFS-Z2.md §4, K2).
 static PAGE_OPS: sync::Once<&'static dyn vm::object::PageOps> = sync::Once::new();

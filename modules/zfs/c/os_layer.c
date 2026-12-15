@@ -1201,8 +1201,10 @@ zfs_abyss_clone_blksize(zfsvfs_t *zfsvfs)
  * end are refused (FreeBSD's VM_PAGER_BAD).
  *
  * FreeBSD tries the range lock first, and on failure lets the pages' busy go before waiting,
- * against update_pages, which holds the range lock and busies pages. A read-only mount has
- * no writer: the wait is taken outright until step 7 writes (docs/ZFS-Z2.md §5.5, K5).
+ * against update_pages, which holds the range lock and busies pages. Here the wait is taken
+ * outright: update_pages skips a page being filled rather than wait for it, and a write only
+ * grows a file, which waits for no page. A shrink under the range lock (zfs_freesp, step 7.5)
+ * waits for busy pages, so it comes with FreeBSD's order (docs/ZFS-Z2.md §5.5, K5).
  */
 int
 zfs_abyss_getpages(znode_t *zp, uint64_t start, void *buf, uint64_t len)

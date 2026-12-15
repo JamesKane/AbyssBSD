@@ -651,6 +651,15 @@ macro_rules! shared_exclusive {
                 }
             }
 
+            /// Whether the running thread holds it for writing (`sx_xlocked`).
+            #[must_use]
+            pub fn is_write_mine(&self) -> bool {
+                let w = self.core.word.load(Ordering::Relaxed);
+                w & WRITER != 0
+                    && w & OWNER_MASK
+                        == owner_field(ptr::from_ref(crate::current_ref()).expose_provenance())
+            }
+
             /// Exclusive access if nobody holds the lock now, without
             /// waiting (for taking several locks against their usual order
             /// and backing off).

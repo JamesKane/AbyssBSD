@@ -717,3 +717,17 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   record's end under a shared mapping (the mapping sees it), past the end, appended,
   synchronously, into an empty file whose block grows; `fsync`; and the pool imported again
   read-only reads all of it back. Stack marks (x86_64, debug): write 6,512, fsync 2,912.
+- **Step 7.1's review** (2026-12-15; docs/UNSAFE-REVIEW.md). `VnodeUse`'s drop stand-in dropped
+  the vnode's `Arc` twice; its body is now `VnodeUse::release`, called once. `zfs_zget` reached
+  the VFS load, which entered the file system again (a deadlock against an unmount waiting to
+  enter, and an inversion with the load lock): a file system's `load_guard` now enters before
+  the load lock, and an entered caller uses `Mount::vget_entered`. `zfs_zget` is FreeBSD's
+  loop: the znode is read from the object's handle under its hold; a doomed vnode is retried
+  unless the calling thread holds it exclusively (`Vnode::is_write_mine`, `VOP_ISLOCKED`), as
+  FreeBSD returns it only then; an unlinked znode is `ENOENT`. The `RLIMIT_FSIZE` refusal moved
+  into ZFS, as FreeBSD's `vn_rlimit_fsize` refuses a whole write (`EFBIG` and `SIGXFSZ`) where
+  UFS's and tmpfs's `vn_rlimit_fsizex` cut it: a file system that limits its own writes says
+  so (`FileSystem::limits_writes`, nullfs's from below), and the generic layer then leaves the
+  cut to it. The `kld` case checks the refusal (derived from FreeBSD's source, not captured).
+  `copy_file_range`'s pair of offset locks (`foffset_lock_pair`, since step 5) is marked as
+  such for witness.

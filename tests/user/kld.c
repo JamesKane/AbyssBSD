@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/sysctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 
 #include <dirent.h>
@@ -2301,6 +2302,36 @@ zfs_writes(void)
 	close(fd2);
 	CHECK(fstat(fd, &st) == 0 &&
 	    st.st_size == size0 - 1000 + (off_t)sizeof(buf) + 4, "appended");
+	/*
+	 * RLIMIT_FSIZE: ZFS refuses a write that would cross it whole, EFBIG with SIGXFSZ
+	 * (vn_rlimit_fsize, which zfs_write calls without vn_rlimit_fsizex's adjustment; derived
+	 * from FreeBSD's source, not captured), where UFS writes what fits below it.
+	 */
+	{
+		pid_t pid = fork();
+		CHECK(pid >= 0, "%s", strerror(errno));
+		if (pid == 0) {
+			struct rlimit rl;
+			struct stat s1;
+
+			signal(SIGXFSZ, SIG_IGN);
+			rl.rlim_cur = (rlim_t)st.st_size + 10;
+			rl.rlim_max = RLIM_INFINITY;
+			if (setrlimit(RLIMIT_FSIZE, &rl) != 0)
+				_exit(2);
+			errno = 0;
+			if (pwrite(fd, buf, 100, st.st_size) != -1 || errno != EFBIG)
+				_exit(3);
+			if (fstat(fd, &s1) != 0 || s1.st_size != st.st_size)
+				_exit(4);
+			if (pwrite(fd, buf, 10, st.st_size) != 10)
+				_exit(5);
+			_exit(0);
+		}
+		int status;
+		CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+		    WEXITSTATUS(status) == 0, "the size limit: %#x", status);
+	}
 	CHECK(fsync(fd) == 0, "%s", strerror(errno));
 	CHECK(munmap(map, (size_t)size0) == 0, "%s", strerror(errno));
 	close(fd);

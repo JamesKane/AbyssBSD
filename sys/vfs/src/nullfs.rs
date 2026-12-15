@@ -184,6 +184,12 @@ impl FileSystem for NullFs {
         self.lower_mount().decides()
     }
 
+    /// Writes reach the lower file system's (`null_bypass`), which applies the limit if it
+    /// does.
+    fn limits_writes(&self) -> bool {
+        self.lower_mount().limits_writes()
+    }
+
     fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
         // The generic layer renames below instead (`null_rename`).
         Err(Errno::EXDEV)

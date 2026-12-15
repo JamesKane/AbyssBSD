@@ -145,7 +145,11 @@ pub(crate) fn keep() {
         vfs::mount::Mount::set_flags,
         vfs::mount::Mount::prune,
         vfs::mount::Mount::vget,
+        vfs::mount::Mount::vget_entered,
+        vfs::vnode::Vnode::is_write_mine,
+        vfs::vnode::Vnode::gone,
         vfs::now,
+        vfs::rlimit_fsize,
         vfs::mount::Mount::cached,
         vfs::mount::Mount::vnodes,
         vfs::page_ops,
@@ -385,13 +389,14 @@ drop_slow!(arc_vnode, vfs::Vnode, "vfs::vnode::Vnode");
 export::standin!(
     "<vfs::vnode::VnodeUse as core::ops::drop::Drop>::drop",
     /// What a use reference's `drop` does: a trait's method cannot be named in a table.
-    /// Dropping it in place runs its `drop` and then its one field's.
+    /// Only the `drop` itself: the module's drop glue calls this, then drops the use's one
+    /// field (its vnode reference) itself.
     ///
     /// # Safety
-    /// As `drop_in_place`'s: `this` is a live use, unused after.
+    /// `this` is a live use whose drop glue is running, which calls this once.
     unsafe fn vnode_use_drop(this: &mut vfs::VnodeUse) {
-        // SAFETY: the caller's contract; the module's drop glue calls it once, as the use goes.
-        unsafe { core::ptr::drop_in_place(this) }
+        // SAFETY: the caller's contract is `release`'s.
+        unsafe { this.release() }
     }
 );
 drop_slow!(

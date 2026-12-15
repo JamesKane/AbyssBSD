@@ -233,9 +233,14 @@ impl FileSystem for Zfs {
         rd!(self.zfsvfs, z_root)
     }
 
+    /// Loads run entered, as FreeBSD's `zfs_vget` and lookups enter before `zfs_zget`;
+    /// the C's own `zfs_zget` calls come entered already (`Mount::vget_entered`).
     fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
-        let _in = Entered::new(self.zfsvfs)?;
         super::znode::load(s, self.zfsvfs, ino)
+    }
+
+    fn load_guard(&self, _s: &Sleepable) -> Result<Option<Box<dyn Any>>, Errno> {
+        Ok(Some(Box::new(Entered::new(self.zfsvfs)?)))
     }
 
     fn mounted(&self, m: &Arc<Mount>) {
@@ -295,6 +300,12 @@ impl FileSystem for Zfs {
     /// `zfs_domount`'s `MNTK_NO_IOPF`: `zfs_read` and `zfs_write` copy under the range lock
     /// and the cache's buffers, which a fault on the file's own mapping would take again.
     fn no_fault_io(&self) -> bool {
+        true
+    }
+
+    /// `zfs_write` checks `RLIMIT_FSIZE` itself (`vn_rlimit_fsize`), at the offset its
+    /// append lock fixes, refusing a write that would cross it.
+    fn limits_writes(&self) -> bool {
         true
     }
 

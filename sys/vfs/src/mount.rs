@@ -83,6 +83,15 @@ pub trait FileSystem: Send + Sync + Any {
     /// node comes back in its [`reclaim`](crate::Node::reclaim).
     fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno>;
 
+    /// What a load holds from before the mount's load lock until it ends, taken
+    /// by [`Mount::vget`] ahead of that lock: ZFS's hold against its teardown
+    /// (`zfs_enter`, which FreeBSD's `zfs_vget` and lookups take before
+    /// `zfs_zget`), so that every path takes it before the load lock and none
+    /// waits for it while holding that lock. `None` by default.
+    fn load_guard(&self, _s: &Sleepable) -> Result<Option<Box<dyn Any>>, Errno> {
+        Ok(None)
+    }
+
     fn statfs(&self, s: &Sleepable) -> Result<FsStats, Errno>;
 
     /// Told the mount it is, once that is made (a module's: [`crate::types::mount`]), for what
@@ -268,6 +277,14 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
+    /// Whether its writes apply `RLIMIT_FSIZE` themselves, refusing a write that would
+    /// cross it (`vn_rlimit_fsize`, as FreeBSD's ZFS calls it at the offset its append lock
+    /// fixes), where the generic layer otherwise cuts the write to it first, as FreeBSD's UFS
+    /// and tmpfs do (`vn_rlimit_fsizex`).
+    fn limits_writes(&self) -> bool {
+        false
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 
@@ -353,6 +370,7 @@ pub struct Mount {
     access_checked: bool,
     decided: bool,
     no_fault: bool,
+    limits: bool,
 }
 
 /// A mount's file system. A built-in type's stays as long as the mount. A module's goes when
@@ -510,6 +528,7 @@ impl Mount {
         let access_checked = fs.checks_access();
         let decided = fs.decides();
         let no_fault = fs.no_fault_io();
+        let limits = fs.limits_writes();
         let id = new_fsid(type_num);
         let (fsid, dev) = fs.fsid().unwrap_or((
             [
@@ -523,6 +542,7 @@ impl Mount {
             access_checked,
             decided,
             no_fault,
+            limits,
             id,
             fsid,
             dev,
@@ -587,6 +607,12 @@ impl Mount {
     #[must_use]
     pub fn no_fault_io(&self) -> bool {
         self.no_fault
+    }
+
+    /// [`FileSystem::limits_writes`], asked once.
+    #[must_use]
+    pub fn limits_writes(&self) -> bool {
+        self.limits
     }
 
     /// Whether its file system decides ([`FileSystem::decides`]), asked once.
@@ -805,6 +831,23 @@ impl Mount {
             v.touch();
             return Ok(Arc::clone(v));
         }
+        let _guard = self.fs().load_guard(s)?;
+        self.vget_loading(s, ino)
+    }
+
+    /// [`Self::vget`] from inside the file system, which holds what its
+    /// [`FileSystem::load_guard`] would take (ZFS's `zfs_zget`, which its
+    /// callers have entered for).
+    pub fn vget_entered(self: &Arc<Self>, s: &Sleepable, ino: u64) -> Result<Arc<Vnode>, Errno> {
+        if let Some(v) = self.table.lock().get(&ino) {
+            v.touch();
+            return Ok(Arc::clone(v));
+        }
+        self.vget_loading(s, ino)
+    }
+
+    /// The rest of a `vget` that missed: the load, under the load lock.
+    fn vget_loading(self: &Arc<Self>, s: &Sleepable, ino: u64) -> Result<Arc<Vnode>, Errno> {
         let _loading = self.loading.lock(s);
         // Someone else's load may have finished meanwhile.
         if let Some(v) = self.table.lock().get(&ino) {

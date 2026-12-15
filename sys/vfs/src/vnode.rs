@@ -439,6 +439,13 @@ impl Vnode {
         self.state.try_write()
     }
 
+    /// Whether the running thread holds the lock exclusively (FreeBSD's
+    /// `VOP_ISLOCKED(vp) == LK_EXCLUSIVE`).
+    #[must_use]
+    pub fn is_write_mine(&self) -> bool {
+        self.state.is_write_mine()
+    }
+
     /// After an unlink: with no use left, the file goes now.
     pub(crate) fn release_if_unlinked(self: &Arc<Self>, s: &Sleepable) {
         if self.uses() == 0 {
@@ -914,9 +921,18 @@ impl Clone for VnodeUse {
     }
 }
 
-impl Drop for VnodeUse {
+impl VnodeUse {
+    /// What dropping it does besides letting its vnode reference go: the use
+    /// counted out, and the last one's `inactive` run. A module's drop glue
+    /// reaches this through the kernel's stand-in for [`Drop::drop`], then drops
+    /// the reference itself.
+    ///
+    /// # Safety
+    /// Called once, as the use goes, and the use is not dropped again
+    /// otherwise than by letting its one field go.
     #[allow(unsafe_code)]
-    fn drop(&mut self) {
+    #[inline(never)]
+    pub unsafe fn release(&mut self) {
         if self.0.uses.fetch_sub(1, Ordering::AcqRel) == 1 {
             // SAFETY: this relies on a rule the types do not enforce: a use
             // reference is dropped only in thread context where the caller
@@ -926,6 +942,14 @@ impl Drop for VnodeUse {
             let s = unsafe { Sleepable::assume() };
             self.0.inactive(&s);
         }
+    }
+}
+
+impl Drop for VnodeUse {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        // SAFETY: once, as the use goes; its field is dropped after.
+        unsafe { self.release() };
     }
 }
 
