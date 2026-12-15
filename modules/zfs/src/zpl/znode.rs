@@ -733,9 +733,14 @@ fn zbox(zp: *mut Znode) -> *mut ZBox {
 }
 
 /// The access list slot of a live znode's `ZBox`, borrowed alone.
-pub(crate) fn acl_slot<'a>(zp: *mut Znode) -> &'a sync::PreemptLock<Option<super::acl::Acl>> {
-    // SAFETY: the callers' znode is live, in its `ZBox`, whose slot `new_box` wrote before
-    // any use; only the slot is referenced.
+///
+/// # Safety
+/// `zp` is a live znode in its `ZBox`, which outlives the borrow.
+pub(crate) unsafe fn acl_slot<'a>(
+    zp: *mut Znode,
+) -> &'a sync::PreemptLock<Option<super::acl::Acl>> {
+    // SAFETY: the caller's contract; `new_box` wrote the slot before any use, and only the
+    // slot is referenced.
     unsafe { &(*zbox(zp)).acl }
 }
 

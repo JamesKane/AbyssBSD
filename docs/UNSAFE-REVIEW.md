@@ -4323,3 +4323,34 @@ a1bf9025 (reads, mapped reads). The lead made the fixes, tested, not reviewed ag
 - Invariants: as reviewed for step 6.1.
 - Findings:
   - The lead, with the fixes above: `flags_of` reads the placeholder mount's pointer in place instead of through a reference to the whole `zfsvfs_t`. Not reviewed by the agent.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 6.5
+
+A review agent (Claude Sonnet 5.5), reading only, of d281e8e8 (access checks). The lead made the
+fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/acl.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_zaccess`, `zfs_zaccess_rwx` and `access` are called with a live znode and a live `Cred`, which the porting layer's `cred_t*` is; the credential crosses to the C as that pointer.
+  - The stored list's bytes are the C's (`zfs_abyss_acl_read`), read as a slice of exactly the size it reported and freed with that size; every field read is bounds-checked first, so a damaged list ends the walk and never panics.
+  - The list slot's lock is never held across a call that may sleep: the read and the walk run unlocked over an `Arc`, and a losing reader's list is dropped after the lock.
+- Findings:
+  - NIT: the slot accessor was a safe function over a raw pointer. Resolution: `unsafe fn` with its contract.
+  - NIT: a losing reader's list was freed under the lock. Resolution: dropped after it.
+  - NIT: `zfs_zaccess_rwx` took the C's `mode_t` as 32 bits. Resolution: 16, asserted in the C.
+  - COMMENT: a version other than 0 or 1 was read in the FUID form. Resolution: only version 1 is, as `zfs_acl_alloc` chooses.
+  - COMMENT: an old znode's size from the pool sized a sleeping allocation of up to 2 GiB. Resolution: the C refuses (`EIO`) more than 1024 of the largest entries.
+  - COMMENT: the kept list is never invalidated. Resolution: harmless while every write is refused; step 7 clears it where FreeBSD replaces `z_acl_cached` (docs/ZFS-Z2.md §12).
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The access list slot is written in place in `new_box` beside the object slot, before any use, and dropped once in `free_box`.
+- Findings: see acl.rs.
+
+### modules/zfs/src/zpl/sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The new externs match the C's prototypes (`zfs_abyss_acl_read`, `zfs_abyss_acl_free`, `zfs_fuid_map_id(s)`, `zfs_groupmember`, `zfs_access`).
+- Findings: none.

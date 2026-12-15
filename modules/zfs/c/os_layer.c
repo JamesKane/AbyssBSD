@@ -1265,8 +1265,8 @@ int
 zfs_abyss_acl_read(znode_t *zp, void **datap, int *sizep, int *countp, int *versionp)
 {
 	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
-	zfs_acl_phys_t phys;
-	uint64_t count;
+	zfs_acl_phys_t phys = { 0 };
+	uint64_t count, bytes;
 	void *data;
 	int size, error;
 
@@ -1288,15 +1288,21 @@ zfs_abyss_acl_read(znode_t *zp, void **datap, int *sizep, int *countp, int *vers
 			return (SET_ERROR(error == ENOENT ? EIO : error));
 		*versionp = phys.z_acl_version;
 		if (phys.z_acl_version == ZFS_ACL_VERSION_INITIAL) {
-			size = ZFS_ACL_SIZE(phys.z_acl_size);
+			bytes = (uint64_t)phys.z_acl_size * sizeof (ace_t);
 			*countp = phys.z_acl_size;
 		} else {
-			size = phys.z_acl_size;
+			bytes = phys.z_acl_size;
 			*countp = phys.z_acl_count;
 		}
-		if (size < 0 || (phys.z_acl_extern_obj == 0 &&
-		    size > (int)sizeof (phys.z_ace_data)))
+		/*
+		 * A damaged pool's size is not believed past the most a list holds (1024
+		 * entries, Solaris's MAX_ACL_ENTRIES and more than FreeBSD's 254, each at most a
+		 * zfs_object_ace_t), nor an inline list past its bytes.
+		 */
+		if (bytes > 1024 * sizeof (zfs_object_ace_t) ||
+		    (phys.z_acl_extern_obj == 0 && bytes > sizeof (phys.z_ace_data)))
 			return (SET_ERROR(EIO));
+		size = (int)bytes;
 	}
 	if (size == 0)
 		return (0);
@@ -1333,7 +1339,8 @@ _Static_assert(ZFS_ACL_VERSION_INITIAL == 0 && ZFS_ACL_VERSION_FUID == 1 &&
     ACE_SYSTEM_ALARM_OBJECT_ACE_TYPE == 8 && ZFS_XATTR == 0x1 &&
     ZFS_NO_EXECS_DENIED == 0x100 && ZFS_READONLY == 0x100000000ull &&
     ZFS_IMMUTABLE == 0x1000000000ull && ZFS_NOUNLINK == 0x2000000000ull &&
-    ZFS_AV_QUARANTINED == 0x20000000000ull && V_ACE_MASK == 0x1 && V_APPEND == 0x2,
+    ZFS_AV_QUARANTINED == 0x20000000000ull && V_ACE_MASK == 0x1 && V_APPEND == 0x2 &&
+    VFS_RDONLY == 0x1 && sizeof (mode_t) == 2,
     "access lists (zpl/acl.rs)");
 
 /* Frees what zfs_abyss_acl_read gave. */

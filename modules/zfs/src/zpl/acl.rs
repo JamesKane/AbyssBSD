@@ -100,8 +100,9 @@ const ZFS_ACE_USER: c_int = 2;
 /// `UID_NOBODY`.
 const UID_NOBODY: u32 = 65534;
 
-/// The stored list's versions.
-const VERSION_INITIAL: c_int = 0;
+/// The stored list's FUID version; any other is read as version 0's `ace_t`, as
+/// `zfs_acl_alloc` chooses its operations.
+const VERSION_FUID: c_int = 1;
 
 /// One entry, as `zfs_acl_next_ace` gives it.
 #[derive(Clone, Copy, Debug)]
@@ -145,7 +146,7 @@ fn parse(version: c_int, data: &[u8], count: usize) -> Vec<Ace> {
     let mut aces = Vec::with_capacity(count.min(data.len() / 8));
     let mut at = 0;
     while aces.len() < count {
-        let ace = if version == VERSION_INITIAL {
+        let ace = if version != VERSION_FUID {
             // `ace_t`: who, mask, flags, type.
             if at + 12 > data.len() {
                 break;
@@ -193,7 +194,8 @@ fn parse(version: c_int, data: &[u8], count: usize) -> Vec<Ace> {
 /// # Safety
 /// `zp` is a live znode whose file system is entered.
 unsafe fn read(zp: *mut Znode) -> Result<Acl, Errno> {
-    let slot = super::znode::acl_slot(zp);
+    // SAFETY: the caller's contract; the znode outlives this call.
+    let slot = unsafe { super::znode::acl_slot(zp) };
     if let Some(acl) = slot.lock().as_ref() {
         return Ok(Arc::clone(acl));
     }
@@ -224,7 +226,14 @@ unsafe fn read(zp: *mut Znode) -> Result<Acl, Errno> {
     };
     let acl = Arc::new(aces);
     let mut held = slot.lock();
-    Ok(Arc::clone(held.get_or_insert(acl)))
+    // A list another reader kept first wins; this one is dropped after the lock.
+    match held.as_ref() {
+        Some(kept) => Ok(Arc::clone(kept)),
+        None => {
+            *held = Some(Arc::clone(&acl));
+            Ok(acl)
+        }
+    }
 }
 
 /// `zfs_acl_valid_ace_type`.
@@ -579,12 +588,12 @@ fn unix_to_v4(mode: u32) -> u32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn zfs_zaccess_rwx(
     zp: *mut Znode,
-    mode: u32,
+    mode: u16,
     flags: c_int,
     cr: *const Cred,
     _mnt_ns: *mut c_void,
 ) -> c_int {
-    let v4 = unix_to_v4(mode >> 6);
+    let v4 = unix_to_v4(u32::from(mode >> 6));
     // SAFETY: the caller's contract.
     match unsafe { zaccess(zp, v4, flags, false, cr) } {
         Ok(()) => 0,

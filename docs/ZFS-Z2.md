@@ -649,3 +649,9 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `dir/sub` (nobody's, 0750), writes answer `EROFS`. FreeBSD's own answers for the lists that
   differ from their modes (`random`'s and `text`'s entries) need the server: for step 8, with
   `getacl`.
+  The review (Claude Sonnet 5.5, reading d281e8e8) found no wrong answer; its fixes: the
+  slot accessor is `unsafe`, a losing reader's list is dropped after the lock, any version but
+  1 is read as version 0 (`zfs_acl_alloc`'s choice), `zfs_zaccess_rwx` takes `mode_t` as
+  16 bits, and an old znode's stored size is bounded before the allocation. The `ZBox` list
+  is never invalidated: step 7 clears it wherever FreeBSD replaces or frees `z_acl_cached`
+  (`zfs_aclset_common`, `zfs_rezget`, chmod and setacl).
