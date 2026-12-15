@@ -146,6 +146,16 @@ pub(crate) fn keep() {
         vfs::page_ops,
         vfs::pager::Detachable::with_object,
         vfs::pager::Detachable::detach,
+        vm::object::Object::access,
+        vm::object::Object::deallocate,
+        vm::object::Object::resident_page,
+        vm::object::Object::sync,
+        vm::object::Object::truncate,
+        vm::object::PageBytes::from,
+        vm::object::PageBytes::sub,
+        vm::object::PageBytes::write,
+        io_guard_drop,
+        security::Cred::is_root,
         vfs::types::MountRequest::get,
         vfs::types::register,
         vfs::types::unregister,
@@ -351,6 +361,7 @@ drop_slow!(arc_wake, dyn event::Wake, "dyn event::notify::Wake");
 drop_slow!(arc_iodomain, dyn vm::dma::IoDomain);
 drop_slow!(arc_thread, sched::Thread, "sched::thread::Thread");
 drop_slow!(arc_object, vm::object::Object);
+drop_slow!(arc_pager, dyn vm::object::Pager);
 drop_slow!(arc_pci_child, pci::bus::PciChild);
 drop_slow!(arc_unit, ());
 drop_slow!(arc_disk, storage::Disk, "storage::disk::Disk");
@@ -380,6 +391,18 @@ export::standin!(
     /// None: it is as safe as the function it stands for.
     unsafe fn arc_from_slice(v: &[u8]) -> SharedBytes {
         Arc::from(v)
+    }
+);
+export::standin!(
+    "<vm::object::IoGuard as core::ops::drop::Drop>::drop",
+    /// What the guard's `drop` does: a trait's method cannot be named in a table. Its one field
+    /// is a reference, so dropping it in place is its `drop` and nothing else.
+    ///
+    /// # Safety
+    /// As `drop_in_place`'s: `this` is a live guard, unused after.
+    unsafe fn io_guard_drop(this: &mut vm::object::IoGuard<'static>) {
+        // SAFETY: the caller's contract; the module's drop glue calls it once, as the guard goes.
+        unsafe { core::ptr::drop_in_place(this) }
     }
 );
 drop_slow!(arc_blob, drm::kms::Blob);

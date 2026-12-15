@@ -4199,3 +4199,14 @@ the fix.
 - Findings:
   - COMMENT: the safety comment did not say what makes the callers' context sleepable. Resolution: fixed.
   - BUG (as reviewed): `read` and `write` held the lock across a copy that could fault on the file's own pages, whose fill takes the same lock: a deadlock, shown by the `kld` case `fs_module_own_mapping` (WITNESS reported the recursion). Resolution: fixed by K6 (`no_fault_io`, `vfs::vnode::io_fault`).
+
+### kernel/src/exports.rs (stage Z2 step 5)
+
+A review agent (Claude Sonnet 5.5), reading only, of the two stand-ins added for the test module's
+pager in a release build.
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `io_guard_drop` stands in for `<vm::object::IoGuard as Drop>::drop`, which only a module's drop glue calls; the glue then drops the fields itself, and `IoGuard`'s only field is a reference, so dropping the guard in place runs its `drop` once and nothing more. Lifetimes are erased: `&mut IoGuard<'static>` is the same pointer as the original's.
+  - `arc_pager` is `drop_slow!` for `Arc<dyn vm::object::Pager>`, a trait reached by its own path, as the other `dyn` stand-ins.
+- Findings:
+  - COMMENT: "nothing more" holds only while `IoGuard` has no field that needs dropping. Resolution: said at `IoGuard`.

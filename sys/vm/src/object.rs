@@ -1228,6 +1228,10 @@ struct Orphan {
 
 /// A transfer through an object's pages: its frames stay put until the
 /// guard goes.
+///
+/// Its only field is a reference: modules drop it through a stand-in that
+/// drops it in place (`io_guard_drop` in `kernel/src/exports.rs`), which is
+/// its `drop` only while no field needs dropping of its own.
 #[derive(Debug)]
 pub struct IoGuard<'a>(&'a Object);
 
