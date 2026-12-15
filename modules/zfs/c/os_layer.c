@@ -1354,6 +1354,106 @@ zfs_abyss_getpages(znode_t *zp, uint64_t start, void *buf, uint64_t len)
 	return (error);
 }
 
+/*
+ * zfs_putpages for the pager: the pages of [off, off + len) (pagesz each) written in one
+ * transaction under the blocks' range lock, each copied from the file's object then
+ * (copy, which answers nonzero for a page no longer there: cut by a truncate or a hole's
+ * punch meanwhile, and so not written), as FreeBSD's copies its busy pages under the lock, so
+ * a write(2) that refreshed a page after the caller saw it dirty is not undone; the times
+ * updated and the write logged, committed to the intent log too when commit asks (a
+ * synchronous put) or the dataset is sync=always. What lies past the file's end is not
+ * written. EDQUOT over a block quota and a transaction that could not be assigned leave the
+ * pages dirty, as FreeBSD's leaves them.
+ */
+int
+zfs_abyss_putpages(znode_t *zp, uint64_t off, uint64_t len, uint64_t pagesz, int commit,
+    int (*copy)(void *, uint64_t, void *), void *arg)
+{
+	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
+	zfs_locked_range_t *lr;
+	dmu_tx_t *tx;
+	uint64_t lo_off, lo_len, size, at;
+	uint_t blksz;
+	boolean_t wrote = B_FALSE;
+	void *page;
+	int error = 0;
+
+	/*
+	 * Before the range lock and the transaction: a wait for memory under either would hold
+	 * up the transaction group that frees it.
+	 */
+	page = kmem_alloc(pagesz, KM_SLEEP);
+	if ((error = zfs_enter_verify_zp(zfsvfs, zp, FTAG)) != 0) {
+		kmem_free(page, pagesz);
+		return (error);
+	}
+	blksz = zp->z_blksz;
+	/* A block size of nothing is a damaged pool's. */
+	if (blksz == 0) {
+		zfs_exit(zfsvfs, FTAG);
+		kmem_free(page, pagesz);
+		return (SET_ERROR(EIO));
+	}
+	lo_off = rounddown(off, blksz);
+	lo_len = roundup(len + (off - lo_off), blksz);
+	lr = zfs_rangelock_enter(&zp->z_rangelock, lo_off, lo_len, RL_WRITER);
+	size = zp->z_size;
+	if (len + off > size)
+		len = size > off ? size - off : 0;
+	commit = commit || zfsvfs->z_os->os_sync == ZFS_SYNC_ALWAYS;
+	if (len == 0)
+		goto out;
+	if (zfs_id_overblockquota(zfsvfs, DMU_USERUSED_OBJECT, zp->z_uid) ||
+	    zfs_id_overblockquota(zfsvfs, DMU_GROUPUSED_OBJECT, zp->z_gid) ||
+	    (zp->z_projid != ZFS_DEFAULT_PROJID &&
+	    zfs_id_overblockquota(zfsvfs, DMU_PROJECTUSED_OBJECT, zp->z_projid))) {
+		error = SET_ERROR(EDQUOT);
+		goto out;
+	}
+	tx = dmu_tx_create(zfsvfs->z_os);
+	dmu_tx_hold_write(tx, zp->z_id, off, len);
+	dmu_tx_hold_sa(tx, zp->z_sa_hdl, B_FALSE);
+	zfs_sa_upgrade_txholds(tx, zp);
+	error = dmu_tx_assign(tx, DMU_TX_WAIT);
+	if (error != 0) {
+		dmu_tx_abort(tx);
+		goto out;
+	}
+	for (at = off; at < off + len; at += pagesz) {
+		if (copy(arg, at / pagesz, page) != 0)
+			continue;
+		dmu_write(zfsvfs->z_os, zp->z_id, at, MIN(pagesz, off + len - at), page, tx,
+		    DMU_READ_PREFETCH);
+		wrote = B_TRUE;
+	}
+	if (wrote) {
+		uint64_t mtime[2], ctime[2];
+		sa_bulk_attr_t bulk[3];
+		int count = 0;
+
+		SA_ADD_BULK_ATTR(bulk, count, SA_ZPL_MTIME(zfsvfs), NULL, &mtime, 16);
+		SA_ADD_BULK_ATTR(bulk, count, SA_ZPL_CTIME(zfsvfs), NULL, &ctime, 16);
+		SA_ADD_BULK_ATTR(bulk, count, SA_ZPL_FLAGS(zfsvfs), NULL, &zp->z_pflags, 8);
+		zfs_tstamp_update_setup(zp, CONTENT_MODIFIED, mtime, ctime);
+		error = sa_bulk_update(zp->z_sa_hdl, bulk, count, tx);
+		ASSERT0(error);
+		/*
+		 * FreeBSD's synchronous put keeps its pages busy until the log's callback; here
+		 * the caller waits for the commit below instead, the same order.
+		 */
+		zfs_log_write(zfsvfs->z_log, tx, TX_WRITE, zp, off, len, commit, B_FALSE, NULL,
+		    NULL);
+	}
+	dmu_tx_commit(tx);
+out:
+	zfs_rangelock_exit(lr);
+	if (commit && error == 0)
+		error = zil_commit(zfsvfs->z_log, zp->z_id);
+	zfs_exit(zfsvfs, FTAG);
+	kmem_free(page, pagesz);
+	return (error);
+}
+
 /* mappedread's piece that has no resident page: from the cache, as zfs_read's own. */
 int
 zfs_abyss_read_dbuf(znode_t *zp, zfs_uio_t *uio, uint64_t n)

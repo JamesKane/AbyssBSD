@@ -9,7 +9,7 @@
 
 #![allow(dead_code)]
 
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use core::mem::offset_of;
 
 /// Bytes the C owns, aligned as its structures are.
@@ -312,6 +312,11 @@ pub(crate) const DMU_OT_DIRECTORY_CONTENTS: c_int = 20;
 pub(crate) const DMU_OT_ACL: c_int = 33;
 pub(crate) const DMU_OT_SYSACL: c_int = 34;
 pub(crate) const DMU_OT_SA: c_int = 44;
+/// `F_SEEK_DATA` and `F_SEEK_HOLE`: FreeBSD's `FIOSEEKDATA` and `FIOSEEKHOLE`, which
+/// `zfs_holey` takes (the shim's sys/misc.h).
+pub(crate) const F_SEEK_DATA: c_ulong = 0xc008_6661;
+pub(crate) const F_SEEK_HOLE: c_ulong = 0xc008_6662;
+
 /// `DMU_NEW_OBJECT`, and the accounting objects (`DMU_*USED_OBJECT`).
 pub(crate) const DMU_NEW_OBJECT: u64 = u64::MAX;
 pub(crate) const DMU_USERUSED_OBJECT: u64 = u64::MAX;
@@ -890,6 +895,16 @@ unsafe extern "C" {
         cr: *mut c_void,
     ) -> c_int;
     pub(crate) fn zfs_abyss_getpages(zp: *mut Znode, start: u64, buf: *mut u8, len: u64) -> c_int;
+    pub(crate) fn zfs_holey(zp: *mut Znode, cmd: c_ulong, off: *mut i64) -> c_int;
+    pub(crate) fn zfs_abyss_putpages(
+        zp: *mut Znode,
+        off: u64,
+        len: u64,
+        pagesz: u64,
+        commit: c_int,
+        copy: unsafe extern "C" fn(*mut c_void, u64, *mut u8) -> c_int,
+        arg: *mut c_void,
+    ) -> c_int;
     pub(crate) fn zfs_abyss_read_dbuf(zp: *mut Znode, uio: *mut ZfsUio, n: u64) -> c_int;
     pub(crate) fn zfs_abyss_acl_read(
         zp: *mut Znode,

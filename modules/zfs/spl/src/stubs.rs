@@ -41,7 +41,6 @@ variables! {
 
 // From FreeBSD's kernel and C library: implement.
 unwritten! {
-    vn_flush_cached_data
     zfs_blake3_compress_in_place_sse2 zfs_blake3_compress_in_place_sse41
     zfs_blake3_compress_xof_sse2 zfs_blake3_compress_xof_sse41 zfs_blake3_hash_many_sse2
     zfs_blake3_hash_many_sse41 zfs_sha256_block_armv8 zfs_sha256_block_neon

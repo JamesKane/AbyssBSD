@@ -20,6 +20,8 @@ pub(crate) enum Path {
     Read,
     /// A page fault's fill (`zfs_getpages`).
     Fill,
+    /// A mapping's pages written back (`zfs_putpages`).
+    Put,
     Write,
     Fsync,
     /// `zfs_create`, `zfs_mkdir`, `zfs_symlink`.
@@ -52,7 +54,7 @@ mod marks {
     const MARGIN: u64 = 512;
 
     /// The deepest so far, by path.
-    static DEEPEST: [AtomicU32; 14] = [const { AtomicU32::new(0) }; 14];
+    static DEEPEST: [AtomicU32; 15] = [const { AtomicU32::new(0) }; 15];
 
     pub(crate) fn measure<R>(path: Path, f: impl FnOnce() -> R) -> R {
         let Some((bottom, top)) = sched::current().stack_bounds() else {
@@ -91,6 +93,7 @@ mod marks {
             Path::Free => (11, "an unlinked file's free".into()),
             Path::Rename => (12, "rename".into()),
             Path::Setattr => (13, "setattr".into()),
+            Path::Put => (14, "a page write-back".into()),
         };
         if used > DEEPEST[slot].fetch_max(used, Ordering::Relaxed) {
             let line = format!(

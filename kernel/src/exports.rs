@@ -166,6 +166,7 @@ pub(crate) fn keep() {
         vm::object::Object::sync,
         vm::object::Object::truncate,
         vm::object::PageBytes::from,
+        vm::object::PageBytes::read,
         vm::object::PageBytes::sub,
         vm::object::PageBytes::write,
         io_guard_drop,

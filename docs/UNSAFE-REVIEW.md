@@ -4654,3 +4654,20 @@ attributes). The lead made the fixes, tested, not reviewed again.
   - `kernel_io` is `zfs_write_simple`'s transfer for both directions: one kernel vector of the caller's buffer, alive across `zfs_read` or `zfs_write`.
   - The new externs have OpenZFS's and the spl's prototypes (`krw_t`'s writer is 0).
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 9.1
+
+A review agent (Claude Sonnet 5.5), reading only, of the uncommitted step (mapped pages written
+back, holes and data). The lead made the fixes, tested, not reviewed again.
+
+### modules/zfs/src/zpl/znode.rs, sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - A put (`zfs_abyss_putpages`) takes the blocks' range lock, then, for each page, the znode's slot lock only to clone the object's reference, then the object's; the callback's `ZBox` lives as long as the pager, which reclaim's detach takes back only after every put under way has returned.
+  - The page buffer handed to `put_copy` is the C side's own page, `PAGE` bytes, for the call.
+  - `zfs_holey` is called with nothing held and enters the file system itself; the VFS pushed the dirty pages before.
+- Findings:
+  - BUG: reclaim emptied the slot before the detach, so a put another thread had under way found no object, took its pages for cut and reported them written. Resolution: the slot is emptied after the detach.
+  - BUG: `vn_flush_cached_data` wrote pages back inside `zfs_holey`'s entry of the file system, and the put's nested entry would wait for ever behind a forced unmount waiting for the first. Resolution: it does nothing; the VFS pushes the pages first.
+  - RISK: the put allocated its page with a transaction assigned. Resolution: allocated before the range lock and the transaction. That it allocates at all, and that a block is written page by page, is open (ZFS-Z2.md, step 9.1).
+  - NIT: the log record covers pages skipped as cut. Resolution: none needed; replay writes the file's data as it then is.

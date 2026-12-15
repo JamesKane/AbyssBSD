@@ -2279,6 +2279,44 @@ zfs_listing(void)
 		xattr_lines(paths, n, out, sizeof(out));
 		CHECK(chdir("/") == 0, "%s", strerror(errno));
 		CHECK(strcmp(out, pop_xattrs) == 0, "extended attributes:\n%s", out);
+		/*
+		 * Holes and data as ZFS finds them, a record (128 KiB) at a time: tests/zfs/
+		 * capture-z2.sh wrote "head" at 0 and "middle" at 2 MiB of a 4 MiB file. (Not yet
+		 * in the corpus: the next capture records FreeBSD's answers.)
+		 */
+		{
+			static const char *const holey[] = { "/tmp/zmnt/holes",
+			    "/tmp/zmnt/xdir/holes" };
+			static const struct {
+				off_t from;
+				int whence;
+				off_t to;
+			} seeks[] = {
+				{ 0, SEEK_DATA, 0 }, { 0, SEEK_HOLE, 131072 },
+				{ 131072, SEEK_DATA, 2097152 }, { 2097152, SEEK_HOLE, 2228224 },
+				{ 2228224, SEEK_HOLE, 2228224 }, { 2228224, SEEK_DATA, -1 },
+				{ 4194304, SEEK_HOLE, -1 },
+			};
+			size_t h, q;
+			off_t got;
+			int fd;
+
+			for (h = 0; h < nitems(holey); h++) {
+				fd = open(holey[h], O_RDONLY);
+				CHECK(fd >= 0, "%s: %s", holey[h], strerror(errno));
+				if (fd < 0)
+					continue;
+				for (q = 0; q < nitems(seeks); q++) {
+					errno = 0;
+					got = lseek(fd, seeks[q].from, seeks[q].whence);
+					CHECK(got == seeks[q].to && (got != -1 || errno == ENXIO),
+					    "%s: seek %d from %jd: %jd (%s), not %jd", holey[h],
+					    seeks[q].whence, (intmax_t)seeks[q].from, (intmax_t)got,
+					    strerror(errno), (intmax_t)seeks[q].to);
+				}
+				close(fd);
+			}
+		}
 		for (i = 0; i < n; i++)
 			free(paths[i]);
 	}
@@ -3585,6 +3623,83 @@ zfs_xattrs(void)
 }
 
 /*
+ * What a shared mapping writes reaches the pool (zfs_putpages): one file written through its
+ * mapping and msync(2)ed, one left to the unmount's write-back; both read back after an
+ * export and an import, with the file's tail past the last whole page kept as written.
+ */
+static void
+zfs_mapped(void)
+{
+	static const char *const names[] = { "/tmp/zmnt/mapped-synced", "/tmp/zmnt/mapped-left" };
+	const size_t size = 3 * 4096 + 100;
+	unsigned char *m, buf[3 * 4096 + 100];
+	size_t i, k;
+	int fd;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write mount");
+	for (k = 0; k < nitems(names); k++) {
+		fd = open(names[k], O_CREAT | O_EXCL | O_RDWR, 0644);
+		CHECK(fd >= 0, "%s: %s", names[k], strerror(errno));
+		if (fd < 0)
+			continue;
+		CHECK(ftruncate(fd, (off_t)size) == 0, "%s", strerror(errno));
+		m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		CHECK(m != MAP_FAILED, "%s: mmap: %s", names[k], strerror(errno));
+		if (m != MAP_FAILED) {
+			for (i = 0; i < size; i++)
+				m[i] = (unsigned char)(i * 7 + k);
+			if (k == 0)
+				CHECK(msync(m, size, MS_SYNC) == 0, "msync: %s", strerror(errno));
+			CHECK(munmap(m, size) == 0, "%s", strerror(errno));
+		}
+		CHECK(pread(fd, buf, sizeof(buf), 0) == (ssize_t)size, "%s: read: %s", names[k],
+		    strerror(errno));
+		for (i = 0; i < size && buf[i] == (unsigned char)(i * 7 + k); i++)
+			;
+		CHECK(i == size, "%s: read differs at %zu", names[k], i);
+		close(fd);
+	}
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt") == 0, "read-only mount");
+	for (k = 0; k < nitems(names); k++) {
+		fd = open(names[k], O_RDONLY);
+		CHECK(fd >= 0, "%s: %s", names[k], strerror(errno));
+		if (fd < 0)
+			continue;
+		memset(buf, 0, sizeof(buf));
+		CHECK(pread(fd, buf, sizeof(buf), 0) == (ssize_t)size, "%s: read: %s", names[k],
+		    strerror(errno));
+		for (i = 0; i < size && buf[i] == (unsigned char)(i * 7 + k); i++)
+			;
+		CHECK(i == size, "%s: kept differs at %zu", names[k], i);
+		close(fd);
+	}
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: what a mapping writes reaches the pool\n");
+}
+
+/*
+ * FreeBSD's fsx on a writable dataset, mapped reads and writes on, with the first seed of
+ * FreeBSD's recorded run (tests/corpus/zfs/z2/fsx.txt); its own files go to /tmp.
+ */
+static void
+zfs_fsx(void)
+{
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "read-write mount");
+	CHECK(shell("cd /tmp/zmnt && /usr/tests/fsx/fsx -q -N 20000 -S 7 -P /tmp fsxdata "
+	    ">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 1200 /tmp/fsx.out; "
+	    "exit $r") == 0, "fsx on a dataset");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: fsx on a dataset as on FreeBSD\n");
+}
+
+/*
  * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, which mounts on a read-only
  * import, replaying nothing, and replays on a writable one (step 7.6).
@@ -3600,6 +3715,8 @@ zfs_mounts(int id)
 	zfs_replayed();
 	zfs_lists();
 	zfs_xattrs();
+	zfs_mapped();
+	zfs_fsx();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }

@@ -239,7 +239,7 @@ A name a mounted dataset reaches and nobody wrote is a panic on untrusted input.
 | `mappedread`, `update_pages`, `zfs_create`, `zfs_link`, `zfs_mkdir`, `zfs_remove`, `zfs_rename`, `zfs_rmdir`, `zfs_setattr`, `zfs_space`, `zfs_symlink`, `zfs_write_simple`, `zfs_zrele_async`, `zfs_make_xattrdir`, `zfs_is_readonly` | Implemented (§5.4, §5.5) |
 | `zfs_zget`, `zfs_cmpldev`, `zfs_grow_blocksize`, `zfs_rlimit_fsize`, `zfs_tstamp_update_setup`, `zfs_tstamp_update_setup_ext`, `zfs_znode_update_vfs` | Implemented (§5.1, §5.3) |
 | `zfs_acl_data_locator`, `zfs_acl_node_read`, `zfs_acl_xform`, `zfs_external_acl`, `zfs_getacl`, `zfs_setacl`, `zfs_zaccess`, `zfs_zaccess_rwx` | Implemented (§5.6) |
-| `vrele`, `zfs_vn_unlock`, `vn_has_cached_data`, `vn_flush_cached_data`, `vn_rlimit_fsize`, `spl_iftovt`, `ksid_lookupdomain`, `ksiddomain_rele` | Implemented |
+| `vrele`, `zfs_vn_unlock`, `vn_has_cached_data`, `vn_flush_cached_data`, `vn_rlimit_fsize`, `spl_iftovt`, `ksid_lookupdomain`, `ksiddomain_rele` | Implemented (`vn_flush_cached_data` does nothing: step 9.1) |
 | `zfs_uiomove`, `zfs_uiocopy`, `zfs_uioskip`, `zfs_uio_fault_move` | Implemented (§5.7) |
 | `zfsvfs_create`, `zfsvfs_create_impl`, `zfs_set_version`, `zfs_set_default_quota`, `zfs_suspend_fs`, `zfs_resume_fs`, `zfs_end_fs`, `zfsvfs_free`, `zfsvfs_update_fromname`, `zfs_get_temporary_prop`, `zfs_get_vfs_flag_unmounted`, `zfs_vfs_ref`, `zfs_vfs_held`, `zfs_vfs_rele`, `zfs_ioctl_update_mount_cache`, `zfs_racct_*` | Implemented (§5.2) |
 | `z_compress_level`, `z_uncompress` | Implemented (§6) |
@@ -918,3 +918,28 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   operations under a credential other than root's (pjdfstest, 7.7). Open, the kernel's: a value
   past 16 MiB is refused by the system call (`MAX_VALUE`), where FreeBSD passes any size to the
   file system through its `uio`.
+- **Step 9.1, mapped pages written back** (2026-12-15). The file's pager writes back
+  (`zfs_putpages`, the common part in os_layer.c's `zfs_abyss_putpages`): under the blocks'
+  range lock, each page is copied again from the file's object and written in one transaction,
+  with the times and `TX_WRITE` logged, as FreeBSD copies its busy pages under the lock; the
+  VM's own copy, taken before the call, is not written, so a `write` that refreshed a page
+  meanwhile (`update_pages`) is not undone, and a page a truncate or a punch cut meanwhile is
+  not brought back. Over a block quota, or with no transaction, the pages stay dirty. Reclaim
+  writes the pages back with the object still where the pager finds it, until the pager's
+  detach has waited out every write-back under way. The node's `seek_extent` is `zfs_holey`, so
+  `SEEK_DATA` and `SEEK_HOLE` find ZFS's holes; the VFS pushes the dirty pages before it, and
+  `vn_flush_cached_data`, inside `zfs_holey`'s entry of the file system, does nothing: the
+  teardown lock, unlike FreeBSD's, does not let a nested reader past a waiting forced unmount
+  (`zfs_rewrite`, its other caller, not reached yet, must push its pages first too). The write-back
+  used at most 4128 bytes of its caller's stack. Differs from FreeBSD: every put is
+  asynchronous; a synchronous one (FreeBSD's `msync(MS_SYNC)` and the vnode's clean) does not
+  wait for the intent log at the put, but `fsync` commits it after the VFS pushed the pages, as
+  FreeBSD's does; and the put allocates one page (`KM_SLEEP`, before its locks and transaction) and writes page
+  by page, so a whole block written through a mapping is read from disk first if not cached
+  (FreeBSD's `dmu_write_pages` fills it): the small-memory cases and the speed record look at
+  both. The `kld` case writes two
+  files through a shared mapping, one `msync`ed, one left to the unmount, and reads both after
+  an export and a read-only import; seeks data and holes in FreeBSD's sparse files (the
+  expected offsets are ZFS's 128 KiB records, not yet FreeBSD's recorded answers: the next
+  capture adds them); and runs FreeBSD's fsx (`-N 20000 -S 7`) on a writable dataset. Not yet:
+  the other fsx seeds, the small-memory cases, `sendfile`, block cloning.

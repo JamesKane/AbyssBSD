@@ -856,6 +856,19 @@ impl Node for ZNode {
         Some(super::aclvop::check())
     }
 
+    /// `zfs_freebsd_ioctl`'s `FIOSEEKDATA` and `FIOSEEKHOLE` (`zfs_holey`): the next data
+    /// from `offset` (`ENXIO` if none), or the next hole, the file's end if none before it.
+    fn seek_extent(&self, _s: &Sleepable, offset: u64, data: bool) -> Result<Option<u64>, Errno> {
+        let mut off = i64::try_from(offset).map_err(|_| Errno::ENXIO)?;
+        let cmd = if data { F_SEEK_DATA } else { F_SEEK_HOLE };
+        // SAFETY: the vnode holds the znode; `zfs_holey` enters the file system itself.
+        let error = unsafe { zfs_holey(self.zp(), cmd, &raw mut off) };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        Ok(Some(off.cast_unsigned()))
+    }
+
     /// `zfs_pathconf`'s `_PC_MIN_HOLE_SIZE`: a file's block size, or the record size for a
     /// file of one block (which may grow) and a directory.
     fn pathconf(&self, _s: &Sleepable, name: u32) -> Option<Result<i64, Errno>> {
@@ -883,9 +896,15 @@ impl Node for ZNode {
     /// module, the clean pages given up, so a mapping that stays finds plain memory, as
     /// FreeBSD's does; then the znode goes.
     fn reclaim(self: Box<Self>, s: &Sleepable) {
-        // Taken out first: the pager's detach sleeps, which the slot's lock may not.
-        let taken = slot(self.zb).lock().take();
-        if let Some((o, pager)) = taken {
+        // The object stays in its slot until the pager is detached, which waits out every
+        // write-back under way, this one's and another thread's (an `msync` that took the
+        // pages first): each finds its pages through the slot ([`put_copy`]), and an empty
+        // one would pass for pages cut. The detach sleeps, which the slot's lock may not.
+        let held = slot(self.zb)
+            .lock()
+            .as_ref()
+            .map(|(o, pager)| (Arc::clone(o), Arc::clone(pager)));
+        if let Some((o, pager)) = held {
             let pages = pager.size();
             o.remove_write(s);
             // An unlinked file's pages are not written back: its objects are freed next
@@ -895,6 +914,9 @@ impl Node for ZNode {
                 let _ = o.sync(0, pages);
             }
             drop(pager.detach(s));
+            // In its own statement, so the object's drop runs with the lock given up.
+            let emptied = slot(self.zb).lock().take();
+            drop(emptied);
             o.remove_clean(s, 0, pages);
         }
         // `zfs_zinactive`, under the teardown's inactive lock as FreeBSD's reclaim takes it.
@@ -1191,6 +1213,15 @@ fn slot<'a>(zb: *mut ZBox) -> &'a sync::PreemptLock<Option<(Arc<Object>, Arc<Det
     // written in place by `new_box` before any use; only the slot is referenced.
     unsafe { &(*zb).object }
 }
+
+/// `vn_flush_cached_data`: nothing to do. Its one caller reached here is `zfs_holey`, whose
+/// dirty pages [`vfs::Vnode::seek_extent`] wrote back first, with nothing held. FreeBSD's
+/// writes them here, inside `zfs_holey`'s entry of the file system; the put enters it again,
+/// and this teardown lock, unlike FreeBSD's, does not let a reader in past a waiting writer
+/// (a forced unmount), so the nested entry would never return. `zfs_rewrite`, the other
+/// caller, must push its pages before it enters when it is brought in.
+#[unsafe(no_mangle)]
+extern "C" fn vn_flush_cached_data(_vp: *mut CVnode, _sync: Bool) {}
 
 /// `vn_has_cached_data`: whether the file has an object with pages resident, which
 /// `zfs_read` must read (`mappedread`) and `zfs_write` refresh (`update_pages`).
@@ -1958,6 +1989,53 @@ unsafe impl Send for ZPager {}
 // SAFETY: as `Send`.
 unsafe impl Sync for ZPager {}
 
+impl ZPager {
+    /// The pages `[index, index + len / PAGE)` written back (`zfs_putpages`, asynchronous:
+    /// `fsync` commits the intent log after the VFS pushed them). The caller's copy is not
+    /// written: each page is copied again from the object under the blocks' range lock, as
+    /// FreeBSD's `zfs_putpages` copies its busy pages, so a `write` that refreshed a page
+    /// meanwhile (`update_pages`) is not undone. An error leaves the pages dirty.
+    fn put(&self, index: PageIndex, len: usize) -> Result<(), PagerError> {
+        // SAFETY: the znode is live until reclaim detaches this pager, which waits for this
+        // call; the callback's argument is the box, live as long.
+        let error = measure(Path::Put, || unsafe {
+            zfs_abyss_putpages(
+                &raw mut (*self.zb).zn,
+                index * PAGE,
+                len as u64,
+                PAGE,
+                0,
+                put_copy,
+                self.zb.cast(),
+            )
+        });
+        if error == 0 { Ok(()) } else { Err(PagerError) }
+    }
+}
+
+/// [`ZPager::put`]'s copy of page `index` into `page` (`PAGE` bytes), from the file's object:
+/// nonzero if the object no longer has it (cut by a truncate or a hole's punch, so not
+/// written).
+///
+/// # Safety
+/// `arg` is a live `ZBox`; `page` is writable for `PAGE` bytes.
+unsafe extern "C" fn put_copy(arg: *mut c_void, index: u64, page: *mut u8) -> c_int {
+    let zb = arg.cast::<ZBox>();
+    let Some(o) = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o)) else {
+        return 1;
+    };
+    let _io = o.io();
+    let Some(pfn) = o.resident_page(index) else {
+        return 1;
+    };
+    const LEN: usize = 4096;
+    const { assert!(LEN as u64 == PAGE) };
+    // SAFETY: the caller's contract.
+    let out = unsafe { core::slice::from_raw_parts_mut(page, LEN) };
+    o.access(pfn, &mut |p| p.read(out));
+    0
+}
+
 impl Pager for ZPager {
     fn size(&self) -> PageIndex {
         // SAFETY: the box is live while the pager is attached (reclaim detaches it first).
@@ -1989,6 +2067,19 @@ impl Pager for ZPager {
             )
         });
         if error == 0 { Ok(()) } else { Err(PagerError) }
+    }
+
+    /// `zfs_putpages`: pages a mapping wrote go back to the pool.
+    fn writes_back(&self) -> bool {
+        true
+    }
+
+    fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
+        self.put(index, page.len())
+    }
+
+    fn write_back_run(&self, index: PageIndex, buf: &[u8]) -> Result<(), PagerError> {
+        self.put(index, buf.len())
     }
 
     fn block_pages(&self) -> PageIndex {
