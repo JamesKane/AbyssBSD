@@ -4372,3 +4372,52 @@ The lead, reading 51426dce (the cache's prune callback).
 - Invariants:
   - `zfs_init` and `zfs_fini` gain only safe calls (`prune::start`, `prune::stop`); the unsafe call to `zfs_abyss_register_zfs_type` is unchanged.
 - Findings: none.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 7.1
+
+A review agent (Claude Sonnet 5.5), reading only, of 794395a9 (writing). The lead made the fixes
+in the commit after it, tested, not reviewed again.
+
+### kernel/src/exports.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - Each stand-in (`drop_slow!` for `Arc<Vnode>`, `VnodeUse`'s drop, `Mount::vget`, `Mount::cached`) has the generic's own signature and calls exactly its body, so a module's call does what the kernel's own does; each is listed in `keep!`.
+- Findings:
+  - BUG: `VnodeUse`'s drop stand-in ran the drop body and then `drop_in_place`, which dropped the vnode's `Arc` a second time. Resolution: the body is `VnodeUse::release`, which the drop and the stand-in each call once, and nothing else.
+
+### sys/vfs/src/vnode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `VnodeUse::release` is the drop's body, called once, by the drop or the stand-in; it is `unsafe` because a second call would release the use twice.
+- Findings: see exports.rs.
+
+### modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `zfs_zget` returns a znode only with a use of its vnode taken (pushed to the znode's holds under the object's hold) or with the vnode exclusively locked by the calling thread, as FreeBSD's returns a doomed znode only to that thread; an unlinked znode is `ENOENT`.
+  - A write's range copies (`zfs_abyss_uio_copy`, `zfs_abyss_uio_skip`) move at most the transfer's residual count, through the VFS's `Uio`, whose user addresses fault without the file system's locks held (`vn_io_fault`).
+  - `vn_rlimit_fsize` reads the transfer only for a regular file with a credential, as FreeBSD's.
+- Findings:
+  - BUG: `zfs_zget` reached `Mount::vget`, whose load entered the file system again: a deadlock against an unmount waiting to enter exclusively, and an order inversion with the VFS's load lock. Resolution: a file system's `load_guard`, taken before the load lock, enters; `zfs_zget`, already entered, uses `vget_entered`.
+  - BUG: between the table lookup and the use taken, a vnode could be reclaimed and its znode freed; and a recycled vnode gave `ENOENT` where FreeBSD retries. Resolution: the loop of FreeBSD's `zfs_zget`: the znode is read from the object's handle under its hold, a doomed one is let go and retried.
+  - COMMENT: the per-object hold's preemption lock is allocated. Resolution: none; the VFS's table does the same.
+  - COMMENT: `z_seq` is incremented without atomics. Resolution: none; FreeBSD's is a plain increment too, under the vnode lock.
+
+### modules/zfs/src/zpl/fs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `load_guard` enters the file system for the load and gives the guard to the VFS, which drops it after the load lock, so the entering is never taken under it.
+- Findings: see znode.rs.
+
+### modules/zfs/src/zpl/sys.rs, modules/zfs/src/zpl/zfsvfs.rs, modules/zfs/spl/src/uio.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - The new externs match the C's prototypes (the write path's `dmu_*`, `sa_*`, `zfs_log_write`, `zil_commit`, `zfs_abyss_*` helpers); os_layer.c asserts the layouts they take.
+  - The porting layer's `uio` copies within the `zfs_uio_t`'s residual count only.
+- Findings: none.
+
+### sys/sched/src/lock/rw.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants:
+  - `is_write_mine` reads the owner word only, as the untyped lock's does.
+- Findings: none.
