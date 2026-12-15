@@ -319,6 +319,12 @@ impl FileSystem for Zfs {
             // `ACL_MAX_ENTRIES`.
             _PC_ACL_PATH_MAX => Ok(254),
             _PC_NAME_MAX => Ok(255),
+            _PC_HAS_HIDDENSYSTEM => Ok(1),
+            // SAFETY: the file system is mounted.
+            _PC_CLONE_BLKSIZE => Ok(
+                i64::try_from(unsafe { zfs_abyss_clone_blksize(self.zfsvfs) }).unwrap_or(i64::MAX),
+            ),
+            _PC_CASE_INSENSITIVE => Ok(i64::from(self.z().z_case == CASE_INSENSITIVE)),
             _PC_DEALLOC_PRESENT => Ok(1),
             _PC_PIPE_BUF if matches!(kind, Kind::Directory | Kind::Fifo) => Ok(512),
             _PC_PIPE_BUF => Err(Errno::EINVAL),

@@ -54,10 +54,9 @@ unwritten! {
     seq_printf
 }
 
-// spl/spl_uio.c: implement.
+// spl/spl_uio.c: implement (src/uio.rs has the moves).
 unwritten! {
     zfs_uio_fault_move zfs_uio_free_dio_pages zfs_uio_get_dio_pages_alloc zfs_uio_page_aligned
-    zfs_uiocopy zfs_uiomove zfs_uioskip
 }
 
 // zfs/abd_os.c: implement.

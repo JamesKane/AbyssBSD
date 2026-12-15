@@ -318,6 +318,17 @@ pub(crate) type GetData = unsafe extern "C" fn(
     zio: *mut c_void,
 ) -> c_int;
 
+/// What `zfs_abyss_readdir` gives each entry to: its name, object, `DT_*` type and the offset
+/// after it; nonzero to go on.
+pub(crate) type Emit = unsafe extern "C" fn(
+    arg: *mut c_void,
+    name: *const c_char,
+    len: usize,
+    ino: u64,
+    kind: u8,
+    next: u64,
+) -> c_int;
+
 /// A property callback (`dsl_prop_changed_cb_t`).
 pub(crate) type PropCallback = unsafe extern "C" fn(arg: *mut c_void, value: u64);
 
@@ -468,6 +479,21 @@ unsafe extern "C" {
     pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);
     pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
     pub(crate) fn zfs_abyss_zil_header_flags(zilog: *mut Zilog) -> u64;
+    pub(crate) fn zfs_abyss_clone_blksize(zfsvfs: *mut Zfsvfs) -> u64;
+    pub(crate) fn zfs_abyss_dirlook(dzp: *mut Znode, name: *const c_char, zoid: *mut u64) -> c_int;
+    pub(crate) fn zfs_abyss_readdir(
+        zp: *mut Znode,
+        offset: u64,
+        show_ctldir: c_int,
+        emit: Emit,
+        arg: *mut c_void,
+    ) -> c_int;
+    pub(crate) fn zfs_abyss_readlink(
+        zp: *mut Znode,
+        buf: *mut u8,
+        len: usize,
+        done: *mut usize,
+    ) -> c_int;
 }
 
 /// The tag the C's holds are taken under (`FTAG`): any address of the layer's.

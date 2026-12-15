@@ -234,6 +234,12 @@ pub trait Node: Send + Sync + Any {
     /// if inactive freed it).
     fn reclaim(self: Box<Self>, s: &Sleepable);
 
+    /// `pathconf` of what depends on this file (`VOP_PATHCONF`, ZFS's `_PC_MIN_HOLE_SIZE`):
+    /// `None` for the file system's answer ([`crate::FileSystem::pathconf`]).
+    fn pathconf(&self, _s: &Sleepable, _name: u32) -> Option<Result<i64, Errno>> {
+        None
+    }
+
     /// `FIOSEEKDATA` (`data`) or `FIOSEEKHOLE` on a regular file, from
     /// `offset`, which lies inside it: where the next data begins (`ENXIO`
     /// if only the end's hole is left), or the next hole (the file's size

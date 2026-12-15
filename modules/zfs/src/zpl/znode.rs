@@ -356,6 +356,67 @@ fn chflags(pflags: u64) -> u32 {
         .fold(0, |f, (_, ours)| f | ours)
 }
 
+/// `zfs_show_ctldir`: the root of a file system whose `.zfs` is made and visible. It is made
+/// with snapshots' mounts, in stage Z3 (docs/ZFS-Z2.md §10 b); until then `z_ctldir` is null.
+fn show_ctldir(z: &Zfsvfs, zp: &Znode) -> bool {
+    zp.z_id == z.z_root && !z.z_ctldir.is_null() && z.z_show_ctldir == SNAPDIR_VISIBLE
+}
+
+/// A directory entry's `DT_*` type as a kind; one of none (`DT_UNKNOWN`, which entries of old
+/// file systems may have) as a regular file, as a type the VFS checks again at the load.
+fn kind(dt: u8) -> Kind {
+    match dt {
+        1 => Kind::Fifo,
+        2 => Kind::CharDevice,
+        4 => Kind::Directory,
+        6 => Kind::BlockDevice,
+        10 => Kind::Symlink,
+        12 => Kind::Socket,
+        _ => Kind::Regular,
+    }
+}
+
+/// What `readdir` hands `zfs_abyss_readdir`'s entries to.
+struct Walk<'a, 'b> {
+    f: &'a mut dyn FnMut(DirEntry<'_>) -> bool,
+    _b: core::marker::PhantomData<&'b ()>,
+}
+
+unsafe extern "C" fn emit(
+    arg: *mut c_void,
+    name: *const core::ffi::c_char,
+    len: usize,
+    ino: u64,
+    dt: u8,
+    next: u64,
+) -> c_int {
+    // SAFETY: `readdir` passes its `Walk`, alive for the call, and the C a name of `len`
+    // bytes alive for this callback.
+    let (w, name) = unsafe {
+        (
+            &mut *arg.cast::<Walk<'_, '_>>(),
+            core::slice::from_raw_parts(name.cast::<u8>(), len),
+        )
+    };
+    c_int::from((w.f)(DirEntry {
+        name,
+        ino,
+        kind: kind(dt),
+        next,
+    }))
+}
+
+/// `name` with its terminating NUL, for the C.
+fn c_name(name: &[u8]) -> Result<Vec<u8>, Errno> {
+    if name.contains(&0) {
+        return Err(Errno::EINVAL);
+    }
+    let mut c = Vec::with_capacity(name.len() + 1);
+    c.extend_from_slice(name);
+    c.push(0);
+    Ok(c)
+}
+
 /// `zfs_fuid_map_id`: an ID with no domain is itself; any other is nobody.
 fn fuid(id: u64) -> u32 {
     if id >> 32 == 0 {
@@ -400,8 +461,8 @@ impl ZNode {
         // SAFETY: as above.
         unsafe { sa_object_size(zp.z_sa_hdl, &raw mut blksize, &raw mut nblocks) };
         let mut nlink = zp.z_links;
-        // The root counts `.zfs` among its links when that is shown (`zfs_show_ctldir`).
-        if zp.z_id == z.z_root && z.z_show_ctldir != 0 && nlink < u64::from(u32::MAX) {
+        // The root counts `.zfs` among its links when that is shown.
+        if show_ctldir(z, zp) && nlink < u64::from(u32::MAX) {
             nlink += 1;
         }
         Ok(Attr {
@@ -441,6 +502,28 @@ impl Node for ZNode {
 
     fn setattr(&mut self, _s: &Sleepable, _cred: &Cred, _a: &SetAttr) -> Result<(), Errno> {
         Err(Errno::EROFS)
+    }
+
+    /// `zfs_pathconf`'s `_PC_MIN_HOLE_SIZE`: a file's block size, or the record size for a
+    /// file of one block (which may grow) and a directory.
+    fn pathconf(&self, _s: &Sleepable, name: u32) -> Option<Result<i64, Errno>> {
+        if name != abi::fcntl::_PC_MIN_HOLE_SIZE {
+            return None;
+        }
+        let (z, zp) = (self.zfsvfs(), self.zp());
+        let iosize = i64::try_from(z.z_max_blksz).unwrap_or(i64::MAX);
+        Some(match zp.z_mode & S_IFMT {
+            S_IFREG => {
+                let blksz = i64::from(zp.z_blksz);
+                Ok(if zp.z_size <= u64::from(zp.z_blksz) {
+                    blksz.max(iosize)
+                } else {
+                    blksz
+                })
+            }
+            S_IFDIR => Ok(iosize),
+            _ => Err(Errno::EINVAL),
+        })
     }
 
     /// `zfs_freebsd_reclaim`: the znode goes with the node ([`Drop`]).
@@ -488,9 +571,25 @@ impl Drop for ZNode {
 }
 
 impl DirectoryNode for ZNode {
-    /// Names are looked up with step 6.2 of docs/ZFS-Z2.md.
-    fn lookup(&self, _s: &Sleepable, _name: &[u8]) -> Result<u64, Errno> {
-        Err(Errno::EOPNOTSUPP)
+    /// `zfs_lookup` of a name (the VFS has `.` and `..`, and checks the right to search):
+    /// `zfs_dirent_lookup`'s match, the object number of the entry. `.zfs` is found from
+    /// stage Z3 (docs/ZFS-Z2.md §10 b), when it is made.
+    fn lookup(&self, _s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
+        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        let cname = c_name(name)?;
+        let mut zoid = 0u64;
+        // SAFETY: the znode is live and entered; a C string and a place for the result.
+        let error = unsafe {
+            zfs_abyss_dirlook(&raw mut (*self.zb).zn, cname.as_ptr().cast(), &raw mut zoid)
+        };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        // Lookups turn directory prefetching on again (`zfs_dirlook`'s caller,
+        // `zfs_lookup`, through `zfs_dirent_lookup`).
+        // SAFETY: a plain store to the znode's flag, as the C's.
+        unsafe { (*self.zb).zn.z_zn_prefetch = 1 };
+        Ok(zoid)
     }
 
     /// The parent, from the znode's attributes; the root is its own.
@@ -558,14 +657,34 @@ impl DirectoryNode for ZNode {
         Err(Errno::EROFS)
     }
 
-    /// Entries are listed with step 6.3 of docs/ZFS-Z2.md.
+    /// `zfs_readdir`: `.`, `..`, then the directory's entries in its ZAP's order, each with
+    /// the serialized cursor after it as its offset.
     fn readdir(
         &self,
         _s: &Sleepable,
-        _from: u64,
-        _f: &mut dyn FnMut(DirEntry<'_>) -> bool,
+        from: u64,
+        f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
-        Err(Errno::EOPNOTSUPP)
+        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        let show = c_int::from(show_ctldir(self.zfsvfs(), self.zp()));
+        let mut walk = Walk {
+            f,
+            _b: core::marker::PhantomData,
+        };
+        // SAFETY: the znode is live and entered; `emit` gets `walk` for this call only.
+        let error = unsafe {
+            zfs_abyss_readdir(
+                &raw mut (*self.zb).zn,
+                from,
+                show,
+                emit,
+                (&raw mut walk).cast(),
+            )
+        };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        Ok(())
     }
 }
 
@@ -581,8 +700,20 @@ impl RegularNode for ZNode {
 }
 
 impl SymlinkNode for ZNode {
-    /// Links are read with step 6.3 of docs/ZFS-Z2.md.
+    /// `zfs_readlink`: the link's text, its size the znode's.
     fn target(&self, _s: &Sleepable) -> Result<Vec<u8>, Errno> {
-        Err(Errno::EOPNOTSUPP)
+        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        let len = usize::try_from(self.zp().z_size).map_err(|_| Errno::EIO)?;
+        let mut buf = alloc::vec![0u8; len];
+        let mut done = 0usize;
+        // SAFETY: the znode is live and entered; the buffer is `len` bytes.
+        let error = unsafe {
+            zfs_abyss_readlink(&raw mut (*self.zb).zn, buf.as_mut_ptr(), len, &raw mut done)
+        };
+        if error != 0 {
+            return Err(errno(error));
+        }
+        buf.truncate(done);
+        Ok(buf)
     }
 }

@@ -24,6 +24,11 @@
 #include <sys/zfs_acl.h>
 #include <sys/zfs_sa.h>
 #include <sys/zfs_znode.h>
+#include <sys/zap.h>
+#include <sys/u8_textprep.h>
+#include <sys/dirent.h>
+#include <sys/zfs_ctldir.h>
+#include <sys/zfs_vnops.h>
 #include <sys/kstat.h>
 #include <sys/procfs_list.h>
 #include <sys/zfs_quota.h>
@@ -984,6 +989,10 @@ _Static_assert(ZPL_ATIME == 0 && ZPL_MTIME == 1 && ZPL_CTIME == 2 && ZPL_CRTIME 
     ZPL_XATTR == 9 && ZPL_RDEV == 10 && ZPL_FLAGS == 11 && ZPL_UID == 12 &&
     ZPL_GID == 13 && ZPL_SYMLINK == 17 && ZPL_PROJID == 21 && ZPL_END == 22,
     "zpl_attr_t");
+_Static_assert(sizeof (struct uio) == 48 && offsetof(struct uio, uio_offset) == 16 &&
+    offsetof(struct uio, uio_resid) == 24 && offsetof(struct uio, uio_segflg) == 32 &&
+    offsetof(struct uio, uio_rw) == 36 && sizeof (iovec_t) == 16 &&
+    UIO_SYSSPACE == 1 && UIO_NOCOPY == 2 && UIO_READ == 0, "struct uio (spl/src/uio.rs)");
 _Static_assert(VREG == 1 && VDIR == 2 && VBLK == 3 && VCHR == 4 && VLNK == 5 &&
     VSOCK == 6 && VFIFO == 7, "vtype");
 _Static_assert(offsetof(struct vnode, v_data) == 0 &&
@@ -1012,4 +1021,153 @@ uint64_t
 zfs_abyss_zil_header_flags(zilog_t *zilog)
 {
 	return (zilog->zl_header->zh_flags);
+}
+
+/*
+ * Directory entries and links, for the file system layer (modules/zfs/src/zpl/dir.rs), as
+ * FreeBSD's zfs_vnops_os.c and zfs_dir.c find them.
+ */
+
+/*
+ * The object directory `dzp` names `name`: zfs_dirent_lookup's match type and
+ * zfs_match_find's lookup. 0, or the ZAP's error (ENOENT for none). With `utf8`, a name that
+ * is not UTF-8 is EILSEQ (zfs_lookup).
+ */
+int
+zfs_abyss_dirlook(znode_t *dzp, const char *name, uint64_t *zoid)
+{
+	zfsvfs_t *zfsvfs = dzp->z_zfsvfs;
+	matchtype_t mt = 0;
+	int error = 0;
+
+	if (zfsvfs->z_utf8 && u8_validate(name, strlen(name), NULL,
+	    U8_VALIDATE_ENTIRE, &error) < 0)
+		return (SET_ERROR(EILSEQ));
+	if (dzp->z_unlinked)
+		return (SET_ERROR(ENOENT));
+	if (zfsvfs->z_norm != 0) {
+		mt = MT_NORMALIZE;
+		if (zfsvfs->z_case == ZFS_CASE_MIXED)
+			mt |= MT_MATCH_CASE;
+		error = zap_lookup_norm(zfsvfs->z_os, dzp->z_id, name, 8, 1,
+		    zoid, mt, NULL, 0, NULL);
+	} else {
+		error = zap_lookup(zfsvfs->z_os, dzp->z_id, name, 8, 1, zoid);
+	}
+	*zoid = ZFS_DIRENT_OBJ(*zoid);
+	return (error);
+}
+
+/*
+ * zfs_readdir's walk from `offset`: `.` (0), `..` (1), `.zfs` (2, when shown), then the
+ * directory's ZAP from a serialized cursor (above 3). `emit` gets each entry with the offset
+ * after it, and returns nonzero to go on. 0 at the end or when `emit` stops; an error
+ * otherwise.
+ */
+int
+zfs_abyss_readdir(znode_t *zp, uint64_t offset, int show_ctldir,
+    int (*emit)(void *, const char *, size_t, uint64_t, uint8_t, uint64_t),
+    void *arg)
+{
+	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
+	objset_t *os = zfsvfs->z_os;
+	zap_cursor_t zc;
+	zap_attribute_t *zap;
+	uint64_t parent, objnum;
+	uint8_t type;
+	int error;
+
+	if ((error = sa_lookup(zp->z_sa_hdl, SA_ZPL_PARENT(zfsvfs), &parent,
+	    sizeof (parent))) != 0)
+		return (error);
+	if (zp->z_unlinked)
+		return (0);
+	zap = zap_attribute_long_alloc();
+	if (offset <= 3)
+		zap_cursor_init(&zc, os, zp->z_id);
+	else
+		zap_cursor_init_serialized(&zc, os, zp->z_id, offset);
+	for (;;) {
+		if (offset == 0) {
+			(void) strcpy(zap->za_name, ".");
+			objnum = zp->z_id;
+			type = DT_DIR;
+		} else if (offset == 1) {
+			(void) strcpy(zap->za_name, "..");
+			objnum = parent;
+			type = DT_DIR;
+		} else if (offset == 2 && show_ctldir) {
+			(void) strcpy(zap->za_name, ZFS_CTLDIR_NAME);
+			objnum = ZFSCTL_INO_ROOT;
+			type = DT_DIR;
+		} else {
+			if ((error = zap_cursor_retrieve(&zc, zap)) != 0) {
+				if (error == ENOENT)
+					error = 0;
+				break;
+			}
+			if (zap->za_integer_length != 8 ||
+			    zap->za_num_integers != 1) {
+				cmn_err(CE_WARN, "zap_readdir: bad directory "
+				    "entry, obj = %lld, offset = %lld\n",
+				    (u_longlong_t)zp->z_id,
+				    (u_longlong_t)offset);
+				error = SET_ERROR(ENXIO);
+				break;
+			}
+			objnum = ZFS_DIRENT_OBJ(zap->za_first_integer);
+			type = ZFS_DIRENT_TYPE(zap->za_first_integer);
+		}
+		if (offset > 2 || (offset == 2 && !show_ctldir)) {
+			zap_cursor_advance(&zc);
+			offset = zap_cursor_serialize(&zc);
+		} else {
+			offset += 1;
+		}
+		if (zp->z_zn_prefetch)
+			dmu_prefetch_dnode(os, objnum, ZIO_PRIORITY_SYNC_READ);
+		if (!emit(arg, zap->za_name, strlen(zap->za_name), objnum, type,
+		    offset))
+			break;
+	}
+	/* A lookup turns prefetching on again (zfs_readdir's update). */
+	zp->z_zn_prefetch = B_FALSE;
+	zap_cursor_fini(&zc);
+	zap_attribute_free(zap);
+	return (error);
+}
+
+/*
+ * zfs_readlink into a kernel buffer: the link's bytes, at most `len`, and in `*done` how
+ * many.
+ */
+int
+zfs_abyss_readlink(znode_t *zp, void *buf, size_t len, size_t *done)
+{
+	iovec_t iov = { .iov_base = buf, .iov_len = len };
+	struct uio auio = { .uio_iov = &iov, .uio_iovcnt = 1,
+	    .uio_offset = 0, .uio_resid = len, .uio_segflg = UIO_SYSSPACE,
+	    .uio_rw = UIO_READ, .uio_td = NULL };
+	zfs_uio_t uio;
+	int error;
+
+	zfs_uio_init(&uio, &auio);
+	if (zp->z_is_sa)
+		error = sa_lookup_uio(zp->z_sa_hdl,
+		    SA_ZPL_SYMLINK(zp->z_zfsvfs), &uio);
+	else
+		error = zfs_sa_readlink(zp, &uio);
+	*done = len - zfs_uio_resid(&uio);
+	return (error);
+}
+
+/* zfs_freebsd_pathconf's _PC_CLONE_BLKSIZE. */
+uint64_t
+zfs_abyss_clone_blksize(zfsvfs_t *zfsvfs)
+{
+	if (!zfs_bclone_enabled || !spa_feature_is_enabled(
+	    dmu_objset_spa(zfsvfs->z_os), SPA_FEATURE_BLOCK_CLONING))
+		return (0);
+	return (dsl_dataset_feature_is_active(zfsvfs->z_os->os_dsl_dataset,
+	    SPA_FEATURE_LARGE_BLOCKS) ? SPA_MAXBLOCKSIZE : SPA_OLD_MAXBLOCKSIZE);
 }

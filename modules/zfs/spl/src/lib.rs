@@ -36,6 +36,8 @@ mod thread;
 #[cfg(target_os = "none")]
 mod time;
 #[cfg(target_os = "none")]
+mod uio;
+#[cfg(target_os = "none")]
 mod va;
 
 #[cfg(target_os = "none")]

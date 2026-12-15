@@ -895,21 +895,21 @@ pub(super) fn pathconf(s: &Sleepable, path_ptr: u64, name: u64, nofollow: bool) 
         Walk::FOLLOW
     };
     let v = crate::fs::lookup(s, &p, At::Cwd, path, walk)?;
-    pathconf_of(&v, name)
+    pathconf_of(s, &v, name)
 }
 
 /// `fpathconf(fd, name)`.
 pub(super) fn fpathconf(s: &Sleepable, fd: u64, name: u64) -> SysResult {
     let f = super::io::current_file(s, fd, &crate::capsicum::rights::FPATHCONF)?;
     match f.vnode() {
-        Some(v) => pathconf_of(v, name),
+        Some(v) => pathconf_of(s, v, name),
         // A pipe: only its buffer size means anything.
         None if u32::try_from(name) == Ok(_PC_PIPE_BUF) => Ok(512),
         None => Err(Errno::EINVAL),
     }
 }
 
-fn pathconf_of(v: &Vnode, name: u64) -> SysResult {
+fn pathconf_of(s: &Sleepable, v: &Vnode, name: u64) -> SysResult {
     let name = u32::try_from(name).map_err(|_| Errno::EINVAL)?;
     // On a mount that keeps POSIX.1e ACLs, they are there, at full size
     // (`ufs_pathconf`).
@@ -927,6 +927,9 @@ fn pathconf_of(v: &Vnode, name: u64) -> SysResult {
             abi::fcntl::_PC_ACL_PATH_MAX => return Ok(u64::from(abi::acl::ACL_MAX_COUNT)),
             _ => {}
         }
+    }
+    if let Some(r) = v.pathconf(s, name)? {
+        return Ok(r.cast_unsigned());
     }
     let r = v.mount().fs().pathconf(v.kind(), name)?;
     Ok(r.cast_unsigned())

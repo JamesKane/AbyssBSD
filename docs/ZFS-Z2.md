@@ -577,3 +577,20 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `nfsv4acls` follow `ffs_mount` and `ffs_mountfs`: both options are refused before the disk is
   touched, and the superblock's ACL flags win over the options with FreeBSD's warning, where
   ours refused the mount after making it.
+- **Steps 6.2 and 6.3, names, entries and links** (2026-12-15). `lookup` is `zfs_lookup`'s
+  match (`zfs_dirent_lookup`'s match type, `zfs_match_find`, `EILSEQ` for a name that is not
+  UTF-8 where `utf8only` is set); `readdir` is `zfs_readdir`'s walk (`.`, `..`, the ZAP from a
+  serialized cursor, each entry's offset the cursor after it, its type the entry's); `readlink`
+  is `zfs_readlink` (the system attribute, or the old layout's bonus or block). They are
+  `os_layer.c`'s, over FreeBSD's code, and the porting layer's `zfs_uiomove`, `zfs_uiocopy`
+  and `zfs_uioskip` now move kernel-space transfers (`spl/src/uio.rs`). `pathconf` gains a
+  per-file answer (`Node::pathconf`, `VOP_PATHCONF`'s place) for ZFS's `_PC_MIN_HOLE_SIZE`,
+  and ZFS answers `_PC_HAS_HIDDENSYSTEM`, `_PC_CLONE_BLKSIZE` and `_PC_CASE_INSENSITIVE` as
+  FreeBSD's. `.zfs` is neither found nor listed, nor counted in the root's links, as FreeBSD's
+  `zfs_show_ctldir` says while `z_ctldir` is not made (Z3). The `kld` case `zfs_listing` mounts
+  FreeBSD's populated pool with its two datasets over their directories, as FreeBSD listed it:
+  `ls -loR` matches `abz2pop-listing.txt` (owners by number, there being no password file; times
+  in the capture machine's zone, US Central; the `+` of a file with a list and `ls`'s complaint
+  that it cannot read one masked until step 8), and every `pathconf` name of the listing's
+  `getconf -a` matches. The C's `zfs_zget` is written when a caller of it is (the access checks
+  of extended attribute files, step 6.5, and writing).

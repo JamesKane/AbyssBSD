@@ -498,6 +498,12 @@ impl Vnode {
         Ok(self.read(s).live()?.node().attr(s))
     }
 
+    /// Its own answer to `pathconf` of `name`, if its file system has one per file
+    /// ([`crate::node::Node::pathconf`]).
+    pub fn pathconf(&self, s: &Sleepable, name: u32) -> Result<Option<i64>, Errno> {
+        self.read(s).live()?.node().pathconf(s, name).transpose()
+    }
+
     /// What an access check reads of it.
     pub fn perm(&self, s: &Sleepable) -> Result<crate::node::Perm, Errno> {
         Ok(self.read(s).live()?.node().perm(s))

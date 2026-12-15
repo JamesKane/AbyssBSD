@@ -41,6 +41,7 @@
 #include <kenv.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1846,6 +1847,155 @@ zfs_mount_one(const char *pool, const char *import_opt, int id)
 }
 
 /*
+ * FreeBSD's `ls -loR` of abz2pop (tests/corpus/zfs/z2/abz2pop-listing.txt), as
+ * listing_mask leaves it, with the owners' numbers for their names (the image
+ * has no password file).
+ */
+static const char pop_listing[] =
+    "drwxr-xr-- 4 0 0 uarch 8 Dec 14 15:20 dir\n"
+    "drwxr-xr-x 2 0 0 uarch 4 Dec 14 15:20 gz\n"
+    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
+    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 random\n"
+    "-rw-r--r-- 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
+    "drwxr-xr-x 3 0 0 uarch 6 Dec 14 15:20 xdir\n"
+    "\n"
+    "./dir:\n"
+    "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
+    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 hard\n"
+    "-rw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
+    "drwxr-xr-x 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
+    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
+    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
+    "\n"
+    "./dir/inheriteddir:\n"
+    "\n"
+    "./dir/sub:\n"
+    "\n"
+    "./gz:\n"
+    "-rw-r--r-- 1 0 0 uarch 262144 Dec 14 15:20 random\n"
+    "-rw-r--r-- 1 0 0 uarch 1200000 Dec 14 15:20 text\n"
+    "\n"
+    "./xdir:\n"
+    "drwxr-xr-- 4 0 0 uarch 8 Dec 14 15:20 dir\n"
+    "-rw-r--r-- 1 0 0 uarch 4194304 Dec 14 15:20 holes\n"
+    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 random\n"
+    "-rw-r--r-- 1 0 0 uarch,nodump 880000 Dec 14 15:20 text\n"
+    "\n"
+    "./xdir/dir:\n"
+    "prw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 fifo\n"
+    "-rw-r--r-- 2 0 0 uarch 524288 Jan 2 2000 hard\n"
+    "-rw-r--r-- 1 0 0 uarch 0 Dec 14 15:20 inherited\n"
+    "drwxr-xr-x 2 0 0 uarch 2 Dec 14 15:20 inheriteddir\n"
+    "lrwxr-xr-x 1 0 0 uarch 9 Dec 14 15:20 link -> ../random\n"
+    "drwsr-x--- 2 65534 0 uarch 2 Dec 14 15:20 sub\n"
+    "\n"
+    "./xdir/dir/inheriteddir:\n"
+    "\n"
+    "./xdir/dir/sub:\n"
+    "";
+
+/*
+ * `ls -l`'s output without its `total` lines, its `+` marks of access lists and
+ * its complaints that a file has none to read (lists are read from step 8), its
+ * columns' runs of blanks as one.
+ */
+static void
+listing_mask(char *text)
+{
+	static const char acl[] = ": Operation not supported\n";
+	char *in = text, *out = text, *eol;
+
+	while (*in != '\0') {
+		if (in == text || in[-1] == '\n') {
+			eol = strchr(in, '\n');
+			if (strncmp(in, "total ", 6) == 0 || (eol != NULL &&
+			    strncmp(in, "ls: ", 4) == 0 &&
+			    eol + 1 - in >= (ptrdiff_t)sizeof(acl) - 1 &&
+			    strncmp(eol + 2 - sizeof(acl), acl, sizeof(acl) - 1) == 0)) {
+				in = eol != NULL ? eol + 1 : in + strlen(in);
+				continue;
+			}
+		}
+		if (*in == '+') {
+			in++;
+			continue;
+		}
+		if ((*in == ' ' || *in == '\t') && out > text &&
+		    (out[-1] == ' ')) {
+			in++;
+			continue;
+		}
+		*out++ = *in == '\t' ? ' ' : *in;
+		in++;
+	}
+	*out = '\0';
+}
+
+/*
+ * FreeBSD's populated pool, mounted read-only as FreeBSD listed it (its datasets xdir and gz
+ * over their directories), lists as there (tests/corpus/zfs/z2/abz2pop-listing.txt). The
+ * `+` of a file with an access list is masked until lists are read (step 8).
+ */
+static void
+zfs_listing(void)
+{
+	static char out[16384];
+	char *ls[] = { __DECONST(char *, "/rescue/ls"), __DECONST(char *, "-loR"),
+	    __DECONST(char *, "."), NULL };
+	int status;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "-oreadonly=on", "abz2pop", NULL);
+	(void)mkdir("/tmp/zmnt", 0755);
+	CHECK(shell("/rescue/mount -t zfs -o ro abz2pop /tmp/zmnt && "
+	    "/rescue/mount -t zfs -o ro abz2pop/xdir /tmp/zmnt/xdir && "
+	    "/rescue/mount -t zfs -o ro abz2pop/gz /tmp/zmnt/gz") == 0, "mounts");
+	CHECK(chdir("/tmp/zmnt") == 0, "%s", strerror(errno));
+	/* The times as the capture's machine showed them: US Central, in winter. */
+	CHECK(setenv("TZ", "CST6", 1) == 0, "%s", strerror(errno));
+	status = run(ls, out, sizeof(out));
+	CHECK(unsetenv("TZ") == 0, "%s", strerror(errno));
+	CHECK(chdir("/") == 0, "%s", strerror(errno));
+	listing_mask(out);
+	CHECK(status == 0 && strcmp(out, pop_listing) == 0,
+	    "ls -loR, status %d:\n%s", status, out);
+	{
+		/* getconf -a's names (the listing's getconf); -1 is "undefined". */
+		static const struct {
+			int name;
+			long value;
+		} conf[] = {
+			{ _PC_ACL_EXTENDED, 0 }, { _PC_ACL_NFS4, 1 },
+			{ _PC_ACL_PATH_MAX, 254 }, { _PC_CAP_PRESENT, 0 },
+			{ _PC_DEALLOC_PRESENT, 1 }, { _PC_FILESIZEBITS, 64 },
+			{ _PC_INF_PRESENT, 0 }, { _PC_LINK_MAX, 9223372036854775807L },
+			{ _PC_MAC_PRESENT, 0 }, { _PC_MAX_CANON, -1 },
+			{ _PC_MAX_INPUT, -1 }, { _PC_MIN_HOLE_SIZE, 131072 },
+			{ _PC_NAME_MAX, 255 }, { _PC_PATH_MAX, 1024 },
+			{ _PC_PIPE_BUF, 512 }, { _PC_ALLOC_SIZE_MIN, -1 },
+			{ _PC_REC_INCR_XFER_SIZE, -1 }, { _PC_REC_MAX_XFER_SIZE, -1 },
+			{ _PC_REC_MIN_XFER_SIZE, -1 }, { _PC_REC_XFER_ALIGN, -1 },
+			{ _PC_SYMLINK_MAX, -1 }, { _PC_CHOWN_RESTRICTED, -1 },
+			{ _PC_NO_TRUNC, -1 }, { _PC_VDISABLE, -1 },
+			{ _PC_ASYNC_IO, 200112 }, { _PC_PRIO_IO, -1 },
+			{ _PC_SYNC_IO, -1 },
+		};
+		size_t i;
+		long v;
+
+		for (i = 0; i < nitems(conf); i++) {
+			v = pathconf("/tmp/zmnt", conf[i].name);
+			CHECK(v == conf[i].value, "pathconf %d: %ld, not %ld",
+			    conf[i].name, v, conf[i].value);
+		}
+	}
+	printf("kld: FreeBSD's pool lists as there\n");
+	CHECK(unmount("/tmp/zmnt/gz", 0) == 0, "%s", strerror(errno));
+	CHECK(unmount("/tmp/zmnt/xdir", 0) == 0, "%s", strerror(errno));
+	CHECK(unmount("/tmp/zmnt", 0) == 0, "%s", strerror(errno));
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+}
+
+/*
  * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, whose mount on a writable
  * pool is refused until replay comes with writing (step 7) and which mounts on a
@@ -1864,6 +2014,7 @@ zfs_mounts(int id)
 	zfs_mount_one("abz2pop", "-oreadonly=on", id);
 	zfs_mount_one("abz2pop", "-oreadonly=off", id);
 	zfs_mount_one("abz2zil", "-oreadonly=on", id);
+	zfs_listing();
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz2zil", NULL, NULL);
 	status = run(mount, out, sizeof(out));
 	CHECK(status != 0 && strstr(out, "Operation not supported") != NULL,
