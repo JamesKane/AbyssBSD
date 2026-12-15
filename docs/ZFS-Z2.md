@@ -48,8 +48,9 @@ on FreeBSD 15.1, and `gzip` pools read. In full, on both architectures:
    replay. FreeBSD's own `cddl/zfs` kyua tests are not usable: they fail on FreeBSD 15.1 too.
 5. Module lifetime: `kldunload` is refused while a dataset is mounted or anything of a past mount
    remains; a loop of import, mount, write, unmount, export and unload leaves nothing behind; a
-   forced unmount with a file open and mapped, then unload, then touching the file, gives an error
-   or `SIGBUS`, not a panic; a reboot with datasets mounted unmounts them and the pool imports
+   forced unmount with a file open and mapped, then unload, then touching the file, answers as
+   FreeBSD's does (`tests/corpus/zfs/z2/doomed/`: `EBADF`, `ENXIO`, the mapping zero-filled
+   memory), not a panic; a reboot with datasets mounted unmounts them and the pool imports
    clean.
 6. Stack high-water marks (§7) within 12 KiB on every path it names.
 7. Sequential and small-file speed are recorded, not gated.
@@ -102,7 +103,7 @@ they opt in.
 | K2 | **Exports for modules** of `vfs` (mounts, vnodes, the name cache, `pagecache`, `Mount::prune` for vnode recycling) and of `vm` objects and pagers; `page_ops` public in a `sys/` crate | `ktest_fs` links against them |
 | K3 | **A file system may take over the namespace and attribute decisions.** `checks_access()` becomes a capability under which `vfs::ops` keeps only the structural checks (read-only mount, `.` and `..`, kinds, mount points, `ETXTBSY`) and leaves to the file system what UFS's rules decide today: access, sticky-bit and flag checks on remove and rename, owner checks and flag rules in `setattr`, the new file's group and set-group-ID bit, inheritance. The caller's credential reaches `create`, `remove`, `rename`, `link`, `setattr`, `attr` (which may then fail), `readdir`, `read`, `write` (with FreeBSD's I/O flags: append, sync, direct), `deallocate`, the extended attribute calls, and new `open` and `close` hooks. The generic checks are restated in FreeBSD's `VOP_ACCESSX` terms (`VADMIN`, `VDELETE`, `VDELETE_CHILD`, `VAPPEND`, `VWRITE_ACL`, `VWRITE_OWNER`). Also: `RegularNode::allocate`, whose default is today's emulation and which a file system may refuse with `EOPNOTSUPP` (FreeBSD's ZFS does, and `posix_fallocate` returns it); an `advise` hook (`posix_fadvise`); a node `ioctl` hook for file `ioctl`s | pjdfstest on UFS and tmpfs unchanged; `ktest_fs` answering differently from UFS where pjdfstest's `FreeBSD:ZFS` branches do |
 | K4 | **NFSv4 access control lists**: `ACL_TYPE_NFS4` in the `__acl_*` system calls with their layout in `abi-check`, FreeBSD's `acl_nfs4_check` and trivial-list helpers in `sys/vfs`, `_PC_ACL_NFS4`, `MNT_NFS4ACLS` no longer refused; access through K3's masks | UFS with `-o nfsv4acls` (§10 a): FreeBSD's `tests/sys/acl` (`tools-nfs4*`) as on FreeBSD |
-| K5 | **A file system's own cache beside the pages.** Copy to and from resident pages without creating them (`mappedread`, `update_pages`); a pager that may sleep, take locks and wait for a transaction group, with a `Sleepable`, from faults, `msync` and the page daemon's laundry; a pager write that leaves pages dirty without error (ZFS's over-quota skip, `zfs_vnops_os.c:4455-4461`) and one that completes later (`VM_PAGER_PEND`); size changes and range purges; the order between page busy and a file system's range lock written down as FreeBSD's `zfs_getpages` has it (unbusy, take the range lock, grab again: `zfs_vnops_os.c:4206-4240`); **at reclaim a dead pager** that answers faults with `SIGBUS`, after pending write-backs drain | `ktest_fs`: `fsx` with mapping on, under memory pressure; a slow pager; forced unmount with a mapped file |
+| K5 | **A file system's own cache beside the pages.** Copy to and from resident pages without creating them (`mappedread`, `update_pages`); a pager that may sleep, take locks and wait for a transaction group, with a `Sleepable`, from faults, `msync` and the page daemon's laundry; a pager write that leaves pages dirty without error (ZFS's over-quota skip, `zfs_vnops_os.c:4455-4461`) and one that completes later (`VM_PAGER_PEND`); size changes and range purges; the order between page busy and a file system's range lock written down as FreeBSD's `zfs_getpages` has it (unbusy, take the range lock, grab again: `zfs_vnops_os.c:4206-4240`); **at reclaim a dead pager**, after pending write-backs drain, that leaves the mapping plain memory as FreeBSD's `vgone` does: what was resident goes (dirty pages ZFS could not write stay), the rest reads zero, stores stay, no signal (`tests/corpus/zfs/z2/doomed/`) | `ktest_fs`: `fsx` with mapping on, under memory pressure; a slow pager; forced unmount with a mapped file |
 | K6 | **No page faults under a file system's locks** (FreeBSD's `vn_io_fault`, which ZFS asks for with `MNTK_NO_IOPF`): a file system that opts in gets `read` and `write` with the user's pages faulted in and held first, and copies that do not fault, retried in pieces when they would; `Uio` gains a no-fault mode and a prefault | `ktest_fs`: `write(fd, mmap(fd))` and `read` into a mapping of the same range, which deadlock without it |
 | K7 | **`statfs` and identity from the file system**: `f_fsid` and the `st_dev` of its files (ZFS's are the dataset's GUID), kept apart from the mount's internal key (cross-device checks, name-cache purges, `MNT_BYFSID`); `f_namemax`, `f_iosize` | `ktest_fs` |
 | K8 | **`copy_file_range` handed to the file system** when both files' mounts are of its type (FreeBSD's rule, `vfs_vnops.c:3371`: clones cross datasets of a pool); the generic copy refuses `COPY_FILE_RANGE_CLONE` with `EOPNOTSUPP` (`vfs_vnops.c:3590`; ours copies today); `_PC_CLONE_BLKSIZE` from the file system | `ktest_fs`; UFS and tmpfs answer as FreeBSD's do |
@@ -437,9 +438,16 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `Mount::fs()` lends through a count (FreeBSD's `vfs_busy`); a forced unmount, after reclaiming
   every vnode, waits for the count to drain, then drops the file system and its `TypeHold` and
   answers later calls with a dead file system (`dead_vnodeops`' errors). At reclaim the object's
-  pager becomes a dead pager after its write-backs drain (faults give `SIGBUS`), and the old
-  pager is dropped once no fill holds it. `fs_module`'s unload after a forced unmount then
-  succeeds, as on FreeBSD, and touching the file gives `ENXIO` or `SIGBUS`.
+  pager becomes a dead pager after its write-backs drain, and the old pager is dropped once no
+  fill holds it. FreeBSD's answers, recorded on 15.1 for UFS and ZFS
+  (`tests/corpus/zfs/z2/doomed/`): `fstat`, `fstatfs`, `lseek`, `ftruncate` give `EBADF`;
+  `read`, `write` `ENXIO`; `msync`, `fsync` succeed; the mapping is memory: resident pages go
+  (ZFS keeps one dirtied through the mapping), everything reads zero, stores stay, no signal;
+  `mmap` again `ENOENT`. Split in two: (a1) the count, the dead file system and the unload, with
+  no mapping (`fs_module`'s unload after a forced unmount then succeeds); (a2) the dead pager,
+  after (b) gives `ktest_fs` a pager. Module code must not run after the `TypeHold` drops: the
+  old pager's drop and in-flight fills are drained first, and `RegularNode::resident` (a
+  `'static` slice the kernel caches by node forever) is refused for a module's types.
   (b) K5: `Object` gains copies to and from resident pages that create none (`mappedread`,
   `update_pages`), purges and size changes for a file system's own pager. `ktest_fs` gains a
   read-write file whose data is its own buffer, behind a lock held across the copy in `read`

@@ -1,0 +1,21 @@
+# FreeBSD 15.1 amd64 (build server), UFS on a swap md, 2026-12-14: forked probes
+page 0 before: a
+umount -f: 0
+fstat: returns -1 errno Bad file descriptor
+fstatfs: returns -1 errno Bad file descriptor
+read: returns -1 errno Device not configured
+pread: returns -1 errno Device not configured
+write: returns -1 errno Device not configured
+msync: returns 0 errno -
+touch page 0 (read before): byte 0, returns 0 errno -
+touch page 1 (never touched): byte 0, returns 0 errno -
+touch page 2 (written before): byte 0, returns 0 errno -
+store page 0: returns 0 errno -
+store page 1: returns 0 errno -
+fsync: returns 0 errno -
+lseek end: returns -1 errno Bad file descriptor
+ftruncate: returns -1 errno Bad file descriptor
+mmap again: returns -1 errno No such file or directory
+# same, in the mapping process
+in place: page 0 0, page 1 0, page 2 0
+in place: stored, page 1 now 122
