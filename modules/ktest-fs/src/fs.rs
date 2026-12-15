@@ -8,7 +8,8 @@
 //! between that buffer and the caller under a lock held across the copy (ZFS's range lock),
 //! taking resident pages first and refreshing them (`mappedread`, `update_pages`), and its
 //! pager fills and writes back under the same lock (`zfs_getpages`, `zfs_putpages`). The mount
-//! option `slow` makes the pager slow.
+//! option `slow` makes the pager slow, and `failputs` makes its writes fail, as ZFS's do while its
+//! file system is torn down.
 
 extern crate alloc;
 
@@ -73,6 +74,7 @@ impl FsType for Type {
                         size: Arc::new(AtomicU64::new(0)),
                         object: sync::PreemptLock::new(None),
                         slow: req.get(b"slow").is_some(),
+                        failputs: req.get(b"failputs").is_some(),
                     }),
                 }),
             }),
@@ -111,6 +113,8 @@ struct Data {
     /// The object, and the kernel's hold on the pager, which reclaim takes back (K5).
     object: sync::PreemptLock<Option<(Arc<Object>, Arc<Detachable>)>>,
     slow: bool,
+    /// Every write-back fails (`failputs`): pages dirtied through a mapping stay dirty.
+    failputs: bool,
 }
 
 /// `data`'s bytes: the module's own type, so the module makes its own code for it (a generic
@@ -176,16 +180,18 @@ impl Data {
     }
 
     /// At reclaim (`vgone`): the pages written back (`vinvalbuf(V_SAVE)`), the pager taken back
-    /// from the object and dropped here, in the module, and what was resident given up, so a
-    /// mapping that stays finds plain memory, as FreeBSD's does.
+    /// from the object and dropped here, in the module, and the clean pages given up
+    /// (`OBJPR_CLEANONLY`), so a mapping that stays finds plain memory, as FreeBSD's does, and
+    /// a page whose writing failed keeps what was stored in it.
     fn end_object(&self, s: &Sleepable) {
         let Some((o, pager)) = self.object.lock().take() else {
             return;
         };
         let pages = self.size.load(Ordering::Acquire).div_ceil(PAGE);
+        o.remove_write(s);
         let _ = o.sync(0, pages);
         drop(pager.detach(s));
-        o.deallocate(s, 0, pages);
+        o.remove_clean(s, 0, pages);
     }
 }
 
@@ -676,6 +682,9 @@ impl Pager for DataPager {
     /// Into the bytes, never past the end: a page's tail beyond it is not the file's.
     fn write_back(&self, index: PageIndex, page: &[u8]) -> Result<(), PagerError> {
         let d = self.data.upgrade().ok_or(PagerError)?;
+        if d.failputs {
+            return Err(PagerError);
+        }
         let s = sleepable();
         let mut b = d.bytes.lock(&s);
         let from = usize::try_from(index * PAGE).unwrap_or(usize::MAX);

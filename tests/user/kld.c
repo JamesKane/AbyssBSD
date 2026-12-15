@@ -2206,22 +2206,29 @@ nfs4_through_nullfs(void)
  * on, on ktestfs's `data`, whose bytes are the file system's and whose pager is its own; then
  * with a slow pager. fsx's own files go to /tmp.
  */
+#define	FSX_PRESSED "cd /mnt && /usr/tests/fsx/fsx -q -N 20000 -S 3 -P /tmp data " \
+	">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; exit $r"
+
 /*
  * fsx on ktestfs's own pages while hogs, one after another, take memory until the kernel (no
- * swap) kills them, as zfs_under_pressure's does: each time the page daemon takes clean file
- * pages, the file's among them, whose pager wrote them back and fills them again
- * (docs/ZFS-Z2.md step 5). The killer takes the process with the most memory, a hog, never
- * fsx.
+ * swap) kills them, as zfs_under_pressure's does (docs/ZFS-Z2.md step 5). The killer takes the
+ * process with the most memory, a hog, never fsx. The file's pager fills more pages than the
+ * same run fills without the hogs: the page daemon took the file's pages, and they were filled
+ * again (v_vnodepgsin, which the pagers count; without the hogs the count repeats exactly).
  */
 static void
 fs_module_pages_pressed(void)
 {
 	const size_t chunk = 4 << 20;
-	uint64_t before;
+	uint64_t calm, pressed;
 	int status;
 	pid_t pid;
 
-	before = number("vm.stats.vm.v_pdpages");
+	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	calm = number("vm.stats.vm.v_vnodepgsin");
+	CHECK(shell(FSX_PRESSED) == 0, "fsx before the pressure");
+	calm = number("vm.stats.vm.v_vnodepgsin") - calm;
+	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
 	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
 	pid = fork();
 	if (pid == 0) {
@@ -2243,13 +2250,14 @@ fs_module_pages_pressed(void)
 			usleep(200000);
 		}
 	}
-	CHECK(shell("cd /mnt && /usr/tests/fsx/fsx -q -N 20000 -S 3 -P /tmp data "
-	    ">/tmp/fsx.out 2>&1; r=$?; [ $r = 0 ] || /rescue/tail -c 480 /tmp/fsx.out; "
-	    "exit $r") == 0, "fsx under memory pressure");
+	pressed = number("vm.stats.vm.v_vnodepgsin");
+	CHECK(shell(FSX_PRESSED) == 0, "fsx under memory pressure");
+	pressed = number("vm.stats.vm.v_vnodepgsin") - pressed;
 	kill(pid, SIGKILL);
 	CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
-	CHECK(number("vm.stats.vm.v_pdpages") > before,
-	    "the page daemon looked at no page");
+	printf("kld: pages filled by fsx: %ju calm, %ju under pressure\n", (uintmax_t)calm,
+	    (uintmax_t)pressed);
+	CHECK(pressed > calm, "no page of the file was taken and filled again");
 	CHECK(unmount("/mnt", 0) == 0, "%s", strerror(errno));
 	printf("kld: fsx on a module's own pages under memory pressure\n");
 }
@@ -2500,11 +2508,14 @@ fs_module_appenders(void)
 /*
  * docs/ZFS-Z2.md §1 exit 5 with a mapping: a file open and mapped across a forced unmount
  * and the module's unload, then touched. FreeBSD's answer (tests/corpus/zfs/z2/doomed/): the
- * mapping is plain memory, reading zero, keeping stores, with no signal; the file answers
- * ENXIO. In a child, so a fault there cannot take the test with it.
+ * mapping is plain memory with no signal, the file answers ENXIO. Page 0 was read before, page
+ * 1 never touched, page 2 stored to before: reclaim writes the pages back and gives up the
+ * clean ones, so all read zero, as on UFS; where the writing fails (failputs, as ZFS's does
+ * while it is torn down), page 2 stays dirty and keeps its 'w', as on ZFS. Stores stick. In a
+ * child, so a fault there cannot take the test with it.
  */
 static void
-fs_module_doomed_mapping(void)
+fs_module_doomed_mapping_as(const char *opt, int page2)
 {
 	char page[4096];
 	int go[2], ready[2], fd, id, status, i, done;
@@ -2515,34 +2526,40 @@ fs_module_doomed_mapping(void)
 	CHECK(id > 0, "%s", strerror(errno));
 	if (id <= 0)
 		return;
-	CHECK(ktestfs_nmount(0, NULL) == 0, "nmount: %s", strerror(errno));
+	CHECK(ktestfs_nmount(0, opt) == 0, "nmount: %s", strerror(errno));
 	fd = open("/mnt/data", O_RDWR | O_TRUNC);
 	CHECK(fd >= 0, "%s", strerror(errno));
 	memset(page, 'a', sizeof(page));
-	CHECK(write(fd, page, sizeof(page)) == sizeof(page) &&
-	    write(fd, page, sizeof(page)) == sizeof(page), "%s", strerror(errno));
+	for (i = 0; i < 3; i++)
+		CHECK(write(fd, page, sizeof(page)) == sizeof(page), "%s", strerror(errno));
 	CHECK(pipe(go) == 0 && pipe(ready) == 0, "%s", strerror(errno));
 	pid = fork();
 	if (pid == 0) {
 		volatile char *map;
 
-		map = mmap(NULL, 2 * sizeof(page), PROT_READ | PROT_WRITE, MAP_SHARED,
+		map = mmap(NULL, 3 * sizeof(page), PROT_READ | PROT_WRITE, MAP_SHARED,
 		    fd, 0);
 		if (map == MAP_FAILED)
 			_exit(10);
 		if (map[0] != 'a')
 			_exit(11);
+		map[2 * sizeof(page)] = 'w';
 		(void)write(ready[1], &c, 1);
 		if (read(go[0], &c, 1) != 1)
 			_exit(12);
-		if (map[sizeof(page)] != 0 || map[0] != 0)
+		if (map[0] != 0)
 			_exit(13);
-		map[sizeof(page)] = 'z';
-		if (map[sizeof(page)] != 'z')
+		if (map[sizeof(page)] != 0)
 			_exit(14);
-		if (pread(fd, page, 1, 0) != -1 || errno != ENXIO)
+		if (map[2 * sizeof(page)] != page2)
 			_exit(15);
-		_exit(munmap(__DEVOLATILE(void *, map), 2 * sizeof(page)) == 0 ? 0 : 16);
+		map[0] = 'y';
+		map[sizeof(page)] = 'z';
+		if (map[0] != 'y' || map[sizeof(page)] != 'z')
+			_exit(16);
+		if (pread(fd, page, 1, 0) != -1 || errno != ENXIO)
+			_exit(17);
+		_exit(munmap(__DEVOLATILE(void *, map), 3 * sizeof(page)) == 0 ? 0 : 18);
 	}
 	CHECK(pid > 0 && read(ready[0], &c, 1) == 1, "the child did not map");
 	CHECK(unmount("/mnt", MNT_FORCE) == 0, "%s", strerror(errno));
@@ -2562,12 +2579,20 @@ fs_module_doomed_mapping(void)
 			usleep(50000);
 	}
 	CHECK(done && WIFEXITED(status) && WEXITSTATUS(status) == 0,
-	    "the doomed mapping: status %#x", status);
+	    "the doomed mapping%s%s: status %#x", opt != NULL ? ", " : "",
+	    opt != NULL ? opt : "", status);
 	close(fd);
 	close(go[0]);
 	close(go[1]);
 	close(ready[0]);
 	close(ready[1]);
+}
+
+static void
+fs_module_doomed_mapping(void)
+{
+	fs_module_doomed_mapping_as(NULL, 0);
+	fs_module_doomed_mapping_as("failputs", 'w');
 	printf("kld: a mapping across a forced unmount and the unload\n");
 }
 

@@ -495,8 +495,9 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
     the file system makes the object through it, and at reclaim (`vgone`) writes the pages back
     (`vinvalbuf(V_SAVE)`), takes the pager back once no call is inside it, drops it in the
     module, and gives up the resident pages. The mapping is plain memory then, reading zero,
-    keeping stores, with no signal, and the file answers `ENXIO`: FreeBSD's answer
-    (`tests/corpus/zfs/z2/doomed/`), now the `kld` case `fs_module_doomed_mapping`. A mapping
+    keeping stores, with no signal, and the file answers `ENXIO`: FreeBSD's answer for UFS
+    (`tests/corpus/zfs/z2/doomed/`), now the `kld` case `fs_module_doomed_mapping`. Not yet
+    ZFS's, which keeps a page dirtied through the mapping: see "the dead pager" below. A mapping
     keeps a use of its vnode (`crate::fs::mapped`), so reclaim reaches a mapped file only by a
     forced unmount; the `kinfo` notes hold the mount weakly.
   - K6, the range lock: `vn_io_fault` holds the vnode's range lock (`kern_rangelock.c`) across
@@ -531,9 +532,23 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   guest (`x86_64-kld-lowmem`): fsx with mapping on `ktest_fs`'s `data` while hogs, one after
   another, take memory until the kernel (no swap) kills them; fsx passes, the page daemon works
   meanwhile (`v_pdpages` rises). A release build needed the vm calls the pager uses named in the
-  kernel's export table, and two stand-ins (reviewed). Found on the way, open: `v_free_count`
-  counts the kernel zone's free pages (at least 32 MiB, an eighth of memory), which user pages
-  never come from, so a small guest's processes are killed with some 40 MiB "free"; FreeBSD has no
-  such zone, and its count is what a process can have. K5's two remaining items move to step 9,
+  kernel's export table, and two stand-ins (reviewed). Found on the way: `v_free_count` counts
+  the kernel zone, open and listed in `compat-deviations.md`. K5's two remaining items move to step 9,
   where ZFS's pager needs them and shows them: a `Sleepable` handed to pagers, and pager writes
   that leave pages dirty (over quota) or complete when the intent log commits.
+- **Step 5, the dead pager made FreeBSD's** (2026-12-14). FreeBSD's reclaim writes a vnode's
+  pages back and then removes only the clean ones (`vinvalbuf(V_SAVE)`, `bufobj_invalbuf`'s
+  `OBJPR_CLEANONLY`), and its dead pager answers a write-back `VM_PAGER_AGAIN`, so a page whose
+  writing failed stays dirty, resident and mapped: that is why ZFS, whose writes fail while it
+  is torn down, keeps a page dirtied through the mapping (`'w'` in
+  `tests/corpus/zfs/z2/doomed/zfs.txt`) where UFS reads zero. Ours gave up every page and let
+  write-backs go. Now `Object::remove_clean` removes only clean pages and `Detachable` fails
+  write-backs after the detach. A page held dirty for a writable mapping was not cleaned by a
+  write-back at all, so reclaim first takes write access from the mappings
+  (`Object::remove_write`, `vm_object_page_clean`'s `pmap_remove_write`). The `kld` case
+  `fs_module_doomed_mapping` runs FreeBSD's probe both ways: pages read before, never touched and
+  stored to before all read zero, as on UFS, and with `ktest_fs`'s `failputs` (write-backs fail,
+  as ZFS's), the stored page keeps its `'w'`, as on ZFS. The pagers now count what they fill
+  and write back (`v_vnodein`, `v_vnodepgsin`, `v_vnodeout`, `v_vnodepgsout`, which read 0
+  before), and `fs_module_pages_pressed` checks that the page daemon took the file's pages:
+  fsx without the hogs fills 35,278 pages, the same on every run, and 35,473 to 35,519 with them.

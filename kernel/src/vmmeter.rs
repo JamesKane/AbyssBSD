@@ -255,12 +255,16 @@ pub(crate) fn init(s: &Sleepable) {
             ("v_kthreadpages", "VM pages affected by fork() by kernel"),
         ] {
             use crate::mm::pageout;
-            use vm::object::SWAP_COUNTS;
+            use vm::object::{PAGER_COUNTS, SWAP_COUNTS};
             let counter = match name {
                 "v_swapin" => Some(&SWAP_COUNTS.reads),
                 "v_swappgsin" => Some(&SWAP_COUNTS.pages_read),
                 "v_swapout" => Some(&SWAP_COUNTS.writes),
                 "v_swappgsout" => Some(&SWAP_COUNTS.pages_written),
+                "v_vnodein" => Some(&PAGER_COUNTS.reads),
+                "v_vnodepgsin" => Some(&PAGER_COUNTS.pages_read),
+                "v_vnodeout" => Some(&PAGER_COUNTS.writes),
+                "v_vnodepgsout" => Some(&PAGER_COUNTS.pages_written),
                 "v_pdwakeups" => Some(&pageout::PDWAKEUPS),
                 "v_pdpages" => Some(&pageout::PDPAGES),
                 "v_pdshortfalls" => Some(&pageout::PDSHORTFALLS),

@@ -7,9 +7,11 @@
 //! it finds plain memory: what was resident has gone, everything reads zero, stores stay, no
 //! signal (`tests/corpus/zfs/z2/doomed/`). [`Detachable`], kernel code, stands between the
 //! object and the module's pager: the file system makes its object through it, and at
-//! reclaim writes the pages back and calls [`Detachable::detach`], which waits out the calls
-//! under way and hands the pager back, so its drop runs while the module is still loaded. From
-//! then on it fills zeros and lets write-backs go.
+//! reclaim writes the pages back, calls [`Detachable::detach`], which waits out the calls
+//! under way and hands the pager back, so its drop runs while the module is still loaded, and
+//! gives up the clean pages (`OBJPR_CLEANONLY`). From then on it fills zeros and fails every
+//! write-back, as FreeBSD's dead pager answers `VM_PAGER_AGAIN`: a page dirty then stays dirty,
+//! resident and mapped.
 
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -149,8 +151,8 @@ impl Pager for Detachable {
             Some(l) => l
                 .pager
                 .as_ref()
-                .map_or(Ok(()), |p| p.write_back(index, page)),
-            None => Ok(()),
+                .map_or(Err(PagerError), |p| p.write_back(index, page)),
+            None => Err(PagerError),
         }
     }
 
@@ -159,8 +161,8 @@ impl Pager for Detachable {
             Some(l) => l
                 .pager
                 .as_ref()
-                .map_or(Ok(()), |p| p.write_back_run(index, buf)),
-            None => Ok(()),
+                .map_or(Err(PagerError), |p| p.write_back_run(index, buf)),
+            None => Err(PagerError),
         }
     }
 }

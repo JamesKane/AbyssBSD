@@ -148,6 +148,8 @@ pub(crate) fn keep() {
         vfs::pager::Detachable::detach,
         vm::object::Object::access,
         vm::object::Object::deallocate,
+        vm::object::Object::remove_clean,
+        vm::object::Object::remove_write,
         vm::object::Object::resident_page,
         vm::object::Object::sync,
         vm::object::Object::truncate,

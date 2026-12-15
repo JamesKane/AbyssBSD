@@ -511,6 +511,16 @@ pub static SWAP_COUNTS: SwapCounts = SwapCounts {
     pages_written: AtomicU64::new(0),
 };
 
+/// The pagers' counts (`cnt.v_vnodein`, `v_vnodepgsin`, `v_vnodeout`, `v_vnodepgsout`, which
+/// FreeBSD's vnode pager and ZFS's `zfs_getpages` and `zfs_putpages` keep): fills and
+/// write-backs of objects with a pager, and the pages they carried.
+pub static PAGER_COUNTS: SwapCounts = SwapCounts {
+    reads: AtomicU64::new(0),
+    pages_read: AtomicU64::new(0),
+    writes: AtomicU64::new(0),
+    pages_written: AtomicU64::new(0),
+};
+
 /// Counts a transfer of `pages` pages (statistics: nothing orders by it).
 fn count_transfer(transfers: &AtomicU64, carried: &AtomicU64, pages: usize) {
     transfers.fetch_add(1, Ordering::Relaxed);
@@ -3150,7 +3160,10 @@ impl Object {
         let mut failed = false;
         let new = self
             .pages_ops
-            .alloc_filled(&mut |page| failed = pager.fill(index, page).is_err())
+            .alloc_filled(&mut |page| {
+                count_transfer(&PAGER_COUNTS.reads, &PAGER_COUNTS.pages_read, 1);
+                failed = pager.fill(index, page).is_err();
+            })
             .ok_or(LookupError::OutOfMemory)?;
         if failed {
             self.pages_ops.free(new);
@@ -3180,6 +3193,7 @@ impl Object {
         let Some(fill) = pager.start_run(start, &pages) else {
             return Ok(None);
         };
+        count_transfer(&PAGER_COUNTS.reads, &PAGER_COUNTS.pages_read, n);
         self.finish_fill(start, index, pages, fill)
     }
 
@@ -3261,6 +3275,11 @@ impl Object {
             let Some(fill) = pager.start_run(next, &pages) else {
                 return;
             };
+            count_transfer(
+                &PAGER_COUNTS.reads,
+                &PAGER_COUNTS.pages_read,
+                usize::try_from(end - next).unwrap_or(0),
+            );
             let mut ahead = self.ahead.lock();
             if ahead.back().map_or(index, |a| {
                 a.index + PageIndex::try_from(a.pages.len() / PAGE_BYTES).unwrap_or(0)
@@ -4020,6 +4039,7 @@ impl Object {
     /// page at a time through the page kept for it ([`SparePage`]). The
     /// pager is given a copy either way: the pages may change under it.
     fn write_run(&self, pager: &dyn Pager, run: &[(PageIndex, Pfn)]) -> Result<(), PagerError> {
+        count_transfer(&PAGER_COUNTS.writes, &PAGER_COUNTS.pages_written, run.len());
         let mut buf = Vec::new();
         if buf.try_reserve_exact(run.len() * PAGE_BYTES).is_ok() {
             for &(_, pfn) in run {
@@ -4188,7 +4208,7 @@ impl Object {
         // A transfer needs no reference of its own to be reading a page.
         if Arc::strong_count(self) > 1 || self.io.load(Ordering::SeqCst) != 0 {
             drop(inner);
-            self.cut(s, pages, PageIndex::MAX);
+            self.cut(s, pages, PageIndex::MAX, false);
             return;
         }
         let doomed = inner.pages.split_off(&pages);
@@ -4212,8 +4232,46 @@ impl Object {
     pub fn deallocate(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) {
         // A transfer may begin between any two looks.
         if Arc::strong_count(self) != 1 || !self.try_free_range(start, end) {
-            self.cut(s, start, end);
+            self.cut(s, start, end, false);
         }
+    }
+
+    /// Takes write access from every mapping of the object's pages, as
+    /// `vm_object_page_clean` does before writing them (`pmap_remove_write`):
+    /// their translations go, so a later store faults and marks its page
+    /// dirty again, and what was held dirty only for a writable mapping is
+    /// clean after the next write-back. Takes the locks of the maps that
+    /// hold the object: call with none of them held.
+    pub fn remove_write(self: &Arc<Self>, s: &Sleepable) {
+        if !self.is_mapped() {
+            return;
+        }
+        let pages: Vec<Evicted> = {
+            let mut inner = self.inner.lock();
+            // Before the translations go: a store meanwhile lands in a page
+            // still dirty, which the write-back after this takes.
+            inner.forget_mapped_writes();
+            inner
+                .pages
+                .iter()
+                .map(|(index, p)| Evicted {
+                    object: Arc::clone(self),
+                    index,
+                    pfn: p.pfn,
+                })
+                .collect()
+        };
+        for batch in pages.chunks(DROP_BATCH) {
+            self.pages_ops.unmap(s, batch);
+        }
+    }
+
+    /// Gives up the clean pages of `[start, end)` and keeps the dirty ones
+    /// (`vm_object_page_remove`'s `OBJPR_CLEANONLY`, as a vnode's reclaim
+    /// does after writing its pages back, `vinvalbuf(V_SAVE)`): a page
+    /// whose writing failed stays, mapped and dirty.
+    pub fn remove_clean(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) {
+        self.cut(s, start, end, true);
     }
 
     /// Takes pages `[start, end)` out of an object others hold, removes
@@ -4223,7 +4281,8 @@ impl Object {
     /// a new end none can be put). A page lent to a transfer, or taken out
     /// while another transfer is under way, becomes an orphan. Takes the
     /// locks of the maps that hold the object: call with none of them held.
-    fn cut(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex) {
+    /// With `clean_only`, the dirty pages stay.
+    fn cut(self: &Arc<Self>, s: &Sleepable, start: PageIndex, end: PageIndex, clean_only: bool) {
         // Held to the end: the page daemon takes none.
         let _io = self.io();
         self.wait_paging(start, end);
@@ -4233,6 +4292,9 @@ impl Object {
         let mut stays = [false; DROP_BATCH];
         let mut from = start;
         while from < end {
+            // The last page looked at: the scan goes on past it, and past
+            // the dirty pages a clean-only pass leaves.
+            let mut next = None;
             {
                 let mut inner = self.inner.lock();
                 // Looked at under the lock: a transfer takes its guard
@@ -4240,7 +4302,14 @@ impl Object {
                 let busy = self.io.load(Ordering::SeqCst) > 1;
                 let mut at = [0; DROP_BATCH];
                 let mut n = 0;
-                for (i, _) in inner.pages.range(from..end).take(DROP_BATCH) {
+                for (i, p) in inner.pages.range(from..end) {
+                    if n == DROP_BATCH {
+                        break;
+                    }
+                    next = Some(i);
+                    if clean_only && p.dirty {
+                        continue;
+                    }
                     at[n] = i;
                     n += 1;
                 }
@@ -4264,10 +4333,10 @@ impl Object {
                     inner.cleaned(dirty);
                 }
             }
-            let Some(last) = out.last() else {
+            let Some(last) = next else {
                 break;
             };
-            from = last.index.saturating_add(1);
+            from = last.saturating_add(1);
             // Mapped, or no longer: a mapping made from here on finds the
             // pages gone.
             if self.is_mapped() {
