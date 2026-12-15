@@ -3725,6 +3725,8 @@ ktest! {
         let (f, d) = m.shared_ranges();
         let ours = |r: &bus::Range| pages.iter().any(|p| r.base >> 12 == p.get() >> 12);
         assert!(!f.iter().chain(&d).any(ours), "{f:?} {d:?}");
+        // Out of the tree before its pages go (`device_manager_lifecycle`).
+        m.delete_child(sb, bus::DetachReason::Gone, &s);
         let _ = m.take_events();
         for pa in pages {
             crate::mm::free_pages(pa, vm::Order::ZERO);
@@ -4041,6 +4043,9 @@ ktest! {
             assert_eq!(m.state(tb, &s), Some(NodeState::NotPresent));
             let gone = crate::sysctl::read(&s, |t| t.name2oid("dev.testdev.0"));
             assert!(gone.is_none(), "detach removes dev.testdev.0");
+            // Out of the tree before its pages go: a driver added later probes what has none,
+            // and its devices would write to the pages again.
+            m.delete_child(tb, DetachReason::Gone, &s);
         }
         for pa in pages {
             crate::mm::free_pages(pa, vm::Order::ZERO);
@@ -4926,6 +4931,8 @@ ktest! {
             .filter(|&c| m.state(c, &s) == Some(NodeState::Attached))
             .collect();
         assert!(attached.is_empty(), "still attached after shutdown: {attached:?}");
+        // Out of the tree before its pages go (`device_manager_lifecycle`).
+        m.delete_child(tb, bus::DetachReason::Gone, &s);
         let _ = m.take_events();
         for pa in pages {
             crate::mm::free_pages(pa, vm::Order::ZERO);
@@ -4955,6 +4962,8 @@ ktest! {
                 m.detach(tb, DetachReason::Requested, &s).expect("detach");
             }
             m.inject_faults(0, 0);
+            // Out of the tree before its pages go (`device_manager_lifecycle`).
+            m.delete_child(tb, DetachReason::Gone, &s);
             assert_eq!(m.claims(), claims, "seed {seed}: a failed attach kept a claim");
         }
         // With faults off, units start from 0 again: none leaked.
@@ -4966,6 +4975,7 @@ ktest! {
         }
         m.detach(tb, DetachReason::Requested, &s).expect("detach");
         assert_eq!(m.claims(), claims);
+        m.delete_child(tb, DetachReason::Gone, &s);
         let _ = m.take_events();
         for pa in pages {
             crate::mm::free_pages(pa, vm::Order::ZERO);
