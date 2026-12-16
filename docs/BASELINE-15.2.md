@@ -1,6 +1,6 @@
 # Moving the baseline to FreeBSD 15.2
 
-- Status: **Proposed** (2026-12-16). §6 has the decisions for the owner
+- Status: **Accepted** (the owner, 2026-12-16), with §6's decisions
 - Follows: [ADR-0004](adr/0004-abi-target.md) (the target is 15.x), [RELEASE2.md](RELEASE2.md) §13
   item 6 (gate on whichever release is out when §5 starts)
 
@@ -75,7 +75,7 @@ shared memory (:44, :63), sound (:27, :58, :71, :88), kernel TLS (:26, :46, :67,
 several vulnerabilities, and EN-26:19 is races in volume devices. The 2.4.2 we import is
 `release/15.1.0`'s, before all three.
 
-Z2 is in progress on `zfs-z2`, steps 10 and 11 left. The proposal is to import 2.4.4 on that branch
+Z2 is in progress on `zfs-z2`, steps 10 and 11 left. 2.4.4 is imported on that branch
 **between them**, so that Z2's exit (pjdfstest, `fsx`, pools exchanged both ways) runs once, against
 the version that ships. The exchange is then with 15.2, and an import of a 15.1 pool is kept as a
 test. `contrib/freebsd` moves with it (one file changed, `xdr.c`).
@@ -122,9 +122,11 @@ next milestone exit, not to the switch.
   shared with another project, so it waits until it is free.
 - **Graphics:** `drm-kmod` from the packages built for 15.2.
 
-## 6. Decisions for the owner
+## 6. Decisions
 
-1. **The build server:** hold its upgrade until B1 is in (proposed).
-2. **OpenZFS:** 2.4.4 between Z2's steps 10 and 11 (proposed), or after Z2 closes.
-3. **Order:** B1, then B2 beside Z2, then B3 and B4 (proposed); or the switch first.
-4. **What v1.0 claims** stays measured against 15.1 (proposed); it is not run again.
+The owner, 2026-12-16:
+
+1. **The build server** stays on 15.1 until B1 is in.
+2. **OpenZFS 2.4.4** is imported between Z2's steps 10 and 11.
+3. **Order:** B1, then B2 beside Z2, then B3 and B4.
+4. **What v1.0 claims** stays measured against 15.1; it is not run again.

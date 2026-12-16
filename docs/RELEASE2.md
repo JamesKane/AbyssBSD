@@ -283,7 +283,7 @@ The owner, 2026-12-08.
 5. **Scoria:** a separate scope from Release 2. The Sway desktop stands in for it.
 6. **FreeBSD:** be able to install and upgrade 15.x and 16.0, and gate on whichever is released when
    §5 starts. ([ADR-0004](adr/0004-abi-target.md) holds the ABI at 15.x until 16.0-RELEASE.)
-   15.2 is out; moving to it is scoped in [BASELINE-15.2.md](BASELINE-15.2.md) (proposed).
+   15.2 is out; moving to it is scoped in [BASELINE-15.2.md](BASELINE-15.2.md).
 7. **The three machines (§9):** best effort on all.
 8. **Missing features:** §10's split.
 
