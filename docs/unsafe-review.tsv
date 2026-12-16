@@ -86,7 +86,7 @@ kernel/src/intc.rs	3c84bfed37bfc6f1	11	46646038+	review agents (Claude Fable 5.2
 kernel/src/its.rs	45c3741db4220eea	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/file.rs	349c7863b2dc90cd	28	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/misc.rs	57c39e31c77f70c5	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-kernel/src/kinfo/mod.rs	4b26e4aa9b716f0a	5	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+kernel/src/kinfo/mod.rs	56c25c98149fb1c0	6	2165712b+	the change's author (Claude Opus 5.5), reading; tested
 kernel/src/kinfo/stack.rs	bc013fd454e5aae2	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kinfo/vm.rs	c8eb54535a73c1e4	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 kernel/src/kld.rs	6f069cbf86d5c395	3	e8456a38+	review agent (Claude Sonnet 5.5), reading only

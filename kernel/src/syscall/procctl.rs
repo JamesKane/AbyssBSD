@@ -169,6 +169,11 @@ fn run(i: Info, idtype: u32, id: i32, com: u32, arg: Arg) -> (Result<(), Errno>,
             me.can_see(p)
         }
     };
+    let held = |p: &Arc<Process>| {
+        i.need_candebug
+            .then(|| crate::proc::ExecHold::try_new(Arc::clone(p)))
+            .transpose()
+    };
     match idtype {
         P_PID => {
             let p = if id == 0 {
@@ -180,11 +185,16 @@ fn run(i: Info, idtype: u32, id: i32, com: u32, arg: Arg) -> (Result<(), Errno>,
                     None => return (Err(Errno::ESRCH), Out::None),
                 }
             };
-            if id != 0
-                && let Err(e) = allowed(&p)
-            {
-                return (Err(e), Out::None);
-            }
+            // Changed only as the program it runs allows, not one it is
+            // about to run.
+            let _hold = if id != 0 {
+                match held(&p).and_then(|h| allowed(&p).map(|()| h)) {
+                    Ok(h) => h,
+                    Err(e) => return (Err(e), Out::None),
+                }
+            } else {
+                None
+            };
             single(&me, &p, com, arg)
         }
         P_PGID => {
@@ -196,10 +206,13 @@ fn run(i: Info, idtype: u32, id: i32, com: u32, arg: Arg) -> (Result<(), Errno>,
                 return (Err(Errno::ESRCH), Out::None);
             }
             let (mut ok, mut first) = (false, None);
-            for p in members
-                .iter()
-                .filter(|p| !p.is_zombie() && allowed(p).is_ok())
-            {
+            for p in members.iter().filter(|p| !p.is_zombie()) {
+                let Ok(_hold) = held(p) else {
+                    continue;
+                };
+                if allowed(p).is_err() {
+                    continue;
+                }
                 match single(&me, p, com, arg).0 {
                     Ok(()) => ok = true,
                     Err(e) => {

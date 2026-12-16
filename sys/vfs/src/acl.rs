@@ -396,11 +396,11 @@ pub(crate) fn inherit(s: &Sleepable, v: &Vnode, m: u16, dacl: &Acl) -> Result<()
 /// Whether `cred` may access `v` as `want` says (`ufs_accessx`): by its
 /// access ACL on a mount that keeps them, by its mode otherwise.
 pub fn access(s: &Sleepable, v: &Vnode, cred: &Cred, want: u32) -> Result<(), Errno> {
-    // fdescfs checks nothing (`VOP_NULL`); a layer asks the vnode below
+    // fdescfs has a check of its own; a layer asks the vnode below
     // (`null_access`), the caller having refused writes to a read-only
     // layer.
     if !v.mount().access_checked() {
-        return Ok(());
+        return v.mount().fs().access(s, v, want);
     }
     if let Some(l) = v.lower() {
         return access(s, l, cred, want);
@@ -423,7 +423,7 @@ pub(crate) fn access_locked(
     want: u32,
 ) -> Result<(), Errno> {
     if !v.mount().access_checked() {
-        return Ok(());
+        return v.mount().fs().access(s, v, want);
     }
     if let Some(l) = v.lower() {
         return access(s, l, cred, want);

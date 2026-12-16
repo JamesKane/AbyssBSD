@@ -99,6 +99,10 @@ pub(crate) mod rights {
     pub(crate) const FCHOWN: CapRights = one(CAP_FCHOWN);
     pub(crate) const FUTIMES: CapRights = one(CAP_FUTIMES);
     pub(crate) const FCHFLAGS: CapRights = one(CAP_FCHFLAGS);
+    /// What changing a file's attributes through fdescfs takes
+    /// (`fdesc_setattr`).
+    pub(crate) const FDESC_SETATTR: CapRights =
+        CapRights::of(&[CAP_FUTIMES, CAP_FCHMOD, CAP_FCHOWN, CAP_FCHFLAGS]);
     pub(crate) const FSYNC: CapRights = one(CAP_FSYNC);
     pub(crate) const FTRUNCATE: CapRights = one(CAP_FTRUNCATE);
     pub(crate) const FCHDIR: CapRights = one(CAP_FCHDIR);

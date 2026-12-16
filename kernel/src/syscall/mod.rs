@@ -422,18 +422,18 @@ fn run(s: &Sleepable, frame: &mut TrapFrame, call: &Call) -> Result<Option<u64>,
         Sysno::Getgid => proc::get_id(proc::Id::Gid),
         Sysno::Getegid => proc::get_id(proc::Id::Egid),
         Sysno::Getgroups => proc::getgroups(a0, a1),
-        Sysno::Setgroups => proc::setgroups(a0, a1),
+        Sysno::Setgroups => proc::setgroups(s, a0, a1),
         Sysno::Getresuid => proc::getres(a0, a1, a2, false),
         Sysno::Getresgid => proc::getres(a0, a1, a2, true),
-        Sysno::Setuid => proc::set_id(proc::SetId::Uid, a0),
-        Sysno::Seteuid => proc::set_id(proc::SetId::Euid, a0),
-        Sysno::Setgid => proc::set_id(proc::SetId::Gid, a0),
-        Sysno::Setegid => proc::set_id(proc::SetId::Egid, a0),
-        Sysno::Setreuid => proc::setre(a0, a1, false),
-        Sysno::Setregid => proc::setre(a0, a1, true),
-        Sysno::Setresuid => proc::setres(a0, a1, a2, false),
-        Sysno::Setresgid => proc::setres(a0, a1, a2, true),
-        Sysno::Setcred => proc::setcred(a0, a1, a2),
+        Sysno::Setuid => proc::set_id(s, proc::SetId::Uid, a0),
+        Sysno::Seteuid => proc::set_id(s, proc::SetId::Euid, a0),
+        Sysno::Setgid => proc::set_id(s, proc::SetId::Gid, a0),
+        Sysno::Setegid => proc::set_id(s, proc::SetId::Egid, a0),
+        Sysno::Setreuid => proc::setre(s, a0, a1, false),
+        Sysno::Setregid => proc::setre(s, a0, a1, true),
+        Sysno::Setresuid => proc::setres(s, a0, a1, a2, false),
+        Sysno::Setresgid => proc::setres(s, a0, a1, a2, true),
+        Sysno::Setcred => proc::setcred(s, a0, a1, a2),
         Sysno::Procctl => procctl::procctl(a0, a1, a2, a3),
         Sysno::Jail => jail::jail(s, a0),
         Sysno::JailSet => jail::jail_set(s, a0, a1, a2),
@@ -755,7 +755,9 @@ pub(crate) fn file_of(
 
 /// `PT_SC_REMOTE`: system call `code` with `args`, made by the current
 /// thread (stopped for its debugger) on the debugger's behalf
-/// (`ptrace_syscallreq`); its registers are left as they were.
+/// (`ptrace_syscallreq`); its registers are left as they were, but for a
+/// call that sets them all (`execve`, `sigreturn`), which answers
+/// `EJUSTRETURN`.
 pub(crate) fn remote(s: &Sleepable, code: u32, args: &[u64]) -> abi::ptrace::PtraceScRet {
     let mut ret = abi::ptrace::PtraceScRet::default();
     let (mut number, mut args) = (u64::from(code), args.to_vec());
@@ -791,7 +793,10 @@ pub(crate) fn remote(s: &Sleepable, code: u32, args: &[u64]) -> abi::ptrace::Ptr
             ret.sr_retval[0] = v;
             ret.sr_retval[1] = second_result(&frame);
         }
-        Ok(None) => {}
+        Ok(None) | Err(Errno::EJUSTRETURN) => {
+            crate::ptrace::frame_replaced(&frame);
+            ret.sr_error = Errno::EJUSTRETURN.get();
+        }
         Err(e) => ret.sr_error = e.get(),
     }
     ret
@@ -897,9 +902,14 @@ fn module_only(n: Sysno) -> bool {
     )
 }
 
-/// `_exit(rval)`: ends the process.
-fn exit(s: &Sleepable, rval: u64) -> ! {
-    Process::exit_current(s, crate::proc::Exit::Code(int(rval)))
+/// `_exit(rval)`: ends the process; asked for by its debugger, once it
+/// goes on (`kern_exit`).
+fn exit(s: &Sleepable, rval: u64) -> SysResult {
+    let code = int(rval);
+    if crate::ptrace::exit_later(code) {
+        return Ok(0);
+    }
+    Process::exit_current(s, crate::proc::Exit::Code(code))
 }
 
 /// The `kernel_hooks!` hook for a trap from user mode the VM did not

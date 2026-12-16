@@ -195,6 +195,15 @@ impl CapRights {
         self
     }
 
+    /// The rights in both these and `o` (`cap_rights_intersect`); the bits
+    /// naming each element and the version are the same in both.
+    #[must_use]
+    pub const fn intersection(mut self, o: &Self) -> Self {
+        self.cr_rights[0] &= o.cr_rights[0];
+        self.cr_rights[1] &= o.cr_rights[1];
+        self
+    }
+
     /// Whether every right in `little` is here (`cap_rights_contains`).
     #[must_use]
     pub const fn contains(&self, little: &Self) -> bool {

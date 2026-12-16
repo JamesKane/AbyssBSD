@@ -215,7 +215,15 @@ fn rm(ns: &Namespace, path: &[u8], dir_wanted: bool) -> Result<(), Errno> {
 fn mv(ns: &Namespace, from: &[u8], to: &[u8]) -> Result<(), Errno> {
     let (fd, fname) = try_parent(ns, from)?;
     let (td, tname) = try_parent(ns, to)?;
-    ops::rename(&s(), &fd, &fname, &td, &tname, &Cred::root(), false)
+    ops::rename(
+        &s(),
+        &fd,
+        &fname,
+        &td,
+        &tname,
+        &Cred::root(),
+        ops::RenameHow::default(),
+    )
 }
 
 fn read_all(v: &Vnode) -> Vec<u8> {
@@ -776,7 +784,18 @@ fn rename_noreplace_refuses_any_target() {
     let mvn = |from: &[u8], to: &[u8]| {
         let (fd, fname) = try_parent(&ns, from)?;
         let (td, tname) = try_parent(&ns, to)?;
-        ops::rename(&s, &fd, &fname, &td, &tname, &Cred::root(), true)
+        ops::rename(
+            &s,
+            &fd,
+            &fname,
+            &td,
+            &tname,
+            &Cred::root(),
+            ops::RenameHow {
+                noreplace: true,
+                ..Default::default()
+            },
+        )
     };
     // In one directory and across two; before the kinds are compared, and
     // for a second name of the file itself.

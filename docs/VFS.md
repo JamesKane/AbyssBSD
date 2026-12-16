@@ -479,9 +479,12 @@ and `getdirentries` hold, so fdescfs answers lookups, `readdir`, `readlink`, and
 `FileSystem` hooks the generic layer calls without the vnode lock (`lookup_unlocked`,
 `readdir_unlocked`, `readlink_unlocked`, `setattr_unlocked`), taking the table with a try-lock
 (FreeBSD drops its vnode lock around them likewise; a try checks no order, as FreeBSD's
-`LOP_TRYLOCK`). Access is not checked (`checks_access`, FreeBSD's `VOP_NULL`); names can be
+`LOP_TRYLOCK`). Access to `N` is what its descriptor was opened for (15.2's
+`fdesc_access`; 15.1 checked nothing), so an open asks for no more than it has; names can be
 neither made nor removed (`fixed_names`: `EROFS` to remove or rename, a lookup's own answer to
-make). `setattr` goes to the descriptor's file with that file system's checks. Mounts are never
+make). `setattr` goes to the descriptor's file with that file system's checks, and
+needs what the same change through the descriptor would (`FDESC_SETATTR`): a descriptor open for
+writing to truncate, and the Capsicum right for the rest. Mounts are never
 `MNT_LOCAL`, `statfs` shows only `MNT_IGNORE` of the flags (`FsStats::flags_mask`), and
 `MNT_UPDATE` is `EOPNOTSUPP`. It mounts in a jail with `allow.mount.fdescfs`.
 

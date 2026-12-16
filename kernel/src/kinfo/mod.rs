@@ -46,7 +46,7 @@ use abi::time::Timeval;
 use sched::Sleepable;
 use sysctl::{Number, ReadError};
 
-use crate::proc::Process;
+use crate::proc::{ExecHold, Process};
 use crate::uaccess::Plain;
 use crate::uthread::UserThread;
 
@@ -621,14 +621,25 @@ pub(crate) enum Access {
 }
 
 /// The process `id` names (a pid or a thread id), or `ESRCH`, if the
-/// caller may look at it as `access` asks (`pget`). -1 names none.
-pub(crate) fn process(id: i32, access: Access) -> Result<Arc<Process>, ReadError> {
+/// caller may look at it as `access` asks (`pget`). -1 names none. To be
+/// looked into (`Access::Debug`), it is held from `execve` meanwhile.
+/// Called only by sysctl handlers.
+pub(crate) fn process(id: i32, access: Access) -> Result<ExecHold, ReadError> {
     let p = if id > crate::proc::PID_MAX {
         crate::uthread::find(id).map(|t| Arc::clone(t.process()))
     } else {
         crate::proc::find(id)
     };
     let p = p.ok_or(ReadError::Failed(Errno::ESRCH))?;
+    let p = match access {
+        Access::See => ExecHold::none(p),
+        Access::Debug => {
+            // SAFETY: a sysctl handler runs in the thread that made the
+            // request, holding no spin lock; the token stays a local.
+            let s = unsafe { sleepable() };
+            ExecHold::wait(&s, p)
+        }
+    };
     if let Some(me) = Process::current() {
         match access {
             Access::See => me.can_see(&p),
@@ -641,9 +652,11 @@ pub(crate) fn process(id: i32, access: Access) -> Result<Arc<Process>, ReadError
 
 /// [`process`], with -1 for the caller: the nodes that take it
 /// (`kern.proc.args`, `pathname`, and `groups`).
-pub(crate) fn process_or_self(id: i32, access: Access) -> Result<Arc<Process>, ReadError> {
+pub(crate) fn process_or_self(id: i32, access: Access) -> Result<ExecHold, ReadError> {
     if id == -1 {
-        return Process::current().ok_or(ReadError::Failed(Errno::ESRCH));
+        return Process::current()
+            .map(ExecHold::none)
+            .ok_or(ReadError::Failed(Errno::ESRCH));
     }
     process(id, access)
 }

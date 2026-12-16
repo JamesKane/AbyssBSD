@@ -843,8 +843,128 @@ pub(crate) struct Process {
     /// Where `ptrace` requests wait for one another and for a stopped
     /// thread to serve one.
     trace_wait: WaitQueue,
+    /// Keeps it from running another program, or changing its ids, while
+    /// others look into it ([`ExecHold`]).
+    exec_gate: ExecGate,
     /// What its reaped children used, theirs included (`p_cru`).
     pub(crate) child_usage: SpinLock<crate::kinfo::Usage>,
+}
+
+/// Whether a process is in `execve` or changing its credential
+/// (`P_INEXEC`), and how many hold it from starting (`p_execblock`).
+struct ExecGate {
+    /// [`ExecGate::BUSY`], or the holds.
+    state: AtomicU32,
+    wait: WaitQueue,
+}
+
+impl ExecGate {
+    const BUSY: u32 = 1 << 31;
+
+    const fn new() -> Self {
+        Self {
+            state: AtomicU32::new(0),
+            wait: WaitQueue::new(),
+        }
+    }
+
+    /// Adds a hold, unless it is busy.
+    fn hold(&self) -> bool {
+        self.state
+            .try_update(Ordering::Acquire, Ordering::Relaxed, |v| {
+                (v != Self::BUSY).then(|| v + 1)
+            })
+            .is_ok()
+    }
+
+    fn unhold(&self) {
+        if self.state.fetch_sub(1, Ordering::Release) == 1 {
+            self.wait.wake_all();
+        }
+    }
+
+    /// Makes it busy once nobody holds it, until the guard goes.
+    fn enter(&self, s: &Sleepable) -> ExecBusy<'_> {
+        self.wait.wait_until(s, || {
+            self.state
+                .compare_exchange(0, Self::BUSY, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+        });
+        ExecBusy(self)
+    }
+}
+
+/// A process is in `execve`, or changing its credential.
+struct ExecBusy<'a>(&'a ExecGate);
+
+impl Drop for ExecBusy<'_> {
+    fn drop(&mut self) {
+        self.0.state.store(0, Ordering::Release);
+        self.0.wait.wake_all();
+    }
+}
+
+/// A process that neither runs another program nor changes its ids while
+/// this is held (FreeBSD 15.2's `execve_block`): what its credential allows
+/// is checked under it, and then holds for what is read of its memory. A
+/// check without it could be of the ids before a set-id program, and the
+/// read of that program's memory (SA-26:39).
+///
+/// The caller's own process needs none: its thread is in no `execve`, and
+/// another's waits for this one to leave the kernel.
+pub(crate) struct ExecHold {
+    process: Arc<Process>,
+    held: bool,
+}
+
+impl ExecHold {
+    /// Holds `process`, once it is in no `execve` (`execve_block_wait`).
+    pub(crate) fn wait(s: &Sleepable, process: Arc<Process>) -> Self {
+        let held = !Self::own(&process);
+        if held {
+            let g = &process.exec_gate;
+            g.wait.wait_until(s, || g.hold());
+        }
+        Self { process, held }
+    }
+
+    /// Holds `process`, or `EBUSY` while it is in `execve`, which is what
+    /// `p_candebug` says of one.
+    pub(crate) fn try_new(process: Arc<Process>) -> Result<Self, Errno> {
+        let held = !Self::own(&process);
+        if held && !process.exec_gate.hold() {
+            return Err(Errno::EBUSY);
+        }
+        Ok(Self { process, held })
+    }
+
+    /// `process` as it is, with no hold.
+    pub(crate) const fn none(process: Arc<Process>) -> Self {
+        Self {
+            process,
+            held: false,
+        }
+    }
+
+    fn own(p: &Arc<Process>) -> bool {
+        Process::with_current(|me| core::ptr::eq(me, Arc::as_ptr(p))) == Some(true)
+    }
+}
+
+impl core::ops::Deref for ExecHold {
+    type Target = Arc<Process>;
+
+    fn deref(&self) -> &Arc<Process> {
+        &self.process
+    }
+}
+
+impl Drop for ExecHold {
+    fn drop(&mut self) {
+        if self.held {
+            self.process.exec_gate.unhold();
+        }
+    }
 }
 
 /// `p_flag2` bits (sys/sys/proc.h).
@@ -1120,6 +1240,7 @@ impl Process {
                 job: SpinLock::new(Job::default()),
                 stop_wait: WaitQueue::new(),
                 single_wait: WaitQueue::new(),
+                exec_gate: ExecGate::new(),
                 had_threads: AtomicBool::new(false),
                 dead_runtime: AtomicU64::new(0),
                 dead_switches: [AtomicU64::new(0), AtomicU64::new(0)],
@@ -1280,7 +1401,9 @@ impl Process {
     }
 
     /// `p_candebug`: whether it may debug `p`. init is out of reach above
-    /// securelevel 0.
+    /// securelevel 0, and a process in `execve` until it is done (`EBUSY`):
+    /// it may be about to run a set-id program. Only under an
+    /// [`ExecHold`] does the answer stay true.
     pub(crate) fn can_debug(&self, p: &Self) -> Result<(), Errno> {
         if core::ptr::eq(self, p) {
             return Ok(());
@@ -1290,6 +1413,9 @@ impl Process {
         if p.pid == 1 {
             cred.securelevel_gt(0)?;
         }
+        if p.exec_gate.state.load(Ordering::Relaxed) == ExecGate::BUSY {
+            return Err(Errno::EBUSY);
+        }
         // Refused by `PROC_TRACE_CTL`, but to `PRIV_DEBUG_DENIED`.
         if p.flag2.load(Ordering::Relaxed) & p2::NOTRACE != 0 {
             cred.priv_check(Priv::DebugDenied)?;
@@ -1298,11 +1424,15 @@ impl Process {
     }
 
     /// Changes its credential as `change` says, from the current one; the
-    /// process is then set-id tainted. Only its own thread changes it.
+    /// process is then set-id tainted. Only its own thread changes it,
+    /// once nobody looks into the process by what the old one allowed
+    /// (`execve_block_pass`).
     pub(crate) fn change_cred(
         &self,
+        s: &Sleepable,
         change: impl FnOnce(&Ucred) -> Result<Ucred, Errno>,
     ) -> Result<(), Errno> {
+        let _busy = self.exec_gate.enter(s);
         let old = self.cred();
         let new = change(&old)?;
         if new != *old {
@@ -2091,6 +2221,9 @@ impl Process {
         // The other threads wait at the boundary meanwhile (FreeBSD's
         // `pre_execve`); they leave once the new image is in.
         self.single(s, &me, Mode::Boundary)?;
+        // From before the credential is worked out until the new one is
+        // in, nobody looks into the process or starts to trace it.
+        let busy = self.exec_gate.enter(s);
         let image = self.load_image(s, program, argv, envp).and_then(|l| {
             // A set-id program starts with descriptors 0 to 2 open
             // (`fdcheckstd`).
@@ -2111,6 +2244,7 @@ impl Process {
         } = match image {
             Ok(i) => i,
             Err(e) => {
+                drop(busy);
                 self.end_single(&me);
                 return Err(e);
             }
@@ -2179,6 +2313,7 @@ impl Process {
         }
         clear |= p2::MEMBAR_PRIVE | p2::MEMBAR_PRIVE_SYNCORE | p2::MEMBAR_GLOBE;
         self.flag2.fetch_and(!clear, Ordering::Relaxed);
+        drop(busy);
         self.exterr.store(0, Ordering::Relaxed);
         crate::event::proc_execed(self);
         if let Some(t) = self.timers.get() {
@@ -2298,8 +2433,8 @@ impl Process {
 
     /// The credential the program `file` runs with (`do_execve`): its
     /// set-uid and set-gid bits make the effective ids its owner's, unless
-    /// its mount is `nosuid`, the caller is in capability mode, or it set
-    /// `PROC_NO_NEW_PRIVS`; the saved ids become the effective ones
+    /// its mount is `nosuid`, the caller is in capability mode, traced
+    /// (whoever by), or it set `PROC_NO_NEW_PRIVS`; the saved ids become the effective ones
     /// either way. `None` if that changes nothing; the flag is whether the
     /// program runs set-id.
     fn exec_cred(&self, s: &Sleepable, file: &Vnode) -> Result<(Option<Ucred>, bool), Errno> {
@@ -2314,6 +2449,7 @@ impl Process {
         }
         let setid = changing
             && !old.in_capability_mode()
+            && !self.is_traced()
             && file.mount().flags() & abi::mount::MNT_NOSUID == 0
             && self.flag2.load(Ordering::Relaxed) & p2::NO_NEW_PRIVS == 0;
         let mut c = Ucred::clone(&old);
@@ -2852,6 +2988,9 @@ impl Process {
     /// hold no references: nothing on a stack that never unwinds may keep
     /// them.
     pub(crate) fn exit_current(s: &Sleepable, how: Exit) -> ! {
+        // An exit its debugger made before this one came is the outcome.
+        let how = crate::ptrace::exit_asked().map_or(how, Exit::Code);
+        UserThread::with_current(crate::ptrace::request_over);
         loop {
             let alone = UserThread::with_current(|t| t.process().single(s, t, Mode::Exit));
             match alone {

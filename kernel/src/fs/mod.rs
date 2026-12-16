@@ -578,6 +578,50 @@ struct Start {
     caps: Option<fdtable::FileCaps>,
 }
 
+/// What a lookup passes on to a descriptor opened on its result
+/// (`ni_resflags` and `ni_filecaps`).
+#[derive(Debug, Default)]
+pub(crate) struct Inherit {
+    /// The limits of the descriptor the walk started at, or of one it
+    /// went through; `Some` for a strict walk (`NIRES_STRICTREL`).
+    pub(crate) caps: Option<fdtable::FileCaps>,
+    /// One of them had `UF_RESOLVE_BENEATH` (`NIRES_BENEATH`).
+    pub(crate) beneath: bool,
+}
+
+impl Inherit {
+    /// These, and the limits of `slot`, which the lookup went through
+    /// (`fdesc_lookup`'s, on a `nodup` mount).
+    fn through(&mut self, slot: &fdtable::Slot) {
+        self.beneath |= slot.flags.resolve_beneath;
+        if slot.caps.is_some() {
+            self.narrow(slot.caps());
+        }
+    }
+
+    fn narrow(&mut self, caps: fdtable::FileCaps) {
+        self.caps = Some(match self.caps.take() {
+            Some(c) => c.intersect(caps),
+            None => caps,
+        });
+    }
+
+    /// What `start` gives, and what the walk from it `carried`.
+    fn of(start: &mut Start, carried: vfs::Carried) -> Self {
+        let mut r = Self {
+            caps: start.caps.take(),
+            beneath: start.beneath,
+        };
+        if let Some(c) = carried.and_then(|c| c.downcast::<Self>().ok()) {
+            r.beneath |= c.beneath;
+            if let Some(caps) = c.caps {
+                r.narrow(caps);
+            }
+        }
+        r
+    }
+}
+
 /// How a path is walked.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Walk {
@@ -749,9 +793,7 @@ pub(crate) fn resolve_as(
     resolve_caps(s, p, cred, at, path, walk).map(|(f, ..)| f)
 }
 
-/// [`resolve_as`], with the limits a file opened by a strict walk
-/// inherits from its starting descriptor (`ni_filecaps`), and whether
-/// it started at one with `UF_RESOLVE_BENEATH`.
+/// [`resolve_as`], with what a descriptor opened on the result inherits.
 pub(crate) fn resolve_caps(
     s: &Sleepable,
     p: &crate::proc::Process,
@@ -759,14 +801,15 @@ pub(crate) fn resolve_caps(
     at: At,
     path: &[u8],
     walk: Walk,
-) -> Result<(Found, Option<fdtable::FileCaps>, bool), Errno> {
-    let start = start_of(s, p, at, path)?;
+) -> Result<(Found, Inherit), Errno> {
+    let mut start = start_of(s, p, at, path)?;
     let walk = Walk {
         beneath: walk.beneath || start.strict,
         ..walk
     };
-    let found = namespace().resolve(s, &walk.lookup(&start, cred), path)?;
-    Ok((found, start.caps, start.beneath))
+    let mut carried = None;
+    let found = namespace().resolve_carried(s, &walk.lookup(&start, cred), path, &mut carried)?;
+    Ok((found, Inherit::of(&mut start, carried)))
 }
 
 /// The credential a lookup for process `p` runs with: the calling
@@ -814,9 +857,21 @@ pub(crate) fn parent_of(
     path: &[u8],
     beneath: bool,
 ) -> Result<Parent, Errno> {
-    let start = start_of(s, p, at, path)?;
+    parent_inherit(s, p, at, path, beneath).map(|(parent, _)| parent)
+}
+
+/// [`parent_of`], with what the lookup's result inherits.
+pub(crate) fn parent_inherit(
+    s: &Sleepable,
+    p: &crate::proc::Process,
+    at: At,
+    path: &[u8],
+    beneath: bool,
+) -> Result<(Parent, Inherit), Errno> {
+    let mut start = start_of(s, p, at, path)?;
     let mut other = None;
-    namespace().parent_of(
+    let mut carried = None;
+    let parent = namespace().parent_carried(
         s,
         &Lookup {
             start: &start.dir,
@@ -827,7 +882,9 @@ pub(crate) fn parent_of(
             cred: cred_of(s, p, &mut other),
         },
         path,
-    )
+        &mut carried,
+    )?;
+    Ok((parent, Inherit::of(&mut start, carried)))
 }
 
 /// A directory, and a name in it.

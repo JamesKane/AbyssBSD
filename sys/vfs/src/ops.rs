@@ -476,11 +476,21 @@ fn ends_differ(from: &Arc<Vnode>, to: Option<&Arc<Vnode>>) -> Result<bool, Errno
     Ok(true)
 }
 
+/// What else holds for a [`rename`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenameHow {
+    /// Never over anything (`AT_RENAME_NOREPLACE`): `EEXIST`, before the
+    /// other checks of the target, as `kern_renameat` makes it.
+    pub noreplace: bool,
+    /// An end was looked up from a descriptor that must be looked beneath
+    /// (`NIRES_BENEATH`), so no directory moves (`ENOTCAPABLE`): one could
+    /// carry a working directory out of its jail.
+    pub beneath: bool,
+}
+
 /// Renames `fname` in `fdir` to `tname` in `tdir` (`rename`), with
 /// FreeBSD's rules: a file over a file, a directory over an empty
-/// directory, never a directory into itself; with `noreplace`
-/// (`AT_RENAME_NOREPLACE`), never over anything (`EEXIST`, before the
-/// other checks of the target, as `kern_renameat` makes it).
+/// directory, never a directory into itself.
 pub fn rename(
     s: &Sleepable,
     fdir: &Arc<Vnode>,
@@ -488,8 +498,16 @@ pub fn rename(
     tdir: &Arc<Vnode>,
     tname: &[u8],
     cred: &Cred,
-    noreplace: bool,
+    how: RenameHow,
 ) -> Result<(), Errno> {
+    let RenameHow { noreplace, beneath } = how;
+    let allowed = |from: &Vnode| {
+        if beneath && from.is_dir() {
+            Err(Errno::ENOTCAPABLE)
+        } else {
+            Ok(())
+        }
+    };
     for n in [fname, tname] {
         match n {
             b"" => return Err(Errno::EISDIR),
@@ -523,7 +541,8 @@ pub fn rename(
         if !ends_differ(&from, to.as_ref())? {
             return Ok(());
         }
-        rename(s, lf, fname, lt, tname, cred, noreplace)?;
+        allowed(&from)?;
+        rename(s, lf, fname, lt, tname, cred, how)?;
         rename_notes(fdir, tdir, &from, to.as_deref());
         if let Some(t) = to {
             t.release_if_unlinked(s);
@@ -547,6 +566,7 @@ pub fn rename(
         if !ends_differ(&from, to.as_ref())? {
             return Ok(());
         }
+        allowed(&from)?;
         held[0] = Some((&**fdir, st));
         let mut files = [&*from, to.as_deref().unwrap_or(&from)];
         files.sort_by_key(|v| core::ptr::from_ref(*v).addr());
@@ -570,6 +590,7 @@ pub fn rename(
         if !ends_differ(&from, to.as_ref())? {
             return Ok(());
         }
+        allowed(&from)?;
         // A directory may not move under itself (the rename lock keeps the
         // tree's shape still meanwhile).
         if from.is_dir() && is_under(s, tdir, &from)? {
@@ -597,7 +618,7 @@ pub fn rename(
             // Lost a race with a creation or removal: start over.
             drop(held);
             drop(_serial);
-            return rename(s, fdir, fname, tdir, tname, cred, noreplace);
+            return rename(s, fdir, fname, tdir, tname, cred, how);
         }
     }
     let fda = perm_of(s, guard_of(&mut held, fdir))?;

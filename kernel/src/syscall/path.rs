@@ -121,20 +121,28 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
         if flags & O_ACCMODE == O_ACCMODE || (flags & O_EXEC != 0 && flags & O_ACCMODE != 0) {
             return Err(Errno::EINVAL);
         }
+        // `vn_open_cred`: with `O_DIRECTORY`, `O_CREAT` creates nothing, so
+        // `O_EXCL` has no meaning; nor has it for a descriptor reopened.
+        if flags & (O_CREAT | O_EXCL | O_DIRECTORY) == O_CREAT | O_EXCL | O_DIRECTORY
+            || flags & (O_CREAT | O_EMPTY_PATH) == O_CREAT | O_EMPTY_PATH
+        {
+            return Err(Errno::EINVAL);
+        }
+        let creates = flags & (O_CREAT | O_DIRECTORY) == O_CREAT;
         // O_CREAT with O_EXCL does not follow a final symbolic link: the link
         // itself exists.
         let exclusive = flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL;
         let walk = Walk {
             follow: flags & O_NOFOLLOW == 0 && !exclusive,
             beneath: flags & O_RESOLVE_BENEATH != 0,
-            create: flags & O_CREAT != 0,
+            create: creates,
         };
         let cred = crate::fs::cred(s);
         let mut created = false;
         // What the directory must allow (`flags_to_rights`); through a
         // strict walk the file inherits its limits (`ni_filecaps`).
         let need = crate::capsicum::rights::of_open(flags);
-        let mut inherited = None;
+        let inherited;
         // Opened from a descriptor with `UF_RESOLVE_BENEATH`: so is this.
         let beneath;
         let v = if path.is_empty() && flags & O_EMPTY_PATH != 0 {
@@ -142,12 +150,13 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
             // carries over as a lookup from it would.
             let v = at_vnode(s, p, fd, path, walk, true, &need)?;
             beneath = int(fd) != AT_FDCWD && p.files.lock(s).slot(int(fd))?.flags.resolve_beneath;
+            inherited = None;
             v
         } else {
-            let (found, caps, b) =
+            let (found, from) =
                 crate::fs::resolve_caps(s, p, cred, At::new(int(fd), need), path, walk)?;
-            inherited = caps;
-            beneath = b;
+            inherited = from.caps;
+            beneath = from.beneath;
             match found {
                 Found::Vnode(v) => {
                     if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL {
@@ -155,12 +164,12 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
                     }
                     // O_CREAT names a file: an existing directory is not one,
                     // even to read.
-                    if flags & O_CREAT != 0 && v.is_dir() {
+                    if creates && v.is_dir() {
                         return Err(Errno::EISDIR);
                     }
                     v
                 }
-                Found::Missing { dir, name } if flags & O_CREAT != 0 => {
+                Found::Missing { dir, name } if creates => {
                     // A new file cannot end in a slash.
                     if path.last() == Some(&b'/') {
                         return Err(Errno::ENOENT);
@@ -266,6 +275,10 @@ pub(super) fn openat(s: &Sleepable, fd: u64, path_ptr: u64, flags: u64, mode: u6
             && flags & O_PATH == 0
             && let Some(n) = v.device(s)?.ops.dup_fd()
         {
+            // Not through a strict lookup (`NIRES_STRICTREL`).
+            if inherited.is_some() {
+                return Err(Errno::ENODEV);
+            }
             let (file, fdf, caps) = {
                 let t = p.files.lock(s);
                 let slot = t.slot(n)?;
@@ -556,11 +569,27 @@ pub(super) fn swapoff(_s: &Sleepable, path_ptr: u64, _flags: u64) -> SysResult {
     Ok(0)
 }
 
+/// The file on `fd`, to be a working or root directory, with the rights in
+/// `need`: not one that must be looked beneath (`ENOTCAPABLE`).
+fn open_dir(
+    s: &Sleepable,
+    p: &Process,
+    fd: u64,
+    need: &abi::capsicum::CapRights,
+) -> Result<Arc<File>, Errno> {
+    let t = p.files.lock(s);
+    let slot = t.checked(int(fd), need)?;
+    if slot.flags.resolve_beneath {
+        return Err(Errno::ENOTCAPABLE);
+    }
+    Ok(Arc::clone(&slot.file))
+}
+
 /// `fchroot(fd)`: with `PRIV_VFS_FCHROOT` and `CAP_FCHROOT`.
 pub(super) fn fchroot(s: &Sleepable, fd: u64) -> SysResult {
     let p = process()?;
+    let f = open_dir(s, &p, fd, &crate::capsicum::rights::FCHROOT)?;
     p.priv_check(crate::cred::Priv::VfsFchroot)?;
-    let f = super::io::file(s, &p, fd, &crate::capsicum::rights::FCHROOT)?;
     let v = f.vnode().ok_or(Errno::ENOTDIR)?;
     change_root(s, &p, v)
 }
@@ -568,11 +597,7 @@ pub(super) fn fchroot(s: &Sleepable, fd: u64) -> SysResult {
 /// `fchdir(fd)`.
 pub(super) fn fchdir(s: &Sleepable, fd: u64) -> SysResult {
     let p = process()?;
-    // A directory that must be looked beneath is no working directory.
-    if p.files.lock(s).slot(int(fd))?.flags.resolve_beneath {
-        return Err(Errno::ENOTCAPABLE);
-    }
-    let f = super::io::file(s, &p, fd, &crate::capsicum::rights::FCHDIR)?;
+    let f = open_dir(s, &p, fd, &crate::capsicum::rights::FCHDIR)?;
     let v = f.vnode().ok_or(Errno::ENOTDIR)?;
     if !v.is_dir() {
         return Err(Errno::ENOTDIR);

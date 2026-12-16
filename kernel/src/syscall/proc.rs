@@ -515,7 +515,7 @@ pub(super) fn getgroups(len: u64, set: u64) -> SysResult {
 }
 
 /// `setgroups(ngroups, gidset)`.
-pub(super) fn setgroups(len: u64, set: u64) -> SysResult {
+pub(super) fn setgroups(s: &Sleepable, len: u64, set: u64) -> SysResult {
     let n = usize::try_from(int(len)).map_err(|_| Errno::EINVAL)?;
     if n > crate::cred::NGROUPS_MAX {
         return Err(Errno::EINVAL);
@@ -523,7 +523,7 @@ pub(super) fn setgroups(len: u64, set: u64) -> SysResult {
     let mut raw = alloc::vec![0u8; n * 4];
     uaccess::copy_in(&mut raw, set)?;
     let groups = crate::cred::groups_from(&raw);
-    process()?.change_cred(|c| c.setgroups(&groups))?;
+    process()?.change_cred(s, |c| c.setgroups(&groups))?;
     Ok(0)
 }
 
@@ -554,9 +554,9 @@ pub(super) enum SetId {
 }
 
 /// `setuid(uid)`, `seteuid`, `setgid`, `setegid`.
-pub(super) fn set_id(which: SetId, id: u64) -> SysResult {
+pub(super) fn set_id(s: &Sleepable, which: SetId, id: u64) -> SysResult {
     let id = id_arg(id).ok_or(Errno::EINVAL)?;
-    process()?.change_cred(|c| match which {
+    process()?.change_cred(s, |c| match which {
         SetId::Uid => c.setuid(id),
         SetId::Euid => c.seteuid(id),
         SetId::Gid => c.setgid(id),
@@ -566,9 +566,9 @@ pub(super) fn set_id(which: SetId, id: u64) -> SysResult {
 }
 
 /// `setreuid(ruid, euid)`, or `setregid` with `gids`.
-pub(super) fn setre(r: u64, e: u64, gids: bool) -> SysResult {
+pub(super) fn setre(s: &Sleepable, r: u64, e: u64, gids: bool) -> SysResult {
     let (r, e) = (id_arg(r), id_arg(e));
-    process()?.change_cred(|c| {
+    process()?.change_cred(s, |c| {
         if gids {
             c.setregid(r, e)
         } else {
@@ -579,13 +579,13 @@ pub(super) fn setre(r: u64, e: u64, gids: bool) -> SysResult {
 }
 
 /// `setresuid(ruid, euid, suid)`, or `setresgid` with `gids`.
-pub(super) fn setres(r: u64, e: u64, sv: u64, gids: bool) -> SysResult {
+pub(super) fn setres(s: &Sleepable, r: u64, e: u64, sv: u64, gids: bool) -> SysResult {
     let ids = Ids {
         real: id_arg(r),
         effective: id_arg(e),
         saved: id_arg(sv),
     };
-    process()?.change_cred(|c| {
+    process()?.change_cred(s, |c| {
         if gids {
             c.setresgid(ids)
         } else {
@@ -778,7 +778,7 @@ mod setcredf {
 /// every id and the groups at once, with `PRIV_CRED_SETCRED`. A new real
 /// uid already at its `RLIMIT_NPROC` is `EAGAIN` without
 /// `PRIV_PROC_LIMIT`. There are no MAC labels to set.
-pub(super) fn setcred(flags: u64, wcred: u64, size: u64) -> SysResult {
+pub(super) fn setcred(s: &Sleepable, flags: u64, wcred: u64, size: u64) -> SysResult {
     use setcredf as f;
     let flags = u32::try_from(flags & 0xffff_ffff).unwrap_or(u32::MAX);
     if size != size_of::<abi::ucred::Setcred>() as u64 {
@@ -813,7 +813,7 @@ pub(super) fn setcred(flags: u64, wcred: u64, size: u64) -> SysResult {
         groups,
     };
     let p = process()?;
-    p.change_cred(|c| {
+    p.change_cred(s, |c| {
         let new = c.setcred(&set)?;
         if new.ruid != c.ruid {
             let max = p.limits.lock()[abi::resource::rlimit::NPROC as usize].rlim_cur;

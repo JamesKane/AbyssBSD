@@ -1070,7 +1070,7 @@ fn attach(s: &Sleepable, p: &Arc<crate::proc::Process>, pr: &Arc<Prison>) -> Res
     // `do_jail_attach`.
     crate::cpuset::rebase(p, old.cpuset(), pr.cpuset())?;
     pr.proc_joined();
-    p.change_cred(|c| Ok(prison::cred_in(c, pr)))?;
+    p.change_cred(s, |c| Ok(prison::cred_in(c, pr)))?;
     let use_ref = root.use_ref();
     drop(p.root.set(Some(use_ref.clone())));
     drop(core::mem::replace(&mut *p.cwd.lock(), use_ref));

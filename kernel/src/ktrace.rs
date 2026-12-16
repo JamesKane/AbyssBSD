@@ -791,6 +791,9 @@ fn can_set(me: &Process, p: &Process) -> bool {
 /// `ktrops`: operation `ops` with facilities `facs` and trace file `io`
 /// on `p`. Whether `me` was allowed to.
 fn ops_on(me: &Process, p: &Arc<Process>, op: u32, facs: u32, io: Option<&Arc<TraceFile>>) -> bool {
+    let Ok(_hold) = crate::proc::ExecHold::try_new(Arc::clone(p)) else {
+        return false;
+    };
     if !can_set(me, p) || me.can_see(p).is_err() {
         return false;
     }

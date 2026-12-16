@@ -229,14 +229,14 @@ pub(super) fn renameat2(
     let p = process()?;
     user_path!(from = from_ptr);
     user_path!(to = to_ptr);
-    let f = crate::fs::parent_of(
+    let (f, fi) = crate::fs::parent_inherit(
         s,
         &p,
         At::new(int(fromfd), crate::capsicum::rights::RENAMEAT_SOURCE),
         from,
         false,
     )?;
-    let t = crate::fs::parent_of(
+    let (t, ti) = crate::fs::parent_inherit(
         s,
         &p,
         At::new(int(tofd), crate::capsicum::rights::RENAMEAT_TARGET),
@@ -250,7 +250,10 @@ pub(super) fn renameat2(
         &t.dir,
         &t.name,
         crate::fs::cred(s),
-        flags & abi::fcntl::AT_RENAME_NOREPLACE != 0,
+        vfs::ops::RenameHow {
+            noreplace: flags & abi::fcntl::AT_RENAME_NOREPLACE != 0,
+            beneath: fi.beneath || ti.beneath,
+        },
     )?;
     Ok(0)
 }
@@ -633,9 +636,10 @@ fn size_of_len(len: u64) -> Result<SetAttr, Errno> {
 
 /// `truncate(path, length)`.
 pub(super) fn truncate(s: &Sleepable, path: u64, len: u64) -> SysResult {
+    let size = size_of_len(len)?;
     let p = process()?;
     let v = target(s, &p, cwd(), path, 0, &crate::capsicum::rights::NO)?;
-    setattr(s, &v, &size_of_len(len)?)
+    setattr(s, &v, &size)
 }
 
 /// `ftruncate(fd, length)`: the file must be open for writing.

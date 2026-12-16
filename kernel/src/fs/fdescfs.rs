@@ -22,12 +22,17 @@
 //! The descriptor table is locked before vnodes, so lookups, `readdir`,
 //! `readlink`, and `setattr` are served without the vnode lock (the
 //! file-system hooks of `vfs::FileSystem`), as FreeBSD's fdescfs drops
-//! its vnode's lock around them. Access is not checked (`VOP_NULL`):
-//! the descriptor an open shares decides. Names can be neither made nor
-//! removed.
+//! its vnode's lock around them. A descriptor may be accessed as it is
+//! open (`fdesc_access`). Names can be neither made nor removed.
+//!
+//! What limits a descriptor goes with it: shared, its copy has the same
+//! Capsicum rights and must be looked beneath if it must; on a `nodup`
+//! mount, a new open of its file takes them from the lookup
+//! ([`crate::fs::Inherit`]).
 //!
 //! Behavior reference: sys/fs/fdescfs/fdesc_vfsops.c,
-//! sys/fs/fdescfs/fdesc_vnops.c (FreeBSD 15.1).
+//! sys/fs/fdescfs/fdesc_vnops.c (FreeBSD 15.2, whose access check and
+//! `nodup` limits 15.1.0 lacked: SA-26:66, SA-26:91).
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -35,13 +40,16 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use abi::errno::Errno;
+use abi::fcntl::{FREAD, FWRITE, O_EXEC};
 use abi::time::Timespec;
 use sched::Sleepable;
+use vfs::ops::{VEXEC, VREAD, VWRITE};
 use vfs::{
-    Attr, CharDevice, Create, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem, FsStats,
-    Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
+    Attr, Carried, CharDevice, Create, Device, DeviceNode, DirEntry, DirectoryNode, FileSystem,
+    FsStats, Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
 };
 
+use crate::fs::Inherit;
 use crate::fs::file::{File, FileKind};
 
 /// The root's number (`FD_ROOT`), and the first descriptor's offset
@@ -259,6 +267,24 @@ impl FileSystem for FdescFs {
         false
     }
 
+    fn access(&self, s: &Sleepable, v: &Vnode, want: u32) -> Result<(), Errno> {
+        if v.ino() == FD_ROOT {
+            return Ok(());
+        }
+        let f = file_of(s, u32::try_from(v.ino() - FD_DESC).unwrap_or(u32::MAX))?;
+        let mut need = 0;
+        for (access, flag) in [(VREAD, FREAD), (VWRITE, FWRITE), (VEXEC, O_EXEC)] {
+            if want & access != 0 {
+                need |= flag;
+            }
+        }
+        if f.flags() & need == need {
+            Ok(())
+        } else {
+            Err(Errno::EACCES)
+        }
+    }
+
     fn fixed_names(&self) -> bool {
         true
     }
@@ -268,21 +294,33 @@ impl FileSystem for FdescFs {
         s: &Sleepable,
         dir: &Arc<Vnode>,
         name: &[u8],
+        carried: &mut Carried,
     ) -> Option<Result<Arc<Vnode>, Errno>> {
         if dir.ino() != FD_ROOT {
             return Some(Err(Errno::ENOTDIR));
         }
         Some((|| {
             let fd = parse_fd(name)?;
-            let f = file_of(s, fd)?;
+            let n = i32::try_from(fd).map_err(|_| Errno::EBADF)?;
+            let slot = {
+                let p = me()?;
+                with_table(&p, |t| t.slot(n).cloned())?
+            };
             // `nodup`: a vnode's descriptor is that vnode
-            // (`fdesc_get_ino_alloc`).
+            // (`fdesc_get_ino_alloc`), with the descriptor's limits.
             if self.opts.nodup
-                && let Some(v) = vnode_of(&f)
+                && let Some(v) = vnode_of(&slot.file)
             {
+                if slot.flags.resolve_beneath || slot.caps.is_some() {
+                    carried
+                        .get_or_insert_with(|| Box::new(Inherit::default()))
+                        .downcast_mut::<Inherit>()
+                        .ok_or(Errno::ENOTCAPABLE)?
+                        .through(&slot);
+                }
                 return Ok(v);
             }
-            drop(f);
+            drop(slot);
             dir.mount().vget(s, u64::from(fd) + FD_DESC)
         })())
     }
@@ -383,12 +421,32 @@ impl FileSystem for FdescFs {
         }
         let fd = i32::try_from(v.ino() - FD_DESC).unwrap_or(i32::MAX);
         Some((|| {
+            if a.size.is_some() {
+                // `kern_truncate`'s `VOP_ACCESS`.
+                self.access(s, v, VWRITE)?;
+            }
             let p = me()?;
-            let f = with_table(&p, |t| {
-                t.get_checked(fd, &crate::capsicum::rights::EXTATTR_SET)
-            })?;
+            let mut need = crate::capsicum::rights::FDESC_SETATTR;
+            if a.size.is_some() {
+                need = need.with(abi::capsicum::CAP_FTRUNCATE);
+            }
+            let f = with_table(&p, |t| t.get_checked(fd, &need))?;
             drop(p);
+            // Truncated only if open to be written: the descriptor may
+            // have changed since its access was checked.
+            if a.size.is_some() && vnode_of(&f).is_some() {
+                if f.is_path() {
+                    return Err(Errno::EBADF);
+                }
+                if f.flags() & FWRITE == 0 {
+                    return Err(Errno::EACCES);
+                }
+            }
             match vnode_of(&f) {
+                // Open for writing is permission enough to truncate it.
+                Some(target) if a.size.is_some() => {
+                    vfs::ops::setattr(s, &target, a, &vfs::Cred::root(), false)
+                }
                 Some(target) => vfs::ops::setattr(s, &target, a, cred, false),
                 None if a.flags.is_some() => Err(Errno::EOPNOTSUPP),
                 None => Ok(()),
