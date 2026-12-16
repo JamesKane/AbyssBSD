@@ -52,9 +52,11 @@ Implemented so far:
 
 ```
 cargo xtask build   --arch <x86_64|aarch64|all> [--release] [--ktest]   # loader + kernel
-cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."] [--root md|installed]
+cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."] [--root md|installed|board|stick|release]
                     # GPT disk, FAT32 ESP -> build/<arch>/; `installed` is the multi-user
-                    # boot's UFS2 root (disk-installed.img; makefs, so with --remote)
+                    # boot's UFS2 root (disk-installed.img; makefs, so with --remote, as the
+                    # rest are); `board` adds DHCP and sshd with --authorized-key; `stick` is
+                    # that for a USB stick; `release` is what INSTALL.md installs
 cargo xtask run     --arch <a> [--release] [--ktest] [--cmdline "..."] [--smp N] [--mem SIZE]
                     [--gdb] [--display] [--el2] [--iommu] [--vmm qemu|bhyve]
                     [--disk IMAGE] [--net] [--forward HOST:GUEST]...   # a made image; QEMU's
@@ -355,6 +357,45 @@ and runs `xtask/src/net.rs`'s script: the DHCP and SLAAC addresses and default r
 `ping -6` to the router, DNS, `fetch` over HTTPS, `pkg install`, then `ssh` and an `scp` round trip
 from the host with a key made for the run.
 `cargo xtask --remote freebsd-net` runs the same script against FreeBSD 15.1.
+
+The stick cases, `x86_64-stick` and `aarch64-stick` (QEMU, FreeBSD hosts only), boot the image below
+from USB mass storage on a machine whose NVMe disk is blank, and check over `ssh` that the root is
+the stick's and the disk is untouched (`xtask/src/stick.rs`). Then `install` (below) puts AbyssBSD on
+the disk from there, which boots without the stick, as `install-test` has it.
+
+### A USB stick for a test machine
+
+A stick starts a machine that has no other system on its disk, or a broken one. It carries the base
+system, the kernel and modules, DHCP on every interface, and `sshd`, which lets root in by key only.
+On the machine's own console, root has no password. Its host name is `abyss-stick`, and no installed
+disk uses its partition labels (`stickefi`, `stickroot`).
+
+```sh
+cargo xtask --remote image --arch x86_64 --release --root stick \
+    --authorized-key "$(cat ~/.ssh/id_ed25519.pub)"
+scp abyss-build:abyss/src/build/x86_64/disk-stick.img ~/.cache/stick/
+tools/stick/write.sh --list                                # the stick and its serial number
+sudo tools/stick/write.sh ~/.cache/stick/disk-stick.img /dev/sdX --serial S    # erases it
+```
+
+**Installing from it.** With the machine started from the stick, this runs INSTALL.md's own steps on
+it over `ssh`, so AbyssBSD's `gpart`, `growfs`, `fsck_ffs` and the rest do the work. The image is
+streamed from here in place of the guide's copy:
+
+```sh
+cargo xtask --remote image --arch x86_64 --release --root release
+scp abyss-build:abyss/src/build/x86_64/disk-release.img ~/.cache/stick/
+ssh root@H geom disk list                                  # the disk and its serial number
+cargo xtask install --arch x86_64 --image ~/.cache/stick/disk-release.img \
+    --host H --disk nda0 --serial S [--erase] [--swap 8g]
+```
+
+Before it writes anything, it checks that the machine runs AbyssBSD from a stick, that the disk has
+that serial number, and that nothing on the disk is in use. It refuses a disk that holds a partition
+table unless `--erase` is given. **`--erase` destroys every partition on that disk**, so it is not for
+a disk shared with another system. `~/.ssh/id_ed25519.pub` (or `--authorized-key`) becomes root's
+key. Root's console password stays empty unless `--password-file` gives one. No firmware boot entry is
+made: the machine boots the disk by the removable-media path.
 
 ### Differential captures
 

@@ -79,6 +79,25 @@ pub(crate) fn board_files(full: &Path, key: &str) -> Result<crate::multiuser::In
     Ok(files)
 }
 
+/// [`board_files`] for a USB stick, under its own host name: the machine it
+/// starts may have an AbyssBSD of its own, and `ssh` should show which of
+/// them answered.
+pub(crate) fn stick_files(full: &Path, key: &str) -> Result<crate::multiuser::InstalledFiles> {
+    let mut files = board_files(full, key)?;
+    let name = format!("hostname=\"{STICK_HOST}\"");
+    for (path, _, data) in &mut files {
+        if *path == "etc/rc.conf" {
+            *data = String::from_utf8_lossy(data)
+                .replace("hostname=\"abyss\"", &name)
+                .into_bytes();
+        }
+    }
+    Ok(files)
+}
+
+/// The host name of a system on a USB stick.
+pub(crate) const STICK_HOST: &str = "abyss-stick";
+
 /// The guest's ssh port.
 const SSH: u16 = 22;
 
@@ -347,15 +366,7 @@ pub(crate) fn net_script(
     give_up: &[&str],
 ) -> (Result<()>, Result<bool>) {
     let result = (|| -> Result<()> {
-        let key = dir.join("id_ed25519");
-        let _ = fs::remove_file(&key);
-        let _ = fs::remove_file(key.with_extension("pub"));
-        crate::util::run(
-            Command::new("ssh-keygen")
-                .args(["-q", "-t", "ed25519", "-N", "", "-C", "abyss-net", "-f"])
-                .arg(&key),
-        )?;
-        let public = fs::read_to_string(key.with_extension("pub"))?;
+        let (key, public) = new_key(dir)?;
         login(&mut session, boot_timeout, give_up)?;
         // `pkg` and the waits for addresses take minutes under emulation.
         run(&mut session, &lab.steps(), Duration::from_secs(900))?;
@@ -381,6 +392,33 @@ pub(crate) fn net_script(
     })();
     let exited = session.finish(Duration::from_secs(300));
     (result, exited)
+}
+
+/// A new key pair in `dir`, for one run: the private key's path, and the
+/// public key's text.
+pub(crate) fn new_key(dir: &Path) -> Result<(std::path::PathBuf, String)> {
+    let key = dir.join("id_ed25519");
+    let _ = fs::remove_file(&key);
+    let _ = fs::remove_file(key.with_extension("pub"));
+    crate::util::run(
+        Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "abyss-net", "-f"])
+            .arg(&key),
+    )?;
+    let public = fs::read_to_string(key.with_extension("pub"))?;
+    Ok((key, public))
+}
+
+/// `command` run by root on a QEMU guest, over `ssh` with `key`.
+pub(crate) fn guest_ssh(lab: &Lab, key: &Path, command: &str) -> Result<Command> {
+    let SshAt::Forwarded(port) = lab.ssh else {
+        return Err("the guest's ssh is not forwarded".into());
+    };
+    let mut c = Command::new("ssh");
+    c.arg("-i").arg(key).args(SSH_OPTIONS);
+    c.arg("-p").arg(port.to_string());
+    c.args(["root@127.0.0.1", command]);
+    Ok(c)
 }
 
 /// `ssh` and `scp` options: a fresh guest each run, so no host keys kept,

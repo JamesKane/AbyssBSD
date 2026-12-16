@@ -35,6 +35,7 @@ mod qmp;
 mod remote;
 mod rgegen;
 mod rman;
+mod stick;
 mod syscalls;
 mod test;
 mod ufsverify;
@@ -52,8 +53,10 @@ usage: cargo xtask [--remote] <command> [options]
 
 commands:
   build       --arch <a|all> [--release] [--ktest]       build the loader
-  image       --arch <a> [--release] [--ktest] [--root md|installed]
+  image       --arch <a> [--release] [--ktest] [--root md|installed|board|stick|release]
                                                          build a GPT disk image with an ESP
+  install     --arch <a> --image FILE --host H --disk D --serial S [--erase] [--swap SIZE]
+                                                         the same onto a test machine started from a USB stick
   install-test --arch <a>                                docs/INSTALL.md's steps onto an empty disk, then boot it (server only)
   graphics    --arch <a> --disk IMAGE --key PRIVATE_KEY [--install] [--out DIR]
                                                          the Sway acceptance run (docs/GRAPHICS.md §14, tests/graphics)
@@ -132,6 +135,7 @@ fn run() -> Result<()> {
     match cmd.as_str() {
         "build" => build::cmd(args),
         "image" => image::cmd(args),
+        "install" => install::cmd_over_ssh(args),
         "install-test" => install::cmd(args),
         "run" => qemu::cmd_run(args),
         "graphics" => graphics::cmd(args),

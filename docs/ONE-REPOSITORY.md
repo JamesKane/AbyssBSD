@@ -156,7 +156,7 @@ with `ly`.
 | Job | Already done without it? |
 |---|---|
 | Update the kernel and modules | **Yes.** `cargo xtask deploy` works from a running AbyssBSD |
-| Partition and install a blank disk | **Not shown.** `install-test` runs [INSTALL.md](INSTALL.md)'s steps on the server's FreeBSD, never on AbyssBSD |
+| Partition and install a blank disk | **In QEMU, yes** (T2, 2026-12-16): `cargo xtask install` runs [INSTALL.md](INSTALL.md)'s steps on AbyssBSD, started from a stick. Not yet on a machine |
 | **Rescue:** be what starts after a kernel that hangs or panics | **No.** This is the real gap |
 | The stock side of performance runs | No (§5.4) |
 
@@ -178,8 +178,8 @@ the disk.
 
 | Step | Work | Size | Needs |
 |---|---|---|---|
-| **T1** The stick | The existing `image --root board` (DHCP, `sshd`, a key) written to a USB stick, with partition labels of its own: today's are `rootfs0` and `efiboot0`, which clash with a FreeBSD disk. Boot it on real hardware, which no suite has done | S | A stick per machine |
-| **T2** Install from it | INSTALL.md's steps run **on AbyssBSD**: first in QEMU as a new `install-test` mode, then as `cargo xtask install --machine <name>` over `ssh`. It checks the disk's serial number, as `deploy` does | M | T1 |
+| **T1** The stick | **Built 2026-12-16**: `image --root stick` (DHCP, `sshd`, a key, its own partition labels) and `tools/stick/write.sh`; the `<arch>-stick` boot cases start it from USB in QEMU. **Left:** boot it on real hardware, which no suite has done | S | A stick per machine |
+| **T2** Install from it | **Built 2026-12-16**: `cargo xtask install --host H --disk D --serial S` runs INSTALL.md's steps on AbyssBSD over `ssh`, and the `<arch>-stick` cases boot the result. **Left:** a real machine, and a boot entry where another system stays | M | T1 |
 | **T3** One-shot kernels | `loader-efi` reads FreeBSD's `/boot/nextboot.conf` and disarms it, so `nextboot -k kernel.test` works. The loader has to overwrite one line of a file on UFS, as FreeBSD's does. ZFS uses the pool's own record instead | M | Nothing |
 | **T4** Rescue on the disk | A second EFI partition and a small root. The loader must be told which root is its own: FreeBSD reads `rootdev` from `/efi/freebsd/loader.env` on its EFI partition, and ours would do the same | M | T3 helps |
 | **T5** Evidence capture | `tools/capture` run from the stick on new hardware, kept in the stick's spare space (INSTALLER.md §4) | S | T1 |

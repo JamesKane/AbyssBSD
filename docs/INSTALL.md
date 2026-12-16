@@ -82,11 +82,14 @@ The image's two partitions go into the first and third. The root then grows to f
 is brought up to date by a full check (the image's maker records no directory depths), and gets
 soft-updates journaling, which FreeBSD's installer turns on too:
 
-```sh install
+```sh install copy
 md=$(mdconfig -a -t vnode -o readonly -f $IMAGE)
 dd if=/dev/${md}p1 of=/dev/${DISK}p1 bs=1m
 dd if=/dev/${md}p2 of=/dev/${DISK}p3 bs=1m
 mdconfig -d -u $md
+```
+
+```sh install
 growfs -y /dev/${DISK}p3
 fsck_ffs -f -p /dev/${DISK}p3
 tunefs -j enable /dev/${DISK}p3
