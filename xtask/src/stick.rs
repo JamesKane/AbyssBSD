@@ -49,6 +49,11 @@ const CHECKS: &[(&str, &str, &str)] = &[
         "No such geom",
         "nothing was written to the blank disk",
     ),
+    (
+        "diskinfo -s da0p2 nda0",
+        "abyssstick",
+        "a disk's serial number, asked of a partition",
+    ),
     // Only a card the kernel heard arrive gives its address. Its link coming
     // up is announced the same way, and `devd` starts DHCP on that.
     (

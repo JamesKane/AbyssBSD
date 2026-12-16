@@ -375,8 +375,14 @@ impl CharDevice for DiskDev {
                 self.0.delete(s, offset, len).map_err(bio_errno)?;
             }
             DIOCSKERNELDUMP => return self.set_dumper(s, arg),
-            // No serial number is known.
-            DIOCGIDENT => arg.fill(0),
+            // `GEOM::ident`: a partition asks its disk. Empty when the
+            // driver knows no serial number.
+            DIOCGIDENT => {
+                arg.fill(0);
+                let desc = self.0.description();
+                let ident = desc.ident.as_bytes();
+                put(arg, &ident[..ident.len().min(arg.len() - 1)]);
+            }
             DIOCGPROVIDERNAME => {
                 arg.fill(0);
                 let name = self.0.name().as_bytes();
