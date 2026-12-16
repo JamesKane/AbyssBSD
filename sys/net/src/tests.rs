@@ -509,12 +509,15 @@ mod rtsock {
         };
         v.net.lock().add_addr(b"epair0a", a).unwrap();
         let got = rec.0.lock().unwrap().clone();
-        // Two arrivals; then up, the address, its prefix and local routes.
+        // Two arrivals, and both links up (`do_link_state_change`'s
+        // `rt_ifmsg`); then up, the address, its prefix and local routes.
         assert_eq!(
             got,
             [
                 rtm::IFANNOUNCE,
                 rtm::IFANNOUNCE,
+                rtm::IFINFO,
+                rtm::IFINFO,
                 rtm::IFINFO,
                 rtm::NEWADDR,
                 rtm::ADD,

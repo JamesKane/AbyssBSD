@@ -16,7 +16,9 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use abi::errno::Errno;
-use abi::net::{IFT_ETHER, LINK_STATE_UP, ifcap, iff, nd6_iff};
+use abi::net::{
+    IFT_ETHER, LINK_STATE_DOWN, LINK_STATE_UNKNOWN, LINK_STATE_UP, ifcap, iff, nd6_iff,
+};
 use mbuf::{NoBufs, Packet};
 use sync::SpinLock;
 
@@ -240,8 +242,7 @@ impl Link for Epair {
     }
 }
 
-/// `epair_setup_ifp` and `ether_ifattach`: an `epair` end, running with
-/// its link up.
+/// `epair_setup_ifp` and `ether_ifattach`: an `epair` end, running.
 fn epair_ifnet(
     name: String,
     unit: i32,
@@ -267,7 +268,8 @@ fn epair_ifnet(
         mtu: ETHERMTU,
         metric: 0,
         ty: IFT_ETHER,
-        link_state: LINK_STATE_UP,
+        // Up once both ends are there ([`create_epair`]).
+        link_state: LINK_STATE_UNKNOWN,
         capabilities: caps,
         capenable: caps,
         hwassist: 0,
@@ -411,6 +413,9 @@ fn create_epair(vnet: &Arc<Vnet>, unit: Option<i32>, ctx: &Ctx) -> Result<String
     let mut eb = epair_ifnet(nb, u, ib, ctx.now, lb, b);
     eb.home = vnet.id;
     n.attach(eb);
+    // "Tell the world, that we are ready to rock" (`epair_set_state`).
+    n.link_state_change(ia, LINK_STATE_UP);
+    n.link_state_change(ib, LINK_STATE_UP);
     Ok(na)
 }
 
@@ -437,9 +442,15 @@ pub fn destroy(vnet: &Arc<Vnet>, name: &[u8]) -> Result<Vec<(Arc<Vnet>, Ifnet)>,
         .as_ref()
         .and_then(|l| l.as_any().downcast_ref::<Epair>())
     {
+        // `epair_clone_destroy` takes the links down first.
+        vnet.net.lock().link_state_change(index, LINK_STATE_DOWN);
         if let Some(p) = e.peer()
             && let (Some(pv), pi) = p.home()
-            && let Some(i) = pv.net.lock().detach(pi)
+            && let Some(i) = {
+                let mut n = pv.net.lock();
+                n.link_state_change(pi, LINK_STATE_DOWN);
+                n.detach(pi)
+            }
         {
             untap(&i);
             ifnet::Net::free_index(pi);
@@ -513,9 +524,15 @@ pub fn vmove(from: &Arc<Vnet>, name: &[u8], to: &Arc<Vnet>) -> Result<(), Errno>
     }
     let mut i = from.net.lock().detach(index).ok_or(Errno::ENXIO)?;
     untap(&i);
+    let was = i.flags;
     i.flags &= !iff::UP;
     i.addrs.clear();
     let mut n = to.net.lock();
+    if i.flags != was
+        && let Some(l) = &i.link.0
+    {
+        l.flags_changed(i.flags);
+    }
     if let Some(l) = &i.link.0 {
         l.moved(to, i.index);
     }

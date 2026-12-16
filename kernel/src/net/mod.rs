@@ -247,6 +247,7 @@ static DEVD: sync::Once<alloc::sync::Arc<dyn net::announce::Listener>> = sync::O
 /// card's arrival, and its link coming up while the rest of the system
 /// starts, are announced once, and wait in `devctl`'s queue for `devd`.
 pub(crate) fn listen_for_devd() {
+    net::set_print(|line| kprintln!("{line}"));
     let _ = DEVD.set(alloc::sync::Arc::new(Devd));
     if let Some(l) = DEVD.get() {
         net::vnet0().net.listen(l);
