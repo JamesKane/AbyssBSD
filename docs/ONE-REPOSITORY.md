@@ -193,7 +193,7 @@ T2 is a developer's tool over `ssh`, not a second installer (ADR-0039 rules that
 
 | Machine | Today | After |
 |---|---|---|
-| OptiPlex 3060 | FreeBSD 15.2 on its only disk | First candidate, once OpenZFS is done. Its disk controller is in RAID mode, which `ahci` does not match, and `rge` does not cover its RTL8168H. Both are needed first, or the firmware setting changed |
+| OptiPlex 3060 | FreeBSD 15.2 on its only disk | First candidate, once OpenZFS is done. Its disk controller is in RAID mode, and its network chip is an RTL8168H; the drivers for both were written on 2026-12-16 and have not run on it. Both are needed first, or the firmware setting changed |
 | X870E | Second NVMe only; Fedora is the default | Rescue can replace the stock FreeBSD there. Fedora's disk and boot entry stay untouched |
 | Z690-A | The build server | **FreeBSD stays:** it runs `makefs`, bhyve, and the reference side of every comparison |
 | Orange Pi 6 Plus | Boots AbyssBSD from FreeBSD on the Crucial disk | The Crucial disk is not ours to change and the board is shared. The Samsung disk could hold a rescue root |

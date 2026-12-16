@@ -19,13 +19,13 @@ licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
 
 ## The machine
 
-| Item | Measured | AbyssBSD (2026-12-16, from the source, not booted) |
+| Item | Measured | AbyssBSD (2026-12-16, from the source and host tests, not booted) |
 |---|---|---|
 | Firmware | Dell 1.28.0 (2023-12-13), AMI, UEFI 2.70, SMBIOS 3.1; GOP 1920x1080 | |
 | CPU | Core i3-8100T, 4 cores, no SMT, 3.1 GHz; Speed Shift (`hwpstate_intel`), C1-C3 by `mwait` | |
 | RAM | 8 GiB, one SK hynix module | |
-| Storage | Intel SATA in **RAID mode**: `8086:2822`, class `01_04_00`, AHCI 1.31; FreeBSD's `ahci0` attaches. One LITEON CV8 128 GB SSD, 512-byte sectors. No NVMe drive fitted | **Gap:** `drivers/block/ahci` matches class `01_06_01` only, so it does not attach in this mode |
-| Ethernet | `re0`: RTL8168H (`10ec:8168` rev 0x15, chip rev. 0x54000000), one MSI-X vector | **Gap:** `rge` matches `10ec:8125` and `10ec:8126` only |
+| Storage | Intel SATA in **RAID mode**: `8086:2822`, class `01_04_00`, AHCI 1.31; FreeBSD's `ahci0` attaches. One LITEON CV8 128 GB SSD, 512-byte sectors. No NVMe drive fitted | `ahci` matches it by its ID, as FreeBSD's does (class `01_04_00` alone is not enough). Not run on the machine |
+| Ethernet | `re0`: RTL8168H (`10ec:8168` rev 0x15, chip rev. 0x54000000), one MSI-X vector | `re` (`drivers/net/re`), written for this revision. Tested against a model of the chip, not run on the machine |
 | Wi-Fi, Bluetooth | Qualcomm QCA9377: `168c:0042`, no driver in FreeBSD; `0cf3:e009` on USB (`ubt0`) | |
 | Graphics | Intel UHD Graphics 630, `8086:3e91`; DisplayPort and HDMI | No Intel driver: the firmware's framebuffer |
 | Sound | `8086:a348`: Realtek ALC255 at address 0, Intel HDMI/DP (`8086:280b`) at address 2 | |

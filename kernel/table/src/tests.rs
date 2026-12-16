@@ -272,9 +272,11 @@ fn no_driver_table_has_ties() {
     assert!(n == 0, "{n} unresolved tie(s) in the driver tables");
 }
 
-/// The Dell OptiPlex 3060's network controller, an RTL8168H, has a driver.
+/// The Dell OptiPlex 3060's network and disk controllers have drivers: the
+/// RTL8168H, and an AHCI controller its firmware has in RAID mode, whose
+/// class does not say AHCI.
 #[test]
-fn the_optiplexs_network_has_a_driver() {
+fn the_optiplexs_network_and_disk_have_drivers() {
     let functions = pci_in(include_str!(
         "../../../tests/corpus/opt3060/freebsd/pciconf-lvbc.txt"
     ));
@@ -292,6 +294,7 @@ fn the_optiplexs_network_has_a_driver() {
         (i.class, bids)
     };
     assert_eq!(driver(0x10ec, 0x8168), (0x02_00_00, Vec::from(["re"])));
+    assert_eq!(driver(0x8086, 0x2822), (0x01_04_00, Vec::from(["ahci"])));
 }
 
 /// The tables differ only by each ISA's own drivers: everything in one
