@@ -215,7 +215,12 @@ fn info(node: Node, req: u32, arg: &mut [u8]) -> Option<Result<(), Errno>> {
                 32,
                 "FreeBSD native OSS ABI",
             );
-            puts(arg, offset_of!(sc::OssSysinfo, version), 32, "1501000");
+            puts(
+                arg,
+                offset_of!(sc::OssSysinfo, version),
+                32,
+                &alloc::format!("{}", abi::sysctl::identity::OSRELDATE),
+            );
             puti(arg, offset_of!(sc::OssSysinfo, versionnum), 0x40000);
             puti(
                 arg,

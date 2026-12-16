@@ -53,7 +53,11 @@ const DONE: &str = "kyua-run: done";
 
 /// FreeBSD's results, and the cases whose results may differ on AbyssBSD,
 /// with why (in the tree).
-pub(crate) const BASELINE: &str = "tests/kyua/freebsd/freebsd-15.1-RELEASE-x86_64-bhyve.txt";
+pub(crate) const BASELINE: &str = concat!(
+    "tests/kyua/freebsd/freebsd-",
+    abi::freebsd_release!(),
+    "-RELEASE-x86_64-bhyve.txt"
+);
 pub(crate) const KNOWN_FAILURES: &str = "tests/kyua/known-failures.txt";
 /// The subsystems AbyssBSD does not have, by the directories, programs or
 /// cases of the suite that test them: each a line `<prefix> # why, and

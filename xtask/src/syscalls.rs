@@ -17,8 +17,16 @@ use crate::util::{self, Result};
 
 const OUTPUT: &str = "lib/base/abi/src/syscall/generated.rs";
 /// FreeBSD's list as the tree keeps it, and what the table says of it.
-const MASTER: &str = "tools/syscallgen/freebsd-15.1.0/syscalls.master";
-const PROVENANCE: &str = "FreeBSD release/15.1.0 sys/kern/syscalls.master";
+const MASTER: &str = concat!(
+    "tools/syscallgen/freebsd-",
+    abi::freebsd_release!(),
+    ".0/syscalls.master"
+);
+const PROVENANCE: &str = concat!(
+    "FreeBSD release/",
+    abi::freebsd_release!(),
+    ".0 sys/kern/syscalls.master"
+);
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let src = args.take_value("--src")?.map(PathBuf::from);

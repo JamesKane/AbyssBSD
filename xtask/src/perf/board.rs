@@ -27,15 +27,23 @@ pub(super) struct Platform {
 pub(super) const OPI6P: Platform = Platform {
     name: "the Orange Pi 6 Plus",
     baseline: "FreeBSD 16.0-CURRENT f12c9f4ee6 GENERIC-HMP-IOMMU-NODEBUG",
-    shared: "the same 15.1 userland (AbyssBSD's root) on both",
+    shared: concat!(
+        "the same ",
+        abi::freebsd_release!(),
+        " userland (AbyssBSD's root) on both"
+    ),
 };
 
 /// The Ryzen 9 7900X on the X870E AORUS ELITE WIFI7: stock FreeBSD
-/// 15.1-RELEASE (`tests/perf/x870e/`).
+/// (`tests/perf/x870e/`).
 pub(super) const X870E: Platform = Platform {
     name: "the Ryzen 9 7900X / X870E",
-    baseline: "FreeBSD 15.1-RELEASE GENERIC (stock)",
-    shared: "FreeBSD 15.1 userland on both",
+    baseline: concat!(
+        "FreeBSD ",
+        abi::freebsd_release!(),
+        "-RELEASE GENERIC (stock)"
+    ),
+    shared: concat!("FreeBSD ", abi::freebsd_release!(), " userland on both"),
 };
 
 /// A class's samples: benchmark, side, one value per run.

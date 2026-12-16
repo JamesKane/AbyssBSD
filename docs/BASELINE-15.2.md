@@ -34,12 +34,11 @@ booted against 15.2 yet.
 The server runs 15.1 and has a `pre-15.2` boot environment from 2026-12-16, so its own upgrade looks
 imminent. If it moves before the tree does:
 
-- `abi-check` for amd64 compiles against **the server's own headers** (`xtask/src/abicheck.rs`,
-  `sysroot`), while aarch64 uses 15.1's `base.txz`. The two would check different releases.
-- The server's bhyve, `makefs`, `fsck_ffs` and clang change under the recorded results.
-
-Step B1 removes the first by giving amd64 a pinned sysroot too. The guests boot pinned images, so
-they do not move with the host.
+- `abi-check` for amd64 compiled against **the server's own headers**, while aarch64 used 15.1's
+  `base.txz`. The two would have checked different releases. The sound recorder was also built
+  against the server's headers and libraries. **B1 pins both.**
+- The server's bhyve, `makefs`, `newfs`, `fsck_ffs`, its kernel module makefiles and its compiler
+  still change under recorded results. The guests boot pinned images, so they do not move with it.
 
 ## 3. The advisories
 
@@ -88,7 +87,7 @@ Sizes are relative: S, M, L.
 
 | Step | What | Size | Needs |
 |---|---|---|---|
-| **B1** One version | One constant for the release, used by everything that spells it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
+| **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
 | **B2** Advisory audit | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
 | **B3** The switch | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
@@ -99,13 +98,17 @@ Sizes are relative: S, M, L.
 Candidates for later, not part of this: `ntsync(4)`, which Wine and Proton use
 ([WINDOWS-GAMES.md](WINDOWS-GAMES.md)); split-lock control; wider `mac_do`.
 
-**Where 15.1 is spelled out (B1):** `xtask/src/` `base.rs`, `abicheck.rs`, `arch.rs` (target
-triples), `cmod.rs`, `kyua.rs`, `net.rs`, `perf.rs`, `perf/board.rs`, `syscalls.rs`;
-`lib/base/abi/src/sysctl.rs` (the identity); the version string in `kernel/src/sysctl.rs`;
-`sys/sound/src/ioctl.rs`; `modules/zfs/spl/src/misc.rs`; `contrib/openzfs-abyss`'s `param.h`;
-`tools/syscallgen/freebsd-15.1.0/`; `tools/openzfs/import.sh` and `tools/freebsd/import.sh`; tests in
-`kernel`, `lib/data/elf`, `lib/base/textdump`, `lib/fs/cd9660` and `sys/sysctl`. The import scripts
-read `../freebsd-src`, which has only 15.1's tag.
+**B1, 2026-12-16.** The release is written once, `freebsd_release!` in `lib/base/abi/src/sysctl.rs`.
+What the kernel reports, the files and images `xtask` fetches, the compiler targets, the headers
+`abi-check` reads and the recordings compared against all follow it. What B3 changes besides:
+
+- `base.txz`'s two SHA-256 sums in `xtask/src/base.rs`;
+- `tools/syscallgen/freebsd-15.2.0/`, with the new list, and `tests/kyua/freebsd/`'s recording (B4),
+  which the name of the release selects.
+
+`tools/openzfs/import.sh` and `tools/freebsd/import.sh` keep tags of their own, as OpenZFS moves
+before the rest (B5). They read `../freebsd-src`, which has only 15.1's tag. Fixtures in unit tests
+(`lib/data/elf`, `lib/base/textdump`, `sys/sysctl`) are data, and stay.
 
 Comments that record what 15.1 was seen to do stay as they are: they say when a fact was checked.
 Old results under `tests/perf` stay too.

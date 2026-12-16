@@ -280,6 +280,9 @@ dependencies = [
 [[package]]
 name = "cd9660"
 version = "0.0.0"
+dependencies = [
+ "abi",
+]
 
 [[package]]
 name = "cdnc-i2c"

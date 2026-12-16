@@ -1449,7 +1449,7 @@ ktest! {
             (oid, v, t.next(&[1, 1], true))
         });
         assert_eq!(oid, [1, 24]);
-        assert_eq!(value, 1_501_000i32.to_ne_bytes());
+        assert_eq!(value, abi::sysctl::identity::OSRELDATE.to_ne_bytes());
         assert_eq!(next, Some(alloc::vec![1, 2]), "kern.osrelease follows kern.ostype");
         // `uname -i`, and the kernel file's string `freebsd-version -k` reads.
         let ident = crate::sysctl::read(&s, |t| {
@@ -1475,7 +1475,10 @@ ktest! {
         assert_eq!(by_number, (1u64 << 20).to_ne_bytes());
         let what = crate::sysctl::what();
         assert!(
-            what.starts_with(b"@(#)FreeBSD 15.1-RELEASE ABYSSBSD (AbyssBSD "),
+            what.starts_with(
+                concat!("@(#)FreeBSD ", abi::freebsd_release!(), "-RELEASE ABYSSBSD (AbyssBSD ")
+                    .as_bytes()
+            ),
             "{}",
             core::str::from_utf8(what).unwrap_or("?")
         );

@@ -72,8 +72,8 @@ impl Arch {
 
     pub(crate) const fn clang_target(self) -> &'static str {
         match self {
-            Self::X86_64 => "x86_64-unknown-freebsd15.1",
-            Self::Aarch64 => "aarch64-unknown-freebsd15.1",
+            Self::X86_64 => concat!("x86_64-unknown-freebsd", abi::freebsd_release!()),
+            Self::Aarch64 => concat!("aarch64-unknown-freebsd", abi::freebsd_release!()),
         }
     }
 }

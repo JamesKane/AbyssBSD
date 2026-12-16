@@ -195,8 +195,11 @@ impl Lab {
                 "DNS",
             ),
             step(
-                "fetch -qo /tmp/MANIFEST https://download.freebsd.org/releases/amd64/15.1-RELEASE/MANIFEST \
-                 && grep -c '^base.txz' /tmp/MANIFEST\n",
+                concat!(
+                    "fetch -qo /tmp/MANIFEST https://download.freebsd.org/releases/amd64/",
+                    abi::freebsd_release!(),
+                    "-RELEASE/MANIFEST && grep -c '^base.txz' /tmp/MANIFEST\n"
+                ),
                 "\n1\r\n",
                 "fetch over HTTPS",
             ),

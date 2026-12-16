@@ -25,7 +25,8 @@ use crate::cli::Args;
 use crate::remote;
 use crate::util::{self, Result};
 
-pub(crate) const RELEASE: &str = "15.1-RELEASE";
+/// The release whose files are fetched: the one the kernel reports.
+pub(crate) const RELEASE: &str = abi::sysctl::identity::OSRELEASE;
 
 /// What a workstation copies of the root to build test programs.
 const SYSROOT_MEMBERS: &[&str] = &[
@@ -53,7 +54,8 @@ const TESTS_DIR: &str = "usr/tests/abyss";
 /// What is unpacked from `base.txz`.
 const MEMBERS: &[&str] = &["./rescue", "./lib", "./usr/include", "./usr/lib"];
 
-/// `base.txz`'s SHA-256, from each architecture's release `MANIFEST`.
+/// `base.txz`'s SHA-256, from each architecture's `MANIFEST` of [`RELEASE`]:
+/// they change with it.
 const fn base_sha256(arch: Arch) -> &'static str {
     match arch {
         Arch::X86_64 => "3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f",

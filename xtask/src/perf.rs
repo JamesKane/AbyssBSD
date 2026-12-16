@@ -30,8 +30,16 @@ mod board;
 mod p11;
 mod p7;
 
-const VM_IMAGE: &str = "FreeBSD-15.1-RELEASE-amd64-ufs.raw.xz";
-const VM_IMAGE_ARM64: &str = "FreeBSD-15.1-RELEASE-arm64-aarch64-ufs.raw.xz";
+const VM_IMAGE: &str = concat!(
+    "FreeBSD-",
+    abi::freebsd_release!(),
+    "-RELEASE-amd64-ufs.raw.xz"
+);
+const VM_IMAGE_ARM64: &str = concat!(
+    "FreeBSD-",
+    abi::freebsd_release!(),
+    "-RELEASE-arm64-aarch64-ufs.raw.xz"
+);
 /// Bumped whenever [`prepare_image`] changes what it writes.
 const PREP_VERSION: &str = "18";
 /// The bound on a component's geometric mean of AbyssBSD's medians over
@@ -1403,23 +1411,13 @@ fn record_sound(out: &Path) -> Result<()> {
     let freebsd = prepare_image(&dirs)?;
     let work = dirs.perf.join("record-sound");
     fs::create_dir_all(&work)?;
-    // The request recorder, built here (the server is FreeBSD 15.1 on amd64, as the guest is) and
-    // run from the script disk, which the guest mounts at `/mnt`.
+    // The request recorder, built against the release's base as the guest has it and run from the
+    // script disk, which the guest mounts at `/mnt`.
+    let sources = util::root().join("tests/corpus/freebsd/sound");
     let req = work.join("soundreq");
-    util::run(
-        Command::new("cc")
-            .args(["-O1", "-Wall", "-o"])
-            .arg(&req)
-            .arg(util::root().join("tests/corpus/freebsd/sound/soundreq.c")),
-    )?;
+    base::cc_static(Arch::X86_64, &sources.join("soundreq.c"), &req)?;
     let flow = work.join("soundflow");
-    util::run(
-        Command::new("cc")
-            .args(["-O1", "-Wall", "-o"])
-            .arg(&flow)
-            .arg(util::root().join("tests/corpus/freebsd/sound/soundflow.c"))
-            .arg("-lnv"),
-    )?;
+    base::cc_static_with(Arch::X86_64, &sources.join("soundflow.c"), &["-lnv"], &flow)?;
     let script = script_disk_with(
         &work,
         SOUND_RECORDINGS,
