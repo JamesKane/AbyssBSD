@@ -165,6 +165,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
         kprintln!("entered at EL2; EL2 stub installed, running at EL1");
     }
     kprintln!("command line: {:?}", boot::cmdline());
+    panic::tunables();
     #[cfg(target_arch = "x86_64")]
     {
         if boot::flag("abyss.idle.hlt") {

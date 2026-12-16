@@ -392,12 +392,18 @@ fn report_stop((stopped, asked): (u32, u32)) {
     }
 }
 
-/// `kern.panic_reboot_wait_time`, from the command line (`TUNABLE_INT`).
-pub(crate) fn init(s: &sched::Sleepable) {
+/// Takes `kern.panic_reboot_wait_time` from the command line
+/// (`TUNABLE_INT`): first thing, so that it holds for a panic while the
+/// devices attach.
+pub(crate) fn tunables() {
     if let Some(n) = crate::boot::value("kern.panic_reboot_wait_time").and_then(|v| v.parse().ok())
     {
         REBOOT_WAIT.store(n, Ordering::Relaxed);
     }
+}
+
+/// The `kern.panic_reboot_wait_time` sysctl.
+pub(crate) fn init(s: &sched::Sleepable) {
     crate::sysctl::with(s, |t| {
         let kern = t.child(t.root(), "kern").expect("kern node");
         t.add_writable(
