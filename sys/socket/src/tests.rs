@@ -179,6 +179,18 @@ fn listen_connect_accept() {
     assert_eq!(d.connect_to(&l, &cred()), Err(Errno::EPROTOTYPE));
 }
 
+/// `solisten_proto_check` since 15.2.
+#[test]
+fn no_listen_once_disconnected() {
+    let (a, b) = pair(Type::Stream);
+    a.bind_begin().unwrap();
+    a.bind_end(Some(vec![3, 1, b'y']));
+    assert_eq!(a.listen(1, &cred()), Err(Errno::EINVAL));
+    b.close();
+    assert!(!a.is_connected());
+    assert_eq!(a.listen(1, &cred()), Err(Errno::EINVAL));
+}
+
 #[test]
 fn shutdown_write_ends_the_peers_reads() {
     let (a, b) = pair(Type::Stream);

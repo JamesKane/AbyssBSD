@@ -354,14 +354,33 @@ struct Group {
 static GROUPS: SpinLock<(i32, Vec<Group>)> = SpinLock::new((0, Vec::new()));
 
 /// `SNDCTL_DSP_SYNCGROUP`: puts `d`'s channels of the `mode` asked into group `id`, a new one for
-/// 0. The channels stay stopped until [`syncstart`].
+/// 0. They leave the group they were in (`chn_syncdestroy`), and a group with no channels goes.
+/// The channels stay stopped until [`syncstart`].
 fn syncgroup(d: &Arc<Dsp>, arg: &mut [u8]) -> Result<(), Errno> {
     let id = geti(arg, offset_of!(sc::OssSyncgroup, id));
     let mode = geti(arg, offset_of!(sc::OssSyncgroup, mode)) as u32;
+    let (play, rec) = {
+        let st = d.st.lock();
+        (st.play.is_some(), st.rec.is_some())
+    };
     let mut g = GROUPS.lock();
+    for x in &mut g.1 {
+        x.members
+            .retain(|(w, _)| w.strong_count() > 0 && !core::ptr::eq(w.as_ptr(), Arc::as_ptr(d)));
+    }
+    g.1.retain(|x| !x.members.is_empty());
+    if (mode & sc::PCM_ENABLE_OUTPUT != 0 && !play) || (mode & sc::PCM_ENABLE_INPUT != 0 && !rec) {
+        return Err(Errno::EINVAL);
+    }
     let id = if id == 0 {
-        g.0 += 1;
-        let n = g.0;
+        let mut n = g.0;
+        loop {
+            n = if n == i32::MAX { 1 } else { n + 1 };
+            if g.1.iter().all(|x| x.id != n) {
+                break;
+            }
+        }
+        g.0 = n;
         g.1.push(Group {
             id: n,
             members: Vec::new(),
@@ -371,7 +390,6 @@ fn syncgroup(d: &Arc<Dsp>, arg: &mut [u8]) -> Result<(), Errno> {
         id
     };
     let group = g.1.iter_mut().find(|x| x.id == id).ok_or(Errno::EINVAL)?;
-    group.members.retain(|(w, _)| w.strong_count() > 0);
     group.members.push((Arc::downgrade(d), mode));
     drop(g);
     let mut st = d.st.lock();

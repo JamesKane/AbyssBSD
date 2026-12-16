@@ -1054,18 +1054,18 @@ impl Timers {
     /// `realtimer_gettime`.
     pub(crate) fn gettime(&self, id: i32) -> Result<Itimerspec, Errno> {
         self.with_timer(id, |t| {
-            let cts = crate::syscall::clock_ns(t.clock).unwrap_or(0);
+            let cts = crate::syscall::clock_ns(t.clock)?;
             let st = t.st.lock();
             let value = if st.value == 0 {
                 0
             } else {
                 st.value.saturating_sub(cts).max(1)
             };
-            Itimerspec {
+            Ok(Itimerspec {
                 it_interval: ns_ts(st.interval),
                 it_value: ns_ts(value),
-            }
-        })
+            })
+        })?
     }
 
     /// `realtimer_settime`: the old value.

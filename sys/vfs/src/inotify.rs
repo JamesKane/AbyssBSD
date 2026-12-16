@@ -385,8 +385,10 @@ impl Inotify {
             let ends = w.mask.load(Ordering::Relaxed) & IN_ONESHOT != 0
                 || mask & (IN_DELETE_SELF | IN_UNMOUNT) != 0;
             // Only if still there: a close or an `rm_watch` may have taken
-            // it meanwhile.
-            if ends && st.watches.remove(&w.wd).is_some() {
+            // it meanwhile, and its number may be another watch's by now.
+            let there = st.watches.get(&w.wd).is_some_and(|o| Arc::ptr_eq(o, w));
+            if ends && there {
+                st.watches.remove(&w.wd);
                 Self::queue(&mut st, Record::new(w.wd, IN_IGNORED, 0, &[]));
                 true
             } else {

@@ -407,6 +407,21 @@ fn tcp_sendfile_room_and_chains() {
     }
 }
 
+/// A socket that was connected once does not become a listener
+/// (`solisten_proto_check` since 15.2).
+#[test]
+fn tcp_no_listen_once_disconnected() {
+    let _g = setup();
+    let (l, c, s) = connected(20048);
+    assert_eq!(s.listen(1, &user()), Err(Errno::EINVAL));
+    c.close();
+    s.shutdown(SHUT_WR).unwrap();
+    assert!(s.recv_stream(100, false, false).unwrap().data.is_empty());
+    assert_eq!(s.listen(1, &user()), Err(Errno::EINVAL));
+    s.close();
+    l.close();
+}
+
 #[test]
 fn tcp_data_half_close_and_time_wait() {
     let _g = setup();
@@ -974,6 +989,12 @@ fn splice_refusals() {
     // A spliced source, and a sink spliced to.
     assert_eq!(a1.splice(&b1, 0).unwrap_err(), Errno::EBUSY);
     assert_eq!(a0.splice(&b0, 0).unwrap_err(), Errno::EBUSY);
+    // Refused, the splice in place keeps its count, and so its limit.
+    assert_eq!(a0.send_stream(b"abc", false), Ok(3));
+    assert!(!splice_drain(10));
+    assert_eq!(a1.splice_sent(), 3);
+    assert_eq!(a1.splice(&b1, 0).unwrap_err(), Errno::EBUSY);
+    assert_eq!(a1.splice_sent(), 3);
     // The refused splice of `a0` left it unspliced.
     assert_eq!(a0.unsplice(), Err(Errno::ENOTCONN));
     a1.unsplice().unwrap();

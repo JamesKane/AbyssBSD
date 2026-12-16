@@ -278,8 +278,6 @@ impl Socket {
             state: AtomicU8::new(State::Init as u8),
             carry: SpinLock::new(Vec::new()),
         });
-        // Relaxed: only transfers of this splice, not yet begun, add to it.
-        self.splice_sent.store(0, Ordering::Relaxed);
         {
             let mut i = self.inner.lock();
             if listening(&i) {
@@ -294,6 +292,10 @@ impl Socket {
             if i.splice.is_some() {
                 return Err(Errno::EBUSY);
             }
+            // Not before: a splice in place counts against its limit.
+            // Relaxed: only transfers of this splice, not yet begun, add
+            // to it.
+            self.splice_sent.store(0, Ordering::Relaxed);
             i.splice = Some(Arc::clone(&sp));
             // Relaxed: under the lock (see `wake`).
             self.spliced.fetch_or(RCV, Ordering::Relaxed);

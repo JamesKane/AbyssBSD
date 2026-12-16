@@ -997,24 +997,26 @@ impl Socket {
     ///
     /// # Errors
     ///
-    /// `EOPNOTSUPP` for UDP; `EINVAL` connected, connecting, or reset;
-    /// the implicit bind's.
+    /// `EOPNOTSUPP` for UDP; `EINVAL` connected, connecting, disconnected
+    /// (since 15.2), or reset; the implicit bind's.
     pub fn listen(&self, backlog: i32, cred: &Cred) -> Result<(), Errno> {
         if self.proto != Proto::Tcp {
             return Err(Errno::EOPNOTSUPP);
         }
-        {
-            let i = self.inner.lock();
-            if i.state & (ss::ISCONNECTED | ss::ISCONNECTING | ss::ISDISCONNECTING) != 0
+        // `solisten_proto_check`.
+        let check = |i: &crate::Inner| {
+            let used =
+                ss::ISCONNECTED | ss::ISCONNECTING | ss::ISDISCONNECTING | ss::ISDISCONNECTED;
+            if i.state & used != 0
                 || i.tcp.as_ref().is_some_and(|t| t.dropped)
+                || i.tls_tx.is_some()
+                || i.tls_rx.is_some()
             {
                 return Err(Errno::EINVAL);
             }
-            // `solisten_proto_check`.
-            if i.tls_tx.is_some() || i.tls_rx.is_some() {
-                return Err(Errno::EINVAL);
-            }
-        }
+            Ok(())
+        };
+        check(&self.inner.lock())?;
         {
             let mut t = TCB.lock();
             if t.get(self.id).is_some_and(|p| p.lport == 0) {
@@ -1029,6 +1031,8 @@ impl Socket {
         };
         let st = state::of(&self.vnet);
         let mut i = self.inner.lock();
+        // Again: another thread may have connected it while it was bound.
+        check(&i)?;
         let t = i.tcp.as_mut().ok_or(Errno::EINVAL)?;
         if t.tp.state != Tstate::Listen {
             t.tp.listen(&st.tcp.stats);

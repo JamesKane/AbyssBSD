@@ -184,6 +184,45 @@ fn no_format_change_once_started() {
     assert_eq!(ioc(&d, sc::SNDCTL_DSP_SETFMT, 8), Ok(8));
 }
 
+/// `SNDCTL_DSP_SYNCGROUP`: `(id, mode)` in, the group's id out.
+fn sync_group(d: &Arc<Dsp>, id: i32, mode: u32) -> Result<i32, Errno> {
+    let mut a = [0u8; size_of::<sc::OssSyncgroup>()];
+    let at = core::mem::offset_of!(sc::OssSyncgroup, id);
+    a[at..at + 4].copy_from_slice(&id.to_ne_bytes());
+    let m = core::mem::offset_of!(sc::OssSyncgroup, mode);
+    a[m..m + 4].copy_from_slice(&mode.to_ne_bytes());
+    ioctl::dsp_node(d, sc::SNDCTL_DSP_SYNCGROUP, &mut a)?;
+    Ok(i32::from_ne_bytes(a[at..at + 4].try_into().unwrap()))
+}
+
+/// A channel is in one group at a time, and a group left empty is gone
+/// (`chn_syncdestroy`), so asking for new ones does not pile them up.
+#[test]
+fn a_channel_is_in_one_sync_group() {
+    let p = device_at(77, 48000);
+    let (d, _w) = open(&p, false, true);
+    let (e, _w) = open(&p, false, true);
+    let first = sync_group(&d, 0, sc::PCM_ENABLE_OUTPUT).unwrap();
+    assert_eq!(sync_group(&e, first, sc::PCM_ENABLE_OUTPUT), Ok(first));
+    let second = sync_group(&d, 0, sc::PCM_ENABLE_OUTPUT).unwrap();
+    assert_ne!(first, second);
+    // `e` is still in the first; once it leaves, that is gone.
+    assert_eq!(sync_group(&e, second, sc::PCM_ENABLE_OUTPUT), Ok(second));
+    assert_eq!(
+        sync_group(&e, first, sc::PCM_ENABLE_OUTPUT),
+        Err(Errno::EINVAL)
+    );
+    // No such channel: it is out of its group all the same.
+    assert_eq!(
+        sync_group(&d, second, sc::PCM_ENABLE_INPUT),
+        Err(Errno::EINVAL)
+    );
+    assert_eq!(
+        ioc(&d, sc::SNDCTL_DSP_SYNCSTART, second),
+        Err(Errno::EINVAL)
+    );
+}
+
 #[test]
 fn rate_conversion_keeps_the_length() {
     let p = device();

@@ -512,7 +512,8 @@ impl Socket {
     ///
     /// # Errors
     ///
-    /// `EINVAL` if connected or connecting; `EOPNOTSUPP` for datagrams.
+    /// `EINVAL` if connected, connecting, or disconnected (since 15.2);
+    /// `EOPNOTSUPP` for datagrams.
     pub fn listen(&self, backlog: i32, cred: &Cred) -> Result<(), Errno> {
         if !self.ty.connreq() {
             return Err(Errno::EOPNOTSUPP);
@@ -525,7 +526,7 @@ impl Socket {
         if i.addr.is_none() {
             return Err(Errno::EDESTADDRREQ);
         }
-        if i.state & state::ISCONNECTED != 0 {
+        if i.state & (state::ISCONNECTED | state::ISDISCONNECTED) != 0 {
             return Err(Errno::EINVAL);
         }
         i.peercred = xucred(cred);
