@@ -232,6 +232,7 @@ pub(crate) fn keep() {
         arc_unit,
         arc_disk,
         arc_table,
+        arc_label,
         arc_fresh,
         arc_withdrawn,
         arc_claim_watch,
@@ -348,6 +349,7 @@ drop_slow!(arc_pci_child, pci::bus::PciChild);
 drop_slow!(arc_unit, ());
 drop_slow!(arc_disk, storage::Disk, "storage::disk::Disk");
 drop_slow!(arc_table, storage::Table, "storage::disk::Table");
+drop_slow!(arc_label, str);
 drop_slow!(arc_fresh, vm::object::FreshPages);
 drop_slow!(
     arc_withdrawn,
