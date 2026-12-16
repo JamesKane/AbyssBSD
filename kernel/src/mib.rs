@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Small nodes `rc` and the base's programs read at boot, each where
-//! FreeBSD keeps it: `user.localbase` (`kern_mib.c`), `kern.module_path`
+//! FreeBSD keeps it: `user.localbase` and `kern.bootfile` (`kern_mib.c`), `kern.module_path`
 //! (`kern_linker.c`), `vfs.root_mount_hold` (`vfs_mountroot.c`), and
 //! `debug.bootverbose` (`kern_mib.c`), `kern.boottrace`
 //! (`kern_boottrace.c`), which is off unless the loader
@@ -28,6 +28,13 @@ const LOCALBASE: &[u8] = b"/usr/local";
 const MODULE_PATH: &[u8] =
     b"/boot/kernel;/boot/modules;/boot/firmware;/boot/dtb;/boot/dtb/overlays";
 
+/// `PATH_KERNEL`.
+const KERNEL_FILE: &[u8] = b"/boot/kernel/kernel";
+
+/// The file the kernel came from: the loader's `kernelname`.
+static KERNEL: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
+/// `kern.bootfile`: that, unless it is set to another.
+static BOOTFILE: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
 /// `MAXPATHLEN` for `kern.module_path` (`linker_path`).
 static MODULE: SpinLock<Vec<u8>> = SpinLock::new(Vec::new());
 /// `user.localbase`.
@@ -42,7 +49,15 @@ pub(crate) fn module_path() -> Vec<u8> {
     MODULE.lock().clone()
 }
 
+/// The path of the kernel's file.
+pub(crate) fn kernel_file() -> Vec<u8> {
+    KERNEL.lock().clone()
+}
+
 pub(crate) fn sysctl_init(s: &Sleepable) {
+    let kernel = crate::kenv::get(b"kernelname").unwrap_or_else(|| KERNEL_FILE.to_vec());
+    *BOOTFILE.lock() = kernel.clone();
+    *KERNEL.lock() = kernel;
     *MODULE.lock() = crate::kenv::get(b"module_path").unwrap_or_else(|| MODULE_PATH.to_vec());
     *USER_LOCALBASE.lock() = LOCALBASE.to_vec();
     crate::sysctl::with(s, |t| {
@@ -77,6 +92,14 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             "localbase",
             "Prefix used to install and locate add-on packages",
             &USER_LOCALBASE,
+        );
+        string(
+            t,
+            kern,
+            Number::Fixed(abi::sysctl::kern::BOOTFILE),
+            "bootfile",
+            "Name of kernel file booted",
+            &BOOTFILE,
         );
         string(
             t,

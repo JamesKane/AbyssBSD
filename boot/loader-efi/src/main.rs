@@ -2,8 +2,9 @@
 //! The AbyssBSD UEFI loader.
 //!
 //! Reads the kernel from `/boot/kernel/kernel` on the first UFS2 file
-//! system on its own disk that has one, as FreeBSD's loader does (with the memory disk from
-//! `/boot/abyss/md` there), or else `\EFI\ABYSS\KERNEL` (and
+//! system on its own disk that has one, as FreeBSD's loader does, or for
+//! one boot the kernel `nextboot(8)` named there ([`select`]; with the
+//! memory disk from `/boot/abyss/md` there), or else `\EFI\ABYSS\KERNEL` (and
 //! `\EFI\ABYSS\MD`) from the volume it was loaded from; the optional
 //! command line comes from `\EFI\ABYSS\CMDLINE` there. It places the
 //! kernel at a random 2 MiB-aligned slide, builds the initial page tables,
@@ -23,19 +24,20 @@ mod kernel;
 mod logring;
 mod paging;
 mod rng;
+mod select;
 mod smbios;
 #[cfg(feature = "ktest")]
 mod tests;
 mod tracked;
 mod ufs;
 
-use alloc::vec::Vec;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 use addr::PhysAddr;
 use bootproto::layout::KASLR_SLOTS;
 use efi::{Handle, ResetKind, Status, SystemTable, raw};
+use loader_conf::Settings;
 
 /// The system table, for the panic handler. Cleared before boot services
 /// are exited.
@@ -44,8 +46,6 @@ static SYSTEM_TABLE: AtomicPtr<raw::SystemTable> = AtomicPtr::new(core::ptr::nul
 const KERNEL_PATH: &str = "EFI/ABYSS/KERNEL";
 const CMDLINE_PATH: &str = "EFI/ABYSS/CMDLINE";
 const MD_PATH: &str = "EFI/ABYSS/MD";
-const UFS_KERNEL_PATH: &[u8] = b"/boot/kernel/kernel";
-const UFS_MD_PATH: &[u8] = b"/boot/abyss/md";
 
 /// Why booting failed.
 #[derive(Debug)]
@@ -143,38 +143,26 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
         }
     }
 
-    let cmdline = match kernel::read_file(&st, &root, CMDLINE_PATH) {
-        Ok(f) => f.bytes().trim_ascii().to_vec(),
-        Err(_) => Vec::new(),
+    let settings = match kernel::read_file(&st, &root, CMDLINE_PATH) {
+        Ok(f) => Settings::new(f.bytes()),
+        Err(_) => Settings::default(),
     };
     // The kernel from UFS2 if one has it, else from the ESP; the memory
     // disk (optional) from the same place.
-    let mut cmdline = cmdline;
-    let (file, md) = match ufs::read_file(&st, device, UFS_KERNEL_PATH) {
-        Some((file, origin)) => {
-            let _ = writeln!(con, "loader: kernel from UFS2 on {origin}");
-            let md = ufs::read_file(&st, device, UFS_MD_PATH).map(|(f, _)| f);
-            // The root is that file system's, unless the command line
-            // names one.
-            let named = cmdline
-                .split(u8::is_ascii_whitespace)
-                .any(|w| w.starts_with(b"vfs.root.mountfrom="));
-            if !named {
-                let root = ufs::root_mount(&st, device, origin);
-                let _ = writeln!(con, "loader: root {root}");
-                if !cmdline.is_empty() {
-                    cmdline.push(b' ');
-                }
-                cmdline.extend_from_slice(b"vfs.root.mountfrom=");
-                cmdline.extend_from_slice(root.as_bytes());
-            }
-            (file, md)
-        }
-        None => (
-            kernel::read_file(&st, &root, KERNEL_PATH)?,
-            kernel::read_file(&st, &root, MD_PATH).ok(),
-        ),
+    let choice = match select::from_ufs(&st, device, &settings, &mut con) {
+        Some(choice) => choice,
+        None => select::Choice {
+            kernel: kernel::read_file(&st, &root, KERNEL_PATH)?,
+            md: kernel::read_file(&st, &root, MD_PATH).ok(),
+            settings,
+        },
     };
+    let select::Choice {
+        kernel: file,
+        md,
+        settings,
+    } = choice;
+    let cmdline = &settings.cmdline;
     let md = md.and_then(|f| bootproto::PhysRange::from_len(f.phys, f.len as u64));
     if let Some(md) = &md {
         let _ = writeln!(
@@ -258,8 +246,9 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
             env.len()
         );
     }
-    let env = smbios::serialize(&env);
-    let handoff = handoff::prepare(&st, map_bytes / 40 + 64 + 256, &cmdline, &env)?;
+    // The kernel takes the later setting of a name.
+    let env = [smbios::serialize(&env), settings.env()].concat();
+    let handoff = handoff::prepare(&st, map_bytes / 40 + 64 + 256, cmdline, &env)?;
     if let Some((ring, outcome)) = &log {
         logring::report_start(&root, ring, outcome);
     }

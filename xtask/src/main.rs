@@ -27,6 +27,7 @@ mod module;
 mod multiuser;
 mod net;
 mod netdiff;
+mod nextboot;
 mod perf;
 mod pjdfstest;
 mod policy;

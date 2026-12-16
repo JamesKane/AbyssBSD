@@ -312,6 +312,28 @@ impl SystemTable {
         unsafe { ((*bio).read_blocks)(bio, media_id, lba, buf.len(), buf.as_mut_ptr().cast()) }.ok()
     }
 
+    /// Writes `data` (whole blocks) to block `lba` of the device behind
+    /// `bio`, whose media must still be `media_id`, and has the device put
+    /// it on the media. `data` must meet the media's `io_align`.
+    ///
+    /// # Safety
+    ///
+    /// `bio` is a live Block I/O protocol the firmware returned.
+    pub unsafe fn write_blocks(
+        &self,
+        bio: *mut raw::BlockIo,
+        media_id: u32,
+        lba: u64,
+        data: &[u8],
+    ) -> Result<()> {
+        // SAFETY: the caller vouches for `bio`; the firmware only reads
+        // `data`, for its length.
+        unsafe {
+            ((*bio).write_blocks)(bio, media_id, lba, data.len(), data.as_ptr().cast()).ok()?;
+            ((*bio).flush_blocks)(bio).ok()
+        }
+    }
+
     /// Opens the root directory of the volume `device` lives on.
     pub fn open_volume(&self, device: Handle) -> Result<File<'_>> {
         let fs = self.handle_protocol::<raw::SimpleFileSystem>(device)?;

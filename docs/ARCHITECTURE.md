@@ -160,10 +160,12 @@ leak: port I/O, `cli`/`sti` semantics, a strongly ordered memory model, and fixe
 ## 4. Boot flow
 
 1. **`loader-efi`** (Rust UEFI app, `x86_64-unknown-uefi` / `aarch64-unknown-uefi`):
-   - reads the kernel ELF from `\EFI\ABYSS\KERNEL` and the command line from
-     `\EFI\ABYSS\CMDLINE` on the volume it was loaded from (FAT32 via UEFI SimpleFileSystem; 8.3
-     names until `lib/fs/fat` writes long names). Later it can read the kernel from UFS2 directly,
-     using `lib/fs/ufs`.
+   - reads the kernel ELF from `/boot/kernel/kernel` on the first UFS2 file system of its own disk
+     that has one (`lib/fs/ufs`), or else from `\EFI\ABYSS\KERNEL` on the volume it was loaded from
+     (FAT32 via UEFI SimpleFileSystem). The command line is that volume's `\EFI\ABYSS\CMDLINE`.
+   - for one boot, takes another kernel and settings from `/boot/nextboot.conf` (`nextboot(8)`) on
+     that UFS2 file system, after it has overwritten the file's first line to switch it off. This is
+     the loader's only write to UFS2.
    - places the kernel (a static PIE linked at `0xffff_ffff_8000_0000`) at a random 2 MiB-aligned
      slide, seeded from `EFI_RNG_PROTOCOL`, else `RDRAND`, else timer jitter, and applies its
      RELATIVE relocations. On aarch64 it cleans the image to the point of coherency.

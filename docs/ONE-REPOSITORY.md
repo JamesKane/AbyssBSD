@@ -161,8 +161,10 @@ with `ly`.
 | The stock side of performance runs | No (§5.4) |
 
 **Why rescue needs work.** Our loader takes `/boot/kernel/kernel` from the first UFS partition on
-its own disk. `deploy` keeps the old kernel as `kernel.prev`, but nothing can boot it. Today a bad
-kernel is survivable only because `BootNext` is used once, and the next reset starts another system.
+its own disk. `deploy` replaces that file and keeps the old one as `kernel.prev`, which nothing boots
+by itself. So a bad kernel from `deploy` is survivable only because `BootNext` is used once, and the
+next reset starts another system. T3 gives the other way: the new kernel in its own directory, for
+one boot.
 
 ### 5.2 Design
 
@@ -180,7 +182,7 @@ the disk.
 |---|---|---|---|
 | **T1** The stick | **Built 2026-12-16**: `image --root stick` (DHCP, `sshd`, a key, its own partition labels) and `tools/stick/write.sh`; the `<arch>-stick` boot cases start it from USB in QEMU. Started on the X870E the same day, with its own address and `ssh` | S | A stick per machine |
 | **T2** Install from it | **Built 2026-12-16**: `cargo xtask install --host H --disk D --serial S` runs INSTALL.md's steps on AbyssBSD over `ssh`, and the `<arch>-stick` cases boot the result. **Left:** a real machine, and a boot entry where another system stays | M | T1 |
-| **T3** One-shot kernels | `loader-efi` reads FreeBSD's `/boot/nextboot.conf` and disarms it, so `nextboot -k kernel.test` works. The loader has to overwrite one line of a file on UFS, as FreeBSD's does. ZFS uses the pool's own record instead | M | Nothing |
+| **T3** One-shot kernels | **Built 2026-12-16**: `loader-efi` reads FreeBSD's `/boot/nextboot.conf` and switches it off on the disk first, so `nextboot -k kernel.test` lasts one boot. The `<arch>-nextboot` cases panic in that kernel and get the normal one back. **Left:** a real machine; `deploy` using it; ZFS, which keeps this in the pool's own record | M | Nothing |
 | **T4** Rescue on the disk | A second EFI partition and a small root. The loader must be told which root is its own: FreeBSD reads `rootdev` from `/efi/freebsd/loader.env` on its EFI partition, and ours would do the same | M | T3 helps |
 | **T5** Evidence capture | `tools/capture` run from the stick on new hardware, kept in the stick's spare space (INSTALLER.md §4) | S | T1 |
 

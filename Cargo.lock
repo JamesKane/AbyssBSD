@@ -1020,6 +1020,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader-conf"
+version = "0.0.0"
+
+[[package]]
 name = "loader-efi"
 version = "0.0.0"
 dependencies = [
@@ -1033,6 +1037,7 @@ dependencies = [
  "gpt",
  "guid",
  "ktest",
+ "loader-conf",
  "logring",
  "pt",
  "smbios",

@@ -218,22 +218,30 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
                 }
             }
         }
-        // The USB stick (docs/BUILD-AND-TEST.md), which only QEMU can boot.
-        for &arch in &arches {
-            let name = format!("{arch}-stick");
-            if !wanted(&name) || qemu::skip_test(&name, Vmm::Qemu, arch) {
-                continue;
-            }
-            if !cfg!(target_os = "freebsd") {
-                println!("== boot tests ({name}): skipped, needs a FreeBSD host (makefs)");
-                continue;
-            }
-            println!("== boot tests ({name}, Qemu)");
-            match crate::stick::boot_case(arch, release)? {
-                Ok(()) => println!("{name}: PASS"),
-                Err(why) => {
-                    println!("{name}: FAIL: {why}");
-                    failed.push("stick");
+        // The USB stick (docs/BUILD-AND-TEST.md), which only QEMU can boot,
+        // and a kernel booted once, whose machine resets.
+        type Case = fn(Arch, bool) -> Result<std::result::Result<(), String>>;
+        let cases: [(&'static str, Case); 2] = [
+            ("stick", crate::stick::boot_case),
+            ("nextboot", crate::nextboot::boot_case),
+        ];
+        for (kind, case) in cases {
+            for &arch in &arches {
+                let name = format!("{arch}-{kind}");
+                if !wanted(&name) || qemu::skip_test(&name, Vmm::Qemu, arch) {
+                    continue;
+                }
+                if !cfg!(target_os = "freebsd") {
+                    println!("== boot tests ({name}): skipped, needs a FreeBSD host (makefs)");
+                    continue;
+                }
+                println!("== boot tests ({name}, Qemu)");
+                match case(arch, release)? {
+                    Ok(()) => println!("{name}: PASS"),
+                    Err(why) => {
+                        println!("{name}: FAIL: {why}");
+                        failed.push(kind);
+                    }
                 }
             }
         }
@@ -277,9 +285,9 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
         if qemu::tests_off_for(Vmm::Qemu, arch) {
             continue;
         }
-        for kind in ["shell", "console", "multiuser", "net", "stick"] {
+        for kind in ["shell", "console", "multiuser", "net", "stick", "nextboot"] {
             names.push(format!("{arch}-{kind}"));
-            if !matches!(kind, "console" | "stick") && Vmm::Bhyve.available(arch) {
+            if !matches!(kind, "console" | "stick" | "nextboot") && Vmm::Bhyve.available(arch) {
                 names.push(format!("{arch}-bhyve-{kind}"));
             }
         }
@@ -291,7 +299,12 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
         "x86_64-bhyve-shell" => 9,
         "aarch64" | "aarch64-el2" | "aarch64-smmu" | "aarch64-smmu-warm-reset" => 6,
         "x86_64" | "aarch64-net" | "aarch64-multiuser" => 5,
-        n if n.ends_with("-net") || n.ends_with("-multiuser") || n.ends_with("-stick") => 4,
+        n if ["-net", "-multiuser", "-stick", "-nextboot"]
+            .iter()
+            .any(|kind| n.ends_with(kind)) =>
+        {
+            4
+        }
         _ => 2,
     };
     names.sort_by_key(|n| std::cmp::Reverse(minutes(n)));

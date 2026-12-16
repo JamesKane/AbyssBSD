@@ -25,6 +25,7 @@ elf = { path = "../../lib/data/elf" }
 gpt = { path = "../../lib/data/gpt" }
 guid = { path = "../../lib/data/guid" }
 ktest = { path = "../../lib/base/ktest" }
+loader-conf = { path = "../loader-conf" }
 logring = { path = "../../lib/base/logring" }
 pt = { path = "../../lib/cpu/pt" }
 smbios = { path = "../../lib/firmware/smbios" }

@@ -363,6 +363,29 @@ from USB mass storage on a machine whose NVMe disk is blank, and check over `ssh
 the stick's and the disk is untouched (`xtask/src/stick.rs`). Then `install` (below) puts AbyssBSD on
 the disk from there, which boots without the stick, as `install-test` has it.
 
+The nextboot cases, `x86_64-nextboot` and `aarch64-nextboot` (QEMU, FreeBSD hosts only), boot another
+kernel once, as below, and panic in it (`xtask/src/nextboot.rs`): the reset brings the normal kernel
+back. The other kernel starts single-user, because `rc` removes `/boot/nextboot.conf` on every
+multi-user boot, which would hide a loader that did not switch it off. A file that is not a kernel is
+tried too, and `fsck_ffs` then finds nothing wrong with the file system the loader wrote to.
+
+### Trying a kernel for one boot
+
+FreeBSD's `nextboot(8)` works on a UFS root. The kernel and its modules go in a directory of their own
+in `/boot`, as modules load only into the kernel of their own build:
+
+```sh
+mkdir /boot/kernel.test                        # then copy the kernel, *.ko and linker.hints there
+nextboot -k kernel.test                        # or: reboot -k kernel.test
+shutdown -r now
+sysctl kern.bootfile                           # /boot/kernel.test/kernel
+```
+
+The loader switches `/boot/nextboot.conf` off before it starts that kernel, so the next reset, for
+whatever reason, boots `/boot/kernel` again. `-e name=value` and `-o "-s -v"` last one boot too. The
+machine still has to start this loader after the reset: where the firmware's default is another
+system, set BootNext as well. A kernel that hangs needs a watchdog, or a person, to reset it.
+
 ### A USB stick for a test machine
 
 A stick starts a machine that has no other system on its disk, or a broken one. It carries the base

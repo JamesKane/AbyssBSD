@@ -34,8 +34,8 @@ arch/x86_64/src/trap.rs	2565dd42e26721c0	21	76269554	self-review by Claude Sonne
 arch/x86_64/src/user.rs	c803b9d815d2bc90	41	76269554	self-review by Claude Sonnet 5.5 after Fable 5.2 independent review of 76269554
 boot/efi/src/devpath.rs	880ea983897f3073	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/efi/src/file.rs	8f3a65bcda5281be	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/efi/src/lib.rs	80d77df2d989ca4a	40	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/efi/src/raw.rs	443a9e98fe37dd63	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+boot/efi/src/lib.rs	4a22020009e23c5a	41	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
+boot/efi/src/raw.rs	bd242a84510a2f0f	6	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
 boot/efi/src/tests.rs	3ec4724d07229209	18	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/devices.rs	81ed885bae5315f8	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/handoff.rs	a95438cda9d7e526	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
@@ -48,7 +48,7 @@ boot/loader-efi/src/rng.rs	fb77b0c4e6f9ce18	2	46646038+	review agents (Claude Fa
 boot/loader-efi/src/smbios.rs	ed6277bb0cb54d09	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/tests.rs	ebf04ec5ddb5ad7b	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 boot/loader-efi/src/tracked.rs	cf2a933d181c9dd7	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-boot/loader-efi/src/ufs.rs	c44cf8d682eddcdb	3	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
+boot/loader-efi/src/ufs.rs	ce52119a6f8653af	4	4a1c4069+	the change's author (Claude Opus 5.5), reading; tested
 drivers/bus/i2c/cdnc-i2c/src/tests.rs	7341f8cfa54b979f	1	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpio/cdns-gpio/src/tests.rs	0835c5fc5e522ac9	2	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 drivers/gpu/arm/linlondp/src/card_tests.rs	1ad1eb300fbddb7a	2	290350af+	a review agent (Claude Sonnet 5.5), two rounds; the second's fixes by the lead, tested

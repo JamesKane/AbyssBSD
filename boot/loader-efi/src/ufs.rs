@@ -11,12 +11,16 @@
 //! Metadata reads go through a small cache of recent blocks (an indirect
 //! block is read again for each block it maps); file data is read run by
 //! run (`bmap_run`) straight into the page-aligned destination.
+//!
+//! The one write is [`FileSystem::replace_start`]'s: bytes of a file that
+//! are there already, changed in place, as FreeBSD's loader writes
+//! (`stand/libsa/ufs.c`, `buf_write_file`). No metadata changes, so it
+//! does not matter whether the file system is clean.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::fmt::Write;
 
 use efi::{Handle, SystemTable, raw};
 
@@ -122,7 +126,7 @@ impl ufs::BlockIo for Partition<'_> {
     }
 }
 
-/// Where a file was found, for the log and the root's name.
+/// Where a file system is, for the log and the root's name.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Origin {
     /// The disk's place in the firmware's order, and the partition's
@@ -139,9 +143,15 @@ impl core::fmt::Display for Origin {
     }
 }
 
+/// A UFS2 file system, and where it is.
+pub(crate) struct FileSystem<'a> {
+    pub(crate) origin: Origin,
+    fs: ufs::Ufs<Partition<'a>>,
+}
+
 /// The UFS2 file systems on the disk that `boot` (the loader's own
-/// partition, or a whole disk) lies on, each with where it is.
-fn file_systems(st: &SystemTable, boot: Handle) -> Vec<(Origin, ufs::Ufs<Partition<'_>>)> {
+/// partition, or a whole disk) lies on.
+pub(crate) fn file_systems(st: &SystemTable, boot: Handle) -> Vec<FileSystem<'_>> {
     let mut out = Vec::new();
     let Some(boot_path) = st.device_path(boot) else {
         return out;
@@ -182,14 +192,12 @@ fn file_systems(st: &SystemTable, boot: Handle) -> Vec<(Origin, ufs::Ufs<Partiti
                 ..whole
             };
             if let Ok(fs) = ufs::Ufs::open(&(), part, media.block_size) {
-                out.push((
-                    Origin {
-                        disk,
-                        partition: index,
-                        guid,
-                    },
-                    fs,
-                ));
+                let origin = Origin {
+                    disk,
+                    partition: index,
+                    guid,
+                };
+                out.push(FileSystem { origin, fs });
             }
         }
     }
@@ -225,50 +233,86 @@ fn ufs_partitions(disk: &Partition<'_>) -> Vec<(u32, u64, u64, gpt::Guid)> {
         .collect()
 }
 
-/// Reads the regular file at `path` from the first UFS2 file system that
-/// has it, into fresh pages.
-pub(crate) fn read_file(st: &SystemTable, boot: Handle, path: &[u8]) -> Option<(Loaded, Origin)> {
-    for (origin, fs) in file_systems(st, boot) {
-        let Ok(Some((_, ip))) = fs.namei(&(), path) else {
-            continue;
-        };
-        if ip.kind() != ufs::Kind::Regular {
-            continue;
+impl FileSystem<'_> {
+    /// The regular file at `path`.
+    fn find(&self, path: &str) -> Option<ufs::Inode> {
+        let (_, ip) = self.fs.namei(&(), path.as_bytes()).ok()??;
+        (ip.kind() == ufs::Kind::Regular).then_some(ip)
+    }
+
+    /// Whether there is a regular file at `path`.
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.find(path).is_some()
+    }
+
+    /// The file at `path`, read into fresh pages.
+    pub(crate) fn load(&self, path: &str) -> Option<Loaded> {
+        load(self.fs.io().st, &self.fs, &self.find(path)?).ok()
+    }
+
+    /// The first `max` bytes of the file at `path`.
+    pub(crate) fn read(&self, path: &str, max: usize) -> Option<Vec<u8>> {
+        let ip = self.find(path)?;
+        let mut buf = alloc::vec![0u8; usize::try_from(ip.size).unwrap_or(max).min(max)];
+        let n = self.fs.read(&(), &ip, 0, &mut buf).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// Changes the first bytes of the file at `path` from `old` to `new`,
+    /// as long, on the disk: the one sector that holds them is written,
+    /// and read again to see that it changed. Nothing is written unless
+    /// the sector starts with `old`.
+    pub(crate) fn replace_start<const N: usize>(
+        &self,
+        path: &str,
+        old: &[u8; N],
+        new: &[u8; N],
+    ) -> Result<(), ufs::Error> {
+        let part = self.fs.io();
+        let ip = self.find(path).ok_or(ufs::Error::Io)?;
+        let block = self.fs.bmap(&(), &ip, 0)?;
+        if part.media.read_only != 0 || ip.size < N as u64 || block == 0 {
+            return Err(ufs::Error::ReadOnly);
         }
-        match load(st, &fs, &ip) {
-            Ok(l) => return Some((l, origin)),
-            Err(_) => continue,
+        let at = block * u64::from(self.fs.superblock().fsize);
+        let align = part.media.io_align as usize;
+        let mut sector = Aligned::new(part.media.block_size as usize, align);
+        part.read_into(at, sector.bytes())?;
+        if !sector.bytes().starts_with(old) {
+            return Err(ufs::Error::Io);
+        }
+        sector.bytes()[..N].copy_from_slice(new);
+        // `read_into` found `at` to be a sector inside the partition.
+        let lba = part.first_lba + at / u64::from(part.media.block_size);
+        // SAFETY: `bio` is the firmware's live protocol for this disk.
+        unsafe {
+            part.st
+                .write_blocks(part.bio, part.media.media_id, lba, sector.bytes())
+        }
+        .map_err(|_| ufs::Error::Io)?;
+        part.cache.borrow_mut().clear();
+        let mut now = Aligned::new(part.media.block_size as usize, align);
+        part.read_into(at, now.bytes())?;
+        if now.bytes() == sector.bytes() {
+            Ok(())
+        } else {
+            Err(ufs::Error::Io)
         }
     }
-    None
-}
 
-/// The root file system for the kernel (`vfs.root.mountfrom`) when it
-/// came from the UFS2 file system at `origin`: what that file system's
-/// `/etc/fstab` mounts on `/`, as FreeBSD's loader reads it, or else that
-/// file system by its partition's GUID.
-pub(crate) fn root_mount(st: &SystemTable, boot: Handle, origin: Origin) -> String {
-    let fallback = || {
-        let mut g = String::new();
-        let _ = write!(g, "{}", origin.guid);
-        format!("ufs:/dev/gptid/{}", g.to_ascii_lowercase())
-    };
-    let Some(fs) = file_systems(st, boot)
-        .into_iter()
-        .find(|(o, _)| o.disk == origin.disk && o.partition == origin.partition)
-        .map(|(_, fs)| fs)
-    else {
-        return fallback();
-    };
-    let Ok(Some((_, ip))) = fs.namei(&(), b"/etc/fstab") else {
-        return fallback();
-    };
-    let mut buf = alloc::vec![0u8; usize::try_from(ip.size).unwrap_or(0).min(64 * 1024)];
-    let Ok(n) = fs.read(&(), &ip, 0, &mut buf) else {
-        return fallback();
-    };
-    let text = core::str::from_utf8(&buf[..n]).unwrap_or("");
-    fstab_root(text).unwrap_or_else(fallback)
+    /// The root file system for a kernel that came from here
+    /// (`vfs.root.mountfrom`): what `/etc/fstab` mounts on `/`, as
+    /// FreeBSD's loader reads it, or else this file system by its
+    /// partition's GUID.
+    pub(crate) fn root_mount(&self) -> String {
+        self.read("/etc/fstab", 64 * 1024)
+            .and_then(|text| fstab_root(core::str::from_utf8(&text).ok()?))
+            .unwrap_or_else(|| {
+                let guid = format!("{}", self.origin.guid).to_ascii_lowercase();
+                format!("ufs:/dev/gptid/{guid}")
+            })
+    }
 }
 
 /// `type:device` for the `/` line of an fstab (FreeBSD's loader
