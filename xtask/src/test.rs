@@ -219,11 +219,12 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             }
         }
         // The USB stick (docs/BUILD-AND-TEST.md), which only QEMU can boot,
-        // and a kernel booted once, whose machine resets.
+        // and kernels booted once, whose machine resets.
         type Case = fn(Arch, bool) -> Result<std::result::Result<(), String>>;
-        let cases: [(&'static str, Case); 2] = [
+        let cases: [(&'static str, Case); 3] = [
             ("stick", crate::stick::boot_case),
             ("nextboot", crate::nextboot::boot_case),
+            ("deploy", crate::deploy_case::boot_case),
         ];
         for (kind, case) in cases {
             for &arch in &arches {
@@ -285,9 +286,19 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
         if qemu::tests_off_for(Vmm::Qemu, arch) {
             continue;
         }
-        for kind in ["shell", "console", "multiuser", "net", "stick", "nextboot"] {
+        for kind in [
+            "shell",
+            "console",
+            "multiuser",
+            "net",
+            "stick",
+            "nextboot",
+            "deploy",
+        ] {
             names.push(format!("{arch}-{kind}"));
-            if !matches!(kind, "console" | "stick" | "nextboot") && Vmm::Bhyve.available(arch) {
+            if !matches!(kind, "console" | "stick" | "nextboot" | "deploy")
+                && Vmm::Bhyve.available(arch)
+            {
                 names.push(format!("{arch}-bhyve-{kind}"));
             }
         }
@@ -299,7 +310,7 @@ fn case_names(arches: &[Arch]) -> Vec<String> {
         "x86_64-bhyve-shell" => 9,
         "aarch64" | "aarch64-el2" | "aarch64-smmu" | "aarch64-smmu-warm-reset" => 6,
         "x86_64" | "aarch64-net" | "aarch64-multiuser" => 5,
-        n if ["-net", "-multiuser", "-stick", "-nextboot"]
+        n if ["-net", "-multiuser", "-stick", "-nextboot", "-deploy"]
             .iter()
             .any(|kind| n.ends_with(kind)) =>
         {

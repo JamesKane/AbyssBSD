@@ -233,18 +233,37 @@ and mounted by `mount_cd9660` five ways (Rock Ridge, `-r`, `-r -j`, `-r -j -g`, 
 `/usr/tests/iso`; the kernel test mounts the image the same five ways and must print the same, and
 `lib/fs/cd9660`'s host test compares its own listing with them.
 
-`cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--dry-run]` puts
-a kernel (a release build, or `--kernel`), with the modules beside it, on a reference machine that is running AbyssBSD from its
-designated disk, and sets BootNext to AbyssBSD's entry. Nothing is written unless `/` is
+`cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader]
+[--dry-run]` tries a kernel for one boot on a reference machine that is running AbyssBSD from its
+designated disk, and then makes it the machine's:
+
+```sh
+cargo xtask deploy --machine x870e --reboot     # copy it, boot it once, see that it came up
+cargo xtask deploy --machine x870e --keep       # it works: make it /boot/kernel
+```
+
+Nothing is written unless `/` is
 `gpt/abyssroot`, `gpt/abyssroot` and `gpt/abyssefi` are on one disk, that disk's serial number
 (`camcontrol identify`) is the machine's designated one, and the AbyssBSD boot entry's device path
-names that `abyssefi` partition. A module loads only into the kernel of its own build, so those
-beside the kernel file go to `/boot/kernel` with it (MODULES.md). Each file's old copy is kept as
-`.prev` (`/boot/kernel/kernel.prev`); the new one's SHA-256 is checked before and after the move. `--reboot` restarts the machine and waits for it to
-come back in AbyssBSD with the same hash; `--dry-run` makes the checks only. The address is the
+names that `abyssefi` partition. The kernel (a release build, or `--kernel`) and the modules beside
+its file, which load only into the kernel of their own build (MODULES.md), go to `/boot/kernel.test`,
+each one's SHA-256 checked. `nextboot` arms that directory for one boot, with a panic resetting the
+machine after 15 seconds, and BootNext is set to AbyssBSD's entry. `--reboot` restarts the machine
+and waits for it to come back on that kernel. If it comes back on the old one, because the new one
+did not load or panicked, that is an error. `/boot/kernel` is not touched by any of this, so the next
+boot of AbyssBSD takes the old kernel; which system the firmware starts next is its own default's
+choice.
+
+`--keep` works while the machine runs the kernel being tried, and only if the files in
+`/boot/kernel.test` are still those it was started from. It puts them into `/boot/kernel` one by one,
+the kernel last, and keeps the old directory as `/boot/kernel.old`. `--reboot --keep` does both at
+once, for a kernel whose coming up is proof enough. `--dry-run` makes the checks only. A loader from
+before 2026-12-16 does not read `nextboot.conf`, and `deploy` says so and writes nothing; `--loader`
+replaces it with this tree's, keeping the old one as `.prev` beside it. The address is the
 last known one (both machines take theirs by DHCP): `--host` or `ABYSS_X870E_HOST` /
 `ABYSS_OPI6P_HOST` overrides it, and host keys go to `~/.ssh/known_hosts.abyss` (`--known-hosts`).
-It does not install AbyssBSD on a blank disk, the loader, or the root file system. That is [INSTALL.md](INSTALL.md), which `cargo xtask --remote install-test --arch <a>` runs as written: the guide's `sh install` blocks onto an empty disk, then a boot of it.
+The `<arch>-deploy` boot cases run it against a machine in QEMU.
+It does not install AbyssBSD on a blank disk, or the root file system. That is [INSTALL.md](INSTALL.md), which `cargo xtask --remote install-test --arch <a>` runs as written: the guide's `sh install` blocks onto an empty disk, then a boot of it.
 
 Planned for later phases:
 
@@ -385,6 +404,7 @@ The loader switches `/boot/nextboot.conf` off before it starts that kernel, so t
 whatever reason, boots `/boot/kernel` again. `-e name=value` and `-o "-s -v"` last one boot too. The
 machine still has to start this loader after the reset: where the firmware's default is another
 system, set BootNext as well. A kernel that hangs needs a watchdog, or a person, to reset it.
+`cargo xtask deploy` (above) does all of this for a reference machine.
 
 ### A USB stick for a test machine
 

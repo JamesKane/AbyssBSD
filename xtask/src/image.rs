@@ -478,6 +478,17 @@ pub(crate) fn build_stick_root(
     ufs_root(arch, opts, cmdline, Root::Stick, Some(key))
 }
 
+/// A reference machine's AbyssBSD disk ([`Root::Machine`]), root let in
+/// by `key`.
+pub(crate) fn build_machine_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+    key: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Machine, Some(key))
+}
+
 /// As [`build_installed_root`], with the installer's lines for a DHCP and
 /// SLAAC `vtnet0` and `sshd` ([`crate::net`]): the networked boot's root
 /// (docs/NETWORKING.md §16.4).
@@ -535,6 +546,9 @@ enum Root {
     /// for a USB stick: it starts a machine whose own disks may hold
     /// FreeBSD or AbyssBSD, or nothing.
     Stick,
+    /// [`Root::Release`] with the same, as a reference machine's AbyssBSD
+    /// disk is.
+    Machine,
     /// The installed root of the multi-user boot test: with the test
     /// driver's module in `/boot/kernel` for `devmatch` to load.
     Multiuser,
@@ -544,7 +558,7 @@ impl Root {
     /// The GPT labels of the ESP and the root.
     const fn labels(self) -> (&'static str, &'static str) {
         match self {
-            Root::Release => ("abyssefi", "abyssroot"),
+            Root::Release | Root::Machine => ("abyssefi", "abyssroot"),
             // Nothing else uses these: the stick's `fstab` must not find
             // a partition of the machine's own.
             Root::Stick => ("stickefi", "stickroot"),
@@ -573,9 +587,10 @@ fn ufs_root(
         Root::Board => "boardroot",
         Root::Release => "releaseroot",
         Root::Stick => "stickroot",
+        Root::Machine => "machineroot",
         Root::Multiuser => "multiuserroot",
     };
-    let tests = !matches!(root, Root::Release | Root::Stick);
+    let tests = !matches!(root, Root::Release | Root::Stick | Root::Machine);
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
@@ -616,7 +631,7 @@ fn ufs_root(
         let full = crate::base::full(arch)?;
         let files = if root == Root::Net {
             crate::net::installed_files(&full)?
-        } else if root == Root::Board {
+        } else if matches!(root, Root::Board | Root::Machine) {
             crate::net::board_files(&full, authorized_key.unwrap_or_default())?
         } else if root == Root::Stick {
             crate::net::stick_files(&full, authorized_key.unwrap_or_default())?
@@ -693,6 +708,7 @@ fn ufs_root(
         | Root::Board
         | Root::Release
         | Root::Stick
+        | Root::Machine
         | Root::Multiuser => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -714,6 +730,7 @@ fn ufs_root(
         Root::Board => "disk-board.img",
         Root::Release => "disk-release.img",
         Root::Stick => "disk-stick.img",
+        Root::Machine => "disk-machine.img",
         Root::Multiuser => "disk-multiuser-root.img",
     });
     fs::write(&path, &disk)?;

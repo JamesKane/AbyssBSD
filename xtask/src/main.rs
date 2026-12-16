@@ -13,6 +13,7 @@ mod cmod;
 mod codegen;
 mod crash;
 mod deploy;
+mod deploy_case;
 mod diff;
 mod expect;
 mod fattest;
@@ -86,9 +87,10 @@ commands:
   kyua-board  --dir DIR --name NAME [--freebsd] [--out FILE]  a board run's results (tests/kyua/board), against the board's baseline
   kyua-compare --results FILE [--board]  a results file held to its baseline again (triage: the lists change, not the results)
   fetch-base  [--arch <a|all>]                           FreeBSD base.txz: /rescue image, sysroot (server only)
-  deploy      --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--dry-run]
-                                                         install a kernel on a reference machine's AbyssBSD disk
-                                                         (checked by serial number), set BootNext
+  deploy      --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader] [--dry-run]
+                                                         try a kernel for one boot on a reference machine's AbyssBSD
+                                                         disk (checked by serial number); --keep makes it the
+                                                         machine's, --loader replaces the loader
   acpidump    --arch <a> [--vmm qemu|bhyve] [--machine M] [--iommu] --out DIR
                                                          capture a VM's ACPI tables
   freebsd-record [--out DIR] [--usb | --shell-vm]        record FreeBSD's device tree in bhyve; --usb: its USB

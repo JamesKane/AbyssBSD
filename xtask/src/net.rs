@@ -421,6 +421,20 @@ pub(crate) fn guest_ssh(lab: &Lab, key: &Path, command: &str) -> Result<Command>
     Ok(c)
 }
 
+/// [`guest_ssh`]'s machine as a host, with the `-o` options that reach it.
+pub(crate) fn guest_at(lab: &Lab, key: &Path) -> Result<(String, Vec<String>)> {
+    let SshAt::Forwarded(port) = lab.ssh else {
+        return Err("the guest's ssh is not forwarded".into());
+    };
+    let mut options = vec![
+        format!("IdentityFile={}", key.display()),
+        format!("Port={port}"),
+    ];
+    let more = SSH_OPTIONS.iter().filter(|o| **o != "-o");
+    options.extend(more.map(|o| (*o).to_owned()));
+    Ok(("127.0.0.1".into(), options))
+}
+
 /// `ssh` and `scp` options: a fresh guest each run, so no host keys kept,
 /// and no prompts.
 const SSH_OPTIONS: &[&str] = &[
