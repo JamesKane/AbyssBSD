@@ -740,7 +740,15 @@ impl Vm {
                     netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:{host}-:{guest}"));
                 }
                 c.arg("-netdev").arg(netdev);
-                c.arg("-device").arg(pci("virtio-net-pci,netdev=net0"));
+                // QEMU's own address is a local one, which the UUID generator
+                // does not take; this is of the documentation's (RFC 7042).
+                let mac = if self.usb_boot {
+                    ",mac=00:00:5e:00:53:01"
+                } else {
+                    ""
+                };
+                c.arg("-device")
+                    .arg(pci(&format!("virtio-net-pci,netdev=net0{mac}")));
             }
             Some(Net::Bridge(_)) => return Err("the test bridge is bhyve's".into()),
         }

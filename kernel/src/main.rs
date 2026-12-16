@@ -211,6 +211,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     pci::init();
     devstat::init(&s);
     rtc::init();
+    net::listen_for_devd();
     devices::init(&s);
     random::start_harvester();
     // After the clock is set, as FreeBSD mounts root once devices attach.

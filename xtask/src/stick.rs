@@ -49,6 +49,14 @@ const CHECKS: &[(&str, &str, &str)] = &[
         "No such geom",
         "nothing was written to the blank disk",
     ),
+    // Only a card the kernel heard arrive gives its address. Its link coming
+    // up is announced the same way, and `devd` starts DHCP on that.
+    (
+        "ifconfig -l ether | tr ' ' '\\n' | while read -r i; do ifconfig $i ether; done | \
+         tr -d : | grep -q \"ether $(uuidgen | cut -d- -f5)\" && echo heard",
+        "heard",
+        "the network card's arrival was announced",
+    ),
 ];
 
 /// The `<arch>-stick` boot case.
