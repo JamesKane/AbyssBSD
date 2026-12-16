@@ -73,7 +73,7 @@ mostly anonymous pages of `rustc` and the linker, which the daemon cannot take.
    waits for the daemon (a wait queue woken as pages free), retrying, and the signal is for
    "nothing can be freed and no swap" only, which is the OOM kill's case.
 6. **Dump partitions.** A dump partition is also of type `freebsd-swap` (DUMP.md, ADR-0030;
-   designed, not built). `swapon` of a device the dump has claimed must refuse; and the machines'
+   designed, not built). The same partition may be both, as on FreeBSD (DUMP.md §7); and the machines'
    disk rule holds: swap only on a partition of AbyssBSD's own disk, chosen by serial number. Who
    builds the dump code is not recorded in the tree: **ask before adding the device interface.**
 

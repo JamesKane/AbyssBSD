@@ -5772,15 +5772,40 @@ ktest! {
         let nda = storage::find("nda0").expect("nda0");
         storage::dump::configure(&s, &nda).expect("a spare queue pair on nvme0");
         assert_eq!(storage::dump::device_name(), "nda0");
-        // A configured disk cannot be mounted.
-        assert!(nda.claim_for_mount(&s, storage::Use::Swap).is_err());
+        // A configured disk cannot be mounted, to read either.
+        let mount = storage::Use::Mount { writes: false };
+        assert_eq!(nda.claim_for_mount(&s, mount).err(), Some(abi::errno::Errno::EBUSY));
         write_and_check_test_dump(&s, &nda);
         // Configuring it again is allowed: the old configuration goes first.
         storage::dump::configure(&s, &nda).expect("configured again");
-        // The configuration goes, and the claim with it.
+        // The configuration goes, and what it refused with it.
         storage::dump::remove(None);
         assert_eq!(storage::dump::device_name(), "");
-        assert!(nda.claim_for_mount(&s, storage::Use::Swap).is_ok());
+        assert!(nda.claim_for_mount(&s, mount).is_ok());
+    }
+}
+
+ktest! {
+    /// One disk is the dump device and a swap device, whichever comes first: FreeBSD's `rc` runs
+    /// `dumpon` on the first swap line of `fstab` (`dumpdev="AUTO"`), then `swapon` on them all.
+    fn dump_device_and_swap_share_a_disk() {
+        let s = cx();
+        let nda = storage::find("nda0").expect("nda0");
+        storage::dump::configure(&s, &nda).expect("the dump device");
+        let swap = nda.claim_for_mount(&s, storage::Use::Swap).expect("swap on it");
+        // Configured again, over the swap device.
+        storage::dump::configure(&s, &nda).expect("dumps on a swap device");
+        // Neither lets a file system in.
+        let mount = storage::Use::Mount { writes: false };
+        assert_eq!(nda.claim_for_mount(&s, mount).err(), Some(abi::errno::Errno::EBUSY));
+        storage::dump::remove(None);
+        assert_eq!(nda.claim_for_mount(&s, mount).err(), Some(abi::errno::Errno::EBUSY));
+        drop(swap);
+        // And a mounted one takes no dumps.
+        let held = nda.claim_for_mount(&s, mount).expect("free again");
+        assert_eq!(storage::dump::configure(&s, &nda).err(), Some(abi::errno::Errno::EBUSY));
+        assert_eq!(storage::dump::device_name(), "");
+        drop(held);
     }
 }
 
