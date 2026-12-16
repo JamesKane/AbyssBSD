@@ -401,7 +401,7 @@ firmware, before any driver runs:
 | Source | Edge |
 |---|---|
 | Tree | parent → child (always) |
-| ACPI `_DEP` | listed object → device |
+| ACPI `_DEP` | listed object → device. **Settle**, not Required, when the object is a power management controller (`PNP0D80`) with no `_CRS`: it arranges idle states and serves the device nothing, and FreeBSD attaches without it |
 | ACPI `_CRS` resource sources | GPIO controller (`GpioIo`/`GpioInt`), I2C/SPI/UART controller (`*SerialBus`), interrupt combiner (extended IRQ with a source) → device |
 | ACPI power resources (`_PR0`, `_PR3`) | power resource provider → device |
 | PCC operation regions | `acpi0` (which owns the PCCT) → device whose AML uses that channel |
@@ -458,7 +458,7 @@ report) lives in `lib/firmware/devtree` and is tested on the host against the AC
    - `Need::Device(id)`: a node the driver already knows, such as a PCI sibling (§5.3);
    - `Need::Image(name)`: a firmware image not yet available, woken when root is mounted (§8.6).
 5. At the end of boot (the point where FreeBSD runs `config_intrhook` and mounts root), the manager
-   logs every node still in `Waiting`, with its chain of missing suppliers, and exports it under
+   logs every node still in `Waiting`, with its missing suppliers (`Manager::waiting`), and exports it under
    `kern.abyss.bus.waiting` ([COMPATIBILITY.md](COMPATIBILITY.md) puts extensions under
    `kern.abyss.*`).
 

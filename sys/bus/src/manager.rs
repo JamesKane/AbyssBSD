@@ -1503,6 +1503,53 @@ impl Manager {
         self.settled();
     }
 
+    /// A line for each device that has a driver and still waits for
+    /// something: what it is and what it waits for (DRIVER-MODEL.md §6.2,
+    /// step 5). Without it a machine whose disk is among them only says
+    /// that there is no root.
+    pub fn waiting(&self, s: &Sleepable) -> Vec<String> {
+        let t = self.topo.read(s);
+        let name = |i: u32| {
+            let unit = t.nameunit(&t.drivers, i);
+            let ident = t.nodes.get(i as usize).and_then(Option::as_ref);
+            match ident.and_then(|n| n.ident.acpi_path()) {
+                Some(p) if unit.is_empty() => String::from(p),
+                Some(p) => alloc::format!("{unit} ({p})"),
+                None if unit.is_empty() => {
+                    let mut at = String::new();
+                    if let Some(n) = ident {
+                        n.ident.location(&mut at);
+                    }
+                    at
+                }
+                None => unit,
+            }
+        };
+        let mut out = Vec::new();
+        for (i, n) in t.nodes.iter().enumerate() {
+            let Some(n) = n else { continue };
+            let NodeState::Waiting(why) = &n.state else {
+                continue;
+            };
+            let Ok(i) = u32::try_from(i) else { continue };
+            let what = match why {
+                WaitReason::Suppliers(list) => list
+                    .iter()
+                    .map(|d| name(d.index))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                WaitReason::Need(Need::Firmware(p)) => p.clone(),
+                WaitReason::Need(Need::Device(d)) => name(d.index),
+            };
+            let driver = n.driver.map_or("", |d| t.drivers[d].name);
+            out.push(alloc::format!(
+                "{driver}: {} is not attached: it waits for {what}",
+                name(i)
+            ));
+        }
+        out
+    }
+
     /// Wakes whatever waits for a node to be through its attach, start,
     /// or detach.
     fn settled(&self) {
