@@ -631,7 +631,7 @@ The physical machines are brought up in P8, after networking (P7), and gate from
 touched only after P6.9 (FreeBSD userland end to end in QEMU), and every root step on them goes
 through a script the user runs.
 
-- **X870E.** `cargo xtask deploy --machine x870e` writes the loader, kernel, and UFS2 image only to
+- **X870E.** `cargo xtask deploy --machine x870e` writes the kernel (and, if told to, the loader) only to
   the media NVMe, identified by serial number, with its own ESP and a `BootNext` entry. Logs come
   from the framebuffer and the persistent log the loader saves to the media ESP. FreeBSD 15.1 is
   installed on the same disk for baselines.
