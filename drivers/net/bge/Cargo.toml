@@ -12,6 +12,7 @@ devtree = { path = "../../../lib/firmware/devtree" }
 hal = { path = "../../../arch/hal" }
 irq = { path = "../../../sys/irq" }
 mbuf = { path = "../../../sys/mbuf" }
+mii = { path = "../mii" }
 net = { path = "../../../sys/net" }
 nicwatch = { path = "../nicwatch" }
 pci = { path = "../../../sys/pci" }

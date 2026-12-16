@@ -224,6 +224,7 @@ dependencies = [
  "hal",
  "irq",
  "mbuf",
+ "mii",
  "net",
  "nicwatch",
  "pci",
@@ -424,6 +425,7 @@ dependencies = [
  "nvme",
  "panthor-driver",
  "pci",
+ "re",
  "rge",
  "rts5453",
  "rx8803",
@@ -1051,6 +1053,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mii"
+version = "0.0.0"
+
+[[package]]
 name = "module"
 version = "0.0.0"
 dependencies = [
@@ -1254,6 +1260,26 @@ dependencies = [
  "crypto",
  "hal",
  "sync",
+]
+
+[[package]]
+name = "re"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "hal",
+ "irq",
+ "mbuf",
+ "mii",
+ "net",
+ "nicwatch",
+ "pci",
+ "regs",
+ "sched",
+ "sync",
+ "vm",
 ]
 
 [[package]]

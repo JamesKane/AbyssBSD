@@ -46,6 +46,7 @@ macro_rules! drivers {
             virtio_net::DRIVER,
             nvme::DRIVER,
             bge::DRIVER,
+            re::DRIVER,
             rge::DRIVER,
             igc::DRIVER,
             apei::DRIVER,

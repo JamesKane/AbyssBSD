@@ -404,6 +404,29 @@ pub fn msix_count(child: &PciChild) -> Option<u16> {
     Some((child.read16(u16::from(cap.offset) + 2) & 0x7ff) + 1)
 }
 
+/// The address and length of the first `n` entries of the function's MSI-X
+/// table, in the BAR whose register the capability names.
+///
+/// # Errors
+///
+/// No capability, or a table outside its BAR.
+pub(crate) fn msix_table(child: &PciChild, n: u16) -> Result<(u64, u64), MsiError> {
+    let f = &child.function;
+    let cap = caps::find(&f.caps, caps::id::MSIX).ok_or(MsiError::NoCapability)?;
+    let table = child.cfg.read32(f.addr, u16::from(cap.offset) + 4);
+    let (bir, offset) = ((table & 7) as u8, u64::from(table & !7));
+    let bar = f
+        .bars
+        .iter()
+        .find(|b| b.index == bir)
+        .ok_or(MsiError::BadTable)?;
+    let len = u64::from(n) * ENTRY as u64;
+    if offset + len > bar.size {
+        return Err(MsiError::BadTable);
+    }
+    Ok((bar.base + offset, len))
+}
+
 /// Enables MSI-X on `f` with `want` vectors (at most its table size),
 /// every entry masked and INTx disabled. Returns the domain inputs, one per
 /// vector, in table order. `ctx` is the function's IOMMU context, if it
@@ -426,19 +449,9 @@ pub fn enable_msix(
     let ctl = cfg.read16(a, at + 2);
     let size = (ctl & 0x7ff) + 1;
     let n = want.min(size).max(1);
-    let table = cfg.read32(a, at + 4);
-    let (bir, offset) = ((table & 7) as u8, u64::from(table & !7));
-    let bar = f
-        .bars
-        .iter()
-        .find(|b| b.index == bir)
-        .ok_or(MsiError::BadTable)?;
-    let len = u64::from(n) * ENTRY as u64;
-    if offset + len > bar.size {
-        return Err(MsiError::BadTable);
-    }
+    let (table, len) = msix_table(child, n)?;
     let window = window(p, a, ctx)?;
-    let va = p.map(bar.base + offset, len).ok_or(MsiError::MapFailed)?;
+    let va = p.map(table, len).ok_or(MsiError::MapFailed)?;
     // Function mask on while the entries are set up; INTx off.
     cfg.write16(a, at + 2, ctl | MSIX_ENABLE | MSIX_FUNCTION_MASK);
     let cmd = cfg.read16(a, COMMAND);
