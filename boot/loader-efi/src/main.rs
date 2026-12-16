@@ -197,7 +197,6 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
             let _ = writeln!(con, "loader: no log ring");
         }
     }
-    drop(root);
 
     let entropy = rng::gather(&st);
     let kaslr = !cmdline
@@ -261,6 +260,10 @@ fn boot(image: Handle, st: SystemTable) -> Result<core::convert::Infallible, Err
     }
     let env = smbios::serialize(&env);
     let handoff = handoff::prepare(&st, map_bytes / 40 + 64 + 256, &cmdline, &env)?;
+    if let Some((ring, outcome)) = &log {
+        logring::report_start(&root, ring, outcome);
+    }
+    drop(root);
     let mut map_buf = alloc::vec![0u8; map_bytes];
 
     let firmware = bootproto::Firmware {
@@ -330,7 +333,14 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: the pointer is null or the live system table; it is cleared
     // before boot services are exited.
     if let Some(system) = unsafe { SystemTable::from_raw(st) } {
-        ktest::report_panic(&mut system.console(), info);
+        let mut con = system.console();
+        ktest::report_panic(&mut con, info);
+        // A test is over. Anyone else needs time to read why: the screen
+        // is the only record.
+        if cfg!(not(feature = "ktest")) {
+            let _ = writeln!(con, "loader: switching off in 60 seconds");
+            system.stall(60_000_000);
+        }
         system.reset(ResetKind::Shutdown, Status::ABORTED);
     }
     halt()

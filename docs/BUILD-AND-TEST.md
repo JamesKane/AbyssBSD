@@ -690,7 +690,8 @@ pipeline definition stays thin.
 - The kernel mirrors its console into a persistent RAM ring. After a reset, the loader saves the
   previous boot's log to `EFI/ABYSS/PREVLOG.TXT` on the ESP (the X870E has no serial port). Each
   boot the loader also writes what it found to `EFI/ABYSS/LOGRING.TXT` (why there was no log, and
-  the first bytes of memory that held no ring), and the kernel says in `dmesg` whether a log was
+  the first bytes of memory that held no ring), and then `starting the kernel`: a report without
+  that line is of a boot that ended in the loader. The kernel says in `dmesg` whether a log was
   saved. QEMU keeps RAM across a reset; a real machine need not
   ([HARDWARE.md §4](HARDWARE.md#4-board-profile-orange-pi-6-plus-cix-p1--sky1)).
 - Panics print a symbolized backtrace. Frame pointers are kept in all kernel builds
