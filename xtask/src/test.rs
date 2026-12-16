@@ -55,6 +55,12 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         .map_err(|_| "bad --jobs (a count)")?;
     let wanted = |name: &str| only.as_deref().is_none_or(|o| o == name);
     args.finish()?;
+    // A name no case has would run nothing, and look like a pass.
+    if let Some(name) = &only
+        && !case_names(&arches).contains(name)
+    {
+        return Err(format!("no boot case `{name}` (one of them, with its --arch)").into());
+    }
 
     if matches!(tier, Tier::Unit | Tier::All) {
         println!("== unit tests (host)");
