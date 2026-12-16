@@ -64,7 +64,7 @@ use sched::{IrqCx, Sleepable, Thread, WaitQueue};
 use sync::SpinLock;
 use vm::dma::{DmaCoherent, DmaConstraints, DmaTag, Mapped, dir};
 
-use crate::health::{self, RxWatch, TxWatchdog};
+use crate::health::{self, RxWatch, TxWatchdog, UpDown};
 use crate::hw::{Chip, HwError, MacType, Regs};
 use crate::regs as r;
 use crate::ring::{self, Assembled, Assembler, DESCS, RxRing, SLOT, TxRing, WORDS};
@@ -115,6 +115,8 @@ enum State {
     Gone = 2,
     /// Detaching.
     Stopped = 3,
+    /// Stopped, the interface being down: [`Shared::follow`] starts it.
+    Off = 4,
 }
 
 impl State {
@@ -123,6 +125,7 @@ impl State {
             0 => Self::Running,
             1 => Self::Down,
             2 => Self::Gone,
+            4 => Self::Off,
             _ => Self::Stopped,
         }
     }
@@ -289,6 +292,8 @@ pub struct Shared {
     /// The rings' bus addresses.
     rx_bus: u64,
     tx_bus: u64,
+    /// The interface went down or up.
+    updown: UpDown,
     /// A [`State`]; changed under the transmit ring's lock.
     state: AtomicU8,
     /// Serializes the interrupt thread, the tick, and reinitialization.
@@ -367,12 +372,12 @@ impl Shared {
         let was = {
             let mut tx = self.tx.lock();
             let was = self.state();
-            if matches!(was, State::Running | State::Down) {
+            if matches!(was, State::Running | State::Down | State::Off) {
                 self.set_state(&mut tx, State::Gone);
             }
             was
         };
-        if matches!(was, State::Running | State::Down) {
+        if matches!(was, State::Running | State::Down | State::Off) {
             self.log(format_args!("{}", health::MSG_GONE));
         }
     }
@@ -574,6 +579,58 @@ impl Shared {
         }
     }
 
+    /// Stops the chip for a down interface, the `core` lock held: senders
+    /// and the interrupt thread see it off, and the tick leaves it alone.
+    fn halt(&self, core: &mut Core) {
+        {
+            let mut tx = self.tx.lock();
+            if !matches!(self.state(), State::Running | State::Down) {
+                return;
+            }
+            self.set_state(&mut tx, State::Off);
+            tx.wd.clear();
+        }
+        core.rx.clear();
+        core.failures = 0;
+        core.retry_in = 0;
+        if !self.chip.responding() {
+            self.gone();
+            return;
+        }
+        let _ = self.chip.stop();
+        self.tx.lock().reset();
+        self.rx.lock().asm.clear();
+    }
+
+    /// The interface went down, or is up again (`SIOCSIFFLAGS`), done in the
+    /// tick thread: stops the chip (`rge_stop_locked`), or starts it afresh, its
+    /// link negotiated anew.
+    fn follow(&self, s: &Sleepable) {
+        let mut g = self.core.lock(s);
+        if self.updown.take_stop() {
+            self.halt(&mut g);
+        }
+        let off = self.state() == State::Off;
+        let start = self.updown.start(off);
+        if start {
+            {
+                // Unless detach began meanwhile.
+                let mut tx = self.tx.lock();
+                if self.state() != State::Off {
+                    return;
+                }
+                self.set_state(&mut tx, State::Down);
+            }
+            self.reinit(&mut g);
+        }
+        drop(g);
+        if start {
+            // The PHY was reset: the link is down until it has negotiated,
+            // however soon that is.
+            self.port.link_state(false);
+        }
+    }
+
     /// The once-a-second tick (`rge_tick`): retries a failed
     /// reinitialization, checks the controller still answers, follows
     /// the link, reaps sent frames and counts the watchdog down, and
@@ -590,7 +647,7 @@ impl Shared {
                 }
                 return;
             }
-            State::Gone | State::Stopped => return,
+            State::Off | State::Gone | State::Stopped => return,
         }
         if !self.chip.responding() {
             self.gone();
@@ -939,12 +996,17 @@ impl Link for Iface {
     }
 
     fn link_status(&self) -> Option<bool> {
-        Some(self.0.link_up())
+        // About to restart, its link is not what the PHY still says.
+        let off = self.0.state() == State::Off;
+        Some(!self.0.updown.pending(off) && self.0.link_up())
     }
 
     fn flags_changed(&self, fl: u32) {
         self.0.filter.lock().0 = fl;
         self.0.apply_filter();
+        if self.0.updown.set(fl & iff::UP != 0) {
+            self.0.wake.wake_all();
+        }
     }
 
     fn multicast_changed(&self, groups: &[[u8; 6]]) {
@@ -1118,6 +1180,7 @@ impl Driver for Rge {
                 lladdr,
                 rx_bus,
                 tx_bus,
+                updown: UpDown::new(),
                 state: AtomicU8::new(State::Running as u8),
                 core: Mutex::new(
                     &CORE_LOCK,
@@ -1166,10 +1229,18 @@ impl Driver for Rge {
                     // A sleep planned for the tick ends when the watch is
                     // armed: a wake between the decision and the sleep
                     // would otherwise be lost.
-                    let mut done = || stopped() || (!armed && tick.watch.load(Ordering::Relaxed));
+                    let asked = || tick.updown.pending(tick.state() == State::Off);
+                    let mut done =
+                        || stopped() || asked() || (!armed && tick.watch.load(Ordering::Relaxed));
                     bus::manager().wait_timeout(s, &tick.wake, &mut done, period);
                     if stopped() {
                         break;
+                    }
+                    if asked() {
+                        tick.follow(s);
+                        // The link gets a tick's time before it is read.
+                        last_tick = sched::now_ns();
+                        continue;
                     }
                     let now = sched::now_ns();
                     if tick.watch.load(Ordering::Relaxed) {

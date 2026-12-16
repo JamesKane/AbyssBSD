@@ -13,6 +13,8 @@
 //! - A returned receive descriptor that two ticks in a row find at the
 //!   head of the ring, with no frame taken in between, waited a second
 //!   for an interrupt that never came.
+//! - An interface taken down stops its chip, and one brought up again starts
+//!   it afresh ([`UpDown`]), so the link is negotiated and reported again.
 //! - Register reads of all ones mean the device has left the bus (a PCIe
 //!   link down, a surprise removal): the registers never read so.
 //!
@@ -21,6 +23,8 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Ticks (seconds) without a transmit completion before the watchdog
 /// fires: `rge_txeof`'s and `rge_tx_task`'s `sc_watchdog = 5`.
@@ -119,6 +123,68 @@ impl RxWatch {
     }
 }
 
+/// What `ifconfig down` and `up` ask of the chip (the drivers' `SIOCSIFFLAGS`: `rge_stop_locked`
+/// with `IFF_UP` gone, `rge_init_locked` with it back unless the chip runs).
+///
+/// The flags change under the interfaces' lock, where nothing may sleep, so [`UpDown::set`]
+/// records it there and the driver's tick thread acts. A down and an up in quick succession
+/// still stop and start the chip: what reads the link's reports (`dhclient` leaves with the
+/// down, `devd` starts it again with the link) must get one.
+///
+/// The chip runs from attach, before the interface is first up, where FreeBSD's waits for that:
+/// the first up then finds the link negotiated, and starts nothing.
+#[derive(Debug)]
+pub struct UpDown {
+    up: AtomicBool,
+    /// It went down since the thread last looked.
+    dropped: AtomicBool,
+}
+
+impl Default for UpDown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UpDown {
+    /// For a chip running since attach.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            up: AtomicBool::new(true),
+            dropped: AtomicBool::new(false),
+        }
+    }
+
+    /// The interface's flags changed, `up` if it is up by them. Whether the thread is to be
+    /// woken.
+    pub fn set(&self, up: bool) -> bool {
+        let was = self.up.swap(up, Ordering::AcqRel);
+        if was && !up {
+            self.dropped.store(true, Ordering::Release);
+        }
+        was != up
+    }
+
+    /// Whether the thread has something to do, `off` if the chip is stopped for a down
+    /// interface. The link is not to be believed meanwhile: it is about to go.
+    #[must_use]
+    pub fn pending(&self, off: bool) -> bool {
+        self.dropped.load(Ordering::Acquire) || off && self.up.load(Ordering::Acquire)
+    }
+
+    /// Whether the chip is to be stopped; asked once per down.
+    pub fn take_stop(&self) -> bool {
+        self.dropped.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether a chip that is `off` is to be started again.
+    #[must_use]
+    pub fn start(&self, off: bool) -> bool {
+        off && self.up.load(Ordering::Acquire)
+    }
+}
+
 /// Whether the `n`th occurrence of something is reported: the 1st, 2nd,
 /// 4th, 8th, ..., so a recurring fault is seen without flooding.
 #[must_use]
@@ -131,4 +197,72 @@ pub const fn report(n: u64) -> bool {
 #[must_use]
 pub const fn responding(v: u32) -> bool {
     v != u32::MAX
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpDown;
+
+    /// What the thread does, from a chip that is `off` or not: (stopped, started, off after).
+    fn act(u: &UpDown, off: bool) -> (bool, bool, bool) {
+        let stop = u.take_stop() && !off;
+        let off = off || stop;
+        let start = u.start(off);
+        (stop, start, off && !start)
+    }
+
+    #[test]
+    fn the_first_up_leaves_a_running_chip_alone() {
+        let u = UpDown::new();
+        assert!(!u.set(true));
+        assert!(!u.pending(false));
+        assert_eq!(act(&u, false), (false, false, false));
+    }
+
+    #[test]
+    fn down_stops_and_up_starts() {
+        let u = UpDown::new();
+        assert!(u.set(false));
+        assert!(u.pending(false));
+        assert_eq!(act(&u, false), (true, false, true));
+        // Nothing more to do while it stays down: the thread sleeps.
+        assert!(!u.set(false));
+        assert!(!u.pending(true));
+        assert!(u.set(true));
+        assert!(u.pending(true));
+        assert_eq!(act(&u, true), (false, true, false));
+        assert!(!u.pending(false));
+    }
+
+    #[test]
+    fn a_down_and_up_the_thread_missed_still_restart_the_chip() {
+        let u = UpDown::new();
+        u.set(false);
+        u.set(true);
+        assert!(u.pending(false));
+        assert_eq!(act(&u, false), (true, true, false));
+        assert!(!u.pending(false));
+    }
+
+    #[test]
+    fn an_up_and_down_the_thread_missed_leave_it_stopped() {
+        let u = UpDown::new();
+        u.set(false);
+        assert_eq!(act(&u, false), (true, false, true));
+        u.set(true);
+        u.set(false);
+        assert_eq!(act(&u, true), (false, false, true));
+        assert!(!u.pending(true));
+    }
+
+    #[test]
+    fn a_chip_that_left_the_bus_keeps_no_one_awake() {
+        // It is never "off", and the down is asked about once.
+        let u = UpDown::new();
+        u.set(false);
+        assert!(u.take_stop());
+        assert!(!u.pending(false));
+        u.set(true);
+        assert!(!u.pending(false));
+    }
 }
