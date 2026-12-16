@@ -37,7 +37,7 @@ scope until we have such a machine: 32-bit EFI on 64-bit CPUs, and T2 Macs.
 | **Tier 2, best effort** | Other UEFI desktops/laptops | Radxa Orion O6 (same SoC), **Radxa Dragon Q8B** (see below), other SystemReady boards, Raspberry Pi 4/5 with community UEFI+ACPI firmware | Other UEFI+ACPI (RVI BRS) boards |
 
 Release 2 plans work on the Radxa Dragon Q8B, the Mac Pro, and a Dell OptiPlex 3060 Micro (in hand,
-not yet surveyed) ([RELEASE2.md](RELEASE2.md) §9).
+surveyed under FreeBSD 15.2 on 2026-12-16: [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md)) ([RELEASE2.md](RELEASE2.md) §9).
 
 The three AMD64 reference machines cover both major x86 vendors and microarchitectural families:
 

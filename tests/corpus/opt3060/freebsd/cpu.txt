@@ -1,0 +1,119 @@
+hw.model: Intel(R) Core(TM) i3-8100T CPU @ 3.10GHz
+hw.ncpu: 4
+hw.physmem: 8358387712
+dev.cpu.3.cx_method: C1/mwait/hwc C2/mwait/hwc C3/mwait/hwc
+dev.cpu.3.cx_usage_counters: 214686 0 0
+dev.cpu.3.cx_usage: 100.00% 0.00% 0.00% last 286us
+dev.cpu.3.cx_lowest: C1
+dev.cpu.3.cx_supported: C1/1/1 C2/2/151 C3/3/1034
+dev.cpu.3.freq_levels: 3100/-1
+dev.cpu.3.freq: 3096
+dev.cpu.3.%iommu: 
+dev.cpu.3.%parent: acpi0
+dev.cpu.3.%pnpinfo: _HID=none _UID=0 _CID=none
+dev.cpu.3.%location: handle=\_SB_.PR03
+dev.cpu.3.%driver: cpu
+dev.cpu.3.%desc: ACPI CPU
+dev.cpu.2.cx_method: C1/mwait/hwc C2/mwait/hwc C3/mwait/hwc
+dev.cpu.2.cx_usage_counters: 7955 0 0
+dev.cpu.2.cx_usage: 100.00% 0.00% 0.00% last 1018us
+dev.cpu.2.cx_lowest: C1
+dev.cpu.2.cx_supported: C1/1/1 C2/2/151 C3/3/1034
+dev.cpu.2.freq_levels: 3100/-1
+dev.cpu.2.freq: 3096
+dev.cpu.2.%iommu: 
+dev.cpu.2.%parent: acpi0
+dev.cpu.2.%pnpinfo: _HID=none _UID=0 _CID=none
+dev.cpu.2.%location: handle=\_SB_.PR02
+dev.cpu.2.%driver: cpu
+dev.cpu.2.%desc: ACPI CPU
+dev.cpu.1.cx_method: C1/mwait/hwc C2/mwait/hwc C3/mwait/hwc
+dev.cpu.1.cx_usage_counters: 10556 0 0
+dev.cpu.1.cx_usage: 100.00% 0.00% 0.00% last 196us
+dev.cpu.1.cx_lowest: C1
+dev.cpu.1.cx_supported: C1/1/1 C2/2/151 C3/3/1034
+dev.cpu.1.freq_levels: 3100/-1
+dev.cpu.1.freq: 3096
+dev.cpu.1.%iommu: 
+dev.cpu.1.%parent: acpi0
+dev.cpu.1.%pnpinfo: _HID=none _UID=0 _CID=none
+dev.cpu.1.%location: handle=\_SB_.PR01
+dev.cpu.1.%driver: cpu
+dev.cpu.1.%desc: ACPI CPU
+dev.cpu.0.cx_method: C1/mwait/hwc C2/mwait/hwc C3/mwait/hwc
+dev.cpu.0.cx_usage_counters: 8055 0 0
+dev.cpu.0.cx_usage: 100.00% 0.00% 0.00% last 970us
+dev.cpu.0.cx_lowest: C1
+dev.cpu.0.cx_supported: C1/1/1 C2/2/151 C3/3/1034
+dev.cpu.0.freq_levels: 3100/-1
+dev.cpu.0.freq: 3096
+dev.cpu.0.%iommu: 
+dev.cpu.0.%parent: acpi0
+dev.cpu.0.%pnpinfo: _HID=none _UID=0 _CID=none
+dev.cpu.0.%location: handle=\_SB_.PR00
+dev.cpu.0.%driver: cpu
+dev.cpu.0.%desc: ACPI CPU
+dev.cpu.%parent: 
+kern.sched.topology_spec: <groups>
+ <group level="1" cache-level="3">
+  <cpu count="4" mask="f,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0">0, 1, 2, 3</cpu>
+ </group>
+</groups>
+
+kern.timecounter.tsc_shift: 1
+kern.timecounter.smp_tsc_adjust: 0
+kern.timecounter.smp_tsc: 1
+kern.timecounter.invariant_tsc: 1
+kern.timecounter.nanosleep_precise: 1
+kern.timecounter.fast_gettime: 1
+kern.timecounter.tick: 1
+kern.timecounter.choice: TSC-low(1000) ACPI(900) i8254(0) HPET(950) dummy(-1000000)
+kern.timecounter.hardware: TSC-low
+kern.timecounter.alloweddeviation: 5
+kern.timecounter.timehands_count: 2
+kern.timecounter.stepwarnings: 0
+kern.timecounter.tc.TSC-low.quality: 1000
+kern.timecounter.tc.TSC-low.frequency: 1547997755
+kern.timecounter.tc.TSC-low.counter: 117688053
+kern.timecounter.tc.TSC-low.mask: 4294967295
+kern.timecounter.tc.ACPI.quality: 900
+kern.timecounter.tc.ACPI.frequency: 3579545
+kern.timecounter.tc.ACPI.counter: 13372122
+kern.timecounter.tc.ACPI.mask: 16777215
+kern.timecounter.tc.i8254.quality: 0
+kern.timecounter.tc.i8254.frequency: 1193182
+kern.timecounter.tc.i8254.counter: 6742
+kern.timecounter.tc.i8254.mask: 65535
+kern.timecounter.tc.HPET.quality: 950
+kern.timecounter.tc.HPET.frequency: 24000000
+kern.timecounter.tc.HPET.counter: 3436077358
+kern.timecounter.tc.HPET.mask: 4294967295
+kern.eventtimer.choice: LAPIC(600) HPET(550) HPET1(440) HPET2(440) HPET3(440) HPET4(440) i8254(100) RTC(0)
+kern.eventtimer.et.i8254.quality: 100
+kern.eventtimer.et.i8254.frequency: 1193182
+kern.eventtimer.et.i8254.flags: 1
+kern.eventtimer.et.RTC.quality: 0
+kern.eventtimer.et.RTC.frequency: 32768
+kern.eventtimer.et.RTC.flags: 17
+kern.eventtimer.et.HPET4.quality: 440
+kern.eventtimer.et.HPET4.frequency: 24000000
+kern.eventtimer.et.HPET4.flags: 3
+kern.eventtimer.et.HPET3.quality: 440
+kern.eventtimer.et.HPET3.frequency: 24000000
+kern.eventtimer.et.HPET3.flags: 3
+kern.eventtimer.et.HPET2.quality: 440
+kern.eventtimer.et.HPET2.frequency: 24000000
+kern.eventtimer.et.HPET2.flags: 3
+kern.eventtimer.et.HPET1.quality: 440
+kern.eventtimer.et.HPET1.frequency: 24000000
+kern.eventtimer.et.HPET1.flags: 3
+kern.eventtimer.et.HPET.quality: 550
+kern.eventtimer.et.HPET.frequency: 24000000
+kern.eventtimer.et.HPET.flags: 7
+kern.eventtimer.et.LAPIC.quality: 600
+kern.eventtimer.et.LAPIC.frequency: 3095995511
+kern.eventtimer.et.LAPIC.flags: 7
+kern.eventtimer.periodic: 0
+kern.eventtimer.timer: LAPIC
+kern.eventtimer.idletick: 0
+kern.eventtimer.singlemul: 2

@@ -1,0 +1,269 @@
+interrupt                          total       rate
+???                                    0          0
+irq1: atkbd0                           0          0
+stray irq1                             0          0
+irq0: attimer0                         0          0
+stray irq0                             0          0
+irq3:                                  0          0
+stray irq3                             0          0
+irq4: uart0                            0          0
+stray irq4                             0          0
+irq5:                                  0          0
+stray irq5                             0          0
+irq6:                                  0          0
+stray irq6                             0          0
+irq7:                                  0          0
+stray irq7                             0          0
+irq8: atrtc0                           0          0
+stray irq8                             0          0
+irq9: acpi0                            0          0
+stray irq9                             0          0
+irq10:                                 0          0
+stray irq10                            0          0
+irq11:                                 0          0
+stray irq11                            0          0
+irq12:                                 0          0
+stray irq12                            0          0
+irq13:                                 0          0
+stray irq13                            0          0
+irq14:                                 0          0
+stray irq14                            0          0
+irq15:                                 0          0
+stray irq15                            0          0
+irq16:                                 0          0
+stray irq16                            0          0
+irq17:                                 0          0
+stray irq17                            0          0
+irq18:                                 0          0
+stray irq18                            0          0
+irq19:                                 0          0
+stray irq19                            0          0
+irq20:                                 0          0
+stray irq20                            0          0
+irq21: ichsmb0                         0          0
+stray irq21                            0          0
+irq22:                                 0          0
+stray irq22                            0          0
+irq23:                                 0          0
+stray irq23                            0          0
+irq24:                                 0          0
+stray irq24                            0          0
+irq25:                                 0          0
+stray irq25                            0          0
+irq26:                                 0          0
+stray irq26                            0          0
+irq27:                                 0          0
+stray irq27                            0          0
+irq28:                                 0          0
+stray irq28                            0          0
+irq29:                                 0          0
+stray irq29                            0          0
+irq30:                                 0          0
+stray irq30                            0          0
+irq31:                                 0          0
+stray irq31                            0          0
+irq32:                                 0          0
+stray irq32                            0          0
+irq33:                                 0          0
+stray irq33                            0          0
+irq34:                                 0          0
+stray irq34                            0          0
+irq35:                                 0          0
+stray irq35                            0          0
+irq36:                                 0          0
+stray irq36                            0          0
+irq37:                                 0          0
+stray irq37                            0          0
+irq38:                                 0          0
+stray irq38                            0          0
+irq39:                                 0          0
+stray irq39                            0          0
+irq40:                                 0          0
+stray irq40                            0          0
+irq41:                                 0          0
+stray irq41                            0          0
+irq42:                                 0          0
+stray irq42                            0          0
+irq43:                                 0          0
+stray irq43                            0          0
+irq44:                                 0          0
+stray irq44                            0          0
+irq45:                                 0          0
+stray irq45                            0          0
+irq46:                                 0          0
+stray irq46                            0          0
+irq47:                                 0          0
+stray irq47                            0          0
+irq48:                                 0          0
+stray irq48                            0          0
+irq49:                                 0          0
+stray irq49                            0          0
+irq50:                                 0          0
+stray irq50                            0          0
+irq51:                                 0          0
+stray irq51                            0          0
+irq52:                                 0          0
+stray irq52                            0          0
+irq53:                                 0          0
+stray irq53                            0          0
+irq54:                                 0          0
+stray irq54                            0          0
+irq55:                                 0          0
+stray irq55                            0          0
+irq56:                                 0          0
+stray irq56                            0          0
+irq57:                                 0          0
+stray irq57                            0          0
+irq58:                                 0          0
+stray irq58                            0          0
+irq59:                                 0          0
+stray irq59                            0          0
+irq60:                                 0          0
+stray irq60                            0          0
+irq61:                                 0          0
+stray irq61                            0          0
+irq62:                                 0          0
+stray irq62                            0          0
+irq63:                                 0          0
+stray irq63                            0          0
+irq64:                                 0          0
+stray irq64                            0          0
+irq65:                                 0          0
+stray irq65                            0          0
+irq66:                                 0          0
+stray irq66                            0          0
+irq67:                                 0          0
+stray irq67                            0          0
+irq68:                                 0          0
+stray irq68                            0          0
+irq69:                                 0          0
+stray irq69                            0          0
+irq70:                                 0          0
+stray irq70                            0          0
+irq71:                                 0          0
+stray irq71                            0          0
+irq72:                                 0          0
+stray irq72                            0          0
+irq73:                                 0          0
+stray irq73                            0          0
+irq74:                                 0          0
+stray irq74                            0          0
+irq75:                                 0          0
+stray irq75                            0          0
+irq76:                                 0          0
+stray irq76                            0          0
+irq77:                                 0          0
+stray irq77                            0          0
+irq78:                                 0          0
+stray irq78                            0          0
+irq79:                                 0          0
+stray irq79                            0          0
+irq80:                                 0          0
+stray irq80                            0          0
+irq81:                                 0          0
+stray irq81                            0          0
+irq82:                                 0          0
+stray irq82                            0          0
+irq83:                                 0          0
+stray irq83                            0          0
+irq84:                                 0          0
+stray irq84                            0          0
+irq85:                                 0          0
+stray irq85                            0          0
+irq86:                                 0          0
+stray irq86                            0          0
+irq87:                                 0          0
+stray irq87                            0          0
+irq88:                                 0          0
+stray irq88                            0          0
+irq89:                                 0          0
+stray irq89                            0          0
+irq90:                                 0          0
+stray irq90                            0          0
+irq91:                                 0          0
+stray irq91                            0          0
+irq92:                                 0          0
+stray irq92                            0          0
+irq93:                                 0          0
+stray irq93                            0          0
+irq94:                                 0          0
+stray irq94                            0          0
+irq95:                                 0          0
+stray irq95                            0          0
+irq96:                                 0          0
+stray irq96                            0          0
+irq97:                                 0          0
+stray irq97                            0          0
+irq98:                                 0          0
+stray irq98                            0          0
+irq99:                                 0          0
+stray irq99                            0          0
+irq100:                                0          0
+stray irq100                           0          0
+irq101:                                0          0
+stray irq101                           0          0
+irq102:                                0          0
+stray irq102                           0          0
+irq103:                                0          0
+stray irq103                           0          0
+irq104:                                0          0
+stray irq104                           0          0
+irq105:                                0          0
+stray irq105                           0          0
+irq106:                                0          0
+stray irq106                           0          0
+irq107:                                0          0
+stray irq107                           0          0
+irq108:                                0          0
+stray irq108                           0          0
+irq109:                                0          0
+stray irq109                           0          0
+irq110:                                0          0
+stray irq110                           0          0
+irq111:                                0          0
+stray irq111                           0          0
+irq112:                                0          0
+stray irq112                           0          0
+irq113:                                0          0
+stray irq113                           0          0
+irq114:                                0          0
+stray irq114                           0          0
+irq115:                                0          0
+stray irq115                           0          0
+irq116:                                0          0
+stray irq116                           0          0
+irq117:                                0          0
+stray irq117                           0          0
+irq118:                                0          0
+stray irq118                           0          0
+irq119:                                0          0
+stray irq119                           0          0
+cpu0:timer                          5149         41
+cpu1:timer                          3978         32
+cpu2:timer                          4372         35
+cpu3:timer                          4118         33
+irq120: hpet0:t0                       0          0
+stray irq120                           0          0
+irq121: hpet0:t1                       0          0
+stray irq121                           0          0
+irq122: hpet0:t2                       0          0
+stray irq122                           0          0
+irq123: hpet0:t3                       0          0
+stray irq123                           0          0
+irq124: hpet0:t4                       0          0
+stray irq124                           0          0
+irq125: hpet0:t5                       0          0
+stray irq125                           0          0
+irq126: hpet0:t6                       0          0
+stray irq126                           0          0
+irq127: hpet0:t7                       0          0
+stray irq127                           0          0
+irq128: xhci0                     211725       1694
+stray irq128                           0          0
+irq129: ahci0                       2538         20
+stray irq129                           0          0
+irq130: re0                         1616         13
+stray irq130                           0          0
+irq131: hdac0                         14          0
+stray irq131                           0          0
+Total                             233510       1868
