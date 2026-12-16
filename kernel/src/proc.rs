@@ -426,6 +426,7 @@ pub(crate) fn find(pid: i32) -> Option<Arc<Process>> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Waited {
     pub(crate) pid: i32,
+    /// With an exit's whole code (`si_status`).
     pub(crate) status: i32,
     pub(crate) trapped: bool,
     /// An exited child's usage and its children's; none for a stop or a
@@ -463,7 +464,7 @@ pub(crate) enum Exit {
 }
 
 impl Exit {
-    /// The status `wait4` reports.
+    /// The status, with the whole of an exit's code.
     const fn status(self) -> i32 {
         match self {
             Self::Code(c) => exit_status(c),
@@ -731,7 +732,7 @@ pub(crate) struct Process {
     sid: AtomicI32,
     /// Its session's shared state (`p_session`).
     session: SpinLock<Arc<Session>>,
-    /// The exit status, as `wait` reports it, valid once `exited` is set.
+    /// The exit status ([`Exit::status`]), valid once `exited` is set.
     status: AtomicI32,
     exited: AtomicBool,
     /// Set with the tree locked once exit has decided whom to tell (a
@@ -1415,7 +1416,12 @@ impl Process {
 
     /// The status `wait` reports, once it has exited (`KW_EXITCODE`).
     pub(crate) fn wait_status(&self) -> i32 {
-        self.status.load(Ordering::Relaxed)
+        abi::resource::wait_status(self.status.load(Ordering::Relaxed))
+    }
+
+    /// How it ended, once it has exited.
+    pub(crate) fn how_ended(&self) -> Exit {
+        Exit::from_status(self.status.load(Ordering::Relaxed))
     }
 
     /// The pid of the child it forked last.
@@ -2806,23 +2812,7 @@ impl Process {
         // Each with the zombie's own exit, as its parent would have been
         // (`childproc_exited` as `proc_reparent` hands it over).
         for (r, z) in reaper_told {
-            let st = z.status.load(Ordering::Relaxed);
-            let (code, status) = if st & 0x7f == 0 {
-                (CLD_EXITED, (st >> 8) & 0xff)
-            } else {
-                (CLD_KILLED, st & 0x7f)
-            };
-            let _ = crate::signal::post(
-                &r,
-                abi::signal::Siginfo {
-                    si_signo: abi::signal::SIGCHLD.cast_signed(),
-                    si_code: code,
-                    si_pid: z.pid,
-                    si_status: status,
-                    ..abi::signal::Siginfo::default()
-                },
-            );
-            r.child_changed();
+            crate::signal::notify_exit(&r, &z);
         }
         for (c, sig) in death_signals {
             let _ = crate::signal::post(
@@ -2885,7 +2875,7 @@ impl Process {
     pub(crate) fn wait(&self, s: &Sleepable) -> Exit {
         self.waiters
             .wait_until(s, || self.exited.load(Ordering::Acquire));
-        Exit::from_status(self.status.load(Ordering::Relaxed))
+        self.how_ended()
     }
 
     /// The parent, if it is still around.

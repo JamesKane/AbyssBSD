@@ -933,13 +933,10 @@ pub(crate) fn post_from_debugger(p: &Arc<Process>, sig: u32) -> Option<Arc<UserT
 /// (`childproc_exited`): `SIGCHLD` with the zombie's own status, and its
 /// `wait` looks again.
 pub(crate) fn notify_exit(parent: &Arc<Process>, z: &Process) {
-    let st = z.wait_status();
-    let (c, status) = if st & 0x7f == 0 {
-        (code::CLD_EXITED, (st >> 8) & 0xff)
-    } else if st & 0x80 != 0 {
-        (code::CLD_DUMPED, st & 0x7f)
-    } else {
-        (code::CLD_KILLED, st & 0x7f)
+    let (c, status) = match z.how_ended() {
+        Exit::Code(c) => (code::CLD_EXITED, c),
+        Exit::Dumped(sig) => (code::CLD_DUMPED, sig.cast_signed()),
+        Exit::Signal(sig) => (code::CLD_KILLED, sig.cast_signed()),
     };
     let _ = post(
         parent,

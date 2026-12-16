@@ -6,7 +6,9 @@ use alloc::vec::Vec;
 
 use abi::errno::Errno;
 use abi::procdesc::{PD_ALLOWED_AT_FORK, PD_CLOEXEC, PD_DAEMON};
-use abi::resource::{Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED};
+use abi::resource::{
+    Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED, wait_status,
+};
 use sched::Sleepable;
 
 use super::{SysResult, int, process};
@@ -317,7 +319,7 @@ pub(super) fn wait4(s: &Sleepable, pid: u64, status: u64, options: u64, rusage: 
     };
     let (child, st) = (w.pid, w.status);
     if status != 0 {
-        UserPtr::<i32>::new(status).write(&st)?;
+        UserPtr::<i32>::new(status).write(&wait_status(st))?;
     }
     if rusage != 0 {
         let ru = w
@@ -413,7 +415,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
     };
     let (child, st) = (w.pid, w.status);
     if status != 0 {
-        UserPtr::<i32>::new(status).write(&st)?;
+        UserPtr::<i32>::new(status).write(&wait_status(st))?;
     }
     if wrusage != 0 {
         // `struct __wrusage`: the child's and its children's.
@@ -424,7 +426,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
     }
     if info != 0 {
         let (code, value) = if st & 0x7f == 0 {
-            (CLD_EXITED, (st >> 8) & 0xff)
+            (CLD_EXITED, st >> 8)
         } else if st & 0xff == 0o177 && w.trapped {
             (CLD_TRAPPED, (st >> 8) & 0xff)
         } else if st & 0xff == 0o177 {

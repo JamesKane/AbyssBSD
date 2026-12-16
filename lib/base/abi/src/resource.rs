@@ -13,11 +13,19 @@ pub const WNOWAIT: u32 = 8;
 pub const WEXITED: u32 = 16;
 pub const WTRAPPED: u32 = 32;
 
-/// A `wait` status for a normal exit with `code` (`W_EXITCODE(code, 0)`:
-/// not masked; `WEXITSTATUS` takes the low 8 bits).
+/// A normal exit's status with the whole `code` (`W_EXITCODE(code, 0)`).
+/// [`wait_status`] is what user code gets.
 #[must_use]
 pub const fn exit_status(code: i32) -> i32 {
     code.wrapping_shl(8)
+}
+
+/// What `wait` and `NOTE_EXIT` report for a status: 8 bits of an exit's
+/// code (`KW_EXITCODE`). `WEXITSTATUS` does not mask, so a program would
+/// read `exit(-1)` as -1, not 255.
+#[must_use]
+pub const fn wait_status(status: i32) -> i32 {
+    status & 0xffff
 }
 
 /// `getrusage`'s `who`: the process, its reaped children, the thread.

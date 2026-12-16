@@ -281,6 +281,19 @@ children(void)
 	CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGTERM);
 	CHECK(hits >= 1);
 
+	/* 8 bits of the exit code reach waitpid, all of them siginfo. */
+	{
+		siginfo_t si;
+
+		pid = fork();
+		if (pid == 0)
+			_exit(-1);
+		CHECK(waitid(P_PID, pid, &si, WEXITED | WNOWAIT) == 0);
+		CHECK(si.si_code == CLD_EXITED && si.si_status == -1);
+		CHECK(waitpid(pid, &st, 0) == pid);
+		CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 255);
+	}
+
 	/* Stop, continue, kill, each reported to waitpid. */
 	pid = fork();
 	if (pid == 0) {
