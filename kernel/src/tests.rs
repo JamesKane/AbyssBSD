@@ -5769,7 +5769,7 @@ ktest! {
     /// dump FreeBSD's `savecore` accepts: the last header, then the stream.
     fn nvme_dump_queue_writes_a_textdump() {
         let s = cx();
-        let nda = storage::find("nda0").expect("nda0");
+        let nda = storage::find_named("nda0").expect("nda0");
         storage::dump::configure(&s, &nda).expect("a spare queue pair on nvme0");
         assert_eq!(storage::dump::device_name(), "nda0");
         // A configured disk cannot be mounted, to read either.
@@ -5790,7 +5790,7 @@ ktest! {
     /// `dumpon` on the first swap line of `fstab` (`dumpdev="AUTO"`), then `swapon` on them all.
     fn dump_device_and_swap_share_a_disk() {
         let s = cx();
-        let nda = storage::find("nda0").expect("nda0");
+        let nda = storage::find_named("nda0").expect("nda0");
         storage::dump::configure(&s, &nda).expect("the dump device");
         let swap = nda.claim_for_mount(&s, storage::Use::Swap).expect("swap on it");
         // Configured again, over the swap device.
@@ -8518,7 +8518,7 @@ ktest! {
         assert!(read("kern.geom.confdot").starts_with("digraph geom {\n"));
 
         let nothing = || Arc::new(Nothing) as Arc<dyn vfs::CharDevice>;
-        let scratch = storage::find("vtbd1").expect("the scratch disk, vtbd1");
+        let scratch = storage::find_named("vtbd1").expect("the scratch disk, vtbd1");
         let size = usize::try_from(scratch.bytes()).unwrap();
         let mut image = alloc::vec![0u8; size];
         gpt::write(
@@ -8554,7 +8554,7 @@ ktest! {
             assert!(xml.contains(line), "{line:?} in {xml}");
         }
         // A writer of the partition: counted, and its labels wither.
-        let part = storage::find("vtbd1p1").unwrap();
+        let part = storage::find_named("vtbd1p1").unwrap();
         // A claim (ZFS's) is alone with its disk and what holds it or is in it.
         let refused = Some(abi::errno::Errno::EPERM);
         let claim = part.claim(&s, "test", true, None).expect("claimed");
@@ -8589,6 +8589,28 @@ ktest! {
         mount.set_writable(&s, true).expect("written from now");
         assert_eq!(scratch.claim(&s, "test", true, None).err(), refused);
         mount.set_writable(&s, false).expect("read again");
+        mount.release(&s);
+        assert!(!scratch.in_use());
+        // Mounted by a label, it is read through the label and written through no name.
+        let label = "gpt/geom%20test";
+        let open = |name, write| crate::geom_kern::open(&s, nothing(), &part, name, write);
+        let named = storage::find_named(label).expect("by its label");
+        let mount = named.claim_for_mount(&s, rw).expect("by its label");
+        drop(open(label, false).expect("read by its label"));
+        drop(open("vtbd1p1", false).expect("read by its own name"));
+        assert_eq!(open(label, true).err(), refused);
+        assert_eq!(open("vtbd1p1", true).err(), refused);
+        assert_eq!(part.claim_for_mount(&s, ro).err(), Some(abi::errno::Errno::EBUSY));
+        // To write again after reading, unless the label is being written.
+        mount.set_writable(&s, false).expect("read");
+        let writer = open(label, true).expect("under a read-only mount");
+        assert_eq!(mount.set_writable(&s, true).err(), refused);
+        drop(writer);
+        mount.set_writable(&s, true).expect("written again");
+        mount.release(&s);
+        // By its own name, a label takes an exclusive count more than the writer allows.
+        let mount = part.claim_for_mount(&s, rw).expect("by its own name");
+        assert_eq!(open(label, false).err(), refused);
         mount.release(&s);
         assert!(!scratch.in_use());
         let writer = crate::geom_kern::open(&s, nothing(), &part, "vtbd1p1", true).expect("opened for writing");

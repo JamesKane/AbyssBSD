@@ -164,7 +164,7 @@ fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage
     }
     let start = crate::time::now_ns();
     let disk = loop {
-        if let Some(d) = storage::find(name) {
+        if let Some(d) = storage::find_named(name) {
             break d;
         }
         if crate::time::now_ns().saturating_sub(start) >= ROOT_WAIT_NS {
@@ -172,7 +172,7 @@ fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage
         }
         crate::time::sleep_ns(s, 100_000_000);
     };
-    let fs = ufs::UfsFs::mount(s, Arc::clone(&disk), b"/", true, false)?;
+    let fs = ufs::UfsFs::mount(s, disk.clone(), b"/", true, false)?;
     let io_size = fs.block_size();
     let m = Mount::new(
         MountInfo {
@@ -183,7 +183,7 @@ fn mount_root_from(s: &Sleepable, spec: &str) -> Result<(Arc<Mount>, Arc<storage
         },
         Box::new(fs),
     );
-    Ok((m, disk))
+    Ok((m, disk.into_disk()))
 }
 
 /// The root file system (see the module comment), and the disk it is on
@@ -320,7 +320,7 @@ pub(crate) fn init() {
         let esp = on_root.or_else(loaded_from).cloned();
         if let Some(esp) = esp {
             let name = alloc::format!("/dev/{}", esp.name());
-            match msdosfs::MsdosFs::mount(&s, esp, false, msdosfs::Opts::default()) {
+            match msdosfs::MsdosFs::mount(&s, esp.into(), false, msdosfs::Opts::default()) {
                 Ok(fs) => {
                     let io_size = fs.cluster_size();
                     let m = Mount::new(

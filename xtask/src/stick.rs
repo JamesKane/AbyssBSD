@@ -54,6 +54,16 @@ const CHECKS: &[(&str, &str, &str)] = &[
         "abyssstick",
         "a disk's serial number, asked of a partition",
     ),
+    (
+        "for l in root efi; do dd if=/dev/gpt/stick$l of=/dev/null bs=64k count=1 2>/dev/null && echo read $l; done | xargs",
+        "read root read efi",
+        "a mounted file system's label can be read",
+    ),
+    (
+        "fsck_ffs -f -n / 2>&1",
+        "Phase 5 ",
+        "the root can be checked, by its label, while it is mounted",
+    ),
     // Only a card the kernel heard arrive gives its address. Its link coming
     // up is announced the same way, and `devd` starts DHCP on that.
     (

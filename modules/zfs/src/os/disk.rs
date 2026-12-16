@@ -19,7 +19,7 @@ use core::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 
 use abi::errno::Errno;
 use sched::{Sleepable, WaitQueue};
-use storage::{Bio, BioError, BioOp, Completion, Disk, Hold, Rotation, Watcher};
+use storage::{Bio, BioError, BioOp, Completion, Disk, Hold, Named, Rotation, Watcher};
 use sync::SpinLock;
 use vm::object::IoBuf;
 
@@ -392,8 +392,8 @@ fn usable(disk: &Arc<Disk>) -> bool {
 
 /// The disk `vd` is to use: the one its path names, or, for a loaded pool whose disk is not
 /// there, the one whose labels match best. A disk found elsewhere gives the vdev its path.
-fn choose(s: &Sleepable, vd: *mut Vd, path: &str, name: &str) -> Option<Arc<Disk>> {
-    let named = storage::find(name);
+fn choose(s: &Sleepable, vd: *mut Vd, path: &str, name: &str) -> Option<Named> {
+    let named = storage::find_named(name);
     // SAFETY: the caller's vdev.
     if unsafe { zfs_abyss_vdev_takes_any_label(vd) } != 0 {
         return named;
@@ -423,11 +423,11 @@ fn choose(s: &Sleepable, vd: *mut Vd, path: &str, name: &str) -> Option<Arc<Disk
         // SAFETY: the caller's vdev, and a string that ends with its zero.
         unsafe { zfs_abyss_vdev_set_path(vd, found.as_ptr().cast()) };
     }
-    Some(disk)
+    Some(disk.into())
 }
 
 /// Claims the disk and starts the vdev's thread.
-fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
+fn attach(s: &Sleepable, vd: *mut Vd, disk: Named) -> Result<Open, Errno> {
     // SAFETY: the caller's vdev.
     let writes = unsafe { zfs_abyss_vdev_writes(vd) } != 0;
     let watcher: Arc<dyn Watcher> = Arc::new(DiskWatch {
@@ -463,7 +463,7 @@ fn attach(s: &Sleepable, vd: *mut Vd, disk: Arc<Disk>) -> Result<Open, Errno> {
     // The requests of this vdev never make the disk's lists allocate.
     disk.reserve_room(s, SLOTS as usize);
     let queue = Arc::new(Queue {
-        disk,
+        disk: disk.into_disk(),
         chunk,
         vd: vd.expose_provenance(),
         state: SpinLock::new(State {

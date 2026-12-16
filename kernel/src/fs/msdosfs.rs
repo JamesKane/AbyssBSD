@@ -156,7 +156,7 @@ impl MsdosFs {
     /// Mounts the FAT file system on `disk` (FreeBSD's `mountmsdosfs`).
     pub(crate) fn mount(
         s: &Sleepable,
-        disk: Arc<storage::Disk>,
+        disk: storage::Named,
         read_only: bool,
         opts: Opts,
     ) -> Result<Self, Errno> {

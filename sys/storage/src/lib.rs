@@ -26,17 +26,17 @@ pub mod hold;
 pub use bio::{Bio, BioError, BioOp, Completion};
 pub use disk::{
     CHECK_INTEGRITY, Description, Disk, DiskInfo, DiskQueues, PartitionEntry, Rotation, Table, Use,
-    alloc_bus, alloc_unit, bio_errno, disks, find, free_bus, partitions, publish, relabel,
-    reserve_unit, resize, retaste, set_table, withdraw,
+    alloc_bus, alloc_unit, bio_errno, disks, find, find_named, free_bus, partitions, publish,
+    relabel, reserve_unit, resize, retaste, set_table, withdraw,
 };
-pub use hold::{Hold, Watcher, Who, set_foot_shooting};
+pub use hold::{Hold, Named, Watcher, Who, set_foot_shooting};
 
 /// What modules import from this crate (docs/MODULES.md §5.3): the disk vdev of zfs.ko.
 pub fn exports() {
     export::keep!(
         Bio::shared,
         BioError::errno,
-        Disk::claim,
+        Named::claim,
         Disk::delete_max,
         Disk::reserve_room,
         Disk::unreserve_room,
@@ -54,6 +54,6 @@ pub fn exports() {
         Hold::release,
         Hold::leave,
         disk::all,
-        disk::find,
+        disk::find_named,
     );
 }

@@ -1323,11 +1323,7 @@ fn devfs_ruleset(p: &crate::proc::Process, opt: Option<&[u8]>, export: bool) -> 
 
 /// The disk device node at `path` (a mount's `from`): its name in devfs
 /// is the disk's.
-fn disk_at(
-    s: &Sleepable,
-    p: &crate::proc::Process,
-    path: &[u8],
-) -> Result<Arc<storage::Disk>, Errno> {
+fn disk_at(s: &Sleepable, p: &crate::proc::Process, path: &[u8]) -> Result<storage::Named, Errno> {
     let path = path.strip_suffix(b"\0").unwrap_or(path);
     let v = crate::fs::lookup(s, p, At::Cwd, path, Walk::FOLLOW)?;
     if v.kind() != vfs::Kind::CharDevice {
@@ -1339,7 +1335,7 @@ fn disk_at(
         None => path.rsplit(|&c| c == b'/').next().unwrap_or(path),
     };
     let name = core::str::from_utf8(name).map_err(|_| Errno::ENXIO)?;
-    storage::find(name).ok_or(Errno::ENXIO)
+    storage::find_named(name).ok_or(Errno::ENXIO)
 }
 
 /// `unmount(path, flags)`.
