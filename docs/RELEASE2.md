@@ -135,6 +135,9 @@ desktops.
 - **Tested like the guide:** a scripted install onto an empty disk that then boots, as the
   monorepo's harness does on FreeBSD's kernel today.
 
+Moving this tree into the monorepo, making ADE optional, and a test medium that needs no FreeBSD
+partition are scoped in [ONE-REPOSITORY.md](ONE-REPOSITORY.md) (proposed).
+
 **Exit (proposed):** each layout installs in QEMU on both architectures and on the X870E's second
 NVMe, and the installed system boots to the chosen desktop's login.
 

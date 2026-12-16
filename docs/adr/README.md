@@ -46,6 +46,7 @@ Status values: **Proposed** (awaiting owner confirmation) · **Accepted** · **S
 | [0037](0037-symbol-linked-modules.md) | Modules are linked against the kernel's symbols | Accepted |
 | [0038](0038-openzfs.md) | OpenZFS: upstream portable C in `zfs.ko`, its operating-system layer written in Rust | Accepted; amended 2026-12-13 |
 | [0039](0039-installer-from-the-monorepo.md) | The installer and desktop are the monorepo's; the tiling choice is a Sway profile, then Scoria | Accepted |
+| [0040](0040-one-repository.md) | One repository for the kernel and the desktop; the FreeBSD forks leave; services shared by both desktops; test machines without FreeBSD | Proposed |
 
 Template:
 
