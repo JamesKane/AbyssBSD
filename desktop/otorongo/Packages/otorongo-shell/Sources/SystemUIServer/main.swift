@@ -53,6 +53,40 @@ func startExtras() {
     }
 }
 
+/// Lock the screen when Screen Effects' time passes with no input and it asks for a password. The setting's
+/// file is watched, so a change in System Preferences applies at once. Nothing happens on a connection
+/// without ext-idle-notify (the lock then has only its menu item), or when the folder cannot be watched
+/// (the setting is then read once).
+@MainActor func startIdleLock(on display: Display) -> IdleLock {
+    let env = ProcessInfo.processInfo.environment
+    let home = env["HOME"] ?? NSHomeDirectory()
+    let file = IdleLockSettings.path(home: home, environment: env)
+    let idle = IdleLock(read: { IdleLockSettings(plist: FileManager.default.contents(atPath: file)) },
+                        arm: { seconds, me in IdleWatch(display: display, seconds: seconds, delegate: me) },
+                        lock: {
+        LoginWindow.lock { why in
+            guard let why else { return }
+            FileHandle.standardError.write(Data("SystemUIServer: idle lock: \(why)\n".utf8))
+        }
+    })
+    idle.trace = trace
+    idle.reload()
+    if let watcher = DirectoryWatcher() {
+        let folder = (file as NSString).deletingLastPathComponent
+        if watcher.watch(folder) {
+            let source = DispatchSource.makeReadSource(fileDescriptor: watcher.descriptor, queue: .main)
+            source.setEventHandler {
+                MainActor.assumeIsolated {
+                    if !watcher.changed().isEmpty { idle.reload() }
+                }
+            }
+            source.resume()
+            idle.retained = [watcher, source]
+        }
+    }
+    return idle
+}
+
 @MainActor func run() -> Never {
     let app = NSApplication.shared
     guard let provider = app._backend as? WaylandBackendProvider else { fail("no Wayland compositor answered") }
@@ -84,8 +118,15 @@ func startExtras() {
             guard let why else { return }
             FileHandle.standardError.write(Data("SystemUIServer: log out: \(why)\n".utf8))
         }
+    }, lockScreen: {
+        trace("locking the screen")
+        LoginWindow.lock { why in
+            guard let why else { return }
+            FileHandle.standardError.write(Data("SystemUIServer: lock screen: \(why)\n".utf8))
+        }
     })
     bar.onSystemCommand = { panels.run($0) }
+    let idleLock = startIdleLock(on: provider.display)
     // A panel of the bar's has the keyboard.
     _ = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
                                            queue: nil) { note in
@@ -116,7 +157,7 @@ func startExtras() {
     startExtras()
     trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
-    withExtendedLifetime((registration, extras, bar, view, window, panels)) { app.run() }
+    withExtendedLifetime((registration, extras, bar, view, window, panels, idleLock)) { app.run() }
     exit(0)
 }
 

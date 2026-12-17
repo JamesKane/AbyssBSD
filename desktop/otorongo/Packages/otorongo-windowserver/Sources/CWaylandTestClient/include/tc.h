@@ -128,6 +128,7 @@ int tc_shell_pushed_applications(struct tc_client *c);
 int tc_shell_pushed_windows(struct tc_client *c);
 void tc_shell_activate_app(struct tc_client *c, uint32_t app);
 void tc_shell_activate_keeping_desktop(struct tc_client *c, uint32_t app);
+void tc_shell_set_minimize_effect(struct tc_client *c, uint32_t effect);
 void tc_shell_hide_app(struct tc_client *c, uint32_t app);
 void tc_shell_hide_others(struct tc_client *c, uint32_t app);
 void tc_shell_show_all(struct tc_client *c);

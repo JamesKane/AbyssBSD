@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# PHASE6 checklist row 13 (the GTK half; the Qt-on-X11 menu half is xwayland-qt.sh): a stock GTK 3 window in a real
+# (headless) session wears the Otorongo theme installed by tools/foreign/install.sh into a private prefix, found by
+# XDG_DATA_HOME and the settings.ini that install.sh ships, as a user would set it up. Proof:
+#   - GTK's own settings report theme=Otorongo-Aqua, icons=Otorongo, cursor=Otorongo;
+#   - the WindowServer's capture of the window body is the theme's grey (window background #e6e6e6 with a pinstripe,
+#     tools/foreign/gtk-3.0/gtk.css), and differs from the same program with no theme set (GTK's default).
+# The data directories are the prefix only, so a desktop's own GSettings schemas (whose gtk-theme overrides
+# settings.ini on a GNOME session) are not in play: Otorongo's session has none. Skipped without GTK 3 and a C compiler. Building the theme runs `swift build` for otorongo-foreign (set
+# OTO_FOREIGN to a built one, or SCRATCH, to save time).
+#
+#   tools/smoke/gtktheme.sh [tree]   (build otorongo-shell, -windowserver and -services first)
+SMOKE=gtktheme
+WT=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+[ -e /usr/lib64/libgtk-3.so.0 ] || [ -e /usr/lib/libgtk-3.so.0 ] || [ -e /usr/local/lib/libgtk-3.so.0 ] ||
+    [ -e /usr/lib/x86_64-linux-gnu/libgtk-3.so.0 ] || [ -e /usr/lib/aarch64-linux-gnu/libgtk-3.so.0 ] ||
+    { echo "gtktheme: skipped (no GTK 3)"; exit 0; }
+command -v cc >/dev/null 2>&1 || { echo "gtktheme: skipped (no cc)"; exit 0; }
+. "$WT/tools/smoke/lib-realsession.sh"
+cc -O0 "$WT/tools/smoke/gtktheme.c" -ldl -o "$R/gtktheme" || fail "could not build the test program"
+# The theme, into a private prefix, then the user's settings as install.sh says to.
+PREFIX=$R/prefix
+SCRATCH=${SCRATCH:-$TMPDIR/scratch-foreign} "$WT/tools/foreign/install.sh" "$PREFIX" >"$R/install.out" 2>&1 ||
+    { cat "$R/install.out"; fail "install.sh failed"; }
+[ -f "$PREFIX/share/themes/Otorongo-Aqua/gtk-3.0/gtk.css" ] || fail "install.sh left no GTK 3 theme"
+mkdir -p "$R/cfg-themed/gtk-3.0" "$R/cfg-plain/gtk-3.0"
+cp "$PREFIX/share/otorongo/foreign/settings.ini" "$R/cfg-themed/gtk-3.0/settings.ini"
+# The WindowServer writes what is on screen when the session ends.
+cat >"$R/ws-capture" <<SH
+#!/bin/sh
+exec "$WS" "\$@" --capture "$R/\$(cat "$R/shot-name").ppm"
+SH
+chmod +x "$R/ws-capture"
+WS=$R/ws-capture
+
+W=$SCREEN_W; Hh=$SCREEN_H
+px() { f=$1; size=$(wc -c <"$f"); off=$((size - W * Hh * 3 + (($3 * W + $2) * 3))); dd if="$f" bs=1 skip=$off count=3 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
+
+# run_case NAME CONFIG_DIR THEME_ENV: a session, the program in it for a few seconds, the capture at its end.
+run_case() {
+    name=$1; cfg=$2; shift 2
+    echo "$name" >"$R/shot-name"
+    start_session
+    from=$(($(lines) + 1))
+    env XDG_RUNTIME_DIR="$R" WAYLAND_DISPLAY="$R/otorongo/wayland-0" GDK_BACKEND=wayland HOME="$H" \
+        XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$PREFIX/share" XDG_DATA_DIRS="$PREFIX/share" GSETTINGS_BACKEND=memory \
+        XCURSOR_PATH="$PREFIX/share/icons" NO_AT_BRIDGE=1 "$@" \
+        timeout 30 "$R/gtktheme" 20 >"$R/$name.out" 2>"$R/$name.err" &
+    gtk=$!
+    wait_log 'trace [0-9]+ mapped [0-9]+ .*title=GTK Smoke' 15 "$from" || { cat "$R/$name.out" "$R/$name.err" | head; kill $gtk 2>/dev/null; fail "$name: the GTK window never mapped"; }
+    sleep 1.5
+    rect=$(since "$from" 'mapped [0-9]+ .*title=GTK Smoke' | head -1 | sed -E 's/.* rect (-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+) title=.*/\1 \2 \3 \4/')
+    echo "$rect" >"$R/$name.rect"
+    stop_session
+    kill $gtk 2>/dev/null; wait $gtk 2>/dev/null
+    [ -s "$R/$name.ppm" ] || fail "$name: no capture was written"
+}
+run_case themed "$R/cfg-themed"
+grep -q '^theme=Otorongo-Aqua icons=Otorongo cursor=Otorongo$' "$R/themed.out" ||
+    fail "GTK's settings are not the theme: $(head -1 "$R/themed.out") $(head -3 "$R/themed.err")"
+run_case plain "$R/cfg-plain"
+grep -q '^theme=Otorongo-Aqua' "$R/plain.out" && fail "the control run wears the theme too"
+# The window body: left, low in the window, clear of the label and the button.
+set -- $(cat "$R/themed.rect"); x=$(($1 + 40)); y=$(($2 + $4 - 30))
+set -- $(cat "$R/plain.rect"); px2=$(($1 + 40)); py2=$(($2 + $4 - 30))
+a=$(px "$R/themed.ppm" $x $y); b=$(px "$R/plain.ppm" $px2 $py2)
+echo "window body pixel: themed $a (at $x,$y), default $b (at $px2,$py2)"
+[ "$a" != "$b" ] || fail "the themed window's body is the default theme's colour"
+# The theme's grey: every channel between d4 and f0 and the three alike within 6 (the pinstripe varies a little).
+r=$((0x$(echo $a | cut -c1-2))); g=$((0x$(echo $a | cut -c3-4))); bl=$((0x$(echo $a | cut -c5-6)))
+for c in $r $g $bl; do [ $c -ge 212 ] && [ $c -le 240 ] || fail "the themed body ($a) is not Aqua's grey"; done
+[ $((r - bl)) -le 6 ] && [ $((bl - r)) -le 6 ] || fail "the themed body ($a) is not a neutral grey"
+finish_ok

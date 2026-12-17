@@ -681,7 +681,7 @@ static const struct otorongo_shell_v1_listener shell_listener = {
 
 bool tc_shell_bind(struct tc_client *c, uint32_t name) {
     if (c->shell || name == 0) return false;
-    c->shell = wl_registry_bind(c->registry, name, &otorongo_shell_v1_interface, 3);
+    c->shell = wl_registry_bind(c->registry, name, &otorongo_shell_v1_interface, 4);
     otorongo_shell_v1_add_listener(c->shell, &shell_listener, c);
     return true;
 }
@@ -690,6 +690,9 @@ void tc_shell_list(struct tc_client *c) { if (c->shell) otorongo_shell_v1_list(c
 void tc_shell_activate_app(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_activate_app(c->shell, app); }
 void tc_shell_activate_keeping_desktop(struct tc_client *c, uint32_t app) {
     if (c->shell) otorongo_shell_v1_activate_app_keeping_desktop(c->shell, app);
+}
+void tc_shell_set_minimize_effect(struct tc_client *c, uint32_t effect) {
+    if (c->shell) otorongo_shell_v1_set_minimize_effect(c->shell, effect);
 }
 void tc_shell_hide_app(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_hide_app(c->shell, app); }
 void tc_shell_hide_others(struct tc_client *c, uint32_t app) { if (c->shell) otorongo_shell_v1_hide_others(c->shell, app); }

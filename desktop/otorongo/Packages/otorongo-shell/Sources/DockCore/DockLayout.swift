@@ -43,13 +43,18 @@ package struct DockLayout: Equatable, Sendable {
     /// How many frames stand before the separator.
     private let before: Int
 
-    package init(applications: Int, others: Int, displayWidth: CGFloat) {
+    /// The shelf's height for tiles of at most `tile` points: 11 more than a tile.
+    package static func shelfHeight(forTile tile: CGFloat) -> CGFloat { (tile + 11).rounded() }
+
+    /// `along` is the display's length along the edge the Dock stands on; `largestTile` is the person's
+    /// Dock Size (the references are at 64).
+    package init(applications: Int, others: Int, displayWidth: CGFloat, largestTile: CGFloat = DockLayout.largestTile) {
         let count = CGFloat(applications + others)
         // The separator's space is half a tile, so it counts as half of
         // one.
         let ends = Self.endPadding
         let fitting = (displayWidth - Self.freeWidth - ends * 2) / (count + 0.5)
-        let side = max(1, min(Self.largestTile, fitting))
+        let side = max(1, min(largestTile, fitting))
         let space = side / 2
         tile = side
         before = applications

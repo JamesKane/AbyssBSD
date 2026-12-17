@@ -62,6 +62,7 @@ package final class Dock {
     private let services: any DockServices
     private let shell: any DockShell
     private let displayWidth: CGFloat
+    private let displayHeight: CGFloat
     /// One line for each change of state, for tests and the session log.
     package var trace: ((String) -> Void)?
     private var traced = ""
@@ -72,6 +73,12 @@ package final class Dock {
             show()
         }
     }
+    /// What the person chose in Dock preferences, as last applied (`apply(_:)`).
+    package private(set) var settings = DockSettings()
+    /// The Dock's edge, and the exclusive zone it keeps there, changed: place the surface (the layer).
+    package var onPlacement: ((DockPosition, Int32) -> Void)?
+    /// The choice of how a window goes to the Dock, when the person has made one.
+    package var onMinimizeEffect: ((DockSettings.MinimizeEffect) -> Void)?
     private var switcher = Switcher()
     /// What is kept changed, by the person: to be remembered.
     package var onKeptChange: (([String]) -> Void)?
@@ -85,12 +92,13 @@ package final class Dock {
     private var surfaceSize = NSSize.zero
 
     package init(window: NSWindow, view: DockView, services: any DockServices, shell: any DockShell,
-                 displayWidth: CGFloat) {
+                 displayWidth: CGFloat, displayHeight: CGFloat = 768) {
         self.window = window
         self.view = view
         self.services = services
         self.shell = shell
         self.displayWidth = displayWidth
+        self.displayHeight = displayHeight
         view.onThrownAway = { [weak self] files in self?.thrownAway(files) }
         view.onClick = { [weak self] tile in self?.clicked(tile) }
         view.onMove = { [weak self] identifier, over in self?.moved(identifier, overTile: over) }
@@ -161,7 +169,7 @@ package final class Dock {
         let applications = tiles.filter { $0.kind == .application }.count
         let others = tiles.count - applications
         // Where a window not yet minimised will go: one tile more, before the Trash.
-        let after = DockLayout(applications: applications, others: others + 1, displayWidth: displayWidth)
+        let after = makeLayout(applications: applications, others: others + 1)
         let afterSize = surfaceSize(for: after)
         let shellOf = DockTargets.pair(foreign: foreign, applications: listed)
         for f in foreign {
@@ -169,10 +177,10 @@ package final class Dock {
             let rectangle: DockTargets.Rectangle?
             if let i = tiles.firstIndex(where: { $0.kind == .minimized(window: w) }) {
                 rectangle = DockTargets.rectangle(layout: view.layout, index: i, surfaceWidth: surfaceSize.width,
-                                                  surfaceHeight: surfaceSize.height)
+                                                  surfaceHeight: surfaceSize.height, position: settings.position)
             } else {
                 rectangle = DockTargets.rectangle(layout: after, index: others - 1 + applications, surfaceWidth: afterSize.width,
-                                                  surfaceHeight: afterSize.height)
+                                                  surfaceHeight: afterSize.height, position: settings.position)
             }
             guard let rectangle, told[f.id] != rectangle else { continue }
             told[f.id] = rectangle
@@ -181,11 +189,41 @@ package final class Dock {
         }
     }
 
-    /// The surface's size for a layout: `show()`'s own sum.
+    /// The display's length along the Dock's edge.
+    private var along: CGFloat { settings.position.isVertical ? displayHeight : displayWidth }
+
+    private func makeLayout(applications: Int, others: Int) -> DockLayout {
+        DockLayout(applications: applications, others: others, displayWidth: along,
+                   largestTile: CGFloat(settings.tileSize))
+    }
+
+    /// The surface's size for a layout: `show()`'s own sum. The shelf's length along the edge by its depth,
+    /// then the same in the view's axes.
     private func surfaceSize(for layout: DockLayout) -> NSSize {
         let tall = max(layout.height, layout.frames.first.map { $0.minY + (largest ?? 0) } ?? 0)
-        let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
-        return NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
+        let wide = min(along, layout.width + 2 * layout.spread(largest: largest ?? 0))
+        let room = settings.position.isVertical ? DockView.sideLabelRoom : DockView.labelRoom
+        return settings.position.viewSize(along: max(layout.width, wide), across: tall + room)
+    }
+
+    /// Take the person's choices (at start, and when Dock preferences posts a change). What did not change
+    /// is left alone. Each change is one line of the trace.
+    package func apply(_ new: DockSettings) {
+        let old = settings
+        guard new != old else { return }
+        settings = new
+        trace?("settings \(new.encoded)")
+        view.animatesLaunch = new.animatesLaunch
+        view.position = new.position
+        if new.position != old.position || new.tileSize != old.tileSize {
+            onPlacement?(new.position, Int32(DockLayout.shelfHeight(forTile: CGFloat(new.tileSize))))
+        }
+        if new.largest != largest { largest = new.largest }
+        if let effect = new.minimizeEffect, effect != old.minimizeEffect { onMinimizeEffect?(effect) }
+        show()
+        // Where each window's tile is moves with the shelf.
+        told = [:]
+        placeTiles()
     }
 
     private func clicked(_ tile: DockTile) {
@@ -340,8 +378,7 @@ package final class Dock {
     private func show() {
         let tiles = model.tiles
         let applications = tiles.filter { $0.kind == .application }.count
-        let layout = DockLayout(applications: applications, others: tiles.count - applications,
-                                displayWidth: displayWidth)
+        let layout = makeLayout(applications: applications, others: tiles.count - applications)
         view.tiles = tiles
         view.layout = layout
         mark()
@@ -349,9 +386,7 @@ package final class Dock {
         // through.
         // The surface is sized for the tiles at their largest, so that the
         // pointer's moving never resizes it.
-        let tall = max(layout.height, layout.frames.first.map { $0.minY + (largest ?? 0) } ?? 0)
-        let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
-        let size = NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
+        let size = surfaceSize(for: layout)
         if window.frame.size != size { window.setContentSize(size) }
         surfaceSize = size
         defer { placeTiles() }

@@ -66,16 +66,23 @@ public struct ComponentSpec: Equatable, Sendable {
     /// shell process.
     public let onDemand: Bool
 
+    /// A shell process started only when the control socket asks for it (`lock`, PHASE6 S3), and not started
+    /// again when it exits, whatever its status: the screen lock exits 0 once the right password is typed.
+    /// It is privileged and names no service.
+    public let onRequest: Bool
+
     /// Where a service's grant arrives: 3, or 4 for a shell process too,
     /// whose privileged connection is 3.
     public var grantDescriptor: Int? { serviceName == nil ? nil : (privileged ? 4 : 3) }
 
     public init(name: String, argv: [String], environment: [String: String] = [:], privileged: Bool = false,
-                serviceName: String? = nil, onDemand: Bool = false) {
+                serviceName: String? = nil, onDemand: Bool = false, onRequest: Bool = false) {
         precondition(!onDemand || (serviceName != nil && !privileged), "only an ordinary service starts on demand")
+        precondition(!onRequest || (privileged && serviceName == nil && !onDemand), "only a plain shell process starts on request")
         self.name = name; self.argv = argv; self.environment = environment; self.privileged = privileged
         self.serviceName = serviceName
         self.onDemand = onDemand
+        self.onRequest = onRequest
     }
 }
 

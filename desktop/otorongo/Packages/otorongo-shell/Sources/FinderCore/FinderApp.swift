@@ -120,6 +120,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     /// What a window shows was read: its folder's time, from before.
     package func browserWindowLoaded(_ window: BrowserWindow, _ loaded: Loaded) {
+        trace("lists \(window.window.title): \(loaded.content.entries.map(\.name).joined(separator: " | "))")
         if case .folder(let path) = window.place, let time = loaded.folderTime { seen[path] = time }
         refreshWatches()
     }

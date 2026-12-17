@@ -9,12 +9,16 @@
 //   loginwindow (--autologin | --greeter PATH [ARG ...] [--]) [--windowserver PATH] [--headless]
 //               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--service NAME=PATH ...]
-//               [--shell-service NAME=PATH ...] [--login-items PLIST]
+//               [--shell-service NAME=PATH ...] [--lock PATH | --no-lock] [--login-items PLIST]
 //               [--agents DIR ...]
 //
 // --shell starts a shell process, --service a service that may claim the
 // system name NAME, and --shell-service one process that is both. They start
 // in the order given.
+//
+// --lock names the screen lock (oto-lock, PHASE6 S3), started with the privileged connection when the
+// control socket is asked to `lock` (the system menu's Lock Screen, the idle time) and not before; it
+// defaults to the oto-lock beside this program, when there is one. --no-lock gives the session none.
 //
 // --agents reads the services declared in DIR's property lists (see
 // LaunchAgents.swift), in place of the system's directory. Where an agent has
@@ -66,6 +70,8 @@ var windowServer = "WindowServer"
 var bootstrapd: String? = "bootstrapd"
 var components: [ComponentSpec] = []
 var loginItemsPlist: String?
+var lockPath: String?
+var noLock = false
 var agentDirectories: [String] = []
 while let a = args.popFirst() {
     switch a {
@@ -75,7 +81,7 @@ while let a = args.popFirst() {
         // --greeter PATH [ARGUMENT ...] ends at the next option that names a path of ours, or at `--`.
         var g = [value(for: a)]
         while let n = args.first, n != "--" , !n.hasPrefix("--windowserver"), !n.hasPrefix("--shell"), !n.hasPrefix("--service"),
-              !n.hasPrefix("--bootstrapd"), !n.hasPrefix("--no-bootstrapd"), !n.hasPrefix("--login-items"), !n.hasPrefix("--agents"),
+              !n.hasPrefix("--bootstrapd"), !n.hasPrefix("--lock"), !n.hasPrefix("--no-lock"), !n.hasPrefix("--no-bootstrapd"), !n.hasPrefix("--login-items"), !n.hasPrefix("--agents"),
               n != "--autologin", n != "--headless" { g.append(args.removeFirst()) }
         if args.first == "--" { args.removeFirst() }
         greeter = g
@@ -85,6 +91,8 @@ while let a = args.popFirst() {
     case "--shell": components.append(component(value(for: a), privileged: true))
     case "--service": components.append(service(a, value(for: a), privileged: false))
     case "--shell-service": components.append(service(a, value(for: a), privileged: true))
+    case "--lock": lockPath = value(for: a)
+    case "--no-lock": noLock = true
     case "--login-items": loginItemsPlist = value(for: a)
     case "--agents": agentDirectories.append(value(for: a))
     default: fail("unknown argument \(a)")
@@ -112,6 +120,14 @@ if let b = bootstrapd {
     } else {
         FileHandle.standardError.write(Data("loginwindow: no bootstrapd at \(b); services use the runtime directory\n".utf8))
     }
+}
+
+if lockPath == nil, !noLock, let own = try? Platform.selfExecutable() {
+    let beside = (own as NSString).deletingLastPathComponent + "/oto-lock"
+    if FileManager.default.isExecutableFile(atPath: beside) { lockPath = beside }
+}
+if let lockPath, !noLock {
+    components.append(ComponentSpec(name: "lock", argv: [lockPath], privileged: true, onRequest: true))
 }
 
 if agentDirectories.isEmpty { agentDirectories = [LaunchAgent.systemDirectory] }

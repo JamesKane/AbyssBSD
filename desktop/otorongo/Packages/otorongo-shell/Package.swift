@@ -11,6 +11,7 @@ let package = Package(
         .executable(name: "loginwindow", targets: ["loginwindow"]),
         .executable(name: "SystemUIServer", targets: ["SystemUIServer"]),
         .executable(name: "Dock", targets: ["Dock"]),
+        .executable(name: "oto-dockpost", targets: ["oto-dockpost"]),
         .executable(name: "Finder", targets: ["Finder"]),
         .executable(name: "NotificationBanner", targets: ["NotificationBanner"]),
         .executable(name: "oto-filechooser", targets: ["oto-filechooser"]),
@@ -57,6 +58,10 @@ let package = Package(
             "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "WaylandClient", package: "otorongo-appkit"),
             .product(name: "OtoIPC", package: "otorongo-ipc"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // A change of Dock preferences posted by hand, for the smoke runs.
+        .executableTarget(name: "oto-dockpost", dependencies: [
+            "DockCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The Dock as a picture, for the reference check (S3.6).
         .executableTarget(name: "oto-dockshot", dependencies: [

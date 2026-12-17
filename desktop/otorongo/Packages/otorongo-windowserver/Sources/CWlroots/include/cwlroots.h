@@ -172,6 +172,8 @@ struct tw_shell_hooks {
     void (*activate_app)(void *ctx, uint32_t app);
     /* `asker` is the shell client asking. */
     void (*activate_app_keeping_desktop)(void *ctx, struct wl_client *asker, uint32_t app);
+    /* The Dock preference: 0 scale, 1 genie (any other value is for the hook to ignore). */
+    void (*set_minimize_effect)(void *ctx, uint32_t effect);
     void (*hide_app)(void *ctx, uint32_t app);
     void (*hide_others)(void *ctx, uint32_t app);
     void (*show_all)(void *ctx);

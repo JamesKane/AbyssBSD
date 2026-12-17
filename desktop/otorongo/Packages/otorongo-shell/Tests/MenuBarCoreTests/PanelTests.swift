@@ -42,6 +42,14 @@ extension Bar {
         #expect(!controller.panel.isVisible && loggedOut == 1)
     }
 
+    @Test func lockScreenAsksAtOnceWithNoPanel() {
+        _ = barWindow()
+        var locked = 0
+        let panels = SystemPanels(info: { machine }, logOut: {}, lockScreen: { locked += 1 })
+        panels.run(.lockScreen)
+        #expect(locked == 1 && panels.logOutController == nil && panels.about == nil)
+    }
+
     @Test func loggingOutAsksLoginwindowWithoutWaiting() throws {
         let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
         let path = "\(base)/oto-lo-\(getpid())-\(UInt32.random(in: 0..<UInt32.max)).sock"
@@ -64,6 +72,30 @@ extension Bar {
         }
         #expect(answered.wait(timeout: .now() + 0.5) == .success)
         #expect(asked == "logout" && why == nil)
+    }
+
+    @Test func lockingTheScreenAsksLoginwindowForTheLock() throws {
+        let base = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.utf8.count < 40 ? $0 : nil } ?? "/tmp"
+        let path = "\(base)/oto-lo-\(getpid())-\(UInt32.random(in: 0..<UInt32.max)).sock"
+        let server = try IPC.Server(path: path, mode: 0o600)
+        defer { unlink(path) }
+        try server.setNonBlocking(true)
+        let answered = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var why: String? = "unanswered"
+        LoginWindow.lock(at: path) { why = $0; answered.signal() }
+        var asked: String?
+        let end = Date().addingTimeInterval(0.5)
+        while asked == nil, Date() < end {
+            _ = try? server.serveOne { request in
+                asked = request.string("method")
+                var reply = Msg()
+                reply.set("ok", true)
+                return reply
+            }
+            usleep(2_000)
+        }
+        #expect(answered.wait(timeout: .now() + 0.5) == .success)
+        #expect(asked == "lock" && why == nil)
     }
 }
 }

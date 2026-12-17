@@ -4,8 +4,11 @@
 // service (`--shell-service com.otorongo.Dock=PATH`).
 //
 // What is kept in it is `persistent-apps`, a list of bundle identifiers, in
-// the preferences domain `org.otorongo.dock`, which also has `magnification`
-// and `largesize`.
+// the preferences domain `org.otorongo.dock`, which also has what Dock
+// preferences saves (`tilesize`, `magnification`, `largesize`, `orientation`,
+// `mineffect`, `launchanim`); it is read at start, and taken again when the
+// pane posts `org.otorongo.dock.prefchanged` through notifyd. The minimise
+// effect is told to the WindowServer over otorongo_shell_v1.
 //
 // It exits if it can't be the Dock, and when the WindowServer goes. With
 // OTO_DOCK_TRACE=1 it writes a line to standard output for each change of
@@ -51,20 +54,31 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     let registration: Bootstrap.Registration
     do { registration = try Bootstrap.checkIn(serviceName) } catch { fail("check in \(serviceName): \(error)") }
 
-    // The exclusive zone is the shelf's; the surface has room above it too.
-    let height = DockLayout.shelfHeight + DockView.labelRoom
+    let preferences = UserDefaults(suiteName: "org.otorongo.dock")
+    let chosen = DockSettings { preferences?.object(forKey: $0) }
+    // The exclusive zone is the shelf's; the surface has room beside it too.
+    let zone = DockLayout.shelfHeight(forTile: CGFloat(chosen.tileSize))
+    let height = zone + (chosen.position.isVertical ? DockView.sideLabelRoom : DockView.labelRoom)
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: height), styleMask: [],
                           backing: .buffered, defer: false)
     window.backgroundColor = .clear
-    window._layerPlacement = LayerPlacement(level: .top, edges: [.bottom], exclusiveZone: Int32(DockLayout.shelfHeight),
-                                            keyboard: .never, name: "dock")
+    window._layerPlacement = LayerPlacement(level: .top, edges: LayerEdges(rawValue: chosen.position.edgeBit),
+                                            exclusiveZone: Int32(zone), keyboard: .never, name: "dock")
     let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: height))
     view.autoresizingMask = [.width, .height]
     window.contentView = view
     let shell = Shell(client)
     let dock = Dock(window: window, view: view, services: SessionServices(), shell: shell,
-                    displayWidth: NSScreen.main?.frame.width ?? 1024)
+                    displayWidth: NSScreen.main?.frame.width ?? 1024, displayHeight: NSScreen.main?.frame.height ?? 768)
     dock.trace = trace
+    dock.onPlacement = { [weak shell] position, zone in
+        shell?.layer?.setPlacement(edges: LayerEdges(rawValue: position.edgeBit), exclusiveZone: zone)
+    }
+    dock.onMinimizeEffect = { [weak shell] effect in
+        _ = shell?.client.setMinimizeEffect(genie: effect == .genie)
+    }
+    // What Dock preferences saved, before the surface is made: its edge and size are right from the first.
+    dock.apply(chosen)
     window.orderFront(nil)
     guard let layer = (window._backend as? WaylandWindowBackend)?.layer else { fail("no layer surface for the Dock") }
     shell.layer = layer
@@ -85,22 +99,21 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     guard client.watch({ list in MainActor.assumeIsolated { dock.running(list) } }) else {
         fail("the WindowServer pushes no listing")
     }
-    let preferences = UserDefaults(suiteName: "org.otorongo.dock")
     dock.onKeptChange = { identifiers in
         preferences?.set(identifiers, forKey: "persistent-apps")
         preferences?.synchronize()
     }
-    // `magnification` and `largesize`, the Mac's names for them. Off unless
-    // set (Jaguar's default as remembered, unverified).
-    if preferences?.bool(forKey: "magnification") == true {
-        let side = preferences?.integer(forKey: "largesize") ?? 0
-        dock.largest = CGFloat(side == 0 ? 128 : min(max(side, 64), 128))
+    // What it posts later: the whole choice, as the notification's object.
+    let follower = DistributedNotificationCenter.default().addObserver(
+        forName: DockSettings.changedNotification, object: nil, queue: nil) { note in
+        guard let line = note.object as? String else { return }
+        MainActor.assumeIsolated { dock.apply(DockSettings(encoded: line)) }
     }
     dock.keep(preferences?.stringArray(forKey: "persistent-apps") ?? [])
     dock.watchTrash()
     trace("claimed \(serviceName) through \(registration.viaBootstrap ? "bootstrapd" : "a socket of its own")")
     trace("ready")
-    withExtendedLifetime((registration, dock, view, window, shell)) { app.run() }
+    withExtendedLifetime((registration, dock, view, window, shell, follower)) { app.run() }
     exit(0)
 }
 

@@ -105,7 +105,8 @@ public final class TerminalSession {
             if n > 0 {
                 screen.feed(buffer[0..<n])
                 got = true
-                if n < buffer.count { break readLoop }
+                // Read on to EAGAIN or the hang-up: the source reports an edge, so stopping at a short read can
+                // swallow the hang-up that arrived with the last bytes, and the shell would never be reaped.
             } else if n == 0 || (n < 0 && errno == EIO) {
                 finish(); break readLoop
             } else {

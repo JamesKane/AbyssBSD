@@ -212,6 +212,19 @@ struct otorongo_shell_v1_interface {
 	void (*activate_app_keeping_desktop)(struct wl_client *client,
 					     struct wl_resource *resource,
 					     uint32_t app);
+	/**
+	 * how a window goes to the Dock
+	 *
+	 * The person's choice in Dock preferences: 0 scale, 1 genie.
+	 * Windows minimised after this use it; one already on its way is
+	 * not turned. Any value the WindowServer does not know is ignored.
+	 * Until a shell says, the WindowServer's own setting (the
+	 * environment) holds.
+	 * @since 4
+	 */
+	void (*set_minimize_effect)(struct wl_client *client,
+				    struct wl_resource *resource,
+				    uint32_t effect);
 };
 
 #define OTORONGO_SHELL_V1_FOCUSED 0
@@ -309,6 +322,10 @@ struct otorongo_shell_v1_interface {
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP_SINCE_VERSION 3
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SET_MINIMIZE_EFFECT_SINCE_VERSION 4
 
 /**
  * @ingroup iface_otorongo_shell_v1

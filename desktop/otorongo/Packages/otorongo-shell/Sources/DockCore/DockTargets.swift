@@ -22,14 +22,17 @@ package enum DockTargets {
 
     /// Tile `index` of `layout` on a surface `surfaceWidth` × `surfaceHeight`
     /// with the shelf centred on it (`DockView.origin`). The view draws with
-    /// y up, so the surface's y is measured from its top.
+    /// y up, so the surface's y is measured from its top. `surfaceWidth` and `surfaceHeight` are the
+    /// surface's own; at a side of the display (`position`) the shelf runs along its height.
     package static func rectangle(layout: DockLayout, index: Int, surfaceWidth: CGFloat,
-                                  surfaceHeight: CGFloat) -> Rectangle? {
+                                  surfaceHeight: CGFloat, position: DockPosition = .bottom) -> Rectangle? {
         guard layout.frames.indices.contains(index) else { return nil }
-        let origin = CGFloat(Int(surfaceWidth) / 2 - Int(layout.width) / 2)
-        let f = layout.frames[index]
-        return Rectangle(x: Int32((f.minX + origin).rounded()), y: Int32((surfaceHeight - f.maxY).rounded()),
-                         width: Int32(f.width.rounded()), height: Int32(f.height.rounded()))
+        let along = position.isVertical ? surfaceHeight : surfaceWidth
+        let across = position.isVertical ? surfaceWidth : surfaceHeight
+        let origin = CGFloat(Int(along) / 2 - Int(layout.width) / 2)
+        let r = position.viewRect(layout.frames[index].offsetBy(dx: origin, dy: 0), along: along, across: across)
+        return Rectangle(x: Int32(r.minX.rounded()), y: Int32((surfaceHeight - r.maxY).rounded()),
+                         width: Int32(r.width.rounded()), height: Int32(r.height.rounded()))
     }
 
     /// Which shell window (`ShellWindow.id`) each foreign toplevel is: the

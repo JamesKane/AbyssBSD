@@ -6,9 +6,10 @@
 //
 // What it sets is kept in the Dock's own preferences domain, `org.otorongo.dock`,
 // under Jaguar's `com.apple.dock` names (`tilesize`, `magnification`, `largesize`,
-// `orientation`, `mineffect`, `launchanim`, `autohide`). The Dock program reads
-// `magnification` and `largesize` at start; the others are stored for the parts
-// that will use them.
+// `orientation`, `mineffect`, `launchanim`, `autohide`). The Dock program reads them at start; a change
+// is saved, then posted through `notifyd` as `org.otorongo.dock.prefchanged` with the whole choice as one
+// line of text (`DockModel.encoded`), which a running Dock takes (`DockSettings` in DockCore reads it).
+// `autohide` is stored; nothing hides the Dock yet.
 
 @_spi(Otorongo) import AppKit
 import Foundation
@@ -23,6 +24,8 @@ public enum DockKeys {
     public static let minimizeEffect = "mineffect"        // genie | scale
     public static let launchAnimation = "launchanim"
     public static let autohide = "autohide"
+    /// Posted through `notifyd` after a save, the whole choice (`DockModel.encoded`) as the object.
+    public static let changed = Notification.Name("org.otorongo.dock.prefchanged")
 }
 
 public struct DockModel: Equatable {
@@ -63,6 +66,14 @@ public struct DockModel: Equatable {
     }
 
     static func clamp(_ v: Int) -> Int { min(max(v, sizeRange.lowerBound), sizeRange.upperBound) }
+
+    /// What is posted to the running Dock: every key as `key=value`, `;` between.
+    public var encoded: String {
+        [(DockKeys.tileSize, "\(tileSize)"), (DockKeys.magnification, magnification ? "1" : "0"),
+         (DockKeys.largeSize, "\(largeSize)"), (DockKeys.orientation, Self.positions[position]),
+         (DockKeys.minimizeEffect, Self.effects[effect]), (DockKeys.launchAnimation, animatesLaunch ? "1" : "0"),
+         (DockKeys.autohide, autohides ? "1" : "0")].map { "\($0)=\($1)" }.joined(separator: ";")
+    }
 }
 
 @MainActor
@@ -124,7 +135,11 @@ public final class DockPane: NSPreferencePane {
         return c
     }
 
-    func save() { model.write(to: store) }
+    /// Saved first, so a Dock started now reads it too; then the running one is told.
+    func save() {
+        model.write(to: store)
+        DistributedNotificationCenter.default().post(name: DockKeys.changed, object: model.encoded)
+    }
 
     @IBAction public func sizeChanged(_ sender: Any?) {
         guard let s = sender as? NSSlider else { return }

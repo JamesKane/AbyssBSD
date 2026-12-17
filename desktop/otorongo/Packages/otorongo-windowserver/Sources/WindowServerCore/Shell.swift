@@ -396,6 +396,17 @@ extension Compositor {
                 compositor.activate(app: app)
             }
         }
+        unsafe hooks.set_minimize_effect = { ctx, effect in
+            guard let ctx = unsafe ctx else { return }
+            let compositor = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
+            // 0 scale, 1 genie; anything else leaves the setting as it is.
+            switch effect {
+            case 0: compositor.effectSettings.style = .scale
+            case 1: compositor.effectSettings.style = .genie
+            default: return
+            }
+            ServerLog.say("minimise effect: \(compositor.effectSettings.style.rawValue)")
+        }
         unsafe hooks.hide_app = { ctx, app in
             guard let ctx = unsafe ctx else { return }
             unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue().setHidden(app: app, true)

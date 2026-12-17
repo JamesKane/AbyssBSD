@@ -206,6 +206,14 @@ public final class ShellClient {
         guard version >= 3 else { return activate(app: app) }
         send { unsafe otorongo_shell_v1_activate_app_keeping_desktop(proxy, app) }
     }
+    /// The person's choice of how a window goes to the Dock. False when the WindowServer can't take it
+    /// (before version 4): its own setting holds.
+    @discardableResult
+    public func setMinimizeEffect(genie: Bool) -> Bool {
+        guard display.isConnected, version >= 4 else { return false }
+        send { unsafe otorongo_shell_v1_set_minimize_effect(proxy, genie ? 1 : 0) }
+        return true
+    }
     public func hide(app: UInt32) { send { unsafe otorongo_shell_v1_hide_app(proxy, app) } }
     public func hideOthers(than app: UInt32) { send { unsafe otorongo_shell_v1_hide_others(proxy, app) } }
     public func showAll() { send { unsafe otorongo_shell_v1_show_all(proxy) } }

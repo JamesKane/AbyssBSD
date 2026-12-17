@@ -316,6 +316,59 @@ import Testing
         #expect(sup.journal.contains("bootstrapd exited; ending the session"))
     }
 
+    // MARK: On request (PHASE6 S3: the screen lock)
+
+    @Test func theLockStartsWhenAskedOnceWhileUpAndIsNotRestartedWhenItLeaves() throws {
+        let s = try Harness()
+        // It reports, holds the privileged connection while it runs, and goes with it; a second one, asked
+        // for while the first is up, must not start (the idle time asks again and again while locked).
+        let sup = s.supervisor([ComponentSpec(name: "lock", argv: ["sh", "-c", "echo ran > \(s.fifo); exec cat <&3 >/dev/null"],
+                                              privileged: true, onRequest: true)])
+        let done = s.runInBackground(sup)
+        try s.waitForStatus("lock=idle(0)")
+        var lock = Msg(); lock.set("method", "lock")
+        #expect(try s.call(lock).bool("ok") == true)
+        #expect(try s.readLines(1) == ["ran"])
+        try s.waitForStatus("lock=up(0)")
+        #expect(try s.call(lock).bool("ok") == true)
+        try s.waitForStatus("lock=up(0)")
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.journal.filter { $0 == "lock started" }.count == 1)
+        #expect(sup.journal.contains("session is up (0 of 0 component(s) running)"))
+    }
+
+    @Test func aLockThatExitsCleanlyIsNotStartedAgainUnlessAskedAgain() throws {
+        let s = try Harness()
+        let sup = s.supervisor([ComponentSpec(name: "lock", argv: ["sh", "-c", "echo ran > \(s.fifo)"],
+                                              privileged: true, onRequest: true)])
+        let done = s.runInBackground(sup)
+        var lock = Msg(); lock.set("method", "lock")
+        for starts in 0 ... 1 {
+            #expect(try s.call(lock).bool("ok") == true)
+            #expect(try s.readLines(1) == ["ran"])
+            try s.waitForStatus("lock=idle(\(starts))")
+        }
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+        #expect(sup.journal.filter { $0 == "lock started" }.count == 2)
+    }
+
+    @Test func aSessionWithNoLockRefusesTheRequest() throws {
+        let s = try Harness()
+        let sup = s.supervisor([])
+        let done = s.runInBackground(sup)
+        try s.waitForStatus("")
+        var lock = Msg(); lock.set("method", "lock")
+        let reply = try s.call(lock)
+        #expect(reply.bool("ok") == false && reply.string("error") == "this session has no screen lock")
+        var quit = Msg(); quit.set("method", "logout")
+        _ = try s.call(quit)
+        #expect(done.wait() == 0)
+    }
+
     // MARK: On demand (PHASE4 S4.4)
 
     @Test func aServiceOnDemandStartsWhenAskedForAndAgainWhenAskedAfterItExits() throws {

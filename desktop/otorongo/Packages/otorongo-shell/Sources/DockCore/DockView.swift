@@ -15,6 +15,30 @@ package final class DockView: NSView {
     package var layout = DockLayout(applications: 0, others: 1, displayWidth: 1024) {
         didSet { if layout != oldValue { needsDisplay = true } }
     }
+    /// Which edge of the display the Dock stands on. The shelf is laid out along it (`layout`) whichever it
+    /// is; what is drawn and what the pointer does are mapped between the shelf's space and the view's.
+    package var position = DockPosition.bottom {
+        didSet {
+            guard position != oldValue else { return }
+            last = nil
+            pointerX = nil
+            needsDisplay = true
+        }
+    }
+    /// The surface's length along the Dock's edge, and its depth from that edge, in points.
+    private var alongExtent: CGFloat { position.isVertical ? bounds.height : bounds.width }
+    private var acrossExtent: CGFloat { position.isVertical ? bounds.width : bounds.height }
+
+    /// A rectangle of the shelf's space (already offset by `origin`) as the view has it.
+    private func viewRect(_ r: CGRect) -> CGRect {
+        position.viewRect(r, along: alongExtent, across: acrossExtent)
+    }
+
+    /// A point of the view as the shelf's space has it, along from the surface's start: take `origin` off the x.
+    private func shelfPoint(_ p: CGPoint) -> CGPoint {
+        position.shelfPoint(p, along: alongExtent, across: acrossExtent)
+    }
+
     /// The side a magnified tile grows to; nil with magnification off.
     package var largest: CGFloat? { didSet { if largest != oldValue { needsDisplay = true } } }
     /// Where the pointer is along the shelf at rest, while it is on the Dock.
@@ -29,18 +53,18 @@ package final class DockView: NSView {
 
     /// The shelf at rest within the view, centred as the compositor centres
     /// the surface.
-    package var origin: CGFloat { CGFloat(Int(bounds.width) / 2 - Int(layout.width) / 2) }
+    package var origin: CGFloat { CGFloat(Int(alongExtent) / 2 - Int(layout.width) / 2) }
 
     /// The Dock as it is shown: magnified under the pointer, and within the
     /// view.
     package var shown: DockLayout {
         guard let largest, let pointerX else { return layout }
-        let asked = Magnification(at: pointerX, largest: largest, width: bounds.width, of: layout)
+        let asked = Magnification(at: pointerX, largest: largest, width: alongExtent, of: layout)
         // Worked out once for each place of the pointer: it is read several
         // times for one movement of it.
         if let last, last.asked == asked { return last.layout }
         let answer = layout.magnified(pointer: pointerX, largest: largest,
-                                      within: -origin ... bounds.width - origin)
+                                      within: -origin ... alongExtent - origin)
         last = (asked, answer)
         return answer
     }
@@ -52,17 +76,17 @@ package final class DockView: NSView {
     private var last: (asked: Magnification, layout: DockLayout)?
 
     /// Tile `i` as shown, in the view's coordinates.
-    package func frame(ofTile i: Int) -> CGRect { shown.frames[i].offsetBy(dx: origin, dy: 0) }
+    package func frame(ofTile i: Int) -> CGRect { viewRect(shown.frames[i].offsetBy(dx: origin, dy: 0)) }
 
     /// What the surface takes the pointer in: the shelf at rest, and while
     /// magnified the shelf as spread and the room its tiles stand in.
     package var inputRect: CGRect {
         guard largest != nil, pointerX != nil else {
-            return CGRect(x: origin, y: 0, width: layout.width, height: layout.height)
+            return viewRect(CGRect(x: origin, y: 0, width: layout.width, height: layout.height))
         }
         let m = shown
         let top = m.frames.map(\.maxY).max() ?? layout.height
-        return CGRect(x: origin + m.minX, y: 0, width: m.width, height: max(layout.height, top))
+        return viewRect(CGRect(x: origin + m.minX, y: 0, width: m.width, height: max(layout.height, top)))
     }
     package var onClick: ((DockTile) -> Void)?
     /// Files dropped on the Trash, by their paths.
@@ -74,6 +98,8 @@ package final class DockView: NSView {
 
     /// The surface above the shelf, where a label shows.
     package static let labelRoom: CGFloat = 30
+    /// The room beside a Dock at a side of the display, where a label shows: its name is beside the tile.
+    package static let sideLabelRoom: CGFloat = 200
     /// The tile whose name shows: the one under the pointer.
     package private(set) var pointed: Int? { didSet { if pointed != oldValue { needsDisplay = true } } }
     /// The tile ⌘-Tab has come to.
@@ -99,6 +125,9 @@ package final class DockView: NSView {
     package static let bounceFrame = 1.0 / 30
     /// A line for each bounce begun and ended (the smoke run).
     package var onBounce: (String) -> Void = { _ in }
+    /// Whether a tile hops while its application starts (Dock preferences: Animate opening applications).
+    /// Off, the start and end are still said, and nothing moves.
+    package var animatesLaunch = true
 
     package func startBouncing(_ identifier: String) {
         guard !identifier.isEmpty, bouncing[identifier] == nil else { return }
@@ -150,7 +179,7 @@ package final class DockView: NSView {
     private func files(_ info: any NSDraggingInfo) -> [FilePath] { DraggedFiles.of(info) }
 
     private func onTrash(_ info: any NSDraggingInfo) -> Bool {
-        let p = convert(info.draggingLocation, from: nil)
+        let p = shelfPoint(convert(info.draggingLocation, from: nil))
         guard let i = shown.tile(atX: p.x - origin, y: p.y), i < tiles.count else { return false }
         return tiles[i].kind == .trash
     }
@@ -184,7 +213,7 @@ package final class DockView: NSView {
 
     /// The pointer is at `location` (the window's base coordinates).
     package func pointerCame(to location: NSPoint) {
-        let p = convert(location, from: nil)
+        let p = shelfPoint(convert(location, from: nil))
         pointerX = p.x - origin
         pointed = shown.tile(atX: p.x - origin, y: p.y).flatMap { $0 < tiles.count ? $0 : nil }
     }
@@ -193,7 +222,7 @@ package final class DockView: NSView {
 
     package override func mouseDragged(with event: NSEvent) {
         follow(event)
-        let x = convert(event.locationInWindow, from: nil).x - origin
+        let x = shelfPoint(convert(event.locationInWindow, from: nil)).x - origin
         if dragged == nil, let i = pressed, i < tiles.count, tiles[i].kind == .application, tiles[i].isKept,
            tiles[i].identifier != finderIdentifier, abs(x - pressedAt) > Self.dragSlop {
             // A drag, not a click: no menu, and no click when it comes up.
@@ -216,14 +245,14 @@ package final class DockView: NSView {
     package var labelled: Int? { (chosen ?? pointed).flatMap { $0 < tiles.count ? $0 : nil } }
 
     private func tile(at event: NSEvent) -> Int? {
-        let p = convert(event.locationInWindow, from: nil)
+        let p = shelfPoint(convert(event.locationInWindow, from: nil))
         return shown.tile(atX: p.x - origin, y: p.y).flatMap { $0 < tiles.count ? $0 : nil }
     }
 
     package override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
         pressed = tile(at: event)
-        pressedAt = convert(event.locationInWindow, from: nil).x - origin
+        pressedAt = shelfPoint(convert(event.locationInWindow, from: nil)).x - origin
         needsDisplay = true
         holding?.invalidate()
         guard pressed != nil else { return }
@@ -330,20 +359,32 @@ package final class DockView: NSView {
     package override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let m = shown, across = origin
+        let (along, depth) = (alongExtent, acrossExtent)
+        /// The shelf's parts are drawn in the shelf's space, turned to the edge the Dock stands on; the icons are not turned.
+        func inShelfSpace(_ body: () -> Void) {
+            c.saveGState()
+            c.concatenate(position.transform(along: along, across: depth))
+            body()
+            c.restoreGState()
+        }
         let shelf = CGRect(x: across + m.minX, y: 0, width: m.width, height: layout.height)
-        try? Appearance.drawPart("dock.shelf", in: shelf, context: c)
-        var separator = PartState()
-        separator.parameters = ["x": Double(m.separatorX - m.minX)]
-        try? Appearance.drawPart("dock.separator", state: separator, in: shelf, context: c)
+        inShelfSpace {
+            try? Appearance.drawPart("dock.shelf", in: shelf, context: c)
+            var separator = PartState()
+            separator.parameters = ["x": Double(m.separatorX - m.minX)]
+            try? Appearance.drawPart("dock.separator", state: separator, in: shelf, context: c)
+        }
         let inset = (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
         let now = Date()
         for (i, (tile, rest)) in zip(tiles, m.frames).enumerated() {
             let frame = rest.offsetBy(dx: across, dy: 0)
-            if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
+            if chosen == i { inShelfSpace { try? Appearance.drawPart("dock.chosen", in: frame, context: c) } }
             let grown = frame.width != layout.tile
             var box = frame.insetBy(dx: inset * frame.width / layout.tile, dy: inset * frame.width / layout.tile)
             if let d = dragged, d.tile == i { box = box.offsetBy(dx: d.x - frame.midX, dy: 6) }
-            if let began = bouncing[tile.identifier] { box = box.offsetBy(dx: 0, dy: DockBounce.offset(after: now.timeIntervalSince(began))) }
+            if animatesLaunch, let began = bouncing[tile.identifier] {
+                box = box.offsetBy(dx: 0, dy: DockBounce.offset(after: now.timeIntervalSince(began)))
+            }
             // The context says how many pixels a point is.
             // A tile that is growing takes the bitmap of the largest size,
             // scaled: one for every size on the way would be drawn each move.
@@ -353,11 +394,11 @@ package final class DockView: NSView {
                 // A pressed tile's icon is dimmed. (No reference shows it.)
                 c.saveGState()
                 c.setAlpha(pressed == i ? 0.6 : 1)
-                c.draw(bitmap, in: box)
+                c.draw(bitmap, in: viewRect(box))
                 c.restoreGState()
             }
             guard tile.isRunning else { continue }
-            try? Appearance.drawPart("dock.running", in: m.mark(under: i).offsetBy(dx: across, dy: 0), context: c)
+            inShelfSpace { try? Appearance.drawPart("dock.running", in: m.mark(under: i).offsetBy(dx: across, dy: 0), context: c) }
         }
         // The large bitmaps are made before they are wanted: drawing them as
         // the pointer first arrived took 29 ms.
@@ -380,10 +421,19 @@ package final class DockView: NSView {
     }
 
     private func drawLabel(in c: CGContext) {
-        guard let i = labelled, i < layout.frames.count, bounds.height > layout.height else { return }
+        guard let i = labelled, i < layout.frames.count, acrossExtent > layout.height else { return }
         let run = Shaper.shape(tiles[i].name, size: 13, fonts: Appearance.fonts(.interface))
-        let box = Self.labelRect(width: run.width, over: frame(ofTile: i), within: bounds.width,
+        let box: CGRect
+        if position.isVertical {
+            // Beside the tile, on the side away from the edge; the surface has room for it.
+            let tile = frame(ofTile: i)
+            let wide = min(Self.sideLabelRoom - 8, (run.width + 16).rounded(.up))
+            let x = position == .left ? max(layout.height, tile.maxX) + 4 : min(bounds.width - layout.height, tile.minX) - 4 - wide
+            box = CGRect(x: x, y: min(max(0, (tile.midY - 10).rounded()), bounds.height - 20), width: wide, height: 20)
+        } else {
+            box = Self.labelRect(width: run.width, over: frame(ofTile: i), within: bounds.width,
                                  shelfHeight: layout.height)
+        }
         try? Appearance.drawPart("dock.label", in: box, context: c)
         c.saveGState()
         c.clip(to: box)

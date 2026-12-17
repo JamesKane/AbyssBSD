@@ -105,14 +105,14 @@ automated) or **open**.
 | 2 | Type a wrong password, then the right one | Refuse the first and keep the window; start the session on the second | smoke |
 | 3 | See the menu bar, Dock and Finder desktop | All three present, Finder first in the Dock | smoke (`session.sh`) |
 | 4 | Open System Preferences from the system menu and click General | The pane shows; Show All returns | smoke (`systempreferences.sh`) |
-| 5 | Change the Dock's size and position in Dock preferences | The Dock follows | open (the pane saves; the Dock does not read it yet) |
+| 5 | Change the Dock's size and position in Dock preferences | The Dock follows | test (`DockSettingsTests`: bottom, left, right, size, magnification, effect) and smoke (`dockbounce.sh`: saved choice read at start, a posted change followed live, the WindowServer told the effect). Left/right and the pane's own click are not seen on a screen. |
 | 6 | Set the time zone in Date & Time, behind the padlock | A typed plan reaches `settings-helper`; a caller outside `wheel` is refused | test |
-| 7 | Click an application tile that is not running | The tile hops until the application is up | test; smoke open |
+| 7 | Click an application tile that is not running | The tile hops until the application is up | smoke (`dockbounce.sh`: `bounce` before `bounce ends`, which waits for lsd's process) |
 | 8 | Drag a tile to another place in the Dock | It stays there after a restart of the Dock | test |
 | 9 | Create a folder in a Finder window from another program | The Finder shows it without a poll | test (watcher); Finder smoke open |
 | 10 | Minimise a window to the Dock and bring it back | Scale or genie effect, then restore | open (effects) |
 | 11 | Press the Exposé key | All windows shown, one picked, the rest return | open |
-| 12 | Lock the screen and unlock it | Covered, refused wrong password, unlocked by the right one | smoke (`lock.sh`); the trigger is open |
+| 12 | Lock the screen and unlock it | Covered, refused wrong password, unlocked by the right one | smoke (`lock.sh`; `lock-trigger.sh` for the triggers: the system menu's Lock Screen and the Screen Effects idle time) |
 | 13 | Open a GTK and a Qt application | They look like neighbours: theme, icons, cursors; Qt's menus in the bar | open |
 | 14 | Quit applications and log out | The session ends cleanly | smoke (`session.sh`) |
 
@@ -188,8 +188,24 @@ Built by four parallel agents, each in its own files, then reviewed together. 24
   enough). `tools/smoke/lock.sh`: locks, refuses a wrong password and stays locked, unlocks on the right one. A
   lock surface may not commit before its configure (the compositor killed the first try with "committed with a
   null buffer"); a lock client that dies leaves the session locked, as designed.
-  **Not done:** a trigger (idle time and the Screen Effects hot corner/"require password" setting should start it
-  as an on-demand service), and no `--fake-auth` guard beyond it being an argument of the program.
+  **Triggers (2026-12-17):** loginwindow's control socket takes `lock` (next to `logout`, `force-quit`) and starts
+  the program named by `--lock PATH` (default: `oto-lock` beside loginwindow) with the privileged connection: a
+  third kind of component, `ComponentSpec.onRequest` (not started with the session, not restarted when it exits,
+  a second request while it is up says ok and does nothing). An on-demand bootstrapd service cannot be it: those
+  are never privileged. (a) The system menu has **Lock Screen** above Log Out (not in Jaguar's menu; no reference
+  shows it); `LoginWindow.lock()` asks. (b) Idle: `IdleWatch` in `WaylandClient` (`ext-idle-notify-v1`, vendored
+  in `Protocols/appkit`, offered to every client) and `IdleLock` in `MenuBarCore`, run by SystemUIServer: Screen
+  Effects' time (`idleTime`) with "Use my user account password" (`askForPassword` 1) locks after that long with no
+  input; Never, or no password asked, does nothing (the effects are not built, so there is nothing else to
+  start). The pane now keeps these in the `org.otorongo.screensaver` domain (`~/.config/…plist`, like the Dock's),
+  which SystemUIServer reads as bytes and watches with `DirectoryWatcher`, so a change applies at once. The
+  compositor's inhibitors (a video) hold the idle back. (c) No keyboard shortcut: Jaguar had none and a PC has no
+  Eject key. `tools/smoke/lock-trigger.sh`: menu → locked, wrong password refused, right one unlocks and the lock
+  does not return by itself; then the setting is written while running, the session idles and locks, and unlocks.
+  **Open:** no hot-corner trigger (the pane stores corners; starting an effect there is the effects'); no
+  `--fake-auth` guard beyond it being an argument of the program; a lock client that crashes leaves the screen
+  locked, and a later `lock` request starts a new client whose `lock` the compositor may refuse (not tried);
+  Not yet run in the jail.
 
 ### S5. File watching (2026-12-17)
 `DirectoryWatcher` in `OtoPlatform` (inotify on Linux, kqueue on FreeBSD: `oto_watch.c`; the kqueue half is

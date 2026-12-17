@@ -158,7 +158,7 @@ public final class Supervisor {
         case .timedOut: return "the WindowServer did not accept a connection within \(readinessTimeout) s"
         }
         if let argv = greeter, let why = runGreeter(argv) { return why }
-        for r in components where !r.spec.onDemand {
+        for r in components where !r.spec.onDemand && !r.spec.onRequest {
             do throws(StartFailure) {
                 try start(r)
             } catch {
@@ -188,7 +188,7 @@ public final class Supervisor {
         if handleSignals {
             signalFD = (try? Platform.signalPipe([SIGTERM, SIGINT, SIGHUP])) ?? -1
         }
-        let eager = components.filter { !$0.spec.onDemand }
+        let eager = components.filter { !$0.spec.onDemand && !$0.spec.onRequest }
         log("session is up (\(eager.filter(\.isUp).count) of \(eager.count) component(s) running)")
         return nil
     }
@@ -439,6 +439,12 @@ public final class Supervisor {
         // A shell process whose WindowServer is leaving has not failed: the
         // WindowServer drops its clients before its own exit is visible.
         if windowServerExited() { windowServerEnded(); return }
+        if r.spec.onRequest {
+            // The screen lock leaves when the person has unlocked; a crash leaves the session locked, as
+            // the protocol means it, and the next request tries again.
+            log("\(r.spec.name) exited after \((ran * 10).rounded() / 10) s")
+            return
+        }
         switch policy.decide(ranFor: ran, previousFailures: r.failures) {
         case .giveUp(let n):
             disable(r, "\(r.spec.name) failed \(n) times in a row")
@@ -492,12 +498,14 @@ public final class Supervisor {
             case "status":
                 reply.set("ok", true)
                 reply.set("components", components.map {
-                    "\($0.spec.name)=\($0.isUp ? "up" : $0.isDisabled ? "disabled" : $0.spec.onDemand ? "idle" : "down")(\(max(0, $0.starts - 1)))"
+                    "\($0.spec.name)=\($0.isUp ? "up" : $0.isDisabled ? "disabled" : $0.spec.onDemand || $0.spec.onRequest ? "idle" : "down")(\(max(0, $0.starts - 1)))"
                 }.joined(separator: ","))
             case "logout":
                 reply.set("ok", true)
                 log("log out requested")
                 stopping = true
+            case "lock":
+                lockRequested(into: &reply)
             case "force-quit":
                 let app = request.string("app") ?? ""
                 let done = !app.isEmpty && (onForceQuit?(app) ?? false)
@@ -509,6 +517,35 @@ public final class Supervisor {
                 reply.set("error", "unknown method")
             }
             return reply
+        }
+    }
+
+    /// `lock`: start the component that takes the screen, unless it is up (a trigger such as the idle time
+    /// may ask again while the screen is locked).
+    private func lockRequested(into reply: inout Msg) {
+        guard let r = components.first(where: { $0.spec.onRequest }) else {
+            reply.set("ok", false)
+            reply.set("error", "this session has no screen lock")
+            return
+        }
+        if r.isUp {
+            reply.set("ok", true)
+            return
+        }
+        log("lock requested")
+        do throws(StartFailure) {
+            try start(r)
+            reply.set("ok", true)
+        } catch {
+            switch error {
+            case .windowServerGone:
+                reply.set("ok", false)
+                reply.set("error", "the WindowServer is gone")
+                windowServerEnded()
+            case .failed(let why):
+                reply.set("ok", false)
+                reply.set("error", why)
+            }
         }
     }
 

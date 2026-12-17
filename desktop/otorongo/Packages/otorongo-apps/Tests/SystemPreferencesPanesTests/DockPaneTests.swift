@@ -29,6 +29,15 @@ import Testing
         #expect(s.bool("magnification", default: false))
     }
 
+    /// What is posted to a running Dock; DockCore's `DockSettingsTests` reads this very line.
+    @Test func theLinePostedToTheDockIsTheWholeChoice() {
+        var m = DockModel()
+        m.tileSize = 40; m.magnification = true; m.largeSize = 90; m.position = 2; m.effect = 1
+        m.animatesLaunch = false; m.autohides = true
+        #expect(m.encoded == "tilesize=40;magnification=1;largesize=90;orientation=right;mineffect=scale;launchanim=0;autohide=1")
+        #expect(DockKeys.changed.rawValue == "org.otorongo.dock.prefchanged")
+    }
+
     @Test func sizesAreClamped() {
         let s = store()
         s.set(5, for: DockKeys.tileSize)

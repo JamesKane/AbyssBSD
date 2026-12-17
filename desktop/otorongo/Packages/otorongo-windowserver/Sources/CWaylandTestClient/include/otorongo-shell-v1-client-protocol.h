@@ -206,6 +206,7 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
 #define OTORONGO_SHELL_V1_TAKE_SWITCHING 9
 #define OTORONGO_SHELL_V1_TAKE_KEY_EQUIVALENTS 10
 #define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP 11
+#define OTORONGO_SHELL_V1_SET_MINIMIZE_EFFECT 12
 
 /**
  * @ingroup iface_otorongo_shell_v1
@@ -292,6 +293,10 @@ otorongo_shell_v1_add_listener(struct otorongo_shell_v1 *otorongo_shell_v1,
  * @ingroup iface_otorongo_shell_v1
  */
 #define OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP_SINCE_VERSION 3
+/**
+ * @ingroup iface_otorongo_shell_v1
+ */
+#define OTORONGO_SHELL_V1_SET_MINIMIZE_EFFECT_SINCE_VERSION 4
 
 /** @ingroup iface_otorongo_shell_v1 */
 static inline void
@@ -474,6 +479,21 @@ otorongo_shell_v1_activate_app_keeping_desktop(struct otorongo_shell_v1 *otorong
 {
 	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
 			 OTORONGO_SHELL_V1_ACTIVATE_APP_KEEPING_DESKTOP, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0, app);
+}
+
+/**
+ * @ingroup iface_otorongo_shell_v1
+ *
+ * The person's choice in Dock preferences: 0 scale, 1 genie. Windows
+ * minimised after this use it; one already on its way is not turned.
+ * Any value the WindowServer does not know is ignored. Until a shell
+ * says, the WindowServer's own setting (the environment) holds.
+ */
+static inline void
+otorongo_shell_v1_set_minimize_effect(struct otorongo_shell_v1 *otorongo_shell_v1, uint32_t effect)
+{
+	wl_proxy_marshal_flags((struct wl_proxy *) otorongo_shell_v1,
+			 OTORONGO_SHELL_V1_SET_MINIMIZE_EFFECT, NULL, wl_proxy_get_version((struct wl_proxy *) otorongo_shell_v1), 0, effect);
 }
 
 #ifdef  __cplusplus

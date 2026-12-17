@@ -9,7 +9,7 @@
 @_spi(Otorongo) import AppKit
 
 package enum SystemCommand: String, Sendable {
-    case aboutThisComputer, logOut
+    case aboutThisComputer, lockScreen, logOut
 }
 
 @MainActor
@@ -46,6 +46,8 @@ package enum SystemMenu {
         add("Restart\u{2026}")
         add("Shut Down\u{2026}")
         rule()
+        // Not in Jaguar's menu (it had no screen lock to ask for); next to Log Out, where later releases put it.
+        add("Lock Screen", .lockScreen)
         add("Log Out\u{2026}", .logOut)
         return menu
     }

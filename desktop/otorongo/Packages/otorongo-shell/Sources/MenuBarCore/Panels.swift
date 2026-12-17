@@ -113,12 +113,15 @@ final class LogOutPanelController: NSObject {
 package final class SystemPanels {
     private let info: () -> ComputerInfo
     private let logOut: () -> Void
+    private let lockScreen: () -> Void
     private(set) var about: NSPanel?
     private(set) var logOutController: LogOutPanelController?
 
-    package init(info: @escaping () -> ComputerInfo = ComputerInfo.current, logOut: @escaping () -> Void) {
+    package init(info: @escaping () -> ComputerInfo = ComputerInfo.current, logOut: @escaping () -> Void,
+                         lockScreen: @escaping () -> Void = {}) {
         self.info = info
         self.logOut = logOut
+        self.lockScreen = lockScreen
     }
 
     package func run(_ command: SystemCommand) {
@@ -127,6 +130,8 @@ package final class SystemPanels {
             let panel = about ?? AboutPanel.make(info())
             about = panel
             panel.makeKeyAndOrderFront(nil)
+        case .lockScreen:
+            lockScreen()
         case .logOut:
             let controller = logOutController ?? LogOutPanelController(logOut: logOut)
             logOutController = controller

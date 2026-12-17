@@ -42,7 +42,7 @@
     the WindowServer runs. 0 is no application.
   </description>
 
-  <interface name="otorongo_shell_v1" version="3">
+  <interface name="otorongo_shell_v1" version="4">
     <description summary="the shell's view of applications and windows">
       On bind the WindowServer sends `focused` with the application in front
       now (0 if none).
@@ -216,6 +216,16 @@
         activate_app.
       </description>
       <arg name="app" type="uint"/>
+    </request>
+
+    <request name="set_minimize_effect" since="4">
+      <description summary="how a window goes to the Dock">
+        The person's choice in Dock preferences: 0 scale, 1 genie. Windows
+        minimised after this use it; one already on its way is not turned.
+        Any value the WindowServer does not know is ignored. Until a shell
+        says, the WindowServer's own setting (the environment) holds.
+      </description>
+      <arg name="effect" type="uint"/>
     </request>
   </interface>
 </protocol>

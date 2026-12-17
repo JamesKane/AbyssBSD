@@ -15,6 +15,9 @@ import Foundation
 import PrefPaneKit
 
 public enum ScreenEffectsKeys {
+    /// The defaults domain, a property list in the user's configuration folder like the Dock's, so that the
+    /// menu bar's process can read it: it locks the screen when the idle time passes and a password is asked for.
+    public static let domain = "org.otorongo.screensaver"
     public static let module = "moduleName"
     public static let idleTime = "idleTime"                  // seconds; 0 is Never
     public static let askForPassword = "askForPassword"      // 0 no, 1 the user's account password
@@ -76,7 +79,7 @@ public final class ScreenEffectsPane: NSPreferencePane, PaneTabSelecting, NSTabl
     private(set) var cornerBoxes: [CornerBox] = []
     private let password = RadioGroup()
 
-    public init(store: PreferenceStore = PreferenceStore()) {
+    public init(store: PreferenceStore = PreferenceStore(suiteName: ScreenEffectsKeys.domain)) {
         self.store = store
         model = ScreenEffectsModel(store)
         super.init()

@@ -8,7 +8,8 @@ import PrefPaneKit
 
 @MainActor
 public enum StandardPanes {
-    public static func registry(store: PreferenceStore = PreferenceStore(), sceneClock: Date? = nil) -> PaneRegistry {
+    public static func registry(store given: PreferenceStore? = nil, sceneClock: Date? = nil) -> PaneRegistry {
+        let store = given ?? PreferenceStore()
         let r = PaneRegistry.standard()
         func build(_ id: String, _ make: @escaping @MainActor () -> NSPreferencePane) {
             guard let d = r.pane(id) else { return }
@@ -34,7 +35,8 @@ public enum StandardPanes {
         build("sharing") { SharingPane() }
         build("softwareUpdate") { SoftwareUpdatePane() }
         build("startupDisk") { StartupDiskPane(store: store) }
-        build("screenEffects") { ScreenEffectsPane(store: store) }
+        // Its own domain when run for real: the menu bar's process reads it to lock the screen when idle.
+        build("screenEffects") { ScreenEffectsPane(store: given ?? PreferenceStore(suiteName: ScreenEffectsKeys.domain)) }
         build("universalAccess") { UniversalAccessPane(store: store) }
         build("desktop") { DesktopPane(store: store) }
         build("dock") { DockPane() }

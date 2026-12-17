@@ -464,6 +464,7 @@ package final class Compositor {
             ServerLog.say("XWayland: window mapped (\(t.appID ?? "no class")), application \(t.app), at \(t.x),\(t.y)")
             x11Announce(t)
         }
+        ServerLog.trace("mapped \(t.id) app=\(t.app) rect \(t.windowRect.x) \(t.windowRect.y) \(t.windowRect.width) \(t.windowRect.height) title=\(t.title ?? "")")
         publishForeign(t)
         remember(t)
         // A window that maps hidden or under the lock is not focused.
@@ -841,6 +842,7 @@ package final class Compositor {
         // Seen before the flag changes: a window with no picture has nothing to fly.
         let hadPicture = t.visible || t.effect != nil
         t.minimized = on
+        ServerLog.trace("minimised \(t.id) \(on ? "on" : "off") picture=\(hadPicture) title=\(t.title ?? "")")
         if on { if hadPicture { beginDockEffect(t, toTile: true) } } else { beginDockEffect(t, toTile: false) }
         // What hangs from a window goes and comes with it.
         for a in attachments where a.parent === t { if let sheet = a.sheet { setMinimized(sheet, on) } }

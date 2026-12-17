@@ -121,9 +121,9 @@ public final class Display {
     public static let versionCaps: [String: UInt32] = [
         "wl_compositor": 6, "wl_shm": 1, "wl_seat": 5, "wl_output": 4,
         "wl_data_device_manager": 3, "xdg_wm_base": 6, "xdg_activation_v1": 1, "zwp_text_input_manager_v3": 1,
-        "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4, "ext_session_lock_manager_v1": 1,
+        "zxdg_decoration_manager_v1": 1, "wp_fractional_scale_manager_v1": 1, "zwlr_layer_shell_v1": 4, "ext_session_lock_manager_v1": 1, "ext_idle_notifier_v1": 1,
         "wp_viewporter": 1, "wp_cursor_shape_manager_v1": 1, "otorongo_menu_manager_v1": 1,
-        "otorongo_application_v1": 2, "otorongo_window_v1": 1, "otorongo_shell_v1": 3, "otorongo_workspace_v1": 1,
+        "otorongo_application_v1": 2, "otorongo_window_v1": 1, "otorongo_shell_v1": 4, "otorongo_workspace_v1": 1,
     ]
 
     /// The version to bind `interface` at, offered `offered`: the lower of the
@@ -210,6 +210,8 @@ public final class Display {
     private var layerShellVersion: UInt32 = 0
     /// `ext-session-lock`, also the privileged connection's alone.
     private(set) var sessionLockManager: OpaquePointer?
+    /// `ext-idle-notify`, offered to every client.
+    private(set) var idleNotifier: OpaquePointer?
     private var pointerEnterSerial: UInt32 = 0
     /// The most recent pointer serial: a popup grab, a move or resize, and a
     /// drag all need one (the compositor checks them against a press).
@@ -559,6 +561,8 @@ public final class Display {
             unsafe layerShell = unsafe wcBind(registry, name, wc_layer_shell_iface, layerShellVersion)
         case "ext_session_lock_manager_v1":
             unsafe sessionLockManager = unsafe wcBind(registry, name, wc_session_lock_manager_iface, 1)
+        case "ext_idle_notifier_v1":
+            unsafe idleNotifier = unsafe wcBind(registry, name, wc_idle_notifier_iface, 1)
         case "xdg_activation_v1":
             unsafe activation = unsafe wcBind(registry, name, wc_xdg_activation_iface, 1)
         case "zwp_text_input_manager_v3":

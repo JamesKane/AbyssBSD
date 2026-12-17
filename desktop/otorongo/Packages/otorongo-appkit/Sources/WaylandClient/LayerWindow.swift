@@ -80,7 +80,7 @@ public final class LayerWindow: Surface, KeyboardOwner {
     public var size: (width: Int32, height: Int32) { (logicalWidth, logicalHeight) }
     /// How many frames it has drawn (tests and diagnostics).
     public var frameCount: Int { framesDrawn }
-    private let edges: LayerEdges
+    private var edges: LayerEdges
 
     /// A width or height of 0 is the compositor's to choose, along an axis
     /// held to both edges. Nil without layer shell.
@@ -150,6 +150,17 @@ public final class LayerWindow: Surface, KeyboardOwner {
         guard !tornDown else { return }
         unsafe zwlr_layer_surface_v1_set_size(layerSurface, edges.contains([.left, .right]) ? 0 : UInt32(max(1, width)),
                                        edges.contains([.top, .bottom]) ? 0 : UInt32(max(1, height)))
+        unsafe wl_surface_commit(surface)
+        display.requestsQueued()
+    }
+
+    /// Move to other edges, with another exclusive zone (the Dock, put at a side of the display). The size,
+    /// which the new edges may hold otherwise, is asked for again with `setSize`.
+    public func setPlacement(edges newEdges: LayerEdges, exclusiveZone: Int32) {
+        guard !tornDown else { return }
+        edges = newEdges
+        unsafe zwlr_layer_surface_v1_set_anchor(layerSurface, newEdges.rawValue)
+        unsafe zwlr_layer_surface_v1_set_exclusive_zone(layerSurface, exclusiveZone)
         unsafe wl_surface_commit(surface)
         display.requestsQueued()
     }

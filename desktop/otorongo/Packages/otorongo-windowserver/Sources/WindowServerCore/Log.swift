@@ -13,4 +13,13 @@ package enum ServerLog {
         var line = Array("WindowServer: \(s)\n".utf8)
         _ = unsafe line.withUnsafeMutableBufferPointer { unsafe write(2, $0.baseAddress, $0.count) }
     }
+
+    /// With `OTO_WS_TRACE=1`: a line per window and effect event with a millisecond clock, for the
+    /// real-session smokes (`tools/smoke/effects.sh`). Off, it is a single flag test.
+    package static let tracing: Bool = unsafe getenv("OTO_WS_TRACE").map { unsafe String(cString: $0) == "1" } ?? false
+
+    package static func trace(_ s: @autoclosure () -> String) {
+        guard tracing else { return }
+        say("trace \(Mono.now() / 1_000_000) \(s())")
+    }
 }

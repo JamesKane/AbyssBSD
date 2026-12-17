@@ -43,6 +43,14 @@ final class WindowEffect {
         case expose(slot: Rect)
         /// A sheet: clipped at `clipY`, and `travel` (negative) from its place at v = 1.
         case sheet(clipY: Int32, travel: Int32)
+
+        var traceName: String {
+            switch self {
+            case .dock(let genie, _): return genie ? "genie" : "scale"
+            case .expose: return "expose"
+            case .sheet: return "sheet"
+            }
+        }
     }
 
     weak var window: Toplevel?
@@ -164,10 +172,12 @@ extension Compositor {
         if case .dock(let genie, _) = e.kind, genie { t.hideShadow = true }
         windowEffects.append(e)
         effectsStarted += 1
+        ServerLog.trace("effect start \(e.kind.traceName) \(t.id)")
         apply(e, e.tween.value(at: now), to: t)
     }
 
     private func finish(_ e: WindowEffect, _ t: Toplevel) {
+        ServerLog.trace("effect done \(e.kind.traceName) \(t.id)")
         clearWarp(of: t, sheets: isExpose(e))
         t.effect = nil
         t.hideShadow = false
@@ -331,6 +341,7 @@ extension Compositor {
             start(e, now: now)
         }
         ServerLog.say("expose: \(slots.count) window(s) on \(d.name)")
+        for s in slots { ServerLog.trace("expose slot \(s.id) \(s.rect.x) \(s.rect.y) \(s.rect.width) \(s.rect.height)") }
         seat?.exposeOpened()
     }
 
@@ -348,6 +359,7 @@ extension Compositor {
     package func exposeDismiss() {
         guard let x = expose, !x.closing else { return }
         x.closing = true
+        ServerLog.trace("expose close")
         exposeClearHover()
         let now = Mono.now(), ns = effectSettings.expose
         var finishedNow: [Toplevel] = []
@@ -395,6 +407,7 @@ extension Compositor {
         let picked = hit.flatMap { id in toplevels.first { $0.id == id } }
         exposeDismiss()
         if let t = picked {
+            ServerLog.trace("expose pick \(t.id) title=\(t.title ?? "")")
             exposePicks += 1
             activate(window: t)
         }

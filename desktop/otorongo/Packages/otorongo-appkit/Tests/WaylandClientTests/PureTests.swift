@@ -277,7 +277,7 @@ private let KEY_CAPSLOCK: UInt32 = 58
 
 @Suite struct VersionTests {
     @Test func aGlobalIsBoundAtTheLowerOfWhatIsOfferedAndWhatIsHandled() {
-        #expect(Display.versionToBind("otorongo_shell_v1", offered: 99) == 3)
+        #expect(Display.versionToBind("otorongo_shell_v1", offered: 99) == 4)
         #expect(Display.versionToBind("otorongo_shell_v1", offered: 2) == 2)
         #expect(Display.versionToBind("wl_seat", offered: 9) == 5)
         // What isn't in the table is bound at the first version.
