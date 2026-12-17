@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::procdesc::{PD_ALLOWED_AT_FORK, PD_CLOEXEC, PD_DAEMON};
+use abi::procdesc::PD_ALLOWED_AT_FORK;
 use abi::resource::{
     Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED, wait_status,
 };
@@ -83,13 +83,7 @@ pub(super) fn pdfork(s: &Sleepable, frame: &mut TrapFrame, fdp: u64, flags: u64)
     }
     let p = process()?;
     let limit = super::io::max_files(&p);
-    let (pid, fd) = p.pdfork(
-        s,
-        frame,
-        flags & PD_DAEMON != 0,
-        flags & PD_CLOEXEC != 0,
-        limit,
-    )?;
+    let (pid, fd) = p.pdfork(s, frame, flags, limit)?;
     #[cfg(target_arch = "x86_64")]
     {
         frame.rdx = 0;
@@ -136,12 +130,7 @@ pub(super) fn pdrfork(
     }
     let p = process()?;
     let limit = super::io::max_files(&p);
-    let (pid, fd) = p.pdrfork(
-        s,
-        frame,
-        how,
-        (pdflags & PD_DAEMON != 0, pdflags & PD_CLOEXEC != 0, limit),
-    )?;
+    let (pid, fd) = p.pdrfork(s, frame, how, (pdflags, limit))?;
     #[cfg(target_arch = "x86_64")]
     {
         frame.rdx = 0;
@@ -369,8 +358,9 @@ pub(super) fn wait6(
 
 /// `pdwait(fd, status, options, wrusage, info)`: `wait6` for the process
 /// that descriptor `fd` (`CAP_PDWAIT`) names, by whoever holds it
-/// (`kern_pdwait`): `ESRCH` once it is reaped (or, without `WEXITED`,
-/// once it exits), `EWOULDBLOCK` with `WNOHANG` and nothing to report.
+/// (`kern_pdwait`). It reaps nothing: an exit is reported for as long as
+/// the descriptor is open (`ESRCH` without `WEXITED`), and `EWOULDBLOCK`
+/// with `WNOHANG` and nothing to report.
 pub(super) fn pdwait(
     s: &Sleepable,
     fd: u64,
@@ -392,12 +382,16 @@ pub(super) fn pdwait(
     };
     let target = alloc::sync::Arc::clone(pd.process());
     drop(f);
-    let parent = target.parent().ok_or(Errno::ESRCH)?;
     me.cred().prison_check(&target.cred())?;
-    if options & WEXITED == 0 && target.is_zombie() {
-        return Err(Errno::ESRCH);
+    if target.is_zombie() {
+        if options & WEXITED == 0 {
+            return Err(Errno::ESRCH);
+        }
+        report(target.exit_waited(), status, wrusage, info)?;
+        return Ok(0);
     }
-    let w = match parent.wait_child(s, target.pid(), options) {
+    let parent = target.parent().ok_or(Errno::ESRCH)?;
+    let w = match parent.wait_for(s, target.pid(), options, true) {
         Ok(Some(r)) => r,
         Ok(None) => return Err(Errno::EAGAIN),
         Err(Errno::ECHILD) => return Err(Errno::ESRCH),

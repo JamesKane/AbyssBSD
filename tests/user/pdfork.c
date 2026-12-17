@@ -3,9 +3,12 @@
  *
  * pdfork: checks process descriptors from user mode: pdfork returns the
  * child's pid and a descriptor, pdgetpid reads it back, pdkill signals,
- * the child's exit sends no SIGCHLD and is still collected by waitpid on
- * its pid, closing the last descriptor kills a child (but not with
- * PD_DAEMON), and fstat describes the descriptor.
+ * closing the last descriptor kills a child (but not with PD_DAEMON), and
+ * fstat describes the descriptor. As of 15.2 the parent holds the child
+ * too: its exit sends SIGCHLD and waitpid collects it, by its pid or any;
+ * with PD_NOWAITPID only the descriptor holds it, and closing that reaps
+ * it. pdwait reports the exit, before and after waitpid, while the
+ * descriptor is open.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
  */
@@ -67,13 +70,20 @@ int
 main(void)
 {
 	struct stat st;
+	sigset_t chld_set, pending;
 	int fd, fd2, status, p[2];
 	pid_t pid, got;
 	char c;
 
 	signal(SIGCHLD, on_chld);
+	sigemptyset(&chld_set);
+	sigaddset(&chld_set, SIGCHLD);
+	sigprocmask(SIG_BLOCK, &chld_set, NULL);
 
-	/* An exit: no SIGCHLD, but waitpid on the pid collects it. */
+	/*
+	 * An exit: SIGCHLD, and waitpid on the pid collects it; pdwait
+	 * reports it before and after.
+	 */
 	pid = pdfork(&fd, 0);
 	if (pid == 0)
 		_exit(5);
@@ -81,19 +91,51 @@ main(void)
 	CHECK(pdgetpid(fd, &got) == 0 && got == pid, "pdgetpid %d", got);
 	CHECK(fstat(fd, &st) == 0 && S_ISREG(st.st_mode), "fstat mode %o",
 	    st.st_mode);
+	status = 0;
+	CHECK(pdwait(fd, &status, WEXITED, NULL, NULL) == 0 &&
+	    WIFEXITED(status) && WEXITSTATUS(status) == 5,
+	    "pdwait: %s, status %#x", strerror(errno), status);
+	CHECK(sigpending(&pending) == 0 && sigismember(&pending, SIGCHLD),
+	    "no SIGCHLD from a pdfork child");
 	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
 	    WEXITSTATUS(status) == 5, "status %#x", status);
-	CHECK(chld == 0, "SIGCHLD from a pdfork child");
+	status = 0;
+	CHECK(pdwait(fd, &status, WEXITED | WNOHANG, NULL, NULL) == 0 &&
+	    WEXITSTATUS(status) == 5, "pdwait after waitpid: %s, status %#x",
+	    strerror(errno), status);
 	CHECK(close(fd) == 0, "close");
 
-	/* waitpid(-1) does not see a process-descriptor child. */
+	/* waitpid(-1) collects one too. */
 	pid = pdfork(&fd, 0);
 	if (pid == 0)
 		_exit(0);
-	sleep_ms(50);
-	CHECK(waitpid(-1, &status, WNOHANG) <= 0, "waitpid(-1) reaped it");
-	CHECK(waitpid(pid, &status, 0) == pid, "waitpid(pid)");
+	CHECK(pdwait(fd, &status, WEXITED, NULL, NULL) == 0, "pdwait: %s",
+	    strerror(errno));
+	CHECK(waitpid(-1, &status, WNOHANG) == pid, "waitpid(-1) missed it");
 	close(fd);
+
+	/*
+	 * PD_NOWAITPID: no SIGCHLD, and waitpid finds no child; pdwait
+	 * reports the exit, and closing the descriptor reaps it.
+	 */
+	sigprocmask(SIG_UNBLOCK, &chld_set, NULL);
+	sigprocmask(SIG_BLOCK, &chld_set, NULL);
+	pid = pdfork(&fd, PD_NOWAITPID);
+	if (pid == 0)
+		_exit(7);
+	CHECK(pid > 0, "pdfork PD_NOWAITPID: %s", strerror(errno));
+	status = 0;
+	CHECK(pdwait(fd, &status, WEXITED, NULL, NULL) == 0 &&
+	    WEXITSTATUS(status) == 7, "pdwait: %s, status %#x",
+	    strerror(errno), status);
+	CHECK(sigpending(&pending) == 0 && !sigismember(&pending, SIGCHLD),
+	    "SIGCHLD from a PD_NOWAITPID child");
+	FAILS(waitpid(pid, &status, WNOHANG), ECHILD);
+	FAILS(waitpid(-1, &status, WNOHANG), ECHILD);
+	CHECK(kill(pid, 0) == 0, "its zombie is gone before the close");
+	close(fd);
+	FAILS(kill(pid, 0), ESRCH);
+	sigprocmask(SIG_UNBLOCK, &chld_set, NULL);
 
 	/* pdkill signals; the status says so. */
 	pid = pdfork(&fd, 0);
@@ -137,7 +179,7 @@ main(void)
 	close(fd);
 	CHECK(kill(pid, 0) == 0, "PD_DAEMON child killed");
 
-	pid = pdfork(&fd, 0x100);
+	pid = pdfork(&fd, 0x10);
 	CHECK(pid == -1 && errno == EINVAL, "bad flags: %d", pid);
 	FAILS(pdgetpid(0, &got), EBADF);
 

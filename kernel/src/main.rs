@@ -223,6 +223,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     ktrace::sysctl_init(&s);
     signal::sysctl_init(&s);
     ptrace::sysctl_init(&s);
+    proc::sysctl_init(&s);
     coredump::sysctl_init(&s);
     geom_kern::init(&s);
     init::sysctl_init(&s);

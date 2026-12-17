@@ -110,7 +110,7 @@ want of TLS offload and 15 of large pages. What still fails is not about an advi
 
 | Test | Why | Where |
 |---|---|---|
-| `ptrace__proc_reparent`, `ptrace__procdesc_wait_child` | Need `PD_NOWAITPID`, which 15.2 added to `pdfork` | B6 |
+| `ptrace__proc_reparent`, `ptrace__procdesc_wait_child` | Need `PD_NOWAITPID`, which 15.2 added to `pdfork` (pass since B3) | B3 |
 | `posixshm_test:accounting` | 15.2 counts a shared memory object's `st_blocks` in 512-byte units; 15.1's test expects pages, as ours answers | B3 |
 | `resolve_beneath_test:getfhat_beneath` | The calls on file handles (`getfh`, `fhopen` and the rest) are not implemented | Open |
 | `inotify_nullfs`, `_remove`, `_rename` | A watch does not reach through a nullfs to the layer below, nor back | Known; open |
@@ -180,11 +180,17 @@ kernel only after the switch, both test bugs: `jailnet` passed an `int` where it
 reads a `size_t` (garbage on arm64), and `setid`'s race found no window when every program of the
 boot tier shares one CPU.
 
-Left for B3's exit (the first three pass on stock 15.1, not on 15.2):
+Left for B3's exit (`pdfork`, `sound` and `kpreload` pass on stock 15.1, not on 15.2):
 
-- `pdfork`: 15.2's process descriptors hold a zombie by references (`p_zombieref`): unless
-  `PD_NOWAITPID` (or `kern.pdfork_implicit_nowaitpid`), the parent gets `SIGCHLD` and `wait`
-  reaps the child, and `pdwait` reports the status after that. Moved here from B6.
+- ~~`pdfork`~~ **done**: 15.2's process descriptors hold a zombie by references
+  (`p_zombieref`): unless `PD_NOWAITPID` (or `kern.pdfork_implicit_nowaitpid`), the parent gets
+  `SIGCHLD` and `wait` reaps the child, and `pdwait` reports the status after that. The kernel
+  now keeps the same references (`zref` in `kernel/src/proc.rs`, after `proc_reap`,
+  `proc_to_reap`, `procdesc_exit`, `procdesc_close` and `proc_reparent`). `tests/user/pdfork`
+  checks 15.2's behavior and passes on stock 15.2 and on both architectures. 15.2's own
+  `sys/kern/{pdwait,pdrfork,procdesc,ptrace_test,reaper,waitpid_nohang,pdeathsig}` and
+  `sys/capsicum` pass on amd64, except the `pdopenpid`/`pddupfd` cases (B6) and the known
+  timing case `ptrace__PT_KILL_competing_stop`.
 - `sound`: the mixer's device masks and `SNDST_DSPS_PCHAN` under bhyve's audio device.
 - `kpreload` (amd64, dynamic): 15.2's unwinder cannot step through stock 15.2's signal
   trampoline.
