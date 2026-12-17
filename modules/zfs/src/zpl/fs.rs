@@ -229,6 +229,11 @@ impl Drop for Entered {
 }
 
 impl FileSystem for Zfs {
+    /// FreeBSD's ZFS answers `posix_fallocate` with `EOPNOTSUPP`.
+    fn can_allocate(&self) -> bool {
+        false
+    }
+
     fn root(&self) -> u64 {
         rd!(self.zfsvfs, z_root)
     }

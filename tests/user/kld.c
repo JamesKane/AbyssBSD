@@ -4381,6 +4381,8 @@ zfs_doomed(void)
 	doomed_map = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, doomed_fd, 0);
 	CHECK(doomed_map != MAP_FAILED && doomed_map[0] == 'a', "page 0 before");
 	doomed_map[2 * pg] = 'w';
+	/* What a reboot leaves: data written and not synced, the unmount forced, as `unmount_all`. */
+	CHECK(shell("echo kept > /tmp/zdoom/g") == 0, "write");
 	CHECK(unmount("/tmp/zdoom", MNT_FORCE) == 0, "umount -f: %s", strerror(errno));
 	for (i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
 		pid_t pid = fork();
@@ -4421,6 +4423,13 @@ zfs_doomed(void)
 	    "in place: %d %d %d", doomed_map[0], doomed_map[pg], doomed_map[2 * pg]);
 	doomed_map[pg] = 'z';
 	CHECK(doomed_map[pg] == 'z', "stored");
+	/* The pool, without a clean export first, is as the unmount left it. */
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/doom /tmp/zdoom") == 0, "mount again");
+	CHECK(shell("/rescue/test \"$(/rescue/cat /tmp/zdoom/g)\" = kept") == 0,
+	    "what was written before the forced unmount");
+	CHECK(shell("/rescue/umount /tmp/zdoom") == 0, "unmount");
 	ZFS("destroy", "abz2pop/doom", NULL, NULL, NULL, NULL);
 	CHECK(shell("/rescue/rmdir /tmp/zdoom") == 0, "rmdir");
 	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);

@@ -872,6 +872,10 @@ impl ZNode {
     fn getattr(&self) -> Result<Attr, Errno> {
         let _in = super::fs::Entered::new(self.zfsvfs)?;
         let (z, zp) = (self.zfsvfs(), self.zp());
+        // `ZFS_VERIFY_ZP`: a file a resumption could not read again has no handle.
+        if rd!(zp, z_sa_hdl).is_null() {
+            return Err(Errno::EIO);
+        }
         let (mut mtime, mut ctime, mut crtime, mut rdev) = ([0u64; 2], [0u64; 2], [0u64; 2], 0u64);
         let device = matches!(rd!(zp, z_mode) & S_IFMT, S_IFBLK | S_IFCHR);
         let mut bulk = [

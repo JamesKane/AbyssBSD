@@ -1072,3 +1072,17 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   file are 0 (a detached pager's failed write-back is no error: `Pager::gone`; a doomed
   vnode's `fsync` does nothing), and `mmap` of it is `ENOENT` (`vm_mmap_vnode`'s failed
   `VOP_GETATTR`). Passes on x86_64 (debug and release) and aarch64 (debug).
+- **Step 10.4, the differential scenario and shutdown** (2026-12-17; exit 4). `tests/diff/scenarios/zfs.sh`
+  (helper `zfsprobe`, FreeBSD's output in `tests/corpus/freebsd/diff/x86_64/zfs.txt`, recorded on the
+  build server) runs on both: a legacy mount's `mount -p` line, `recordsize` and `atime` and `readonly`
+  changed on a mounted dataset, a default user quota refusing a write, project identifiers
+  (`zfs project`, inherited by new files), `zfs upgrade`, rollback with a file open across it,
+  `receive -F` into a mounted dataset, `copy_file_range` and `posix_fallocate`. The shell case
+  (`ABYSS_DIFF=zfs`, on the server, as the other scenarios) matches line for line. The scenario found
+  three things, fixed: a file a rollback could not read again (a znode with no attribute handle)
+  panicked at its vnode's release (`getattr` now answers `EIO` as `ZFS_VERIFY_ZP` does);
+  `posix_fallocate` on ZFS answers `EOPNOTSUPP` as FreeBSD's does (`FileSystem::can_allocate`);
+  and the shell case's check of the loader's line was out of date. Intent log replay is the `kld`
+  case's (`abz2zil`, `abz2log`). Shutdown: the kernel's `unmount_all` is a forced unmount, which the
+  `kld` case runs on a dataset with unsynced data (`zfs_doomed`): the pool imports and has the data.
+  A real reboot with a dataset mounted (two boots) is not a case of its own.

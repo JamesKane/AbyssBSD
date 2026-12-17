@@ -1,0 +1,83 @@
+$ sh -c mount -p | grep diffz/a
+diffz/a /var/tmp/diff.zfs/m zfs rw,nfsv4acls 0 0
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe iosize m
+iosize 131072 from diffz/a
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe iosize m
+iosize 16384 from diffz/a
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe iosize m
+iosize 65536 from diffz/a
+(exit 0)
+$ zfs get -Hp -o name,property,value recordsize,atime,readonly diffz/a
+diffz/a recordsize 65536
+diffz/a atime on
+diffz/a readonly off
+(exit 0)
+$ zfs get -Hp -o name,property,value atime diffz/a
+diffz/a atime off
+(exit 0)
+$ sh -c mount -p | grep diffz/a
+diffz/a /var/tmp/diff.zfs/m zfs rw,noatime,nfsv4acls 0 0
+(exit 0)
+$ sh -c sh -c "echo x > m/ro" 2>&1
+sh: cannot create m/ro: Read-only file system
+(exit 2)
+$ sh -c echo x > m/rw && cat m/rw
+x
+(exit 0)
+$ sh -c sh -c "echo x >> m/q" 2>&1
+echo: write error on stdout
+(exit 2)
+$ sh -c echo x >> m/q && echo appended
+appended
+(exit 0)
+$ zfs project -p 78 -s m/p
+(exit 0)
+$ zfs project -d m/p
+78 P m/p
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe project m/p/f
+project 78, inherited by new files
+(exit 0)
+$ zfs project -d m/p
+78 P m/p
+(exit 0)
+$ zfs get -Hp -o name,property,value version diffz/old
+diffz/old version 3
+(exit 0)
+$ zfs get -Hp -o name,property,value version diffz/old
+diffz/old version 5
+(exit 0)
+$ sh -c cat m/before m/after
+before
+after
+(exit 0)
+$ sh -c cat m/r; ls m/new 2>&1
+one
+ls: m/new: No such file or directory
+(exit 1)
+$ sh -c cat <&3
+one
+(exit 0)
+$ sh -c cat n/after; ls n/local 2>&1
+new
+ls: n/local: No such file or directory
+(exit 1)
+$ /usr/tests/diff/bin/zfsprobe clone m/big m/big2
+copy_file_range: all
+(exit 0)
+$ cmp m/big m/big2
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe fallocate m/fa 0 100000
+posix_fallocate: Operation not supported, size 0
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe fallocate m/fa 0 50
+posix_fallocate: Operation not supported, size 0
+(exit 0)
+$ /usr/tests/diff/bin/zfsprobe fallocate m/fa 200000 4096
+posix_fallocate: Operation not supported, size 0
+(exit 0)
+$ sh -c dd if=m/fa bs=4k count=1 2> /dev/null | od -An -tx1 | head -2
+(exit 0)

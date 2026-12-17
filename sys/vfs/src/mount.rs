@@ -286,6 +286,12 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
+    /// Whether `posix_fallocate` of a regular file is supported. FreeBSD's ZFS has no
+    /// `VOP_ALLOCATE`: the call answers `EOPNOTSUPP` there.
+    fn can_allocate(&self) -> bool {
+        true
+    }
+
     /// An `ioctl` request on an open regular file or directory of this file system (FreeBSD's
     /// `VOP_IOCTL`: ZFS's project requests); `None` is not its request. `arg` is the request's
     /// argument, copied in and out by the caller; `fflag` the open file's flags.

@@ -157,6 +157,9 @@ pub(super) fn posix_fallocate(s: &Sleepable, fd: u64, offset: u64, len: u64) -> 
                 if v.kind() != vfs::Kind::Regular {
                     return Err(Errno::ENODEV);
                 }
+                if !v.mount().fs().can_allocate() {
+                    return Err(Errno::EOPNOTSUPP);
+                }
                 // Space is not reserved ahead: the file just covers the
                 // range.
                 let end = (offset + len).cast_unsigned();
