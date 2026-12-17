@@ -824,6 +824,14 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
         // 0: character, 1: word, 2: line
         if !extend, _selection.length > 0, unit == 0 { move(to: left ? _selection.location : NSMaxRange(_selection), extend: false); return }
         let h = extend ? head : (left ? _selection.location : NSMaxRange(_selection))
+        // Where a line has right-to-left text, left and right are the screen's.
+        if unit == 0, let lm = layoutManager {
+            switch lm.visualMove(from: h, left: left) {
+            case .to(let i): move(to: i, extend: extend); return
+            case .pastEnd(let forward, let at): move(to: forward ? at : charLeft(at), extend: extend); return
+            case .logical: break
+            }
+        }
         let to: Int
         switch (unit, left) {
         case (0, true): to = charLeft(h)

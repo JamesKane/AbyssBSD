@@ -45,8 +45,10 @@ What the tree has and lacks, found by searching the class names in
   Foundation has each in a usable form is not checked **[I]**.
 - **Engine:** `OtoText` shapes and rasterises; `OtoTextModel` (504 lines) has
   caret, selection, undo, find and grapheme-aware wrap on plain storage.
-  Bidi and UAX #14 line breaking are not built; right-to-left text is
-  reported once and laid out left to right (FRAMEWORKS) **[R]**.
+  Bidi and UAX #14 line breaking were not built at the time of the audit
+  (right-to-left text was reported once and laid out left to right,
+  FRAMEWORKS) **[R]**. UAX #14 was built in Phase 5; bidi (UAX #9) in Phase 6
+  S5 (see P5.0g below).
 - **Protocols:** there is no `otorongo-window-v1` in `Protocols/` **[V]**.
   `text-input-unstable-v3.xml` is vendored and WindowServer serves it, but
   `WaylandClient` has no client for it **[V]**. `oto_spawn.c` already calls
@@ -161,7 +163,10 @@ Options: an in-tree UAX #9 and #14, or a permissively licensed library after
 a licence check. *Recommendation:* in-tree UAX #14 (the tables are small and
 Unicode's own data files are free to use), and bidi from a library only if
 one passes the licence check; otherwise right-to-left stays reported-once and
-moves to Phase 6, **not** a silent stub.
+moves to Phase 6, **not** a silent stub. *Outcome:* UAX #14 in Phase 5; UAX #9
+written in-tree in Phase 6 S5 from the public specification and Unicode's
+data (no library), checked against the full BidiTest and BidiCharacterTest
+files.
 
 **P5.0h: the field editor.** Jaguar's is a shared `NSTextView`. Moving ours
 onto the new view in T1 makes every Phase 3 and Phase 4 field depend on it.
@@ -358,9 +363,10 @@ benches were not run (the frame path did not change).
   read-only fields) and live against the headless WindowServer (enable,
   update, disable, no protocol error). **Not run:** an input method driving
   it end to end.
-- **Bidi (P5.0g):** no licence-checked library was adopted, so right-to-left
-  text is laid out left to right and **said once** on stderr by the first
-  layout that meets it; it moves to Phase 6. UAX #14 is built.
+- **Bidi (P5.0g):** no licence-checked library was adopted, so in Phase 5
+  right-to-left text was laid out left to right and said once on stderr; it
+  moved to Phase 6, where UAX #9 was built in-tree and the note removed (PHASE6
+  S5). UAX #14 is built.
 - **Left out, recorded:** a find panel (Phase 5's panels; the find actions
   work without one), RTF on the pasteboard (TextEdit), drag of selected text,
   justified text, right, centre and decimal tab stops (act as left), text

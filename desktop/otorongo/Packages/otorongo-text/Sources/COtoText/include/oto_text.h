@@ -68,6 +68,12 @@ typedef struct {
  * more than `cap` (call again with room). -1 on error. */
 int oto_font_shape(oto_font *f, const char *utf8, int len, double size, oto_glyph *out, int cap);
 
+/* The same in the given direction (`rtl` non-zero: right to left). Glyphs of
+ * a right-to-left run come out in visual order, left to right on the screen,
+ * with their clusters descending; HarfBuzz mirrors paired characters (a
+ * parenthesis) itself in such a run. */
+int oto_font_shape_dir(oto_font *f, const char *utf8, int len, double size, int rtl, oto_glyph *out, int cap);
+
 /* Draw glyphs with cairo context `cr` (a cairo_t *), whose matrix maps a
  * y-up user space to the device and whose source is already set. `x` and
  * `y` are each glyph's origin in that user space. `antialias`: 0 none, 1

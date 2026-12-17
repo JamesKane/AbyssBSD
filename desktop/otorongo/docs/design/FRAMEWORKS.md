@@ -129,9 +129,9 @@ There is one engine and two faces.
   - run caching;
   - two FreeType faces per font (ADE HANDOFF §2.6).
 
-  Still to come: bidi (an in-tree UAX #9, or a permissively licensed library
-  after a licence check) and UAX #14 line breaking, in Phase 5. Right-to-left
-  text is reported once and laid out left to right meanwhile.
+  Line breaking (UAX #14, a subset) was built in Phase 5 and bidi (an in-tree
+  UAX #9, conformance-tested) in Phase 6 S5; right-to-left text lays out and edits
+  by the screen's order (see PHASE6.md, "S5: bidi text" for what is not covered).
 - **Editing model**: ADE's `textmodel`, imported as `OtoTextModel` (caret,
   selection, undo, find, grapheme-aware wrap), with its tests and the
   cross-language corpus. Find Previous was fixed. Attributed storage comes
@@ -252,5 +252,5 @@ a Mac.
 | ObjC-interop recompile (option A) does not work | Engines stay below the API line; option B is possible (PERSONALITY-BRIDGE §3) |
 | FreeBSD toolchain lags upstream | Pin 6.4.0 (packaged Nov 2026); contribute fixes upstream |
 | Foundation gaps on FreeBSD | Phase 0 spike; upstream fixes; an Otorongo shim layer as last resort |
-| Text engine scope (bidi, CJK input, IMEs) | `text-input-v3` + an input-method protocol in WindowServer; bidi via library; CJK is post-1.0 |
+| Text engine scope (bidi, CJK input, IMEs) | `text-input-v3` + an input-method protocol in WindowServer; bidi in-tree (UAX #9, built); CJK is post-1.0 |
 | AppKit is enormous | The Jaguar boundary; build in the order Otorongo's own apps need it (ROADMAP) |

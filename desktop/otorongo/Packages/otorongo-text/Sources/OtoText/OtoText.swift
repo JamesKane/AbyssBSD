@@ -7,13 +7,16 @@
 // Shaping is at fractional, unhinted advances, as Quartz and ATS laid text
 // out. Runs are cached by the text's bytes, size and font chain.
 //
-// Not here yet (PHASE1 P1.8): bidirectional text and line breaking. Text
-// that needs them is laid out left to right on one line, and the first such
-// use is reported once (no silent stubs). Phase 5 brings UAX #9 and #14.
+// Direction: a caller that has resolved the text's bidi levels (the layout
+// engine does, per paragraph) shapes each run in its direction; `.automatic`
+// resolves UAX #9 over the whole string as one left-to-right-by-default line
+// and returns its glyphs in visual order (menus, labels, titles). Glyphs of a
+// right-to-left run are in visual order with descending clusters.
 
 import Foundation
 import Synchronization
 internal import COtoText
+internal import OtoTextModel
 @_spi(Otorongo) import CoreGraphics
 
 /// The NUL-terminated UTF-8 a C call wrote into `buf`, decoded as bytes.
@@ -147,7 +150,20 @@ public struct ShapedRun: Sendable {
 public enum Shaper {
     /// The text's bytes, not the String: Strings compare by canonical
     /// equivalence, and "é" precomposed and decomposed shape differently.
-    private struct Key: Hashable { let text: [UInt8]; let size: CGFloat; let fonts: [Font] }
+    private struct Key: Hashable { let text: [UInt8]; let size: CGFloat; let fonts: [Font]; let direction: Direction }
+
+    /// How a string is shaped.
+    public enum Direction: Sendable, Hashable {
+        /// One run, left to right.
+        case leftToRight
+        /// One run, right to left: its glyphs are in visual order.
+        case rightToLeft
+        /// UAX #9 over the string (paragraph direction by its first strong
+        /// character): runs by level, shaped in their directions, joined in
+        /// visual order. Text with nothing right-to-left in it is one
+        /// left-to-right run.
+        case automatic
+    }
     private static let cache = Mutex<[Key: ShapedRun]>([:])
     private static let cacheLimit = 4096
 
@@ -155,11 +171,11 @@ public enum Shaper {
     /// from the first font in `fonts` that has all of it; runs of characters
     /// from one font are shaped together, so kerning and ligatures work
     /// within a run.
-    public static func shape(_ text: String, size: CGFloat, fonts: [Font]) -> ShapedRun {
+    public static func shape(_ text: String, size: CGFloat, fonts: [Font], direction: Direction = .automatic) -> ShapedRun {
         precondition(!fonts.isEmpty, "a font chain needs a font")
-        let key = Key(text: Array(text.utf8), size: size, fonts: fonts)
+        let key = Key(text: Array(text.utf8), size: size, fonts: fonts, direction: direction)
         if let hit = cache.withLock({ $0[key] }) { return hit }
-        let run = shapeUncached(text, size: size, fonts: fonts)
+        let run = shapeUncached(text, size: size, fonts: fonts, direction: direction)
         cache.withLock {
             if $0.count >= cacheLimit { $0.removeAll(keepingCapacity: true) }
             $0[key] = run
@@ -167,14 +183,37 @@ public enum Shaper {
         return run
     }
 
-    static func shapeUncached(_ text: String, size: CGFloat, fonts: [Font]) -> ShapedRun {
-        if text.unicodeScalars.contains(where: Self.needsBidi) {
-            Unsupported.note("right-to-left text", instead: "laid out left to right", from: "OtoText")
+    static func shapeUncached(_ text: String, size: CGFloat, fonts: [Font], direction: Direction) -> ShapedRun {
+        if direction == .automatic {
+            let units = Array(text.utf16)
+            guard Bidi.mayNeedBidi(units) else { return shapeUncached(text, size: size, fonts: fonts, direction: .leftToRight) }
+            let para = BidiParagraph(utf16: units)
+            guard para.isMixed else { return shapeUncached(text, size: size, fonts: fonts, direction: .leftToRight) }
+            // Each level run is shaped alone and its glyphs placed in visual order;
+            // clusters stay offsets in `text`'s UTF-8.
+            var offsets = [0]   // UTF-8 offset of each UTF-16 unit boundary
+            var u8 = 0
+            for sc in text.unicodeScalars {
+                u8 += sc.utf8.count
+                offsets.append(u8)
+                if sc.utf16.count == 2 { offsets.append(u8) }
+            }
+            var glyphs: [Glyph] = [], missing: [Unicode.Scalar] = []
+            for r in para.visualRuns(in: 0..<units.count) {
+                let piece = String(decoding: units[r.range], as: UTF16.self)
+                let sub = shapeUncached(piece, size: size, fonts: fonts, direction: r.isRightToLeft ? .rightToLeft : .leftToRight)
+                for var g in sub.glyphs { g.cluster += offsets[r.range.lowerBound]; glyphs.append(g) }
+                missing += sub.missing
+            }
+            let width = glyphs.reduce(CGFloat(0)) { $0 + $1.advance.width }
+            return ShapedRun(text: text, size: size, fonts: fonts, glyphs: glyphs, width: width, missing: missing)
         }
+        let rtl = direction == .rightToLeft
         let (items, missing) = itemize(text, fontCount: fonts.count) { fonts[$0].hasGlyph(for: $1) }
-        var glyphs: [Glyph] = []
+        var groups: [[Glyph]] = []
         let bytes = Array(text.utf8)
         for (fi, range) in items {
+            var glyphs: [Glyph] = []
             let slice = Array(bytes[range])
             // Shape into room for twice the bytes; a text that makes more
             // glyphs than that is shaped again into the size it asked for.
@@ -183,7 +222,7 @@ public enum Shaper {
                 let buf = unsafe [oto_glyph](unsafeUninitializedCapacity: cap) { out, count in
                     n = unsafe slice.withUnsafeBufferPointer { s in
                         unsafe s.withMemoryRebound(to: CChar.self) {
-                            unsafe oto_font_shape(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size),
+                            unsafe oto_font_shape_dir(fonts[fi].handle, $0.baseAddress, Int32($0.count), Double(size), rtl ? 1 : 0,
                                            out.baseAddress, Int32(cap))
                         }
                     }
@@ -198,7 +237,10 @@ public enum Shaper {
                                     advance: CGSize(width: g.x_advance, height: g.y_advance),
                                     offset: CGSize(width: g.x_offset, height: g.y_offset)))
             }
+            groups.append(glyphs)
         }
+        // A right-to-left run's font items are in logical order; on the screen the last is first.
+        let glyphs = (rtl ? groups.reversed() : groups).flatMap { $0 }
         let width = glyphs.reduce(CGFloat(0)) { $0 + $1.advance.width }
         return ShapedRun(text: text, size: size, fonts: fonts, glyphs: glyphs, width: width, missing: missing)
     }
@@ -233,13 +275,6 @@ public enum Shaper {
             offset += n
         }
         return (items, missing)
-    }
-
-    static func needsBidi(_ s: Unicode.Scalar) -> Bool {
-        switch s.value {
-        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: return true
-        default: return false
-        }
     }
 }
 

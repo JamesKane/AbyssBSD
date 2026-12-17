@@ -181,11 +181,15 @@ void oto_font_get_metrics(const oto_font *f, double size, oto_font_metrics *out)
 }
 
 int oto_font_shape(oto_font *f, const char *utf8, int len, double size, oto_glyph *out, int cap) {
+    return oto_font_shape_dir(f, utf8, len, size, 0, out, cap);
+}
+
+int oto_font_shape_dir(oto_font *f, const char *utf8, int len, double size, int rtl, oto_glyph *out, int cap) {
     if (!f || !utf8 || size <= 0) return -1;
     hb_buffer_t *b = hb_buffer_create();
     if (!hb_buffer_allocation_successful(b)) { hb_buffer_destroy(b); return -1; }
     hb_buffer_add_utf8(b, utf8, len, 0, len);
-    hb_buffer_set_direction(b, HB_DIRECTION_LTR);
+    hb_buffer_set_direction(b, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_cluster_level(b, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
     hb_buffer_guess_segment_properties(b);
 

@@ -149,18 +149,8 @@ open class NSLayoutManager: NSObject {
     /// the characters of the storage keep their indices.
     var secure = false { didSet { if secure != oldValue { invalidateAll() } } }
 
-    /// Right-to-left text is laid out left to right (bidi is Phase 6, PHASE5 §3
-    /// P5.0g): said once, on the first such text, not silently.
-    private static var bidiReported = false
-    private static func reportBidiOnce(_ u: [UInt16]) {
-        guard !bidiReported, u.contains(where: { ($0 >= 0x0590 && $0 <= 0x08FF) || ($0 >= 0xFB1D && $0 <= 0xFDFF) || ($0 >= 0xFE70 && $0 <= 0xFEFF) }) else { return }
-        bidiReported = true
-        FileHandle.standardError.write(Data("AppKit: right-to-left text is laid out left to right; bidirectional layout is not built yet (docs/PHASE5.md, P5.0g)\n".utf8))
-    }
-
     private func displayUnits(_ s: String) -> [UInt16] {
         let u = Array(s.utf16)
-        Self.reportBidiOnce(u)
         return secure ? u.map { $0 == 0x0A || $0 == 0x0D ? $0 : 0x2022 } : u
     }
 
@@ -280,9 +270,33 @@ open class NSLayoutManager: NSObject {
     }
 
     /// The x of the left edge of character `index` (the container's coordinates).
+    ///
+    /// In a line with right-to-left text, where the insertion point goes: at
+    /// a boundary inside a piece, its x; at one between two pieces (or at the
+    /// line's ends), where a character in the paragraph's own direction would
+    /// be inserted. That is the trailing edge of the character before when it
+    /// runs in the paragraph's direction, else the leading edge of the one
+    /// after. One place for each index, so moving by visual steps (see
+    /// `visualMove`) reaches every index and never sticks. (Cocoa draws a
+    /// second caret at such a boundary; this is the primary one.)
     private func xPosition(ofCharacter index: Int, hit h: Hit) -> CGFloat {
         let para = paragraphs[h.paragraph], l = para.lines[h.line]
         let rel = min(max(index - para.range.location, l.range.location), NSMaxRange(l.range))
+        if l.isBidi {
+            let paraRTL = l.paragraphIsRTL
+            func trailing(_ p: Piece) -> CGFloat { p.isRTL ? p.x : p.x + p.width }
+            func leading(_ p: Piece) -> CGFloat { p.isRTL ? p.x + p.width : p.x }
+            let b = l.pieces.first { rel >= $0.range.location && rel < NSMaxRange($0.range) }
+            let a = l.pieces.last { NSMaxRange($0.range) == rel && $0.range.length > 0 }
+            if let b, rel > b.range.location { return b.x + b.x(atOffset: rel - b.range.location) }
+            switch (a, b) {
+            case (nil, nil), (nil, _?): return paraRTL ? l.usedX + l.usedWidth : l.usedX
+            case (let a?, nil): return paraRTL ? a.x : a.x + a.width
+            case (let a?, let b?):
+                if a.isRTL == paraRTL { return trailing(a) }
+                return b.isRTL == paraRTL ? leading(b) : trailing(a)
+            }
+        }
         for p in l.pieces where rel >= p.range.location && rel < NSMaxRange(p.range) {
             return p.x + p.x(atOffset: rel - p.range.location)
         }
@@ -319,6 +333,26 @@ open class NSLayoutManager: NSObject {
                 let a = max(range.location, ls), b = min(end, le)
                 guard a < b || (le == ls && range.location <= ls && end >= ls) else { continue }
                 guard let h = Hit(paragraph: paragraphs.firstIndex(where: { $0.range == para.range })!, line: para.lines.firstIndex(where: { $0.y == l.y })!) as Hit? else { continue }
+                if l.isBidi, !l.pieces.isEmpty {
+                    // One rectangle for each stretch of the line that is contiguous on the screen.
+                    var spans: [(CGFloat, CGFloat)] = []
+                    for p in l.pieces {
+                        let ps = para.range.location + p.range.location, pe = ps + p.range.length
+                        let lo = max(a, ps), hi = min(b, pe)
+                        guard lo < hi else { continue }
+                        let xa = p.x + p.x(atOffset: lo - ps), xb = p.x + p.x(atOffset: hi - ps)
+                        var r = (min(xa, xb), max(xa, xb))
+                        if p.kind == .newline, end > ps { if l.paragraphIsRTL { r.0 -= 4 } else { r.1 += 4 } }
+                        spans.append(r)
+                    }
+                    spans.sort { $0.0 < $1.0 }
+                    var merged: [(CGFloat, CGFloat)] = []
+                    for sp in spans {
+                        if let last = merged.last, sp.0 <= last.1 + 0.01 { merged[merged.count - 1].1 = max(last.1, sp.1) } else { merged.append(sp) }
+                    }
+                    for m in merged { block(NSRect(x: m.0, y: para.contentTop + l.y, width: max(0, m.1 - m.0), height: l.height)) }
+                    continue
+                }
                 let x0 = xPosition(ofCharacter: a, hit: h)
                 var x1 = xPosition(ofCharacter: b, hit: h)
                 // A selection that takes the paragraph's end also shows a little more, as Cocoa's does.
@@ -366,6 +400,20 @@ open class NSLayoutManager: NSObject {
         else if !lastOfPara, let lastPiece = l.pieces.last { limit = base + NSMaxRange(lastPiece.range) - trailingBoundaryStep(lastPiece) }
         var best = lineStart, bestD = CGFloat.infinity
         var frac: CGFloat = 0
+        if l.isBidi {
+            // The places the insertion point can be drawn (one for each index: see `xPosition`).
+            let hit = Hit(paragraph: pi, line: li)
+            var seen = Set<Int>()
+            for p in l.pieces {
+                for off in p.boundaryOffsets {
+                    let idx = base + p.range.location + off
+                    guard idx <= limit, idx >= lineStart, seen.insert(idx).inserted else { continue }
+                    let d = abs(xPosition(ofCharacter: idx, hit: hit) - point.x)
+                    if d < bestD { bestD = d; best = idx }
+                }
+            }
+            return (best, frac)
+        }
         for p in l.pieces {
             for (k, off) in p.boundaryOffsets.enumerated() {
                 let idx = base + p.range.location + off
@@ -382,6 +430,46 @@ open class NSLayoutManager: NSObject {
     private func trailingBoundaryStep(_ p: Piece) -> Int {
         guard p.boundaryOffsets.count >= 2 else { return 0 }
         return p.boundaryOffsets[p.boundaryOffsets.count - 1] - p.boundaryOffsets[p.boundaryOffsets.count - 2]
+    }
+
+    /// What one step to the left or right is, by the screen's left and right
+    /// rather than the text's order, from the insertion point at `index`.
+    @_spi(Otorongo)
+    public enum VisualMove: Equatable {
+        /// The line has no right-to-left text: the step is one character back or forward.
+        case logical
+        /// The index of the next insertion point on the line in that direction.
+        case to(Int)
+        /// Past the line's end on that side. `forward`: towards later text;
+        /// `at` is the next line's start (forward) or this line's start
+        /// (back, where the caller steps one character before it).
+        case pastEnd(forward: Bool, at: Int)
+    }
+
+    @_spi(Otorongo)
+    open func visualMove(from index: Int, left: Bool) -> VisualMove {
+        guard let h = hit(forCharacter: index) else { return .logical }
+        let para = paragraphs[h.paragraph], l = para.lines[h.line]
+        guard l.isBidi else { return .logical }
+        let base = para.range.location
+        let lineStart = base + l.range.location
+        var limit = lineStart + l.range.length
+        if l.pieces.last?.kind == .newline { limit = base + l.pieces.last!.range.location }
+        else if h.line != para.lines.count - 1, let lastPiece = l.pieces.last { limit = base + NSMaxRange(lastPiece.range) - trailingBoundaryStep(lastPiece) }
+        var seen = Set<Int>()
+        var stops: [(Int, CGFloat)] = []
+        for p in l.pieces {
+            for off in p.boundaryOffsets {
+                let idx = base + p.range.location + off
+                if idx <= limit, idx >= lineStart, seen.insert(idx).inserted { stops.append((idx, xPosition(ofCharacter: idx, hit: h))) }
+            }
+        }
+        let x0 = xPosition(ofCharacter: index, hit: h), eps: CGFloat = 0.01
+        let pick = left ? stops.filter { $0.1 < x0 - eps }.max { $0.1 < $1.1 }
+                        : stops.filter { $0.1 > x0 + eps }.min { $0.1 < $1.1 }
+        if let pick { return .to(pick.0) }
+        let forward = left == l.paragraphIsRTL
+        return .pastEnd(forward: forward, at: forward ? lineStart + l.range.length : lineStart)
     }
 
     /// The index at the start of the line above or below `index`, or the text's ends.

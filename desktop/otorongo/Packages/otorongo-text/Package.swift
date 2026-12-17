@@ -24,7 +24,7 @@ let package = Package(
                 linkerSettings: [.linkedLibrary("freetype"), .linkedLibrary("harfbuzz"),
                                  .linkedLibrary("fontconfig"), .linkedLibrary("cairo")]),
         .target(name: "OtoText", dependencies: [
-            "COtoText",
+            "COtoText", "OtoTextModel",
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.strictMemorySafety()]),
         // The editing model: pure, no fonts (imported from ADE's textmodel).

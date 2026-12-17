@@ -11,11 +11,24 @@
 // wider than a line, breaks it between characters. Paragraph style supplies
 // indents, alignment, line height and spacing, and tab stops.
 //
+// Bidirectional text (UAX #9, `OtoTextModel.BidiParagraph`): the paragraph's
+// levels are resolved once, from the paragraph style's base writing direction
+// (natural: the first strong character); segments are also cut where the level
+// changes and shaped in their level's direction; lines are filled in logical
+// order as ever, and then each line's pieces are placed in visual order (L1,
+// L2). A right-to-left paragraph is laid out from the right: indents count
+// from the right edge, and natural alignment is right alignment. Pieces stay
+// in logical order in a line's records, each with its x already visual;
+// a right-to-left piece's boundary x values descend. Paragraphs with nothing
+// to reorder (all left to right, no right-to-left letters or bidi controls)
+// skip all of it.
+//
 // Positions are UTF-16 offsets (AppKit's ranges), relative to the paragraph
-// inside the paragraph's records. Left out and recorded: bidirectional text
-// (laid out left to right, as OtoText does), justification (lines are
-// left-aligned), right, centre and decimal tab stops (they act as left ones),
-// truncation (it clips), text on a path or around exclusion paths.
+// inside the paragraph's records. Left out and recorded: justification (lines
+// are left-aligned), right, centre and decimal tab stops (they act as left
+// ones), truncation (it clips), text on a path or around exclusion paths, and
+// a word wider than the line is broken between characters, each shaped alone
+// (an Arabic word that long loses its joining).
 
 @_spi(Otorongo) internal import OtoText
 internal import OtoTextModel
@@ -71,6 +84,9 @@ struct Piece {
     /// there are characters.
     var boundaryOffsets: [Int]
     var boundaryX: [CGFloat]
+    /// The bidi level, after the line rules (0 for text with no bidi).
+    var level: UInt8 = 0
+    var isRTL: Bool { level & 1 == 1 }
 
     /// The x (from the piece's left edge) of the boundary at `offset` from its start.
     func x(atOffset offset: Int) -> CGFloat {
@@ -93,7 +109,12 @@ struct Line {
     var baseline: CGFloat
     var usedX: CGFloat
     var usedWidth: CGFloat
+    /// In logical order; each piece's `x` is where it is drawn.
     var pieces: [Piece]
+    /// Whether the line is right to left or has pieces of mixed direction,
+    /// so that a selection is several rectangles and the keys move visually.
+    var isBidi = false
+    var paragraphIsRTL = false
 }
 
 struct Paragraph {
@@ -151,10 +172,12 @@ enum TextLayoutEngine {
         var trimmedWidth: CGFloat = 0
         var run: ShapedRun?
         var forcesBreak = false    // a line separator inside the paragraph
+        var level: UInt8 = 0       // bidi level (the paragraph's, after the explicit and implicit rules)
     }
 
-    private static func shape(_ text: String, _ style: RunStyle) -> ShapedRun {
-        Shaper.shape(text, size: style.font.pointSize, fonts: style.font.chain).tracked(style.kern)
+    /// `rtl`: a right-to-left run (an odd level). Never `.automatic`: the engine has the levels.
+    private static func shape(_ text: String, _ style: RunStyle, rtl: Bool = false) -> ShapedRun {
+        Shaper.shape(text, size: style.font.pointSize, fonts: style.font.chain, direction: rtl ? .rightToLeft : .leftToRight).tracked(style.kern)
     }
 
     private static func trailingSpaceCount(_ s: String) -> Int {
@@ -194,8 +217,22 @@ enum TextLayoutEngine {
             return RunStyle(storage: storage, at: i, defaultFont: input.defaultFont)
         }()
 
+        // Bidi: the levels, when there is anything to reorder.
+        var bidi: BidiParagraph?
+        let direction: BidiDirection = switch pstyle.baseWritingDirection {
+        case .leftToRight: .leftToRight
+        case .rightToLeft: .rightToLeft
+        default: .automatic
+        }
+        if direction == .rightToLeft || Bidi.mayNeedBidi(utf) {
+            let p = BidiParagraph(utf16: utf, direction: direction)
+            if p.isMixed { bidi = p }
+        }
+        let paragraphRTL = bidi?.isRightToLeft ?? false
+
         // Cut points.
         var cuts = Set<Int>([0])
+        if let b = bidi { for i in 1..<max(1, n) where b.levels[i] != b.levels[i - 1] { cuts.insert(i) } }
         for (r, _) in runs { cuts.insert(r.location) }
         if input.lineBreakMode != .byCharWrapping { for b in text.lineBreakOpportunities() where b.offset < n { cuts.insert(b.offset) } }
         for (i, c) in utf.enumerated() {
@@ -212,14 +249,15 @@ enum TextLayoutEngine {
             let sub = String(decoding: utf[s..<e], as: UTF16.self)
             let st = style(at: s)
             var seg = Segment(kind: .text, range: NSRange(location: s, length: e - s), style: st, text: sub)
+            seg.level = bidi?.levels[s] ?? 0
             if utf[s] == 0x09 { seg.kind = .tab }
             else if isSeparator(utf[s]) { seg.kind = .newline; seg.forcesBreak = !(utf[s] == 0x0A || utf[s] == 0x0D || utf[s] == 0x2029 || utf[s] == 0x85) }
             if seg.kind == .text {
-                let run = shape(sub, st)
+                let run = shape(sub, st, rtl: seg.level & 1 == 1)
                 seg.run = run; seg.width = run.width
                 let hang = trailingSpaceCount(sub)
                 if hang > 0 && hang < sub.utf16.count {
-                    seg.trimmedWidth = shape(String(sub.dropLast(hang)), st).width
+                    seg.trimmedWidth = shape(String(sub.dropLast(hang)), st, rtl: seg.level & 1 == 1).width
                 } else if hang > 0 { seg.trimmedWidth = 0 } else { seg.trimmedWidth = run.width }
             }
             segments.append(seg)
@@ -229,6 +267,7 @@ enum TextLayoutEngine {
         let padding = input.padding
         let content = max(1, input.containerWidth - 2 * padding)
         let wraps = input.lineBreakMode == .byWordWrapping || input.lineBreakMode == .byCharWrapping
+        // Positions while filling are distances from the leading edge: the left one, or the right in a right-to-left paragraph.
         let right = pstyle.tailIndent > 0 ? pstyle.tailIndent : content + pstyle.tailIndent
         let tabInterval = pstyle.defaultTabInterval > 0 ? pstyle.defaultTabInterval : defaultTabInterval
         func nextTab(after x: CGFloat) -> CGFloat {
@@ -258,6 +297,36 @@ enum TextLayoutEngine {
             if pstyle.maximumLineHeight > 0 { h = min(h, pstyle.maximumLineHeight) }
             let baseline = h - desc - lead / 2
             // Used width, less spaces hanging off the end.
+            let first = items.first?.range.location ?? (final ? n : 0)
+            let last = items.last.map { NSMaxRange($0.range) } ?? first
+            // Bidi: the line's levels (L1), items split where the line rules
+            // change a level inside one (trailing white space), then the
+            // visual order (L2).
+            var levels: [UInt8] = []
+            if let b = bidi, last > first {
+                let line = b.lineLevels(in: first..<last)
+                var split: [Pending] = []
+                for it in items {
+                    let lo = it.range.location - first, hi = lo + it.range.length
+                    guard it.seg.kind == .text, hi > lo, hi <= line.count, line[lo..<hi].contains(where: { $0 != line[lo] }) else { split.append(it); continue }
+                    var from = lo
+                    while from < hi {
+                        var to = from + 1
+                        while to < hi, line[to] == line[from] { to += 1 }
+                        let r = NSRange(location: first + from, length: to - from)
+                        var part = it.seg
+                        part.range = r
+                        part.text = String(decoding: utf[r.location..<(r.location + r.length)], as: UTF16.self)
+                        let run = shape(part.text, it.seg.style, rtl: part.level & 1 == 1)
+                        split.append(Pending(seg: part, width: run.width, range: r, run: run, hang: to == hi && it.hang > 0 ? run.width : 0))
+                        from = to
+                    }
+                }
+                items = split
+                levels = items.map { line[$0.range.location - first] }
+            }
+            let order: [Int] = levels.isEmpty ? Array(items.indices) : Bidi.visualOrder(ofLevels: levels.map { Int8($0) })
+            // Used width, less spaces hanging off the end.
             var end = lineStartX
             for it in items { end += it.width }
             let hang = items.last(where: { $0.seg.kind != .newline })?.hang ?? 0
@@ -265,25 +334,40 @@ enum TextLayoutEngine {
             let free = max(0, right - lineStartX - used)
             let shift: CGFloat
             switch pstyle.alignment {
-            case .right: shift = free
+            case .right: shift = paragraphRTL ? 0 : free
+            case .left: shift = paragraphRTL ? free : 0
             case .center: shift = free / 2
             default: shift = 0
             }
-            var px = padding + shift + lineStartX
-            var pieces: [Piece] = []
-            for it in items {
-                var piece = Piece(kind: it.seg.kind, range: it.range, x: px, width: it.width, run: it.run, style: it.seg.style,
-                                  boundaryOffsets: [], boundaryX: [])
-                (piece.boundaryOffsets, piece.boundaryX) = boundaries(of: it.seg.kind, text: String(decoding: utf[it.range.location..<(it.range.location + it.range.length)], as: UTF16.self),
-                                                                       run: it.run, width: it.width)
-                pieces.append(piece)
-                px += it.width
+            // Where the visual left end of the line is, and where the used part starts.
+            let total = end - lineStartX
+            let usedLeft: CGFloat, left: CGFloat
+            if paragraphRTL {
+                let rightEdge = input.containerWidth - padding - lineStartX - shift
+                usedLeft = rightEdge - used
+                left = rightEdge - total
+            } else {
+                usedLeft = padding + shift + lineStartX
+                left = usedLeft
             }
-            let first = items.first?.range.location ?? (final ? n : 0)
-            let last = items.last.map { NSMaxRange($0.range) } ?? first
-            paragraph.lines.append(Line(range: NSRange(location: first, length: last - first), y: y, height: h + pstyle.lineSpacing,
-                                        contentHeight: h, baseline: baseline, usedX: padding + shift + lineStartX,
-                                        usedWidth: used, pieces: pieces))
+            var xs = [CGFloat](repeating: 0, count: items.count)
+            var px = left
+            for k in order { xs[k] = px; px += items[k].width }
+            var pieces: [Piece] = []
+            for (k, it) in items.enumerated() {
+                var piece = Piece(kind: it.seg.kind, range: it.range, x: xs[k], width: it.width, run: it.run, style: it.seg.style,
+                                  boundaryOffsets: [], boundaryX: [])
+                piece.level = levels.isEmpty ? 0 : levels[k]
+                (piece.boundaryOffsets, piece.boundaryX) = boundaries(of: it.seg.kind, text: String(decoding: utf[it.range.location..<(it.range.location + it.range.length)], as: UTF16.self),
+                                                                       run: it.run, width: it.width, rtl: piece.isRTL)
+                pieces.append(piece)
+            }
+            var line = Line(range: NSRange(location: first, length: last - first), y: y, height: h + pstyle.lineSpacing,
+                            contentHeight: h, baseline: baseline, usedX: usedLeft,
+                            usedWidth: used, pieces: pieces)
+            line.isBidi = paragraphRTL || levels.contains { $0 & 1 == 1 }
+            line.paragraphIsRTL = paragraphRTL
+            paragraph.lines.append(line)
             y += h + pstyle.lineSpacing
             lineIndex += 1
             items = []
@@ -315,7 +399,7 @@ enum TextLayoutEngine {
                     for ch in seg.text { chars.append((String(ch), ch.utf16.count)) }
                     var offset = seg.range.location
                     for (c, len) in chars {
-                        let run = shape(c, seg.style)
+                        let run = shape(c, seg.style, rtl: seg.level & 1 == 1)
                         if x + run.width > right + 0.001 && !items.isEmpty { finish(false) }
                         var piece = seg
                         piece.text = c
@@ -331,10 +415,13 @@ enum TextLayoutEngine {
         return paragraph
     }
 
-    /// Character boundaries and their x within a piece.
-    private static func boundaries(of kind: Piece.Kind, text: String, run: ShapedRun?, width: CGFloat) -> ([Int], [CGFloat]) {
+    /// Character boundaries and their x within a piece (from its left edge).
+    /// A right-to-left piece's glyphs are in visual order with descending
+    /// clusters, so a character starts at the right of its glyphs: the x
+    /// values descend as the offsets ascend.
+    private static func boundaries(of kind: Piece.Kind, text: String, run: ShapedRun?, width: CGFloat, rtl: Bool) -> ([Int], [CGFloat]) {
         let len = text.utf16.count
-        guard kind == .text, let run, !run.glyphs.isEmpty else { return ([0, len], [0, width]) }
+        guard kind == .text, let run, !run.glyphs.isEmpty else { return rtl && kind == .text ? ([0, len], [width, 0]) : ([0, len], [0, width]) }
         // Clusters in order of their UTF-8 offset, with the x each starts at.
         struct Group { var start: Int; var x: CGFloat; var width: CGFloat }
         var groups: [Group] = []
@@ -344,16 +431,22 @@ enum TextLayoutEngine {
             else { groups.append(Group(start: g.cluster, x: penX, width: g.advance.width)) }
             penX += g.advance.width
         }
+        if rtl { groups.sort { $0.start < $1.start } }
         let total = text.utf8.count
         func x(atUTF8 b: Int) -> CGFloat {
-            if b >= total { return run.width }
-            guard let gi = groups.lastIndex(where: { $0.start <= b }) else { return 0 }
+            if b >= total { return rtl ? 0 : run.width }
+            guard let gi = groups.lastIndex(where: { $0.start <= b }) else { return rtl ? run.width : 0 }
             let g = groups[gi]
             let nextStart = gi + 1 < groups.count ? groups[gi + 1].start : total
+            if rtl {
+                // The cluster's logical start is its right edge.
+                if g.start == b || nextStart <= g.start { return g.x + g.width }
+                return g.x + g.width * (1 - CGFloat(b - g.start) / CGFloat(nextStart - g.start))
+            }
             if g.start == b || nextStart <= g.start { return g.x }
             return g.x + g.width * CGFloat(b - g.start) / CGFloat(nextStart - g.start)
         }
-        var offs = [0], xs: [CGFloat] = [0]
+        var offs = [0], xs: [CGFloat] = [x(atUTF8: 0)]
         var u16 = 0, u8 = 0
         for ch in text {
             u16 += ch.utf16.count; u8 += ch.utf8.count
