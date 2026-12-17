@@ -1,4 +1,4 @@
-OpenZFS as FreeBSD release/15.1.0 has it, unchanged: tools/openzfs/import.sh.
-freebsd-src commit 96841ea08dcfa84b954a32dc5ae1a26c28966cf4
-Version:       2.4.2
+OpenZFS as FreeBSD release/15.2.0 has it, unchanged: tools/openzfs/import.sh.
+freebsd-src commit 188a89823921121b43c933fdee8060a1775d8dab
+Version:       2.4.4
 License:       CDDL

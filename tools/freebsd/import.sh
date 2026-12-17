@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
-# Writes contrib/freebsd: the self-contained C of FreeBSD release/15.1.0 that zfs.ko compiles,
+# Writes contrib/freebsd: the self-contained C of FreeBSD release/15.2.0 that zfs.ko compiles,
 # unchanged (ADR-0038 decision 7), and contrib/openzfs-abyss/freebsd-files.txt and zlib-files.txt,
 # its sources.
 #
@@ -14,7 +14,7 @@
 set -eu
 top=$(cd "$(dirname "$0")/../.." && pwd)
 src=${FREEBSD_SRC:-$HOME/Projects/OS/freebsd-src}
-tag=release/15.1.0
+tag=release/15.2.0
 
 sources="
 lib/libc/xdr/xdr.c
