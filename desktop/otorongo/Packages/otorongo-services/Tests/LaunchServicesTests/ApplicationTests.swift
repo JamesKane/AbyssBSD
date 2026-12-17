@@ -76,6 +76,8 @@ import Testing
     @Test func theSessionsDirectoriesComeFromItsEnvironment() {
         let index = ApplicationIndex(environment: ["HOME": "/h", "XDG_DATA_DIRS": "relative:/data"])
         #expect(index.applicationDirectories.first == "/h/Applications")
+        // ADR-0008: the packages' applications are in PREFIX/Applications.
+        #expect(index.applicationDirectories.contains("/usr/local/Applications"))
         #expect(index.dataDirectories == ["/h/.local/share", "/data"])
     }
 }

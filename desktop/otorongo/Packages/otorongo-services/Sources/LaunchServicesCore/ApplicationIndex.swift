@@ -37,7 +37,7 @@ package struct ApplicationIndex: Sendable {
         }
         self.init(
             applicationDirectories: list("OTO_APPLICATION_DIRS",
-                                         "\(home)/Applications:/Applications:/System/Applications"),
+                                         "\(home)/Applications:/usr/local/Applications:/Applications:/System/Applications"),
             dataDirectories: list("XDG_DATA_HOME", "\(home)/.local/share")
                 + list("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
             searchPath: environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin")

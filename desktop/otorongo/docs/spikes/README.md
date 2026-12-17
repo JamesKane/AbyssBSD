@@ -13,3 +13,4 @@ The [selector decision](selector-decision.md) settles which of the spikes'
 Environment: FreeBSD 15.1-RELEASE amd64, `swift6-6.4.0`, in the throwaway
 jail `otorongo-spike` on `abyss-build` (`zroot/jails/otorongo-spike`). Linux:
 Swift 6.3.1.
+| [G](G-static-linking.md) | Static or shared Swift runtime for the packages (Phase 7) | done 2026-12-17 |

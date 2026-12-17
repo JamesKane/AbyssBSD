@@ -98,3 +98,9 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
 - **S1 spike, static or shared runtime (2026-12-17):** see [spikes/G-static-linking.md](spikes/G-static-linking.md). Static
   linking works only with explicit Foundation archives and is 93 MB per program; a shared runtime is 21 MB per program
   plus about 85 MB once. Recommended: a small runtime port with an `$ORIGIN` rpath, and kits built as shared libraries.
+- **S1 staged install (2026-12-17):** `tools/stage-install.sh` stages the layout of ADR-0008 into a DESTDIR (bin, libexec/otorongo,
+  one copy of the resource bundles linked from the apps, `share/otorongo/LaunchAgents`, `Applications`, `pkg-plist`);
+  `tools/install/otorongo-session.in` is the installed launcher; `lsd`'s default search path gains
+  `/usr/local/Applications` (test added). `tools/smoke/staged-session.sh` runs a session from the stage: ok on Linux, and ok
+  in the jail **with every `Packages/*/.build` moved away** (`OTO_STAGE_HIDE_BUILD=1`). Not yet: the shared runtime and
+  dynamic kits (spike G), `NAMES.md` read by the scripts, the rc.d script (S3).
