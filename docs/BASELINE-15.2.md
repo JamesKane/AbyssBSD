@@ -139,7 +139,7 @@ Sizes are relative: S, M, L.
 |---|---|---|---|
 | **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
 | **B2** Advisory audit. **Done 2026-12-16** | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
-| **B3** The switch. **Under way** | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
+| **B3** The switch. **Done 2026-12-17** | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
 | **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
@@ -180,7 +180,7 @@ kernel only after the switch, both test bugs: `jailnet` passed an `int` where it
 reads a `size_t` (garbage on arm64), and `setid`'s race found no window when every program of the
 boot tier shares one CPU.
 
-Left for B3's exit (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not on 15.2):
+B3's exit items, all done (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not on 15.2):
 
 - ~~`pdfork`~~ **done**: 15.2's process descriptors hold a zombie by references
   (`p_zombieref`): unless `PD_NOWAITPID` (or `kern.pdfork_implicit_nowaitpid`), the parent gets
@@ -218,8 +218,19 @@ Left for B3's exit (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not o
   does make a gateway route of it, only gateway routes share a prefix, blackhole and reject routes
   always go through `lo0`, and `RTM_CHANGE` looks for the interface again only for a gateway
   route. The new differential scenario `routes` holds both ways to FreeBSD 15.2's output.
-- `pipes` (dynamic), `swapres` (arm64) and `misccalls`' `wait4` timing failed only in the full
-  run: to be run alone on 15.2.
+- ~~`pipes`, `swapres`, `misccalls`, `intrcnt`~~ **done**: each failed now and then in the full run
+  on stock 15.2, and each time the test assumed too much; nothing changed in our kernel. Stock
+  cannot grow the only pipe of the system past 32 KiB (`vm_map_findspace` gives up below the one
+  entry of `pipe_map`), so `pipes` holds a second one. `vm.swap_reserved` is the whole system's, so
+  `swapres` takes its figures again when something else moved them. A sleep on a quiet arm64 system
+  can end with no interrupt taken (`cpu_activeclock` runs with interrupts masked), so `intrcnt`
+  keeps a processor busy. User and system time are split by clock ticks (`calcru1`), so `misccalls`
+  allows a child's total to be a little below its own children's.
+
+All 135 programs of `tests/user` pass on stock 15.2. The last full runs were three rounds on amd64
+and six on arm64, whose one failure, `misccalls`, was then fixed; 60 rounds of these four programs
+pass on both. `freebsd-usertests --repeat N` runs several rounds, and a round that hangs leaves
+every kernel stack in the console's log.
 
 The `x86_64-shell` case ran on 2026-12-17 for the first time since the switch: every dynamic user
 test passes on our kernel. Its comparison with FreeBSD's test results was not reached (a check for

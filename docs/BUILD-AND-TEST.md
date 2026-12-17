@@ -113,7 +113,7 @@ cargo xtask --remote freebsd-shell                 # the boot-to-shell script ag
 cargo xtask --remote freebsd-multiuser             # the multi-user login script against FreeBSD
 cargo xtask --remote freebsd-net [--vmm qemu|bhyve]  # the network script against FreeBSD
 cargo xtask --remote netdiff [--freebsd] [--scenario NAME,...]  # packet captures vs FreeBSD's
-cargo xtask --remote freebsd-usertests             # tests/user on FreeBSD 15.1 itself, either arch
+cargo xtask --remote freebsd-usertests             # tests/user on FreeBSD 15.2 itself, either arch
 cargo xtask --remote kyua-baseline [--resume] [--only DIR,...]  # FreeBSD's kyua results, per test case, in bhyve
 cargo xtask --remote kyua [--resume] [--only DIR,...]  # AbyssBSD's, compared with them
 cargo xtask kyua-board --dir DIR --name NAME [--freebsd] [--out FILE]  # a board run's results
@@ -136,11 +136,11 @@ workstation, it copies `rescue.tar` and a trimmed sysroot (headers, start files,
 into `build/dist/`, so clang and lld build the same programs locally. Each image's memory disk is
 `rescue.tar`, an empty `/dev` for devfs, and every `tests/user/*.c`, built static and appended as
 `/usr/tests/abyss/<name>` (rebuilt when its source or xtask changes); the boot tests run them. The
-programs check FreeBSD's behavior, not ours, so each also passes on FreeBSD 15.1 itself
+programs check FreeBSD's behavior, not ours, so each also passes on FreeBSD 15.2 itself
 (`cc -static` on the server): a check that fails there is wrong. A source that needs a library
 says so on a line `Links with: -lthr` in its header comment, and both builds pass it on.
-`cargo xtask --remote freebsd-usertests [--arch A] [--test NAME,...] [--usb]` runs the programs,
-static and dynamic, on FreeBSD 15.1's release image itself (arm64 in QEMU with the `max` CPU, so with
+`cargo xtask --remote freebsd-usertests [--arch A] [--test NAME,...] [--repeat N] [--usb]` runs the programs,
+static and dynamic, on FreeBSD 15.2's release image itself (arm64 in QEMU with the `max` CPU, so with
 SVE), so arm64's checks are held to FreeBSD too; `--usb` gives the VM the boot tier's USB set
 (bhyve's xHCI tablet on amd64), for `usbtest`. A test whose `Links with:` names a library a
 workstation's sysroot lacks (copied by an older `fetch-base`) is left out of the memory disk with a

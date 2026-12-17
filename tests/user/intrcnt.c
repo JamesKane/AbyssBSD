@@ -4,8 +4,8 @@
  * intrcnt: checks the interrupt counters `vmstat -i` reads: hw.intrnames
  * is one slot per source, each name padded to the same width and ended
  * by a NUL (slots no source took are empty), hw.intrcnt one u_long per
- * slot, some counting already, and the counts going up while the system
- * runs.
+ * slot, some counting already, and the counts going up while a processor
+ * is busy.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
  */
@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include <time.h>
 
 static int failed;
 
@@ -65,7 +65,8 @@ main(void)
 {
 	size_t nlen, clen, slot, n;
 	char *names = fetch("hw.intrnames", &nlen);
-	unsigned long *counts = fetch("hw.intrcnt", &clen), before;
+	unsigned long *counts = fetch("hw.intrcnt", &clen), before, now;
+	time_t start;
 	int counting = 0;
 
 	if (names == NULL || counts == NULL)
@@ -85,9 +86,18 @@ main(void)
 			counting = 1;
 	}
 	CHECK(counting, "no source has counted an interrupt");
+	/*
+	 * Busy, not asleep: FreeBSD's arm64 cpu_idle waits with interrupts
+	 * masked, and cpu_activeclock then runs what was due and sets the
+	 * timer again before they are unmasked, so a sleep on a quiet system
+	 * can end with no interrupt taken.
+	 */
 	before = total();
-	usleep(200000);
-	CHECK(total() > before, "no interrupt in 200 ms (%lu)", before);
+	start = time(NULL);
+	do {
+		now = total();
+	} while (now <= before && time(NULL) - start < 5);
+	CHECK(now > before, "no interrupt in 5 s (%lu, then %lu)", before, now);
 	free(names);
 	free(counts);
 	if (failed)

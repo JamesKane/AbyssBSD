@@ -120,9 +120,17 @@ broken(void)
 static void
 nonblocking(void)
 {
-	int p[2], total = 0, r;
+	int other[2], p[2], total = 0, r;
 	char buf[1024];
 
+	/*
+	 * Stock FreeBSD (15.1, 15.2, and main in December 2026) cannot grow
+	 * the only pipe of the system past 32 KiB: once its first buffer is
+	 * freed, the rest are the one entry of pipe_map, and
+	 * vm_map_findspace, starting below that entry, gives up without
+	 * looking at the space above it. With another pipe open it does.
+	 */
+	CHECK(pipe(other) == 0, "another pipe");
 	CHECK(pipe2(p, O_NONBLOCK | O_CLOEXEC) == 0, "pipe2");
 	CHECK(fcntl(p[0], F_GETFL) == (O_RDWR | O_NONBLOCK), "F_GETFL %#x",
 	    fcntl(p[0], F_GETFL));
@@ -143,6 +151,8 @@ nonblocking(void)
 	FAILS(pipe2(p, 0x80000000), EINVAL);
 	close(p[0]);
 	close(p[1]);
+	close(other[0]);
+	close(other[1]);
 }
 
 /* A child that writes `n` bytes of a pattern, then exits. */

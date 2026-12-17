@@ -447,7 +447,13 @@ child_usage(void)
 	    cpu_us(&wru.wru_self));
 	CHECK(cpu_us(&wru.wru_children) >= 100000, "wru_children %lld us",
 	    cpu_us(&wru.wru_children));
-	CHECK(cpu_us(&wru.wru_self) >= cpu_us(&wru.wru_children),
+	/*
+	 * Within a statistics clock tick: FreeBSD splits the run time by the
+	 * ticks of each kind, leaves out the interrupts' share and lets neither
+	 * part go back (calcru1), so the sum for the child and its children can
+	 * be a little below that for its children alone.
+	 */
+	CHECK(cpu_us(&wru.wru_self) + 10000 >= cpu_us(&wru.wru_children),
 	    "wru_self %lld us below wru_children %lld us",
 	    cpu_us(&wru.wru_self), cpu_us(&wru.wru_children));
 	CHECK(getrusage(RUSAGE_CHILDREN, &r) == 0 && cpu_us(&r) >= 200000,

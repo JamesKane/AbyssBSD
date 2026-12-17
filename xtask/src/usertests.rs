@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! `cargo xtask --remote freebsd-usertests [--usb]`: `tests/user` against FreeBSD
-//! 15.1 itself, on either architecture.
+//! 15.2 itself, on either architecture.
 //!
 //! The test programs check FreeBSD's behavior, so each must pass on
 //! FreeBSD. On the build server's amd64 they run as they are; this runs
@@ -24,12 +24,23 @@ use crate::util::Result;
 const STATIC_DIR: &str = "usr/tests/abyss";
 const DYNAMIC_DIR: &str = "usr/tests/abyss-dynamic";
 
-/// `cargo xtask --remote freebsd-usertests [--arch A] [--test NAME,...]`.
+/// How long one round of every program may take (two minutes is usual,
+/// emulated too).
+const ROUND: Duration = Duration::from_secs(900);
+
+/// `cargo xtask --remote freebsd-usertests [--arch A] [--test NAME,...]
+/// [--repeat N]`.
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let arches = Arch::from_args(&mut args)?;
     let only: Option<Vec<String>> = args
         .take_value("--test")?
         .map(|v| v.split(',').map(String::from).collect());
+    let rounds: u32 = match args.take_value("--repeat")? {
+        Some(v) => v
+            .parse()
+            .map_err(|_| format!("--repeat {v}: not a count"))?,
+        None => 1,
+    };
     // The boot tier's USB set (bhyve's tablet on amd64), for the tests
     // that use USB devices.
     let usb = args.take_flag("--usb");
@@ -42,12 +53,12 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         if arch == Arch::Aarch64 && crate::qemu::skip_test("freebsd-usertests", Vmm::Qemu, arch) {
             continue;
         }
-        run(arch, only.as_deref(), usb)?;
+        run(arch, only.as_deref(), rounds, usb)?;
     }
     Ok(())
 }
 
-fn run(arch: Arch, only: Option<&[String]>, usb: bool) -> Result<()> {
+fn run(arch: Arch, only: Option<&[String]>, rounds: u32, usb: bool) -> Result<()> {
     let (image, work) = crate::perf::freebsd_multiuser_image(arch)?;
     let dir = work.join(format!("usertests-{arch}"));
     fs::create_dir_all(&dir)?;
@@ -119,12 +130,21 @@ fn run(arch: Arch, only: Option<&[String]>, usb: bool) -> Result<()> {
         session.expect(crate::multiuser::ROOT_PROMPT, Duration::from_secs(120))?;
         session.send("PS1='@''sh> '\n")?;
         session.expect(PROMPT, Duration::from_secs(30))?;
+        // Should a program hang, every process and kernel stack is printed
+        // shortly before the limit. Started first, as a program that cannot
+        // be killed keeps the terminal.
+        let limit = ROUND * rounds;
+        session.send(&format!(
+            "(sleep {}; ps -axwwo pid,ppid,stat,wchan,command; procstat -kka) &\n",
+            limit.saturating_sub(Duration::from_secs(60)).as_secs()
+        ))?;
+        session.expect(PROMPT, Duration::from_secs(30))?;
         // Each in /tmp, its output kept, and a line per failure (a glob:
         // a terminal line holds 255 bytes).
         session.send(&format!(
-            "cd /tmp; for t in /{STATIC_DIR}/* /{DYNAMIC_DIR}/*; do $t > /tmp/out 2>&1 || {{ echo \"FAILED $t:\"; cat /tmp/out; }}; done; echo done-$((6*7))\n"
+            "cd /tmp; for n in $(jot {rounds}); do for t in /{STATIC_DIR}/* /{DYNAMIC_DIR}/*; do $t > /tmp/out 2>&1 || {{ echo \"FAILED $t:\"; cat /tmp/out; }}; done; done; echo done-$((6*7))\n"
         ))?;
-        session.expect("\ndone-42\r\n", Duration::from_secs(3600))?;
+        session.expect("\ndone-42\r\n", limit)?;
         session.expect(PROMPT, Duration::from_secs(30))?;
         session.send("shutdown -p now\n")
     })();
