@@ -23,6 +23,7 @@ import Glibc
 
 // MARK: - Pointer constraints and relative pointer
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class ConstraintEntry {
     let constraint: UnsafeMutablePointer<wlr_pointer_constraint_v1>
     var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
@@ -35,6 +36,7 @@ final class ConstraintEntry {
 /// to a region. A constraint is in force while its surface has the pointer
 /// and belongs to the active window, and only once the pointer is inside
 /// its region (sway's rules): a lock must not survive ⌘-Tab.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class PointerConstraints {
     private unowned let compositor: Compositor
     private let seat: UnsafeMutablePointer<wlr_seat>
@@ -142,6 +144,7 @@ package final class PointerConstraints {
 
 // MARK: - Explicit sync
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class SyncSurface {
     let surface: UnsafeMutablePointer<wlr_surface>
     var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
@@ -155,6 +158,7 @@ final class SyncSurface {
 /// so a headless run offers none, §2.87). The scene waits on each buffer's
 /// acquire point; each new buffer's release point is armed here, or a
 /// Vulkan client stalls waiting for a release that never comes.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class ExplicitSync {
     private var listener: UnsafeMutablePointer<tw_listener>?
     private var surfaces: [UnsafeMutableRawPointer: SyncSurface] = unsafe [:]
@@ -215,6 +219,7 @@ package final class ExplicitSync {
 /// wlr-output-management-v1, as the Displays pane (and `wlr-randr`) speak
 /// it. Whole or not at all: the configuration is checked, every output's
 /// new state test-committed, and only then committed. Privileged.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class OutputManagement {
     package let manager: UnsafeMutablePointer<wlr_output_manager_v1>
     private unowned let compositor: Compositor
@@ -314,6 +319,7 @@ package final class OutputManagement {
 
 // MARK: - Text input and input method
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class TextInputEntry {
     let ti: UnsafeMutablePointer<wlr_text_input_v3>
     unowned let relay: TextInputRelay
@@ -330,6 +336,7 @@ final class TextInputEntry {
 /// come back to it. Nothing here logs text: a commit can be a password.
 /// (The method's keyboard grab and candidate popups are deferred: P2.7's
 /// Done note.)
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class TextInputRelay {
     private unowned let compositor: Compositor
     private let seat: UnsafeMutablePointer<wlr_seat>
@@ -483,6 +490,7 @@ package final class TextInputRelay {
 
 // MARK: - Idle
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class InhibitorEntry {
     let surface: UnsafeMutablePointer<wlr_surface>
     var listener: UnsafeMutablePointer<tw_listener>?
@@ -495,6 +503,7 @@ final class InhibitorEntry {
 /// desktop. Every input is activity; while a visible surface holds an
 /// inhibitor (a video, a presentation), nobody is told the session is idle.
 /// Sleeping the displays is deferred (no Energy Saver preferences yet).
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class Idle {
     private unowned let compositor: Compositor
     private let notifier: UnsafeMutablePointer<wlr_idle_notifier_v1>?
@@ -555,6 +564,7 @@ package final class Idle {
 /// wlr-foreign-toplevel-management (what taskbars and the Dock of other
 /// desktops read, and act on) and ext-foreign-toplevel-list (read-only).
 /// Both privileged: an ordinary app may not list other apps' windows.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class ForeignToplevels {
     package let wlrManager: UnsafeMutablePointer<wlr_foreign_toplevel_manager_v1>?
     package let extList: UnsafeMutablePointer<wlr_ext_foreign_toplevel_list_v1>?
@@ -565,6 +575,7 @@ package final class ForeignToplevels {
     }
 }
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class ForeignHandle {
     var wlr: UnsafeMutablePointer<wlr_foreign_toplevel_handle_v1>?
     var ext: UnsafeMutablePointer<wlr_ext_foreign_toplevel_handle_v1>?
@@ -599,6 +610,13 @@ extension Compositor {
             unsafe h.listeners.append(tw_listen(&w.pointee.events.request_minimize, { ctx, data in
                 guard let ctx = unsafe ctx, let data = unsafe data, let t = unsafe Unmanaged<ForeignHandle>.fromOpaque(ctx).takeUnretainedValue().toplevel else { return }
                 unsafe t.compositorRef?.setMinimized(t, data.assumingMemoryBound(to: wlr_foreign_toplevel_handle_v1_minimized_event.self).pointee.minimized)
+            }, unsafe ctx))
+            // The Dock names the rectangle of this window's tile: where its
+            // minimise and restore effects go.
+            unsafe h.listeners.append(tw_listen(&w.pointee.events.set_rectangle, { ctx, data in
+                guard let ctx = unsafe ctx, let data = unsafe data, let t = unsafe Unmanaged<ForeignHandle>.fromOpaque(ctx).takeUnretainedValue().toplevel else { return }
+                let e = unsafe data.assumingMemoryBound(to: wlr_foreign_toplevel_handle_v1_set_rectangle_event.self).pointee
+                unsafe t.compositorRef?.setMinimiseTarget(t, surface: e.surface, x: e.x, y: e.y, width: e.width, height: e.height)
             }, unsafe ctx))
             unsafe h.listeners.append(tw_listen(&w.pointee.events.request_maximize, { ctx, data in
                 guard let ctx = unsafe ctx, let data = unsafe data, let t = unsafe Unmanaged<ForeignHandle>.fromOpaque(ctx).takeUnretainedValue().toplevel else { return }

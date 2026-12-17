@@ -43,6 +43,7 @@ package struct FrameRecord: Equatable, Sendable {
 /// A fixed-capacity ring of frame records. A class, because the loop and a
 /// reader share one; recording touches only preallocated storage, so the
 /// record path has no allocation and no reference counting.
+@safe // owns its two buffers, sized at init and freed in deinit; every index is masked or checked before use
 package final class FlightRecorder {
     package let capacity: Int
     private let slots: UnsafeMutableBufferPointer<FrameRecord>

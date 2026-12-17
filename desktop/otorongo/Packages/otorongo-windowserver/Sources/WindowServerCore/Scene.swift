@@ -45,6 +45,7 @@ package struct SceneNode: Hashable, Sendable {
 }
 
 /// What a node shows.
+@safe // payload pointers belong to the surface/texture owner; a payload is unsafe-typed, so every use of the pointer is marked `unsafe`
 package enum SceneContent {
     /// A client surface and its subsurfaces, with the root at (x, y).
     case surface(UnsafeMutablePointer<wlr_surface>)
@@ -54,6 +55,7 @@ package enum SceneContent {
     case fill(wlr_render_color)
 }
 
+@safe // owns its node arrays (sized at init, freed in deinit); indices are checked against the capacity
 package final class SurfaceScene: FrameSink {
     // MARK: Nodes (maintained off the present path)
 
@@ -69,6 +71,8 @@ package final class SurfaceScene: FrameSink {
     /// Bumped whenever a node's content is set, so a texture freed and
     /// reallocated at the same address still counts as a change.
     private let nodeGen: UnsafeMutableBufferPointer<UInt32>
+    /// What an effect does to the node as it is drawn (EffectsMath.swift).
+    private let nodeWarp: UnsafeMutableBufferPointer<Warp>
     private let nx, ny, nw, nh: UnsafeMutableBufferPointer<Int32>
     /// Node slots in paint order (band, then stacking), `orderCount` long.
     private let order: UnsafeMutableBufferPointer<Int32>
@@ -145,6 +149,9 @@ package final class SurfaceScene: FrameSink {
     /// Anything drawn that the entries don't capture (the theme's generation,
     /// the pointer's image): changing it redraws.
     package var extraSignature: UInt64 = 0
+    /// Called with the vblank a frame is aimed at, before it is latched: the
+    /// effects' tick (Effects.swift). Nil on all but the main display.
+    package var beforeLatch: ((UInt64) -> Void)?
     /// The renderer client surfaces' textures are made with, as a frame
     /// draws them (SurfaceRecord). Nil: wlroots' own textures.
     package var renderer: UnsafeMutablePointer<wlr_renderer>?
@@ -190,6 +197,7 @@ package final class SurfaceScene: FrameSink {
         unsafe nodeColour = unsafe buffer(nodeCapacity, wlr_render_color())
         unsafe nodeAlpha = unsafe buffer(nodeCapacity, 1)
         unsafe nodeGen = unsafe buffer(nodeCapacity, 0)
+        unsafe nodeWarp = unsafe buffer(nodeCapacity, Warp.none)
         unsafe nx = unsafe buffer(nodeCapacity, 0); unsafe ny = unsafe buffer(nodeCapacity, 0)
         unsafe nw = unsafe buffer(nodeCapacity, 0); unsafe nh = unsafe buffer(nodeCapacity, 0)
         unsafe order = unsafe buffer(nodeCapacity, 0)
@@ -220,7 +228,7 @@ package final class SurfaceScene: FrameSink {
 
     deinit {
         unsafe kind.deallocate(); unsafe band.deallocate(); unsafe visible.deallocate()
-        unsafe nodeSurface.deallocate(); unsafe nodeTexture.deallocate(); unsafe nodeColour.deallocate(); unsafe nodeAlpha.deallocate()
+        unsafe nodeSurface.deallocate(); unsafe nodeTexture.deallocate(); unsafe nodeColour.deallocate(); unsafe nodeAlpha.deallocate(); unsafe nodeWarp.deallocate()
         unsafe nx.deallocate(); unsafe ny.deallocate(); unsafe nw.deallocate(); unsafe nh.deallocate()
         unsafe order.deallocate(); unsafe freeSlots.deallocate()
         unsafe texture.deallocate(); unsafe source.deallocate()
@@ -272,6 +280,7 @@ package final class SurfaceScene: FrameSink {
         case .fill(let c): unsafe kind[s] = .fill; unsafe nodeColour[s] = c; unsafe nodeSurface[s] = nil; unsafe nodeTexture[s] = nil
         }
         unsafe band[s] = b; unsafe visible[s] = true; unsafe nodeAlpha[s] = a; unsafe nodeGen[s] &+= 1
+        unsafe nodeWarp[s] = Warp.none
         unsafe nx[s] = px; unsafe ny[s] = py; unsafe nw[s] = pw; unsafe nh[s] = ph
         insert(Int32(s), at: topOf(b))
         return SceneNode(slot: Int32(s))
@@ -318,6 +327,15 @@ package final class SurfaceScene: FrameSink {
         guard isLive(n) else { return }
         unsafe visible[Int(n.slot)] = on
     }
+
+    /// Draw the node through an effect's warp (`Warp.none` to stop). The
+    /// latch applies it; the node's own place and size are untouched.
+    package func setWarp(_ n: SceneNode, _ w: Warp) {
+        guard isLive(n) else { return }
+        unsafe nodeWarp[Int(n.slot)] = w
+    }
+
+    package func warp(of n: SceneNode) -> Warp { isLive(n) ? unsafe nodeWarp[Int(n.slot)] : .none }
 
     package func setAlpha(_ n: SceneNode, _ a: Float) {
         guard isLive(n) else { return }
@@ -387,6 +405,9 @@ package final class SurfaceScene: FrameSink {
     /// Linear in the node count and the surfaces their trees hold, and
     /// allocation-free.
     package func latchAndComposite(now: UInt64, target: UInt64) -> FrameStats {
+        // The effects move first, so this frame shows where they have got to
+        // at the vblank it is aimed at. Nil when there are none to run.
+        beforeLatch?(target)
         count = 0
         let inputAt = pendingInput
         pendingInput = 0
@@ -394,6 +415,7 @@ package final class SurfaceScene: FrameSink {
         for i in 0..<orderCount {
             let s = unsafe Int(order[i])
             guard unsafe visible[s], unsafe (band[s] == .lock) == locked else { continue }
+            unsafe curWarp = unsafe nodeWarp[s]
             switch unsafe kind[s] {
             case .surface:
                 if let sf = unsafe nodeSurface[s] { unsafe addTree(sf, at: nx[s], ny[s], alpha: nodeAlpha[s]) }
@@ -403,14 +425,15 @@ package final class SurfaceScene: FrameSink {
                 unsafe turn[count] = WL_OUTPUT_TRANSFORM_NORMAL; unsafe waitTimeline[count] = nil
                 unsafe alpha[count] = unsafe nodeAlpha[s]; unsafe fillOn[count] = false; unsafe gen[count] = unsafe nodeGen[s]
                 unsafe x[count] = unsafe nx[s]; unsafe y[count] = unsafe ny[s]; unsafe w[count] = unsafe nw[s]; unsafe h[count] = unsafe nh[s]
-                count += 1
+                finishEntry()
             case .fill:
                 guard count < capacity else { continue }
                 unsafe texture[count] = nil; unsafe source[count] = nil; unsafe waitTimeline[count] = nil
                 unsafe fillOn[count] = true; unsafe fill[count] = unsafe nodeColour[s]; unsafe alpha[count] = unsafe nodeAlpha[s]
                 unsafe gen[count] = unsafe nodeGen[s]
                 unsafe x[count] = unsafe nx[s]; unsafe y[count] = unsafe ny[s]; unsafe w[count] = unsafe nw[s]; unsafe h[count] = unsafe nh[s]
-                count += 1
+                unsafe crop[count] = wlr_fbox(); unsafe turn[count] = WL_OUTPUT_TRANSFORM_NORMAL
+                finishEntry()
             case .free:
                 continue
             }
@@ -571,7 +594,50 @@ package final class SurfaceScene: FrameSink {
             let at = unsafe replyWatch.take(s)
             if at != 0 { replyAt = at }
         }
-        count += 1
+        finishEntry()
+    }
+
+    /// The warp of the node being latched.
+    private var curWarp = Warp.none
+
+    /// The entry at `count` is filled in: keep it, through the node's warp.
+    /// A warp turns it into one piece (a scale, a slide's clip) or into
+    /// strips (the genie), each with its own destination and a sub-crop of
+    /// the source; none when nothing of it is left to show. Strips cost
+    /// entries, so when there is not room for them it is one piece.
+    /// Allocation-free: pieces are computed one at a time.
+    private func finishEntry() {
+        guard curWarp.kind != .none else { count += 1; return }
+        let i = count
+        let r = unsafe Rect(x: x[i], y: y[i], width: w[i], height: h[i])
+        var n = curWarp.pieceCount(of: r)
+        if n > capacity - i - 1 { n = 1 }
+        // The part of the texture drawn: the crop, else all of it.
+        var base = unsafe crop[i]
+        if base.width <= 0 || base.height <= 0, let t = unsafe texture[i] {
+            base = unsafe wlr_fbox(x: 0, y: 0, width: Double(t.pointee.width), height: Double(t.pointee.height))
+        }
+        let sub = unsafe turn[i] == WL_OUTPUT_TRANSFORM_NORMAL && texture[i] != nil && base.height > 0
+        var out = 0
+        for k in 0..<n {
+            guard let p = curWarp.piece(of: r, k, of: n) else { continue }
+            let j = i + out
+            if out > 0 {
+                unsafe texture[j] = unsafe texture[i]; unsafe source[j] = unsafe source[i]
+                unsafe waitTimeline[j] = unsafe waitTimeline[i]; unsafe waitPoint[j] = unsafe waitPoint[i]
+                unsafe alpha[j] = unsafe alpha[i]; unsafe fillOn[j] = unsafe fillOn[i]; unsafe fill[j] = unsafe fill[i]
+                unsafe gen[j] = unsafe gen[i]; unsafe turn[j] = unsafe turn[i]
+            }
+            unsafe x[j] = p.x; unsafe y[j] = p.y; unsafe w[j] = p.width; unsafe h[j] = p.height
+            if sub {
+                unsafe crop[j] = wlr_fbox(x: base.x, y: base.y + base.height * Double(p.v0),
+                                          width: base.width, height: base.height * Double(p.v1 - p.v0))
+            } else if out > 0 {
+                unsafe crop[j] = unsafe crop[i]
+            }
+            out += 1
+        }
+        count += out
     }
 
     // MARK: - Presenting

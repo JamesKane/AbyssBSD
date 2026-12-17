@@ -36,6 +36,7 @@ package enum CompositorError: Error, Equatable, CustomStringConvertible {
 }
 
 /// xdg-decoration's per-window object, with its listeners.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 private final class XdgDecoration {
     let decoration: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>
     weak var compositor: Compositor?
@@ -46,6 +47,7 @@ private final class XdgDecoration {
 
 /// KDE's server-decoration object: GTK 3 and 4 (and so Firefox) ask for a
 /// server-drawn frame only through this (PHASE2 §3, P2.0c).
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 private final class KdeDecoration {
     let decoration: UnsafeMutablePointer<wlr_server_decoration>
     weak var compositor: Compositor?
@@ -54,6 +56,7 @@ private final class KdeDecoration {
     deinit { for unsafe l in unsafe listeners { unsafe tw_listener_free(l) } }
 }
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class Compositor {
     package let session: WlrootsSession
     package let stage: Stage
@@ -116,6 +119,21 @@ package final class Compositor {
     var windowRequests: OpaquePointer?
     var attachments: [Attachment] = []
     package var sheetsAttached = 0
+    /// Effects (Effects.swift): how they are set, the windows on their way,
+    /// Exposé when it is open, and witnesses for the tests.
+    package var effectSettings = EffectSettings.fromEnvironment { name in
+        unsafe getenv(name).map { unsafe String(cString: $0) }
+    }
+    var windowEffects: [WindowEffect] = []
+    var expose: Expose?
+    var menuFades: [MenuFade] = []
+    package internal(set) var menuFadesStarted = 0
+    /// The keys that show and hide Exposé (`OTO_EXPOSE_KEYS`, xkb key names
+    /// separated by commas; F9 by default).
+    package var exposeKeysyms: [UInt32] = Compositor.keysyms(fromEnvironment: "OTO_EXPOSE_KEYS", default: "F9")
+    var effectsStarted = 0
+    package internal(set) var exposeOpens = 0
+    package internal(set) var exposePicks = 0
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
     var menus: OpaquePointer?
     /// gtk_shell1 (C, gtk_shell.c), and what its surfaces said (GtkShell.swift).
@@ -323,6 +341,9 @@ package final class Compositor {
         explicitSync = unsafe ExplicitSync(display: display, compositor: comp, renderer: session.renderer, backend: session.backend)
         if explicitSync != nil { unsafe stage.acquire = { unsafe ExplicitSync.acquire($0) } }
         idle = Idle(compositor: self)
+        windowEffects.reserveCapacity(32)
+        menuFades.reserveCapacity(8)
+        stage.beforeLatch = { [unowned self] target in self.effectsTick(target) }
 
         // The privileged side (P2.8): the filter and otorongo_shell_v1 first,
         // then the globals only the shell may bind.
@@ -420,6 +441,8 @@ package final class Compositor {
     }
 
     func mapped(_ t: Toplevel) {
+        // A window that opens while Exposé is up would sit over the others.
+        if expose != nil { exposeDismiss() }
         place(t)
         addNodes(t)
         publishForeign(t)
@@ -429,9 +452,11 @@ package final class Compositor {
         relayout(t)
         idle?.refresh()
         listingChanged()
+        if attachment(ofSheet: t) != nil { sheetAppeared(t) }
     }
 
     func unmapped(_ t: Toplevel) {
+        dropEffect(of: t)
         if moving === t { moving = nil }
         if resizing === t { resizing = nil }
         removeNodes(t)
@@ -502,7 +527,7 @@ package final class Compositor {
     }
 
     /// A window's nodes, bottom to top.
-    private func nodes(of t: Toplevel) -> [StageNode] {
+    func nodes(of t: Toplevel) -> [StageNode] {
         var out = t.shadowNodes
         if let n = t.surfaceNode { out.append(n) }
         if let n = t.titleNode { out.append(n) }
@@ -525,7 +550,8 @@ package final class Compositor {
     package func refreshArt(_ t: Toplevel) {
         guard t.mapped else { return }
         let active = seat?.focused === t
-        let visible = !t.concealed
+        // A window on its way to the Dock, or back, is still drawn.
+        let visible = !t.concealed || t.effect != nil
         // The shadow: the active window's is larger.
         let kind: ShadowArt.Kind = active ? .activeWindow : .inactiveWindow
         let pieces = art.shadow(kind, scale: scale)
@@ -537,7 +563,7 @@ package final class Compositor {
         for (i, n) in t.shadowNodes.enumerated() {
             if i < 9, let r = shadowAt?.pieces[i], unsafe pieces.textures[i] != nil, r.width > 0, r.height > 0 {
                 stage.frame(n, x: r.x, y: r.y, width: r.width, height: r.height)
-                stage.setVisible(n, visible)
+                stage.setVisible(n, visible && !t.hideShadow)
             } else {
                 stage.setVisible(n, false)
             }
@@ -788,7 +814,10 @@ package final class Compositor {
     /// it back in Phase 4 (and `activate` does now).
     package func setMinimized(_ t: Toplevel, _ on: Bool) {
         guard t.minimized != on else { return }
+        // Seen before the flag changes: a window with no picture has nothing to fly.
+        let hadPicture = t.visible || t.effect != nil
         t.minimized = on
+        if on { if hadPicture { beginDockEffect(t, toTile: true) } } else { beginDockEffect(t, toTile: false) }
         // What hangs from a window goes and comes with it.
         for a in attachments where a.parent === t { if let sheet = a.sheet { setMinimized(sheet, on) } }
         listingChanged()
@@ -979,7 +1008,9 @@ package final class Compositor {
             p.menuOf = nil
             menusMayHaveClosed(on: l)
         }
-        for n in p.shadowNodes { stage.remove(n) }
+        // A menu fades out: its last picture and its shadow, not the surface.
+        let fade = startMenuFade(p)
+        if !fade { for n in p.shadowNodes { stage.remove(n) } }
         p.shadowNodes = []
         if let n = p.node { stage.remove(n) }
         p.node = nil
@@ -1102,7 +1133,7 @@ package final class Compositor {
             unsafe wlr_surface_for_each_surface(root, { s, _, _, data in
                 guard let s = unsafe s, let data = unsafe data else { return }
                 let j = unsafe data.assumingMemoryBound(to: OutputJob.self).pointee
-                if j.enter { unsafe wlr_surface_send_enter(s, j.output) } else { unsafe wlr_surface_send_leave(s, j.output) }
+                if unsafe j.enter { unsafe wlr_surface_send_enter(s, j.output) } else { unsafe wlr_surface_send_leave(s, j.output) }
             }, UnsafeMutableRawPointer(job))
         }
     }
@@ -1129,6 +1160,7 @@ package final class Compositor {
     }
 }
 
+@unsafe // a value carrying a pointer it does not own and cannot keep alive, so any user can outlive the referent
 private struct OutputJob {
     let output: UnsafeMutablePointer<wlr_output>
     let enter: Bool

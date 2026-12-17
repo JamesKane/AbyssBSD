@@ -21,6 +21,7 @@ import CWlroots
 /// One per client surface, made when the surface is (never on the frame
 /// path), kept in its `data`; it frees its own listeners when the surface
 /// goes (wlroots asserts that destroy listeners are gone, ADE §2.82).
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`; releases its texture and buffer lock
 package final class SurfaceRecord {
     private unowned let compositor: Compositor
     private let surface: UnsafeMutablePointer<wlr_surface>
@@ -33,6 +34,13 @@ package final class SurfaceRecord {
     private let damage: UnsafeMutablePointer<pixman_region32_t>
     private var dirty = false
     private var texture: UnsafeMutablePointer<wlr_texture>?
+    /// The last picture the surface had when it lost its buffer (a menu that
+    /// closed), and its size in points, kept for the one that wants to fade
+    /// it out (`takePicture`); destroyed with the surface if nobody does.
+    private var ghost: UnsafeMutablePointer<wlr_texture>?
+    private var ghostSize = (width: Int32(0), height: Int32(0))
+    /// The surface's size when it last had a buffer.
+    private var lastSize = (width: Int32(0), height: Int32(0))
 
     private init(_ c: Compositor, _ s: UnsafeMutablePointer<wlr_surface>) {
         compositor = c
@@ -62,13 +70,17 @@ package final class SurfaceRecord {
         let s = unsafe surface.pointee
         if unsafe s.current.committed & UInt32(WLR_SURFACE_STATE_BUFFER.rawValue) != 0 {
             let next = unsafe s.current.buffer
-            if let next = unsafe next { _ = unsafe wlr_buffer_lock(next) }
+            if let next = unsafe next {
+                _ = unsafe wlr_buffer_lock(next)
+                dropGhost()
+                lastSize = unsafe (s.current.width, s.current.height)
+            }
             if let held = unsafe held { unsafe wlr_buffer_unlock(held) }
             if let next = unsafe next, let held = unsafe held, unsafe next.pointee.width != held.pointee.width || next.pointee.height != held.pointee.height {
                 dropTexture()
             }
             unsafe held = unsafe next
-            if unsafe next == nil { dropTexture() }
+            if unsafe next == nil { stashTexture() }
         }
         guard unsafe held != nil else { return }
         unsafe pixman_region32_union(damage, damage, &surface.pointee.buffer_damage)
@@ -77,6 +89,7 @@ package final class SurfaceRecord {
 
     private func destroyed() {
         dropTexture()
+        dropGhost()
         if let held = unsafe held { unsafe wlr_buffer_unlock(held) }
         unsafe held = nil
         unsafe pixman_region32_fini(damage)
@@ -84,6 +97,38 @@ package final class SurfaceRecord {
         unsafe tw_listener_free(commit)
         unsafe tw_listener_free(destroy)
         unsafe surface.pointee.data = nil
+    }
+
+    /// The surface lost its buffer: what it last showed is kept, not destroyed.
+    private func stashTexture() {
+        guard let t = unsafe texture else { return }
+        dropGhost()
+        unsafe ghost = unsafe t
+        ghostSize = lastSize
+        unsafe texture = nil
+    }
+
+    private func dropGhost() {
+        if let g = unsafe ghost { unsafe wlr_texture_destroy(g) }
+        unsafe ghost = nil
+    }
+
+    /// What `surface` last showed, as a texture the caller now owns (and
+    /// must destroy), with its size in points; nil if it never drew. Taken
+    /// from a surface that has just lost its buffer, or is about to.
+    static func takePicture(of surface: UnsafeMutablePointer<wlr_surface>)
+        -> (texture: UnsafeMutablePointer<wlr_texture>, width: Int32, height: Int32)? {
+        guard let d = unsafe surface.pointee.data else { return nil }
+        let r = unsafe Unmanaged<SurfaceRecord>.fromOpaque(d).takeUnretainedValue()
+        if let g = unsafe r.ghost {
+            unsafe r.ghost = nil
+            return unsafe (g, r.ghostSize.width, r.ghostSize.height)
+        }
+        if let t = unsafe r.texture, r.lastSize.width > 0 {
+            unsafe r.texture = nil
+            return unsafe (t, r.lastSize.width, r.lastSize.height)
+        }
+        return nil
     }
 
     private func dropTexture() {

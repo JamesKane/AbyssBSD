@@ -23,6 +23,7 @@ import Glibc
 @_spi(Otorongo) import Appearance
 #endif
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class Seat {
     package let seat: UnsafeMutablePointer<wlr_seat>
     private unowned let compositor: Compositor
@@ -476,6 +477,16 @@ package final class Seat {
                 if let onForceQuit = unsafe onForceQuit { unsafe onForceQuit(app) } else { ServerLog.say("Force Quit asked for; no shell to ask yet") }
                 return consume(code)
             }
+            // F9 (or what was configured): Exposé. Esc puts it back.
+            if compositor.exposeKeysyms.contains(sym), mods & (Self.modAlt | Self.modLogo | Self.modCtrl) == 0,
+               !compositor.locked {
+                compositor.toggleExpose()
+                return consume(code)
+            }
+            if sym == Self.symEscape, compositor.exposeIsOpen {
+                compositor.exposeDismiss()
+                return consume(code)
+            }
             // Esc calls a switching off.
             if sym == Self.symEscape, isSwitching {
                 endSwitching(cancelled: true)
@@ -505,6 +516,19 @@ package final class Seat {
         return false
     }
 
+    /// Exposé came up: no client keeps the pointer.
+    func exposeOpened() {
+        unsafe wlr_seat_pointer_clear_focus(seat)
+        compositor.exposeHover(cursorX, cursorY)
+    }
+
+    /// Exposé is going: the pointer goes back to what is under it.
+    func exposeClosed() {
+        let hit = target(at: cursorX, cursorY)
+        updateHover(hit)
+        point(at: hit, timeMsec: Self.ms())
+    }
+
     private func consume(_ code: UInt32) -> Bool {
         consumedKeys.insert(code)
         keybindsFired += 1
@@ -515,6 +539,7 @@ package final class Seat {
 
     package enum Owner { case window(Toplevel), popup(PopupSurface), layer(LayerSurface), lock }
 
+    @safe // payload pointers belong to the surface/texture owner; a payload is unsafe-typed, so every use of the pointer is marked `unsafe`
     package enum PointerTarget {
         /// A client surface (the leaf of its tree under the point), in its
         /// own coordinates.
@@ -614,6 +639,13 @@ package final class Seat {
         unsafe compositor.idle?.activity(seat: seat)
         defer { compositor.constraints?.refresh() }
         updateCursorNode()
+        // Exposé owns the pointer while it is up: it outlines what is under
+        // it, and no client hears the motion.
+        if compositor.expose != nil {
+            unsafe wlr_seat_pointer_clear_focus(seat)
+            compositor.exposeHover(cursorX, cursorY)
+            return
+        }
         // A move or resize owns the pointer: no client hears the motion.
         if compositor.moving != nil {
             compositor.updateMove(cursorX: cursorX, cursorY: cursorY)
@@ -730,6 +762,11 @@ package final class Seat {
         compositor.stage.noteInput(at: Mono.now())
         unsafe compositor.idle?.activity(seat: seat)
         let pressed = state == WL_POINTER_BUTTON_STATE_PRESSED
+        // Exposé takes the click: it picks a window or puts them all back.
+        if compositor.expose != nil {
+            if pressed { compositor.exposeClick(cursorX, cursorY) }
+            return
+        }
         if pressed { unansweredInputAt = Mono.now() }
         if !pressed, compositor.moving != nil || compositor.resizing != nil {
             compositor.endMove()

@@ -32,9 +32,9 @@ func say(_ fd: Int32, _ s: String) {
 
 func usage() -> Never {
     say(2, """
-        usage: WindowServer run             [--socket PATH] [--privileged-socket PATH]
+        usage: WindowServer run             [--socket PATH] [--privileged-socket PATH] [--reduce-effects 1]
                WindowServer headless        --socket PATH [--privileged-socket PATH] [--width N] [--height N]
-                                            [--hz N] [--frames N]
+                                            [--hz N] [--frames N] [--reduce-effects 1]
                WindowServer headless        [--width N] [--height N] [--hz N] [--frames N] [--nodes N]
                                             [--assert-missed-permille N]
                WindowServer bench-metronome [--hz N] [--frames N] [--surfaces N]
@@ -57,7 +57,7 @@ while let flag = args.popFirst() {
     options[name] = n
 }
 let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces", "warmup",
-                          "assert-missed-permille", "assert-cost-p99-us", "watch-reply"]
+                          "assert-missed-permille", "assert-cost-p99-us", "watch-reply", "reduce-effects"]
 for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown option --\(k)"); usage() }
 
 /// A session: serve clients until told to stop (or for `--frames` frames),
@@ -79,6 +79,9 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
         return 1
     }
     defer { server.shutdown() }
+    // `--reduce-effects 1` (or OTO_REDUCE_EFFECTS): every effect takes no
+    // time, so a bench or a test is deterministic (docs/EFFECTS.md).
+    if options["reduce-effects"] == 1 { server.compositor.effectSettings.reduce = true }
     if case .auto = kind { Server.requestRealtime() }
     let outs = server.outputs.map { "\($0.name) (\($0.backendName))" }.joined(separator: ", ")
     let privileged = server.compositor.privilegedSocketPath.map { " and \($0)" } ?? ""

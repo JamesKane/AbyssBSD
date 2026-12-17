@@ -16,6 +16,7 @@ import Foundation
 import Glibc
 #endif
 
+@safe // owns its stop flag and signal sources, freed in deinit; pointers are private
 package final class Server {
     package let session: WlrootsSession
     package let stage = Stage()

@@ -13,6 +13,7 @@
 import CWlroots
 @_spi(Otorongo) import Appearance
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class Toplevel {
     package let xdg: UnsafeMutablePointer<wlr_xdg_toplevel>
     package let surface: UnsafeMutablePointer<wlr_surface>
@@ -49,6 +50,13 @@ package final class Toplevel {
     /// xdg-decoration's object, held until the first commit can answer it
     /// (a configure before then is an assertion inside wlroots, §2.98).
     var xdgDecoration: UnsafeMutablePointer<wlr_xdg_toplevel_decoration_v1>?
+    /// What is drawing it on its way (Effects.swift): into the Dock and out,
+    /// a sheet's slide, its Exposé slot. Its nodes stay visible while it runs.
+    var effect: WindowEffect?
+    /// The shadow is not drawn while the genie runs (strips cost entries).
+    var hideShadow = false
+    /// Where the Dock says this window's tile is (foreign-toplevel `set_rectangle`).
+    var minimizeTarget: Rect?
     /// When this window, hidden, last had a frame callback.
     var hiddenFrameAt: UInt64 = 0
     var suspendedSaid = false

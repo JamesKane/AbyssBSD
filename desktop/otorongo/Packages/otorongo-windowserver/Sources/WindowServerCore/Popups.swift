@@ -22,6 +22,7 @@ package enum PopupGeometry {
     }
 }
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class PopupSurface {
     let popup: UnsafeMutablePointer<wlr_xdg_popup>
     package let surface: UnsafeMutablePointer<wlr_surface>

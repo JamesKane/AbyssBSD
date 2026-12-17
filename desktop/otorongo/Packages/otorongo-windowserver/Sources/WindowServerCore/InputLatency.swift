@@ -63,6 +63,7 @@ package struct InputInFlight: Sendable {
 /// scene shares the stage's one watch; the first to draw the reply on its
 /// display takes it. Whether the surface is hidden behind others on that
 /// display isn't considered.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class ReplyWatch {
     private var surface: UnsafeMutablePointer<wlr_surface>?
     /// The surface has committed new content since the watch was armed.

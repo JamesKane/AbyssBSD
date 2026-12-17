@@ -62,7 +62,7 @@ extension Compositor {
         attachments.removeAll { $0.sheet === s }
         attachments.append(unsafe Attachment(sheet: s, parent: p, edge: edge, offset: offset, resource: resource))
         sheetsAttached += 1
-        if s.mapped { relayout(s); raise(p) }
+        if s.mapped { relayout(s); raise(p); sheetAppeared(s) }
         return true
     }
 

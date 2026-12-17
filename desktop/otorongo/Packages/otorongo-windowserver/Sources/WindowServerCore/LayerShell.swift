@@ -83,6 +83,7 @@ package enum LayerArrange {
 }
 
 /// One layer-shell surface.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class LayerSurface {
     let handle: UnsafeMutablePointer<wlr_layer_surface_v1>
     package let surface: UnsafeMutablePointer<wlr_surface>

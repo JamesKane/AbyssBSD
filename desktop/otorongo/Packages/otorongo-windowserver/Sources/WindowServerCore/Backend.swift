@@ -81,6 +81,7 @@ private final class OutputEvents {
 
 /// The WindowServer's wlroots session. Owns everything with a C lifetime and
 /// tears it down in order: listeners before the objects they listen to.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class WlrootsSession {
     package let display: OpaquePointer
     package let eventLoop: OpaquePointer
@@ -346,6 +347,7 @@ package final class WlrootsSession {
 
 /// A `wlr_output`, driven by the frame clock. A class: it owns C listeners
 /// whose context pointer must stay stable.
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class WlrootsOutput: Output {
     /// The wlroots output while it exists. **Nil while the VT is away** (or
     /// the monitor unplugged): this object, which the scene, the clock and the

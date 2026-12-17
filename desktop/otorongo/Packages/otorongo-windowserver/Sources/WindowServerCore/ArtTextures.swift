@@ -25,9 +25,11 @@ package struct ShadowLayout: Equatable {
     }
 }
 
+@safe // owns every texture it uploads and destroys them in deinit; renderer is private
 package final class ArtTextures {
     private let renderer: UnsafeMutablePointer<wlr_renderer>
     private struct ShadowKey: Hashable { var kind: ShadowArt.Kind; var scale: CGFloat }
+    @safe // textures are borrowed from ArtTextures, which destroys them in deinit; the array is unsafe-typed, so each use is marked
     package struct ShadowPieces {
         package let slices: ShadowArt.Slices
         /// Row-major, top-left first; nil where a piece is empty.
@@ -35,6 +37,7 @@ package final class ArtTextures {
     }
     private var shadows: [ShadowKey: ShadowPieces] = [:]
     private var grips: [CGFloat: UnsafeMutablePointer<wlr_texture>] = unsafe [:]
+    @safe // the texture is borrowed from ArtTextures, which destroys it in deinit; `texture` is unsafe-typed, so each use is marked
     package struct Pointer {
         package let texture: UnsafeMutablePointer<wlr_texture>
         /// Its size and hotspot in layout points.

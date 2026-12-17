@@ -9,6 +9,7 @@
 import CWlroots
 
 /// One node on the stage: the same node in each output's scene.
+@safe // its `content` is an @unsafe borrowed pointer, flagged at every use; the node itself owns nothing it can free twice
 package final class StageNode {
     fileprivate var parts: [(scene: SurfaceScene, node: SceneNode)] = []
     package fileprivate(set) var content: SceneContent
@@ -16,6 +17,7 @@ package final class StageNode {
     package fileprivate(set) var x: Int32, y: Int32, width: Int32, height: Int32
     package fileprivate(set) var visible = true
     package fileprivate(set) var alpha: Float = 1
+    package fileprivate(set) var warp = Warp.none
 
     fileprivate init(_ content: SceneContent, band: SceneBand, x: Int32, y: Int32, width: Int32, height: Int32) {
         self.content = content; self.band = band
@@ -23,6 +25,7 @@ package final class StageNode {
     }
 }
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class Stage {
     package private(set) var scenes: [SurfaceScene] = []
     /// Every live node, bottom to top within each band (for a scene that
@@ -75,18 +78,33 @@ package final class Stage {
         didSet { for s in scenes { unsafe s.acquire = unsafe acquire } }
     }
 
+    /// Run before the main display's frames are latched, with the vblank
+    /// they aim at: the effects' tick. Only the first scene calls it, so one
+    /// frame of the main display is one step of every effect.
+    package var beforeLatch: ((UInt64) -> Void)?
+
     package func adopt(_ scene: SurfaceScene) {
         unsafe scene.acquire = unsafe acquire
         scene.replyWatch = replyWatch
         scenes.append(scene)
+        carryTick()
         for band in SceneBand.allCases {
             for n in nodes where n.band == band { mirror(n, into: scene) }
         }
     }
 
     package func drop(_ scene: SurfaceScene) {
+        scene.beforeLatch = nil
         scenes.removeAll { $0 === scene }
         for n in nodes { n.parts.removeAll { $0.scene === scene } }
+        carryTick()
+    }
+
+    /// The first scene (the main display's) runs the tick; no other does.
+    private func carryTick() {
+        for (i, s) in scenes.enumerated() {
+            s.beforeLatch = i == 0 ? { [unowned self] t in self.beforeLatch?(t) } : nil
+        }
     }
 
     private func mirror(_ n: StageNode, into scene: SurfaceScene) {
@@ -96,6 +114,7 @@ package final class Stage {
             return
         }
         if !n.visible { scene.setVisible(node, false) }
+        if n.warp.kind != .none { scene.setWarp(node, n.warp) }
         n.parts.append((scene, node))
     }
 
@@ -140,6 +159,13 @@ package final class Stage {
         guard n.visible != on else { return }
         n.visible = on
         for p in n.parts { p.scene.setVisible(p.node, on) }
+    }
+
+    /// Draw `n` through an effect's warp (`.none` to stop).
+    package func setWarp(_ n: StageNode, _ w: Warp) {
+        guard n.warp != w else { return }
+        n.warp = w
+        for p in n.parts { p.scene.setWarp(p.node, w) }
     }
 
     package func setAlpha(_ n: StageNode, _ a: Float) {

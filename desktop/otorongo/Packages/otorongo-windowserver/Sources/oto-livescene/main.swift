@@ -9,6 +9,12 @@
 //   oto-livescene --width W --height H --out FILE.png [--desktop #rrggbb]
 //                 [--window x,y,w,h,#rrggbb,title ...] [--active N]
 //                 [--app PATH [--scene NAME]]
+//                 [--effect scale|genie|expose[:PROGRESS] [--hover N]]
+//
+// `--effect` freezes a window effect part way (PHASE6 S4) and captures it:
+// `scale` or `genie` minimises the active window and holds the flight at
+// PROGRESS (0 to 1, default 0.5); `expose` opens Exposé, holds it at
+// PROGRESS (default 1) and, with `--hover N`, puts the pointer on window N.
 //
 // With `--app`, the windows are an AppKit app's own (PHASE3 P3.10): the app
 // at PATH is started against this WindowServer with `--scene NAME`, and each
@@ -49,7 +55,7 @@ func usage() -> Never {
     print("""
         usage: oto-livescene --width W --height H --out FILE.png [--desktop #rrggbb]
                              [--window x,y,w,h,#rrggbb,title ...] [--active N]
-                             [--app PATH [--scene NAME]]
+                             [--app PATH [--scene NAME]] [--effect scale|genie|expose[:PROGRESS] [--hover N]]
         """)
     exit(0)
 }
@@ -64,6 +70,7 @@ func rgb(_ s: Substring) -> (UInt8, UInt8, UInt8)? {
 }
 
 var width: Int32 = 0, height: Int32 = 0, out: String?, active: Int?, appPath: String?, scene: String?
+var effect: (name: String, progress: Float)?, hover: Int?
 var desktop: (UInt8, UInt8, UInt8) = (255, 255, 255)
 var windows: [Window] = []
 var argv = CommandLine.arguments.dropFirst()
@@ -77,6 +84,13 @@ while let flag = argv.popFirst() {
     case "--active": guard let n = Int(v), n >= 0 else { fail("bad --active \(v)") }; active = n
     case "--app": appPath = v
     case "--scene": scene = v
+    case "--hover": guard let n = Int(v), n >= 0 else { fail("bad --hover \(v)") }; hover = n
+    case "--effect":
+        let f = v.split(separator: ":", maxSplits: 1)
+        guard let name = f.first.map(String.init), ["scale", "genie", "expose"].contains(name) else { fail("bad --effect \(v)") }
+        let p = f.count > 1 ? Float(f[1]) : nil
+        guard f.count == 1 || p != nil else { fail("bad --effect progress \(v)") }
+        effect = (name, p ?? (name == "expose" ? 1 : 0.5))
     case "--desktop": guard let c = rgb(Substring(v)) else { fail("bad --desktop \(v)") }; desktop = c
     case "--window":
         // The title is last and may hold commas.
@@ -120,6 +134,9 @@ for o in server.outputs {
     o.background = wlr_render_color(r: Float(desktop.0) / 255, g: Float(desktop.1) / 255, b: Float(desktop.2) / 255, a: 1)
 }
 server.seat.setCursor(.hidden)
+// A still is a still: no effect may be part way when it is taken (a sheet slides in over 0.2 s). `--effect` below
+// asks for one on purpose.
+server.compositor.effectSettings.reduce = true
 
 // The test client, or an AppKit app started against this server.
 let client: OpaquePointer? = unsafe appPath == nil ? tc_connect(dir + "/w") : nil
@@ -203,6 +220,22 @@ for (i, t) in toplevels.enumerated() {
     }
 }
 
+if let effect {
+    let c = server.compositor
+    c.effectSettings = EffectSettings(reduce: false, style: effect.name == "genie" ? .genie : .scale)
+    c.effectSettings.minimiseNs = 3_600_000_000_000
+    c.effectSettings.exposeNs = 3_600_000_000_000
+    if effect.name == "expose" {
+        c.toggleExpose()
+        if let n = hover, n < toplevels.count, let r = c.exposeSlot(of: toplevels[n]) {
+            c.exposeHover(Double(r.x + r.width / 2), Double(r.y + r.height / 2))
+        }
+    } else if let t = server.seat.focused ?? toplevels.last {
+        c.setMinimized(t, true)
+    }
+    c.pinEffects(at: effect.progress)
+    spin(2)
+}
 guard let cap = server.outputs.first?.captureRGB() else { fail("no capture") }
 // RGB → premultiplied RGBA (opaque), the menu bar's rows dropped.
 let W = Int(width), H = Int(height), skip = Int(top)

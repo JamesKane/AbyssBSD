@@ -18,6 +18,7 @@
 
 import CWlroots
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 final class LockSurfaceEntry {
     let lockSurface: UnsafeMutablePointer<wlr_session_lock_surface_v1>
     var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
@@ -30,6 +31,7 @@ final class LockSurfaceEntry {
     var outputName: String { unsafe lockSurface.pointee.output.map { unsafe String(cString: $0.pointee.name) } ?? "" }
 }
 
+@safe // holds compositor-owned pointers only while its destroy listener keeps it registered, and frees its own listeners in deinit; pointer members stay unsafe-typed, so each dereference is marked `unsafe`
 package final class SessionLock {
     private unowned let compositor: Compositor
     private var managerListener: UnsafeMutablePointer<tw_listener>?

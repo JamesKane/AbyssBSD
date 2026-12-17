@@ -74,6 +74,7 @@ package struct SyntheticOutput: Output {
 /// A structure-of-arrays scene of rectangles, preallocated once: the shape
 /// the real scene's walk has, with nothing behind it. For benches and tests
 /// that need no compositor.
+@safe // owns its arrays (sized at init, freed in deinit); indices are checked against the capacity
 package final class SyntheticScene: FrameSink {
     package let count: Int
     private let x, y, w, h: UnsafeMutableBufferPointer<Int32>
