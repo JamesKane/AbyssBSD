@@ -570,8 +570,12 @@ public final class WaylandWindowBackend: WindowBackend {
         let flags = Self.flags(k.modifiers)
         lastKeyCode = KeyCodes.mac(evdev: k.keycode)
         flagsChanged(to: flags)
-        guard let chars = KeyCodes.characters(keysym: k.keysym, text: k.text),
-              let plain = KeyCodes.characters(keysym: k.keysym, text: k.unmodifiedText.isEmpty ? k.text : k.unmodifiedText)
+        guard let plain = KeyCodes.characters(keysym: k.keysym, text: k.unmodifiedText.isEmpty ? k.text : k.unmodifiedText)
+        else { return }
+        // The window system drops control characters from a key's text, so Control-D arrives
+        // with none; Cocoa's `characters` for it is the control character itself (a terminal
+        // needs it, found by T5's real-session run).
+        guard let chars = KeyCodes.characters(keysym: k.keysym, text: k.text) ?? KeyCodes.control(plain, held: flags.contains(.control))
         else { return }
         send(NSEvent.keyEvent(with: k.pressed ? .keyDown : .keyUp, location: location(pointer), modifierFlags: flags,
                               timestamp: NSEvent._now, windowNumber: w.windowNumber, context: nil,
@@ -704,6 +708,17 @@ enum KeyCodes {
         default:
             if (0xffe1...0xffee).contains(keysym) { return nil }  // modifiers
             return text.isEmpty ? nil : text
+        }
+    }
+
+    /// What Control makes of a one-character key: the C0 control (`@A–Z[\]^_` and
+    /// lower case folded), or nil when Control is not held or does not apply.
+    static func control(_ plain: String, held: Bool) -> String? {
+        guard held, plain.unicodeScalars.count == 1, let c = plain.unicodeScalars.first?.value else { return nil }
+        switch c {
+        case 0x40...0x5F: return String(Unicode.Scalar(UInt8(c - 0x40)))
+        case 0x61...0x7A: return String(Unicode.Scalar(UInt8(c - 0x60)))
+        default: return nil
         }
     }
 

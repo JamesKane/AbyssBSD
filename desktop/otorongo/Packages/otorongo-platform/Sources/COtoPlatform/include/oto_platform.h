@@ -168,6 +168,10 @@ int oto_pty_spawn(const char *path, char *const argv[], char *const envp[], cons
  * 13.1+). 0, or an errno value (ENOSYS where there is no such action). */
 int oto_spawn_file_actions_closefrom(posix_spawn_file_actions_t *fa, int lowfd);
 
+/* The name of the slave side of `master` ("/dev/pts/3"), copied into buf.
+ * 0, or -1 with errno. */
+int oto_pty_name(int master, char *buf, size_t len);
+
 /* TIOCSWINSZ; the kernel sends SIGWINCH to the foreground group. */
 int oto_pty_resize(int master, unsigned short rows, unsigned short cols);
 

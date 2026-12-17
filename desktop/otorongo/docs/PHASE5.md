@@ -256,8 +256,10 @@ the jail. Added for this phase:
 
 - [ ] **TextEdit** opens, edits, saves and reopens plain text and RTF, with
   undo and redo across a save; its window passes the `texteditor` check
-- [ ] **Terminal** runs the user's shell, `vi` and `top` draw correctly, and
-  copy and paste work; its window passes `commandprompt`
+- [x] **Terminal** runs the user's shell, `vi` and `top` draw correctly, and
+  copy and paste work; its window passes `commandprompt` (T5, 2026-12-17: the shell in a
+  real session on Linux and FreeBSD, `vi` and `top` by the smoke, copy and paste in
+  tests; the inspector and preferences are not built)
 - [ ] **A Services round trip** works from one application to another
 - [ ] Open and Save panels used by TextEdit, and by a GTK app through the
   portal; sheets for Save changes? and Save
@@ -503,7 +505,7 @@ Built in `otorongo-appkit`, `otorongo-windowserver`, `otorongo-services` and
 
 Built in `otorongo-text` (`OtoRTF`), `otorongo-appkit` and a new package,
 `otorongo-apps` (`TextEditCore`, `TextEdit`, `oto-texteditscene`). **Not
-committed** when written. Green on Linux; **the jail has not run it**.
+committed** when written (now `d023fb2`). Green on Linux, and in the FreeBSD jail for `otorongo-text`, `otorongo-appkit`, `otorongo-apps` and `otorongo-shell` (2026-12-17).
 
 - **RTF as bytes** (`OtoRTF`, from the published specification only). `RTFReader`
   reads font and colour tables, character styles (font, size, bold, italic,
@@ -570,4 +572,103 @@ committed** when written. Green on Linux; **the jail has not run it**.
   buttons ("ruler-lite").
 - **Tests:** `OtoRTFTests` (10), `AttributedRTFTests` (3) and `TextFormatActionTests`
   (3) in AppKit, `TextEditCoreTests` (9). Each runs in a fraction of a second.
+
+### T5. Terminal (2026-12-17)
+
+Built in `otorongo-apps` (`TerminalEngine`, `TerminalCore`, `Terminal`,
+`oto-terminalscene`, `oto-terminalsmoke`), with small changes in `otorongo-appkit` and
+`otorongo-platform`; **not committed** when written.
+
+- **The emulator** (`TerminalEngine`, no AppKit, no pty). ADE's Swift terminal core
+  (`de/terminal` at `e329b0c2^`, SALVAGE "Adapt": our own code) brought across:
+  `VTParser` (Paul Williams's state machine, bytes in, `VTAction`s out; UTF-8 decoded
+  in the ground state, a broken rune becomes U+FFFD and never swallows an ESC; OSC
+  as bytes), `Screen` (cells, the pen, scroll regions, the alternate screen,
+  1049/1047/47, DECSC/DECRC, DECCKM, DECAWM, origin mode, tab stops, bracketed
+  paste 2004, ICH/DCH/ECH/IL/DL, REP, SGR with 256 colours and direct colour, DEC
+  line drawing, the replies to DA and DSR, resize with history), `Selection` and
+  `Paste` (copy across scrollback, wrapped lines copied as one, word and line
+  ranges, bracketed pastes that cannot end themselves) and `KeyEncoder`, **changed**
+  to take Cocoa's characters (function keys in 0xF700…) instead of X11 keysyms.
+  XCTest's 22 tests ported to swift-testing, plus a property: a screen fed one byte
+  at a time ends as one fed all at once. **Emulation level (P5.0f):** xterm's subset
+  as `TERM=xterm-256color`; **left out:** double-width characters (every scalar is
+  one column), combining marks, mouse reporting, double-height lines, 132 columns,
+  window-manipulation `CSI t`, DECSCUSR.
+- **`TerminalSession`.** The screen and a program on a pty (`Spawn.onTerminal`): a
+  `DispatchSource` read source feeds output to the screen, one `onChange` per batch;
+  the terminal's own replies go back; keys and pastes go in through `send` (a short
+  write waits for a write source); the program ends on EIO (Linux) or end of file
+  (FreeBSD) and is reaped (`SIGHUP`, then `reap`), its status kept; `resize` sets the
+  screen and `TIOCSWINSZ`; `close` kills a program still running. It runs the user's
+  `$SHELL` as `-l` (the login shell; `Spawn` resolves `argv[0]`, so `-zsh` is not
+  used), with `TERM=xterm-256color` and `COLORTERM=truecolor`.
+- **`TerminalView`** (`@Responder`). The reference's geometry, measured from
+  `commandprompt`: cells 6 × 14 for a 10-pt Monaco, text from x = 5, the first row 3
+  below the top, a flat `0x55` block for the cursor (an outline when the window is not
+  in front; no blink, as the reference's is steady); each cell drawn at its own
+  position, never as a run (the stand-in face's 6.02 advance would drift over 80
+  columns). The view is as tall as its history and sits in an `NSScrollView` with
+  `leavesRoomForGrowBox`; it follows the bottom while output arrives and stays put
+  when scrolled up. Keys through `KeyEncoder`; a click selects, a double-click a word,
+  a triple-click a line, a drag extends; Copy, Paste (bracketed when asked), Select
+  All, Clear Scrollback (⌘K). **Left out:** input methods and marked text, mouse
+  reporting to programs, autoscroll while dragging, a blinking cursor, colours for
+  bold-as-bright, the Terminal inspector (no reference; composed screens come later).
+- **`TerminalWindowController`, menus, `TerminalAppDelegate`.** The window is
+  503 × 365 (23 of title, 342 of content: 24 rows) with an 80-column grid; it
+  resizes the shell's grid with the window; when the shell ends the window stays and
+  says "[Process completed]" (Jaguar's); closing it kills the shell. Menus as
+  Jaguar's: Terminal, Shell (New Shell ⌘N, Close Window), Edit, Scrollback, Window,
+  Help (dimmed). `tools/make-terminal-app.sh` makes `Terminal.app` (untried).
+- **Small changes elsewhere.** `AppKit`: `NSFont.advance(of:)`, `lineHeight` and
+  `draw(_:baseline:color:flipped:in:)` as SPI (`NSFontDrawing.swift`): there is no
+  public string drawing yet. `OtoPlatform`: `Spawn.terminalName` (the pty's slave
+  name, for the title). **`oto_child_release` now kills and waits itself on FreeBSD**
+  as on Linux: on 15.2 closing a `pdfork` descriptor no longer kills or reaps the child
+  (it did on 15.1, PHASE1 P1.2); `droppingTheHandleLeavesNoZombie` and
+  `droppingARunningChildKillsIt` failed in the jail until then, and closing a Terminal
+  window depends on it.
+- **Reference check:** `terminal-appkit` (`refcheck/scenes/terminal-appkit.plist`, a
+  live scene of `oto-terminalscene` with the reference's text fed in, no shell)
+  **passes with 17 accepted** (the three lights): window frame, scroller and grow-box
+  corner, row pitch, and the cursor block's position and colour are compared;
+  masked: the five text rows and the prompt row's left (the reference's Monaco is a
+  1-bit bitmap face, ours the theme's anti-aliased stand-in), the split-pane control
+  above the scroller (not built), the title (`refcheck/terminal-appkit.md`).
+- **`vi` and `top` draw correctly:** `tools/smoke/terminal.sh` runs
+  `oto-terminalsmoke`, which runs `vi` and `top` through the real session and
+  emulator and checks the screen: vi's lines and `~` column, an insert and Escape
+  reaching it, `:wq` writing the file, top's header and table, `q` ending it.
+  **Linux: ok; FreeBSD jail (nvi, FreeBSD's top): ok.**
+- **Tests:** `TerminalEngineTests` (23: the parser, wrapping, editing, regions, the
+  alternate screen, SGR, replies, modes, resize, keys, selection, paste, the
+  one-byte-at-a-time property), `SessionTests` (7, on real ptys: output and exit
+  status, `TERM`, keys and pastes through `cat`, the replies to `CSI 6n` reaching
+  `dd`, a resize reaching `stty size`, a missing program, closing), `WindowTests` (5).
+  Each takes milliseconds.
+- **Terminal as a real process in a real session:** `tools/smoke/terminal-session.sh`
+  starts `loginwindow` headless (WindowServer, bootstrapd), runs the real `Terminal`
+  program, clicks its window, types `touch FILE` and Return through the virtual
+  keyboard (the file appears: Wayland seat → `NSEvent` → `KeyEncoder` → pty → shell),
+  then Control-D, which ends the shell and leaves the window up. **Linux and the jail: ok.**
+  It found a framework bug: **Control chords never reached applications.** The window
+  system drops control characters from a key's text, so `KeyCodes.characters` was nil for
+  Control-D and `WaylandBackend.key` dropped the event; it now folds the unmodified key
+  (`KeyCodes.control`, `KeyCodeTests`) as Cocoa's `characters` has it. And the full
+  Linux run, which had to recompile everything after the platform change, surfaced
+  hidden strict-memory-safety warnings in T3's `WindowServerCore/Sheets.swift` (a stored
+  `OpaquePointer`, unmarked uses): fixed (the resource is kept as a `UInt`), so
+  `tools/dev test` is green in a clean build.
+- **Not done:** `tools/make-terminal-app.sh` and Terminal.app through lsd's launch path;
+  copy and paste in the real session (they are tested at the view and session level);
+  the inspector; Terminal's preferences; the split-pane control. **TextEdit's**
+  exit-checklist box stays unticked until it too has a real-session run.
+- **Run (2026-12-17):** Linux: `otorongo-apps` (TextEdit 9, `TerminalEngine` 23, `TerminalCore` 12)
+  green, the `terminal-appkit` scene passes, `tools/smoke/terminal.sh` ok. Jail
+  (FreeBSD 15.2, which the host runs now: the jail was not running after the host's
+  reboot and was started with `tools/ci/make-jail.sh start`): `otorongo-platform` 30
+  (after the `oto_child_release` fix), `otorongo-text`, `otorongo-appkit` 524,
+  `otorongo-apps` 9 + 23 + 12, and the smoke (`vi` and `top` on nvi and FreeBSD's
+  top) all green. The benches were not run (the frame path did not change).
 

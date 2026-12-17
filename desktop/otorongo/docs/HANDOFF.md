@@ -3,13 +3,30 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (later): Phase 5 T5, Terminal, is built.** ([PHASE5 §10](PHASE5.md), "T5"):
+ADE's Swift emulator core brought across as `TerminalEngine` (xterm subset, bytes in),
+`TerminalSession` (pty, read source, replies, resize, kill on close), `TerminalView`
+(`commandprompt`'s 6 × 14 grid, the 0x55 cursor, selection, copy and bracketed paste),
+the window, menus and app, in `otorongo-apps`; `terminal-appkit` passes (17 accepted);
+`tools/smoke/terminal.sh` shows `vi` and `top` drawing correctly on Linux **and in the
+jail**. **Found on the way:** the jail host now runs FreeBSD 15.2, where closing a
+`pdfork` descriptor no longer kills or reaps (PHASE1's 15.1 finding); `oto_child_release`
+does both itself now. The jail had to be started after the host's reboot
+(`ssh abyss-build 'sh /tmp/make-jail.sh start'` after copying `tools/ci/make-jail.sh`).
+Terminal also ran **as the real program in a real headless session**
+(`tools/smoke/terminal-session.sh`, Linux and jail), which found that **Control chords
+never reached applications** (fixed in `WaylandBackend.key`) and, in the clean full build,
+hidden strict-safety warnings in T3's `Sheets.swift` (fixed). **Not done:** TextEdit has
+no real-session run yet (its checklist box stays unticked; Terminal's is ticked), the
+Terminal inspector and preferences, `make-terminal-app.sh` through lsd. **Next:** T6
+(Services), or TextEdit's real-session run.
+
 **Update 2026-12-17: Phase 5 T4, TextEdit, is built, uncommitted and unpushed**
 ([PHASE5 §10](PHASE5.md), "T4"). New: `OtoRTF` (RTF as bytes), `NSTextStorage(rtf:)`
 and `rtf(from:)`, `NSRulerView`, the Format actions on `NSTextView`, the package
 `otorongo-apps` (`TextEditCore`, `TextEdit`, `oto-texteditscene`), and the scene
 `texteditor-appkit` (passes with 18 accepted). Linux is green (`tools/dev test`, every
-package); **the jail has not run T4** (`tools/dev freebsd 'tools/dev test'`; the benches
-are not needed, the frame path did not change). **Not done:** TextEdit as a process in a
+package); the jail has run T4's packages (text, appkit, apps, shell: green). **Not done:** TextEdit as a process in a
 real session (no smoke; `tools/make-textedit-app.sh` is untried there), the rest of
 Jaguar's ruler strip (point field, line spacing, locks, tab types), dragging ruler
 markers. Also fixed on the way: an unmarked unsafe use in `WaylandClient/TextInput.swift`

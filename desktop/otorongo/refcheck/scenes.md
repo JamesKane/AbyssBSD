@@ -65,6 +65,7 @@ and `scenes/appkit-*.plist`; a `crop` judges one control.
 | `appkit-scroller-h@openfile` (its horizontal bar, 2026-11-30) | **PASS (with 2 accepted)** | 2, the thumb's ends | `scroller-h` |
 | `appkit-toolbar@menu-1` (an `NSToolbar` under a title bar with its button, 2026-11-30) | **PASS (with accepted)** | the two lit traffic lights, and the divider one column left | `gadget.close-active`, `gadget.minimize-active`, `toolbar-appkit` |
 | `texteditor-appkit` (TextEdit's window: ruler, alignment buttons, scroller and its grow-box corner, 2026-12-17) | **PASS (with 18 accepted)** | 18, inside the three lights (as `texteditor-live`) | `live-window-state`, `gadget.minimize-active`, `gadget.zoom-active`; masks: the strip right of the buttons (not built), the typed text, the ruler's numerals, the title (`texteditor-appkit`) |
+| `terminal-appkit` (Terminal's window: 80×24 grid at 6×14, the block cursor, scroller and its grow-box corner, 2026-12-17) | **PASS (with 17 accepted)** | 17, inside the three lights | `gadget.close-active`, `gadget.minimize-active`, `gadget.zoom-active`; masks: the five text rows and the prompt row's left (a bitmap font vs ours), the split-pane control (not built), the title (`terminal-appkit`) |
 
 Every control here is pixel-identical (within 1 level) to Phase 1's own part
 render of the same crop; the accepted regions are those parts' recorded

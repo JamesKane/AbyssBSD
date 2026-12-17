@@ -369,16 +369,14 @@ int oto_child_reap(oto_child *c, int *status) {
 
 void oto_child_release(oto_child *c) {
     if (c == NULL || c->fd < 0) return;
-#if defined(__FreeBSD__)
-    /* The kernel kills a running child and reaps it when its last process
-     * descriptor closes: nothing to wait for. */
-    close(c->fd);
-#else
-    /* A pidfd's close does neither: end the child, then wait for it. */
+    /* End the child, then wait for it, on both systems. A pidfd's close does
+     * neither; and FreeBSD's pdfork descriptor did both when it closed on 15.1
+     * (P1.2) but does not on 15.2 (the zombie stays, a running child lives on:
+     * found by T5's jail run, where closing a Terminal window must end its
+     * shell). Doing it ourselves is right on either. */
     (void)kill((pid_t)c->pid, SIGKILL);
     while (waitpid((pid_t)c->pid, NULL, 0) < 0 && errno == EINTR) {}
     close(c->fd);
-#endif
     c->fd = -1;
     c->pid = -1;
 }
@@ -471,6 +469,16 @@ int oto_spawn_detached(const char *path, char *const argv[], char *const envp[],
 }
 
 /* -------------------------------------------------------- pseudo-terminal */
+
+/* The slave's name. ptsname's buffer is static, so this is for one thread at
+ * a time (Terminal's main thread); the spawner above copies at once. */
+int oto_pty_name(int master, char *buf, size_t len) {
+    const char *name = ptsname(master);
+    if (name == NULL) return -1;
+    if (buf == NULL || strlen(name) >= len) { errno = ENAMETOOLONG; return -1; }
+    memcpy(buf, name, strlen(name) + 1);
+    return 0;
+}
 
 int oto_pty_resize(int master, unsigned short rows, unsigned short cols) {
     struct winsize ws;

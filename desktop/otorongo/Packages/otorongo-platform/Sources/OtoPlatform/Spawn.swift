@@ -204,6 +204,13 @@ public enum Spawn {
         return TerminalProcess(master: OwnedFD(master), child: Child(c))
     }
 
+    /// The name of a terminal's slave side (`/dev/pts/3`), for a title; nil if the system won't say.
+    public static func terminalName(_ master: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 128)
+        guard unsafe oto_pty_name(master, &buffer, buffer.count) == 0 else { return nil }
+        return unsafe String(cString: buffer)
+    }
+
     /// Tell a terminal its new size; the kernel sends SIGWINCH.
     public static func resizeTerminal(_ master: Int32, rows: UInt16, columns: UInt16) throws(SystemError) {
         guard oto_pty_resize(master, rows, columns) == 0 else { throw SystemError.last("TIOCSWINSZ") }

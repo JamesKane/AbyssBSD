@@ -16,10 +16,11 @@ final class Attachment {
     weak var parent: Toplevel?
     let edge: UInt32
     var offset: Int32
-    let resource: OpaquePointer
+    /// The protocol object's address, kept as a number: a stored pointer would make this class unsafe to use.
+    let resource: UInt
 
     init(sheet: Toplevel, parent: Toplevel, edge: UInt32, offset: Int32, resource: OpaquePointer) {
-        self.sheet = sheet; self.parent = parent; self.edge = edge; self.offset = offset; self.resource = resource
+        self.sheet = sheet; self.parent = parent; self.edge = edge; self.offset = offset; self.resource = UInt(bitPattern: resource)
     }
 }
 
@@ -38,14 +39,14 @@ extension Compositor {
         unsafe hooks.set_offset = { ctx, attachment, offset in
             guard let ctx = unsafe ctx, let attachment = unsafe attachment else { return }
             let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            c.setOffset(of: OpaquePointer(attachment), to: offset)
+            unsafe c.setOffset(of: OpaquePointer(attachment), to: offset)
         }
         unsafe hooks.detach = { ctx, attachment in
             guard let ctx = unsafe ctx, let attachment = unsafe attachment else { return }
             let c = unsafe Unmanaged<Compositor>.fromOpaque(ctx).takeUnretainedValue()
-            c.detach(OpaquePointer(attachment))
+            unsafe c.detach(OpaquePointer(attachment))
         }
-        windowRequests = unsafe withUnsafePointer(to: &hooks) { unsafe tw_windows_create(session.display, $0) }
+        unsafe windowRequests = unsafe withUnsafePointer(to: &hooks) { unsafe tw_windows_create(session.display, $0) }
         if unsafe windowRequests == nil { ServerLog.say("otorongo_window_v1: could not create the global") }
     }
 
@@ -56,10 +57,10 @@ extension Compositor {
 
     private func attach(_ resource: OpaquePointer, client: OpaquePointer, surface: UnsafeMutablePointer<wl_resource>,
                         parent: UnsafeMutablePointer<wl_resource>, edge: UInt32, offset: Int32) -> Bool {
-        guard let s = toplevel(of: surface, client: client), let p = toplevel(of: parent, client: client),
+        guard let s = unsafe toplevel(of: surface, client: client), let p = unsafe toplevel(of: parent, client: client),
               s !== p, !isAncestor(s, of: p) else { return false }
         attachments.removeAll { $0.sheet === s }
-        attachments.append(Attachment(sheet: s, parent: p, edge: edge, offset: offset, resource: resource))
+        attachments.append(unsafe Attachment(sheet: s, parent: p, edge: edge, offset: offset, resource: resource))
         sheetsAttached += 1
         if s.mapped { relayout(s); raise(p) }
         return true
@@ -78,13 +79,13 @@ extension Compositor {
     }
 
     private func setOffset(of resource: OpaquePointer, to offset: Int32) {
-        guard let a = attachments.first(where: { $0.resource == resource }) else { return }
+        guard let a = attachments.first(where: { $0.resource == UInt(bitPattern: resource) }) else { return }
         a.offset = offset
         if let s = a.sheet, s.mapped { relayout(s) }
     }
 
     private func detach(_ resource: OpaquePointer) {
-        attachments.removeAll { $0.resource == resource }
+        attachments.removeAll { $0.resource == UInt(bitPattern: resource) }
     }
 
     /// `t` has gone: what hung from it, and what it hung from, are alone.

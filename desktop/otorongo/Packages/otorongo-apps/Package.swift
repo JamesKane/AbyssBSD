@@ -11,14 +11,42 @@ let package = Package(
     name: "otorongo-apps",
     products: [
         .executable(name: "TextEdit", targets: ["TextEdit"]),
+        .library(name: "TerminalEngine", targets: ["TerminalEngine"]),
+        .library(name: "TerminalCore", targets: ["TerminalCore"]),
+        .executable(name: "Terminal", targets: ["Terminal"]),
+        .executable(name: "oto-terminalscene", targets: ["oto-terminalscene"]),
+        .executable(name: "oto-terminalsmoke", targets: ["oto-terminalsmoke"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
         .executable(name: "oto-texteditscene", targets: ["oto-texteditscene"]),
     ],
     dependencies: [
         .package(path: "../otorongo-appkit"),
         .package(path: "../otorongo-text"),
+        .package(path: "../otorongo-platform"),
     ],
     targets: [
+        // Terminal's emulator: bytes in, a grid of cells out; no window, no pty (PHASE5 T5).
+        .target(name: "TerminalEngine", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .testTarget(name: "TerminalEngineTests", dependencies: ["TerminalEngine"]),
+        .target(name: "TerminalCore", dependencies: [
+            "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "Terminal", dependencies: [
+            "TerminalCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Terminal's window as a picture, for the reference check (PHASE5 T5).
+        .executableTarget(name: "oto-terminalscene", dependencies: [
+            "TerminalCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .executableTarget(name: "oto-terminalsmoke", dependencies: [
+            "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "TerminalCoreTests", dependencies: [
+            "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .target(name: "TextEditCore", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "OtoRTF", package: "otorongo-text"),
