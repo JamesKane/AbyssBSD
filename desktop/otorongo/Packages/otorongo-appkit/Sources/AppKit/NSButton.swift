@@ -100,6 +100,9 @@ open class NSButtonCell: NSActionCell {
     // MARK: Geometry
 
     static let bezelHeight: CGFloat = 23
+    /// A small push button (`controlSize == .small`): an 18 px body and two rows of shadow.
+    static let smallBezelHeight: CGFloat = 20
+    var pushBezelHeight: CGFloat { controlSize == .small ? Self.smallBezelHeight : Self.bezelHeight }
     static let boxSize: CGFloat = 18
     static let titleGap: CGFloat = 4
     static let disclosureSize: CGFloat = 11
@@ -109,15 +112,16 @@ open class NSButtonCell: NSActionCell {
         let f = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let tw = TextLine(buttonTitle, font: f).width.rounded(.up)
         if isCheckbox || isRadio { return NSSize(width: Self.boxSize + Self.titleGap + tw, height: Self.boxSize) }
-        return NSSize(width: max(tw + 34, 69), height: Self.bezelHeight)
+        return NSSize(width: max(tw + 34, 69), height: pushBezelHeight)
     }
 
     /// The bezel's rectangle in a frame (see the file comment).
     func bezelRect(_ r: NSRect) -> NSRect {
-        guard r.height > Self.bezelHeight else { return r }
+        let h = pushBezelHeight
+        guard r.height > h else { return r }
         let inset: CGFloat = r.width > 12 ? 6 : 0
-        return NSRect(x: r.minX + inset, y: r.minY + ((r.height - Self.bezelHeight) / 2).rounded(.down),
-                      width: r.width - 2 * inset, height: Self.bezelHeight)
+        return NSRect(x: r.minX + inset, y: r.minY + ((r.height - h) / 2).rounded(.down),
+                      width: r.width - 2 * inset, height: h)
     }
 
     /// The square of a checkbox or radio, at the left, centred vertically.
@@ -168,7 +172,8 @@ open class NSButtonCell: NSActionCell {
         if changesState, state == .on { s.insert(.pressed) }
         s.remove(.on)
         let useDefault = isDefaultButton && isEnabled && !s.contains(.pressed)
-        drawPart(useDefault ? "button.default" : "button", state: PartState(s, label: buttonTitle),
+        let part = useDefault ? "button.default" : (controlSize == .small ? "button.small" : "button")
+        drawPart(part, state: PartState(s, label: buttonTitle),
                  in: bezelRect(cellFrame), flipped: flipped, context: c)
     }
 

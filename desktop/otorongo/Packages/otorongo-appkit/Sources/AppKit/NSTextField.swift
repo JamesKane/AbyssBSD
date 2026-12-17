@@ -29,6 +29,8 @@ internal import OtoTextModel
 open class NSTextFieldCell: NSActionCell {
     open var placeholderString: String? { didSet { controlView?.needsDisplay = true } }
     open var drawsBackground = false { didSet { controlView?.needsDisplay = true } }
+    /// The square bezel (dark top and left, light bottom and right) of Date & Time's time field (`timedate-1`), for a bezeled field.
+    @_spi(Otorongo) open var usesSquareBezel = false { didSet { controlView?.needsDisplay = true } }
     open var backgroundColor: NSColor? = .textBackgroundColor
     open var textColor: NSColor? = .controlTextColor
     /// Whether the text takes the colour that shows on a dark background:
@@ -86,7 +88,7 @@ open class NSTextFieldCell: NSActionCell {
             let placeholder = (editor == nil && text.isEmpty) ? (placeholderString ?? "") : ""
             var s: DrawState = []
             if !isEnabled { s.insert(.disabled) }
-            drawPart("textfield", state: PartState(s, label: partLabel, placeholder: placeholder),
+            drawPart(usesSquareBezel ? "textfield.square" : "textfield", state: PartState(s, label: partLabel, placeholder: placeholder),
                      in: cellFrame, flipped: flipped, context: c)
             if let editor { drawEditing(editor, text: text, in: cellFrame, font: f, flipped: flipped, context: c) }
             else if !isLeft { drawText(text, in: cellFrame, inset: 4, font: f, flipped: flipped, context: c) }
@@ -243,6 +245,10 @@ open class NSTextField: NSControl, NSMenuItemValidation {
     open var isBordered: Bool {
         get { cell?.isBordered ?? false }
         set { cell?.isBordered = newValue; needsDisplay = true }
+    }
+    @_spi(Otorongo) open var usesSquareBezel: Bool {
+        get { (cell as? NSTextFieldCell)?.usesSquareBezel ?? false }
+        set { (cell as? NSTextFieldCell)?.usesSquareBezel = newValue }
     }
     open var drawsBackground: Bool {
         get { textCell?.drawsBackground ?? false }

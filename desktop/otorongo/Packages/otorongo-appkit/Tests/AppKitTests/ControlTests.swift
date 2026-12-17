@@ -146,6 +146,25 @@ final class Target: NSObject {
         #expect(worst(render(s), want) <= 1)
     }
 
+    @Test func aSliderWithALimitLightensTheTrackBeyondIt() {
+        _ = freshApp()
+        let s = NSSlider(frame: NSRect(x: 0, y: 0, width: 347, height: 25))
+        s.numberOfTickMarks = 16
+        s.doubleValue = 0.1318
+        s.limitValue = 0.2
+        let want = renderPart("slider", PartState(parameters: ["value": 0.1318, "ticks": 1, "tickCount": 0, "tickSpacing": 22,
+                                                               "graduated": 1, "limit": 74.5]), 347, 25)
+        #expect(worst(render(s), want) <= 1)
+    }
+
+    @Test func aSquareBezelFieldIsTheSquareFieldPart() {
+        _ = freshApp()
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 22))
+        f.usesSquareBezel = true
+        f.stringValue = "16"
+        #expect(worst(render(f), renderPart("textfield.square", PartState(label: "16"), 80, 22)) <= 1)
+    }
+
     @Test func aSeparatorBoxIsTheSeparatorPart() {
         _ = freshApp()
         let b = NSBox(frame: NSRect(x: 0, y: 0, width: 200, height: 5))

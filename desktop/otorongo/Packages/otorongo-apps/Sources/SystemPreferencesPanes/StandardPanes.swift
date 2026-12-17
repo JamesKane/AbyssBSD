@@ -8,13 +8,36 @@ import PrefPaneKit
 
 @MainActor
 public enum StandardPanes {
-    public static func registry(store: PreferenceStore = PreferenceStore()) -> PaneRegistry {
+    public static func registry(store: PreferenceStore = PreferenceStore(), sceneClock: Date? = nil) -> PaneRegistry {
         let r = PaneRegistry.standard()
         func build(_ id: String, _ make: @escaping @MainActor () -> NSPreferencePane) {
             guard let d = r.pane(id) else { return }
             r.register(PaneDescriptor(id: id, title: d.title, group: d.group, iconName: d.iconName, make: make))
         }
         build("general") { GeneralPane(store: store) }
+        build("energySaver") { EnergySaverPane(store: store) }
+        build("international") { InternationalPane(store: store) }
+        // A scene (`oto-prefsscene`) fixes the clock and opens the padlock, as the references show.
+        build("dateTime") {
+            sceneClock.map { c in DateTimePane(store: store, sender: { _ in (.failed, "scene") }, now: { c },
+                                               timeZone: "America/Los_Angeles", startsUnlocked: true) }
+                ?? DateTimePane(store: store)
+        }
+        build("displays") { DisplaysPane(store: store) }
+        build("keyboard") { KeyboardPane(store: store) }
+        build("mouse") { MousePane(store: store) }
+        build("myAccount") { MyAccountPane() }
+        build("accounts") { AccountsPane() }
+        build("loginItems") { LoginItemsPane(store: store) }
+        build("sound") { SoundPane(store: store) }
+        build("network") { NetworkPane() }
+        build("sharing") { SharingPane() }
+        build("softwareUpdate") { SoftwareUpdatePane() }
+        build("startupDisk") { StartupDiskPane(store: store) }
+        build("screenEffects") { ScreenEffectsPane(store: store) }
+        build("universalAccess") { UniversalAccessPane(store: store) }
+        build("desktop") { DesktopPane(store: store) }
+        build("dock") { DockPane() }
         return r
     }
 }

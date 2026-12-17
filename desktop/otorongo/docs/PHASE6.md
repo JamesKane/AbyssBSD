@@ -120,3 +120,41 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
   returns, and it idles at no CPU. It found a real fault the unit tests did not: the controller had no action
   table (`@Responder`), so the toolbar's Show All crashed with "unrecognized selector". A test now sends the
   actions through `NSApplication`.
+
+### S2. Panes (2026-12-17)
+Built by four parallel agents, each in its own files, then reviewed together. 24 panes are registered; five stay
+placeholders (CDs & DVDs, ColorSync, Internet, QuickTime, Speech).
+- **With a Jaguar reference, scenes pass:** General, Displays (2), Keyboard (2), Mouse, Energy Saver (2),
+  Date & Time (4), Screen Effects (3), Universal Access (4), International 2–4: 23 of 25 `sysprefs-*` scenes PASS,
+  every accepted region citing a part record.
+- **Known FAIL, recorded:** `sysprefs-intl-1` (about 64 px: the language list's scroll-arrow rows) and
+  `sysprefs-intl-5` (the Input Menu table has no flag pictures; its checkboxes, header and scroller differ).
+  Their records say so. Left open for the exit checklist.
+- **Composed, no reference (REFERENCE-SCREENS §5):** Desktop, Dock, My Account, Accounts, Login Items, Sound,
+  Network, Sharing, Software Update, Startup Disk (`refcheck/sysprefs-<id>-composed.md`).
+- **Through `settings-helper`:** Date & Time (`setTimeZone`, `setTime`) and Sharing (`setHostName`, `setSharing`),
+  by an injected sender and only when unlocked. `setSharing` is still unsupported in the helper, so Remote Login
+  reverts; no NTP plan exists.
+- **Saved, not applied:** key repeat, pointer speed, display options, Universal Access switches. The seat and
+  compositor must read them.
+- **Debt found:** `openPane` is unwired in the shell (Energy Saver → Screen Effects, Date & Time → International);
+  `NSScrollView` with a document view before a frame crashes in `visibleRect`; `NSSlider` got `limitValue` twice
+  (two agents' edits: check they agree); no public way to ask for the graduated track; no part for the tall
+  Universal Access buttons or the white square pop-up; Edit…/Options… in International do nothing.
+- **Gates:** `otorongo-apps` 195 tests, AppKit 587, Appearance 40 pass; `tools/dev check` ok; the System
+  Preferences smoke ok on Linux. Not yet run in the jail.
+
+### S3. Greeter, PAM (2026-12-17; screen lock still to do)
+- **PAM:** `oto_pam.c` opens libpam at run time (no headers needed), `PAM.authenticate` in `OtoPlatform`; a missing
+  library is `unavailable`, never a refusal. Checked by hand against the real libpam (a wrong password: refused
+  after PAM's delay); the tests avoid PAM's delay.
+- **Greeter:** `GreeterCore` (model with the list, password, logging-in screens, three refusals back to the list;
+  `UserList` from the account database's bytes; async authentication) and `oto-greeter`. `login-1/2/3` pass as
+  `greeter-login-*` with the mark, title, picture, glass buttons and text masked (composed; recorded).
+- **loginwindow:** `--greeter PATH ARG … --` runs the greeter first and reads one line (`GreeterAnswer`, tested).
+  **Limit:** this loginwindow runs as the user whose session it is, so the greeter can only log that person in; a
+  root loginwindow that sets user and group IDs is needed for other accounts. Restart/Shut Down end the session
+  with a message (they act only in a root loginwindow).
+- **Smoke:** `tools/smoke/greeter.sh`: a wrong password does not start the session, the right one does.
+- **Our mark:** the owner's panther head (cut out of the supplied picture) replaces the Apple placeholder in the
+  system menu and login window (P4.0e settled).

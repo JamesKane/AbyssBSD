@@ -24,6 +24,9 @@ open class NSSliderCell: NSActionCell {
     open var numberOfTickMarks = 0 { didSet { controlView?.needsDisplay = true } }
     open var tickMarkPosition: NSSlider.TickMarkPosition = .below
     open var allowsTickMarkValuesOnly = false
+    /// A value past which the track is lightened (the display's sleep may not outlast the computer's:
+    /// power-1's second slider; the `slider` part's `graduated` and `limit`). nil: none.
+    open var limitValue: Double? { didSet { controlView?.needsDisplay = true } }
 
     public required init() {
         super.init()
@@ -80,10 +83,15 @@ open class NSSliderCell: NSActionCell {
             "ticks": numberOfTickMarks > 0 ? 1 : 0,
             "tickCount": Double(numberOfTickMarks),
         ]
-        // The part places at most 12 ticks by count; more go by spacing,
+        if let l = limitValue, maxValue > minValue {
+            let length = isVertical(cellFrame) ? cellFrame.height : cellFrame.width
+            params["graduated"] = 1
+            params["limit"] = 8.5 + Double((l - minValue) / (maxValue - minValue)) * Double(length - 17)
+        }
+        // The part places at most 13 ticks by count; more go by spacing,
         // the knob's travel (the length less 17) over the gaps between them
         // (power-1: 16 ticks, 22 px apart; refcheck appkit-slider@power-1).
-        if numberOfTickMarks > 12 {
+        if numberOfTickMarks > 13 {
             let length = isVertical(cellFrame) ? cellFrame.height : cellFrame.width
             params["tickCount"] = 0
             params["tickSpacing"] = Double(length - 17) / Double(numberOfTickMarks - 1)
@@ -159,6 +167,11 @@ open class NSSlider: NSControl {
     open var tickMarkPosition: TickMarkPosition {
         get { sliderCell?.tickMarkPosition ?? .below }
         set { sliderCell?.tickMarkPosition = newValue }
+    }
+    /// See `NSSliderCell.limitValue`.
+    open var limitValue: Double? {
+        get { sliderCell?.limitValue }
+        set { sliderCell?.limitValue = newValue }
     }
     open var allowsTickMarkValuesOnly: Bool {
         get { sliderCell?.allowsTickMarkValuesOnly ?? false }

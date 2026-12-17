@@ -20,9 +20,15 @@ import SystemPreferencesPanes
     init(_ name: String) { self.name = name }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let c = SystemPreferencesWindowController(registry: StandardPanes.registry(store: PreferenceStore(suiteName: "com.otorongo.prefsscene")))
+        let c = SystemPreferencesWindowController(registry: StandardPanes.registry(store: PreferenceStore(suiteName: "com.otorongo.prefsscene"),
+                                                                         sceneClock: Date(timeIntervalSince1970: 1_085_095_260)))   // 2004-05-20 16:21 PDT, as `timedate-1`
         controller = c
-        if name != "showall" { c.select(name) }
+        if name != "showall" {
+            // `id:N` shows the Nth tab of a tabbed pane.
+            let parts = name.split(separator: ":", maxSplits: 1).map(String.init)
+            c.select(parts[0])
+            if parts.count == 2, let n = Int(parts[1]) { (c.current as? PaneTabSelecting)?.selectTab(n) }
+        }
         c.window?.setFrameOrigin(NSPoint(x: 14, y: 0))
         c.showPreferences()
     }
