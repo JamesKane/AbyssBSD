@@ -18,6 +18,12 @@
 # AbyssBSD received and compressed with gzip-9 (zfs_freebsd_gzip); FreeBSD scrubs it and sends it,
 # which must give the sum of its own copy (tests/corpus/zfs/abz2gz-recv-md5.txt).
 #
+# With "enc", the image is the blank disk after a run with abyss.test.zfs_keep=enc: the pool
+# abzenc, with an aes-256-gcm dataset, an aes-128-ccm one and a third that began with a
+# passphrase and was rekeyed to the raw key in the file enc.key (tests/corpus/zfs/z3/enc.key),
+# which must be next to pool.img. FreeBSD loads the keys, mounts, checks the files' contents and
+# scrubs.
+#
 # The machine has pools of its own, so: a disk pool's image is put on a memory disk and a
 # file pool's image is a file alone in a directory, the pool is imported from that alone,
 # under a name beginning "abz1", with -R (which keeps mount points under the directory) and
@@ -27,8 +33,8 @@ set -eu
 dir=$1
 kind=$2
 case $kind in
-disk|file|gzip) ;;
-*) echo "usage: exchange.sh dir disk|file|gzip" >&2; exit 1 ;;
+disk|file|gzip|enc) ;;
+*) echo "usage: exchange.sh dir disk|file|gzip|enc" >&2; exit 1 ;;
 esac
 pool=abz1ours
 # A send stream names its dataset, so the gzip pool keeps its own name for the sums to compare.
@@ -52,6 +58,27 @@ if [ $kind = gzip ]; then
     zpool status -v $pool
     echo "$pool/again@capture sends $(doas zfs send $pool/again@capture | md5)"
     echo "FreeBSD's copy sends 9ea7eb4b6bde6d71115fccc49c02ee8d"
+    exit 0
+fi
+
+if [ $kind = enc ]; then
+    md=$(doas mdconfig -a -t vnode -f "$dir/pool.img")
+    doas zpool import -N -o cachefile=none -R "$dir/alt" -d /dev/$md abzenc $pool
+    zfs list -r -o name,encryption,keyformat,keystatus,encryptionroot $pool
+    for d in gcm ccm pass; do
+        doas zfs load-key -L file://$dir/enc.key $pool/$d
+        doas zfs set mountpoint=/$d $pool/$d
+        n=0
+        while [ $n -lt 150 ]; do
+            [ "$(cat "$dir/alt/$d/d/f$n")" = "file$n" ] || { echo "BAD $d/d/f$n"; exit 1; }
+            n=$((n + 1))
+        done
+        echo "$d: 150 small files read, random is $(doas md5 -q "$dir/alt/$d/random")"
+        ls -la "$dir/alt/$d"
+    done
+    echo "made by FreeBSD" | doas tee "$dir/alt/gcm/fromfreebsd" >/dev/null
+    doas zpool scrub -w $pool
+    zpool status -v $pool
     exit 0
 fi
 

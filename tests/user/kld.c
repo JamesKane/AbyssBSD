@@ -1287,7 +1287,8 @@ zfs_disk_pool(void)
 	char command[256], disk[16], node[32], value[8];
 	int keep;
 
-	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0;
+	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0 &&
+	    strcmp(value, "enc") != 0;
 	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
 	snprintf(node, sizeof(node), "/dev/%s", disk);
 	ZPOOL("create", "-m", "none", "abzdisk", node, NULL);
@@ -4830,7 +4831,7 @@ zfs_encrypted(void)
 		    "n=0; while [ $n -lt 150 ]; do /rescue/echo file$n >d/f$n; n=$((n+1)); done; "
 		    "/rescue/ln -s random link; /rescue/chmod 600 random") == 0, "files");
 		(void)zfs_fsx_run("-N 20000 -S 7");
-		snprintf(command, sizeof(command), "/rescue/md5 -q /tmp/zmnt/random >/tmp/sum%d", i);
+		snprintf(command, sizeof(command), "/rescue/md5 -q /tmp/zmnt/random >/tmp/sum%d; /rescue/cat /tmp/sum%d", i, i);
 		CHECK(shell(command) == 0, "md5");
 		CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
 		ZFS("unload-key", set[i], NULL, NULL, NULL, NULL);
