@@ -162,7 +162,7 @@ open class NSScrollView: NSView {
         let canV = hasVerticalScroller && _vertical != nil, canH = hasHorizontalScroller && _horizontal != nil
         guard autohidesScrollers else { return (canV, canH) }
         var area = inner
-        area.size.height = max(0, area.height - headerHeight)
+        area.size.height = max(0, area.height - headerHeight - rulerHeight)
         let document = _clip.documentView?._naturalSize ?? .zero
         var v = false, h = false
         for _ in 0..<2 {
@@ -179,13 +179,17 @@ open class NSScrollView: NSView {
         defer { tiling = false }
         let area = inner, shown = scrollersShown(), w = NSScroller.width
         let header = headerHeight
+        let ruler = rulerHeight
         let size = NSSize(width: max(0, area.width - (shown.vertical ? w : 0)),
-                          height: max(0, area.height - header - (shown.horizontal ? w : 0)))
+                          height: max(0, area.height - header - ruler - (shown.horizontal ? w : 0)))
         placeHeader(in: area, height: header, clipWidth: size.width, besideScroller: shown.vertical)
-        _clip.frame = NSRect(x: area.minX, y: area.minY + header, width: size.width, height: size.height)
+        placeRuler(in: area, height: ruler, clipWidth: size.width)
+        _clip.frame = NSRect(x: area.minX, y: area.minY + header + ruler, width: size.width, height: size.height)
         if let s = _vertical {
             s.isHidden = !shown.vertical
-            s.frame = NSRect(x: area.maxX - w, y: area.minY + header, width: w, height: size.height)
+            // Over the window's grow box the scroller stops short, as a Jaguar one does (`texteditor`).
+            let room = leavesRoomForGrowBox && shown.vertical && !shown.horizontal ? w : 0
+            s.frame = NSRect(x: area.maxX - w, y: area.minY + header + ruler, width: w, height: max(0, size.height - room))
         }
         if let s = _horizontal {
             s.isHidden = !shown.horizontal
@@ -193,6 +197,47 @@ open class NSScrollView: NSView {
         }
         reflect()
         needsDisplay = true
+    }
+
+    // MARK: The grow box's corner (PHASE5 T4)
+
+    /// The scroll view is in the window's bottom right corner, under its grow box: its vertical
+    /// scroller stops a scroller's width short and the corner is a white square with a grey edge
+    /// above and to its left (`texteditor`). Not Cocoa's: there it is automatic. Here it is asked
+    /// for, so the Finder's windows, checked against their references without it, stay as they are.
+    @_spi(Otorongo) open var leavesRoomForGrowBox = false { didSet { if leavesRoomForGrowBox != oldValue { tile() } } }
+
+    // MARK: The ruler (PHASE5 T4)
+
+    /// Whether the scroll view has a horizontal ruler to show; `rulersVisible` shows it.
+    open var hasHorizontalRuler = false { didSet { if hasHorizontalRuler != oldValue { tile() } } }
+    open var rulersVisible = false { didSet { if rulersVisible != oldValue { tile() } } }
+    private var _rulerView: NSRulerView?
+    open var horizontalRulerView: NSRulerView? {
+        get { _rulerView }
+        set {
+            if _rulerView !== newValue { _rulerView?.removeFromSuperview() }
+            _rulerView = newValue
+            newValue?.scrollView = self
+            tile()
+        }
+    }
+    open func toggleRuler(_ sender: Any?) { rulersVisible.toggle() }
+
+    private var rulerHeight: CGFloat {
+        hasHorizontalRuler && rulersVisible ? (_rulerView?.requiredThickness ?? 0) : 0
+    }
+
+    private func placeRuler(in area: NSRect, height: CGFloat, clipWidth: CGFloat) {
+        guard let ruler = _rulerView else { return }
+        if height > 0 {
+            if ruler.superview !== self { addSubview(ruler) }
+            ruler.isHidden = false
+            // As wide as the scroll view: the band runs over the scroller too, as the reference's does.
+            ruler.frame = NSRect(x: area.minX, y: area.minY + headerHeight, width: area.width, height: height)
+        } else {
+            ruler.isHidden = true
+        }
     }
 
     // MARK: A table's header
@@ -329,6 +374,14 @@ open class NSScrollView: NSView {
         if let v = _vertical, let h = _horizontal, !v.isHidden, !h.isHidden {
             c.setFillColor(NSColor.white.cgColor)
             c.fill(NSRect(x: v.frame.minX, y: h.frame.minY, width: v.frame.width, height: h.frame.height))
+        }
+        if leavesRoomForGrowBox, let v = _vertical, !v.isHidden {
+            let corner = NSRect(x: v.frame.minX, y: v.frame.maxY, width: v.frame.width, height: NSScroller.width)
+            c.setFillColor(NSColor.white.cgColor)
+            c.fill(corner)
+            c.setFillColor(CGColor(gray: 0xd9 / 255.0, alpha: 1))
+            c.fill(CGRect(x: corner.minX, y: corner.minY, width: corner.width, height: 1))
+            c.fill(CGRect(x: corner.minX, y: corner.minY, width: 1, height: corner.height))
         }
         switch borderType {
         case .noBorder:

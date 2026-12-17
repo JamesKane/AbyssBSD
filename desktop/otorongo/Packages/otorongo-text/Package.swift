@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "OtoTextModel", targets: ["OtoTextModel"]),
         .library(name: "OtoUndo", targets: ["OtoUndo"]),
         .library(name: "OtoAttributeValue", targets: ["OtoAttributeValue"]),
+        .library(name: "OtoRTF", targets: ["OtoRTF"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -35,9 +36,12 @@ let package = Package(
         // The base class of AppKit's attribute values (NSFont, NSColor, ...), so
         // Foundation's NSAttributedString can hold them (spike P5.0a).
         .target(name: "OtoAttributeValue", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // RTF as bytes, into a neutral model: no AppKit, no fonts (PHASE5 T4).
+        .target(name: "OtoRTF", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "OtoTextTests", dependencies: ["OtoText"], resources: [.copy("Fonts")],
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "OtoTextModelTests", dependencies: ["OtoTextModel"]),
+        .testTarget(name: "OtoRTFTests", dependencies: ["OtoRTF"]),
         .testTarget(name: "OtoUndoTests", dependencies: ["OtoUndo"]),
         .testTarget(name: "OtoAttributeValueTests", dependencies: ["OtoAttributeValue"]),
     ]

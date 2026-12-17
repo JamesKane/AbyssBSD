@@ -3,6 +3,20 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17: Phase 5 T4, TextEdit, is built, uncommitted and unpushed**
+([PHASE5 §10](PHASE5.md), "T4"). New: `OtoRTF` (RTF as bytes), `NSTextStorage(rtf:)`
+and `rtf(from:)`, `NSRulerView`, the Format actions on `NSTextView`, the package
+`otorongo-apps` (`TextEditCore`, `TextEdit`, `oto-texteditscene`), and the scene
+`texteditor-appkit` (passes with 18 accepted). Linux is green (`tools/dev test`, every
+package); **the jail has not run T4** (`tools/dev freebsd 'tools/dev test'`; the benches
+are not needed, the frame path did not change). **Not done:** TextEdit as a process in a
+real session (no smoke; `tools/make-textedit-app.sh` is untried there), the rest of
+Jaguar's ruler strip (point field, line spacing, locks, tab types), dragging ruler
+markers. Also fixed on the way: an unmarked unsafe use in `WaylandClient/TextInput.swift`
+(T1's) that made `tools/dev test` stop at `otorongo-samples`. **Next:** T5 (Terminal) or T6
+(Services); the Services exit uses a TextEdit provider (P5.0e), so T6 is unblocked.
+Everything below this paragraph dates from before T4.
+
 **Update 2026-12-02:** Phase 5 has begun. Its scope is ruled ([PHASE5](PHASE5.md))
 and **T1, the text system, is built** (`UndoManager`, attributed storage,
 layout manager, `NSTextView`, `NSFontManager`, the field editor on it, text-input

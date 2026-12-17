@@ -498,3 +498,76 @@ Built in `otorongo-appkit`, `otorongo-windowserver`, `otorongo-services` and
   and `tools/dev check` ok. The jail ran `otorongo-appkit`, `otorongo-shell`,
   `otorongo-services` and `otorongo-windowserver` green, each test well under a second
   (the slowest, a drawer's, 0.8 s). The benches were not run.
+
+### T4. TextEdit (2026-12-17)
+
+Built in `otorongo-text` (`OtoRTF`), `otorongo-appkit` and a new package,
+`otorongo-apps` (`TextEditCore`, `TextEdit`, `oto-texteditscene`). **Not
+committed** when written. Green on Linux; **the jail has not run it**.
+
+- **RTF as bytes** (`OtoRTF`, from the published specification only). `RTFReader`
+  reads font and colour tables, character styles (font, size, bold, italic,
+  underline, strike, colours, super and subscript, `\up` and `\dn`), paragraph
+  styles (alignment, indents, spacing, line height, tab stops), text in Windows-1252
+  or Mac Roman and `\uN`, and skips what it does not know (`\*` groups, pictures,
+  the style sheet, lists, fields) without an error. `RTFWriter` writes 7-bit ASCII
+  (`\'hh` for Windows-1252, else `\uN?`), each paragraph opened with `\pard`, styles
+  as changes. A neutral model (`RTFDocument`) sits between them and AppKit. 10 tests, 1 ms.
+  **Left out:** tables, lists, pictures, headers, fields, character sets other than
+  the two, `\sbasedon`-style style sheets (a named style is not applied).
+- **`NSTextStorage(rtf:)` and `NSAttributedString.rtf(from:)`**
+  (`NSAttributedStringRTF.swift`). The reader is a method of the *storage*, not of
+  `NSAttributedString` as on a Mac: the stock class can't hold AppKit's attribute
+  values on this Foundation (P5.0a). **Deviation:** no `documentAttributes`
+  parameters. A font keeps the name it was written with (Helvetica stays Helvetica
+  in the file), though the theme draws it in its interface face.
+- **Format actions on `NSTextView`:** `alignLeft:`, `alignCenter:`, `alignRight:`,
+  `alignJustified:` (whole paragraphs, one undo "Alignment"), `underline:` (toggles;
+  "Underline"), `changeColor:` ("Set Color"), `toggleRuler:` (title says Show or
+  Hide). All go through `modifyAttributes`, one undoable replace; with no
+  selection the typing attributes change.
+- **`NSRulerView`, `NSRulerMarker`** and `NSScrollView.hasHorizontalRuler`,
+  `rulersVisible`, `horizontalRulerView`: Jaguar's ruler from `texteditor`
+  (measured pixel by pixel: the scale line, ticks of 1/2/3/10 rows with fainter
+  tails, numerals, ▶ at every half inch, the first-line and right-indent houses).
+  The text view keeps the markers current from the paragraph at the selection.
+  **Deviations:** shapes, not `NSImage`; markers can't be dragged, added or
+  removed with the mouse; inches only; no vertical ruler.
+  `NSScrollView.leavesRoomForGrowBox` (SPI) shortens the vertical scroller above the
+  window's grow box and draws the corner, as the reference's does; it is opt-in so
+  the Finder's windows, checked without it, stay as they are.
+- **Smaller changes to the kit:** `NSDocument` is `@Responder` and a window
+  controller's document is in the action chain (Save and Revert from the menu);
+  `NSWindowController` answers `windowWillReturnUndoManager` with the document's, so
+  a text view's edits and the document's change count meet; the `@Responder` macro
+  now writes the action table one statement per action (`NSTextView` has too many
+  actions for one dictionary literal: the type checker gave up).
+- **TextEdit** (`TextEditCore`). `TextEditDocument` (RTF and plain text; new
+  documents are rich, Helvetica 12; plain is Monaco 10; "Make Plain Text" and
+  "Make Rich Text" keep the characters and drop the styling and the undo history),
+  `PlainText` (UTF-8, UTF-16 with a byte-order mark, else Latin-1, as bytes; line
+  ends read as LF), `TextEditWindowController` (the reference's 475 × 473 window, a
+  text view in a scroll view under the ruler), `TextEditRulerAccessory` (the four
+  alignment buttons, drawn to the reference's pixels, the chosen one pressed in),
+  `TextEditMenus` (TextEdit, File, Edit with Find, Format with Font and Text,
+  Window, Help, dimmed), `TextEditFindPanel` (find and replace fields and the
+  buttons, over `performFindPanelAction:`), `TextEditAppDelegate` (document types,
+  files from the launch, quit asks about each edited document). `tools/make-textedit-app.sh`
+  makes `TextEdit.app` with `CFBundleDocumentTypes` for lsd.
+- **Exit criterion** ("edits, saves and undoes RTF and plain text"): holds in tests
+  without a window server (`TextEditDocumentTests`: RTF saved and reopened with bold
+  and underline, plain text as bytes, undo and redo across a save, Make Plain Text,
+  a bad RTF refused, the menu's alignment reaches the text in front, the Find panel
+  finds and replaces). **Not run:** TextEdit as a real process under a real session
+  (no smoke yet; `tools/make-textedit-app.sh` and the session's launch path are
+  untried for it).
+- **Reference check:** `texteditor-appkit` (`refcheck/scenes/texteditor-appkit.plist`,
+  a live scene of `oto-texteditscene`) passes with 18 accepted (the three lights, as
+  `texteditor-live`); masked: the strip right of the alignment buttons, the typed
+  text and caret, the title and the ruler's seven numerals
+  (`refcheck/texteditor-appkit.md`). **What `texteditor` shows that is not built:**
+  the point field, the two line-spacing controls, the lock buttons and the tab-type
+  buttons ("ruler-lite").
+- **Tests:** `OtoRTFTests` (10), `AttributedRTFTests` (3) and `TextFormatActionTests`
+  (3) in AppKit, `TextEditCoreTests` (9). Each runs in a fraction of a second.
+

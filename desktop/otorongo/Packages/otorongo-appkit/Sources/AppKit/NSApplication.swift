@@ -801,6 +801,8 @@ open class NSApplication: NSResponder {
             }
             if !out.contains(where: { $0 === w }) { out.append(w) }
             if let d = w.delegate, !out.contains(where: { $0 === d }) { out.append(d) }
+            // A window controller's document gets the actions too (Save, Revert), as in Cocoa.
+            if let doc = (w.delegate as? NSWindowController)?.document, !out.contains(where: { $0 === doc }) { out.append(doc) }
         }
         walk(keyWindow)
         if mainWindow !== keyWindow { walk(mainWindow) }

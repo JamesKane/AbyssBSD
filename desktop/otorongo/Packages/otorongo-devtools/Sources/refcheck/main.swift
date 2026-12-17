@@ -128,7 +128,7 @@ func liveScene(_ live: SceneRecipe.Live, width: Int, height: Int, desktop: RGB) 
         // the debug build of the integration package or the shell's (the
         // Finder's scenes).
         let given = ProcessInfo.processInfo.environment["OTO_REFCHECK_APPS"].flatMap { $0.isEmpty ? nil : $0 }
-        let directories = given.map { [$0] } ?? ["otorongo-integration", "otorongo-shell"].map {
+        let directories = given.map { [$0] } ?? ["otorongo-integration", "otorongo-shell", "otorongo-apps"].map {
             repoRoot().appendingPathComponent("Packages/\($0)/.build/debug").path
         }
         guard let path = directories.map({ $0 + "/" + app.product })

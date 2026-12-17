@@ -22,6 +22,7 @@ public enum NSDocumentSaveOperation: Int, Sendable {
     case saveOperation, saveAsOperation, saveToOperation
 }
 
+@Responder
 @MainActor
 open class NSDocument: NSObject, NSWindowDelegate {
     public override init() { super.init() }
@@ -278,6 +279,9 @@ open class NSWindowController: NSResponder, NSWindowDelegate {
     public override convenience init() { self.init(window: nil) }
 
     open func windowTitle(forDocumentDisplayName displayName: String) -> String { displayName }
+
+    /// A document's windows share its undo manager (Cocoa's controller answers so too).
+    open func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { document?.undoManager }
 
     open func synchronizeWindowTitleWithDocumentName() {
         guard let window, let document else { return }

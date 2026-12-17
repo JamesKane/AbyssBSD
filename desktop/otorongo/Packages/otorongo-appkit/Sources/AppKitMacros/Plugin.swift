@@ -46,9 +46,11 @@ public struct ResponderMacro: MemberMacro, ExtensionMacro {
         for m in declaration.memberBlock.members {
             guard let f = m.decl.as(FunctionDeclSyntax.self), hasAction(f) else { continue }
             let (sel, call) = try selectorAndCall(f)
-            entries.append("Selector(\"\(sel)\"): { target, sender in (target as! \(name)).\(call) }")
+            entries.append("table[Selector(\"\(sel)\")] = { target, sender in (target as! \(name)).\(call) }")
         }
-        let table = entries.isEmpty ? "[:]" : "[\n" + entries.joined(separator: ",\n") + "\n]"
+        // One statement per action: a dictionary literal of this many closures is more
+        // than the type checker will take in reasonable time (NSTextView's).
+        let body = entries.joined(separator: "\n")
         let isRoot = protocols.contains { $0.trimmedDescription.hasSuffix("ActionTarget") }
         // An open class's table must be open, so an app's subclass can add
         // to it; a public one's public.
@@ -57,13 +59,17 @@ public struct ResponderMacro: MemberMacro, ExtensionMacro {
         if isRoot {
             return ["""
             @MainActor \(raw: access)class var _otoActions: [Selector: ActionMethod] {
-                \(raw: table)
+                var table: [Selector: ActionMethod] = [:]
+                \(raw: body)
+                return table
             }
             """]
         }
         return ["""
         @MainActor \(raw: access)override class var _otoActions: [Selector: ActionMethod] {
-            super._otoActions.merging(\(raw: table)) { _, mine in mine }
+            var table: [Selector: ActionMethod] = super._otoActions
+            \(raw: body)
+            return table
         }
         """]
         #endif

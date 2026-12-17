@@ -162,7 +162,7 @@ public final class TextInput {
     }
 
     private func send(_ s: TextInputState) {
-        s.surrounding.withCString { unsafe zwp_text_input_v3_set_surrounding_text(proxy, $0, s.cursor, s.anchor) }
+        unsafe s.surrounding.withCString { unsafe zwp_text_input_v3_set_surrounding_text(proxy, $0, s.cursor, s.anchor) }
         // The change came from the application, not from the input method.
         unsafe zwp_text_input_v3_set_text_change_cause(proxy, UInt32(ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER.rawValue))
         unsafe zwp_text_input_v3_set_content_type(proxy, s.content.hint, s.content.purpose)

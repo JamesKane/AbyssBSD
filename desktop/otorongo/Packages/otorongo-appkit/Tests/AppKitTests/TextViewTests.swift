@@ -646,3 +646,41 @@ private func make(_ text: String = "", size: NSSize = NSSize(width: 160, height:
         #expect(f.stringValue == "ab cd", "a field is one line")
     }
 }
+
+// PHASE5 T4: what TextEdit's Format menu sends.
+@MainActor @Suite(.serialized) struct TextFormatActionTests {
+    @Test func alignmentTakesTheWholeParagraphsAndUndoesInOneStep() {
+        let (_, tv) = make("one\ntwo\nthree")
+        tv.selectedRange = NSRange(location: 5, length: 1)      // inside "two"
+        tv.alignCenter(nil)
+        func al(_ i: Int) -> NSTextAlignment? {
+            (tv.textStorage?.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle)?.alignment
+        }
+        #expect(al(5) == .center && al(4) == .center && al(7) == .center)
+        #expect(al(0) != .center && al(9) != .center)
+        #expect(tv.selectedRange == NSRange(location: 5, length: 1))
+        tv.undoManager?.undo()
+        #expect(al(5) != .center)
+        #expect(tv.string == "one\ntwo\nthree")
+    }
+
+    @Test func underlineTogglesAndNamesItsUndo() {
+        let (_, tv) = make("abcdef")
+        tv.selectedRange = NSRange(location: 1, length: 3)
+        func u(_ i: Int) -> Int { (tv.textStorage?.attribute(.underlineStyle, at: i, effectiveRange: nil) as? Int) ?? 0 }
+        tv.underline(nil)
+        #expect(u(0) == 0 && u(1) != 0 && u(3) != 0 && u(4) == 0)
+        #expect(tv.undoManager?.undoActionName == "Underline")
+        tv.underline(nil)
+        #expect(u(1) == 0 && u(3) == 0)
+    }
+
+    @Test func withNoSelectionTheTypingAttributesChange() {
+        let (w, tv) = make("ab")
+        tv.selectedRange = NSRange(location: 2, length: 0)
+        tv.underline(nil)
+        type("c", w)
+        #expect((tv.textStorage?.attribute(.underlineStyle, at: 2, effectiveRange: nil) as? Int ?? 0) != 0)
+        #expect((tv.textStorage?.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int ?? 0) == 0)
+    }
+}

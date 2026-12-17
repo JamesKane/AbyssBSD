@@ -252,6 +252,7 @@ open class NSTextView: NSText, NSMenuItemValidation {
         caretVisible = true
         needsDisplay = true
         if scroll { scrollRangeToVisible(_selection) }
+        updateRulerMarkers()
         if notify {
             let n = Notification(name: Self.didChangeSelectionNotification, object: self)
             (delegate as? any NSTextViewDelegate)?.textViewDidChangeSelection(n)
@@ -624,6 +625,117 @@ open class NSTextView: NSText, NSMenuItemValidation {
         }
         replace(range, with: piece, selecting: range, actionName: "Set Font")
         typingAttributes[.font] = fm.convert((typingAttributes[.font] as? NSFont) ?? base)
+    }
+
+    // MARK: The ruler (PHASE5 T4)
+
+    /// Whether the ruler above the text is showing.
+    open var isRulerVisible: Bool { enclosingScrollView?.rulersVisible ?? false }
+
+    /// Format ▸ Show Ruler: makes the scroll view's ruler the first time, then shows and hides it.
+    @IBAction open func toggleRuler(_ sender: Any?) {
+        guard let scroll = enclosingScrollView else { return }
+        if scroll.horizontalRulerView == nil {
+            let r = NSRulerView(scrollView: scroll, orientation: .horizontal)
+            r.clientView = self
+            scroll.horizontalRulerView = r
+        }
+        scroll.horizontalRulerView?.clientView = self
+        scroll.hasHorizontalRuler = true
+        scroll.rulersVisible.toggle()
+        updateRulerMarkers()
+    }
+
+    /// The markers for the paragraph the selection starts in: its indents and tab stops.
+    func updateRulerMarkers() {
+        guard let ruler = enclosingScrollView?.horizontalRulerView, enclosingScrollView?.rulersVisible == true,
+              let s = textStorage, let tc = textContainer else { return }
+        let at = min(_selection.location, max(0, s.length - 1))
+        let style = s.length > 0 ? (unsafe s.attribute(.paragraphStyle, at: at, effectiveRange: nil)) as? NSParagraphStyle : nil
+        let st = style ?? (typingAttributes[.paragraphStyle] as? NSParagraphStyle) ?? NSParagraphStyle.default
+        var markers: [NSRulerMarker] = []
+        func add(_ x: CGFloat, _ shape: NSRulerMarker.Shape) { markers.append(NSRulerMarker(rulerView: ruler, markerLocation: x, shape: shape)) }
+        add(st.firstLineHeadIndent, .firstLineIndent)
+        if st.headIndent != st.firstLineHeadIndent { add(st.headIndent, .leftIndent) }
+        for t in st.tabStops {
+            add(t.location, t.tabStopType == .rightTabStopType ? .rightTab : t.tabStopType == .centerTabStopType ? .centerTab
+                : t.tabStopType == .decimalTabStopType ? .decimalTab : .leftTab)
+        }
+        ruler.setMarkers(markers)
+        let width = tc.size.width - 2 * tc.lineFragmentPadding
+        ruler.rightIndentLocation = st.tailIndent > 0 ? st.tailIndent : width + st.tailIndent
+    }
+
+    // MARK: Format menu actions (PHASE5 T4)
+
+    /// Changes the attributes of what is selected, run by run, as one undoable
+    /// edit; with no selection, the typing attributes change instead.
+    /// `paragraphs` widens the range to whole paragraphs, for paragraph styles.
+    func modifyAttributes(named actionName: String, paragraphs: Bool = false,
+                          _ change: (inout [NSAttributedString.Key: Any]) -> Void) {
+        guard isEditable, let s = textStorage else { return }
+        var range = _selection
+        if paragraphs { range = (s.string as NSString).paragraphRange(for: range) }
+        if range.length == 0 {
+            var t = typingAttributes
+            change(&t)
+            typingAttributes = t
+            if !paragraphs { return }
+            // An empty paragraph: nothing to change in the text yet.
+            return
+        }
+        let piece = NSTextStorage(attributedString: s.attributedSubstring(from: range))
+        var at = 0
+        while at < piece.length {
+            var eff = NSRange()
+            var a = unsafe piece.attributes(at: at, effectiveRange: &eff)
+            change(&a)
+            piece.setAttributes(a, range: eff)
+            at = max(NSMaxRange(eff), at + 1)
+        }
+        let keep = _selection
+        replace(range, with: piece, selecting: keep, actionName: actionName)
+        var t = typingAttributes
+        change(&t)
+        typingAttributes = t
+    }
+
+    private func align(_ a: NSTextAlignment) {
+        modifyAttributes(named: "Alignment", paragraphs: true) { attrs in
+            let style = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            style.alignment = a
+            attrs[.paragraphStyle] = style
+        }
+    }
+    @IBAction open func alignLeft(_ sender: Any?) { align(.left) }
+    @IBAction open func alignCenter(_ sender: Any?) { align(.center) }
+    @IBAction open func alignRight(_ sender: Any?) { align(.right) }
+    @IBAction open func alignJustified(_ sender: Any?) { align(.justified) }
+
+    /// Underlines what is selected, or takes the underline off if all of it has one.
+    @IBAction open func underline(_ sender: Any?) {
+        guard let s = textStorage else { return }
+        var all = _selection.length > 0
+        if _selection.length > 0 {
+            var at = _selection.location
+            while at < NSMaxRange(_selection) {
+                var eff = NSRange()
+                let u = (unsafe s.attribute(.underlineStyle, at: at, effectiveRange: &eff) as? Int) ?? 0
+                if u == 0 { all = false; break }
+                at = max(NSMaxRange(eff), at + 1)
+            }
+        } else {
+            all = ((typingAttributes[.underlineStyle] as? Int) ?? 0) != 0
+        }
+        modifyAttributes(named: "Underline") { attrs in
+            if all { attrs.removeValue(forKey: .underlineStyle) } else { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        }
+    }
+
+    /// The colour panel's colour becomes the text colour of the selection.
+    @IBAction open func changeColor(_ sender: Any?) {
+        guard let c = (sender as? NSColorPanel)?.color else { return }
+        modifyAttributes(named: "Set Color") { $0[.foregroundColor] = c }
     }
 
     // MARK: Undo
@@ -1090,6 +1202,9 @@ open class NSTextView: NSText, NSMenuItemValidation {
         case "cut:", "delete:": return hasSelection && isEditable
         case "paste:", "pasteAsPlainText:": return isEditable && NSPasteboard.general.availableType(from: [.string]) != nil
         case "selectAll:": return (textStorage?.length ?? 0) > 0 && isSelectable
+        case "toggleRuler:":
+            menuItem.title = isRulerVisible ? "Hide Ruler" : "Show Ruler"
+            return isRichText && enclosingScrollView != nil
         case "undo:":
             menuItem.title = undoManager?.undoMenuItemTitle ?? "Undo"
             return undoManager?.canUndo ?? false
