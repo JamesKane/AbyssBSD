@@ -16,7 +16,7 @@
 //!
 //! The thread that reports a stop is the process's `p_xthread`; one
 //! attached to while asleep reports nothing and stays asleep
-//! (`kern.ptrace_attach_transparent`, on in 15.1).
+//! (`debug.ptrace_attach_transparent`, on in 15.1).
 //!
 //! Behavior reference: sys/kern/sys_process.c, sys/kern/kern_sig.c
 //! (`ptracestop`, `sigprocess`, `sig_handle_first_stop`),
@@ -418,7 +418,7 @@ pub(crate) fn wants_signal(p: &Process) -> bool {
 
 /// A signal is sent to traced process `p`: with the attach's stop
 /// pending, a stop signal stops it at once, no thread reporting
-/// (`kern.ptrace_attach_transparent`). Returns whether the signal was
+/// (`debug.ptrace_attach_transparent`). Returns whether the signal was
 /// used up so.
 pub(crate) fn signal_sent(p: &Process, sig: u32, stop_prop: bool) -> bool {
     let tr = p.trace.lock();

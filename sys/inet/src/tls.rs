@@ -231,6 +231,9 @@ impl Socket {
     ///
     /// As [`Socket::tls_enable_tx`], but `EALREADY` spliced.
     pub fn tls_enable_rx(self: &Arc<Self>, en: &Enable<'_>) -> Result<(), Errno> {
+        if !stats::RX_ENABLE.load(Relaxed) {
+            return Err(Errno::ENOTSUP);
+        }
         self.tls_checks(en)?;
         if self.inner.lock().tls_rx.is_some() {
             return Err(Errno::EALREADY);

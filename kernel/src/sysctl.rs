@@ -724,6 +724,22 @@ pub(crate) fn init() {
             Value::int(0),
         )
         .expect("net.local.deferred");
+        t.add_value(
+            local,
+            Number::Auto,
+            "taskcount",
+            "Number of times the garbage collector has run.",
+            Value::Int(alloc::boxed::Box::new(socket::gc_runs)),
+        )
+        .expect("net.local.taskcount");
+        t.add_value(
+            local,
+            Number::Auto,
+            "recycled",
+            "Number of unreachable sockets claimed by the garbage collector.",
+            Value::Int(alloc::boxed::Box::new(socket::gc_recycled)),
+        )
+        .expect("net.local.recycled");
     }
     let sched_node = t
         .add_node(k, Number::Auto, "sched", "Scheduler")
@@ -1045,11 +1061,16 @@ fn tls_nodes(t: &mut sysctl::Tree, ipc: sysctl::NodeId) {
     let stats = t
         .add_node(tls, Number::Auto, "stats", "Kernel TLS offload stats")
         .expect("kern.ipc.tls.stats");
-    let knobs: [(&str, &str, &'static AtomicBool); 2] = [
+    let knobs: [(&str, &str, &'static AtomicBool); 3] = [
         (
             "enable",
             "Enable support for kernel TLS offload",
             &st::ENABLE,
+        ),
+        (
+            "rx_enable",
+            "Enable support for kernel TLS receive offload",
+            &st::RX_ENABLE,
         ),
         (
             "cbc_enable",
