@@ -11,6 +11,7 @@
 # (Packages/otorongo-appkit/.build-sdk), so the development builds are untouched. `-enable-testing` is there because
 # `wc-runloop-probe`, a test helper in the same package, imports WaylandClient with @testable and the build covers it;
 # `-no-verify-emitted-module-interface` because the verifier cannot see the C modules (stage-sdk.sh ships their module map).
+# `--build-system native` because SwiftPM 6.4's default (swiftbuild) keeps the interfaces under Intermediates.noindex, not Modules/.
 # OTO_SWIFT_BUILD names the command and its fixed options (the port passes its offline options); default `swift build`.
 set -eu
 CONFIG=debug
@@ -19,7 +20,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 SWIFT_BUILD=${OTO_SWIFT_BUILD:-swift build}
 cd "$HERE/Packages/otorongo-appkit"
 # shellcheck disable=SC2086
-$SWIFT_BUILD -c "$CONFIG" --product AppKit --scratch-path .build-sdk --enable-parseable-module-interfaces \
+$SWIFT_BUILD -c "$CONFIG" --product AppKit --build-system native --scratch-path .build-sdk --enable-parseable-module-interfaces \
     -Xswiftc -enable-library-evolution -Xswiftc -no-verify-emitted-module-interface -Xswiftc -enable-testing
 cd "$HERE/Packages/otorongo-devtools"
 # shellcheck disable=SC2086

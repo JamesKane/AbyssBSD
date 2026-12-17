@@ -120,3 +120,7 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
   writing direction (`\rtlpar`/`\ltrpar`, `\rtlch`/`\ltrch`) are built with tests and smokes (`hotcorner.sh`, `dockhide.sh`) on Linux.
   The effect-lane 2σ gates still wait for 8 recorded runs; GTK 3 menus and popovers stay unchecked (no GIMP in the jail).
 - **S7 gates (2026-12-17):** Linux: `tools/dev check` and every package suite pass (one load-only flake in `WireMenuCallsTests`, which passes alone and on rerun). Jail: build, all tests, bench (C1/C2/C6/E0–E5, 28 s of 30), and the smokes `hotcorner`, `dockhide`, `session`, `systempreferences`, `samples`, `staged-session` (with `.build` hidden) pass; the jail has no `/run/user`, so it runs `hotcorner` and `staged-session` with `OTO_SMOKE_DIR=/var/tmp/...`.
+- **Follow-ups (2026-12-17):** the greeter and the lock screen ask the PAM service `otorongo` when its file is installed, else `login`
+  (`PAM.defaultService`); `devel/otorongo-devel` ships `.swiftinterface` files (`tools/build-sdk.sh`, `--build-system native`,
+  `OtoAttributeValue` module renamed `OtoAttributes`, a few closed enums `@frozen`), checked by `tools/smoke/sdk-client.sh` on
+  Linux (6.3.1) and on the port's stage in the jail (6.4).

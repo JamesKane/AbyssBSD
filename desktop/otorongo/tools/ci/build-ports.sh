@@ -66,7 +66,7 @@ if [ -n "${OTO_TARBALL:-}" ]; then
     cp "$OTO_TARBALL" "$DISTFILE"
 else
     # Name and layout as GitHub's archive of tag VERSION: one top directory, Otorongo-VERSION.
-    tar -czf "$DISTFILE" --exclude .build --exclude .git --exclude '*.swp' \
+    tar -czf "$DISTFILE" --exclude .build --exclude .build-sdk --exclude .git --exclude '*.swp' \
         -s "|^\\./|Otorongo-$VERSION/|" -C "$HERE" .
 fi
 say "distfile: $DISTFILE ($(wc -c <"$DISTFILE") bytes)"
@@ -99,6 +99,8 @@ for port in "$@"; do
     else
         say "all $(echo "$need" | wc -w | tr -d ' ') build/library dependencies are installed"
     fi
+    # A work directory kept by an earlier run holds build cookies: stage would skip the build and stage old files.
+    pmake "$port" clean >/dev/null 2>&1 || true
     pmake "$port" stage || { say "FAILED: $port: make stage"; status=1; break; }
     pmake "$port" check-plist || { say "FAILED: $port: check-plist"; status=1; }
     pmake "$port" stage-qa || { say "FAILED: $port: stage-qa"; status=1; }

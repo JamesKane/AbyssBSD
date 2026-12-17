@@ -47,7 +47,9 @@ First cut (spike G, option 3): the programs link the Swift runtime and Foundatio
 (`swift build --enable-parseable-module-interfaces` with `-enable-library-evolution` for every kit, in
 `Packages/otorongo-appkit/.build-sdk`), so a client's own Swift 6 compiles them on first use; `libAppKit.a` comes from the
 same build. The SDK is checked by compiling and linking `import AppKit` and an `@Responder` class with `swiftc` against the
-staged tree with no `.swiftmodule` anywhere (Linux, Swift 6.3.1; the jail has 6.4: §4); `SDK.md` has the command line.
+staged tree with no `.swiftmodule` anywhere (`tools/smoke/sdk-client.sh SDKDIR`: ok on Linux with Swift 6.3.1, and in the jail
+with Swift 6.4 on the port's stage). The build pins `--build-system native`: SwiftPM 6.4's default keeps the interfaces under
+`Intermediates.noindex`. `SDK.md` has the command line.
 The kits' own manifests still ask for library evolution only for CoreGraphics, OtoRuntime and AppKit; the SDK build asks it
 of all of them, which needed `@frozen` on a few closed enums (RTF alignment and direction, wire results, the frame buttons)
 and the module `OtoAttributes` (it was `OtoAttributeValue`, named like its class, which a swiftinterface cannot spell).

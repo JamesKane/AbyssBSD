@@ -135,7 +135,7 @@ freebsd() {
     dest=/jails/$jail/home/$user/otorongo
     # Bench results stay where they were measured: excluded, the jail's own
     # are neither overwritten by this host's nor deleted.
-    rsync -a --delete --exclude .build --exclude .git --exclude /import/ --exclude /.claude/ \
+    rsync -a --delete --exclude .build --exclude .build-sdk --exclude .git --exclude /import/ --exclude /.claude/ \
         --exclude '/bench/*.txt' "$ROOT/" "$host:$dest/"
     # shellcheck disable=SC2029
     # Not a login shell: the jail's .profile prints a fortune.
