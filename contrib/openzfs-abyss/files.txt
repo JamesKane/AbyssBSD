@@ -34,7 +34,6 @@ nvpair/nvpair.c
 nvpair/fnvpair.c
 nvpair/nvpair_alloc_spl.c
 nvpair/nvpair_alloc_fixed.c
-zfs/hkdf.c
 zfs/zfs_crrd.c
 unicode/u8_textprep.c
 zcommon/zfeature_common.c
@@ -202,3 +201,4 @@ os/freebsd/spl/list.c
 os/freebsd/spl/spl_string.c
 os/freebsd/spl/spl_sunddi.c
 os/freebsd/zfs/zio_crypt.c
+os/freebsd/zfs/hkdf.c

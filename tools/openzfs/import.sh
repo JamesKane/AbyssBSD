@@ -20,9 +20,10 @@ paths="$paths $z/include/sys $z/include/os/freebsd/zfs"
 # Of FreeBSD's porting layer, what stands alone: the lists and the string wrappers.
 spl="list.c spl_string.c spl_sunddi.c"
 for f in $spl; do paths="$paths $z/module/os/freebsd/spl/$f"; done
-# And of FreeBSD's ZFS layer, the one file that is the encryption's on-disk format, which uses the
-# platform only through freebsd_crypto.h (modules/zfs/src/os/crypto.rs is what stands under it).
-zfsos="zio_crypt.c"
+# And of FreeBSD's ZFS layer, the files of the encryption's on-disk format, which use the platform
+# only through freebsd_crypto.h (modules/zfs/src/os/crypto.rs is what stands under it). FreeBSD's
+# hkdf.c replaces the portable one, which asks the illumos crypto framework.
+zfsos="zio_crypt.c hkdf.c"
 for f in $zfsos; do paths="$paths $z/module/os/freebsd/zfs/$f"; done
 paths="$paths $z/COPYRIGHT $z/LICENSE $z/NOTICE $z/META $z/AUTHORS"
 loose=$(git -C "$src" ls-tree "$tag" "$z/include/" | awk '$2 == "blob" {print $4}')
@@ -58,7 +59,7 @@ for line in text.splitlines():
         names += line.split("=", 1)[1].split()
 simd = re.compile(r"_(sse2|sse41|ssse3|avx2|avx512\w*|sse|intel)\.c$")
 for n in names:
-    if not n.endswith(".c") or simd.search(n):
+    if not n.endswith(".c") or simd.search(n) or n == "hkdf.c":
         continue
     found = [d for d in dirs if os.path.isfile(os.path.join(module, d, n))]
     found = [d for d in found if not d.startswith("os/")]
