@@ -2,3 +2,4 @@
 va_check.c
 xdr_mem.c
 os_layer.c
+crypto_os.c

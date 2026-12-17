@@ -1,0 +1,2 @@
+cargo:rerun-if-changed=c/porting.c
+cargo:rustc-link-arg=/home/jkane/Projects/OS/AbyssBSD-Rust/.claude/worktrees/module-boundary/spikes/kmod/target/aarch64-unknown-none-softfloat/release/build/dummy-cc4530ec5464f7ac/out/porting.o

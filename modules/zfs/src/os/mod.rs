@@ -8,6 +8,7 @@
 mod abd;
 mod arc;
 mod control;
+mod crypto;
 mod create;
 pub(crate) mod cred;
 mod disk;

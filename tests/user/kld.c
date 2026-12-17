@@ -717,24 +717,22 @@ shell(const char *command)
 }
 
 /*
- * A stream to a file and back. A raw stream, sent or received, needs encryption
- * and is refused: the one received is the plain one with the raw feature's bit
- * set in its first record.
+ * A stream to a file and back, and a raw one (of a dataset that is not encrypted, which sends
+ * its blocks as they are).
  */
 static void
 zfs_send_receive(void)
 {
 	struct stat whole, piped;
-	uint8_t bits = 0;
-	int fd;
 
 	CHECK(shell("/rescue/zfs send -v tank/a@one >/tmp/stream") == 0,
 	    "send");
 	CHECK(shell("/rescue/zfs receive -u tank/copy </tmp/stream") == 0,
 	    "receive");
 	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
-	CHECK(shell("/rescue/zfs send -w tank/a@one >/tmp/raw") != 0,
-	    "a raw send");
+	CHECK(shell("/rescue/zfs send -w tank/a@one >/tmp/raw") == 0, "a raw send");
+	CHECK(shell("/rescue/zfs receive -u tank/copy </tmp/raw") == 0, "a raw receive");
+	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
 	/* The same through pipes, both ways. */
 	CHECK(shell("/rescue/zfs send tank/a@one | /rescue/cat >/tmp/piped") == 0 &&
 	    stat("/tmp/stream", &whole) == 0 && stat("/tmp/piped", &piped) == 0 &&
@@ -743,13 +741,6 @@ zfs_send_receive(void)
 	    0, "a receive from a pipe");
 	ZFS("destroy", "-r", "tank/copy", NULL, NULL, NULL);
 	CHECK(unlink("/tmp/piped") == 0, "%s", strerror(errno));
-	fd = open("/tmp/stream", O_RDWR);
-	CHECK(fd >= 0 && pread(fd, &bits, 1, 19) == 1, "%s", strerror(errno));
-	bits |= 0x04;
-	CHECK(pwrite(fd, &bits, 1, 19) == 1, "%s", strerror(errno));
-	close(fd);
-	CHECK(shell("/rescue/zfs receive -u tank/raw </tmp/stream") != 0,
-	    "a raw receive");
 	CHECK(unlink("/tmp/stream") == 0, "%s", strerror(errno));
 	(void)unlink("/tmp/raw");
 }
@@ -1012,10 +1003,6 @@ zfs_refusals(void)
 	ZFS("set", "userquota@0=none", "tank", NULL, NULL, NULL);
 	ZFS("get", "-Hovalue", "userquota@0", "tank", NULL, NULL);
 	SAYS("none");
-	CHECK(zfs_run("/rescue/zfs", "create",
-	    "-oencryption=on", "-okeyformat=passphrase",
-	    "-okeylocation=file:///tmp/key", "tank/secret", NULL) != 0,
-	    "an encrypted dataset was made");
 }
 
 /*
@@ -4727,6 +4714,166 @@ zfs_mounts(int id)
 	printf("kld: zfs datasets mount\n");
 }
 
+/* A file of `len` bytes. */
+static void
+write_file(const char *path, const void *data, size_t len)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+
+	CHECK(fd >= 0 && write(fd, data, len) == (ssize_t)len && close(fd) == 0, "%s: %s", path,
+	    strerror(errno));
+}
+
+/* The MD5 sum of a file is `sum`. */
+static void
+sum_is(const char *path, const char *sum)
+{
+	static char out[128];
+	char *argv[] = { __DECONST(char *, "/rescue/md5"), __DECONST(char *, "-q"),
+	    __DECONST(char *, path), NULL };
+	int status = run(argv, out, sizeof(out));
+
+	CHECK(status == 0 && strncmp(out, sum, 32) == 0, "%s: %d, %.40s, not %s", path, status, out,
+	    sum);
+}
+
+/* The MD5 sum of a file is the one the file `sumfile` holds. */
+static void
+sum_same(const char *path, const char *sumfile)
+{
+	static char want[64];
+	ssize_t n;
+	int fd = open(sumfile, O_RDONLY);
+
+	n = fd >= 0 ? read(fd, want, 32) : -1;
+	CHECK(n == 32, "%s", sumfile);
+	if (fd >= 0)
+		close(fd);
+	want[n == 32 ? 32 : 0] = '\0';
+	sum_is(path, want);
+}
+
+/*
+ * Encryption (docs/ZFS-Z3.md §5.5). FreeBSD 15.2's pool abz3enc (tests/corpus/zfs/z3) holds an
+ * `aes-256-gcm` and an `aes-128-ccm` dataset under one raw key: a read of each, a key that is
+ * wrong, a key that is not loaded. Then datasets of ours, one of each mode and a passphrase's, are
+ * written, remounted after their keys were unloaded, rekeyed, scrubbed and sent raw; with
+ * abyss.test.zfs_keep=enc the pool stays on the blank disk for FreeBSD to read.
+ */
+static void
+zfs_encrypted(void)
+{
+	static unsigned char key[32], wrong[32];
+	char command[320], disk[16], node[32], value[8];
+	int i, keep;
+
+	for (i = 0; i < 32; i++) {
+		key[i] = (unsigned char)i;
+		wrong[i] = (unsigned char)(255 - i);
+	}
+	write_file("/tmp/enc.key", key, sizeof(key));
+	write_file("/tmp/wrong.key", wrong, sizeof(wrong));
+	write_file("/tmp/pass.key", "a passphrase\n", 13);
+	(void)mkdir("/tmp/zmnt", 0755);
+
+	/* What FreeBSD made. */
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz3enc", NULL, NULL);
+	ZFS("get", "-Hovalue", "keystatus", "abz3enc/gcm", NULL, NULL);
+	CHECK(strcmp(zfs_out, "unavailable\n") == 0, "keystatus %s", zfs_out);
+	zfs_fails_saying("/rescue/mount -t zfs abz3enc/gcm /tmp/zmnt 2>&1", "");
+	zfs_fails_saying("/rescue/zfs load-key -L file:///tmp/wrong.key abz3enc/gcm 2>&1",
+	    "Incorrect key");
+	ZFS("load-key", "-L", "file:///tmp/enc.key", "abz3enc/gcm", NULL, NULL);
+	ZFS("load-key", "-L", "file:///tmp/enc.key", "abz3enc/ccm", NULL, NULL);
+	ZFS("get", "-Hovalue", "keystatus", "abz3enc/gcm", NULL, NULL);
+	CHECK(strcmp(zfs_out, "available\n") == 0, "keystatus %s", zfs_out);
+	CHECK(shell("/rescue/mount -t zfs abz3enc/gcm /tmp/zmnt") == 0, "mount gcm");
+	sum_is("/tmp/zmnt/text", "eb774d9f10a3b2bd3ea3f8eeda8c14c4");
+	sum_is("/tmp/zmnt/random", "3f8b9872941fabacb441fde915872467");
+	sum_is("/tmp/zmnt/d/f", "c76472ba190d1b56c59c51b6295e0677");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	CHECK(shell("/rescue/mount -t zfs abz3enc/ccm /tmp/zmnt") == 0, "mount ccm");
+	sum_is("/tmp/zmnt/text", "c53a299319a7a1385b8ff4efc422b95b");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZFS("unload-key", "abz3enc/gcm", NULL, NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "keystatus", "abz3enc/gcm", NULL, NULL);
+	CHECK(strcmp(zfs_out, "unavailable\n") == 0, "keystatus %s", zfs_out);
+	/* A scrub needs no key: it checks the blocks as they are. */
+	ZPOOL("scrub", "-w", "abz3enc", NULL, NULL, NULL);
+	ZPOOL("status", "abz3enc", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("export", "abz3enc", NULL, NULL, NULL, NULL);
+
+	/* What is made here. */
+	keep = kenv(KENV_GET, "abyss.test.zfs_keep", value, sizeof(value)) > 0 &&
+	    strcmp(value, "enc") == 0;
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
+	snprintf(node, sizeof(node), "/dev/%s", disk);
+	ZPOOL("create", "-m", "none", "abzenc", node, NULL);
+	ZFS("create", "-oencryption=aes-256-gcm", "-okeyformat=raw",
+	    "-okeylocation=file:///tmp/enc.key", "abzenc/gcm", NULL);
+	ZFS("create", "-oencryption=aes-128-ccm", "-okeyformat=raw",
+	    "-okeylocation=file:///tmp/enc.key", "abzenc/ccm", NULL);
+	ZFS("create", "-oencryption=aes-256-gcm", "-okeyformat=passphrase", "-opbkdf2iters=100000",
+	    "-okeylocation=file:///tmp/pass.key", "abzenc/pass");
+	ZFS("get", "-Hovalue", "encryption", "abzenc/ccm", NULL, NULL);
+	CHECK(strcmp(zfs_out, "aes-128-ccm\n") == 0, "encryption %s", zfs_out);
+	for (i = 0; i < 3; i++) {
+		static const char *const set[] = { "abzenc/gcm", "abzenc/ccm", "abzenc/pass" };
+		static const char *const keyed[] = { "file:///tmp/enc.key", "file:///tmp/enc.key",
+		    "file:///tmp/pass.key" };
+
+		snprintf(command, sizeof(command), "/rescue/mount -t zfs %s /tmp/zmnt", set[i]);
+		CHECK(shell(command) == 0, "%s", command);
+		CHECK(shell("cd /tmp/zmnt && /rescue/mkdir d && "
+		    "/rescue/dd if=/dev/random of=random bs=64k count=20 status=none && "
+		    "n=0; while [ $n -lt 150 ]; do /rescue/echo file$n >d/f$n; n=$((n+1)); done; "
+		    "/rescue/ln -s random link; /rescue/chmod 600 random") == 0, "files");
+		(void)zfs_fsx_run("-N 20000 -S 7");
+		snprintf(command, sizeof(command), "/rescue/md5 -q /tmp/zmnt/random >/tmp/sum%d", i);
+		CHECK(shell(command) == 0, "md5");
+		CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+		ZFS("unload-key", set[i], NULL, NULL, NULL, NULL);
+		snprintf(command, sizeof(command), "/rescue/mount -t zfs %s /tmp/zmnt 2>&1", set[i]);
+		zfs_fails_saying(command, "");
+		ZFS("load-key", "-L", keyed[i], set[i], NULL, NULL);
+		snprintf(command, sizeof(command), "/rescue/mount -t zfs %s /tmp/zmnt", set[i]);
+		CHECK(shell(command) == 0, "%s", command);
+		snprintf(command, sizeof(command), "/tmp/sum%d", i);
+		sum_same("/tmp/zmnt/random", command);
+		CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	}
+	/* The passphrase becomes a raw key; the data stays. */
+	ZFS("change-key", "-okeyformat=raw", "-okeylocation=file:///tmp/enc.key", "abzenc/pass",
+	    NULL, NULL);
+	ZFS("unload-key", "abzenc/pass", NULL, NULL, NULL, NULL);
+	ZFS("load-key", "abzenc/pass", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abzenc/pass /tmp/zmnt && /rescue/test -s /tmp/zmnt/random "
+	    "&& /rescue/umount /tmp/zmnt") == 0, "rekeyed");
+	ZPOOL("scrub", "-w", "abzenc", NULL, NULL, NULL);
+	ZPOOL("status", "abzenc", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	/* Raw: the blocks leave as they are, and need the key at the other end. */
+	ZFS("snapshot", "abzenc/gcm@one", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/zfs send -w abzenc/gcm@one | /rescue/zfs receive abzenc/raw") == 0,
+	    "raw send");
+	ZFS("get", "-Hovalue", "keystatus", "abzenc/raw", NULL, NULL);
+	CHECK(strcmp(zfs_out, "unavailable\n") == 0, "keystatus %s", zfs_out);
+	ZFS("load-key", "-L", "file:///tmp/enc.key", "abzenc/raw", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abzenc/raw /tmp/zmnt") == 0, "raw receive");
+	sum_same("/tmp/zmnt/random", "/tmp/sum0");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	for (i = 0; i < 3; i++)
+		(void)unlink(i == 0 ? "/tmp/sum0" : i == 1 ? "/tmp/sum1" : "/tmp/sum2");
+	if (keep) {
+		ZPOOL("export", "abzenc", NULL, NULL, NULL, NULL);
+		printf("kld: zfs encrypted pool left on %s\n", node);
+	} else {
+		ZPOOL("destroy", "abzenc", NULL, NULL, NULL, NULL);
+	}
+	printf("kld: zfs encryption\n");
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -4745,6 +4892,7 @@ zfs_disks(void)
 	zfs_disk_grown();
 	zfs_freebsd_pool();
 	zfs_freebsd_gzip();
+	zfs_encrypted();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();

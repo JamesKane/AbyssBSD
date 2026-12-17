@@ -603,33 +603,6 @@ vdev_check_boot_reserve(spa_t *spa, vdev_t *childvd)
 }
 
 /*
- * Encryption comes in stage Z3. A command that asks for it is refused where its
- * parameters are read: later the portable code cannot fail, and asserts that a
- * key can be made. The linker sends the portable code's calls here (--wrap).
- */
-int __real_dsl_crypto_params_create_nvlist(dcp_cmd_t, nvlist_t *, nvlist_t *,
-    dsl_crypto_params_t **);
-int __wrap_dsl_crypto_params_create_nvlist(dcp_cmd_t, nvlist_t *, nvlist_t *,
-    dsl_crypto_params_t **);
-
-int
-__wrap_dsl_crypto_params_create_nvlist(dcp_cmd_t cmd, nvlist_t *props,
-    nvlist_t *crypto_args, dsl_crypto_params_t **dcp_out)
-{
-	uint64_t crypt = ZIO_CRYPT_OFF;
-
-	if (props != NULL)
-		(void) nvlist_lookup_uint64(props,
-		    zfs_prop_to_name(ZFS_PROP_ENCRYPTION), &crypt);
-	if (crypt != ZIO_CRYPT_OFF && crypt != ZIO_CRYPT_INHERIT)
-		return (SET_ERROR(EOPNOTSUPP));
-	if (crypto_args != NULL && !nvlist_empty(crypto_args))
-		return (SET_ERROR(EOPNOTSUPP));
-	return (__real_dsl_crypto_params_create_nvlist(cmd, props, crypto_args,
-	    dcp_out));
-}
-
-/*
  * OpenZFS frees these statistics' data before it deletes them, as FreeBSD's
  * build does too: a sysctl reading one then would read freed memory. Their
  * sysctls go first (--wrap).
@@ -655,75 +628,6 @@ __wrap_ddt_unload(spa_t *spa)
 			zfs_abyss_kstat_hide(spa->spa_ddt[c]->ddt_ksp);
 	}
 	__real_ddt_unload(spa);
-}
-
-/*
- * A raw stream carries an encrypted data set's blocks as they are on disk,
- * which needs the encryption code of stage Z3: without it a receive panics in
- * the sync thread and a send writes a stream with no keys' data. Both are
- * refused, whatever the data set (--wrap).
- */
-int __real_dmu_recv_begin(const char *, const char *, dmu_replay_record_t *,
-    boolean_t, boolean_t, boolean_t, nvlist_t *, nvlist_t *, const char *,
-    dmu_recv_cookie_t *, zfs_file_t *, offset_t *);
-int __wrap_dmu_recv_begin(const char *, const char *, dmu_replay_record_t *,
-    boolean_t, boolean_t, boolean_t, nvlist_t *, nvlist_t *, const char *,
-    dmu_recv_cookie_t *, zfs_file_t *, offset_t *);
-int __real_dmu_send(const char *, const char *, boolean_t, boolean_t,
-    boolean_t, boolean_t, boolean_t, uint64_t, uint64_t, const char *, int,
-    offset_t *, dmu_send_outparams_t *);
-int __wrap_dmu_send(const char *, const char *, boolean_t, boolean_t,
-    boolean_t, boolean_t, boolean_t, uint64_t, uint64_t, const char *, int,
-    offset_t *, dmu_send_outparams_t *);
-int __real_dmu_send_obj(const char *, uint64_t, uint64_t, boolean_t,
-    boolean_t, boolean_t, boolean_t, boolean_t, int, offset_t *,
-    dmu_send_outparams_t *);
-int __wrap_dmu_send_obj(const char *, uint64_t, uint64_t, boolean_t,
-    boolean_t, boolean_t, boolean_t, boolean_t, int, offset_t *,
-    dmu_send_outparams_t *);
-
-int
-__wrap_dmu_recv_begin(const char *tofs, const char *tosnap,
-    dmu_replay_record_t *begin, boolean_t force, boolean_t heal,
-    boolean_t resumable, nvlist_t *localprops, nvlist_t *hidden_args,
-    const char *origin, dmu_recv_cookie_t *drc, zfs_file_t *fp,
-    offset_t *voffp)
-{
-	uint64_t version = begin->drr_u.drr_begin.drr_versioninfo;
-
-	/* A stream made on a machine of the other byte order. */
-	if (begin->drr_u.drr_begin.drr_magic == BSWAP_64(DMU_BACKUP_MAGIC))
-		version = BSWAP_64(version);
-	if (DMU_GET_FEATUREFLAGS(version) & DMU_BACKUP_FEATURE_RAW)
-		return (SET_ERROR(EOPNOTSUPP));
-	return (__real_dmu_recv_begin(tofs, tosnap, begin, force, heal,
-	    resumable, localprops, hidden_args, origin, drc, fp, voffp));
-}
-
-int
-__wrap_dmu_send(const char *tosnap, const char *fromsnap, boolean_t embedok,
-    boolean_t large_block_ok, boolean_t compressok, boolean_t rawok,
-    boolean_t savedok, uint64_t resumeobj, uint64_t resumeoff,
-    const char *redactbook, int outfd, offset_t *off,
-    dmu_send_outparams_t *dsop)
-{
-	if (rawok)
-		return (SET_ERROR(EOPNOTSUPP));
-	return (__real_dmu_send(tosnap, fromsnap, embedok, large_block_ok,
-	    compressok, rawok, savedok, resumeobj, resumeoff, redactbook,
-	    outfd, off, dsop));
-}
-
-int
-__wrap_dmu_send_obj(const char *pool, uint64_t tosnap, uint64_t fromsnap,
-    boolean_t embedok, boolean_t large_block_ok, boolean_t compressok,
-    boolean_t rawok, boolean_t savedok, int outfd, offset_t *off,
-    dmu_send_outparams_t *dsop)
-{
-	if (rawok)
-		return (SET_ERROR(EOPNOTSUPP));
-	return (__real_dmu_send_obj(pool, tosnap, fromsnap, embedok,
-	    large_block_ok, compressok, rawok, savedok, outfd, off, dsop));
 }
 
 /* What a new file system is written with (os/create.rs). */

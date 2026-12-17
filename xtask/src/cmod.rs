@@ -76,10 +76,6 @@ pub(crate) const ZFS: CSources = CSources {
     ],
     wrap: &[
         "ddt_unload",
-        "dmu_recv_begin",
-        "dmu_send",
-        "dmu_send_obj",
-        "dsl_crypto_params_create_nvlist",
         "spa_stats_destroy",
     ],
     keep: &[

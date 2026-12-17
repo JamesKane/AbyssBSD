@@ -518,6 +518,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     let pop = fresh("freebsd-pop", "z2/abz2pop.img.zst")?;
     let zil = fresh("freebsd-zil", "z2/abz2zil.img.zst")?;
     let log = fresh("freebsd-log", "z2/abz2log.img.zst")?;
+    let enc = fresh("freebsd-enc", "z3/abz3enc.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
     for (id, img) in [
@@ -526,6 +527,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
         ("zfspop", &pop),
         ("zfszil", &zil),
         ("zfslog", &log),
+        ("zfsenc", &enc),
         ("zfsblank", &blank),
     ] {
         devices.extend([
