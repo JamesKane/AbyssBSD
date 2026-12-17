@@ -12,6 +12,8 @@ let package = Package(
         .executable(name: "svg2dl", targets: ["svg2dl"]),
         .executable(name: "otorongo-bundle", targets: ["otorongo-bundle"]),
         .executable(name: "otorongo-foreign", targets: ["otorongo-foreign"]),
+        // `swift package otorongo-bundle --product Foo --identifier org.example.Foo`
+        .plugin(name: "OtorongoBundlePlugin", targets: ["OtorongoBundlePlugin"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -35,6 +37,11 @@ let package = Package(
         // Application bundles from SwiftPM products (PHASE3 P3.8).
         .target(name: "BundleCore"),
         .executableTarget(name: "otorongo-bundle", dependencies: ["BundleCore"]),
+        .plugin(name: "OtorongoBundlePlugin",
+                capability: .command(intent: .custom(verb: "otorongo-bundle",
+                                                     description: "Build an executable product and make its .app bundle"),
+                                     permissions: [.writeToPackageDirectory(reason: "Writes Name.app next to the package")]),
+                dependencies: ["otorongo-bundle"]),
         // The GTK theme images, icon theme and Xcursor theme from Aqua's parts (S6).
         .executableTarget(name: "otorongo-foreign", dependencies: [
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),

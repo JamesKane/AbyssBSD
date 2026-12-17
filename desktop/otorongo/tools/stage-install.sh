@@ -9,7 +9,7 @@
 #   bin/                       loginwindow, WindowServer, open, otorongo-bundle, otorongo-session
 #   libexec/otorongo/          the session's components and the resource bundles they read beside themselves
 #   share/otorongo/LaunchAgents/   lsd's agent plist
-#   Applications/              Finder.app, TextEdit.app, ... (tools/make-*-app.sh)
+#   Applications/              Finder.app, TextEdit.app, ... (tools/make-*-app.sh, over otorongo-bundle)
 # and DESTDIR/pkg-plist, the files relative to PREFIX. Nothing under .build/ is referenced afterwards.
 set -eu
 CONFIG=debug PREFIX=/usr/local
@@ -31,6 +31,9 @@ put() { # put DIR PACKAGE PRODUCT...
         install -m 755 "$(b "$pkg")/$product" "$ROOT/$dir/$product"
     done
 }
+# otorongo-bundle makes the applications below; a debug build of it is brought up to date here.
+. "$HERE/tools/lib-bundle.sh"
+[ "$CONFIG" != debug ] || oto_bundle_tool >/dev/null
 put bin otorongo-shell loginwindow
 put bin otorongo-windowserver WindowServer
 put bin otorongo-services open
@@ -49,21 +52,12 @@ for pkg in otorongo-shell otorongo-services otorongo-windowserver otorongo-devto
     done
 done
 
-# The applications, as bundles lsd indexes.
+# The applications, as bundles lsd indexes, made by otorongo-bundle (the tools/make-*-app.sh wrappers). Their resource
+# bundles are kept once, in libexec, and each application links to that copy.
+export OTO_BUNDLE_TOOL=$ROOT/bin/otorongo-bundle OTO_LINK_RESOURCES_INTO=$ROOT/libexec/otorongo
 "$HERE/tools/make-finder-app.sh" "$(b otorongo-shell)" "$ROOT/Applications" >/dev/null
 for app in textedit terminal systempreferences preview activitymonitor; do
     "$HERE/tools/make-$app-app.sh" "$(b otorongo-apps)" "$ROOT/Applications" >/dev/null
-done
-
-# One copy of each shared resource bundle: the apps' copies become links to libexec's.
-for app in "$ROOT"/Applications/*.app; do
-    for r in "$app"/Contents/Resources/*_*.bundle "$app"/Contents/Resources/*_*.resources; do
-        [ -d "$r" ] && [ ! -L "$r" ] || continue
-        name=${r##*/}
-        [ -d "$ROOT/libexec/otorongo/$name" ] || cp -R "$r" "$ROOT/libexec/otorongo/$name"
-        rm -rf "$r"
-        ln -s "../../../../libexec/otorongo/$name" "$r"
-    done
 done
 
 sed "s|@PREFIX@|$PREFIX|g" "$HERE/tools/install/otorongo-session.in" >"$ROOT/bin/otorongo-session"

@@ -7,6 +7,8 @@
 # applications in PREFIX/Applications.
 #
 #   tools/smoke/staged-session.sh [debug|release]
+#   OTO_STAGED_PREFIX=DIR   run the session from an install that already exists under DIR (a ports stage: tools/ci/build-ports.sh -s)
+#       instead of staging the builds; DIR is the PREFIX directory, for example $WRKDIR/stage/usr/local
 #   OTO_STAGE_HIDE_BUILD=1 tools/smoke/staged-session.sh   also moves every Packages/*/.build away while the session
 #       runs, so nothing can be read from the build tree (SwiftPM's resource accessor falls back to it). Only for a
 #       private copy of the tree, such as the jail's: a killed run leaves the builds in $R/hidden.
@@ -16,8 +18,12 @@ WT=$(cd "$(dirname "$0")/../.." && pwd)
 R=${OTO_SMOKE_DIR:-/run/user/$(id -u)/oto/staged}; H=$R/home
 rm -rf "$R"; mkdir -p "$H/.config" "$H/Desktop" "$R/agents"; chmod 700 "$R"
 export TMPDIR=${TMPDIR:-/var/tmp}
-"$WT/tools/stage-install.sh" -c "$CONFIG" "$R/stage" >"$R/stage.out" 2>&1 || { cat "$R/stage.out"; exit 1; }
-PREFIX=$R/stage/usr/local
+if [ -n "${OTO_STAGED_PREFIX:-}" ]; then
+    PREFIX=$OTO_STAGED_PREFIX
+else
+    "$WT/tools/stage-install.sh" -c "$CONFIG" "$R/stage" >"$R/stage.out" 2>&1 || { cat "$R/stage.out"; exit 1; }
+    PREFIX=$R/stage/usr/local
+fi
 sed "s|@PREFIX@|$PREFIX|g" "$WT/tools/install/org.otorongo.lsd.plist.in" >"$R/agents/org.otorongo.lsd.plist"
 mkdir -p "$H/Desktop/Projects"
 

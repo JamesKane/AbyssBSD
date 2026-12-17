@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// otorongo-bundle: make Foo.app from a SwiftPM product (PHASE3 P3.8).
+// otorongo-bundle: make Foo.app from a SwiftPM product (PHASE3 P3.8, PHASE7 S2).
 //
-//   otorongo-bundle --executable .build/release/Foo --name Foo
-//                   --identifier org.example.Foo [--version 1.0]
-//                   [--principal-class NSApplication] [--resources Resources]
-//                   [--info-plist Info.plist] [--output .]
+//   swift build -c release --product Foo
+//   otorongo-bundle --build-dir .build/release --product Foo --identifier org.example.Foo
+//                   [--name "Foo Pro"] [--version 1.0] [--principal-class NSApplication]
+//                   [--document-type "name=Foo text;ext=foo,fooml;role=Editor;uti=org.example.foo;mime=text/x-foo"]...
+//                   [--icon-file Foo.png] [--resources DIR] [--info-plist TEMPLATE] [--output DIR]
+//                   [--link-resources-into DIR] [--platform FreeBSD|Linux] [--print-executable]
+//
+// `--executable PATH` replaces `--build-dir` + `--product` when the program is somewhere else; then the
+// package's resource bundles are only taken if `--build-dir` is also given.
 
 import Foundation
 import BundleCore
@@ -16,29 +21,55 @@ func fail(_ message: String) -> Never {
 }
 
 let usage = """
-usage: otorongo-bundle --executable PATH --name NAME --identifier ID [--version V]
-                       [--principal-class CLASS] [--resources DIR] [--info-plist PLIST] [--output DIR]
+usage: otorongo-bundle (--build-dir DIR --product NAME | --executable PATH [--build-dir DIR]) --identifier ID
+                       [--name NAME] [--version V] [--principal-class CLASS] [--document-type SPEC]...
+                       [--icon-file FILE] [--resources DIR] [--info-plist PLIST] [--output DIR]
+                       [--link-resources-into DIR] [--platform NAME] [--print-executable]
+  The bundle is NAME.app/Contents/<platform>/<executable>; the package's resource bundles
+  (Package_Target.bundle on FreeBSD, .resources on Linux) from --build-dir go to Contents/Resources,
+  copied or, with --link-resources-into, linked to one shared copy in DIR.
+  SPEC is name=TEXT;ext=a,b;role=Viewer|Editor|Shell|None;uti=u1,u2;mime=m1,m2
 """
 
 var values: [String: String] = [:]
+var documentSpecs: [String] = []
+var printExecutable = false
 var args = CommandLine.arguments.dropFirst()
-let known: Set = ["executable", "name", "identifier", "version", "principal-class", "resources", "info-plist", "output"]
+let known: Set = ["executable", "build-dir", "product", "name", "identifier", "version", "principal-class", "resources",
+                  "info-plist", "output", "document-type", "icon-file", "link-resources-into", "platform"]
 while let a = args.popFirst() {
     if a == "--help" || a == "-h" { print(usage); exit(0) }
+    if a == "--print-executable" { printExecutable = true; continue }
     guard a.hasPrefix("--"), known.contains(String(a.dropFirst(2))) else { fail("unknown argument \(a)\n\(usage)") }
     guard let v = args.popFirst() else { fail("\(a) needs a value") }
-    values[String(a.dropFirst(2))] = v
+    if a == "--document-type" { documentSpecs.append(v) } else { values[String(a.dropFirst(2))] = v }
 }
-guard let exe = values["executable"], let name = values["name"], let id = values["identifier"] else {
-    fail("--executable, --name and --identifier are required\n\(usage)")
+guard let id = values["identifier"] else { fail("--identifier is required\n\(usage)") }
+let product = values["product"]
+guard let name = values["name"] ?? product else { fail("--name or --product is required\n\(usage)") }
+let exe: String
+if let e = values["executable"] {
+    exe = e
+} else if let b = values["build-dir"], let p = product {
+    exe = (b as NSString).appendingPathComponent(p)
+} else {
+    fail("--executable, or --build-dir with --product, is required\n\(usage)")
 }
 var spec = BundleSpec(executable: exe, name: name, identifier: id, outputDirectory: values["output"] ?? ".")
+let exeName = (exe as NSString).lastPathComponent
+if exeName != name { spec.executableName = exeName }
 if let v = values["version"] { spec.version = v }
 if let p = values["principal-class"] { spec.principalClass = p }
+if let p = values["platform"] { spec.platform = p }
 spec.resources = values["resources"]
 spec.infoTemplate = values["info-plist"]
+spec.resourceBundlesFrom = values["build-dir"]
+spec.linkResourceBundlesInto = values["link-resources-into"]
+spec.iconFile = values["icon-file"]
 do {
-    print(try Bundler.assemble(spec))
+    for d in documentSpecs { spec.documentTypes.append(try DocumentType(parsing: d)) }
+    let app = try Bundler.assemble(spec)
+    print(printExecutable ? "\(app)/Contents/\(spec.platform)/\(spec.executableName ?? spec.name)" : app)
 } catch {
     fail(error.description)
 }

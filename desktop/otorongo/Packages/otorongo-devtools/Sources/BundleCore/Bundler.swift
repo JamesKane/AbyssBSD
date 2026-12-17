@@ -73,7 +73,6 @@ package struct DocumentType: Sendable, Equatable {
     /// Only `name` and one of `ext`, `uti` or `mime` are required.
     package init(parsing text: String) throws(BundleError) {
         var t = DocumentType(name: "")
-        var hasRole = false
         for field in text.split(separator: ";", omittingEmptySubsequences: true) {
             guard let eq = field.firstIndex(of: "=") else { throw BundleError("document type field \"\(field)\" is not key=value") }
             let key = field[..<eq].trimmingCharacters(in: .whitespaces)
@@ -82,13 +81,12 @@ package struct DocumentType: Sendable, Equatable {
             switch key {
             case "name": t.name = value
             case "ext": t.extensions = list
-            case "role": t.role = value; hasRole = true
+            case "role": t.role = value
             case "uti": t.utis = list
             case "mime": t.mimeTypes = list
             default: throw BundleError("unknown document type key \"\(key)\"")
             }
         }
-        _ = hasRole
         guard !t.name.isEmpty else { throw BundleError("a document type needs name=") }
         guard !(t.extensions.isEmpty && t.utis.isEmpty && t.mimeTypes.isEmpty) else {
             throw BundleError("document type \"\(t.name)\" needs ext=, uti= or mime=")
@@ -193,7 +191,7 @@ package enum Bundler {
     }
 
     /// The path that leads from directory `from` to `to`, as a relative one (both made absolute first).
-    static func relativePath(from: String, to: String) -> String {
+    package static func relativePath(from: String, to: String) -> String {
         func parts(_ p: String) -> [Substring] {
             let abs = p.hasPrefix("/") ? p : FileManager.default.currentDirectoryPath + "/" + p
             var out: [Substring] = []
