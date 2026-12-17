@@ -152,3 +152,6 @@ its part record, before it can be accepted.
   outline matches pixel for pixel (aboutgui column 30: rim rows 4 and 17 in
   both).
 - `scenes-S1.md` and `scenes-S2.md` now point here.
+
+The screens with no reference are recorded as composed: [services-composed.md](services-composed.md),
+[preview-composed.md](preview-composed.md), [activitymonitor-composed.md](activitymonitor-composed.md).
