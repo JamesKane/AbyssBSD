@@ -196,3 +196,30 @@ fn hw_model_names_the_midr_as_freebsd() {
         "Unknown Implementer (midr: 000f0510)"
     );
 }
+
+/// The CPUs of SA-26:31, whatever their revision; not the Orange Pi's, nor
+/// another maker's part of the same number.
+#[test]
+fn cpus_that_repeat_broadcast_invalidations() {
+    let repeats = |m| crate::midr::Model(m).repeats_broadcast_invalidation();
+    for m in [
+        0x411f_d0b1,
+        0x414f_d0b1,
+        0x413f_d0c1,
+        0x410f_d821,
+        0x410f_d851,
+    ] {
+        assert!(repeats(m), "{m:#x}");
+    }
+    // Cortex-A720 and A520, A57, A72, and Azure's N2.
+    for m in [
+        0x410f_d811,
+        0x410f_d801,
+        0x411f_d070,
+        0x410f_d083,
+        0x6d0f_d490,
+        0x510f_d0b0,
+    ] {
+        assert!(!repeats(m), "{m:#x}");
+    }
+}

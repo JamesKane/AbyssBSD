@@ -160,6 +160,7 @@ dependencies = [
  "addr",
  "arch-aarch64-mem",
  "hal",
+ "idregs",
  "pt",
  "regs",
 ]

@@ -10,11 +10,11 @@ arch/aarch64/src/fixup.rs	a0f6626d47fb99fd	7	46646038+	review agents (Claude Fab
 arch/aarch64/src/fpu.rs	7bdbefe1b61ee39a	8	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/gic.rs	4eaa59c7f96b8ff6	11	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/lib.rs	621906684b6fb365	39	d29594a5	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
-arch/aarch64/src/mmu.rs	4e00fa958d1932cb	9	ceb84c49+	review agent (Claude Sonnet 5.5), reading only
+arch/aarch64/src/mmu.rs	5af9656bf5ab31ce	10	67ac21c9+	the change's author (Claude Opus 5.5), reading; tested
 arch/aarch64/src/smp.rs	0bb736439dc0daa3	6	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/timer.rs	93a9aa4d9a882db2	4	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
 arch/aarch64/src/trap.rs	626559eee95d441d	10	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
-arch/aarch64/src/user.rs	2b50f8f6f09de3f5	42	7dd711bd	self-review by Claude Sonnet 5.5 after Fable 5.2 independent review of 76269554
+arch/aarch64/src/user.rs	2005d5ee08c8b7c7	42	67ac21c9+	the change's author (Claude Opus 5.5), reading; tested
 arch/hal/src/lib.rs	63cba3f9475e4070	57	d29594a5	self-review by Claude Sonnet 5.5 (solo, not independent); see UNSAFE-REVIEW.md
 arch/setjmp/src/lib.rs	9c4feab7c359ef04	2	3dd1b3d4+	review agent (Claude Sonnet 5.5), reading only
 arch/x86_64/mem/src/lib.rs	721ff427e70e3261	16	46646038+	review agents (Claude Fable 5.2), two rounds; fixes read by the lead
