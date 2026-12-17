@@ -43,20 +43,7 @@
 				<integer>14</integer>
 			</array>
 		</dict>
-		<dict>
-			<key>because</key>
-			<string>disabled checked box (the plain box, grey check, in Jaguar)</string>
-			<key>record</key>
-			<string>checkbox-on@power-1</string>
-			<key>rect</key>
-			<array>
-				<integer>123</integer>
-				<integer>208</integer>
-				<integer>18</integer>
-				<integer>18</integer>
-			</array>
-		</dict>
-		<dict>
+<dict>
 			<key>because</key>
 			<string>close light rim</string>
 			<key>record</key>

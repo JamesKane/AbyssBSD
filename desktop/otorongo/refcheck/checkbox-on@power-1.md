@@ -33,7 +33,6 @@
 ## Deviations (deliberate)
 
 - check mark: Jaguar's hand-tuned glyph leaves column 4 light at row 7 (a 1-px anti-aliasing gap where the left stroke begins); our 2-px stroke covers it. Every colour sample passes; only that one edge in column 4 differs
-- disabled and checked (2026-12-17, `international-5`'s U.S.): Jaguar draws a dimmed checked box as the plain unchecked box with a grey check; the part draws the checked blue box under the disabled veil, so the box is a light blue where Jaguar's is grey-white. Not fixed here: the theme is another agent's file; the fix is a `when disabled` repaint of the box in the plain look in `checkbox` (controls.dl). Accepted by `sysprefs-intl-5` for the one box
 
 ## Notes
 

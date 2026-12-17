@@ -271,7 +271,7 @@ list checkbox
   rect 2 4 14 14 2
   fill #000000/0.025
   rect 2 2 14 14 2.5
-  unless on,selected,mixed fill vertical stops 0.107 #fcfcfc 0.179 #f4f4f4 0.250 #efefef 0.321 #ececec 0.393 #eaeaea 0.464 #dadada 0.536 #dfdfdf 0.607 #e6e6e6 0.679 #ededed 0.750 #f6f6f6 0.821 #ffffff 0.893 #ffffff
+  unless on,selected,mixed,disabled fill vertical stops 0.107 #fcfcfc 0.179 #f4f4f4 0.250 #efefef 0.321 #ececec 0.393 #eaeaea 0.464 #dadada 0.536 #dfdfdf 0.607 #e6e6e6 0.679 #ededed 0.750 #f6f6f6 0.821 #ffffff 0.893 #ffffff
   when on,selected,mixed fill vertical stops 0.107 #d4e1f4 0.179 #a4c7e9 0.250 #92bbe6 0.321 #8cb9e6 0.393 #80b2e4 0.464 #4e96e2 0.536 #5da5ee 0.607 #6db4fe 0.679 #7fc4ff 0.750 #8dd6ff 0.821 #a5f2ff 0.893 #b9ffff
   push
   rect 3 3 1 11
@@ -288,8 +288,14 @@ list checkbox
   when on,selected,mixed stroke vertical stops 0 #0030b0/0.09 0.3 #0030b0/0 1 #0030b0/0 1
   pop
   rect 2.5 2.5 13 13 2
-  unless on,selected,mixed stroke vertical stops 0 #6f6f6f 0.1 #a8a8a8 0.25 #888888 0.5 #a2a2a2 0.8 #b6b6b6 0.93 #9c9c9c 1 #262626 1
+  unless on,selected,mixed,disabled stroke vertical stops 0 #6f6f6f 0.1 #a8a8a8 0.25 #888888 0.5 #a2a2a2 0.8 #b6b6b6 0.93 #9c9c9c 1 #262626 1
   when on,selected,mixed stroke vertical stops 0 #00006a 0.12 #00179e 0.25 #0040b3 0.4 #015bc2 0.55 #1870cf 0.7 #368ae3 0.8 #3d92ee 0.88 #557fa1 1 #262626 1
+  # A disabled box is the plain white one even when it is on (international-5: the only layout on cannot be
+  # turned off): the plain fill and border repaint it, and the check below is veiled grey.
+  rect 2 2 14 14 2.5
+  when disabled fill vertical stops 0.107 #fcfcfc 0.179 #f4f4f4 0.250 #efefef 0.321 #ececec 0.393 #eaeaea 0.464 #dadada 0.536 #dfdfdf 0.607 #e6e6e6 0.679 #ededed 0.750 #f6f6f6 0.821 #ffffff 0.893 #ffffff
+  rect 2.5 2.5 13 13 2
+  when disabled stroke vertical stops 0 #6f6f6f 0.1 #a8a8a8 0.25 #888888 0.5 #a2a2a2 0.8 #b6b6b6 0.93 #9c9c9c 1 #262626 1
   # The check mark is Jaguar's hand-tuned glyph, not a stroked line: a
   # polygon fitted to power-1 (64,222) and display-1 (276,238), which show
   # the same glyph (left arm starting lower, right arm tapering to its tip).
