@@ -5058,6 +5058,170 @@ zfs_encrypted(void)
 	printf("kld: zfs encryption\n");
 }
 
+
+/* The streams disk's slots (xtask's `zfs_disks`): 2 MiB each. */
+enum { STREAM_COMPRESSED, STREAM_CUT, STREAM_FULL, STREAM_INCR, STREAM_RAW, STREAM_REPL };
+
+/* `zfs receive` of the stream in `slot` of disk `dev`, with `args`; the exit status. */
+static int
+receive_stream(const char *dev, int slot, const char *args)
+{
+	char command[256];
+
+	snprintf(command, sizeof(command),
+	    "/rescue/dd if=/dev/%s bs=2m skip=%d count=1 status=none | /rescue/zfs receive %s 2>&1",
+	    dev, slot, args);
+	return (shell(command));
+}
+
+/* What the `src` dataset of FreeBSD's streams holds after `@two` (and `full` after both). */
+static void
+streams_two(const char *dir)
+{
+	char path[128];
+
+	snprintf(path, sizeof(path), "%s/text", dir);
+	sum_is(path, "c44cd048776506c3cfbf941684aff1fd");
+	snprintf(path, sizeof(path), "%s/random", dir);
+	sum_is(path, "d27db6ab6269e017f8d9557b521a815d");
+	snprintf(path, sizeof(path), "%s/holes", dir);
+	sum_is(path, "d80d31242315838061aa8825f37cf635");
+	snprintf(path, sizeof(path), "%s/dir/added", dir);
+	sum_is(path, "2832e21254f4d3b0ed755a827d07ce58");
+}
+
+/* What it holds at `@one`. */
+static void
+streams_one(const char *dir)
+{
+	char path[128];
+
+	snprintf(path, sizeof(path), "%s/text", dir);
+	sum_is(path, "676ad5754bcdec2a27ebe6bc1799845f");
+	snprintf(path, sizeof(path), "%s/random", dir);
+	sum_is(path, "d27db6ab6269e017f8d9557b521a815d");
+	snprintf(path, sizeof(path), "%s/holes", dir);
+	sum_is(path, "d80d31242315838061aa8825f37cf635");
+}
+
+/*
+ * Clones, promotion, send and receive (docs/ZFS-Z3.md step 5): the streams FreeBSD made
+ * (`tests/corpus/zfs/z3/streams`, on a disk of their own) received here (full, incremental,
+ * compressed, replicated, raw and encrypted, a cut one refused), a stream of ours cut and
+ * resumed, and a clone promoted.
+ */
+static void
+zfs_streams(void)
+{
+	char command[256], disk[16], dev[16], node[32], token[512];
+	struct stat st;
+	int n;
+
+	CHECK(find_disk(12 << 20, dev, sizeof(dev)), "no streams disk");
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
+	snprintf(node, sizeof(node), "/dev/%s", disk);
+	(void)mkdir("/tmp/zmnt", 0755);
+	(void)mkdir("/tmp/zchild", 0755);
+	ZPOOL("create", "-f", "-mnone", "abzs", node, NULL);
+
+	/* A full stream, then the increment. */
+	CHECK(receive_stream(dev, STREAM_FULL, "-u abzs/full") == 0, "full");
+	CHECK(receive_stream(dev, STREAM_INCR, "-u abzs/full") == 0, "incremental");
+	ZFS("list", "-Honame", "-t", "snapshot", "-r", "abzs/full");
+	CHECK(strcmp(zfs_out, "abzs/full@one\nabzs/full@two\n") == 0, "snapshots %s", zfs_out);
+	CHECK(shell("/rescue/mount -t zfs abzs/full /tmp/zmnt") == 0, "mount");
+	streams_two("/tmp/zmnt");
+	CHECK(stat("/tmp/zmnt/dir/fifo", &st) == 0 && S_ISFIFO(st.st_mode), "the fifo");
+	CHECK(stat("/tmp/zmnt/holes", &st) == 0 && st.st_size == 2 << 20 && st.st_blocks < 1024,
+	    "holes: %jd bytes %jd blocks", (intmax_t)st.st_size, (intmax_t)st.st_blocks);
+	/* The snapshot it carried shows the first state, through `.zfs`. */
+	streams_one("/tmp/zmnt/.zfs/snapshot/one");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	/* An increment needs its base. */
+	CHECK(receive_stream(dev, STREAM_INCR, "-u abzs/nobase") != 0, "an increment without a base");
+
+	/* A stream cut short is refused and leaves nothing. */
+	CHECK(receive_stream(dev, STREAM_CUT, "-u abzs/cut") != 0, "a cut stream");
+	CHECK(shell("/rescue/zfs list abzs/cut >/dev/null 2>&1") != 0, "nothing left of it");
+	/* Resumable, FreeBSD's cut stream: a token is left. */
+	CHECK(receive_stream(dev, STREAM_CUT, "-s -u abzs/res") != 0, "a cut stream, resumable");
+	ZFS("get", "-Hovalue", "receive_resume_token", "abzs/res", NULL, NULL);
+	CHECK(zfs_out[0] != '-' && zfs_out[0] != '\0', "a resume token: %s", zfs_out);
+	ZFS("receive", "-A", "abzs/res", NULL, NULL, NULL);
+
+	/* Compressed blocks sent as they are. */
+	CHECK(receive_stream(dev, STREAM_COMPRESSED, "-u abzs/comp") == 0, "compressed");
+	CHECK(shell("/rescue/mount -t zfs abzs/comp /tmp/zmnt") == 0, "mount");
+	streams_one("/tmp/zmnt");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+
+	/* A replication stream: the datasets and their snapshots. */
+	CHECK(receive_stream(dev, STREAM_REPL, "-u -d abzs") == 0, "replication");
+	ZFS("list", "-Honame", "-tall", "-r", "abzs/src", NULL);
+	CHECK(strcmp(zfs_out, "abzs/src\nabzs/src@one\nabzs/src@two\nabzs/src@three\n"
+	    "abzs/src/child\nabzs/src/child@three\n") == 0, "replicated: %s", zfs_out);
+	CHECK(shell("/rescue/mount -t zfs abzs/src /tmp/zmnt && "
+	    "/rescue/mount -t zfs abzs/src/child /tmp/zchild") == 0, "mount");
+	streams_two("/tmp/zmnt");
+	sum_is("/tmp/zchild/f", "9930ef772ac6cf2f557106341c52eb91");
+	CHECK(shell("/rescue/umount /tmp/zchild && /rescue/umount /tmp/zmnt") == 0, "unmount");
+
+	/* A raw stream of an encrypted dataset: the key loads after. */
+	CHECK(receive_stream(dev, STREAM_RAW, "abzs/raw") == 0, "raw");
+	ZFS("get", "-Hovalue", "keystatus", "abzs/raw", NULL, NULL);
+	CHECK(strcmp(zfs_out, "unavailable\n") == 0, "keystatus %s", zfs_out);
+	ZFS("load-key", "-L", "file:///tmp/enc.key", "abzs/raw", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abzs/raw /tmp/zmnt") == 0, "mount raw");
+	sum_is("/tmp/zmnt/text", "eb774d9f10a3b2bd3ea3f8eeda8c14c4");
+	sum_is("/tmp/zmnt/random", "3f8b9872941fabacb441fde915872467");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+
+	/* Our own stream, cut and resumed. */
+	CHECK(shell("/rescue/zfs send abzs/full@one >/tmp/own") == 0, "send");
+	CHECK(shell("/rescue/dd if=/tmp/own of=/tmp/own.cut bs=1k count=700 status=none") == 0, "cut");
+	CHECK(shell("/rescue/zfs receive -s -u abzs/resumed </tmp/own.cut >/dev/null 2>&1") != 0,
+	    "a cut receive");
+	ZFS("get", "-Hovalue", "receive_resume_token", "abzs/resumed", NULL, NULL);
+	n = (int)strcspn(zfs_out, "\n");
+	CHECK(n > 1 && n < (int)sizeof(token), "the token: %s", zfs_out);
+	snprintf(token, sizeof(token), "%.*s", n, zfs_out);
+	snprintf(command, sizeof(command), "/rescue/zfs send -t %s >/tmp/own.rest", token);
+	CHECK(shell(command) == 0, "send of the rest");
+	CHECK(shell("/rescue/zfs receive -s -u abzs/resumed </tmp/own.rest") == 0, "the rest");
+	CHECK(shell("/rescue/mount -t zfs abzs/resumed /tmp/zmnt") == 0, "mount");
+	streams_one("/tmp/zmnt");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	(void)unlink("/tmp/own");
+	(void)unlink("/tmp/own.cut");
+	(void)unlink("/tmp/own.rest");
+
+	/* A clone: it shares the snapshot, changes alone, and takes the origin over when promoted. */
+	ZFS("clone", "abzs/full@one", "abzs/clone", NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "origin", "abzs/clone", NULL, NULL);
+	CHECK(strcmp(zfs_out, "abzs/full@one\n") == 0, "origin %s", zfs_out);
+	CHECK(shell("/rescue/mount -t zfs abzs/clone /tmp/zmnt") == 0, "mount clone");
+	streams_one("/tmp/zmnt");
+	write_file("/tmp/zmnt/own", "clone", 5);
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	CHECK(shell("/rescue/zfs destroy abzs/full@one >/dev/null 2>&1") != 0, "origin in use");
+	ZFS("promote", "abzs/clone", NULL, NULL, NULL, NULL);
+	ZFS("get", "-Hovalue", "origin", "abzs/full", NULL, NULL);
+	CHECK(strcmp(zfs_out, "abzs/clone@one\n") == 0, "origin after promote %s", zfs_out);
+	ZFS("get", "-Hovalue", "origin", "abzs/clone", NULL, NULL);
+	CHECK(strcmp(zfs_out, "-\n") == 0, "promoted origin %s", zfs_out);
+	CHECK(shell("/rescue/mount -t zfs abzs/clone /tmp/zmnt") == 0, "mount promoted");
+	streams_one("/tmp/zmnt");
+	sum_is("/tmp/zmnt/own", "d329fd777726c300d7a044e482b967e7");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+
+	ZPOOL("scrub", "-w", "abzs", NULL, NULL, NULL);
+	ZPOOL("status", "abzs", NULL, NULL, NULL, NULL);
+	SAYS("with 0 errors");
+	ZPOOL("destroy", "abzs", NULL, NULL, NULL, NULL);
+	(void)rmdir("/tmp/zchild");
+	printf("kld: zfs streams, clones and promotion\n");
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -5077,6 +5241,7 @@ zfs_disks(void)
 	zfs_freebsd_pool();
 	zfs_freebsd_gzip();
 	zfs_encrypted();
+	zfs_streams();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();

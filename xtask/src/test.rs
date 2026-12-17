@@ -521,6 +521,35 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
     let enc = fresh("freebsd-enc", "z3/abz3enc.img.zst")?;
     let blank = disk.with_file_name(format!("zfs-blank-{}.img", case.name));
     std::fs::File::create(&blank)?.set_len(ZFS_BLANK_DISK)?;
+    // The send streams FreeBSD made (`z3/streams`), each at a multiple of 2 MiB of one disk of
+    // 12 MiB, in the order the `kld` case reads them.
+    let streams = disk.with_file_name(format!("zfs-streams-{}.img", case.name));
+    {
+        use std::io::{Seek, SeekFrom, Write};
+        let mut out = std::fs::File::create(&streams)?;
+        out.set_len(12 << 20)?;
+        for (slot, name) in [
+            "compressed-one",
+            "cut",
+            "full-one",
+            "incr-one-two",
+            "raw-gcm-one",
+            "replication-three",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let bytes = Command::new("zstd")
+                .args(["-d", "-q", "-c"])
+                .arg(corpus.join(format!("z3/streams/{name}.zstream.zst")))
+                .output()?;
+            if !bytes.status.success() || bytes.stdout.len() >= 2 << 20 {
+                return Err(format!("the stream {name} does not unpack into 2 MiB").into());
+            }
+            out.seek(SeekFrom::Start((slot as u64) << 21))?;
+            out.write_all(&bytes.stdout)?;
+        }
+    }
     for (id, img) in [
         ("zfsfreebsd", &pool),
         ("zfsgzip", &gzip),
@@ -528,6 +557,7 @@ fn zfs_disks(case: &BootCase, disk: &Path, devices: &mut Vec<String>) -> Result<
         ("zfszil", &zil),
         ("zfslog", &log),
         ("zfsenc", &enc),
+        ("zfsstreams", &streams),
         ("zfsblank", &blank),
     ] {
         devices.extend([
