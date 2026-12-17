@@ -65,6 +65,21 @@ public enum Appearance {
         return bundledTheme()
     }
 
+    private static let marks = Mutex<[String: CGImage]>([:])
+
+    /// Otorongo's own mark (the owner's panther head, 2026-12-17), in the system menu and the login window
+    /// where Jaguar has Apple's. `points` picks the file made for that size: 32 px for 32 points or fewer.
+    /// From the theme's `Marks` directory; nil if the theme has none (the caller draws nothing).
+    public static func mark(points: CGFloat) -> CGImage? {
+        let file = points <= 32 ? "otorongo-32.png" : "otorongo-256.png"
+        if let hit = marks.withLock({ $0[file] }) { return hit }
+        guard let dir = defaultThemeDirectory(),
+              let data = try? Data(contentsOf: dir.appendingPathComponent("Marks/" + file)),
+              let image = CGImage.decode(data) else { return nil }
+        marks.withLock { $0[file] = image }
+        return image
+    }
+
     /// The theme in use (the default theme until another is chosen).
     public static var theme: Theme { loaded().theme }
 

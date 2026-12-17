@@ -39,9 +39,14 @@ package final class MenuBarView: NSView {
             let color = open ? white : black
             if item.isSystem {
                 let mark = MenuBarMetrics.markRect
-                try? Appearance.drawPart("menubar.system", state: PartState(open ? .selected : []),
-                                         in: CGRect(x: item.frame.minX + mark.minX, y: height - mark.maxY,
-                                                    width: mark.width, height: mark.height), context: c)
+                let slot = CGRect(x: item.frame.minX + mark.minX, y: height - mark.maxY, width: mark.width, height: mark.height)
+                if let picture = Appearance.mark(points: slot.height) {
+                    // The panther's head, as wide as it is tall, in the slot's middle.
+                    let side = min(slot.width, slot.height)
+                    c.draw(picture, in: CGRect(x: slot.midX - side / 2, y: slot.midY - side / 2, width: side, height: side))
+                } else {
+                    try? Appearance.drawPart("menubar.system", state: PartState(open ? .selected : []), in: slot, context: c)
+                }
             } else if let picture = item.picture {
                 // In its item's middle; no wider than it.
                 c.saveGState()

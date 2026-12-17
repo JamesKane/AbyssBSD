@@ -22,6 +22,20 @@ final class PinstripeView: NSView {
     }
 }
 
+/// The product's mark, from the theme.
+@MainActor
+final class MarkView: NSView {
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext, let m = Appearance.mark(points: bounds.height) else { return }
+        // The context here is flipped like the view; draw the picture upright.
+        c.saveGState()
+        c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
+        c.draw(m, in: CGRect(origin: .zero, size: bounds.size))
+        c.restoreGState()
+    }
+}
+
 /// A round glass button with a glyph in it (Restart, Shut Down, Go Back, Log In) and its caption beneath.
 @MainActor
 public final class RoundGlyphButton: NSView {
@@ -165,7 +179,8 @@ public final class GreeterPanelView: NSView {
         restart = nil; shutDown = nil; goBack = nil; logIn = nil
         background.frame = bounds
         addSubview(background)
-        // The product's name and the computer's; the mark above them is the owner's to supply (PHASE4 P4.0e).
+        // Our mark above the product's name and the computer's (the owner's panther head: PHASE4 P4.0e).
+        addSubview(MarkView(frame: NSRect(x: 205, y: 15, width: 80, height: 80)))
         label("Otorongo", NSRect(x: 100, y: 96, width: 280, height: 56), size: 40)
         label(model.computerName, NSRect(x: 100, y: 150, width: 280, height: 16), size: 11, gray: 0.6)
         switch model.screen {
