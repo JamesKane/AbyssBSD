@@ -1,0 +1,199 @@
+# OpenZFS: stage Z3
+
+Status: **design for review** (2026-12-17). It works out stage Z3 of [ADR-0038](adr/0038-openzfs.md)
+after [ZFS-Z2.md](ZFS-Z2.md) (stage Z2, done 2026-12-17 on OpenZFS 2.4.4, FreeBSD 15.2). The
+behavior reference is FreeBSD 15.2's `release/15.2.0` (`sys/contrib/openzfs/module/os/freebsd/zfs`),
+not `../freebsd-src`'s HEAD. Rulings of the owner already made (2026-12-17): encryption is in Z3;
+volumes are GEOM providers; speed gaps are Z5's.
+
+## 1. What Z3 delivers
+
+- **Snapshots, mounted.** The `.zfs` directory (`snapdir` visible and hidden), `.zfs/snapshot/NAME`
+  mounting on lookup and unmounting after use or by `zfs unmount`, `zfs snapshot` and `zfs
+  destroy` of a snapshot that is mounted, `zfs rename` of one, the snapshots' `st_dev` and
+  `statfs`, and `mnt_time` (snapshot times).
+- **Clones and streams.** `zfs clone`, `zfs promote`, `zfs send` and `zfs receive` in every form
+  the tools offer (full, incremental, `-R`, `-p`, resumable `-s` and `-t`, embedded, compressed,
+  large-block, `zfs diff`, `zfs bookmark`), all through `/dev/zfs` as Z1 and Z2 left it; Z3 tests
+  and fixes them, since the portable code does the work.
+- **Delegation and jails.** `zfs allow` and `unallow` (`dsl_deleg`, checked by the layer's
+  `secpolicy_*` and `zfs_secpolicy_*` where FreeBSD's does), `zfs jail` and `unjail`, a dataset
+  with `jailed=on` mounted and administered from inside the jail, and `allow.mount.zfs`.
+- **Volumes.** `zfs create -V` makes a GEOM provider (`zvol/POOL/NAME` and `dev`/`geom`/`none`
+  modes of `volmode`), with reads, writes, `BIO_DELETE`, flush, resize on `volsize`, `snapdev`
+  providers for snapshots, `volblocksize`, sector sizes, and `zvol_busy`'s rule for unload.
+- **Encryption.** `encryption=aes-128/192/256-ccm/gcm`, `keyformat` (raw, hex, passphrase),
+  `keylocation`, `zfs load-key`, `unload-key`, `change-key`, mounting an encrypted dataset, raw
+  send and receive, `zpool` and `zfs` with keys, and the dataset's and pool's encryption
+  features; the stubs of `os/refused.rs` are replaced.
+
+**Exit.** As ADR-0038 has it, with 15.2: FreeBSD's ZFS tests in its kyua suite (`cddl/usr.sbin/zfsd`
+excluded) triaged as v1.0's were, and pools exchanged with FreeBSD 15.2 in both directions, 15.1's
+kept as a test. In full, on both architectures:
+
+1. `.zfs` and snapshot mounts list, read and unmount as FreeBSD's do (§3 ground truth), including
+   `snapdir=hidden`, `zfs rename -r` and `destroy` under a mounted snapshot, and a forced unmount.
+2. `pjdfstest`, `fsx` and the `kld` cases of Z2 still pass; `pjdfstest` on a snapshot is read-only.
+3. A send of a populated dataset received on FreeBSD 15.2 and one received by us from FreeBSD give
+   the same listing and `sha256` sums (full, incremental, `-R`, resumed, raw encrypted).
+4. A volume made by us is read by FreeBSD (`dd`, `newfs`, `fsck`, `zfs snapshot`), and one made by
+   FreeBSD, read, written and `newfs`ed by us, with `UFS` mounted on it and `fsck_ffs` clean.
+5. An encrypted dataset made by us loads with FreeBSD's key and mounts there, and the other way;
+   wrong keys are refused as FreeBSD refuses them; `change-key` and raw receive agree.
+6. Delegation and jail scenarios as FreeBSD gives them (differential scenarios, §3).
+7. Module lifetime as Z2's: unload refused while a volume node or a mounted snapshot exists.
+8. Stack within 12 KiB on the new paths (§7); the `unsafe` review of what Z3 changes; the link
+   map of §5.9 of Z2 again.
+9. Speed is recorded, not gated (Z5's); the numbers of Z2 §12 step 11 are measured again.
+
+## 2. Changes asked of ADR-0038
+
+1. The Z3 row's exit says 15.1; it is 15.2 now (BASELINE-15.2.md §4), with 15.1's pools kept as a test.
+2. Volumes are GEOM providers (owner's ruling); the row's "volumes" gets that sentence.
+3. Encryption is in Z3 as the row says; `geom_eli` for the installer is a separate piece, Release 2's.
+
+## 3. Ground truth (step 1)
+
+On the build server (15.2, `doas`), by new sections of `tests/zfs/capture-z2.sh` or a
+`capture-z3.sh` of its habits (pools on memory disks under `abz3*`, `-R` under the output
+directory, only its own disks detached):
+- a populated pool with snapshots, a clone, bookmarks, `.zfs` listings (`ls -loR .zfs`), `st_dev`
+  of each snapshot, `getconf`, `mount -p` while snapshots are mounted, `statfs`;
+- traces (`ZFS_IOC_TRACE`, `truss`) of mount and unmount of snapshots, `zfs promote`, `send`,
+  `receive`, `allow`, `jail`, `create -V`, `load-key`;
+- send streams (`zstreamdump`) and their sums, full and incremental, `-R`, resumable;
+- a volume pool: `geom provider list` text, `diskinfo`, `dd` sums, `newfs`, UFS files;
+- an encrypted pool: `zfs get encryption,keyformat,keystatus`, the key files, a raw send, the
+  ciphertext's sums after `scrub`;
+- jail and delegation scenarios as `tests/diff` scenarios (they run on stock 15.2 and ours);
+- the kyua ZFS tests as they run on stock 15.2 (the B4 baseline of `tests/kyua/freebsd`).
+
+## 4. Kernel changes
+
+K1. **Mounting on lookup.** FreeBSD's `zfsctl_snapdir_lookup` mounts a snapshot on the vnode it
+found (`zfsctl_snapshot_mount` makes a mount with `vfs_domount`) and the lookup then crosses it.
+`sys/vfs/src/namei.rs` mounts only on directories by `mount(2)`; it gets a file system's hook,
+`FileSystem::cross(&self, vnode) -> Option<Arc<Vnode>>`, used where `namei` meets a node the file
+system marks as an automount point, and an unmount by timeout or `zfs unmount` through it.
+K2. **Mount times.** `Mount::time` (FreeBSD's `mnt_time`) for `st_birthtime` of `.zfs` entries.
+K3. **Virtual disks that vanish and resize.** `sys/storage` registers a `Disk` with `DiskQueues`
+(`mdisk.rs` is the pattern); a volume's `Disk` needs a registration from a module, a resize
+(`md`'s resize path) and removal that waits for open nodes (`zvol_busy`), exported to modules.
+K4. **GEOM's topology lock.** Z2 left it out; volumes need `spa_namespace` and GEOM-free open
+paths to agree (§5.4).
+K5. **Ciphers.** `lib/data/crypto` has AES-GCM, HMAC, SHA-1, SHA-256, SHA-512, ChaCha; it gets
+AES-CCM (CBC-MAC) and AES-128/192/256 keys through the same engine, with hardware paths where
+the GCM has them, and a key-derivation `HKDF` and `PBKDF2` only if the kernel side needs them (the
+C `hkdf.c` is compiled already; PBKDF2 is `libzfs`'s, userland).
+K6. **Jails.** `Prison` has `allow.mount.*`; ZFS needs `allow.mount.zfs`, a prison's attached
+datasets (`prison_...` of FreeBSD's `zfs_jail`), `jailed` checks in `zfs_secpolicy_*`, and
+`mount(2)` of ZFS from a jail by a delegated user. `kernel/src/syscall/jail.rs` is the base.
+K7. **Credentials.** `secpolicy_*` already map to our privilege checks (Z2); delegation adds
+`zfs_secpolicy_*` decisions the C makes, which need `cred_t` queries for jail and uid.
+
+Each change is shown by a test of the kernel alone before ZFS uses it, as Z2's K1 to K9.
+
+## 5. The layer
+
+### 5.1 `.zfs` and snapshots
+
+FreeBSD's `zfs_ctldir.c` (1,371 lines): `zfsctl_root`, `.zfs/snapshot`, `.zfs/shares`, the
+`snapdir` node types and their vnode operations (lookup, readdir, getattr, access, readlink for
+nothing, `reclaim`). We write them in Rust as nodes of the same file system, with `z_ctldir` and
+`z_show_ctldir` as `Zfsvfs` already declares. A snapshot mount is a `Zfs` whose `zfsvfs` has
+`dmu_objset_is_snapshot`: Z2's `register_callbacks` refuses it (`EOPNOTSUPP`); Z3 allows it, read
+only, with the snapshot's own `st_dev`. Mount, unmount and expiry follow `zfsctl_snapshot_*`.
+Open items carried: `prune::renamed`'s last-reference drop and the cache purge under the teardown
+lock are redone here, since renames of mounted snapshots run through the same list.
+
+### 5.2 Clones, promotion, send and receive
+
+Portable C. The platform pieces are `zfs_ioc_*` entry points already served, the file descriptors
+(`zfs_file_*` on our `File`), `zfs_suspend_fs` and `zfs_resume_fs` (Z2 step 10), and the
+`kstat`s. Z3's work is tests: the §3 streams in both directions, resumable and raw ones, and
+whatever the tests turn up in the layer. Sends of mounted datasets rely on `zfs_get_data`.
+
+### 5.3 Delegation and jails
+
+`dsl_deleg.c` is compiled; what was stubbed or refused is `zfs_secpolicy_*`'s cred side and the
+`zfs jail` ioctl (`zfs_ioc_jail`, `zfs_ioc_unjail`). Pieces: the jail attach (K6), the mount
+privilege test for a delegated mount, `zfs_jailed` in `zfsvfs_create` and the `jailed` property
+callback, `zfs_ioctl_os.c`'s `zfs_ioc_nextboot` (not ours, Release 2's nextboot) left out.
+
+### 5.4 Volumes
+
+`zvol_os.c` (1,668 lines) is the reference; the portable `zvol.c` is compiled. The layer
+implements `zvol_os_*` in Rust over K3: a `Disk` per volume named `zvol/POOL/NAME`, with `volmode`
+(`geom`: a provider; `dev`: a device node only; `none`), requests mapped as `zvol_os_read_zv`,
+`write`, `BIO_DELETE` to `zvol_os_delete`, `BIO_FLUSH` to the intent log, the `DIOC*` ioctls the
+disk class serves, `volsize` growth by resize, `snapdev=visible` providers for snapshots,
+`volthreading` (`zvol_request_sync` and the threads), `zvol_busy` for unload (Z1's rule now has a
+body), and `zfs destroy` of a volume with open nodes (`EBUSY`).
+
+### 5.5 Encryption
+
+`zio_crypt.c` and `dsl_crypt.c` are portable and compiled; what stood in their place is
+`crypto_os.c`/`zio_crypt_os.c` of FreeBSD, whose contracts `os/refused.rs` refuses. They become
+Rust over K5: `crypto_mac*` (HMAC-SHA512 and SHA-256), `zio_crypt_key_init`, `key_wrap`, `key_unwrap`,
+`zio_do_crypt_data` and `_abd` (AES-CCM and GCM over ABDs, with the IV, salt and MAC placed in
+the block pointer as `zio_crypt_encode_*` define: our stubs for those return too), `zio_crypt_do_hmac`,
+`zio_crypt_do_objset_hmacs`, `zio_crypt_generate_iv*`, `zio_crypt_do_indirect_mac_checksum_abd`.
+The encoders stubbed as `nothing!` today are written. Keys stay in memory only as FreeBSD's
+(`zc_key` with a wrapped copy), are zeroed on `unload-key`, and are never logged. Random numbers
+come from the kernel's. Mounting asks `dsl_crypto_key_*`; reads of an unloaded dataset fail as
+FreeBSD's (`EACCES` at mount, `ENOKEY`-like errors the C picks).
+
+## 6. Stack
+
+Z2's rule stands (12 KiB of 16 KiB on every path named, debug kernels). New paths measured: a
+snapshot mount from `lookup`, a volume request through `zvol_os_write` to the DMU, an encrypted
+read and write through the cipher on the I/O pipeline's taskq threads (not the caller's), `send`
+and `receive` ioctls. A path over it goes to the owner at once.
+
+## 7. Order of work
+
+1. **Ground truth** (§3), on the server. Shown by the corpus and scenarios.
+2. **K1, K2: mount on lookup and times.** `ktest_fs` with an automount point.
+3. **Snapshots and `.zfs`** (§5.1). FreeBSD's `.zfs` listings, mount and unmount, `snapdir`.
+4. **Clones, promote, streams** (§5.2). The stream sums of §3, both directions, resumable.
+5. **Jails and delegation** (K6, K7, §5.3). Differential scenarios.
+6. **K3, K4, volumes** (§5.4). A volume made by each side read by the other; `newfs` and `fsck_ffs`.
+7. **K5, encryption** (§5.5). Keys exchanged with 15.2 both ways; raw send.
+8. **The exit** (§1): kyua triage, the exchanges, the `unsafe` review, the link map, stack marks.
+
+Between steps: the `kld` matrix and pjdfstest of Z2 keep passing; docs-only steps do not build.
+
+## 8. Risks
+
+- **Mount on lookup crosses the VFS's locks.** A lookup that mounts holds the directory's lock and
+  the mount table's. Guard: K1's own test, and FreeBSD's order (`vfs_busy` before the mount).
+- **A volume's I/O re-enters the DMU from a bio path.** Guard: the volume's `Disk` queue has its own
+  threads (`zvol_request_sync` off), as `md`'s does.
+- **Ciphers on the I/O path under pressure.** Guard: the key schedule is made at key load, never
+  in the pipeline; the pipeline's memory comes from the ABDs it already has.
+- **Wrong key material in a log.** Guard: the stubs' tracing never prints a buffer; tests grep the
+  console for the test keys.
+- **Streams from other versions.** Guard: the kyua tests and 15.1's pools kept as a test.
+- **Encrypted pools and the pjdfstest/fsx runs.** Guard: Z2's exit runs again on an encrypted
+  dataset (`encryption=aes-256-gcm`), so the layer's paths are tested with ciphertext under them.
+
+## 9. Decisions asked of the owner
+
+Already ruled (2026-12-17): encryption in Z3; volumes as GEOM providers; speed is Z5's.
+
+a. **How the exit shows encryption.** Proposed: both ways with 15.2 (a dataset each side made,
+   loaded and mounted on the other), not ours alone.
+b. **Automount lifetime.** FreeBSD unmounts a snapshot after `zfs_expire_snapshot` (300 s by
+   default, `vfs.zfs.expire_snapshot`). Proposed: the same, driven by a task of ours, tested with
+   a lowered value.
+c. **`.zfs/shares`.** FreeBSD makes the directory and nothing else (no shares on FreeBSD).
+   Proposed: the same, an empty directory.
+
+## 10. Review
+
+Not yet. As Z2's: an independent read-only agent reads this and its findings are taken in before
+the status changes to "accepted design".
+
+## 11. Progress
+
+None yet.
