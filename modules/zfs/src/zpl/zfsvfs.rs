@@ -100,7 +100,7 @@ pub(crate) unsafe extern "C" fn zfsvfs_create_hold(
         }
         return Errno::EINVAL.get();
     }
-    // SAFETY: the caller's contract; nobody else has it yet.
+    // SAFETY: allocated above and not yet shared.
     unsafe { (*zfsvfs).z_use_hold = Bool::from(true) };
     // SAFETY: as `zfsvfs_create`'s.
     unsafe { zfsvfs_create_impl(zfvp, zfsvfs, os) }
@@ -310,6 +310,10 @@ pub(crate) struct Flags {
     pub(crate) going: core::sync::atomic::AtomicBool,
     /// The unmount under way is forced (`MNTK_UNMOUNTF`).
     pub(crate) forced: core::sync::atomic::AtomicBool,
+    /// The mount options of the request that made the mount ([`Options::pack`]), which a resumed
+    /// file system registers its callbacks with again, as FreeBSD's `zfs_register_callbacks`
+    /// reads them from the mount again.
+    pub(crate) options: core::sync::atomic::AtomicU64,
 }
 
 impl Flags {
@@ -320,6 +324,7 @@ impl Flags {
             held: core::sync::atomic::AtomicUsize::new(0),
             going: core::sync::atomic::AtomicBool::new(false),
             forced: core::sync::atomic::AtomicBool::new(false),
+            options: core::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -499,6 +504,39 @@ pub(crate) struct Options {
     pub(crate) exec: Option<bool>,
     pub(crate) xattr: Option<u64>,
     pub(crate) atime: Option<bool>,
+}
+
+impl Options {
+    /// The options in one word: two bits for each switch (0 unset, 1 off, 2 on), then the
+    /// extended attribute style, a byte, from bit 8 when set (bit 40).
+    pub(crate) fn pack(&self) -> u64 {
+        let two = |o: Option<bool>| match o {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        two(self.readonly)
+            | two(self.setuid) << 2
+            | two(self.exec) << 4
+            | two(self.atime) << 6
+            | self.xattr.map_or(0, |v| 1 << 40 | (v & 0xff) << 8)
+    }
+
+    /// What [`Options::pack`] made.
+    pub(crate) fn unpack(word: u64) -> Self {
+        let two = |shift: u32| match (word >> shift) & 3 {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        Self {
+            readonly: two(0),
+            setuid: two(2),
+            exec: two(4),
+            atime: two(6),
+            xattr: (word >> 40 & 1 != 0).then_some((word >> 8) & 0xff),
+        }
+    }
 }
 
 /// `zfs_register_callbacks`: the properties a mount follows, registered, each callback run
@@ -744,7 +782,8 @@ pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs, unmounting: bool) -> Result<(
                 vfs::cache::purge_fs(m.id);
             }
         }
-        // Not under the file system's teardown lock: `zil_close` may call a znode's release.
+        // Under the teardown lock, as FreeBSD's; not under `z_teardown_inactive_lock`, which a
+        // znode's release `zil_close` may call takes.
         if !(*zfsvfs).z_log.is_null() {
             zil_close((*zfsvfs).z_log);
             (*zfsvfs).z_log = null_mut();
@@ -824,7 +863,11 @@ unsafe extern "C" fn zfs_resume_fs(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> 
         let mut result = init(&mut *zfsvfs, os);
         if result.is_ok() {
             zfs_abyss_activity_resumed(zfsvfs);
-            result = setup(zfsvfs, &Options::default(), false);
+            // The mount's own options stay over the properties, as before the suspension.
+            let opts = flags_of(zfsvfs.cast()).map_or_else(Options::default, |f| {
+                Options::unpack(f.options.load(core::sync::atomic::Ordering::Acquire))
+            });
+            result = setup(zfsvfs, &opts, false);
         }
         let mut doomed = alloc::vec::Vec::new();
         if result.is_ok() {

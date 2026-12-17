@@ -879,6 +879,7 @@ _Static_assert(offsetof(zfsvfs_t, z_utf8) == 272, "z_utf8");
 _Static_assert(offsetof(zfsvfs_t, z_norm) == 276, "z_norm");
 _Static_assert(offsetof(zfsvfs_t, z_atime) == 280, "z_atime");
 _Static_assert(offsetof(zfsvfs_t, z_unmounted) == 284, "z_unmounted");
+_Static_assert(offsetof(zfsvfs_t, z_use_hold) == 288, "z_use_hold");
 _Static_assert(offsetof(zfsvfs_t, z_teardown_lock) == 296, "z_teardown_lock");
 _Static_assert(offsetof(zfsvfs_t, z_teardown_inactive_lock) == 392, "z_teardown_inactive_lock");
 _Static_assert(offsetof(zfsvfs_t, z_all_znodes) == 488, "z_all_znodes");
@@ -2124,7 +2125,12 @@ zfs_acl_node_read(znode_t *zp, boolean_t have_lock, zfs_acl_t **aclpp,
 			return (error);
 		if (znode_acl.z_acl_version != ZFS_ACL_VERSION_FUID)
 			return (SET_ERROR(EOPNOTSUPP));
-		aclsize = znode_acl.z_acl_size;
+		/* A damaged pool's size is not believed, as in zfs_abyss_acl_read. */
+		if (znode_acl.z_acl_size > 1024 * sizeof (zfs_object_ace_t) ||
+		    (znode_acl.z_acl_extern_obj == 0 &&
+		    znode_acl.z_acl_size > sizeof (znode_acl.z_ace_data)))
+			return (SET_ERROR(EIO));
+		aclsize = (int)znode_acl.z_acl_size;
 		acl_count = znode_acl.z_acl_count;
 	}
 	aclp = kmem_zalloc(sizeof (zfs_acl_t), KM_SLEEP);

@@ -4052,8 +4052,13 @@ zfs_rollback(void)
 	struct stat st;
 	int keep, back, late, fd;
 
+	struct statfs sf;
+
 	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
-	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	/* The mount's own options stay over the properties through the suspension. */
+	CHECK(shell("/rescue/mount -o nosuid,noatime -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(statfs("/tmp/zmnt", &sf) == 0 && (sf.f_flags & MNT_NOSUID) != 0 &&
+	    (sf.f_flags & MNT_NOATIME) != 0, "the options before: %jx", (uintmax_t)sf.f_flags);
 	keep = open("/tmp/zmnt/rb-keep", O_CREAT | O_EXCL | O_RDWR, 0644);
 	back = open("/tmp/zmnt/rb-back", O_CREAT | O_EXCL | O_RDWR, 0644);
 	CHECK(keep >= 0 && back >= 0, "create: %s", strerror(errno));
@@ -4076,6 +4081,8 @@ zfs_rollback(void)
 	CHECK(late >= 0 && write(late, "late", 4) == 4, "%s", strerror(errno));
 	ZFS("rollback", "abz2pop@rb", NULL, NULL, NULL, NULL);
 
+	CHECK(statfs("/tmp/zmnt", &sf) == 0 && (sf.f_flags & MNT_NOSUID) != 0 &&
+	    (sf.f_flags & MNT_NOATIME) != 0, "the options after: %jx", (uintmax_t)sf.f_flags);
 	CHECK(rollback_holds(keep, map, size, 0), "the open file after the rollback");
 	CHECK(fstat(keep, &st) == 0 && (size_t)st.st_size == size, "its size");
 	fd = open("/tmp/zmnt/rb-keep", O_RDONLY);
@@ -4525,6 +4532,20 @@ zfs_fsx_run(const char *args)
 	return (filled);
 }
 
+/* Whether the longest seed runs under pressure: always on amd64, on request elsewhere. */
+static int
+zfs_fsx_long(void)
+{
+	char v[16];
+
+#ifdef __amd64__
+	(void)v;
+	return (1);
+#else
+	return (kenv(KENV_GET, "abyss.test.zfs_fsx_long", v, sizeof(v)) > 0);
+#endif
+}
+
 /*
  * FreeBSD's fsx on a writable dataset, mapped reads and writes on, with the seeds and counts of
  * FreeBSD's recorded run (tests/corpus/zfs/z2/fsx.txt). On a small guest they run again while
@@ -4553,10 +4574,12 @@ zfs_fsx(void)
 		hogs = hogs_start();
 		for (i = 0; i < n; i++)
 			pressed += zfs_fsx_run(runs[i]);
-#ifdef __amd64__
-		/* Emulated, as aarch64 is, it outlasts the case's time. */
-		(void)zfs_fsx_run("-N 1000000 -S 6");
-#endif
+		/*
+		 * Emulated aarch64 outlasts the case's time (about 45 minutes with the hogs): it
+		 * runs only when asked to, with the case's time lengthened (ABYSS_BOOT_SECS).
+		 */
+		if (zfs_fsx_long())
+			(void)zfs_fsx_run("-N 1000000 -S 6");
 		hogs_stop(hogs);
 		CHECK(pressed > calm, "no page was taken and filled again: %ju calm, %ju pressed",
 		    (uintmax_t)calm, (uintmax_t)pressed);

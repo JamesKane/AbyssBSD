@@ -44,9 +44,53 @@ refused! {
     zio_crypt_key_unwrap zio_crypt_key_wrap zio_do_crypt_abd zio_do_crypt_data
 }
 nothing! {
-    zio_crypt_copy_dnode_bonus zio_crypt_decode_mac_bp zio_crypt_decode_mac_zil
-    zio_crypt_decode_params_bp zio_crypt_encode_mac_bp zio_crypt_encode_mac_zil
+    zio_crypt_copy_dnode_bonus zio_crypt_encode_mac_bp zio_crypt_encode_mac_zil
     zio_crypt_encode_params_bp zio_crypt_key_destroy
+}
+
+/// Zeroes `len` bytes of an output the caller gave, if it gave one.
+///
+/// # Safety
+/// `out` is null or writable for `len` bytes.
+unsafe fn zeroed(out: *mut u8, len: usize) {
+    if !out.is_null() {
+        // SAFETY: the caller's contract.
+        unsafe { core::ptr::write_bytes(out, 0, len) };
+    }
+}
+
+/// `zio_crypt_decode_params_bp`: what the caller reads (a salt of 8 bytes and an initialisation
+/// vector of 12) is zero, not what was on its stack: nothing here is encrypted.
+///
+/// # Safety
+/// The outputs are null or writable for `ZIO_DATA_SALT_LEN` and `ZIO_DATA_IV_LEN` bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zio_crypt_decode_params_bp(_bp: *const c_void, salt: *mut u8, iv: *mut u8) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        zeroed(salt, 8);
+        zeroed(iv, 12);
+    }
+}
+
+/// `zio_crypt_decode_mac_bp`: a zero check sum of `ZIO_DATA_MAC_LEN` (16) bytes, as above.
+///
+/// # Safety
+/// `mac` is null or writable for 16 bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zio_crypt_decode_mac_bp(_bp: *const c_void, mac: *mut u8) {
+    // SAFETY: the caller's contract.
+    unsafe { zeroed(mac, 16) };
+}
+
+/// `zio_crypt_decode_mac_zil`: as [`zio_crypt_decode_mac_bp`].
+///
+/// # Safety
+/// `mac` is null or writable for 16 bytes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zio_crypt_decode_mac_zil(_data: *const c_void, mac: *mut u8) {
+    // SAFETY: the caller's contract.
+    unsafe { zeroed(mac, 16) };
 }
 
 /// `CRYPTO_MECH_INVALID`: no mechanism is known by any name.
@@ -64,7 +108,7 @@ extern "C" fn zfsctl_snapshot_unmount(_name: *const c_void, _flags: c_int) -> c_
 /// `zfsvfs_update_fromname`: a renamed dataset's mounts show its new name.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn zfsvfs_update_fromname(old: *const c_char, new: *const c_char) {
-    // SAFETY: the C passes two C strings.
+    // SAFETY: the C passes two non-null C strings (`dsl_dir_rename_sync`'s old and new names).
     let (old, new) = unsafe {
         (
             core::ffi::CStr::from_ptr(old),

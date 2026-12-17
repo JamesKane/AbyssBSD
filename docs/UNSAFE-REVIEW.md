@@ -4730,3 +4730,54 @@ time) and the `..` attribute were not reviewed again.
 - Sites: see docs/unsafe-review.tsv
 - Invariants: as at step 8; the file itself, as the attribute `..`, is held by the caller's locked vnode, not by a reference of its own (the drop of a last use would lock the vnode again).
 - Findings: none; not reviewed by an agent.
+
+## OpenZFS (docs/ZFS-Z2.md), stage Z2 step 11
+
+One review agent (Claude Sonnet 5.5, reading only) read the `unsafe` code changed in eight files
+since their last reviews: steps 10.1 to 10.5 (suspend and resume, project identifiers, file
+`ioctl`s, `zfs_resume_fs`'s rollback) and the move to OpenZFS 2.4.4 (B5: `z_use_hold`, the
+credential of the vdev and file opens). The lead fixed each finding below, and each fix is tested
+in `kld` (the resume's options by a new check in `zfs_rollback`, which fails without the fix).
+
+### modules/zfs/src/os/disk.rs, modules/zfs/src/os/file.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: the C's vdev and the four out-pointers are the caller's; the added `cred_t *` of `zfs_abyss_disk_open` and `zfs_file_open` is taken and not read, and both prototypes match the C's (2.4.4's `vdev_open_func_t` and `zfs_file.h`).
+- Findings: none.
+
+### modules/zfs/src/os/refused.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: every stub's return type is its C prototype's, and dropping arguments is sound in the C calling convention of both architectures; no key can be made and no snapshot is mounted, so these see no object. The two names of `zfsvfs_update_fromname` are non-null C strings.
+- Findings:
+  - UNSOUND: `zio_crypt_decode_params_bp`, `zio_crypt_decode_mac_bp` and `zio_crypt_decode_mac_zil` did nothing, leaving the caller's salt, vector and check sum (a raw send, an ARC header) as its stack had them. Resolution: they zero their outputs.
+  - COMMENT: the strings of `zfsvfs_update_fromname` are non-null. Resolution: said.
+  - OPEN: `prune::renamed` makes a strong reference of each mount on the transaction sync thread; if an unmount drops the last other one meanwhile, the drop runs the teardown there, which waits for a sync. The same shape is in `teardown`'s cache purge under the teardown lock, where a control request's hold makes it unreachable. Not reached by a test; a fix that does not drop the reference on that thread needs a queue of its own, left for Z3 with the `.zfs` directory's mounts.
+
+### modules/zfs/src/zpl/fs.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `Entered` is dropped on every path; `vnode_ioctl` runs under the vnode's lock, which it takes itself, and `project_ioctl` may sleep in `dmu_tx_assign` there.
+- Findings:
+  - COMMENT: `Mount::vnode_ioctl`'s contract on the vnode lock. Resolution: the trait documents that the file system takes it.
+
+### modules/zfs/src/zpl/setattr.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: the vnode is write-locked, so `z_acl_cached` is one thread's; after `sa_add_projid` the list belongs to the caller, who frees it. `project_ioctl` checks the argument's 28 bytes before indexing.
+- Findings:
+  - BUG: `owner_to`'s `sa_add_projid` left the access list `zfs_acl_node_read` kept, a leak that `free_box`'s assertion catches. Resolution: freed after the call; the early refusal of a project identifier added to a file that has none, which `zfs_setattr_dir` does not make, is gone.
+  - BUG (the C it relies on): `zfs_acl_node_read` took an on-disk size into an `int` and copied that many bytes from the 64-byte inline field. Resolution: a size over 1024 entries, or over the inline field without an external object, is `EIO`.
+
+### modules/zfs/src/zpl/sys.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `z_use_hold` is a C `boolean_t` (`int`) at offset 288 with the members after it moved by 8, and every extern matches the C's prototype.
+- Findings:
+  - COMMENT: the offset of `z_use_hold` was covered only by the size. Resolution: `_Static_assert(offsetof(zfsvfs_t, z_use_hold) == 288)` in the C.
+
+### modules/zfs/src/zpl/zfsvfs.rs, modules/zfs/src/zpl/znode.rs
+- Sites: see docs/unsafe-review.tsv
+- Invariants: `teardown(.., false)` returns `Ok` only with both teardown locks held for writing, and resume or end unlocks them once; a null `z_sa_hdl` means a znode that could not be read again, and every entry point checks it (`enter_verify`).
+- Findings:
+  - BUG: `zfs_resume_fs` registered the callbacks with no mount options, so a `nosuid`, `noexec`, `noatime` or read-only mount took its dataset's properties after a rollback or receive. Resolution: the mount's options are kept in its `Flags` (`Options::pack`) and registered again, as FreeBSD's `zfs_register_callbacks` reads them from the mount.
+  - BUG: after a `rezget` that failed, `lookup`, `parent`, `readdir` and `target` read a null handle. Resolution: they enter with `enter_verify`, as `getattr` does.
+  - COMMENT: `teardown`'s comment on the teardown lock contradicted its code. Resolution: it names `z_teardown_inactive_lock`.
+  - COMMENT: `zfsvfs_create_hold`'s `SAFETY` argued from the caller's contract. Resolution: "allocated above and not yet shared".
+  - UNSOUND (not changed): `zfs_resume_fs` makes a `&mut Zfsvfs` in `init` while the callbacks are unregistered and the teardown locks are held: no other thread has a reference then, as `teardown` waited out every operation; the rule that no reference to the whole structure is made covers the time the callbacks are registered.
+  - COMMENT (not changed): `zfs_abyss_owned_objset` `VERIFY`s as FreeBSD's does; a damaged pool can fail it after a receive, and stops the machine as it does there.

@@ -494,6 +494,7 @@ unsafe extern "C" {
         os: *mut *mut Objset,
     ) -> c_int;
     pub(crate) fn dmu_objset_disown(os: *mut Objset, decrypt: Bool, tag: *const c_void);
+    pub(crate) fn dmu_buf_user_evict_wait();
     pub(crate) fn dmu_objset_hold(
         name: *const c_char,
         tag: *const c_void,

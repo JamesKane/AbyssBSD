@@ -119,6 +119,7 @@ fn domount(
         return Err(errno(error));
     }
     let flags = Box::new(Flags::new(MNT_LOCAL | MNT_NFS4ACLS));
+    flags.options.store(opts.pack(), Ordering::Release);
     let mut cmount = Box::new(CMount {
         vfs_data: zfsvfs,
         vfs_flag: 0,
@@ -479,6 +480,11 @@ unsafe fn end(zfsvfs: *mut Zfsvfs) {
         zfs_abyss_objset_set_user(os, core::ptr::null_mut());
         dmu_objset_disown(os, 1, zfsvfs.cast());
         (*zfsvfs).z_os = core::ptr::null_mut();
+        // The dataset directories' pool references the let-go buffers queued for eviction go
+        // before the unmount returns: `spa_export_common` waits for them only on a pool that
+        // syncs, so an export of a read-only pool just after could find it busy (FreeBSD's
+        // `zfs_umount` has the same race; `zpool export` there is as likely to answer `EBUSY`).
+        dmu_buf_user_evict_wait();
     }
 }
 

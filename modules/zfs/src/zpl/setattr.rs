@@ -1107,10 +1107,6 @@ unsafe fn owner_to(dzp: *mut Znode, zp: *mut Znode) -> c_int {
     {
         return 0;
     }
-    // A project identifier added to a file that has none is refused, as in `changed`.
-    if rd!(zp, z_projid) != rd!(dzp, z_projid) && rd!(zp, z_pflags) & PF_PROJID == 0 {
-        return Errno::EOPNOTSUPP as c_int;
-    }
     let hdl = rd!(zp, z_sa_hdl);
     // SAFETY: the caller's contract.
     unsafe {
@@ -1138,6 +1134,8 @@ unsafe fn owner_to(dzp: *mut Znode, zp: *mut Znode) -> c_int {
         if rd!(zp, z_projid) != projid {
             if rd!(zp, z_pflags) & PF_PROJID == 0 {
                 e = sa_add_projid(hdl, tx, projid);
+                // The access list `sa_add_projid` read, kept for its call.
+                zfs_abyss_acl_cached_free(zp);
                 if e == Errno::EEXIST as c_int {
                     e = 0;
                 } else if e == 0 {

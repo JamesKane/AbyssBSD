@@ -1160,7 +1160,8 @@ impl DirectoryNode for ZNode {
     /// `zfs_dirent_lookup`'s match, the object number of the entry. `.zfs` is found from
     /// stage Z3 (docs/ZFS-Z2.md §10 b), when it is made.
     fn lookup(&self, _s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
-        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        // SAFETY: the znode is live; one whose attributes could not be read again is refused.
+        let _in = unsafe { super::dir::enter_verify(self.zp()) }?;
         let cname = c_name(name)?;
         let mut zoid = 0u64;
         // SAFETY: the znode is live and entered; a C string and a place for the result.
@@ -1180,8 +1181,9 @@ impl DirectoryNode for ZNode {
     /// The parent, from the znode's attributes; the root is its own.
     fn parent(&self, _s: &Sleepable) -> u64 {
         let (z, zp) = (self.zfsvfs(), self.zp());
-        let Ok(_in) = super::fs::Entered::new(self.zfsvfs) else {
-            // A forced unmount: the vnodes are being reclaimed.
+        // SAFETY: the znode is live; one whose attributes could not be read again is refused.
+        let Ok(_in) = (unsafe { super::dir::enter_verify(zp) }) else {
+            // A forced unmount, or a znode doomed by a resume: it is being reclaimed.
             return rd!(zp, z_id);
         };
         if rd!(zp, z_id) == rd!(z, z_root) {
@@ -1320,7 +1322,8 @@ impl DirectoryNode for ZNode {
         from: u64,
         f: &mut dyn FnMut(DirEntry<'_>) -> bool,
     ) -> Result<(), Errno> {
-        let _in = super::fs::Entered::new(self.zfsvfs)?;
+        // SAFETY: the znode is live; one whose attributes could not be read again is refused.
+        let _in = unsafe { super::dir::enter_verify(self.zp()) }?;
         let show = c_int::from(show_ctldir(self.zfsvfs(), self.zp()));
         let mut walk = Walk {
             f,
@@ -2377,8 +2380,9 @@ impl SymlinkNode for ZNode {
     fn target(&self, _s: &Sleepable) -> Result<Vec<u8>, Errno> {
         /// `MAXPATHLEN`.
         const MAXPATHLEN: u64 = 1024;
-        let _in = super::fs::Entered::new(self.zfsvfs)?;
         let zp = self.zp();
+        // SAFETY: the znode is live; one whose attributes could not be read again is refused.
+        let _in = unsafe { super::dir::enter_verify(zp) }?;
         #[allow(clippy::cast_possible_truncation, reason = "at most 1024")]
         let len = rd!(zp, z_size).min(MAXPATHLEN) as usize;
         let mut buf = alloc::vec![0u8; len];

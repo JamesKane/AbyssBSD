@@ -294,7 +294,9 @@ pub trait FileSystem: Send + Sync + Any {
 
     /// An `ioctl` request on an open regular file or directory of this file system (FreeBSD's
     /// `VOP_IOCTL`: ZFS's project requests); `None` is not its request. `arg` is the request's
-    /// argument, copied in and out by the caller; `fflag` the open file's flags.
+    /// argument, copied in and out by the caller; `fflag` the open file's flags. The caller holds
+    /// no lock of the vnode: the file system takes the one its request needs (`VOP_IOCTL`'s
+    /// `vn_lock`).
     fn vnode_ioctl(
         &self,
         _s: &Sleepable,
