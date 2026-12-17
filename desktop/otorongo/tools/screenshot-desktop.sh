@@ -61,6 +61,8 @@ start "$B/otorongo-apps/.build/debug/Terminal"
 drag ${OTO_TERM_FROM:-300 88} ${OTO_TERM_TO:-274 310}
 start "$B/otorongo-apps/.build/debug/TextEdit" "$H/Desktop/Notes.txt"
 drag ${OTO_TE_FROM:-300 111} ${OTO_TE_TO:-681 371}
+# What is typed goes to the newest window, TextEdit.
+{ sleep 0.4; echo 't Otorongo: the Mac OS X 10.2 Jaguar desktop, in Swift, on FreeBSD and Wayland.'; sleep 0.6; } | env $E "$VK" >/dev/null 2>&1
 sleep 1
 WSPID=$(pgrep -f "WindowServer headless --socket $R" | head -1)
 kill -TERM "$WSPID" 2>/dev/null
