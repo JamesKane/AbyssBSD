@@ -59,5 +59,8 @@ import Testing
         q.selectItem(at: 1)
         NSApp.sendAction(Selector("popUpChanged:"), to: pane, from: q)
         #expect(GeneralModel(s).appearance == 1)
+        #expect(s.int(GeneralKeys.appearance, default: 0) == 6)
+        // The names the notification carries are the toolkit's ColorVariant raw values.
+        #expect(GeneralModel.variantNames == ["blue", "graphite"])
     }
 }

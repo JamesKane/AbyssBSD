@@ -79,4 +79,28 @@ struct Color: Sendable, Equatable, CustomStringConvertible {
         let (L, A, B) = ColorMath.oklab(r: c.r, g: c.g, b: c.b)
         return (L, (A * A + B * B).squareRoot(), atan2(B, A))
     }
+
+    // MARK: Graphite
+
+    /// The Graphite variant's recolouring of a colour (APPEARANCE: a colour variant of
+    /// Aqua, not another style): chroma scaled down by `scale` for hues from `from` to `to`
+    /// degrees (OKLCH; Aqua's blues sit near 240–265), fading out over `feather` degrees at
+    /// each end. Lightness and alpha are kept, so every gradient keeps its relief and the
+    /// red, yellow and green of the traffic lights, which are outside the range, stay.
+    func graphite(scale: Double, from: Double, to: Double, feather: Double) -> Color {
+        let (l, c, h) = Color.oklch(self)
+        guard c > 1e-4 else { return self }
+        var deg = h * 180 / .pi
+        if deg < 0 { deg += 360 }
+        let inside: Double
+        if deg >= from && deg <= to { inside = 1 }
+        else if feather > 0 {
+            let d = deg < from ? from - deg : deg - to
+            inside = max(0, 1 - d / feather)
+        } else { inside = 0 }
+        guard inside > 0 else { return self }
+        let k = 1 + (scale - 1) * inside
+        let (r, g, b) = ColorMath.srgb(fromOKLab: l, c * k * cos(h), c * k * sin(h))
+        return Color(min(1, max(0, r)), min(1, max(0, g)), min(1, max(0, b)), a)
+    }
 }

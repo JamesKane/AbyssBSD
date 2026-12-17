@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Graphite: Aqua's colour variant (APPEARANCE; PHASE6 P6.0c). Not brushed metal and not
+     another style: the same parts in the `graphite` state, with Blue's colour taken out.
+     COMPOSED: the gallery set has no Graphite reference (refcheck/graphite-composed.md).
+
+     How a part becomes Graphite: every colour a list resolves in the graphite state has
+     its OKLCH chroma scaled by graphite.chroma when its hue lies in graphite.hueFrom to
+     graphite.hueTo degrees (fading out over graphite.feather degrees beyond each end).
+     Lightness and alpha are kept, so the gel, the gradients and the shadows keep their
+     relief; reds, yellows and greens (the traffic lights) are outside the range. A colour
+     named graphite.<token> replaces <token> outright in that state. -->
+<plist version="1.0">
+<dict>
+	<key>metrics</key>
+	<dict>
+		<!-- the share of Blue's chroma kept: a cool grey with a faint blue cast -->
+		<key>graphite.chroma</key>
+		<real>0.16</real>
+		<!-- Aqua's blues measure 240-265 in OKLCH (the disclosure triangles run purple to ~300) degrees (#7cadd7 at 240, #3973c1 at 255) -->
+		<key>graphite.hueFrom</key>
+		<real>205</real>
+		<key>graphite.hueTo</key>
+		<real>310</real>
+		<key>graphite.feather</key>
+		<real>20</real>
+	</dict>
+</dict>
+</plist>

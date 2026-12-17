@@ -38,6 +38,11 @@ public enum StandardPanes {
         build("universalAccess") { UniversalAccessPane(store: store) }
         build("desktop") { DesktopPane(store: store) }
         build("dock") { DockPane() }
+        build("cdsDvds") { CDsDVDsPane(store: store) }
+        build("colorSync") { ColorSyncPane(store: store) }
+        build("internet") { InternetPane(store: store) }
+        build("quickTime") { QuickTimePane(store: store) }
+        build("speech") { SpeechPane(store: store) }
         return r
     }
 }

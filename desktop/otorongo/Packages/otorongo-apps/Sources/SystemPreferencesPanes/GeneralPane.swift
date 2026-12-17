@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // General (PHASE6 S2), laid out from the reference `appearance-1`: the look of
-// buttons, menus and windows (Blue; Graphite when the theme has it), the
+// buttons, menus and windows (Blue or Graphite, which running programs follow at once), the
 // highlight colour, where scroll arrows go and what a click in the bar does,
 // how many recent items the Apple menu keeps, and font smoothing.
 //
@@ -15,6 +15,7 @@ import PrefPaneKit
 
 public enum GeneralKeys {
     public static let appearance = "AppleAquaColorVariant"        // 1 Blue, 6 Graphite
+    public static let appearanceChanged = Notification.Name("AppleAquaColorVariantChanged")
     public static let highlight = "AppleHighlightColor"
     public static let scrollArrows = "AppleScrollBarVariant"      // DoubleMax (together) | DoubleMin | Single
     public static let pageClick = "AppleScrollerPagingBehavior"   // 0 next page, 1 scroll here
@@ -26,6 +27,8 @@ public enum GeneralKeys {
 
 public struct GeneralModel: Equatable {
     public static let appearances = ["Blue", "Graphite"]
+    /// What the change notification carries (the toolkit's `ColorVariant` raw values).
+    public static let variantNames = ["blue", "graphite"]
     public static let highlights = ["Blue", "Gold", "Graphite", "Green", "Purple", "Red", "Silver", "Other\u{2026}"]
     public static let recents = ["None", "5", "10", "15", "20", "30", "50"]
     public static let smoothingStyles = ["Standard \u{2013} best for CRT", "Light", "Medium \u{2013} best for Flat Panel", "Strong"]
@@ -134,7 +137,14 @@ public final class GeneralPane: NSPreferencePane {
         guard let p = sender as? NSPopUpButton, let key = p.identifier?.rawValue else { return }
         let i = p.indexOfSelectedItem
         switch key {
-        case "appearance": model.appearance = i
+        case "appearance":
+            model.appearance = i
+            // Running programs follow at once: the new variant's name is the notification's object
+            // (AppKit's ColorVariantFollower). Saved first, so a program launched now reads it too.
+            save()
+            DistributedNotificationCenter.default().post(name: GeneralKeys.appearanceChanged,
+                                                         object: GeneralModel.variantNames[i])
+            return
         case "highlight": model.highlight = i
         case "apps": model.recentApplications = GeneralModel.recentValue(i)
         case "docs": model.recentDocuments = GeneralModel.recentValue(i)

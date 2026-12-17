@@ -146,10 +146,21 @@ struct Painter {
         }
     }
 
+    /// A Blue colour as the Graphite variant draws it, when the part is drawn in that state and the
+    /// theme says how (`graphite.chroma`, `graphite.hueFrom`, `graphite.hueTo`, `graphite.feather`).
+    func recoloured(_ c: Color) -> Color {
+        guard ctx.state.contains(.graphite), let scale = theme.metrics["graphite.chroma"],
+              let from = theme.metrics["graphite.hueFrom"], let to = theme.metrics["graphite.hueTo"] else { return c }
+        return c.graphite(scale: scale, from: from, to: to, feather: theme.metrics["graphite.feather"] ?? 0)
+    }
+
     func resolve(_ c: ColorRef) -> Color {
         switch c {
-        case .literal(let col): return col
-        case .token(let k): return theme.colors[k] ?? .clear
+        case .literal(let col): return recoloured(col)
+        case .token(let k):
+            // Graphite: the theme's own `graphite.<token>` first, else the Blue colour recoloured.
+            if ctx.state.contains(.graphite), let own = theme.colors["graphite." + k] { return own }
+            return recoloured(theme.colors[k] ?? .clear)
         case .parameter(let p): return ctx.colors[p] ?? .clear
         case .alpha(let base, let a): return resolve(base).with(a: a)
         case .shift(let base, let d):

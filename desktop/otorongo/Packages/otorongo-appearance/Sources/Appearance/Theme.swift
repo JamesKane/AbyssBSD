@@ -32,6 +32,8 @@ public struct Theme: Sendable {
     public let lists: DrawListFile
     /// Directories whose fonts the theme ships.
     let fontDirectories: [String]
+    /// Lists that came from `icons/`: pictures with their own colours, which the Graphite variant leaves alone.
+    var iconLists: Set<String> = []
 
     public func color(_ name: String) -> CGColor? { colors[name]?.cg }
     public func metric(_ name: String) -> Double? { metrics[name] }
@@ -144,6 +146,7 @@ public struct Theme: Sendable {
 
         // Draw lists, read as bytes.
         var lists = DrawListFile(lists: [:])
+        var iconLists: Set<String> = []
         for sub in ["parts", "icons"] {
             let dir = directory.appendingPathComponent(sub)
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.filter { $0.hasSuffix(".dl") }.sorted() ?? []
@@ -158,6 +161,7 @@ public struct Theme: Sendable {
                     throw fail("\(sub)/\(f): list \(dup) is already defined")
                 }
                 lists = lists.merging(file)
+                if sub == "icons" { iconLists.formUnion(file.lists.keys) }
             }
         }
 
@@ -178,9 +182,11 @@ public struct Theme: Sendable {
 
         if let p = Legibility.problems(colors).first { throw fail("legibility: \(p)") }
         let fontsDir = directory.appendingPathComponent("Fonts")
-        return Theme(name: name, colors: colors, metrics: metrics, parameters: parameters, families: families,
-                     fontSize: fontSize, lists: lists,
-                     fontDirectories: FileManager.default.fileExists(atPath: fontsDir.path) ? [fontsDir.path] : [])
+        var theme = Theme(name: name, colors: colors, metrics: metrics, parameters: parameters, families: families,
+                          fontSize: fontSize, lists: lists,
+                          fontDirectories: FileManager.default.fileExists(atPath: fontsDir.path) ? [fontsDir.path] : [])
+        theme.iconLists = iconLists
+        return theme
     }
 }
 

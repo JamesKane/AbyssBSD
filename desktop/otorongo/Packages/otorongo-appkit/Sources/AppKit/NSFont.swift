@@ -162,7 +162,7 @@ func drawPart(_ name: String, state: PartState = PartState(), in rect: NSRect, f
 extension NSColor {
     /// A colour from the theme's tokens, or `fallback`.
     static func themed(_ token: String, _ fallback: NSColor) -> NSColor {
-        Appearance.theme.color(token).map { NSColor(cgColor: $0) } ?? fallback
+        Appearance.color(token).map { NSColor(cgColor: $0) } ?? fallback
     }
 
     public static var controlColor: NSColor { .white }

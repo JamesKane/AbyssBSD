@@ -20,6 +20,10 @@ open class NSTableHeaderView: NSView {
 
     open weak var tableView: NSTableView?
 
+    /// A sorted first column flush against the list's frame is drawn one pixel further left, its side column
+    /// clipped, as Jaguar's International pane does (international-5, x116). Off for every other table.
+    @_spi(Otorongo) public var _sortedColumnOverlapsFrame = false
+
     open override var isFlipped: Bool { true }
 
     /// The column at `point` (the header's coordinates), or -1.
@@ -55,8 +59,13 @@ open class NSTableHeaderView: NSView {
             if textRect == r {
                 cell.draw(withFrame: r, in: self)
             } else {
-                // The triangle takes the right end from the title.
-                drawPart("listheader", state: PartState(.selected), in: r, flipped: true, context: c)
+                // The triangle takes the right end from the title. A sorted first column sits flush
+                // against the list's frame, which stands for its left side (international-5, x116):
+                // the part is drawn one pixel further left, its side column clipped away.
+                let flush = _sortedColumnOverlapsFrame && r.minX <= 0
+                drawPart("listheader", state: PartState(.selected),
+                         in: flush ? NSRect(x: r.minX - 1, y: r.minY, width: r.width + 1, height: r.height) : r,
+                         flipped: true, context: c)
                 cell.drawInterior(withFrame: textRect, in: self)
             }
             cell._isSorted = false

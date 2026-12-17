@@ -198,13 +198,19 @@ import Testing
         pane.ensureMainView()
         let t = try #require(pane.inputTable)
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("on"))
-        let box = try #require(pane.tableView(t, viewFor: col, row: 2) as? NSButton)
+        let box = try #require((pane.tableView(t, viewFor: col, row: 2) as? InputCheckCell)?.box)
         #expect(box.state == .off)
         box.state = .on
         NSApp.sendAction(Selector("inputToggled:"), to: pane, from: box)
         #expect(InternationalModel(s).isEnabled("Czech"))
-        let us = try #require(pane.tableView(t, viewFor: col, row: 0) as? NSButton)
+        let us = try #require((pane.tableView(t, viewFor: col, row: 0) as? InputCheckCell)?.box)
         #expect(us.state == .on)
+        #expect(us.isEnabled)   // Czech is on too, so U.S. may be turned off
+        let fresh = InternationalPane(store: store())
+        fresh.ensureMainView()
+        let freshTable = try #require(fresh.inputTable)
+        let only = try #require((fresh.tableView(freshTable, viewFor: col, row: 0) as? InputCheckCell)?.box)
+        #expect(only.state == .on && !only.isEnabled)   // the only one on stays on
     }
 
     @Test func theScriptListChoosesTheScript() throws {

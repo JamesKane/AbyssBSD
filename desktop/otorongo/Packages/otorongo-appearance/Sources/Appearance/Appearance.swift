@@ -39,6 +39,26 @@ public struct PartState: Sendable {
     }
 }
 
+/// The colour variant of Aqua: Jaguar's Appearance pop-up in General (Blue or Graphite). A variant of
+/// the one look, never another style: Graphite is Blue with its colour taken out.
+@_spi(Otorongo)
+public enum ColorVariant: String, Sendable, CaseIterable {
+    case blue, graphite
+
+    /// The user's preference, under Jaguar's key: 1 is Blue, 6 is Graphite.
+    public static let preferenceKey = "AppleAquaColorVariant"
+    /// The distributed notification General posts when the choice changes; its object is `rawValue`.
+    public static let changedNotification = Notification.Name("AppleAquaColorVariantChanged")
+
+    public init(preference value: Int?) { self = value == 6 ? .graphite : .blue }
+    public var preferenceValue: Int { self == .graphite ? 6 : 1 }
+    /// Any value the key may hold: the number, or "Graphite".
+    public init(storedPreference value: Any?) {
+        if let s = value as? String { self = ColorVariant(rawValue: s.lowercased()) ?? .blue }
+        else { self = ColorVariant(preference: (value as? NSNumber)?.intValue) }
+    }
+}
+
 @_spi(Otorongo)
 public struct UnknownPart: Error, CustomStringConvertible {
     public let name: String
@@ -49,6 +69,33 @@ public struct UnknownPart: Error, CustomStringConvertible {
 public enum Appearance {
     private struct Loaded: Sendable { let theme: Theme; let fonts: FontSet }
     private static let state = Mutex<Loaded?>(nil)
+    private static let chosenVariant = Mutex<ColorVariant>(.blue)
+
+    /// The variant parts are drawn in. Blue until a program follows the preference (`followPreference()`),
+    /// so a test or a tool renders Blue whatever the user chose.
+    public static var variant: ColorVariant {
+        get { chosenVariant.withLock { $0 } }
+        set { chosenVariant.withLock { $0 = newValue } }
+    }
+
+    /// Take the variant from the user's preference, and return it.
+    @discardableResult
+    public static func followPreference(_ defaults: UserDefaults = .standard) -> ColorVariant {
+        let v = ColorVariant(storedPreference: defaults.object(forKey: ColorVariant.preferenceKey))
+        variant = v
+        return v
+    }
+
+    /// Theme colour `name` as the current variant draws it: Graphite's own `graphite.<name>`, or the Blue
+    /// colour with its chroma reduced. For the toolkit's catalogue colours (selection, focus).
+    public static func color(_ name: String) -> CGColor? {
+        let t = theme
+        guard variant == .graphite else { return t.color(name) }
+        if let own = t.color("graphite." + name) { return own }
+        guard let base = t.colors[name], let scale = t.metrics["graphite.chroma"],
+              let from = t.metrics["graphite.hueFrom"], let to = t.metrics["graphite.hueTo"] else { return t.color(name) }
+        return base.graphite(scale: scale, from: from, to: to, feather: t.metrics["graphite.feather"] ?? 0).cg
+    }
 
     /// The directory of a theme bundled with Otorongo.
     public static func bundledTheme(_ name: String = "Aqua") -> URL? {
@@ -100,7 +147,10 @@ public enum Appearance {
         let sized = partState.size == .regular ? name : "\(name).\(partState.size.rawValue)"
         guard let list = l.theme.lists[sized] ?? l.theme.lists[name] else { throw UnknownPart(name: name) }
         // Colours by their space (a gray or linear CGColor is not sRGB-encoded).
-        let ctx = DrawContext(rect: rect, state: partState.state, label: partState.label,
+        // Graphite recolours the controls, never the pictures (icons, cursors) or the desktop backdrop.
+        var drawState = partState.state
+        if variant == .graphite, !l.theme.iconLists.contains(name), name != "wallpaper" { drawState.insert(.graphite) }
+        let ctx = DrawContext(rect: rect, state: drawState, label: partState.label,
                               placeholder: partState.placeholder, parameters: partState.parameters,
                               colors: partState.colors.mapValues { Color($0) })
         Painter(theme: l.theme, fonts: l.fonts, cg: context, ctx: ctx).run(list)

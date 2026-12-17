@@ -200,6 +200,8 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
     private(set) var languageTable: NSTableView?
     private(set) var scriptTable: NSTableView?
     private(set) var inputTable: NSTableView?
+    /// The layouts' indices into `InputSource.all`, in the order shown (those that are on first when sorted so).
+    private var inputOrder: [Int] = Array(InputSource.all.indices)
     private(set) var controls: [String: NSControl] = [:]
     private(set) var regionPopUps: [NSPopUpButton] = []
     private var samples: [String: SampleBox] = [:]
@@ -232,6 +234,7 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
         t.rowHeight = rowHeight
         t.intercellSpacing = NSSize(width: 0, height: 0)
         if !header { t.headerView = nil }
+        if let h = t.headerView { h._sortedColumnOverlapsFrame = true }
         t.dataSource = self
         t.delegate = self
         for (id, title, w) in columns {
@@ -292,15 +295,15 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
 
     private func buildLanguage(_ p: PaneCanvas) {
         p.label("Languages:", [109, 136, 100, 16])
-        languageTable = list(p, [108, 153, 170, 141], rowHeight: 23, header: false, columns: [("language", "Language", 140)], scroller: true)
+        languageTable = list(p, [108, 153, 170, 140], rowHeight: 23, header: false, columns: [("language", "Language", 140)], scroller: true)
         languageTable?.registerForDraggedTypes([Self.dragType])
         p.label("Drag languages into your preferred", [295, 150, 250, 16])
         p.label("order for use in application menus and", [295, 169, 250, 16])
         p.label("dialogs.", [295, 187, 250, 16])
-        p.place(NSButton(title: "Edit\u{2026}", target: self, action: Selector("editLanguages:")), [292, 271, 71, 23])
+        p.place(NSButton(title: "Edit\u{2026}", target: self, action: Selector("editLanguages:")), [293, 271, 71, 23])
         p.separator([69, 309, 477, 1])
         p.label("Script:", [109, 324, 100, 16])
-        scriptTable = list(p, [108, 341, 175, 122], rowHeight: 19, header: false, columns: [("script", "Script", 160)], scroller: false)
+        scriptTable = list(p, [108, 342, 170, 135], rowHeight: 19, header: false, columns: [("script", "Script", 140)], scroller: true)
         p.label("Select a set of text behaviors for each", [295, 340, 250, 16])
         p.label("script.", [295, 358, 250, 16])
         p.label("Behaviors:", [295, 383, 70, 16], alignment: .right)
@@ -382,8 +385,18 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
                        "is enabled."].enumerated() {
             p.label(s, [117, CGFloat(137 + i * 16), 400, 16])
         }
-        inputTable = list(p, [115, 189, 389, 266], rowHeight: 20, header: true,
-                          columns: [("on", "On", 34), ("name", "Name", 160), ("type", "Input type", 168)], scroller: true)
+        let t = list(p, [115, 189, 388, 261], rowHeight: 20, header: true,
+                     columns: [("on", "On", 33), ("name", "Name", 163), ("type", "Input type", 166)], scroller: true)
+        inputTable = t
+        t.cornerView = nil   // the header strip goes on over the scroller, as international-5 shows
+        // As `international-5`: titles at the left, the list sorted by On (the ones that are on first).
+        for col in t.tableColumns { col.headerCell.alignment = .left }
+        if let on = t.tableColumns.first {
+            let prototype = NSSortDescriptor(keyPath: \InputSortKey.on, ascending: true)
+            on.sortDescriptorPrototype = prototype
+            t.sortDescriptors = [prototype]
+            t.highlightedTableColumn = on
+        }
         p.place(NSButton(title: "Options\u{2026}", target: self, action: Selector("inputOptions:")), [414, 461, 89, 23])
     }
 
@@ -429,6 +442,7 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
         samples["number"]?.set([model.numbers.money(1234.56)])
         languageTable?.reloadData()
         scriptTable?.reloadData()
+        reorderInputs()
         inputTable?.reloadData()
         scriptTable?.selectRowIndexes(IndexSet(integer: model.script), byExtendingSelection: false)
     }
@@ -508,16 +522,44 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
     public func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
         if tableView === languageTable { return model.languages.indices.contains(row) ? Language.name(model.languages[row]) : nil }
         if tableView === scriptTable { return InternationalModel.scripts[row] }
-        guard InputSource.all.indices.contains(row) else { return nil }
-        return tableColumn?.identifier.rawValue == "type" ? InputSource.all[row].type : InputSource.all[row].name
+        guard inputOrder.indices.contains(row) else { return nil }
+        let source = InputSource.all[inputOrder[row]]
+        return tableColumn?.identifier.rawValue == "type" ? source.type : source.name
+    }
+
+    /// Those that are on first (or last, when the sort is reversed), the rest in their own order.
+    func reorderInputs() {
+        let ascending = inputTable?.sortDescriptors.first?.ascending ?? true
+        let all = Array(InputSource.all.indices)
+        let on = all.filter { model.isEnabled(InputSource.all[$0].name) }
+        let off = all.filter { !model.isEnabled(InputSource.all[$0].name) }
+        inputOrder = ascending ? on + off : off + on
+    }
+
+    public func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard tableView === inputTable else { return }
+        reorderInputs()
+        tableView.reloadData()
     }
 
     public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard tableView === inputTable, tableColumn?.identifier.rawValue == "on", InputSource.all.indices.contains(row) else { return nil }
-        let b = NSButton(checkboxWithTitle: "", target: self, action: Selector("inputToggled:"))
-        b.tag = row
-        b.state = model.isEnabled(InputSource.all[row].name) ? .on : .off
-        return b
+        guard tableView === inputTable, inputOrder.indices.contains(row) else { return nil }
+        let index = inputOrder[row]
+        let source = InputSource.all[index]
+        switch tableColumn?.identifier.rawValue {
+        case "on":
+            let b = NSButton(checkboxWithTitle: "", target: self, action: Selector("inputToggled:"))
+            b.tag = index
+            let on = model.isEnabled(source.name)
+            b.state = on ? .on : .off
+            // The last one on cannot be turned off, and its box says so (international-5's U.S.).
+            b.isEnabled = !(on && model.enabledInputs.count == 1)
+            return InputCheckCell(box: b)
+        case "name":
+            return InputNameCell(source.name)
+        default:
+            return nil
+        }
     }
 
     public func tableViewSelectionDidChange(_ notification: Notification) {
@@ -548,4 +590,60 @@ public final class InternationalPane: NSPreferencePane, PaneTabSelecting, NSTabl
         save()
         return true
     }
+}
+
+/// A cell that holds a check box in the middle of its column (`international-5`).
+@MainActor
+final class InputCheckCell: NSView {
+    let box: NSButton
+
+    init(box: NSButton) {
+        self.box = box
+        super.init(frame: .zero)
+        addSubview(box)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        box.sizeToFit()
+        let s = box.frame.size
+        // One pixel right of the middle: the box's left edge is at 125 in international-5.
+        box.frame = NSRect(x: ((newSize.width - s.width) / 2).rounded() + 1, y: ((newSize.height - s.height) / 2).rounded(),
+                           width: s.width, height: s.height)
+    }
+}
+
+/// A layout's flag and name: the flag 13 by 11 at the cell's left, the name 18 px in.
+@MainActor
+final class InputNameCell: NSView {
+    private let name: String
+    private let label: NSTextField
+
+    init(_ name: String) {
+        self.name = name
+        label = NSTextField(labelWithString: name)
+        super.init(frame: .zero)
+        label.font = NSFont.systemFont(ofSize: 13)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        label.frame = NSRect(x: 17, y: ((newSize.height - 16) / 2).rounded(), width: max(0, newSize.width - 17), height: 16)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        InputFlags.draw(name, in: NSRect(x: 0, y: ((bounds.height - 11) / 2).rounded() , width: 13, height: 11))
+    }
+}
+
+/// What the Input Menu list is sorted by (a key path's root: the list sorts itself, in `reorderInputs`).
+final class InputSortKey: NSObject {
+    var on = 0
 }
