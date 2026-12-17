@@ -504,6 +504,7 @@ unsafe extern "C" fn zfs_abyss_disk_open(
     max_psize: *mut u64,
     logical_ashift: *mut u64,
     physical_ashift: *mut u64,
+    _cr: *mut c_void,
 ) -> c_int {
     let s = sleepable();
     // SAFETY: the caller's vdev; its path is a string or null.

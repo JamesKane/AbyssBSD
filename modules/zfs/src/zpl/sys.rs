@@ -90,6 +90,7 @@ pub(crate) struct Zfsvfs {
     pub(crate) z_norm: c_int,
     pub(crate) z_atime: Bool,
     pub(crate) z_unmounted: Bool,
+    pub(crate) z_use_hold: Bool,
     pub(crate) z_teardown_lock: Rms,
     pub(crate) z_teardown_inactive_lock: Rms,
     pub(crate) z_all_znodes: List,
@@ -493,6 +494,13 @@ unsafe extern "C" {
         os: *mut *mut Objset,
     ) -> c_int;
     pub(crate) fn dmu_objset_disown(os: *mut Objset, decrypt: Bool, tag: *const c_void);
+    pub(crate) fn dmu_objset_hold(
+        name: *const c_char,
+        tag: *const c_void,
+        os: *mut *mut Objset,
+    ) -> c_int;
+    pub(crate) fn dmu_objset_rele(os: *mut Objset, tag: *const c_void);
+    pub(crate) fn dmu_objset_type(os: *mut Objset) -> c_int;
     pub(crate) fn dmu_objset_spa(os: *mut Objset) -> *mut Spa;
     pub(crate) fn dmu_objset_pool(os: *mut Objset) -> *mut DslPool;
     pub(crate) fn dmu_objset_ds(os: *mut Objset) -> *mut DslDataset;
@@ -986,40 +994,41 @@ const _: () = {
     assert!(offset_of!(Zfsvfs, z_norm) == 276);
     assert!(offset_of!(Zfsvfs, z_atime) == 280);
     assert!(offset_of!(Zfsvfs, z_unmounted) == 284);
-    assert!(offset_of!(Zfsvfs, z_teardown_lock) == 288);
-    assert!(offset_of!(Zfsvfs, z_teardown_inactive_lock) == 384);
-    assert!(offset_of!(Zfsvfs, z_all_znodes) == 480);
-    assert!(offset_of!(Zfsvfs, z_znodes_lock) == 504);
-    assert!(offset_of!(Zfsvfs, z_ctldir) == 568);
-    assert!(offset_of!(Zfsvfs, z_show_ctldir) == 576);
-    assert!(offset_of!(Zfsvfs, z_issnap) == 580);
-    assert!(offset_of!(Zfsvfs, z_use_fuids) == 584);
-    assert!(offset_of!(Zfsvfs, z_replay) == 588);
-    assert!(offset_of!(Zfsvfs, z_use_sa) == 592);
-    assert!(offset_of!(Zfsvfs, z_xattr_sa) == 596);
-    assert!(offset_of!(Zfsvfs, z_use_namecache) == 600);
-    assert!(offset_of!(Zfsvfs, z_longname) == 604);
-    assert!(offset_of!(Zfsvfs, z_xattr) == 608);
-    assert!(offset_of!(Zfsvfs, z_version) == 616);
-    assert!(offset_of!(Zfsvfs, z_shares_dir) == 624);
-    assert!(offset_of!(Zfsvfs, z_kstat) == 632);
-    assert!(offset_of!(Zfsvfs, z_lock) == 856);
-    assert!(offset_of!(Zfsvfs, z_userquota_obj) == 920);
-    assert!(offset_of!(Zfsvfs, z_groupquota_obj) == 928);
-    assert!(offset_of!(Zfsvfs, z_userobjquota_obj) == 936);
-    assert!(offset_of!(Zfsvfs, z_groupobjquota_obj) == 944);
-    assert!(offset_of!(Zfsvfs, z_projectquota_obj) == 952);
-    assert!(offset_of!(Zfsvfs, z_projectobjquota_obj) == 960);
-    assert!(offset_of!(Zfsvfs, z_defaultuserquota) == 968);
-    assert!(offset_of!(Zfsvfs, z_defaultgroupquota) == 976);
-    assert!(offset_of!(Zfsvfs, z_defaultprojectquota) == 984);
-    assert!(offset_of!(Zfsvfs, z_defaultuserobjquota) == 992);
-    assert!(offset_of!(Zfsvfs, z_defaultgroupobjquota) == 1000);
-    assert!(offset_of!(Zfsvfs, z_defaultprojectobjquota) == 1008);
-    assert!(offset_of!(Zfsvfs, z_replay_eof) == 1016);
-    assert!(offset_of!(Zfsvfs, z_attr_table) == 1024);
-    assert!(offset_of!(Zfsvfs, z_hold_mtx) == 1032);
-    assert!(offset_of!(Zfsvfs, z_unlinked_drain_task) == 5128);
+    assert!(offset_of!(Zfsvfs, z_use_hold) == 288);
+    assert!(offset_of!(Zfsvfs, z_teardown_lock) == 296);
+    assert!(offset_of!(Zfsvfs, z_teardown_inactive_lock) == 392);
+    assert!(offset_of!(Zfsvfs, z_all_znodes) == 488);
+    assert!(offset_of!(Zfsvfs, z_znodes_lock) == 512);
+    assert!(offset_of!(Zfsvfs, z_ctldir) == 576);
+    assert!(offset_of!(Zfsvfs, z_show_ctldir) == 584);
+    assert!(offset_of!(Zfsvfs, z_issnap) == 588);
+    assert!(offset_of!(Zfsvfs, z_use_fuids) == 592);
+    assert!(offset_of!(Zfsvfs, z_replay) == 596);
+    assert!(offset_of!(Zfsvfs, z_use_sa) == 600);
+    assert!(offset_of!(Zfsvfs, z_xattr_sa) == 604);
+    assert!(offset_of!(Zfsvfs, z_use_namecache) == 608);
+    assert!(offset_of!(Zfsvfs, z_longname) == 612);
+    assert!(offset_of!(Zfsvfs, z_xattr) == 616);
+    assert!(offset_of!(Zfsvfs, z_version) == 624);
+    assert!(offset_of!(Zfsvfs, z_shares_dir) == 632);
+    assert!(offset_of!(Zfsvfs, z_kstat) == 640);
+    assert!(offset_of!(Zfsvfs, z_lock) == 864);
+    assert!(offset_of!(Zfsvfs, z_userquota_obj) == 928);
+    assert!(offset_of!(Zfsvfs, z_groupquota_obj) == 936);
+    assert!(offset_of!(Zfsvfs, z_userobjquota_obj) == 944);
+    assert!(offset_of!(Zfsvfs, z_groupobjquota_obj) == 952);
+    assert!(offset_of!(Zfsvfs, z_projectquota_obj) == 960);
+    assert!(offset_of!(Zfsvfs, z_projectobjquota_obj) == 968);
+    assert!(offset_of!(Zfsvfs, z_defaultuserquota) == 976);
+    assert!(offset_of!(Zfsvfs, z_defaultgroupquota) == 984);
+    assert!(offset_of!(Zfsvfs, z_defaultprojectquota) == 992);
+    assert!(offset_of!(Zfsvfs, z_defaultuserobjquota) == 1000);
+    assert!(offset_of!(Zfsvfs, z_defaultgroupobjquota) == 1008);
+    assert!(offset_of!(Zfsvfs, z_defaultprojectobjquota) == 1016);
+    assert!(offset_of!(Zfsvfs, z_replay_eof) == 1024);
+    assert!(offset_of!(Zfsvfs, z_attr_table) == 1032);
+    assert!(offset_of!(Zfsvfs, z_hold_mtx) == 1040);
+    assert!(offset_of!(Zfsvfs, z_unlinked_drain_task) == 5136);
     assert!(offset_of!(Znode, z_id) == 0);
     assert!(offset_of!(Znode, z_lock) == 8);
     assert!(offset_of!(Znode, z_parent_lock) == 72);
@@ -1063,7 +1072,7 @@ const _: () = {
     assert!(offset_of!(ObjectInfo, doi_type) == 8);
     assert!(offset_of!(ObjectInfo, doi_bonus_type) == 12);
     assert!(offset_of!(ObjectInfo, doi_bonus_size) == 16);
-    assert!(size_of::<Zfsvfs>() == 5160);
+    assert!(size_of::<Zfsvfs>() == 5168);
     assert!(size_of::<Znode>() == 744);
     assert!(size_of::<LockedRange>() == 160);
     assert!(size_of::<ObjectInfo>() == 64);

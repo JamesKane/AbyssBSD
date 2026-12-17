@@ -85,6 +85,7 @@ unsafe extern "C" fn zfs_file_open(
     path: *const c_char,
     flags: c_int,
     mode: c_int,
+    _cr: *mut c_void,
     fp: *mut *const File,
 ) -> c_int {
     // SAFETY: the caller's contract.

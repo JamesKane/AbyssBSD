@@ -71,6 +71,41 @@ pub(crate) unsafe extern "C" fn zfsvfs_create(
     unsafe { zfsvfs_create_impl(zfvp, zfsvfs, os) }
 }
 
+/// `zfsvfs_create_hold`: a new `zfsvfs_t` over dataset `osname`, held (not owned) for a control
+/// request that changes its properties while it is not mounted.
+///
+/// # Safety
+/// `osname` is a C string and `zfvp` writable.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn zfsvfs_create_hold(
+    osname: *const c_char,
+    zfvp: *mut *mut Zfsvfs,
+) -> c_int {
+    // SAFETY: a zeroed `zfsvfs_t` is the C's own starting state (`kmem_zalloc`).
+    let zfsvfs = unsafe { zfs_kmem_alloc(size_of::<Zfsvfs>(), KM_ZEROED) }.cast::<Zfsvfs>();
+    let mut os = null_mut();
+    // SAFETY: a dataset name and a tag that lives as long as the hold: the `zfsvfs_t`.
+    let error = unsafe { dmu_objset_hold(osname, zfsvfs.cast(), &raw mut os) };
+    if error != 0 {
+        // SAFETY: allocated above, with this size.
+        unsafe { zfs_kmem_free(zfsvfs.cast(), size_of::<Zfsvfs>()) };
+        return error;
+    }
+    // SAFETY: held above.
+    if unsafe { dmu_objset_type(os) } != DMU_OST_ZFS {
+        // SAFETY: held above, with the same tag.
+        unsafe {
+            dmu_objset_rele(os, zfsvfs.cast());
+            zfs_kmem_free(zfsvfs.cast(), size_of::<Zfsvfs>());
+        }
+        return Errno::EINVAL.get();
+    }
+    // SAFETY: the caller's contract; nobody else has it yet.
+    unsafe { (*zfsvfs).z_use_hold = Bool::from(true) };
+    // SAFETY: as `zfsvfs_create`'s.
+    unsafe { zfsvfs_create_impl(zfvp, zfsvfs, os) }
+}
+
 /// `zfsvfs_create_impl`: `zfsvfs`'s locks and lists made and its state read from `os`; on an
 /// error the objset is let go and `zfsvfs` freed.
 ///
@@ -120,7 +155,11 @@ pub(crate) unsafe extern "C" fn zfsvfs_create_impl(
     if let Err(e) = error {
         // SAFETY: as FreeBSD's: the objset let go, then the `zfsvfs_t` freed.
         unsafe {
-            dmu_objset_disown(os, 1, zfsvfs.cast());
+            if z.z_use_hold != 0 {
+                dmu_objset_rele(os, zfsvfs.cast());
+            } else {
+                dmu_objset_disown(os, 1, zfsvfs.cast());
+            }
             zfvp.write(null_mut());
             zfsvfs_free(zfsvfs);
         }

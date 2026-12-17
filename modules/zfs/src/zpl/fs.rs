@@ -349,7 +349,8 @@ impl FileSystem for Zfs {
             // `ACL_MAX_ENTRIES`.
             _PC_ACL_PATH_MAX => Ok(254),
             _PC_NAME_MAX => Ok(255),
-            _PC_HAS_HIDDENSYSTEM => Ok(1),
+            // Where names carry FUIDs (FreeBSD 15.2: `z_use_fuids`).
+            _PC_HAS_HIDDENSYSTEM => Ok(i64::from(rd!(self.zfsvfs, z_use_fuids) != 0)),
             _PC_CLONE_BLKSIZE => {
                 // Entered: a forced unmount may be letting the dataset go.
                 let _in = Entered::new(self.zfsvfs)?;
