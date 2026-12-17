@@ -53,6 +53,7 @@ public final class SystemPreferencesWindowController: NSWindowController, NSTool
         trace("select \(id)")
         current?.willUnselect()
         let pane = d.make()
+        pane.openPane = { [weak self] id in self?.select(id) }
         pane.willSelect()
         let view = pane.ensureMainView()
         let h = view.frame.height

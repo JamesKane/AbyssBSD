@@ -112,8 +112,6 @@ public final class UniversalAccessPane: NSPreferencePane, PaneTabSelecting {
     public static let height: CGFloat = 609 - 23 - 79
     public private(set) var model: UniversalAccessModel
     public let store: PreferenceStore
-    /// Asked to show another pane (Sound, Keyboard); the shell sets it.
-    public var openPane: (String) -> Void = { _ in }
     public private(set) var tabs: NSTabView?
     private var buttons: [String: NSButton] = [:]
     private var sliders: [String: NSSlider] = [:]

@@ -83,8 +83,6 @@ public final class EnergySaverPane: NSPreferencePane, PaneTabSelecting {
     public static let height: CGFloat = 437 - 79
     public private(set) var model: EnergySaverModel
     public let store: PreferenceStore
-    /// Asked to show another pane (the Screen Effects button): the shell sets it.
-    public var openPane: (String) -> Void = { _ in }
     private(set) var tabs: NSTabView?
     private(set) var systemSlider: NSSlider?
     private(set) var displaySlider: NSSlider?

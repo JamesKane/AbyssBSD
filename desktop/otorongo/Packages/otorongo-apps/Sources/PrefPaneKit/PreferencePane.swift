@@ -45,4 +45,7 @@ open class NSPreferencePane: NSObject {
 
     /// Whether the pane changes anything system-wide, so that the padlock is shown at its foot.
     open var needsPadlock: Bool { false }
+
+    /// Ask the shell to show another pane (a button that says "Open Sound…"); the shell sets it. Until it does, nothing happens.
+    public var openPane: (String) -> Void = { _ in }
 }

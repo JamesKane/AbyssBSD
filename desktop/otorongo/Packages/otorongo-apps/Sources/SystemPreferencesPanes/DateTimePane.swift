@@ -211,7 +211,6 @@ public final class DateTimePane: NSPreferencePane, PaneTabSelecting {
     public let store: PreferenceStore
     /// The last thing the helper said, or the pane's own refusal.
     public private(set) var status = ""
-    public var openPane: (String) -> Void = { _ in }
     private let sender: PlanSender
     private let now: () -> Date
     private(set) var tabs: NSTabView?

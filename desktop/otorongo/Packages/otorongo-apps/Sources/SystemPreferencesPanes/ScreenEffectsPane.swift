@@ -67,8 +67,6 @@ public final class ScreenEffectsPane: NSPreferencePane, PaneTabSelecting, NSTabl
     public static let height: CGFloat = 450 - 23 - 79
     public private(set) var model: ScreenEffectsModel
     public let store: PreferenceStore
-    /// Asked to show another pane (Energy Saver); the shell sets it.
-    public var openPane: (String) -> Void = { _ in }
     /// Configure and Test: nothing to run until the effects are built; the shell may set these.
     public var onConfigure: (String) -> Void = { _ in }
     public var onTest: (String) -> Void = { _ in }
