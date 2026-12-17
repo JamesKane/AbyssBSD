@@ -149,6 +149,8 @@ pub(crate) fn keep() {
         vfs::mount::Mount::vget_entered,
         vfs::vnode::Vnode::is_write_mine,
         vfs::vnode::Vnode::gone,
+        vfs::vnode::Vnode::reclaim,
+        vfs::cache::purge_fs,
         vfs::vnode::Vnode::size_changed,
         vfs::vnode::Vnode::object,
         vfs::vnode::Vnode::watched,

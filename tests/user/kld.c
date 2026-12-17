@@ -3997,6 +3997,124 @@ zfs_sendfile(void)
 	printf("kld: sendfile of a dataset's file\n");
 }
 
+/* The byte of `rb` files at `off`: what they held at the snapshot, and what they hold after. */
+static unsigned char
+rollback_byte(size_t off, int later)
+{
+	return ((unsigned char)(clone_byte(off) ^ (later ? 0x5a : 0)));
+}
+
+static void
+rollback_fill(int fd, size_t size, int later)
+{
+	static unsigned char buf[65536];
+	size_t off, i, n;
+
+	for (off = 0; off < size; off += n) {
+		n = MIN(sizeof(buf), size - off);
+		for (i = 0; i < n; i++)
+			buf[i] = rollback_byte(off + i, later);
+		CHECK(pwrite(fd, buf, n, (off_t)off) == (ssize_t)n, "%s", strerror(errno));
+	}
+}
+
+/* Whether the whole of `fd` holds what `rollback_fill` wrote, as read and as mapped. */
+static int
+rollback_holds(int fd, const unsigned char *map, size_t size, int later)
+{
+	static unsigned char buf[65536];
+	size_t off, i, n;
+
+	for (off = 0; off < size; off += n) {
+		n = MIN(sizeof(buf), size - off);
+		if (pread(fd, buf, n, (off_t)off) != (ssize_t)n)
+			return (0);
+		for (i = 0; i < n; i++)
+			if (buf[i] != rollback_byte(off + i, later) ||
+			    (map != NULL && map[off + i] != rollback_byte(off + i, later)))
+				return (0);
+	}
+	return (1);
+}
+
+/*
+ * `zfs rollback` of a mounted dataset (docs/ZFS-Z2.md step 10.1: zfs_suspend_fs, zfs_resume_fs,
+ * zfs_rezget): a file held open and mapped, changed since the snapshot, holds what the snapshot
+ * had; a name unlinked since comes back; a file made since is gone, and answers an error, not a
+ * panic, to the descriptor still open on it; and everything works after, and across an export.
+ */
+static void
+zfs_rollback(void)
+{
+	const size_t size = 3 * 131072 + 100;
+	unsigned char *map, c = 0;
+	struct stat st;
+	int keep, back, late, fd;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	keep = open("/tmp/zmnt/rb-keep", O_CREAT | O_EXCL | O_RDWR, 0644);
+	back = open("/tmp/zmnt/rb-back", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(keep >= 0 && back >= 0, "create: %s", strerror(errno));
+	rollback_fill(keep, size, 0);
+	rollback_fill(back, size, 0);
+	CHECK(mkdir("/tmp/zmnt/rb-dir", 0755) == 0, "%s", strerror(errno));
+	map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, keep, 0);
+	CHECK(map != MAP_FAILED, "mmap: %s", strerror(errno));
+	CHECK(rollback_holds(keep, map, size, 0), "the file at the snapshot");
+	ZFS("snapshot", "abz2pop@rb", NULL, NULL, NULL, NULL);
+
+	/* After it: the file changed (through a mapping too), a name gone, another made. */
+	rollback_fill(keep, size, 1);
+	map[7] = rollback_byte(7, 1);
+	map[size - 1] = rollback_byte(size - 1, 1);
+	CHECK(rollback_holds(keep, map, size, 1), "the file after the snapshot");
+	CHECK(unlink("/tmp/zmnt/rb-back") == 0 && rmdir("/tmp/zmnt/rb-dir") == 0, "%s",
+	    strerror(errno));
+	late = open("/tmp/zmnt/rb-late", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(late >= 0 && write(late, "late", 4) == 4, "%s", strerror(errno));
+	ZFS("rollback", "abz2pop@rb", NULL, NULL, NULL, NULL);
+
+	CHECK(rollback_holds(keep, map, size, 0), "the open file after the rollback");
+	CHECK(fstat(keep, &st) == 0 && (size_t)st.st_size == size, "its size");
+	fd = open("/tmp/zmnt/rb-keep", O_RDONLY);
+	CHECK(fd >= 0 && rollback_holds(fd, NULL, size, 0), "the file opened after");
+	close(fd);
+	fd = open("/tmp/zmnt/rb-back", O_RDWR);
+	CHECK(fd >= 0 && rollback_holds(fd, NULL, size, 0), "the name unlinked, back: %s",
+	    strerror(errno));
+	close(fd);
+	CHECK(stat("/tmp/zmnt/rb-dir", &st) == 0 && S_ISDIR(st.st_mode), "the directory back");
+	CHECK(stat("/tmp/zmnt/rb-late", &st) != 0 && errno == ENOENT, "the later file is gone");
+	/* The descriptor on it: an error, whichever, and no panic. */
+	(void)pread(late, &c, 1, 0);
+	(void)write(late, "x", 1);
+	close(late);
+	/* And the file system works: a name made, a file changed and extended, the mapping stored to. */
+	fd = open("/tmp/zmnt/rb-after", O_CREAT | O_EXCL | O_RDWR, 0644);
+	CHECK(fd >= 0 && write(fd, "after", 5) == 5, "%s", strerror(errno));
+	close(fd);
+	map[11] = rollback_byte(11, 1);
+	rollback_fill(keep, size, 1);
+	CHECK(rollback_holds(keep, map, size, 1), "the file changed again");
+	munmap(map, size);
+	close(keep);
+	close(back);
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	fd = open("/tmp/zmnt/rb-keep", O_RDONLY);
+	CHECK(fd >= 0 && rollback_holds(fd, NULL, size, 1), "the file after an import");
+	close(fd);
+	CHECK(stat("/tmp/zmnt/rb-after", &st) == 0 && st.st_size == 5, "the later name");
+	CHECK(stat("/tmp/zmnt/rb-late", &st) != 0, "the later file stays gone");
+	ZFS("destroy", "abz2pop@rb", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: a mounted dataset rolled back\n");
+}
+
 /*
  * Hogs, one after another, that take memory until the kernel kills them (no swap), in a process
  * group of their own: hogs_stop ends them all. The killer takes the process with the most
@@ -4218,6 +4336,7 @@ zfs_mounts(int id)
 	zfs_cloned();
 	zfs_log_clones();
 	zfs_sendfile();
+	zfs_rollback();
 	zfs_fsx();
 	zfs_mapped_large();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));

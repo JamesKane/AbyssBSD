@@ -547,13 +547,19 @@ pub(crate) unsafe fn unregister_callbacks(zfsvfs: *mut Zfsvfs) {
     }
 }
 
-/// `zfsvfs_setup` for a mount: the callbacks, the statistics, the intent log, and on a
-/// read-write mount the unlinked set's count (its drain runs once the mount is reachable from
-/// `zfs_zget`: `Zfs::mounted`). A log to replay is refused until replay (step 7.6).
+/// `zfsvfs_setup`: the callbacks, the statistics, the intent log, and on a read-write mount the
+/// unlinked set's count (its drain runs once the mount is reachable from `zfs_zget`:
+/// `Zfs::mounted`). A log to replay is refused until replay (step 7.6). Not `mounting` (a
+/// resumed file system, whose statistics are kept and whose operations were all blocked since
+/// its log was closed), only the callbacks and the log are set up again.
 ///
 /// # Safety
 /// `zfsvfs` is made and owns its objset, and its placeholder mount is set.
-pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Errno> {
+pub(crate) unsafe fn setup(
+    zfsvfs: *mut Zfsvfs,
+    opts: &Options,
+    mounting: bool,
+) -> Result<(), Errno> {
     // SAFETY: the caller's contract.
     unsafe { register_callbacks(zfsvfs, opts)? };
     // A dataset encrypted with a version this code cannot write is mounted read-only only.
@@ -564,6 +570,18 @@ pub(crate) unsafe fn setup(zfsvfs: *mut Zfsvfs, opts: &Options) -> Result<(), Er
         // SAFETY: registered above.
         unsafe { unregister_callbacks(zfsvfs) };
         return Err(Errno::EROFS);
+    }
+    if !mounting {
+        // SAFETY: the caller's contract; the statistics were made by the mount.
+        unsafe {
+            let sums = (&raw mut (*zfsvfs).z_kstat)
+                .cast::<u8>()
+                .add(DK_ZIL_SUMS)
+                .cast();
+            (*zfsvfs).z_log = zil_open((*zfsvfs).z_os, zfs_get_data, sums);
+            zfs_abyss_objset_set_user((*zfsvfs).z_os, zfsvfs.cast());
+        }
+        return Ok(());
     }
     // The callbacks may run on other threads while they are registered: no reference to the
     // whole structure is made, only its members are read and written.
@@ -644,39 +662,80 @@ pub(crate) unsafe fn replay(zfsvfs: *mut Zfsvfs) {
 /// `dk_zil_sums`' offset in `dataset_kstats_t`.
 const DK_ZIL_SUMS: usize = 48;
 
-/// `zfsvfs_teardown` for an unmount: every znode's attribute handle let go, the intent log
-/// closed, the callbacks unregistered and the cache's buffers of the dataset evicted.
+/// `zfsvfs_teardown`: every znode's attribute handle let go (a suspension only: an unmount's
+/// vnodes are reclaimed), the intent log closed, the callbacks unregistered and the cache's
+/// buffers of the dataset evicted. An unmount returns with the file system marked unmounted
+/// and its locks let go; a suspension (`unmounting` false, an online rollback or receive) returns
+/// with both teardown locks held for writing, which [`resume`] or [`end_fs`] lets go, and
+/// fails with `EIO` if the file system was unmounted meanwhile.
 ///
 /// # Safety
-/// `zfsvfs` is mounted, and the VFS has reclaimed every vnode of it.
-pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs) {
+/// `zfsvfs` is mounted, and for an unmount the VFS has reclaimed every vnode of it.
+pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs, unmounting: bool) -> Result<(), Errno> {
     // The callbacks may run on other threads while they are registered: no reference to the
     // whole structure is made, only its members are read and written.
     // SAFETY: (through this function) the caller's contract: the objset is owned.
     unsafe {
         // Releases a last reference may have queued run first, and a drain a freed file's
         // extended attribute directory queued (FreeBSD's unmount waits for its task too).
+        // A suspension cannot wait for the list to empty, as its vnodes live: once more is
+        // enough for the release queue's own additions.
         if !(*zfsvfs).z_os.is_null() {
             let tq = dsl_pool_zrele_taskq(dmu_objset_pool((*zfsvfs).z_os));
+            let mut round = 0;
             loop {
                 taskq_wait_outstanding(tq, 0);
                 if list_is_empty(&raw mut (*zfsvfs).z_all_znodes) != 0 {
                     break;
                 }
+                round += 1;
+                if round > 1 && !unmounting {
+                    break;
+                }
             }
         }
         rms_wlock(&raw mut (*zfsvfs).z_teardown_lock);
+        if !unmounting {
+            // FreeBSD's `cache_purgevfs` here is compiled out (`FREEBSD_NAMECACHE`); the names
+            // cached are the old dataset's, so they go, as an unmount's do.
+            if let Some(m) = flags_of(zfsvfs.cast())
+                .and_then(|f| f.mount.get())
+                .and_then(alloc::sync::Weak::upgrade)
+            {
+                vfs::cache::purge_fs(m.id);
+            }
+        }
+        // Not under the file system's teardown lock: `zil_close` may call a znode's release.
         if !(*zfsvfs).z_log.is_null() {
             zil_close((*zfsvfs).z_log);
             (*zfsvfs).z_log = null_mut();
         }
         rms_wlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
-        // No operation is under way, and any new one fails: the vnodes are gone.
-        (*zfsvfs).z_unmounted = 1;
-        rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
-        rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+        // Unmounted meanwhile, or the objset could not be reopened: nothing to suspend.
+        if !unmounting && ((*zfsvfs).z_unmounted != 0 || (*zfsvfs).z_os.is_null()) {
+            rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+            rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+            return Err(Errno::EIO);
+        }
+        // No operation is under way, and any new one waits (a suspension) or fails (an
+        // unmount): release every hold on the objects' buffers.
+        mutex_enter(&raw mut (*zfsvfs).z_znodes_lock);
+        let mut zp = list_head(&raw mut (*zfsvfs).z_all_znodes).cast::<Znode>();
+        while !zp.is_null() {
+            if !(*zp).z_sa_hdl.is_null() {
+                sa_handle_destroy((*zp).z_sa_hdl);
+                (*zp).z_sa_hdl = null_mut();
+            }
+            zp = list_next(&raw mut (*zfsvfs).z_all_znodes, zp.cast()).cast();
+        }
+        mutex_exit(&raw mut (*zfsvfs).z_znodes_lock);
+        if unmounting {
+            (*zfsvfs).z_unmounted = 1;
+            rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+            rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+        }
         if (*zfsvfs).z_os.is_null() {
-            return;
+            return Ok(());
         }
         unregister_callbacks(zfsvfs);
         // What is dirty is written before the dataset is let go.
@@ -691,4 +750,80 @@ pub(crate) unsafe fn teardown(zfsvfs: *mut Zfsvfs) {
         dmu_objset_evict_dbufs(os);
         dsl_dir_cancel_waiters(zfs_abyss_objset_dir(os));
     }
+    Ok(())
+}
+
+/// `zfs_suspend_fs`: operations blocked out and the objset closed, for a rollback or a receive
+/// that replaces what the file system has. On success it returns with the teardown locks held
+/// for writing, as FreeBSD's does, and the dataset still owned.
+///
+/// # Safety
+/// `zfsvfs` is mounted, and held by the control request.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_suspend_fs(zfsvfs: *mut Zfsvfs) -> c_int {
+    // SAFETY: the caller's contract.
+    match unsafe { teardown(zfsvfs, false) } {
+        Ok(()) => 0,
+        Err(e) => e.get(),
+    }
+}
+
+/// `zfs_resume_fs`: the file system's state built again over the dataset's objset, the log
+/// opened, every znode read anew (`zfs_rezget`), and the operations let go. A znode that cannot
+/// be read again (its file gone or replaced) is doomed once they are, so no lookup finds it.
+/// Where FreeBSD forces an unmount for a file system that cannot be set up, this one is marked
+/// unmounted, every operation failing, until it is unmounted.
+///
+/// # Safety
+/// `zfsvfs` was suspended by [`zfs_suspend_fs`], and `ds` is its dataset, owned by it.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_resume_fs(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> c_int {
+    // SAFETY (through this function): the caller's contract: both teardown locks are held by
+    // this thread, and the dataset is owned.
+    let failed = unsafe {
+        let os = zfs_abyss_owned_objset(zfsvfs, ds);
+        let mut result = init(&mut *zfsvfs, os);
+        if result.is_ok() {
+            zfs_abyss_activity_resumed(zfsvfs);
+            result = setup(zfsvfs, &Options::default(), false);
+        }
+        let mut doomed = alloc::vec::Vec::new();
+        if result.is_ok() {
+            // A znode that cannot be read again is found by whoever uses it (`EIO`).
+            mutex_enter(&raw mut (*zfsvfs).z_znodes_lock);
+            let mut zp = list_head(&raw mut (*zfsvfs).z_all_znodes).cast::<Znode>();
+            while !zp.is_null() {
+                if super::znode::rezget(zp).is_err() || (*zp).z_sa_hdl.is_null() {
+                    doomed.push((*zp).z_id);
+                }
+                zp = list_next(&raw mut (*zfsvfs).z_all_znodes, zp.cast()).cast();
+            }
+            mutex_exit(&raw mut (*zfsvfs).z_znodes_lock);
+        } else {
+            (*zfsvfs).z_unmounted = 1;
+        }
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+        (result, doomed)
+    };
+    // SAFETY: the locks are let go; the file system is live.
+    unsafe { super::znode::doom(zfsvfs, &failed.1) };
+    failed.0.err().map_or(0, Errno::get)
+}
+
+/// `zfs_end_fs`: a suspended file system that cannot be resumed (its dataset replaced by one it
+/// cannot show) has the operations let go, failing, and is unmounted when nothing uses it.
+///
+/// # Safety
+/// As [`zfs_resume_fs`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfs_end_fs(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> c_int {
+    // SAFETY: the caller's contract.
+    unsafe {
+        (*zfsvfs).z_os = zfs_abyss_owned_objset(zfsvfs, ds);
+        (*zfsvfs).z_unmounted = 1;
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_inactive_lock);
+        rms_wunlock(&raw mut (*zfsvfs).z_teardown_lock);
+    }
+    0
 }

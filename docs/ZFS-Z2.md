@@ -1028,3 +1028,20 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   step 11, beside their own text: `-N 1000000 -S 6` under pressure on aarch64, by hand; a set of the
   attribute `..` on a running program's file, `ETXTBSY` on FreeBSD (`VOP_ADD_WRITECOUNT`), which is
   not looked at here.
+- **Step 10.1, suspend and resume** (2026-12-17). `zfs_suspend_fs`, `zfs_resume_fs`, `zfs_end_fs`
+  and `zfs_rezget` are written (zfsvfs.rs, znode.rs). `teardown` takes FreeBSD's `unmounting`
+  flag: a suspension gives up waiting for the znode list after a second round, destroys every
+  znode's attribute handle, and returns with both teardown locks held for writing. Resume makes
+  the state over the dataset's new objset (`zfsvfs_init`, `setup` with `mounting` false: callbacks
+  and log only), reads every znode again, and lets the locks go. Differs from FreeBSD: the name
+  cache of the mount is purged at suspension (FreeBSD's call is compiled out by
+  `FREEBSD_NAMECACHE`); a znode that cannot be read again has its vnode doomed (`vgone`) after the
+  locks are let go, since the VFS finds vnodes by object number, so a file open on one answers as
+  a doomed file, where FreeBSD's answers `EIO`; a file system that cannot be resumed, or whose
+  `zfs_end_fs` ran, is marked unmounted (every operation `EIO`) and stays mounted until
+  unmounted, where FreeBSD forces the unmount. Risk not tested: `rezget`'s page removal waits for
+  fills in flight, which wait for the teardown lock (FreeBSD skips invalid pages). The `kld`
+  case rolls back a mounted dataset with a file open and mapped, a name unlinked and a file made
+  since the snapshot; passes on both architectures (x86_64 also in release). Not yet:
+  `recv -F` of a mounted dataset, `zfs_end_fs`'s path, set_version, default quotas, project IDs,
+  `zfsvfs_update_fromname`, forced unmount tests, and exit 4's scenarios.

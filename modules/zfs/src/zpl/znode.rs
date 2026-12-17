@@ -407,6 +407,180 @@ unsafe fn handle_znode(zfsvfs: *mut Zfsvfs, obj: u64) -> *mut Znode {
     }
 }
 
+/// `zfs_rezget`: a znode's state read again from the dataset's (new) objset, after a
+/// suspension: its cached pages dropped, its attribute handle made again and its cached
+/// attributes reloaded. `EIO` and no handle if the object is not the file it was (another
+/// generation or type), or its attributes cannot be read; a file left with no links keeps no
+/// handle either, and is removed with the unlinked set. Run with both teardown locks held for
+/// writing.
+///
+/// # Safety
+/// `zp` is a live znode of a suspended file system, its handle destroyed.
+pub(crate) unsafe fn rezget(zp: *mut Znode) -> Result<(), Errno> {
+    let z = rd!(zp, z_zfsvfs);
+    let obj = rd!(zp, z_id);
+    let zb = zbox(zp);
+    // The cached pages go before the znode is read, so none lingers after a failure. Pages
+    // being filled are waited for by the cut: a fill takes the teardown lock only before it
+    // busies its pages.
+    let object = slot(zb).lock().as_ref().map(|(o, _)| Arc::clone(o));
+    if let Some(o) = &object {
+        // SAFETY: the caller's contract: the stamp is moved before the pages go.
+        unsafe { (*zb).stamp.fetch_add(1, Ordering::AcqRel) };
+        // SAFETY: the file system's operations are blocked out and its users may sleep.
+        let s = unsafe { Sleepable::assume() };
+        o.deallocate(&s, 0, u64::MAX);
+    }
+    // SAFETY: the caller's contract: entered as the suspension.
+    let _hold = unsafe { ObjHold::enter(z, obj) };
+    // SAFETY: the lists are the znode's; no operation is under way.
+    unsafe {
+        super::acl::forget(zp);
+        let c = (*zp).z_xattr_cached;
+        if !c.is_null() {
+            (*zp).z_xattr_cached = null_mut();
+            nvlist_free(c);
+        }
+    }
+    let mut db = null_mut();
+    // SAFETY: the objset is the new one, owned.
+    let error = unsafe { sa_buf_hold(rd!(z, z_os), obj, core::ptr::null(), &raw mut db) };
+    if error != 0 {
+        return Err(errno(error));
+    }
+    // SAFETY: zeroed is a valid `dmu_object_info_t` to fill; held above.
+    let mut doi: ObjectInfo = unsafe { core::mem::zeroed() };
+    // SAFETY: as above.
+    unsafe { dmu_object_info_from_db(db, &raw mut doi) };
+    if doi.doi_bonus_type != DMU_OT_SA
+        && (doi.doi_bonus_type != DMU_OT_ZNODE || doi.doi_bonus_size < ZNODE_PHYS_SIZE)
+    {
+        // SAFETY: held above.
+        unsafe { sa_buf_rele(db, core::ptr::null()) };
+        return Err(Errno::EINVAL);
+    }
+    // SAFETY: `zfs_znode_sa_init`: the handle made, which takes the buffer's hold over.
+    let error = unsafe {
+        sa_handle_get_from_db(
+            rd!(z, z_os),
+            db,
+            zp.cast(),
+            SA_HDL_SHARED,
+            &raw mut (*zp).z_sa_hdl,
+        )
+    };
+    if error != 0 {
+        // SAFETY: held above.
+        unsafe { sa_buf_rele(db, core::ptr::null()) };
+        return Err(errno(error));
+    }
+    // SAFETY: made above.
+    unsafe { (*zp).z_is_sa = Bool::from(doi.doi_bonus_type == DMU_OT_SA) };
+    let size = rd!(zp, z_size);
+    let (mut mode, mut generation) = (0u64, 0u64);
+    // SAFETY: the handle is made, and each entry points at a place of its length.
+    let read = unsafe {
+        let mut bulk = [
+            Bulk::of(z, ZPL_GEN, (&raw mut generation).cast(), 8),
+            Bulk::of(z, ZPL_SIZE, (&raw mut (*zp).z_size).cast(), 8),
+            Bulk::of(z, ZPL_LINKS, (&raw mut (*zp).z_links).cast(), 8),
+            Bulk::of(z, ZPL_FLAGS, (&raw mut (*zp).z_pflags).cast(), 8),
+            Bulk::of(z, ZPL_ATIME, (&raw mut (*zp).z_atime).cast(), 16),
+            Bulk::of(z, ZPL_UID, (&raw mut (*zp).z_uid).cast(), 8),
+            Bulk::of(z, ZPL_GID, (&raw mut (*zp).z_gid).cast(), 8),
+            Bulk::of(z, ZPL_MODE, (&raw mut mode).cast(), 8),
+        ];
+        sa_bulk_lookup((*zp).z_sa_hdl, bulk.as_mut_ptr(), 8)
+    };
+    let fini = |zp: *mut Znode| {
+        // SAFETY: under the object's hold, the handle made above.
+        unsafe {
+            sa_handle_destroy((*zp).z_sa_hdl);
+            (*zp).z_sa_hdl = null_mut();
+        }
+    };
+    if read != 0 {
+        fini(zp);
+        return Err(Errno::EIO);
+    }
+    let mut projid = DEFAULT_PROJID;
+    // SAFETY: as above.
+    if unsafe { dmu_objset_projectquota_enabled(rd!(z, z_os)) } != 0 {
+        // SAFETY: as above.
+        let e = unsafe {
+            sa_lookup(
+                rd!(zp, z_sa_hdl),
+                *rd!(z, z_attr_table).add(ZPL_PROJID),
+                (&raw mut projid).cast(),
+                8,
+            )
+        };
+        if e != 0 && e != Errno::ENOENT.get() {
+            fini(zp);
+            return Err(errno(e));
+        }
+    }
+    // SAFETY: the znode's own fields.
+    unsafe {
+        (*zp).z_projid = projid;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a mode, as the C's `mode_t`"
+        )]
+        {
+            (*zp).z_mode = mode as u16;
+        }
+    }
+    // Another object of this number (a generation, or a kind of file, the old vnode cannot
+    // take on): left as it is, with no handle, and found no more.
+    // SAFETY: the znode's box.
+    let kind = unsafe { (*zb).vn.v_type };
+    if generation != rd!(zp, z_gen) || kind != vtype(rd!(zp, z_mode)) {
+        fini(zp);
+        return Err(Errno::EIO);
+    }
+    let unlinked = rd!(zp, z_links) == 0;
+    // SAFETY: as above.
+    unsafe { (*zp).z_unlinked = u8::from(unlinked).into() };
+    if unlinked {
+        // No access to stale data, and no removal at the last release: the unlinked set's
+        // drain takes it.
+        fini(zp);
+        return Ok(());
+    }
+    // SAFETY: as above.
+    unsafe { (*zp).z_blksz = doi.doi_data_block_size };
+    if rd!(zp, z_size) != size {
+        // SAFETY: the callers are control requests, which may sleep.
+        unsafe { pager_setsize(zp, rd!(zp, z_size)) };
+    }
+    Ok(())
+}
+
+/// The vnodes of the znodes `zfs_rezget` could not read again, doomed (`vgone`), so the file
+/// system's table has none for an object that is no longer that file: FreeBSD finds its
+/// vnodes by name and object, never by number. A file open on one answers as a doomed file does,
+/// where FreeBSD's answers `EIO`. Run with the locks let go.
+///
+/// # Safety
+/// `zfsvfs` is live, resumed.
+pub(crate) unsafe fn doom(zfsvfs: *mut Zfsvfs, objects: &[u64]) {
+    if objects.is_empty() {
+        return;
+    }
+    // SAFETY: the caller's contract.
+    let Ok(mount) = (unsafe { mount_of(zfsvfs) }) else {
+        return;
+    };
+    // SAFETY: the callers are control requests, which may sleep.
+    let s = unsafe { Sleepable::assume() };
+    for &obj in objects {
+        if let Some(v) = mount.cached(obj) {
+            v.reclaim(&s);
+        }
+    }
+}
+
 /// A made znode that got no vnode let go: its handle destroyed under its object's hold, then
 /// freed.
 ///

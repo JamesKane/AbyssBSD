@@ -852,6 +852,8 @@ unsafe extern "C" {
     // modules/zfs/c/os_layer.c.
     pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);
     pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
+    pub(crate) fn zfs_abyss_owned_objset(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> *mut Objset;
+    pub(crate) fn zfs_abyss_activity_resumed(zfsvfs: *mut Zfsvfs);
     pub(crate) fn zfs_abyss_zil_header_flags(zilog: *mut Zilog) -> u64;
     pub(crate) fn zfs_abyss_zil_replay(os: *mut Objset, zfsvfs: *mut Zfsvfs) -> Bool;
     pub(crate) fn zfs_abyss_zil_unreplayable(zilog: *mut Zilog) -> u64;

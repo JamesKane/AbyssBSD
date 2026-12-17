@@ -1041,6 +1041,32 @@ zfs_abyss_objset_dir(objset_t *os)
 	return (os->os_dsl_dataset->ds_dir);
 }
 
+/*
+ * The objset of a dataset a suspended file system owns, which a rollback or a receive may have
+ * replaced (`zfs_resume_fs`, `zfs_end_fs`): the dataset is owned by `zfsvfs` and long held, as
+ * the ioctl that suspended it left it.
+ */
+objset_t *
+zfs_abyss_owned_objset(zfsvfs_t *zfsvfs, dsl_dataset_t *ds)
+{
+	objset_t *os;
+	dsl_pool_t *dp = spa_get_dsl(dsl_dataset_get_spa(ds));
+
+	VERIFY3P(ds->ds_owner, ==, zfsvfs);
+	VERIFY(dsl_dataset_long_held(ds));
+	dsl_pool_config_enter(dp, FTAG);
+	VERIFY0(dmu_objset_from_ds(ds, &os));
+	dsl_pool_config_exit(dp, FTAG);
+	return (os);
+}
+
+/* A resumed file system's dataset takes part in waiting for activity again. */
+void
+zfs_abyss_activity_resumed(zfsvfs_t *zfsvfs)
+{
+	zfsvfs->z_os->os_dsl_dataset->ds_dir->dd_activity_cancelled = B_FALSE;
+}
+
 uint64_t
 zfs_abyss_zil_header_flags(zilog_t *zilog)
 {

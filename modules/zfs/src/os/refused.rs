@@ -37,7 +37,7 @@ macro_rules! nothing {
 // architectures the caller places and removes them, so a definition may take fewer.
 
 // A file system's changes, which come with writing (docs/ZFS-Z2.md step 7) and receiving.
-refused! { zfs_set_version zfs_set_default_quota zfs_suspend_fs zfs_resume_fs zfs_end_fs }
+refused! { zfs_set_version zfs_set_default_quota }
 nothing! { zfsvfs_update_fromname }
 
 // Encryption: a key cannot be made or unwrapped, so nothing encrypted is read or written.

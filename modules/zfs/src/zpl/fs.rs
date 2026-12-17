@@ -172,7 +172,7 @@ fn domount(
         return Err(undo(Errno::EOPNOTSUPP));
     }
     // SAFETY: made, owning its objset, with its placeholder mount set.
-    if let Err(e) = unsafe { zfsvfs::setup(zfsvfs, opts) } {
+    if let Err(e) = unsafe { zfsvfs::setup(zfsvfs, opts, true) } {
         return Err(undo(e));
     }
     // SAFETY: set up above.
@@ -435,7 +435,8 @@ unsafe fn end(zfsvfs: *mut Zfsvfs) {
         if os.is_null() {
             return;
         }
-        zfsvfs::teardown(zfsvfs);
+        // The vnodes are reclaimed, so this cannot be refused.
+        let _ = zfsvfs::teardown(zfsvfs, true);
         zfs_abyss_objset_set_user(os, core::ptr::null_mut());
         dmu_objset_disown(os, 1, zfsvfs.cast());
         (*zfsvfs).z_os = core::ptr::null_mut();
