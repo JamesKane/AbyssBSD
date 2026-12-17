@@ -59,6 +59,7 @@
 
 /* SHA-256 (libmd), for files read from ZFS pools: the sysroot has no libmd. */
 #include "lib/sha256c.c"
+#include "../zfs/speed.h"
 
 #define	DIR	"/boot/kernel/"
 #define	MODULE	"ktest_edu"
@@ -4683,6 +4684,20 @@ zfs_mapped_large(void)
 }
 
 /*
+ * The speed record (docs/ZFS-Z2.md exit 7, recorded and not gated): sequential and small-file work
+ * on a mounted dataset, the same function as tests/zfs/speed-main.c runs on FreeBSD.
+ */
+static void
+zfs_speed_record(void)
+{
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(zfs_speed("/tmp/zmnt", "AbyssBSD") == 0, "the speed record: %s", strerror(errno));
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+}
+
+/*
  * Mounts (docs/ZFS-Z2.md step 6): FreeBSD's populated pool, imported read-only and
  * writable, and its pool with an intent log left to replay, which mounts on a read-only
  * import, replaying nothing, and replays on a writable one (step 7.6).
@@ -4707,6 +4722,7 @@ zfs_mounts(int id)
 	zfs_doomed();
 	zfs_fsx();
 	zfs_mapped_large();
+	zfs_speed_record();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
 	printf("kld: zfs datasets mount\n");
 }
