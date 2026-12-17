@@ -43,7 +43,7 @@ use core::sync::atomic::{
 
 use abi::errno::Errno;
 use abi::resource::{RLIM_INFINITY, Rlimit, WNOHANG, WNOWAIT, exit_status, rlimit};
-use abi::resource::{WCONTINUED, WTRAPPED, WUNTRACED};
+use abi::resource::{WCONTINUED, WEXITED, WTRAPPED, WUNTRACED};
 use abi::signal::code::{CLD_EXITED, CLD_KILLED};
 use sched::lock::{LockClass, Mutex};
 use sched::{Sleepable, WaitQueue};
@@ -771,6 +771,11 @@ pub(crate) struct Process {
     /// the address space; `wait4` and `vfork` sleep on it.
     child_gen: AtomicU64,
     child_wait: WaitQueue,
+    /// Bumped, and `pdwait` sleepers woken, when its process descriptor
+    /// has news: a signal, a stop or continue, its exit (`wakeup(&p->
+    /// p_procdesc)`).
+    pd_gen: AtomicU64,
+    pd_wait: WaitQueue,
     /// Its threads, in creation order (FreeBSD's `p_threads`). A thread
     /// joins before it runs and leaves as it exits.
     threads: SpinLock<Vec<Arc<UserThread>>>,
@@ -1285,6 +1290,8 @@ impl Process {
                 waiters: WaitQueue::new(),
                 child_gen: AtomicU64::new(0),
                 child_wait: WaitQueue::new(),
+                pd_gen: AtomicU64::new(0),
+                pd_wait: WaitQueue::new(),
                 threads: SpinLock::new(Vec::new()),
                 nthreads: AtomicU32::new(0),
                 job: SpinLock::new(Job::default()),
@@ -3105,6 +3112,107 @@ impl Process {
         self.child_wait.wake_all();
     }
 
+    /// Whether it is stopped, by a signal or for its debugger
+    /// (`P_STOPPED_SIG | P_STOPPED_TRACE`).
+    pub(crate) fn is_stopped(&self) -> bool {
+        let job = self.job.lock();
+        job.stopped != 0 || job.trace
+    }
+
+    /// Wakes `pdwait` sleepers on its process descriptor.
+    pub(crate) fn pd_changed(&self) {
+        self.pd_gen.fetch_add(1, Ordering::AcqRel);
+        self.pd_wait.wake_all();
+    }
+
+    /// `pdwait` (`kern_pdwait`) by this process for `target`, which it
+    /// holds a descriptor for: the exit kept for it, else a stop or
+    /// continue to report, else (but with `WNOHANG`) a sleep on the
+    /// target's descriptor. It reaps nothing.
+    pub(crate) fn pdwait(
+        &self,
+        s: &Sleepable,
+        target: &Arc<Self>,
+        options: u32,
+    ) -> Result<Option<Waited>, Errno> {
+        loop {
+            let generation = target.pd_gen.load(Ordering::Acquire);
+            if target.is_zombie() {
+                return if options & WEXITED == 0 {
+                    Err(Errno::ESRCH)
+                } else {
+                    Ok(Some(target.exit_waited()))
+                };
+            }
+            // `p_canwait`.
+            self.cred().prison_check(&target.cred())?;
+            let w = {
+                let _tree = TREE.lock();
+                target.alive_report(options)
+            };
+            if let Some(w) = w {
+                if options & WNOWAIT == 0
+                    && crate::signal::WAIT_DEQUEUE_SIGCHLD.load(Ordering::Relaxed)
+                    && let Some(parent) = target.parent()
+                {
+                    crate::signal::dequeue_child(&parent, w.pid);
+                }
+                return Ok(Some(w));
+            }
+            if options & WNOHANG != 0 {
+                return Ok(None);
+            }
+            let _w = sched::wait_message("pdwait");
+            crate::signal::sleep(
+                s,
+                &target.pd_wait,
+                || target.pd_gen.load(Ordering::Acquire) != generation,
+                None,
+            )?;
+        }
+    }
+
+    /// A stop or continue of this live process to report to a wait with
+    /// `options` (`wait6_check_alive`), cleared unless `WNOWAIT`; the
+    /// tree is locked.
+    fn alive_report(&self, options: u32) -> Option<Waited> {
+        let mut job = self.job.lock();
+        // A traced process's stop, once every thread is stopped
+        // (`WTRAPPED`).
+        if options & WTRAPPED != 0
+            && self.is_traced()
+            && job.stopped != 0
+            && job.stop_told
+            && job.stop_report
+        {
+            if options & WNOWAIT == 0 {
+                job.stop_report = false;
+            }
+            return Some(Waited {
+                trapped: true,
+                ..Waited::new(self.pid, (job.stopped.cast_signed() << 8) | 0o177)
+            });
+        }
+        if options & WUNTRACED != 0 && job.stopped != 0 && job.stop_report {
+            if options & WNOWAIT == 0 {
+                job.stop_report = false;
+            }
+            // WIFSTOPPED: the signal, then 0177.
+            return Some(Waited::new(
+                self.pid,
+                (job.stopped.cast_signed() << 8) | 0o177,
+            ));
+        }
+        if options & WCONTINUED != 0 && job.cont_report {
+            if options & WNOWAIT == 0 {
+                job.cont_report = false;
+            }
+            // WIFCONTINUED: SIGCONT's number.
+            return Some(Waited::new(self.pid, abi::signal::SIGCONT.cast_signed()));
+        }
+        None
+    }
+
     /// Where exec put the randomized parts of the image.
     pub(crate) fn layout(&self) -> Layout {
         self.layout.get()
@@ -3138,19 +3246,6 @@ impl Process {
         pid: i32,
         options: u32,
     ) -> Result<Option<Waited>, Errno> {
-        self.wait_for(s, pid, options, false)
-    }
-
-    /// [`wait_child`](Self::wait_child), or with `descriptor` for
-    /// `pdwait`: the child `pid` whatever holds it, and an exit only
-    /// reported, never reaped.
-    pub(crate) fn wait_for(
-        &self,
-        s: &Sleepable,
-        pid: i32,
-        options: u32,
-        descriptor: bool,
-    ) -> Result<Option<Waited>, Errno> {
         // `p_canwait` (`proc_to_reap`): a child in a jail the waiter's
         // does not hold is not among its children here (it attached to
         // another jail than its parent did: the wait is `ECHILD`).
@@ -3165,7 +3260,7 @@ impl Process {
                 // Only a child its parent holds (not one a process
                 // descriptor alone does), unless this is its debugger
                 // (`proc_to_reap`).
-                && (descriptor || c.waitable() || c.is_traced())
+                && (c.waitable() || c.is_traced())
                 && me.prison_check(&c.cred()).is_ok()
         };
         loop {
@@ -3188,7 +3283,7 @@ impl Process {
                 {
                     let c = Arc::clone(&kids[i]);
                     let status = c.status.load(Ordering::Relaxed);
-                    if options & WNOWAIT == 0 && !descriptor {
+                    if options & WNOWAIT == 0 {
                         // A process descriptor still holds it: only the
                         // status, and it stays here (`proc_reap`).
                         if !c.unref(zref::PARENT) {
@@ -3221,43 +3316,10 @@ impl Process {
                     return Ok(Some(Waited::exited(&c, status)));
                 }
                 let kids = tree.children.entry(self.pid).or_default();
-                let mut alive = None;
-                for c in kids.iter().filter(|c| selects(c)) {
-                    let mut job = c.job.lock();
-                    // A traced child's stop, once every thread is stopped
-                    // (`wait6_check_alive`'s `WTRAPPED`).
-                    if options & WTRAPPED != 0
-                        && c.is_traced()
-                        && job.stopped != 0
-                        && job.stop_told
-                        && job.stop_report
-                    {
-                        if options & WNOWAIT == 0 {
-                            job.stop_report = false;
-                        }
-                        alive = Some(Waited {
-                            trapped: true,
-                            ..Waited::new(c.pid, (job.stopped.cast_signed() << 8) | 0o177)
-                        });
-                        break;
-                    }
-                    if options & WUNTRACED != 0 && job.stopped != 0 && job.stop_report {
-                        if options & WNOWAIT == 0 {
-                            job.stop_report = false;
-                        }
-                        // WIFSTOPPED: the signal, then 0177.
-                        alive = Some(Waited::new(c.pid, (job.stopped.cast_signed() << 8) | 0o177));
-                        break;
-                    }
-                    if options & WCONTINUED != 0 && job.cont_report {
-                        if options & WNOWAIT == 0 {
-                            job.cont_report = false;
-                        }
-                        // WIFCONTINUED: SIGCONT's number.
-                        alive = Some(Waited::new(c.pid, abi::signal::SIGCONT.cast_signed()));
-                        break;
-                    }
-                }
+                let alive = kids
+                    .iter()
+                    .filter(|c| selects(c))
+                    .find_map(|c| c.alive_report(options));
                 if let Some(w) = alive {
                     drop(tree);
                     // The child's `SIGCHLD` for what was just reported goes

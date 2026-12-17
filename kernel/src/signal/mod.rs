@@ -1091,6 +1091,11 @@ fn reschedule(p: &Process, blocked: Sigset) {
 /// wake, and it gets `SIGCHLD` (not for stops and continues if it asked
 /// for `SA_NOCLDSTOP`).
 pub(crate) fn notify_parent(child: &Process, code: i32, status: i32) {
+    // A stop or continue is news for its process descriptor too
+    // (`childproc_jobstate`); its exit already was.
+    if code != code::CLD_EXITED && code != code::CLD_KILLED && code != code::CLD_DUMPED {
+        crate::event::proc_jobstate(child);
+    }
     let Some(parent) = child.parent() else {
         return;
     };

@@ -187,7 +187,9 @@ Left for B3's exit (`pdfork`, `sound` and `kpreload` pass on stock 15.1, not on 
   `SIGCHLD` and `wait` reaps the child, and `pdwait` reports the status after that. The kernel
   now keeps the same references (`zref` in `kernel/src/proc.rs`, after `proc_reap`,
   `proc_to_reap`, `procdesc_exit`, `procdesc_close` and `proc_reparent`). `tests/user/pdfork`
-  checks 15.2's behavior and passes on stock 15.2 and on both architectures. 15.2's own
+  checks 15.2's behavior and passes on stock 15.2 and on both architectures. `pdwait` sleeps on
+  the target, not its parent, and a signal, stop or continue posts `NOTE_PDSIGCHLD` on the
+  descriptor (`procdesc_jobstate`). 15.2's own
   `sys/kern/{pdwait,pdrfork,procdesc,ptrace_test,reaper,waitpid_nohang,pdeathsig}` and
   `sys/capsicum` pass on amd64, except the `pdopenpid`/`pddupfd` cases (B6) and the known
   timing case `ptrace__PT_KILL_competing_stop`.

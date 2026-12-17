@@ -8,12 +8,15 @@
  * too: its exit sends SIGCHLD and waitpid collects it, by its pid or any;
  * with PD_NOWAITPID only the descriptor holds it, and closing that reaps
  * it. pdwait reports the exit, before and after waitpid, while the
- * descriptor is open.
+ * descriptor is open, and a stop; a holder that is not the parent sleeps
+ * in pdwait until the child exits. A stop is NOTE_PDSIGCHLD on the
+ * descriptor.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
  */
 
 #include <sys/types.h>
+#include <sys/event.h>
 #include <sys/procdesc.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -178,6 +181,61 @@ main(void)
 	}
 	close(fd);
 	CHECK(kill(pid, 0) == 0, "PD_DAEMON child killed");
+
+	/*
+	 * A stop: NOTE_PDSIGCHLD on the descriptor, and pdwait(WUNTRACED)
+	 * reports it. Then a holder that is not the parent sleeps in pdwait
+	 * until the child is killed.
+	 */
+	CHECK(pipe(p) == 0, "pipe");
+	pid = pdfork(&fd, 0);
+	if (pid == 0) {
+		close(p[0]);
+		for (;;)
+			pause();
+	}
+	{
+		struct kevent kev;
+		struct timespec ts = { 5, 0 };
+		int kq = kqueue();
+		pid_t helper;
+
+		EV_SET(&kev, fd, EVFILT_PROCDESC, EV_ADD | EV_CLEAR,
+		    NOTE_PDSIGCHLD, 0, NULL);
+		CHECK(kq >= 0 && kevent(kq, &kev, 1, NULL, 0, NULL) == 0,
+		    "EVFILT_PROCDESC: %s", strerror(errno));
+		CHECK(pdkill(fd, SIGSTOP) == 0, "pdkill SIGSTOP");
+		status = 0;
+		CHECK(pdwait(fd, &status, WUNTRACED, NULL, NULL) == 0 &&
+		    WIFSTOPPED(status) && WSTOPSIG(status) == SIGSTOP,
+		    "pdwait stop: %s, status %#x", strerror(errno), status);
+		memset(&kev, 0, sizeof(kev));
+		CHECK(kevent(kq, NULL, 0, &kev, 1, &ts) == 1 &&
+		    (kev.fflags & NOTE_PDSIGCHLD) != 0,
+		    "no NOTE_PDSIGCHLD for a stop (fflags %#x)", kev.fflags);
+		close(kq);
+		CHECK(pdkill(fd, SIGCONT) == 0, "pdkill SIGCONT");
+
+		close(p[1]);
+		helper = fork();
+		if (helper == 0) {
+			status = 0;
+			if (pdwait(fd, &status, WEXITED, NULL, NULL) != 0 ||
+			    !WIFSIGNALED(status) || WTERMSIG(status) != SIGTERM)
+				_exit(1);
+			_exit(0);
+		}
+		sleep_ms(100);
+		CHECK(pdkill(fd, SIGTERM) == 0, "pdkill SIGTERM");
+		CHECK(waitpid(helper, &status, 0) == helper &&
+		    WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "the helper's pdwait: status %#x", status);
+		CHECK(read(p[0], &c, 1) == 0, "child still running");
+		close(p[0]);
+		CHECK(waitpid(pid, &status, 0) == pid && WIFSIGNALED(status),
+		    "status %#x", status);
+		close(fd);
+	}
 
 	pid = pdfork(&fd, 0x10);
 	CHECK(pid == -1 && errno == EINVAL, "bad flags: %d", pid);

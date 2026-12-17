@@ -382,21 +382,7 @@ pub(super) fn pdwait(
     };
     let target = alloc::sync::Arc::clone(pd.process());
     drop(f);
-    me.cred().prison_check(&target.cred())?;
-    if target.is_zombie() {
-        if options & WEXITED == 0 {
-            return Err(Errno::ESRCH);
-        }
-        report(target.exit_waited(), status, wrusage, info)?;
-        return Ok(0);
-    }
-    let parent = target.parent().ok_or(Errno::ESRCH)?;
-    let w = match parent.wait_for(s, target.pid(), options, true) {
-        Ok(Some(r)) => r,
-        Ok(None) => return Err(Errno::EAGAIN),
-        Err(Errno::ECHILD) => return Err(Errno::ESRCH),
-        Err(e) => return Err(e),
-    };
+    let w = me.pdwait(s, &target, options)?.ok_or(Errno::EAGAIN)?;
     report(w, status, wrusage, info)?;
     Ok(0)
 }

@@ -469,6 +469,14 @@ pub(crate) fn proc_execed(p: &Process) {
 pub(crate) fn proc_exited(p: &Process) {
     p.klist.knote(u64::from(NOTE_EXIT));
     p.pd_sel.notify(u64::from(NOTE_EXIT | NOTE_PDSIGCHLD));
+    p.pd_changed();
+}
+
+/// A signal sent to `p`, or its stop or continue: `pdwait` has news,
+/// and its descriptor's knotes `NOTE_PDSIGCHLD` (`procdesc_jobstate`).
+pub(crate) fn proc_jobstate(p: &Process) {
+    p.pd_sel.knote(u64::from(NOTE_PDSIGCHLD));
+    p.pd_changed();
 }
 
 /// `NOTE_REAP` for `p`, reaped (`proc_reap`); nothing more comes.
@@ -515,6 +523,7 @@ impl Filter for SignalFilter {
 /// Signal `sig` was sent to `p` (`KNOTE(&p->p_klist, NOTE_SIGNAL | sig)`).
 pub(crate) fn signal_sent(p: &Process, sig: u32) {
     p.klist.knote(u64::from(NOTE_SIGNAL | sig));
+    proc_jobstate(p);
 }
 
 /// `EVFILT_FS` (`fs_filtops`): mounts and unmounts.
@@ -568,10 +577,13 @@ impl Filter for ProcdescFilter {
 
     fn event(&self, _kn: &Knote, note: &mut Note, hint: u64) -> bool {
         let p = self.process();
-        // The check after registration: an exit already happened.
+        // The check after registration: an exit already happened, or a
+        // stop is there to report.
         let event = if hint == 0 {
             if p.has_exited() {
                 NOTE_EXIT | NOTE_PDSIGCHLD
+            } else if p.is_stopped() {
+                NOTE_PDSIGCHLD
             } else {
                 0
             }
