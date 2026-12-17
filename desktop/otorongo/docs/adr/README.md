@@ -13,3 +13,5 @@ acceptance or a spike's evidence.
 | [0005](0005-no-bus-ports-shaped-ipc.md) | No message bus; port-shaped IPC through a bootstrap registry | Proposed |
 | [0006](0006-app-bundles-and-plists.md) | Real `.app` bundles with `Info.plist`; plist preferences | Proposed |
 | [0007](0007-multiple-packages.md) | Several packages; the kits are separate, ABI-stable packages | Accepted |
+| [0008](0008-install-layout.md) | Install layout; applications in `/usr/local/Applications` | Accepted |
+| [0009](0009-names.md) | User-visible names are working names, kept in one table | Accepted |
