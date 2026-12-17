@@ -21,12 +21,15 @@ import Foundation
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        c.setFillColor(NSColor(calibratedWhite: 0.55, alpha: 1).cgColor)
-        c.fill(NSRect(x: 0, y: 1, width: bounds.width, height: 1))
-        c.fill(NSRect(x: 0, y: 4, width: bounds.width, height: 1))
-        c.setFillColor(NSColor.white.cgColor)
-        c.fill(NSRect(x: 0, y: 2, width: bounds.width, height: 1))
-        c.fill(NSRect(x: 0, y: 5, width: bounds.width, height: 1))
+        // Two bars, each two rows: a dark row with darker ends, then a light one
+        // with lighter ends (`tasks-2`, x266-284, rows 432-433 and 435-436).
+        func level(_ v: CGFloat) { c.setFillColor(NSColor(calibratedWhite: v / 255, alpha: 1).cgColor) }
+        for top: CGFloat in [1, 4] {
+            level(162); c.fill(NSRect(x: 0, y: top, width: bounds.width, height: 1))
+            level(192); c.fill(NSRect(x: 0, y: top + 1, width: bounds.width, height: 1))
+            level(146); c.fill(NSRect(x: 0, y: top, width: 1, height: 1)); c.fill(NSRect(x: bounds.width - 1, y: top, width: 1, height: 1))
+            level(169); c.fill(NSRect(x: 0, y: top + 1, width: 1, height: 1)); c.fill(NSRect(x: bounds.width - 1, y: top + 1, width: 1, height: 1))
+        }
     }
 }
 
@@ -168,7 +171,7 @@ public final class ActivityMonitorWindowController: NSWindowController, NSTableV
         let columns: [(String, String, CGFloat, NSTextAlignment, Bool)] = [
             ("name", "Name", 143, .left, true), ("user", "User", 88, .center, true),
             ("status", "Status", 65, .left, true), ("cpu", "% CPU", 78, .right, false),
-            ("memory", "% Memory", 94, .right, false),
+            ("memory", "% Memory", 95, .right, false),
         ]
         for (id, title, w, alignment, ascending) in columns {
             let c = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
@@ -197,7 +200,7 @@ public final class ActivityMonitorWindowController: NSWindowController, NSTableV
         intervalField.font = NSFont.systemFont(ofSize: 13)
         intervalField.delegate = self
         content.addSubview(intervalField)
-        stepper.frame = NSRect(x: 430, y: 338, width: 14, height: 22)
+        stepper.frame = NSRect(x: 429, y: 338, width: 14, height: 22)
         stepper.minValue = 1
         stepper.maxValue = 3600
         stepper.valueWraps = false
@@ -216,7 +219,7 @@ public final class ActivityMonitorWindowController: NSWindowController, NSTableV
         disclosure.action = Selector("toggleMoreInfo:")
         content.addSubview(disclosure)
 
-        grip.frame = NSRect(x: 252, y: 408, width: 20, height: 7)
+        grip.frame = NSRect(x: 252, y: 408, width: 19, height: 7)
         grip.isHidden = true
         content.addSubview(grip)
 
@@ -323,7 +326,7 @@ public final class ActivityMonitorWindowController: NSWindowController, NSTableV
 
     public func setMoreInfo(_ on: Bool) {
         showsMoreInfo = on
-        disclosure.frame.origin.y = on ? 389 : 385
+        disclosure.frame.origin = NSPoint(x: on ? 16 : 20, y: on ? 389 : 385)
         disclosure.title = on ? "Less Info" : "More Info"
         disclosure.state = on ? .on : .off
         disclosure.needsDisplay = true

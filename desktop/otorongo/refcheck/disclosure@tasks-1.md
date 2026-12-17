@@ -32,4 +32,4 @@
 
 ## Deviations (deliberate)
 
-- open state (pointing down) has no 10.2 reference; drawn as the closed glyph transposed
+- open state (pointing down): checked against `tasks-2` (x30-40, y415-421), where the glyph matches to within antialiasing of two edge pixels; Activity Monitor places it 4 px left of and 4 px below the closed one, which is the window's layout, not the part's

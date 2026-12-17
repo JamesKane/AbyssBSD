@@ -273,7 +273,8 @@ open class NSScrollView: NSView {
             corner = wanted
             if let wanted { addSubview(wanted) }
         }
-        wanted?.frame = NSRect(x: area.maxX - NSScroller.width, y: area.minY, width: NSScroller.width, height: height)
+        // The corner cell takes the frame's column too, so that its right edge is the cell's own (`tasks-1`, x518).
+        wanted?.frame = NSRect(x: area.maxX - NSScroller.width, y: area.minY, width: bounds.maxX - (area.maxX - NSScroller.width), height: height)
     }
 
     /// The header as wide as the table, and moved sideways as it is.
@@ -401,7 +402,9 @@ open class NSScrollView: NSView {
                 r = NSRect(x: bounds.minX, y: bounds.minY - 1, width: bounds.width, height: bounds.height + 1)
             }
             drawPart("listview.frame", in: r, flipped: true, context: c)
-            if headerHeight > 0 { c.restoreGState() }
+            if headerHeight > 0 {
+                c.restoreGState()
+            }
         }
     }
 }

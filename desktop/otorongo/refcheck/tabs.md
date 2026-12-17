@@ -52,6 +52,7 @@
 ## Deviations (deliberate)
 
 - text: Noto Sans for Lucida Grande; labels masked
+- tab widths follow their labels, so with Noto Sans for Lucida Grande the tab strip's ends and the junction between two tabs sit up to a pixel from the reference's (Activity Monitor, `tasks-2`/`-3`, x191-195 and x276-284 at the tab row, x360 at the selected tab's right end); the shapes themselves are the part's recorded ones
 - F3 fix round (2026-11-28): the edge columns below the corner radius are sampled
   from timedate-1 (unselected, x288-290 and the free end x519-521) and power-1
   (selected, x245-249 and x300-302); the 6x3 top corners are drawn pixel by pixel

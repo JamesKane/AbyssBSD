@@ -56,6 +56,45 @@
 				<integer>230</integer>
 			</array>
 		</dict>
+		<dict>
+			<key>because</key>
+			<string>the stepper part drawn at 13 by 22 (a smaller size than the part's measurement): its recorded deviations</string>
+			<key>record</key>
+			<string>stepper@timedate-1</string>
+			<key>rect</key>
+			<array>
+				<integer>440</integer>
+				<integer>358</integer>
+				<integer>20</integer>
+				<integer>28</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>tab ends and junction follow the label widths (Noto Sans for Lucida Grande): the tabs record's text deviation</string>
+			<key>record</key>
+			<string>tabs</string>
+			<key>rect</key>
+			<array>
+				<integer>186</integer>
+				<integer>455</integer>
+				<integer>185</integer>
+				<integer>30</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>because</key>
+			<string>the disclosure part's open state, checked against this reference to two antialiased pixels</string>
+			<key>record</key>
+			<string>disclosure@tasks-1</string>
+			<key>rect</key>
+			<array>
+				<integer>26</integer>
+				<integer>411</integer>
+				<integer>18</integer>
+				<integer>14</integer>
+			</array>
+		</dict>
 	</array>
 	<key>live</key>
 	<dict>

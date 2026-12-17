@@ -44,7 +44,7 @@ extension CGImage {
     /// An image from straight (not premultiplied) RGBA bytes, rows top down.
     static func image(rgba: [UInt8], width: Int, height: Int) -> CGImage? {
         guard width > 0, height > 0, rgba.count == width * height * 4 else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        return unsafe CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                        space: CGColorSpace.sRGBSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
                        provider: CGDataProvider(bytes: rgba), decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
@@ -55,7 +55,7 @@ extension CGImage {
         let rc = unsafe bytes.withUnsafeBufferPointer {
             unsafe cgjpeg_decode($0.baseAddress, $0.count, UInt32(maxDecodedPixels), &out, &w, &h)
         }
-        guard rc == 0, let out, w > 0, h > 0 else { return nil }
+        guard rc == 0, let out = unsafe out, w > 0, h > 0 else { return nil }
         defer { unsafe cgjpeg_free(out) }
         let pixels = unsafe Array(UnsafeBufferPointer(start: out, count: Int(w) * Int(h) * 4))
         return image(rgba: pixels, width: Int(w), height: Int(h))

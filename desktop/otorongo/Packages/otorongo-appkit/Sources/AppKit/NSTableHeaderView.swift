@@ -106,7 +106,7 @@ final class _NSTableCornerView: NSView {
         guard showsGlyph else { return }
         c.setFillColor(NSColor.black.cgColor)
         // Rows 3, 5, 7, 9 and 11 of the header, 1, 3, 5, 7 and 9 wide, about the middle.
-        let mid = (bounds.width / 2).rounded(.down)
+        let mid = ((bounds.width - 1) / 2).rounded(.down)
         for i in 0..<5 {
             let w = CGFloat(2 * i + 1)
             c.fill(CGRect(x: mid - CGFloat(i), y: 3 + CGFloat(2 * i), width: w, height: 1))

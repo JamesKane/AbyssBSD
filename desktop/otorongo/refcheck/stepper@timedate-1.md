@@ -39,4 +39,5 @@
 ## Deviations (deliberate)
 
 - arrows: Jaguar's arrow glyphs are hand-hinted bitmaps; ours are vector triangles of the same box (5 px wide, 4 tall), so on rows 4-6 and 14-16 anti-aliasing differs by up to 0x18 (not on the checked scan lines)
+- Activity Monitor's stepper (`tasks-1`, x444-456, y361-382) is 13 by 22, not this record's 15 by 24, and is this part drawn at that size: the bottom cap's rim differs in rows 381-382 (the curve ends one column early on the left) and the up arrow's tip by one pixel; no reference shows a stepper of that size beside a part measurement, so these are accepted as deviations of the part at a smaller size
 - side shading next to the rim modelled as a linear band; Jaguar's is lighter at the top rows

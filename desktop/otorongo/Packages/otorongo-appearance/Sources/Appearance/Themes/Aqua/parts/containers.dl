@@ -669,10 +669,20 @@ list listheader.divider
 end
 
 # The corner above a vertical scroller, beside the header (tasks-1 x503-518):
-# a header cell inside a #828282 box.
+# a header cell inside a #828282 box. Re-measured from column 506 and rows 73 and
+# 84 (Activity Monitor's check); the first measure was too smooth.
 list listheader.corner
   rect 0 0 w h
-  fill vertical stops 0.02941 #828282 0.08824 #ffffff 0.1471 #f9f9f9 0.2059 #f4f4f4 0.2647 #f2f2f2 0.3235 #f1f1f1 0.3824 #f0f0f0 0.4412 #f0f0f0 0.5 #eaeaea 0.5588 #efefef 0.6176 #f1f1f1 0.6765 #f4f4f4 0.7353 #f8f8f8 0.7941 #fcfcfc 0.8529 #fdfdfd 0.9118 #ffffff 0.9706 #828282
+  fill vertical stops 0.02941 #828282 0.08824 #fdfdfd 0.14706 #eeeeee 0.20588 #dadada 0.26471 #e1e1e1 0.32353 #e2e2e2 0.38235 #e8e8e8 0.44118 #eeeeee 0.50000 #efefef 0.55882 #f1f1f1 0.61765 #f2f2f2 0.67647 #f6f6f6 0.73529 #fafafa 0.79412 #fefefe 0.85294 #fcfcfc 0.91176 #efefef 0.97059 #828282
+  # The cell's side shading (tasks-1 rows 73 and 84): two columns darker at each side.
+  rect 1 1 1 h-2
+  fill #000000/0.09
+  rect 2 1 1 h-2
+  fill #000000/0.035
+  rect w-3 1 1 h-2
+  fill #000000/0.035
+  rect w-2 1 1 h-2
+  fill #000000/0.09
   rect 0 0 1 h
   fill #828282
   rect w-1 0 1 h

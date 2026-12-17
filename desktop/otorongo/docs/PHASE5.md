@@ -267,7 +267,7 @@ the jail. Added for this phase:
 - [ ] Open and Save panels used by TextEdit, and by a GTK app through the
   portal; sheets for Save changes? and Save
 - [ ] Column view in the Finder
-- [ ] Preview and Activity Monitor as P5.0c and P5.0d decide
+- [x] Preview and Activity Monitor as P5.0c and P5.0d decide
 - [ ] Every package's tests on Linux and FreeBSD, each under a second; the
   session smoke; the jail bench; library evolution; every reference scene
 - [ ] The Phase 4 owner items that ride along (P5.0i), or recorded as moved
@@ -723,3 +723,31 @@ In `otorongo-ipc`, `otorongo-services` (lsd), `otorongo-appkit` and `otorongo-ap
 - **Seen on the way:** `LaunchServicesBackendTests.lsdThatIsNotThereOrHangsUpFailsTheStep`
   (dbus-bridge tests) failed once in one full run and passed in seven others; not caused by
   this work, not chased.
+
+### T7. Preview, Activity Monitor (2026-12-17)
+
+In `otorongo-platform`, `otorongo-coregraphics`, `otorongo-appkit`, `otorongo-appearance`,
+`otorongo-apps`.
+
+- **P5.0c, as ruled:** Preview shows images only. `CGImage.decode` tells PNG, JPEG, GIF and
+  TIFF by their first bytes: PNG through cairo, JPEG through libjpeg-turbo (`CGJPEG`; the C
+  side owns the longjmp error path; licence in `LICENSES.md`, `jpeg-turbo` in the jail's
+  package list), GIF and TIFF read from the bytes in Swift (no giflib or libtiff). Every
+  count and offset is checked; truncated and damaged files give nil (tested). Not done:
+  EXIF orientation, PDF. `PreviewCore`: `PreviewLayout` (zoom steps, fit, quarter turns),
+  document, window, inferred menu (no reference screen, so no reference record; a composed
+  record is owed).
+- **P5.0d, as ruled:** Activity Monitor ("Process Listing") reads real data in all three
+  views. `oto_process.c`: Linux `/proc/<pid>/stat` and `status` as bytes (the name ends at
+  the *last* `)`), FreeBSD `sysctl kern.proc.proc`. %CPU is the CPU time between two samples
+  over the time between them (the first read uses the system's own figure); %Memory is
+  resident over physical. The Show pop-up's entries beyond "All Processes" are inferred.
+  CPU time is a real duration ("h:mm:ss.cc"), not the reference's "31Dec69".
+- **P5.0i:** Quit and Force Quit share one signal path (SIGTERM, SIGKILL), refuse pid 1 and
+  themselves, ask first, and say why when the system refuses.
+- **Reference checks:** `activitymonitor-tasks-1`, `-2`, `-3` pass with accepted deviations
+  (`refcheck/scenes.md`). What the references taught the parts: the header corner is 16 wide
+  and was re-measured, the open disclosure now has a reference (`tasks-2`), the list has no
+  frame line above its header.
+- **Checks:** Linux and jail green; `tools/smoke/activitymonitor.sh` (both apps idle in a
+  headless session, no spinning core) ok on both.

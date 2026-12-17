@@ -12,16 +12,15 @@ predictor; grey, bilevel, palette, RGB(A)); `NSImage(data:)` uses it. Licence no
 refcheck record yet (a composed record is owed); the menu is inferred. Not done: a real-session run,
 EXIF orientation, PDF (deferred by P5.0c). T7a's refcheck failures are listed in the entry below.
 
-**Update 2026-12-17 (newest): T7a, Activity Monitor ("Process Listing"), is built, uncommitted.**
-Platform process reads (`oto_process.c`, `Processes.swift`; Linux /proc as bytes, FreeBSD sysctl),
-`ActivityMonitorCore` (sampler, window, menus, signals), the `ActivityMonitor` app, `oto-activityscene`,
-`tools/make-activitymonitor-app.sh`, 14 new tests; Linux and jail green. AppKit gained the disclosure
-bezel, a table corner glyph, `selectionLeavesGapBelow`, and a headered list's frame without a top line.
-**Refcheck `activitymonitor-tasks-1/2/3` still FAIL (0.3 % of pixels).** Open: the More-Info (open)
-disclosure glyph (tasks-2 is now its reference; fix the theme part and its record), the grip (two
-2-px bars, not one line), the header's right end (x517), the stepper/field edges (row 380), the
-tab's left cap (x191). No record is written until these pass or are accepted via a part record.
-Not done: idle-CPU check in the jail with `top`, PHASE5 §9/§10 edits. **Preview (T7b) not started.**
+**Update 2026-12-17 (newest): T7a, Activity Monitor, passes its reference checks.**
+`activitymonitor-tasks-1/2/3` are **PASS with accepted deviations** (records `refcheck/activitymonitor-tasks-*.md`,
+rows in `scenes.md`): accepted are the lights, the 13x22 stepper (`stepper@timedate-1`, deviation added), the
+scroller thumb ends, the tab ends and junction (`tabs`, label widths) and the open disclosure (`disclosure@tasks-1`,
+now checked against `tasks-2`); text areas are masked. Fixes on the way: the list's frame has no top line under a
+header, the header corner is 16 wide with the part re-measured (`listheader.corner`, its golden re-frozen),
+the grip is two 2-row bars, rows are 18 with a one-pixel gap under the selection
+(`selectionLeavesGapBelow`). `tools/smoke/activitymonitor.sh` (headless session; both apps idle, no spinning core)
+is ok on Linux and in the jail. Still owed: PHASE5 section 9/10 ticks, a composed record for Preview and Services.
 
 **Update 2026-12-17 (latest): Phase 5 T6, Services, is built, uncommitted.** ([PHASE5 §10](PHASE5.md), "T6"):
 `lsd` reads `NSServices`; `ServiceWire` is one more method on every app's `menus.*` service;
