@@ -26,6 +26,7 @@ CAIRO_LIBS=$(pkg-config --libs cairo)
 # Private C modules: visible to the library build only.
 CC=${CC:-cc}
 $CC -c -O2 -fPIC -I"$PKG/Sources/CGBackend/include" "$PKG/Sources/CGBackend/cg_backend.c" -o "$W/obj/cg_backend.o"
+$CC -c -O2 -fPIC $(pkg-config --cflags libjpeg) -I"$PKG/Sources/CGJPEG/include" "$PKG/Sources/CGJPEG/cg_jpeg.c" -o "$W/obj/cg_jpeg.o"
 
 build_lib() {   # $1: extra swiftc flags
     # shellcheck disable=SC2086
@@ -35,8 +36,8 @@ build_lib() {   # $1: extra swiftc flags
         -emit-module-path "$W/obj/CoreGraphics.swiftmodule" \
         -I "$PKG/Sources/CCairo" -I "$PKG/Sources/CGBackend/include" \
         $(for f in $CAIRO_CFLAGS; do printf -- '-Xcc %s ' "$f"; done) \
-        $1 "$PKG"/Sources/CoreGraphics/*.swift "$W/obj/cg_backend.o" \
-        $(for f in $CAIRO_LIBS; do printf -- '-Xlinker %s ' "$f"; done) -Xlinker -lm
+        $1 "$PKG"/Sources/CoreGraphics/*.swift "$W/obj/cg_backend.o" "$W/obj/cg_jpeg.o" \
+        $(for f in $CAIRO_LIBS; do printf -- '-Xlinker %s ' "$f"; done) -Xlinker -lm -Xlinker -ljpeg
     rm -f "$W/obj/CoreGraphics.swiftmodule"   # clients must use the interface
 }
 
@@ -44,7 +45,9 @@ build_lib() {   # $1: extra swiftc flags
 printf 'module CGBackend {\n    header "%s"\n    export *\n}\n' "$PKG/Sources/CGBackend/include/cg_backend.h" > "$W/obj/module.modulemap"
 
 echo "== 1. library (interface only)"
+printf 'module CGJPEG {\n    header "%s"\n    export *\n}\n' "$PKG/Sources/CGJPEG/include/cg_jpeg.h" > "$W/obj/jpeg.modulemap"
 MM=$W/obj/module.modulemap
+MM="$MM -Xcc -fmodule-map-file=$W/obj/jpeg.modulemap"
 build_lib "-Xcc -fmodule-map-file=$MM"
 test -f "$FW/Modules/CoreGraphics.swiftinterface"
 

@@ -254,8 +254,10 @@ the jail. Added for this phase:
 
 ## 9. Exit checklist (to be ticked)
 
-- [ ] **TextEdit** opens, edits, saves and reopens plain text and RTF, with
-  undo and redo across a save; its window passes the `texteditor` check
+- [x] **TextEdit** opens, edits, saves and reopens plain text and RTF, with
+  undo and redo across a save; its window passes the `texteditor` check (2026-12-17:
+  `TextEditTests` round trips and undo across a save; `textedit-files.sh` in a real session;
+  `texteditor-appkit` and `texteditor-live` PASS)
 - [x] **Terminal** runs the user's shell, `vi` and `top` draw correctly, and
   copy and paste work; its window passes `commandprompt` (T5, 2026-12-17: the shell in a
   real session on Linux and FreeBSD, `vi` and `top` by the smoke, copy and paste in
@@ -267,11 +269,19 @@ the jail. Added for this phase:
 - [x] Open and Save panels used by TextEdit, and by a GTK app through the
   portal; sheets for Save changes? and Save (2026-12-17: `tools/smoke/textedit-files.sh`, a real
   session on Linux and FreeBSD: Save sheet, Open panel, Save-changes sheet; `gtkchooser.sh`)
-- [ ] Column view in the Finder
+- [x] Column view in the Finder (T2, 2026-12-02: `finder-columns@filemanager-7` passes; see T2 progress)
 - [x] Preview and Activity Monitor as P5.0c and P5.0d decide
-- [ ] Every package's tests on Linux and FreeBSD, each under a second; the
-  session smoke; the jail bench; library evolution; every reference scene
-- [ ] The Phase 4 owner items that ride along (P5.0i), or recorded as moved
+- [x] Every package's tests on Linux and FreeBSD, each under a second; the
+  session smoke; the jail bench; library evolution; every reference scene (2026-12-17:
+  `tools/dev test` green on Linux and in the jail, no test at a second; `tools/dev check` ok;
+  seven smokes ok on both; jail bench C1–C6 within 2σ; library evolution ok on both after
+  `check-library-evolution.sh` learned CGJPEG; 52 Jaguar scenes PASS. The `tiger-*` scenes are
+  Tiger captures and fail by design)
+- [x] The Phase 4 owner items that ride along (P5.0i), or recorded as moved (2026-12-17:
+  Force Quit rode with Activity Monitor (T7). **Moved to Phase 6**: the Dock's launch bounce,
+  tile dragging and `applicationDockMenu`; file watching in place of the poll; spatial Finder
+  windows (D14, no reference); the `@safe`/`@unsafe` audit of 58 types (HANDOFF §3), as a
+  background task for an idle agent)
 
 ## 10. Progress
 

@@ -3,7 +3,14 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
-**Update 2026-12-17 (newest): Open/Save panels and sheets pass a real session.** `tools/smoke/textedit-files.sh`
+**Update 2026-12-17 (newest of all): Phase 5 is complete.** Every §9 box in PHASE5 is ticked. Gates run on Linux and in
+the jail: tests (none near a second), `tools/dev check`, seven smokes, library evolution (the script now builds `CGJPEG`),
+jail bench C1-C6, and 52 Jaguar scenes. P5.0i riders other than Force Quit moved to Phase 6 (Dock bounce and tile drag,
+file watching, spatial windows, the `@safe` audit). Tiger comparison scenes `refcheck/scenes/tiger-*.plist` read
+`OTO_REFERENCE_DIR=~/.cache/otorongo/reference/tiger-104` and fail by design: seeds for a later Tiger theme (themes will be
+per big-cat version). Nothing is pushed: ask first.
+
+**Update 2026-12-17 (older): Open/Save panels and sheets pass a real session.** `tools/smoke/textedit-files.sh`
 (Save sheet, Open panel, Save-changes sheet through the virtual keyboard) is ok on Linux and in the jail, and
 found four real faults (no document controller on the responder chain; a document's undo groups never closed
 per event; the Save name field not first responder; extension rule), fixed with tests. Details: PHASE5 §10,
