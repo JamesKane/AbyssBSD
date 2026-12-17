@@ -51,6 +51,7 @@ public final class Supervisor {
     private let layout: SessionLayout
     private let components: [Running]
     private let loginItems: [String]
+    private let greeter: [String]?
     private let policy: RestartPolicy
     private let readinessTimeout: Double
     private let controlPath: String?
@@ -91,7 +92,7 @@ public final class Supervisor {
     ///   - handleSignals: SIGTERM, SIGINT and SIGHUP end the session. Off in
     ///     tests, since the signal pipe is the whole process's.
     public init(bootstrapd: [String]? = nil, windowServer: [String], windowServerEnvironment: [String: String] = [:],
-                layout: SessionLayout, components: [ComponentSpec], loginItems: [String] = [],
+                layout: SessionLayout, components: [ComponentSpec], loginItems: [String] = [], greeter: [String]? = nil,
                 policy: RestartPolicy = RestartPolicy(), readinessTimeout: Double = 10,
                 controlPath: String? = nil, handleSignals: Bool = true, echo: Bool = true) {
         bootstrapdArgv = bootstrapd
@@ -100,6 +101,7 @@ public final class Supervisor {
         self.layout = layout
         self.components = components.map(Running.init)
         self.loginItems = loginItems
+        self.greeter = greeter
         self.policy = policy
         self.readinessTimeout = readinessTimeout
         self.controlPath = controlPath
@@ -148,6 +150,7 @@ public final class Supervisor {
         case .gone: return "the WindowServer exited before it accepted a connection"
         case .timedOut: return "the WindowServer did not accept a connection within \(readinessTimeout) s"
         }
+        if let argv = greeter, let why = runGreeter(argv) { return why }
         for r in components where !r.spec.onDemand {
             do throws(StartFailure) {
                 try start(r)
@@ -181,6 +184,25 @@ public final class Supervisor {
         let eager = components.filter { !$0.spec.onDemand }
         log("session is up (\(eager.filter(\.isUp).count) of \(eager.count) component(s) running)")
         return nil
+    }
+
+    /// The login window (PHASE6 S3): run to its answer before any shell component starts. Nil to go on with the
+    /// session; otherwise why not. This loginwindow runs as the person whose session it is, so the greeter
+    /// is a lock on the front door and cannot become someone else: that takes a root loginwindow that sets
+    /// the user and group IDs before it starts the session (recorded in PHASE6 §10).
+    private func runGreeter(_ argv: [String]) -> String? {
+        log("greeter started (\(argv.first ?? "?"))")
+        let r = Spawn.run(argv, stderr: .inherit, environment: layout.sessionEnvironment)
+        guard let answer = GreeterAnswer.parse(r.stdout) else { return "the greeter gave no answer (exit \(r.code))" }
+        switch answer {
+        case .session(let name):
+            let mine = Platform.userName(UInt32(getuid()))
+            guard name == mine else { return "\(name) logged in, but this loginwindow can only start \(mine)'s session" }
+            log("\(name) logged in")
+            return nil
+        case .restart: return "restart requested"
+        case .shutDown: return "shut down requested"
+        }
     }
 
     /// bootstrapd first, with its end of a control connection as descriptor

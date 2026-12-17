@@ -86,3 +86,24 @@ public func monotonicSeconds() -> Double {
     unsafe clock_gettime(CLOCK_MONOTONIC, &ts)
     return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1_000_000_000
 }
+
+/// What the greeter said, read from the bytes it printed (PHASE6 S3): one line, `session NAME`, `restart` or
+/// `shutdown`. Anything else, and an empty output (the greeter crashed), is not an answer.
+@_spi(Otorongo)
+public enum GreeterAnswer: Equatable, Sendable {
+    case session(String)
+    case restart
+    case shutDown
+
+    public static func parse(_ bytes: [UInt8]) -> GreeterAnswer? {
+        guard let line = bytes.split(separator: UInt8(ascii: "\n")).first else { return nil }
+        if Array(line) == Array("restart".utf8) { return .restart }
+        if Array(line) == Array("shutdown".utf8) { return .shutDown }
+        let prefix = Array("session ".utf8)
+        guard line.count > prefix.count, Array(line.prefix(prefix.count)) == prefix else { return nil }
+        let name = Array(line.dropFirst(prefix.count))
+        // A login name is printable ASCII without spaces or slashes.
+        guard name.count <= 64, name.allSatisfy({ $0 > 0x20 && $0 < 0x7f && $0 != UInt8(ascii: "/") }) else { return nil }
+        return .session(String(decoding: name, as: UTF8.self))
+    }
+}

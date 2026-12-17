@@ -14,6 +14,7 @@ let package = Package(
         .executable(name: "Finder", targets: ["Finder"]),
         .executable(name: "NotificationBanner", targets: ["NotificationBanner"]),
         .executable(name: "oto-filechooser", targets: ["oto-filechooser"]),
+        .executable(name: "oto-greeter", targets: ["oto-greeter"]),
         .library(name: "LoginWindowCore", targets: ["LoginWindowCore"]),
     ],
     dependencies: [
@@ -106,6 +107,18 @@ let package = Package(
         .testTarget(name: "FileChooserCoreTests", dependencies: [
             "FileChooserCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // The login window (PHASE6 S3): its behaviour, with no process of its own.
+        .target(name: "GreeterCore", dependencies: [
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "oto-greeter", dependencies: [
+            "GreeterCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "GreeterCoreTests", dependencies: ["GreeterCore", .product(name: "AppKit", package: "otorongo-appkit")],
+                    swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The Finder: its model, windows and views (S5.6).
         .target(name: "FinderCore", dependencies: [
             .product(name: "AppKit", package: "otorongo-appkit"),

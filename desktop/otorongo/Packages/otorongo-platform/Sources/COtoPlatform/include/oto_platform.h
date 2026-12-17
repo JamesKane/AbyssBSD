@@ -242,4 +242,16 @@ void oto_user_name(uint32_t uid, char *buf, size_t len);
 int oto_parse_proc(const char *stat, size_t stat_len, const char *status, size_t status_len,
                    uint64_t uptime_ms, long ticks_per_second, long page_size, oto_process *out);
 
+/* ----------------------------------------------------------------- PAM */
+
+/* Check a user's password through PAM (PHASE6 S3). The library is opened at run
+ * time (`library`, or its usual names when NULL), so that nothing here needs
+ * PAM's headers or links against it; its few entry points and structures are
+ * the same in Linux-PAM and OpenPAM. Returns 0 when `service` accepts the
+ * user (authentication and account), 1 when it refuses, and 2 when PAM is not
+ * there or cannot be started (`why`, if not NULL, says so). The password is
+ * wiped from this function's copy before it returns. */
+int oto_pam_authenticate(const char *library, const char *service, const char *user,
+                         const char *password, char *why, size_t why_len);
+
 #endif /* OTO_PLATFORM_H */

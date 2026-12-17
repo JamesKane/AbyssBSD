@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// loginwindow: the session leader (PHASE2 P2.14). The greeter and PAM are
-// Phase 6; until then it runs only as `--autologin`, started on a VT (or
-// nested in a development session) by the user whose session it is.
+// loginwindow: the session leader (PHASE2 P2.14), started on a VT (or nested
+// in a development session) by the user whose session it is. `--autologin`
+// starts the session at once; `--greeter PATH` runs the login window first
+// (oto-greeter, PHASE6 S3) and starts the session when it says that person
+// logged in.
 //
-//   loginwindow --autologin [--windowserver PATH] [--headless]
+//   loginwindow (--autologin | --greeter PATH [ARG ...] [--]) [--windowserver PATH] [--headless]
 //               [--bootstrapd PATH | --no-bootstrapd]
 //               [--shell PATH ...] [--service NAME=PATH ...]
 //               [--shell-service NAME=PATH ...] [--login-items PLIST]
@@ -59,6 +61,7 @@ func service(_ option: String, _ value: String, privileged: Bool) -> ComponentSp
 }
 
 var autologin = false, headless = false
+var greeter: [String]?
 var windowServer = "WindowServer"
 var bootstrapd: String? = "bootstrapd"
 var components: [ComponentSpec] = []
@@ -68,6 +71,14 @@ while let a = args.popFirst() {
     switch a {
     case "--autologin": autologin = true
     case "--headless": headless = true
+    case "--greeter":
+        // --greeter PATH [ARGUMENT ...] ends at the next option that names a path of ours, or at `--`.
+        var g = [value(for: a)]
+        while let n = args.first, n != "--" , !n.hasPrefix("--windowserver"), !n.hasPrefix("--shell"), !n.hasPrefix("--service"),
+              !n.hasPrefix("--bootstrapd"), !n.hasPrefix("--no-bootstrapd"), !n.hasPrefix("--login-items"), !n.hasPrefix("--agents"),
+              n != "--autologin", n != "--headless" { g.append(args.removeFirst()) }
+        if args.first == "--" { args.removeFirst() }
+        greeter = g
     case "--windowserver": windowServer = value(for: a)
     case "--bootstrapd": bootstrapd = value(for: a)
     case "--no-bootstrapd": bootstrapd = nil
@@ -79,8 +90,8 @@ while let a = args.popFirst() {
     default: fail("unknown argument \(a)")
     }
 }
-guard autologin else {
-    fail("the login greeter arrives in Phase 6; run with --autologin for a development session")
+guard autologin || greeter != nil else {
+    fail("give --greeter PATH to ask who is logging in, or --autologin for a development session")
 }
 
 let env = ProcessInfo.processInfo.environment
@@ -120,6 +131,6 @@ let supervisor = Supervisor(
     bootstrapd: bootstrapdArgv,
     windowServer: layout.windowServerArguments(executable: wsPath, headless: headless),
     windowServerEnvironment: ["XDG_RUNTIME_DIR": layout.runtimeDir],
-    layout: layout, components: declared.components + components, loginItems: items,
+    layout: layout, components: declared.components + components, loginItems: items, greeter: greeter,
     controlPath: layout.socketDir + "/loginwindow.sock")
 exit(supervisor.run())
