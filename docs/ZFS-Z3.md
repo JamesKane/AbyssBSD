@@ -262,3 +262,31 @@ raw-key and passphrase datasets, runs fsx on each, unloads and loads keys, rekey
 raw. FreeBSD 15.2 read the pool AbyssBSD made (150 files per dataset, file sums equal, scrub clean:
 `tests/zfs/exchange.sh enc`). Left of step 2: release builds, pjdfstest on an encrypted dataset.
 
+
+**Steps 3 and 4, K1 and `.zfs` (2026-12-17), done on x86_64 and aarch64 (debug kld case).**
+`Node::automount`, `FileSystem::cross` and `FileSystem::before_unmount` (`sys/vfs`; a host test with
+a file system of two directories shows a lookup mount once and again after an unmount). K2 is not
+needed: `.zfs`'s times are the root's creation time and `dmu_objset_snap_cmtime`, read by the layer.
+`modules/zfs/src/zpl/ctldir.rs` makes `.zfs` (stat inode 1), `.zfs/snapshot` (2) and a directory per
+snapshot (its object number); their vnode inodes are above 2^62, because objects 1 and 2 are files in
+some datasets (the first try met object 2 and hung an unmount; FreeBSD keys its vnodes by parent too).
+A lookup that crosses a snapshot's directory mounts `dataset@snapshot` read only (`ro,nosuid,noatime,
+nfsv4acls`, a device number of its own, `z_parent` the dataset); `zfsctl_snapshot_unmount` (destroy,
+rename, receive) and `before_unmount` (the dataset's own unmount) take the snapshots down. `snapdir`
+hides the name only. Differences from FreeBSD: the entries `readdir` lists carry the vnode inodes,
+not the stat numbers; `.zfs` has no access list (FreeBSD's `ls` shows `+`).
+
+**Step 5, clones and streams (2026-12-17), done on x86_64 and aarch64.** FreeBSD's streams
+(`tests/corpus/zfs/z3/streams`, packed by xtask on a disk of 12 MiB) are received here: full,
+incremental (needs its base), compressed, replication, raw (key loaded after) and a cut one (refused,
+nothing left; with `-s` a resume token); a stream of ours cut and resumed with `send -t`; a clone
+promoted. File sums are those of FreeBSD's own receive. Left of "both directions": streams sent by
+AbyssBSD received on FreeBSD (`tests/zfs/exchange.sh`).
+
+**Step 6, jails (2026-12-17), done on x86_64 and aarch64.** `Jail::zone_datasets/zone_attach/
+zone_detach` (the prison keeps the list, as FreeBSD's OSD does), `zone_dataset_*` and the
+`zfs jail`/`unjail` requests (`os_layer.c`), `allow.mount.zfs`. A jail sees what is attached, what is
+below it, and the parents read only; creates, snapshots and mounts below, not beside or above. The
+same commands on FreeBSD 15.2 gave the same answers (`create` in the parent: permission denied).
+Left: `mount(2)` of ZFS by a delegated user who is not root (`vfs.usermount`), and the
+`zfs.mount_snapshot` jail parameter.
