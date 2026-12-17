@@ -74,6 +74,12 @@ public struct Screen: Sendable {
     public private(set) var scrollback: [[Cell]] = []
     public var scrollbackLimit = 10_000
 
+    /// Keep at most `n` lines of history from now on, dropping the oldest at once.
+    public mutating func setScrollbackLimit(_ n: Int) {
+        scrollbackLimit = max(0, n)
+        if scrollback.count > scrollbackLimit { scrollback.removeFirst(scrollback.count - scrollbackLimit) }
+    }
+
     /// What the terminal must say back to the program — the replies to `CSI 6n`
     /// (where is the cursor?) and `CSI c` (what are you?). The owner writes them
     /// to the pty and clears this.

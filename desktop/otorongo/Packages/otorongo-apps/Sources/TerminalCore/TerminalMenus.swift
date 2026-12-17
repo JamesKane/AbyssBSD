@@ -37,6 +37,7 @@ public enum TerminalMenus {
     static func app(_ name: String) -> NSMenu {
         let m = NSMenu(title: name)
         item(m, "About \(name)", "orderFrontStandardAboutPanel:")
+        item(m, "Preferences\u{2026}", "showPreferences:", ",")
         m.addItem(NSMenuItem.separator())
         // Where Jaguar has it: after Preferences, before Hide.
         let services = item(m, "Services", nil)
@@ -77,6 +78,7 @@ public enum TerminalMenus {
         let m = NSMenu(title: "Window")
         item(m, "Minimize", "performMiniaturize:", "m")
         item(m, "Zoom", "performZoom:")
+        item(m, "Show Info", "showInfo:", "i")
         m.addItem(NSMenuItem.separator())
         item(m, "Bring All to Front", "arrangeInFront:")
         return m

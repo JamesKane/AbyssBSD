@@ -35,6 +35,11 @@ public final class TerminalSession {
     public private(set) var exitStatus: Int32?
     /// The tty's name as the system gives it (`/dev/pts/3`), for a title.
     public private(set) var ttyName = ""
+    /// What the program was started as, and where (the inspector's Shell pane).
+    public private(set) var command: [String] = []
+    public private(set) var directory: String?
+    /// The program's process ID while it runs.
+    public var processID: Int32? { isRunning ? process?.pid : nil }
     /// Output arrived, or the screen's size changed.
     public var onChange: (() -> Void)?
     /// The program ended.
@@ -56,6 +61,8 @@ public final class TerminalSession {
     /// Run `command` on a new pty at the screen's size.
     public func start(command: [String], environment: [String: String] = [:], directory: String? = nil) throws {
         precondition(!isRunning && process == nil, "a session runs one program")
+        self.command = command
+        self.directory = directory
         var env = Self.environment
         env.merge(environment) { _, new in new }
         let p = try Spawn.onTerminal(command, environment: env, directory: directory,
@@ -176,6 +183,12 @@ public final class TerminalSession {
         screen.resize(rows: rows, cols: columns)
         if master >= 0 { try? Spawn.resizeTerminal(master, rows: UInt16(clamping: rows), columns: UInt16(clamping: columns)) }
         onChange?()
+    }
+
+    /// How many lines of history to keep (the inspector's Buffer pane).
+    public var scrollbackLimit: Int {
+        get { screen.scrollbackLimit }
+        set { screen.setScrollbackLimit(newValue); onChange?() }
     }
 
     public func clearScrollback() {

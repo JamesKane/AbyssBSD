@@ -17,6 +17,8 @@ public final class TerminalWindowController: NSWindowController {
     /// Called when the window is closed, so the application can forget it.
     public var onClose: ((TerminalWindowController) -> Void)?
     private var titleOverride: String?
+    /// What the window does when its shell ends (Terminal Preferences).
+    public var exitBehavior = ExitBehavior.keepOpen
 
     public init(session: TerminalSession = TerminalSession(), titleOverride: String? = nil) {
         self.session = session
@@ -65,6 +67,7 @@ public final class TerminalWindowController: NSWindowController {
     }
 
     private func shellEnded(_ status: Int32) {
+        if exitBehavior.closes(status: status) { window?.close(); return }
         session.display(Array("\r\n[Process completed]".utf8))
     }
 
