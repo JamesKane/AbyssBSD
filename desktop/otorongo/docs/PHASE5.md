@@ -267,7 +267,7 @@ the jail. Added for this phase:
   by `lsd` on demand, by `tools/smoke/services.sh` in a real session on Linux and FreeBSD;
   the return path is built and unit-tested, with no provider in the tree that uses it)
 - [x] Open and Save panels used by TextEdit, and by a GTK app through the
-  portal; sheets for Save changes? and Save (2026-12-17: `tools/smoke/textedit-files.sh`, a real
+  portal; sheets for Save changes? and Save (owner, 2026-12-17: Phase 5 closes with the sheets, the Save form and the colour panel still composed and unverified until a Jaguar capture exists; 2026-12-17: `tools/smoke/textedit-files.sh`, a real
   session on Linux and FreeBSD: Save sheet, Open panel, Save-changes sheet; `gtkchooser.sh`)
 - [x] Column view in the Finder (T2, 2026-12-02: `finder-columns@filemanager-7` passes; see T2 progress)
 - [x] Preview and Activity Monitor as P5.0c and P5.0d decide
