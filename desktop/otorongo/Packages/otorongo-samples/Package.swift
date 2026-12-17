@@ -22,13 +22,26 @@ let appKit: [Target.Dependency] = [.product(name: "AppKit", package: "otorongo-a
 let testSettings: [SwiftSetting] = [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]
 #endif
 
+let strict: [SwiftSetting] = [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]
+
 let package = Package(
     name: "otorongo-samples",
     platforms: [.macOS(.v14)],
-    products: [.executable(name: "CurrencyConverter", targets: ["CurrencyConverter"])],
+    products: [
+        .executable(name: "CurrencyConverter", targets: ["CurrencyConverter"]),
+        .executable(name: "Tally", targets: ["Tally"]),
+        .executable(name: "Scribble", targets: ["Scribble"]),
+        .executable(name: "TextTools", targets: ["TextTools"]),
+    ],
     dependencies: dependencies,
     targets: [
-        .executableTarget(name: "CurrencyConverter", dependencies: appKit, swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "CurrencyConverter", dependencies: appKit, swiftSettings: strict),
+        .executableTarget(name: "Tally", dependencies: appKit, swiftSettings: strict),
+        .executableTarget(name: "Scribble", dependencies: appKit, swiftSettings: strict),
+        .testTarget(name: "ScribbleTests", dependencies: ["Scribble"] + appKit, swiftSettings: testSettings),
+        .executableTarget(name: "TextTools", dependencies: appKit, swiftSettings: strict),
+        .testTarget(name: "TextToolsTests", dependencies: ["TextTools"] + appKit, swiftSettings: testSettings),
+        .testTarget(name: "TallyTests", dependencies: ["Tally"] + appKit, swiftSettings: testSettings),
         .testTarget(name: "CurrencyConverterTests", dependencies: ["CurrencyConverter"] + appKit,
                     swiftSettings: testSettings),
     ]

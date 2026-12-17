@@ -10,6 +10,8 @@
 import Foundation
 
 let marker = CommandLine.arguments.dropFirst().first ?? "services round trip"
+// The item to choose: its title, without the provider's name (default: TextEdit's service).
+let itemTitle = ProcessInfo.processInfo.environment["OTO_SERVICE_ITEM"] ?? "New Window Containing Selection"
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
@@ -32,7 +34,7 @@ MainActor.assumeIsolated {
         }
         return nil
     }
-    guard let item = find("New Window Containing Selection", in: menu) else {
+    guard let item = find(itemTitle, in: menu) else {
         print("FAIL the Services menu has no such item: \(menu.items.map(\.title))")
         exit(1)
     }
@@ -41,5 +43,6 @@ MainActor.assumeIsolated {
         print("FAIL the item has no action to send"); exit(1)
     }
     if let why = app._lastServiceError { print("FAIL \(why)"); exit(1) }
-    print("ok: the service ran")
+    // A service that returns text has replaced the selection by now.
+    print("ok: the service ran; text is \"\(text.string)\"")
 }

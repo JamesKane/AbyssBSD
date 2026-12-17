@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause
+     Start for otorongo-bundle (--info-plist). NSServices is what lsd (and, on
+     a Mac, the system) reads to list the services in other applications'
+     Services menus. NSMessage is the TextTool's rawValue. NSPortName is what
+     a Mac needs; Otorongo does not use it. -->
+<plist version="1.0"><dict>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>TextTools/Make Uppercase</string></dict>
+			<key>NSMessage</key><string>makeUppercase</string>
+			<key>NSPortName</key><string>TextTools</string>
+			<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSReturnTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSTimeout</key><integer>5000</integer>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>TextTools/Make Lowercase</string></dict>
+			<key>NSMessage</key><string>makeLowercase</string>
+			<key>NSPortName</key><string>TextTools</string>
+			<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSReturnTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSTimeout</key><integer>5000</integer>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>TextTools/Sort Lines</string></dict>
+			<key>NSMessage</key><string>sortLines</string>
+			<key>NSPortName</key><string>TextTools</string>
+			<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSReturnTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSTimeout</key><integer>5000</integer>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key><dict><key>default</key><string>TextTools/Count Words</string></dict>
+			<key>NSMessage</key><string>countWords</string>
+			<key>NSPortName</key><string>TextTools</string>
+			<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+			<key>NSTimeout</key><integer>5000</integer>
+		</dict>
+	</array>
+</dict></plist>
