@@ -45,6 +45,7 @@
 #include <sys/dsl_dataset.h>
 #include <sys/dataset_kstats.h>
 #include <sys/zfs_rlock.h>
+#include <zfs_comutil.h>
 #include <sys/vnode.h>
 #include <sys/vfs.h>
 
@@ -1965,4 +1966,222 @@ void
 zfs_vn_unlock(struct vnode *vp)
 {
 	(void) vp;
+}
+
+/*
+ * `zfs upgrade` of a mounted file system, and a default quota's change (zfs_vfsops.c's
+ * zfs_set_version and zfs_set_default_quota): the master node's entry updated in a
+ * transaction, and the file system's own copy.
+ */
+int
+zfs_set_version(zfsvfs_t *zfsvfs, uint64_t newvers)
+{
+	int error;
+	objset_t *os = zfsvfs->z_os;
+	dmu_tx_t *tx;
+
+	if (newvers < ZPL_VERSION_INITIAL || newvers > ZPL_VERSION)
+		return (SET_ERROR(EINVAL));
+	if (newvers < zfsvfs->z_version)
+		return (SET_ERROR(EINVAL));
+	if (zfs_spa_version_map(newvers) > spa_version(dmu_objset_spa(os)))
+		return (SET_ERROR(ENOTSUP));
+
+	tx = dmu_tx_create(os);
+	dmu_tx_hold_zap(tx, MASTER_NODE_OBJ, B_FALSE, ZPL_VERSION_STR);
+	if (newvers >= ZPL_VERSION_SA && !zfsvfs->z_use_sa) {
+		dmu_tx_hold_zap(tx, MASTER_NODE_OBJ, B_TRUE, ZFS_SA_ATTRS);
+		dmu_tx_hold_zap(tx, DMU_NEW_OBJECT, FALSE, NULL);
+	}
+	error = dmu_tx_assign(tx, DMU_TX_WAIT);
+	if (error) {
+		dmu_tx_abort(tx);
+		return (error);
+	}
+	error = zap_update(os, MASTER_NODE_OBJ, ZPL_VERSION_STR, 8, 1, &newvers, tx);
+	if (error) {
+		dmu_tx_commit(tx);
+		return (error);
+	}
+	if (newvers >= ZPL_VERSION_SA && !zfsvfs->z_use_sa) {
+		uint64_t sa_obj;
+
+		sa_obj = zap_create(os, DMU_OT_SA_MASTER_NODE, DMU_OT_NONE, 0, tx);
+		error = zap_add(os, MASTER_NODE_OBJ, ZFS_SA_ATTRS, 8, 1, &sa_obj, tx);
+		ASSERT0(error);
+		VERIFY0(sa_set_sa_object(os, sa_obj));
+		sa_register_update_callback(os, zfs_sa_upgrade);
+	}
+	spa_history_log_internal_ds(dmu_objset_ds(os), "upgrade", tx,
+	    "from %ju to %ju", (uintmax_t)zfsvfs->z_version, (uintmax_t)newvers);
+	dmu_tx_commit(tx);
+
+	zfsvfs->z_version = newvers;
+	os->os_version = newvers;
+	zfsvfs->z_use_fuids = USE_FUIDS(zfsvfs->z_version, zfsvfs->z_os);
+	zfsvfs->z_use_sa = USE_SA(zfsvfs->z_version, zfsvfs->z_os);
+	return (0);
+}
+
+int
+zfs_set_default_quota(zfsvfs_t *zfsvfs, zfs_prop_t prop, uint64_t quota)
+{
+	int error;
+	objset_t *os = zfsvfs->z_os;
+	const char *propstr = zfs_prop_to_name(prop);
+	dmu_tx_t *tx;
+
+	tx = dmu_tx_create(os);
+	dmu_tx_hold_zap(tx, MASTER_NODE_OBJ, B_FALSE, propstr);
+	error = dmu_tx_assign(tx, DMU_TX_WAIT);
+	if (error) {
+		dmu_tx_abort(tx);
+		return (error);
+	}
+	if (quota == 0) {
+		error = zap_remove(os, MASTER_NODE_OBJ, propstr, tx);
+		if (error == ENOENT)
+			error = 0;
+	} else {
+		error = zap_update(os, MASTER_NODE_OBJ, propstr, 8, 1, &quota, tx);
+	}
+	if (error == 0) {
+		switch (prop) {
+		case ZFS_PROP_DEFAULTUSERQUOTA:
+			zfsvfs->z_defaultuserquota = quota;
+			break;
+		case ZFS_PROP_DEFAULTGROUPQUOTA:
+			zfsvfs->z_defaultgroupquota = quota;
+			break;
+		case ZFS_PROP_DEFAULTPROJECTQUOTA:
+			zfsvfs->z_defaultprojectquota = quota;
+			break;
+		case ZFS_PROP_DEFAULTUSEROBJQUOTA:
+			zfsvfs->z_defaultuserobjquota = quota;
+			break;
+		case ZFS_PROP_DEFAULTGROUPOBJQUOTA:
+			zfsvfs->z_defaultgroupobjquota = quota;
+			break;
+		case ZFS_PROP_DEFAULTPROJECTOBJQUOTA:
+			zfsvfs->z_defaultprojectobjquota = quota;
+			break;
+		default:
+			break;
+		}
+	}
+	dmu_tx_commit(tx);
+	return (error);
+}
+
+/*
+ * The access list as `sa_add_projid` needs it (`zfs_acl_node_read`, `zfs_acl_data_locator`): the
+ * file's list in its on-disk form, kept in `z_acl_cached` for the call and let go by
+ * `zfs_abyss_acl_cached_free` after it. Only the current (FUID) list format is read: one in the
+ * first version is refused, not converted (`zfs_acl_xform`).
+ */
+void
+zfs_acl_data_locator(void **dataptr, uint32_t *length, uint32_t buflen,
+    boolean_t start, void *userdata)
+{
+	zfs_acl_locator_cb_t *cb = (zfs_acl_locator_cb_t *)userdata;
+
+	(void) buflen;
+	if (start)
+		cb->cb_acl_node = list_head(&cb->cb_aclp->z_acl);
+	else
+		cb->cb_acl_node = list_next(&cb->cb_aclp->z_acl, cb->cb_acl_node);
+	ASSERT3P(cb->cb_acl_node, !=, NULL);
+	*dataptr = cb->cb_acl_node->z_acldata;
+	*length = cb->cb_acl_node->z_size;
+}
+
+int
+zfs_acl_node_read(znode_t *zp, boolean_t have_lock, zfs_acl_t **aclpp,
+    boolean_t will_modify)
+{
+	zfsvfs_t *zfsvfs = zp->z_zfsvfs;
+	zfs_acl_t *aclp;
+	zfs_acl_node_t *aclnode;
+	zfs_acl_phys_t znode_acl;
+	int aclsize = 0, error;
+	uint64_t acl_count = 0;
+
+	(void) have_lock;
+	if (zp->z_acl_cached && !will_modify) {
+		*aclpp = zp->z_acl_cached;
+		return (0);
+	}
+	if (zp->z_is_sa) {
+		if ((error = sa_size(zp->z_sa_hdl, SA_ZPL_DACL_ACES(zfsvfs),
+		    &aclsize)) != 0)
+			return (error);
+		if ((error = sa_lookup(zp->z_sa_hdl, SA_ZPL_DACL_COUNT(zfsvfs),
+		    &acl_count, sizeof (acl_count))) != 0)
+			return (error);
+	} else {
+		if ((error = sa_lookup(zp->z_sa_hdl, SA_ZPL_ZNODE_ACL(zfsvfs),
+		    &znode_acl, sizeof (znode_acl))) != 0)
+			return (error);
+		if (znode_acl.z_acl_version != ZFS_ACL_VERSION_FUID)
+			return (SET_ERROR(EOPNOTSUPP));
+		aclsize = znode_acl.z_acl_size;
+		acl_count = znode_acl.z_acl_count;
+	}
+	aclp = kmem_zalloc(sizeof (zfs_acl_t), KM_SLEEP);
+	list_create(&aclp->z_acl, sizeof (zfs_acl_node_t),
+	    offsetof(zfs_acl_node_t, z_next));
+	aclp->z_version = ZFS_ACL_VERSION_FUID;
+	aclp->z_acl_count = acl_count;
+	aclp->z_acl_bytes = aclsize;
+	aclnode = kmem_zalloc(sizeof (zfs_acl_node_t), KM_SLEEP);
+	if (aclsize != 0) {
+		aclnode->z_acldata = kmem_zalloc(aclsize, KM_SLEEP);
+		aclnode->z_allocdata = aclnode->z_acldata;
+		aclnode->z_allocsize = aclsize;
+	}
+	aclnode->z_size = aclsize;
+	aclnode->z_ace_count = acl_count;
+	if (!zp->z_is_sa) {
+		if (znode_acl.z_acl_extern_obj) {
+			error = dmu_read(zfsvfs->z_os, znode_acl.z_acl_extern_obj, 0,
+			    aclnode->z_size, aclnode->z_acldata, DMU_READ_PREFETCH);
+		} else {
+			memcpy(aclnode->z_acldata, znode_acl.z_ace_data, aclnode->z_size);
+		}
+	} else {
+		error = sa_lookup(zp->z_sa_hdl, SA_ZPL_DACL_ACES(zfsvfs),
+		    aclnode->z_acldata, aclnode->z_size);
+	}
+	if (error != 0) {
+		list_destroy(&aclp->z_acl);
+		kmem_free(aclp, sizeof (zfs_acl_t));
+		if (aclnode->z_allocsize)
+			kmem_free(aclnode->z_allocdata, aclnode->z_allocsize);
+		kmem_free(aclnode, sizeof (zfs_acl_node_t));
+		return (error == ECKSUM ? SET_ERROR(EIO) : error);
+	}
+	list_insert_head(&aclp->z_acl, aclnode);
+	*aclpp = aclp;
+	if (!will_modify)
+		zp->z_acl_cached = aclp;
+	return (0);
+}
+
+/* The list `zfs_acl_node_read` kept for `sa_add_projid`, let go. */
+void
+zfs_abyss_acl_cached_free(znode_t *zp)
+{
+	zfs_acl_t *aclp = zp->z_acl_cached;
+	zfs_acl_node_t *aclnode;
+
+	zp->z_acl_cached = NULL;
+	if (aclp == NULL)
+		return;
+	while ((aclnode = list_remove_head(&aclp->z_acl)) != NULL) {
+		if (aclnode->z_allocsize)
+			kmem_free(aclnode->z_allocdata, aclnode->z_allocsize);
+		kmem_free(aclnode, sizeof (zfs_acl_node_t));
+	}
+	list_destroy(&aclp->z_acl);
+	kmem_free(aclp, sizeof (zfs_acl_t));
 }

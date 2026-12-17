@@ -36,9 +36,6 @@ macro_rules! nothing {
 // The C calls these with arguments these do not read: in the C calling convention of both
 // architectures the caller places and removes them, so a definition may take fewer.
 
-// A file system's changes, which come with writing (docs/ZFS-Z2.md step 7) and receiving.
-refused! { zfs_set_version zfs_set_default_quota }
-nothing! { zfsvfs_update_fromname }
 
 // Encryption: a key cannot be made or unwrapped, so nothing encrypted is read or written.
 refused! {
@@ -63,4 +60,12 @@ extern "C" fn crypto_mech2id(_name: *const c_char) -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn zfsctl_snapshot_unmount(_name: *const c_void, _flags: c_int) -> c_int {
     0
+}
+
+/// `zfsvfs_update_fromname`: a renamed dataset's mounts show its new name.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zfsvfs_update_fromname(old: *const c_char, new: *const c_char) {
+    // SAFETY: the C passes two C strings.
+    let (old, new) = unsafe { (core::ffi::CStr::from_ptr(old), core::ffi::CStr::from_ptr(new)) };
+    crate::zpl::prune::renamed(old.to_bytes(), new.to_bytes());
 }

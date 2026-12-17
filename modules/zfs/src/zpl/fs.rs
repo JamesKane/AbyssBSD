@@ -385,6 +385,29 @@ impl FileSystem for Zfs {
         super::znode::clone_range(s, inv, inoff, outv, outoff, len, outcred)
     }
 
+    /// `zfs_ioctl`'s project requests (`ZFS_IOC_FSGETXATTR`, `ZFS_IOC_FSSETXATTR`).
+    fn vnode_ioctl(
+        &self,
+        s: &Sleepable,
+        v: &vfs::Vnode,
+        req: u32,
+        arg: &mut [u8],
+        _fflag: u32,
+        cred: &vfs::Cred,
+    ) -> Option<Result<usize, Errno>> {
+        // A set changes the file, a get does not: the vnode locked as FreeBSD's `vn_lock`.
+        if req == super::setattr::FSSETXATTR_REQ {
+            let st = v.write(s);
+            let n = st.live().ok()?.node().as_any().downcast_ref::<super::znode::ZNode>()?;
+            // SAFETY: the vnode is locked and live.
+            return unsafe { super::setattr::project_ioctl(n.zp(), req, arg, cred) };
+        }
+        let st = v.read(s);
+        let n = st.live().ok()?.node().as_any().downcast_ref::<super::znode::ZNode>()?;
+        // SAFETY: the vnode is locked and live.
+        unsafe { super::setattr::project_ioctl(n.zp(), req, arg, cred) }
+    }
+
     /// The first step of `zfs_umount`: with `force`, the file system is marked unmounted
     /// before the vnodes go, so no new operation reaches a doomed one.
     fn begin_unmount(&self, _s: &Sleepable, force: bool) -> Result<(), Errno> {

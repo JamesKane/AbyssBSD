@@ -286,6 +286,21 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
+    /// An `ioctl` request on an open regular file or directory of this file system (FreeBSD's
+    /// `VOP_IOCTL`: ZFS's project requests); `None` is not its request. `arg` is the request's
+    /// argument, copied in and out by the caller; `fflag` the open file's flags.
+    fn vnode_ioctl(
+        &self,
+        _s: &Sleepable,
+        _v: &Vnode,
+        _req: u32,
+        _arg: &mut [u8],
+        _fflag: u32,
+        _cred: &Cred,
+    ) -> Option<Result<usize, Errno>> {
+        None
+    }
+
     /// Whether `v` may be accessed as `want` (`VREAD`, `VWRITE`, `VEXEC`)
     /// says, for a file system that does not check its nodes' modes:
     /// fdescfs's is what the descriptor is open for (`fdesc_access`). May
@@ -357,6 +372,8 @@ pub struct Mount {
     /// The type's number (`f_type`).
     pub type_num: u32,
     info: MountInfo,
+    /// What it is mounted from now (`f_mntfromname`): `info`'s until a file system renames it.
+    from: PreemptLock<Vec<u8>>,
     /// `MNT_*` flags now.
     flags: AtomicU64,
     /// Where it is mounted (`f_mntonname`).
@@ -564,6 +581,7 @@ impl Mount {
             dev,
             type_num,
             flags: AtomicU64::new(info.flags),
+            from: PreemptLock::new(info.from.clone()),
             info,
             on: PreemptLock::new(Vec::new()),
             fs: match held {
@@ -697,6 +715,18 @@ impl Mount {
     /// An unmount failed: another may try.
     pub(crate) fn end_unmount(&self) {
         self.unmounting.store(false, Ordering::Release);
+    }
+
+    /// What it is mounted from now (`f_mntfromname`).
+    #[must_use]
+    pub fn from_name(&self) -> Vec<u8> {
+        self.from.lock().clone()
+    }
+
+    /// Changes what it is mounted from (a file system's rename of the dataset it shows,
+    /// `zfsvfs_update_fromname`).
+    pub fn set_from_name(&self, from: Vec<u8>) {
+        *self.from.lock() = from;
     }
 
     #[must_use]

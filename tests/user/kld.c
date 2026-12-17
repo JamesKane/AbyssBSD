@@ -4115,6 +4115,222 @@ zfs_rollback(void)
 	printf("kld: a mounted dataset rolled back\n");
 }
 
+static void nfs4_text(const char *path, char *out, size_t size);
+
+/* `zfsxattr_t` and the project requests (sys/zfs_project.h, for a system that is not Linux). */
+struct life_xattr {
+	uint32_t xflags, extsize, nextents, projid, cowextsize;
+	unsigned char pad[8];
+};
+#define LIFE_FSGETXATTR	_IOR('X', 31, struct life_xattr)
+#define LIFE_FSSETXATTR	_IOW('X', 32, struct life_xattr)
+#define LIFE_PROJINHERIT	0x20000000
+
+static void
+life_from(const char *path, const char *want)
+{
+	struct statfs sf;
+
+	CHECK(statfs(path, &sf) == 0, "%s: %s", path, strerror(errno));
+	CHECK(strcmp(sf.f_mntfromname, want) == 0, "%s is from %s, not %s", path,
+	    sf.f_mntfromname, want);
+}
+
+static void
+life_project(int fd, uint32_t want, uint32_t flags, const char *what)
+{
+	struct life_xattr x;
+
+	memset(&x, 0xee, sizeof(x));
+	CHECK(ioctl(fd, LIFE_FSGETXATTR, &x) == 0, "%s: get: %s", what, strerror(errno));
+	CHECK(x.projid == want && x.xflags == flags, "%s: project %u flags %#x, not %u %#x",
+	    what, x.projid, x.xflags, want, flags);
+}
+
+/*
+ * A dataset's life while it is mounted (docs/ZFS-Z2.md step 10): its recordsize changing
+ * statfs's preferred size, its rename showing in `f_mntfromname`, `zfs upgrade`, a default
+ * quota, project identifiers on files and directories (a file with an access list keeping it),
+ * and `zfs receive -F` of a full and an incremental stream into a mounted dataset, an open file
+ * on it showing what was received.
+ */
+static void
+zfs_life(void)
+{
+	struct life_xattr x;
+	struct statfs sf;
+	struct stat st;
+	acl_t acl;
+	char buf[16];
+	char buf2[1024];
+	int fd, keep, status;
+	pid_t pid;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mkdir /tmp/zlife /tmp/zsrc /tmp/zold") == 0, "mkdir");
+
+	/* A rename and a record size, live. */
+	ZFS("create", "-omountpoint=legacy", "abz2pop/life", NULL, NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/life /tmp/zlife") == 0, "mount");
+	life_from("/tmp/zlife", "abz2pop/life");
+	ZFS("set", "recordsize=16K", "abz2pop/life", NULL, NULL, NULL);
+	CHECK(statfs("/tmp/zlife", &sf) == 0 && sf.f_iosize == 16384, "iosize %ju",
+	    (uintmax_t)sf.f_iosize);
+	ZFS("set", "recordsize=64K", "abz2pop/life", NULL, NULL, NULL);
+	CHECK(statfs("/tmp/zlife", &sf) == 0 && sf.f_iosize == 65536, "iosize %ju",
+	    (uintmax_t)sf.f_iosize);
+	ZFS("rename", "-u", "abz2pop/life", "abz2pop/life2", NULL, NULL);
+	life_from("/tmp/zlife", "abz2pop/life2");
+
+	/* A default quota: a user who wrote 2 MiB may write no more once it is accounted. */
+	ZFS("set", "defaultuserquota=1M", "abz2pop/life2", NULL, NULL, NULL);
+	CHECK(chown("/tmp/zlife", 1234, 1234) == 0, "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		static unsigned char block[131072];
+		unsigned x = 12345;
+		int i, w;
+
+		if (setgid(1234) != 0 || setuid(1234) != 0)
+			_exit(10);
+		/* Not zeros, which a pool stores as holes. */
+		for (i = 0; i < (int)sizeof(block); i++) {
+			x = x * 1103515245u + 12345u;
+			block[i] = (unsigned char)(x >> 16);
+		}
+		w = open("/tmp/zlife/quota", O_CREAT | O_WRONLY, 0644);
+		/* Until a transaction group's accounting says over: at least the quota. */
+		for (i = 0; i < 64; i++) {
+			if (w < 0)
+				_exit(11);
+			if (write(w, block, sizeof(block)) != (ssize_t)sizeof(block))
+				_exit(errno == EDQUOT && i >= 8 ? 0 : 20 + i);
+		}
+		close(w);
+		_exit(0);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "the first 2 MiB: %#x", status);
+	ZPOOL("sync", "abz2pop", NULL, NULL, NULL, NULL);
+	pid = fork();
+	if (pid == 0) {
+		if (setgid(1234) != 0 || setuid(1234) != 0)
+			_exit(10);
+		fd = open("/tmp/zlife/quota", O_WRONLY | O_APPEND);
+		if (fd < 0)
+			_exit(100 + errno);
+		if (write(fd, "x", 1) != -1)
+			_exit(13);
+		_exit(errno == EDQUOT ? 0 : errno);
+	}
+	CHECK(waitpid(pid, &status, 0) == pid && status == 0, "over quota: %#x", status);
+	ZFS("set", "defaultuserquota=none", "abz2pop/life2", NULL, NULL, NULL);
+	CHECK(unlink("/tmp/zlife/quota") == 0, "%s", strerror(errno));
+
+	/* Project identifiers, on a file that has none, with an access list. */
+	CHECK(pathconf("/tmp/zlife", _PC_ACL_NFS4) == 1, "_PC_ACL_NFS4");
+	fd = open("/tmp/zlife/proj", O_CREAT | O_RDWR, 0644);
+	CHECK(fd >= 0 && write(fd, "project", 7) == 7, "%s", strerror(errno));
+	acl = acl_from_text("owner@:rw-p--aARWcCos:-------:allow,"
+	    "user:42:r-----a-R-c--s:-------:allow,everyone@:r-----a-R-c--s:-------:allow");
+	CHECK(acl != NULL && acl_set_file("/tmp/zlife/proj", ACL_TYPE_NFS4, acl) == 0,
+	    "acl_set_file: %s", strerror(errno));
+	if (acl != NULL)
+		acl_free(acl);
+	life_project(fd, 0, 0, "a file with none");
+	memset(&x, 0, sizeof(x));
+	x.projid = 77;
+	x.xflags = LIFE_PROJINHERIT;
+	CHECK(ioctl(fd, LIFE_FSSETXATTR, &x) == 0, "set: %s", strerror(errno));
+	life_project(fd, 77, LIFE_PROJINHERIT, "after the set");
+	x.projid = 0xffffffffu;
+	CHECK(ioctl(fd, LIFE_FSSETXATTR, &x) == -1 && errno == EINVAL, "an invalid project");
+	x.projid = 5;
+	x.xflags = 1;
+	CHECK(ioctl(fd, LIFE_FSSETXATTR, &x) == -1 && errno == EOPNOTSUPP, "a flag not known");
+	life_project(fd, 77, LIFE_PROJINHERIT, "after the refusals");
+	CHECK(pread(fd, buf, 7, 0) == 7 && memcmp(buf, "project", 7) == 0, "the data");
+	nfs4_text("/tmp/zlife/proj", buf2, sizeof(buf2));
+	CHECK(strstr(buf2, "user:42:") != NULL, "the list is lost: %s", buf2);
+	close(fd);
+	CHECK(mkdir("/tmp/zlife/pdir", 0755) == 0, "%s", strerror(errno));
+	fd = open("/tmp/zlife/pdir", O_RDONLY);
+	x.projid = 78;
+	x.xflags = LIFE_PROJINHERIT;
+	CHECK(fd >= 0 && ioctl(fd, LIFE_FSSETXATTR, &x) == 0, "set on a directory: %s",
+	    strerror(errno));
+	close(fd);
+	fd = open("/tmp/zlife/pdir/child", O_CREAT | O_RDWR, 0644);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	life_project(fd, 78, LIFE_PROJINHERIT, "a file made in it");
+	close(fd);
+	CHECK(shell("/rescue/umount /tmp/zlife") == 0, "unmount");
+	CHECK(shell("/rescue/mount -t zfs abz2pop/life2 /tmp/zlife") == 0, "mount");
+	fd = open("/tmp/zlife/proj", O_RDONLY);
+	CHECK(fd >= 0, "%s", strerror(errno));
+	life_project(fd, 77, LIFE_PROJINHERIT, "after a remount");
+	close(fd);
+	CHECK(shell("/rescue/umount /tmp/zlife") == 0, "unmount");
+
+	/* `zfs upgrade` of a mounted file system. */
+	ZFS("create", "-omountpoint=legacy", "-oversion=3", "abz2pop/old", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/old /tmp/zold && "
+	    "echo before > /tmp/zold/before") == 0, "mount");
+	CHECK(shell("/rescue/test \"$(/rescue/zfs get -Hpo value version abz2pop/old)\" = 3") == 0,
+	    "version 3");
+	ZFS("upgrade", "abz2pop/old", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/test \"$(/rescue/zfs get -Hpo value version abz2pop/old)\" = 5") == 0,
+	    "version 5");
+	CHECK(shell("echo after > /tmp/zold/after && /rescue/test \"$(/rescue/cat /tmp/zold/before)\" "
+	    "= before && /rescue/test \"$(/rescue/cat /tmp/zold/after)\" = after") == 0,
+	    "files of both versions");
+	CHECK(shell("/rescue/umount /tmp/zold") == 0, "unmount");
+	ZFS("destroy", "-r", "abz2pop/old", NULL, NULL, NULL);
+
+	/* `zfs receive -F` into a mounted dataset. */
+	ZFS("create", "-omountpoint=legacy", "abz2pop/src", NULL, NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop/src /tmp/zsrc && echo one > /tmp/zsrc/file && "
+	    "echo gone > /tmp/zsrc/unlinked") == 0, "mount");
+	CHECK(shell("/rescue/umount /tmp/zsrc && /rescue/zfs snapshot abz2pop/src@a && "
+	    "/rescue/zfs send abz2pop/src@a | /rescue/zfs receive -o mountpoint=legacy "
+	    "abz2pop/dst") == 0, "the first stream");
+	CHECK(shell("/rescue/mount -t zfs abz2pop/dst /tmp/zold") == 0, "mount");
+	keep = open("/tmp/zold/file", O_RDWR);
+	fd = open("/tmp/zold/unlinked", O_RDONLY);
+	CHECK(keep >= 0 && fd >= 0, "%s", strerror(errno));
+	CHECK(shell("echo local > /tmp/zold/local && echo changed > /tmp/zold/file") == 0, "local");
+	CHECK(shell("/rescue/mount -t zfs abz2pop/src /tmp/zsrc && echo two > /tmp/zsrc/file && "
+	    "/rescue/rm /tmp/zsrc/unlinked && echo new > /tmp/zsrc/new && "
+	    "/rescue/umount /tmp/zsrc && /rescue/zfs snapshot abz2pop/src@b") == 0, "the source");
+	CHECK(shell("/rescue/zfs send -i @a abz2pop/src@b | /rescue/zfs receive -F abz2pop/dst") == 0,
+	    "the incremental stream into a mounted dataset");
+	CHECK(pread(keep, buf, 4, 0) == 4 && memcmp(buf, "two\n", 4) == 0, "the open file: %.4s", buf);
+	CHECK(stat("/tmp/zold/local", &st) == -1 && errno == ENOENT, "the local file stays");
+	CHECK(stat("/tmp/zold/new", &st) == 0, "the new file: %s", strerror(errno));
+	CHECK(stat("/tmp/zold/unlinked", &st) == -1 && errno == ENOENT, "the removed name stays");
+	/* The descriptor on the file removed on the sender: an error or its data, no panic. */
+	(void)pread(fd, buf, 4, 0);
+	close(fd);
+	close(keep);
+	CHECK(shell("echo works > /tmp/zold/after && /rescue/test \"$(/rescue/cat /tmp/zold/after)\" "
+	    "= works") == 0, "writing after");
+	/* A full stream over a mounted dataset, which has the received contents. */
+	CHECK(shell("/rescue/zfs destroy abz2pop/dst@b && /rescue/zfs destroy abz2pop/dst@a") == 0,
+	    "the snapshots");
+	CHECK(shell("/rescue/zfs send abz2pop/src@b | /rescue/zfs receive -F abz2pop/dst") == 0,
+	    "a full stream into a mounted dataset");
+	/* As FreeBSD's libzfs does for a new file system's stream, it unmounted the dataset. */
+	CHECK(shell("/rescue/mount -t zfs abz2pop/dst /tmp/zold") == 0, "mount again");
+	CHECK(shell("/rescue/test \"$(/rescue/cat /tmp/zold/file)\" = two && "
+	    "/rescue/test ! -e /tmp/zold/after") == 0, "what the full stream has");
+	CHECK(shell("/rescue/umount /tmp/zold") == 0, "unmount");
+	ZFS("destroy", "-r", "abz2pop/dst", NULL, NULL, NULL);
+	ZFS("destroy", "-r", "abz2pop/src", NULL, NULL, NULL);
+	ZFS("destroy", "-r", "abz2pop/life2", NULL, NULL, NULL);
+	CHECK(shell("/rescue/rmdir /tmp/zlife /tmp/zsrc /tmp/zold") == 0, "rmdir");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: a mounted dataset lives\n");
+}
+
 /*
  * Hogs, one after another, that take memory until the kernel kills them (no swap), in a process
  * group of their own: hogs_stop ends them all. The killer takes the process with the most
@@ -4337,6 +4553,7 @@ zfs_mounts(int id)
 	zfs_log_clones();
 	zfs_sendfile();
 	zfs_rollback();
+	zfs_life();
 	zfs_fsx();
 	zfs_mapped_large();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));

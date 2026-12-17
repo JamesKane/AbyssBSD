@@ -1045,3 +1045,21 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   since the snapshot; passes on both architectures (x86_64 also in release). Not yet:
   `recv -F` of a mounted dataset, `zfs_end_fs`'s path, set_version, default quotas, project IDs,
   `zfsvfs_update_fromname`, forced unmount tests, and exit 4's scenarios.
+- **Step 10.2, the dataset's life** (2026-12-17). `zfs_set_version` (`zfs upgrade` of a mounted
+  file system) and `zfs_set_default_quota` are FreeBSD's, in c/os_layer.c. A dataset's rename
+  changes its mounts' `f_mntfromname` (`zfsvfs_update_fromname`; `Mount::set_from_name`, the
+  ZFS mounts' list in prune.rs). Project identifiers: the file requests `ZFS_IOC_FSGETXATTR` and
+  `ZFS_IOC_FSSETXATTR` reach the file system through a new `FileSystem::vnode_ioctl`
+  (setattr.rs `project_ioctl`, as `zfs_ioctl_getxattr` and `zfs_ioctl_setxattr`), and a file
+  that has no project identifier gets one through `sa_add_projid`, for which c/os_layer.c has
+  `zfs_acl_node_read` and the locator, reading the list in the current format (one in the first
+  version is refused, not converted; setattr.rs lets the kept list go after the call), so a file
+  with an access list keeps it. `f_iosize` followed `recordsize` already (`statfs` reads
+  `z_max_blksz`). The `kld` case (`zfs_life`) changes `recordsize` and renames a mounted
+  dataset, upgrades one from version 3, sets a default user quota (a user who wrote past it is
+  refused with `EDQUOT` once a group of transactions has accounted it), sets project
+  identifiers (inherited by new files, kept across a remount, an access list kept), and receives
+  an incremental stream with `-F` into a mounted dataset (an open file shows the received data,
+  a local file is gone, one removed on the sender is gone; libzfs unmounts the target for a full
+  stream, as on FreeBSD). Passes on x86_64 (debug and release) and aarch64 (debug). Not done:
+  `ZFS_IOC_REWRITE`.

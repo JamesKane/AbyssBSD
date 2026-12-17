@@ -858,7 +858,7 @@ impl ZNode {
     }
 
     /// The znode, owned until the reclaim, its members read with `rd!`.
-    fn zp(&self) -> *mut Znode {
+    pub(crate) fn zp(&self) -> *mut Znode {
         // SAFETY: the box is live until the reclaim; no reference is made.
         unsafe { &raw mut (*self.zb).zn }
     }

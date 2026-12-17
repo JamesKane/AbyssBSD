@@ -869,7 +869,7 @@ fn statfs_mount(s: &Sleepable, m: &vfs::Mount) -> Result<alloc::boxed::Box<Statf
         .unwrap_or_else(|| u32::try_from(NAME_MAX).unwrap_or(u32::MAX));
     st.f_fsid = abi::mount::Fsid { val: fsid(m) };
     name_field(&mut st.f_fstypename, info.type_name.as_bytes());
-    name_field(&mut st.f_mntfromname, &info.from);
+    name_field(&mut st.f_mntfromname, &m.from_name());
     name_field(&mut st.f_mntonname, &m.on());
     Ok(st)
 }

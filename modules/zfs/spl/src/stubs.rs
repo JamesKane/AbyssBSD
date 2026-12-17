@@ -63,9 +63,9 @@ unwritten! {
 }
 
 // zfs/zfs_acl.c: implement (zfs_setacl, zfs_getacl and zfs_external_acl are zpl/aclset.rs,
-// zpl/aclvop.rs and zpl/unlink.rs). zfs_sa_upgrade reaches the rest only with z_acl_cached set, which stays
-// null; sa_add_projid reads the list (zfs_acl_node_read) whenever it is null, so a project
-// identifier added to a file without one is refused (zpl/setattr.rs).
+// zpl/aclvop.rs and zpl/unlink.rs; c/os_layer.c has zfs_acl_node_read and the locator for
+// sa_add_projid, which read the list in its current format only). zfs_sa_upgrade reaches the
+// rest only with z_acl_cached set, which stays null outside sa_add_projid's call.
 unwritten! {
-    zfs_acl_data_locator zfs_acl_node_read zfs_acl_xform
+    zfs_acl_xform
 }

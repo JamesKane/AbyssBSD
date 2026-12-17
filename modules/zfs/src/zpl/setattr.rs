@@ -737,14 +737,6 @@ unsafe fn changed(
             }
         }
     }
-    // `sa_add_projid` rewrites a file's attributes with its list from `z_acl_cached`, which
-    // stays null in this layer (it would read the list through the unwritten
-    // `zfs_acl_node_read`, and without it lose the list): a project identifier added to a
-    // file that has none is refused. Only another system's log asks for one on FreeBSD
-    // (replay refuses such a log before it starts, `zfs_abyss_zil_unreplayable`).
-    if projid != INVALID_PROJID && rd!(zp, z_pflags) & PF_PROJID == 0 {
-        return Err(Errno::EOPNOTSUPP);
-    }
     // SAFETY: the caller's contract.
     let tx = unsafe { dmu_tx_create(os) };
     let abort = |e: Errno| -> Result<bool, Errno> {
@@ -818,6 +810,11 @@ unsafe fn changed(
             if e == 0 {
                 e = sa_add_projid(hdl, tx, projid);
             }
+            // The access list `sa_add_projid` read, kept for its call.
+            if !attrzp.is_null() {
+                zfs_abyss_acl_cached_free(attrzp);
+            }
+            zfs_abyss_acl_cached_free(zp);
         }
         if e == Errno::EEXIST as c_int {
             // Added meanwhile: set with the rest below.
@@ -1472,4 +1469,70 @@ unsafe fn trunc(zp: *mut Znode, end: u64) -> Result<(), Errno> {
         pager_setsize(zp, end);
     }
     Ok(())
+}
+
+/// `zfsxattr_t`'s size, and the requests that carry it (`_IOR('X', 31, ..)`, `_IOW('X', 32, ..)`).
+const FSX_SIZE: usize = 28;
+const IOC_OUT: u32 = 0x4000_0000;
+const IOC_IN: u32 = 0x8000_0000;
+#[allow(clippy::cast_possible_truncation, reason = "a size within the request's 13 bits")]
+const fn ioc(dir: u32, group: u8, num: u32) -> u32 {
+    dir | ((FSX_SIZE as u32) << 16) | ((group as u32) << 8) | num
+}
+const FSGETXATTR: u32 = ioc(IOC_OUT, b'X', 31);
+const FSSETXATTR: u32 = ioc(IOC_IN, b'X', 32);
+pub(crate) const FSSETXATTR_REQ: u32 = FSSETXATTR;
+/// `FS_PROJINHERIT_FL`.
+const FS_PROJINHERIT_FL: u32 = 0x2000_0000;
+
+/// `zfs_ioctl_getxattr` and `zfs_ioctl_setxattr`, the project requests of a file or directory:
+/// the project identifier and the inherit flag, read or set (the set one as
+/// `zfs_setattr`, with `XAT_PROJINHERIT` where the flag changes and `XAT_PROJID`). `None` for
+/// any other request.
+///
+/// # Safety
+/// `zp` is a live znode, its vnode locked (shared to read, exclusively to set).
+pub(crate) unsafe fn project_ioctl(
+    zp: *mut Znode,
+    req: u32,
+    arg: &mut [u8],
+    cr: &Cred,
+) -> Option<Result<usize, Errno>> {
+    if (req != FSGETXATTR && req != FSSETXATTR) || arg.len() < FSX_SIZE {
+        return None;
+    }
+    let word = |arg: &[u8], at: usize| u32::from_ne_bytes([arg[at], arg[at + 1], arg[at + 2], arg[at + 3]]);
+    if req == FSGETXATTR {
+        // SAFETY: the caller's contract.
+        let _in = match unsafe { enter_verify(zp) } {
+            Ok(i) => i,
+            Err(e) => return Some(Err(e)),
+        };
+        arg[..FSX_SIZE].fill(0);
+        let inherit = rd!(zp, z_pflags) & PF_PROJINHERIT != 0;
+        arg[0..4].copy_from_slice(&(if inherit { FS_PROJINHERIT_FL } else { 0 }).to_ne_bytes());
+        // The identifier is 32 bits in the request.
+        #[allow(clippy::cast_possible_truncation, reason = "identifiers are 32 bits")]
+        arg[12..16].copy_from_slice(&(rd!(zp, z_projid) as u32).to_ne_bytes());
+        return Some(Ok(0));
+    }
+    let (xflags, projid) = (word(arg, 0), word(arg, 12));
+    // `zpl_is_valid_projid`.
+    if projid == u32::MAX {
+        return Some(Err(Errno::EINVAL));
+    }
+    if xflags & !FS_PROJINHERIT_FL != 0 {
+        return Some(Err(Errno::EOPNOTSUPP));
+    }
+    let mut x = XVattr::with(Vattr::default());
+    x.va.va_mask |= AT_XVATTR;
+    let inherit = rd!(zp, z_pflags) & PF_PROJINHERIT != 0;
+    if inherit != (xflags & FS_PROJINHERIT_FL != 0) {
+        x.set(XAT_PROJINHERIT);
+        x.xoa.projinherit = u8::from(xflags & FS_PROJINHERIT_FL != 0);
+    }
+    x.set(XAT_PROJID);
+    x.xoa.projid = u64::from(projid);
+    // SAFETY: the caller's contract.
+    Some(unsafe { setattr(zp, &mut x, 0, cr, false) }.map(|()| 0))
 }

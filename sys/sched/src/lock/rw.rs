@@ -818,3 +818,9 @@ mod tests {
         assert_eq!(readers(ONE_READER | WAITERS), 1);
     }
 }
+
+/// The slow paths of the guards a module takes of a lock it does not own (`Vnode::read` and
+/// `write`): inlined into it, they reach these.
+pub(crate) fn exports() {
+    export::keep!(RwCore::wake_after_readers, RwCore::write_release);
+}

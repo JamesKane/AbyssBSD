@@ -1016,6 +1016,19 @@ impl File {
                     );
                     Ok(0)
                 }
+                // The file system's own requests (`VOP_IOCTL`).
+                (None, Kind::Regular | Kind::Directory)
+                    if let Some(r) = f.vnode.vnode().mount().fs().vnode_ioctl(
+                        s,
+                        f.vnode.vnode(),
+                        req,
+                        arg,
+                        self.flags(),
+                        super::cred(s),
+                    ) =>
+                {
+                    r
+                }
                 // devfs's rule requests (`devfs_rioctl`).
                 (None, Kind::Directory) => super::devfs::rule_ioctl(f.vnode.vnode(), req, arg),
                 _ => Err(Errno::ENOTTY),

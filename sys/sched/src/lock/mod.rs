@@ -81,4 +81,5 @@ pub(crate) fn exports() {
         report,
     );
     mutex::exports();
+    rw::exports();
 }
