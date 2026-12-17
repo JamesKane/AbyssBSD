@@ -1,12 +1,18 @@
 # Otorongo
 
+![Otorongo](./docs/images/panther.png)
+
 **The Mac OS X 10.2 Jaguar desktop, rebuilt in Swift on FreeBSD and
 Wayland.** It comes with a Cocoa-shaped SDK, and it is built to become the
 framework layer of AbyssBSD-Rust's macOS personality.
 
 *Otorongo* is the Quechua word for the jaguar.
 
-**Status (2026-11-28):** Phases 0 and 1 ("Pixels") are done; Phase 2
+![The Otorongo desktop: the menu bar, the Dock and the Finder's desktop, with System Preferences, Terminal, Activity Monitor and TextEdit open](docs/images/desktop.png)
+
+*A real session, captured by the WindowServer itself (`tools/screenshot-desktop.sh`): menu bar, Dock and Finder desktop, with System Preferences (General), Terminal, Activity Monitor and TextEdit open.*
+
+**Status (2026-12-17):** Phases 0 to 5 are done (the shell, the apps, panels and sheets); Phase 6 (System Preferences and its panes, the login window with PAM, the screen lock, window effects and Exposé, the GTK, icon and cursor themes) is built and in its final checks: see [docs/PHASE6.md](docs/PHASE6.md). Earlier: Phases 0 and 1 ("Pixels") are done; Phase 2
 ("WindowServer") is complete headless and nested, with its run on real
 hardware still open. Otorongo draws Jaguar's Aqua
 (`CoreGraphics` on cairo, a HarfBuzz text engine, a theme of draw lists, every
