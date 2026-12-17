@@ -119,6 +119,10 @@ pub mod knobs {
     pub static HARDLINK_CHECK_UID: AtomicBool = AtomicBool::new(false);
     /// `security.bsd.hardlink_check_gid`.
     pub static HARDLINK_CHECK_GID: AtomicBool = AtomicBool::new(false);
+    /// `security.bsd.allow_ptrace`: `ptrace(2)` at all.
+    pub static ALLOW_PTRACE: AtomicBool = AtomicBool::new(true);
+    /// `security.bsd.allow_ptrace_in_cap_mode` (15.2).
+    pub static ALLOW_PTRACE_IN_CAP_MODE: AtomicBool = AtomicBool::new(true);
 }
 
 /// A login class name (`cr_loginclass`); `None` is `default`.

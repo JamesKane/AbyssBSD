@@ -80,7 +80,7 @@ commands:
   freebsd-multiuser [--arch <a|all>] [--vmm qemu|bhyve] run the multi-user login script against FreeBSD (server only)
   freebsd-net [--arch <a|all>] [--vmm qemu|bhyve]  run the network script against FreeBSD (server only)
   netdiff [--freebsd] [--scenario NAME,...]  differential captures on the test bridge (server only)
-  freebsd-usertests [--arch <a|all>] [--test N,...] [--usb]  run tests/user on FreeBSD 15.1 itself (server only)
+  freebsd-usertests [--arch <a|all>] [--test N,...] [--usb]  run tests/user on stock FreeBSD itself (server only)
   freebsd-diff [--arch <a|all>] [--scenario N,...]    record FreeBSD's output of tests/diff's scenarios (server only)
   kyua-baseline [--resume] [--only DIR,...]              record FreeBSD's kyua results per test case in bhyve (server only)
   kyua        [--resume] [--only DIR,...]                kyua's suite on AbyssBSD in bhyve, against FreeBSD's results (server only)
@@ -103,7 +103,7 @@ commands:
   ufs-verify  [--keep]                                   lib/fs/ufs against makefs and newfs images of base.txz (server only)
   check                                                  fmt, clippy (host and targets), policy
   policy                                                 dependency and license-header rules
-  syscallgen  [--check] [--src DIR]                      regenerate lib/base/abi syscall tables (15.1)
+  syscallgen  [--check] [--src DIR]                      regenerate lib/base/abi syscall tables (target release)
   rgegen      [--src DIR] [--check]                      regenerate drivers/net/rge register programs
   abi-check   [--arch <a|all>]                           verify ABI layouts on the build server
   unsafe-report                                          count unsafe per crate

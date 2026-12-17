@@ -652,6 +652,29 @@ fn target(pid: i32) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Errno> {
     }
 }
 
+/// Whether `ptrace(req, pid)` may be asked at all (`ptrace_check_allowed`):
+/// not if `security.bsd.allow_ptrace` is off, and in capability mode, since
+/// 15.2, only about the process itself: `PT_TRACE_ME`, and `PT_CLEARSTEP`
+/// on its own thread. (15.2's `PT_GET_CHILDREN` of itself is let through
+/// too; it comes with the request.)
+fn allowed(req: i32, pid: i32) -> Result<(), Errno> {
+    use security::knobs::{ALLOW_PTRACE, ALLOW_PTRACE_IN_CAP_MODE};
+    if !ALLOW_PTRACE.load(Ordering::Relaxed) {
+        return Err(Errno::ENOSYS);
+    }
+    if !Process::current().is_some_and(|me| me.in_capability_mode()) {
+        return Ok(());
+    }
+    if !ALLOW_PTRACE_IN_CAP_MODE.load(Ordering::Relaxed) {
+        return Err(Errno::ECAPMODE);
+    }
+    match req {
+        PT_TRACE_ME => Ok(()),
+        PT_CLEARSTEP if UserThread::with_current(UserThread::tid) == Some(pid) => Ok(()),
+        _ => Err(Errno::ECAPMODE),
+    }
+}
+
 /// `ptrace(req, pid, addr, data)` (`sys_ptrace`, `kern_ptrace`).
 pub(crate) fn ptrace(
     s: &Sleepable,
@@ -665,6 +688,7 @@ pub(crate) fn ptrace(
         crate::syscall::int(pid),
         crate::syscall::int(data),
     );
+    allowed(req, pid)?;
     if (PTINTERNAL_FIRST..=PTINTERNAL_LAST).contains(&req) {
         return Err(Errno::EINVAL);
     }

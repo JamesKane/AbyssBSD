@@ -139,10 +139,10 @@ Sizes are relative: S, M, L.
 |---|---|---|---|
 | **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
 | **B2** Advisory audit. **Done 2026-12-16** | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
-| **B3** The switch | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
+| **B3** The switch. **Under way** | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
-| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `PD_NOWAITPID`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
+| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
 | **B7** Performance | Stock 15.2 on every machine, all ratios measured again | L | B3; a milestone exit |
 
 Candidates for later, not part of this: `ntsync(4)`, which Wine and Proton use
@@ -159,6 +159,39 @@ What the kernel reports, the files and images `xtask` fetches, the compiler targ
 `tools/openzfs/import.sh` and `tools/freebsd/import.sh` keep tags of their own, as OpenZFS moves
 before the rest (B5). They read `../freebsd-src`, which has only 15.1's tag. Fixtures in unit tests
 (`lib/data/elf`, `lib/base/textdump`, `sys/sysctl`) are data, and stay.
+
+**B3, 2026-12-16: the switch itself.** The release is 15.2: its `base.txz`, `tests.txz` and VM
+images (the server's `~/abyss/perf/dist` lists both releases' sums), its system call list
+(`tools/syscallgen/freebsd-15.2.0`), `CAP_ALL1` with `CAP_PDDUPFD` and `CAP_PTRACE`,
+`NOTE_PCTRLMASK` with `NOTE_SIGNAL` and `NOTE_REAP` (our own `NOTE_REAP` hint now reaches the
+filter), and `PD_ALLOWED_AT_FORK` with `PD_NOWAITPID` and `PD_PTRACE_CAP`. In capability mode
+`ptrace` serves `PT_TRACE_ME` and `PT_CLEARSTEP` on the caller's own thread
+(`ptrace_check_allowed`), under `security.bsd.allow_ptrace` (which 15.1 had too, and we lacked)
+and `security.bsd.allow_ptrace_in_cap_mode`; `clock_nanosleep` is allowed; and a sysctl not
+marked for it fails with `ECAPMODE`, not `EPERM` (not in §1: found by running `capsicum.c` on
+stock 15.2). A shared memory object's `st_blocks` counts 512-byte units. `abi-check` holds
+against 15.2's headers; both architectures boot multi-user.
+
+Running `tests/user` on stock 15.2 found more. Fixed: `aslr` assumed what neither release does
+(`AT_USRSTACKBASE` is the page above the randomized stack top, which our kernel now
+reports too); `misccalls` used flag 0x2 as an invalid `renameat2` flag, which is 15.2's
+`AT_RENAME_EXCHANGE`; five tests printed one `strerror` buffer twice. Two tests failed on our
+kernel only after the switch, both test bugs: `jailnet` passed an `int` where its variadic helper
+reads a `size_t` (garbage on arm64), and `setid`'s race found no window when every program of the
+boot tier shares one CPU.
+
+Left for B3's exit (the first three pass on stock 15.1, not on 15.2):
+
+- `pdfork`: 15.2's process descriptors hold a zombie by references (`p_zombieref`): unless
+  `PD_NOWAITPID` (or `kern.pdfork_implicit_nowaitpid`), the parent gets `SIGCHLD` and `wait`
+  reaps the child, and `pdwait` reports the status after that. Moved here from B6.
+- `sound`: the mixer's device masks and `SNDST_DSPS_PCHAN` under bhyve's audio device.
+- `kpreload` (amd64, dynamic): 15.2's unwinder cannot step through stock 15.2's signal
+  trampoline.
+- `sysinfo`: the default route through 127.0.0.1 that the test adds is missing from the
+  `RTF_GATEWAY` dump in a guest (on 15.1 too).
+- `pipes` (dynamic), `swapres` (arm64) and `misccalls`' `wait4` timing failed only in the full
+  run: to be run alone on 15.2.
 
 Comments that record what 15.1 was seen to do stay as they are: they say when a fact was checked.
 Old results under `tests/perf` stay too.

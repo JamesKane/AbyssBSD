@@ -31,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +176,13 @@ turn(void)
 
 	if (is_setid && setresuid(NOBODY, NOBODY, NOBODY) != 0)
 		return (1);
+	/*
+	 * The plain program is what the others can reach. Where they all
+	 * share one CPU (the boot tier runs each program on one), they would
+	 * otherwise get it only when it is preempted there.
+	 */
+	if (!is_setid)
+		sched_yield();
 	argv[0] = __DECONST(char *, is_setid ? PLAIN : SETID);
 	execve(argv[0], argv, is_setid ? plain : secret);
 	return (1);

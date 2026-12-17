@@ -58,8 +58,8 @@ const MEMBERS: &[&str] = &["./rescue", "./lib", "./usr/include", "./usr/lib"];
 /// they change with it.
 const fn base_sha256(arch: Arch) -> &'static str {
     match arch {
-        Arch::X86_64 => "3768988b151c20f965679062b065c63a977d6bbb9f47fd83695ec2c40790c18f",
-        Arch::Aarch64 => "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98",
+        Arch::X86_64 => "832a89c513861f73a8e5c13ef36be481dc06e4d3375c82c306ec76c239437a17",
+        Arch::Aarch64 => "3728bedd87e5eb2d5c8c9c050603d4b1c1ba2407412f65c2a3334415f0a022c5",
     }
 }
 
@@ -874,8 +874,8 @@ pub(crate) fn full(arch: Arch) -> Result<PathBuf> {
 /// `tests.txz`'s SHA-256, from each architecture's release `MANIFEST`.
 const fn tests_sha256(arch: Arch) -> &'static str {
     match arch {
-        Arch::X86_64 => "4ea87202ffe0847cb53feaedac824278b5696d907ed4485678a9a86fb41a5531",
-        Arch::Aarch64 => "ddd62669f98aeefcfeb38296edbbc6bcb0b6a71edef1c1819f6e0611a3839a0c",
+        Arch::X86_64 => "b682e816fd96ac3fab39e4eb9c5c18f15fd9d2e18067748a0950c10a0a3d083d",
+        Arch::Aarch64 => "699edb959b6f31642bfc847ab2abee91a599530f320ba4d1ec98a63ef8c2ee5c",
     }
 }
 

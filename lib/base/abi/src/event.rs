@@ -86,13 +86,12 @@ pub const NOTE_READ: u32 = 0x0400;
 pub const NOTE_EXIT: u32 = 0x8000_0000;
 pub const NOTE_FORK: u32 = 0x4000_0000;
 pub const NOTE_EXEC: u32 = 0x2000_0000;
-/// FreeBSD 16's: absent from 15's headers, so not checked against them;
-/// used here as kernel hints (15's userland never asks for them).
+/// `pdwait` has something to report (15.2).
 pub const NOTE_PDSIGCHLD: u32 = 0x1000_0000;
 pub const NOTE_SIGNAL: u32 = 0x0800_0000;
 pub const NOTE_REAP: u32 = 0x0400_0000;
-/// 15's mask (16's adds `NOTE_SIGNAL` and `NOTE_REAP` to it).
-pub const NOTE_PCTRLMASK: u32 = 0xf000_0000;
+/// The hint bits (15.2 added `NOTE_SIGNAL` and `NOTE_REAP`).
+pub const NOTE_PCTRLMASK: u32 = 0xfc00_0000;
 pub const NOTE_PDATAMASK: u32 = 0x000f_ffff;
 pub const NOTE_TRACK: u32 = 0x0000_0001;
 pub const NOTE_TRACKERR: u32 = 0x0000_0002;
@@ -288,6 +287,9 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     ev("NOTE_EXIT", NOTE_EXIT as i64),
     ev("NOTE_FORK", NOTE_FORK as i64),
     ev("NOTE_EXEC", NOTE_EXEC as i64),
+    ev("NOTE_PDSIGCHLD", NOTE_PDSIGCHLD as i64),
+    ev("NOTE_SIGNAL", NOTE_SIGNAL as i64),
+    ev("NOTE_REAP", NOTE_REAP as i64),
     ev("NOTE_PCTRLMASK", NOTE_PCTRLMASK as i64),
     ev("NOTE_PDATAMASK", NOTE_PDATAMASK as i64),
     ev("NOTE_TRACK", NOTE_TRACK as i64),

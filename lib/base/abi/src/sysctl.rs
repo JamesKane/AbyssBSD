@@ -21,7 +21,7 @@ pub const CTL_AUTO_START: i32 = 0x100;
 #[macro_export]
 macro_rules! freebsd_release {
     () => {
-        "15.1"
+        "15.2"
     };
 }
 
@@ -33,7 +33,7 @@ pub mod identity {
     pub const OSTYPE: &str = "FreeBSD";
     /// `kern.osrelease`.
     pub const OSRELEASE: &str = concat!(crate::freebsd_release!(), "-RELEASE");
-    /// `kern.osreldate` (`__FreeBSD_version`): 1501000 for 15.1's release.
+    /// `kern.osreldate` (`__FreeBSD_version`): 1502000 for 15.2's release.
     pub const OSRELDATE: i32 = osreldate(crate::freebsd_release!().as_bytes());
     /// `kern.osrevision` (`BSD`, from `<sys/param.h>`).
     pub const OSREVISION: i32 = 199_506;

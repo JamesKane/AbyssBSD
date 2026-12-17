@@ -34,12 +34,16 @@ static int failed;
 	}								\
 } while (0)
 
+/* `r` failed with `want` (strerror's buffer is shared: copy each). */
 #define	FAILS(r, want) do {						\
 	errno = 0;							\
 	long r_ = (long)(r);						\
 	int e_ = errno;							\
+	char got_[64], want_[64];					\
+	strlcpy(got_, strerror(e_), sizeof(got_));			\
+	strlcpy(want_, strerror(want), sizeof(want_));			\
 	CHECK(r_ == -1 && e_ == (want), "got %ld (%s), want %s", r_,	\
-	    strerror(e_), strerror(want));				\
+	    got_, want_);						\
 } while (0)
 
 static volatile sig_atomic_t chld;
