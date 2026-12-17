@@ -1,0 +1,39 @@
+# Dell OptiPlex 3060 Micro ground truth
+
+How stock FreeBSD sees the OptiPlex 3060 Micro (RELEASE2.md §9), captured before its first AbyssBSD
+boot.
+
+`freebsd/` is FreeBSD 15.2-RELEASE GENERIC (`releng/15.2-n286809-188a89823921`), installed on the
+internal SSD, 2026-12-16. It was a verbose boot with `kern.msgbufsize=1M`, so `dmesg.boot.txt` is
+complete. `tools/capture/freebsd-ground-truth.sh` made every file and lists the command behind each.
+The stages `acpi` and `firmware` read `/dev/mem`; this machine took that without trouble.
+
+The ACPI tables are in [`../acpi/opt3060/`](../acpi/opt3060/).
+
+## Withheld
+
+Serial numbers (the service tag and its numeric form, the board, memory module and disk), the disk's
+WWN, the system UUID, the host ID, and the last three bytes of the Ethernet address, also where they
+appear inside partition GUIDs and the IPv6 address. `MSDM` and `SLIC` (the machine's Windows
+licence) were deleted on the machine; `acpidump-dt.txt` has only their headers.
+
+## The machine
+
+| Item | Measured | AbyssBSD (2026-12-16, main `d03391c3` from the USB stick; blank: not looked at) |
+|---|---|---|
+| Firmware | Dell 1.28.0 (2023-12-13), AMI, UEFI 2.70, SMBIOS 3.1; GOP 1920x1080 | |
+| CPU | Core i3-8100T, 4 cores, no SMT, 3.1 GHz; Speed Shift (`hwpstate_intel`), C1-C3 by `mwait` | |
+| RAM | 8 GiB, one SK hynix module | |
+| Storage | Intel SATA in **RAID mode**: `8086:2822`, class `01_04_00`, AHCI 1.31; FreeBSD's `ahci0` attaches. One LITEON CV8 128 GB SSD, 512-byte sectors. No NVMe drive fitted | `ahci` matches it by its ID, as FreeBSD's does (class `01_04_00` alone is not enough). Reads 420-450 MB/s; never written |
+| Ethernet | `re0`: RTL8168H (`10ec:8168` rev 0x15, chip rev. 0x54000000), one MSI-X vector | `re` (`drivers/net/re`), written for this revision. DHCP, 118 MB/s in and 117 MB/s out, no errors; recovers from `ifconfig re0 down` and `up` |
+| Wi-Fi, Bluetooth | Qualcomm QCA9377: `168c:0042`, no driver in FreeBSD; `0cf3:e009` on USB (`ubt0`) | |
+| Graphics | Intel UHD Graphics 630, `8086:3e91`; DisplayPort and HDMI | No Intel driver: the firmware's framebuffer |
+| Sound | `8086:a348`: Realtek ALC255 at address 0, Intel HDMI/DP (`8086:280b`) at address 2 | |
+| USB | One xHCI, `8086:a36d`. Like the SATA and graphics, it names the power engine `PEPD` in `_DEP` | `xhci`: the stick, a keyboard and a mouse |
+| Serial | `uart0` at port 0x3f8, IRQ 4; `DBG2` names the same port; no `SPCR`. Whether the case has a connector is not known | |
+| IOMMU | VT-d, two units (`DMAR`) | |
+| Other | TPM 2.0 (`tpmtis0`), `ichsmb0`, `pchtherm0` | |
+| Not attached in FreeBSD | `8086:1911` (GMM), `a36f` (shared SRAM), `a360` (HECI), `a324` (SPI), `168c:0042` (Wi-Fi) | |
+
+The SSD holds the FreeBSD install: a 260 MiB ESP, a boot partition, 2 GiB of swap, and a ZFS pool on
+the rest, with no free space. The firmware still lists a Windows boot entry from before the install.

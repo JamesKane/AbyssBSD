@@ -142,8 +142,20 @@ unsafe fn recover(root: &File<'_>, addr: u64) -> (Outcome, u64) {
 /// Writes this boot's line to the ESP, replacing the last one. Nothing
 /// depends on it, so a failure is ignored.
 fn report(root: &File<'_>, addr: u64, boots: u64, outcome: &Outcome) {
-    let line = alloc::format!("loader: log ring at {addr:#x}, boot {boots}: {outcome}\n");
-    let _ = write_file(root, REPORT_PATH, &[line.as_bytes()]);
+    let _ = write_file(root, REPORT_PATH, &[line(addr, boots, outcome).as_bytes()]);
+}
+
+fn line(addr: u64, boots: u64, outcome: &Outcome) -> alloc::string::String {
+    alloc::format!("loader: log ring at {addr:#x}, boot {boots}: {outcome}\n")
+}
+
+/// Adds to the report that the kernel is next: a report without it is of a
+/// boot that ended in the loader, which the screen of a machine that has
+/// switched itself off no longer says.
+pub(crate) fn report_start(root: &File<'_>, ring: &bootproto::LogRing, outcome: &Outcome) {
+    let first = line(ring.region.start.get(), ring.boots, outcome);
+    let parts = [first.as_bytes(), b"loader: starting the kernel\n"];
+    let _ = write_file(root, REPORT_PATH, &parts);
 }
 
 fn describe(addr: u64, recovered: u64, boots: u64) -> bootproto::LogRing {

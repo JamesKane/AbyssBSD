@@ -256,8 +256,8 @@ impl Driver for UaudioPcm {
             unit: cx.unit(),
             desc: alloc::format!("{} {}", seed.dev.manufacturer, seed.dev.product),
             status: alloc::format!("on uaudio{}", seed.unit),
-            play: play.is_some(),
-            rec: rec.is_some(),
+            play: u8::from(play.is_some()),
+            rec: u8::from(rec.is_some()),
             hw: HwSpec {
                 min_rate: 1,
                 max_rate: 2_016_000,

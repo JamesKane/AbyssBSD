@@ -140,6 +140,8 @@ pub const FD_RESOLVE_BENEATH: u32 = 2;
 pub const FD_CLOFORK: u32 = 4;
 
 pub const AT_FDCWD: i32 = -100;
+/// No descriptor, for `funlinkat`.
+pub const FD_NONE: i32 = -200;
 pub const AT_EACCESS: u32 = 0x0100;
 pub const AT_SYMLINK_NOFOLLOW: u32 = 0x0200;
 pub const AT_SYMLINK_FOLLOW: u32 = 0x0400;
@@ -287,6 +289,12 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
         c_name: "AT_FDCWD",
         header: "fcntl.h",
         value: AT_FDCWD as i64,
+        arches: Arches::All,
+    },
+    ConstValue {
+        c_name: "FD_NONE",
+        header: "fcntl.h",
+        value: FD_NONE as i64,
         arches: Arches::All,
     },
     c("AT_EACCESS", AT_EACCESS),

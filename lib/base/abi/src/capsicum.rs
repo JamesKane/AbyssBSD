@@ -121,7 +121,9 @@ pub const CAP_KQUEUE_CHANGE: u64 = right(1, 0x0000000000100000);
 pub const CAP_KQUEUE: u64 = CAP_KQUEUE_EVENT | CAP_KQUEUE_CHANGE;
 pub const CAP_INOTIFY_ADD: u64 = right(1, 0x0000000000200000);
 pub const CAP_INOTIFY_RM: u64 = right(1, 0x0000000000400000);
-pub const CAP_ALL1: u64 = right(1, 0x00000000007fffff);
+pub const CAP_PDDUPFD: u64 = right(1, 0x0000000000800000);
+pub const CAP_PTRACE: u64 = right(1, 0x0000000001000000);
+pub const CAP_ALL1: u64 = right(1, 0x0000000001ffffff);
 pub const CAP_POLL_EVENT: u64 = CAP_EVENT;
 
 /// The `fcntl` commands a descriptor may be limited to (`CAP_FCNTL_*`):
@@ -192,6 +194,15 @@ impl CapRights {
     pub const fn union(mut self, o: &Self) -> Self {
         self.cr_rights[0] |= o.cr_rights[0];
         self.cr_rights[1] |= o.cr_rights[1];
+        self
+    }
+
+    /// The rights in both these and `o` (`cap_rights_intersect`); the bits
+    /// naming each element and the version are the same in both.
+    #[must_use]
+    pub const fn intersection(mut self, o: &Self) -> Self {
+        self.cr_rights[0] &= o.cr_rights[0];
+        self.cr_rights[1] &= o.cr_rights[1];
         self
     }
 
@@ -317,6 +328,8 @@ pub(crate) const CONSTANTS: &[ConstValue] = &[
     c("CAP_KQUEUE", CAP_KQUEUE),
     c("CAP_INOTIFY_ADD", CAP_INOTIFY_ADD),
     c("CAP_INOTIFY_RM", CAP_INOTIFY_RM),
+    c("CAP_PDDUPFD", CAP_PDDUPFD),
+    c("CAP_PTRACE", CAP_PTRACE),
     c("CAP_ALL1", CAP_ALL1),
     c("CAP_POLL_EVENT", CAP_POLL_EVENT),
     c("CAP_FCNTL_ALL", CAP_FCNTL_ALL as u64),

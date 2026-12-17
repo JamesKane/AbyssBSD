@@ -18,7 +18,7 @@ use core::sync::atomic::Ordering;
 use abi::errno::Errno;
 use abi::fcntl::{
     AT_EMPTY_PATH, AT_FDCWD, AT_REMOVEDIR, AT_RESOLVE_BENEATH, AT_SYMLINK_FOLLOW,
-    AT_SYMLINK_NOFOLLOW, FWRITE,
+    AT_SYMLINK_NOFOLLOW, FD_NONE, FWRITE,
 };
 use abi::stat::{ALLPERMS, S_IFBLK, S_IFCHR, S_IFIFO, S_IFMT};
 use abi::time::Timespec;
@@ -168,7 +168,7 @@ pub(super) fn funlinkat(s: &Sleepable, dfd: u64, path_ptr: u64, fd: u64, flag: u
         flag & AT_RESOLVE_BENEATH != 0,
     )?;
     // With a descriptor, it must still be the file the name names.
-    if int(fd) != -1 {
+    if int(fd) != FD_NONE {
         let f = super::io::file(s, &p, fd, &crate::capsicum::rights::NO)?;
         let named = vfs::namei::Namespace::child(s, &parent.dir, &parent.name)?;
         if !f.vnode().is_some_and(|v| Arc::ptr_eq(v, &named)) {
@@ -185,19 +185,22 @@ pub(super) fn funlinkat(s: &Sleepable, dfd: u64, path_ptr: u64, fd: u64, flag: u
     Ok(0)
 }
 
+/// [`FD_NONE`] as an argument.
+const NO_FD: u64 = FD_NONE.cast_unsigned() as u64;
+
 /// `unlinkat(fd, path, flag)`.
 pub(super) fn unlinkat(s: &Sleepable, fd: u64, path: u64, flag: u64) -> SysResult {
-    funlinkat(s, fd, path, u64::MAX, flag)
+    funlinkat(s, fd, path, NO_FD, flag)
 }
 
 /// `unlink(path)`.
 pub(super) fn unlink(s: &Sleepable, path: u64) -> SysResult {
-    funlinkat(s, cwd(), path, u64::MAX, 0)
+    funlinkat(s, cwd(), path, NO_FD, 0)
 }
 
 /// `rmdir(path)`.
 pub(super) fn rmdir(s: &Sleepable, path: u64) -> SysResult {
-    funlinkat(s, cwd(), path, u64::MAX, u64::from(AT_REMOVEDIR))
+    funlinkat(s, cwd(), path, NO_FD, u64::from(AT_REMOVEDIR))
 }
 
 /// `renameat(fromfd, from, tofd, to)`.
@@ -229,14 +232,14 @@ pub(super) fn renameat2(
     let p = process()?;
     user_path!(from = from_ptr);
     user_path!(to = to_ptr);
-    let f = crate::fs::parent_of(
+    let (f, fi) = crate::fs::parent_inherit(
         s,
         &p,
         At::new(int(fromfd), crate::capsicum::rights::RENAMEAT_SOURCE),
         from,
         false,
     )?;
-    let t = crate::fs::parent_of(
+    let (t, ti) = crate::fs::parent_inherit(
         s,
         &p,
         At::new(int(tofd), crate::capsicum::rights::RENAMEAT_TARGET),
@@ -250,7 +253,10 @@ pub(super) fn renameat2(
         &t.dir,
         &t.name,
         crate::fs::cred(s),
-        flags & abi::fcntl::AT_RENAME_NOREPLACE != 0,
+        vfs::ops::RenameHow {
+            noreplace: flags & abi::fcntl::AT_RENAME_NOREPLACE != 0,
+            beneath: fi.beneath || ti.beneath,
+        },
     )?;
     Ok(0)
 }
@@ -633,7 +639,7 @@ fn size_of_len(len: u64) -> Result<SetAttr, Errno> {
 
 /// `truncate(path, length)`.
 pub(super) fn truncate(s: &Sleepable, path: u64, len: u64) -> SysResult {
-    let a = size_of_len(len)?;
+    let size = size_of_len(len)?;
     let p = process()?;
     let v = target(s, &p, cwd(), path, 0, &crate::capsicum::rights::NO)?;
     // `kern_truncate`: a directory is refused, then the caller must be let write. A file
@@ -645,7 +651,7 @@ pub(super) fn truncate(s: &Sleepable, path: u64, len: u64) -> SysResult {
         }
         vfs::acl::access(s, &v, crate::fs::cred(s), vfs::ops::VWRITE)?;
     }
-    setattr(s, &v, &a)
+    setattr(s, &v, &size)
 }
 
 /// `ftruncate(fd, length)`: the file must be open for writing.
@@ -1387,11 +1393,7 @@ fn devfs_ruleset(p: &crate::proc::Process, opt: Option<&[u8]>, export: bool) -> 
 
 /// The disk device node at `path` (a mount's `from`): its name in devfs
 /// is the disk's.
-fn disk_at(
-    s: &Sleepable,
-    p: &crate::proc::Process,
-    path: &[u8],
-) -> Result<Arc<storage::Disk>, Errno> {
+fn disk_at(s: &Sleepable, p: &crate::proc::Process, path: &[u8]) -> Result<storage::Named, Errno> {
     let path = path.strip_suffix(b"\0").unwrap_or(path);
     let v = crate::fs::lookup(s, p, At::Cwd, path, Walk::FOLLOW)?;
     if v.kind() != vfs::Kind::CharDevice {
@@ -1403,7 +1405,7 @@ fn disk_at(
         None => path.rsplit(|&c| c == b'/').next().unwrap_or(path),
     };
     let name = core::str::from_utf8(name).map_err(|_| Errno::ENXIO)?;
-    storage::find(name).ok_or(Errno::ENXIO)
+    storage::find_named(name).ok_or(Errno::ENXIO)
 }
 
 /// `unmount(path, flags)`.

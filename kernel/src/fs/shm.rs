@@ -308,8 +308,12 @@ impl Shm {
             st_ctim: st.ctime,
             st_birthtim: st.birthtime,
             st_size: st.size.cast_signed(),
-            // FreeBSD 15's: the pages it holds, in `st_blksize` units.
-            st_blocks: i64::try_from(self.object.resident()).unwrap_or(i64::MAX),
+            // The pages it holds, in 512-byte units (`DEV_BSIZE`), as
+            // 15.2 counts them (15.1 counted pages).
+            st_blocks: (self.object.resident() as u64)
+                .saturating_mul(PAGE_SIZE / 512)
+                .try_into()
+                .unwrap_or(i64::MAX),
             st_blksize: 4096,
             ..Stat::default()
         }

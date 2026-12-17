@@ -241,16 +241,12 @@ pub(crate) struct DiskIo {
 impl DiskIo {
     /// The disk of a file system being mounted, for writing if `writes`: `EBUSY` if it is
     /// mounted, `EPERM` if another holder refuses the mount's access counts.
-    pub(crate) fn new(
-        s: &Sleepable,
-        disk: Arc<storage::Disk>,
-        writes: bool,
-    ) -> Result<Self, Errno> {
+    pub(crate) fn new(s: &Sleepable, disk: storage::Named, writes: bool) -> Result<Self, Errno> {
         let claim = disk.claim_for_mount(s, storage::Use::Mount { writes })?;
         Ok(Self {
             claim: SpinLock::new(Some(claim)),
             cache: cache(Arc::clone(&disk), limits()),
-            disk,
+            disk: disk.into_disk(),
             deps: sync::Once::new(),
             groups_hashed: AtomicBool::new(false),
             gone: sync::Once::new(),

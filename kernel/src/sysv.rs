@@ -782,6 +782,11 @@ pub(crate) fn semctl(
             let SemArg::Array(a) = arg else {
                 return Err(Errno::EINVAL);
             };
+            // Another set of the same id by now, made while the values
+            // were copied in.
+            if a.len() != set.sems.len() {
+                return Err(Errno::EAGAIN);
+            }
             let mut r = Ok(0);
             for (sem, &v) in set.sems.iter_mut().zip(a.iter()) {
                 if i32::from(v) > SEMVMX {
@@ -979,7 +984,7 @@ pub(crate) fn msgrcv(
         let at = q
             .msgs
             .iter()
-            .position(|m| msgtyp == 0 || m.mtype == msgtyp || m.mtype <= -msgtyp);
+            .position(|m| msgtyp == 0 || m.mtype == msgtyp || m.mtype <= msgtyp.wrapping_neg());
         if let Some(i) = at {
             if size < q.msgs[i].text.len() && flg & MSG_NOERROR == 0 {
                 return Err(Errno::E2BIG);

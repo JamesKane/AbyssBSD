@@ -595,9 +595,11 @@ fn libarchive_joliet_and_rock_ridge_read_back() {
 /// Where `fetch-base` keeps the ISO test volume and FreeBSD's listings of
 /// it: the workstation's copy, or the server's own.
 fn iso_test_dir() -> Option<std::path::PathBuf> {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../build/dist/15.1-RELEASE/amd64");
+    let release = abi::sysctl::identity::OSRELEASE;
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(std::format!("../../../build/dist/{release}/amd64"));
     let home = std::env::var_os("HOME")
-        .map(|h| Path::new(&h).join("abyss/dist/15.1-RELEASE/amd64"))
+        .map(|h| Path::new(&h).join(std::format!("abyss/dist/{release}/amd64")))
         .unwrap_or_default();
     [here, home]
         .into_iter()

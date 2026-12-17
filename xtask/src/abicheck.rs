@@ -3,9 +3,10 @@
 //! FreeBSD headers (docs/COMPATIBILITY.md §2.2).
 //!
 //! The Rust layouts become C11 `_Static_assert`s, compiled with
-//! `-fsyntax-only` on the build server: natively for amd64, and with
-//! `--target` plus an arm64 sysroot from `base.txz` for aarch64. Nothing is
-//! executed, so cross-checking needs no arm64 machine.
+//! `-fsyntax-only` on the build server, with `--target` and the headers of
+//! the targeted release's `base.txz` for each architecture: whatever release
+//! the server itself runs. Nothing is executed, so cross-checking needs no
+//! arm64 machine.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -15,11 +16,10 @@ use std::process::{Command, Stdio};
 use abi::layout::{Arches, CONSTANTS, LAYOUTS};
 
 use crate::arch::Arch;
+use crate::base::RELEASE;
 use crate::cli::Args;
 use crate::remote;
 use crate::util::{self, Result};
-
-const RELEASE: &str = "15.1-RELEASE";
 
 /// Macros defined before the headers: what libc itself defines to see
 /// the structures the system calls take but the public headers hide
@@ -245,9 +245,9 @@ fn generate(arch: Arch) -> String {
     c
 }
 
-/// The remote sysroot used to cross-check `arch`, if it needs one.
-fn sysroot(arch: Arch) -> Option<String> {
-    (arch != Arch::X86_64).then(|| format!("abyss/sysroot/{RELEASE}-{}", arch.freebsd_name()))
+/// The remote sysroot: the targeted release's headers for `arch`.
+fn sysroot(arch: Arch) -> String {
+    format!("abyss/sysroot/{RELEASE}-{}", arch.freebsd_name())
 }
 
 /// `script` run on the build server: over ssh from a workstation, or in a
@@ -264,30 +264,28 @@ fn on_server(script: &str) -> Command {
 }
 
 fn compile_remote(arch: Arch, source: &str) -> Result<()> {
-    let mut flags = format!(
-        "--target={} -std=c11 -fsyntax-only -Werror",
+    let root = sysroot(arch);
+    // base.txz carries the headers; fetch it once per release.
+    let url = format!(
+        "https://download.freebsd.org/releases/{}/{}/{RELEASE}/base.txz",
+        match arch {
+            Arch::X86_64 => "amd64",
+            Arch::Aarch64 => "arm64",
+        },
+        arch.freebsd_name()
+    );
+    // Extract beside the final path and rename on success, so an
+    // interrupted download never leaves a half-populated sysroot.
+    let setup = format!(
+        "test -d {root} || {{ rm -rf {root}.tmp && mkdir -p {root}.tmp && \
+         fetch -q -o - {url} | tar -xf - -C {root}.tmp ./usr/include && \
+         mv {root}.tmp {root}; }}"
+    );
+    util::run(&mut on_server(&setup))?;
+    let flags = format!(
+        "--target={} -std=c11 -fsyntax-only -Werror --sysroot=$HOME/{root}",
         arch.clang_target()
     );
-    if let Some(root) = sysroot(arch) {
-        // base.txz carries the headers; fetch it once per release.
-        let url = format!(
-            "https://download.freebsd.org/releases/{}/{}/{RELEASE}/base.txz",
-            match arch {
-                Arch::X86_64 => "amd64",
-                Arch::Aarch64 => "arm64",
-            },
-            arch.freebsd_name()
-        );
-        // Extract beside the final path and rename on success, so an
-        // interrupted download never leaves a half-populated sysroot.
-        let setup = format!(
-            "test -d {root} || {{ rm -rf {root}.tmp && mkdir -p {root}.tmp && \
-             fetch -q -o - {url} | tar -xf - -C {root}.tmp ./usr/include && \
-             mv {root}.tmp {root}; }}"
-        );
-        util::run(&mut on_server(&setup))?;
-        let _ = write!(flags, " --sysroot=$HOME/{root}");
-    }
     let script = format!("cc {flags} -x c -");
     let mut child = on_server(&script)
         .stdin(Stdio::piped())

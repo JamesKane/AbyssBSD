@@ -4,8 +4,8 @@
 //!
 //! A disk driver gives [`DiskQueues::dump_target`] a way to write that takes no sleeping lock and
 //! allocates nothing. Everything the dump needs is made when the device is configured, in a thread
-//! that may sleep: the target, the scratch buffer, and the claim that keeps the disk from being
-//! mounted. A panic only takes the configuration with `try_lock`.
+//! that may sleep: the target and the scratch buffer. While it is configured no file system can be
+//! mounted over it ([`overlaps`]). A panic only takes the configuration with `try_lock`.
 //!
 //! Every offset becomes a disk address in one place, [`Window::lba`].
 
@@ -19,7 +19,7 @@ use abi::errno::Errno;
 use sync::SpinLock;
 use textdump::{BLOCK, METADATA, Sink, SinkError};
 
-use crate::disk::{Disk, MountClaim};
+use crate::disk::Disk;
 
 /// Why a dump write did not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +111,6 @@ pub struct Dumper {
     window: Window,
     target: Box<dyn DumpTarget>,
     scratch: Box<[u8]>,
-    _claim: MountClaim,
 }
 
 impl core::fmt::Debug for Dumper {
@@ -275,20 +274,22 @@ pub fn configure(s: &sched::Sleepable, disk: &Arc<Disk>) -> Result<(), Errno> {
     if disk.is_gone() {
         return Err(Errno::ENXIO);
     }
-    // One device at a time: the old one goes first, which also frees its claim.
-    remove(None);
-    // A dump writes around the file systems: none may hold any of its bytes.
+    // A dump writes around the file systems: none may hold any of its bytes. Swap may (it is
+    // the same partition on a machine FreeBSD's installer set up).
     let (root, first) = disk.dump_root();
     let end = first + disk.bytes();
-    let busy = crate::disk::all().iter().any(|d| {
-        let (r, f) = d.dump_root();
-        d.is_mounted() && Arc::ptr_eq(&r, &root) && f < end && first < f + d.bytes()
-    });
-    if busy {
+    let mounted = || {
+        crate::disk::all().iter().any(|d| {
+            let (r, f) = d.dump_root();
+            d.is_mounted() && Arc::ptr_eq(&r, &root) && f < end && first < f + d.bytes()
+        })
+    };
+    // One device at a time: the old one goes first.
+    remove(None);
+    if mounted() {
         return Err(Errno::EBUSY);
     }
     let target = disk.dump_target(s).ok_or(Errno::ENODEV)?;
-    let claim = disk.claim_for_mount(s, crate::disk::Use::Dump)?;
     let node = target.device();
     let new = Dumper {
         disk: Arc::clone(disk),
@@ -296,14 +297,18 @@ pub fn configure(s: &sched::Sleepable, disk: &Arc<Disk>) -> Result<(), Errno> {
         window,
         target,
         scratch: vec![0u8; SCRATCH].into_boxed_slice(),
-        _claim: claim,
     };
-    // The old one is dropped (releasing its claim) after the lock is.
+    // The old one is dropped after the lock is.
     let old = DUMPER.lock().replace(new);
     if let Some(old) = old {
         release(old);
     }
     bus::manager().set_shutdown_last(node);
+    // A mount that asked before the device was in place has its claim by now.
+    if mounted() {
+        remove(Some(disk.name()));
+        return Err(Errno::EBUSY);
+    }
     bus::manager().log(format_args!("{}: kernel dumps go here", disk.name()));
     Ok(())
 }

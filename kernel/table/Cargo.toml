@@ -23,6 +23,7 @@ iicbus = { path = "../../sys/iicbus" }
 nvme = { path = "../../drivers/block/nvme" }
 pci = { path = "../../sys/pci" }
 bge = { path = "../../drivers/net/bge" }
+re = { path = "../../drivers/net/re" }
 rge = { path = "../../drivers/net/rge" }
 uart = { path = "../../drivers/char/uart" }
 umass = { path = "../../drivers/usb/umass" }

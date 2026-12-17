@@ -34,8 +34,8 @@ FreeBSD 15.1's tools run unchanged. The kernel provides what they use:
 | `debug.minidump` = 1 | FreeBSD's default. `dumpon`'s `check_size` refuses a device smaller than RAM unless it is 1 |
 | `/dev/dumpdev` | The link `rc.d/dumpon` makes and `rc.d/savecore` follows (devfs makes symbolic links already) |
 
-`rc.conf` names the device (`dumpdev="/dev/gpt/abyssdump"`). `AUTO` takes swap lines from
-`fstab`, and there is no swap yet.
+`rc.conf` names the device (`dumpdev="/dev/gpt/abyssdump"`), or `AUTO` takes the first swap line
+of `fstab`.
 
 ## 4. On disk
 
@@ -164,13 +164,14 @@ the Pi the same disk holds AbyssBSD's root and VectraOS's partitions.
 - **One bounds check**, FreeBSD's `dump_check_bounds`: every write lies in the range captured when
   the device was configured, past its first 64 KiB, in whole sectors. It is one pure function, the
   only place a partition offset becomes a disk address.
-- **A mounted disk is refused**, and a configured one cannot be mounted: the dumper holds the
-  claim a mount takes (`Disk::claim_for_mount`, [VFS.md §11](VFS.md#11-mounting)). FreeBSD does
-  not check this.
+- **A mounted disk is refused**, and a configured one cannot be mounted
+  (`Disk::claim_for_mount`, [VFS.md §11](VFS.md#11-mounting)). FreeBSD does not check this.
+- **Swap may share the device**, whichever comes first, as on FreeBSD: with `dumpdev="AUTO"`, which
+  its installer writes, `rc` runs `dumpon` on the first swap line of `fstab` and then `swapon` on
+  it. (Until 2026-12-16 `swapon` was refused there, so such a system ran without swap.)
 - **It holds nothing against opens.** `rc` runs `savecore` after `dumpon`, and `savecore` opens
   the configured device for writing to clear the header. So the dumper adds no read, write or
-  exclusive count to the GEOM provider: the claim is not one (the mesh's counts come from opens,
-  mounts and tables), as FreeBSD's `g_dev_setdumpdev` only records the dumper.
+  exclusive count to the GEOM provider, as FreeBSD's `g_dev_setdumpdev` only records the dumper.
 - **A partition that goes or changes takes its dumper with it.** FreeBSD removes the dumper when
   the provider is destroyed. Here it is removed when the disk or partition is withdrawn, and
   when it is resized, before the new table is published, with a line saying so.

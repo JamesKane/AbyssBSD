@@ -648,6 +648,20 @@ impl vm::dma::IoDomain for FakeDomain {
 /// A function with an MSI-X capability at 0x40 (four entries, table at
 /// BAR 0) and a 64-bit MSI one at 0x60.
 fn msi_function() -> crate::bus::PciChild {
+    let bar = Bar {
+        index: 0,
+        kind: BarKind::Memory64,
+        base: 0x1000_0000,
+        size: 0x4000,
+        prefetchable: false,
+    };
+    msix_function(3, 0, vec![bar])
+}
+
+/// The same with `last + 1` entries, the table where `table` (the
+/// capability's word: an offset, and the BAR in the low three bits) says
+/// among `bars`.
+fn msix_function(last: u32, table: u32, bars: Vec<Bar>) -> crate::bus::PciChild {
     use crate::bus::{PciBusData, PciChild};
     use alloc::sync::Arc;
 
@@ -655,8 +669,8 @@ fn msi_function() -> crate::bus::PciChild {
         std::sync::Mutex::new([0; 1024]),
     )));
     let a = addr(0, 3, 0);
-    cfg.write32(a, 0x40, 0x11 | (0x60 << 8) | (3 << 16));
-    cfg.write32(a, 0x44, 0);
+    cfg.write32(a, 0x40, 0x11 | (0x60 << 8) | (last << 16));
+    cfg.write32(a, 0x44, table);
     cfg.write32(a, 0x60, 0x05 | (1 << 7) << 16);
     let function = Function {
         addr: a,
@@ -669,13 +683,7 @@ fn msi_function() -> crate::bus::PciChild {
             a,
         )
         .unwrap(),
-        bars: vec![Bar {
-            index: 0,
-            kind: BarKind::Memory64,
-            base: 0x1000_0000,
-            size: 0x4000,
-            prefetchable: false,
-        }],
+        bars,
         bad_bars: Vec::new(),
         maps: Vec::new(),
         caps: vec![
@@ -789,6 +797,40 @@ fn messages_go_through_the_functions_domain() {
         before
     );
     assert_eq!(Arc::strong_count(&broken), 2);
+}
+
+/// The MSI-X table is in the BAR whose register the capability names, not
+/// the BAR of that position: the Dell OptiPlex 3060's network and disk
+/// controllers, whose tables are away from their registers and after or
+/// before 64-bit and I/O ones (tests/corpus/opt3060, `pciconf -lvbc`).
+#[test]
+fn an_msix_table_is_found_by_its_bars_register() {
+    let bar = |index, kind, base, size| Bar {
+        index,
+        kind,
+        base,
+        size,
+        prefetchable: false,
+    };
+    use BarKind::{Io, Memory32, Memory64};
+    let re0 = vec![
+        bar(0, Io, 0x3000, 0x100),
+        bar(2, Memory64, 0xd130_4000, 0x1000),
+        bar(4, Memory64, 0xd130_0000, 0x4000),
+    ];
+    let ahci0 = vec![
+        bar(0, Memory32, 0xd149_0000, 0x8000),
+        bar(1, Memory32, 0xd149_f000, 0x100),
+        bar(2, Io, 0x4090, 8),
+        bar(3, Io, 0x4080, 4),
+        bar(4, Io, 0x4060, 0x20),
+        bar(5, Memory32, 0xd140_0000, 0x8_0000),
+    ];
+    for (last, table, bars, want) in [(3, 4, re0, 0xd130_0000), (0, 0, ahci0, 0xd149_0000)] {
+        let child = msix_function(last, table, bars);
+        let table = msi::msix_table(&child, 1);
+        assert_eq!(table, Ok((want, 16)));
+    }
 }
 
 mod dev_pci;

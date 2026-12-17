@@ -485,13 +485,6 @@ pub(crate) fn init(s: &Sleepable) {
             "Maximum bytes of argument to execve(2)",
             Value::int(2 * 256 * 1024),
         );
-        add(
-            k,
-            Number::Fixed(kern::BOOTFILE),
-            "bootfile",
-            "Name of kernel file booted",
-            Value::text("/boot/kernel/kernel"),
-        );
         // ULE leaves FreeBSD's decay factor 0.
         add(
             k,

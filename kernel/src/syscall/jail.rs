@@ -246,8 +246,32 @@ impl Opts {
     }
 }
 
+/// `f`, which puts the process in a jail, with its other threads held at
+/// the boundary (15.2's `prison_attach_thread_single`): its root and its
+/// credential change one after the other, and those of two threads at once,
+/// or one's `chroot`, would mix. `ERESTART` if another is first.
+fn alone<R>(
+    s: &Sleepable,
+    p: &crate::proc::Process,
+    f: impl FnOnce() -> Result<R, Errno>,
+) -> Result<R, Errno> {
+    let me = crate::uthread::UserThread::current().ok_or(Errno::EINVAL)?;
+    p.single(s, &me, crate::proc::Mode::Boundary)?;
+    let r = f();
+    p.end_single(&me);
+    r
+}
+
 /// `jail_set(iov, niov, flags)` (`kern_jail_set`).
 pub(super) fn jail_set(s: &Sleepable, iov: u64, iovcnt: u64, flags: u64) -> SysResult {
+    if flags & u64::from(JAIL_ATTACH) != 0 {
+        alone(s, &*process()?, || jail_set_in(s, iov, iovcnt, flags))
+    } else {
+        jail_set_in(s, iov, iovcnt, flags)
+    }
+}
+
+fn jail_set_in(s: &Sleepable, iov: u64, iovcnt: u64, flags: u64) -> SysResult {
     let flags = u32::try_from(flags & 0xffff_ffff).unwrap_or(u32::MAX);
     let p = process()?;
     let mypr = prison::of(&p.cred());
@@ -390,6 +414,15 @@ fn set(
                 Errno::EEXIST,
                 alloc::format!("jail {} already exists", pr.id()),
             ));
+        }
+        if !pr.is_alive() {
+            return Err(said(
+                Errno::ENOENT,
+                alloc::format!("jail {} is dying", pr.id()),
+            ));
+        }
+        if jid != 0 && jid != pr.id() {
+            return Err(said(Errno::EINVAL, "cannot change jid"));
         }
         jid = pr.id();
     }
@@ -613,6 +646,8 @@ fn set(
             ));
         }
         match existing {
+            // Wherever the caller is: the descriptor says it may.
+            _ if used.is_some() => pr = used.map(|(pr, _)| Arc::clone(pr)),
             Some(e) if mypr.encloses(&e) && !Arc::ptr_eq(&e, mypr) => pr = Some(e),
             _ if cuflags == JAIL_UPDATE => {
                 return Err(said(Errno::ENOENT, alloc::format!("jail {jid} not found")));
@@ -1070,7 +1105,7 @@ fn attach(s: &Sleepable, p: &Arc<crate::proc::Process>, pr: &Arc<Prison>) -> Res
     // `do_jail_attach`.
     crate::cpuset::rebase(p, old.cpuset(), pr.cpuset())?;
     pr.proc_joined();
-    p.change_cred(|c| Ok(prison::cred_in(c, pr)))?;
+    p.change_cred(s, |c| Ok(prison::cred_in(c, pr)))?;
     let use_ref = root.use_ref();
     drop(p.root.set(Some(use_ref.clone())));
     drop(core::mem::replace(&mut *p.cwd.lock(), use_ref));
@@ -1197,7 +1232,7 @@ pub(super) fn jail_attach_jd(s: &Sleepable, fd: u64) -> SysResult {
     if !pr.is_alive() {
         return Err(Errno::EINVAL);
     }
-    attach(s, &p, &pr)?;
+    alone(s, &p, || attach(s, &p, &pr))?;
     Ok(0)
 }
 
@@ -1220,7 +1255,7 @@ pub(super) fn jail_attach(s: &Sleepable, jid: u64) -> SysResult {
     if !pr.is_alive() {
         return Err(Errno::EINVAL);
     }
-    attach(s, &p, &pr)?;
+    alone(s, &p, || attach(s, &p, &pr))?;
     Ok(0)
 }
 
@@ -1486,7 +1521,7 @@ pub(super) fn jail(s: &Sleepable, ptr: u64) -> SysResult {
     if let Some(h) = host {
         pr.update(|st| st.hostname = h.into_bytes());
     }
-    if let Err(e) = attach(s, &p, &pr) {
+    if let Err(e) = alone(s, &p, || attach(s, &p, &pr)) {
         pr.remove();
         return Err(e);
     }

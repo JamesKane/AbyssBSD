@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  * Links with: -lnv
  *
- * sound: sound(4) with snd_dummy, as FreeBSD 15.1 answers it (the results recorded in
- * tests/corpus/freebsd/sound). snd_dummy is loaded (it is a module on FreeBSD) and /dev/dsp0,
+ * sound: sound(4) with snd_dummy, as FreeBSD 15.2 answers it (the results recorded in
+ * tests/corpus/freebsd/sound). Every mixer has bass and treble as of 15.2, and snd_dummy has two
+ * channels each way. snd_dummy is loaded (it is a module on FreeBSD) and /dev/dsp0,
  * /dev/mixer0 and /dev/sndstat are checked: the node modes and the dsp.dummy link, the
  * defaults and the requests that change them, the OSS mixer, playback that is paced by the
  * clock, capture that is silence, readiness (poll and kqueue), a mapped buffer, the sndstat
@@ -26,9 +27,11 @@
 #include <sys/soundcard.h>
 #include <sys/sndstat.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,11 +134,24 @@ mixer(void)
 	mixer_info mi;
 
 	CHECK(fd >= 0, "open /dev/mixer0");
-	CHECK(req(fd, SOUND_MIXER_READ_DEVMASK, 0) == 0x811, "devmask");
+	CHECK(req(fd, SOUND_MIXER_READ_DEVMASK, 0) == 0x817, "devmask %#lx",
+	    req(fd, SOUND_MIXER_READ_DEVMASK, 0));
 	CHECK(req(fd, SOUND_MIXER_READ_RECMASK, 0) == 0x800, "recmask");
-	CHECK(req(fd, SOUND_MIXER_READ_STEREODEVS, 0) == 0x811, "stereodevs");
+	CHECK(req(fd, SOUND_MIXER_READ_STEREODEVS, 0) == 0x817, "stereodevs %#lx",
+	    req(fd, SOUND_MIXER_READ_STEREODEVS, 0));
 	CHECK(req(fd, SOUND_MIXER_READ_RECSRC, 0) == 0x800, "recsrc");
-	CHECK(fails(fd, MIXER_READ(SOUND_MIXER_BASS), 0) == ENXIO, "a control the mixer lacks");
+	CHECK(req(fd, MIXER_READ(SOUND_MIXER_BASS), 0) == 0x3232, "bass %#lx",
+	    req(fd, MIXER_READ(SOUND_MIXER_BASS), 0));
+	CHECK(req(fd, MIXER_READ(SOUND_MIXER_TREBLE), 0) == 0x3232, "treble %#lx",
+	    req(fd, MIXER_READ(SOUND_MIXER_TREBLE), 0));
+	CHECK(req(fd, MIXER_WRITE(SOUND_MIXER_BASS), 0x4040) == 0x4040 &&
+	    req(fd, MIXER_READ(SOUND_MIXER_BASS), 0) == 0x4040, "bass reads back");
+	req(fd, MIXER_WRITE(SOUND_MIXER_BASS), 0x3232);
+	CHECK(fails(fd, MIXER_READ(SOUND_MIXER_SYNTH), 0) == ENXIO, "a control the mixer lacks: %d",
+	    fails(fd, MIXER_READ(SOUND_MIXER_SYNTH), 0));
+	CHECK(fails(fd, MIXER_WRITE(SOUND_MIXER_SYNTH), 0x3232) == EINVAL, "writing it: %d",
+	    fails(fd, MIXER_WRITE(SOUND_MIXER_SYNTH), 0x3232));
+	CHECK(fails(fd, SOUND_MIXER_WRITE_ENHANCE, 1) == EINVAL, "writing enhance");
 	CHECK(fails(fd, SOUND_MIXER_READ_ENHANCE, 0) == ENXIO, "enhance");
 	CHECK(req(fd, MIXER_WRITE(SOUND_MIXER_VOLUME), 0x3232) == 0x3232, "write returns the value");
 	CHECK(req(fd, MIXER_READ(SOUND_MIXER_VOLUME), 0) == 0x3232, "volume reads back");
@@ -215,6 +231,49 @@ mapped(void)
 	close(fd);
 }
 
+/* The device's sysctls: the equalizer's, and no buffersize (15.2). */
+static void
+sysctls(void)
+{
+	char text[32];
+	size_t len;
+	int v;
+
+	len = sizeof(v);
+	CHECK(sysctlbyname("dev.pcm.0.eq", &v, &len, NULL, 0) == 0 && v == 0, "eq %d", v);
+	len = sizeof(text);
+	CHECK(sysctlbyname("dev.pcm.0.eq_preamp", text, &len, NULL, 0) == 0 &&
+	    strcmp(text, "+0.0dB") == 0, "eq_preamp");
+	CHECK(sysctlbyname("dev.pcm.0.eq_preamp", NULL, NULL, "-3dB", 5) == 0, "set eq_preamp");
+	len = sizeof(text);
+	CHECK(sysctlbyname("dev.pcm.0.eq_preamp", text, &len, NULL, 0) == 0 &&
+	    strcmp(text, "-3.0dB") == 0, "eq_preamp reads %s", text);
+	CHECK(sysctlbyname("dev.pcm.0.eq_preamp", NULL, NULL, "3.10", 5) < 0 && errno == EINVAL,
+	    "a bad eq_preamp");
+	sysctlbyname("dev.pcm.0.eq_preamp", NULL, NULL, "0", 2);
+	len = sizeof(v);
+	CHECK(sysctlbyname("dev.pcm.0.buffersize", &v, &len, NULL, 0) < 0 && errno == ENOENT,
+	    "buffersize is gone");
+}
+
+/* Engines: two hardware channels each way, and an open channel's own (15.2). */
+static void
+engines(void)
+{
+	oss_sysinfo si;
+	oss_audioinfo ai;
+	int fd = opendsp(O_RDWR);
+
+	memset(&si, 0, sizeof(si));
+	CHECK(ioctl(fd, SNDCTL_SYSINFO, &si) == 0 && si.numaudioengines == 6, "engines %d",
+	    si.numaudioengines);
+	memset(&ai, 0, sizeof(ai));
+	ai.dev = -1;
+	CHECK(ioctl(fd, SNDCTL_ENGINEINFO, &ai) == 0 && ai.dev == 2 &&
+	    strcmp(ai.name, "dsp0.virtual_play.0") == 0, "engine %d %s", ai.dev, ai.name);
+	close(fd);
+}
+
 static void
 sndstat(void)
 {
@@ -244,7 +303,10 @@ sndstat(void)
 		if (n == 1) {
 			CHECK(strcmp(nvlist_get_string(dsps[0], SNDST_DSPS_NAMEUNIT), "pcm0") == 0, "nameunit");
 			CHECK(strcmp(nvlist_get_string(dsps[0], SNDST_DSPS_DEVNODE), "dsp0") == 0, "devnode");
-			CHECK(nvlist_get_number(dsps[0], SNDST_DSPS_PCHAN) == 1, "pchan");
+			CHECK(nvlist_get_number(dsps[0], SNDST_DSPS_PCHAN) == 2 &&
+			    nvlist_get_number(dsps[0], SNDST_DSPS_RCHAN) == 2, "pchan %ju rchan %ju",
+			    (uintmax_t)nvlist_get_number(dsps[0], SNDST_DSPS_PCHAN),
+			    (uintmax_t)nvlist_get_number(dsps[0], SNDST_DSPS_RCHAN));
 			CHECK(!nvlist_get_bool(dsps[0], SNDST_DSPS_FROM_USER), "from_user");
 		}
 		nvlist_destroy(nvl);
@@ -283,6 +345,8 @@ main(void)
 	nodes();
 	defaults();
 	mixer();
+	sysctls();
+	engines();
 	playback();
 	mapped();
 	sndstat();

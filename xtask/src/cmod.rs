@@ -52,7 +52,6 @@ pub(crate) const ZFS: CSources = CSources {
     force_include: "contrib/openzfs-abyss/include/os/abyss/force.h",
     defines: &[
         "__FreeBSD__=15",
-        "__FreeBSD_version=1501000",
         "__KERNEL__",
         "_KERNEL",
         "KLD_MODULE",
@@ -240,6 +239,10 @@ pub(crate) fn compile(
         .map(ToString::to_string)
         .collect();
     flags.extend(sources.defines.iter().map(|d| format!("-D{d}")));
+    flags.push(format!(
+        "-D__FreeBSD_version={}",
+        abi::sysctl::identity::OSRELDATE
+    ));
     if !release {
         flags.extend(["-DDEBUG".into(), "-DZFS_DEBUG".into()]);
     }

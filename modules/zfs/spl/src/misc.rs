@@ -76,7 +76,9 @@ const MACHINE: &core::ffi::CStr = c"arm64";
 static UTSNAME: Utsname = Utsname {
     system: c"FreeBSD".as_ptr(),
     node: c"".as_ptr(),
-    release: c"15.1-RELEASE".as_ptr(),
+    release: concat!(abi::freebsd_release!(), "-RELEASE\0")
+        .as_ptr()
+        .cast(),
     version: [0; 32],
     machine: MACHINE.as_ptr(),
 };

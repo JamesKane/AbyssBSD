@@ -5,8 +5,10 @@
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::procdesc::{PD_ALLOWED_AT_FORK, PD_CLOEXEC, PD_DAEMON};
-use abi::resource::{Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED};
+use abi::procdesc::PD_ALLOWED_AT_FORK;
+use abi::resource::{
+    Rusage, WCONTINUED, WEXITED, WNOHANG, WNOWAIT, WTRAPPED, WUNTRACED, wait_status,
+};
 use sched::Sleepable;
 
 use super::{SysResult, int, process};
@@ -81,13 +83,7 @@ pub(super) fn pdfork(s: &Sleepable, frame: &mut TrapFrame, fdp: u64, flags: u64)
     }
     let p = process()?;
     let limit = super::io::max_files(&p);
-    let (pid, fd) = p.pdfork(
-        s,
-        frame,
-        flags & PD_DAEMON != 0,
-        flags & PD_CLOEXEC != 0,
-        limit,
-    )?;
+    let (pid, fd) = p.pdfork(s, frame, flags, limit)?;
     #[cfg(target_arch = "x86_64")]
     {
         frame.rdx = 0;
@@ -134,12 +130,7 @@ pub(super) fn pdrfork(
     }
     let p = process()?;
     let limit = super::io::max_files(&p);
-    let (pid, fd) = p.pdrfork(
-        s,
-        frame,
-        how,
-        (pdflags & PD_DAEMON != 0, pdflags & PD_CLOEXEC != 0, limit),
-    )?;
+    let (pid, fd) = p.pdrfork(s, frame, how, (pdflags, limit))?;
     #[cfg(target_arch = "x86_64")]
     {
         frame.rdx = 0;
@@ -317,7 +308,7 @@ pub(super) fn wait4(s: &Sleepable, pid: u64, status: u64, options: u64, rusage: 
     };
     let (child, st) = (w.pid, w.status);
     if status != 0 {
-        UserPtr::<i32>::new(status).write(&st)?;
+        UserPtr::<i32>::new(status).write(&wait_status(st))?;
     }
     if rusage != 0 {
         let ru = w
@@ -367,8 +358,9 @@ pub(super) fn wait6(
 
 /// `pdwait(fd, status, options, wrusage, info)`: `wait6` for the process
 /// that descriptor `fd` (`CAP_PDWAIT`) names, by whoever holds it
-/// (`kern_pdwait`): `ESRCH` once it is reaped (or, without `WEXITED`,
-/// once it exits), `EWOULDBLOCK` with `WNOHANG` and nothing to report.
+/// (`kern_pdwait`). It reaps nothing: an exit is reported for as long as
+/// the descriptor is open (`ESRCH` without `WEXITED`), and `EWOULDBLOCK`
+/// with `WNOHANG` and nothing to report.
 pub(super) fn pdwait(
     s: &Sleepable,
     fd: u64,
@@ -390,17 +382,7 @@ pub(super) fn pdwait(
     };
     let target = alloc::sync::Arc::clone(pd.process());
     drop(f);
-    let parent = target.parent().ok_or(Errno::ESRCH)?;
-    me.cred().prison_check(&target.cred())?;
-    if options & WEXITED == 0 && target.is_zombie() {
-        return Err(Errno::ESRCH);
-    }
-    let w = match parent.wait_child(s, target.pid(), options) {
-        Ok(Some(r)) => r,
-        Ok(None) => return Err(Errno::EAGAIN),
-        Err(Errno::ECHILD) => return Err(Errno::ESRCH),
-        Err(e) => return Err(e),
-    };
+    let w = me.pdwait(s, &target, options)?.ok_or(Errno::EAGAIN)?;
     report(w, status, wrusage, info)?;
     Ok(0)
 }
@@ -413,7 +395,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
     };
     let (child, st) = (w.pid, w.status);
     if status != 0 {
-        UserPtr::<i32>::new(status).write(&st)?;
+        UserPtr::<i32>::new(status).write(&wait_status(st))?;
     }
     if wrusage != 0 {
         // `struct __wrusage`: the child's and its children's.
@@ -424,7 +406,7 @@ fn report(w: crate::proc::Waited, status: u64, wrusage: u64, info: u64) -> Resul
     }
     if info != 0 {
         let (code, value) = if st & 0x7f == 0 {
-            (CLD_EXITED, (st >> 8) & 0xff)
+            (CLD_EXITED, st >> 8)
         } else if st & 0xff == 0o177 && w.trapped {
             (CLD_TRAPPED, (st >> 8) & 0xff)
         } else if st & 0xff == 0o177 {
@@ -513,7 +495,7 @@ pub(super) fn getgroups(len: u64, set: u64) -> SysResult {
 }
 
 /// `setgroups(ngroups, gidset)`.
-pub(super) fn setgroups(len: u64, set: u64) -> SysResult {
+pub(super) fn setgroups(s: &Sleepable, len: u64, set: u64) -> SysResult {
     let n = usize::try_from(int(len)).map_err(|_| Errno::EINVAL)?;
     if n > crate::cred::NGROUPS_MAX {
         return Err(Errno::EINVAL);
@@ -521,7 +503,7 @@ pub(super) fn setgroups(len: u64, set: u64) -> SysResult {
     let mut raw = alloc::vec![0u8; n * 4];
     uaccess::copy_in(&mut raw, set)?;
     let groups = crate::cred::groups_from(&raw);
-    process()?.change_cred(|c| c.setgroups(&groups))?;
+    process()?.change_cred(s, |c| c.setgroups(&groups))?;
     Ok(0)
 }
 
@@ -552,9 +534,9 @@ pub(super) enum SetId {
 }
 
 /// `setuid(uid)`, `seteuid`, `setgid`, `setegid`.
-pub(super) fn set_id(which: SetId, id: u64) -> SysResult {
+pub(super) fn set_id(s: &Sleepable, which: SetId, id: u64) -> SysResult {
     let id = id_arg(id).ok_or(Errno::EINVAL)?;
-    process()?.change_cred(|c| match which {
+    process()?.change_cred(s, |c| match which {
         SetId::Uid => c.setuid(id),
         SetId::Euid => c.seteuid(id),
         SetId::Gid => c.setgid(id),
@@ -564,9 +546,9 @@ pub(super) fn set_id(which: SetId, id: u64) -> SysResult {
 }
 
 /// `setreuid(ruid, euid)`, or `setregid` with `gids`.
-pub(super) fn setre(r: u64, e: u64, gids: bool) -> SysResult {
+pub(super) fn setre(s: &Sleepable, r: u64, e: u64, gids: bool) -> SysResult {
     let (r, e) = (id_arg(r), id_arg(e));
-    process()?.change_cred(|c| {
+    process()?.change_cred(s, |c| {
         if gids {
             c.setregid(r, e)
         } else {
@@ -577,13 +559,13 @@ pub(super) fn setre(r: u64, e: u64, gids: bool) -> SysResult {
 }
 
 /// `setresuid(ruid, euid, suid)`, or `setresgid` with `gids`.
-pub(super) fn setres(r: u64, e: u64, sv: u64, gids: bool) -> SysResult {
+pub(super) fn setres(s: &Sleepable, r: u64, e: u64, sv: u64, gids: bool) -> SysResult {
     let ids = Ids {
         real: id_arg(r),
         effective: id_arg(e),
         saved: id_arg(sv),
     };
-    process()?.change_cred(|c| {
+    process()?.change_cred(s, |c| {
         if gids {
             c.setresgid(ids)
         } else {
@@ -776,7 +758,7 @@ mod setcredf {
 /// every id and the groups at once, with `PRIV_CRED_SETCRED`. A new real
 /// uid already at its `RLIMIT_NPROC` is `EAGAIN` without
 /// `PRIV_PROC_LIMIT`. There are no MAC labels to set.
-pub(super) fn setcred(flags: u64, wcred: u64, size: u64) -> SysResult {
+pub(super) fn setcred(s: &Sleepable, flags: u64, wcred: u64, size: u64) -> SysResult {
     use setcredf as f;
     let flags = u32::try_from(flags & 0xffff_ffff).unwrap_or(u32::MAX);
     if size != size_of::<abi::ucred::Setcred>() as u64 {
@@ -811,7 +793,7 @@ pub(super) fn setcred(flags: u64, wcred: u64, size: u64) -> SysResult {
         groups,
     };
     let p = process()?;
-    p.change_cred(|c| {
+    p.change_cred(s, |c| {
         let new = c.setcred(&set)?;
         if new.ruid != c.ruid {
             let max = p.limits.lock()[abi::resource::rlimit::NPROC as usize].rlim_cur;

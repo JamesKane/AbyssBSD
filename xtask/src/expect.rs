@@ -1234,6 +1234,17 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    /// A script that failed with `?` leaves no machine running.
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.vm.cleanup();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// FreeBSD's single-user root is mounted read-only, where AbyssBSD's shell
 /// case has a writable one: memory file systems on `/tmp`, `/var/run`,
 /// and `/var/log` let [`DYNAMIC`]'s steps write there (`syslogd`'s socket

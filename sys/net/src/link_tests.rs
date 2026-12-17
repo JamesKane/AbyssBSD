@@ -2,6 +2,7 @@
 //! Ethernet, ARP, and the link-layer table between two VNETs joined by
 //! an `epair`.
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -427,6 +428,8 @@ fn a_driver_attaches_runs_while_up_and_follows_moves() {
     let j = Vnet::new(0);
     clone::vmove(v, b"tnet7", &j).unwrap();
     assert!(Arc::ptr_eq(&port.home().0.unwrap(), &j));
+    // Down by the move, which the driver is told.
+    assert_eq!(dev.flags.load(Ordering::Relaxed) & iff::UP, 0);
     crate::netif::detach(&port);
     assert!(j.net.lock().by_name(b"tnet7").is_none());
 }
@@ -450,4 +453,30 @@ fn multicast_memberships_count_references() {
     assert!(n.by_index(a).unwrap().maddrs.is_empty());
     assert_eq!(n.del_multi(a, g), Err(Errno::EADDRNOTAVAIL));
     assert!(crate::rtmsg::ifmalist(&n, 0, 0, &[]).is_empty());
+}
+
+/// `epair_set_state`: each end's link is announced up once it is made, and
+/// down before it goes.
+#[test]
+fn an_epair_announces_its_links() {
+    use crate::announce::{Event, Listener};
+    struct Links(sync::SpinLock<Vec<(String, bool)>>);
+    impl Listener for Links {
+        fn event(&self, e: &Event) {
+            if let Event::Link { ifp, up } = e {
+                self.0.lock().push((ifp.name.clone(), *up));
+            }
+        }
+    }
+    let v = Vnet::new(0);
+    let seen = Arc::new(Links(sync::SpinLock::new(Vec::new())));
+    let l: Arc<dyn Listener> = seen.clone();
+    v.net.listen(&l);
+    let name = clone::create(&v, b"epair", &ctx()).unwrap();
+    let a = name.clone();
+    let b = std::format!("{}b", name.strip_suffix('a').unwrap());
+    let up = core::mem::take(&mut *seen.0.lock());
+    assert_eq!(up, [(a.clone(), true), (b.clone(), true)]);
+    clone::destroy(&v, a.as_bytes()).unwrap();
+    assert_eq!(*seen.0.lock(), [(a, false), (b, false)]);
 }

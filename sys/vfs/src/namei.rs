@@ -34,7 +34,7 @@ use sched::Sleepable;
 use sync::SpinLock;
 
 use crate::cache::{self, Hit};
-use crate::mount::Mount;
+use crate::mount::{Carried, Mount};
 use crate::node::{Kind, NodeOps};
 use crate::ops::{Cred, VEXEC};
 use crate::vnode::{Peek, Vnode};
@@ -59,6 +59,9 @@ pub struct Lookup<'a> {
     pub follow: bool,
     /// Whether the lookup must stay beneath `start` (`O_RESOLVE_BENEATH`):
     /// absolute paths, and `..` above `start`, fail with `ENOTCAPABLE`.
+    /// Any other `..` is the directory the lookup came down from, held
+    /// since: one moved elsewhere meanwhile does not lead the lookup out
+    /// (FreeBSD holds renames off instead, `mnt_renamelock`).
     pub beneath: bool,
     /// Whether a missing last component is about to be created: that miss
     /// is not cached, since the entry made replaces it at once (FreeBSD
@@ -378,15 +381,17 @@ impl Namespace {
     /// The vnode `dir` holds as `name` (not `.` or `..`), through the
     /// name cache.
     pub fn child(s: &Sleepable, dir: &Arc<Vnode>, name: &[u8]) -> Result<Arc<Vnode>, Errno> {
-        Self::child_in(s, dir, name, true)
+        Self::child_in(s, dir, name, true, &mut None)
     }
 
-    /// [`Self::child`], caching a miss only if `negative`.
+    /// [`Self::child`], caching a miss only if `negative`, and adding to
+    /// `carried` what the file system says goes with the vnode.
     fn child_in(
         s: &Sleepable,
         dir: &Arc<Vnode>,
         name: &[u8],
         negative: bool,
+        carried: &mut Carried,
     ) -> Result<Arc<Vnode>, Errno> {
         let cached = dir.mount().names_cached();
         if cached {
@@ -399,7 +404,7 @@ impl Namespace {
                 None => {}
             }
         }
-        if !cached && let Some(r) = dir.mount().fs().lookup_unlocked(s, dir, name) {
+        if !cached && let Some(r) = dir.mount().fs().lookup_unlocked(s, dir, name, carried) {
             return r;
         }
         let st = dir.read(s);
@@ -429,7 +434,7 @@ impl Namespace {
 
     /// The vnode at `path`.
     pub fn lookup(&self, s: &Sleepable, l: &Lookup<'_>, path: &[u8]) -> Result<Arc<Vnode>, Errno> {
-        match self.walk(s, l, path, Want::Vnode)? {
+        match self.walk(s, l, path, Want::Vnode, &mut None)? {
             Walked::Found(Found::Vnode(v)) => Ok(v),
             _ => unreachable!("a missing vnode is ENOENT"),
         }
@@ -437,17 +442,42 @@ impl Namespace {
 
     /// Looks `path` up; a missing last component is not an error.
     pub fn resolve(&self, s: &Sleepable, l: &Lookup<'_>, path: &[u8]) -> Result<Found, Errno> {
-        self.walk(s, l, path, Want::Found).map(|w| match w {
-            Walked::Found(f) => f,
-            Walked::Parent(_) => unreachable!("walk stops at the parent only when asked"),
-        })
+        self.resolve_carried(s, l, path, &mut None)
+    }
+
+    /// [`Self::resolve`], with what the file systems on the way say goes
+    /// with what it finds.
+    pub fn resolve_carried(
+        &self,
+        s: &Sleepable,
+        l: &Lookup<'_>,
+        path: &[u8],
+        carried: &mut Carried,
+    ) -> Result<Found, Errno> {
+        self.walk(s, l, path, Want::Found, carried)
+            .map(|w| match w {
+                Walked::Found(f) => f,
+                Walked::Parent(_) => unreachable!("walk stops at the parent only when asked"),
+            })
     }
 
     /// The directory `path`'s last component is in, and that component
     /// (not followed if it is a symbolic link), for operations that create
     /// or remove it.
     pub fn parent_of(&self, s: &Sleepable, l: &Lookup<'_>, path: &[u8]) -> Result<Parent, Errno> {
-        match self.walk(s, l, path, Want::Parent)? {
+        self.parent_carried(s, l, path, &mut None)
+    }
+
+    /// [`Self::parent_of`], with what the file systems on the way say
+    /// goes with what it finds.
+    pub fn parent_carried(
+        &self,
+        s: &Sleepable,
+        l: &Lookup<'_>,
+        path: &[u8],
+        carried: &mut Carried,
+    ) -> Result<Parent, Errno> {
+        match self.walk(s, l, path, Want::Parent, carried)? {
             Walked::Parent(p) => Ok(p),
             Walked::Found(_) => unreachable!("asked for the parent"),
         }
@@ -459,6 +489,7 @@ impl Namespace {
         l: &Lookup<'_>,
         path: &[u8],
         want: Want,
+        carried: &mut Carried,
     ) -> Result<Walked, Errno> {
         let parent = want == Want::Parent;
         if path.is_empty() {
@@ -475,9 +506,10 @@ impl Namespace {
         // The path as given until a symbolic link rewrites it.
         let mut rest: Cow<'_, [u8]> = Cow::Borrowed(path);
         let mut links = 0;
-        // How many levels below `start` the lookup is, for `beneath` (which
-        // the lockless walk never serves, so it starts at 0 either way).
-        let mut depth = 0usize;
+        // The directories from `start` down to the one above `cur`, for
+        // `beneath` (which the lockless walk never serves, so it starts
+        // empty either way).
+        let mut above: Vec<Arc<Vnode>> = Vec::new();
         let (mut cur, mut at) = match resume {
             Some(r) => r,
             None if rest[0] == b'/' => {
@@ -521,16 +553,17 @@ impl Namespace {
             }
             let next = match name {
                 b"." => Arc::clone(&cur),
-                b".." => {
-                    if l.beneath {
-                        depth = depth.checked_sub(1).ok_or(Errno::ENOTCAPABLE)?;
-                    }
-                    self.parent(s, &cur, l.root)?
-                }
-                _ => match Self::child_in(s, &cur, name, c.more || !l.create) {
+                b".." if l.beneath => above.pop().ok_or(Errno::ENOTCAPABLE)?,
+                b".." => self.parent(s, &cur, l.root)?,
+                _ => match Self::child_in(s, &cur, name, c.more || !l.create, carried) {
                     Ok(v) => {
-                        depth += 1;
-                        Self::cover(s, v)?
+                        let v = Self::cover(s, v)?;
+                        // A symbolic link resolves from the directory
+                        // holding it: it is no level of its own.
+                        if l.beneath && v.kind() != Kind::Symlink {
+                            above.push(Arc::clone(&cur));
+                        }
+                        v
                     }
                     Err(Errno::ENOENT) if !c.more && want == Want::Found => {
                         return Ok(Walked::Found(Found::Missing {
@@ -550,8 +583,6 @@ impl Namespace {
                 if target.is_empty() {
                     return Err(Errno::ENOENT);
                 }
-                // The link resolves from the directory holding it.
-                depth = depth.saturating_sub(1);
                 if target[0] == b'/' {
                     if l.beneath {
                         return Err(Errno::ENOTCAPABLE);

@@ -173,13 +173,13 @@ fn serve(
         );
         return Err(Errno::EPERM);
     }
-    // In capability mode only what is marked for it: `EPERM` in 15.1 (16
-    // says `ECAPMODE`).
+    // In capability mode only what is marked for it: `ECAPMODE` since 15.2
+    // (15.1 said `EPERM`).
     if cred.in_capability_mode()
         && ((reading && kind & ctlflag::CAPRD == 0)
             || (new.is_some() && kind & ctlflag::CAPWR == 0))
     {
-        return Err(Errno::EPERM);
+        return Err(Errno::ECAPMODE);
     }
     if new.is_some() {
         if kind & ctlflag::SECURE != 0 {

@@ -109,6 +109,9 @@ pub(crate) mod tdb {
     pub(crate) const COREDUMPREQ: u32 = 0x0001_0000;
     /// The debugger asked it to make a system call.
     pub(crate) const SCREMOTEREQ: u32 = 0x0002_0000;
+    /// Serving a debugger's request: it takes no signal and starts no
+    /// stop until that is done.
+    pub(crate) const INREMOTEREQ: u32 = 0x0008_0000;
 }
 
 /// A process's tracing (`P_TRACED` and the fields that go with it).
@@ -157,6 +160,9 @@ struct DebugState {
     /// How the call ended (`td_errno`, `td_retval`).
     error: i32,
     retval: [u64; 2],
+    /// The status of an `_exit` the debugger made, for when the thread
+    /// goes on (`P_ASYNC_EXIT`).
+    exit: Option<i32>,
     /// A `PT_SC_REMOTE` call, and its result once made.
     remote: Option<RemoteCall>,
     /// A `PT_COREDUMP` request, and its outcome once served
@@ -286,6 +292,9 @@ pub(crate) fn stop(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
 /// choice of signal, or 0.
 fn stop_for(s: &Sleepable, t: &UserThread, sig: u32) -> u32 {
     let p = t.process();
+    if t.dbg.has(tdb::INREMOTEREQ) {
+        return 0;
+    }
     t.dbg.state.lock().xsig = sig;
     t.dbg.set(tdb::XSIG);
     loop {
@@ -539,9 +548,37 @@ pub(crate) fn thread_start(s: &Sleepable) {
     }
 }
 
+/// `_exit(code)` by the current thread: whether its debugger made the
+/// call, so that it is for later (`kern_exit`).
+pub(crate) fn exit_later(code: i32) -> bool {
+    UserThread::with_current(|t| {
+        if !t.dbg.has(tdb::INREMOTEREQ) {
+            return false;
+        }
+        t.dbg.state.lock().exit = Some(code);
+        sched::current().request_ast(crate::signal::AST_EXIT);
+        true
+    }) == Some(true)
+}
+
+/// The status of the exit the current thread put off, if any.
+pub(crate) fn exit_asked() -> Option<i32> {
+    UserThread::with_current(|t| t.dbg.state.lock().exit.take()).flatten()
+}
+
+/// The current thread `t` ends, perhaps in a debugger's request, which
+/// then has its answer.
+pub(crate) fn request_over(t: &UserThread) {
+    if t.dbg.has(tdb::INREMOTEREQ) {
+        t.dbg.clear(tdb::INREMOTEREQ);
+        t.process().trace_wait().wake_all();
+    }
+}
+
 /// Thread `t` (the current one) leaves its process, which goes on
 /// (`kern_thr_exit`): with `PTRACE_LWP` it stops to say so.
 pub(crate) fn thread_exit(s: &Sleepable, t: &UserThread) {
+    request_over(t);
     t.dbg.set(tdb::EXIT);
     let p = t.process();
     if p.is_traced() && p.trace.lock().events & PTRACE_LWP != 0 {
@@ -573,6 +610,16 @@ fn unsuspend(p: &Process) {
     p.end_stop();
 }
 
+/// [`Process::can_debug`], but its debugger may look at a process in
+/// `execve` (which gives a traced one no new ids): its other threads end
+/// there, and stop to say so.
+fn can_debug(me: &Process, p: &Process) -> Result<(), Errno> {
+    match me.can_debug(p) {
+        Err(Errno::EBUSY) if p.is_traced() && p.ppid_tree() == me.pid() => Ok(()),
+        r => r,
+    }
+}
+
 /// `proc_can_ptrace`: `me` may make a request of `p` now: it traces `p`,
 /// which is stopped for it, every thread, and waited for.
 fn can_ptrace(me: &Process, p: &Process) -> Result<(), Errno> {
@@ -580,7 +627,7 @@ fn can_ptrace(me: &Process, p: &Process) -> Result<(), Errno> {
         return Err(Errno::ESRCH);
     }
     me.can_see(p)?;
-    me.can_debug(p)?;
+    can_debug(me, p)?;
     if !p.is_traced() {
         return Err(Errno::EPERM);
     }
@@ -605,6 +652,29 @@ fn target(pid: i32) -> Result<(Arc<Process>, Option<Arc<UserThread>>), Errno> {
     }
 }
 
+/// Whether `ptrace(req, pid)` may be asked at all (`ptrace_check_allowed`):
+/// not if `security.bsd.allow_ptrace` is off, and in capability mode, since
+/// 15.2, only about the process itself: `PT_TRACE_ME`, and `PT_CLEARSTEP`
+/// on its own thread. (15.2's `PT_GET_CHILDREN` of itself is let through
+/// too; it comes with the request.)
+fn allowed(req: i32, pid: i32) -> Result<(), Errno> {
+    use security::knobs::{ALLOW_PTRACE, ALLOW_PTRACE_IN_CAP_MODE};
+    if !ALLOW_PTRACE.load(Ordering::Relaxed) {
+        return Err(Errno::ENOSYS);
+    }
+    if !Process::current().is_some_and(|me| me.in_capability_mode()) {
+        return Ok(());
+    }
+    if !ALLOW_PTRACE_IN_CAP_MODE.load(Ordering::Relaxed) {
+        return Err(Errno::ECAPMODE);
+    }
+    match req {
+        PT_TRACE_ME => Ok(()),
+        PT_CLEARSTEP if UserThread::with_current(UserThread::tid) == Some(pid) => Ok(()),
+        _ => Err(Errno::ECAPMODE),
+    }
+}
+
 /// `ptrace(req, pid, addr, data)` (`sys_ptrace`, `kern_ptrace`).
 pub(crate) fn ptrace(
     s: &Sleepable,
@@ -618,6 +688,7 @@ pub(crate) fn ptrace(
         crate::syscall::int(pid),
         crate::syscall::int(data),
     );
+    allowed(req, pid)?;
     if (PTINTERNAL_FIRST..=PTINTERNAL_LAST).contains(&req) {
         return Err(Errno::EINVAL);
     }
@@ -631,7 +702,16 @@ pub(crate) fn ptrace(
         return Err(Errno::ESRCH);
     }
     me.can_see(&p)?;
-    me.can_debug(&p)?;
+    can_debug(&me, &p)?;
+    // Not to be traced between an `execve`'s look at whether it is, which
+    // decides about its ids, and the set-id program's start.
+    let _hold = if req == PT_ATTACH {
+        let h = crate::proc::ExecHold::try_new(Arc::clone(&p))?;
+        me.can_debug(&p)?;
+        Some(h)
+    } else {
+        None
+    };
     // The thread the request is about: the one named, else the one that
     // reported the stop, else the first.
     let td2 = match td2 {
@@ -1219,15 +1299,9 @@ fn sc_remote(
     td2.dbg.set(tdb::SCREMOTEREQ);
     p.stop_wait.wake_all();
     // The thread runs it and clears the request.
-    crate::signal::sleep(s, p.trace_wait(), || !td2.dbg.has(tdb::SCREMOTEREQ), None)
-        .map(|_| ())
-        .or_else(|e| {
-            // Not interruptible in FreeBSD (`PPAUSE`): wait it out.
-            let _ = e;
-            p.trace_wait()
-                .wait_until(s, || !td2.dbg.has(tdb::SCREMOTEREQ));
-            Ok::<(), Errno>(())
-        })?;
+    // Not interruptible in FreeBSD (`PPAUSE`).
+    p.trace_wait()
+        .wait_until(s, || !td2.dbg.has(tdb::SCREMOTEREQ | tdb::INREMOTEREQ));
     let ret = td2
         .dbg
         .state
@@ -1292,7 +1366,7 @@ fn coredump(
     p.stop_wait.wake_all();
     // Not interruptible in FreeBSD (`PPAUSE`).
     p.trace_wait()
-        .wait_until(s, || !td2.dbg.has(tdb::COREDUMPREQ));
+        .wait_until(s, || !td2.dbg.has(tdb::COREDUMPREQ | tdb::INREMOTEREQ));
     let r = td2
         .dbg
         .state
@@ -1305,17 +1379,23 @@ fn coredump(
 }
 
 /// The stopped thread `t` serves its debugger's request
-/// (`ptrace_remotereq`), then stops on.
+/// (`ptrace_remotereq`), then stops on. Signals sent meanwhile, or
+/// waiting already, are looked at once it goes on: a stop for one inside
+/// the request would find the request still there and serve it again.
 fn remote_request(s: &Sleepable, t: &UserThread) {
-    if t.dbg.has(tdb::SCREMOTEREQ) {
+    let (call, dump) = (t.dbg.has(tdb::SCREMOTEREQ), t.dbg.has(tdb::COREDUMPREQ));
+    t.dbg.set(tdb::INREMOTEREQ);
+    t.dbg.clear(tdb::SCREMOTEREQ | tdb::COREDUMPREQ);
+    // What waits already lets the call sleep; only a new one ends it.
+    sched::current().clear_interrupted();
+    if call {
         let call = t.dbg.state.lock().remote;
         if let Some(mut call) = call {
             call.ret = crate::syscall::remote(s, call.code, &call.args[..call.nargs as usize]);
             t.dbg.state.lock().remote = Some(call);
         }
-        t.dbg.clear(tdb::SCREMOTEREQ);
     }
-    if t.dbg.has(tdb::COREDUMPREQ) {
+    if dump {
         let req = t.dbg.state.lock().coredump.take();
         if let Some(mut req) = req {
             let r = match req.file.vnode() {
@@ -1325,8 +1405,9 @@ fn remote_request(s: &Sleepable, t: &UserThread) {
             req.done = Some(r);
             t.dbg.state.lock().coredump = Some(req);
         }
-        t.dbg.clear(tdb::COREDUMPREQ);
     }
+    t.dbg.clear(tdb::INREMOTEREQ);
+    sched::current().request_ast(crate::signal::AST_SIGNAL);
     // Stopped again, it is reported again (`thread_stopped`).
     t.process().rearm_stop();
     t.process().trace_wait().wake_all();
@@ -1394,6 +1475,16 @@ fn with_frame<R>(t: &UserThread, f: impl FnOnce(&mut TrapFrame) -> R) -> Result<
         found?;
     }
     out.ok_or(Errno::EBUSY)
+}
+
+/// The current thread goes on with `frame`, which a call its debugger
+/// made in it built (`exec_setregs`, `sys_sigreturn`).
+pub(crate) fn frame_replaced(frame: &TrapFrame) {
+    UserThread::with_current(|t| {
+        if with_frame(t, |f| *f = *frame).is_ok() {
+            sched::current().request_ast(crate::signal::AST_FULL_RESTORE);
+        }
+    });
 }
 
 /// `ptrace_set_pc`.

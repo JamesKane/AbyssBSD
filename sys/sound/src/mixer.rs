@@ -14,8 +14,84 @@ pub const NRDEVICES: usize = 25;
 /// Device indices (`SOUND_MIXER_*`).
 pub mod dev {
     pub const VOLUME: usize = 0;
+    pub const BASS: usize = 1;
+    pub const TREBLE: usize = 2;
     pub const PCM: usize = 4;
     pub const RECLEV: usize = 11;
+}
+
+/// The software equalizer's preamp range in decibels, in steps of one (`FEEDEQ_GAIN_MIN`,
+/// `FEEDEQ_GAIN_MAX`, `FEEDEQ_GAIN_STEP` of the presets `-9,9,1.0`).
+pub const PREAMP_MIN: i8 = -9;
+pub const PREAMP_MAX: i8 = 9;
+
+/// `dev.pcm.N.eq_preamp` as it reads (`+0.0dB`).
+#[must_use]
+pub fn format_preamp(db: i8) -> alloc::string::String {
+    alloc::format!(
+        "{}{}.0dB",
+        if db < 0 { '-' } else { '+' },
+        db.unsigned_abs()
+    )
+}
+
+/// A value written to `dev.pcm.N.eq_preamp`, as `feed_eq_scan_preamp_arg` takes it: an integer
+/// part from -192 to 192, an optional one-digit fraction, and an optional `dB`, written the way
+/// the canonical form would (`+3.0dB`, `3.0dB`, `-3`); the sign may be left out before a digit.
+/// The fraction is below the one decibel step and dropped, and the result is clamped to the
+/// range. `None` for anything else (`EINVAL`).
+#[must_use]
+pub fn parse_preamp(s: &str) -> Option<i8> {
+    let b = s.as_bytes();
+    // `%d`: an optional sign, then digits.
+    let mut at = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let digits = b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let int: i64 = core::str::from_utf8(&b[..at + digits]).ok()?.parse().ok()?;
+    at += digits;
+    // `.%d`: a fraction, if digits follow the point.
+    let frac_digits = if b.get(at) == Some(&b'.') {
+        b[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count()
+    } else {
+        0
+    };
+    let frac: Option<i64> = if frac_digits > 0 {
+        core::str::from_utf8(&b[at + 1..at + 1 + frac_digits])
+            .ok()?
+            .parse()
+            .ok()
+    } else {
+        None
+    };
+    if !(-192..=192).contains(&int) || frac.is_some_and(|f| !(0..=9).contains(&f)) {
+        return None;
+    }
+    let mut canon = alloc::format!("{}{}", if int < 0 { '-' } else { '+' }, int.unsigned_abs());
+    if let Some(f) = frac {
+        canon.push_str(&alloc::format!(".{f}"));
+    }
+    if b.len() > 2 && b[b.len() - 2..].eq_ignore_ascii_case(b"dB") {
+        canon.push_str("dB");
+    }
+    let negative = int < 0 || (int == 0 && b.first() == Some(&b'-'));
+    if negative {
+        canon.replace_range(..1, "-");
+    }
+    let compared = if b.first().is_some_and(u8::is_ascii_digit) {
+        &canon[1..]
+    } else {
+        &canon[..]
+    };
+    if !compared.eq_ignore_ascii_case(s) {
+        return None;
+    }
+    let db = int.clamp(i64::from(PREAMP_MIN), i64::from(PREAMP_MAX));
+    i8::try_from(db).ok()
 }
 
 /// One control: its level, and whether it is muted.
@@ -87,9 +163,23 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// A mixer with `spec`'s controls at their initial levels.
+    /// A mixer with `spec`'s controls at their initial levels. Every mixer has bass and treble
+    /// besides, the software equalizer's controls, which start at 50 (FreeBSD 15.2's
+    /// `mix_setdevs` and `snd_mixerdefaults`).
     #[must_use]
-    pub fn new(spec: MixerSpec) -> Self {
+    pub fn new(mut spec: MixerSpec) -> Self {
+        let tone = 1 << dev::BASS | 1 << dev::TREBLE;
+        for d in [dev::BASS, dev::TREBLE] {
+            if spec.devmask & (1 << d) == 0 {
+                spec.levels[d] = Some(Level {
+                    left: 50,
+                    right: 50,
+                });
+            }
+        }
+        spec.devmask |= tone;
+        spec.stereodevs |= tone;
+        spec.caps |= tone;
         let mut levels = [Level::default(); NRDEVICES];
         for (i, l) in levels.iter_mut().enumerate() {
             if spec.devmask & (1 << i) != 0 {
@@ -156,10 +246,10 @@ impl Mixer {
     ///
     /// # Errors
     ///
-    /// `ENXIO` for a control the device lacks.
+    /// `EINVAL` for a control the device lacks (`mixer_set`).
     pub fn set(&mut self, dev: usize, level: Level) -> Result<Level, Errno> {
         if !self.has(dev) {
-            return Err(Errno::ENXIO);
+            return Err(Errno::EINVAL);
         }
         let mut l = level;
         if self.spec.stereodevs & (1 << dev) == 0 {
@@ -243,8 +333,45 @@ mod tests {
     fn starts_at_the_initial_level() {
         let m = Mixer::new(spec());
         assert_eq!(m.get(0).unwrap().encode(), 0x4b4b);
-        assert_eq!(m.get(1), Err(Errno::ENXIO));
+        assert_eq!(m.get(3), Err(Errno::ENXIO));
         assert_eq!(m.get(31), Err(Errno::ENXIO));
+    }
+
+    #[test]
+    fn preamp_parses_as_feeder_eq_does() {
+        assert_eq!(format_preamp(0), "+0.0dB");
+        assert_eq!(format_preamp(-9), "-9.0dB");
+        for (s, v) in [
+            ("+0.0dB", Some(0)),
+            ("0", Some(0)),
+            ("-0", Some(0)),
+            ("3", Some(3)),
+            ("+3", Some(3)),
+            ("3.0dB", Some(3)),
+            ("-3.5DB", Some(-3)),
+            ("12", Some(9)),
+            ("-192", Some(-9)),
+            ("193", None),
+            ("3.10", None),
+            ("3.05", None),
+            ("3.", None),
+            ("3 dB", None),
+            ("dB", None),
+            ("", None),
+            ("+", None),
+        ] {
+            assert_eq!(parse_preamp(s), v, "{s}");
+        }
+    }
+
+    #[test]
+    fn every_mixer_has_bass_and_treble() {
+        let m = Mixer::new(spec());
+        assert_eq!(m.devmask(), 0x817);
+        assert_eq!(m.stereodevs(), 0x817);
+        assert_eq!(m.caps(), 0x817);
+        assert_eq!(m.get(dev::BASS).unwrap().encode(), 0x3232);
+        assert_eq!(m.get(dev::TREBLE).unwrap().encode(), 0x3232);
     }
 
     #[test]
@@ -301,6 +428,6 @@ mod tests {
     fn mute_only_what_exists() {
         let mut m = Mixer::new(spec());
         assert_eq!(m.set_mute(0x10), 0x10);
-        assert_eq!(m.set_mute(0x1000_0002), 0);
+        assert_eq!(m.set_mute(0x1000_0008), 0);
     }
 }

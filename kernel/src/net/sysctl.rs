@@ -1504,6 +1504,14 @@ pub(crate) fn init(s: &Sleepable) {
         // `net.link`: interface counts (`if_mib.c`) and the Ethernet
         // knob `rc.d/routing` sets.
         let link = node(t, net, 18, "link", "Link layers");
+        rw_i32(
+            t,
+            link,
+            "log_link_state_change",
+            "log interface link state change events",
+            &net::announce::LOG_LINK_STATE_CHANGE,
+            |_| true,
+        );
         let generic = node(t, link, 0, "generic", "Generic link-management");
         let system = node(t, generic, 1, "system", "system-wide statistics");
         t.add_value(

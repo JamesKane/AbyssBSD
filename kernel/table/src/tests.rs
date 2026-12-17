@@ -38,7 +38,7 @@ impl Isa {
     /// The ISA of a corpus machine. A new machine must be placed here.
     fn of(machine: &str) -> Self {
         match machine {
-            "qemu-q35" | "bhyve" | "x870e" | "macpro61" => Self::X86_64,
+            "qemu-q35" | "bhyve" | "x870e" | "macpro61" | "opt3060" => Self::X86_64,
             "qemu-virt" | "radxa-q8b" | "opi6p" => Self::Aarch64,
             m => panic!("corpus machine {m} has no ISA in driver-table's tests"),
         }
@@ -54,9 +54,14 @@ fn hex(line: &str, key: &str) -> Option<u32> {
     u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()
 }
 
-/// The PCI functions `pciconf -lv` recorded.
+/// The PCI functions `pciconf -lv` recorded under bhyve.
 fn recorded_pci() -> Vec<PciIdent> {
-    PCICONF
+    pci_in(PCICONF)
+}
+
+/// The PCI functions in `pciconf -l`'s output.
+fn pci_in(pciconf: &str) -> Vec<PciIdent> {
+    pciconf
         .lines()
         .filter(|l| l.contains("@pci"))
         .filter_map(|l| {
@@ -265,6 +270,31 @@ fn no_driver_table_has_ties() {
         }
     }
     assert!(n == 0, "{n} unresolved tie(s) in the driver tables");
+}
+
+/// The Dell OptiPlex 3060's network and disk controllers have drivers: the
+/// RTL8168H, and an AHCI controller its firmware has in RAID mode, whose
+/// class does not say AHCI.
+#[test]
+fn the_optiplexs_network_and_disk_have_drivers() {
+    let functions = pci_in(include_str!(
+        "../../../tests/corpus/opt3060/freebsd/pciconf-lvbc.txt"
+    ));
+    let driver = |vendor: u16, device: u16| {
+        let i = functions
+            .iter()
+            .find(|i| (i.vendor, i.device) == (vendor, device))
+            .expect("recorded");
+        let bids: Vec<&str> = Isa::X86_64
+            .drivers()
+            .iter()
+            .filter(|d| matches!(d.ids, Ids::Pci(t) if t.iter().any(|id| id.rank_for(i).is_some())))
+            .map(|d| d.name)
+            .collect();
+        (i.class, bids)
+    };
+    assert_eq!(driver(0x10ec, 0x8168), (0x02_00_00, Vec::from(["re"])));
+    assert_eq!(driver(0x8086, 0x2822), (0x01_04_00, Vec::from(["ahci"])));
 }
 
 /// The tables differ only by each ISA's own drivers: everything in one

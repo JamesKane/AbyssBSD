@@ -330,7 +330,7 @@ main(void)
 	two[0] = a4("127.0.0.3");
 	two[1] = a4("127.0.0.2");
 	jid = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn1", sizeof("jn1"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "ip4.addr", two, sizeof(two));
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "ip4.addr", two, sizeof(two));
 	CHECK(jid > 0, "two addresses: %s: %s", strerror(errno), err);
 	if (jid > 0) {
 		CHECK(list(jid, got, 4) == 2 && got[0].s_addr == two[0].s_addr &&
@@ -356,27 +356,27 @@ main(void)
 		CHECK(r == jid, "the same addresses again: %s: %s", strerror(errno), err);
 		bad = a4("10.9.9.9");
 		r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn1.c", sizeof("jn1.c"),
-		    "persist", NULL, 0, "ip4.addr", &bad, sizeof(bad), "path", "/", 2);
+		    "persist", NULL, (size_t)0, "ip4.addr", &bad, sizeof(bad), "path", "/", sizeof("/"));
 		CHECK(r == -1 && errno == EPERM, "outside the parent's: %d %s", r, strerror(errno));
 		dup[0] = a4("127.0.0.2");
 		dup[1] = a4("127.0.0.9");
 		r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn2", sizeof("jn2"),
-		    "persist", NULL, 0, "ip4.addr", dup, sizeof(dup), "path", "/", 2);
+		    "persist", NULL, (size_t)0, "ip4.addr", dup, sizeof(dup), "path", "/", sizeof("/"));
 		CHECK(r == -1 && errno == EADDRINUSE, "a clash: %d %s", r, strerror(errno));
 		CHECK(strcmp(err, "IPv4 addresses clash") == 0, "errmsg \"%s\"", err);
 		s1 = a4("127.0.0.2");
 		r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn3", sizeof("jn3"),
-		    "persist", NULL, 0, "ip4.addr", &s1, sizeof(s1), "path", "/", 2);
+		    "persist", NULL, (size_t)0, "ip4.addr", &s1, sizeof(s1), "path", "/", sizeof("/"));
 		CHECK(r == -1 && errno == EADDRINUSE, "one against two: %d %s", r, strerror(errno));
 		jail_remove(jid);
 	}
 	/* Two single-address jails may share the address. */
 	s1 = a4("127.0.0.4");
 	jid = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn10", sizeof("jn10"),
-	    "persist", NULL, 0, "ip4.addr", &s1, sizeof(s1), "path", "/", 2);
+	    "persist", NULL, (size_t)0, "ip4.addr", &s1, sizeof(s1), "path", "/", sizeof("/"));
 	CHECK(jid > 0, "a single address: %s: %s", strerror(errno), err);
 	r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn11", sizeof("jn11"),
-	    "persist", NULL, 0, "ip4.addr", &s1, sizeof(s1), "path", "/", 2);
+	    "persist", NULL, (size_t)0, "ip4.addr", &s1, sizeof(s1), "path", "/", sizeof("/"));
 	CHECK(r > 0, "a second one with only it: %s: %s", strerror(errno), err);
 	if (r > 0)
 		jail_remove(r);
@@ -384,7 +384,7 @@ main(void)
 		jail_remove(jid);
 	/* No address parameters: no IPv4 or IPv6 at all. */
 	jid = set(JAIL_CREATE, err, sizeof(err), 3, "name", "jn4", sizeof("jn4"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0);
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0);
 	CHECK(jid > 0, "no addresses: %s: %s", strerror(errno), err);
 	if (jid > 0) {
 		r = get(jid, err, sizeof(err), 2, "ip4", &v4, sizeof(v4), "ip6", &v6, sizeof(v6));
@@ -394,7 +394,7 @@ main(void)
 		jail_remove(jid);
 	}
 	jid = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn5", sizeof("jn5"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "ip4", &inh, sizeof(inh));
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "ip4", &inh, sizeof(inh));
 	CHECK(jid > 0, "ip4=inherit: %s: %s", strerror(errno), err);
 	if (jid > 0) {
 		r = get(jid, err, sizeof(err), 2, "ip4", &v4, sizeof(v4), "ip6", &v6, sizeof(v6));
@@ -403,25 +403,25 @@ main(void)
 		jail_remove(jid);
 	}
 	r = set(JAIL_CREATE, err, sizeof(err), 5, "name", "jn6", sizeof("jn6"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "vnet", &one, sizeof(one),
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "vnet", &one, sizeof(one),
 	    "ip4.addr", two, sizeof(two));
 	CHECK(r == -1 && errno == EINVAL, "vnet and addresses: %d %s", r, strerror(errno));
 	CHECK(strstr(err, "vnet jails cannot have IP address restrictions") != NULL, "errmsg \"%s\"",
 	    err);
 	r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn7", sizeof("jn7"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "ip4.addr", two, 6);
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "ip4.addr", two, (size_t)6);
 	CHECK(r == -1 && errno == EINVAL, "an odd length: %d %s", r, strerror(errno));
 	dup[0] = dup[1] = a4("127.0.0.5");
 	r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn8", sizeof("jn8"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "ip4.addr", dup, sizeof(dup));
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "ip4.addr", dup, sizeof(dup));
 	CHECK(r == -1 && errno == EINVAL, "a duplicate: %d %s", r, strerror(errno));
 	bro = a4("255.255.255.255");
 	r = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn9", sizeof("jn9"),
-	    "path", "/", sizeof("/"), "persist", NULL, 0, "ip4.addr", &bro, sizeof(bro));
+	    "path", "/", sizeof("/"), "persist", NULL, (size_t)0, "ip4.addr", &bro, sizeof(bro));
 	CHECK(r == -1 && errno == EINVAL, "a broadcast address: %d %s", r, strerror(errno));
 	s1 = a4("127.0.0.1");
 	jid = set(JAIL_CREATE, err, sizeof(err), 5, "name", "jn12", sizeof("jn12"),
-	    "persist", NULL, 0, "ip4.addr", &s1, sizeof(s1), "path", "/", 2,
+	    "persist", NULL, (size_t)0, "ip4.addr", &s1, sizeof(s1), "path", "/", sizeof("/"),
 	    "allow.raw_sockets", &one, sizeof(one));
 	CHECK(jid > 0, "a loopback jail: %s: %s", strerror(errno), err);
 	if (jid > 0) {
@@ -429,7 +429,7 @@ main(void)
 		jail_remove(jid);
 	}
 	jid = set(JAIL_CREATE, err, sizeof(err), 3, "name", "jn13", sizeof("jn13"),
-	    "persist", NULL, 0, "path", "/", 2);
+	    "persist", NULL, (size_t)0, "path", "/", sizeof("/"));
 	CHECK(jid > 0, "a jail with no addresses: %s: %s", strerror(errno), err);
 	if (jid > 0) {
 		child(jid, 0);
@@ -439,7 +439,7 @@ main(void)
 		struct in6_addr l6 = in6addr_loopback;
 
 		jid = set(JAIL_CREATE, err, sizeof(err), 4, "name", "jn14", sizeof("jn14"),
-		    "persist", NULL, 0, "ip6.addr", &l6, sizeof(l6), "path", "/", 2);
+		    "persist", NULL, (size_t)0, "ip6.addr", &l6, sizeof(l6), "path", "/", sizeof("/"));
 		CHECK(jid > 0, "an inet6 jail: %s: %s", strerror(errno), err);
 		if (jid > 0) {
 			child6(jid);

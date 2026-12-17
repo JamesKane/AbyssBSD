@@ -55,7 +55,7 @@ use crate::hw::{Chip, HwError, LinkMode, Regs, Rings, multicast_hash};
 use crate::phy::{Mii, Phy, Speed, Status as PhyStatus};
 use crate::regs as r;
 use crate::ring::{self, ReturnRing, StdRing, TxRing};
-use nicwatch::TxWatchdog;
+use nicwatch::{TxWatchdog, UpDown};
 
 /// Slots per DMA chunk (32 KiB).
 const SLOTS_PER_CHUNK: usize = 16;
@@ -79,6 +79,8 @@ enum State {
     Down = 1,
     /// Detaching.
     Stopped = 2,
+    /// Stopped, the interface being down: [`Shared::follow`] starts it.
+    Off = 3,
 }
 
 impl State {
@@ -86,6 +88,7 @@ impl State {
         match v {
             0 => Self::Running,
             1 => Self::Down,
+            3 => Self::Off,
             _ => Self::Stopped,
         }
     }
@@ -199,6 +202,8 @@ pub struct Shared {
     filter: SpinLock<(u32, Vec<[u8; 6]>)>,
     unit: u32,
     lladdr: [u8; 6],
+    /// The interface went down or up.
+    updown: UpDown,
     state: AtomicU8,
     /// The link as the `core` lock holder last saw it, for senders and
     /// media queries, which do not take that lock.
@@ -474,6 +479,54 @@ impl Shared {
         drop(batch);
     }
 
+    /// Stops the chip for a down interface (`bge_stop`), the `core` lock
+    /// held.
+    fn halt(&self, core: &mut Core) {
+        {
+            let mut tx = self.tx.lock();
+            if !matches!(self.state(), State::Running | State::Down) {
+                return;
+            }
+            self.set_state(&mut tx, State::Off);
+            tx.wd.clear();
+        }
+        core.failures = 0;
+        self.chip.stop();
+        self.tx.lock().ring.reset();
+        // "Clear MAC's link state (PHY may still have link UP)."
+        core.link = PhyStatus::Down;
+        *self.link.lock() = PhyStatus::Down;
+    }
+
+    /// The interface went down, or is up again (`SIOCSIFFLAGS`), done in the
+    /// tick thread: stops the chip (`bge_stop`), or starts it afresh, its
+    /// link negotiated anew.
+    fn follow(&self, s: &Sleepable) {
+        let mut g = self.core.lock(s);
+        if self.updown.take_stop() {
+            self.halt(&mut g);
+        }
+        let off = self.state() == State::Off;
+        let start = self.updown.start(off);
+        if start {
+            {
+                // Unless detach began meanwhile.
+                let mut tx = self.tx.lock();
+                if self.state() != State::Off {
+                    return;
+                }
+                self.set_state(&mut tx, State::Down);
+            }
+            self.reinit(&mut g);
+        }
+        drop(g);
+        if start {
+            // The PHY was reset: the link is down until it has negotiated,
+            // however soon that is.
+            self.port.link_state(false);
+        }
+    }
+
     /// The once-a-second tick (`bge_tick`).
     fn tick(&self, s: &Sleepable) {
         let mut g = self.core.lock(s);
@@ -483,7 +536,7 @@ impl Shared {
                 self.reinit(&mut g);
                 return;
             }
-            State::Stopped => return,
+            State::Off | State::Stopped => return,
         }
         let link = self.link_update(&mut g);
         let fire = {
@@ -613,12 +666,17 @@ impl Link for Iface {
     }
 
     fn link_status(&self) -> Option<bool> {
-        Some(link_is_up(&self.0.core_link()))
+        // About to restart, its link is not what the PHY still says.
+        let off = self.0.state() == State::Off;
+        Some(!self.0.updown.pending(off) && link_is_up(&self.0.core_link()))
     }
 
     fn flags_changed(&self, fl: u32) {
         self.0.filter.lock().0 = fl;
         self.0.apply_filter();
+        if self.0.updown.set(fl & iff::UP != 0) {
+            self.0.wake.wake_all();
+        }
     }
 
     fn multicast_changed(&self, groups: &[[u8; 6]]) {
@@ -793,6 +851,7 @@ impl Driver for Bge {
                 filter: SpinLock::new((0, Vec::new())),
                 unit,
                 lladdr,
+                updown: UpDown::new(),
                 state: AtomicU8::new(State::Down as u8),
                 link: SpinLock::new(PhyStatus::Down),
                 core: Mutex::new(
@@ -834,10 +893,16 @@ impl Driver for Bge {
             .spawn(move |s| {
                 let stopped = || tick.state() == State::Stopped;
                 loop {
-                    let mut done = stopped;
+                    let asked = || tick.updown.pending(tick.state() == State::Off);
+                    let mut done = || stopped() || asked();
                     bus::manager().wait_timeout(s, &tick.wake, &mut done, TICK_NS);
                     if stopped() {
                         break;
+                    }
+                    if asked() {
+                        // The link gets a tick's time before it is read.
+                        tick.follow(s);
+                        continue;
                     }
                     tick.tick(s);
                 }

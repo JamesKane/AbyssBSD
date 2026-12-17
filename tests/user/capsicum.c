@@ -8,9 +8,10 @@
  * marked for it fail with ECAPMODE, paths resolve only beneath a directory
  * descriptor (no AT_FDCWD, no absolute paths, no escaping ".."), a file
  * opened through a limited directory inherits its rights, signals go only
- * to the process itself, ptrace(2) and clock_nanosleep(2) are refused (as
- * 15.1 refuses them; 16 lets ptrace in, behind checks of its own), sysctl
- * reads only what is marked for it (EPERM otherwise, as 15.1 has it), and
+ * to the process itself, ptrace(2) serves only requests about the process
+ * itself and clock_nanosleep(2) is allowed (as of 15.2; 15.1 refused both),
+ * get- and setpriority(2) reach only the process itself (15.2), sysctl
+ * reads only what is marked for it (ECAPMODE otherwise; 15.1 said EPERM), and
  * PROC_TRAPCAP_CTL turns capability errors into SIGTRAP (TRAP_CAP).
  *
  * Exits 0 on success; prints what failed otherwise.
@@ -20,10 +21,12 @@
 #include <sys/capsicum.h>
 #include <sys/filio.h>
 #include <sys/procctl.h>
+#include <sys/resource.h>
 #include <sys/ptrace.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/thr.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 
@@ -239,8 +242,9 @@ sandboxed(void)
 	/* A process of this one's user, to try to trace from the sandbox:
 	 * it lives until the pipe closes. */
 	struct timespec nap = { 0, 1000 };
-	int hold[2];
-	pid_t other;
+	int hold[2], status = 0;
+	pid_t other, traced;
+	long tid;
 	char c;
 
 	CHECK(pipe(hold) == 0, "%s", strerror(errno));
@@ -271,19 +275,36 @@ sandboxed(void)
 	/* Signals only to itself. */
 	CHECK(kill(getpid(), 0) == 0, "%s", strerror(errno));
 	FAILS(kill(getppid(), 0), ECAPMODE);
-	/* No tracing, of another process or of itself. */
+	/* No tracing of another process; of itself, some requests. */
 	FAILS(ptrace(PT_ATTACH, other, NULL, 0), ECAPMODE);
-	FAILS(ptrace(PT_TRACE_ME, 0, NULL, 0), ECAPMODE);
+	CHECK(thr_self(&tid) == 0, "%s", strerror(errno));
+	CHECK(ptrace(PT_CLEARSTEP, (pid_t)tid, NULL, 0) == 0, "%s",
+	    strerror(errno));
+	FAILS(ptrace(PT_CLEARSTEP, getpid(), NULL, 0), ECAPMODE);
+	traced = fork();
+	if (traced == 0)
+		_exit(ptrace(PT_TRACE_ME, 0, NULL, 0) == 0 ? 0 : errno);
+	CHECK(traced > 0, "%s", strerror(errno));
+	CHECK(waitpid(traced, &status, 0) == traced && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == 0, "PT_TRACE_ME: status %#x", status);
+	CHECK(clock_nanosleep(CLOCK_MONOTONIC, 0, &nap, NULL) == 0, "%s",
+	    strerror(errno));
+	/* Priorities: its own only (15.2). */
 	errno = 0;
-	CHECK(clock_nanosleep(CLOCK_MONOTONIC, 0, &nap, NULL) != 0 &&
-	    errno == ECAPMODE, "%s (%d)", strerror(errno), errno);
+	CHECK(getpriority(PRIO_PROCESS, 0) != -1 || errno == 0, "%s",
+	    strerror(errno));
+	CHECK(setpriority(PRIO_PROCESS, getpid(), 0) == 0, "%s",
+	    strerror(errno));
+	FAILS(getpriority(PRIO_PROCESS, other), ECAPMODE);
+	FAILS(setpriority(PRIO_PROCESS, other, 0), ECAPMODE);
+	FAILS(getpriority(PRIO_USER, 0), ECAPMODE);
 	(void)close(hold[1]);
 	/* Some sysctl nodes, not others. */
 	len = sizeof(ostype);
 	CHECK(sysctlbyname("kern.ostype", ostype, &len, NULL, 0) == 0,
 	    "%s", strerror(errno));
 	len = sizeof(openfiles);
-	FAILS(sysctlbyname("kern.openfiles", &openfiles, &len, NULL, 0), EPERM);
+	FAILS(sysctlbyname("kern.openfiles", &openfiles, &len, NULL, 0), ECAPMODE);
 	/* Through a limited directory, files inherit its rights. */
 	cap_rights_init(&r, CAP_LOOKUP, CAP_READ, CAP_FSTAT);
 	CHECK(cap_rights_limit(d, &r) == 0, "%s", strerror(errno));

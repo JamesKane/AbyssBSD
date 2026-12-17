@@ -56,13 +56,16 @@ static int failed;
 	}								\
 } while (0)
 
-/* `r` failed with `want`. */
+/* `r` failed with `want` (strerror's buffer is shared: copy each). */
 #define	FAILS(r, want) do {						\
 	errno = 0;							\
 	long r_ = (long)(r);						\
 	int e_ = errno;							\
+	char got_[64], want_[64];					\
+	strlcpy(got_, strerror(e_), sizeof(got_));			\
+	strlcpy(want_, strerror(want), sizeof(want_));			\
 	CHECK(r_ == -1 && e_ == (want), "got %ld (%s), want %s", r_,	\
-	    strerror(e_), strerror(want));				\
+	    got_, want_);						\
 } while (0)
 
 static char dir[64];
@@ -553,7 +556,8 @@ renames(void)
 	/* Before the kinds are compared. */
 	FAILS(renameat2(AT_FDCWD, a, AT_FDCWD, dir, AT_RENAME_NOREPLACE),
 	    EEXIST);
-	FAILS(renameat2(AT_FDCWD, a, AT_FDCWD, c, 0x2), EINVAL);
+	/* A flag 15.2 does not have (0x2 is its AT_RENAME_EXCHANGE). */
+	FAILS(renameat2(AT_FDCWD, a, AT_FDCWD, c, 0x4), EINVAL);
 	CHECK(renameat2(AT_FDCWD, a, AT_FDCWD, c, AT_RENAME_NOREPLACE) == 0,
 	    "%s", strerror(errno));
 	CHECK(stat(a, &st) == -1 && stat(c, &st) == 0, "moved");

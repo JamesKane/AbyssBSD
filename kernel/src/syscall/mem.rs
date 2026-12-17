@@ -195,6 +195,9 @@ fn file_object(
         if flags & MAP_PRIVATE != 0 {
             return Err(Errno::EINVAL);
         }
+        if prot.contains(Prot::EXEC) && d.ops.refuses_exec() {
+            return Err(Errno::EINVAL);
+        }
         let page = pos / PAGE_SIZE;
         let object = d.ops.mmap(page, len.div_ceil(PAGE_SIZE))?;
         return Ok((

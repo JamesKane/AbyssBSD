@@ -125,6 +125,39 @@ impl Model {
     fn revision(self) -> u32 {
         self.0 & 0xf
     }
+
+    /// Whether this CPU may go on using a translation after the barrier
+    /// that follows its broadcast invalidation, unless a second one follows
+    /// (SA-26:31; FreeBSD 15.2's `pmap_multiple_tlbi_check`). Every
+    /// revision of these has the fault.
+    #[must_use]
+    pub fn repeats_broadcast_invalidation(self) -> bool {
+        self.implementer() == 0x41
+            && matches!(
+                self.part(),
+                0xd0b // Cortex-A76, 4193800
+                | 0xd0c // Neoverse-N1, 4193800
+                | 0xd0d // Cortex-A77, 4193798
+                | 0xd0e // Cortex-A76AE, 4193801
+                | 0xd40 // Neoverse-V1, 4193790
+                | 0xd41 // Cortex-A78, 4193791
+                | 0xd42 // Cortex-A78AE, 4193793
+                | 0xd44 // Cortex-X1, 4193791
+                | 0xd47 // Cortex-A710, 4193788
+                | 0xd48 // Cortex-X2, 4193788
+                | 0xd49 // Neoverse-N2, 4193789
+                | 0xd4b // Cortex-A78C, 4193794
+                | 0xd4c // Cortex-X1C, 4193792
+                | 0xd4e // Cortex-X3, 4193786
+                | 0xd4f // Neoverse-V2, 4193787
+                | 0xd82 // Cortex-X4, 4118414
+                | 0xd83 // Neoverse-V3AE, 4193784
+                | 0xd84 // Neoverse-V3, 4193784
+                | 0xd85 // Cortex-X925, 4193781
+                | 0xd8c // C1-Ultra, 4193780
+                | 0xd90 // C1-Premium, 4193780
+            )
+    }
 }
 
 impl fmt::Display for Model {

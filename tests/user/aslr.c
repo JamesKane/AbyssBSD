@@ -4,12 +4,14 @@
  * aslr: checks that what the auxiliary vector reports matches where exec
  * really put the stack and the shared page, wherever randomization put
  * them: the stack base is above this frame and within the stack limit,
- * ps_strings sits at the base, and the time keeping is readable.
+ * ps_strings sits at the stack's top, which is the base less a random,
+ * pointer-aligned offset within the page (exec_map_stack), and the time
+ * keeping is readable.
  *
  * Exits 0 on success; prints what failed otherwise.
  */
 
-#include <sys/types.h>
+#include <sys/param.h>
 #include <sys/auxv.h>
 #include <sys/exec.h>
 #include <sys/time.h>
@@ -21,7 +23,7 @@
 int
 main(void)
 {
-	uintptr_t base = 0, lim = 0, ps = 0, here;
+	uintptr_t base = 0, lim = 0, ps = 0, here, top;
 	struct vdso_timekeep *tk = NULL;
 
 	if (elf_aux_info(AT_USRSTACKBASE, &base, sizeof(base)) != 0 ||
@@ -37,7 +39,9 @@ main(void)
 		    (u_long)here, (u_long)(base - lim), (u_long)base);
 		return (1);
 	}
-	if (ps != base - sizeof(struct ps_strings)) {
+	top = ps + sizeof(struct ps_strings);
+	if (top > base || top <= base - PAGE_SIZE ||
+	    top % sizeof(void *) != 0) {
 		printf("aslr: ps_strings %#lx, stack base %#lx\n", (u_long)ps,
 		    (u_long)base);
 		return (1);

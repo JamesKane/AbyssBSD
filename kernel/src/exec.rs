@@ -125,7 +125,8 @@ pub(crate) struct Layout {
     /// Where `mmap` without an address starts looking (FreeBSD's
     /// `anon_loc`).
     pub(crate) anon_loc: u64,
-    /// The top of the stack (`AT_USRSTACKBASE`).
+    /// The top of the stack, random within its page (`vm_stacktop`;
+    /// `AT_USRSTACKBASE` is the page above).
     pub(crate) stack_top: u64,
     /// The shared page.
     pub(crate) shared_page: u64,
@@ -1060,9 +1061,10 @@ fn build_stack(
         entries.push((at::KPRELOAD, vdso));
     }
     entries.extend([
-        // The top itself, `ps_strings` right below it, as FreeBSD 15.1
-        // reports it (tests/user/aslr.c, which passes there).
-        (at::USRSTACKBASE, top),
+        // The page above the top, which randomization moved down within
+        // it, as `kern.usrstack` says (`round_page(vm_stacktop)` in
+        // `__elfN(freebsd_copyout_auxargs)`).
+        (at::USRSTACKBASE, top.next_multiple_of(PAGE_SIZE)),
         (at::USRSTACKLIM, aux.stack_lim),
         (at::NULL, 0),
     ]);

@@ -64,6 +64,20 @@ impl FileCaps {
         Err(Errno::ENOTCAPABLE)
     }
 
+    /// What both these and `o` allow (`filecaps_intersect`).
+    pub(super) fn intersect(mut self, o: Self) -> Self {
+        self.rights = self.rights.intersection(&o.rights);
+        self.fcntls &= o.fcntls;
+        self.ioctls = match (self.ioctls, o.ioctls) {
+            (Some(mut a), Some(b)) => {
+                a.retain(|c| b.contains(c));
+                Some(a)
+            }
+            (a, b) => a.or(b),
+        };
+        self
+    }
+
     /// Narrows the rights to `rights` (`kern_cap_rights_limit`): without
     /// `CAP_IOCTL` no ioctl stays allowed, without `CAP_FCNTL` no `fcntl`.
     /// Widening them is `ENOTCAPABLE` (`CAPFAIL_INCREASE`).

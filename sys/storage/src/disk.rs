@@ -34,7 +34,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::hold::{Hold, Who};
+use crate::hold::{Hold, Named, Who};
 use abi::errno::Errno;
 use bus::Gate;
 use sched::lock::{LockClass, Mutex};
@@ -291,25 +291,30 @@ pub struct Disk {
     /// `d_devstat`, or its driver's.
     device_stat: Option<Arc<Stat>>,
     target: Target,
-    /// A file system has it mounted, or swap or dumps use it: see [`MountClaim`].
-    mounted: core::sync::atomic::AtomicBool,
+    /// [`FREE`], or what a [`MountClaim`] holds it for: [`MOUNTED`] or [`SWAP`].
+    claimed: core::sync::atomic::AtomicU8,
     /// A partition withdrawn from its table (spoiled, deleted): GEOM withers its provider,
     /// and its consumers get `ENXIO`.
     withered: core::sync::atomic::AtomicBool,
 }
 
-/// What holds a disk for itself: see [`Disk::claim_for_mount`].
+/// [`Disk`]'s `claimed`: no claim.
+const FREE: u8 = 0;
+/// A file system has it mounted.
+const MOUNTED: u8 = 1;
+/// It is a swap device.
+const SWAP: u8 = 2;
+
+/// What holds a disk for itself: see [`Named::claim_for_mount`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
     /// A mounted file system (`g_vfs_open`), which writes if it is read-write.
     Mount { writes: bool },
     /// A swap device (`swapongeom`).
     Swap,
-    /// A dump device, which holds no access counts (`dumpon` closes it again).
-    Dump,
 }
 
-/// A disk held for one mounted file system, swap device or dump device, until it is dropped.
+/// A disk held for one mounted file system or swap device, until it is dropped.
 /// Two mounts of one disk would each cache and rewrite the same blocks and undo each other's
 /// changes, so a second claim is refused, for reading too, as `ffs_mountfs`, `mountmsdosfs`
 /// and `iso_mountfs` claim the device's `si_mountpt` and fail with `EBUSY`
@@ -354,9 +359,39 @@ impl Drop for MountClaim {
     fn drop(&mut self) {
         self.hold = None;
         self.disk
-            .mounted
-            .store(false, core::sync::atomic::Ordering::Release);
+            .claimed
+            .store(FREE, core::sync::atomic::Ordering::Release);
     }
+}
+
+/// Claims the disk for a mount or a swap device: `EBUSY` if it has one, `EPERM` if another
+/// holder refuses its access counts ([`Named::access`]).
+pub(crate) fn claim_for_mount(on: &Named, s: &Sleepable, by: Use) -> Result<MountClaim, Errno> {
+    use core::sync::atomic::Ordering;
+    let state = match by {
+        Use::Mount { .. } => MOUNTED,
+        Use::Swap => SWAP,
+    };
+    on.claimed
+        .compare_exchange(FREE, state, Ordering::AcqRel, Ordering::Relaxed)
+        .map_err(|_| Errno::EBUSY)?;
+    // Dropped on a failure, which gives the flag back.
+    let mut claim = MountClaim {
+        disk: Arc::clone(on),
+        hold: None,
+    };
+    // No file system over bytes a kernel dump may write (docs/DUMP.md §7). Asked with the
+    // claim taken, as a dump device is configured first and then asks for claims, so one of
+    // two at once sees the other. Swap may share the device: a dump is written when no page
+    // will be read back, and FreeBSD's `rc` makes one partition both.
+    if state == MOUNTED && crate::dump::overlaps(on) {
+        return Err(Errno::EBUSY);
+    }
+    claim.hold = match by {
+        Use::Mount { writes } => Some(on.access(s, Who::Mount, mount_access(writes))?),
+        Use::Swap => Some(on.access(s, Who::Swap, geom::Access::new(1, 1, 0))?),
+    };
+    Ok(claim)
 }
 
 /// What the last writer's close of `disk` brings: a taste of its table, and of its names.
@@ -432,30 +467,6 @@ pub fn reserve_unit(name: &'static str, unit: u32) -> bool {
 }
 
 impl Disk {
-    /// Claims the disk for a mount, a swap device or a dump device: `EBUSY` if it has one,
-    /// `EPERM` if another holder refuses its access counts ([`Disk::access`]).
-    pub fn claim_for_mount(self: &Arc<Self>, s: &Sleepable, by: Use) -> Result<MountClaim, Errno> {
-        use core::sync::atomic::Ordering;
-        // Not over bytes a kernel dump may write (docs/DUMP.md §7).
-        if crate::dump::overlaps(self) {
-            return Err(Errno::EBUSY);
-        }
-        self.mounted
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
-            .map_err(|_| Errno::EBUSY)?;
-        // Dropped on a failure, which gives the flag back.
-        let mut claim = MountClaim {
-            disk: Arc::clone(self),
-            hold: None,
-        };
-        claim.hold = match by {
-            Use::Mount { writes } => Some(self.access(s, Who::Mount, mount_access(writes))?),
-            Use::Swap => Some(self.access(s, Who::Swap, geom::Access::new(1, 1, 0))?),
-            Use::Dump => None,
-        };
-        Ok(claim)
-    }
-
     /// Its name (`vtbd0`, `vtbd0p1`).
     #[must_use]
     pub fn name(&self) -> &str {
@@ -714,9 +725,9 @@ impl Disk {
         }
     }
 
-    /// Whether a file system holds it (or its whole disk's claim).
+    /// Whether a file system holds it.
     pub(crate) fn is_mounted(&self) -> bool {
-        self.mounted.load(Ordering::Acquire)
+        self.claimed.load(Ordering::Acquire) == MOUNTED
     }
 
     /// Where a dump to this disk starts on the disk its driver serves: its partitions' offsets
@@ -1249,7 +1260,7 @@ fn new_partition(disk: &Arc<Disk>, e: &geom::table::Entry, batch: u64) -> Arc<Di
         description: SpinLock::new(Description::default()),
         provider_stat: devstat::for_provider(serial),
         device_stat: None,
-        mounted: core::sync::atomic::AtomicBool::new(false),
+        claimed: core::sync::atomic::AtomicU8::new(FREE),
         withered: core::sync::atomic::AtomicBool::new(false),
         target: Target::Partition {
             parent: Arc::clone(disk),
@@ -1578,7 +1589,7 @@ pub fn publish(s: &Sleepable, info: DiskInfo, queues: Arc<dyn DiskQueues>) -> Ar
         table: SpinLock::new(None),
         description: SpinLock::new(Description::default()),
         provider_stat: devstat::for_provider(serial),
-        mounted: core::sync::atomic::AtomicBool::new(false),
+        claimed: core::sync::atomic::AtomicU8::new(FREE),
         withered: core::sync::atomic::AtomicBool::new(false),
         device_stat: Stat::device(
             info.name,
@@ -1692,6 +1703,12 @@ pub fn find(name: &str) -> Option<Arc<Disk>> {
                 .find(|d| d.label_names().iter().any(|a| a == name))
         })
         .cloned()
+}
+
+/// As [`find`], keeping the name it was found by: a mount through a label holds the label.
+#[must_use]
+pub fn find_named(name: &str) -> Option<Named> {
+    find(name).map(|d| Named::new(d, name))
 }
 
 /// Every published disk and partition, by name.

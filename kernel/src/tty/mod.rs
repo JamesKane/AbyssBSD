@@ -1400,6 +1400,9 @@ impl Tty {
         if pgrp <= 0 || !in_session {
             return Err(Errno::EPERM);
         }
+        // The wait above let it go: it may be gone (15.2's second
+        // `ttydev_enter`).
+        let st = self.enter(s)?;
         {
             let mut c = self.ctty.lock();
             if c.sid != p.sid() {
@@ -1407,6 +1410,7 @@ impl Tty {
             }
             c.pgrp = pgrp;
         }
+        drop(st);
         self.fg_gen.fetch_add(1, Ordering::Release);
         self.bg_wait.wake_all();
         Ok(())
@@ -1417,16 +1421,23 @@ impl Tty {
     /// holds, or whose holder's node was revoked since it took it (init's
     /// `revoke` before it gives the console to `rc.shutdown`).
     fn set_ctty(&self, s: &Sleepable, unit: Option<Unit>) -> Result<(), Errno> {
-        let epochs = self.enter(s)?.epoch;
+        drop(self.enter(s)?);
         self.background(s, SIGTTOU)?;
         let p = Process::current().ok_or(Errno::EPERM)?;
+        // Held until it is the session's, so that it is not gone by then
+        // (15.2's second `ttydev_enter`).
+        let st = self.enter(s)?;
+        let epochs = st.epoch;
         if p.pid() != p.sid() {
             return Err(Errno::EPERM);
         }
         if self.ctty.lock().sid == p.sid() {
             return Ok(());
         }
-        let others = TTYS.lock().iter().any(|t| t.ctty.lock().sid == p.sid());
+        // The list held too: the session gets one terminal, whichever of
+        // its leader's threads asks first.
+        let ttys = TTYS.lock();
+        let others = ttys.iter().any(|t| t.ctty.lock().sid == p.sid());
         let mut c = self.ctty.lock();
         let revoked = c.unit.is_some_and(|u| epochs[u.index()] != c.epoch);
         if others || (c.sid != 0 && !revoked) {
@@ -1439,6 +1450,8 @@ impl Tty {
             epoch: unit.map_or(0, |u| epochs[u.index()]),
         };
         drop(c);
+        drop(ttys);
+        drop(st);
         self.fg_gen.fetch_add(1, Ordering::Release);
         Ok(())
     }

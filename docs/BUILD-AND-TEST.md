@@ -52,9 +52,11 @@ Implemented so far:
 
 ```
 cargo xtask build   --arch <x86_64|aarch64|all> [--release] [--ktest]   # loader + kernel
-cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."] [--root md|installed]
+cargo xtask image   --arch <a> [--release] [--ktest] [--cmdline "..."] [--root md|installed|board|stick|release]
                     # GPT disk, FAT32 ESP -> build/<arch>/; `installed` is the multi-user
-                    # boot's UFS2 root (disk-installed.img; makefs, so with --remote)
+                    # boot's UFS2 root (disk-installed.img; makefs, so with --remote, as the
+                    # rest are); `board` adds DHCP and sshd with --authorized-key; `stick` is
+                    # that for a USB stick; `release` is what INSTALL.md installs
 cargo xtask run     --arch <a> [--release] [--ktest] [--cmdline "..."] [--smp N] [--mem SIZE]
                     [--gdb] [--display] [--el2] [--iommu] [--vmm qemu|bhyve]
                     [--disk IMAGE] [--net] [--forward HOST:GUEST]...   # a made image; QEMU's
@@ -231,18 +233,37 @@ and mounted by `mount_cd9660` five ways (Rock Ridge, `-r`, `-r -j`, `-r -j -g`, 
 `/usr/tests/iso`; the kernel test mounts the image the same five ways and must print the same, and
 `lib/fs/cd9660`'s host test compares its own listing with them.
 
-`cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--dry-run]` puts
-a kernel (a release build, or `--kernel`), with the modules beside it, on a reference machine that is running AbyssBSD from its
-designated disk, and sets BootNext to AbyssBSD's entry. Nothing is written unless `/` is
+`cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader]
+[--dry-run]` tries a kernel for one boot on a reference machine that is running AbyssBSD from its
+designated disk, and then makes it the machine's:
+
+```sh
+cargo xtask deploy --machine x870e --reboot     # copy it, boot it once, see that it came up
+cargo xtask deploy --machine x870e --keep       # it works: make it /boot/kernel
+```
+
+Nothing is written unless `/` is
 `gpt/abyssroot`, `gpt/abyssroot` and `gpt/abyssefi` are on one disk, that disk's serial number
 (`camcontrol identify`) is the machine's designated one, and the AbyssBSD boot entry's device path
-names that `abyssefi` partition. A module loads only into the kernel of its own build, so those
-beside the kernel file go to `/boot/kernel` with it (MODULES.md). Each file's old copy is kept as
-`.prev` (`/boot/kernel/kernel.prev`); the new one's SHA-256 is checked before and after the move. `--reboot` restarts the machine and waits for it to
-come back in AbyssBSD with the same hash; `--dry-run` makes the checks only. The address is the
+names that `abyssefi` partition. The kernel (a release build, or `--kernel`) and the modules beside
+its file, which load only into the kernel of their own build (MODULES.md), go to `/boot/kernel.test`,
+each one's SHA-256 checked. `nextboot` arms that directory for one boot, with a panic resetting the
+machine after 15 seconds, and BootNext is set to AbyssBSD's entry. `--reboot` restarts the machine
+and waits for it to come back on that kernel. If it comes back on the old one, because the new one
+did not load or panicked, that is an error. `/boot/kernel` is not touched by any of this, so the next
+boot of AbyssBSD takes the old kernel; which system the firmware starts next is its own default's
+choice.
+
+`--keep` works while the machine runs the kernel being tried, and only if the files in
+`/boot/kernel.test` are still those it was started from. It puts them into `/boot/kernel` one by one,
+the kernel last, and keeps the old directory as `/boot/kernel.old`. `--reboot --keep` does both at
+once, for a kernel whose coming up is proof enough. `--dry-run` makes the checks only. A loader from
+before 2026-12-16 does not read `nextboot.conf`, and `deploy` says so and writes nothing; `--loader`
+replaces it with this tree's, keeping the old one as `.prev` beside it. The address is the
 last known one (both machines take theirs by DHCP): `--host` or `ABYSS_X870E_HOST` /
 `ABYSS_OPI6P_HOST` overrides it, and host keys go to `~/.ssh/known_hosts.abyss` (`--known-hosts`).
-It does not install AbyssBSD on a blank disk, the loader, or the root file system. That is [INSTALL.md](INSTALL.md), which `cargo xtask --remote install-test --arch <a>` runs as written: the guide's `sh install` blocks onto an empty disk, then a boot of it.
+The `<arch>-deploy` boot cases run it against a machine in QEMU.
+It does not install AbyssBSD on a blank disk, or the root file system. That is [INSTALL.md](INSTALL.md), which `cargo xtask --remote install-test --arch <a>` runs as written: the guide's `sh install` blocks onto an empty disk, then a boot of it.
 
 Planned for later phases:
 
@@ -355,6 +376,69 @@ and runs `xtask/src/net.rs`'s script: the DHCP and SLAAC addresses and default r
 `ping -6` to the router, DNS, `fetch` over HTTPS, `pkg install`, then `ssh` and an `scp` round trip
 from the host with a key made for the run.
 `cargo xtask --remote freebsd-net` runs the same script against FreeBSD 15.1.
+
+The stick cases, `x86_64-stick` and `aarch64-stick` (QEMU, FreeBSD hosts only), boot the image below
+from USB mass storage on a machine whose NVMe disk is blank, and check over `ssh` that the root is
+the stick's and the disk is untouched (`xtask/src/stick.rs`). Then `install` (below) puts AbyssBSD on
+the disk from there, which boots without the stick, as `install-test` has it.
+
+The nextboot cases, `x86_64-nextboot` and `aarch64-nextboot` (QEMU, FreeBSD hosts only), boot another
+kernel once, as below, and panic in it (`xtask/src/nextboot.rs`): the reset brings the normal kernel
+back. The other kernel starts single-user, because `rc` removes `/boot/nextboot.conf` on every
+multi-user boot, which would hide a loader that did not switch it off. A file that is not a kernel is
+tried too, and `fsck_ffs` then finds nothing wrong with the file system the loader wrote to.
+
+### Trying a kernel for one boot
+
+FreeBSD's `nextboot(8)` works on a UFS root. The kernel and its modules go in a directory of their own
+in `/boot`, as modules load only into the kernel of their own build:
+
+```sh
+mkdir /boot/kernel.test                        # then copy the kernel, *.ko and linker.hints there
+nextboot -k kernel.test                        # or: reboot -k kernel.test
+shutdown -r now
+sysctl kern.bootfile                           # /boot/kernel.test/kernel
+```
+
+The loader switches `/boot/nextboot.conf` off before it starts that kernel, so the next reset, for
+whatever reason, boots `/boot/kernel` again. `-e name=value` and `-o "-s -v"` last one boot too. The
+machine still has to start this loader after the reset: where the firmware's default is another
+system, set BootNext as well. A kernel that hangs needs a watchdog, or a person, to reset it.
+`cargo xtask deploy` (above) does all of this for a reference machine.
+
+### A USB stick for a test machine
+
+A stick starts a machine that has no other system on its disk, or a broken one. It carries the base
+system, the kernel and modules, DHCP on every interface, and `sshd`, which lets root in by key only.
+On the machine's own console, root has no password. Its host name is `abyss-stick`, and no installed
+disk uses its partition labels (`stickefi`, `stickroot`).
+
+```sh
+cargo xtask --remote image --arch x86_64 --release --root stick \
+    --authorized-key "$(cat ~/.ssh/id_ed25519.pub)"
+scp abyss-build:abyss/src/build/x86_64/disk-stick.img ~/.cache/stick/
+tools/stick/write.sh --list                                # the stick and its serial number
+sudo tools/stick/write.sh ~/.cache/stick/disk-stick.img /dev/sdX --serial S    # erases it
+```
+
+**Installing from it.** With the machine started from the stick, this runs INSTALL.md's own steps on
+it over `ssh`, so AbyssBSD's `gpart`, `growfs`, `fsck_ffs` and the rest do the work. The image is
+streamed from here in place of the guide's copy:
+
+```sh
+cargo xtask --remote image --arch x86_64 --release --root release
+scp abyss-build:abyss/src/build/x86_64/disk-release.img ~/.cache/stick/
+ssh root@H geom disk list                                  # the disk and its serial number
+cargo xtask install --arch x86_64 --image ~/.cache/stick/disk-release.img \
+    --host H --disk nda0 --serial S [--erase] [--swap 8g]
+```
+
+Before it writes anything, it checks that the machine runs AbyssBSD from a stick, that the disk has
+that serial number, and that nothing on the disk is in use. It refuses a disk that holds a partition
+table unless `--erase` is given. **`--erase` destroys every partition on that disk**, so it is not for
+a disk shared with another system. `~/.ssh/id_ed25519.pub` (or `--authorized-key`) becomes root's
+key. Root's console password stays empty unless `--password-file` gives one. No firmware boot entry is
+made: the machine boots the disk by the removable-media path.
 
 ### Differential captures
 
@@ -649,7 +733,8 @@ pipeline definition stays thin.
 - The kernel mirrors its console into a persistent RAM ring. After a reset, the loader saves the
   previous boot's log to `EFI/ABYSS/PREVLOG.TXT` on the ESP (the X870E has no serial port). Each
   boot the loader also writes what it found to `EFI/ABYSS/LOGRING.TXT` (why there was no log, and
-  the first bytes of memory that held no ring), and the kernel says in `dmesg` whether a log was
+  the first bytes of memory that held no ring), and then `starting the kernel`: a report without
+  that line is of a boot that ended in the loader. The kernel says in `dmesg` whether a log was
   saved. QEMU keeps RAM across a reset; a real machine need not
   ([HARDWARE.md §4](HARDWARE.md#4-board-profile-orange-pi-6-plus-cix-p1--sky1)).
 - Panics print a symbolized backtrace. Frame pointers are kept in all kernel builds

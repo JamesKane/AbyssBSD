@@ -77,6 +77,8 @@ pub(crate) const AST_SUSPEND: u32 = 16;
 pub(crate) const AST_AFFINITY: u32 = 32;
 /// ktrace records are queued for the way out (`TDA_KTRACE`).
 pub(crate) const AST_KTRACE: u32 = 64;
+/// The debugger had the process exit (`TDA_ASYNC_EXIT`).
+pub(crate) const AST_EXIT: u32 = 128;
 
 /// Queued signals a process may have beyond one of each (real-time
 /// signals queue): `kern.sigqueue.max_pending_per_proc`.
@@ -933,13 +935,10 @@ pub(crate) fn post_from_debugger(p: &Arc<Process>, sig: u32) -> Option<Arc<UserT
 /// (`childproc_exited`): `SIGCHLD` with the zombie's own status, and its
 /// `wait` looks again.
 pub(crate) fn notify_exit(parent: &Arc<Process>, z: &Process) {
-    let st = z.wait_status();
-    let (c, status) = if st & 0x7f == 0 {
-        (code::CLD_EXITED, (st >> 8) & 0xff)
-    } else if st & 0x80 != 0 {
-        (code::CLD_DUMPED, st & 0x7f)
-    } else {
-        (code::CLD_KILLED, st & 0x7f)
+    let (c, status) = match z.how_ended() {
+        Exit::Code(c) => (code::CLD_EXITED, c),
+        Exit::Dumped(sig) => (code::CLD_DUMPED, sig.cast_signed()),
+        Exit::Signal(sig) => (code::CLD_KILLED, sig.cast_signed()),
     };
     let _ = post(
         parent,
@@ -1045,11 +1044,15 @@ fn send_as(
             };
             // The target looks at its signals on its way out
             // (`signotify`); a stop keeps it asleep, but for a `SIGKILL`
-            // to a process not traced (`tdsendsignal`).
+            // to a process not traced (`tdsendsignal`). One making a call
+            // for its debugger runs, whatever the process does.
             let stopped = p.job.lock().stopped != 0;
-            let notify = target
-                .filter(|(_, masked)| !masked)
-                .map(|(t, _)| (t, !stopped || (sig == SIGKILL && !traced)));
+            let notify = target.filter(|(_, masked)| !masked).map(|(t, _)| {
+                let wake = !stopped
+                    || (sig == SIGKILL && !traced)
+                    || t.dbg.has(crate::ptrace::tdb::INREMOTEREQ);
+                (t, wake)
+            });
             (continued, notify)
         }
     };
@@ -1088,6 +1091,11 @@ fn reschedule(p: &Process, blocked: Sigset) {
 /// wake, and it gets `SIGCHLD` (not for stops and continues if it asked
 /// for `SA_NOCLDSTOP`).
 pub(crate) fn notify_parent(child: &Process, code: i32, status: i32) {
+    // A stop or continue is news for its process descriptor too
+    // (`childproc_jobstate`); its exit already was.
+    if code != code::CLD_EXITED && code != code::CLD_KILLED && code != code::CLD_DUMPED {
+        crate::event::proc_jobstate(child);
+    }
     let Some(parent) = child.parent() else {
         return;
     };
@@ -1342,6 +1350,12 @@ fn user_return_work(frame: &mut TrapFrame) -> bool {
         let s = unsafe { Sleepable::assume() };
         if bits & AST_FULL_RESTORE != 0 {
             rewritten = true;
+        }
+        // Before any signal: the exit asked for first is the outcome.
+        if bits & AST_EXIT != 0
+            && let Some(code) = crate::ptrace::exit_asked()
+        {
+            Process::exit_current(&s, crate::proc::Exit::Code(code));
         }
         if bits & AST_AFFINITY != 0 {
             sched::move_to(UserThread::with_current(UserThread::bound_cpu).flatten());
@@ -1637,6 +1651,28 @@ pub(crate) fn interruption(s: &Sleepable) -> Option<Errno> {
     interrupted_by(s).0
 }
 
+/// [`interruption`] in a call the debugger makes in `t` (`PT_SC_REMOTE`):
+/// a signal ends the sleep and stays where it is, for the debugger to see
+/// once the process goes on (`TDB_INREMOTEREQ` in `issignal`). The stop
+/// the process is in does not count (`thread_suspend_check_needed`).
+fn remote_interruption(p: &Process, t: &UserThread) -> Option<Errno> {
+    sched::current().clear_interrupted();
+    if matches!(p.suspension(t), Suspension::Single(Mode::Exit)) {
+        return Some(Errno::EINTR);
+    }
+    let st = p.signals.lock();
+    let ts = t.sig.lock();
+    let ready = st.pending().union(ts.queue.pending()).minus(ts.mask);
+    let sig = ready.first()?;
+    Some(
+        if st.caught(sig) && st.action(sig).sa_flags & SA_RESTART != 0 {
+            Errno::ERESTART
+        } else {
+            Errno::EINTR
+        },
+    )
+}
+
 /// [`interruption`], and whether the process stopped (and has been
 /// continued) meanwhile.
 fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
@@ -1646,6 +1682,9 @@ fn interrupted_by(s: &Sleepable) -> (Option<Errno>, bool) {
     let p = t.process();
     let me = sched::current();
     let mut stopped = false;
+    if t.dbg.has(crate::ptrace::tdb::INREMOTEREQ) {
+        return (remote_interruption(p, &t), false);
+    }
     loop {
         me.clear_interrupted();
         match p.suspension(&t) {

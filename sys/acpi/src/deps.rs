@@ -383,10 +383,37 @@ fn provider(
     }
 }
 
+/// The system power management controller, or power engine.
+const POWER_CONTROLLER: &str = "PNP0D80";
+
+/// Whether `d` is a power management controller with no hardware of its
+/// own (no `_CRS`): methods that arrange the whole machine's idle states,
+/// which serve the devices that name it nothing. One with hardware does
+/// serve them: the Q8B's `PEP0` has clocks and power domains behind it.
+fn is_idle_controller(interp: &mut Interpreter, host: &mut dyn aml::Host, d: NodeId) -> bool {
+    let named = interp.hid(d, host).ok().flatten().as_deref() == Some(POWER_CONTROLLER)
+        || interp
+            .cids(d, host)
+            .is_ok_and(|c| c.iter().any(|c| c == POWER_CONTROLLER));
+    named && matches!(interp.crs(d, host), Ok(None))
+}
+
+/// A device's `_DEP`. It waits for what it names, except for a controller
+/// of idle states only: a driver for that, if there is one, goes first, but
+/// the device works without. The OptiPlex 3060's USB, SATA and
+/// graphics name it. (FreeBSD does not read `_DEP`; its `acpi_spmc` only
+/// enters and leaves idle states.)
 fn dep(interp: &mut Interpreter, host: &mut dyn aml::Host, d: NodeId, out: &mut FirmwareDeps) {
     for r in interp.dep(d, host).unwrap_or_default() {
         match r {
-            DepRef::Resolved(s) => out.edge(s, d, EdgeKind::Required, Via::Dep),
+            DepRef::Resolved(s) => {
+                let kind = if is_idle_controller(interp, host, s) {
+                    EdgeKind::Settle
+                } else {
+                    EdgeKind::Required
+                };
+                out.edge(s, d, kind, Via::Dep);
+            }
             DepRef::Unresolved(name) => out.unresolved(d, Via::Dep, name),
         }
     }

@@ -947,26 +947,13 @@ static WHAT: [u8; WHAT_STR.len()] = match WHAT_STR.first_chunk() {
 };
 
 const WHAT_STR: &[u8] = concat!(
-    "@(#)FreeBSD 15.1-RELEASE ABYSSBSD (AbyssBSD ",
+    "@(#)FreeBSD ",
+    abi::freebsd_release!(),
+    "-RELEASE ABYSSBSD (AbyssBSD ",
     env!("CARGO_PKG_VERSION"),
     ")\0"
 )
 .as_bytes();
-
-// The release in the `what(1)` string is the one the kernel reports.
-const _: () = {
-    let release = identity::OSRELEASE.as_bytes();
-    let at = b"@(#)FreeBSD ".len();
-    let mut i = 0;
-    while i < release.len() {
-        assert!(WHAT_STR[at + i] == release[i], "WHAT names another release");
-        i += 1;
-    }
-    assert!(
-        WHAT_STR[at + release.len()] == b' ',
-        "WHAT names another release"
-    );
-};
 
 /// The kernel file's `what(1)` string, without its NUL.
 #[cfg(feature = "ktest")]

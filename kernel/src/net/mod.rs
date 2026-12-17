@@ -243,6 +243,17 @@ impl net::announce::Listener for Devd {
 /// The listener, kept for the system's life.
 static DEVD: sync::Once<alloc::sync::Arc<dyn net::announce::Listener>> = sync::Once::new();
 
+/// Starts [`Devd`] listening. Call before any device attaches: a network
+/// card's arrival, and its link coming up while the rest of the system
+/// starts, are announced once, and wait in `devctl`'s queue for `devd`.
+pub(crate) fn listen_for_devd() {
+    net::set_print(|line| kprintln!("{line}"));
+    let _ = DEVD.set(alloc::sync::Arc::new(Devd));
+    if let Some(l) = DEVD.get() {
+        net::vnet0().net.listen(l);
+    }
+}
+
 /// What a clone needs from the creating thread (`ether_gen_addr_byname`'s
 /// host UUID and jail name).
 pub(crate) fn clone_ctx() -> net::clone::Ctx {
@@ -272,10 +283,6 @@ pub(crate) fn init(s: &Sleepable) {
     net::set_log(|pri, msg| crate::klog::log(pri, format_args!("{msg}")));
     net::set_realtime(now_s);
     net::init();
-    let _ = DEVD.set(alloc::sync::Arc::new(Devd));
-    if let Some(l) = DEVD.get() {
-        net::vnet0().net.listen(l);
-    }
     bpf::init();
     tuntap::init();
     inet::set_hooks(inet::Hooks {

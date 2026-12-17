@@ -355,15 +355,14 @@ pub(super) fn kldstat(s: &Sleepable, fileid: u64, stat: u64) -> SysResult {
         st.address = k.virt.get().wrapping_sub(k.slide);
         st.size = k.size;
         put(&mut st.name, b"kernel");
-        put(&mut st.pathname, b"/boot/kernel/kernel");
+        put(&mut st.pathname, &crate::mib::kernel_file());
     } else if let Some(l) = loaded_file(id) {
         // Its code is the kernel's: no address or size of its own.
         let name = [l.name, b".ko"].concat();
         put(&mut st.name, &name);
-        put(
-            &mut st.pathname,
-            &[b"/boot/kernel/".as_slice(), &name].concat(),
-        );
+        let kernel = crate::mib::kernel_file();
+        let dir = kernel.len() - base_name(&kernel).len();
+        put(&mut st.pathname, &[&kernel[..dir], &name].concat());
     } else {
         let files = files().read(s);
         let f = files.file(id).ok_or(Errno::ENOENT)?;

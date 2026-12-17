@@ -146,6 +146,19 @@ pub fn machines() -> Vec<(&'static str, Vec<&'static [u8]>)> {
             ],
         ),
         (
+            "opt3060",
+            vec![
+                corpus!("opt3060/dsdt.dat"),
+                corpus!("opt3060/ssdt1.dat"),
+                corpus!("opt3060/ssdt2.dat"),
+                corpus!("opt3060/ssdt3.dat"),
+                corpus!("opt3060/ssdt4.dat"),
+                corpus!("opt3060/ssdt5.dat"),
+                corpus!("opt3060/ssdt6.dat"),
+                corpus!("opt3060/ssdt7.dat"),
+            ],
+        ),
+        (
             "macpro61",
             vec![
                 corpus!("macpro61/dsdt.dat"),

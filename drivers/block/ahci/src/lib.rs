@@ -135,6 +135,7 @@ static PORT_LOCK: LockClass = LockClass::new("ahci port", 500);
 /// Known controllers, as FreeBSD's table names them (vendor, device).
 const KNOWN: &[(u16, u16, &str)] = &[
     (0x8086, 0x2821, "Intel ICH8"),
+    (0x8086, 0x2822, "Intel ICH8+ (RAID)"),
     (0x8086, 0x2824, "Intel ICH8"),
     (0x8086, 0x2829, "Intel ICH8M"),
     (0x8086, 0x2922, "Intel ICH9"),
@@ -776,7 +777,15 @@ fn ctlr_thread(d: &Ahci, _: usize, s: &Sleepable) {
 
 impl Driver for Ahci {
     const NAME: &'static str = "ahci";
-    const IDS: Ids = Ids::Pci(&[PciId::class(0x01_06_01)]);
+    /// Every controller that says it is AHCI; and one that its firmware
+    /// has in RAID mode, where the class says RAID (01_04_00) and the
+    /// registers are AHCI's all the same. `ahci_probe` takes that class
+    /// only from controllers it knows, so each is listed.
+    const IDS: Ids = Ids::Pci(&[
+        PciId::class(0x01_06_01),
+        // Intel's, in any chipset's RAID mode: the OptiPlex 3060's.
+        PciId::device(0x8086, 0x2822),
+    ]);
     const CONCURRENCY: bus::Concurrency = bus::Concurrency::Concurrent;
 
     fn describe(ident: &Ident) -> String {

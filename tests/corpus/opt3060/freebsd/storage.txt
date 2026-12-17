@@ -1,0 +1,103 @@
+scbus0 on ahcich0 bus 0:
+<>                                 at scbus0 target -1 lun ffffffff ()
+scbus1 on ahcich1 bus 0:
+<LITEON CV8-8E128-11 SATA 128GB C27110B>  at scbus1 target 0 lun 0 (pass0,ada0)
+<>                                 at scbus1 target -1 lun ffffffff ()
+scbus-1 on xpt0 bus 0:
+<>                                 at scbus-1 target -1 lun ffffffff (xpt0)
+== ada0
+ada0
+	512         	# sectorsize
+	128035676160	# mediasize in bytes (119G)
+	250069680   	# mediasize in sectors
+	0           	# stripesize
+	0           	# stripeoffset
+	248085      	# Cylinders according to firmware.
+	16          	# Heads according to firmware.
+	63          	# Sectors according to firmware.
+	LITEON CV8-8E128-11 SATA 128GB	# Disk descr.
+	(removed)	# Disk ident.
+	ahcich1     	# Attachment
+	Yes         	# TRIM/UNMAP support
+	0           	# Rotation rate in RPM
+	Not_Zoned   	# Zone Mode
+
+pass0: <LITEON CV8-8E128-11 SATA 128GB C27110B> ACS-2 ATA SATA 3.x device
+pass0: 600.000MB/s transfers (SATA 3.x, UDMA6, PIO 1024bytes)
+
+protocol              ACS-2 ATA SATA 3.x
+device model          LITEON CV8-8E128-11 SATA 128GB
+firmware revision     C27110B
+serial number         (removed)
+WWN                   (removed)
+additional product id 
+cylinders             16383
+heads                 16
+sectors/track         63
+sector size           logical 512, physical 512, offset 0
+LBA supported         250069680 sectors
+LBA48 supported       250069680 sectors
+PIO supported         PIO4
+DMA supported         WDMA2 UDMA6 
+transport revision    SATA Rev 3.1
+media RPM             non-rotating
+Zoned-Device Commands no
+
+Feature                      Support  Enabled   Value           Vendor
+read ahead                     yes	yes
+write cache                    yes	yes
+flush cache                    yes	yes
+Native Command Queuing (NCQ)   yes		32 tags
+NCQ Priority Information       no
+NCQ Non-Data Command           no
+NCQ Streaming                  no
+Receive & Send FPDMA Queued    no
+NCQ Autosense                  no
+SMART                          yes	yes
+security                       yes	no
+power management               yes	yes
+microcode download             yes	yes
+advanced power management      no	no
+automatic acoustic management  yes	no	128/0x80	254/0xFE
+media status notification      no	no
+power-up in Standby            no	no
+write-read-verify              no	no
+unload                         no	no
+general purpose logging        yes	yes
+free-fall                      no	no
+sense data reporting           no	no
+extended power conditions      no	no
+device statistics notification no	no
+Data Set Management (DSM/TRIM) yes
+DSM - max 512byte blocks       yes              8
+DSM - deterministic read       yes              zeroed
+Trusted Computing              no
+encrypts all user data         no
+Sanitize                       yes		block, 
+Sanitize - commands allowed    yes
+Sanitize - antifreeze lock     yes
+Host Protected Area (HPA)      yes      no      250069680/250069680
+HPA - Security                 yes      no 
+Accessible Max Address Config  no
+No NVMe controllers found.
+Geom name: ada0
+Providers:
+1. Name: ada0
+   Mediasize: 128035676160 (119G)
+   Sectorsize: 512
+   Mode: r3w3e6
+   descr: LITEON CV8-8E128-11 SATA 128GB
+   lunid: (removed)
+   ident: (removed)
+   rotationrate: 0
+   fwsectors: 63
+   fwheads: 16
+
+=>       40  250069600    ada0  GPT  (119G)
+         40     532480  ada0p1  efi  (260M)
+     532520       1024  ada0p2  freebsd-boot  (512K)
+     533544        984          - free -  (492K)
+     534528    4194304  ada0p3  freebsd-swap  (2.0G)
+    4728832  245340160  ada0p4  freebsd-zfs  (117G)
+  250068992        648          - free -  (324K)
+

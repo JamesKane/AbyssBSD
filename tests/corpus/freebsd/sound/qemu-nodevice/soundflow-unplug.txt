@@ -14,9 +14,12 @@ soundflow: done
 --- devctl
 !system=DEVFS subsystem=CDEV type=CREATE cdev=dsp0
 !system=DEVFS subsystem=CDEV type=CREATE cdev=mixer0
+!system=SND subsystem=CONN type=IN cdev=dsp0
+!system=SND subsystem=CONN type=OUT cdev=dsp0
 !system=DEVFS subsystem=CDEV type=CREATE cdev=dsp.dummy
 !system=DEVFS subsystem=CDEV type=CREATE cdev=midi0.0
 +pcm0 at   on nexus0
+!system=CAM subsystem=periph type=error device=cd0 serial="QM00005" cam_status="0x4cc" scsi_status=2 scsi_sense="70 02 3a 00" CDB="00 00 00 00 00 00 " 
 !system=CAM subsystem=periph type=error device=cd0 serial="QM00005" cam_status="0x4cc" scsi_status=2 scsi_sense="70 02 3a 00" CDB="00 00 00 00 00 00 " 
 !system=CAM subsystem=periph type=error device=cd0 serial="QM00005" cam_status="0x4cc" scsi_status=2 scsi_sense="70 02 3a 00" CDB="00 00 00 00 00 00 " 
 !system=CAM subsystem=periph type=error device=cd0 serial="QM00005" cam_status="0x4cc" scsi_status=2 scsi_sense="70 02 3a 00" CDB="00 00 00 00 00 00 " 

@@ -14,7 +14,7 @@
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::ops::{Deref, DerefMut};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 
 use sync::SpinLock;
 
@@ -64,6 +64,9 @@ pub enum Event {
         fib: u16,
     },
 }
+
+/// `net.link.log_link_state_change`.
+pub static LOG_LINK_STATE_CHANGE: AtomicI32 = AtomicI32::new(1);
 
 /// Something listening for a VNET's changes.
 pub trait Listener: Send + Sync {
@@ -147,6 +150,15 @@ impl NetLock {
     fn deliver(&self, events: &[Event]) {
         if events.is_empty() {
             return;
+        }
+        // `do_link_state_change`'s line. Relaxed: a setting.
+        if LOG_LINK_STATE_CHANGE.load(Ordering::Relaxed) != 0 {
+            for e in events {
+                if let Event::Link { ifp, up } = e {
+                    let to = if *up { "UP" } else { "DOWN" };
+                    crate::print(&alloc::format!("{}: link state changed to {to}", ifp.name));
+                }
+            }
         }
         let ls: Vec<Arc<dyn Listener>> = self
             .listeners

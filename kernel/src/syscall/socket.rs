@@ -660,7 +660,13 @@ fn internalize_in(
                             Err(e) => return Some(e),
                         };
                         let file = Arc::clone(&slot.file) as Arc<dyn socket::Passable>;
-                        let mut r = InFlight::new(file, 0);
+                        // Looking beneath it stays with it (`fde_flags`).
+                        let flags = if slot.flags.resolve_beneath {
+                            abi::fcntl::FD_RESOLVE_BENEATH
+                        } else {
+                            0
+                        };
+                        let mut r = InFlight::new(file, flags);
                         r.caps = slot.caps.as_deref().cloned().map(|c| {
                             alloc::boxed::Box::new(c)
                                 as alloc::boxed::Box<dyn core::any::Any + Send + Sync>
@@ -872,13 +878,15 @@ fn externalize_in(
                         .take()
                         .and_then(|c| c.downcast::<crate::fs::fdtable::FileCaps>().ok())
                         .map(|c| *c);
+                    let sticky = r.flags & abi::fcntl::FD_RESOLVE_BENEATH != 0;
                     let file = r.take();
                     match crate::fs::file::File::from_passable(file) {
                         // A directory from another jail's tree stays
-                        // beneath itself here (`restrict_rights`).
+                        // beneath itself here, as does one that did for
+                        // its sender (`externalize_fdflags`).
                         Some(file) => {
                             let fdf = FdFlags {
-                                resolve_beneath: file.restricted_for(cred),
+                                resolve_beneath: sticky || file.restricted_for(cred),
                                 ..fdf
                             };
                             // The message's reference becomes the table's

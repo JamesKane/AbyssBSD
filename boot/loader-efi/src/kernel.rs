@@ -64,8 +64,9 @@ pub(crate) struct Segment {
     pub(crate) exec: bool,
 }
 
-/// Places `file` in memory at `slide`, zeroes BSS, and applies relocations.
-pub(crate) fn load(st: &SystemTable, file: &Loaded, slide: u64) -> Result<Kernel, Error> {
+/// Whether `file` is a kernel that [`load`] can place: its headers, and
+/// the size of its image.
+pub(crate) fn examine(file: &Loaded) -> Result<(Elf<'static>, u64), Error> {
     let elf = Elf::parse(file.bytes()).map_err(Error::Elf)?;
     let machine = if cfg!(target_arch = "x86_64") {
         elf::Machine::X86_64
@@ -88,13 +89,20 @@ pub(crate) fn load(st: &SystemTable, file: &Loaded, slide: u64) -> Result<Kernel
         if s.vaddr < KERNEL_LINK_BASE || s.vaddr % 4096 != 0 {
             return Err(Error::Kernel("segment below link base or unaligned"));
         }
+        elf.segment_data(&s).map_err(Error::Elf)?;
         end = end.max(s.vaddr - KERNEL_LINK_BASE + s.mem_size);
     }
+    elf.relocations().map_err(Error::Elf)?;
     let size = addr::align_up(end, 4096).ok_or(Error::Kernel("image size"))?;
     if size == 0 || size > KERNEL_MAX_SIZE {
         return Err(Error::Kernel("image size out of range"));
     }
+    Ok((elf, size))
+}
 
+/// Places `file` in memory at `slide`, zeroes BSS, and applies relocations.
+pub(crate) fn load(st: &SystemTable, file: &Loaded, slide: u64) -> Result<Kernel, Error> {
+    let (elf, size) = examine(file)?;
     let phys = allocate_aligned(st, size)?;
     // SAFETY: freshly allocated, identity mapped, `size` bytes.
     let image = unsafe { core::slice::from_raw_parts_mut(phys.get() as *mut u8, to_usize(size)?) };

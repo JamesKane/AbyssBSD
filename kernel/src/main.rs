@@ -165,6 +165,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
         kprintln!("entered at EL2; EL2 stub installed, running at EL1");
     }
     kprintln!("command line: {:?}", boot::cmdline());
+    panic::tunables();
     #[cfg(target_arch = "x86_64")]
     {
         if boot::flag("abyss.idle.hlt") {
@@ -211,6 +212,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     pci::init();
     devstat::init(&s);
     rtc::init();
+    net::listen_for_devd();
     devices::init(&s);
     random::start_harvester();
     // After the clock is set, as FreeBSD mounts root once devices attach.
@@ -221,6 +223,7 @@ fn kmain(boot_info: PhysAddr) -> ! {
     ktrace::sysctl_init(&s);
     signal::sysctl_init(&s);
     ptrace::sysctl_init(&s);
+    proc::sysctl_init(&s);
     coredump::sysctl_init(&s);
     geom_kern::init(&s);
     init::sysctl_init(&s);
@@ -299,7 +302,11 @@ fn kmain(boot_info: PhysAddr) -> ! {
             let how = init.wait(&s);
             panic!("Going nowhere without my init! ({how:?})");
         }
-        run_shell(&s);
+        if !run_shell(&s) {
+            // FreeBSD's `start_init`. Switching off here would take with
+            // it the messages that say why there is no root.
+            panic!("no init");
+        }
         power_off(&s)
     }
 }
@@ -309,9 +316,9 @@ fn kmain(boot_info: PhysAddr) -> ! {
 /// dynamic `/bin/sh` from a full root, else `/rescue/sh` (the memory disk
 /// holds only /rescue), as a login shell (`-sh`) leading its own session,
 /// with the console as its controlling terminal; each is tried in turn, as
-/// FreeBSD's `kern.init_path`. Returns when it exits.
+/// FreeBSD's `kern.init_path`. Returns when it exits, and whether one ran.
 #[cfg(not(feature = "ktest"))]
-fn run_shell(s: &sched::Sleepable) {
+fn run_shell(s: &sched::Sleepable) -> bool {
     const SHELLS: &[(&[u8], &[&[u8]])] = &[
         // FreeBSD's `_PATH_STDPATH`.
         (
@@ -332,11 +339,12 @@ fn run_shell(s: &sched::Sleepable) {
                 kprintln!("shell: {name} started (no init)");
                 let how = p.wait(s);
                 kprintln!("shell: exited ({how:?})");
-                return;
+                return true;
             }
             Err(e) => kprintln!("shell: cannot start {name}: {e:?}"),
         }
     }
+    false
 }
 
 /// An orderly power-off: the file systems are unmounted, firmware is told

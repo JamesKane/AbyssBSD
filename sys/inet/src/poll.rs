@@ -23,6 +23,15 @@ use crate::{Inner, Proto, Socket};
 const POLLINIGNEOF: i16 = 0x2000;
 
 impl Inner {
+    /// What is in the send buffer ends with urgent data: said under the
+    /// hold of the lock that puts it there.
+    pub(crate) fn mark_urgent(&mut self) {
+        let cc = self.snd.cc;
+        if let Some(t) = self.tcp.as_mut() {
+            t.tp.mark_urgent(cc);
+        }
+    }
+
     /// `sbavail` of the receive buffer, less control.
     fn avail(&self) -> u32 {
         self.rcv.cc

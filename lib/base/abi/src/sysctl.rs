@@ -14,6 +14,17 @@ pub const CTL_MAXNAME: usize = 24;
 /// The first number given to nodes registered without one (`OID_AUTO`).
 pub const CTL_AUTO_START: i32 = 0x100;
 
+/// The FreeBSD release AbyssBSD targets (ADR-0004), as a literal for
+/// `concat!`. The one place it is written: what the kernel reports, the
+/// userland and images `xtask` fetches, and the headers `abi-check` reads
+/// all follow it. The imports under `contrib/` name their own tags.
+#[macro_export]
+macro_rules! freebsd_release {
+    () => {
+        "15.2"
+    };
+}
+
 /// The identity reported to userland: the targeted FreeBSD release
 /// (docs/COMPATIBILITY.md; `kern.abyss.version` says what is really
 /// running).
@@ -21,11 +32,36 @@ pub mod identity {
     /// `kern.ostype`.
     pub const OSTYPE: &str = "FreeBSD";
     /// `kern.osrelease`.
-    pub const OSRELEASE: &str = "15.1-RELEASE";
-    /// `kern.osreldate` (`__FreeBSD_version`).
-    pub const OSRELDATE: i32 = 1_501_000;
+    pub const OSRELEASE: &str = concat!(crate::freebsd_release!(), "-RELEASE");
+    /// `kern.osreldate` (`__FreeBSD_version`): 1502000 for 15.2's release.
+    pub const OSRELDATE: i32 = osreldate(crate::freebsd_release!().as_bytes());
     /// `kern.osrevision` (`BSD`, from `<sys/param.h>`).
     pub const OSREVISION: i32 = 199_506;
+
+    /// `__FreeBSD_version` of the release `major.minor`.
+    const fn osreldate(release: &[u8]) -> i32 {
+        let (mut major, mut minor, mut dot, mut i) = (0, 0, false, 0);
+        while i < release.len() {
+            let c = release[i];
+            if c == b'.' {
+                assert!(!dot, "a release is major.minor");
+                dot = true;
+            } else {
+                assert!(c.is_ascii_digit(), "a release is major.minor");
+                let digit = (c - b'0') as i32;
+                if dot {
+                    minor = minor * 10 + digit;
+                } else {
+                    major = major * 10 + digit;
+                }
+            }
+            i += 1;
+        }
+        assert!(dot && minor < 100, "a release is major.minor");
+        major * 100_000 + minor * 1000
+    }
+
+    const _: () = assert!(osreldate(b"15.1") == 1_501_000 && osreldate(b"16.0") == 1_600_000);
 }
 
 /// Top-level nodes.

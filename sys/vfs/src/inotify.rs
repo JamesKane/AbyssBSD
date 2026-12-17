@@ -381,12 +381,16 @@ impl Inotify {
     fn log_one(&self, w: &Arc<Watch>, name: &[u8], mask: u32, cookie: u32) {
         let gone = {
             let mut st = self.st.lock();
-            Self::queue(&mut st, Record::new(w.wd, mask, cookie, name));
-            let ends = w.mask.load(Ordering::Relaxed) & IN_ONESHOT != 0
-                || mask & (IN_DELETE_SELF | IN_UNMOUNT) != 0;
+            let wants = w.mask.load(Ordering::Relaxed);
+            if wants & mask & !IN_ISDIR != 0 || mask & IN_UNMOUNT != 0 {
+                Self::queue(&mut st, Record::new(w.wd, mask, cookie, name));
+            }
+            let ends = wants & IN_ONESHOT != 0 || mask & (IN_DELETE_SELF | IN_UNMOUNT) != 0;
             // Only if still there: a close or an `rm_watch` may have taken
-            // it meanwhile.
-            if ends && st.watches.remove(&w.wd).is_some() {
+            // it meanwhile, and its number may be another watch's by now.
+            let there = st.watches.get(&w.wd).is_some_and(|o| Arc::ptr_eq(o, w));
+            if ends && there {
+                st.watches.remove(&w.wd);
                 Self::queue(&mut st, Record::new(w.wd, IN_IGNORED, 0, &[]));
                 true
             } else {
@@ -429,11 +433,17 @@ fn unlink_keep(w: &Arc<Watch>) -> Option<VnodeUse> {
 }
 
 /// Queues `mask` (and `name`) for the watches on `v` that want it, every
-/// watch for `IN_UNMOUNT` (`inotify_log`).
+/// watch for `IN_UNMOUNT`; and ends every watch on a vnode that goes
+/// (`inotify_log`). In a devfs nothing but its end is told
+/// (`devfs_inotify`): when a device is read or written says what its user
+/// does, such as typing.
 fn log(v: &Vnode, name: &[u8], mask: u32, cookie: u32) {
+    if mask != IN_UNMOUNT && v.mount().type_name() == "devfs" {
+        return;
+    }
     let watches: Vec<Arc<Watch>> = v.inotify_watches().lock().clone();
     for w in watches {
-        if (w.mask.load(Ordering::Relaxed) & mask != 0 || mask == IN_UNMOUNT)
+        if (w.mask.load(Ordering::Relaxed) & mask != 0 || mask & (IN_DELETE_SELF | IN_UNMOUNT) != 0)
             && let Some(sc) = w.owner.upgrade()
         {
             sc.log_one(&w, name, mask, cookie);

@@ -24,4 +24,4 @@ extern int zfs_hz;
 #define mp_maxid (zfs_ncpus - 1)
 extern int zfs_ncpus;
 #define NGROUPS_MAX 1023
-#define OSRELDATE 1501000
+#define OSRELDATE __FreeBSD_version

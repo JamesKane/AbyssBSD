@@ -37,7 +37,7 @@ scope until we have such a machine: 32-bit EFI on 64-bit CPUs, and T2 Macs.
 | **Tier 2, best effort** | Other UEFI desktops/laptops | Radxa Orion O6 (same SoC), **Radxa Dragon Q8B** (see below), other SystemReady boards, Raspberry Pi 4/5 with community UEFI+ACPI firmware | Other UEFI+ACPI (RVI BRS) boards |
 
 Release 2 plans work on the Radxa Dragon Q8B, the Mac Pro, and a Dell OptiPlex 3060 Micro (in hand,
-not yet surveyed) ([RELEASE2.md](RELEASE2.md) §9).
+surveyed under FreeBSD 15.2 on 2026-12-16: [`tests/corpus/opt3060/`](../tests/corpus/opt3060/README.md)) ([RELEASE2.md](RELEASE2.md) §9).
 
 The three AMD64 reference machines cover both major x86 vendors and microarchitectural families:
 
@@ -120,7 +120,7 @@ Drivers planned from the clean-room specifications in `~/Projects/OS/chinese-wal
 |---|---|---|---|---|
 | `vtblk` (`vtbd*`) | VirtIO block device (modern and transitional) | `drivers/block/virtio-blk` | **Supported** | P3 |
 | `nvme` (`nda*`) | PCIe NVM Express 1.4/2.0 controllers (admin & per-CPU I/O queues, MSI-X, PRPs) | `drivers/block/nvme` | **Supported** (QEMU/bhyve); **Experimental** (bare-metal NVMe on X870E, B650E, Z690-A & Orange Pi 6 Plus) | P3 / P8 |
-| `ahci` / `ahcich` (`ada*`) | SATA AHCI 1.3.1 controllers (NCQ, DMA, MSI-X/MSI/INTx) | `drivers/block/ahci` | **Supported** (QEMU/bhyve); **Experimental** (AMD 600-series AHCI on X870E/B650E, ASMedia ASM1062 on B650E, Intel 600-series AHCI on Z690-A) | P3 / P8 |
+| `ahci` / `ahcich` (`ada*`) | SATA AHCI 1.3.1 controllers (NCQ, DMA, MSI-X/MSI/INTx) | `drivers/block/ahci` | **Supported** (QEMU/bhyve); **Experimental** (AMD 600-series AHCI on X870E/B650E, ASMedia ASM1062 on B650E, Intel 600-series AHCI on Z690-A; Intel's in RAID mode, `8086:2822`, on the OptiPlex 3060: booted 2026-12-16, its SSD only read, 420-450 MB/s) | P3 / P8 |
 | `md` (`md*`) | Memory disks (malloc and swap-backed) | `kernel` (`sys/storage`) | **Supported** | P4 / P5 |
 | `umass` (`da*`) | USB mass storage over Bulk-Only Transport (BBB) and USB Attached SCSI (UAS) | `drivers/usb/umass`, `lib/protocol/scsi` | **Supported** (QEMU); **Experimental** (physical USB media in P8) | Track U (P6) / P8 |
 | `sdhci_msm` / `k3-sdhci` | Qualcomm SC8280XP SDHCI-MSM v5 and SpacemiT K3 SD/MMC host controller | `specs/qcom-sc8280xp` (`01`), `specs/spacemit-k3` (`03-sdhci.md`) | **Planned** | P12 / Later |
@@ -135,6 +135,7 @@ Drivers planned from the clean-room specifications in `~/Projects/OS/chinese-wal
 | `vtnet` | VirtIO network device, published as `vtnetN` | `drivers/net/virtio-net` | **Supported** | P7 |
 | `em` (`e1000e`) | Intel I219 / 82574 1 GbE PCIe controllers | — | **Planned** | P8 |
 | `igc` | **Intel I225 / I226 2.5 GbE** PCIe controllers (onboard **I225-V** `8086:15f3` on the MSI PRO Z690-A build server) | `drivers/net/igc` | **Experimental** (one queue, MSI, no transmit checksum offload or TSO yet; tested on the host against a model of the register protocol, and run on the Z690-A's I225-V on 2026-11-25: 2500Base-T full duplex, DHCP, 0% loss pinging the router and two hosts, no errors) | P10 |
+| `re` | **Realtek RTL8168H / RTL8111H 1 GbE** PCIe controller (onboard NIC on the Dell OptiPlex 3060, `10ec:8168` rev `0x15`, chip revision 0x54000000); the family's other revisions are refused | `drivers/net/re` | **Experimental** (booted on the OptiPlex 3060 on 2026-12-16: DHCP, 118 MB/s in and 117 MB/s out, down and up; one queue, MSI-X, checksum offload and VLAN tags both ways, receive interrupts moderated by the chip's timer; no jumbo frames, TSO or Wake-on-LAN) | Tier 2 |
 | `rge` | **Realtek RTL8125 / Killer E3000 (2.5 GbE) & RTL8126 (5 GbE)** PCIe controllers (onboard NICs on the X870E `10ec:8125`, B650E Taichi Lite `10ec:3000`, and Orange Pi 6 Plus: multi-queue RSS, MSI-X, TSO, EEE, PHY microcode patching) | `specs/realtek-rtl8125-delta` | **Supported** (RTL8126, the Orange Pi 6 Plus); **Supported** (RTL8125D revision 1, the X870E's NIC: link, DHCP, ping on 2026-11-23); **Supported, host-tested only** (RTL8125D revision 2); **Planned** (RTL8125, RTL8125B, RTL8127, RSS, TSO) | P8 |
 | `dwc_eqos` (`dwmac`) | Synopsys DesignWare EQoS 1 GbE MAC (`0xCAC82000`) with MDIO child bus and Realtek RTL8211F RGMII PHY (onboard NIC on the Banana Pi BPI-SM10) | `specs/spacemit-k3` (`06-dwmac.md`) | **Planned** | P12 |
 | `tc956x` | **Toshiba TC9563** PCIe Gen3 switch + dual Synopsys DesignWare XGMAC2 v3.01a 2.5 GbE MACs, XPCS, SerDes PMA, and QCA8081 PHYs (onboard NICs on the Radxa Dragon Q8B) | `specs/tc956x` | **Planned** | Tier 2 (P8+) |

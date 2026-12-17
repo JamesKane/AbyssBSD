@@ -507,7 +507,7 @@ pub(crate) fn add_nodes(t: &mut Tree, kern: sysctl::NodeId, procs: sysctl::NodeI
         let pid = arg(r)?;
         let me = Process::current();
         let p = match me {
-            Some(me) if pid == 0 || pid == me.pid() => me,
+            Some(me) if pid == 0 || pid == me.pid() => crate::proc::ExecHold::none(me),
             _ => process(pid, Access::Debug)?,
         };
         let m = p.umask.load(core::sync::atomic::Ordering::Relaxed);

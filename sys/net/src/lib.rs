@@ -113,6 +113,21 @@ pub(crate) fn log(pri: i32, msg: &str) {
     }
 }
 
+/// The kernel's console and message buffer (`if_printf`): a whole line.
+static PRINT: sync::Once<fn(&str)> = sync::Once::new();
+
+/// Sets where [`print`] writes.
+pub fn set_print(f: fn(&str)) {
+    let _ = PRINT.set(f);
+}
+
+/// Prints the line `msg`.
+pub(crate) fn print(msg: &str) {
+    if let Some(f) = PRINT.get() {
+        f(msg);
+    }
+}
+
 /// What IPv6 (in the protocols' crate) does for the interface layer,
 /// under the interfaces' lock: neighbor discovery's resolution, and
 /// what an address or interface coming and going sets off (DAD, the

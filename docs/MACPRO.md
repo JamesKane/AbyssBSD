@@ -401,8 +401,8 @@ firmware's boot settings.
 - `bge0` up, DHCP, and `ssh root@<address>` with the stick's key. The fork's FreeBSD got .12 from
   this MAC address, so the same lease is likely.
 - **Iterating, as the fork does.** Build, copy over ssh, boot again with Option held.
-  - A kernel change goes onto the running stick: `/boot/kernel/kernel` on its root (the old one
-    kept as `kernel.prev`), checked by SHA-256.
+  - A kernel change goes onto the running stick: `/boot/kernel.test` on its root, for one boot,
+    checked by SHA-256; then `/boot/kernel`, with the old one kept as `/boot/kernel.old`.
   - A change to the root's files goes the same way; a new `disk-board.img` is written only when
     the layout changes.
   - `cargo xtask deploy --machine macpro` does it with `deploy`'s checks: AbyssBSD is running, `/`

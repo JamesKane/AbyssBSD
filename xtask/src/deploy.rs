@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-//! `cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--dry-run]`:
-//! puts a kernel on a reference machine's AbyssBSD disk and has the next boot take it.
+//! `cargo xtask deploy --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep]
+//! [--loader] [--dry-run]`: tries a kernel on a reference machine's AbyssBSD disk for one boot, and
+//! makes it the machine's kernel.
 //!
 //! The machine must be running AbyssBSD from its designated disk. Before anything is written:
 //!
@@ -10,15 +11,23 @@
 //! - that disk's serial number (`camcontrol identify`) is the machine's designated one
 //!   (docs/HARDWARE.md: the X870E's media NVMe, the Orange Pi's Samsung 990 PRO);
 //! - the machine's AbyssBSD boot entry points at that disk's `abyssefi` partition (its
-//!   `efibootmgr -v` device path names the partition's GPT UUID).
+//!   `efibootmgr -v` device path names the partition's GPT UUID);
+//! - the loader that entry starts reads `nextboot.conf`.
 //!
-//! Then the modules beside the kernel file, if any (they load only into the kernel of their own
-//! build, MODULES.md §5.3), and the kernel are each copied beside the running one, its SHA-256
-//! checked, the old one kept as `.prev` (`/boot/kernel/kernel.prev`), and the new one moved into
-//! place; BootNext is set to the AbyssBSD
-//! entry (the firmware's default boots another system on both machines). With `--reboot` the
-//! machine restarts and the command waits for it to come back with a new boot time and the same
-//! kernel hash. `--dry-run` runs the checks only.
+//! Then the kernel and the modules beside its file, if any (they load only into the kernel of their
+//! own build, MODULES.md §5.3), go to `/boot/kernel.test`, their SHA-256s checked, and
+//! `nextboot(8)` has the loader boot that directory once; BootNext is set to the AbyssBSD entry
+//! (the firmware's default boots another system on both machines). `/boot/kernel` is not touched:
+//! whatever becomes of the new kernel, the boot after it is the old one's. With `--reboot` the
+//! machine restarts, and the command waits for it to come back on the new kernel: not on the old
+//! one, which the loader takes when the new one does not load and which follows a panic.
+//!
+//! `--keep` makes it the machine's kernel, after `--reboot` or on its own later. It takes only the
+//! files the running kernel was started from: `nextboot` gave that boot their digest
+//! (`abyss.deploy`). The old `/boot/kernel` is kept as `/boot/kernel.old`.
+//!
+//! The loader on the machine must know `nextboot.conf`. `--loader` replaces it with this tree's,
+//! keeping the old one as `.prev` beside it. `--dry-run` runs the checks only.
 //!
 //! The kernel is `--kernel FILE`, else a release build for the machine's architecture.
 
@@ -33,22 +42,22 @@ use crate::util::{self, Result};
 
 /// A reference machine AbyssBSD may be deployed to.
 #[derive(Clone, Copy, Debug)]
-struct Machine {
-    name: &'static str,
-    arch: Arch,
+pub(crate) struct Machine<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) arch: Arch,
     /// The last known address (DHCP: it moves; `--host` or `ABYSS_<NAME>_HOST` overrides it).
-    host: &'static str,
+    pub(crate) host: &'a str,
     /// The serial number of the one disk AbyssBSD may write.
-    serial: &'static str,
+    pub(crate) serial: &'a str,
     /// The firmware boot entry of AbyssBSD on that disk.
-    boot_entry: &'static str,
+    pub(crate) boot_entry: &'a str,
 }
 
-const MACHINES: &[Machine] = &[
+const MACHINES: &[Machine<'static>] = &[
     Machine {
         name: "x870e",
         arch: Arch::X86_64,
-        host: "192.168.0.23",
+        host: "192.168.0.15",
         // WD PC SN740 256 GB, the media NVMe (HARDWARE.md §5).
         serial: "24413C804394",
         boot_entry: "0003",
@@ -65,6 +74,8 @@ const MACHINES: &[Machine] = &[
 
 const ROOT_LABEL: &str = "gpt/abyssroot";
 const ESP_LABEL: &str = "gpt/abyssefi";
+/// Where the ESP is mounted.
+const ESP: &str = "/boot/efi";
 
 pub(crate) fn cmd(mut args: Args) -> Result<()> {
     let name = args
@@ -87,51 +98,120 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
         },
         PathBuf::from,
     );
-    let reboot = args.take_flag("--reboot");
-    let dry = args.take_flag("--dry-run");
+    let what = What {
+        kernel,
+        reboot: args.take_flag("--reboot"),
+        keep: args.take_flag("--keep"),
+        loader: args.take_flag("--loader"),
+        dry: args.take_flag("--dry-run"),
+    };
     args.finish()?;
+    let options = [
+        "BatchMode=yes",
+        "ConnectTimeout=10",
+        "StrictHostKeyChecking=accept-new",
+        &format!("UserKnownHostsFile={}", known_hosts.display()),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    deploy(&Target { host, options }, &m, &what)
+}
 
-    let t = Target { host, known_hosts };
+/// What is asked of [`deploy`].
+#[derive(Debug, Default)]
+pub(crate) struct What {
+    pub(crate) kernel: Option<PathBuf>,
+    pub(crate) reboot: bool,
+    pub(crate) keep: bool,
+    pub(crate) loader: bool,
+    pub(crate) dry: bool,
+}
+
+pub(crate) fn deploy(t: &Target, m: &Machine<'_>, what: &What) -> Result<()> {
+    // On its own, it keeps what an earlier run tried.
+    let only_keep = what.keep && !what.reboot;
+    if only_keep && (what.kernel.is_some() || what.loader) {
+        return Err(
+            "--keep takes the kernel the machine is running: with --kernel or --loader, \
+                    it needs --reboot, to run that one first"
+                .into(),
+        );
+    }
     println!("deploy: checking {} at {}", m.name, t.host);
-    let facts = preflight(&t, &m)?;
+    let facts = preflight(t, m)?;
     println!(
         "deploy: AbyssBSD on {} (serial {}), root {}, ESP {} (Boot{} points at it)",
         facts.disk, m.serial, facts.root_part, facts.esp_part, m.boot_entry
     );
-    if dry {
+    if only_keep {
+        let digest = running_the_trial(t)?;
+        if what.dry {
+            println!("deploy: dry run, nothing written");
+            return Ok(());
+        }
+        return keep(t, &digest);
+    }
+    if !facts.one_shot && !what.loader {
+        return Err(format!(
+            "the loader on {} ({}) does not read nextboot.conf, so a kernel cannot be tried for \
+             one boot: nothing written. --loader replaces it with this tree's",
+            m.name, facts.loader
+        )
+        .into());
+    }
+    if what.dry {
         println!("deploy: dry run, nothing written");
         return Ok(());
     }
 
-    let kernel = match kernel {
-        Some(k) => k,
-        None => {
-            let opts = Options {
-                release: true,
-                ktest: false,
-            };
-            build::all(m.arch, opts)?.kernel
-        }
+    let opts = Options {
+        release: true,
+        ktest: false,
     };
-    let modules = modules_beside(&kernel, m.arch);
-    if modules.is_empty() {
-        println!("deploy: no modules beside the kernel; those installed will not load into it");
-    } else {
-        for module in &modules {
-            install(&t, module)?;
-        }
-        // Which of them `devmatch` loads for which device.
-        install(&t, &kernel.with_file_name(crate::module::HINTS))?;
+    let kernel = match &what.kernel {
+        Some(k) => k.clone(),
+        None => build::all(m.arch, opts)?.kernel,
+    };
+    if what.loader {
+        install_loader(t, &build::loader(m.arch, opts)?, &facts.loader)?;
     }
-    install(&t, &kernel)?;
-    t.out(&format!("efibootmgr -n -b {} > /dev/null", m.boot_entry))?;
+    let digest = stage(t, &kernel, m.arch)?;
+    t.out(&format!(
+        "nextboot -k {TRIAL} -e {DIGEST}={digest} -e {PANIC_WAIT} > /dev/null && sync && \
+         efibootmgr -n -b {} > /dev/null",
+        m.boot_entry
+    ))?;
     println!(
-        "deploy: installed (the previous kernel is /boot/kernel/kernel.prev); BootNext = Boot{}",
+        "deploy: the next boot alone takes /boot/{TRIAL}; BootNext = Boot{}",
         m.boot_entry
     );
-    if !reboot {
+    let then = format!("cargo xtask deploy --machine {} --keep", m.name);
+    if !what.reboot {
+        println!("deploy: once it runs that kernel, `{then}` makes it the machine's");
         return Ok(());
     }
+    reboot(t)?;
+    if running_the_trial(t)? != digest {
+        return Err("the machine runs another kernel than the one just copied".into());
+    }
+    if what.keep {
+        return keep(t, &digest);
+    }
+    println!(
+        "deploy: the boot after this one takes /boot/kernel again; `{then}` keeps this kernel"
+    );
+    Ok(())
+}
+
+/// Where a kernel is tried from, in `/boot`.
+const TRIAL: &str = "kernel.test";
+/// The kernel environment's name for the digest of the files being tried.
+const DIGEST: &str = "abyss.deploy";
+/// A panic resets the machine, whatever its own settings say: nobody is watching.
+const PANIC_WAIT: &str = "kern.panic_reboot_wait_time=15";
+
+/// Restarts the machine, and waits until it answers again.
+pub(crate) fn reboot(t: &Target) -> Result<()> {
     let before = t.out("sysctl -n kern.boottime")?;
     // The connection may drop before the command returns.
     let _ = t
@@ -149,18 +229,138 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             break;
         }
         if start.elapsed() > Duration::from_secs(600) {
-            return Err("the machine did not come back within 10 minutes".into());
+            return Err(
+                "the machine did not come back within 10 minutes. Its next boot of AbyssBSD \
+                 takes the old kernel, /boot/kernel"
+                    .into(),
+            );
         }
     }
-    let running = t.out("sysctl -n kern.version | head -1; sha256 -q /boot/kernel/kernel")?;
-    println!(
-        "deploy: back after {} s: {}",
-        start.elapsed().as_secs(),
-        running.trim().replace('\n', ", ")
-    );
-    if !running.contains("AbyssBSD") {
-        return Err("the machine came back, but not in AbyssBSD".into());
+    println!("deploy: back after {} s", start.elapsed().as_secs());
+    Ok(())
+}
+
+/// Checks that the machine runs the kernel in `/boot/kernel.test`, and that the files there are
+/// still those it was started from; their digest.
+fn running_the_trial(t: &Target) -> Result<String> {
+    let said = t.out(&format!(
+        "sysctl -n kern.version | head -1; sysctl -n kern.bootfile; \
+         kenv -q {DIGEST} || echo none; {} || echo none",
+        digest_of(&format!("/boot/{TRIAL}"))
+    ))?;
+    println!("deploy: running {}", said.lines().next().unwrap_or(""));
+    tried(&said)
+}
+
+/// The digest in what [`running_the_trial`] asked: a version, the kernel's file, the digest the
+/// boot was given, and that of the files now.
+fn tried(said: &str) -> Result<String> {
+    let mut lines = said.lines().map(str::trim);
+    let mut next = || lines.next().unwrap_or("");
+    let (version, file, given, now) = (next(), next(), next(), next());
+    if !version.contains("AbyssBSD") {
+        return Err(format!("the machine runs another system: `{version}`").into());
     }
+    if file != format!("/boot/{TRIAL}/kernel") {
+        return Err(format!(
+            "the machine runs {file}, not the kernel in /boot/{TRIAL}: that one did not load, \
+             did not stay up, or was not booted. /boot/kernel is as it was"
+        )
+        .into());
+    }
+    if given.len() != 64 || given != now {
+        return Err(format!(
+            "the files in /boot/{TRIAL} are not those the running kernel was started from"
+        )
+        .into());
+    }
+    Ok(now.to_owned())
+}
+
+/// The shell for one SHA-256 of all the files in `dir`, their names included.
+fn digest_of(dir: &str) -> String {
+    format!("{{ cd {dir} && sha256 * | sha256 -q; }} 2> /dev/null")
+}
+
+/// Makes the files in `/boot/kernel.test` those of `/boot/kernel`, and what was there
+/// `/boot/kernel.old`. At every moment `/boot/kernel` holds a whole kernel, as the loader needs:
+/// so each file is moved into place, the kernel last. They stay in `/boot/kernel.test` too, where
+/// the running kernel still loads its modules from. All of it is by links, which take no room: a
+/// disk too full for it would leave neither the old kernel nor the new.
+fn keep(t: &Target, digest: &str) -> Result<()> {
+    let of_kernel = digest_of("/boot/kernel");
+    // Again would lose the old one.
+    if t.out(&of_kernel)?.trim() == digest {
+        println!("deploy: /boot/kernel is this kernel already");
+        return Ok(());
+    }
+    let kept = t.out(&format!(
+        "set -e; cd /boot; rm -rf kernel.old; cp -Rpl kernel kernel.old; sync; \
+         cd {TRIAL}; \
+         for f in *; do ln -f $f ../kernel/$f.new; done; sync; \
+         for f in *; do test $f = kernel || mv -f ../kernel/$f.new ../kernel/$f; done; \
+         mv -f ../kernel/kernel.new ../kernel/kernel; \
+         cd ../kernel; for f in *; do test -e ../{TRIAL}/$f || rm -rf $f; done; sync; {of_kernel}"
+    ))?;
+    if kept.trim() != digest {
+        return Err(format!(
+            "/boot/kernel is not what /boot/{TRIAL} is: look at it before the next reset \
+             (the old one is /boot/kernel.old)"
+        )
+        .into());
+    }
+    println!("deploy: kept: /boot/kernel is this kernel, /boot/kernel.old the one before it");
+    Ok(())
+}
+
+/// Puts `kernel` and the modules beside it into `/boot/kernel.test`, each file checked; the
+/// digest of them all.
+fn stage(t: &Target, kernel: &Path, arch: Arch) -> Result<String> {
+    // `--kernel` may name the file anything; what boots is `kernel`.
+    let mut files = vec![(kernel.to_path_buf(), "kernel".to_owned())];
+    let modules = modules_beside(kernel, arch);
+    if modules.is_empty() {
+        println!("deploy: no modules beside the kernel: it will have none");
+    } else {
+        // With which of them `devmatch` loads for which device.
+        let hints = kernel.with_file_name(crate::module::HINTS);
+        for file in modules.into_iter().chain([hints]) {
+            let name = file.file_name().and_then(|n| n.to_str());
+            let name = name.ok_or("a module's name is not text")?.to_owned();
+            files.push((file, name));
+        }
+    }
+    let new = format!("/boot/{TRIAL}.new");
+    t.out(&format!("rm -rf {new} && mkdir {new}"))?;
+    for (file, name) in &files {
+        copy(t, file, &format!("{new}/{name}"))?;
+    }
+    let digest = t.out(&format!(
+        "set -e; cd /boot; rm -rf {TRIAL}; mv {new} {TRIAL}; sync; {}",
+        digest_of(&format!("/boot/{TRIAL}"))
+    ))?;
+    Ok(digest.trim().to_owned())
+}
+
+/// Copies `file` to `at`, and checks its SHA-256 there.
+fn copy(t: &Target, file: &Path, at: &str) -> Result<()> {
+    let hash = sha256_local(file)?;
+    println!("deploy: {at} from {} ({hash})", file.display());
+    util::run(t.scp(file, at).stdout(Stdio::null()))?;
+    let there = t.out(&format!("sha256 -q {at}"))?;
+    if there.trim() != hash {
+        return Err(format!("{at} hashes to {}, not {hash}", there.trim()).into());
+    }
+    Ok(())
+}
+
+/// Replaces the loader `at`, keeping the old one beside it.
+fn install_loader(t: &Target, file: &Path, at: &str) -> Result<()> {
+    copy(t, file, &format!("{at}.new"))?;
+    t.out(&format!(
+        "set -e; cp -p {at} {at}.prev; sync; mv -f {at}.new {at}; sync"
+    ))?;
+    println!("deploy: the loader before it is {at}.prev");
     Ok(())
 }
 
@@ -174,50 +374,19 @@ fn modules_beside(kernel: &Path, arch: Arch) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Puts `file` into `/boot/kernel` under its own name, checked, keeping what was there as
-/// `.prev`; its SHA-256.
-fn install(t: &Target, file: &Path) -> Result<String> {
-    let name = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or("a file to install has no name")?;
-    // `--kernel` may name the file anything; what boots is `kernel`.
-    let name = if name.ends_with(".ko") || name == crate::module::HINTS {
-        name
-    } else {
-        "kernel"
-    };
-    let at = format!("/boot/kernel/{name}");
-    let hash = sha256_local(file)?;
-    println!("deploy: {name} from {} ({hash})", file.display());
-    util::run(t.scp(file, &format!("{at}.new")).stdout(Stdio::null()))?;
-    let installed = t.out(&format!(
-        "set -e; test \"$(sha256 -q {at}.new)\" = {hash}; \
-         if test -f {at}; then cp -p {at} {at}.prev; fi; \
-         mv {at}.new {at}; sync; sha256 -q {at}"
-    ))?;
-    if installed.trim() != hash {
-        return Err(format!(
-            "the installed {name} hashes to {}, not {hash}",
-            installed.trim()
-        )
-        .into());
-    }
-    Ok(hash)
-}
-
 /// How to reach the machine: root, by key, never a password prompt.
-struct Target {
-    host: String,
-    known_hosts: PathBuf,
+#[derive(Debug)]
+pub(crate) struct Target {
+    pub(crate) host: String,
+    /// `ssh`'s and `scp`'s `-o` options.
+    pub(crate) options: Vec<String>,
 }
 
 impl Target {
     fn options(&self, c: &mut Command) {
-        c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-            .args(["-o", "StrictHostKeyChecking=accept-new"])
-            .arg("-o")
-            .arg(format!("UserKnownHostsFile={}", self.known_hosts.display()));
+        for o in &self.options {
+            c.args(["-o", o]);
+        }
     }
 
     fn ssh(&self, script: &str) -> Command {
@@ -228,7 +397,7 @@ impl Target {
         c
     }
 
-    fn out(&self, script: &str) -> Result<String> {
+    pub(crate) fn out(&self, script: &str) -> Result<String> {
         util::output(&mut self.ssh(script))
     }
 
@@ -248,9 +417,13 @@ struct Facts {
     disk: String,
     root_part: String,
     esp_part: String,
+    /// The loader the boot entry starts, by its path on the machine.
+    loader: String,
+    /// That loader reads `nextboot.conf`.
+    one_shot: bool,
 }
 
-fn preflight(t: &Target, m: &Machine) -> Result<Facts> {
+fn preflight(t: &Target, m: &Machine<'_>) -> Result<Facts> {
     let version = t.out("sysctl -n kern.version")?;
     if !version.contains("AbyssBSD") {
         return Err(format!(
@@ -297,10 +470,28 @@ fn preflight(t: &Target, m: &Machine) -> Result<Facts> {
         )
         .into());
     }
+    let loader = format!(
+        "{ESP}{}",
+        entry_file(&entry)
+            .ok_or_else(|| format!("Boot{} names no file: `{entry}`", m.boot_entry))?
+    );
+    let mounted = t.out(&format!("df {ESP} | tail -1 | cut -d' ' -f1"))?;
+    if ![format!("/dev/{ESP_LABEL}"), format!("/dev/{esp_part}")]
+        .contains(&mounted.trim().to_owned())
+    {
+        return Err(format!("{esp_part} is not mounted on {ESP}").into());
+    }
+    let one_shot = t
+        .out(&format!(
+            "test -f {loader} && {{ grep -c /boot/nextboot.conf {loader} || :; }}"
+        ))
+        .map_err(|e| format!("no loader {loader}: {e}"))?;
     Ok(Facts {
         disk,
         root_part,
         esp_part,
+        loader,
+        one_shot: one_shot.trim() != "0",
     })
 }
 
@@ -362,6 +553,16 @@ fn boot_entry(out: &str, num: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The file a boot entry's line starts (`.../File(\\EFI\\BOOT\\BOOTX64.EFI)`), as a path below the
+/// ESP. A name with anything but plain characters is none: it goes into a shell command.
+fn entry_file(line: &str) -> Option<String> {
+    let (_, rest) = line.split_once("File(")?;
+    let (file, _) = rest.split_once(')')?;
+    let path = file.replace('\\', "/");
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-');
+    (path.starts_with('/') && path.chars().all(plain)).then_some(path)
+}
+
 fn sha256_local(p: &Path) -> Result<String> {
     let out = util::output(Command::new("sha256sum").arg(p))?;
     out.split_whitespace()
@@ -372,6 +573,7 @@ fn sha256_local(p: &Path) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn the_modules_beside_a_kernel_are_its_architectures_and_not_the_tests() {
@@ -396,7 +598,6 @@ mod tests {
         assert_eq!(names(Arch::Aarch64), ["amdgpu.ko", "linlondp.ko"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-    use super::*;
 
     // From the Orange Pi 6 Plus under AbyssBSD (2026-11-25), cut down.
     const CONFTXT: &str = "0 DISK nda1 1000204886016 512 hd 0 sc 0
@@ -468,5 +669,26 @@ Providers:
         assert!(e.contains("07f3125d-dd0e-11f1-a3fd-c0742bf94234"));
         assert!(boot_entry(out, "0005").unwrap().starts_with("Boot0005"));
         assert_eq!(boot_entry(out, "0003"), None);
+        assert_eq!(entry_file(&e).as_deref(), Some("/EFI/BOOT/BOOTAA64.EFI"));
+        assert_eq!(entry_file("Boot0001* x HD(1)/File(\\a b)"), None);
+        assert_eq!(entry_file("Boot0001* x HD(1)"), None);
+    }
+
+    #[test]
+    fn only_the_kernel_tried_is_kept() {
+        let (d, other) = ("a".repeat(64), "b".repeat(64));
+        let said = |version: &str, file: &str, given: &str, now: &str| {
+            tried(&format!("{version}\n{file}\n{given}\n{now}\n"))
+        };
+        let abyss = "AbyssBSD 0.0.0 (amd64, 15.1-RELEASE ABI)";
+        let trial = "/boot/kernel.test/kernel";
+        assert_eq!(said(abyss, trial, &d, &d).unwrap(), d);
+        // The loader fell back, or the machine was reset again.
+        assert!(said(abyss, "/boot/kernel/kernel", "none", &d).is_err());
+        assert!(said("FreeBSD 15.2-RELEASE", "/boot/kernel/kernel", "none", "").is_err());
+        // Others copied there since, or booted by hand.
+        assert!(said(abyss, trial, &d, &other).is_err());
+        assert!(said(abyss, trial, "none", &d).is_err());
+        assert!(tried("").is_err());
     }
 }

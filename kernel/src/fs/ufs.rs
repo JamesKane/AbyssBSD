@@ -480,7 +480,7 @@ impl UfsFs {
     /// `force`d (FreeBSD's `ffs_mountfs`).
     pub(crate) fn mount(
         s: &Sleepable,
-        disk: Arc<storage::Disk>,
+        disk: storage::Named,
         on: &[u8],
         read_only: bool,
         force: bool,
@@ -498,12 +498,7 @@ impl UfsFs {
     /// superblock among it) is a quarter of a kernel stack, which the
     /// read-write mount's own depth then does not stand on.
     #[inline(never)]
-    fn open(
-        s: &Sleepable,
-        disk: Arc<storage::Disk>,
-        on: &[u8],
-        writes: bool,
-    ) -> Result<Self, Errno> {
+    fn open(s: &Sleepable, disk: storage::Named, on: &[u8], writes: bool) -> Result<Self, Errno> {
         let sector = disk.sector_size();
         let io = DiskIo::new(s, disk, writes)?;
         let mut ufs = ufs::Ufs::open(s, io, sector).map_err(errno)?;

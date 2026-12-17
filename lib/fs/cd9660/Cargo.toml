@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dev-dependencies]
+abi = { path = "../../base/abi" }
+
 [lints]
 workspace = true

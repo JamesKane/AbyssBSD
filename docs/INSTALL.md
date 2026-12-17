@@ -1,8 +1,8 @@
 # Installing AbyssBSD
 
 This puts AbyssBSD on a disk of its own: the FreeBSD 15.1 base system as FreeBSD's installer leaves
-it, with AbyssBSD's loader and kernel in place of FreeBSD's. There is no graphical installer yet
-([INSTALLER.md](INSTALLER.md) is its design).
+it, with AbyssBSD's loader and kernel in place of FreeBSD's. The graphical installer is the AbyssBSD
+monorepo's, and is not yet realigned to this kernel ([ADR-0039](adr/0039-installer-from-the-monorepo.md)).
 
 `cargo xtask --remote install-test` runs the commands in the blocks marked `sh install` below, in
 order, against an empty disk, and then boots it. A change to a step here is a change to what is
@@ -82,11 +82,14 @@ The image's two partitions go into the first and third. The root then grows to f
 is brought up to date by a full check (the image's maker records no directory depths), and gets
 soft-updates journaling, which FreeBSD's installer turns on too:
 
-```sh install
+```sh install copy
 md=$(mdconfig -a -t vnode -o readonly -f $IMAGE)
 dd if=/dev/${md}p1 of=/dev/${DISK}p1 bs=1m
 dd if=/dev/${md}p2 of=/dev/${DISK}p3 bs=1m
 mdconfig -d -u $md
+```
+
+```sh install
 growfs -y /dev/${DISK}p3
 fsck_ffs -f -p /dev/${DISK}p3
 tunefs -j enable /dev/${DISK}p3

@@ -32,8 +32,8 @@ fn device_at(unit: u32, mix_rate: u32) -> Arc<Pcm> {
         unit,
         desc: String::from("Dummy Audio Device"),
         status: String::from("on nexus0"),
-        play: true,
-        rec: true,
+        play: 1,
+        rec: 1,
         hw: HwSpec {
             min_rate: 1,
             max_rate: 2_016_000,
@@ -184,6 +184,45 @@ fn no_format_change_once_started() {
     assert_eq!(ioc(&d, sc::SNDCTL_DSP_SETFMT, 8), Ok(8));
 }
 
+/// `SNDCTL_DSP_SYNCGROUP`: `(id, mode)` in, the group's id out.
+fn sync_group(d: &Arc<Dsp>, id: i32, mode: u32) -> Result<i32, Errno> {
+    let mut a = [0u8; size_of::<sc::OssSyncgroup>()];
+    let at = core::mem::offset_of!(sc::OssSyncgroup, id);
+    a[at..at + 4].copy_from_slice(&id.to_ne_bytes());
+    let m = core::mem::offset_of!(sc::OssSyncgroup, mode);
+    a[m..m + 4].copy_from_slice(&mode.to_ne_bytes());
+    ioctl::dsp_node(d, sc::SNDCTL_DSP_SYNCGROUP, &mut a)?;
+    Ok(i32::from_ne_bytes(a[at..at + 4].try_into().unwrap()))
+}
+
+/// A channel is in one group at a time, and a group left empty is gone
+/// (`chn_syncdestroy`), so asking for new ones does not pile them up.
+#[test]
+fn a_channel_is_in_one_sync_group() {
+    let p = device_at(77, 48000);
+    let (d, _w) = open(&p, false, true);
+    let (e, _w) = open(&p, false, true);
+    let first = sync_group(&d, 0, sc::PCM_ENABLE_OUTPUT).unwrap();
+    assert_eq!(sync_group(&e, first, sc::PCM_ENABLE_OUTPUT), Ok(first));
+    let second = sync_group(&d, 0, sc::PCM_ENABLE_OUTPUT).unwrap();
+    assert_ne!(first, second);
+    // `e` is still in the first; once it leaves, that is gone.
+    assert_eq!(sync_group(&e, second, sc::PCM_ENABLE_OUTPUT), Ok(second));
+    assert_eq!(
+        sync_group(&e, first, sc::PCM_ENABLE_OUTPUT),
+        Err(Errno::EINVAL)
+    );
+    // No such channel: it is out of its group all the same.
+    assert_eq!(
+        sync_group(&d, second, sc::PCM_ENABLE_INPUT),
+        Err(Errno::EINVAL)
+    );
+    assert_eq!(
+        ioc(&d, sc::SNDCTL_DSP_SYNCSTART, second),
+        Err(Errno::EINVAL)
+    );
+}
+
 #[test]
 fn rate_conversion_keeps_the_length() {
     let p = device();
@@ -241,10 +280,12 @@ fn mixer_matches_the_recording() {
         let mut a = v.to_ne_bytes();
         ioctl::mixer_node(&p, req, &mut a).map(|()| u32::from_ne_bytes(a))
     };
-    assert_eq!(m(sc::SOUND_MIXER_READ_DEVMASK, 0), Ok(0x811));
+    // Bass and treble on every mixer (15.2).
+    assert_eq!(m(sc::SOUND_MIXER_READ_DEVMASK, 0), Ok(0x817));
     assert_eq!(m(sc::mixer_read(sc::SOUND_MIXER_PCM), 0), Ok(0x4b4b));
+    assert_eq!(m(sc::mixer_read(sc::SOUND_MIXER_BASS), 0), Ok(0x3232));
     assert_eq!(
-        m(sc::mixer_read(sc::SOUND_MIXER_BASS), 0),
+        m(sc::mixer_read(sc::SOUND_MIXER_SYNTH), 0),
         Err(Errno::ENXIO)
     );
     assert_eq!(
@@ -600,7 +641,7 @@ mod native {
         let base = dev(0);
         let play_only = Pcm::new(PcmConfig {
             unit: 90,
-            rec: false,
+            rec: 0,
             ..config_of(&base)
         });
         let both = Pcm::new(PcmConfig {

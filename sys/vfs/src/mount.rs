@@ -178,11 +178,13 @@ pub trait FileSystem: Send + Sync + Any {
     /// `None` takes the lock and asks the node. fdescfs answers here from
     /// the caller's descriptor table, which is locked before vnodes
     /// (FreeBSD's `fdesc_lookup` unlocks its directory likewise).
+    /// What goes with the vnode it finds is added to `carried`.
     fn lookup_unlocked(
         &self,
         _s: &Sleepable,
         _dir: &Arc<Vnode>,
         _name: &[u8],
+        _carried: &mut Carried,
     ) -> Option<Result<Arc<Vnode>, Errno>> {
         None
     }
@@ -238,9 +240,8 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
-    /// Whether access is checked against its nodes' modes. fdescfs grants
-    /// everything (`VOP_NULL`), leaving it to the descriptor an open
-    /// shares.
+    /// Whether access is checked against its nodes' modes; one that says
+    /// no answers [`FileSystem::access`] itself.
     fn checks_access(&self) -> bool {
         true
     }
@@ -285,8 +286,23 @@ pub trait FileSystem: Send + Sync + Any {
         false
     }
 
+    /// Whether `v` may be accessed as `want` (`VREAD`, `VWRITE`, `VEXEC`)
+    /// says, for a file system that does not check its nodes' modes:
+    /// fdescfs's is what the descriptor is open for (`fdesc_access`). May
+    /// be called with `v` locked.
+    fn access(&self, _s: &Sleepable, _v: &Vnode, _want: u32) -> Result<(), Errno> {
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
+
+/// What goes with a vnode a lookup found, besides the vnode: the limits
+/// of the descriptor it came from (fdescfs's `nodup`, FreeBSD's
+/// `ni_filecaps` and `NIRES_BENEATH`), the kernel's own type. One value
+/// for a whole lookup, which each file system that has something to add
+/// narrows.
+pub type Carried = Option<Box<dyn Any>>;
 
 /// `pathconf` answers every file system shares (FreeBSD's
 /// `vop_stdpathconf`): `EINVAL` for what a file system must answer itself.

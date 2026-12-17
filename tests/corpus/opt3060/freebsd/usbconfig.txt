@@ -1,0 +1,490 @@
+ugen0.1: <XHCI root HUB Intel> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)
+ugen0.2: <USB OPTICAL MOUSE vendor 0x30fa> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (100mA)
+ugen0.3: <USB Keyboard China Resource Semico Co., Ltd> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (98mA)
+ugen0.4: <product 0xe009 Qualcomm Atheros Communications> at usbus0, cfg=0 md=HOST spd=FULL (12Mbps) pwr=ON (100mA)
+ugen0.1: <XHCI root HUB Intel> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)
+
+  bLength = 0x0012 
+  bDescriptorType = 0x0001 
+  bcdUSB = 0x0300 
+  bDeviceClass = 0x0009  <HUB>
+  bDeviceSubClass = 0x0000 
+  bDeviceProtocol = 0x0003 
+  bMaxPacketSize0 = 0x0009 
+  idVendor = 0x0000 
+  idProduct = 0x0000 
+  bcdDevice = 0x0100 
+  iManufacturer = 0x0001  <Intel>
+  iProduct = 0x0002  <XHCI root HUB>
+  iSerialNumber = 0x0000  <no string>
+  bNumConfigurations = 0x0001 
+
+ugen0.2: <USB OPTICAL MOUSE vendor 0x30fa> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (100mA)
+
+  bLength = 0x0012 
+  bDescriptorType = 0x0001 
+  bcdUSB = 0x0110 
+  bDeviceClass = 0x0000  <Probed by interface class>
+  bDeviceSubClass = 0x0000 
+  bDeviceProtocol = 0x0000 
+  bMaxPacketSize0 = 0x0008 
+  idVendor = 0x30fa 
+  idProduct = 0x0300 
+  bcdDevice = 0x0100 
+  iManufacturer = 0x0000  <no string>
+  iProduct = 0x0001  <USB OPTICAL MOUSE >
+  iSerialNumber = 0x0000  <no string>
+  bNumConfigurations = 0x0001 
+
+ugen0.3: <USB Keyboard China Resource Semico Co., Ltd> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (98mA)
+
+  bLength = 0x0012 
+  bDescriptorType = 0x0001 
+  bcdUSB = 0x0110 
+  bDeviceClass = 0x0000  <Probed by interface class>
+  bDeviceSubClass = 0x0000 
+  bDeviceProtocol = 0x0000 
+  bMaxPacketSize0 = 0x0008 
+  idVendor = 0x1a2c 
+  idProduct = 0x506f 
+  bcdDevice = 0x0111 
+  iManufacturer = 0x0001  <SEM>
+  iProduct = 0x0002  <USB Keyboard>
+  iSerialNumber = 0x0000  <no string>
+  bNumConfigurations = 0x0001 
+
+ugen0.4: <product 0xe009 Qualcomm Atheros Communications> at usbus0, cfg=0 md=HOST spd=FULL (12Mbps) pwr=ON (100mA)
+
+  bLength = 0x0012 
+  bDescriptorType = 0x0001 
+  bcdUSB = 0x0201 
+  bDeviceClass = 0x00e0  <Wireless controller>
+  bDeviceSubClass = 0x0001 
+  bDeviceProtocol = 0x0001 
+  bMaxPacketSize0 = 0x0040 
+  idVendor = 0x0cf3 
+  idProduct = 0xe009 
+  bcdDevice = 0x0001 
+  iManufacturer = 0x0000  <no string>
+  iProduct = 0x0000  <no string>
+  iSerialNumber = 0x0000  <no string>
+  bNumConfigurations = 0x0001 
+
+ugen0.1: <XHCI root HUB Intel> at usbus0, cfg=0 md=HOST spd=SUPER (5.0Gbps) pwr=SAVE (0mA)
+
+
+ Configuration index 0
+
+    bLength = 0x0009 
+    bDescriptorType = 0x0002 
+    wTotalLength = 0x001f 
+    bNumInterfaces = 0x0001 
+    bConfigurationValue = 0x0001 
+    iConfiguration = 0x0000  <no string>
+    bmAttributes = 0x0040 
+    bMaxPower = 0x0000 
+
+    Interface 0
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0000 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0001 
+      bInterfaceClass = 0x0009  <HUB>
+      bInterfaceSubClass = 0x0000 
+      bInterfaceProtocol = 0x0000 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0081  <IN>
+        bmAttributes = 0x0003  <INTERRUPT>
+        wMaxPacketSize = 0x0002 
+        bInterval = 0x00ff 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+      Additional Descriptor
+
+      bLength = 0x06
+      bDescriptorType = 0x30
+      bDescriptorSubType = 0x00
+       RAW dump: 
+       0x00 | 0x06, 0x30, 0x00, 0x00, 0x00, 0x00
+
+
+
+
+ugen0.2: <USB OPTICAL MOUSE vendor 0x30fa> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (100mA)
+
+
+ Configuration index 0
+
+    bLength = 0x0009 
+    bDescriptorType = 0x0002 
+    wTotalLength = 0x0022 
+    bNumInterfaces = 0x0001 
+    bConfigurationValue = 0x0001 
+    iConfiguration = 0x0000  <no string>
+    bmAttributes = 0x00a0 
+    bMaxPower = 0x0032 
+
+    Interface 0
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0000 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0001 
+      bInterfaceClass = 0x0003  <HID device>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0002 
+      iInterface = 0x0000  <no string>
+
+      Additional Descriptor
+
+      bLength = 0x09
+      bDescriptorType = 0x21
+      bDescriptorSubType = 0x11
+       RAW dump: 
+       0x00 | 0x09, 0x21, 0x11, 0x01, 0x00, 0x01, 0x22, 0x40, 
+       0x08 | 0x00
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0081  <IN>
+        bmAttributes = 0x0003  <INTERRUPT>
+        wMaxPacketSize = 0x0005 
+        bInterval = 0x000a 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+
+ugen0.3: <USB Keyboard China Resource Semico Co., Ltd> at usbus0, cfg=0 md=HOST spd=LOW (1.5Mbps) pwr=ON (98mA)
+
+
+ Configuration index 0
+
+    bLength = 0x0009 
+    bDescriptorType = 0x0002 
+    wTotalLength = 0x003b 
+    bNumInterfaces = 0x0002 
+    bConfigurationValue = 0x0001 
+    iConfiguration = 0x0000  <no string>
+    bmAttributes = 0x00a0 
+    bMaxPower = 0x0031 
+
+    Interface 0
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0000 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0001 
+      bInterfaceClass = 0x0003  <HID device>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+      Additional Descriptor
+
+      bLength = 0x09
+      bDescriptorType = 0x21
+      bDescriptorSubType = 0x10
+       RAW dump: 
+       0x00 | 0x09, 0x21, 0x10, 0x01, 0x00, 0x01, 0x22, 0x36, 
+       0x08 | 0x00
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0081  <IN>
+        bmAttributes = 0x0003  <INTERRUPT>
+        wMaxPacketSize = 0x0008 
+        bInterval = 0x000a 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0001 
+      bInterfaceClass = 0x0003  <HID device>
+      bInterfaceSubClass = 0x0000 
+      bInterfaceProtocol = 0x0000 
+      iInterface = 0x0000  <no string>
+
+      Additional Descriptor
+
+      bLength = 0x09
+      bDescriptorType = 0x21
+      bDescriptorSubType = 0x10
+       RAW dump: 
+       0x00 | 0x09, 0x21, 0x10, 0x01, 0x00, 0x01, 0x22, 0x32, 
+       0x08 | 0x00
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0082  <IN>
+        bmAttributes = 0x0003  <INTERRUPT>
+        wMaxPacketSize = 0x0008 
+        bInterval = 0x000a 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+
+ugen0.4: <product 0xe009 Qualcomm Atheros Communications> at usbus0, cfg=0 md=HOST spd=FULL (12Mbps) pwr=ON (100mA)
+
+
+ Configuration index 0
+
+    bLength = 0x0009 
+    bDescriptorType = 0x0002 
+    wTotalLength = 0x00b1 
+    bNumInterfaces = 0x0002 
+    bConfigurationValue = 0x0001 
+    iConfiguration = 0x0000  <no string>
+    bmAttributes = 0x00e0 
+    bMaxPower = 0x0032 
+
+    Interface 0
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0000 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0003 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0081  <IN>
+        bmAttributes = 0x0003  <INTERRUPT>
+        wMaxPacketSize = 0x0010 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0082  <IN>
+        bmAttributes = 0x0002  <BULK>
+        wMaxPacketSize = 0x0040 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 2
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0002  <OUT>
+        bmAttributes = 0x0002  <BULK>
+        wMaxPacketSize = 0x0040 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0000 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0000 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0000 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1 Alt 1
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0001 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0009 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0009 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1 Alt 2
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0002 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0011 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0011 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1 Alt 3
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0003 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0019 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0019 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1 Alt 4
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0004 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0021 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0021 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+    Interface 1 Alt 5
+      bLength = 0x0009 
+      bDescriptorType = 0x0004 
+      bInterfaceNumber = 0x0001 
+      bAlternateSetting = 0x0005 
+      bNumEndpoints = 0x0002 
+      bInterfaceClass = 0x00e0  <Wireless controller>
+      bInterfaceSubClass = 0x0001 
+      bInterfaceProtocol = 0x0001 
+      iInterface = 0x0000  <no string>
+
+     Endpoint 0
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0083  <IN>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0031 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+     Endpoint 1
+        bLength = 0x0007 
+        bDescriptorType = 0x0005 
+        bEndpointAddress = 0x0003  <OUT>
+        bmAttributes = 0x0001  <ISOCHRONOUS>
+        wMaxPacketSize = 0x0031 
+        bInterval = 0x0001 
+        bRefresh = 0x0000 
+        bSynchAddress = 0x0000 
+
+
+

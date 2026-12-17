@@ -300,8 +300,15 @@ impl Socket {
 
     /// `ktls_frame` and the encryption of `data`, in records of at most
     /// [`MAX_FRAME`], onto the send buffer, whatever room it has; nothing
-    /// at all makes one empty record.
-    pub(crate) fn tls_frame(&self, data: &[u8], rtype: u8, layout: Layout) -> Result<(), Errno> {
+    /// at all makes one empty record. The last ends with urgent data if
+    /// `urgent`.
+    pub(crate) fn tls_frame(
+        &self,
+        data: &[u8],
+        rtype: u8,
+        layout: Layout,
+        urgent: bool,
+    ) -> Result<(), Errno> {
         let mut off = 0;
         loop {
             let n = (data.len() - off).min(MAX_FRAME);
@@ -326,9 +333,12 @@ impl Socket {
                 .saturating_add(u32::try_from(c.len()).unwrap_or(u32::MAX));
             i.sndq.append(c);
             i.snd.mbcnt = i.sndq.cost();
+            off += n;
+            if urgent && off == data.len() {
+                i.mark_urgent();
+            }
             drop(i);
             drop(slot);
-            off += n;
             if off == data.len() {
                 return Ok(());
             }

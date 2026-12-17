@@ -380,8 +380,9 @@ pub struct BlockIo {
     pub reset: Slot,
     pub read_blocks:
         unsafe extern "efiapi" fn(*mut BlockIo, u32, u64, usize, *mut c_void) -> Status,
-    pub write_blocks: Slot,
-    pub flush_blocks: Slot,
+    pub write_blocks:
+        unsafe extern "efiapi" fn(*mut BlockIo, u32, u64, usize, *const c_void) -> Status,
+    pub flush_blocks: unsafe extern "efiapi" fn(*mut BlockIo) -> Status,
 }
 
 /// `EFI_BLOCK_IO_MEDIA`, the revision 1 fields.

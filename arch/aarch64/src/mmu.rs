@@ -2,6 +2,7 @@
 //! Loading page tables and TLB maintenance.
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use addr::PhysAddr;
 
@@ -10,6 +11,33 @@ pub type Format = pt::aarch64::Aarch64;
 
 /// `TCR_EL1.EPD0`: no TTBR0 walks.
 const TCR_EPD0: u64 = 1 << 7;
+
+/// A CPU here needs each broadcast invalidation followed by another
+/// (`pmap_multiple_tlbi`).
+static REPEAT: AtomicBool = AtomicBool::new(false);
+
+/// Notes what this CPU needs of broadcast invalidations; before it is
+/// online.
+pub(crate) fn init_cpu() {
+    let midr = u32::try_from(crate::cpu::midr() & 0xffff_ffff).unwrap_or(0);
+    if idregs::midr::Model(midr).repeats_broadcast_invalidation() {
+        // Relaxed: the flag only ever goes on, and a CPU that flushes for
+        // this one has seen it come online since (`ONLINE`'s release).
+        REPEAT.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Ends a broadcast invalidation: every CPU is done with the old
+/// translations on return.
+#[inline]
+pub(crate) fn finish_broadcast() {
+    if REPEAT.load(Ordering::Relaxed) {
+        // SAFETY: TLB invalidation has no effect on memory contents.
+        unsafe { asm!("dsb ish", "tlbi vale1is, xzr", options(nostack)) };
+    }
+    // SAFETY: barriers only.
+    unsafe { asm!("dsb ish", "isb", options(nostack)) };
+}
 
 /// Largest leaf the MMU supports with a 4 KiB granule.
 pub fn max_leaf() -> pt::PageSize {
@@ -151,8 +179,7 @@ pub fn flush_range(va: addr::VirtAddr, len: u64) {
         // SAFETY: TLB invalidation has no effect on memory contents.
         unsafe { asm!("tlbi vaae1is, {}", in(reg) page & ((1 << 44) - 1), options(nostack)) };
     }
-    // SAFETY: barriers only.
-    unsafe { asm!("dsb ish", "isb", options(nostack)) };
+    finish_broadcast();
 }
 
 /// Invalidates the TLB entries for the page at `va` on every CPU in the
@@ -163,10 +190,9 @@ pub fn flush_page(va: addr::VirtAddr) {
         asm!(
             "dsb ishst",
             "tlbi vaae1is, {}",
-            "dsb ish",
-            "isb",
             in(reg) (va.get() >> 12) & ((1 << 44) - 1),
             options(nostack),
         );
     }
+    finish_broadcast();
 }

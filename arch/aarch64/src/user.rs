@@ -117,6 +117,7 @@ const CNTKCTL_EL0_BITS: u64 = 0b11 << 8 | 0b11;
 /// through the unprivileged loads and stores) where the CPU has it,
 /// keeping it on across exceptions. Call on every CPU.
 pub fn init_cpu() {
+    crate::mmu::init_cpu();
     // The OS lock comes up locked, holding off debug exceptions; it
     // opens so that a debugger's software steps trap (FreeBSD's
     // `dbg_init`). Nothing else of the debug state changes.
@@ -319,12 +320,11 @@ pub fn flush_page(va: u64, asid: u16) {
         asm!(
             "dsb ishst",
             "tlbi vae1is, {}",
-            "dsb ish",
-            "isb",
             in(reg) arg,
             options(nostack),
         );
     }
+    crate::mmu::finish_broadcast();
 }
 
 /// Drops every CPU's TLB entries tagged `asid`, before the ASID is reused.
@@ -334,12 +334,11 @@ pub fn flush_asid(asid: u16) {
         asm!(
             "dsb ishst",
             "tlbi aside1is, {}",
-            "dsb ish",
-            "isb",
             in(reg) u64::from(asid) << 48,
             options(nostack),
         );
     }
+    crate::mmu::finish_broadcast();
 }
 
 global_asm!(

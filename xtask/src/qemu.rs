@@ -122,6 +122,9 @@ pub(crate) struct Vm {
     pub(crate) disk: PathBuf,
     /// The boot disk is an NVMe controller's namespace, not virtio-blk.
     pub(crate) nvme: bool,
+    /// QEMU: the boot disk is a USB stick (Bulk-Only, removable) on an
+    /// xHCI controller of its own.
+    pub(crate) usb_boot: bool,
     /// x86_64: no VGA, so the firmware has no framebuffer to leave behind.
     pub(crate) no_vga: bool,
     /// A `virtio-gpu` with the host's Vulkan behind it (Venus): its memory
@@ -434,6 +437,7 @@ impl Vm {
             arch,
             disk,
             nvme: false,
+            usb_boot: false,
             no_vga: false,
             venus: false,
             smp: 4,
@@ -686,7 +690,13 @@ impl Vm {
             "if=none,id=disk0,format=raw,file={}",
             self.disk.display()
         ));
-        if self.nvme {
+        if self.usb_boot {
+            c.args(["-device", "qemu-xhci,id=stickbus"]);
+            c.args([
+                "-device",
+                "usb-storage,bus=stickbus.0,drive=disk0,removable=on,serial=abyssstick,bootindex=0",
+            ]);
+        } else if self.nvme {
             c.args(["-device", "nvme,serial=abyssboot,drive=disk0,bootindex=0"]);
         } else {
             c.arg("-device")
@@ -730,7 +740,15 @@ impl Vm {
                     netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:{host}-:{guest}"));
                 }
                 c.arg("-netdev").arg(netdev);
-                c.arg("-device").arg(pci("virtio-net-pci,netdev=net0"));
+                // QEMU's own address is a local one, which the UUID generator
+                // does not take; this is of the documentation's (RFC 7042).
+                let mac = if self.usb_boot {
+                    ",mac=00:00:5e:00:53:01"
+                } else {
+                    ""
+                };
+                c.arg("-device")
+                    .arg(pci(&format!("virtio-net-pci,netdev=net0{mac}")));
             }
             Some(Net::Bridge(_)) => return Err("the test bridge is bhyve's".into()),
         }

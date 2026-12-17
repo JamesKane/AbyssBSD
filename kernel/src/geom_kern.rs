@@ -269,15 +269,8 @@ pub(crate) fn open(
     write: bool,
 ) -> Result<Arc<dyn CharDevice>, Errno> {
     let whole = disk.partition_index().is_none();
-    // Through a label name, the label's consumer holds one exclusive count more.
-    let labeled = disk.label_names().iter().any(|l| l == name);
-    let who = if labeled {
-        Who::Label(String::from(name))
-    } else {
-        Who::Node
-    };
-    let mode = Access::new(1, u32::from(write), u32::from(labeled));
-    let hold = disk.access(s, who, mode)?;
+    let on = storage::Named::new(Arc::clone(disk), name);
+    let hold = on.access(s, Who::Node, Access::new(1, u32::from(write), 0))?;
     let id = NEXT_OPEN.fetch_add(1, Ordering::Relaxed);
     OPENS.lock().push(Open {
         id,
@@ -386,7 +379,7 @@ impl CharDevice for Opened {
 struct Holders {
     opens: Vec<(String, bool)>,
     mounts: Vec<(&'static str, String, bool, u64)>,
-    /// The disks ZFS has claimed: name, serial, and whether it writes.
+    /// The disks ZFS has claimed: the provider's name, serial, and whether it writes.
     claims: Vec<(String, u64, bool)>,
 }
 
@@ -824,7 +817,8 @@ pub(crate) fn build() -> Mesh {
             .filter_map(|d| {
                 let claims = d.claims();
                 let writes = claims.iter().any(|&(_, w)| w);
-                (!claims.is_empty()).then(|| (String::from(d.name()), d.serial(), writes))
+                let (on, _) = claims.first()?;
+                Some((String::from(on.provider()), d.serial(), writes))
             })
             .collect(),
     };

@@ -106,6 +106,16 @@ fn firmware_shared() {
                 ("\\_SB_.PCI0.SBRG.DMAD", "\\DEB2"),
             ],
         ),
+        // The TPM's methods use its own registers. `PMIO` sits at port 0
+        // only because the firmware's state, its base, is not seeded here.
+        (
+            "opt3060",
+            &[
+                ("\\_SB_.PCI0.LPCB.TIMR", "\\PMIO"),
+                ("\\_SB_.TPM_", "\\_SB_.TPM_.TMMB"),
+                ("\\_SB_.TPM_", "\\_SB_.TPM_.CRBD"),
+            ],
+        ),
         // POST codes at port 0x80 over the legacy DMA controller's page
         // registers: the CPUs' `DBG0` (24 of them), `PRT0` and `DBG0` at the
         // root. `SMBI` sits at port 0 only because its base comes from PCI

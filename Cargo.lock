@@ -160,6 +160,7 @@ dependencies = [
  "addr",
  "arch-aarch64-mem",
  "hal",
+ "idregs",
  "pt",
  "regs",
 ]
@@ -224,6 +225,7 @@ dependencies = [
  "hal",
  "irq",
  "mbuf",
+ "mii",
  "net",
  "nicwatch",
  "pci",
@@ -280,6 +282,9 @@ dependencies = [
 [[package]]
 name = "cd9660"
 version = "0.0.0"
+dependencies = [
+ "abi",
+]
 
 [[package]]
 name = "cdnc-i2c"
@@ -421,6 +426,7 @@ dependencies = [
  "nvme",
  "panthor-driver",
  "pci",
+ "re",
  "rge",
  "rts5453",
  "rx8803",
@@ -1015,6 +1021,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader-conf"
+version = "0.0.0"
+
+[[package]]
 name = "loader-efi"
 version = "0.0.0"
 dependencies = [
@@ -1028,6 +1038,7 @@ dependencies = [
  "gpt",
  "guid",
  "ktest",
+ "loader-conf",
  "logring",
  "pt",
  "smbios",
@@ -1046,6 +1057,10 @@ dependencies = [
  "hal",
  "vm",
 ]
+
+[[package]]
+name = "mii"
+version = "0.0.0"
 
 [[package]]
 name = "module"
@@ -1264,6 +1279,26 @@ dependencies = [
  "crypto",
  "hal",
  "sync",
+]
+
+[[package]]
+name = "re"
+version = "0.0.0"
+dependencies = [
+ "abi",
+ "bus",
+ "devtree",
+ "hal",
+ "irq",
+ "mbuf",
+ "mii",
+ "net",
+ "nicwatch",
+ "pci",
+ "regs",
+ "sched",
+ "sync",
+ "vm",
 ]
 
 [[package]]

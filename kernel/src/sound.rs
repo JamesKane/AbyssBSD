@@ -220,6 +220,10 @@ impl CharDevice for DspOpen {
         Ok(0)
     }
 
+    fn refuses_exec(&self) -> bool {
+        true
+    }
+
     fn mmap(&self, page: u64, pages: u64) -> Result<Arc<vm::object::Object>, Errno> {
         self.alive()?;
         let bytes = page
@@ -376,7 +380,7 @@ fn text() -> String {
         for p in &devs {
             let c = p.config();
             let _ = write!(out, "{}: <{}>", p.nameunit(), c.desc);
-            let mode = match (c.play, c.rec) {
+            let mode = match (c.play > 0, c.rec > 0) {
                 (true, true) => "play/rec",
                 (true, false) => "play",
                 _ => "rec",
@@ -459,8 +463,9 @@ fn info(p: &Pcm) -> nv::NvList {
     l
 }
 
-/// One hardware channel's `channel_info` entry.
-fn channel(p: &Pcm, play: bool) -> nv::NvList {
+/// The `channel_info` entry of hardware channel `index` of a direction, `unit` its place among
+/// the device's channels (play channels first).
+fn channel(p: &Pcm, play: bool, index: u8, unit: u8) -> nv::NvList {
     let c = p.config();
     let fmt = u64::from(c.mix_format.sample.afmt() | (u32::from(c.mix_format.channels) << 20));
     let rate = u64::from(c.mix_rate);
@@ -468,10 +473,14 @@ fn channel(p: &Pcm, play: bool) -> nv::NvList {
     string(
         &mut l,
         "name",
-        &alloc::format!("dsp{}.{}.0", c.unit, if play { "play" } else { "record" }),
+        &alloc::format!(
+            "dsp{}.{}.{index}",
+            c.unit,
+            if play { "play" } else { "record" }
+        ),
     );
     string(&mut l, "parentchan", "");
-    num(&mut l, "unit", if play { 0 } else { 1 });
+    num(&mut l, "unit", u64::from(unit));
     num(&mut l, "caps", if play { 0x23200 } else { 0x13200 });
     num(&mut l, "latency", 2);
     num(&mut l, "rate", rate);
@@ -525,8 +534,8 @@ fn dsps_entry(p: &Pcm) -> nv::NvList {
         &alloc::format!("dsp{}", c.unit),
     );
     string(&mut d, st::SNDST_DSPS_DESC, &c.desc);
-    num(&mut d, st::SNDST_DSPS_PCHAN, 1);
-    num(&mut d, st::SNDST_DSPS_RCHAN, 1);
+    num(&mut d, st::SNDST_DSPS_PCHAN, u64::from(c.play));
+    num(&mut d, st::SNDST_DSPS_RCHAN, u64::from(c.rec));
     let hw = &c.hw;
     for (dir, k) in [
         ("p", st::SNDST_DSPS_INFO_PLAY),
@@ -562,7 +571,12 @@ fn dsps_entry(p: &Pcm) -> nv::NvList {
     }
     pi.add(
         st::SNDST_DSPS_SOUND4_CHAN_INFO,
-        nv::Value::Lists(alloc::vec![channel(p, true), channel(p, false)]),
+        nv::Value::Lists(
+            (0..c.play)
+                .map(|i| channel(p, true, i, i))
+                .chain((0..c.rec).map(|i| channel(p, false, i, c.play + i)))
+                .collect(),
+        ),
     );
     d.add(st::SNDST_DSPS_PROVIDER_INFO, nv::Value::List(pi));
     string(
@@ -736,6 +750,28 @@ impl CharDevice for SndstatOpen {
 
 struct Faces;
 
+/// `pcm_hotswap`: tells `devd` where the default device takes sound from and plays it to, or that
+/// there is none.
+fn hotswap() {
+    let m = bus::manager();
+    match u32::try_from(registry::default_unit())
+        .ok()
+        .and_then(registry::unit)
+    {
+        Some(p) => {
+            let c = p.config();
+            let cdev = alloc::format!("cdev=dsp{}", c.unit);
+            if c.rec > 0 {
+                m.notify("SND", "CONN", "IN", Some(&cdev));
+            }
+            if c.play > 0 {
+                m.notify("SND", "CONN", "OUT", Some(&cdev));
+            }
+        }
+        None => m.notify("SND", "CONN", "NODEV", None),
+    }
+}
+
 static FACES: Faces = Faces;
 
 fn dsp_path(unit: u32) -> String {
@@ -764,6 +800,11 @@ impl Observer for Faces {
             0,
             Arc::new(MixerNode { pcm: Arc::clone(p) }),
         );
+        // The new default tells `devd` where sound goes now, before the alias appears
+        // (`pcm_register`).
+        if registry::default_unit() == i32::try_from(c.unit).unwrap_or(-1) {
+            hotswap();
+        }
         if let Some(a) = &c.alias {
             vfs::devices::make_dev_alias(
                 alloc::format!("dsp.{a}").as_bytes(),
@@ -786,14 +827,17 @@ impl Observer for Faces {
         device_sysctls(s, p);
     }
 
-    fn removed(&self, s: &Sleepable, p: &Arc<Pcm>) {
+    fn removed(&self, s: &Sleepable, p: &Arc<Pcm>, was_default: bool) {
         let c = p.config();
         vfs::devices::destroy_dev(s, mixer_path(c.unit).as_bytes());
         if let Some(a) = &c.alias {
             vfs::devices::destroy_dev(s, alloc::format!("dsp.{a}").as_bytes());
         }
         vfs::devices::destroy_dev(s, dsp_path(c.unit).as_bytes());
-        bus::manager().notify("SND", "CONN", "NODEV", None);
+        // The default went with it: where sound goes now, or nowhere (`pcm_unregister`).
+        if was_default {
+            hotswap();
+        }
         vfs::devices::destroy_dev(s, alloc::format!("midi{}.0", c.unit).as_bytes());
         bus::manager().log(format_args!("{}: detached", p.nameunit()));
     }
@@ -805,7 +849,7 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
     let p = Arc::clone(p);
     bus::manager().sysctl(s, &mut |t| {
         let Some(n) = bus::device_node(t, "pcm", unit) else { return };
-        let (play, rec) = (p.config().play, p.config().rec);
+        let (play, rec) = (p.config().play > 0, p.config().rec > 0);
         // The tree lists the newest first, and FreeBSD's `sysctl dev.pcm.N` lists `mode` first
         // and `play` last of the channel nodes, so they are made the other way round.
         for (dir, has) in [("play", play), ("rec", rec)] {
@@ -820,8 +864,6 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
             let _ = t.add_value(d, Number::Auto, "vchanrate", "virtual channel mixing speed/rate", Value::int(i32::try_from(p.config().mix_rate).unwrap_or(48000)));
             let _ = t.add_value(d, Number::Auto, "vchanformat", "virtual channel mixing format", Value::text("s16le:2.0"));
         }
-        let size = i32::try_from(p.config().buffer_size).unwrap_or(i32::MAX);
-        let _ = t.add_value(n, Number::Auto, "buffersize", "allocated buffer size", Value::int(size));
         let q = Arc::clone(&p);
         let r = Arc::clone(&p);
         let _ = t.add_writable(n, Number::Auto, "bitperfect",
@@ -834,6 +876,27 @@ fn device_sysctls(s: &Sleepable, p: &Arc<Pcm>) {
         let _ = t.add_value(n, Number::Auto, "mode",
             "mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than one mode is supported)",
             Value::int(1 | if play { 2 } else { 0 } | if rec { 4 } else { 0 }));
+        // The software equalizer's switch and preamp, on every device as of 15.2
+        // (`feeder_eq_initsys`). The equalizer itself is not done: it stays off, and turning it on
+        // is refused.
+        let _ = t.add_writable(n, Number::Auto, "eq",
+            "Bass/Treble Equalizer (0=disable, 1=enable)", 0,
+            Value::int(0),
+            sysctl::int_writer(|v| if v == 0 { Ok(()) } else { Err(Errno::EINVAL) }));
+        let q = Arc::clone(&p);
+        let r = Arc::clone(&p);
+        let _ = t.add_writable(n, Number::Auto, "eq_preamp",
+            "Bass/Treble Equalizer Preamp (-/+ 9.0dB , 1.0dB step)", 0,
+            Value::Str(Box::new(move |out| {
+                out.push_str(&sound::mixer::format_preamp(q.settings.lock().eq_preamp));
+            })),
+            // `char buf[32]`.
+            sysctl::str_writer(32, move |s| {
+                let s = core::str::from_utf8(s).map_err(|_| Errno::EINVAL)?;
+                let db = sound::mixer::parse_preamp(s).ok_or(Errno::EINVAL)?;
+                r.settings.lock().eq_preamp = db;
+                Ok(())
+            }));
     });
 }
 
@@ -855,30 +918,29 @@ macro_rules! knobs {
 
 knobs! {
     "verbose" 0 "verbosity level",
-    "vchans_enable" 1 "enable virtual channels",
-    "vpc_mixer_bypass" 1 "Mixer bypass virtual channel volume",
-    "feeder_rate_quality" 1 "sample rate converter quality (0=ZOH, 1=linear, 2=sinc)",
+    "vchans_enable" 1 "global virtual channel switch",
+    "feeder_rate_quality" 1 "sample rate converter quality (0=low .. 4=high)",
     "feeder_rate_round" 25 "sample rate converter rounding threshold",
-    "feeder_rate_max" 2016000 "maximum allowable sample rate",
-    "feeder_rate_min" 1 "minimum allowable sample rate",
-    "feeder_rate_polyphase_max" 183040 "maximum allowable polyphase sample rate",
-    "feeder_eq_exact_rate" 0 "force exact rate match",
-    "feeder_chain_mode" 4 "feeder chain mode",
-    "basename_clone" 1 "allow basename clone",
-    "compat_linux_mmap" 0 "linux mmap compatibility (0=disable, 1=enable)",
-    "syncdelay" -1 "append (0-1) or prepend (-1) delay for SNDCTL_DSP_SYNC",
-    "usefrags" 0 "prefer the fragment settings of the program",
+    "feeder_rate_max" 2016000 "maximum allowable rate",
+    "feeder_rate_min" 1 "minimum allowable rate",
+    "feeder_rate_polyphase_max" 183040 "maximum allowable polyphase entries",
+    "feeder_eq_exact_rate" 0 "force exact rate validation",
+    "feeder_chain_mode" 4 "feeder chain mode (0=lean, 1=16bit, 2=32bit, 3=multiformat, 4=fullmultiformat)",
+    "basename_clone" 1 "DSP basename cloning (0: Disable; 1: Enabled)",
+    "compat_linux_mmap" 0 "linux mmap compatibility (-1=force-disable 0=auto)",
+    "syncdelay" -1 "append (0-1000) millisecond trailing buffer delay on each sync",
+    "usefrags" 0 "prefer setfragments() over setblocksize()",
     "vpc_reset" 0 "reset volume on all channels",
-    "vpc_0db" 45 "volume gain at 0dB",
+    "vpc_0db" 45 "0db relative level",
     "vpc_autoreset" 1 "automatically reset channels volume to 0db",
-    "timeout" 5 "maximum time to wait for a transfer to finish",
-    "latency_profile" 1 "buffering latency profile (0=aggressive, 1=safe)",
+    "timeout" 5 "interrupt timeout (1 - 10) seconds",
+    "latency_profile" 1 "buffering latency profile (0=aggressive 1=safe)",
     "latency" 2 "buffering latency (0=low ... 10=high)",
-    "report_soft_matrix" 1 "report software matrix to the userland",
-    "report_soft_formats" 1 "report software formats to the userland",
+    "report_soft_matrix" 1 "report software-emulated channel matrixing",
+    "report_soft_formats" 1 "report software-emulated formats",
 }
 
-/// `hw.snd.*`. The order is the one `sysctl hw.snd` listed on FreeBSD 15.1.
+/// `hw.snd.*`. The order and descriptions are the ones `sysctl hw.snd` lists on FreeBSD 15.2.
 pub(crate) fn sysctl_init(s: &Sleepable) {
     registry::set_observer(&FACES);
     crate::sysctl::with(s, |t| {
@@ -911,7 +973,11 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             "default sound device",
             0,
             Value::Int(Box::new(registry::default_unit)),
-            sysctl::int_writer(registry::set_default_unit),
+            sysctl::int_writer(|u| {
+                registry::set_default_unit(u)?;
+                hotswap();
+                Ok(())
+            }),
         );
         let _ = t.add_writable(
             snd,
@@ -926,7 +992,6 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             }),
         );
         for n in [
-            "vpc_mixer_bypass",
             "feeder_rate_quality",
             "feeder_rate_round",
             "feeder_rate_max",
@@ -939,7 +1004,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             snd,
             Number::Auto,
             "feeder_rate_presets",
-            "compatible rate presets",
+            "compile-time rate presets",
             Value::text("100:8:0.85 100:36:0.92 100:164:0.97"),
         );
         int(t, by("feeder_eq_exact_rate"));
@@ -947,7 +1012,7 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             snd,
             Number::Auto,
             "feeder_eq_presets",
-            "equalizer presets",
+            "compile-time eq presets",
             Value::text(
                 "PEQ:16000,0.2500,62,0.2500:-9,9,1.0:44100,48000,88200,96000,176400,192000",
             ),

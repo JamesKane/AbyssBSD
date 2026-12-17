@@ -1216,6 +1216,35 @@ pub(crate) fn sysctl_init(s: &Sleepable) {
             "Unprivileged processes cannot create hard links to files owned by other groups",
             &kn::HARDLINK_CHECK_GID,
         );
+        // `SYSCTL_BOOL`s: one byte.
+        for (name, descr, b) in [
+            (
+                "allow_ptrace",
+                "Deny ptrace(2) use by returning ENOSYS",
+                &kn::ALLOW_PTRACE,
+            ),
+            (
+                "allow_ptrace_in_cap_mode",
+                "Allow ptrace(2) in capability mode",
+                &kn::ALLOW_PTRACE_IN_CAP_MODE,
+            ),
+        ] {
+            t.add_writable(
+                bsd,
+                Number::Auto,
+                name,
+                descr,
+                0,
+                Value::U8(alloc::boxed::Box::new(move || {
+                    u8::from(b.load(Ordering::Relaxed))
+                })),
+                sysctl::u8_writer(move |v| {
+                    b.store(v != 0, Ordering::Relaxed);
+                    Ok(())
+                }),
+            )
+            .expect("security.bsd ptrace knob");
+        }
         // Page 0 is never mapped here (`mm::space::USER_START`), so this
         // reads 0 and cannot be set; FreeBSD's is a tunable.
         t.add_value(

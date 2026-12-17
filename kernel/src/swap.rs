@@ -225,7 +225,7 @@ impl SwapSpace for Space {
 /// `/dev/ada0p3`) to the swap space.
 pub(crate) fn swapon(s: &sched::Sleepable, path: &str) -> Result<(), Errno> {
     let name = path.strip_prefix("/dev/").ok_or(Errno::ENOENT)?;
-    let disk = storage::disk::find(name).ok_or(Errno::ENOENT)?;
+    let disk = storage::find_named(name).ok_or(Errno::ENOENT)?;
     let claim = disk.claim_for_mount(s, storage::Use::Swap)?;
     let pages = disk.bytes() / PAGE;
     if pages == 0 {
@@ -243,7 +243,7 @@ pub(crate) fn swapon(s: &sched::Sleepable, path: &str) -> Result<(), Errno> {
     let base = t.next_base;
     t.next_base += pages;
     t.devices.push(Device {
-        disk,
+        disk: disk.into_disk(),
         _claim: claim,
         name: String::from(name),
         base,

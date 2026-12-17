@@ -141,7 +141,7 @@ fn vtype(k: vfs::Kind) -> i32 {
 const NO_RIGHTS: CapRights = CapRights {
     cr_rights: [
         abi::capsicum::CAP_ALL0 & !0x0000_0fff_ffff_ffff,
-        abi::capsicum::CAP_ALL1 & !0x0000_0000_007f_ffff,
+        abi::capsicum::CAP_ALL1 & !0x0000_0000_01ff_ffff,
     ],
 };
 

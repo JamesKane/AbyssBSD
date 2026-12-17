@@ -13,6 +13,7 @@ mod cmod;
 mod codegen;
 mod crash;
 mod deploy;
+mod deploy_case;
 mod diff;
 mod expect;
 mod fattest;
@@ -27,6 +28,7 @@ mod module;
 mod multiuser;
 mod net;
 mod netdiff;
+mod nextboot;
 mod perf;
 mod pjdfstest;
 mod policy;
@@ -35,6 +37,7 @@ mod qmp;
 mod remote;
 mod rgegen;
 mod rman;
+mod stick;
 mod syscalls;
 mod test;
 mod ufsverify;
@@ -52,8 +55,10 @@ usage: cargo xtask [--remote] <command> [options]
 
 commands:
   build       --arch <a|all> [--release] [--ktest]       build the loader
-  image       --arch <a> [--release] [--ktest] [--root md|installed]
+  image       --arch <a> [--release] [--ktest] [--root md|installed|board|stick|release]
                                                          build a GPT disk image with an ESP
+  install     --arch <a> --image FILE --host H --disk D --serial S [--erase] [--swap SIZE]
+                                                         the same onto a test machine started from a USB stick
   install-test --arch <a>                                docs/INSTALL.md's steps onto an empty disk, then boot it (server only)
   graphics    --arch <a> --disk IMAGE --key PRIVATE_KEY [--install] [--out DIR]
                                                          the Sway acceptance run (docs/GRAPHICS.md §14, tests/graphics)
@@ -75,16 +80,17 @@ commands:
   freebsd-multiuser [--arch <a|all>] [--vmm qemu|bhyve] run the multi-user login script against FreeBSD (server only)
   freebsd-net [--arch <a|all>] [--vmm qemu|bhyve]  run the network script against FreeBSD (server only)
   netdiff [--freebsd] [--scenario NAME,...]  differential captures on the test bridge (server only)
-  freebsd-usertests [--arch <a|all>] [--test N,...] [--usb]  run tests/user on FreeBSD 15.1 itself (server only)
+  freebsd-usertests [--arch <a|all>] [--test N,...] [--usb]  run tests/user on stock FreeBSD itself (server only)
   freebsd-diff [--arch <a|all>] [--scenario N,...]    record FreeBSD's output of tests/diff's scenarios (server only)
   kyua-baseline [--resume] [--only DIR,...]              record FreeBSD's kyua results per test case in bhyve (server only)
   kyua        [--resume] [--only DIR,...]                kyua's suite on AbyssBSD in bhyve, against FreeBSD's results (server only)
   kyua-board  --dir DIR --name NAME [--freebsd] [--out FILE]  a board run's results (tests/kyua/board), against the board's baseline
   kyua-compare --results FILE [--board]  a results file held to its baseline again (triage: the lists change, not the results)
   fetch-base  [--arch <a|all>]                           FreeBSD base.txz: /rescue image, sysroot (server only)
-  deploy      --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--dry-run]
-                                                         install a kernel on a reference machine's AbyssBSD disk
-                                                         (checked by serial number), set BootNext
+  deploy      --machine x870e|opi6p [--kernel FILE] [--host H] [--reboot] [--keep] [--loader] [--dry-run]
+                                                         try a kernel for one boot on a reference machine's AbyssBSD
+                                                         disk (checked by serial number); --keep makes it the
+                                                         machine's, --loader replaces the loader
   acpidump    --arch <a> [--vmm qemu|bhyve] [--machine M] [--iommu] --out DIR
                                                          capture a VM's ACPI tables
   freebsd-record [--out DIR] [--usb | --shell-vm]        record FreeBSD's device tree in bhyve; --usb: its USB
@@ -97,7 +103,7 @@ commands:
   ufs-verify  [--keep]                                   lib/fs/ufs against makefs and newfs images of base.txz (server only)
   check                                                  fmt, clippy (host and targets), policy
   policy                                                 dependency and license-header rules
-  syscallgen  [--check] [--src DIR]                      regenerate lib/base/abi syscall tables (15.1)
+  syscallgen  [--check] [--src DIR]                      regenerate lib/base/abi syscall tables (target release)
   rgegen      [--src DIR] [--check]                      regenerate drivers/net/rge register programs
   abi-check   [--arch <a|all>]                           verify ABI layouts on the build server
   unsafe-report                                          count unsafe per crate
@@ -132,6 +138,7 @@ fn run() -> Result<()> {
     match cmd.as_str() {
         "build" => build::cmd(args),
         "image" => image::cmd(args),
+        "install" => install::cmd_over_ssh(args),
         "install-test" => install::cmd(args),
         "run" => qemu::cmd_run(args),
         "graphics" => graphics::cmd(args),

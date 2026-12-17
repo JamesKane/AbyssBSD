@@ -485,6 +485,9 @@ pub(crate) fn init(s: &Sleepable) {
             (_, n) => alloc::format!(", verifier on, failing one grant in {n}"),
         }
     );
+    for line in bus::manager().waiting(s) {
+        kprintln!("{line}");
+    }
 }
 
 /// A node named `name` under `root`, with its parent.

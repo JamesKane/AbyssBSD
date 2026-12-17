@@ -100,7 +100,7 @@ impl Cd9660Fs {
     /// Mounts the volume on `disk` (FreeBSD's `iso_mountfs`).
     pub(crate) fn mount(
         s: &Sleepable,
-        disk: Arc<storage::Disk>,
+        disk: storage::Named,
         opts: &Options,
     ) -> Result<Self, Errno> {
         let sector = disk.sector_size();

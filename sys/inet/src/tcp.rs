@@ -997,24 +997,26 @@ impl Socket {
     ///
     /// # Errors
     ///
-    /// `EOPNOTSUPP` for UDP; `EINVAL` connected, connecting, or reset;
-    /// the implicit bind's.
+    /// `EOPNOTSUPP` for UDP; `EINVAL` connected, connecting, disconnected
+    /// (since 15.2), or reset; the implicit bind's.
     pub fn listen(&self, backlog: i32, cred: &Cred) -> Result<(), Errno> {
         if self.proto != Proto::Tcp {
             return Err(Errno::EOPNOTSUPP);
         }
-        {
-            let i = self.inner.lock();
-            if i.state & (ss::ISCONNECTED | ss::ISCONNECTING | ss::ISDISCONNECTING) != 0
+        // `solisten_proto_check`.
+        let check = |i: &crate::Inner| {
+            let used =
+                ss::ISCONNECTED | ss::ISCONNECTING | ss::ISDISCONNECTING | ss::ISDISCONNECTED;
+            if i.state & used != 0
                 || i.tcp.as_ref().is_some_and(|t| t.dropped)
+                || i.tls_tx.is_some()
+                || i.tls_rx.is_some()
             {
                 return Err(Errno::EINVAL);
             }
-            // `solisten_proto_check`.
-            if i.tls_tx.is_some() || i.tls_rx.is_some() {
-                return Err(Errno::EINVAL);
-            }
-        }
+            Ok(())
+        };
+        check(&self.inner.lock())?;
         {
             let mut t = TCB.lock();
             if t.get(self.id).is_some_and(|p| p.lport == 0) {
@@ -1029,6 +1031,8 @@ impl Socket {
         };
         let st = state::of(&self.vnet);
         let mut i = self.inner.lock();
+        // Again: another thread may have connected it while it was bound.
+        check(&i)?;
         let t = i.tcp.as_mut().ok_or(Errno::EINVAL)?;
         if t.tp.state != Tstate::Listen {
             t.tp.listen(&st.tcp.stats);
@@ -1077,7 +1081,7 @@ impl Socket {
             }
             i.error = None;
         }
-        self.tcp_start(raw, cred, false)?;
+        self.tcp_start(raw, cred, None)?;
         if nonblock {
             return Err(Errno::EINPROGRESS);
         }
@@ -1092,8 +1096,14 @@ impl Socket {
     /// `tcp_connect` and `tcp6_connect`, after `tcp_usr_connect`'s (or
     /// `tcp_usr_send`'s) checks of the peer's address `raw`: the
     /// connection bound to it, SYN_SENT, and the SYN. `implied`:
-    /// `tcp_usr_send`'s, the data already queued.
-    fn tcp_start(self: &Arc<Self>, raw: &[u8], cred: &Cred, implied: bool) -> Result<(), Errno> {
+    /// `tcp_usr_send`'s, the data already queued, and whether it ends with
+    /// an urgent byte.
+    fn tcp_start(
+        self: &Arc<Self>,
+        raw: &[u8],
+        cred: &Cred,
+        implied: Option<bool>,
+    ) -> Result<(), Errno> {
         let sa = match self.family {
             Family::Inet => addr::parse_in(raw, false)?,
             Family::Inet6 => addr::parse_in6(raw)?,
@@ -1144,8 +1154,12 @@ impl Socket {
         let iss = secrets.new_isn(&inc, ms(crate::now()), &st.tcp.isn, crate::random());
         let off = secrets.new_ts_offset(&inc, ::tcp::on(&st.tcp.conf.ts_offset_per_conn));
         self.run_tcp(Some(path), |tp, so, cx| {
-            let f = if implied {
-                tp.connect_implied(so, cx, iss, off)
+            let f = if let Some(urgent) = implied {
+                let f = tp.connect_implied(so, cx, iss, off);
+                if urgent {
+                    tp.mark_urgent(::tcp::Sock::snd_cc(so));
+                }
+                f
             } else {
                 tp.connect(so, cx, iss, off)
             };
@@ -1360,6 +1374,9 @@ impl Socket {
                 i.sndq.append(c);
                 i.snd.cc += u32::try_from(n).unwrap_or(u32::MAX);
                 i.snd.mbcnt = i.sndq.cost();
+                if oob && n == data.len() {
+                    i.mark_urgent();
+                }
             }
             (n, implied)
         };
@@ -1399,6 +1416,9 @@ impl Socket {
                 i.sndq.append(c);
                 i.snd.cc += u32::try_from(n).unwrap_or(u32::MAX);
                 i.snd.mbcnt = i.sndq.cost();
+                if oob && data.is_empty() {
+                    i.mark_urgent();
+                }
             }
             (n, implied)
         };
@@ -1436,7 +1456,7 @@ impl Socket {
             (send_room(&i, data.len(), least)?, implied, layout)
         };
         if n > 0 || data.is_empty() {
-            self.tls_frame(&data[..n], rtype, layout)?;
+            self.tls_frame(&data[..n], rtype, layout, oob && n == data.len())?;
         }
         self.send_queued(n, implied, None, oob && n == data.len())
     }
@@ -1451,7 +1471,7 @@ impl Socket {
         urgent: bool,
     ) -> Result<usize, Errno> {
         if let Some((raw, cred)) = implied {
-            if let Err(e) = self.tcp_start(raw, cred, true) {
+            if let Err(e) = self.tcp_start(raw, cred, Some(urgent)) {
                 // `sbflush`.
                 let mut i = self.inner.lock();
                 i.sndq = Chain::default();
@@ -1541,7 +1561,7 @@ impl Socket {
             if !c.is_empty() {
                 let mut b = vec![0; c.len()];
                 c.copy_out(0, &mut b);
-                self.tls_frame(&b, abi::ktls::TLS_RLTYPE_APP, layout)?;
+                self.tls_frame(&b, abi::ktls::TLS_RLTYPE_APP, layout, false)?;
             }
         } else {
             let mut i = self.inner.lock();

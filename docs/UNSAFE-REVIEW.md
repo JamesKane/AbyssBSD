@@ -1975,6 +1975,8 @@ FILES: 52 of 52
   `exit_boot_services` consumes it), so `bs()` and every boot-service call is valid. Firmware
   pointers (console, protocols, configuration tables, vendor string) are trusted as conforming.
   Out-parameters are locals; `HandleBuffer` frees its pool once.
+  `read_blocks` and `write_blocks` take a Block I/O pointer the caller vouches for and a slice
+  for their length; the firmware only reads what it writes to the disk.
 - Findings:
   - COMMENT boot/efi/src/lib.rs:72: the wrapper holds `&'static raw::SystemTable` (and `bs()`
     makes `&raw::BootServices`), but firmware owns that memory and may rewrite it during a call
@@ -2080,6 +2082,8 @@ FILES: 52 of 52
 - Invariants: `bio` is the firmware's Block I/O protocol for a handle it listed, live while boot
   services run; read buffers are real slices (the destination slice is bounds-checked against the
   allocated pages, so bad on-disk block maps panic or fail, never overrun).
+  The one write (`replace_start`) is of a whole sector from an aligned buffer, at a sector
+  `read_into` has just read and so found to be inside the partition.
 - Findings: none
 
 ## Libraries (`lib/`)

@@ -1,18 +1,20 @@
-mmap:mmap_buffer_lifetime  ->  passed  [0.025s]
-mmap:mmap_offset_overflow  ->  passed  [0.124s]
-pcm_read_write:pcm_format_bits  ->  passed  [0.080s]
-pcm_read_write:pcm_read  ->  passed  [0.082s]
-pcm_read_write:pcm_write  ->  passed  [0.014s]
+mmap:mmap_buffer_lifetime  ->  passed  [0.033s]
+mmap:mmap_offset_overflow  ->  passed  [0.014s]
+mmap:mmap_reject_prot_exec  ->  passed  [0.014s]
+mmap:mmap_resize_fails  ->  passed  [0.016s]
+pcm_read_write:pcm_format_bits  ->  passed  [0.008s]
+pcm_read_write:pcm_read  ->  passed  [0.009s]
+pcm_read_write:pcm_write  ->  passed  [0.008s]
 polling:poll_kqueue  ->  passed  [0.082s]
-polling:poll_poll  ->  passed  [0.144s]
-polling:poll_select  ->  passed  [0.141s]
-sndstat:sndstat_nv  ->  passed  [0.020s]
-sndstat:sndstat_udev  ->  passed  [0.021s]
+polling:poll_poll  ->  passed  [0.146s]
+polling:poll_select  ->  passed  [0.149s]
+sndstat:sndstat_nv  ->  passed  [0.014s]
+sndstat:sndstat_udev  ->  passed  [0.014s]
 
-Results file id is usr_tests_sys_sound.20261210-235617-935298
-Results saved to /.kyua/store/results.usr_tests_sys_sound.20261210-235617-935298.db
+Results file id is usr_tests_sys_sound.20261217-093311-077897
+Results saved to /.kyua/store/results.usr_tests_sys_sound.20261217-093311-077897.db
 
-10/10 passed (0 broken, 0 failed, 0 skipped)
+12/12 passed (0 broken, 0 failed, 0 skipped)
 ===> Execution context
 Current directory: /usr/tests/sys/sound
 Environment variables:
@@ -30,8 +32,8 @@ Environment variables:
     RC_PID=16
     _TTY=/dev/console
 ===> Summary
-Results read from /.kyua/store/results.usr_tests_sys_sound.20261210-235617-935298.db
-Test cases: 10 total, 0 skipped, 0 expected failures, 0 broken, 0 failed
-Start time: 2026-12-10T23:56:18.103331Z
-End time:   2026-12-10T23:56:19.100149Z
-Total time: 0.734s
+Results read from /.kyua/store/results.usr_tests_sys_sound.20261217-093311-077897.db
+Test cases: 12 total, 0 skipped, 0 expected failures, 0 broken, 0 failed
+Start time: 2026-12-17T09:33:11.183869Z
+End time:   2026-12-17T09:33:11.887825Z
+Total time: 0.509s

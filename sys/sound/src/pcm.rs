@@ -39,9 +39,10 @@ pub struct PcmConfig {
     pub desc: String,
     /// What `sndstat` says after the description (`on nexus0`).
     pub status: String,
-    /// The device can play, and can record (`playcount`, `reccount` are not zero).
-    pub play: bool,
-    pub rec: bool,
+    /// Its hardware channels for playing and for recording (`playcount`, `reccount`); 0 for a
+    /// direction it does not have.
+    pub play: u8,
+    pub rec: u8,
     pub hw: HwSpec,
     pub mixer: MixerSpec,
     /// The format and rate the device mixes in (`vchanformat`, `vchanrate`).
@@ -116,6 +117,8 @@ pub struct Settings {
     pub latency: u8,
     /// `hw.snd.latency_profile`.
     pub latency_profile: u8,
+    /// `dev.pcm.N.eq_preamp`, in decibels ([`crate::mixer::parse_preamp`]).
+    pub eq_preamp: i8,
 }
 
 impl Default for Settings {
@@ -126,6 +129,7 @@ impl Default for Settings {
             rec_vchans: 1,
             latency: 2,
             latency_profile: 1,
+            eq_preamp: 0,
         }
     }
 }

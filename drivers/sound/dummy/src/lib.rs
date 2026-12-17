@@ -123,8 +123,9 @@ impl Driver for PcmDummy {
             unit: cx.unit(),
             desc: "Dummy Audio Device".into(),
             status: "on nexus0".into(),
-            play: true,
-            rec: true,
+            // Two channels each way, as 15.2's `DUMMY_NPCHAN` and `DUMMY_NRCHAN`.
+            play: 2,
+            rec: 2,
             hw: HwSpec {
                 min_rate: 1,
                 max_rate: 2_016_000,

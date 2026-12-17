@@ -1,7 +1,9 @@
 # ADR-0033: Release 2's scope
 
 - Status: Accepted (the owner, 2026-12-08); amended by [ADR-0036](0036-release-2-loadable-modules.md)
-  (2026-12-12: loadable modules are in the release)
+  (2026-12-12: loadable modules are in the release), and by [ADR-0039](0039-installer-from-the-monorepo.md)
+  (2026-12-14: the installer and desktop are the monorepo's, and the Sway desktop is its tiling
+  choice)
 - Date: 2026-12-08
 
 ## Context

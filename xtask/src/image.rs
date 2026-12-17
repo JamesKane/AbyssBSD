@@ -61,6 +61,19 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             let _lock = lock()?;
             ufs_root(arch, opts, cmdline, Root::Board, Some(&key))?
         }
+        // A system to carry to a machine on a USB stick
+        // (docs/BUILD-AND-TEST.md): `board`'s configuration without the
+        // test programs, under labels no installed disk has.
+        Some("stick") => {
+            let key = key.ok_or("--root stick needs --authorized-key <public key>")?;
+            let cmdline = if cmdline.is_empty() {
+                "boot_multicons=YES boot_serial=YES"
+            } else {
+                &cmdline
+            };
+            let _lock = lock()?;
+            build_stick_root(arch, opts, cmdline, &key)?
+        }
         // What docs/INSTALL.md puts on a disk: the base as the installer
         // leaves it and the kernel, with none of the test programs.
         Some("release") => {
@@ -73,7 +86,9 @@ pub(crate) fn cmd(mut args: Args) -> Result<()> {
             build_release_root(arch, opts, cmdline)?
         }
         Some(other) => {
-            return Err(format!("unknown root `{other}` (md, installed, board, release)").into());
+            return Err(
+                format!("unknown root `{other}` (md, installed, board, stick, release)").into(),
+            );
         }
     };
     println!("{}", path.display());
@@ -452,6 +467,28 @@ pub(crate) fn build_multiuser_root(
     ufs_root(arch, opts, cmdline, Root::Multiuser, None)
 }
 
+/// The system a USB stick carries ([`Root::Stick`]), root let in by
+/// `key` (an OpenSSH public key's text).
+pub(crate) fn build_stick_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+    key: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Stick, Some(key))
+}
+
+/// A reference machine's AbyssBSD disk ([`Root::Machine`]), root let in
+/// by `key`.
+pub(crate) fn build_machine_root(
+    arch: Arch,
+    opts: build::Options,
+    cmdline: &str,
+    key: &str,
+) -> Result<PathBuf> {
+    ufs_root(arch, opts, cmdline, Root::Machine, Some(key))
+}
+
 /// As [`build_installed_root`], with the installer's lines for a DHCP and
 /// SLAAC `vtnet0` and `sshd` ([`crate::net`]): the networked boot's root
 /// (docs/NETWORKING.md §16.4).
@@ -505,6 +542,13 @@ enum Root {
     Board,
     /// The installed root alone: no test programs.
     Release,
+    /// [`Root::Release`] with [`Root::Board`]'s network, `sshd` and key,
+    /// for a USB stick: it starts a machine whose own disks may hold
+    /// FreeBSD or AbyssBSD, or nothing.
+    Stick,
+    /// [`Root::Release`] with the same, as a reference machine's AbyssBSD
+    /// disk is.
+    Machine,
     /// The installed root of the multi-user boot test: with the test
     /// driver's module in `/boot/kernel` for `devmatch` to load.
     Multiuser,
@@ -514,7 +558,10 @@ impl Root {
     /// The GPT labels of the ESP and the root.
     const fn labels(self) -> (&'static str, &'static str) {
         match self {
-            Root::Release => ("abyssefi", "abyssroot"),
+            Root::Release | Root::Machine => ("abyssefi", "abyssroot"),
+            // Nothing else uses these: the stick's `fstab` must not find
+            // a partition of the machine's own.
+            Root::Stick => ("stickefi", "stickroot"),
             _ => ("efiboot0", "rootfs0"),
         }
     }
@@ -539,9 +586,11 @@ fn ufs_root(
         Root::Kyua => "kyuaroot",
         Root::Board => "boardroot",
         Root::Release => "releaseroot",
+        Root::Stick => "stickroot",
+        Root::Machine => "machineroot",
         Root::Multiuser => "multiuserroot",
     };
-    let tests = root != Root::Release;
+    let tests = !matches!(root, Root::Release | Root::Stick | Root::Machine);
     // What goes over the base: made afresh each time.
     let stage = dir.join(name);
     let _ = fs::remove_dir_all(&stage);
@@ -578,13 +627,20 @@ fn ufs_root(
         fs::write(&hints, crate::hints::linker_hints(&files)?)?;
     }
     let (efi_label, root_label) = root.labels();
-    fs::write(stage.join("etc/fstab"), fstab(efi_label, root_label))?;
+    let mut table = fstab(efi_label, root_label);
+    if root == Root::Stick {
+        // A stick is slow to write and wears out.
+        table.push_str("tmpfs\t\t\t/tmp\t\ttmpfs\trw,mode=1777\t0\t0\n");
+    }
+    fs::write(stage.join("etc/fstab"), table)?;
     if root != Root::Tests {
         let full = crate::base::full(arch)?;
         let files = if root == Root::Net {
             crate::net::installed_files(&full)?
-        } else if root == Root::Board {
+        } else if matches!(root, Root::Board | Root::Machine) {
             crate::net::board_files(&full, authorized_key.unwrap_or_default())?
+        } else if root == Root::Stick {
+            crate::net::stick_files(&full, authorized_key.unwrap_or_default())?
         } else {
             crate::multiuser::installed_files(&full)?
         };
@@ -657,6 +713,8 @@ fn ufs_root(
         | Root::Kyua
         | Root::Board
         | Root::Release
+        | Root::Stick
+        | Root::Machine
         | Root::Multiuser => cmdline.to_owned(),
     };
     let disk = make_disk(
@@ -677,6 +735,8 @@ fn ufs_root(
         Root::Kyua => "disk-kyua.img",
         Root::Board => "disk-board.img",
         Root::Release => "disk-release.img",
+        Root::Stick => "disk-stick.img",
+        Root::Machine => "disk-machine.img",
         Root::Multiuser => "disk-multiuser-root.img",
     });
     fs::write(&path, &disk)?;
@@ -819,7 +879,26 @@ fn add_spec(
 /// The byte range of the UFS2 partition on a disk image
 /// [`build_ufs_root`] made.
 pub(crate) fn ufs_partition(disk: &std::path::Path) -> Result<std::ops::Range<u64>> {
-    let mut f = fs::File::open(disk)?;
+    let p = table(disk)?
+        .into_iter()
+        .find(|p| p.type_guid == gpt::types::FREEBSD_UFS)
+        .ok_or("no freebsd-ufs partition")?;
+    Ok(byte_range(&p))
+}
+
+/// The byte range of each partition on a disk image, in the table's order.
+pub(crate) fn partitions(disk: &std::path::Path) -> Result<Vec<std::ops::Range<u64>>> {
+    Ok(table(disk)?.iter().map(byte_range).collect())
+}
+
+fn byte_range(p: &gpt::Partition) -> std::ops::Range<u64> {
+    let sector = gpt::SECTOR as u64;
+    p.first_lba * sector..(p.last_lba + 1) * sector
+}
+
+/// The partitions in a disk image's GPT.
+fn table(disk: &std::path::Path) -> Result<Vec<gpt::Partition>> {
+    let mut f = fs::File::open(disk).map_err(|e| format!("{}: {e}", disk.display()))?;
     let mut head = vec![0u8; 34 * gpt::SECTOR];
     std::io::Read::read_exact(&mut f, &mut head)?;
     let h = gpt::PrimaryHeader::read(&head[gpt::SECTOR..2 * gpt::SECTOR])
@@ -828,12 +907,7 @@ pub(crate) fn ufs_partition(disk: &std::path::Path) -> Result<std::ops::Range<u6
     let len = h.entries_len;
     let table = gpt::Table::from_parts(&h, head.get(at..at + len).ok_or("GPT entries")?)
         .map_err(|e| format!("GPT: {e:?}"))?;
-    let p = table
-        .partitions()
-        .find(|p| p.type_guid == gpt::types::FREEBSD_UFS)
-        .ok_or("no freebsd-ufs partition")?;
-    let sector = gpt::SECTOR as u64;
-    Ok(p.first_lba * sector..(p.last_lba + 1) * sector)
+    Ok(table.partitions().collect())
 }
 
 /// Reads a file from the ESP of a disk image `build` made.
@@ -862,9 +936,16 @@ fn stable_guid(name: &str) -> guid::Guid {
 
 fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
     let esp_sectors = (ESP_BYTES / gpt::SECTOR) as u64;
+    // A stick sits beside disks other images were copied to, and no two
+    // partitions of one machine may share a GUID (`/dev/gptid`).
+    let image = if contents.labels == Root::Stick.labels() {
+        format!("abyss-{arch}-stick")
+    } else {
+        format!("abyss-{arch}")
+    };
     let esp = gpt::PartitionSpec {
         type_guid: gpt::types::EFI_SYSTEM,
-        unique_guid: stable_guid(&format!("abyss-{arch}-esp")),
+        unique_guid: stable_guid(&format!("{image}-esp")),
         first_lba: ESP_FIRST_LBA,
         last_lba: ESP_FIRST_LBA + esp_sectors - 1,
         attributes: 0,
@@ -875,7 +956,7 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
     let ufs_first = gpt::align_up(ESP_FIRST_LBA + esp_sectors, 2048);
     let ufs_part = contents.ufs.map(|u| gpt::PartitionSpec {
         type_guid: gpt::types::FREEBSD_UFS,
-        unique_guid: stable_guid(&format!("abyss-{arch}-rootfs")),
+        unique_guid: stable_guid(&format!("{image}-rootfs")),
         first_lba: ufs_first,
         last_lba: ufs_first + (u.len() / gpt::SECTOR) as u64 - 1,
         attributes: 0,
@@ -889,12 +970,8 @@ fn make_disk(arch: Arch, contents: &Contents<'_>) -> Result<Vec<u8>> {
     };
     let mut disk = vec![0u8; bytes];
     let parts: Vec<gpt::PartitionSpec<'_>> = core::iter::once(esp).chain(ufs_part).collect();
-    gpt::write(
-        &mut disk,
-        stable_guid(&format!("abyss-{arch}-disk")),
-        &parts,
-    )
-    .map_err(|e| format!("GPT: {e:?}"))?;
+    gpt::write(&mut disk, stable_guid(&format!("{image}-disk")), &parts)
+        .map_err(|e| format!("GPT: {e:?}"))?;
     if let Some(u) = contents.ufs {
         let at = usize::try_from(ufs_first).unwrap_or(0) * gpt::SECTOR;
         disk[at..at + u.len()].copy_from_slice(u);
@@ -961,5 +1038,32 @@ mod tests {
         assert!(a == b);
         let c = make_disk(Arch::Aarch64, &contents).unwrap();
         assert!(a != c);
+    }
+
+    /// A stick beside a disk any other image was copied to: no label and
+    /// no GUID twice on the machine.
+    #[test]
+    fn a_stick_shares_no_name_with_a_disk() {
+        let names = |root: Root| {
+            let contents = Contents {
+                loader: b"MZ fake loader",
+                kernel: None,
+                cmdline: "",
+                md: None,
+                ufs: Some(&[0; 2 * MIB]),
+                labels: root.labels(),
+            };
+            let disk = make_disk(Arch::X86_64, &contents).unwrap();
+            let table = gpt::Table::read(&disk).unwrap();
+            let guids: Vec<_> = table.partitions().map(|p| p.unique_guid).collect();
+            (root.labels(), guids)
+        };
+        let ((stick_esp, stick_root), stick_guids) = names(Root::Stick);
+        assert_eq!(stick_guids.len(), 2);
+        for root in [Root::Release, Root::Board] {
+            let ((esp, ufs), guids) = names(root);
+            assert!(stick_esp != esp && stick_root != ufs);
+            assert!(guids.iter().all(|g| !stick_guids.contains(g)));
+        }
     }
 }

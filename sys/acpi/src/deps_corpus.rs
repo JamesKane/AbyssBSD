@@ -368,6 +368,25 @@ fn companion_deps() {
     };
     assert!(walk_of("opi6p").is_empty());
     assert!(walk_of("x870e").is_empty());
+    // The OptiPlex 3060's USB and graphics name Intel's power engine, which
+    // has no driver: they do not wait for one. (Its SATA does too, when a
+    // firmware variable this host does not set says so.)
+    let dell = walk_of("opt3060");
+    for c in ["XHC_", "GFX0"] {
+        let c = alloc::format!("\\_SB_.PCI0.{c}");
+        let deps: Vec<_> = dell.iter().filter(|(d, _)| *d == c).collect();
+        assert_eq!(deps.len(), 1, "{c}: {dell:?}");
+        let (supplier, kind, origin) = &deps[0].1;
+        assert_eq!(
+            (supplier.as_str(), *kind, *origin),
+            ("\\_SB_.PEPD", EdgeKind::Settle, Origin::Dep),
+            "{c}"
+        );
+    }
+    assert!(
+        dell.iter().all(|(_, (_, k, _))| !k.gates_attach()),
+        "{dell:?}"
+    );
     let got: Vec<(String, String, EdgeKind, Origin)> = walk_of("radxa-q8b")
         .into_iter()
         .map(|(c, (s, k, o))| (c, s, k, o))

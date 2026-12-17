@@ -63,10 +63,9 @@ self-consistent:
    Rust definitions (`size_of`, `offset_of!`).
 2. `abi-check` turns them into C11 `_Static_assert`s on `sizeof`, `_Alignof`, `offsetof`, and
    field sizes.
-3. The C is compiled with `-fsyntax-only` on the build server against real FreeBSD 15.1 headers:
-   natively for amd64, and with `--target=aarch64-unknown-freebsd15.1` plus an arm64 sysroot
-   extracted from `base.txz` for arm64. Nothing runs, so no arm64 machine is needed. Any mismatch
-   is a compile error and fails CI.
+3. The C is compiled with `-fsyntax-only` on the build server against the targeted release's
+   headers, extracted from each architecture's `base.txz`, whatever release the server runs.
+   Nothing runs, so no arm64 machine is needed. Any mismatch is a compile error and fails CI.
 
 ### 2.3 sysctl
 

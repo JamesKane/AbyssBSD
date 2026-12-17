@@ -6,13 +6,17 @@ use geom::Access;
 
 use super::{Provider, Who, refuses};
 
-/// Disk `"d"`, its partitions `"d1"` and `"d2"`, and `"d1a"` in a table nested in `"d1"`.
+/// Disk `"d"`, its partitions `"d1"` and `"d2"`, and `"d1a"` in a table nested in `"d1"`;
+/// `"d1:x"` and `"d1:y"` are labels of `"d1"`.
 #[derive(Clone, Debug)]
 struct Node(&'static str);
 
 impl Provider for Node {
-    fn parent(&self) -> Option<Self> {
-        (self.0.len() > 1).then(|| Node(&self.0[..self.0.len() - 1]))
+    fn parent(&self) -> Option<(Self, Who)> {
+        if let Some((on, label)) = self.0.split_once(':') {
+            return Some((Node(on), Who::Label(label.into())));
+        }
+        (self.0.len() > 1).then(|| (Node(&self.0[..self.0.len() - 1]), Who::Table))
     }
 
     fn same(&self, other: &Self) -> bool {
@@ -200,4 +204,42 @@ fn foot_shooting_lets_only_a_whole_disk_be_written() {
         WRITE,
         true
     ));
+}
+
+#[test]
+fn what_is_mounted_by_a_label_is_read_through_it() {
+    let mount = held("d1:x", Who::Mount, MOUNT_RW);
+    for name in ["d1:x", "d1", "d"] {
+        assert!(!refused(&mount, name, Who::Node, READ, false), "{name}");
+        assert!(refused(&mount, name, Who::Node, WRITE, false), "{name}");
+    }
+    // Another mount is another consumer of the label.
+    assert!(refused(&mount, "d1:x", Who::Mount, MOUNT_RW, false));
+    // As a pool and a swap device on a label.
+    for (who, mode) in [(ZFS, POOL_RW), (Who::Swap, WRITE)] {
+        let held = held("d1:x", who, mode);
+        assert!(!refused(&held, "d1:x", Who::Node, READ, false));
+        assert!(refused(&held, "d1", Who::Node, WRITE, false));
+    }
+    // Other partitions are as free as ever.
+    assert!(!refused(&mount, "d2", Who::Mount, MOUNT_RW, false));
+}
+
+#[test]
+fn a_held_label_is_an_exclusive_consumer_of_its_partition() {
+    // To read, too: a writer of the partition and the label hold each other off.
+    let read = held("d1:x", Who::Node, READ);
+    assert!(refused(&read, "d1", Who::Node, WRITE, false));
+    assert!(refused(&read, "d1", Who::Mount, MOUNT_RW, false));
+    assert!(refused(&read, "d1:y", Who::Node, WRITE, false));
+    assert!(refused(&read, "d", Who::Node, WRITE, false));
+    assert!(!refused(&read, "d1:y", Who::Node, READ, false));
+    assert!(!refused(&read, "d1", Who::Node, READ, false));
+    // But not a writer of the same label.
+    assert!(!refused(&read, "d1:x", Who::Node, WRITE, false));
+    assert!(!refused(&read, "d1:x", Who::Mount, MOUNT_RW, false));
+    let mount = held("d1", Who::Mount, MOUNT_RW);
+    assert!(refused(&mount, "d1:x", Who::Node, READ, false));
+    let mount = held("d1:y", Who::Mount, MOUNT_RW);
+    assert!(refused(&mount, "d1:x", Who::Node, READ, false));
 }

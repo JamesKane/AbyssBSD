@@ -89,7 +89,7 @@ fn profile_dir(target: &str, opts: Options) -> PathBuf {
         .join(opts.profile_dir())
 }
 
-fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
+pub(crate) fn loader(arch: Arch, opts: Options) -> Result<PathBuf> {
     let target = arch.uefi_target();
     let mut cargo = cargo(opts, target);
     cargo.args(["--package", "loader-efi"]);

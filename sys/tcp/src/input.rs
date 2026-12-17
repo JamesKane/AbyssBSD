@@ -866,7 +866,7 @@ impl Tcpcb {
                     incforsyn = true;
                 }
                 if tlen == 0 && thflags & th::FIN == 0 {
-                    let _ = self.reass(so, cx, None);
+                    let _ = self.reass(so, cx, None, None);
                     self.handle_wakeup();
                 }
                 self.snd_wl1 = t.seq.wrapping_sub(1);
@@ -1150,8 +1150,8 @@ impl Tcpcb {
             needoutput = true;
         }
 
-        // Urgent data.
-        let mut urgent_taken = false;
+        // Urgent data; `taken` is the place of a byte taken out of line.
+        let mut taken = None;
         if thflags & th::URG != 0 && t.urp != 0 && !self.state.have_rcvd_fin() {
             let sb_max = get(&cx.conf.sb_max) as u64;
             if u64::from(t.urp) + u64::from(so.rcv_cc()) > sb_max {
@@ -1169,7 +1169,9 @@ impl Tcpcb {
                     self.oobflags &= !(oob::HAVEDATA | oob::HADDATA);
                 }
                 if u32::from(t.urp) <= tlen && so.options() & so::OOBINLINE == 0 {
-                    // `tcp_pulloutofband`: the urgent byte leaves the data.
+                    // `tcp_pulloutofband`: the urgent byte leaves the data,
+                    // and is still counted in the segment's length, as it
+                    // has its place in the sequence.
                     let at = u32::from(t.urp) - 1;
                     let mut tail = m.split_off(at as usize).unwrap_or_default();
                     let mut c = [0u8; 1];
@@ -1178,8 +1180,7 @@ impl Tcpcb {
                         self.iobc = c[0];
                         self.oobflags |= oob::HAVEDATA;
                         so.oob_byte(c[0]);
-                        tlen -= 1;
-                        urgent_taken = true;
+                        taken = Some(t.seq.wrapping_add(at));
                     }
                     m.append(tail);
                 }
@@ -1187,7 +1188,6 @@ impl Tcpcb {
         } else if seq::gt(self.rcv_nxt, self.rcv_up) {
             self.rcv_up = self.rcv_nxt;
         }
-        let _ = urgent_taken;
 
         // `dodata`.
         if (tlen != 0 || thflags & th::FIN != 0) && !self.state.have_rcvd_fin() {
@@ -1205,12 +1205,12 @@ impl Tcpcb {
                 thflags = t.flags & th::FIN;
                 cx.stats.inc(tcps::RCVPACK);
                 cx.stats.add(tcps::RCVBYTE, u64::from(tlen));
-                if !so.rcv_closed() && tlen > 0 {
+                if !so.rcv_closed() && !m.is_empty() {
                     so.rcv_append(m);
                 }
                 self.flags |= tf::WAKESOR;
             } else {
-                (thflags, tlen) = self.reass(so, cx, Some((t.seq, thflags, tlen, m)));
+                (thflags, tlen) = self.reass(so, cx, Some((t.seq, thflags, tlen, m)), taken);
                 self.flags |= tf::ACKNOW;
             }
             if self.flags & tf::SACK_PERMIT != 0 && save_tlen > 0 && self.state.have_established() {

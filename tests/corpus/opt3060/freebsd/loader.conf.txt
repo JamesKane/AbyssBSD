@@ -1,0 +1,5 @@
+kern.geom.label.disk_ident.enable="0"
+kern.geom.label.gptid.enable="0"
+zfs_load="YES"
+boot_verbose="YES"
+kern.msgbufsize="1048576"
