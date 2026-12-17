@@ -194,6 +194,11 @@ private struct Parser {
         case "dn": state.style.baselineOffset = -Double(n ?? 6) / 2
         // Paragraph style.
         case "pard": state.paragraph = RTFParagraphStyle(); pendingTab = .left
+        case "ltrpar": state.paragraph.direction = .leftToRight
+        case "rtlpar": state.paragraph.direction = .rightToLeft
+        case "pardirnatural": state.paragraph.direction = .natural
+        case "ltrch": state.style.direction = .leftToRight
+        case "rtlch": state.style.direction = .rightToLeft
         case "ql": state.paragraph.alignment = .left
         case "qr": state.paragraph.alignment = .right
         case "qc": state.paragraph.alignment = .center

@@ -65,8 +65,8 @@ nothing, and appear dimmed. Lock Screen is Otorongo's: Jaguar's menu had none.
 - **Minimise** a window (the yellow light, or ⌘M) and it goes to the Dock with a scale effect; click its tile to bring it back.
   The genie effect is an option (see System Preferences below); it is stepped in 8-pixel strips, not smooth.
 - **Settings** are in the **Dock** pane of System Preferences: size, magnification, position (bottom, left, right) and the
-  minimise effect. A change applies to the running Dock at once. **Left and right positions were never seen drawn.**
-  **Auto-hide is stored, not built.**
+  minimise effect. A change applies to the running Dock at once. Left and right positions are drawn (checked in a still, with no Jaguar picture to compare).
+  **Auto-hide:** with it on the Dock slides off its edge; the pointer at that edge brings it back, and leaving sends it away after a moment. `OTO_REDUCE_EFFECTS=1` makes it instant.
 
 ### The Finder
 
@@ -91,8 +91,7 @@ The Finder's windows are the usual browser windows with a toolbar, and its deskt
 ## Windows and Exposé
 
 - **Press F9** and every window is shown tiled in a grid, live, with its title as the pointer is over it. **Click one** to
-  bring it forward; the rest return. **Esc** returns without choosing. There are no F10 or F11 variants and no
-  hot corners; **minimised windows are skipped.** The key can be changed with `OTO_EXPOSE_KEYS` in the WindowServer's
+  bring it forward; the rest return. **Esc** returns without choosing. There are no F10 or F11 variants (a hot corner set by hand to 3 opens it); **minimised windows are skipped.** The key can be changed with `OTO_EXPOSE_KEYS` in the WindowServer's
   environment.
 - **Menus and sheets** fade or slide as Jaguar's (sheets slide in over 0.2 s; they do not slide out yet).
 - `OTO_REDUCE_EFFECTS=1` switches every effect off, for a slow machine.
@@ -115,7 +114,7 @@ Know before you trust a pane:
 | Pane | What happens when you change it |
 |---|---|
 | Dock | Applied at once to the running Dock |
-| Screen Effects | The idle time with "Use my user account password" locks the screen after that long (below). Hot corners are stored and nothing acts on them |
+| Screen Effects | The idle time with "Use my user account password" locks the screen after that long (below). A corner marked with a check locks the screen (when a password is asked) after the pointer rests in it for 0.3 s |
 | Date & Time | The time and the time zone go through `settings-helper`, a small privileged service that **refuses a caller outside the `wheel` group**, when the padlock is open. There is no network time |
 | Sharing | The computer's name is applied through the helper; **Remote Login reverts** (the helper does not yet support it) |
 | Keyboard, Mouse, Displays, Universal Access | **Saved, not applied**: the seat and compositor do not read the values yet |
@@ -129,7 +128,7 @@ to Screen Effects) does not yet.
 Choose **Lock Screen** in the system menu, or let it lock itself: in **Screen Effects**, set a time and tick "Use my
 user account password"; after that long with no keyboard or mouse input, the screen is covered. Either way you must type your
 password; a wrong one is refused and the screen stays locked. A video player or anything else that tells the compositor
-not to idle holds the idle lock back. There is **no keyboard shortcut and no hot corner** for locking. If the lock program
+not to idle holds the idle lock back. There is **no keyboard shortcut** for locking; a hot corner does it. If the lock program
 itself dies, the screen stays locked by design; log in again from a console.
 
 ## Programs that come with it
@@ -169,7 +168,7 @@ Qt menus appear in the bar where Qt exports them (with KDE's platform integratio
 
 ## Settings that are not applied, in one place
 
-Keyboard repeat and pointer speed, display options, Universal Access switches, hot corners, Dock auto-hide, Remote
+Keyboard repeat and pointer speed, display options, Universal Access switches, Remote
 Login, network time, account switching, Sleep, Restart and Shut Down. If one of these matters to you, it is on the list
 of what is not done: [PHASE6 §10](PHASE6.md) ("Still open") and [PHASE7](PHASE7.md) S7 say which are being built.
 

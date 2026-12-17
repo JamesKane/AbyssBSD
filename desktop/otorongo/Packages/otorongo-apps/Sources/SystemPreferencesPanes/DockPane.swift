@@ -9,7 +9,7 @@
 // `orientation`, `mineffect`, `launchanim`, `autohide`). The Dock program reads them at start; a change
 // is saved, then posted through `notifyd` as `org.otorongo.dock.prefchanged` with the whole choice as one
 // line of text (`DockModel.encoded`), which a running Dock takes (`DockSettings` in DockCore reads it).
-// `autohide` is stored; nothing hides the Dock yet.
+// `autohide` is followed live by the Dock (DockCore's `DockAutoHide`).
 
 @_spi(Otorongo) import AppKit
 import Foundation

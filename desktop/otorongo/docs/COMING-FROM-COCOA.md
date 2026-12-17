@@ -311,7 +311,8 @@ authority. In summary:
 | Layer-backed views and `CALayer`, Core Image | a view draws into its window's backing store |
 | `.framework` loading, `ibtool`, AppleScript, Core Data, Core Text (the text system is internal) | |
 | A second text container in a layout manager | only the first is laid out |
-| Dock auto-hide, hot corners | stored by their preferences panes, not acted on (PHASE7 S7 may have changed this) |
+| Dock auto-hide | built (PHASE7 S7): slides off its edge and comes back when the pointer reaches the edge; holds no exclusive zone while hiding is on |
+| Hot corners | act after a 0.3 s rest: the screen effect (the lock, with a password asked) and, set by hand, Exposé |
 | `NSWorkspace.open` of non-file URLs | files only |
 
 CoreGraphics is Quartz 2D over cairo: contexts, paths, colours, images, gradients, shadows and blend modes. There is no

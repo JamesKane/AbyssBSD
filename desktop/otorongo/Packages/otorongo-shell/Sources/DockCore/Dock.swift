@@ -91,6 +91,57 @@ package final class Dock {
     private var told: [UInt32: DockTargets.Rectangle] = [:]
     private var surfaceSize = NSSize.zero
 
+    // MARK: Auto-hide
+
+    private var autoHide = DockAutoHide()
+    /// The time, in seconds from any fixed point: injected by the tests.
+    package var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// Ask for `tick()` after this long. The Dock's own is a timer on the run loop; the tests record it.
+    package var scheduleWake: (TimeInterval) -> Void = { _ in }
+    private var wakeTimer: Timer?
+    /// The reduce-effects flag: the Dock goes in and out at once.
+    package var reduceEffects = false {
+        didSet { autoHide.reduce = reduceEffects }
+    }
+    /// How far out of sight the Dock is (0 in view, 1 gone), for tests and the log.
+    package var hiddenAmount: CGFloat { autoHide.slide(at: clock()) }
+    private var tracedHidden = false
+
+    private func hidingPointerEntered() {
+        autoHide.pointerEntered(at: clock())
+        hidingChanged()
+    }
+
+    private func hidingPointerLeft() {
+        autoHide.pointerLeft(at: clock())
+        hidingChanged()
+    }
+
+    /// Time has passed (the wake the Dock asked for).
+    package func tick() {
+        autoHide.tick(at: clock())
+        hidingChanged()
+    }
+
+    /// Show the Dock where the slide has it, take the pointer where it should, and ask for the next frame.
+    private func hidingChanged() {
+        let now = clock()
+        let amount = autoHide.slide(at: now)
+        view.slide = amount
+        view.stripOnly = autoHide.isStrip(at: now)
+        window._layerInputRect = view.inputRect
+        let hidden = autoHide.enabled && amount >= 1
+        if hidden != tracedHidden { tracedHidden = hidden; trace?(hidden ? "hidden" : "revealed") }
+        wakeTimer?.invalidate()
+        wakeTimer = nil
+        if let delay = autoHide.wake(at: now) { scheduleWake(delay) }
+    }
+
+    /// The exclusive zone the Dock keeps at its edge: none while it hides, so windows use the whole display.
+    private func zone(for settings: DockSettings) -> Int32 {
+        settings.autohides ? 0 : Int32(DockLayout.shelfHeight(forTile: CGFloat(settings.tileSize)))
+    }
+
     package init(window: NSWindow, view: DockView, services: any DockServices, shell: any DockShell,
                  displayWidth: CGFloat, displayHeight: CGFloat = 768) {
         self.window = window
@@ -109,8 +160,23 @@ package final class Dock {
         }
         window.acceptsMouseMovedEvents = true
         _ = window.makeFirstResponder(view)
-        window._onPointerExit = { [weak view] in view?.pointerLeft() }
-        window._onPointerEnter = { [weak view] location in view?.pointerCame(to: location) }
+        window._onPointerExit = { [weak self, weak view] in
+            view?.pointerLeft()
+            self?.hidingPointerLeft()
+        }
+        window._onPointerEnter = { [weak self, weak view] location in
+            view?.pointerCame(to: location)
+            self?.hidingPointerEntered()
+        }
+        scheduleWake = { [weak self] delay in
+            guard let self else { return }
+            self.wakeTimer?.invalidate()
+            let timer = Timer(fire: Date(timeIntervalSinceNow: delay), interval: 0, repeats: false) {
+                [weak self] _ in MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.current.add(timer, forMode: .common)
+            self.wakeTimer = timer
+        }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
         view.onBounce = { [weak self] line in self?.trace?(line) }
         show()
@@ -215,8 +281,13 @@ package final class Dock {
         trace?("settings \(new.encoded)")
         view.animatesLaunch = new.animatesLaunch
         view.position = new.position
-        if new.position != old.position || new.tileSize != old.tileSize {
-            onPlacement?(new.position, Int32(DockLayout.shelfHeight(forTile: CGFloat(new.tileSize))))
+        if new.position != old.position || new.tileSize != old.tileSize || new.autohides != old.autohides {
+            trace?("placement \(new.position.rawValue) zone \(zone(for: new))")
+            onPlacement?(new.position, zone(for: new))
+        }
+        if new.autohides != old.autohides {
+            autoHide.setEnabled(new.autohides, at: clock())
+            hidingChanged()
         }
         if new.largest != largest { largest = new.largest }
         if let effect = new.minimizeEffect, effect != old.minimizeEffect { onMinimizeEffect?(effect) }

@@ -642,6 +642,7 @@ package final class Seat {
         (cursorX, cursorY) = compositor.layout.clamp(x, y)
         compositor.stage.noteInput(at: Mono.now())
         unsafe compositor.idle?.activity(seat: seat)
+        compositor.hotCornerPointerMoved(cursorX, cursorY)
         defer { compositor.constraints?.refresh() }
         updateCursorNode()
         // Exposé owns the pointer while it is up: it outlines what is under

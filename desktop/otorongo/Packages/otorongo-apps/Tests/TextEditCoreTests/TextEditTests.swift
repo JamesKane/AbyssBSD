@@ -79,6 +79,26 @@ import Testing
         #expect(back.windowController?.window?.title == "a")
     }
 
+    @Test func aParagraphsWritingDirectionSurvivesSavingAndReopening() throws {
+        let (c, _) = controller()
+        let doc = try #require(c.openUntitledDocumentAndDisplay(true) as? TextEditDocument)
+        let tv = try #require(doc.windowController?.textView)
+        tv.insertText("one\n\u{5E9}\u{5DC}\u{5D5}\u{5DD}", replacementRange: NSRange(location: NSNotFound, length: 0))
+        tv.selectedRange = NSRange(location: 6, length: 0)
+        tv.makeBaseWritingDirectionRightToLeft(nil)
+        let url = dir.appendingPathComponent("rtl.rtf")
+        doc.fileURL = url
+        var saved = false
+        doc.save { saved = $0 }
+        #expect(saved)
+        #expect(String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("\\rtlpar"))
+        doc.close()
+        let back = try #require(try c.openDocument(withContentsOf: url, display: true) as? TextEditDocument)
+        func base(_ i: Int) -> NSWritingDirection? { (back.textStorage.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle)?.baseWritingDirection }
+        #expect(back.textStorage.string == "one\n\u{5E9}\u{5DC}\u{5D5}\u{5DD}")
+        #expect(base(5) == .rightToLeft && base(0) != .rightToLeft)
+    }
+
     @Test func plainTextSavesAndReopensAsBytes() throws {
         let (c, _) = controller()
         let url = dir.appendingPathComponent("n.txt")

@@ -133,6 +133,15 @@ package final class Compositor {
     /// separated by commas; F9 by default).
     package var exposeKeysyms: [UInt32] = Compositor.keysyms(fromEnvironment: "OTO_EXPOSE_KEYS", default: "F9")
     var effectsStarted = 0
+    /// Hot corners (HotCorners.swift): where the pointer rests, the settings read on arriving, the clock, what
+    /// "start the screen effect" does, the dwell timer, and a witness for the tests.
+    var hotCorners = HotCornerTracker()
+    var hotCornerSettingsRead = HotCornerSettings()
+    package var hotCornerSettings: () -> HotCornerSettings = { HotCornerSettings.fromFile() }
+    package var hotCornerClock: () -> UInt64 = { Mono.now() }
+    package var hotCornerLock: () -> Void = { Compositor.askLoginWindowToLock() }
+    var hotCornerTimer: OpaquePointer?
+    package internal(set) var hotCornerFires: [(HotCorner, HotCornerAction)] = []
     package internal(set) var exposeOpens = 0
     package internal(set) var exposePicks = 0
     /// otorongo_menu_manager_v1: menu addresses per surface (C, menu.c).
@@ -408,6 +417,7 @@ package final class Compositor {
 
     deinit {
         stopXWayland()
+        removeHotCornerTimer()
         if let s = unsafe closedMenusSource { _ = unsafe wl_event_source_remove(s) }
         if let s = unsafe listingSource { _ = unsafe wl_event_source_remove(s) }
         unsafe listingSource = nil

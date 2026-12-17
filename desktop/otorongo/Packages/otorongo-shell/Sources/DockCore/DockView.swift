@@ -39,6 +39,11 @@ package final class DockView: NSView {
         position.shelfPoint(p, along: alongExtent, across: acrossExtent)
     }
 
+    /// How far the Dock is slid off its edge by auto-hide: 0 in view, 1 out of sight.
+    package var slide: CGFloat = 0 { didSet { if slide != oldValue { needsDisplay = true } } }
+    /// Out of sight and staying so: only a strip at the edge takes the pointer.
+    package var stripOnly = false
+
     /// The side a magnified tile grows to; nil with magnification off.
     package var largest: CGFloat? { didSet { if largest != oldValue { needsDisplay = true } } }
     /// Where the pointer is along the shelf at rest, while it is on the Dock.
@@ -81,6 +86,10 @@ package final class DockView: NSView {
     /// What the surface takes the pointer in: the shelf at rest, and while
     /// magnified the shelf as spread and the room its tiles stand in.
     package var inputRect: CGRect {
+        if stripOnly {
+            // Out of sight: only a strip at the display's edge takes the pointer, so it can bring the Dock back.
+            return viewRect(CGRect(x: 0, y: 0, width: alongExtent, height: DockAutoHide.triggerDepth))
+        }
         guard largest != nil, pointerX != nil else {
             return viewRect(CGRect(x: origin, y: 0, width: layout.width, height: layout.height))
         }
@@ -358,6 +367,13 @@ package final class DockView: NSView {
 
     package override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
+        if slide > 0 {
+            // Slid off the edge it stands on: the whole drawing moves away from it.
+            c.saveGState()
+            let away = position.rise, depth = acrossExtent * slide
+            c.translateBy(x: -away.dx * depth, y: -away.dy * depth)
+        }
+        defer { if slide > 0 { c.restoreGState() } }
         let m = shown, across = origin
         let (along, depth) = (alongExtent, acrossExtent)
         /// The shelf's parts are drawn in the shelf's space, turned to the edge the Dock stands on; the icons are not turned.

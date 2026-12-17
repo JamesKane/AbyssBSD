@@ -52,8 +52,8 @@ the owner's jail step. S5 and S6 can run beside S3. S7 is independent. S8 is las
 ## 4. Inherited debt
 
 From PHASE6 §10: the XWayland smokes have not run in the jail (it lacks `xmessage` and `kcalc`; `xmessage` is in
-`tools/ci/packages.txt`); hot corners are stored by Screen Effects and nothing acts on them; the Dock's auto-hide is
-stored, not built; RTF does not save text direction; GTK 3 menus and popovers, and Qt on Wayland without KDE's
+`tools/ci/packages.txt`); hot corners act (the WindowServer watches the pointer; `tools/smoke/hotcorner.sh`; the pane offers only the effect and "never", Exposé is a hand-set 3, and "never" does not yet hold back the idle lock); the Dock's auto-hide is
+built (S7: `tools/smoke/dockhide.sh`); RTF does not save text direction; GTK 3 menus and popovers, and Qt on Wayland without KDE's
 integration, are unchecked; Graphite and the Highlight Color tints are composed (no Jaguar capture); the effect lanes'
 2σ gates begin after 8 recorded runs; aarch64 stays deferred until a FreeBSD swift6 aarch64 package exists. From
 PHASE3: the Mac half of the two-SDK test. From PHASE2: the metal run.
@@ -115,3 +115,7 @@ login service, logs in, opens Firefox and GIMP, builds a sample with `otorongo-b
   tools-version 6.2). Gaps they found (defaults tool, Undo/Redo via the window, service slug, Applications place,
   System Preferences menu item, bundle `--service`) are fixed.
 - **Remaining:** S4 (foreign apps in the jail; needs the owner's `pkg install xmessage kcalc`), S7, S8 (metal, owner-gated).
+- **S7 (2026-12-17):** hot corners (WindowServer, 0.3 s dwell; effect → lock, Exposé from a hand-set value 3; the pane offers no Exposé choice yet,
+  and a "never" corner does not yet hold back the idle lock), Dock auto-hide (state machine, strip, slide, all three edges), and RTF
+  writing direction (`\rtlpar`/`\ltrpar`, `\rtlch`/`\ltrch`) are built with tests and smokes (`hotcorner.sh`, `dockhide.sh`) on Linux.
+  The effect-lane 2σ gates still wait for 8 recorded runs; GTK 3 menus and popovers stay unchecked (no GIMP in the jail).

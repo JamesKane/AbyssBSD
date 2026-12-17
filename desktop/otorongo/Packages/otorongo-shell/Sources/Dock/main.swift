@@ -6,7 +6,7 @@
 // What is kept in it is `persistent-apps`, a list of bundle identifiers, in
 // the preferences domain `org.otorongo.dock`, which also has what Dock
 // preferences saves (`tilesize`, `magnification`, `largesize`, `orientation`,
-// `mineffect`, `launchanim`); it is read at start, and taken again when the
+// `mineffect`, `launchanim`, `autohide`); it is read at start, and taken again when the
 // pane posts `org.otorongo.dock.prefchanged` through notifyd. The minimise
 // effect is told to the WindowServer over otorongo_shell_v1.
 //
@@ -63,7 +63,7 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
                           backing: .buffered, defer: false)
     window.backgroundColor = .clear
     window._layerPlacement = LayerPlacement(level: .top, edges: LayerEdges(rawValue: chosen.position.edgeBit),
-                                            exclusiveZone: Int32(zone), keyboard: .never, name: "dock")
+                                            exclusiveZone: chosen.autohides ? 0 : Int32(zone), keyboard: .never, name: "dock")
     let view = DockView(frame: NSRect(x: 0, y: 0, width: 1, height: height))
     view.autoresizingMask = [.width, .height]
     window.contentView = view
@@ -71,6 +71,8 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
     let dock = Dock(window: window, view: view, services: SessionServices(), shell: shell,
                     displayWidth: NSScreen.main?.frame.width ?? 1024, displayHeight: NSScreen.main?.frame.height ?? 768)
     dock.trace = trace
+    // Effects off (`OTO_REDUCE_EFFECTS`, as the WindowServer reads it): the Dock hides and comes back at once.
+    if let v = ProcessInfo.processInfo.environment["OTO_REDUCE_EFFECTS"], !v.isEmpty, v != "0" { dock.reduceEffects = true }
     dock.onPlacement = { [weak shell] position, zone in
         shell?.layer?.setPlacement(edges: LayerEdges(rawValue: position.edgeBit), exclusiveZone: zone)
     }

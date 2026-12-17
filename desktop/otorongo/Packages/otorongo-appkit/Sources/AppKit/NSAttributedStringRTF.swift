@@ -9,7 +9,8 @@
 //
 // What goes through: font family, size, bold and italic; underline and
 // strike-through; foreground and background colours; baseline offset;
-// alignment, indents, paragraph spacing, line height and tab stops. A font
+// alignment, base writing direction (`\rtlpar`, `\ltrpar`; natural writes neither), the
+// character direction as `\rtlch`/`\ltrch` (an override is written as its embedding), indents, paragraph spacing, line height and tab stops. A font
 // name is kept as written, so Helvetica stays Helvetica in the file even
 // though the theme draws it in its own interface face.
 
@@ -80,6 +81,11 @@ extension NSAttributedString {
         if let c = s.foreground { a[.foregroundColor] = color(c) }
         if let c = s.background { a[.backgroundColor] = color(c) }
         if s.baselineOffset != 0 { a[.baselineOffset] = s.baselineOffset }
+        switch s.direction {
+        case .natural: break
+        case .leftToRight: a[.writingDirection] = 0
+        case .rightToLeft: a[.writingDirection] = 1
+        }
         return a
     }
 
@@ -90,10 +96,16 @@ extension NSAttributedString {
     static func paragraphStyle(of p: RTFParagraphStyle) -> NSParagraphStyle {
         let s = NSMutableParagraphStyle()
         switch p.alignment {
+        case .natural: s.alignment = .natural
         case .left: s.alignment = .left
         case .right: s.alignment = .right
         case .center: s.alignment = .center
         case .justified: s.alignment = .justified
+        }
+        switch p.direction {
+        case .natural: s.baseWritingDirection = .natural
+        case .leftToRight: s.baseWritingDirection = .leftToRight
+        case .rightToLeft: s.baseWritingDirection = .rightToLeft
         }
         s.headIndent = CGFloat(p.leftIndent)
         s.firstLineHeadIndent = CGFloat(p.leftIndent + p.firstLineIndent)
@@ -130,6 +142,11 @@ extension NSAttributedString {
         s.foreground = (a[.foregroundColor] as? NSColor).map(rtfColor)
         s.background = (a[.backgroundColor] as? NSColor).map(rtfColor)
         s.baselineOffset = (a[.baselineOffset] as? Double) ?? (a[.baselineOffset] as? CGFloat).map(Double.init) ?? 0
+        // RTF has `\ltrch` and `\rtlch` and no override: an override (2, 3) is written as its embedding.
+        if let raw = a[.writingDirection] {
+            let v = (raw as? Int) ?? (raw as? Double).map(Int.init) ?? (raw as? NSNumber)?.intValue ?? -1
+            if v == 0 || v == 2 { s.direction = .leftToRight } else if v == 1 || v == 3 { s.direction = .rightToLeft }
+        }
         return s
     }
 
@@ -151,7 +168,13 @@ extension NSAttributedString {
         case .right: p.alignment = .right
         case .center: p.alignment = .center
         case .justified: p.alignment = .justified
-        default: p.alignment = .left
+        case .left: p.alignment = .left
+        default: p.alignment = .natural
+        }
+        switch s.baseWritingDirection {
+        case .leftToRight: p.direction = .leftToRight
+        case .rightToLeft: p.direction = .rightToLeft
+        default: p.direction = .natural
         }
         p.leftIndent = Double(s.headIndent)
         p.firstLineIndent = Double(s.firstLineHeadIndent - s.headIndent)

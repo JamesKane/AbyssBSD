@@ -224,7 +224,7 @@ sets it** (a still taken while a sheet slides failed `aSheetHangsUnderItsParents
 run). WindowServer 245 tests.
 - **Open:** the Dock does not tell the WindowServer where its tiles are (the protocol's `set_minimize_target` was only
   planned; the effect aims at the middle of the Dock's top edge); sheets do not slide out; Exposé skips minimised
-  windows and has no F10/F11 or hot corners.
+  windows and has no F10/F11. **Hot corners (PHASE7 S7): done**, a corner set to the screen effect locks the screen (with a password asked) and one set to 3 opens Exposé, after a 0.3 s rest; `HotCorners.swift`, `tools/smoke/hotcorner.sh`. A "never" corner (2) does not yet hold the idle lock back.
 
 ### S5. Audit, Terminal (2026-12-17)
 - **Audit:** 62 "storage involving unsafe types" warnings gone: 61 types `@safe`, 1 `@unsafe`, each with its reason
@@ -300,8 +300,11 @@ Built from the public UAX #9 and Unicode's data only (no ICU, fribidi, GNUstep, 
   Cocoa's word boundaries for mixed text (UAX #29 is not implemented: words are the view's letters-and-digits runs);
   the collapse tie-break (when two indices share the edge's x) prefers the index whose natural caret it is, not
   Cocoa's affinity; an empty paragraph takes a new base direction only for the typing attributes (the layout reads a
-  paragraph's style from its first character, so an empty line looks the same until it has text); RTF does not
-  write or read `\rtlpar`/`\ltrpar` or the character direction, so **a saved TextEdit file loses the direction**; the
+  paragraph's style from its first character, so an empty line looks the same until it has text); RTF now
+  writes and reads `\rtlpar`/`\ltrpar` (natural writes neither; `\pardirnatural` is read) and `\rtlch`/`\ltrch` for the
+  character embedding (an override, 2 or 3, is written as its embedding; `\rtlsect` is not read), with natural
+  alignment kept as "no alignment word"; `\ql`/`\qr` are physical edges, which Word may read as leading/trailing
+  in a right-to-left paragraph; a foreign file's `\ltrch` marks become explicit left-to-right embeddings; the
   selection's `.writingDirection` is not shown or set by the ruler; justification does not space out characters, does
   not handle right, centre or decimal tab stops, and a line with a tab is not justified; Arabic words wider than a whole
   line are broken between characters and each piece shaped alone (joining is lost); no `text-input-v3` right-to-left
@@ -381,6 +384,6 @@ the 2σ gate for regressions); a checkbox drawn disabled and on is now plain (no
 
 **Still open, said plainly:** the XWayland smokes have not run in the jail (it has Xwayland but no `xmessage` or `kcalc`;
 `xmessage` is in `tools/ci/packages.txt`, and the jail needs a `pkg install` as root); aarch64 stays deferred; hot
-corners are stored by the Screen Effects pane but nothing acts on them; the Dock's auto-hide is stored, not built;
-Graphite is composed (no Jaguar capture) and the Highlight Color tints are composed; RTF does not save text direction;
-GTK 3 menus/popovers and Qt-on-Wayland-without-KDE menus are unchecked; the Dock at a side edge was never seen drawn.
+corners are stored by the Screen Effects pane but nothing acts on them; the Dock's auto-hide is built (PHASE7 S7: `DockAutoHide.swift`, `tools/smoke/dockhide.sh`; it holds no exclusive zone and slides over the windows);
+Graphite is composed (no Jaguar capture) and the Highlight Color tints are composed; RTF saves text direction (done after Phase 6; the headless `textedit-files` smoke was not extended);
+GTK 3 menus/popovers and Qt-on-Wayland-without-KDE menus are unchecked; the Dock at a side edge has been drawn (`oto-dockshot empty-left|-right`, PHASE7 S7) but has no Jaguar reference to compare with.

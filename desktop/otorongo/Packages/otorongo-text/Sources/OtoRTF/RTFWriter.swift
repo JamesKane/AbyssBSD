@@ -53,8 +53,14 @@ private struct Writer {
     mutating func paragraph(from start: Int, to end: Int, terminated: Bool, current cur: inout RTFCharacterStyle) {
         let p = doc.paragraphs.first(where: { $0.range.contains(start) })?.style ?? RTFParagraphStyle()
         put("\\pard")
+        switch p.direction {
+        case .natural: break
+        case .leftToRight: put("\\ltrpar")
+        case .rightToLeft: put("\\rtlpar")
+        }
         switch p.alignment {
-        case .left: break
+        case .natural: break
+        case .left: put("\\ql")
         case .right: put("\\qr")
         case .center: put("\\qc")
         case .justified: put("\\qj")
@@ -84,12 +90,23 @@ private struct Writer {
             for u in doc.text[at..<upper] { unit(u) }
             at = upper
         }
-        if terminated { put("\\par\n") }
+        if terminated {
+            // The newline's own style, so the state at `\par` is the one the reader gives it back.
+            if let r = doc.runs.first(where: { $0.range.contains(end) }) { change(to: r.style, from: &cur) }
+            put("\\par\n")
+        }
     }
 
     /// The control words that turn `cur` into `next`, then the delimiter space.
-    mutating func change(to next: RTFCharacterStyle, from cur: inout RTFCharacterStyle) {
+    mutating func change(to next: RTFCharacterStyle, from curOut: inout RTFCharacterStyle) {
         var s = ""
+        // `\ltrch` and `\rtlch` cannot be turned off, only exchanged: going back to none starts from `\plain`.
+        var cur = curOut
+        if next.direction == .natural && cur.direction != .natural {
+            s += "\\plain"
+            cur = RTFCharacterStyle(); cur.fontName = fonts[0]
+        }
+        if next.direction != cur.direction { s += next.direction == .rightToLeft ? "\\rtlch" : "\\ltrch" }
         if next.fontName != cur.fontName { s += "\\f\(fonts.firstIndex(of: next.fontName) ?? 0)" }
         if next.fontSize != cur.fontSize { s += "\\fs\(Int((next.fontSize * 2).rounded()))" }
         if next.bold != cur.bold { s += next.bold ? "\\b" : "\\b0" }
@@ -102,7 +119,7 @@ private struct Writer {
             let half = Int((abs(next.baselineOffset) * 2).rounded())
             s += next.baselineOffset >= 0 ? "\\up\(half)" : "\\dn\(half)"
         }
-        cur = next
+        curOut = next
         if !s.isEmpty { put(s + " ") }
     }
 

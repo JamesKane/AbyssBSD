@@ -124,3 +124,48 @@ private func bytes(_ s: String) -> [UInt8] { Array(s.utf8) }
         #expect(try RTFReader.read(RTFWriter.write(d)).text == d.text)
     }
 }
+
+@Suite struct RTFDirectionTests {
+    private func read(_ s: String) throws -> RTFDocument { try RTFReader.read(Array(s.utf8)) }
+
+    @Test func readsParagraphAndCharacterDirections() throws {
+        let d = try read("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\pard\\rtlpar\\qr \\u1513?\\u1500?\\par\\pard\\ltrpar abc\\par\\pard plain\\par\\pard\\rtlpar\\ql x {\\rtlch y}\\par}")
+        #expect(d.paragraphs.map(\.style.direction) == [.rightToLeft, .leftToRight, .natural, .rightToLeft])
+        #expect(d.paragraphs.map(\.style.alignment) == [.right, .natural, .natural, .left])
+        #expect(d.text.starts(with: [0x05E9, 0x05DC, 0x0A]))
+        let y = d.text.firstIndex(of: 0x79)!
+        #expect(d.runs.first(where: { $0.range.contains(y) })?.style.direction == .rightToLeft)
+        #expect(d.runs.first(where: { $0.range.contains(y - 2) })?.style.direction == .natural)
+    }
+
+    @Test func writesTheControlWordsAndRoundTrips() throws {
+        var d = RTFDocument()
+        // Hebrew, Arabic with a Latin phrase, an empty RTL paragraph, a left-to-right one, a natural one.
+        d.text = Array("\u{5E9}\u{5DC}\u{5D5}\u{5DD}\n\u{645}\u{631} abc \u{62D}\n\nplain\nfree".utf16)
+        let n = d.text.count
+        func par(_ text: String, _ dir: RTFDirection, _ al: RTFAlignment = .natural) {
+            let start = d.paragraphs.last?.range.upperBound ?? 0
+            var p = RTFParagraphStyle(); p.direction = dir; p.alignment = al
+            d.paragraphs.append(RTFParagraph(range: start..<(start + text.utf16.count), style: p))
+        }
+        par("\u{5E9}\u{5DC}\u{5D5}\u{5DD}\n", .rightToLeft)
+        par("\u{645}\u{631} abc \u{62D}\n", .rightToLeft, .left)
+        par("\n", .rightToLeft, .right)
+        par("plain\n", .leftToRight)
+        par("free", .natural)
+        var ltr = RTFCharacterStyle(); ltr.direction = .leftToRight
+        let plain = RTFCharacterStyle()
+        var rtl = RTFCharacterStyle(); rtl.direction = .rightToLeft
+        d.runs = [RTFRun(range: 0..<5, style: rtl), RTFRun(range: 5..<8, style: plain), RTFRun(range: 8..<13, style: ltr),
+                  RTFRun(range: 13..<n, style: plain)]
+        let bytes = RTFWriter.write(d)
+        #expect(bytes.allSatisfy { $0 < 0x80 })
+        let text = String(decoding: bytes, as: UTF8.self)
+        #expect(text.contains("\\pard\\rtlpar \\rtlch ") && text.contains("\\pard\\ltrpar ") && text.contains("\\pard\\rtlpar\\ql "))
+        #expect(text.contains("\\u1513?"))
+        let back = try RTFReader.read(bytes)
+        #expect(back.text == d.text)
+        #expect(back.paragraphs == d.paragraphs)
+        #expect(back.runs == d.runs)
+    }
+}

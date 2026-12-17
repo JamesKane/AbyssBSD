@@ -62,7 +62,7 @@ While Exposé is up the pointer belongs to it: no client hears motion, buttons o
   unmap; the menu fade's buffer-keeping is not applied to toplevels). The clip assumes a
   normal buffer transform.
 - **Exposé shows the windows of the pointer's display only**, not minimised windows, no
-  desktop (F11) or application (F10) variants, no hot corners. Windows that open while it
+  desktop (F11) or application (F10) variants, hot corners are in `HotCorners.swift`. Windows that open while it
   is up close it. The desktop is not dimmed (Jaguar has no Exposé; Ebb dimmed).
 - **Menu fade** keeps the surface's last drawn texture; if the menu was never drawn by a
   frame there is nothing to fade and it closes at once.

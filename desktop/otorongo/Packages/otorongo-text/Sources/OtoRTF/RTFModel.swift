@@ -10,7 +10,13 @@ public struct RTFColor: Equatable, Sendable {
     public init(red: UInt8, green: UInt8, blue: UInt8) { self.red = red; self.green = green; self.blue = blue }
 }
 
-public enum RTFAlignment: Equatable, Sendable { case left, right, center, justified }
+/// `natural` is "no alignment word": the leading edge of the paragraph (left, or right in a right-to-left one).
+/// `left` and `right` are the physical edges, from `\ql` and `\qr`.
+public enum RTFAlignment: Equatable, Sendable { case natural, left, right, center, justified }
+
+/// A writing direction. For a paragraph: `\ltrpar` and `\rtlpar`; `natural` is no word at all (the first strong
+/// character decides). For characters: `\ltrch` and `\rtlch`; `natural` is none set.
+public enum RTFDirection: Equatable, Sendable { case natural, leftToRight, rightToLeft }
 
 public struct RTFTab: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case left, right, center, decimal }
@@ -30,11 +36,14 @@ public struct RTFCharacterStyle: Equatable, Sendable {
     public var background: RTFColor?
     /// Points above the baseline (negative: below).
     public var baselineOffset: Double = 0
+    /// `\ltrch` and `\rtlch`: an embedding over the characters.
+    public var direction = RTFDirection.natural
     public init() {}
 }
 
 public struct RTFParagraphStyle: Equatable, Sendable {
-    public var alignment: RTFAlignment = .left
+    public var alignment: RTFAlignment = .natural
+    public var direction = RTFDirection.natural
     public var firstLineIndent: Double = 0
     public var leftIndent: Double = 0
     public var rightIndent: Double = 0
