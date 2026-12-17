@@ -52,7 +52,7 @@ struct SystemExecutor: PlanExecutor {
                 throw Unsupported(description: unsafe "localtime: \(String(cString: strerror(errno)))")
             }
         case .setHostName(let name):
-            let rc = unsafe name.withCString { unsafe sethostname($0, name.utf8.count) }
+            let rc = unsafe name.withCString { unsafe sethostname($0, numericCast(name.utf8.count)) }
             guard rc == 0 else {
                 throw Unsupported(description: unsafe "sethostname: \(String(cString: strerror(errno)))")
             }
