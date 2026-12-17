@@ -318,3 +318,5 @@ id and no surface; under XWayland that id is real.
   bridge's sender thread may exist (fork safety is documented, not argued away, in `startXWayland`). One full
   WindowServer test run crashed once in wlroots' `surface_handle_commit` (a hiding-windows test, other agents' effects
   work in flight); four reruns passed. The System Preferences setting for XWayland is the defaults key only; no pane yet.
+
+- **XWayland in the jail (2026-12-17):** Xwayland and the xcb headers are there and the tree builds; `tools/smoke/xwayland.sh` and `xwayland-qt.sh` print "skipped" because the jail has no `xmessage` or `kcalc`. `xmessage` is now in `tools/ci/packages.txt`; the jail needs a `pkg install xmessage` (root on the build host: the owner's step) before the FreeBSD XWayland smoke can run.

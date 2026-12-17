@@ -28,3 +28,6 @@ libdisplay-info
 libliftoff
 foot
 geany
+
+# xmessage: an X client for tools/smoke/xwayland.sh (Xwayland itself comes with the compositor packages)
+xmessage
