@@ -3,6 +3,8 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (end of day): Phase 6 is built and gated** (see PHASE6.md §9 and §10): 24 preference panes, settings-helper, greeter with PAM, screen lock, window effects and Exposé, GTK/icon/cursor themes, Dock bounce and drag, file watching, `@safe` audit, Terminal inspector and preferences, our panther mark, and a README screenshot (`tools/screenshot-desktop.sh`). Tests, ten smokes, library evolution and the bench are green on Linux and in the jail. **Not built (moved on):** `applicationDockMenu`, bidi, Qt menus/XWayland, Graphite, five placeholder panes, the Dock sending tile rectangles for minimise, screen-lock trigger. Two recorded FAILs: `sysprefs-intl-1` and `-5`. **Nothing is pushed; ask the owner.**
+
 **Update 2026-12-17 (very newest): Phase 6 is drafted** in [PHASE6.md](PHASE6.md) (System Preferences first; the five Phase 5
 carry-overs ride along). §3's decisions (P6.0a to e) wait for the owner's ruling; then S1.
 
