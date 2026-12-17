@@ -1109,3 +1109,20 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   on FreeBSD`, `aarch64-shell: 16 ...`, the known differences (`vmmap`, two device resources)
   as listed. Only the stock-test comparison, which `--quick` leaves out, still waits for B4's 15.2
   kyua baseline.
+- **OpenZFS 2.4.4 imported** (2026-12-17; B5 of BASELINE-15.2.md, between steps 10 and 11).
+  `tools/openzfs/import.sh` and `tools/freebsd/import.sh` now read FreeBSD's `release/15.2.0`
+  (a partial clone in `~/.cache/abyss-z2/fbsd152`, since `../freebsd-src` has only 15.1's tag):
+  `contrib/openzfs` is 2.4.4 (73 files changed, the same 203 C files to compile) and
+  `contrib/freebsd` has `xdr.c` and zlib's newer files. Commit a6b6dfc9 is the import alone. The
+  platform layer followed in 9cd494d9: `zfsvfs_t` has a new `z_use_hold` (the layout asserts moved
+  by 8 bytes, `sizeof` 5168), `zfsvfs_create_hold` (what `zfsvfs_hold` makes for a control request
+  on a dataset that is not mounted; `zfsvfs_create_impl` lets it go with `dmu_objset_rele`), the
+  credential of `vdev_open` and `zfs_file_open` (taken, not used: our opens are the kernel's), and
+  `_PC_HAS_HIDDENSYSTEM` answering by `z_use_fuids`. FreeBSD 15.2's other platform changes were
+  left: `mnt_time` of a mount (snapshot times, Z3's), the volume code (`zvol_os.c`, no volumes
+  yet) and the GEOM open's topology lock. All seven `kld` cases pass on the new import: x86_64 and
+  aarch64 debug, release, low-memory, and the two reboot cases; the pools of FreeBSD 15.1 in the
+  corpus (`abz1ord`, `abz2gz`, `abz2pop`, `abz2zil`, `abz2log`) import and read as before, which is
+  the test of a 15.1 pool on 2.4.4 that BASELINE §4 asks to keep. `cargo xtask check`'s policy
+  step still lists eight files whose unsafe code changed since its review (step 11's review is what
+  clears them).

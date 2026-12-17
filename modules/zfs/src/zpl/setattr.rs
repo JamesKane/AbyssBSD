@@ -1475,7 +1475,10 @@ unsafe fn trunc(zp: *mut Znode, end: u64) -> Result<(), Errno> {
 const FSX_SIZE: usize = 28;
 const IOC_OUT: u32 = 0x4000_0000;
 const IOC_IN: u32 = 0x8000_0000;
-#[allow(clippy::cast_possible_truncation, reason = "a size within the request's 13 bits")]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a size within the request's 13 bits"
+)]
 const fn ioc(dir: u32, group: u8, num: u32) -> u32 {
     dir | ((FSX_SIZE as u32) << 16) | ((group as u32) << 8) | num
 }
@@ -1501,7 +1504,9 @@ pub(crate) unsafe fn project_ioctl(
     if (req != FSGETXATTR && req != FSSETXATTR) || arg.len() < FSX_SIZE {
         return None;
     }
-    let word = |arg: &[u8], at: usize| u32::from_ne_bytes([arg[at], arg[at + 1], arg[at + 2], arg[at + 3]]);
+    let word = |arg: &[u8], at: usize| {
+        u32::from_ne_bytes([arg[at], arg[at + 1], arg[at + 2], arg[at + 3]])
+    };
     if req == FSGETXATTR {
         // SAFETY: the caller's contract.
         let _in = match unsafe { enter_verify(zp) } {

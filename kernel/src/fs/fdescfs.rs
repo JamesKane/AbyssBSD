@@ -46,8 +46,8 @@ use sched::Sleepable;
 use vfs::ops::{VEXEC, VREAD, VWRITE};
 use vfs::{
     Attr, Carried, CharDevice, Create, Cred, Device, DeviceNode, DirEntry, DirectoryNode,
-    FileSystem,
-    FsStats, Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio, Vnode,
+    FileSystem, FsStats, Kind, Made, NewNode, Node, NodeOps, Rename, SetAttr, SymlinkNode, Uio,
+    Vnode,
 };
 
 use crate::fs::Inherit;

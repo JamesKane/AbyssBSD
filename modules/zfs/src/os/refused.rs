@@ -36,7 +36,6 @@ macro_rules! nothing {
 // The C calls these with arguments these do not read: in the C calling convention of both
 // architectures the caller places and removes them, so a definition may take fewer.
 
-
 // Encryption: a key cannot be made or unwrapped, so nothing encrypted is read or written.
 refused! {
     crypto_mac crypto_mac_final crypto_mac_init crypto_mac_update zio_crypt_do_hmac
@@ -66,6 +65,11 @@ extern "C" fn zfsctl_snapshot_unmount(_name: *const c_void, _flags: c_int) -> c_
 #[unsafe(no_mangle)]
 unsafe extern "C" fn zfsvfs_update_fromname(old: *const c_char, new: *const c_char) {
     // SAFETY: the C passes two C strings.
-    let (old, new) = unsafe { (core::ffi::CStr::from_ptr(old), core::ffi::CStr::from_ptr(new)) };
+    let (old, new) = unsafe {
+        (
+            core::ffi::CStr::from_ptr(old),
+            core::ffi::CStr::from_ptr(new),
+        )
+    };
     crate::zpl::prune::renamed(old.to_bytes(), new.to_bytes());
 }

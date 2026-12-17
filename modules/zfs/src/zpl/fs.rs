@@ -404,12 +404,22 @@ impl FileSystem for Zfs {
         // A set changes the file, a get does not: the vnode locked as FreeBSD's `vn_lock`.
         if req == super::setattr::FSSETXATTR_REQ {
             let st = v.write(s);
-            let n = st.live().ok()?.node().as_any().downcast_ref::<super::znode::ZNode>()?;
+            let n = st
+                .live()
+                .ok()?
+                .node()
+                .as_any()
+                .downcast_ref::<super::znode::ZNode>()?;
             // SAFETY: the vnode is locked and live.
             return unsafe { super::setattr::project_ioctl(n.zp(), req, arg, cred) };
         }
         let st = v.read(s);
-        let n = st.live().ok()?.node().as_any().downcast_ref::<super::znode::ZNode>()?;
+        let n = st
+            .live()
+            .ok()?
+            .node()
+            .as_any()
+            .downcast_ref::<super::znode::ZNode>()?;
         // SAFETY: the vnode is locked and live.
         unsafe { super::setattr::project_ioctl(n.zp(), req, arg, cred) }
     }

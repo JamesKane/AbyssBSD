@@ -817,8 +817,8 @@ unsafe extern "C" fn zfs_suspend_fs(zfsvfs: *mut Zfsvfs) -> c_int {
 /// `zfsvfs` was suspended by [`zfs_suspend_fs`], and `ds` is its dataset, owned by it.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn zfs_resume_fs(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> c_int {
-    // SAFETY (through this function): the caller's contract: both teardown locks are held by
-    // this thread, and the dataset is owned.
+    // SAFETY: the caller's contract, throughout the block: both teardown locks are held by this
+    // thread, and the dataset is owned.
     let failed = unsafe {
         let os = zfs_abyss_owned_objset(zfsvfs, ds);
         let mut result = init(&mut *zfsvfs, os);

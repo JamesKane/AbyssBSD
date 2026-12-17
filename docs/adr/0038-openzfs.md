@@ -60,6 +60,10 @@ interface"; there is no narrow one.
    requests and pool features they were built with. It moves when the binary interface target
    moves ([ADR-0004](0004-abi-target.md)), in a commit of its own.
 
+   *Moved 2026-12-17 (B5, [BASELINE-15.2.md](../BASELINE-15.2.md) §4):* the import is now FreeBSD's
+   `release/15.2.0`, OpenZFS 2.4.4 (`contrib/openzfs/IMPORT`, `tools/openzfs/import.sh`), for the
+   baseline's move to 15.2.
+
 3. **Three places, and licence follows where a file came from.**
 
    | Directory | Holds | Licence |

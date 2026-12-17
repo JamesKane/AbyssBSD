@@ -752,6 +752,12 @@ impl<T> Drop for WriteGuard<'_, T> {
     }
 }
 
+/// The slow paths of the guards a module takes of a lock it does not own (`Vnode::read` and
+/// `write`): inlined into it, they reach these.
+pub(crate) fn exports() {
+    export::keep!(RwCore::wake_after_readers, RwCore::write_release);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -817,10 +823,4 @@ mod tests {
         assert_eq!(readers(WAITERS | WRITER), 0);
         assert_eq!(readers(ONE_READER | WAITERS), 1);
     }
-}
-
-/// The slow paths of the guards a module takes of a lock it does not own (`Vnode::read` and
-/// `write`): inlined into it, they reach these.
-pub(crate) fn exports() {
-    export::keep!(RwCore::wake_after_readers, RwCore::write_release);
 }
