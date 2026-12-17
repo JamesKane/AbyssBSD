@@ -102,6 +102,10 @@ impl Detachable {
 }
 
 impl Pager for Detachable {
+    fn gone(&self) -> bool {
+        self.detached.load(Ordering::SeqCst)
+    }
+
     fn size(&self) -> PageIndex {
         // Under the object's spin lock: the pager's own `size` takes no lock either.
         match &*self.inner.lock() {

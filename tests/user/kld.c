@@ -4332,6 +4332,123 @@ zfs_life(void)
 }
 
 /*
+ * A file left open and mapped across a forced unmount of a dataset (docs/ZFS-Z2.md §1 exit 5),
+ * answering as FreeBSD 15.1's does (tests/corpus/zfs/z2/doomed/zfs.txt): descriptors `EBADF` or
+ * `ENXIO`, the mapping plain memory whose pages the unmount zeroed unless they had been stored
+ * to. The mapping and the descriptor stay, for `zfs_doomed_after`, once the module is unloaded.
+ */
+static volatile unsigned char *doomed_map;
+static int doomed_fd = -1;
+
+static void
+zfs_doomed(void)
+{
+	static const struct {
+		const char *what;
+		long want;
+		int err;
+	} probes[] = {
+		{ "fstat", -1, EBADF }, { "fstatfs", -1, EBADF }, { "read", -1, ENXIO },
+		{ "pread", -1, ENXIO }, { "write", -1, ENXIO }, { "msync", 0, 0 },
+		{ "touch page 0 (read before)", 0, 0 }, { "touch page 1 (never touched)", 0, 0 },
+		{ "touch page 2 (written before)", 'w', 0 }, { "store page 0", 0, 0 },
+		{ "store page 1", 0, 0 }, { "fsync", 0, 0 }, { "lseek end", -1, EBADF },
+		{ "ftruncate", -1, EBADF }, { "mmap again", -1, ENOENT },
+	};
+	const long pg = getpagesize();
+	static unsigned char buf[3 * 4096];
+	struct statfs sf;
+	struct stat st;
+	char b[16] = "x";
+	unsigned i;
+	int fd, status;
+
+	CHECK(pg == 4096, "page size");
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	ZFS("create", "-omountpoint=legacy", "abz2pop/doom", NULL, NULL, NULL);
+	CHECK(shell("/rescue/mkdir /tmp/zdoom && /rescue/mount -t zfs abz2pop/doom /tmp/zdoom") == 0,
+	    "mount");
+	fd = open("/tmp/zdoom/f", O_RDWR | O_CREAT, 0644);
+	memset(buf, 'a', sizeof(buf));
+	CHECK(fd >= 0 && write(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf) && fsync(fd) == 0,
+	    "%s", strerror(errno));
+	close(fd);
+	/* Fresh pages: the file read back only through the mapping. */
+	CHECK(shell("/rescue/umount /tmp/zdoom && /rescue/mount -t zfs abz2pop/doom /tmp/zdoom") == 0,
+	    "remount");
+	doomed_fd = open("/tmp/zdoom/f", O_RDWR);
+	CHECK(doomed_fd >= 0, "%s", strerror(errno));
+	doomed_map = mmap(NULL, 3 * pg, PROT_READ | PROT_WRITE, MAP_SHARED, doomed_fd, 0);
+	CHECK(doomed_map != MAP_FAILED && doomed_map[0] == 'a', "page 0 before");
+	doomed_map[2 * pg] = 'w';
+	CHECK(unmount("/tmp/zdoom", MNT_FORCE) == 0, "umount -f: %s", strerror(errno));
+	for (i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+		pid_t pid = fork();
+
+		if (pid == 0) {
+			long r = 0;
+
+			errno = 0;
+			switch (i) {
+			case 0: r = fstat(doomed_fd, &st); break;
+			case 1: r = fstatfs(doomed_fd, &sf); break;
+			case 2: r = read(doomed_fd, b, 1); break;
+			case 3: r = pread(doomed_fd, b, 1, 0); break;
+			case 4: r = write(doomed_fd, b, 1); break;
+			case 5: r = msync((void *)doomed_map, 3 * pg, MS_SYNC); break;
+			case 6: r = doomed_map[0]; break;
+			case 7: r = doomed_map[pg]; break;
+			case 8: r = doomed_map[2 * pg]; break;
+			case 9: doomed_map[0] = 'y'; break;
+			case 10: doomed_map[pg] = 'y'; break;
+			case 11: r = fsync(doomed_fd); break;
+			case 12: r = lseek(doomed_fd, 0, SEEK_END); break;
+			case 13: r = ftruncate(doomed_fd, 0); break;
+			case 14: r = (long)mmap(NULL, pg, PROT_READ, MAP_SHARED, doomed_fd, 0) ==
+			    (long)MAP_FAILED ? -1 : 0; break;
+			}
+			if (r != probes[i].want || (r < 0 && errno != probes[i].err)) {
+				printf("kld: doomed %s: %ld, errno %d\n", probes[i].what, r, errno);
+				_exit(1);
+			}
+			_exit(0);
+		}
+		CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+		    "%s: status %#x", probes[i].what, status);
+	}
+	/* In the process that mapped it: the children's stores (shared) are here. */
+	CHECK(doomed_map[0] == 'y' && doomed_map[pg] == 'y' && doomed_map[2 * pg] == 'w',
+	    "in place: %d %d %d", doomed_map[0], doomed_map[pg], doomed_map[2 * pg]);
+	doomed_map[pg] = 'z';
+	CHECK(doomed_map[pg] == 'z', "stored");
+	ZFS("destroy", "abz2pop/doom", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/rmdir /tmp/zdoom") == 0, "rmdir");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: a file doomed by a forced unmount answers as FreeBSD's\n");
+}
+
+/* The same file after the module is unloaded: still plain memory, and the descriptor dead. */
+static void
+zfs_doomed_after(void)
+{
+	char b[1];
+	struct stat st;
+
+	if (doomed_fd < 0)
+		return;
+	CHECK(doomed_map[0] == 'y' && doomed_map[4096] == 'z' && doomed_map[8192] == 'w',
+	    "the mapping after the unload: %d %d %d", doomed_map[0], doomed_map[4096],
+	    doomed_map[8192]);
+	doomed_map[4096] = 'q';
+	CHECK(doomed_map[4096] == 'q', "a store");
+	FAILS(fstat(doomed_fd, &st), EBADF);
+	FAILS(read(doomed_fd, b, 1), ENXIO);
+	CHECK(munmap((void *)doomed_map, 3 * 4096) == 0, "%s", strerror(errno));
+	CHECK(close(doomed_fd) == 0, "%s", strerror(errno));
+	printf("kld: a file doomed by a forced unmount outlives the module\n");
+}
+
+/*
  * Hogs, one after another, that take memory until the kernel kills them (no swap), in a process
  * group of their own: hogs_stop ends them all. The killer takes the process with the most
  * memory, a hog.
@@ -4554,6 +4671,7 @@ zfs_mounts(int id)
 	zfs_sendfile();
 	zfs_rollback();
 	zfs_life();
+	zfs_doomed();
 	zfs_fsx();
 	zfs_mapped_large();
 	CHECK(rmdir("/tmp/zmnt") == 0, "%s", strerror(errno));
@@ -4654,6 +4772,7 @@ zfs_device(void)
 	CHECK(answer == NULL, "%s", strerror((int)(intptr_t)answer));
 
 	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	zfs_doomed_after();
 	FAILS(open("/dev/zfs", O_RDWR), ENOENT);
 	answer = ask((void *)(intptr_t)fd);
 	/*

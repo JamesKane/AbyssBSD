@@ -225,6 +225,11 @@ fn file_object(
             if pos > i64::MAX.cast_unsigned() - size {
                 return Err(Errno::EINVAL);
             }
+            // A vnode gone with its file system has no attributes to map by (FreeBSD's
+            // `vm_mmap_vnode` fails its `VOP_GETATTR`: `ENOENT`).
+            if v.gone() {
+                return Err(Errno::ENOENT);
+            }
             let (object, keep) = crate::fs::mapped(s, v).ok_or(Errno::ENODEV)?;
             // A shared mapping that is or may become writable is counted
             // (`writemappings`): while any is, the pages it has written

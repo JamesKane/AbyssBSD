@@ -312,6 +312,12 @@ pub struct PagerError;
 
 /// Where a pager object's pages come from, and where dirty ones go.
 pub trait Pager: Send + Sync {
+    /// Whether the pager was taken back (its file system was forced off): it writes nothing
+    /// and a page it could not write stays dirty, which a sync does not report as an error
+    /// (FreeBSD's dead pager answers `VM_PAGER_AGAIN`).
+    fn gone(&self) -> bool {
+        false
+    }
     /// The object's size in pages; a page past it does not exist. Read
     /// under the object's spin lock: it must not sleep or take a lock.
     fn size(&self) -> PageIndex;
@@ -4220,6 +4226,18 @@ impl Object {
     /// from a pager (`sync` is the one that does not wait, as a walk that
     /// runs out of space comes back here).
     pub fn sync_waiting(
+        &self,
+        s: &sched::Sleepable,
+        start: PageIndex,
+        end: PageIndex,
+    ) -> Result<(), PagerError> {
+        match self.sync_waiting_pages(s, start, end) {
+            Err(_) if self.pager.as_ref().is_some_and(|p| p.gone()) => Ok(()),
+            r => r,
+        }
+    }
+
+    fn sync_waiting_pages(
         &self,
         s: &sched::Sleepable,
         start: PageIndex,

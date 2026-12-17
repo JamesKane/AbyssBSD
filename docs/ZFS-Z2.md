@@ -1063,3 +1063,12 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   a local file is gone, one removed on the sender is gone; libzfs unmounts the target for a full
   stream, as on FreeBSD). Passes on x86_64 (debug and release) and aarch64 (debug). Not done:
   `ZFS_IOC_REWRITE`.
+- **Step 10.3, a file left open across a forced unmount** (2026-12-17; exit 5). The `kld` case
+  (`zfs_doomed`, `zfs_doomed_after`) runs FreeBSD 15.1's probes (`tests/corpus/zfs/z2/doomed/`)
+  on a dataset forced off with a file open and mapped: `fstat`, `fstatfs`, `lseek`, `ftruncate`
+  `EBADF`; `read`, `pread`, `write` `ENXIO`; pages read zero unless stored to before; a store
+  stays; and after the module is unloaded the mapping is still plain memory and the descriptor
+  dead. Three answers differed and were fixed in the kernel: `msync` and `fsync` of the dead
+  file are 0 (a detached pager's failed write-back is no error: `Pager::gone`; a doomed
+  vnode's `fsync` does nothing), and `mmap` of it is `ENOENT` (`vm_mmap_vnode`'s failed
+  `VOP_GETATTR`). Passes on x86_64 (debug and release) and aarch64 (debug).

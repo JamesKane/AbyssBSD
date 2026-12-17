@@ -782,7 +782,11 @@ impl Vnode {
             return Ok(());
         }
         let mut st = self.write(s);
-        st.live_mut()?.node_mut().fsync(s)
+        // A dead vnode's `fsync` is `VOP_NULL`'s: nothing to write, no error.
+        match &mut *st {
+            State::Live(n) => n.node_mut().fsync(s),
+            State::Doomed => Ok(()),
+        }
     }
 
     /// A symbolic link's target, or what a node that answers
