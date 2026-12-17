@@ -866,7 +866,7 @@ impl Tcpcb {
                     incforsyn = true;
                 }
                 if tlen == 0 && thflags & th::FIN == 0 {
-                    let _ = self.reass(so, cx, None);
+                    let _ = self.reass(so, cx, None, None);
                     self.handle_wakeup();
                 }
                 self.snd_wl1 = t.seq.wrapping_sub(1);
@@ -1150,7 +1150,8 @@ impl Tcpcb {
             needoutput = true;
         }
 
-        // Urgent data.
+        // Urgent data; `taken` is the place of a byte taken out of line.
+        let mut taken = None;
         if thflags & th::URG != 0 && t.urp != 0 && !self.state.have_rcvd_fin() {
             let sb_max = get(&cx.conf.sb_max) as u64;
             if u64::from(t.urp) + u64::from(so.rcv_cc()) > sb_max {
@@ -1179,6 +1180,7 @@ impl Tcpcb {
                         self.iobc = c[0];
                         self.oobflags |= oob::HAVEDATA;
                         so.oob_byte(c[0]);
+                        taken = Some(t.seq.wrapping_add(at));
                     }
                     m.append(tail);
                 }
@@ -1208,7 +1210,7 @@ impl Tcpcb {
                 }
                 self.flags |= tf::WAKESOR;
             } else {
-                (thflags, tlen) = self.reass(so, cx, Some((t.seq, thflags, tlen, m)));
+                (thflags, tlen) = self.reass(so, cx, Some((t.seq, thflags, tlen, m)), taken);
                 self.flags |= tf::ACKNOW;
             }
             if self.flags & tf::SACK_PERMIT != 0 && save_tlen > 0 && self.state.have_established() {

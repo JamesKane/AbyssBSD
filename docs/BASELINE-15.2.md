@@ -59,7 +59,7 @@ a lock and then acts on what it saw before.
 | SA-26:80 inotify | A watch that ended could take away another that had its number by then; a watch outlived its directory unless it had asked for `IN_DELETE_SELF`; and devices under `/dev` told when they were read and written, which 15.2 stopped | `inotify_test`, unit test |
 | SA-26:81 `O_RESOLVE_BENEATH` | Not its fault but one near it: a rename during the lookup let `..` out | `confine.c` |
 | SA-26:91 `fdescfs` | No access check on a descriptor | `confine.c` |
-| SA-26:93 urgent data | Not its fault (received buffers are never written) but two near it: the urgent byte was not counted in its segment, so it was sent again and came a second time, in the stream; and an acknowledgment arriving as it was queued sent it as ordinary data | `oob.c`, `tcp_oob`, unit test |
+| SA-26:93 urgent data | Not its fault (received buffers are never written) but two near it: the urgent byte was not counted in its segment, so it was sent again and came a second time, in the stream; and an acknowledgment arriving as it was queued sent it as ordinary data. A third, which 15.2 has too, lost a byte of the stream where a retransmission overlapped a queued segment with its urgent byte out (`sys/tcp/src/reass.rs`) | `oob.c`, `tcp_oob`, unit tests |
 | SA-26:102 `listen` | Allowed on a socket once connected; and the state was not looked at again after the bind | Unit tests |
 | SA-26:103 `ptrace` | A signal during a `PT_SC_REMOTE` call stopped the thread inside it, once more for each signal | `remote.c` |
 

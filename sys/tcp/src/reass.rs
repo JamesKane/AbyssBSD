@@ -7,6 +7,11 @@
 //! replace, and forward merge do. The queue is limited to the receive
 //! buffer's mbuf budget and to `min(hiwat / maxseg + 1, 100)` entries.
 //!
+//! An urgent byte taken out of line leaves its segment a byte shorter than
+//! its place in the sequence. FreeBSD's queue trims such a segment by the
+//! sequence, and loses a byte of the stream where a retransmission overlaps
+//! it; here an entry knows the places that are empty.
+//!
 //! Behavior reference: sys/netinet/tcp_reass.c.
 
 use alloc::vec::Vec;
@@ -29,6 +34,8 @@ struct Ent {
     /// `TH_FIN` if the data ends the stream.
     flags: u16,
     data: Chain,
+    /// The places, in order, whose byte was urgent and is not in `data`.
+    taken: Vec<Seq>,
 }
 
 impl Ent {
@@ -69,9 +76,13 @@ impl Reass {
     }
 }
 
-/// Drops `n` bytes from the front of `c`.
-fn trim_front(c: &mut Chain, n: u32) {
-    c.trim_front(n as usize);
+/// Drops what `c`, the data from `start` on but for the places `taken`,
+/// has before `to`.
+fn trim_front(c: &mut Chain, taken: &mut Vec<Seq>, start: Seq, to: Seq) {
+    let before = taken.len();
+    taken.retain(|&p| seq::geq(p, to));
+    let n = to.wrapping_sub(start) as usize;
+    c.trim_front(n.saturating_sub(before - taken.len()));
 }
 
 /// Keeps the first `n` bytes of `c`.
@@ -86,14 +97,17 @@ impl Tcpcb {
     /// `thflags`), or with `None` only delivers what the queue holds at
     /// `rcv_nxt`. Returns `TH_FIN` if what was delivered ends with one,
     /// and what `*tlenp` becomes: 0 if dropped, the length of the entry
-    /// the data joined (or duplicated), or the segment's own.
+    /// the data joined (or duplicated), or the segment's own. `urgent`: the
+    /// place of the byte taken out of the segment, which `tlen` counts.
     pub(crate) fn reass<S: Sock>(
         &mut self,
         so: &mut S,
         cx: &Ctx,
         seg: Option<(Seq, u16, u32, Chain)>,
+        urgent: Option<Seq>,
     ) -> (u16, u32) {
         let mut out_len = 0;
+        let mut taken: Vec<Seq> = urgent.into_iter().collect();
         if let Some((mut sq, thflags, mut tlen, mut m)) = seg {
             if tlen == 0 && (thflags & th::FIN == 0 || !self.state.have_established()) {
                 return (0, 0);
@@ -135,8 +149,8 @@ impl Tcpcb {
                         return (0, p.len);
                     }
                     if i > 0 {
-                        trim_front(&mut m, i);
-                        sq = sq.wrapping_add(i);
+                        trim_front(&mut m, &mut taken, sq, pend);
+                        sq = pend;
                         tlen -= i;
                     }
                 }
@@ -178,6 +192,7 @@ impl Tcpcb {
                         len: tlen,
                         flags: thflags & th::FIN,
                         data: m,
+                        taken,
                     },
                 );
                 out_len = tlen;
@@ -188,6 +203,7 @@ impl Tcpcb {
                 let at = if mergeable {
                     let p = &mut self.segq.q[pos - 1];
                     p.data.append(m);
+                    p.taken.append(&mut taken);
                     p.len += tlen;
                     p.flags |= thflags & th::FIN;
                     pos - 1
@@ -199,6 +215,7 @@ impl Tcpcb {
                             len: tlen,
                             flags: thflags & th::FIN,
                             data: m,
+                            taken,
                         },
                     );
                     pos
@@ -217,7 +234,7 @@ impl Tcpcb {
             self.rcv_nxt = self.rcv_nxt.wrapping_add(q.len);
             flags = q.flags & th::FIN;
             self.segq.mbuflen = self.segq.mbuflen.saturating_sub(q.data.cost());
-            if !so.rcv_closed() {
+            if !so.rcv_closed() && !q.data.is_empty() {
                 so.rcv_append(q.data);
             }
             self.flags |= tf::WAKESOR;
@@ -247,16 +264,17 @@ impl Tcpcb {
                 cur.flags |= n.flags;
                 continue;
             }
-            trim_front(&mut n.data, over);
+            trim_front(&mut n.data, &mut n.taken, n.start, end);
             let cur = &mut self.segq.q[at];
             cur.data.append(n.data);
+            cur.taken.append(&mut n.taken);
             cur.len += n.len - over;
             cur.flags |= n.flags;
         }
         // An entry never runs past its own FIN.
         let cur = &mut self.segq.q[at];
         if cur.flags & th::FIN != 0 {
-            trim_back(&mut cur.data, cur.len);
+            trim_back(&mut cur.data, cur.len - cur.taken.len() as u32);
         }
     }
 }

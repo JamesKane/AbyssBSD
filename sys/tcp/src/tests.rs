@@ -219,6 +219,49 @@ fn urgent_data_is_taken_out_of_line() {
     assert_eq!(n.read_all(1), b"abc");
 }
 
+/// An urgent byte in a segment that waits for a lost one before it: what is
+/// queued is a byte shorter than its place in the sequence. With SACK only
+/// the hole comes again. Without, all of it does, over what is queued, and
+/// the urgent byte with it in the stream: a sender forgets the mark with
+/// the next segment it sends (`tcp_output`: "drag it along").
+#[test]
+fn urgent_data_ahead_of_a_hole() {
+    let big = pattern(1448);
+    for (sack, start) in [(true, &b"abcdef"[..]), (false, b"abcdef!")] {
+        let mut n = Net::new();
+        n.conf
+            .sack_enable
+            .store(i32::from(sack), core::sync::atomic::Ordering::Relaxed);
+        n.connect();
+        n.run(100);
+        let first = n.tp(0).snd_nxt;
+        // After the SYN and the handshake's last acknowledgment.
+        n.lose = |from, i, _| from == 0 && i == 2;
+        for data in [&b"abc"[..], b"def!", &big, &big, &big, &big] {
+            let so = &mut n.hosts[0].so;
+            so.snd.append(mbuf::Chain::from_slice(data).unwrap());
+            let cc = so.snd.len() as u32;
+            let _ = n.with(0, |tp, so, cx| {
+                tp.flags |= tf::NODELAY;
+                if data == b"def!" {
+                    tp.mark_urgent(cc);
+                    tp.send_oob(so, cx)
+                } else {
+                    tp.send(so, cx, false, false)
+                }
+            });
+        }
+        n.run(5000);
+        assert_eq!(n.hosts[1].so.oob, Some(b'!'));
+        let got = n.read_all(1);
+        assert!(got.starts_with(start), "{sack} {:?}", &got[..8]);
+        assert!(got[start.len()..] == big.repeat(4));
+        assert!(n.tp(1).segq.is_empty());
+        assert_eq!(n.tp(1).rcv_nxt, first.wrapping_add(7 + 4 * 1448));
+        assert_eq!(n.tp(0).snd_una, n.tp(1).rcv_nxt);
+    }
+}
+
 #[test]
 fn cubic_grows_the_window_past_slow_start() {
     let mut n = Net::new();
@@ -279,7 +322,12 @@ fn reassembly_fills_gaps_in_any_order() {
     let mut so = SimSock::new();
     for (a, b) in pieces {
         let c = mbuf::Chain::from_slice(&data[a..b]).unwrap();
-        let _ = tp.reass(&mut so, &cx, Some((100 + a as u32, 0, (b - a) as u32, c)));
+        let _ = tp.reass(
+            &mut so,
+            &cx,
+            Some((100 + a as u32, 0, (b - a) as u32, c)),
+            None,
+        );
     }
     assert!(tp.segq.is_empty());
     assert_eq!(tp.rcv_nxt, 10_100);
