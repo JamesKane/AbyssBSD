@@ -88,10 +88,10 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
 - [x] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved (24 registered; CDs & DVDs, ColorSync, Internet, QuickTime and Speech stay placeholders, recorded in §10)
 - [x] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan (`SettingsHelperTests`; Date & Time and Sharing send plans)
 - [x] Greeter with PAM, and screen lock, in a real session (`tools/smoke/greeter.sh`, `tools/smoke/lock.sh`; both ok on Linux and in the jail). Open: switching to another account needs a root loginwindow; the lock has no trigger yet
-- [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench). Dock launch bounce is built; the rest is not
-- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching. Not done: `applicationDockMenu`, the `@safe`/`@unsafe` audit, bidi, the Terminal inspector and preferences
-- [ ] Foreign-app theme, icons and cursors; Qt menus and XWayland as P6.0d decides
-- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene (`sysprefs-intl-1` and `-5` are recorded FAILs)
+- [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench). All built (S4); the existing bench lanes (C1, C2, C6) stay within 2σ in the jail with them present, but **no bench lane yet measures an effect running** (the lanes are described in EFFECTS.md, not written)
+- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching, the `@safe`/`@unsafe` audit, the Terminal inspector and preferences. **Moved to Phase 7, not built:** `applicationDockMenu` (needs an application-to-Dock protocol) and bidi text (UAX #9)
+- [x] Foreign-app theme, icons and cursors (GTK 4 checked; GTK 3 and Qt not); Qt menus and XWayland **moved** (P6.0d: opt-in, not built); Graphite **moved** (no references)
+- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene. **Done 2026-12-17:** all tests green on Linux and in the jail, library evolution ok on both, bench within 2σ, 78 of 80 Jaguar scenes PASS. **Open:** `sysprefs-intl-1` and `-5` (recorded FAILs); the jail smokes for session, terminal, services etc. were not rerun after Phase 6 (greeter, lock and System Preferences were)
 
 ### The Jaguar user's checklist (P6.0e)
 
