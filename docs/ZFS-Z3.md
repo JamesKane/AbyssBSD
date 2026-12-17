@@ -246,4 +246,19 @@ the status changes to "accepted design".
 
 ## 11. Progress
 
-None yet.
+**Step 1, ground truth (2026-12-17).** `tests/zfs/capture-z3.sh` ran on FreeBSD 15.2 (OpenZFS 2.4.4);
+its output is `tests/corpus/zfs/z3/` (snapshots and `.zfs`, streams, volumes, encryption).
+
+**Step 2, encryption (2026-12-17), done on x86_64 and aarch64 (debug kld case).**
+Decision 5.5: option (a). FreeBSD's `zio_crypt.c` and `hkdf.c` (`module/os/freebsd/zfs`) are imported
+unchanged (`tools/openzfs/import.sh`; the portable `hkdf.c` asked the illumos framework and is out of
+the list). Under them: `modules/zfs/c/crypto_os.c` (FreeBSD's `freebsd_crypto.h` contract over plain
+pointers) and `modules/zfs/src/os/crypto.rs` (AES-GCM, AES-CCM, HMAC-SHA-512 from `lib/data/crypto`).
+AES-CCM (`lib/data/crypto/src/ccm.rs`, 12-byte nonce, 16-byte tag) is checked against OpenSSL's
+answers. Deviation from K5: a call's scattered buffers are gathered into one, worked on and written
+back, not streamed; speed is Z5's. The stubs and the refusals of encrypted datasets and raw streams
+are gone. The kld case reads FreeBSD's gcm and ccm datasets (right key, wrong key, no key), makes
+raw-key and passphrase datasets, runs fsx on each, unloads and loads keys, rekeys, scrubs and sends
+raw. FreeBSD 15.2 read the pool AbyssBSD made (150 files per dataset, file sums equal, scrub clean:
+`tests/zfs/exchange.sh enc`). Left of step 2: release builds, pjdfstest on an encrypted dataset.
+
