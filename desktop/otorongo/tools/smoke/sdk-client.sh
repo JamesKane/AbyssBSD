@@ -22,8 +22,8 @@ import AppKit
 go()
 EOS
 L="cairo freetype2 harfbuzz fontconfig libjpeg xkbcommon wayland-client"
-# -Xcc for the include directories only: pkg-config's other flags (-pthread) are not swiftc's.
-CC=$(for f in $(pkg-config --cflags-only-I $L); do printf -- '-Xcc %s ' "$f"; done)
+# The include directories only (swiftc's -I also reaches clang): pkg-config's other flags (-pthread) are not swiftc's.
+CC=$(pkg-config --cflags-only-I $L)
 # shellcheck disable=SC2086
 swiftc -swift-version 6 -module-cache-path "$W/mc" -I "$S/Modules" -I "$S/include" $CC \
     -load-plugin-executable "$S/plugins/AppKitMacros#AppKitMacros" "$W/App.swift" -L "$S/lib" -lAppKit \

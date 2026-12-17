@@ -76,7 +76,7 @@ cat >"$ROOT/share/doc/otorongo-devel/SDK.md" <<EOF
 
     SDK=$PREFIX/lib/otorongo/sdk
     swiftc -I \$SDK/Modules -I \$SDK/include \\
-        \$(pkg-config --cflags cairo freetype2 harfbuzz fontconfig libjpeg xkbcommon wayland-client) \\
+        \$(pkg-config --cflags-only-I cairo freetype2 harfbuzz fontconfig libjpeg xkbcommon wayland-client) \\
         -load-plugin-executable \$SDK/plugins/AppKitMacros#AppKitMacros \\
         MyApp.swift -L \$SDK/lib -lAppKit \\
         \$(pkg-config --libs cairo freetype2 harfbuzz fontconfig libjpeg xkbcommon wayland-client) -lepoll-shim
