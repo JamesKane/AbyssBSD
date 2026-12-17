@@ -204,12 +204,24 @@ Left for B3's exit (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not o
   `soundflow` give 15.2's output on our kernel. Left: the software equalizer itself
   (`feeder_eq`). `dev.pcm.N.eq` stays 0 and refuses 1; 15.1 had it too, behind a hint we never
   honored.
-- `kpreload` (amd64, dynamic): 15.2's unwinder cannot step through stock 15.2's signal
-  trampoline.
+- ~~`kpreload`~~ **done** (amd64, dynamic): a defect in stock 15.2, not in ours. Its signal
+  trampoline's call frame information now names DWARF registers 49 to 59 (64a73d1b6d), but its
+  libunwind still refuses numbers above 32, so no unwinder walk gets past a signal handler.
+  FreeBSD's main branch raised the limit in ff3877b6a4, which 15.2 does not have. Our trampoline
+  keeps 15.1's registers, and 15.2's unwinder walks through it; with register 49 added, ours fails
+  with the same message. The test allows this one failure on a stock 15.2 kernel only. The
+  registers can be added once the base system's libunwind takes them.
 - `sysinfo`: the default route through 127.0.0.1 that the test adds is missing from the
   `RTF_GATEWAY` dump in a guest (on 15.1 too).
 - `pipes` (dynamic), `swapres` (arm64) and `misccalls`' `wait4` timing failed only in the full
   run: to be run alone on 15.2.
+
+The `x86_64-shell` case ran on 2026-12-17 for the first time since the switch: every dynamic user
+test passes on our kernel. Its comparison with FreeBSD's test results was not reached (a check for
+the loader's old wording stopped it, now fixed), and its recordings are still 15.1's. New to triage
+in B4 from that run: `unix_passfd` `peek_gc` (no `net.local.recycled`), `jailmeta:keyvalue`,
+`jail_lookup_root:jail_root`, `jail_basic_test` (`basic`, `nested`, `setaudit`), and
+`ptrace__PT_ATTACH_no_EINTR` (skipped: no `debug.ptrace_attach_transparent`).
 
 Comments that record what 15.1 was seen to do stay as they are: they say when a fact was checked.
 Old results under `tests/perf` stay too.
