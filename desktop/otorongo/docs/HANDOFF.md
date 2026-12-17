@@ -3,6 +3,34 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (last of the day): Phase 7 is built except what needs the owner; everything is pushed (`8e516ab`).**
+Read [PHASE7.md](PHASE7.md) §9 (the progress log) first. Done: S1 staged install (`tools/stage-install.sh`, `otorongo-session`,
+`tools/smoke/staged-session.sh`, which also passes in the jail with every `.build` hidden), S2 `otorongo-bundle` (+ SwiftPM plugin,
+Linux only) and thin `make-*-app.sh`, S3 ports overlay (`ports/`: `x11/otorongo`, `devel/otorongo-devel`, `x11/otorongo-foreign`; stage,
+check-plist, stage-qa pass in the jail; [PORTS.md](PORTS.md)), S5 docs (Coming from Cocoa, API coverage, user guide, man pages),
+S6 samples (Tally, Scribble, TextTools; two-SDK test ran on the Mac Studio), S7 (hot corners, Dock auto-hide, RTF direction, "never" corner
+holds back idle, GTK 3 menu and popover smoke, effect-lane 2σ gates live). Also: the `defaults` tool, Undo/Redo through the window,
+Finder's Applications place, System Preferences… menu item, PAM service `otorongo` (falls back to `login`), and an SDK that ships
+`.swiftinterface` files (`tools/build-sdk.sh`, `tools/smoke/sdk-client.sh`; module `OtoAttributeValue` is now `OtoAttributes`).
+
+**Waiting on the owner (nothing here can be done from the dev box):**
+1. `pkg install xmessage kcalc` on the build host (root), for the XWayland and Qt smokes: **S4** (Firefox policy, GIMP, Qt, XWayland jail smokes) is not started because of it.
+2. A poudriere run, or a root install in a clean jail, to prove `pkg install otorongo`: the unprivileged `.pkg` files carry no inter-port dependencies.
+3. A release tag, then `make makesum` for `distinfo` (the overlay has none).
+4. **S8:** the metal run (PHASE2 P2.0b, abyss-build RX 6700, DRM through seatd, a VT) and the 1.0 exit checklist. Do not claim 1.0 before it.
+5. Decide: ship the 85 MB shared Swift runtime port with the kits as shared libraries (spike G), or keep the run dependency on `swift6`.
+6. Decide: an Exposé choice in the Screen Effects pane (hot corner value 3 is hand-set today).
+
+**Still open, small:** the `.desktop` to `.app` post-install hook is unbuilt; SwiftPM consumption of the SDK (a `Package.swift` that finds it);
+GTK menus exported to the bar and Qt-on-Wayland-without-KDE menus are unchecked; the side-edge Dock has no Jaguar reference; Graphite and
+Highlight tints are composed; aarch64 waits for a FreeBSD `swift6` aarch64 package.
+
+**Lessons from today:** the jail runs `tools/dev build` before any smoke (smokes use `.build/debug`); the jail has no `/run/user`, so use
+`OTO_SMOKE_DIR=/var/tmp/...` there; `tools/ci/build-ports.sh` now cleans first (kept work dirs stage stale files); the jail sync excludes `.build-sdk`;
+SwiftPM 6.4 defaults to the swiftbuild system (the SDK build pins `--build-system native`); do not run two `tools/dev test` at once (they block on the
+`.build` lock); about eleven `otorongo-appsPackageTests.xctest` processes from `scratch-term` have been hung for hours on the Linux box (stale, safe to kill).
+The jail holds ~2.7 GB of ports work (`~/ports`, `~/oto-ports`) and release `.build` directories.
+
 **Update 2026-12-17 (end of day): Phase 6 is built and gated** (see PHASE6.md §9 and §10): 24 preference panes, settings-helper, greeter with PAM, screen lock, window effects and Exposé, GTK/icon/cursor themes, Dock bounce and drag, file watching, `@safe` audit, Terminal inspector and preferences, our panther mark, and a README screenshot (`tools/screenshot-desktop.sh`). Tests, ten smokes, library evolution and the bench are green on Linux and in the jail. **Not built (moved on):** `applicationDockMenu`, bidi, Qt menus/XWayland, Graphite, five placeholder panes, the Dock sending tile rectangles for minimise, screen-lock trigger. Two recorded FAILs: `sysprefs-intl-1` and `-5`. **Nothing is pushed; ask the owner.**
 
 **Update 2026-12-17 (very newest): Phase 6 is drafted** in [PHASE6.md](PHASE6.md) (System Preferences first; the five Phase 5
