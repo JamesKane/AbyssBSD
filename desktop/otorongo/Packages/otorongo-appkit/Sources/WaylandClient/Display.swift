@@ -38,6 +38,7 @@ func wcBind(_ registry: OpaquePointer, _ name: UInt32, _ interface: UnsafePointe
 }
 
 /// A bound `wl_output`. Its properties take effect on `done`.
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 final class OutputInfo {
     let name: UInt32
     let proxy: OpaquePointer
@@ -65,6 +66,7 @@ private final class WeakOwner {
 
 /// Heap-allocated listener structs, one per listener type, kept for the
 /// connection's life.
+@safe // owns the listener tables it frees in deinit; pointer members are unsafe-typed
 final class Listeners {
     private var table: [ObjectIdentifier: UnsafeMutableRawPointer] = unsafe [:]
     private var keyed: [String: UnsafeMutableRawPointer] = unsafe [:]
@@ -113,6 +115,7 @@ public struct CursorShape: RawRepresentable, Sendable, Hashable {
 
 /// The connection to the compositor. Single-threaded: create and use it on
 /// one thread (AppKit's main thread).
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`; closed in disconnect/deinit
 public final class Display {
     /// The versions bound, capped to what this client handles (§2.117).
     public static let versionCaps: [String: UInt32] = [

@@ -42,11 +42,13 @@ public extension PopupDelegate {
 
 /// What a popup hangs from: a window or another popup (their xdg_surface),
 /// or a layer surface, which takes the popup by a request of its own.
+@safe // an enum of unsafe-typed xdg/layer surface pointers owned by the parent window; every use of a payload is marked `unsafe`
 enum PopupParent {
     case xdg(OpaquePointer)
     case layer(OpaquePointer)
 }
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class Popup: Surface {
     private(set) var xdgSurface: OpaquePointer!
     private(set) var xdgPopup: OpaquePointer!

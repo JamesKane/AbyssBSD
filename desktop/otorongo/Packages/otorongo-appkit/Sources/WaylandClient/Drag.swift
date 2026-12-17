@@ -69,6 +69,7 @@ public struct DragIcon {
 }
 
 /// The destination's side of the drag over us.
+@safe // a value of plain fields plus the offer pointer, which is unsafe-typed: every use of it is marked `unsafe`; the type is internal and dropped when the offer is destroyed
 struct IncomingDrag {
     var offer: OpaquePointer
     var serial: UInt32
@@ -83,6 +84,7 @@ struct IncomingDrag {
 }
 
 /// The source's side of the drag we started.
+@safe // owns its data source, destroyed once by destroy()
 final class OutgoingDrag {
     let source: OpaquePointer
     let provide: (String) -> [UInt8]?

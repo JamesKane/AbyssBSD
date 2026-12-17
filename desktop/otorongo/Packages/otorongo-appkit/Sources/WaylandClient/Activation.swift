@@ -11,6 +11,7 @@
 import Foundation
 import CWaylandProtocols
 
+@safe // owns its activation token, destroyed exactly once in finish()
 final class ActivationRequest {
     unowned let display: Display
     let token: OpaquePointer

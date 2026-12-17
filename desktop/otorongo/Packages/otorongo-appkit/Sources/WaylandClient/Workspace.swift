@@ -26,6 +26,7 @@ public struct WorkspaceApplication: Equatable, Sendable {
 }
 
 /// The bound global and the listing being put together from its events.
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 final class WorkspaceListing {
     var proxy: OpaquePointer?
     var building: [WorkspaceApplication] = []

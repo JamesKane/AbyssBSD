@@ -8,6 +8,7 @@
 
 internal import CCairo
 
+@safe // owns its cairo surface (noncopyable, destroyed in deinit); `raw`/`data` are unsafe-typed
 struct CairoSurface: ~Copyable {
     let raw: OpaquePointer
 
@@ -31,6 +32,7 @@ struct CairoSurface: ~Copyable {
     var stride: Int { unsafe Int(cairo_image_surface_get_stride(raw)) }
 }
 
+@safe // owns its cairo pattern (noncopyable, destroyed in deinit); `raw` is unsafe-typed
 struct CairoPattern: ~Copyable {
     let raw: OpaquePointer
 

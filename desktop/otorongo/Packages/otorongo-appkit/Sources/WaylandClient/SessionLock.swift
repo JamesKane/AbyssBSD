@@ -23,6 +23,7 @@ public protocol SessionLockDelegate: AnyObject {
     func lockFinished(_ lock: SessionLock)
 }
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class SessionLock {
     private var proxy: OpaquePointer?
     private let display: Display
@@ -60,7 +61,7 @@ public final class SessionLock {
     /// One lock surface for each output there is now.
     public func coverOutputs(delegate: LockWindowDelegate) -> [LockWindow] {
         guard let proxy = unsafe proxy else { return [] }
-        return display.outputProxies.compactMap { unsafe LockWindow(display: display, lock: proxy, output: $0, delegate: delegate) }
+        return unsafe display.outputProxies.compactMap { unsafe LockWindow(display: display, lock: proxy, output: $0, delegate: delegate) }
     }
 
     /// Let the session back in. Only after the person has proved who they are.
@@ -86,6 +87,7 @@ public protocol LockWindowDelegate: AnyObject {
     func keyEvent(_ window: LockWindow, _ event: KeyEvent)
 }
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class LockWindow: Surface, KeyboardOwner {
     private var lockSurface: OpaquePointer!
     public weak var delegate: LockWindowDelegate?

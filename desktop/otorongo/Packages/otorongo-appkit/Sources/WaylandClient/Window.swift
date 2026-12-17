@@ -25,6 +25,7 @@ import CWaylandProtocols
 /// A CPU-mapped drawing target: premultiplied BGRA (ARGB8888 little-endian,
 /// CoreGraphics' `premultipliedFirst | byteOrder32Little`). `width` and
 /// `height` are in pixels; `scale` is pixels per logical point.
+@safe // plain dimensions plus a raw pixel pointer valid only inside the render call; `data` is unsafe-typed, so every touch of the pixels is still marked `unsafe`
 public struct PixelBuffer {
     public let data: UnsafeMutableRawPointer
     public let width: Int32
@@ -81,6 +82,7 @@ public extension WindowDelegate {
 }
 
 /// A wl_shm buffer and its mapping.
+@safe // owns its mapping and wl_buffer, released in deinit; `data` is unsafe-typed
 final class ShmBuffer {
     let wlBuffer: OpaquePointer
     let data: UnsafeMutableRawPointer
@@ -147,6 +149,7 @@ protocol KeyboardOwner: AnyObject {
 
 /// How a surface keeps its scale and its frame callbacks: shared by windows
 /// and popups.
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public class Surface: SurfaceOwner {
     let display: Display
     let surface: OpaquePointer

@@ -73,6 +73,7 @@ extension LayerWindowDelegate {
     public func keyboardModifiersChanged(_ layer: LayerWindow, _ modifiers: KeyModifiers) {}
 }
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class LayerWindow: Surface, KeyboardOwner {
     private var layerSurface: OpaquePointer!
     public weak var delegate: LayerWindowDelegate?

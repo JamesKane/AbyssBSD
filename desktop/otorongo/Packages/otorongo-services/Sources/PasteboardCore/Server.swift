@@ -13,6 +13,7 @@ import CPasteboardWayland
 import Glibc
 #endif
 
+@safe // owns its Wayland-side server state and frees it in deinit; pointers are private
 public final class PasteboardServer {
     private struct Client {
         let calls: Int32

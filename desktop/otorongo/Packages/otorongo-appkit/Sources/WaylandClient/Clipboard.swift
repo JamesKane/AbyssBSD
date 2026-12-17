@@ -16,6 +16,7 @@ import Foundation
 import CWaylandProtocols
 @_spi(Otorongo) import OtoPlatform
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class Clipboard {
     let manager: OpaquePointer
     let device: OpaquePointer

@@ -124,6 +124,7 @@ public struct RepeatSchedule: Sendable, Equatable {
 }
 
 /// The xkb context, the compositor's keymap and the live modifier state.
+@safe // owns its xkb context, keymap and states, released in deinit; they are private
 public final class KeyboardState {
     private let context: OpaquePointer
     private var keymap: OpaquePointer?

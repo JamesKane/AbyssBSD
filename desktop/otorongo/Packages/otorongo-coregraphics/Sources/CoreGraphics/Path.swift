@@ -5,6 +5,7 @@
 
 import Foundation
 
+@safe // a type tag plus `points`, which is unsafe-typed (valid only during the apply callback): every read of it is marked `unsafe`
 public struct CGPathElement {
     public var type: CGPathElementType
     public var points: UnsafeMutablePointer<CGPoint>

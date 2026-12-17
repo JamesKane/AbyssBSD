@@ -66,6 +66,7 @@ public struct TextInputState: Sendable, Equatable {
     public static let maxSurroundingBytes = 4000
 }
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class TextInput {
     let proxy: OpaquePointer
     unowned let display: Display

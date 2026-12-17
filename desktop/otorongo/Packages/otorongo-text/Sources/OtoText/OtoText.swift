@@ -34,6 +34,7 @@ public enum FontLibrary {
 /// (`@unchecked Sendable`: the handle is a C object, which guards its own
 /// shaping state with a lock; everything else is immutable.)
 @_spi(Otorongo)
+@safe // owns its font handle, closed in deinit; `handle` is internal and every read is an `unsafe` call
 public final class Font: @unchecked Sendable, Hashable, CustomStringConvertible {
     let handle: OpaquePointer
     public let path: String

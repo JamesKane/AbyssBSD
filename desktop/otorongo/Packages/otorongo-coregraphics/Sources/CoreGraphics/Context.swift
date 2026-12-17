@@ -30,6 +30,7 @@ import Foundation
 internal import CCairo
 internal import CGBackend
 
+@safe // owns its cairo context and any pixel storage it allocated; the caller's memory is covered by the caller's `unsafe` at the initialiser
 public final class CGContext {
     public let width: Int
     public let height: Int

@@ -7,6 +7,7 @@
 import Foundation
 import CWaylandProtocols
 
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class Window: Surface, KeyboardOwner {
     private(set) var xdgSurface: OpaquePointer!
     private(set) var xdgToplevel: OpaquePointer!

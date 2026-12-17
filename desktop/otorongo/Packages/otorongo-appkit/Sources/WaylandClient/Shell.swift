@@ -71,6 +71,7 @@ struct ShellListing {
 }
 
 /// The bound `otorongo_shell_v1`. It lasts as long as its `Display`.
+@safe // wraps Wayland client objects it creates and destroys itself; pointer members are unsafe-typed, so each dereference is marked `unsafe`
 public final class ShellClient {
     private unowned let display: Display
     private let proxy: OpaquePointer
