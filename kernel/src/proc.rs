@@ -127,9 +127,13 @@ pub(crate) fn pgrp_orphaned(pgid: i32) -> bool {
 /// Every live process. The only way to look through the table: a process
 /// whose last reference goes takes the table's lock to leave it, so no
 /// reference may be dropped while it is held. Here none is (each moves
-/// into the list); callers drop theirs after.
+/// into the list); callers drop theirs after. One reaped is gone from here
+/// at once, as `proc_reap` takes it off the lists, whoever still holds a
+/// reference; its pid is free once the last of them goes.
 pub(crate) fn all() -> Vec<Arc<Process>> {
-    PROCS.lock().values().filter_map(Weak::upgrade).collect()
+    let mut procs: Vec<_> = PROCS.lock().values().filter_map(Weak::upgrade).collect();
+    procs.retain(|p| !p.reaped.load(Ordering::Acquire));
+    procs
 }
 
 /// Live processes by pid.
@@ -425,9 +429,10 @@ fn alloc_pid(p: &Weak<Process>) -> i32 {
     pid
 }
 
-/// The live process with pid `pid`.
+/// The process with pid `pid`, running or a zombie, but not one reaped.
 pub(crate) fn find(pid: i32) -> Option<Arc<Process>> {
-    PROCS.lock().get(&pid)?.upgrade()
+    let p = PROCS.lock().get(&pid)?.upgrade()?;
+    (!p.reaped.load(Ordering::Acquire)).then_some(p)
 }
 
 /// What `wait` found: a child's pid and its status, and whether that is
@@ -757,7 +762,8 @@ pub(crate) struct Process {
     pub(crate) klist: event::Notify,
     /// Pollers and knotes of its process descriptor (`pd_selinfo`).
     pub(crate) pd_sel: event::Notify,
-    /// It was reaped: no more events for `klist`.
+    /// It was reaped: it is found no more ([`find`], [`all`]), and no more
+    /// events come for `klist`.
     pub(crate) reaped: AtomicBool,
     /// The pid of the child it forked last (`pd_last_child`).
     last_child: AtomicI32,
@@ -1096,7 +1102,8 @@ pub(crate) const MAXLOGNAME: usize = 33;
 /// The program a process runs, as `kern.proc` reports it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Image {
-    /// The command name (`ki_comm`): the file name it was run as.
+    /// The command name (`ki_comm`): the name of the file it runs, not of
+    /// a symbolic link that led there.
     pub(crate) comm: Vec<u8>,
     /// The arguments, each NUL-terminated (`kern.proc.args`).
     pub(crate) args: Arc<[u8]>,
@@ -1107,9 +1114,8 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    /// For the program at `path` (as given, from directory `cwd`) run with
-    /// `argv`.
-    fn new(s: &Sleepable, cwd: &Arc<Vnode>, path: &[u8], argv: &[&[u8]]) -> Self {
+    /// For the program at `path`, its whole path, run with `argv`.
+    fn new(path: &[u8], argv: &[&[u8]]) -> Self {
         let name = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
         let comm = name[..name.len().min(abi::kinfo::MAXCOMLEN)].to_vec();
         let mut args = Vec::new();
@@ -1117,22 +1123,10 @@ impl Image {
             args.extend_from_slice(a);
             args.push(0);
         }
-        let full = if path.first() == Some(&b'/') {
-            path.to_vec()
-        } else {
-            let mut dir = crate::fs::namespace()
-                .path_of(s, cwd, &crate::fs::root())
-                .unwrap_or_else(|_| b"/".to_vec());
-            if dir.last() != Some(&b'/') {
-                dir.push(b'/');
-            }
-            dir.extend_from_slice(path);
-            dir
-        };
         Self {
             comm,
             args: args.into(),
-            path: full.into(),
+            path: path.into(),
             auxv: Arc::from([]),
         }
     }
@@ -1191,6 +1185,7 @@ struct Loaded {
     file: Arc<Vnode>,
     space: Arc<AddressSpace>,
     image: crate::exec::Image,
+    /// The whole path of the file it runs, symbolic links followed.
     path: Vec<u8>,
     argv: Vec<Vec<u8>>,
 }
@@ -1970,7 +1965,7 @@ impl Process {
         let p = Self::create(space, image.layout, None, own(crate::fs::console_table()));
         *p.image.lock() = Image {
             auxv: image.auxv.into(),
-            ..Image::new(s, &root, path, argv)
+            ..Image::new(path, argv)
         };
         *p.text.lock() = core::iter::once(Text::new(&file)?)
             .chain(image.interp)
@@ -2135,10 +2130,14 @@ impl Process {
         share_files: bool,
     ) -> Result<(i32, Option<i32>), Errno> {
         // A user's processes, zombies too, are held to `RLIMIT_NPROC`,
-        // counted by real user, the superuser's included (`fork1`'s
-        // `chgproccnt`).
+        // counted by real user, but not with `PRIV_PROC_LIMIT` (`fork1`).
+        // A limit of 0 is none (`chglimit`).
         let max = self.limits.lock()[rlimit::NPROC as usize].rlim_cur;
-        if max != RLIM_INFINITY && Self::count_of(self.cred().ruid) as u64 >= max {
+        if max != RLIM_INFINITY
+            && max != 0
+            && Self::count_of(self.cred().ruid) as u64 >= max
+            && self.priv_check(crate::cred::Priv::ProcLimit).is_err()
+        {
             return Err(Errno::EAGAIN);
         }
         let space = if vfork {
@@ -2278,6 +2277,7 @@ impl Process {
             kids.retain(|c| c.pid != self.pid);
         }
         tree.reaped(self.pid);
+        self.reaped.store(true, Ordering::Release);
     }
 
     /// Ends a `vfork` borrow: the parent may run again.
@@ -2369,10 +2369,9 @@ impl Process {
         let closed = self.files.lock(s).exec();
         crate::fs::closed(self.pid, &closed);
         drop(closed);
-        let cwd = Arc::clone(self.cwd.lock().vnode());
         *self.image.lock() = Image {
             auxv: image.auxv.into(),
-            ..Image::new(s, &cwd, path, argv)
+            ..Image::new(path, argv)
         };
         self.execed.store(true, Ordering::Relaxed);
         *self.text.lock() = core::iter::once(text).chain(image.interp).collect();
@@ -2458,19 +2457,19 @@ impl Process {
         // A program run from a descriptor goes by its path if it has one
         // to find, and a script's interpreter is handed `/dev/fd/N`
         // (`imgact_shell`).
-        let (mut file, mut path, script_name) = match program {
+        let (mut file, mut path, script_name, mut resolved) = match program {
             Program::Path(p) => {
                 if crate::ktrace::cap_tracing() {
                     crate::ktrace::capfail(crate::ktrace::CapFail::Namei(p));
                 }
-                (lookup(p)?, p.to_vec(), p.to_vec())
+                (lookup(p)?, p.to_vec(), p.to_vec(), self.program_path(s, p))
             }
             Program::File(v, fd) => {
                 let dev_fd = alloc::format!("/dev/fd/{fd}").into_bytes();
                 let path = crate::fs::namespace()
                     .path_of(s, &v, &crate::fs::root_of(self))
                     .unwrap_or_else(|_| dev_fd.clone());
-                (v, path, dev_fd)
+                (v, path.clone(), dev_fd, path)
             }
         };
         let mut argv: Vec<Vec<u8>> = argv.iter().map(|a| a.to_vec()).collect();
@@ -2489,7 +2488,12 @@ impl Process {
                 crate::ktrace::capfail(crate::ktrace::CapFail::Namei(&sc.interp));
             }
             file = lookup(&sc.interp)?;
+            resolved = self.program_path(s, &sc.interp);
             path = sc.interp;
+        }
+        // What `AT_EXECPATH` says: an absolute path as given.
+        if path.first() != Some(&b'/') {
+            path.clone_from(&resolved);
         }
         let (cred, setid) = self.exec_cred(s, &file)?;
         let text = Text::new(&file)?;
@@ -2514,9 +2518,28 @@ impl Process {
             file,
             space,
             image,
-            path,
+            path: resolved,
             argv,
         })
+    }
+
+    /// The whole path, from this process's root, of the program that
+    /// `path` leads to, for its name and its path (`do_execve` with
+    /// `vn_fullpath_hardlink`); `path` itself if it cannot be told.
+    fn program_path(&self, s: &Sleepable, path: &[u8]) -> Vec<u8> {
+        let found = crate::fs::found_under(s, self, crate::fs::At::Cwd, path);
+        let Ok(Some((dir, name))) = found else {
+            return path.to_vec();
+        };
+        let Ok(mut full) = crate::fs::namespace().path_of(s, &dir, &crate::fs::root_of(self))
+        else {
+            return path.to_vec();
+        };
+        if full.last() != Some(&b'/') {
+            full.push(b'/');
+        }
+        full.extend_from_slice(&name);
+        full
     }
 
     /// The credential the program `file` runs with (`do_execve`): its

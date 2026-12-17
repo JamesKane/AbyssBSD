@@ -5,7 +5,9 @@
  * over. pdwait(2) for a child that is exiting; NOTE_REAP (`pwait -r`) for a
  * process being reaped, which is reported or fails with ESRCH; and open(2)
  * of a FIFO whose other side opens it and sends a signal at once: the open
- * succeeded before the signal came, so it does not fail with EINTR.
+ * succeeded before the signal came, so it does not fail with EINTR. And a
+ * process waited for is gone at once: no signal reaches it, and neither its
+ * pid nor the list of processes shows it.
  *
  * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
  */
@@ -14,6 +16,8 @@
 #include <sys/event.h>
 #include <sys/procdesc.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/user.h>
 #include <sys/wait.h>
 
 #include <err.h>
@@ -190,6 +194,39 @@ fifos(void)
 	rmdir(path);
 }
 
+static void
+gone(void)
+{
+	static struct kinfo_proc kp[4096];
+	int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0 };
+	size_t len;
+	pid_t pid;
+
+	for (int i = 0; i < ROUNDS; i++) {
+		if ((pid = fork()) == -1)
+			err(1, "fork");
+		if (pid == 0)
+			_exit(0);
+		if (waitpid(pid, NULL, 0) != pid)
+			err(1, "waitpid");
+		if (i % 2 == 0) {
+			if (kill(pid, 0) == 0 || errno != ESRCH) {
+				printf("exitrace: FAIL: kill found a reaped process, round %d\n", i);
+				exit(1);
+			}
+			continue;
+		}
+		len = sizeof(kp);
+		if (sysctl(mib, 3, kp, &len, NULL, 0) != 0)
+			err(1, "kern.proc.proc");
+		for (size_t n = 0; n < len / sizeof(kp[0]); n++)
+			if (kp[n].ki_pid == pid) {
+				printf("exitrace: FAIL: a reaped process is listed, round %d\n", i);
+				exit(1);
+			}
+	}
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -203,6 +240,8 @@ main(int argc, char *argv[])
 		reaps();
 	if (only == NULL || strcmp(only, "fifo") == 0)
 		fifos();
+	if (only == NULL || strcmp(only, "gone") == 0)
+		gone();
 	printf("exitrace: ok\n");
 	return (0);
 }

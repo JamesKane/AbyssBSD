@@ -106,12 +106,19 @@ pub fn add_trigger_with(
     );
 }
 
-/// A writer for a `uint8_t` node (`sysctl_handle_8`): `EINVAL` if
-/// nothing comes. A `SYSCTL_BOOL` stores any nonzero value as 1.
+/// A writer for a boolean node (`sysctl_handle_bool`): `EINVAL` if nothing
+/// comes. Four bytes are an `int`. Any nonzero value is 1.
 pub fn u8_writer(
     set: impl Fn(u8) -> Result<(), abi::errno::Errno> + Send + Sync + 'static,
 ) -> WriteFn {
-    Arc::new(move |b: &[u8]| set(*b.first().ok_or(abi::errno::Errno::EINVAL)?))
+    Arc::new(move |b: &[u8]| {
+        let on = match b {
+            [] => return Err(abi::errno::Errno::EINVAL),
+            [a, b, c, d] => a | b | c | d != 0,
+            [a, ..] => *a != 0,
+        };
+        set(u8::from(on))
+    })
 }
 
 /// A writer for a string node of at most `max - 1` bytes

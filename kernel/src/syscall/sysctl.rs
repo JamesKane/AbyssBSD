@@ -17,7 +17,7 @@
 use alloc::vec::Vec;
 
 use abi::errno::Errno;
-use abi::sysctl::{CTL_MAXNAME, ctl, ctlflag, query};
+use abi::sysctl::{CTL_MAXNAME, ctl, ctlflag, ctltype, query};
 use sched::Sleepable;
 use sysctl::ReadError;
 
@@ -116,13 +116,13 @@ fn cstr(s: &str) -> Vec<u8> {
 }
 
 /// The value of `oid`, given `new` (the bytes to write, if any), and the
-/// writer to give them to once the old value is out; `reading` if the
-/// caller asked for the value (`oldp`).
+/// writer to give them to once the old value is out; `room` is what the
+/// caller has for the value, none if it did not ask.
 fn serve(
     s: &Sleepable,
     oid: &[i32],
     new: Option<&[u8]>,
-    reading: bool,
+    room: Option<u64>,
 ) -> Result<(Vec<u8>, Option<sysctl::WriteFn>), Errno> {
     if oid.first() == Some(&ctl::SYSCTL) {
         let (what, rest) = (oid.get(1).copied().ok_or(Errno::ENOENT)?, &oid[2..]);
@@ -176,7 +176,7 @@ fn serve(
     // In capability mode only what is marked for it: `ECAPMODE` since 15.2
     // (15.1 said `EPERM`).
     if cred.in_capability_mode()
-        && ((reading && kind & ctlflag::CAPRD == 0)
+        && ((room.is_some() && kind & ctlflag::CAPRD == 0)
             || (new.is_some() && kind & ctlflag::CAPWR == 0))
     {
         return Err(Errno::ECAPMODE);
@@ -210,7 +210,21 @@ fn serve(
         }
         read_error(e)
     })?;
+    // A boolean read into an `int`'s room is an `int`: what programs knew
+    // these settings as (`sysctl_handle_bool`).
+    if kind & ctltype::MASK == ctltype::U8 && room == Some(size_of::<i32>() as u64) {
+        out.resize(size_of::<i32>(), 0);
+    }
     Ok((out, new.and(writer)))
+}
+
+/// The room a caller gave for the old value, if it asks for it.
+fn room(oldp: u64, oldlenp: u64) -> Option<u64> {
+    if oldp == 0 {
+        return None;
+    }
+    // One that cannot be read fails when the value is handed back.
+    Some(UserPtr::<u64>::new(oldlenp).read().unwrap_or(0))
 }
 
 /// `kern.arandom` answers as many bytes as there is room for (up to
@@ -277,7 +291,7 @@ pub(super) fn sysctl(
         .collect::<Result<Vec<i32>, _>>()?;
     trace(s, &oid);
     let new = new_value(newp, newlen)?;
-    let (mut value, writer) = serve(s, &oid, new.as_deref(), oldp != 0)?;
+    let (mut value, writer) = serve(s, &oid, new.as_deref(), room(oldp, oldlenp))?;
     trim_arandom(&oid, &mut value, oldp, oldlenp);
     reply(&value, oldp, oldlenp)?;
     // The old value is out; now the new one goes in (a handler's
@@ -313,7 +327,7 @@ pub(super) fn sysctlbyname(
     })?;
     trace(s, &oid);
     let new = new_value(newp, newlen)?;
-    let (mut value, writer) = serve(s, &oid, new.as_deref(), oldp != 0)?;
+    let (mut value, writer) = serve(s, &oid, new.as_deref(), room(oldp, oldlenp))?;
     trim_arandom(&oid, &mut value, oldp, oldlenp);
     reply(&value, oldp, oldlenp)?;
     // The old value is out; now the new one goes in (a handler's

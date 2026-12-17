@@ -10,6 +10,7 @@
  * buffer it has; a limit of 0 means none. A second UMTX_SHM_CREAT past the limit is ENOMEM,
  * and destroying the first gives it back. getrlimitusage reads each count. RLIMIT_CPU's soft
  * limit sends SIGXCPU once the time used passes it, at the next of the checks made each second.
+ * RLIMIT_NPROC stops a user's fork (EAGAIN), and not the superuser's.
  *
  * Exits 0 on success; prints what failed otherwise.
  */
@@ -156,6 +157,29 @@ cputime(void)
 	CHECK(used >= 1 && used < 2.5, "killed after %.2f s of a 1 s limit", used);
 }
 
+static void
+nproc(int limited)
+{
+	struct rlimit rl = { 1, 1 };
+	int status;
+	pid_t c, c2;
+
+	c = fork();
+	if (c == 0) {
+		/* This process is the one allowed. */
+		if (setrlimit(RLIMIT_NPROC, &rl) != 0)
+			_exit(2);
+		c2 = fork();
+		if (c2 == 0)
+			_exit(0);
+		if (c2 == -1)
+			_exit(errno == EAGAIN ? 3 : 4);
+		_exit(waitpid(c2, NULL, 0) == c2 ? 0 : 5);
+	}
+	CHECK(waitpid(c, &status, 0) == c && WIFEXITED(status) &&
+	    WEXITSTATUS(status) == (limited ? 3 : 0), "status %#x", status);
+}
+
 int
 main(void)
 {
@@ -173,6 +197,7 @@ main(void)
 		pipes();
 		umtx();
 		cputime();
+		nproc(1);
 		fflush(stdout);
 		_exit(failed);
 	}
@@ -180,6 +205,9 @@ main(void)
 		printf("ulimits: the limited user: status %#x\n", status);
 		return (1);
 	}
+	nproc(0);
+	if (failed)
+		return (1);
 	printf("ulimits: ok\n");
 	return (0);
 }
