@@ -4112,6 +4112,188 @@ zfs_rollback(void)
 	printf("kld: a mounted dataset rolled back\n");
 }
 
+
+static void write_file(const char *path, const void *data, size_t len);
+
+/* How many mounts there are from `name` (a dataset or a snapshot of one). */
+static int
+mounts_from(const char *name)
+{
+	struct statfs *fs;
+	int i, n, count = 0;
+
+	n = getfsstat(NULL, 0, MNT_NOWAIT);
+	CHECK(n > 0, "getfsstat: %s", strerror(errno));
+	fs = malloc(n * sizeof(*fs));
+	CHECK(fs != NULL && getfsstat(fs, n * sizeof(*fs), MNT_NOWAIT) == n, "getfsstat again");
+	for (i = 0; i < n; i++)
+		if (strcmp(fs[i].f_mntfromname, name) == 0)
+			count++;
+	free(fs);
+	return (count);
+}
+
+/* Whether directory `path` lists `name`. */
+static int
+dir_has(const char *path, const char *name)
+{
+	struct dirent *e;
+	struct _dirdesc *d = opendir(path);
+	int found = 0;
+
+	CHECK(d != NULL, "%s: %s", path, strerror(errno));
+	while ((e = readdir(d)) != NULL)
+		if (strcmp(e->d_name, name) == 0)
+			found = 1;
+	closedir(d);
+	return (found);
+}
+
+/* How many entries directory `path` lists, `.` and `..` included. */
+static int
+dir_count(const char *path)
+{
+	struct dirent *e;
+	struct _dirdesc *d = opendir(path);
+	int n = 0;
+
+	CHECK(d != NULL, "%s: %s", path, strerror(errno));
+	while ((e = readdir(d)) != NULL)
+		n++;
+	closedir(d);
+	return (n);
+}
+
+/* A file's whole contents, up to 63 bytes, or "" if it cannot be read. */
+static const char *
+text_of(const char *path)
+{
+	static char buf[64];
+	ssize_t n;
+	int fd = open(path, O_RDONLY);
+
+	buf[0] = '\0';
+	if (fd < 0)
+		return (buf);
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	buf[n > 0 ? n : 0] = '\0';
+	return (buf);
+}
+
+/*
+ * `.zfs` and the snapshots under it (docs/ZFS-Z3.md steps 3 and 4): the control directory, a
+ * snapshot mounted when a lookup crosses it and read only with a device number of its own,
+ * what a snapshot shows of the file system when it was made, and the snapshots unmounted when
+ * one is renamed or destroyed, or when its dataset is unmounted.
+ */
+static void
+zfs_snapshots(void)
+{
+	struct statfs sf;
+	struct stat st, top;
+	int fd;
+
+	ZPOOL("import", "-fN", "-ocachefile=none", "abz2pop", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(mkdir("/tmp/zmnt/sn", 0755) == 0, "mkdir: %s", strerror(errno));
+	write_file("/tmp/zmnt/sn/f", "one", 3);
+	ZFS("snapshot", "abz2pop@s1", NULL, NULL, NULL, NULL);
+	write_file("/tmp/zmnt/sn/f", "two", 3);
+	write_file("/tmp/zmnt/sn/g", "late", 4);
+
+	/* `.zfs` and `snapshot`: read-only directories of the superuser's. */
+	CHECK(stat("/tmp/zmnt", &top) == 0, "stat");
+	CHECK(stat("/tmp/zmnt/.zfs", &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0555 &&
+	    st.st_uid == 0 && st.st_gid == 0 && st.st_nlink == 3 && st.st_ino == 1 &&
+	    st.st_dev == top.st_dev, ".zfs: mode %o nlink %ju ino %ju: %s", st.st_mode,
+	    (uintmax_t)st.st_nlink, (uintmax_t)st.st_ino, strerror(errno));
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot", &st) == 0 && S_ISDIR(st.st_mode) &&
+	    (st.st_mode & 07777) == 0555 && (int)st.st_nlink == dir_count("/tmp/zmnt/.zfs/snapshot") &&
+	    st.st_ino == 2, ".zfs/snapshot: mode %o nlink %ju ino %ju", st.st_mode,
+	    (uintmax_t)st.st_nlink, (uintmax_t)st.st_ino);
+	CHECK(!dir_has("/tmp/zmnt", ".zfs"), "the root hides .zfs by default");
+	CHECK(dir_has("/tmp/zmnt/.zfs", "snapshot") && !dir_has("/tmp/zmnt/.zfs", "shares"),
+	    ".zfs lists snapshot only");
+	CHECK(dir_has("/tmp/zmnt/.zfs/snapshot", "s1"), "snapshot lists s1");
+	CHECK(mkdir("/tmp/zmnt/.zfs/x", 0755) != 0 && mkdir("/tmp/zmnt/.zfs/snapshot/x", 0755) != 0,
+	    "no directory made in .zfs");
+	CHECK(chmod("/tmp/zmnt/.zfs", 0777) != 0, "no chmod of .zfs");
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/nope", &st) != 0 && errno == ENOENT, "no such snapshot");
+
+	/* Nothing mounted before a snapshot is entered; then one, read only, with its own device. */
+	CHECK(mounts_from("abz2pop@s1") == 0, "mounted before it is entered");
+	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"), "one") == 0, "the file as it was: %s",
+	    text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"));
+	CHECK(strcmp(text_of("/tmp/zmnt/sn/f"), "two") == 0, "the file now");
+	CHECK(mounts_from("abz2pop@s1") == 1, "mounted once: %d", mounts_from("abz2pop@s1"));
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1/sn/g", &st) != 0 && errno == ENOENT,
+	    "a later file is not there");
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1", &st) == 0 && st.st_dev != top.st_dev,
+	    "the snapshot's own device");
+	CHECK(statfs("/tmp/zmnt/.zfs/snapshot/s1", &sf) == 0 &&
+	    strcmp(sf.f_mntfromname, "abz2pop@s1") == 0 && (sf.f_flags & MNT_RDONLY) != 0 &&
+	    (sf.f_flags & MNT_NOSUID) != 0 && (sf.f_flags & MNT_NOATIME) != 0 &&
+	    strcmp(sf.f_mntonname, "/tmp/zmnt/.zfs/snapshot/s1") == 0,
+	    "statfs: from %s on %s flags %jx", sf.f_mntfromname, sf.f_mntonname, (uintmax_t)sf.f_flags);
+	CHECK(open("/tmp/zmnt/.zfs/snapshot/s1/sn/f", O_WRONLY) < 0 && errno == EROFS, "a write: %s",
+	    strerror(errno));
+	CHECK(mkdir("/tmp/zmnt/.zfs/snapshot/s1/new", 0755) != 0 && errno == EROFS, "a mkdir: %s",
+	    strerror(errno));
+	CHECK(unlink("/tmp/zmnt/.zfs/snapshot/s1/sn/f") != 0, "an unlink");
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot", &st) == 0 &&
+	    (int)st.st_nlink == dir_count("/tmp/zmnt/.zfs/snapshot"), "nlink with one snapshot");
+
+	/* A second snapshot, entered through `..` of the first. */
+	ZFS("snapshot", "abz2pop@s2", NULL, NULL, NULL, NULL);
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot", &st) == 0 &&
+	    (int)st.st_nlink == dir_count("/tmp/zmnt/.zfs/snapshot"), "nlink with two: %ju",
+	    (uintmax_t)st.st_nlink);
+	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/../s2/sn/g"), "late") == 0, "s2 through s1");
+	CHECK(mounts_from("abz2pop@s2") == 1, "s2 mounted");
+
+	/* `snapdir=hidden` (the default) hides the name, not the directory; visible lists it. */
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1", &st) == 0, "hidden: still reached");
+	ZFS("set", "snapdir=visible", "abz2pop", NULL, NULL, NULL);
+	CHECK(dir_has("/tmp/zmnt", ".zfs"), "visible: .zfs listed");
+	ZFS("set", "snapdir=hidden", "abz2pop", NULL, NULL, NULL);
+	CHECK(!dir_has("/tmp/zmnt", ".zfs"), "hidden again");
+
+	/* A snapshot in use stays; unused, it goes, and the next lookup mounts it again. */
+	fd = open("/tmp/zmnt/.zfs/snapshot/s1/sn/f", O_RDONLY);
+	CHECK(fd >= 0, "open");
+	CHECK(shell("/rescue/umount /tmp/zmnt/.zfs/snapshot/s1") != 0, "umount with a file open");
+	close(fd);
+	CHECK(shell("/rescue/umount /tmp/zmnt/.zfs/snapshot/s1") == 0, "umount");
+	CHECK(mounts_from("abz2pop@s1") == 0, "unmounted");
+	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1/sn/f"), "one") == 0, "mounted again");
+	CHECK(mounts_from("abz2pop@s1") == 1, "mounted again once");
+
+	/* A mounted snapshot renamed is unmounted, and the new name mounts. */
+	ZFS("rename", "abz2pop@s1", "abz2pop@s1b", NULL, NULL, NULL);
+	CHECK(mounts_from("abz2pop@s1") == 0 && mounts_from("abz2pop@s1b") == 0, "renamed: unmounted");
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1", &st) != 0 && errno == ENOENT, "the old name");
+	CHECK(strcmp(text_of("/tmp/zmnt/.zfs/snapshot/s1b/sn/f"), "one") == 0, "the new name");
+	CHECK(mounts_from("abz2pop@s1b") == 1, "the new name mounted");
+
+	/* A mounted snapshot destroyed is unmounted first. */
+	ZFS("destroy", "abz2pop@s1b", NULL, NULL, NULL, NULL);
+	CHECK(mounts_from("abz2pop@s1b") == 0, "destroyed: unmounted");
+	CHECK(stat("/tmp/zmnt/.zfs/snapshot/s1b", &st) != 0 && errno == ENOENT, "destroyed: gone");
+
+	/* The dataset's unmount takes its snapshots with it. */
+	CHECK(mounts_from("abz2pop@s2") == 1, "s2 still mounted");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount with a snapshot mounted");
+	CHECK(mounts_from("abz2pop@s2") == 0 && mounts_from("abz2pop") == 0, "all unmounted");
+	ZFS("destroy", "abz2pop@s2", NULL, NULL, NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abz2pop /tmp/zmnt") == 0, "mount");
+	CHECK(unlink("/tmp/zmnt/sn/f") == 0 && unlink("/tmp/zmnt/sn/g") == 0 &&
+	    rmdir("/tmp/zmnt/sn") == 0, "clean up");
+	CHECK(shell("/rescue/umount /tmp/zmnt") == 0, "unmount");
+	ZPOOL("export", "abz2pop", NULL, NULL, NULL, NULL);
+	printf("kld: snapshots under .zfs\n");
+}
+
 static void nfs4_text(const char *path, char *out, size_t size);
 
 /* `zfsxattr_t` and the project requests (sys/zfs_project.h, for a system that is not Linux). */
@@ -4706,6 +4888,7 @@ zfs_mounts(int id)
 	zfs_log_clones();
 	zfs_sendfile();
 	zfs_rollback();
+	zfs_snapshots();
 	zfs_life();
 	zfs_doomed();
 	zfs_fsx();

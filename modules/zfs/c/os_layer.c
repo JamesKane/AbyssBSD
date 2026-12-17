@@ -2095,3 +2095,84 @@ zfs_abyss_acl_cached_free(znode_t *zp)
 	list_destroy(&aclp->z_acl);
 	kmem_free(aclp, sizeof (zfs_acl_t));
 }
+
+/*
+ * What `.zfs` shows of a dataset's snapshots (zfs_ctldir.c): the next snapshot's name and
+ * object number from a cookie (`zfsctl_snapdir_readdir`), a snapshot's object number by name
+ * (`zfsctl_snapshot_lookup`), the number of snapshots (`zfsctl_snapdir_getattr`) and the
+ * time of the last change to their names (`dmu_objset_snap_cmtime`). The pool's configuration
+ * is held across each, as the C asks.
+ */
+int
+zfs_abyss_snap_next(objset_t *os, char *name, size_t namelen, uint64_t *idp,
+    uint64_t *offp)
+{
+	int error;
+
+	dsl_pool_config_enter(dmu_objset_pool(os), FTAG);
+	error = dmu_snapshot_list_next(os, namelen, name, idp, offp, NULL);
+	dsl_pool_config_exit(dmu_objset_pool(os), FTAG);
+	return (error);
+}
+
+int
+zfs_abyss_snap_lookup(objset_t *os, const char *name, uint64_t *idp)
+{
+	int error;
+
+	dsl_pool_config_enter(dmu_objset_pool(os), FTAG);
+	error = dsl_dataset_snap_lookup(dmu_objset_ds(os), name, idp);
+	dsl_pool_config_exit(dmu_objset_pool(os), FTAG);
+	return (error);
+}
+
+uint64_t
+zfs_abyss_snap_count(objset_t *os)
+{
+	dsl_dataset_t *ds = dmu_objset_ds(os);
+	uint64_t count = 0;
+
+	dsl_pool_config_enter(dmu_objset_pool(os), FTAG);
+	if (dsl_dataset_phys(ds)->ds_snapnames_zapobj != 0)
+		(void) zap_count(ds->ds_dir->dd_pool->dp_meta_objset,
+		    dsl_dataset_phys(ds)->ds_snapnames_zapobj, &count);
+	dsl_pool_config_exit(dmu_objset_pool(os), FTAG);
+	return (count);
+}
+
+void
+zfs_abyss_snap_cmtime(objset_t *os, uint64_t *sec, uint64_t *nsec)
+{
+	inode_timespec_t t = dmu_objset_snap_cmtime(os);
+
+	*sec = t.tv_sec;
+	*nsec = t.tv_nsec;
+}
+
+/* The root directory's creation time, which `.zfs` shows as its own. */
+int
+zfs_abyss_root_crtime(zfsvfs_t *zfsvfs, uint64_t *sec, uint64_t *nsec)
+{
+	sa_handle_t *hdl;
+	uint64_t crtime[2];
+	int error;
+
+	error = sa_handle_get(zfsvfs->z_os, zfsvfs->z_root, NULL, SA_HDL_PRIVATE,
+	    &hdl);
+	if (error != 0)
+		return (error);
+	error = sa_lookup(hdl, SA_ZPL_CRTIME(zfsvfs), crtime, sizeof (crtime));
+	sa_handle_destroy(hdl);
+	if (error == 0) {
+		*sec = crtime[0];
+		*nsec = crtime[1];
+	}
+	return (error);
+}
+
+/* A snapshot's mount never syncs (`zfs_domount`). */
+void
+zfs_abyss_objset_nosync(objset_t *os)
+{
+	os->os_sync = ZFS_SYNC_DISABLED;
+}

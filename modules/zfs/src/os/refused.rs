@@ -4,11 +4,19 @@
 //!
 //! Behavior reference: sys/contrib/openzfs/module/os/freebsd/zfs/zfs_vfsops.c and zfs_ctldir.c.
 
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 
-/// No snapshot is mounted, so there is none to unmount before it goes.
+/// `zfsctl_snapshot_unmount`: the snapshot `name` (`dataset@snapshot`), if it is mounted,
+/// unmounted by force before it goes or changes name.
 #[unsafe(no_mangle)]
-extern "C" fn zfsctl_snapshot_unmount(_name: *const c_void, _flags: c_int) -> c_int {
+unsafe extern "C" fn zfsctl_snapshot_unmount(name: *const c_char, _flags: c_int) -> c_int {
+    // SAFETY: the C passes a non-null C string.
+    let name = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    if name.contains(&b'@') {
+        // SAFETY: a control request may sleep.
+        let s = unsafe { sched::Sleepable::assume() };
+        crate::zpl::unmount_snapshot(&s, name);
+    }
     0
 }
 

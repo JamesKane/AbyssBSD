@@ -357,6 +357,9 @@ pub(crate) fn init() {
         }
     }
     let _ = NAMESPACE.set(ns);
+    if let Some(ns) = NAMESPACE.get() {
+        vfs::namei::install(ns);
+    }
     if sched::Builder::new("vnlru")
         .priority(sched::Priority::KERNEL)
         .spawn(vnlru)

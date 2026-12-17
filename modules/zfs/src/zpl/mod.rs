@@ -8,6 +8,7 @@
 mod acl;
 mod aclset;
 mod aclvop;
+mod ctldir;
 mod dir;
 mod fs;
 pub(crate) mod prune;
@@ -42,4 +43,9 @@ pub(crate) fn unregister() -> Result<(), Errno> {
 /// Whether a dataset is mounted (`zfs_busy`).
 pub(crate) fn mounted() -> bool {
     fs::ACTIVE.load(Ordering::Acquire) != 0
+}
+
+/// `zfsctl_snapshot_unmount`'s work: the mount of snapshot `name` taken down.
+pub(crate) fn unmount_snapshot(s: &sched::Sleepable, name: &[u8]) {
+    ctldir::unmount_snapshot(s, name);
 }

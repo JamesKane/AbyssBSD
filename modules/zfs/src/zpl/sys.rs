@@ -861,6 +861,23 @@ unsafe extern "C" {
     // modules/zfs/c/os_layer.c.
     pub(crate) fn zfs_abyss_objset_set_user(os: *mut Objset, user: *mut c_void);
     pub(crate) fn zfs_abyss_objset_dir(os: *mut Objset) -> *mut DslDir;
+    pub(crate) fn zfs_abyss_snap_next(
+        os: *mut Objset,
+        name: *mut c_char,
+        namelen: usize,
+        id: *mut u64,
+        off: *mut u64,
+    ) -> c_int;
+    pub(crate) fn zfs_abyss_snap_lookup(
+        os: *mut Objset,
+        name: *const c_char,
+        id: *mut u64,
+    ) -> c_int;
+    pub(crate) fn zfs_abyss_snap_count(os: *mut Objset) -> u64;
+    pub(crate) fn zfs_abyss_snap_cmtime(os: *mut Objset, sec: *mut u64, nsec: *mut u64);
+    pub(crate) fn zfs_abyss_root_crtime(z: *mut Zfsvfs, sec: *mut u64, nsec: *mut u64) -> c_int;
+    pub(crate) fn zfs_abyss_objset_nosync(os: *mut Objset);
+    pub(crate) fn dmu_objset_name(os: *mut Objset, buf: *mut c_char);
     pub(crate) fn zfs_abyss_owned_objset(zfsvfs: *mut Zfsvfs, ds: *mut DslDataset) -> *mut Objset;
     pub(crate) fn zfs_abyss_activity_resumed(zfsvfs: *mut Zfsvfs);
     pub(crate) fn zfs_abyss_acl_cached_free(zp: *mut Znode);

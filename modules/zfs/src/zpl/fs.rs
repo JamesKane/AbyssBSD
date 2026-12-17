@@ -118,7 +118,11 @@ fn domount(
     if error != 0 {
         return Err(errno(error));
     }
-    let flags = Box::new(Flags::new(MNT_LOCAL | MNT_NFS4ACLS));
+    // SAFETY: made above, owning its objset.
+    let snapshot = unsafe { dmu_objset_is_snapshot((*zfsvfs).z_os) } != 0;
+    let flags = Box::new(Flags::new(
+        MNT_LOCAL | MNT_NFS4ACLS | if snapshot { abi::mount::MNT_NOSUID } else { 0 },
+    ));
     flags.options.store(opts.pack(), Ordering::Release);
     let mut cmount = Box::new(CMount {
         vfs_data: zfsvfs,
@@ -169,12 +173,18 @@ fn domount(
     let dev = u64::from(fsid[0] as u32) | (u64::from(fsid[1] as u32) << 32);
     // SAFETY: as above.
     if unsafe { dmu_objset_is_snapshot(os) } != 0 {
-        // Snapshots mount under `.zfs`, which comes with stage Z3 (docs/ZFS-Z2.md §10 b).
-        return Err(undo(Errno::EOPNOTSUPP));
-    }
-    // SAFETY: made, owning its objset, with its placeholder mount set.
-    if let Err(e) = unsafe { zfsvfs::setup(zfsvfs, opts, true) } {
-        return Err(undo(e));
+        // A snapshot: read only, with no callbacks to follow, intent log or `.zfs`.
+        // SAFETY: made, owning its objset, with its placeholder mount set; `cname` is its name.
+        if let Err(e) = unsafe { zfsvfs::setup_snapshot(zfsvfs, cname.as_ptr().cast()) } {
+            return Err(undo(e));
+        }
+    } else {
+        // SAFETY: made, owning its objset, with its placeholder mount set.
+        if let Err(e) = unsafe { zfsvfs::setup(zfsvfs, opts, true) } {
+            return Err(undo(e));
+        }
+        // SAFETY: as above: its `.zfs` is made.
+        unsafe { (*zfsvfs).z_ctldir = super::ctldir::MARK as *mut core::ffi::c_void };
     }
     // SAFETY: set up above.
     let longname = unsafe { (*zfsvfs).z_longname } != 0;
@@ -242,7 +252,26 @@ impl FileSystem for Zfs {
     /// Loads run entered, as FreeBSD's `zfs_vget` and lookups enter before `zfs_zget`;
     /// the C's own `zfs_zget` calls come entered already (`Mount::vget_entered`).
     fn load(&self, s: &Sleepable, ino: u64) -> Result<NodeOps, Errno> {
+        if super::ctldir::is_ctl(ino) {
+            return super::ctldir::load(self.zfsvfs, ino);
+        }
         super::znode::load(s, self.zfsvfs, ino)
+    }
+
+    /// `zfsctl_snapdir_lookup`'s `mount_snapshot`.
+    fn cross(&self, s: &Sleepable, v: &Arc<vfs::Vnode>, ns: &vfs::namei::Namespace) -> Result<(), Errno> {
+        super::ctldir::cross(self, s, v, ns)
+    }
+
+    /// `zfs_umount`'s `zfsctl_umount_snapshots`.
+    fn before_unmount(
+        &self,
+        s: &Sleepable,
+        _m: &Arc<Mount>,
+        ns: &vfs::namei::Namespace,
+        force: bool,
+    ) -> Result<(), Errno> {
+        super::ctldir::unmount_snapshots(self, s, ns, force)
     }
 
     fn load_guard(&self, _s: &Sleepable) -> Result<Option<Box<dyn Any>>, Errno> {
@@ -258,10 +287,13 @@ impl FileSystem for Zfs {
         // SAFETY: set up and owning its objset; nothing else reaches the mount yet.
         unsafe {
             let z = self.zfsvfs;
-            if (*(*z).z_vfs).vfs_flag & super::unlink::VFS_RDONLY == 0 {
-                super::unlink::unlinked_drain(z);
+            // A snapshot has neither a file to drain nor a log to replay.
+            if (*z).z_issnap == 0 {
+                if (*(*z).z_vfs).vfs_flag & super::unlink::VFS_RDONLY == 0 {
+                    super::unlink::unlinked_drain(z);
+                }
+                super::zfsvfs::replay(z);
             }
-            super::zfsvfs::replay(z);
         }
         // What a callback changed between the mount's making and now.
         let now = self.flags.flags.load(Ordering::Acquire);
@@ -475,6 +507,7 @@ unsafe fn end(zfsvfs: *mut Zfsvfs) {
         if os.is_null() {
             return;
         }
+        (*zfsvfs).z_ctldir = core::ptr::null_mut();
         // The vnodes are reclaimed, so this cannot be refused.
         let _ = zfsvfs::teardown(zfsvfs, true);
         zfs_abyss_objset_set_user(os, core::ptr::null_mut());

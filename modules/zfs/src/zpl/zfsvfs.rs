@@ -624,6 +624,44 @@ pub(crate) unsafe fn unregister_callbacks(zfsvfs: *mut Zfsvfs) {
     }
 }
 
+/// `zfs_domount`'s branch for a snapshot: read only, without access times, the extended
+/// attribute and list types of the dataset it came from, never synced, and no callbacks, log or
+/// statistics.
+///
+/// # Safety
+/// `zfsvfs` is made and owns the snapshot's objset, its placeholder mount is set, and `osname`
+/// is the snapshot's name, a C string.
+pub(crate) unsafe fn setup_snapshot(
+    zfsvfs: *mut Zfsvfs,
+    osname: *const c_char,
+) -> Result<(), Errno> {
+    let arg = zfsvfs.cast::<c_void>();
+    // SAFETY: the caller's contract.
+    unsafe {
+        atime_changed(arg, 0);
+        readonly_changed(arg, 1);
+        let mut value = 0u64;
+        check(dsl_prop_get_integer(
+            osname,
+            c"xattr".as_ptr(),
+            &raw mut value,
+            null_mut(),
+        ))?;
+        xattr_changed(arg, value);
+        check(dsl_prop_get_integer(
+            osname,
+            c"acltype".as_ptr(),
+            &raw mut value,
+            null_mut(),
+        ))?;
+        acl_type_changed(arg, value);
+        (*zfsvfs).z_issnap = 1;
+        zfs_abyss_objset_nosync((*zfsvfs).z_os);
+        zfs_abyss_objset_set_user((*zfsvfs).z_os, zfsvfs.cast());
+    }
+    Ok(())
+}
+
 /// `zfsvfs_setup`: the callbacks, the statistics, the intent log, and on a read-write mount the
 /// unlinked set's count (its drain runs once the mount is reachable from `zfs_zget`:
 /// `Zfs::mounted`). A log to replay is refused until replay (step 7.6). Not `mounting` (a

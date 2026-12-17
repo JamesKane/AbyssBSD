@@ -1162,6 +1162,13 @@ impl DirectoryNode for ZNode {
     fn lookup(&self, _s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
         // SAFETY: the znode is live; one whose attributes could not be read again is refused.
         let _in = unsafe { super::dir::enter_verify(self.zp()) }?;
+        // `.zfs` is found in the root of a file system that has one, shown or not.
+        if name == b".zfs"
+            && rd!(self.zp(), z_id) == rd!(self.zfsvfs(), z_root)
+            && !rd!(self.zfsvfs(), z_ctldir).is_null()
+        {
+            return Ok(super::ctldir::ROOT);
+        }
         let cname = c_name(name)?;
         let mut zoid = 0u64;
         // SAFETY: the znode is live and entered; a C string and a place for the result.

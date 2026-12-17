@@ -163,6 +163,21 @@ fn next_component(path: &[u8], mut at: usize) -> Option<Component> {
     })
 }
 
+/// The namespace the kernel made, for the modules whose file systems mount and unmount over their
+/// own files (ZFS's snapshots).
+static GLOBAL: sync::Once<&'static Namespace> = sync::Once::new();
+
+/// Records the kernel's namespace; once.
+pub fn install(ns: &'static Namespace) {
+    let _ = GLOBAL.set(ns);
+}
+
+/// The kernel's namespace, once it is made.
+#[must_use]
+pub fn global() -> Option<&'static Namespace> {
+    GLOBAL.get().copied()
+}
+
 impl Namespace {
     /// A namespace whose root is file system `root`'s.
     pub fn new(s: &Sleepable, root: Arc<Mount>) -> Result<Self, Errno> {
