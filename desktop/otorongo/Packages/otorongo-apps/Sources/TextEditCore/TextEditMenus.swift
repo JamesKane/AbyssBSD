@@ -110,6 +110,19 @@ public enum TextEditMenus {
         item(text, "Center", "alignCenter:", "|")
         item(text, "Justify", "alignJustified:")
         item(text, "Align Right", "alignRight:", "}")
+        // Writing direction: the paragraphs' base direction, then the selected characters' own (the view validates and ticks them).
+        text.addItem(NSMenuItem.separator())
+        let direction = NSMenu(title: "Writing Direction")
+        item(direction, "Paragraph: Natural", "makeBaseWritingDirectionNatural:")
+        item(direction, "Paragraph: Left to Right", "makeBaseWritingDirectionLeftToRight:")
+        item(direction, "Paragraph: Right to Left", "makeBaseWritingDirectionRightToLeft:")
+        direction.addItem(NSMenuItem.separator())
+        item(direction, "Selection: Natural", "makeTextWritingDirectionNatural:")
+        item(direction, "Selection: Left to Right", "makeTextWritingDirectionLeftToRight:")
+        item(direction, "Selection: Right to Left", "makeTextWritingDirectionRightToLeft:")
+        let directionItem = NSMenuItem(title: "Writing Direction", action: nil, keyEquivalent: "")
+        directionItem.submenu = direction
+        text.addItem(directionItem)
         let textItem = NSMenuItem(title: "Text", action: nil, keyEquivalent: "")
         textItem.submenu = text
         m.addItem(textItem)

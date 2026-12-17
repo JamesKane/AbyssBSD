@@ -22,6 +22,10 @@ extension NSAttributedString.Key {
     public static let obliqueness = NSAttributedString.Key("NSObliqueness")
     public static let expansion = NSAttributedString.Key("NSExpansion")
     public static let superscript = NSAttributedString.Key("NSSuperScript")
+    /// An embedding or override of one direction over a range ("Text writing direction"): an `Int`, 0 left-to-right
+    /// embedding, 1 right-to-left embedding, 2 left-to-right override, 3 right-to-left override (Cocoa's
+    /// `NSWritingDirection` value plus `NSWritingDirectionFormatType`, as one number rather than an array).
+    public static let writingDirection = NSAttributedString.Key("NSWritingDirection")
 }
 
 #if OTO_OBJC

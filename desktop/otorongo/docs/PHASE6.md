@@ -248,18 +248,50 @@ Built from the public UAX #9 and Unicode's data only (no ICU, fribidi, GNUstep, 
   one rectangle per contiguous stretch; Left and Right move by the screen (`visualMove`) on a line with right-to-left
   text, and step to the neighbouring line at its end.
 - **Tests:** 14 in `OtoTextModelTests` (2 conformance samples), 5 in `OtoTextTests` (direction, mirroring once, visual order
-  from `.automatic`), 9 in `AppKitTests/BidiLayoutTests`. The whole AppKit suite (600 tests) and the text package (79) pass on
-  Linux. **FreeBSD (the jail) was not run.**
-- **Not covered, recorded:** a single caret (no second, "split" caret at a direction boundary; at a boundary the point
-  drawn is the paragraph-direction one, so the caret does not sit at the right edge of the first letter of an embedded
-  right-to-left word); selecting by dragging works through the same indices but is not tested against Cocoa; word
-  movement (Option-arrows), Home/End and `moveToBeginningOfLine` stay logical; a selection collapse by Left or Right
-  jumps to the logical end, not the visual one; Arabic words wider than a whole line are broken between characters and
-  each piece shaped alone (joining is lost); justification, right/centre tab stops, and the Tiger-era bidi controls
-  (`NSTextView`'s Writing Direction menu, `makeBaseWritingDirectionRightToLeft:`) are not built; no `text-input-v3`
-  right-to-left cursor rectangles; no Jaguar reference screen exists for bidi, so nothing here is checked against the
-  Guidebook Gallery; shaping uses the fonts' own Arabic/Hebrew coverage (DejaVu in tests) with no per-script font choice;
-  no hardware keyboard layout switching.
+  from `.automatic`), 20 in `AppKitTests/BidiLayoutTests`, 7 in `AppKitTests/BidiTextViewTests`, 1 in `TextEditTests`. The whole
+  AppKit suite (618 tests) and the TextEdit tests pass on Linux. **FreeBSD (the jail) was not run.**
+- **Second pass (2026-12-17, unreleased working tree), what the first pass listed as not covered and is now built:**
+  - *Writing Direction.* `NSTextView.makeBaseWritingDirectionNatural/LeftToRight/RightToLeft:` set the paragraph style's
+    `baseWritingDirection` on the paragraphs the selection touches (undoable, through `modifyAttributes`);
+    `makeTextWritingDirectionNatural/LeftToRight/RightToLeft:` set or clear the new `.writingDirection` attribute on the
+    selection (or the typing attributes). Both are `@IBAction`s under `@Responder`, so the responder chain reaches them, and
+    `validateMenuItem` enables them for an editable rich text view and ticks the one the selection has (none when the
+    paragraphs differ). The layout turns `.writingDirection` into UAX #9 controls (LRE, RLE, LRO, RLO ... PDF) in a copy
+    of the paragraph and reads the real characters' levels back (`ParagraphLevels`), so an override really reverses Latin
+    letters. The attribute is one `Int` (0 LRE, 1 RLE, 2 LRO, 3 RLO), not Cocoa's array of `NSNumber`; the menu
+    only offers the embeddings (0, 1), as Cocoa's does. TextEdit: Format > Text > **Writing Direction** (a submenu of
+    "Paragraph: Natural / Left to Right / Right to Left", a separator, "Selection: ..." the same three). The item titles are
+    ours: **no Jaguar reference shows this submenu** (the 10.2 TextEdit may not have had it at all), so it is built by
+    inference like the other no-reference screens.
+  - *Split caret.* `NSLayoutManager.insertionPoints(forCharacterIndex:)` (SPI) returns the primary caret (unchanged:
+    where a character of the paragraph's direction would go) and, where the text changes direction at that index (between
+    two pieces, or at a line end whose last piece runs against the paragraph), the secondary caret for the other direction,
+    nil elsewhere. `NSTextView` draws the secondary one with a 3-point flag towards its direction, and a click at the
+    secondary place picks that index.
+  - *Visual keys.* Option-Left/Right on a line with right-to-left text go to the next word on the screen (the characters met
+    in that direction, over the non-word ones and then the word; `visualWordMove`); Command-Left/Right are now Cocoa's
+    `moveToLeftEndOfLine:`/`moveToRightEndOfLine:` (+`AndModifySelection`), the screen's ends on a bidi line and the
+    old start/end of a left-to-right one; Control-A/E (`moveToBeginningOfLine:`/`EndOfLine:`) stay logical; Left/Right on a
+    selection collapse to the screen's edge of it (`visualCollapse`). All fall back to the old behaviour on a line with no
+    right-to-left text. (Home and End are the document's start and end on the Mac, as before.)
+  - *Justification.* `.justified` fills a line the wrap ended (not the paragraph's last line, a line ended by U+2028, a line
+    with a tab, or text that does not wrap) by widening the gaps that end in a space equally; works for left-to-right and
+    right-to-left lines (`Piece.glyphDX` keeps the gap at the right end of a right-to-left piece). Caret, hit testing and
+    selection use the widened positions.
+- **Still not covered, recorded:** the caret's flag and the second caret are drawn but there is **no screen check** of them
+  (no Jaguar reference, and nothing rendered or compared); selecting by dragging works through the same indices but is
+  not tested against Cocoa; the visual word move is "the next word on the screen", which is not claimed to match
+  Cocoa's word boundaries for mixed text (UAX #29 is not implemented: words are the view's letters-and-digits runs);
+  the collapse tie-break (when two indices share the edge's x) prefers the index whose natural caret it is, not
+  Cocoa's affinity; an empty paragraph takes a new base direction only for the typing attributes (the layout reads a
+  paragraph's style from its first character, so an empty line looks the same until it has text); RTF does not
+  write or read `\rtlpar`/`\ltrpar` or the character direction, so **a saved TextEdit file loses the direction**; the
+  selection's `.writingDirection` is not shown or set by the ruler; justification does not space out characters, does
+  not handle right, centre or decimal tab stops, and a line with a tab is not justified; Arabic words wider than a whole
+  line are broken between characters and each piece shaped alone (joining is lost); no `text-input-v3` right-to-left
+  cursor rectangles; no Jaguar reference screen exists for bidi, so nothing here is checked against the Guidebook Gallery;
+  shaping uses the fonts' own Arabic/Hebrew coverage (DejaVu in tests) with no per-script font choice; no hardware
+  keyboard layout switching.
 
 ### S6. Foreign-app polish (2026-12-17)
 GTK theme "Otorongo-Aqua" (GTK 3 and 4 CSS, 65 images rendered from the Aqua parts), icon theme "Otorongo" (38 icons)

@@ -152,6 +152,25 @@ import Testing
         #expect(style?.alignment == .center)
     }
 
+    @Test func formatTextHasWritingDirectionAndItActsOnTheParagraph() throws {
+        let main = TextEditMenus.makeMainMenu()
+        let (c, _) = controller()
+        let doc = try #require(c.openUntitledDocumentAndDisplay(true) as? TextEditDocument)
+        let tv = try #require(doc.windowController?.textView)
+        tv.insertText("one\ntwo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        tv.selectedRange = NSRange(location: 5, length: 0)
+        let text = try #require(main.item(withTitle: "Format")?.submenu?.item(withTitle: "Text")?.submenu)
+        let dir = try #require(text.item(withTitle: "Writing Direction")?.submenu)
+        #expect(dir.items.compactMap { $0.action?.name }.sorted() == [
+            "makeBaseWritingDirectionLeftToRight:", "makeBaseWritingDirectionNatural:", "makeBaseWritingDirectionRightToLeft:",
+            "makeTextWritingDirectionLeftToRight:", "makeTextWritingDirectionNatural:", "makeTextWritingDirectionRightToLeft:"])
+        let rtl = try #require(dir.item(withTitle: "Paragraph: Right to Left"))
+        #expect(NSApp.sendAction(rtl.action!, to: nil, from: rtl))
+        func base(_ i: Int) -> NSWritingDirection? { (tv.textStorage?.attribute(.paragraphStyle, at: i, effectiveRange: nil) as? NSParagraphStyle)?.baseWritingDirection }
+        #expect(base(5) == .rightToLeft && base(0) != .rightToLeft)
+        #expect(tv.validateMenuItem(rtl) && rtl.state == .on)
+    }
+
     @Test func theFindPanelDrivesTheTextInFront() throws {
         let (c, _) = controller()
         let doc = try #require(c.openUntitledDocumentAndDisplay(true) as? TextEditDocument)

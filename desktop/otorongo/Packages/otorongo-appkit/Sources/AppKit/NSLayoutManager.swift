@@ -306,6 +306,41 @@ open class NSLayoutManager: NSObject {
 
     private func hangOf(_ p: Piece) -> CGFloat { 0 }
 
+    /// Where a character of direction `rtl` typed before index `rel` (paragraph-relative) of bidi line `l` would go.
+    /// For the paragraph's own direction this is `xPosition`'s answer; for the other it is the second ("split") caret's.
+    private func caretX(rel: Int, line l: Line, rtl dir: Bool) -> CGFloat {
+        func trailing(_ p: Piece) -> CGFloat { p.isRTL ? p.x : p.x + p.width }
+        func leading(_ p: Piece) -> CGFloat { p.isRTL ? p.x + p.width : p.x }
+        let paraRTL = l.paragraphIsRTL
+        let b = l.pieces.first { rel >= $0.range.location && rel < NSMaxRange($0.range) }
+        let a = l.pieces.last { NSMaxRange($0.range) == rel && $0.range.length > 0 }
+        if let b, rel > b.range.location { return b.x + b.x(atOffset: rel - b.range.location) }
+        switch (a, b) {
+        case (nil, nil): return paraRTL ? l.usedX + l.usedWidth : l.usedX
+        case (nil, let b?): return b.isRTL == dir ? leading(b) : (paraRTL ? l.usedX + l.usedWidth : l.usedX)
+        case (let a?, nil): return a.isRTL == dir ? trailing(a) : (paraRTL ? a.x : a.x + a.width)
+        case (let a?, let b?):
+            if a.isRTL == dir { return trailing(a) }
+            return b.isRTL == dir ? leading(b) : trailing(a)
+        }
+    }
+
+    /// The insertion point before character `index`, and the second one where the text changes direction there: the place a
+    /// character of the other direction (not the paragraph's) would go, when that is somewhere else. (Cocoa draws both, the
+    /// secondary with a small flag.) `x` is what `insertionPoint(forCharacterIndex:)` gives.
+    @_spi(Otorongo)
+    open func insertionPoints(forCharacterIndex index: Int) -> (x: CGFloat, secondaryX: CGFloat?, secondaryIsRightToLeft: Bool, line: NSRect) {
+        guard let h = hit(forCharacter: index) else { return (textContainers.first?.lineFragmentPadding ?? 0, nil, false, .zero) }
+        let r = rects(h)
+        let x = xPosition(ofCharacter: index, hit: h)
+        let para = paragraphs[h.paragraph], l = para.lines[h.line]
+        guard l.isBidi else { return (x, nil, false, r.rect) }
+        let rel = min(max(index - para.range.location, l.range.location), NSMaxRange(l.range))
+        let other = !l.paragraphIsRTL
+        let sx = caretX(rel: rel, line: l, rtl: other)
+        return (x, abs(sx - x) > 0.5 ? sx : nil, other, r.rect)
+    }
+
     /// The x of the insertion point before character `index` and its line.
     @_spi(Otorongo)
     open func insertionPoint(forCharacterIndex index: Int) -> (x: CGFloat, line: NSRect) {
@@ -408,7 +443,11 @@ open class NSLayoutManager: NSObject {
                 for off in p.boundaryOffsets {
                     let idx = base + p.range.location + off
                     guard idx <= limit, idx >= lineStart, seen.insert(idx).inserted else { continue }
-                    let d = abs(xPosition(ofCharacter: idx, hit: hit) - point.x)
+                    var d = abs(xPosition(ofCharacter: idx, hit: hit) - point.x)
+                    // The second caret of a boundary is a place a click may mean too.
+                    let rel = idx - base
+                    let sx = caretX(rel: rel, line: l, rtl: !l.paragraphIsRTL)
+                    d = min(d, abs(sx - point.x) + 0.001)
                     if d < bestD { bestD = d; best = idx }
                 }
             }
@@ -446,11 +485,9 @@ open class NSLayoutManager: NSObject {
         case pastEnd(forward: Bool, at: Int)
     }
 
-    @_spi(Otorongo)
-    open func visualMove(from index: Int, left: Bool) -> VisualMove {
-        guard let h = hit(forCharacter: index) else { return .logical }
+    /// The places the insertion point can be on a line (one for each index, with its x), and the first and last index of them.
+    private func lineStops(_ h: Hit) -> (stops: [(Int, CGFloat)], lineStart: Int, limit: Int) {
         let para = paragraphs[h.paragraph], l = para.lines[h.line]
-        guard l.isBidi else { return .logical }
         let base = para.range.location
         let lineStart = base + l.range.location
         var limit = lineStart + l.range.length
@@ -464,6 +501,84 @@ open class NSLayoutManager: NSObject {
                 if idx <= limit, idx >= lineStart, seen.insert(idx).inserted { stops.append((idx, xPosition(ofCharacter: idx, hit: h))) }
             }
         }
+        return (stops, lineStart, limit)
+    }
+
+    /// The index at the left (`left`) or right end of the line holding `index`, by the screen; nil when the line is not
+    /// bidi (the caller's logical start and end are those). Cocoa's `moveToLeftEndOfLine:` and `moveToRightEndOfLine:`.
+    @_spi(Otorongo)
+    open func visualLineEnd(from index: Int, left: Bool) -> Int? {
+        guard let h = hit(forCharacter: index), paragraphs[h.paragraph].lines[h.line].isBidi else { return nil }
+        let st = lineStops(h).stops
+        return (left ? st.min { $0.1 < $1.1 } : st.max { $0.1 < $1.1 })?.0
+    }
+
+    /// Where Option-Left or Option-Right goes on a bidi line: over the non-word characters and then the word that are
+    /// next on the screen in that direction. `isWord` says whether the character at an index is part of a word.
+    /// `.logical` on a line with no right-to-left text.
+    @_spi(Otorongo)
+    open func visualWordMove(from index: Int, left: Bool, isWord: (Int) -> Bool) -> VisualMove {
+        guard let h = hit(forCharacter: index) else { return .logical }
+        let para = paragraphs[h.paragraph], l = para.lines[h.line]
+        guard l.isBidi else { return .logical }
+        let base = para.range.location
+        let (stops, _, limit) = lineStops(h)
+        let x0 = xPosition(ofCharacter: index, hit: h), eps: CGFloat = 0.01
+        // The characters of the line with the screen span of each, in the order the move meets them.
+        var chars: [(idx: Int, len: Int, lo: CGFloat, hi: CGFloat)] = []
+        for p in l.pieces where p.kind == .text {
+            for k in 0..<(p.boundaryOffsets.count - 1) {
+                let idx = base + p.range.location + p.boundaryOffsets[k]
+                guard idx < limit else { continue }
+                let xa = p.x + p.boundaryX[k], xb = p.x + p.boundaryX[k + 1]
+                chars.append((idx, p.boundaryOffsets[k + 1] - p.boundaryOffsets[k], min(xa, xb), max(xa, xb)))
+            }
+        }
+        let ahead = (left ? chars.filter { ($0.lo + $0.hi) / 2 < x0 - eps }.sorted { $0.hi > $1.hi }
+                          : chars.filter { ($0.lo + $0.hi) / 2 > x0 + eps }.sorted { $0.lo < $1.lo })
+        var consumed: (idx: Int, len: Int, lo: CGFloat, hi: CGFloat)?
+        var inWord = false
+        for c in ahead {
+            let w = isWord(c.idx)
+            if inWord && !w { break }
+            if w { inWord = true }
+            consumed = c
+        }
+        guard let c = consumed else { return visualMove(from: index, left: left) }
+        let edge = left ? c.lo : c.hi
+        let near = stops.filter { abs($0.1 - edge) < eps }
+        if let pick = near.first(where: { $0.0 == c.idx || $0.0 == c.idx + c.len }) ?? near.first { return .to(pick.0) }
+        if let pick = stops.min(by: { abs($0.1 - edge) < abs($1.1 - edge) }) { return .to(pick.0) }
+        return .logical
+    }
+
+    /// The index a selection collapses to when Left (`left`) or Right is pressed, by the screen: the stop at the selection's
+    /// left or right edge. nil where that is the logical start or end (no bidi line at the end the key goes to, or a
+    /// selection that goes past the line there).
+    @_spi(Otorongo)
+    open func visualCollapse(of range: NSRange, left: Bool) -> Int? {
+        guard range.length > 0, let h = hit(forCharacter: left ? range.location : NSMaxRange(range)),
+              paragraphs[h.paragraph].lines[h.line].isBidi else { return nil }
+        let (stops, lineStart, limit) = lineStops(h)
+        let lo = max(range.location, lineStart), hi = NSMaxRange(range)
+        if !left && hi > limit { return nil }
+        if left && lo > limit { return nil }
+        let para = paragraphs[h.paragraph], l = para.lines[h.line]
+        let inside = stops.filter { $0.0 >= lo && $0.0 <= min(hi, limit) }
+        // Every caret of every stop; the extreme x wins, and of the stops that have it, the one whose natural caret it is.
+        let seconds = inside.map { caretX(rel: $0.0 - para.range.location, line: l, rtl: !l.paragraphIsRTL) }
+        let all = inside.map(\.1) + seconds
+        guard let extreme = left ? all.min() : all.max() else { return nil }
+        if let p = inside.first(where: { abs($0.1 - extreme) < 0.01 }) { return p.0 }
+        return zip(inside, seconds).first { abs($0.1 - extreme) < 0.01 }?.0.0
+    }
+
+    @_spi(Otorongo)
+    open func visualMove(from index: Int, left: Bool) -> VisualMove {
+        guard let h = hit(forCharacter: index) else { return .logical }
+        let para = paragraphs[h.paragraph], l = para.lines[h.line]
+        guard l.isBidi else { return .logical }
+        let (stops, lineStart, _) = lineStops(h)
         let x0 = xPosition(ofCharacter: index, hit: h), eps: CGFloat = 0.01
         let pick = left ? stops.filter { $0.1 < x0 - eps }.max { $0.1 < $1.1 }
                         : stops.filter { $0.1 > x0 + eps }.min { $0.1 < $1.1 }
@@ -514,7 +629,7 @@ open class NSLayoutManager: NSObject {
             let base = origin.y + para.contentTop + line.y + line.baseline - piece.style.baselineOffset
             if let run = piece.run, !run.glyphs.isEmpty {
                 c.saveGState()
-                c.translateBy(x: origin.x + piece.x, y: base)
+                c.translateBy(x: origin.x + piece.x + piece.glyphDX, y: base)
                 c.scaleBy(x: 1, y: -1)
                 if piece.style.font.italic { c.concatenate(CGAffineTransform(a: 1, b: 0, c: 0.2126, d: 1, tx: 0, ty: 0)) }
                 c.setFillColor(piece.style.color.cgColor)

@@ -712,6 +712,66 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
     @IBAction open func alignRight(_ sender: Any?) { align(.right) }
     @IBAction open func alignJustified(_ sender: Any?) { align(.justified) }
 
+    // MARK: Writing direction
+
+    private func setBase(_ d: NSWritingDirection) {
+        modifyAttributes(named: "Writing Direction", paragraphs: true) { attrs in
+            let style = (attrs[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle ?? NSMutableParagraphStyle()
+            style.baseWritingDirection = d
+            attrs[.paragraphStyle] = style
+        }
+    }
+    /// The paragraphs the selection touches: natural (the first strong letter decides), left to right, right to left.
+    @IBAction open func makeBaseWritingDirectionNatural(_ sender: Any?) { setBase(.natural) }
+    @IBAction open func makeBaseWritingDirectionLeftToRight(_ sender: Any?) { setBase(.leftToRight) }
+    @IBAction open func makeBaseWritingDirectionRightToLeft(_ sender: Any?) { setBase(.rightToLeft) }
+
+    private func setText(_ value: Int?) {
+        modifyAttributes(named: "Writing Direction") { attrs in
+            if let value { attrs[.writingDirection] = value } else { attrs.removeValue(forKey: .writingDirection) }
+        }
+    }
+    /// The selected characters: no embedding or override (natural), a left-to-right embedding, a right-to-left one.
+    @IBAction open func makeTextWritingDirectionNatural(_ sender: Any?) { setText(nil) }
+    @IBAction open func makeTextWritingDirectionLeftToRight(_ sender: Any?) { setText(0) }
+    @IBAction open func makeTextWritingDirectionRightToLeft(_ sender: Any?) { setText(1) }
+
+    /// The base direction all the paragraphs the selection touches share, or nil when they differ.
+    private func commonBaseDirection() -> NSWritingDirection? {
+        guard let s = textStorage, s.length > 0 else {
+            return (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.baseWritingDirection ?? .natural
+        }
+        let range = (s.string as NSString).paragraphRange(for: _selection)
+        var at = min(range.location, s.length - 1), found: NSWritingDirection?
+        repeat {
+            var eff = NSRange()
+            let d = (unsafe s.attribute(.paragraphStyle, at: at, effectiveRange: &eff) as? NSParagraphStyle)?.baseWritingDirection ?? .natural
+            if let f = found, f != d { return nil }
+            found = d
+            at = max(NSMaxRange(eff), at + 1)
+        } while at < NSMaxRange(range) && at < s.length
+        return found
+    }
+
+    private static func directionNumber(_ v: Any?) -> Int {
+        guard let v else { return -1 }
+        return v as? Int ?? (v as? Double).map(Int.init) ?? (v as? NSNumber)?.intValue ?? -1
+    }
+
+    /// The writing-direction number (`.writingDirection`) all of the selection, or the typing attributes, have; -1 for none.
+    private func commonTextDirection() -> Int? {
+        guard let s = textStorage, _selection.length > 0 else { return Self.directionNumber(typingAttributes[.writingDirection]) }
+        var at = _selection.location, found: Int?
+        while at < NSMaxRange(_selection) {
+            var eff = NSRange()
+            let v = Self.directionNumber(unsafe s.attribute(.writingDirection, at: at, effectiveRange: &eff))
+            if let f = found, f != v { return nil }
+            found = v
+            at = max(NSMaxRange(eff), at + 1)
+        }
+        return found
+    }
+
     /// Underlines what is selected, or takes the underline off if all of it has one.
     @IBAction open func underline(_ sender: Any?) {
         guard let s = textStorage else { return }
@@ -821,9 +881,23 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
     }
 
     private func moveHorizontally(left: Bool, extend: Bool, by unit: Int) {
-        // 0: character, 1: word, 2: line
-        if !extend, _selection.length > 0, unit == 0 { move(to: left ? _selection.location : NSMaxRange(_selection), extend: false); return }
+        // 0: character, 1: word, 2: line (logical start or end), 3: the line's left or right end on the screen
+        if !extend, _selection.length > 0, unit == 0 {
+            // A selection with right-to-left text collapses to the end the screen's Left or Right says.
+            if let v = layoutManager?.visualCollapse(of: _selection, left: left) { move(to: v, extend: false); return }
+            move(to: left ? _selection.location : NSMaxRange(_selection), extend: false); return
+        }
         let h = extend ? head : (left ? _selection.location : NSMaxRange(_selection))
+        if unit == 1, let lm = layoutManager {
+            // On a line with right-to-left text a word is the next one on the screen in that direction.
+            let u = units()
+            switch lm.visualWordMove(from: h, left: left, isWord: { $0 < u.count && classOf(u[$0]) == .word }) {
+            case .to(let i): move(to: i, extend: extend); return
+            case .pastEnd(let forward, let at): move(to: forward ? at : charLeft(at), extend: extend); return
+            case .logical: break
+            }
+        }
+        if unit == 3, let i = layoutManager?.visualLineEnd(from: h, left: left) { move(to: i, extend: extend); return }
         // Where a line has right-to-left text, left and right are the screen's.
         if unit == 0, let lm = layoutManager {
             switch lm.visualMove(from: h, left: left) {
@@ -875,6 +949,11 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
     open func moveToEndOfLine(_ sender: Any?) { moveHorizontally(left: false, extend: false, by: 2) }
     open func moveToBeginningOfLineAndModifySelection(_ sender: Any?) { moveHorizontally(left: true, extend: true, by: 2) }
     open func moveToEndOfLineAndModifySelection(_ sender: Any?) { moveHorizontally(left: false, extend: true, by: 2) }
+    /// Command-Left and Command-Right: the end of the line on the screen's left or right (the logical start or end of a left-to-right line).
+    open func moveToLeftEndOfLine(_ sender: Any?) { moveHorizontally(left: true, extend: false, by: 3) }
+    open func moveToRightEndOfLine(_ sender: Any?) { moveHorizontally(left: false, extend: false, by: 3) }
+    open func moveToLeftEndOfLineAndModifySelection(_ sender: Any?) { moveHorizontally(left: true, extend: true, by: 3) }
+    open func moveToRightEndOfLineAndModifySelection(_ sender: Any?) { moveHorizontally(left: false, extend: true, by: 3) }
     open func moveToBeginningOfParagraph(_ sender: Any?) { move(to: paragraph(at: head).location, extend: false) }
     open func moveToEndOfParagraph(_ sender: Any?) { move(to: paragraphEnd(head), extend: false) }
     open func moveUp(_ sender: Any?) { moveVertically(lines: -1, extend: false) }
@@ -971,6 +1050,10 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
         case "moveToEndOfLine:": moveToEndOfLine(nil)
         case "moveToBeginningOfLineAndModifySelection:": moveToBeginningOfLineAndModifySelection(nil)
         case "moveToEndOfLineAndModifySelection:": moveToEndOfLineAndModifySelection(nil)
+        case "moveToLeftEndOfLine:": moveToLeftEndOfLine(nil)
+        case "moveToRightEndOfLine:": moveToRightEndOfLine(nil)
+        case "moveToLeftEndOfLineAndModifySelection:": moveToLeftEndOfLineAndModifySelection(nil)
+        case "moveToRightEndOfLineAndModifySelection:": moveToRightEndOfLineAndModifySelection(nil)
         case "moveToBeginningOfParagraph:": moveToBeginningOfParagraph(nil)
         case "moveToEndOfParagraph:": moveToEndOfParagraph(nil)
         case "moveUp:": moveUp(nil)
@@ -1022,9 +1105,9 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
             return option ? "deleteWordBackward:" : "deleteBackward:"
         case "\u{f728}": return option ? "deleteWordForward:" : "deleteForward:"
         case "\u{f702}": return pick("moveLeft:", "moveLeftAndModifySelection:", word: "moveWordLeft:", wordSelect: "moveWordLeftAndModifySelection:",
-                                     line: "moveToBeginningOfLine:", lineSelect: "moveToBeginningOfLineAndModifySelection:")
+                                     line: "moveToLeftEndOfLine:", lineSelect: "moveToLeftEndOfLineAndModifySelection:")
         case "\u{f703}": return pick("moveRight:", "moveRightAndModifySelection:", word: "moveWordRight:", wordSelect: "moveWordRightAndModifySelection:",
-                                     line: "moveToEndOfLine:", lineSelect: "moveToEndOfLineAndModifySelection:")
+                                     line: "moveToRightEndOfLine:", lineSelect: "moveToRightEndOfLineAndModifySelection:")
         case "\u{f700}": return pick("moveUp:", "moveUpAndModifySelection:", line: "moveToBeginningOfDocument:", lineSelect: "moveToBeginningOfDocumentAndModifySelection:")
         case "\u{f701}": return pick("moveDown:", "moveDownAndModifySelection:", line: "moveToEndOfDocument:", lineSelect: "moveToEndOfDocumentAndModifySelection:")
         case "\u{f729}": return shift ? "moveToBeginningOfDocumentAndModifySelection:" : "moveToBeginningOfDocument:"
@@ -1236,6 +1319,16 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
         case "toggleRuler:":
             menuItem.title = isRulerVisible ? "Hide Ruler" : "Show Ruler"
             return isRichText && enclosingScrollView != nil
+        case "makeBaseWritingDirectionNatural:", "makeBaseWritingDirectionLeftToRight:", "makeBaseWritingDirectionRightToLeft:":
+            let mine: NSWritingDirection = menuItem.action?.name == "makeBaseWritingDirectionNatural:" ? .natural
+                : menuItem.action?.name == "makeBaseWritingDirectionLeftToRight:" ? .leftToRight : .rightToLeft
+            menuItem.state = commonBaseDirection() == mine ? .on : .off
+            return isEditable && isRichText
+        case "makeTextWritingDirectionNatural:", "makeTextWritingDirectionLeftToRight:", "makeTextWritingDirectionRightToLeft:":
+            let mine = menuItem.action?.name == "makeTextWritingDirectionNatural:" ? -1
+                : menuItem.action?.name == "makeTextWritingDirectionLeftToRight:" ? 0 : 1
+            menuItem.state = commonTextDirection() == mine ? .on : .off
+            return isEditable && isRichText
         case "undo:":
             menuItem.title = undoManager?.undoMenuItemTitle ?? "Undo"
             return undoManager?.canUndo ?? false
@@ -1422,6 +1515,15 @@ open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
         if _selection.length == 0, isEditable, isFirstResponder, caretVisible, let r = caretRect(), r.intersects(dirtyRect.insetBy(dx: -2, dy: 0)) {
             ctx.setFillColor(insertionPointColor.cgColor)
             ctx.fill(NSRect(x: r.minX, y: r.minY, width: 1, height: r.height))
+            // Where the text changes direction, a second caret with a flag towards the way its text would run.
+            if let lm = layoutManager {
+                let p = lm.insertionPoints(forCharacterIndex: _selection.location), o = textContainerOrigin
+                if let sx = p.secondaryX {
+                    let x = (sx + o.x).rounded(.down)
+                    ctx.fill(NSRect(x: x, y: r.minY, width: 1, height: r.height))
+                    ctx.fill(NSRect(x: p.secondaryIsRightToLeft ? x - 3 : x + 1, y: r.minY, width: 3, height: 1))
+                }
+            }
         }
     }
 }

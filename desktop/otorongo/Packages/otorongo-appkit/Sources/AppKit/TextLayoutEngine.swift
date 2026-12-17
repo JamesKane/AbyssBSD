@@ -23,10 +23,22 @@
 // to reorder (all left to right, no right-to-left letters or bidi controls)
 // skip all of it.
 //
+// Justification (`.justified`): a line that ends because the text wrapped is
+// widened to the full measure by giving each gap that ends in a space an equal
+// share of what is left (a piece that ends in a space gets wider; a
+// right-to-left piece's glyphs are drawn at its right, `glyphDX`, so the gap
+// stays on its logical end). The last line of a paragraph, lines that end in
+// a line separator, lines with tabs, and unwrapped text are left as aligned
+// naturally. Characters are not spaced out.
+//
+// The `.writingDirection` attribute (Cocoa's "text writing direction": an
+// embedding or override of one direction over a range) is turned into the
+// UAX #9 controls (LRE, RLE, LRO, RLO ... PDF) around the range in a copy of
+// the paragraph, and the levels of the real characters are read back.
+//
 // Positions are UTF-16 offsets (AppKit's ranges), relative to the paragraph
-// inside the paragraph's records. Left out and recorded: justification (lines
-// are left-aligned), right, centre and decimal tab stops (they act as left
-// ones), truncation (it clips), text on a path or around exclusion paths, and
+// inside the paragraph's records. Left out and recorded: right, centre and
+// decimal tab stops (they act as left ones), truncation (it clips), text on a path or around exclusion paths, and
 // a word wider than the line is broken between characters, each shaped alone
 // (an Arabic word that long loses its joining).
 
@@ -86,6 +98,8 @@ struct Piece {
     var boundaryX: [CGFloat]
     /// The bidi level, after the line rules (0 for text with no bidi).
     var level: UInt8 = 0
+    /// How far right of `x` the glyphs are drawn (a justified right-to-left piece keeps its added gap on the left).
+    var glyphDX: CGFloat = 0
     var isRTL: Bool { level & 1 == 1 }
 
     /// The x (from the piece's left edge) of the boundary at `offset` from its start.
@@ -139,6 +153,46 @@ struct LayoutInput {
     var padding: CGFloat
     var defaultFont: NSFont
     var lineBreakMode: NSLineBreakMode
+}
+
+/// The levels of a paragraph's own characters, resolved from a copy with
+/// the controls of the `.writingDirection` attribute put in (`map` says where
+/// each character is in it), or straight from the text (`map` is nil).
+struct ParagraphLevels {
+    var paragraph: BidiParagraph
+    var map: [Int]?
+    var levels: [UInt8]
+    var isRightToLeft: Bool { paragraph.isRightToLeft }
+    var isMixed: Bool { paragraph.isRightToLeft || levels.contains { $0 != paragraph.paragraphLevel } }
+
+    /// `marks`: the attribute's value (0 LRE, 1 RLE, 2 LRO, 3 RLO) for each range, in order and not overlapping.
+    init(utf: [UInt16], direction: BidiDirection, marks: [(NSRange, Int)]) {
+        guard !marks.isEmpty else {
+            paragraph = BidiParagraph(utf16: utf, direction: direction); map = nil; levels = paragraph.levels; return
+        }
+        var aug: [UInt16] = [], m = [Int](repeating: 0, count: utf.count)
+        var at = 0
+        for (r, v) in marks where r.location >= at && NSMaxRange(r) <= utf.count {
+            for i in at..<r.location { m[i] = aug.count; aug.append(utf[i]) }
+            aug.append([0x202A, 0x202B, 0x202D, 0x202E][v & 3])
+            for i in r.location..<NSMaxRange(r) { m[i] = aug.count; aug.append(utf[i]) }
+            aug.append(0x202C)
+            at = NSMaxRange(r)
+        }
+        for i in at..<utf.count { m[i] = aug.count; aug.append(utf[i]) }
+        let bp = BidiParagraph(utf16: aug, direction: direction)
+        paragraph = bp
+        map = m
+        levels = m.map { bp.levels[$0] }
+    }
+
+    func lineLevels(in range: Range<Int>) -> [UInt8] {
+        guard let map else { return paragraph.lineLevels(in: range) }
+        guard !range.isEmpty else { return [] }
+        let lo = map[range.lowerBound], hi = map[range.upperBound - 1] + 1
+        let ll = paragraph.lineLevels(in: lo..<hi)
+        return range.map { ll[map[$0] - lo] }
+    }
 }
 
 enum TextLayoutEngine {
@@ -218,14 +272,23 @@ enum TextLayoutEngine {
         }()
 
         // Bidi: the levels, when there is anything to reorder.
-        var bidi: BidiParagraph?
+        var bidi: ParagraphLevels?
         let direction: BidiDirection = switch pstyle.baseWritingDirection {
         case .leftToRight: .leftToRight
         case .rightToLeft: .rightToLeft
         default: .automatic
         }
-        if direction == .rightToLeft || Bidi.mayNeedBidi(utf) {
-            let p = BidiParagraph(utf16: utf, direction: direction)
+        // The ranges with a writing direction (neighbours with the same one are one).
+        var marks: [(NSRange, Int)] = []
+        for (r, _) in runs {
+            guard let raw = (n > 0 ? unsafe storage.attribute(.writingDirection, at: base + r.location, effectiveRange: nil) : nil),
+                  let v = raw as? Int ?? (raw as? Double).map(Int.init) ?? (raw as? NSNumber)?.intValue else { continue }
+            if let last = marks.last, last.1 == v, NSMaxRange(last.0) == r.location {
+                marks[marks.count - 1].0.length += r.length
+            } else { marks.append((r, v)) }
+        }
+        if direction == .rightToLeft || !marks.isEmpty || Bidi.mayNeedBidi(utf) {
+            let p = ParagraphLevels(utf: utf, direction: direction, marks: marks)
             if p.isMixed { bidi = p }
         }
         let paragraphRTL = bidi?.isRightToLeft ?? false
@@ -326,6 +389,18 @@ enum TextLayoutEngine {
                 levels = items.map { line[$0.range.location - first] }
             }
             let order: [Int] = levels.isEmpty ? Array(items.indices) : Bidi.visualOrder(ofLevels: levels.map { Int8($0) })
+            // Justification: a line the wrap ended is widened to the measure through the gaps that end in a space.
+            var extra = [CGFloat](repeating: 0, count: items.count)
+            if pstyle.alignment == .justified, !final, wraps, items.last?.seg.kind == .text, !items.contains(where: { $0.seg.kind == .tab }) {
+                let lastText = items.lastIndex(where: { $0.seg.kind != .newline }) ?? 0
+                let gaps = items.indices.filter { $0 < lastText && items[$0].seg.kind == .text && items[$0].hang > 0 }
+                var natural = lineStartX
+                for it in items { natural += it.width }
+                let slack = right - (natural - lineStartX - (items[lastText].hang)) - lineStartX
+                if !gaps.isEmpty, slack > 0.01 {
+                    for k in gaps { extra[k] = slack / CGFloat(gaps.count); items[k].width += extra[k] }
+                }
+            }
             // Used width, less spaces hanging off the end.
             var end = lineStartX
             for it in items { end += it.width }
@@ -359,7 +434,14 @@ enum TextLayoutEngine {
                                   boundaryOffsets: [], boundaryX: [])
                 piece.level = levels.isEmpty ? 0 : levels[k]
                 (piece.boundaryOffsets, piece.boundaryX) = boundaries(of: it.seg.kind, text: String(decoding: utf[it.range.location..<(it.range.location + it.range.length)], as: UTF16.self),
-                                                                       run: it.run, width: it.width, rtl: piece.isRTL)
+                                                                       run: it.run, width: it.width - extra[k], rtl: piece.isRTL)
+                if extra[k] > 0 {
+                    // The gap is the end of the piece in reading order: the right edge of a left-to-right piece, the left of a right-to-left one.
+                    if piece.isRTL {
+                        piece.glyphDX = extra[k]
+                        for b in 0..<(piece.boundaryX.count - 1) { piece.boundaryX[b] += extra[k] }
+                    } else { piece.boundaryX[piece.boundaryX.count - 1] += extra[k] }
+                }
                 pieces.append(piece)
             }
             var line = Line(range: NSRange(location: first, length: last - first), y: y, height: h + pstyle.lineSpacing,
