@@ -22,7 +22,7 @@ booted against 15.2 yet.
 | `libthr` | `pthread_cond_clockwait`, over `CVWAIT_UMTX_TIME` | Already served |
 | `kqueue` | `NOTE_REAP`, `NOTE_PDSIGCHLD`, `NOTE_FORK` on process descriptors | The first two are already here; the third is to be checked |
 | OpenZFS | 2.4.2 to 2.4.4. Of the files we import, 55 changed (+1,076, -360). `zfs_ioctl.h` and `fs/zfs.h` did not. The platform layer we write ourselves: +104, -58, mostly `zvol_os.c` and `zfs_vfsops.c` | §4 |
-| Security advisories | 79, SA-26:19 to SA-26:99, of which about half concern kernel code whose behavior we reproduce | §3 |
+| Security advisories | 84, SA-26:19 to SA-26:104 (:47 and :48 were not issued). The release notes stop at :99; the last five, of 2026-12-01 and 02, are in 15.2.0 too. Those to :36 were fixed in 15.1.0 already | §3 |
 | Test suite | 152 files under `tests/` (+11,586, -1,333) | New kyua baseline and triage |
 | Compiler | clang 19.1.7 to 21.1.8 in the base system | Affects C built on the server |
 | Stock kernel | Built with `-fstack-protector-strong`: about four times as many functions carry a canary | The stock side may get slower, which moves ratios our way with no work of ours. Results must say so |
@@ -31,8 +31,8 @@ booted against 15.2 yet.
 
 ## 2. Hazard: the build server
 
-The server runs 15.1 and has a `pre-15.2` boot environment from 2026-12-16, so its own upgrade looks
-imminent. If it moves before the tree does:
+The server moved to 15.2-RELEASE on 2026-12-16, before the tree. It is now where a test program of
+ours is tried on stock 15.2 first. What its upgrade could have changed:
 
 - `abi-check` for amd64 compiled against **the server's own headers**, while aarch64 used 15.1's
   `base.txz`. The two would have checked different releases. The sound recorder was also built
@@ -42,31 +42,64 @@ imminent. If it moves before the tree does:
 
 ## 3. The advisories
 
-Our reference was `release/15.1.0` unpatched; 15.1 has had eight patch levels since. Most advisories
-are faults in FreeBSD's own code. Some change what a call answers, and where we followed 15.1 we may
-have followed the fault. Each is checked against our implementation; nothing is ported.
+Our reference was `release/15.1.0` unpatched. Most advisories are faults in FreeBSD's own code, but
+where we followed 15.1 we may have followed the fault, and a race in its design can be one in ours.
+Each was checked against our implementation; nothing was ported. What a call answers was tried on
+stock 15.2 first, with the programs named below. For a race, the question was whether ours lets go of
+a lock and then acts on what it saw before.
 
-**Behavior, check first:**
+**Affected, and fixed:**
 
-| Advisory | Subject |
+| Advisory | What ours did | Test |
+|---|---|---|
+| SA-26:31 arm64 | Did not repeat the broadcast TLB flush, as 21 of Arm's CPUs need (`idregs::midr`, `arch/aarch64/src/mmu.rs`). None of our machines has one | Unit test of the list; `vfs` and `threads` on an emulated Neoverse-N1, which runs the code but has no fault |
+| SA-26:39 `execve` | A traced set-id program got its ids; and a debugger or a `kern.proc` reader let in before the ids changed kept looking after (`ExecGate`, `kernel/src/proc.rs`) | `setid.c` |
+| SA-26:62 tty | `TIOCSCTTY` and `TIOCSPGRP` acted on a terminal that may have gone since it was checked; two threads could each take one | Reading |
+| SA-26:66 jails | A descriptor lost its confinement beneath its directory in `renameat`, and its limits through `/dev/fd` on a `nodup` mount | `confine.c` |
+| SA-26:80 inotify | A watch that ended could take away another that had its number by then | Reading |
+| SA-26:81 `O_RESOLVE_BENEATH` | Not its fault but one near it: a rename during the lookup let `..` out | `confine.c` |
+| SA-26:91 `fdescfs` | No access check on a descriptor | `confine.c` |
+| SA-26:102 `listen` | Allowed on a socket once connected; and the state was not looked at again after the bind | Unit tests |
+| SA-26:103 `ptrace` | A signal during a `PT_SC_REMOTE` call stopped the thread inside it, once more for each signal | `remote.c` |
+
+**Found on the way, and fixed:** `fchroot` took a descriptor confined beneath its directory;
+`O_CREAT | O_DIRECTORY` made a regular file; an `execve` or `sigreturn` made by `PT_SC_REMOTE` lost the
+registers it set, and an `_exit` made so ended the process before its debugger had an answer
+(`remote.c`); a refused second `SO_SPLICE` started the running one's limit again; sound's
+synchronization groups were never freed and took a channel twice; `semctl(SETALL)` could act on a
+set made anew; `msgrcv` overflowed for the most negative type; `ktimer_gettime` hid an error.
+
+**Not affected, in code we have:**
+
+| Advisory | Why |
 |---|---|
-| SA-26:25 | `thr_kill2` without a permission check |
-| SA-26:28 | `sigqueue` in capability mode |
-| SA-26:21 | `ptrace(PT_SC_REMOTE)` validation |
-| SA-26:32 | `procctl` turning off address randomization for set-user-ID programs |
-| SA-26:42, :81 | `unlinkat` and `AT_RESOLVE_BENEATH`; `O_RESOLVE_BENEATH` and Capsicum at mount roots |
-| SA-26:92, :94 | Directory permission in `open`; `tmpfs` and the set-group-ID bit |
-| SA-26:91 | `fdescfs` access checks |
-| SA-26:53, :66, :69 | `ktrace` in jails, jail root escapes, IPv6 UDP past a jail's loopback |
-| EN-26:27, :30 | TCP timers overflowing; the return value of large reads |
+| :19, :50, :65, :85 | What sleeps on or watches an object is reference counted. `fork` copies a kqueue from a snapshot (`sys/event/src/kqueue.rs`, `fork_into`); a timer is disarmed under the lock, then drained |
+| :21, :25, :28, :32 | The fixed behavior is what ours does: an empty `syscall(2)` is `EINVAL`, `thr_kill2` asks `can_signal`, `sigqueue` refuses in capability mode, a set-id program's randomization is reset before it is loaded |
+| :26, :46, :67, :74 | A record is decrypted into memory of its own (`sys/ktls`); no padding end is `EBADMSG` |
+| :27, :58, :71, :88 | The buffer never moves while open, and mapped memory is kept (`sys/sound/src/ring.rs`) |
+| :37 | A device object computes its page from an address, with no list of them (`sys/vm/src/object.rs`, `device_page`) |
+| :44, :63, :90, :95 | No large-page objects: `shm_create_largepage` is `ENOTTY`; no `ARM64_GUARD_PAGE` |
+| :38, :53, :101, :104 | The jail's descriptors are held; `ktrace` is allowed in a jail as a privilege of its own; limits and process state are read under their locks |
+| :42, :92, :94 | The checks were there (`confine.c`) |
+| :51, :54, :64 | One lock is held across the copy; a sleeper knows its set by identity, not by number |
+| :55 | The notes are cut or padded to the size measured, from one snapshot |
+| :57, :83, :87, :100 | A read takes or peeks under one lock; a splice is undone by identity |
+| :69, :93, EN-26:27 | One path for both families; received buffers are never written; a stopped timer is left out of the next deadline |
+| :77 | Messages grow as they are written |
+| :34 | `CONS_HISTORY` has the same limit (`sys/vt/src/ioctl.rs`) |
+| EN-26:30 | Lengths are `u64` to the end |
 
-**Races and arithmetic, which Rust does not rule out:** `execve` (:39), `kqueue` (:50, :65, :85),
-System V semaphores (:54, :64), `unix` sockets (:57, :83), socket splice (:87), tty (:62), POSIX
-shared memory (:44, :63), sound (:27, :58, :71, :88), kernel TLS (:26, :46, :67, :74), netlink
-(:77), inotify (:80), TCP out-of-band data (:93), arm64 page tables (:31, :95), VM (:37, :90).
+**No such code here:** fuse (:20), IPv6 source filters (:29), the Linux and 32-bit ABIs
+(:30, :75, :86, :99, EN-26:16), libalias (:41), RACK and BBR (:43, :70, EN-26:33), audit (:45),
+WireGuard (:52), `hwpmc` (:56), `mac_do` (:59), `ocs_fc` (:76), the NFS server and its TLS (:79,
+EN-26:17), IPsec (:82), `vmm` (:84), microcode loading (EN-26:20), a watchdog device (EN-26:28).
 
-15.2 brings tests for part of this: `resolve_beneath_test`, tmpfs `setgid_test`, `fdescfs_test`,
-`execve_overflow`, `jail_thread`, `tcp_oob`. They run on our kernel before anything else moves.
+**Elsewhere:** OpenZFS's (SA-26:40, EN-26:19, :32) are B5's. The rest are in programs, which come with
+15.2's `base.txz` in B3.
+
+15.2's own tests for these (`resolve_beneath_test`, tmpfs `setgid_test`, `fdescfs_test`,
+`execve_overflow`, `jail_thread`, `tcp_oob`, `ptrace__PT_SC_REMOTE_*`) come with its `tests.txz`, and run
+in B4.
 
 ## 4. OpenZFS
 
@@ -88,11 +121,11 @@ Sizes are relative: S, M, L.
 | Step | What | Size | Needs |
 |---|---|---|---|
 | **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
-| **B2** Advisory audit | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
+| **B2** Advisory audit. **Done 2026-12-16** | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
 | **B3** The switch | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
-| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read` | M | B3 |
+| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
 | **B7** Performance | Stock 15.2 on every machine, all ratios measured again | L | B3; a milestone exit |
 
 Candidates for later, not part of this: `ntsync(4)`, which Wine and Proton use
