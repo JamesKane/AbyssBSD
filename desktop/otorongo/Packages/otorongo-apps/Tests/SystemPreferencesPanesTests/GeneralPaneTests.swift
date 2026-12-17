@@ -62,5 +62,16 @@ import Testing
         #expect(s.int(GeneralKeys.appearance, default: 0) == 6)
         // The names the notification carries are the toolkit's ColorVariant raw values.
         #expect(GeneralModel.variantNames == ["blue", "graphite"])
+        // Choosing a highlight colour is saved and announced to running programs (the object is the index).
+        final class Heard: @unchecked Sendable { var objects: [Any] = [] }
+        let heard = Heard()
+        let token = DistributedNotificationCenter.default().addObserver(
+            forName: GeneralKeys.highlightChanged, object: nil, queue: nil) { heard.objects.append($0.object as Any) }
+        defer { DistributedNotificationCenter.default().removeObserver(token) }
+        let h = try #require(pane.popUp("highlight"))
+        h.selectItem(at: 3)
+        NSApp.sendAction(Selector("popUpChanged:"), to: pane, from: h)
+        #expect(GeneralModel(s).highlight == 3)
+        #expect(heard.objects.compactMap { ($0 as? NSNumber)?.intValue } == [3])
     }
 }

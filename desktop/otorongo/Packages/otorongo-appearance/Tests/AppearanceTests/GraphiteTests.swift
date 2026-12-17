@@ -49,3 +49,15 @@ import Foundation
         #expect(p.r > p.b + 30, "the close light is still red")
     }
 }
+
+/// Highlight Color (General): only the selection colours follow it. Pure: the process-wide `highlight` is left alone.
+@Suite struct HighlightColorTests {
+    @Test func blueIsTheThemesOwnAndTheOthersAreTints() {
+        #expect(HighlightColor.selection(0) == nil)
+        #expect(HighlightColor.selection(99) == nil)
+        #expect(HighlightColor.count == 7)
+        let green = HighlightColor.selection(3)
+        #expect(green != nil)
+        #expect(green?.components?[1] ?? 0 > green?.components?[0] ?? 1)
+    }
+}

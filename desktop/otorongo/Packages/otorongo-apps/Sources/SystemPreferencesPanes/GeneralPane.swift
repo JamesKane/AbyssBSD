@@ -16,6 +16,7 @@ import PrefPaneKit
 public enum GeneralKeys {
     public static let appearance = "AppleAquaColorVariant"        // 1 Blue, 6 Graphite
     public static let appearanceChanged = Notification.Name("AppleAquaColorVariantChanged")
+    public static let highlightChanged = Notification.Name("AppleHighlightColorChanged")
     public static let highlight = "AppleHighlightColor"
     public static let scrollArrows = "AppleScrollBarVariant"      // DoubleMax (together) | DoubleMin | Single
     public static let pageClick = "AppleScrollerPagingBehavior"   // 0 next page, 1 scroll here
@@ -145,7 +146,11 @@ public final class GeneralPane: NSPreferencePane {
             DistributedNotificationCenter.default().post(name: GeneralKeys.appearanceChanged,
                                                          object: GeneralModel.variantNames[i])
             return
-        case "highlight": model.highlight = i
+        case "highlight":
+            model.highlight = i
+            save()
+            DistributedNotificationCenter.default().post(name: GeneralKeys.highlightChanged, object: NSNumber(value: i))
+            return
         case "apps": model.recentApplications = GeneralModel.recentValue(i)
         case "docs": model.recentDocuments = GeneralModel.recentValue(i)
         case "smoothing": model.smoothing = i

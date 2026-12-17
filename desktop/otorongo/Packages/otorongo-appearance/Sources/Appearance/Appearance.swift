@@ -59,6 +59,27 @@ public enum ColorVariant: String, Sendable, CaseIterable {
     }
 }
 
+/// The Highlight Color choice (General): an index into Blue, Gold, Graphite, Green, Purple, Red, Silver. Only the
+/// selection colours follow it. The tints are composed (no Jaguar capture of each exists).
+@_spi(Otorongo)
+public enum HighlightColor {
+    public static let preferenceKey = "AppleHighlightColor"
+    public static let changedNotification = Notification.Name("AppleHighlightColorChanged")
+    /// `selection` and `textSelection` as sRGB triples for each index; Blue (0) is the theme's own.
+    static let tints: [(name: String, selection: (Double, Double, Double))] = [
+        ("Blue", (0.71, 0.84, 1.0)), ("Gold", (0.99, 0.89, 0.58)), ("Graphite", (0.77, 0.79, 0.83)),
+        ("Green", (0.72, 0.92, 0.72)), ("Purple", (0.84, 0.77, 0.96)), ("Red", (1.0, 0.76, 0.76)),
+        ("Silver", (0.82, 0.82, 0.82)),
+    ]
+    public static var count: Int { tints.count }
+    /// The selection colour for `index` (nil for Blue, which is the theme's own).
+    public static func selection(_ index: Int) -> CGColor? {
+        guard index > 0, index < tints.count else { return nil }
+        let c = tints[index].selection
+        return CGColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+    }
+}
+
 @_spi(Otorongo)
 public struct UnknownPart: Error, CustomStringConvertible {
     public let name: String
@@ -86,10 +107,28 @@ public enum Appearance {
         return v
     }
 
+    private static let chosenHighlight = Mutex<Int>(0)
+
+    /// The Highlight Color index (`HighlightColor`): Blue (0) until a program follows the preference.
+    public static var highlight: Int {
+        get { chosenHighlight.withLock { $0 } }
+        set { chosenHighlight.withLock { $0 = min(max(newValue, 0), HighlightColor.count - 1) } }
+    }
+
+    /// Take the highlight colour from the user's preference, and return it.
+    @discardableResult
+    public static func followHighlightPreference(_ defaults: UserDefaults = .standard) -> Int {
+        highlight = (defaults.object(forKey: HighlightColor.preferenceKey) as? NSNumber)?.intValue ?? 0
+        return highlight
+    }
+
     /// Theme colour `name` as the current variant draws it: Graphite's own `graphite.<name>`, or the Blue
     /// colour with its chroma reduced. For the toolkit's catalogue colours (selection, focus).
     public static func color(_ name: String) -> CGColor? {
         let t = theme
+        if highlight != 0, name == "ctl.selection" || name == "ctl.textSelection" {
+            return HighlightColor.selection(highlight)
+        }
         guard variant == .graphite else { return t.color(name) }
         if let own = t.color("graphite." + name) { return own }
         guard let base = t.colors[name], let scale = t.metrics["graphite.chroma"],
