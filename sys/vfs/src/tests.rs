@@ -1460,6 +1460,20 @@ fn inotify_watches_and_events() {
         ]
     );
 
+    // Its file gone, a watch ends though it did not ask to hear of that.
+    let h = mk(&ns, b"/d/h", NewNode::Regular).unwrap();
+    let wh = sc.add_watch(&s, &h, IN_MODIFY).unwrap();
+    drop(h);
+    rm(&ns, b"/d/h", false).unwrap();
+    assert_eq!(
+        all(&sc),
+        [
+            (wd, IN_CREATE, 0, b"h".to_vec()),
+            (wh, IN_IGNORED, 0, Vec::new()),
+            (wd, IN_DELETE, 0, b"h".to_vec()),
+        ]
+    );
+
     // Updating a watch, and the flags that refuse to.
     assert_eq!(
         sc.add_watch(&s, &d, IN_CREATE | IN_MASK_CREATE),

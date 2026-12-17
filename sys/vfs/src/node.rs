@@ -490,6 +490,11 @@ pub trait CharDevice: Send + Sync {
     fn maps_as_zeros(&self) -> bool {
         false
     }
+    /// Whether a mapping to execute from is refused (`EINVAL`), as sound's
+    /// is (`hw.snd.compat_linux_mmap`).
+    fn refuses_exec(&self) -> bool {
+        false
+    }
     /// Its memory for a shared mapping of `pages` pages from page `page`
     /// (`d_mmap`, through the device pager): the object, which the
     /// mapping reaches from `page` on.

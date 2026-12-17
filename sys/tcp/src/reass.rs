@@ -151,7 +151,7 @@ impl Tcpcb {
                 self.rcv_nxt = self.rcv_nxt.wrapping_add(tlen);
                 cx.stats.inc(tcps::RCVOOPACK);
                 cx.stats.add(tcps::RCVOOBYTE, u64::from(tlen));
-                if !so.rcv_closed() {
+                if !so.rcv_closed() && !m.is_empty() {
                     so.rcv_append(m);
                 }
                 self.flags |= tf::WAKESOR;

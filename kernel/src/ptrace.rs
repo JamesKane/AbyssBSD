@@ -610,6 +610,16 @@ fn unsuspend(p: &Process) {
     p.end_stop();
 }
 
+/// [`Process::can_debug`], but its debugger may look at a process in
+/// `execve` (which gives a traced one no new ids): its other threads end
+/// there, and stop to say so.
+fn can_debug(me: &Process, p: &Process) -> Result<(), Errno> {
+    match me.can_debug(p) {
+        Err(Errno::EBUSY) if p.is_traced() && p.ppid_tree() == me.pid() => Ok(()),
+        r => r,
+    }
+}
+
 /// `proc_can_ptrace`: `me` may make a request of `p` now: it traces `p`,
 /// which is stopped for it, every thread, and waited for.
 fn can_ptrace(me: &Process, p: &Process) -> Result<(), Errno> {
@@ -617,7 +627,7 @@ fn can_ptrace(me: &Process, p: &Process) -> Result<(), Errno> {
         return Err(Errno::ESRCH);
     }
     me.can_see(p)?;
-    me.can_debug(p)?;
+    can_debug(me, p)?;
     if !p.is_traced() {
         return Err(Errno::EPERM);
     }
@@ -668,7 +678,7 @@ pub(crate) fn ptrace(
         return Err(Errno::ESRCH);
     }
     me.can_see(&p)?;
-    me.can_debug(&p)?;
+    can_debug(&me, &p)?;
     // Not to be traced between an `execve`'s look at whether it is, which
     // decides about its ids, and the set-id program's start.
     let _hold = if req == PT_ATTACH {

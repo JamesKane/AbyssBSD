@@ -87,13 +87,20 @@ impl Tcpcb {
         f
     }
 
+    /// The `cc` bytes in the send buffer end with urgent data. To be
+    /// called under the same hold of the connection's lock as puts it
+    /// there: an acknowledgment coming between the two would send it as
+    /// ordinary data.
+    pub fn mark_urgent(&mut self, cc: u32) {
+        self.snd_up = self.snd_una.wrapping_add(cc);
+    }
+
     /// `tcp_usr_send` with `PRUS_OOB`, the urgent data already in the
-    /// send buffer: the urgent pointer at its end, forced out.
+    /// send buffer and marked ([`Tcpcb::mark_urgent`]): forced out.
     pub fn send_oob<S: Sock>(&mut self, so: &mut S, cx: &mut Ctx) -> Fate {
         if self.acktime == 0 {
             self.acktime = cx.now;
         }
-        self.snd_up = self.snd_una.wrapping_add(so.snd_cc());
         self.flags |= tf::FORCEDATA;
         let f = self.output(so, cx);
         self.flags &= !tf::FORCEDATA;

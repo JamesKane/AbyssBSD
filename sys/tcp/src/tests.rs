@@ -210,7 +210,10 @@ fn urgent_data_is_taken_out_of_line() {
         .so
         .snd
         .append(mbuf::Chain::from_slice(b"abc!").unwrap());
-    let _ = n.with(0, |tp, so, cx| tp.send_oob(so, cx));
+    let _ = n.with(0, |tp, so, cx| {
+        tp.mark_urgent(4);
+        tp.send_oob(so, cx)
+    });
     n.run(100);
     assert_eq!(n.hosts[1].so.oob, Some(b'!'));
     assert_eq!(n.read_all(1), b"abc");

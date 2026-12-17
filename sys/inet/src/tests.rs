@@ -407,6 +407,44 @@ fn tcp_sendfile_room_and_chains() {
     }
 }
 
+/// The urgent byte is not in the stream, and is acknowledged with the rest
+/// of its segment, so that nobody sends it again (15.2's `tcp_oob` test).
+#[test]
+fn tcp_urgent_byte_is_out_of_the_stream() {
+    let _g = setup();
+    let (l, c, s) = connected(20046);
+    set_int(&c, abi::inet::IPPROTO_TCP, abi::inet::tcp::TCP_NODELAY, 1);
+    for n in (0usize..=8704).step_by(17) {
+        for split in [false, true] {
+            let before = alloc::vec![b'a'; n];
+            if split {
+                let mut v = before.clone();
+                v.push(b'!');
+                assert_eq!(c.send_stream(&v, true), Ok(n + 1));
+            } else {
+                if n > 0 {
+                    assert_eq!(c.send_stream(&before, false), Ok(n));
+                }
+                assert_eq!(c.send_stream(b"!", true), Ok(1));
+            }
+            assert_eq!(c.send_stream(b"after", false), Ok(5));
+            crate::advance(2_000_000_000);
+            let mut got = alloc::vec::Vec::new();
+            while got.len() < n {
+                got.extend(s.recv_stream(n - got.len(), false, false).unwrap().data);
+            }
+            assert_eq!(got, before);
+            let pri = abi::event::POLLPRI;
+            assert_eq!(s.poll(pri, None), pri, "{n} {split}");
+            assert_eq!(s.recv_stream(1, false, true).unwrap().data, b"!");
+            assert_eq!(s.recv_stream(100, false, false).unwrap().data, b"after");
+        }
+    }
+    for x in [c, s, l] {
+        x.close();
+    }
+}
+
 /// A socket that was connected once does not become a listener
 /// (`solisten_proto_check` since 15.2).
 #[test]

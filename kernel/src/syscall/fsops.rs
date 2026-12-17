@@ -18,7 +18,7 @@ use core::sync::atomic::Ordering;
 use abi::errno::Errno;
 use abi::fcntl::{
     AT_EMPTY_PATH, AT_FDCWD, AT_REMOVEDIR, AT_RESOLVE_BENEATH, AT_SYMLINK_FOLLOW,
-    AT_SYMLINK_NOFOLLOW, FWRITE,
+    AT_SYMLINK_NOFOLLOW, FD_NONE, FWRITE,
 };
 use abi::stat::{ALLPERMS, S_IFBLK, S_IFCHR, S_IFIFO, S_IFMT};
 use abi::time::Timespec;
@@ -168,7 +168,7 @@ pub(super) fn funlinkat(s: &Sleepable, dfd: u64, path_ptr: u64, fd: u64, flag: u
         flag & AT_RESOLVE_BENEATH != 0,
     )?;
     // With a descriptor, it must still be the file the name names.
-    if int(fd) != -1 {
+    if int(fd) != FD_NONE {
         let f = super::io::file(s, &p, fd, &crate::capsicum::rights::NO)?;
         let named = vfs::namei::Namespace::child(s, &parent.dir, &parent.name)?;
         if !f.vnode().is_some_and(|v| Arc::ptr_eq(v, &named)) {
@@ -185,19 +185,22 @@ pub(super) fn funlinkat(s: &Sleepable, dfd: u64, path_ptr: u64, fd: u64, flag: u
     Ok(0)
 }
 
+/// [`FD_NONE`] as an argument.
+const NO_FD: u64 = FD_NONE.cast_unsigned() as u64;
+
 /// `unlinkat(fd, path, flag)`.
 pub(super) fn unlinkat(s: &Sleepable, fd: u64, path: u64, flag: u64) -> SysResult {
-    funlinkat(s, fd, path, u64::MAX, flag)
+    funlinkat(s, fd, path, NO_FD, flag)
 }
 
 /// `unlink(path)`.
 pub(super) fn unlink(s: &Sleepable, path: u64) -> SysResult {
-    funlinkat(s, cwd(), path, u64::MAX, 0)
+    funlinkat(s, cwd(), path, NO_FD, 0)
 }
 
 /// `rmdir(path)`.
 pub(super) fn rmdir(s: &Sleepable, path: u64) -> SysResult {
-    funlinkat(s, cwd(), path, u64::MAX, u64::from(AT_REMOVEDIR))
+    funlinkat(s, cwd(), path, NO_FD, u64::from(AT_REMOVEDIR))
 }
 
 /// `renameat(fromfd, from, tofd, to)`.

@@ -52,13 +52,14 @@ a lock and then acts on what it saw before.
 
 | Advisory | What ours did | Test |
 |---|---|---|
-| SA-26:31 arm64 | Did not repeat the broadcast TLB flush, as 21 of Arm's CPUs need (`idregs::midr`, `arch/aarch64/src/mmu.rs`). None of our machines has one | Unit test of the list; `vfs` and `threads` on an emulated Neoverse-N1, which runs the code but has no fault |
-| SA-26:39 `execve` | A traced set-id program got its ids; and a debugger or a `kern.proc` reader let in before the ids changed kept looking after (`ExecGate`, `kernel/src/proc.rs`) | `setid.c` |
+| SA-26:31 arm64 | Did not repeat the broadcast translation flush, as 21 of Arm's CPUs need (`idregs::midr`, `arch/aarch64/src/mmu.rs`). None of our machines has one | Unit test of the list; `vfs` and `threads` on an emulated Neoverse-N1, which runs the code but has no fault |
+| SA-26:39 `execve` | A traced set-id program got its ids; and a debugger or a `kern.proc` reader let in before the ids changed kept looking after (`ExecGate`, `kernel/src/proc.rs`) | `setid.c`, `ptrace_test` |
 | SA-26:62 tty | `TIOCSCTTY` and `TIOCSPGRP` acted on a terminal that may have gone since it was checked; two threads could each take one | Reading |
 | SA-26:66 jails | A descriptor lost its confinement beneath its directory in `renameat`, and its limits through `/dev/fd` on a `nodup` mount | `confine.c` |
-| SA-26:80 inotify | A watch that ended could take away another that had its number by then | Reading |
+| SA-26:80 inotify | A watch that ended could take away another that had its number by then; a watch outlived its directory unless it had asked for `IN_DELETE_SELF`; and devices under `/dev` told when they were read and written, which 15.2 stopped | `inotify_test`, unit test |
 | SA-26:81 `O_RESOLVE_BENEATH` | Not its fault but one near it: a rename during the lookup let `..` out | `confine.c` |
 | SA-26:91 `fdescfs` | No access check on a descriptor | `confine.c` |
+| SA-26:93 urgent data | Not its fault (received buffers are never written) but two near it: the urgent byte was not counted in its segment, so it was sent again and came a second time, in the stream; and an acknowledgment arriving as it was queued sent it as ordinary data | `oob.c`, `tcp_oob`, unit test |
 | SA-26:102 `listen` | Allowed on a socket once connected; and the state was not looked at again after the bind | Unit tests |
 | SA-26:103 `ptrace` | A signal during a `PT_SC_REMOTE` call stopped the thread inside it, once more for each signal | `remote.c` |
 
@@ -68,6 +69,12 @@ registers it set, and an `_exit` made so ended the process before its debugger h
 (`remote.c`); a refused second `SO_SPLICE` started the running one's limit again; sound's
 synchronization groups were never freed and took a channel twice; `semctl(SETALL)` could act on a
 set made anew; `msgrcv` overflowed for the most negative type; `ktimer_gettime` hid an error.
+
+**Found by 15.2's own tests, and fixed:** the threads of a process that enter a jail, or `chroot`, at
+once could end with the root of one and the credential of another, so an attach now holds the other
+threads (`jail_thread`; 15.2 does this too, with no advisory); `funlinkat` took -1 for "no
+descriptor", which is `FD_NONE`, -200 (`resolve_beneath_test`); `/dev/dsp` could be mapped to execute
+from (`sound/mmap`).
 
 **Not affected, in code we have:**
 
@@ -84,7 +91,7 @@ set made anew; `msgrcv` overflowed for the most negative type; `ktimer_gettime` 
 | :51, :54, :64 | One lock is held across the copy; a sleeper knows its set by identity, not by number |
 | :55 | The notes are cut or padded to the size measured, from one snapshot |
 | :57, :83, :87, :100 | A read takes or peeks under one lock; a splice is undone by identity |
-| :69, :93, EN-26:27 | One path for both families; received buffers are never written; a stopped timer is left out of the next deadline |
+| :69, EN-26:27 | One path for both families; a stopped timer is left out of the next deadline |
 | :77 | Messages grow as they are written |
 | :34 | `CONS_HISTORY` has the same limit (`sys/vt/src/ioctl.rs`) |
 | EN-26:30 | Lengths are `u64` to the end |
@@ -97,9 +104,19 @@ EN-26:17), IPsec (:82), `vmm` (:84), microcode loading (EN-26:20), a watchdog de
 **Elsewhere:** OpenZFS's (SA-26:40, EN-26:19, :32) are B5's. The rest are in programs, which come with
 15.2's `base.txz` in B3.
 
-15.2's own tests for these (`resolve_beneath_test`, tmpfs `setgid_test`, `fdescfs_test`,
-`execve_overflow`, `jail_thread`, `tcp_oob`, `ptrace__PT_SC_REMOTE_*`) come with its `tests.txz`, and run
-in B4.
+15.2's own tests for these were run on our kernel under bhyve on 2026-12-16, with its `tests.txz`
+fetched for the run: 473 passed, 8 did not, and 421 were skipped, 403 of them for
+want of TLS offload and 15 of large pages. What still fails is not about an advisory:
+
+| Test | Why | Where |
+|---|---|---|
+| `ptrace__proc_reparent`, `ptrace__procdesc_wait_child` | Need `PD_NOWAITPID`, which 15.2 added to `pdfork` | B6 |
+| `posixshm_test:accounting` | 15.2 counts a shared memory object's `st_blocks` in 512-byte units; 15.1's test expects pages, as ours answers | B3 |
+| `resolve_beneath_test:getfhat_beneath` | The calls on file handles (`getfh`, `fhopen` and the rest) are not implemented | Open |
+| `inotify_nullfs`, `_remove`, `_rename` | A watch does not reach through a nullfs to the layer below, nor back | Known; open |
+| `ptrace__PT_KILL_competing_stop` | Depends on timing; left out of the comparison | Known |
+
+B4 runs all of 15.2's tests.
 
 ## 4. OpenZFS
 
@@ -122,10 +139,10 @@ Sizes are relative: S, M, L.
 |---|---|---|---|
 | **B1** One version. **Done 2026-12-16** | One constant for the release, used by everything that spelled it out (below); `abi-check` uses a pinned sysroot on both architectures. Still 15.1: no behavior changes | S | Nothing |
 | **B2** Advisory audit. **Done 2026-12-16** | §3. A fix or a "not affected" for each, with 15.2's own tests where there is one | M to L | Nothing |
-| **B3** The switch | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
+| **B3** The switch | The constant to 15.2; the system call table and layouts regenerated; `CAP_ALL1`; `ptrace` and `clock_nanosleep` in capability mode (`tests/user/capsicum.c` asserts 15.1's refusal); a shared memory object's `st_blocks` in 512-byte units; 15.2's `base.txz`, `tests.txz` and images. Exit: multi-user boot on both architectures, `abi-check` clean, the programs of `tests/user` also pass on stock 15.2 | M | B1 |
 | **B4** New recordings | kyua's baseline on stock 15.2, the differential runs, `tests/corpus/freebsd`, and the triage of `known-failures.txt` (169 lines) again | M | B3 |
 | **B5** OpenZFS 2.4.4 | §4 | M | Z2 step 10; not B3 |
-| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
+| **B6** What 15.2 added | `pdopenpid` and `pddupfd` (15.2's kyua uses them), `pdptrace` and debugging in capability mode, the new `ptrace` requests, `RENAME_EXCHANGE`, `PD_NOWAITPID`, `security.bsd.unprivileged_kenv_read`, `kern.ipc.tls.rx_enable` | M | B3 |
 | **B7** Performance | Stock 15.2 on every machine, all ratios measured again | L | B3; a milestone exit |
 
 Candidates for later, not part of this: `ntsync(4)`, which Wine and Proton use

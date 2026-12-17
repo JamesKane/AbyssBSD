@@ -220,6 +220,10 @@ impl CharDevice for DspOpen {
         Ok(0)
     }
 
+    fn refuses_exec(&self) -> bool {
+        true
+    }
+
     fn mmap(&self, page: u64, pages: u64) -> Result<Arc<vm::object::Object>, Errno> {
         self.alive()?;
         let bytes = page
