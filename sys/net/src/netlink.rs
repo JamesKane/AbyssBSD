@@ -1227,16 +1227,15 @@ fn route_msg(ctx: &Ctx, h: &Hdr, group: &[&Route], multi: bool) -> Vec<u8> {
     m.raw(&rtm);
     m.u32(rta::TABLE, u32::from(r.fib));
     m.attr(rta::DST, addr_bytes(r.family, &r.dst));
-    if let Gateway::Addr(g) = r.gateway {
+    // Only a gateway route names its gateway (`dump_rc_nhop`): one through
+    // an address of this host's, added by a routing socket, does not, nor
+    // does a blackhole or reject route.
+    if let Gateway::Addr(g) = r.gateway
+        && r.flags & rtf::GATEWAY != 0
+    {
         m.attr(rta::GATEWAY, addr_bytes(r.family, &g));
     }
-    let flags_of = |r: &Route| {
-        let mut fl = r.flags.cast_unsigned();
-        if matches!(r.gateway, Gateway::Addr(_)) {
-            fl |= rtf::GATEWAY.cast_unsigned();
-        }
-        fl
-    };
+    let flags_of = |r: &Route| r.flags.cast_unsigned();
     if group.len() > 1 {
         m.u32(rta::KNH_ID, r.nhidx);
         let base = flags_of(r);
@@ -1415,7 +1414,14 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
     let mut n = net.lock();
     // The interface: the one named, or the one the gateway is reached
     // through (or is an address of).
+    let blackhole = if flags & (rtf::REJECT | rtf::BLACKHOLE) != 0 {
+        let (gw, lo) = n.blackhole_hop(family).ok_or(Errno::EINVAL)?;
+        Some((gw, lo.index))
+    } else {
+        None
+    };
     let ifindex = match (oif, gw) {
+        _ if let Some((_, lo)) = blackhole => lo,
         (Some(i), _) => u16::try_from(i).map_err(|_| Errno::EINVAL)?,
         (None, Some(g)) => {
             if let Some((i, _)) = n.ifaddr(family, &g) {
@@ -1426,30 +1432,22 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
                     .ifindex
             }
         }
-        // `nhop_set_blackhole`: a blackhole or reject route needs none;
-        // it goes through `lo0`.
-        (None, None) if flags & (rtf::REJECT | rtf::BLACKHOLE) != 0 => n
-            .ifaces
-            .iter()
-            .find(|i| i.flags & iff::LOOPBACK != 0 && i.dunit == 0)
-            .map(|i| i.index)
-            .ok_or(Errno::EINVAL)?,
         (None, None) => return Err(Errno::EINVAL),
     };
     let ifa = n
         .by_index(ifindex)
         .and_then(|i| i.addrs.iter().find(|x| x.family == family))
         .map_or([0; 16], |x| x.addr);
-    let gateway = match gw {
-        // A gateway that is the interface's own address is an
-        // interface route (`-iface`).
-        Some(g)
-            if n.ifaddr(family, &g).is_none() || flags & (rtf::REJECT | rtf::BLACKHOLE) != 0 =>
-        {
+    // Any gateway makes a gateway route, an address of this host's too
+    // (`nl_set_nexthop_gw`), unlike a routing socket's request.
+    flags &= !rtf::GATEWAY;
+    let gateway = match (blackhole, gw) {
+        (Some((g, _)), _) => g,
+        (None, Some(g)) => {
             flags |= rtf::GATEWAY;
             Gateway::Addr(g)
         }
-        _ => Gateway::Link(ifindex),
+        (None, None) => Gateway::Link(ifindex),
     };
     let max = if family == Family::Inet { 32 } else { 128 };
     if plen > max {
@@ -1503,7 +1501,7 @@ fn newroute(ctx: &Ctx, net: &NetLock, h: &Hdr, body: &[u8], o: &mut Outcome) -> 
 }
 
 /// `nhop_can_multipath`: a gateway route that is not a redirect's.
-fn can_multipath(r: &Route) -> bool {
+pub(crate) fn can_multipath(r: &Route) -> bool {
     /// `RTF_DYNAMIC`.
     const DYNAMIC: i32 = 0x10;
     r.flags & rtf::GATEWAY != 0 && r.flags & DYNAMIC == 0

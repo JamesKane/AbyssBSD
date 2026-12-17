@@ -651,6 +651,23 @@ impl Net {
         Ok(r)
     }
 
+    /// A blackhole or reject route's next hop (`nhop_set_blackhole`):
+    /// `lo0`, with the loopback address as its gateway, whatever gateway
+    /// was asked for. Such a route has no `RTF_GATEWAY`. None without a
+    /// `lo0`.
+    #[must_use]
+    pub fn blackhole_hop(&self, family: Family) -> Option<(Gateway, &Ifnet)> {
+        let lo = self
+            .ifaces
+            .iter()
+            .find(|i| i.flags & iff::LOOPBACK != 0 && i.dunit == 0)?;
+        let gw = match family {
+            Family::Inet => from_v4([127, 0, 0, 1]),
+            Family::Inet6 => LOOPBACK6,
+        };
+        Some((Gateway::Addr(gw), lo))
+    }
+
     /// The route to `dst` in table `fib`, longest prefix first, whatever
     /// its flags (`fib4_lookup`, `fib6_lookup`).
     #[must_use]

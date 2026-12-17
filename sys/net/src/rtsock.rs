@@ -18,7 +18,8 @@ use abi::net::{IFNAMSIZ, RTM_VERSION, RtMsghdr, rta, rtf, rtm, rtv};
 use crate::Family;
 use crate::addr::{In6, from_v4};
 use crate::announce::Event;
-use crate::ifnet::{Gateway, Ifnet, Net, Route, masked};
+use crate::ifnet::{Gateway, Ifnet, Net, Route, masked, route_scoped, route_zone};
+use crate::netlink::can_multipath;
 use crate::rtmsg::{self, mask_of, max_plen, put, record, sa_of, sa_size};
 
 /// `sizeof(struct rt_msghdr)`.
@@ -198,8 +199,8 @@ fn find(n: &Net, fib: u16, family: Family, dst: &In6, plen: Option<u8>) -> Optio
 }
 
 /// Which interface a gateway is reached through (`ifa_ifwithroute`): an
-/// interface it names, one of whose prefixes holds it, or one of whose
-/// addresses it is.
+/// interface it names, one of whose addresses it is, or else one of whose
+/// prefixes holds it.
 fn via(n: &Net, family: Family, gw: &Sa) -> Option<(u16, In6, bool)> {
     match gw {
         Sa::Link(index, name) => {
@@ -225,22 +226,16 @@ fn via(n: &Net, family: Family, gw: &Sa) -> Option<(u16, In6, bool)> {
                     && (crate::ifnet::same_addr(family, &a.addr, g)
                         || crate::addr::prefix_match(family, &a.addr, g, a.plen))
             })
-            .max_by_key(|(_, a)| a.plen)
+            .max_by_key(|(_, a)| (crate::ifnet::same_addr(family, &a.addr, g), a.plen))
             .map(|(i, a)| (i.index, a.addr, true)),
         _ => None,
     }
 }
 
 /// What `route_output` keeps of a request's flags.
-const KEPT: i32 = rtf::GATEWAY
-    | rtf::HOST
-    | rtf::REJECT
-    | rtf::BLACKHOLE
-    | rtf::STATIC
-    | rtf::PROTO1
-    | rtf::PROTO2
-    | rtf::PROTO3
-    | rtf::FIXEDMTU;
+const KEPT: i32 = rtf::GATEWAY | rtf::HOST | rtf::REJECT | rtf::BLACKHOLE | CHANGED;
+/// Those `RTM_CHANGE` replaces (`RT_CHANGE_RTFLAGS_MASK`).
+const CHANGED: i32 = rtf::STATIC | rtf::PROTO1 | rtf::PROTO2 | rtf::PROTO3 | rtf::FIXEDMTU;
 
 /// Handles one request (`route_output`) on `n`, as process `pid` sent it:
 /// the reply (the request with `RTF_DONE`, or with `rtm_errno` set), and
@@ -301,7 +296,24 @@ pub fn request(
         None if ty == rtm::ADD || base.rtm_flags & rtf::HOST != 0 => Some(max_plen(family)),
         None => None,
     };
-    let gw = req.sas[1].map(parse_sa);
+    let mut gw = req.sas[1].map(parse_sa);
+    let mut asked = base;
+    if let Some(Sa::In(f, g)) = &gw
+        && own_address(n, fib, *f, g)
+    {
+        asked.rtm_flags &= !rtf::GATEWAY;
+    }
+    // `fill_blackholeinfo`: whatever gateway was given, the loopback one.
+    match base.rtm_flags & (rtf::BLACKHOLE | rtf::REJECT) {
+        0 => {}
+        rtf::BLACKHOLE | rtf::REJECT => match n.blackhole_hop(family) {
+            Some((Gateway::Addr(g), lo)) if lo.addrs.iter().any(|a| a.family == family) => {
+                gw = Some(Sa::In(family, g));
+            }
+            _ => return fail(base, Errno::ENOTSUP),
+        },
+        _ => return fail(base, Errno::EINVAL),
+    }
     let before = n.outbox.len();
     let r = match ty {
         rtm::GET => find(n, fib, family, &dst_addr, plen).ok_or(Errno::ESRCH),
@@ -312,7 +324,7 @@ pub fn request(
             &dst_addr,
             plen.unwrap_or(max_plen(family)),
             gw.as_ref(),
-            &base,
+            &asked,
         ),
         rtm::DELETE => {
             let plen = plen.unwrap_or(max_plen(family));
@@ -325,7 +337,7 @@ pub fn request(
                 None => Err(Errno::ESRCH),
             }
         }
-        rtm::CHANGE => change(n, fib, family, &dst_addr, plen, gw.as_ref(), &base),
+        rtm::CHANGE => change(n, fib, family, &dst_addr, plen, gw.as_ref(), &asked),
         _ => Err(Errno::EOPNOTSUPP),
     };
     // The reply announces the change to routing sockets; netlink still
@@ -365,6 +377,20 @@ pub fn request(
     }
 }
 
+/// Whether gateway `g` is an address of this host's: the route to it is an
+/// interface route of a loopback interface. `fill_addrinfo` takes
+/// `RTF_GATEWAY` off a request through one, so the route delivers straight
+/// to the interface, and neither a reply, a dump, nor `NET_RT_FLAGS` calls
+/// it a gateway route. (`RTF_GWFLAG_COMPAT`, set in its place for them to
+/// show it as one, is lost on FreeBSD: `RT_SET_RTFLAGS_MASK` lacks it.)
+fn own_address(n: &Net, fib: u16, family: Family, g: &In6) -> bool {
+    n.route_in(fib, family, g).is_some_and(|r| {
+        matches!(r.gateway, Gateway::Link(_))
+            && n.by_index(r.ifindex)
+                .is_some_and(|i| i.flags & abi::net::iff::LOOPBACK != 0)
+    })
+}
+
 fn gw_matches(r: &Route, g: &Sa) -> bool {
     match (g, r.gateway) {
         (Sa::In(_, a), Gateway::Addr(b)) => crate::ifnet::same_addr(r.family, a, &b),
@@ -383,13 +409,14 @@ fn add(
     h: &RtMsghdr,
 ) -> Result<Route, Errno> {
     let gw = gw.ok_or(Errno::EINVAL)?;
+    let blackhole = h.rtm_flags & (rtf::BLACKHOLE | rtf::REJECT) != 0;
     let (ifindex, ifa, by_addr) = via(n, family, gw).ok_or(Errno::ENETUNREACH)?;
     let gateway = match gw {
         Sa::In(_, g) if by_addr => Gateway::Addr(*g),
         _ => Gateway::Link(ifindex),
     };
     let mut flags = h.rtm_flags & KEPT | rtf::UP;
-    if matches!(gateway, Gateway::Link(_)) {
+    if blackhole || matches!(gateway, Gateway::Link(_)) {
         flags &= !rtf::GATEWAY;
     }
     if plen == max_plen(family) {
@@ -423,6 +450,14 @@ fn add(
         nhidx: 0,
         fib,
     };
+    // `add_route_flags`: another route to the prefix joins its group only
+    // if both are gateway routes.
+    if paths(n, fib, family, dst, plen).iter().any(|x| {
+        (!route_scoped(&r) || route_zone(x) == route_zone(&r))
+            && !(can_multipath(x) && can_multipath(&r))
+    }) {
+        return Err(Errno::EEXIST);
+    }
     n.add_route(r.clone())?;
     // As stored, with its next hop.
     Ok(n.routes.last().cloned().unwrap_or(r))
@@ -451,14 +486,31 @@ fn change(
             .ok_or(Errno::ESRCH)?,
     };
     let mut new = old.clone();
-    if let Some(g) = gw {
-        let (ifindex, ifa, by_addr) = via(n, family, g).ok_or(Errno::ENETUNREACH)?;
-        new.gateway = match g {
-            Sa::In(_, a) if by_addr => Gateway::Addr(*a),
-            _ => Gateway::Link(ifindex),
-        };
-        new.ifindex = ifindex;
-        new.ifa = ifa;
+    // The request's flags replace these of the route's
+    // (`alter_nhop_from_info`); its kind stays, but for the gateway's.
+    new.flags = old.flags & !CHANGED | h.rtm_flags & CHANGED | rtf::UP;
+    match gw {
+        // `change_nhop` looks for the interface again only if the route
+        // was a gateway route: another keeps its own, whether or not the
+        // new gateway can be reached there.
+        Some(Sa::In(f, a)) if *f == family => {
+            if old.flags & rtf::GATEWAY != 0 {
+                let (ifindex, ifa, _) =
+                    via(n, family, &Sa::In(*f, *a)).ok_or(Errno::ENETUNREACH)?;
+                new.ifindex = ifindex;
+                new.ifa = ifa;
+            }
+            new.gateway = Gateway::Addr(*a);
+            new.flags = new.flags & !rtf::GATEWAY | h.rtm_flags & rtf::GATEWAY;
+        }
+        Some(g) => {
+            let (ifindex, ifa, _) = via(n, family, g).ok_or(Errno::ENETUNREACH)?;
+            new.gateway = Gateway::Link(ifindex);
+            new.ifindex = ifindex;
+            new.ifa = ifa;
+            new.flags &= !rtf::GATEWAY;
+        }
+        None => {}
     }
     if h.rtm_inits & rtv::MTU != 0 {
         new.mtu = u32::try_from(h.rtm_rmx.rmx_mtu).unwrap_or(new.mtu);
@@ -466,14 +518,6 @@ fn change(
     if h.rtm_inits & rtv::WEIGHT != 0 {
         new.weight = weight(h.rtm_rmx.rmx_weight);
     }
-    // The request's flags replace the route's (`rib_change_route` makes
-    // the next hop anew from them), the gateway's kind kept.
-    new.flags = h.rtm_flags & KEPT & !rtf::GATEWAY
-        | rtf::UP
-        | match new.gateway {
-            Gateway::Addr(_) => rtf::GATEWAY,
-            Gateway::Link(_) => 0,
-        };
     n.delete_exact(&old)?;
     n.add_route(new.clone())?;
     Ok(n.routes.last().cloned().unwrap_or(new))

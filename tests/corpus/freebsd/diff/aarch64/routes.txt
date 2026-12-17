@@ -1,0 +1,121 @@
+$ jexec r1 route -n add -net 10.10.0.0/16 10.99.0.2
+add net 10.10.0.0: gateway 10.99.0.2
+(exit 0)
+$ jexec r1 route -n add -net 10.11.0.0/16 10.99.0.1
+add net 10.11.0.0: gateway 10.99.0.1
+(exit 0)
+$ jexec r1 route -n add -net 10.12.0.0/16 127.0.0.1
+add net 10.12.0.0: gateway 127.0.0.1
+(exit 0)
+$ jexec r1 route -n add -net 10.13.0.0/16 10.99.0.2 -blackhole
+add net 10.13.0.0: gateway 10.99.0.2
+(exit 0)
+$ jexec r1 route -n add -net 10.14.0.0/16 127.0.0.1 -reject
+add net 10.14.0.0: gateway 127.0.0.1
+(exit 0)
+$ jexec r1 route -n add -inet6 2001:db8:1::/48 ::1
+add net 2001:db8:1::/48: gateway ::1
+(exit 0)
+$ jexec r1 route -n add -inet6 2001:db8:2::/48 ::1 -reject
+add net 2001:db8:2::/48: gateway ::1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.20.0.0/16 10.99.0.2
+UGS epair0a gateway 10.99.0.2
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.21.0.0/16 10.99.0.1
+US epair0a gateway 10.99.0.1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.22.0.0/16 127.0.0.1
+US lo0 gateway 127.0.0.1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add 10.23.0.0/16 10.99.0.2
+US epair0a gateway 10.99.0.2
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g -b 10.24.0.0/16 10.99.0.2
+USB lo0 gateway 127.0.0.1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g -r 10.25.0.0/16 10.99.0.2
+USR lo0 gateway 127.0.0.1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g -b -r 10.26.0.0/16 10.99.0.2
+Invalid argument
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.21.0.0/16 10.99.0.2
+File exists
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.20.0.0/16 10.99.0.1
+File exists
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.20.0.0/16 10.99.0.3
+UGS epair0a gateway 10.99.0.3
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq add -g 10.27.0.0/16 10.99.0.2
+UGS epair0a gateway 10.99.0.2
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq change -g 10.27.0.0/16 172.16.0.1
+Network is unreachable
+(exit 1)
+$ jexec r1 /usr/tests/diff/bin/rtreq change -g 10.27.0.0/16 10.99.0.1
+US epair0a gateway 10.99.0.1
+(exit 0)
+$ jexec r1 /usr/tests/diff/bin/rtreq change -g 10.27.0.0/16 172.16.0.1
+UGS epair0a gateway 172.16.0.1
+(exit 0)
+$ jexec r1 netstat -rn -f inet
+Routing tables
+
+Internet:
+Destination Gateway Flags Netif Expire
+10.10.0.0/16 10.99.0.2 UGS epair0a
+10.11.0.0/16 10.99.0.1 UGS epair0a
+10.12.0.0/16 127.0.0.1 UGS lo0
+10.13.0.0/16 link#<n> USB lo0
+10.14.0.0/16 link#<n> URS lo0
+10.20.0.0/16 10.99.0.2 UGS epair0a
+10.20.0.0/16 10.99.0.3 UGS epair0a
+10.21.0.0/16 link#<n> US epair0a
+10.22.0.0/16 link#<n> US lo0
+10.23.0.0/16 link#<n> US epair0a
+10.24.0.0/16 link#<n> USB lo0
+10.25.0.0/16 link#<n> URS lo0
+10.27.0.0/16 172.16.0.1 UGS epair0a
+10.99.0.0/24 link#<n> U epair0a
+10.99.0.1 link#<n> UHS lo0
+127.0.0.1 link#<n> UH lo0
+(exit 0)
+2001:db8:1::/48 ::1 UGS lo0
+2001:db8:2::/48 link#<n> URS lo0
+$ jexec r1 route -n get 10.11.0.1
+route to: 10.11.0.1
+destination: 10.11.0.0
+mask: 255.255.0.0
+gateway: 10.99.0.1
+fib: 0
+interface: epair0a
+flags: <UP,GATEWAY,DONE,STATIC>
+recvpipe sendpipe ssthresh rtt,msec mtu weight expire
+0 0 0 0 1500 1 0
+(exit 0)
+$ jexec r1 route -n get 10.21.0.1
+route to: 10.21.0.1
+destination: 10.21.0.0
+mask: 255.255.0.0
+fib: 0
+interface: epair0a
+flags: <UP,DONE,STATIC>
+recvpipe sendpipe ssthresh rtt,msec mtu weight expire
+0 0 0 0 1500 1 0
+(exit 0)
+$ jexec r1 route -n get 10.24.0.1
+route to: 10.24.0.1
+destination: 10.24.0.0
+mask: 255.255.0.0
+fib: 0
+interface: lo0
+flags: <UP,DONE,STATIC,BLACKHOLE>
+recvpipe sendpipe ssthresh rtt,msec mtu weight expire
+0 0 0 0 16384 1 0
+(exit 0)
+1 packets transmitted, 1 packets received, <p>% packet loss
+r2: removed
+r1: removed

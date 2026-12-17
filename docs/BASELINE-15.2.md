@@ -211,8 +211,13 @@ Left for B3's exit (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not o
   keeps 15.1's registers, and 15.2's unwinder walks through it; with register 49 added, ours fails
   with the same message. The test allows this one failure on a stock 15.2 kernel only. The
   registers can be added once the base system's libunwind takes them.
-- `sysinfo`: the default route through 127.0.0.1 that the test adds is missing from the
-  `RTF_GATEWAY` dump in a guest (on 15.1 too).
+- ~~`sysinfo`~~ **done**: the test was wrong, and so was our kernel (nothing new in 15.2). A route
+  added by routing socket through one of the host's own addresses is not a gateway route
+  (`fill_addrinfo`), so FreeBSD leaves the test's default route through 127.0.0.1 out of the
+  `RTF_GATEWAY` dump; ours listed it. Probing 15.2 found more, all fixed: `route(8)` (netlink)
+  does make a gateway route of it, only gateway routes share a prefix, blackhole and reject routes
+  always go through `lo0`, and `RTM_CHANGE` looks for the interface again only for a gateway
+  route. The new differential scenario `routes` holds both ways to FreeBSD 15.2's output.
 - `pipes` (dynamic), `swapres` (arm64) and `misccalls`' `wait4` timing failed only in the full
   run: to be run alone on 15.2.
 

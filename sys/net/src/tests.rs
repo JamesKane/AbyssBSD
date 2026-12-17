@@ -479,6 +479,86 @@ mod rtsock {
         );
     }
 
+    /// Routes through this host's own addresses, through none of them, and
+    /// blackholes: each answer is what FreeBSD 15.2 gave for the same
+    /// requests (2026-12-17, in a VNET jail).
+    #[test]
+    fn only_a_gateway_elsewhere_makes_a_gateway_route() {
+        const G: i32 = rtf::UP | rtf::GATEWAY | rtf::STATIC;
+        const OWN: u8 = 1;
+        let (v, ep) = setup();
+        let lo_addr = Ifaddr {
+            family: Family::Inet,
+            addr: from_v4([127, 0, 0, 1]),
+            plen: 8,
+            dst: None,
+            broadcast: None,
+            flags6: 0,
+            vltime: INFINITE,
+            pltime: INFINITE,
+            vhid: 0,
+            created: 0,
+            updated: 0,
+        };
+        v.net.lock().add_addr(b"lo0", lo_addr).unwrap();
+        let lo = v.net.lock().by_name(b"lo0").unwrap().index;
+        // The reply's flags but for UP and DONE, its interface, and the
+        // last byte of its gateway.
+        let ask = |ty: u8, flags: i32, net: u8, gw: Option<[u8; 4]>| {
+            let mut sas = alloc::vec![(rta::DST, sin([net, 0, 0, 0]))];
+            if let Some(g) = gw {
+                sas.push((rta::GATEWAY, sin(g)));
+            }
+            sas.push((rta::NETMASK, sin([255, 0, 0, 0])));
+            let m = msg(ty, flags, &sas);
+            let (reply, r) = crate::rtsock::request(&mut v.net.lock(), &m, 1, true, 0);
+            r.map(|()| {
+                let h = hdr(&reply);
+                let gw = &reply[size_of::<RtMsghdr>() + 16..][..8];
+                assert_eq!(gw[1], abi::inet::AF_INET);
+                (h.rtm_flags & !(rtf::UP | rtf::DONE), h.rtm_index, gw[7])
+            })
+        };
+        let at = |b: u8| Some([192, 0, 2, b]);
+        let (s, gs) = (rtf::STATIC, rtf::GATEWAY | rtf::STATIC);
+        // Through an address of this host's, or not asked to be a gateway
+        // route.
+        assert_eq!(ask(rtm::ADD, G, 10, at(OWN)), Ok((s, ep, OWN)));
+        assert_eq!(ask(rtm::ADD, G, 16, Some([127, 0, 0, 1])), Ok((s, lo, 1)));
+        assert_eq!(ask(rtm::ADD, G & !rtf::GATEWAY, 12, at(9)), Ok((s, ep, 9)));
+        // Only gateway routes share a prefix.
+        assert_eq!(ask(rtm::ADD, G, 10, at(9)), Err(Errno::EEXIST));
+        assert_eq!(ask(rtm::ADD, G, 11, at(9)), Ok((gs, ep, 9)));
+        assert_eq!(ask(rtm::ADD, G, 11, at(OWN)), Err(Errno::EEXIST));
+        assert_eq!(ask(rtm::ADD, G, 11, at(8)), Ok((gs, ep, 8)));
+        // A blackhole or reject route goes through lo0, whatever it names.
+        let (b, r) = (rtf::BLACKHOLE, rtf::REJECT);
+        assert_eq!(ask(rtm::ADD, G | b, 14, at(9)), Ok((s | b, lo, 1)));
+        assert_eq!(ask(rtm::ADD, rtf::UP | r, 15, None), Ok((r, lo, 1)));
+        assert_eq!(ask(rtm::ADD, G | b | r, 17, at(9)), Err(Errno::EINVAL));
+        // Changes: the flags alone, the gateway's kind, and a gateway out of
+        // reach, which only a gateway route looks for.
+        assert_eq!(ask(rtm::ADD, G, 18, at(9)), Ok((gs, ep, 9)));
+        assert_eq!(
+            ask(rtm::CHANGE, rtf::UP | rtf::GATEWAY | rtf::PROTO1, 18, None),
+            Ok((rtf::GATEWAY | rtf::PROTO1, ep, 9))
+        );
+        assert_eq!(ask(rtm::CHANGE, rtf::UP, 18, at(8)), Ok((0, ep, 8)));
+        assert_eq!(ask(rtm::CHANGE, G, 18, at(8)), Ok((gs, ep, 8)));
+        let far = Some([172, 16, 0, 1]);
+        assert_eq!(ask(rtm::CHANGE, G, 18, far), Err(Errno::ENETUNREACH));
+        assert_eq!(ask(rtm::CHANGE, G, 16, at(9)), Ok((gs, lo, 9)));
+        // The dump by flag holds the gateway routes alone.
+        let d = crate::rtmsg::dump(&v.net.lock(), abi::inet::AF_INET, Some(0), rtf::GATEWAY);
+        let mut nets = Vec::new();
+        let mut p = 0;
+        while p < d.len() {
+            nets.push(d[p + size_of::<RtMsghdr>() + 4]);
+            p += usize::from(hdr(&d[p..]).rtm_msglen);
+        }
+        assert_eq!(nets, [11, 11, 16, 18]);
+    }
+
     #[test]
     fn changes_are_announced_after_the_lock() {
         struct Rec(std::sync::Mutex<Vec<u8>>);
