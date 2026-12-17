@@ -1,0 +1,5 @@
+compressed-one.zstream 575d3ae17f88b3e00e2866f52970c2fb   608816
+cut.zstream 60b7d30f3c1493e2d14fae7d73a134e0   100000
+full-one.zstream b1d99698802ddbd259ed7bfd868c1415  1499896
+incr-one-two.zstream 00e859b35c3ae928b351a08f92b38d31   146704
+replication-three.zstream 9c96a50d6386d54c43d70cb2811b4d11  1707812

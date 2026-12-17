@@ -1,0 +1,13 @@
+# ls -loR
+total 579
+drwxr-xr-x  2 root wheel uarch      3 Dec 17 15:09 d
+-rw-r--r--  1 root wheel uarch 262144 Dec 17 15:09 random
+-rw-r--r--  1 root wheel uarch 240000 Dec 17 15:09 text
+
+./d:
+total 9
+-rw-r--r--  1 root wheel uarch 7 Dec 17 15:09 f
+# sha256
+7b2441693c861bf6969869d8b6f45f098bc8ef07b78ca043a1cb663159aabb10 d/f
+e1eee6889e353c4799c38e08293e9ea7abe21649203d8ee63892533f61f16776 random
+fad66b40899964172b47e24d80c1bff1286a680a1b0f6e7fb31f395cc6f903c4 text

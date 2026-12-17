@@ -1,0 +1,11 @@
+abz3enc/ccm	encryption	aes-128-ccm
+abz3enc/ccm	keyformat	raw
+abz3enc/ccm	keystatus	available
+abz3enc/ccm	keylocation	file:///var/tmp/abz3-enc/enc.key
+abz3enc/ccm	pbkdf2iters	0
+abz3enc/gcm	encryption	aes-256-gcm
+abz3enc/gcm	keyformat	raw
+abz3enc/gcm	keystatus	available
+abz3enc/gcm	keylocation	file:///var/tmp/abz3-enc/enc.key
+abz3enc/gcm	pbkdf2iters	0
+feature@encryption	active

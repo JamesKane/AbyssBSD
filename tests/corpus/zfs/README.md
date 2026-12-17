@@ -58,3 +58,23 @@ Made by `tests/zfs/capture-z2.sh` on FreeBSD 15.1 amd64, 2026-12-14 (`z2/release
 
 `tests/pjdfstest/freebsd-zfs.txt` is pjdfstest's result on a new pool of 15.1's defaults
 (`cargo xtask --remote pjdfstest --baseline --fs zfs`).
+
+## Stage Z3 (docs/ZFS-Z3.md §3, step 1)
+
+Made by `tests/zfs/capture-z3.sh` on FreeBSD 15.2 amd64 (OpenZFS 2.4.4), 2026-12-17 (`z3/release.txt`).
+
+- `z3/abz3snap.img.zst`: a pool with a dataset and a child, snapshots `s1` and `s2` (recursive), a
+  bookmark, a clone and a promotion. `abz3snap-zfs-list.txt` lists it; `abz3snap-snapdir-hidden.txt`
+  and `abz3snap-snapdir-visible.txt` are `.zfs` as FreeBSD shows it (`ls`, `stat`, `mount -p`,
+  `df`, `st_dev`, read-only refusals, rename and destroy of a mounted snapshot, forced unmounts, a
+  file held open); `abz3snap-promote.txt`, `abz3snap-diff.txt` and `abz3snap-clone-listing.txt`.
+- `z3/streams/`: `full-one`, `incr-one-two`, `replication-three` (`-R`), `compressed-one`
+  (`-c -L -e`), `cut` (a stream cut short) and the raw stream of the encrypted dataset, each
+  `zstd`-compressed, `sums.txt` for the uncompressed streams, `full-one.dump` (`zstreamdump`).
+  `abz3send-received-listing.txt` and `-zfs-list.txt` are what FreeBSD shows after receiving them.
+- `z3/abz3vol.img.zst` and `abz3vol-volumes.txt`: volumes (`volmode` default, `dev` and `none`, a
+  sparse one), `diskinfo`, `geom`, a pattern's sum, a UFS on one, a resize, `snapdev`, a destroy of
+  an open volume.
+- `z3/abz3enc.img.zst`: datasets `gcm` (`aes-256-gcm`) and `ccm` (`aes-128-ccm`) with the raw key
+  `enc.key` (the bytes 0 to 31); `abz3enc-properties.txt`, `abz3enc-keys.txt` (mount without a key,
+  load, a wrong key) and the listings.

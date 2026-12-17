@@ -1,0 +1,6 @@
+# promote the clone
+NAME            ORIGIN
+abz3snap        -
+abz3snap/a      abz3snap/clone@s1
+abz3snap/a/b    -
+abz3snap/clone  -

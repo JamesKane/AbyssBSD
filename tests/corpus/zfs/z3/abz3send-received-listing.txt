@@ -1,0 +1,16 @@
+# ls -loR
+total 2852
+drwxr-xr-x  2 root wheel uarch       4 Dec 17 15:08 dir
+-rw-r--r--  1 root wheel uarch 2097152 Dec 17 15:08 holes
+-rw-r--r--+ 1 root wheel uarch  524288 Dec 17 15:08 random
+-rw-r--r--  1 root wheel uarch  660004 Dec 17 15:08 text
+
+./dir:
+total 10
+-rw-r--r--  1 root wheel uarch 6 Dec 17 15:08 added
+prw-r--r--  1 root wheel uarch 0 Dec 17 15:08 fifo
+# sha256
+3428719b7688c78a0cc8ba4b9e80b4e464c815fbccfd4b20695a15ffcefc22af dir/added
+878da851f6b9e3138f54f47722b5235ad5682b8d47b3a3f90e30fb6d14e9ea2d holes
+ad3a31210a36e1ab3eb55335225e140a7bd5639fd0eeb34c586f64d1152f4741 random
+c63508d86131fc20d9f01a1082874945218480b3b4c731cf751a6836e05f0329 text

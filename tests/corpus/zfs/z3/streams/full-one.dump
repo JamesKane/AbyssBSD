@@ -1,0 +1,26 @@
+BEGIN record
+	hdrtype = 1
+	features = 4
+	magic = 2f5bacbac
+	creation_time = 6b244f4e
+	type = 2
+	flags = 0xc
+	toguid = 8f32346f18b55bec
+	fromguid = 0
+	toname = abz3send/src@one
+	payloadlen = 0
+END checksum = 1ed43a2cf649d/a0729c90493d7ec3/187b4fad84e5e004/f43752f6761e1230
+SUMMARY:
+	Total DRR_BEGIN records = 1 (0 bytes)
+	Total DRR_END records = 1 (0 bytes)
+	Total DRR_OBJECT records = 13 (1496 bytes)
+	Total DRR_FREEOBJECTS records = 5 (0 bytes)
+	Total DRR_WRITE records = 20 (1479680 bytes)
+	Total DRR_WRITE_BYREF records = 0 (0 bytes)
+	Total DRR_WRITE_EMBEDDED records = 0 (0 bytes)
+	Total DRR_FREE records = 20 (0 bytes)
+	Total DRR_SPILL records = 0 (0 bytes)
+	Total records = 60
+	Total payload size = 1481176 (0x1699d8)
+	Total header overhead = 18720 (0x4920)
+	Total stream length = 1499896 (0x16e2f8)

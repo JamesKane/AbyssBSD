@@ -1,0 +1,11 @@
+NAME                       USED
+abz3recv                  4.33M
+abz3recv/full             1.72M
+abz3recv/full@one          216K
+abz3recv/full@two            0B
+abz3recv/src              1.89M
+abz3recv/src@one           216K
+abz3recv/src@two            56K
+abz3recv/src@three           0B
+abz3recv/src/child         100K
+abz3recv/src/child@three     0B

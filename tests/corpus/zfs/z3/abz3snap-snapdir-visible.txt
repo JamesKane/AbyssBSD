@@ -1,0 +1,87 @@
+# snapdir=visible
+# ls -la a (with .zfs)
+total 86
+drwxr-xr-x  5 root wheel     6 Dec 17 15:08 .
+drwxr-xr-x  4 root wheel     4 Dec 17 15:08 ..
+dr-xr-xr-x+ 3 root wheel     3 Dec 17 15:08 .zfs
+-rw-r--r--  1 root wheel     4 Dec 17 15:08 added
+drwxr-xr-x  3 root wheel     3 Dec 17 15:08 b
+drwxr-xr-x  2 root wheel     3 Dec 17 15:08 d
+-rw-r--r--  1 root wheel 34000 Dec 17 15:08 text
+# before a snapshot is entered: mount -p lists no snapshot
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+abz3snap/a@s2		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s2 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+abz3snap/a@s1		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+# ls -R a/.zfs/snapshot/s1 (mounts it)
+total 76
+drwxr-xr-x  2 root wheel uarch     2 Dec 17 15:08 b
+drwxr-xr-x  2 root wheel uarch     3 Dec 17 15:08 d
+lrwxr-xr-x  1 root wheel uarch     4 Dec 17 15:08 link -> text
+-rw-r--r--  1 root wheel uarch 34000 Dec 17 15:08 text
+
+./b:
+total 0
+
+./d:
+total 9
+-rw-r--r--  1 root wheel uarch 4 Dec 17 15:08 f
+# mount -p while mounted
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+abz3snap/a@s2		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s2 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+abz3snap/a@s1		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+# df of the snapshot and of the dataset
+Filesystem 1024-blocks Used Avail Capacity Mounted on
+abz3snap/a@s1 56196 152 56044 0% /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1
+abz3snap/a 56200 156 56044 0% /var/tmp/abz3-capture/alt/abz3snap/a
+# st_dev of the dataset, a snapshot, its neighbour
+10658727147891139281
+11459824722151167671
+13545397070694169557
+# the snapshot is read-only
+sh: cannot create /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1/new: Read-only file system
+rm: /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1/text: Read-only file system
+# s1 text sum, s2 text sum, d/f of each
+b12c0c4f87564ca6af6475f829d3e875f02fc424f04dd30f0dc7f4aabb6a5f76
+b12c0c4f87564ca6af6475f829d3e875f02fc424f04dd30f0dc7f4aabb6a5f76
+one
+two
+# unmount the snapshot, its dataset remains
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+abz3snap/a@s2		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s2 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+# rename a snapshot while it is mounted
+s1
+s2renamed
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+# destroy a snapshot while it is mounted
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+# .zfs/shares
+cd: /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/shares: No such file or directory
+# forced unmounts of a mounted snapshot
+cannot open 'abz3snap/a@s1': snapshot delimiter '@' is not expected here
+zfs unmount -f: 1
+abz3snap		/var/tmp/abz3-capture/alt/abz3snap zfs	rw,nfsv4acls 	0 0
+abz3snap/a		/var/tmp/abz3-capture/alt/abz3snap/a zfs	rw,nfsv4acls 	0 0
+abz3snap/a/b		/var/tmp/abz3-capture/alt/abz3snap/a/b zfs	rw,nfsv4acls 	0 0
+abz3snap/clone		/var/tmp/abz3-capture/alt/abz3snap/clone zfs	rw,nfsv4acls 	0 0
+abz3snap/a@s1		/var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1 zfs	ro,nosuid,noatime,nfsv4acls 	0 0
+# mount -f over a snapshot directory
+mount: abz3snap/a@s1: Device busy
+mount over: 1
+# a file held open across the unmount
+umount: unmount of /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/snapshot/s1 failed: Device busy
+umount busy: 1

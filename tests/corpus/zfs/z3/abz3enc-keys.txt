@@ -1,0 +1,7 @@
+abz3enc/gcm	unavailable
+cannot mount 'abz3enc/gcm': encryption key not loaded
+mount without key: 1
+abz3enc/gcm	available
+# a wrong key
+Key load error: Incorrect key provided for 'abz3enc/gcm'.
+load wrong: 255

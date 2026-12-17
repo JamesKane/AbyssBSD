@@ -1,0 +1,26 @@
+# snapdir=hidden
+hidden
+# ls -la a (no .zfs)
+total 86
+drwxr-xr-x  4 root wheel     6 Dec 17 15:08 .
+drwxr-xr-x  4 root wheel     4 Dec 17 15:08 ..
+-rw-r--r--  1 root wheel     4 Dec 17 15:08 added
+drwxr-xr-x  2 root wheel     3 Dec 17 15:08 b
+drwxr-xr-x  2 root wheel     3 Dec 17 15:08 d
+-rw-r--r--  1 root wheel 34000 Dec 17 15:08 text
+# ls -la a/.zfs
+total 1
+ 1 dr-xr-xr-x+ 3 root wheel -     3 Dec 17 15:08 .
+34 drwxr-xr-x  4 root wheel uarch 6 Dec 17 15:08 ..
+ 2 dr-xr-xr-x+ 4 root wheel -     4 Dec 17 15:08 snapshot
+# ls -la a/.zfs/snapshot
+total 2
+dr-xr-xr-x+ 4 root wheel -     4 Dec 17 15:08 .
+dr-xr-xr-x+ 3 root wheel -     3 Dec 17 15:08 ..
+drwxr-xr-x  4 root wheel uarch 6 Dec 17 15:08 s1
+drwxr-xr-x  4 root wheel uarch 6 Dec 17 15:08 s2
+# stat of the entries
+.zfs: Directory 40555 0 0 3 3
+.zfs/snapshot: Directory 40555 0 0 4 4
+stat: /var/tmp/abz3-capture/alt/abz3snap/a/.zfs/shares: No such file or directory
+.zfs/snapshot/s1: Directory 40755 0 0 6 4

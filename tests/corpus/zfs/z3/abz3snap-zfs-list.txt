@@ -1,0 +1,16 @@
+# zfs list -t all
+NAME             MOUNTPOINT                                CANMOUNT  ORIGIN         WRITTEN
+abz3snap         /var/tmp/abz3-capture/alt/abz3snap        on        -                    0
+abz3snap@s1      -                                         -         -                  96K
+abz3snap@s2      -                                         -         -                    0
+abz3snap/a       /var/tmp/abz3-capture/alt/abz3snap/a      on        -                    0
+abz3snap/a@s1    -                                         -         -                 152K
+abz3snap/a@s2    -                                         -         -                  80K
+abz3snap/a#bm1   -                                         -         -                    -
+abz3snap/a/b     /var/tmp/abz3-capture/alt/abz3snap/a/b    on        -                    0
+abz3snap/a/b@s1  -                                         -         -                 100K
+abz3snap/a/b@s2  -                                         -         -                  60K
+abz3snap/clone   /var/tmp/abz3-capture/alt/abz3snap/clone  on        abz3snap/a@s1        0
+# bookmarks
+NAME            CREATETXG
+abz3snap/a#bm1         10

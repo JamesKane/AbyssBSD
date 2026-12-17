@@ -1,0 +1,18 @@
+# ls -loR
+total 85
+drwxr-xr-x  2 root wheel uarch     2 Dec 17 15:08 b
+-rw-r--r--  1 root wheel uarch    11 Dec 17 15:08 clone-file
+drwxr-xr-x  2 root wheel uarch     3 Dec 17 15:08 d
+lrwxr-xr-x  1 root wheel uarch     4 Dec 17 15:08 link -> text
+-rw-r--r--  1 root wheel uarch 34000 Dec 17 15:08 text
+
+./b:
+total 0
+
+./d:
+total 9
+-rw-r--r--  1 root wheel uarch 4 Dec 17 15:08 f
+# sha256
+971f628ba199e4f1a53e306b159ca562eb52ab3e236469d9ac2d81f4621fb576 clone-file
+2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806 d/f
+b12c0c4f87564ca6af6475f829d3e875f02fc424f04dd30f0dc7f4aabb6a5f76 text

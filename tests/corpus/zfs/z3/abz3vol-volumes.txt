@@ -1,0 +1,42 @@
+# ls /dev/zvol
+total 0
+crw-r-----  1 root operator 0x101 Dec 17 15:08 sparse
+crw-r-----  1 root operator  0xfc Dec 17 15:08 v1
+crw-r-----  1 root operator 0x102 Dec 17 15:08 vdev
+# diskinfo -v
+/dev/zvol/abz3vol/v1
+	512         	# sectorsize
+	16777216    	# mediasize in bytes (16M)
+	32768       	# mediasize in sectors
+	8192        	# stripesize
+	0           	# stripeoffset
+	Yes         	# TRIM/UNMAP support
+	Unknown     	# Rotation rate in RPM
+
+# geom provider (names only)
+zfs::zvol::abz3vol/v1 ZFS::ZVOL zvol/abz3vol/v1
+ zvol/abz3vol/v1 DEV 
+zfs::zvol::abz3vol/sparse ZFS::ZVOL zvol/abz3vol/sparse
+ zvol/abz3vol/sparse DEV 
+# dd a pattern in and sum
+fc082c4d3194897236a29a4f05ef4ffe
+# newfs and a file
+aeba7d3b23b480e434ca460f553bdcdedd8196286f704a579527c283608cb3e3
+** Phase 4 - Check Reference Counts
+** Phase 5 - Check Cyl groups
+3 files, 202 used, 24101 free (21 frags, 3010 blocks, 0.1% fragmentation)
+# resize and snapdev
+/dev/zvol/abz3vol/v1	512	25165824	49152	8192	0
+sparse
+v1
+v1@snap
+vdev
+/dev/zvol/abz3vol/v1@snap	512	25165824	49152	8192	0
+# destroy a volume that is open
+cannot destroy 'abz3vol/vdev': dataset is busy
+destroy open: 1
+# delete
+volsize	24M
+volblocksize	8K
+volmode	default
+refreservation	26.8M
