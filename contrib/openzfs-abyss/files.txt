@@ -201,3 +201,4 @@ zstd/lib/compress/zstd_opt.c
 os/freebsd/spl/list.c
 os/freebsd/spl/spl_string.c
 os/freebsd/spl/spl_sunddi.c
+os/freebsd/zfs/zio_crypt.c
