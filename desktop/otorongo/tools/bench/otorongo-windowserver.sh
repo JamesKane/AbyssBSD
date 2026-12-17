@@ -28,6 +28,19 @@
 #          clients connect), the load arrived, the healthy client keeps the
 #          display's rate.
 #
+#   E0-E5  the effect lanes (docs/EFFECTS.md §5): oto-effectbench, a headless
+#          WindowServer and a test client in one process at 240 Hz, effects ON
+#          (default durations), the next effect started as the last ends.
+#          E0-idle (nothing running, the tick installed), E1-scale, E2-genie
+#          (8 windows, one minimised and restored again and again), E3-expose
+#          (12 windows; open, hover moving, close), E4-sheet (a sheet slides
+#          in, goes, again), E5-menu (a menu opens, closes and fades, again).
+#          At most 5 per mille missed, composite cost p99 under 4000 us (one
+#          frame is 4167), an effect in flight in at least 40 % of the measured
+#          frames (else the lane measured an idle server); missed flips and
+#          cost p99 also held to 2 sigma like C1. OTO_EFFECT_FRAMES sets the
+#          measured frames (default 192; E0 uses 120); a lane takes about 1 s.
+#
 # What C2 needs from the WindowServer (the contract for P2.5):
 #   - `headless ... --socket PATH` listens on PATH for Wayland clients;
 #   - its report has the lines "missed flips      N of M", "client commits
@@ -219,5 +232,27 @@ c2_timed() {
 
 note "== C2"
 gated C2 c2_timed
+
+# ---- E0-E5: effects in flight (docs/EFFECTS.md §5) --------------------------
+# One process each (the server and a test client together), so a lane that
+# hangs ends at the cap. The figures are the C1 ones, under the lane's name.
+
+EFRAMES=${OTO_EFFECT_FRAMES:-192}
+effect_lane() {
+    name=$1 lane=$2 frames=$3
+    note "== $name"
+    gated "$name" c1 "$name" "$B/oto-effectbench" "$lane" --hz 240 --frames "$frames" --warmup 30 \
+        --assert-missed-permille 5 --assert-cost-p99-us 4000
+}
+if [ -x "$B/oto-effectbench" ]; then
+    effect_lane E0-idle idle 120
+    effect_lane E1-scale scale "$EFRAMES"
+    effect_lane E2-genie genie "$EFRAMES"
+    effect_lane E3-expose expose "$EFRAMES"
+    effect_lane E4-sheet sheet "$EFRAMES"
+    effect_lane E5-menu menu "$EFRAMES"
+else
+    note "== effect lanes"; note "   FAIL: $B/oto-effectbench is not built"; failed=1
+fi
 
 exit $failed

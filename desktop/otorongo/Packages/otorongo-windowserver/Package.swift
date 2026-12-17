@@ -68,6 +68,11 @@ let package = Package(
             "WindowServerCore", "CWaylandTestClient", "CWlroots",
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        // The effect lanes of the benches (docs/EFFECTS.md §5): the server and
+        // the test client in one process, effects on, frames measured.
+        .executableTarget(name: "oto-effectbench", dependencies: [
+            "WindowServerCore", "CWaylandTestClient", "CWlroots",
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "TestClientTests", dependencies: [
             .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),

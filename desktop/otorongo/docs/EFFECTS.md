@@ -91,18 +91,40 @@ The tick runs in the latch's thread before the latch; effect **end** calls `refr
 
 ## 5. What to bench (the owner runs these in the jail; none was run here)
 
-New lanes for `tools/dev bench`, each at the existing 2σ gate, `--reduce-effects 0`,
-pinning an effect with a long duration so it stays in flight (`Compositor.pinEffects`):
+The lanes are written and wired into `tools/dev bench` (`tools/bench/otorongo-windowserver.sh`,
+after C2), each at the existing 2σ gate (`gate.sh`) and with the same absolute limits as C1.
+They are run by `oto-effectbench LANE` (`Packages/otorongo-windowserver/Sources/oto-effectbench`):
+a headless WindowServer and a test client in one process at 240 Hz, **effects ON** (reduce off,
+the default durations), 1024×768. The effect is not pinned: pinning holds one warp and the
+latch then sees the same picture each frame, which is not the cost of an effect that moves. Instead
+the next effect starts the moment the last ends (minimise, then restore; a new sheet; a new
+menu), so one is in flight for most of the measured frames. Each lane reports the share of
+measured frames with an effect running and **fails under 40 %**, so it cannot measure an idle
+server and call it green.
 
-1. **E0 idle**: the ordinary latch p99 with the tick installed, no effect. Must equal the
-   baseline within 2σ.
-2. **E1 scale in flight**, 8 windows, one flying; **E2 genie in flight**, same; the latch
-   cost p99 and missed flips.
-3. **E3 Exposé open**, 12 windows, hover moving: latch cost p99; entries stay ≤ 512.
-4. **E4 sheet slide**, **E5 menu fade**: latch cost p99 (both are one or ten nodes).
+| Lane | Does | Frames |
+|---|---|---|
+| `E0-idle` | 8 windows, nothing running: the tick installed, no effect (the baseline) | 120 |
+| `E1-scale` | 8 windows; one minimised and restored again and again (scale) | 192 |
+| `E2-genie` | the same, genie | 192 |
+| `E3-expose` | 12 windows; Exposé opens, the hover moves every 4 frames over 12 windows, it closes, again | 192 |
+| `E4-sheet` | a sheet is made, attached (slides in over 0.2 s), held, destroyed, again | 192 |
+| `E5-menu` | a menu from a layer surface opens, is drawn, closes and fades (0.15 s), again | 192 |
+
+Each runs 30 warm-up frames first (the latch margin learns the display), then reports missed flips
+and composite cost p50/p99 over the measured frames, in the words C1 uses, so the gate reads
+`E1-scale.missed` and `E1-scale.cost-p99-us` (floors 1 and 10 %) as it does `C1-headless`'s.
+Limits: at most 5 per mille missed, cost p99 under 4000 µs (a frame is 4167 µs). The cost limit
+is a first guess made without a run: change it from the first results, and the 2σ gate takes over
+once a host has 8 runs. `OTO_EFFECT_FRAMES` changes the measured frames (default 192).
+
+Not covered: E3's "entries stay ≤ 512" is not asserted (a full scene falls back to one piece
+per entry by design); and the **allocation** and **C6** items below.
+
 5. **Allocations**: `WindowServer bench-alloc` with an effect pinned in flight must stay at
    zero allocations per frame. **Not measured**: this is argued from the code, and the
-   bench is the owner's.
+   bench is the owner's. (`bench-alloc` has no clients that start an effect; this needs
+   the effect started inside it, or `oto-effectbench` under the probe.)
 6. **C6**: F9 → first frame with windows moving, in frames (`EffectsTests` checks the state
    change is immediate; the frame count needs the real display).
 

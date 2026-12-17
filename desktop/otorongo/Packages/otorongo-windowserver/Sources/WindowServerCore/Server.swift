@@ -220,6 +220,27 @@ package final class Server {
         for kind in [ReplyKind.menu, .switching, .pointer] { repliesFrom[kind] = replies(kind).count }
     }
 
+    /// The main display's frames since `beginMeasurement`: how many, how many
+    /// missed their flip, and the p50 and p99 of what compositing them cost
+    /// (ns). For the effect benches (`oto-effectbench`), which print them as
+    /// the C1 benches do. Off the frame path: it sorts a copy.
+    package func measuredFrames() -> (frames: Int, missed: Int, costP50Ns: UInt64, costP99Ns: UInt64) {
+        guard let r = recorders.first else { return (0, 0, 0, 0) }
+        let from = measureFrom.first ?? 0
+        let n = min(Int(r.count &- from), r.retained)
+        var costs: [UInt64] = []
+        costs.reserveCapacity(n)
+        var missed = 0
+        for i in (r.retained - n)..<r.retained {
+            let f = r.retainedRecord(i)
+            costs.append(f.costNs)
+            if f.missed { missed += 1 }
+        }
+        costs.sort()
+        func at(_ p: Double) -> UInt64 { costs.isEmpty ? 0 : costs[Int((p / 100 * Double(costs.count - 1)).rounded())] }
+        return (n, missed, at(50), at(99))
+    }
+
     /// The run's summary, for `headless --socket --frames` and the C2 bench:
     /// missed flips over every output's frames since `beginMeasurement` (or
     /// the start), the commits clients made in that time, and the main
