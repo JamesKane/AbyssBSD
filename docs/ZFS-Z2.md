@@ -1104,3 +1104,8 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   1502000, and the helper's size) and `sound`; they are B4's re-recording of the differential
   runs (BASELINE-15.2.md), not ZFS's. Without `--quick` the run ends in the missing 15.2 kyua
   baseline, also B4's.
+  Then `fstat`, `procstat` and `sound` were recorded again on stock FreeBSD 15.2 (both architectures),
+  and the full runs (`--quick`, every scenario) pass: `x86_64-shell: 16 differential scenarios as
+  on FreeBSD`, `aarch64-shell: 16 ...`, the known differences (`vmmap`, two device resources)
+  as listed. Only the stock-test comparison, which `--quick` leaves out, still waits for B4's 15.2
+  kyua baseline.

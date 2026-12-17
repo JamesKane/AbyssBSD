@@ -6,9 +6,9 @@ PID PPID PGID SID TSID THR LOGIN WCHAN EMUL COMM
 (exit 0)
 $ procstat -b <files> <threads> <sleeper>
 PID COMM OSREL PATH
-<files> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<threads> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<sleeper> sleep 1501000 /bin/sleep
+<files> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<threads> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<sleeper> sleep 1502000 /bin/sleep
 (exit 0)
 $ procstat -c <files> <threads> <sleeper>
 PID COMM ARGS
@@ -807,7 +807,7 @@ PID COMM AUXV VALUE
 <sleeper> sleep AT_BASE <addr>
 <sleeper> sleep AT_EHDRFLAGS 0
 <sleeper> sleep AT_EXECPATH <addr>
-<sleeper> sleep AT_OSRELDATE 1501000
+<sleeper> sleep AT_OSRELDATE 1502000
 <sleeper> sleep AT_CANARY <addr>
 <sleeper> sleep AT_CANARYLEN 64
 <sleeper> sleep AT_NCPUS 4
@@ -886,13 +886,13 @@ PID RESOURCE ID USAGE
 (exit 0)
 $ procstat binary <sleeper>
 PID COMM OSREL PATH
-<sleeper> sleep 1501000 /bin/sleep
+<sleeper> sleep 1502000 /bin/sleep
 (exit 0)
 $ cat ab.out
 PID COMM OSREL PATH
-<files> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<p2> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<threads> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<kq> diffproc 1501000 /usr/tests/diff/bin/diffproc
-<sleeper> sleep 1501000 /bin/sleep
+<files> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<p2> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<threads> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<kq> diffproc 1502000 /usr/tests/diff/bin/diffproc
+<sleeper> sleep 1502000 /bin/sleep
 (exit 0)

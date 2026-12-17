@@ -20,6 +20,8 @@ caps = INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
 bitperfect = 0
 autoconv = 1
 realtime = 0
+eq = 0
+eq_preamp = +0.0dB
 play.format = s16le:2.0
 play.rate = 48000
 play.vchans = 1
@@ -49,6 +51,8 @@ caps = INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
 bitperfect = 0
 autoconv = 1
 realtime = 0
+eq = 0
+eq_preamp = +0.0dB
 play.format = s16le:2.0
 play.rate = 48000
 play.vchans = 1
@@ -96,10 +100,72 @@ swbuf.blkcnt = 8
 swbuf.free = 8192
 swbuf.ready = 0
 feederchain = [vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]
+dsp0.play.1
+name = dsp0.play.1
+parentchan =
+unit = 1
+caps = MMAP,OUTPUT,REALTIME,TRIGGER
+latency = 2
+rate = 48000
+format = s16le:2.0
+pid = -1
+proc = <UNUSED>
+interrupts = 0
+xruns = 0
+feedcount = 0
+volume = 0.45:0.45
+hwbuf.format = s16le:2.0
+hwbuf.rate = 48000
+hwbuf.size_bytes = 2048
+hwbuf.size_frames = 512
+hwbuf.blksz = 1024
+hwbuf.blkcnt = 2
+hwbuf.free = 2048
+hwbuf.ready = 0
+swbuf.format = s16le:2.0
+swbuf.rate = 48000
+swbuf.size_bytes = 8192
+swbuf.size_frames = 2048
+swbuf.blksz = 1024
+swbuf.blkcnt = 8
+swbuf.free = 8192
+swbuf.ready = 0
+feederchain = [vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]
 dsp0.record.0
 name = dsp0.record.0
 parentchan =
-unit = 1
+unit = 2
+caps = INPUT,MMAP,REALTIME,TRIGGER
+latency = 2
+rate = 48000
+format = s16le:2.0
+pid = -1
+proc = <UNUSED>
+interrupts = 0
+xruns = 0
+feedcount = 0
+volume = 0.45:0.45
+hwbuf.format = s16le:2.0
+hwbuf.rate = 48000
+hwbuf.size_bytes = 2048
+hwbuf.size_frames = 512
+hwbuf.blksz = 1024
+hwbuf.blkcnt = 2
+hwbuf.free = 2048
+hwbuf.ready = 0
+swbuf.format = s16le:2.0
+swbuf.rate = 48000
+swbuf.size_bytes = 32768
+swbuf.size_frames = 8192
+swbuf.blksz = 256
+swbuf.blkcnt = 128
+swbuf.free = 32768
+swbuf.ready = 0
+feederchain = [hardware -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> vchans]
+dsp0.record.1
+name = dsp0.record.1
+parentchan =
+unit = 3
 caps = INPUT,MMAP,REALTIME,TRIGGER
 latency = 2
 rate = 48000
@@ -136,16 +202,24 @@ usage: sndctl [--libxo] [-f device] [-hov] [control[=value] ...]
 $ mixer
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.75:0.75 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 (exit 0)
 pcm0:mixer: rec
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.75:0.75 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 vol.volume=0.75:0.75
 vol.mute=off
+bass.volume=0.50:0.50
+bass.mute=off
+treble.volume=0.50:0.50
+treble.mute=off
 pcm.volume=0.75:0.75
 pcm.mute=off
 rec.volume=0.75:0.75
@@ -154,40 +228,50 @@ rec.recsrc=add
 vol.volume: 0.75:0.75 -> 0.50:0.50
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.50:0.50 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.50:0.50 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 vol.volume: 0.50:0.50 -> 0.40:0.40
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.40:0.40 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.40:0.40 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 mixer: : no such device
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.40:0.40 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 mixer: nosuch: no such device
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.40:0.40 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 (exit 0)
-mixer: cannot set default unit to 99: Invalid argument
+mixer: No such mixer unit: 99
+(exit 1)
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
 vol = 0.40:0.40 pbk
-pcm = 0.75:0.75 pbk
-rec = 0.75:0.75 rec src
-(exit 0)
-pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
-vol = 0.40:0.40 pbk
+bass = 0.50:0.50 pbk
+treble = 0.50:0.50 pbk
 pcm = 0.75:0.75 pbk
 rec = 0.75:0.75 rec src
 (kldunload 0)
