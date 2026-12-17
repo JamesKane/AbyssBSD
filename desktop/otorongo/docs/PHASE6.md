@@ -197,3 +197,37 @@ written but only the jail compiles and tests it): one pollable descriptor, folde
 folder told once however many changes. The Finder reads the folders it shows again when told, through a dispatch
 read source on that descriptor; its timer is now a 10 s safety net (names that are not text, network disks, the
 system's limit), not the 2 s poll. Five tests, no waiting.
+
+### S4. Effects and Exposé (2026-12-17)
+`WindowServerCore/Effects.swift`, `EffectsMath.swift`; budgets and bench lanes in [EFFECTS.md](EFFECTS.md). Scale
+minimise and restore (reversible mid-flight), genie as an option (`OTO_MINIMIZE_EFFECT=genie`; 8 px strips, since
+the renderer only draws axis-aligned boxes: stepped, not smooth), sheet slide-in 0.2 s, menu fade 0.15 s, Exposé on
+F9 (grid, live textures, hover title, click picks, Esc returns). Driven by the frame clock before each latch, two
+empty-array checks when idle. `OTO_REDUCE_EFFECTS=1` or `--reduce-effects 1` zeroes every duration; **`oto-livescene`
+sets it** (a still taken while a sheet slides failed `aSheetHangsUnderItsParentsTitleBar`; found by the full test
+run). WindowServer 245 tests.
+- **Open:** the Dock does not tell the WindowServer where its tiles are (the protocol's `set_minimize_target` was only
+  planned; the effect aims at the middle of the Dock's top edge); sheets do not slide out; Exposé skips minimised
+  windows and has no F10/F11 or hot corners.
+
+### S5. Audit, Terminal (2026-12-17)
+- **Audit:** 62 "storage involving unsafe types" warnings gone: 61 types `@safe`, 1 `@unsafe`, each with its reason
+  ([AUDIT-UNSAFE.md](AUDIT-UNSAFE.md)). Verdicts rest on reading each type's storage, init and deinit, not on every method.
+- **Terminal:** Inspector (⌘I; Shell, Processes, Emulation, Buffer, Display, Color, Window) and Preferences (⌘,),
+  composed, no pictures checked (no scene yet); font, colour and cursor choice and foreground-process lists are
+  dimmed or absent. 14 new tests.
+- **Still not done from the carry-overs:** `applicationDockMenu` (a protocol between an application and the Dock) and
+  bidi text (UAX #9: still the said-once note).
+
+### S6. Foreign-app polish (2026-12-17)
+GTK theme "Otorongo-Aqua" (GTK 3 and 4 CSS, 65 images rendered from the Aqua parts), icon theme "Otorongo" (38 icons)
+and Xcursor theme "Otorongo" (18 cursors, four sizes), `tools/foreign/install.sh`, [FOREIGN-THEME.md](FOREIGN-THEME.md).
+GTK 4 was loaded in a headless compositor and looked right; GTK 3 was never loaded (not installed here); menus,
+popovers and scroll bars were not rendered; Qt is documented only. **Qt dbusmenu menus and XWayland are not built**
+(P6.0d: opt-in; moved to a later phase). Graphite is not built (P6.0c: needs references).
+
+### Gates run on Linux (2026-12-17)
+`tools/dev test`: every package green (the AppKit suite's `theBarDescribesValidatesSubscribesAndChooses` has a
+0.5 s deadline and failed once under load: a pre-existing flake to harden); `tools/dev check` ok; all 80 non-Tiger
+reference scenes PASS except `sysprefs-intl-1` and `-5` (recorded FAILs); greeter, lock and System Preferences
+smokes ok. A screenshot of a real session is in the README (`tools/screenshot-desktop.sh`).
