@@ -26,7 +26,7 @@ public enum FrameArt {
         case pressed(Button)
     }
 
-    public enum Button: Hashable, Sendable, CaseIterable {
+    @frozen public enum Button: Hashable, Sendable, CaseIterable {
         case close, minimize, zoom
 
         public var part: String {

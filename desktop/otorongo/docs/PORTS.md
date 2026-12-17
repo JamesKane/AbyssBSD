@@ -13,7 +13,7 @@ dependencies compile their dependencies from source, so one port per package wou
 | Port | Package | Contents |
 |---|---|---|
 | `x11/otorongo` | `otorongo` | What `tools/stage-install.sh` stages, minus the SDK: `bin/` (`loginwindow`, `WindowServer`, `open`, `otorongo-session`), `libexec/otorongo/` (the session's components), `share/otorongo/LaunchAgents`, `Applications/` (`Finder`, `TextEdit`, `Terminal`, `Preview`, `System Preferences`, `Activity Monitor`); rc.d scripts `otorongo_session` and `otorongo_settings_helper`; PAM service sample `etc/pam.d/otorongo.sample` |
-| `devel/otorongo-devel` | `otorongo-devel` | The SDK, staged by `tools/stage-sdk.sh`: `bin/otorongo-bundle`, `lib/otorongo/sdk/` (`Modules/*.swiftmodule`, `lib/libAppKit.a`, `include/module.modulemap` and headers, `plugins/AppKitMacros`), `share/doc/otorongo-devel/SDK.md` |
+| `devel/otorongo-devel` | `otorongo-devel` | The SDK, staged by `tools/stage-sdk.sh`: `bin/otorongo-bundle`, `lib/otorongo/sdk/` (`Modules/*.swiftinterface`, `lib/libAppKit.a`, `include/module.modulemap` and headers, `plugins/AppKitMacros`), `share/doc/otorongo-devel/SDK.md` |
 | `x11/otorongo-foreign` | `otorongo-foreign` | `lib/firefox/distribution/policies.json` (`browser.tabs.inTitlebar` = 0, status `default`), the GTK 3/4 theme `Otorongo-Aqua`, the icon and Xcursor theme `Otorongo`, `share/otorongo/foreign/settings.ini`, `share/doc/otorongo-foreign/` (Qt notes, FOREIGN-THEME.md). Options `FIREFOX` (default on: depends on `www/firefox`) and `GIMP` (off: `graphics/gimp-app`) |
 
 `x11/otorongo/Makefile.common` is included by all three: the one source distfile (`GH_ACCOUNT=JamesKane`,
@@ -43,11 +43,15 @@ First cut (spike G, option 3): the programs link the Swift runtime and Foundatio
 
 ### The SDK, and what it lacks
 
-`devel/otorongo-devel` ships `.swiftmodule` directories, **not `.swiftinterface` files**: the kits are built without
-`-emit-module-interface`, so the modules work only with the exact `swift6` that built them (a run dependency). Adding
-interfaces is the library-evolution follow-up ([ADR-0007](adr/0007-multiple-packages.md)). The SDK is checked by
-compiling and linking `import AppKit` and an `@Responder` class with `swiftc` against the staged tree in the jail (§4);
-`SDK.md` has the command line. SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
+`devel/otorongo-devel` ships **`.swiftinterface` files** for the kits (`lib/otorongo/sdk/Modules/`), built by `tools/build-sdk.sh`
+(`swift build --enable-parseable-module-interfaces` with `-enable-library-evolution` for every kit, in
+`Packages/otorongo-appkit/.build-sdk`), so a client's own Swift 6 compiles them on first use; `libAppKit.a` comes from the
+same build. The SDK is checked by compiling and linking `import AppKit` and an `@Responder` class with `swiftc` against the
+staged tree with no `.swiftmodule` anywhere (Linux, Swift 6.3.1; the jail has 6.4: §4); `SDK.md` has the command line.
+The kits' own manifests still ask for library evolution only for CoreGraphics, OtoRuntime and AppKit; the SDK build asks it
+of all of them, which needed `@frozen` on a few closed enums (RTF alignment and direction, wire results, the frame buttons)
+and the module `OtoAttributes` (it was `OtoAttributeValue`, named like its class, which a swiftinterface cannot spell).
+SwiftPM consumption (a `Package.swift` that finds the SDK) is not done.
 
 ### Not shipped
 

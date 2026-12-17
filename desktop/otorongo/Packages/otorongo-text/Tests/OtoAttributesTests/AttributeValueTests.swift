@@ -6,7 +6,7 @@
 
 import Testing
 import Foundation
-import OtoAttributeValue
+import OtoAttributes
 
 private final class Size: OtoAttributeValue, @unchecked Sendable {
     let n: Int

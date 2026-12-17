@@ -25,3 +25,4 @@ __pycache__/
 
 # Mac app bundles made by samples/make-mac-app.sh
 /build/
+.build-sdk/

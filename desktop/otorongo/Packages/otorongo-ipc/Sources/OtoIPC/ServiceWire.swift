@@ -38,7 +38,7 @@ public enum ServiceWire {
         }
     }
 
-    public enum Result: Equatable, Sendable {
+    @frozen public enum Result: Equatable, Sendable {
         /// Done, and these are the items now on the pasteboard.
         case done([Item])
         /// The provider's error, in its words.

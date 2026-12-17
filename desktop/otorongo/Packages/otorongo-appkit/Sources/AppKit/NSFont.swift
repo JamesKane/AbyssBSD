@@ -11,7 +11,7 @@
 
 @_spi(Otorongo) internal import Appearance
 @_spi(Otorongo) internal import OtoText
-@_exported import OtoAttributeValue
+@_exported import OtoAttributes
 
 #if OTO_OBJC
 @objc(NSFont) @objcMembers

@@ -12,11 +12,11 @@ public struct RTFColor: Equatable, Sendable {
 
 /// `natural` is "no alignment word": the leading edge of the paragraph (left, or right in a right-to-left one).
 /// `left` and `right` are the physical edges, from `\ql` and `\qr`.
-public enum RTFAlignment: Equatable, Sendable { case natural, left, right, center, justified }
+@frozen public enum RTFAlignment: Equatable, Sendable { case natural, left, right, center, justified }
 
 /// A writing direction. For a paragraph: `\ltrpar` and `\rtlpar`; `natural` is no word at all (the first strong
 /// character decides). For characters: `\ltrch` and `\rtlch`; `natural` is none set.
-public enum RTFDirection: Equatable, Sendable { case natural, leftToRight, rightToLeft }
+@frozen public enum RTFDirection: Equatable, Sendable { case natural, leftToRight, rightToLeft }
 
 public struct RTFTab: Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case left, right, center, decimal }

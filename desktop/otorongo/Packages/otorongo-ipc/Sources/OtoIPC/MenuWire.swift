@@ -544,7 +544,7 @@ extension MenuWire {
 }
 
 @_spi(Otorongo)
-public enum MenuWireError: Error, Equatable, CustomStringConvertible {
+@frozen public enum MenuWireError: Error, Equatable, CustomStringConvertible {
     case service(String)
     case noSuchApplication(String)
     case ambiguous(String, [String])

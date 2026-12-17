@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "OtoText", targets: ["OtoText"]),
         .library(name: "OtoTextModel", targets: ["OtoTextModel"]),
         .library(name: "OtoUndo", targets: ["OtoUndo"]),
-        .library(name: "OtoAttributeValue", targets: ["OtoAttributeValue"]),
+        .library(name: "OtoAttributes", targets: ["OtoAttributes"]),
         .library(name: "OtoRTF", targets: ["OtoRTF"]),
     ],
     dependencies: [
@@ -35,7 +35,7 @@ let package = Package(
         .target(name: "OtoUndo", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // The base class of AppKit's attribute values (NSFont, NSColor, ...), so
         // Foundation's NSAttributedString can hold them (spike P5.0a).
-        .target(name: "OtoAttributeValue", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .target(name: "OtoAttributes", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         // RTF as bytes, into a neutral model: no AppKit, no fonts (PHASE5 T4).
         .target(name: "OtoRTF", swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
         .testTarget(name: "OtoTextTests", dependencies: ["OtoText"], resources: [.copy("Fonts")],
@@ -43,6 +43,6 @@ let package = Package(
         .testTarget(name: "OtoTextModelTests", dependencies: ["OtoTextModel"]),
         .testTarget(name: "OtoRTFTests", dependencies: ["OtoRTF"]),
         .testTarget(name: "OtoUndoTests", dependencies: ["OtoUndo"]),
-        .testTarget(name: "OtoAttributeValueTests", dependencies: ["OtoAttributeValue"]),
+        .testTarget(name: "OtoAttributesTests", dependencies: ["OtoAttributes"]),
     ]
 )

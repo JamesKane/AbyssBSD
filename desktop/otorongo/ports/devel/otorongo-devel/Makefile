@@ -27,14 +27,13 @@ RUN_DEPENDS=	${SWIFT_ROOT}/lib/swift/freebsd/libswiftCore.so:lang/swift6 \
 		${_OTO_KITLIBS} \
 		otorongo>=${PORTVERSION}:x11/otorongo
 
-# The kits compile once for AppKit (the products' dependencies come with it) and otorongo-bundle once. Not the whole of
-# Packages/otorongo-appkit: its wc-runloop-probe test helper uses @testable and does not build in release.
-OTO_BUILD_STEPS=	otorongo-appkit:AppKit otorongo-devtools:otorongo-bundle
-
+# tools/build-sdk.sh builds the kits once with library evolution, so that every module has a .swiftinterface (a client
+# compiles them with its own Swift), and otorongo-bundle once.
 _OTO_STAGE=	${WRKDIR}/oto-sdk
 
 do-build:
-	@${_OTO_BUILD_TARGET}
+	${MKDIR} ${WRKDIR}/home ${WRKDIR}/tmp
+	cd ${WRKSRC} && ${SETENV} ${OTO_ENV} OTO_SWIFT_BUILD="${OTO_SWIFTBUILD}" ${SH} tools/build-sdk.sh -c release
 
 do-install:
 	cd ${WRKSRC} && ${SETENV} ${OTO_ENV} ${SH} tools/stage-sdk.sh -c release -p ${PREFIX} ${_OTO_STAGE}

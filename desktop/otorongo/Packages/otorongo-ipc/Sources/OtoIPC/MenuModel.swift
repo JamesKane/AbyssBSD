@@ -259,7 +259,7 @@ public enum Enablement: Equatable, Sendable {
 /// What running a command produced. Not `Void`: a script needs to know whether
 /// it worked and what it made .
 @_spi(Otorongo)
-public enum CommandResult: Equatable, Sendable {
+@frozen public enum CommandResult: Equatable, Sendable {
     case ok(String?)
     case refused(String)
 }

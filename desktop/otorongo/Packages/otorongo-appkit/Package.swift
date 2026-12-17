@@ -62,7 +62,7 @@ let package = Package(
             .product(name: "OtoText", package: "otorongo-text"),
             .product(name: "OtoTextModel", package: "otorongo-text"),
             .product(name: "OtoUndo", package: "otorongo-text"),
-            .product(name: "OtoAttributeValue", package: "otorongo-text"),
+            .product(name: "OtoAttributes", package: "otorongo-text"),
             .product(name: "OtoRTF", package: "otorongo-text"),
             .product(name: "Appearance", package: "otorongo-appearance"),
         ],
