@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! kyua's suite in bhyve, per test case (docs/MULTIUSER.md §14, ADR-0016's
 //! kyua target). `cargo xtask --remote kyua-baseline` records FreeBSD
-//! 15.1's own results; `cargo xtask --remote kyua` runs the same suite on
+//! 15.2's own results; `cargo xtask --remote kyua` runs the same suite on
 //! AbyssBSD and holds its results to those. Not under QEMU: emulated, the
 //! suite takes days, and its timing-sensitive tests measure the emulator.
 //! arm64's runs are on the Orange Pi 6 Plus.

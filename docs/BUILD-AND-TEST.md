@@ -5,7 +5,7 @@
 | Role | Machine | Notes |
 |---|---|---|
 | Primary dev | Linux workstation (Fedora) | Rust 1.99 via rustup, `qemu-system-{x86_64,aarch64}`, edk2 firmware (`/usr/share/edk2/{ovmf,aarch64,riscv}`) |
-| Build/test server | FreeBSD 15.1-RELEASE amd64, ssh alias `abyss-build` (currently 192.168.0.2; i7-12700KF, 20 threads, 128 GiB) | SSH key auth, `doas`. Provides `makefs`, `mkimg`, `newfs`, `fsck_ffs`, `kyua`, `bhyve`, real FreeBSD headers, and differential-testing reference |
+| Build/test server | FreeBSD 15.2-RELEASE amd64, ssh alias `abyss-build` (currently 192.168.0.10; i7-12700KF, 20 threads, 128 GiB) | SSH key auth, `doas`. Provides `makefs`, `mkimg`, `newfs`, `fsck_ffs`, `kyua`, `bhyve`, real FreeBSD headers, and differential-testing reference |
 | ARM64 reference board | Orange Pi 6 Plus (CIX P1), Ubuntu at `192.168.0.27`; FreeBSD 16-CURRENT on the same NVMe | Untouched until P6's exit; reimaged in P8 for AbyssBSD. Serial console on the 3.3 V debug header (UART2). Linux and FreeBSD there are the ground truth ([HARDWARE.md §4](HARDWARE.md#4-board-profile-orange-pi-6-plus-cix-p1--sky1)) |
 | AMD64 reference machine | Ryzen 9 7900X / X870E AORUS ELITE WIFI7, Fedora 44 at `192.168.0.16` | AbyssBSD lives only on the **second NVMe** (own ESP, own boot entry, booted once via `efibootmgr -n`). No serial port, so logs come from the framebuffer and the persistent log the loader saves to the ESP ([HARDWARE.md §5](HARDWARE.md#5-board-profile-amd64-ryzen-9-7900x--x870e-aorus-elite-wifi7)) |
 
@@ -318,7 +318,7 @@ to be again.
 | **Kernel unit** | `#[ktest]` functions compiled into a test kernel, run on boot, results over serial | QEMU, both arches | Every commit |
 | **Boot** | Loader → kernel → `/rescue/sh` → single-user → multi-user `login:` with expect scripts | QEMU both arches, bhyve | Every commit (fast subset), nightly (full) |
 | **Compat** | FreeBSD `kyua` suite inside AbyssBSD, with pass/fail tracked per test against a baseline | bhyve (arm64: the Orange Pi 6 Plus, from P8) | Nightly |
-| **Differential** | Same program on AbyssBSD vs FreeBSD 15.1 (server). Compare output and `kdump` traces | Server | Nightly |
+| **Differential** | Same program on AbyssBSD vs FreeBSD 15.2 (server). Compare output and `kdump` traces | Server | Nightly |
 | **Performance** | Each phase's benchmark suite on AbyssBSD vs FreeBSD 15.1, same machine and configuration. Fails if any benchmark is more than 2% slower ([PERFORMANCE.md](PERFORMANCE.md)) | bhyve on the server; physical machines from P8 | Nightly, and at each phase exit |
 | **Corpus** | `acpidump` DSDT/SSDT blobs from real machines through the AML interpreter. `fsck_ffs` validation of images AbyssBSD wrote | Host + server | Every commit |
 | **Hardware** | Boot matrix on physical machines | Lab | Per milestone |
@@ -464,14 +464,14 @@ puts it back or starts by clearing it.
 
 What the host's own TCP will not do (lose a segment, report a smaller path MTU, close at the same
 moment) a scripted peer does: when a scenario has `raw:`, a second bhyve machine boots on the
-bridge, FreeBSD 15.1's networked image with kyua's packages (Python and scapy, kept as
+bridge, FreeBSD 15.2's networked image with kyua's packages (Python and scapy, kept as
 `~/abyss/net/peer.img`), at 10.77.0.2 (`RAW`, outside the bridge's DHCP range) with
 `net.inet.tcp.blackhole=2` so its kernel keeps out of the way. Its scripts (`tests/net/peers/`,
 on `peer.py`) answer the guest segment by segment and wait for the guest to go quiet before each
 answer, so the capture's order does not depend on either side's speed. A script that gives up
 says why on `peer-console.log` and fails its scenario.
 
-`cargo xtask --remote kyua-baseline` records FreeBSD 15.1's own kyua results in bhyve, where
+`cargo xtask --remote kyua-baseline` records FreeBSD 15.2's own kyua results in bhyve, where
 AbyssBSD's are compared (8 CPUs, `parallelism=8`). Both systems run it in FreeBSD's own CI's test environment
 (`tests/ci/tools/ci.conf` in its tree), as far as it is in scope: `net.fibs=3`; kyua's `ci`,
 `fibs = '1 2'`, and `allow_sysctl_side_effects`; `if_epair` loaded at boot; and the packages the
@@ -643,7 +643,7 @@ legitimately differs between two machines is masked (`xtask/src/diff.rs`, `tests
   flags, names, states, and wait channels. Tables are recognized by their header lines, so a
   column is masked by name.
 - **FreeBSD's outputs**: `cargo xtask --remote freebsd-diff [--arch A] [--scenario N,...]`
-  boots FreeBSD 15.1's release image as the installer leaves it (bhyve on amd64, QEMU on
+  boots FreeBSD 15.2's release image as the installer leaves it (bhyve on amd64, QEMU on
   arm64) with the scenarios in its root and an `rc.local` that runs them, and writes each
   scenario's normalized output to `tests/corpus/freebsd/diff/ARCH/NAME.txt` in the server's
   mirror; copy them back (`scp 'abyss-build:abyss/src/tests/corpus/freebsd/diff/ARCH/*.txt'
