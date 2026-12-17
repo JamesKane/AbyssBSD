@@ -26,6 +26,7 @@ unsafe extern "Rust" {
     fn abyss_cred_release(cred: *const Cred);
     safe fn abyss_root_cred() -> *const Cred;
     safe fn abyss_hostid() -> u64;
+    safe fn abyss_jail_find(id: i32) -> Option<alloc::sync::Arc<dyn security::Jail>>;
 }
 
 // SAFETY: the porting layer defines these with these signatures.
@@ -170,7 +171,7 @@ unsafe extern "C" fn groupmember(gid: u32, c: *const Cred) -> c_int {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn crgetzoneid(c: *const Cred) -> c_int {
     // SAFETY: the caller's contract.
-    c_int::from(unsafe { cred(c) }.jail.is_some())
+    unsafe { cred(c) }.jail_id()
 }
 
 /// Whether the calling process is in no jail.
@@ -189,16 +190,94 @@ extern "C" fn spl_inglobalzone(_process: *const c_void) -> c_int {
     in_host().into()
 }
 
+/// Whether `dataset` is visible to the calling process's jail, and writable (`zone_dataset_visible`):
+/// everything to the host; to a jail, what is attached to it and what is below that (writable),
+/// and the parents of what is attached (read only).
+///
 /// # Safety
-/// `write` is null or writable.
+/// `dataset` is a C string, and `write` null or writable.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn zone_dataset_visible(_name: *const c_char, write: *mut c_int) -> c_int {
-    let visible = in_host();
-    if !write.is_null() {
-        // SAFETY: the caller's contract.
-        unsafe { write.write(visible.into()) };
+unsafe extern "C" fn zone_dataset_visible(dataset: *const c_char, write: *mut c_int) -> c_int {
+    // SAFETY: the caller's contract.
+    let name = unsafe { core::ffi::CStr::from_ptr(dataset) }.to_bytes();
+    if name.is_empty() {
+        return 0;
     }
-    visible.into()
+    let set = |w: bool| {
+        if !write.is_null() {
+            // SAFETY: the caller's contract.
+            unsafe { write.write(w.into()) };
+        }
+    };
+    let c = abyss_current_cred();
+    // SAFETY: a count is held on it until it is given back, here.
+    let jail = unsafe { cred(c).jail.clone() };
+    // SAFETY: as above.
+    unsafe { abyss_cred_release(c) };
+    let Some(jail) = jail else {
+        set(true);
+        return 1;
+    };
+    let attached = jail.zone_datasets();
+    // What is attached, or below it: a name, a child's `/`, or a snapshot's `@`.
+    for d in &attached {
+        if name.starts_with(d) && matches!(name.get(d.len()), None | Some(b'/' | b'@')) {
+            set(true);
+            return 1;
+        }
+    }
+    // The parents of what is attached, with or without a trailing slash.
+    let name = name.strip_suffix(b"/").unwrap_or(name);
+    for d in &attached {
+        if name.len() < d.len() && d.starts_with(name) && d[name.len()] == b'/' {
+            set(false);
+            return 1;
+        }
+    }
+    0
+}
+
+/// `zone_dataset_attach` (`zfs jail`): `dataset` attached to the jail `jailid`, which `cred` may
+/// ask by `PRIV_ZFS_JAIL`.
+///
+/// # Safety
+/// `c` is a credential held by the caller, and `dataset` a C string.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zone_dataset_attach(
+    c: *const Cred,
+    dataset: *const c_char,
+    jailid: c_int,
+) -> c_int {
+    // SAFETY: the caller's contract.
+    let (c, name) = unsafe { (cred(c), core::ffi::CStr::from_ptr(dataset).to_bytes()) };
+    if let Err(e) = c.priv_check(Priv::ZfsJail) {
+        return e.get();
+    }
+    let Some(jail) = abyss_jail_find(jailid) else {
+        return Errno::ENOENT.get();
+    };
+    jail.zone_attach(name).map_or_else(Errno::get, |()| 0)
+}
+
+/// `zone_dataset_detach`.
+///
+/// # Safety
+/// As [`zone_dataset_attach`].
+#[unsafe(no_mangle)]
+unsafe extern "C" fn zone_dataset_detach(
+    c: *const Cred,
+    dataset: *const c_char,
+    jailid: c_int,
+) -> c_int {
+    // SAFETY: the caller's contract.
+    let (c, name) = unsafe { (cred(c), core::ffi::CStr::from_ptr(dataset).to_bytes()) };
+    if let Err(e) = c.priv_check(Priv::ZfsJail) {
+        return e.get();
+    }
+    let Some(jail) = abyss_jail_find(jailid) else {
+        return Errno::ENOENT.get();
+    };
+    jail.zone_detach(name).map_or_else(Errno::get, |()| 0)
 }
 
 #[unsafe(no_mangle)]

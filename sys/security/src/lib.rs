@@ -84,6 +84,18 @@ pub trait Jail: Send + Sync + core::fmt::Debug {
     fn vnet(&self) -> bool {
         false
     }
+    /// The datasets attached to it (`zfs jail`: the `zone_dataset` list of FreeBSD's OpenZFS).
+    fn zone_datasets(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+    /// Attaches dataset `name`; `EEXIST` if it is.
+    fn zone_attach(&self, _name: &[u8]) -> Result<(), abi::errno::Errno> {
+        Err(abi::errno::Errno::EOPNOTSUPP)
+    }
+    /// Detaches dataset `name`; `ENOENT` if it is not attached.
+    fn zone_detach(&self, _name: &[u8]) -> Result<(), abi::errno::Errno> {
+        Err(abi::errno::Errno::EOPNOTSUPP)
+    }
     /// For the kernel to reach its own prison.
     fn as_any(&self) -> &dyn Any;
 }

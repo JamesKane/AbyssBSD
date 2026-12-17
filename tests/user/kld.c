@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
+#include <sys/jail.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/resource.h>
@@ -5222,6 +5223,129 @@ zfs_streams(void)
 	printf("kld: zfs streams, clones and promotion\n");
 }
 
+
+/* `run`, in jail `jid`. */
+static int
+run_in_jail(int jid, char *const argv[], char *out, size_t size)
+{
+	int p[2], status;
+	size_t have = 0;
+	ssize_t n;
+	pid_t pid;
+
+	CHECK(pipe(p) == 0, "%s", strerror(errno));
+	pid = fork();
+	if (pid == 0) {
+		dup2(p[1], 1);
+		dup2(p[1], 2);
+		close(p[0]);
+		close(p[1]);
+		if (jail_attach(jid) != 0)
+			_exit(126);
+		execv(argv[0], argv);
+		_exit(127);
+	}
+	close(p[1]);
+	while (have < size - 1 && (n = read(p[0], out + have, size - 1 - have)) > 0)
+		have += n;
+	out[have] = '\0';
+	close(p[0]);
+	CHECK(waitpid(pid, &status, 0) == pid, "%s", strerror(errno));
+	return (WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+}
+
+/* A command of /rescue's, its arguments ending in NULL, in jail `jid`: how it ended; the output is in `zfs_out`. */
+static int
+in_jail(int jid, const char *const args[])
+{
+	int status = run_in_jail(jid, (char *const *)__DECONST(char **, args), zfs_out,
+	    sizeof(zfs_out));
+
+	printf("kld: in jail %d: %s %s %s -> %d\n%.600s", jid, args[0], args[1],
+	    args[2] != NULL ? args[2] : "", status, zfs_out);
+	return (status);
+}
+
+/*
+ * Datasets in a jail (docs/ZFS-Z3.md step 6): `zfs jail` attaches a dataset with the
+ * `jailed` property, the jail sees it, what is below it and the parents (read only) and nothing
+ * else, creates and mounts below it, and `zfs unjail` takes it away. As FreeBSD 15.2 does (the
+ * same commands were run there).
+ */
+static void
+zfs_jails(void)
+{
+	struct iovec iov[16];
+	char disk[16], node[32], errmsg[256];
+	int jid, n = 0, statfs_level = 1;
+
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no blank disk");
+	snprintf(node, sizeof(node), "/dev/%s", disk);
+	(void)mkdir("/tmp/zjm", 0755);
+	(void)mkdir("/tmp/zjo", 0755);
+	ZPOOL("create", "-f", "-mnone", "abzj", node, NULL);
+	ZFS("create", "abzj/in", NULL, NULL, NULL, NULL);
+	ZFS("create", "abzj/in/sub", NULL, NULL, NULL, NULL);
+	ZFS("create", "abzj/out", NULL, NULL, NULL, NULL);
+	ZFS("set", "mountpoint=/tmp/zjm", "abzj/in", NULL, NULL, NULL);
+	ZFS("set", "mountpoint=/tmp/zjo", "abzj/out", NULL, NULL, NULL);
+	ZFS("set", "jailed=on", "abzj/in", NULL, NULL, NULL);
+
+	memset(iov, 0, sizeof(iov));
+#define JARG(name, value, len) do {						\
+	iov[n].iov_base = __DECONST(char *, name);				\
+	iov[n].iov_len = strlen(name) + 1;					\
+	iov[n + 1].iov_base = __DECONST(char *, value);			\
+	iov[n + 1].iov_len = len;						\
+	n += 2;									\
+} while (0)
+	JARG("path", "/", 2);
+	JARG("name", "zjail", 6);
+	JARG("persist", NULL, 0);
+	JARG("allow.mount", NULL, 0);
+	JARG("allow.mount.zfs", NULL, 0);
+	JARG("enforce_statfs", &statfs_level, sizeof(statfs_level));
+	JARG("errmsg", errmsg, sizeof(errmsg));
+#undef JARG
+	errmsg[0] = '\0';
+	jid = jail_set(iov, n, JAIL_CREATE);
+	CHECK(jid > 0, "jail_set: %s: %s", strerror(errno), errmsg);
+	if (jid <= 0)
+		return;
+
+	/* Nothing attached: nothing seen. */
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "list", "-Honame", "-r", "abzj", NULL }) != 0 &&
+	    strstr(zfs_out, "abzj/in") == NULL, "before");
+	ZFS("jail", "zjail", "abzj/in", NULL, NULL, NULL);
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "list", "-Honame", "-r", "abzj", NULL }) == 0 &&
+	    strcmp(zfs_out, "abzj\nabzj/in\nabzj/in/sub\n") == 0, "attached: %s", zfs_out);
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "list", "-Honame", "abzj/out", NULL }) != 0, "not visible");
+	zfs_fails_saying("/rescue/zfs jail zjail abzj/in 2>&1", "already exists");
+
+	/* Created, snapshotted and mounted below what is attached, and not elsewhere. */
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "create", "abzj/in/new", NULL }) == 0, "create below");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "create", "abzj/out/x", NULL }) != 0, "create beside");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "create", "abzj/y", NULL }) != 0, "create in the parent");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "snapshot", "abzj/in@s", NULL }) == 0, "snapshot");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/mount", "-t", "zfs", "abzj/in", "/tmp/zjm", NULL }) == 0, "mount in the jail");
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/mount", "-t", "zfs", "abzj/out", "/tmp/zjo", NULL }) != 0,
+	    "mount of what is not attached");
+	write_file("/tmp/zjm/inside", "jail", 4);
+	CHECK(strcmp(text_of("/tmp/zjm/.zfs/snapshot/s/inside"), "") == 0, "the snapshot has no file");
+	CHECK(shell("/rescue/umount /tmp/zjm") == 0, "unmount");
+
+	/* Taken away. */
+	ZFS("unjail", "zjail", "abzj/in", NULL, NULL, NULL);
+	CHECK(in_jail(jid, (const char *const[]){ "/rescue/zfs", "list", "-Honame", "-r", "abzj", NULL }) != 0, "after unjail");
+	zfs_fails_saying("/rescue/zfs unjail zjail abzj/in 2>&1", "does not exist");
+
+	CHECK(jail_remove(jid) == 0, "jail_remove: %s", strerror(errno));
+	ZPOOL("destroy", "abzj", NULL, NULL, NULL, NULL);
+	(void)rmdir("/tmp/zjm");
+	(void)rmdir("/tmp/zjo");
+	printf("kld: zfs in a jail\n");
+}
+
 /* The pools on disks, with zfs.ko loaded: a scratch tmpfs for their files. */
 static void
 zfs_disks(void)
@@ -5242,6 +5366,7 @@ zfs_disks(void)
 	zfs_freebsd_gzip();
 	zfs_encrypted();
 	zfs_streams();
+	zfs_jails();
 	zfs_disk_removed();
 	zfs_disk_boot_code();
 	zfs_disk_holds();
@@ -5465,7 +5590,7 @@ porting_layer(void)
 static int
 ktestfs_nmount(int flags, const char *opt)
 {
-	struct iovec iov[8];
+	struct iovec iov[16];
 	int n = 0;
 
 #define	PAIR(name, value) do {						\

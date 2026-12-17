@@ -77,7 +77,8 @@ pub(crate) mod mount_allow {
     pub(crate) const NULLFS: u32 = 0x0400_0000;
     pub(crate) const PROCFS: u32 = 0x0800_0000;
     pub(crate) const FDESCFS: u32 = 0x1000_0000;
-    pub(crate) const ALL: u32 = DEVFS | TMPFS | NULLFS | PROCFS | FDESCFS;
+    pub(crate) const ZFS: u32 = 0x2000_0000;
+    pub(crate) const ALL: u32 = DEVFS | TMPFS | NULLFS | PROCFS | FDESCFS | ZFS;
 }
 
 /// A prison's settings, behind its lock (`pr_mtx`).
@@ -133,6 +134,8 @@ pub(crate) struct Prison {
     vnet: Arc<net::Vnet>,
     /// The addresses it may use (`pr_addrs`, `PR_IP4`, `PR_IP6`).
     ipnet: Arc<inet::jailnet::JailNet>,
+    /// The datasets `zfs jail` attached (`zone_dataset_attach`).
+    datasets: SpinLock<Vec<Vec<u8>>>,
 }
 
 impl Prison {
@@ -533,6 +536,26 @@ impl Jail for Prison {
         self.st.lock().flags & flags::VNET != 0
     }
 
+    fn zone_datasets(&self) -> Vec<Vec<u8>> {
+        self.datasets.lock().clone()
+    }
+
+    fn zone_attach(&self, name: &[u8]) -> Result<(), Errno> {
+        let mut d = self.datasets.lock();
+        if d.iter().any(|x| x == name) {
+            return Err(Errno::EEXIST);
+        }
+        d.push(name.to_vec());
+        Ok(())
+    }
+
+    fn zone_detach(&self, name: &[u8]) -> Result<(), Errno> {
+        let mut d = self.datasets.lock();
+        let at = d.iter().position(|x| x == name).ok_or(Errno::ENOENT)?;
+        d.remove(at);
+        Ok(())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -578,6 +601,7 @@ pub(crate) fn prison0() -> &'static Arc<Prison> {
             cpuset: crate::cpuset::DEFAULT,
             vnet: Arc::clone(net::vnet0()),
             ipnet: inet::jailnet::JailNet::new(None, false),
+            datasets: SpinLock::new(Vec::new()),
         }));
     }
     PRISON0.get().expect("prison0 set")
@@ -748,6 +772,7 @@ pub(crate) fn create(n: New) -> Arc<Prison> {
             Arc::clone(&n.parent.vnet)
         },
         ipnet: inet::jailnet::JailNet::new(Some(Arc::clone(&n.parent.ipnet)), n.vnet),
+        datasets: SpinLock::new(Vec::new()),
     });
     let mut jails = JAILS.lock();
     let at = jails
@@ -941,6 +966,7 @@ pub(crate) const MOUNT_NAMES: &[(&str, u32)] = &[
     ("nullfs", mount_allow::NULLFS),
     ("procfs", mount_allow::PROCFS),
     ("fdescfs", mount_allow::FDESCFS),
+    ("zfs", mount_allow::ZFS),
 ];
 
 /// The `kern` host sysctls, `kern.securelevel`, `security.jail`, and the

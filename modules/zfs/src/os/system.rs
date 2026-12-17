@@ -53,11 +53,6 @@ extern "C" fn zvol_fini() {
     unsafe { zvol_fini_impl() };
 }
 
-/// The control requests of the system's own (jails, `nextboot`): none is registered, so each
-/// is refused as unknown.
-#[unsafe(no_mangle)]
-extern "C" fn zfs_ioctl_init_os() {}
-
 /// The message ring, `kstat.zfs.misc.dbgmsg`, comes with the sysctls (step 5).
 #[unsafe(no_mangle)]
 extern "C" fn zfs_dbgmsg_init() {}

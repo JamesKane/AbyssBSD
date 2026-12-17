@@ -25,6 +25,14 @@ use super::zfsvfs::{self, Flags, Options, errno};
 /// Datasets mounted now (`zfs_active_fs_count`): the module stays while there are any.
 pub(crate) static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
+// SAFETY: os/cred.rs defines it with this signature.
+unsafe extern "C" {
+    fn zone_dataset_visible(
+        dataset: *const core::ffi::c_char,
+        write: *mut core::ffi::c_int,
+    ) -> core::ffi::c_int;
+}
+
 /// The type `nmount` reaches.
 pub(crate) struct Type;
 
@@ -40,6 +48,15 @@ impl FsType for Type {
         // A pool's checkpoint is rewound to only at import (`!` before the name), which
         // `zfs_mount` does for the root file system alone.
         let name = from.strip_prefix(b"!").unwrap_or(from);
+        // A jail mounts only what is attached to it and writable (`zone_dataset_visible`).
+        let mut cname = name.to_vec();
+        cname.push(0);
+        let mut writable: core::ffi::c_int = 0;
+        // SAFETY: a C string and a place for the answer; the function is ours (os/cred.rs).
+        let visible = unsafe { zone_dataset_visible(cname.as_ptr().cast(), &raw mut writable) };
+        if visible == 0 || writable == 0 {
+            return Err(Errno::EPERM);
+        }
         let opts = options(req);
         domount(s, name, &opts)
     }

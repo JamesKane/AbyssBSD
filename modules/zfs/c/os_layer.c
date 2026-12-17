@@ -35,6 +35,7 @@
 #include <sys/procfs_list.h>
 #include <sys/zfs_quota.h>
 #include <sys/zfs_ioctl.h>
+#include <sys/zone.h>
 #include <sys/zfs_vfsops.h>
 #include <sys/zfs_ioctl_impl.h>
 #include <sys/dsl_dir.h>
@@ -2175,4 +2176,29 @@ void
 zfs_abyss_objset_nosync(objset_t *os)
 {
 	os->os_sync = ZFS_SYNC_DISABLED;
+}
+
+/*
+ * The control requests of the system's own (zfs_ioctl_os.c): `zfs jail` and `zfs unjail`.
+ * `nextboot` is Release 2's, and is left out.
+ */
+static int
+zfs_ioc_jail(zfs_cmd_t *zc)
+{
+	return (zone_dataset_attach(CRED(), zc->zc_name, (int)zc->zc_zoneid));
+}
+
+static int
+zfs_ioc_unjail(zfs_cmd_t *zc)
+{
+	return (zone_dataset_detach(CRED(), zc->zc_name, (int)zc->zc_zoneid));
+}
+
+void
+zfs_ioctl_init_os(void)
+{
+	zfs_ioctl_register_dataset_nolog(ZFS_IOC_JAIL, zfs_ioc_jail,
+	    zfs_secpolicy_config, POOL_CHECK_NONE);
+	zfs_ioctl_register_dataset_nolog(ZFS_IOC_UNJAIL, zfs_ioc_unjail,
+	    zfs_secpolicy_config, POOL_CHECK_NONE);
 }

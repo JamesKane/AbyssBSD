@@ -117,6 +117,7 @@ pub(crate) fn keep() {
         abyss_copyout,
         abyss_copyinstr,
         abyss_current_cred,
+        abyss_jail_find,
         abyss_cred_retain,
         abyss_cred_release,
         abyss_root_cred,
@@ -647,6 +648,14 @@ fn abyss_copyinstr(from: u64, to: &mut [u8]) -> Result<usize, bool> {
 fn abyss_current_cred() -> *const security::Cred {
     let cred = crate::proc::Process::current().map_or_else(crate::cred::root_shared, |p| p.cred());
     alloc::sync::Arc::into_raw(cred)
+}
+
+/// The living jail with id `id` (`prison_find`), for `zfs jail`; `None` for prison0, which has
+/// no datasets of its own, and for a jail that is gone.
+#[unsafe(no_mangle)]
+fn abyss_jail_find(id: i32) -> Option<alloc::sync::Arc<dyn security::Jail>> {
+    let p = crate::prison::find_any(id).filter(|p| !p.is_prison0() && p.is_alive())?;
+    Some(p)
 }
 
 /// Another count on a credential (`crhold`).
