@@ -167,3 +167,10 @@ placeholders (CDs & DVDs, ColorSync, Internet, QuickTime, Speech).
   null buffer"); a lock client that dies leaves the session locked, as designed.
   **Not done:** a trigger (idle time and the Screen Effects hot corner/"require password" setting should start it
   as an on-demand service), and no `--fake-auth` guard beyond it being an argument of the program.
+
+### S5. File watching (2026-12-17)
+`DirectoryWatcher` in `OtoPlatform` (inotify on Linux, kqueue on FreeBSD: `oto_watch.c`; the kqueue half is
+written but only the jail compiles and tests it): one pollable descriptor, folders added and let go, a changed
+folder told once however many changes. The Finder reads the folders it shows again when told, through a dispatch
+read source on that descriptor; its timer is now a 10 s safety net (names that are not text, network disks, the
+system's limit), not the 2 s poll. Five tests, no waiting.

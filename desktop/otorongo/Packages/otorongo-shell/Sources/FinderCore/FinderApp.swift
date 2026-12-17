@@ -6,6 +6,7 @@
 
 import Foundation
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import OtoPlatform
 
 /// What the Finder asks of the shell's connection: the WindowServer lets only
 /// it bring an application forward.
@@ -26,6 +27,9 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     private var actions: FinderActions!
     private var watch: Timer?
+    /// The folders shown tell when they change (inotify, kqueue); the timer is only the safety net.
+    private var watcher: DirectoryWatcher?
+    private var watcherSource: DispatchSourceRead?
     private var seen: [FilePath: Int64] = [:]
     /// Volumes asked after, for what no window shows: nil for none yet.
     var devices: [Device: (device: UInt64, at: Date)] = [:]
@@ -39,7 +43,9 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
 
     /// How often what is shown is looked at again, while the system tells of
     /// no change: seconds.
-    package static let watchInterval = 2.0
+    /// How often the folders' times are looked at as well: the net beneath the watcher, for what it cannot see (a
+    /// name that is not text, a network disk, the system's limit on watches).
+    package static let watchInterval = 10.0
 
     package init(system: any FinderSystem, shell: (any FinderShell)? = nil) {
         self.system = system
@@ -115,6 +121,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
     /// What a window shows was read: its folder's time, from before.
     package func browserWindowLoaded(_ window: BrowserWindow, _ loaded: Loaded) {
         if case .folder(let path) = window.place, let time = loaded.folderTime { seen[path] = time }
+        refreshWatches()
     }
 
     // MARK: Asked to open
@@ -162,6 +169,7 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
             self.desktopLanded = mine
             self.desktopDevice = loaded.folderDevice
             if let time = loaded.folderTime { self.seen[self.system.places.desktop] = time }
+            self.refreshWatches()
             self.desktop?.show(loaded.content.entries)
             // What waits for the newest read, not one another has overtaken.
             guard self.desktopAsked == self.desktopLanded else { return }
@@ -328,8 +336,35 @@ package final class FinderApp: NSObject, NSApplicationDelegate, BrowserWindowOwn
         system.lookAtTrash { [weak self] in self?.reloadShown() }
     }
 
+    /// Watch the folders shown, and no others. A path that is not text cannot be named to the watcher; the timer
+    /// still covers it.
+    private func refreshWatches() {
+        guard let watcher else { return }
+        watcher.setWatched(Set(shownFolders.compactMap { String(validating: $0.bytes, as: UTF8.self) }))
+    }
+
+    private func startFolderWatcher() {
+        guard watcher == nil, let w = DirectoryWatcher() else { return }
+        watcher = w
+        let source = DispatchSource.makeReadSource(fileDescriptor: w.descriptor, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let w = self.watcher else { return }
+                let changed = Set(w.changed().compactMap { FilePath(bytes: Array($0.utf8)) })
+                if !changed.isEmpty {
+                    self.trace("changed \(changed.count)")
+                    self.reload(changed)
+                }
+            }
+        }
+        source.resume()
+        watcherSource = source
+        refreshWatches()
+    }
+
     package func startWatching() {
         lookAtTrash()
+        startFolderWatcher()
         watch?.invalidate()
         let timer = Timer(fire: Date(timeIntervalSinceNow: Self.watchInterval), interval: Self.watchInterval,
                           repeats: true) { [weak self] _ in

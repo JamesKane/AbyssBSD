@@ -136,6 +136,7 @@ let package = Package(
                     swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // The Finder: its model, windows and views (S5.6).
         .target(name: "FinderCore", dependencies: [
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
             .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "Appearance", package: "otorongo-appearance"),
             .product(name: "OtoText", package: "otorongo-text"),

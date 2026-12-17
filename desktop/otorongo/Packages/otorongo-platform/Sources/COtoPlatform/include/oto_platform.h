@@ -254,4 +254,16 @@ int oto_parse_proc(const char *stat, size_t stat_len, const char *status, size_t
 int oto_pam_authenticate(const char *library, const char *service, const char *user,
                          const char *password, char *why, size_t why_len);
 
+/* -------------------------------------------------------------- watching */
+
+/* A descriptor that tells of change in folders (inotify; kqueue on FreeBSD):
+ * pollable, non-blocking, close-on-exec. -1 with errno on failure. */
+int oto_watch_open(void);
+/* Watch folder `path`: an id (not negative) for it, or -1. Not a folder: -1. */
+int oto_watch_add(int fd, const char *path);
+int oto_watch_remove(int fd, int id);
+/* The ids of the folders that changed since the last call, each once, up to
+ * `max`: how many, 0 when none, -1 on failure. Never blocks. */
+long oto_watch_read(int fd, int *ids, size_t max);
+
 #endif /* OTO_PLATFORM_H */
