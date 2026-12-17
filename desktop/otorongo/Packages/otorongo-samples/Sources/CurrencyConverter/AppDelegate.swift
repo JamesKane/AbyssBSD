@@ -66,8 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         content.addSubview(convert)
 
         // Tab moves between the two fields a person types into.
-        fields[0].nextKeyView = fields[1]
-        fields[1].nextKeyView = fields[0]
+        // Apple declares nextKeyView unowned(unsafe), so a Mac build needs the marker.
+        unsafe fields[0].nextKeyView = fields[1]
+        unsafe fields[1].nextKeyView = fields[0]
         w.initialFirstResponder = fields[0]
         w.center()
         return w
