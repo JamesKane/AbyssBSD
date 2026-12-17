@@ -84,14 +84,37 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
 
 ## 9. Exit checklist (to be ticked)
 
-- [ ] The Jaguar user's checklist is written here (P6.0e) and passes in a real session on Linux and in the jail
-- [ ] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved
-- [ ] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan
-- [ ] Greeter with PAM, and screen lock, in a real session
-- [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench)
-- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason
+- [ ] The Jaguar user's checklist below is written (it is) and passes in a real session on Linux and in the jail
+- [x] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved (24 registered; CDs & DVDs, ColorSync, Internet, QuickTime and Speech stay placeholders, recorded in §10)
+- [x] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan (`SettingsHelperTests`; Date & Time and Sharing send plans)
+- [x] Greeter with PAM, and screen lock, in a real session (`tools/smoke/greeter.sh`, `tools/smoke/lock.sh`; both ok on Linux and in the jail). Open: switching to another account needs a root loginwindow; the lock has no trigger yet
+- [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench). Dock launch bounce is built; the rest is not
+- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching. Not done: `applicationDockMenu`, the `@safe`/`@unsafe` audit, bidi, the Terminal inspector and preferences
 - [ ] Foreign-app theme, icons and cursors; Qt menus and XWayland as P6.0d decides
-- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene
+- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene (`sysprefs-intl-1` and `-5` are recorded FAILs)
+
+### The Jaguar user's checklist (P6.0e)
+
+A person who used Mac OS X 10.2 for an hour, on Otorongo. Each line is a thing they would do and what must happen.
+The status column says how it is shown now: **smoke** (a script in a real session), **test**, **by hand** (not yet
+automated) or **open**.
+
+| # | They do | It must | Status |
+|---|---|---|---|
+| 1 | Start the machine and see the login window | Show the panel with the computer's name and the person | smoke (`greeter.sh`) |
+| 2 | Type a wrong password, then the right one | Refuse the first and keep the window; start the session on the second | smoke |
+| 3 | See the menu bar, Dock and Finder desktop | All three present, Finder first in the Dock | smoke (`session.sh`) |
+| 4 | Open System Preferences from the system menu and click General | The pane shows; Show All returns | smoke (`systempreferences.sh`) |
+| 5 | Change the Dock's size and position in Dock preferences | The Dock follows | open (the pane saves; the Dock does not read it yet) |
+| 6 | Set the time zone in Date & Time, behind the padlock | A typed plan reaches `settings-helper`; a caller outside `wheel` is refused | test |
+| 7 | Click an application tile that is not running | The tile hops until the application is up | test; smoke open |
+| 8 | Drag a tile to another place in the Dock | It stays there after a restart of the Dock | test |
+| 9 | Create a folder in a Finder window from another program | The Finder shows it without a poll | test (watcher); Finder smoke open |
+| 10 | Minimise a window to the Dock and bring it back | Scale or genie effect, then restore | open (effects) |
+| 11 | Press the Exposé key | All windows shown, one picked, the rest return | open |
+| 12 | Lock the screen and unlock it | Covered, refused wrong password, unlocked by the right one | smoke (`lock.sh`); the trigger is open |
+| 13 | Open a GTK and a Qt application | They look like neighbours: theme, icons, cursors; Qt's menus in the bar | open |
+| 14 | Quit applications and log out | The session ends cleanly | smoke (`session.sh`) |
 
 ## 10. Progress
 
