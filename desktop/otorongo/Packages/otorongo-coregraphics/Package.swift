@@ -9,11 +9,14 @@ let package = Package(
         // cairo + pixman: the private v1 backend (PHASE1 P1.5). Never visible
         // in CoreGraphics' public API.
         .systemLibrary(name: "CCairo", pkgConfig: "cairo"),
+        // libjpeg-turbo, for JPEG (Preview, PHASE5 P5.0c; LICENSES.md).
+        .systemLibrary(name: "CJPEG", pkgConfig: "libjpeg"),
+        .target(name: "CGJPEG", dependencies: ["CJPEG"]),
         // Small C helpers the backend needs (shadow blur).
         .target(name: "CGBackend", linkerSettings: [.linkedLibrary("m")]),
         .target(
             name: "CoreGraphics",
-            dependencies: ["CCairo", "CGBackend"],
+            dependencies: ["CCairo", "CGBackend", "CGJPEG"],
             swiftSettings: [.strictMemorySafety(), .unsafeFlags(["-enable-library-evolution"])]
         ),
         // swift-testing declares a cross-import overlay for a module named

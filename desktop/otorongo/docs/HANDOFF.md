@@ -3,6 +3,15 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (newest): T7b, Preview, is built and committed with its decoders.**
+`CGImage.decode` (CoreGraphics, `ImageDecoding.swift`) sniffs PNG (cairo), JPEG (libjpeg-turbo through
+`CGJPEG`, new jail package `jpeg-turbo`), GIF and TIFF (Swift, from bytes; TIFF: raw, PackBits, LZW with
+predictor; grey, bilevel, palette, RGB(A)); `NSImage(data:)` uses it. Licence note: LICENSES.md.
+`PreviewCore` (layout arithmetic, document, window with zoom in/out/actual/fit and quarter turns, menus),
+`Preview`, `tools/make-preview-app.sh`; 9 + 7 tests, Linux and jail green. **No reference screen**: no
+refcheck record yet (a composed record is owed); the menu is inferred. Not done: a real-session run,
+EXIF orientation, PDF (deferred by P5.0c). T7a's refcheck failures are listed in the entry below.
+
 **Update 2026-12-17 (newest): T7a, Activity Monitor ("Process Listing"), is built, uncommitted.**
 Platform process reads (`oto_process.c`, `Processes.swift`; Linux /proc as bytes, FreeBSD sysctl),
 `ActivityMonitorCore` (sampler, window, menus, signals), the `ActivityMonitor` app, `oto-activityscene`,

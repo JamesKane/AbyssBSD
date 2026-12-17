@@ -44,9 +44,10 @@ open class NSImage: NSObject {
         super.init()
     }
 
-    /// An image from PNG data; nil for anything else.
+    /// An image from PNG, JPEG, GIF or TIFF data (told by the first bytes);
+    /// nil for anything else.
     public convenience init?(data: Data) {
-        guard let image = CGImage.decodePNG(data) else { return nil }
+        guard let image = CGImage.decode(data) else { return nil }
         self.init(size: NSSize(width: image.width, height: image.height))
         content = .bitmap(image)
     }

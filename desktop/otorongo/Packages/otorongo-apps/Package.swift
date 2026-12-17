@@ -18,6 +18,8 @@ let package = Package(
         .executable(name: "oto-terminalsmoke", targets: ["oto-terminalsmoke"]),
         .executable(name: "oto-servicessmoke", targets: ["oto-servicessmoke"]),
         .executable(name: "ActivityMonitor", targets: ["ActivityMonitor"]),
+        .executable(name: "Preview", targets: ["Preview"]),
+        .library(name: "PreviewCore", targets: ["PreviewCore"]),
         .executable(name: "oto-activityscene", targets: ["oto-activityscene"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
         .executable(name: "oto-texteditscene", targets: ["oto-texteditscene"]),
@@ -90,6 +92,17 @@ let package = Package(
         .testTarget(name: "TextEditCoreTests", dependencies: [
             "TextEditCore", .product(name: "AppKit", package: "otorongo-appkit"),
             .product(name: "OtoUndo", package: "otorongo-text"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Preview (PHASE5 T7): pictures in PNG, JPEG, GIF and TIFF.
+        .target(name: "PreviewCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error)]),
+        .executableTarget(name: "Preview", dependencies: [
+            "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "PreviewCoreTests", dependencies: [
+            "PreviewCore", .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
     ]
 )

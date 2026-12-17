@@ -6,6 +6,7 @@ git
 rsync
 cairo
 pixman
+jpeg-turbo
 freetype2
 harfbuzz
 fontconfig

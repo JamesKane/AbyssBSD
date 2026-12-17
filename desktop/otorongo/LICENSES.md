@@ -8,6 +8,8 @@ Every dependency is listed here **before** it is added.
 | Swift runtime, stdlib, Foundation, Dispatch, XCTest, swift-testing | Apache-2.0 with Runtime Library Exception | all | toolchain |
 | swift-syntax | Apache-2.0 with Runtime Library Exception | `otorongo-appkit` macros (build time only) | SwiftPM dependency |
 | cairo | LGPL-2.1 or MPL-1.1 (used under MPL-1.1) | `otorongo-coregraphics` backend | dynamic link |
+| libjpeg-turbo | IJG licence and BSD-3-Clause (the SIMD parts are zlib); permissive, attribution in documentation | `otorongo-coregraphics` (`CGJPEG`, JPEG decoding for Preview, PHASE5 P5.0c) | dynamic link |
+| libpng | libpng licence (zlib-style, permissive) | reached only through cairo's PNG reader | dynamic link, by way of cairo |
 | pixman | MIT | `otorongo-coregraphics` | dynamic link |
 | FreeType | FreeType License (FTL) | `otorongo-text` | dynamic link |
 | HarfBuzz | MIT ("Old MIT") | `otorongo-text` | dynamic link |
@@ -30,3 +32,8 @@ Every dependency is listed here **before** it is added.
 Not used: anything GPL; GNUstep (LGPL; pending AbyssBSD-Rust's policy); Apple
 APSL sources (pending the personality's Q1); Apple artwork, fonts or
 screenshots.
+
+**Picture formats (PHASE5 P5.0c).** PNG goes through cairo (libpng), JPEG through
+libjpeg-turbo, and GIF and TIFF are read by Otorongo's own code from the
+format's published layout (no giflib, no libtiff), so no further library is
+linked. LZW is unpatented (the patents ended in 2004).
