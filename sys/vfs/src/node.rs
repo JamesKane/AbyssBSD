@@ -347,6 +347,14 @@ pub trait Node: Send + Sync + Any {
         true
     }
 
+    /// Whether this directory is where its file system mounts another on the first lookup that
+    /// crosses it (ZFS's `.zfs/snapshot/NAME`, FreeBSD's `zfsctl_snapdir_lookup`): the lookup
+    /// then calls [`crate::FileSystem::cross`] unless something is mounted here. Asked once,
+    /// as the vnode is made.
+    fn automount(&self) -> bool {
+        false
+    }
+
     /// What `readlink(2)` reads from a node that is not a symbolic link
     /// but answers it (FreeBSD's `VV_READLINK`: fdescfs's `linrdlnk`
     /// entries); `EINVAL` for the rest.

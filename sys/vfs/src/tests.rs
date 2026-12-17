@@ -1856,3 +1856,162 @@ fn a_mount_that_cannot_be_attached_is_unmounted() {
     // The root vnode it loaded is reclaimed with it.
     assert_eq!(m.vnodes(), 0);
 }
+
+/// A file system of two directories: the root, and `snap` in it, which is an automount point
+/// whose crossing mounts a tmpfs over it (ZFS's `.zfs/snapshot/NAME`).
+struct AutoFs {
+    crossed: core::sync::atomic::AtomicUsize,
+}
+
+struct AutoDir {
+    ino: u64,
+}
+
+impl Node for AutoDir {
+    fn attr(&self, _s: &Sleepable) -> Attr {
+        Attr {
+            mode: 0o555,
+            nlink: 2,
+            ..Attr::default()
+        }
+    }
+    fn setattr(&mut self, _s: &Sleepable, _c: &Cred, _a: &SetAttr) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+    fn automount(&self) -> bool {
+        self.ino == 2
+    }
+    fn reclaim(self: alloc::boxed::Box<Self>, _s: &Sleepable) {}
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
+        self
+    }
+}
+
+impl DirectoryNode for AutoDir {
+    fn lookup(&self, _s: &Sleepable, name: &[u8]) -> Result<u64, Errno> {
+        if self.ino == 1 && name == b"snap" {
+            Ok(2)
+        } else {
+            Err(Errno::ENOENT)
+        }
+    }
+    fn parent(&self, _s: &Sleepable) -> u64 {
+        1
+    }
+    fn create(
+        &mut self,
+        _s: &Sleepable,
+        _c: &Cred,
+        _n: &[u8],
+        _node: &NewNode,
+        _cr: &node::Create,
+    ) -> Result<node::Made, Errno> {
+        Err(Errno::EROFS)
+    }
+    fn link(
+        &mut self,
+        _s: &Sleepable,
+        _c: &Cred,
+        _n: &[u8],
+        _i: u64,
+        _t: &mut dyn Node,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+    fn remove(
+        &mut self,
+        _s: &Sleepable,
+        _c: &Cred,
+        _n: &[u8],
+        _ch: &mut dyn Node,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+    fn rmdir(
+        &mut self,
+        _s: &Sleepable,
+        _c: &Cred,
+        _n: &[u8],
+        _ch: &mut dyn DirectoryNode,
+    ) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+    fn readdir(
+        &self,
+        _s: &Sleepable,
+        _from: u64,
+        _f: &mut dyn FnMut(node::DirEntry<'_>) -> bool,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+}
+
+impl FileSystem for AutoFs {
+    fn root(&self) -> u64 {
+        1
+    }
+    fn load(&self, _s: &Sleepable, ino: u64) -> Result<node::NodeOps, Errno> {
+        Ok(node::NodeOps::Directory(alloc::boxed::Box::new(AutoDir {
+            ino,
+        })))
+    }
+    fn statfs(&self, _s: &Sleepable) -> Result<FsStats, Errno> {
+        Ok(FsStats::default())
+    }
+    fn rename(&self, _s: &Sleepable, _r: Rename<'_>) -> Result<(), Errno> {
+        Err(Errno::EROFS)
+    }
+    fn cross(&self, s: &Sleepable, v: &Arc<Vnode>, ns: &Namespace) -> Result<(), Errno> {
+        // One mounts and the others find it done.
+        if v.mounted().is_some() {
+            return Ok(());
+        }
+        self.crossed
+            .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        ns.mount(s, Arc::clone(v), tmpfs_mount(heap_pages()), b"/snap")
+    }
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+#[test]
+fn a_lookup_crossing_an_automount_point_mounts_it_once() {
+    let s = s();
+    let fs = AutoFs {
+        crossed: core::sync::atomic::AtomicUsize::new(0),
+    };
+    let root = Mount::new(info("autofs", abi::mount::MNT_RDONLY), alloc::boxed::Box::new(fs));
+    let ns = Namespace::new(&s, root.clone()).unwrap();
+    let crossed = || {
+        root.fs()
+            .as_any()
+            .downcast_ref::<AutoFs>()
+            .unwrap()
+            .crossed
+            .load(core::sync::atomic::Ordering::SeqCst)
+    };
+    assert_eq!(crossed(), 0);
+    // The first lookup mounts it and finds the tmpfs's root; the walk that follows, on the
+    // cache, still crosses to it and mounts nothing more.
+    let top = lookup(&ns, b"/snap", true).unwrap();
+    assert_eq!(top.mount().type_name(), "tmpfs");
+    assert_eq!(crossed(), 1);
+    for _ in 0..3 {
+        assert!(Arc::ptr_eq(&lookup(&ns, b"/snap", true).unwrap(), &top));
+    }
+    assert_eq!(crossed(), 1);
+    // `..` of its root is the directory it covers, and that one's is the file system's root.
+    let up = lookup(&ns, b"/snap/..", true).unwrap();
+    assert!(Arc::ptr_eq(&up, ns.root()));
+    // Unmounted, the next lookup mounts it again.
+    let m = Arc::clone(top.mount());
+    drop(top);
+    ns.unmount(&s, &m, false).unwrap();
+    let again = lookup(&ns, b"/snap", true).unwrap();
+    assert_eq!(again.mount().type_name(), "tmpfs");
+    assert_eq!(crossed(), 2);
+}

@@ -159,6 +159,8 @@ pub struct Vnode {
     lower: Option<Arc<Vnode>>,
     /// A socket bound here is the lower vnode's ([`crate::Node::unp_bypass`]).
     unp_bypass: bool,
+    /// A lookup that crosses it mounts something on it ([`crate::Node::automount`]).
+    automount: bool,
 }
 
 /// Vnode recency as a generation, advanced by each reclaim pass
@@ -192,9 +194,11 @@ impl Vnode {
     pub(crate) fn new(mount: Arc<Mount>, ino: u64, ops: NodeOps) -> Self {
         let lower = ops.node().lower();
         let unp_bypass = ops.node().unp_bypass();
+        let automount = ops.node().automount();
         Self {
             lower,
             unp_bypass,
+            automount,
             kind: ops.kind(),
             fs: mount.id,
             mount,
@@ -289,6 +293,12 @@ impl Vnode {
         if let Some(n) = self.poll.get() {
             n.knote(u64::from(hint));
         }
+    }
+
+    /// Whether a lookup crossing it mounts something on it ([`crate::Node::automount`]).
+    #[must_use]
+    pub fn is_automount(&self) -> bool {
+        self.automount
     }
 
     /// Whether the reclaimer is taking it (see `dying`).
@@ -899,6 +909,8 @@ pub(crate) struct Peek {
     pub(crate) id: NodeId,
     pub(crate) kind: Kind,
     pub(crate) dying: bool,
+    /// A lookup that crosses it mounts something on it.
+    pub(crate) automount: bool,
     /// The root of what is mounted here.
     pub(crate) mounted_root: *const Vnode,
 }
@@ -925,6 +937,7 @@ impl Peek {
                 },
                 kind: core::ptr::addr_of!((*v).kind).read(),
                 dying: (*core::ptr::addr_of!((*v).dying)).load(Ordering::Acquire),
+                automount: core::ptr::addr_of!((*v).automount).read(),
                 mounted_root: (*core::ptr::addr_of!((*v).mounted_root))
                     .load(Ordering::Acquire)
                     .cast_const(),

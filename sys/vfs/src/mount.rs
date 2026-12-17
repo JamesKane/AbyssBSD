@@ -131,6 +131,33 @@ pub trait FileSystem: Send + Sync + Any {
     /// were in use.
     fn unmount_aborted(&self, _s: &Sleepable) {}
 
+    /// A lookup crossed `v`, a directory of this file system's that is an automount point
+    /// ([`crate::Node::automount`]) with nothing mounted on it: mounts what belongs there with
+    /// [`crate::Namespace::mount`] (FreeBSD's `zfsctl_snapdir_lookup` makes the mount with
+    /// `mount_snapshot` and the lookup then crosses it). Where several lookups meet, one mounts
+    /// and the others find it done. Not mounting is not an error: the lookup then finds `v`.
+    fn cross(
+        &self,
+        _s: &Sleepable,
+        _v: &Arc<Vnode>,
+        _ns: &crate::namei::Namespace,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+
+    /// An unmount of `m` is about to check that nothing is mounted on its files: takes down
+    /// what this file system itself mounted there (ZFS's `zfsctl_umount_snapshots`), forced
+    /// with `force`, so that the check finds them gone.
+    fn before_unmount(
+        &self,
+        _s: &Sleepable,
+        _m: &Arc<Mount>,
+        _ns: &crate::namei::Namespace,
+        _force: bool,
+    ) -> Result<(), Errno> {
+        Ok(())
+    }
+
     /// The last step of an unmount, every vnode reclaimed. Its files are gone by then, so this
     /// should not fail: an error leaves the mount in place with none of its files (UFS's final
     /// write can; docs/ZFS-Z2.md §12, step 3).

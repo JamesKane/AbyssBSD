@@ -263,6 +263,9 @@ impl Namespace {
             // The root file system stays.
             return Err(Errno::EINVAL);
         };
+        // What the file system itself mounted over its files goes first (FreeBSD's `zfs_umount`
+        // unmounts the snapshots before it flushes).
+        m.fs().before_unmount(s, m, self, force)?;
         let busy = self
             .mounts
             .lock()
@@ -326,12 +329,19 @@ impl Namespace {
         failed
     }
 
-    /// `v`, or the root of what is mounted on it.
-    fn cover(s: &Sleepable, mut v: Arc<Vnode>) -> Result<Arc<Vnode>, Errno> {
+    /// `v`, or the root of what is mounted on it; a directory that is an automount point with
+    /// nothing on it gets its file system's mount made first ([`crate::FileSystem::cross`]).
+    fn cover(&self, s: &Sleepable, mut v: Arc<Vnode>) -> Result<Arc<Vnode>, Errno> {
         // Mounts stack, finitely.
         for _ in 0..64 {
             match v.mounted() {
                 Some(m) => v = m.root(s)?,
+                None if v.is_automount() => {
+                    v.mount().fs().cross(s, &v, self)?;
+                    if v.mounted().is_none() {
+                        return Ok(v);
+                    }
+                }
                 None => return Ok(v),
             }
         }
@@ -557,7 +567,7 @@ impl Namespace {
                 b".." => self.parent(s, &cur, l.root)?,
                 _ => match Self::child_in(s, &cur, name, c.more || !l.create, carried) {
                     Ok(v) => {
-                        let v = Self::cover(s, v)?;
+                        let v = self.cover(s, v)?;
                         // A symbolic link resolves from the directory
                         // holding it: it is no level of its own.
                         if l.beneath && v.kind() != Kind::Symlink {
@@ -854,7 +864,7 @@ impl Namespace {
                 next = Here::Root(info.mounted_root);
                 info = next.peek();
             }
-            if !info.mounted_root.is_null() || info.dying {
+            if !info.mounted_root.is_null() || info.dying || info.automount {
                 return None;
             }
             if info.kind == Kind::Symlink && (c.more || l.follow || trailing_slash) {
