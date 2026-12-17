@@ -240,6 +240,42 @@ final class PartView: NSView {
         s.keep = drawer
         s.afterShown = { drawer.open() }
         return s
+    case "tiger-save", "tiger-savechanges":
+        // Tiger captures (not Jaguar; `~/.cache/otorongo/reference/tiger-104`): TextEdit's document
+        // window with a sheet hanging from it. The window is the capture's, 475 by 444.
+        let s = Scene("Untitled 2", frame: [168, 68, 475, 444], style: [.titled, .closable, .miniaturizable, .resizable])
+        s.canvas.wantsWhite = true
+        if name == "tiger-save" {
+            let home = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".cache/otorongo-tmp/tiger-fixture/Home", isDirectory: true)
+            try? FileManager.default.createDirectory(at: home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+            let panel = NSSavePanel()
+            panel.allowedFileTypes = ["rtf"]
+            panel.directoryURL = home.appendingPathComponent("Documents")
+            panel.nameFieldStringValue = "Untitled 2"
+            s.keep = panel
+            s.afterShown = { [weak s] in
+                guard let s else { return }
+                panel.beginSheetModal(for: s.window) { _ in }
+            }
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "Do you want to save changes to this document before closing?"
+            alert.informativeText = "If you don\u{2019}t save, your changes will be lost."
+            _ = alert.addButton(withTitle: "Save")
+            _ = alert.addButton(withTitle: "Cancel")
+            _ = alert.addButton(withTitle: "Don\u{2019}t Save")
+            s.keep = alert
+            s.afterShown = { [weak s] in
+                guard let s else { return }
+                alert.beginSheetModal(for: s.window) { _ in }
+            }
+        }
+        return s
+    case "tiger-colors":
+        let panel = NSColorPanel.shared
+        let s = Scene(window: panel, frame: [458, 195, 238, 173])
+        s.keep = panel
+        return s
     case "sheet":
         // A white window with an alert hanging from it as a sheet: under the real WindowServer
         // `otorongo-window-v1` keeps it centred under the title bar.
