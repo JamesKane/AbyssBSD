@@ -24,7 +24,7 @@ else
     R=$OTO_SMOKE_DIR
 fi
 H=$R/home
-export TMPDIR=${TMPDIR:-/home/jkane/.cache/otorongo-tmp}
+export TMPDIR=${TMPDIR:-${XDG_CACHE_HOME:-$HOME/.cache}/otorongo-tmp}
 mkdir -p "$TMPDIR"
 rm -rf "$R"; mkdir -p "$H/.config" "$H/Desktop" "$R/agents"; chmod 700 "$R"
 LOG=$R/lw.log

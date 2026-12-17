@@ -82,10 +82,12 @@ mv "$H/.config/org.otorongo.screensaver.plist.new" "$H/.config/org.otorongo.scre
 waitfor '^menubar: idle lock after 3 s' "$R/lw.log" 3 || fail "SystemUIServer did not read the new setting"
 # No input from here on.
 waitfor '^menubar: idle$' "$R/lw.log" 8 || fail "the compositor never said the session was idle"
-waitfor '^locked' "$R/lock.out" 5 && [ "$(count locked)" = 2 ] || fail "the screen did not lock when idle"
+n=0; while [ "$(count locked)" -lt 2 ] && [ $n -lt 60 ]; do sleep 0.1; n=$((n + 1)); done   # the first `locked` is the menu's
+[ "$(count locked)" = 2 ] || fail "the screen did not lock when idle"
 sleep 1
 { echo "t open-sesame"; sleep 0.3; echo "k 28"; } >&3
-waitfor '^unlocked' "$R/lock.out" 5 && [ "$(count unlocked)" = 2 ] || fail "the right password did not unlock the idle lock"
+n=0; while [ "$(count unlocked)" -lt 2 ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+[ "$(count unlocked)" = 2 ] || fail "the right password did not unlock the idle lock"
 # Input has returned; with a 3 s time it idles again, which is a third lock: not asked of this run.
 exec 3>&-
 [ "$(grep -c '^menubar: idle$' "$R/lw.log")" -ge 1 ] || fail "no idle was traced"

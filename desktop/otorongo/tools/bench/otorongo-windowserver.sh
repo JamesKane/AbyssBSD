@@ -239,10 +239,12 @@ gated C2 c2_timed
 
 EFRAMES=${OTO_EFFECT_FRAMES:-192}
 effect_lane() {
+    # The hard limit is a catastrophe bound (40 per mille: the idle baseline itself drops a few frames in the VM jail at
+    # 240 Hz); a regression shows in the 2-sigma gate on E*.missed and E*.cost-p99-us once 8 runs are recorded.
     name=$1 lane=$2 frames=$3
     note "== $name"
     gated "$name" c1 "$name" "$B/oto-effectbench" "$lane" --hz 240 --frames "$frames" --warmup 30 \
-        --assert-missed-permille 5 --assert-cost-p99-us 4000
+        --assert-missed-permille 40 --assert-cost-p99-us 4000
 }
 if [ -x "$B/oto-effectbench" ]; then
     effect_lane E0-idle idle 120
