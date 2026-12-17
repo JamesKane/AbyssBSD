@@ -127,10 +127,17 @@ for complaint in complaints + declared.complaints {
     FileHandle.standardError.write(Data("loginwindow: \(complaint)\n".utf8))
 }
 
+// No `DISPLAY` reaches the session unless XWayland runs (P6.0d, opt-in): the one this process was started
+// under (a development session nested in X11) goes to the WindowServer alone, whose nested backend needs it.
+var windowServerEnvironment = ["XDG_RUNTIME_DIR": layout.runtimeDir]
+if let inherited = env["DISPLAY"] { windowServerEnvironment["DISPLAY"] = inherited }
+unsafe unsetenv("DISPLAY")
+
 let supervisor = Supervisor(
     bootstrapd: bootstrapdArgv,
-    windowServer: layout.windowServerArguments(executable: wsPath, headless: headless),
-    windowServerEnvironment: ["XDG_RUNTIME_DIR": layout.runtimeDir],
+    windowServer: layout.windowServerArguments(executable: wsPath, headless: headless)
+        + ["--x-display-file", layout.xDisplayFile],
+    windowServerEnvironment: windowServerEnvironment,
     layout: layout, components: declared.components + components, loginItems: items, greeter: greeter,
     controlPath: layout.socketDir + "/loginwindow.sock")
 exit(supervisor.run())

@@ -31,7 +31,14 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
 
 @MainActor final class Shell: DockShell {
     let client: ShellClient
+    /// The standard window list (`set_rectangle`), and the Dock's own surface to measure from.
+    var foreign: ForeignToplevelClient?
+    var layer: LayerWindow?
     init(_ client: ShellClient) { self.client = client }
+    func setTile(of toplevel: UInt32, _ r: DockTargets.Rectangle) {
+        guard let foreign, let layer else { return }
+        foreign.setRectangle(of: toplevel, on: layer, x: r.x, y: r.y, width: r.width, height: r.height)
+    }
     func activate(app: UInt32) { client.activate(app: app) }
     func activate(window: UInt32) { client.activate(window: window) }
 }
@@ -59,7 +66,16 @@ let tracing = ProcessInfo.processInfo.environment["OTO_DOCK_TRACE"] == "1"
                     displayWidth: NSScreen.main?.frame.width ?? 1024)
     dock.trace = trace
     window.orderFront(nil)
-    guard (window._backend as? WaylandWindowBackend)?.layer != nil else { fail("no layer surface for the Dock") }
+    guard let layer = (window._backend as? WaylandWindowBackend)?.layer else { fail("no layer surface for the Dock") }
+    shell.layer = layer
+    // Where each window's tile is, for minimise and restore. Not fatal: the
+    // WindowServer aims at an estimate without it.
+    if let foreign = provider.display.bindForeignToplevels() {
+        shell.foreign = foreign
+        foreign.onChange = { list in MainActor.assumeIsolated { dock.foreignToplevels(list) } }
+    } else {
+        trace("no foreign-toplevel list: minimise aims at an estimate")
+    }
 
     client.onFocus = { focus in MainActor.assumeIsolated { dock.inFront(focus.app) } }
     if let front = client.front { dock.inFront(front.app) }

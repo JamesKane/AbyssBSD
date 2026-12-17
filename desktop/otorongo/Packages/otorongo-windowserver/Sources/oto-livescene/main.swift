@@ -141,7 +141,7 @@ server.compositor.effectSettings.reduce = true
 // The test client, or an AppKit app started against this server.
 let client: OpaquePointer? = unsafe appPath == nil ? tc_connect(dir + "/w") : nil
 if unsafe appPath == nil && client == nil { fail("cannot connect to the WindowServer") }
-defer { if let client = unsafe client { unsafe tc_disconnect(client) } }
+defer { if let c = unsafe client { unsafe tc_disconnect(c) } }
 var appProcess: Process?
 defer { if let p = appProcess, p.isRunning { kill(p.processIdentifier, SIGKILL); p.waitUntilExit() } }
 

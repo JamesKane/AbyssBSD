@@ -236,6 +236,12 @@ package struct Warp: Equatable, Sendable {
 
 // MARK: - The Dock tile a window goes to
 
+/// A tile the Dock named: a rectangle in its surface.
+struct MinimiseAnchor {
+    weak var layer: LayerSurface?
+    var x: Int32, y: Int32, width: Int32, height: Int32
+}
+
 package enum MinimiseTarget {
     /// Where a window's tile will be when no one has said: a tile-sized box
     /// at the middle of the Dock's surface, at its top edge (a Dock at the

@@ -39,6 +39,12 @@ public final class DBusBridge {
     private var windows: [UInt64: ForeignWindowMenus] = [:]
     private var waiting: [UInt64: (properties: ForeignMenuWire.Properties, deadline: Double)] = [:]
     private var controls: [Int32] = []
+    /// X11 windows the WindowServer named (XWayland, P6.0d), by its number for them.
+    private var x11Windows: [UInt64: ForeignMenuWire.X11Window] = [:]
+    /// The registrar Qt's `RegisterWindow` calls reach: the other half of an X11 pairing.
+    public weak var registrar: AppMenuRegistrar? {
+        didSet { registrar?.onChange = { [weak self] in self?.pairX11Windows() } }
+    }
 
     /// How long a window waits for its application's connection.
     static let waitForConnection = 5.0
@@ -85,7 +91,14 @@ public final class DBusBridge {
     public func handle(_ m: Msg) {
         if let p = ForeignMenuWire.properties(m) {
             set(p)
+        } else if let x = ForeignMenuWire.x11Window(m) {
+            guard x11Windows[x.window] != nil || x11Windows.count < Self.maxWindows else {
+                return say("too many X11 windows; window \(x.window)'s menus are not looked for")
+            }
+            x11Windows[x.window] = x
+            pairX11Windows()
         } else if let window = ForeignMenuWire.cleared(m) {
+            x11Windows[window] = nil
             remove(window, end: true)
             waiting[window] = nil
         } else {
@@ -145,6 +158,35 @@ public final class DBusBridge {
         w.start()
     }
 
+    // MARK: - Qt on X11
+
+    /// Pair X11 windows with Qt's registrations (`com.canonical.AppMenu.Registrar`,
+    /// which names a window by its X11 id and says nothing of any surface).
+    /// The pairing is made only when the connection that registered is the
+    /// process the window claims to be: an X window id is known to every
+    /// X client, so a registration is never believed by its id alone, and the
+    /// window's pid is the client's own claim, so it is never believed
+    /// alone either. Run again whenever either half changes; a window whose
+    /// partner has gone loses the menus it was given.
+    func pairX11Windows() {
+        for (window, x) in x11Windows.sorted(by: { $0.key < $1.key }) {
+            var wanted: ForeignMenuWire.Properties?
+            for r in registrar?.registrations ?? [] where r.windowID == x.x11 {
+                guard server.credentials(of: r.connection)?.pid == x.pid,
+                      let name = server.uniqueName(of: r.connection) else { continue }
+                let p = ForeignMenuWire.Properties(window: window, pid: x.pid, appID: x.appID,
+                                                   uniqueName: String(decoding: name, as: UTF8.self),
+                                                   menuBarPath: String(decoding: r.path, as: UTF8.self), kind: .dbusmenu)
+                if ForeignMenuWire.message(set: p) != nil { wanted = p; break }
+            }
+            if let wanted {
+                if windows[window]?.properties != wanted { set(wanted) }
+            } else if windows[window]?.properties.kind == .dbusmenu {
+                remove(window, end: true)
+            }
+        }
+    }
+
     private func remove(_ window: UInt64, end: Bool) {
         guard let w = windows.removeValue(forKey: window) else { return }
         if end { w.end() }
@@ -163,6 +205,7 @@ public final class DBusBridge {
 
     private func closed(_ id: ConnectionID) {
         for (window, w) in windows where w.connection == id { remove(window, end: false) }
+        // The registrar forgets the connection's windows by its own `closed`.
     }
 
     private func heard(_ id: ConnectionID) {

@@ -29,6 +29,7 @@
 #include "xdg-activation-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "gtk-shell1-client-protocol.h"
 #include "org-kde-appmenu-client-protocol.h"
@@ -75,6 +76,9 @@ struct tc_client {
     int output_succeeded, output_failed, output_cancelled;
     struct ext_foreign_toplevel_list_v1 *toplevel_list;
     int foreign_toplevels;
+    struct zwlr_foreign_toplevel_manager_v1 *wlr_toplevels;
+    struct zwlr_foreign_toplevel_handle_v1 *wlr_handles[8];
+    int nwlr_handles;
     struct gtk_shell1 *gtk;
     struct org_kde_kwin_appmenu_manager *kde;
     int gtk_capability_events;
@@ -1120,6 +1124,47 @@ bool tc_toplevel_list_bind(struct tc_client *c) {
 }
 
 int tc_foreign_toplevels(struct tc_client *c) { return c->foreign_toplevels; }
+
+/* MARK: - wlr-foreign-toplevel-management (what the Dock tells it: set_rectangle) */
+
+static void wh_title(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *t) { (void)d; (void)h; (void)t; }
+static void wh_app_id(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, const char *t) { (void)d; (void)h; (void)t; }
+static void wh_output(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_output *o) { (void)d; (void)h; (void)o; }
+static void wh_state(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct wl_array *a) { (void)d; (void)h; (void)a; }
+static void wh_done(void *d, struct zwlr_foreign_toplevel_handle_v1 *h) { (void)d; (void)h; }
+static void wh_closed(void *d, struct zwlr_foreign_toplevel_handle_v1 *h) { (void)d; (void)h; }
+static void wh_parent(void *d, struct zwlr_foreign_toplevel_handle_v1 *h, struct zwlr_foreign_toplevel_handle_v1 *p) { (void)d; (void)h; (void)p; }
+static const struct zwlr_foreign_toplevel_handle_v1_listener wh_listener = {
+    .title = wh_title, .app_id = wh_app_id, .output_enter = wh_output, .output_leave = wh_output,
+    .state = wh_state, .done = wh_done, .closed = wh_closed, .parent = wh_parent,
+};
+static void wlrm_toplevel(void *data, struct zwlr_foreign_toplevel_manager_v1 *m, struct zwlr_foreign_toplevel_handle_v1 *h) {
+    (void)m;
+    struct tc_client *c = data;
+    if (c->nwlr_handles < 8) c->wlr_handles[c->nwlr_handles++] = h;
+    zwlr_foreign_toplevel_handle_v1_add_listener(h, &wh_listener, c);
+}
+static void wlrm_finished(void *data, struct zwlr_foreign_toplevel_manager_v1 *m) { (void)data; (void)m; }
+static const struct zwlr_foreign_toplevel_manager_v1_listener wlrm_listener = { .toplevel = wlrm_toplevel, .finished = wlrm_finished };
+
+bool tc_wlr_toplevels_bind(struct tc_client *c) {
+    uint32_t name = tc_global_name(c, zwlr_foreign_toplevel_manager_v1_interface.name);
+    if (!name || c->wlr_toplevels) return false;
+    c->wlr_toplevels = wl_registry_bind(c->registry, name, &zwlr_foreign_toplevel_manager_v1_interface, 3);
+    zwlr_foreign_toplevel_manager_v1_add_listener(c->wlr_toplevels, &wlrm_listener, c);
+    return true;
+}
+
+int tc_wlr_toplevels(struct tc_client *c) { return c->nwlr_handles; }
+
+/* Say that handle `index`'s tile is x, y, w, h of `layer`'s surface. */
+bool tc_wlr_set_rectangle(struct tc_client *c, int index, struct tc_window *layer, int32_t x, int32_t y,
+                          int32_t w, int32_t h) {
+    if (index < 0 || index >= c->nwlr_handles || !layer) return false;
+    zwlr_foreign_toplevel_handle_v1_set_rectangle(c->wlr_handles[index], layer->surface, x, y, w, h);
+    wl_display_flush(c->display);
+    return true;
+}
 
 /* MARK: - gtk_shell1 */
 

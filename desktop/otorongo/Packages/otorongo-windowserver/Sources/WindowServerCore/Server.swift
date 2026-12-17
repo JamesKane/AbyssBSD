@@ -49,7 +49,7 @@ package final class Server {
     ///   - privilegedSocket: the shell's socket (P2.8; for now ordinary).
     package init(_ kind: WlrootsSession.Kind, socket: String?, privilegedSocket: String? = nil,
                  places: PlaceStore = MemoryPlaces(), keyboardDefaults: UserDefaults? = nil,
-                 verbose: Bool = false) throws {
+                 xwayland: Bool = false, xwaylandDisplayFile: String? = nil, verbose: Bool = false) throws {
         session = try WlrootsSession(kind, verbose: verbose)
         // Signals first, before any socket exists: once loginwindow can
         // connect, it can also send SIGTERM, and that must end the loop
@@ -74,7 +74,8 @@ package final class Server {
         }
         let layout = DisplayLayout(displays)
         compositor = try Compositor(session: session, layout: layout, stage: stage, places: places,
-                                    socket: socket, privilegedSocket: privilegedSocket)
+                                    socket: socket, privilegedSocket: privilegedSocket, xwayland: xwayland)
+        compositor.xwaylandDisplayFile = xwaylandDisplayFile
         seat = try Seat(compositor: compositor, keyboardDefaults: keyboardDefaults)
         for unsafe (o, d) in unsafe zip(session.outputs, displays) { unsafe addOutput(o, display: d) }
         rebuildConductor()
@@ -176,6 +177,7 @@ package final class Server {
     /// then destroys the privileged socket and the display, which removes
     /// the sockets and the lock file.
     package func shutdown() {
+        compositor.stopXWayland()
         for unsafe s in unsafe signalSources { if let s = unsafe s { unsafe wl_event_source_remove(s) } }
         unsafe signalSources = unsafe []
         unsafe wl_display_destroy_clients(session.display)

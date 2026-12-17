@@ -55,6 +55,15 @@ public protocol MenuProvider: AnyObject {
     /// put on its pasteboard is `request.items`, and what the result carries
     /// goes back to it. Runs inside the request, like `applicationOpen`.
     func applicationService(_ request: ServiceWire.Request) -> ServiceWire.Result
+    /// The items the application adds to its Dock tile's menu, above the
+    /// Dock's own (`applicationDockMenu(_:)`), nil for none. Built afresh
+    /// for each request; the verbs belong to it until the next.
+    func applicationDockMenu() -> Menu?
+    /// Whether a command of that menu can be chosen now.
+    func applicationDockValidate(_ command: Command) -> Enablement
+    /// Choose an item of the menu last returned, by its verb: the action
+    /// runs in the application, as a click in a menu would run it.
+    func applicationDockPerform(verb: String) -> CommandResult
     /// The menu at `index` of the vocabulary's menus is about to be shown,
     /// or has been put away. An application that fills a menu as it opens
     /// does it now, and says `changed`.
@@ -69,6 +78,9 @@ extension MenuProvider {
         .refused("this application provides no services")
     }
     public func menu(_ index: Int, willBeShown shown: Bool) {}
+    public func applicationDockMenu() -> Menu? { nil }
+    public func applicationDockValidate(_ command: Command) -> Enablement { .enabled }
+    public func applicationDockPerform(verb: String) -> CommandResult { .refused("this application has no Dock menu") }
 }
 
 @_spi(Otorongo)
@@ -239,6 +251,15 @@ public final class MenuService {
             } catch {
                 return MenuWire.errorReply("\(error)")
             }
+        case "dockmenu":
+            do throws(IPCError) {
+                return try MenuWire.dockMenuReply(p.applicationDockMenu(), enablement: p.applicationDockValidate)
+            } catch {
+                return MenuWire.errorReply("\(error)")
+            }
+        case "dockactivate":
+            guard let verb = request.string("verb") else { return MenuWire.errorReply("dockactivate needs a verb") }
+            return MenuWire.resultReply(p.applicationDockPerform(verb: verb))
         case "opening", "closed":
             guard let index = request.uint64("menu"), index < UInt64(p.menuModel.menus.count) else {
                 return MenuWire.errorReply("there is no such menu")

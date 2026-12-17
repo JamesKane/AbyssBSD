@@ -7,10 +7,21 @@
 // menu: refcheck/dock-menu.md.
 
 @_spi(Otorongo) import AppKit
+@_spi(Otorongo) import OtoIPC
 
 package enum DockCommand: Equatable, Sendable {
     case window(UInt32)
     case open, quit, keep, remove
+    /// An item the application itself added (`applicationDockMenu`), by its verb.
+    case application(String)
+}
+
+/// What a running application added to its tile's menu: the tree, and which
+/// commands can be chosen now. Verbs are the application's own.
+package struct DockApplicationMenu: Equatable, Sendable {
+    package var menu: Menu
+    package var enablement: [String: Enablement]
+    package init(menu: Menu, enablement: [String: Enablement] = [:]) { self.menu = menu; self.enablement = enablement }
 }
 
 @MainActor
@@ -19,8 +30,36 @@ package struct DockMenu {
     private let commands: [ObjectIdentifier: DockCommand]
 
     /// Nil for a tile with nothing to offer (the Trash).
-    package init?(for tile: DockTile) {
+    package init?(for tile: DockTile, extras: DockApplicationMenu? = nil) {
         guard tile.kind == .application else { return nil }
+        var commands: [ObjectIdentifier: DockCommand] = [:]
+        // The application's own items come first, then a separator.
+        var top: [NSMenuItem] = []
+        if let extras, tile.isRunning {
+            func items(of menu: Menu) -> [NSMenuItem] {
+                menu.items.map { entry in
+                    switch entry {
+                    case .separator:
+                        return .separator()
+                    case .command(let c):
+                        let item = NSMenuItem(title: c.title, action: nil, keyEquivalent: "")
+                        item.state = c.state == .on ? .on : c.state == .mixed ? .mixed : .off
+                        item.isEnabled = extras.enablement[c.verb].map { $0 == .enabled } ?? true
+                        commands[ObjectIdentifier(item)] = .application(c.verb)
+                        return item
+                    case .submenu(let sub):
+                        let item = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
+                        let inner = NSMenu(title: sub.title)
+                        inner.autoenablesItems = false
+                        for i in items(of: sub) { inner.addItem(i) }
+                        item.submenu = inner
+                        return item
+                    }
+                }
+            }
+            top = items(of: extras.menu)
+            while top.last?.isSeparatorItem == true { top.removeLast() }
+        }
         var rows: [(String, DockCommand)?] = tile.windows.map {
             ($0.title.isEmpty ? tile.name : $0.title, .window($0.id))
         }
@@ -37,10 +76,11 @@ package struct DockMenu {
             rows.append(("Open", .open))
         }
         if rows.last.map({ $0 == nil }) == true { rows.removeLast() }
-        guard !rows.isEmpty else { return nil }
+        guard !rows.isEmpty || !top.isEmpty else { return nil }
         let menu = NSMenu(title: tile.name)
         menu.autoenablesItems = false
-        var commands: [ObjectIdentifier: DockCommand] = [:]
+        for item in top { menu.addItem(item) }
+        if !top.isEmpty, !rows.isEmpty { menu.addItem(.separator()) }
         for row in rows {
             guard let (title, command) = row else { menu.addItem(.separator()); continue }
             let item = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")

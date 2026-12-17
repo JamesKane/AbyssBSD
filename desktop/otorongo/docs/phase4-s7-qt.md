@@ -160,3 +160,9 @@ connection, a registrar flooded and mis-called.
    established Qt there.
 7. Whether to build the by-process mapping above, which touches the
    WindowServer's per-toplevel traffic.
+
+## Later: Qt without KDE's integration (PHASE6 S6b)
+
+Under XWayland (opt-in) a Qt app on the xcb platform registers its X11 window id; the WindowServer's `x11` message and a
+pid-checked pairing in the bridge serve it ([PHASE6.md S6b](PHASE6.md)). A Qt app on the Wayland platform without KDE's
+integration still names no surface and has no menus in the bar.

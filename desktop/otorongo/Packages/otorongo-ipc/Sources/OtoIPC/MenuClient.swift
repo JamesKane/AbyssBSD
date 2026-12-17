@@ -25,15 +25,15 @@ public enum MenuClient {
     /// slow answer is an error the bar survives.
     public static let timeoutSeconds = 2.0
 
-    static func connect(_ service: String) throws(MenuWireError) -> OwnedFD {
+    static func connect(_ service: String, timeout: Double = timeoutSeconds) throws(MenuWireError) -> OwnedFD {
         let s: OwnedFD
         do { s = try Bootstrap.lookUp(service) } catch { throw .ipc(error) }
-        Bootstrap.applyTimeouts(s.raw, seconds: timeoutSeconds)
+        Bootstrap.applyTimeouts(s.raw, seconds: timeout)
         return s
     }
 
-    static func call(_ service: String, _ request: Msg) throws(MenuWireError) -> Msg {
-        let s = try connect(service)
+    static func call(_ service: String, _ request: Msg, timeout: Double = timeoutSeconds) throws(MenuWireError) -> Msg {
+        let s = try connect(service, timeout: timeout)
         do {
             try IPC.send(request, on: s.raw)
             return try receiveReply(on: s.raw)
@@ -75,6 +75,23 @@ public enum MenuClient {
     /// Tell the application it was opened again.
     public static func reopen(_ service: String) throws(MenuWireError) -> CommandResult {
         try MenuWire.decodeResult(call(service, request("reopen")))
+    }
+
+    /// What the application adds to its Dock tile's menu
+    /// (`NSApplicationDelegate.applicationDockMenu(_:)`): nil for nothing.
+    /// The Dock shows its menu when the person asks, so it waits less than
+    /// the menu bar does (`timeout`).
+    public static func dockMenu(_ service: String, timeout: Double = 0.5) throws(MenuWireError)
+        -> (menu: Menu, enablement: [String: Enablement])? {
+        try MenuWire.decodeDockMenu(call(service, request("dockmenu"), timeout: timeout))
+    }
+
+    /// Choose `verb` of the menu `dockMenu` returned: the application runs
+    /// the item's action. `.ok` says it was taken.
+    public static func dockActivate(_ service: String, verb: String) throws(MenuWireError) -> CommandResult {
+        var m = request("dockactivate")
+        m.set("verb", verb)
+        return try MenuWire.decodeResult(call(service, m))
     }
 
     static func menuRequest(_ index: Int, shown: Bool) -> Msg {

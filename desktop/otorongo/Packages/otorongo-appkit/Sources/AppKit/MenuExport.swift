@@ -200,6 +200,69 @@ final class MenuExport: MenuProvider {
         }
     }
 
+    // MARK: The Dock tile's menu (`applicationDockMenu(_:)`)
+
+    /// The items of the menu last given to the Dock, by verb. A verb is
+    /// `dock.N` in the menu's order and belongs to that request only.
+    private var dockItems: [String: NSMenuItem] = [:]
+    /// Kept: an item's `menu` is weak, and its validation asks the menu.
+    private var dockMenu: NSMenu?
+
+    nonisolated func applicationDockMenu() -> Menu? {
+        MainActor.assumeIsolated {
+            dockItems = [:]
+            dockMenu = app.delegate?.applicationDockMenu(app)
+            guard let source = dockMenu, !source.items.isEmpty else { return nil }
+            var n = 0
+            @MainActor func menu(_ title: String, _ m: NSMenu, depth: Int) -> Menu {
+                var out: [MenuItem] = []
+                for i in m.items where !i.isHidden {
+                    if i.isSeparatorItem { out.append(.separator); continue }
+                    if let sub = i.submenu {
+                        // Nested no deeper than a Dock menu is drawn.
+                        if depth < 3 { out.append(.submenu(menu(i.title, sub, depth: depth + 1))) }
+                        continue
+                    }
+                    let verb = "dock.\(n)"
+                    n += 1
+                    dockItems[verb] = i
+                    out.append(.command(Command(verb, i.title, summary: i.title, state: Self.mark(i.state),
+                                                image: i.image.flatMap(Self.picture))))
+                }
+                return Menu(title, out)
+            }
+            return menu(source.title, source, depth: 1)
+        }
+    }
+
+    nonisolated func applicationDockValidate(_ command: Command) -> Enablement {
+        MainActor.assumeIsolated {
+            guard let item = dockItems[command.verb] else { return .disabled("no such item") }
+            if app.modalWindow != nil { return .disabled("a dialog is open") }
+            let ok = item.menu?.autoenablesItems == false ? item.isEnabled : item._validated()
+            return ok ? .enabled : .disabled("\(item.title) is not available now")
+        }
+    }
+
+    nonisolated func applicationDockPerform(verb: String) -> CommandResult {
+        MainActor.assumeIsolated {
+            guard let item = dockItems[verb] else { return .refused("that item is no longer in the menu") }
+            guard let action = item.action else { return .refused("\(item.title) does nothing") }
+            if app.modalWindow != nil { return .refused("a dialog is open") }
+            guard item.isEnabled else { return .refused("\(item.title) is not available now") }
+            guard app.target(forAction: action, to: item.target, from: item) != nil else {
+                return .refused("nothing handles \(action)")
+            }
+            // On a turn of the loop, as `menuPerform` does.
+            _onNextLoopTurn { [app] in
+                guard app.modalWindow == nil else { return }
+                _ = app.sendAction(action, to: item.target, from: item)
+                app.updateWindows()
+            }
+            return .ok(nil)
+        }
+    }
+
     nonisolated func menu(_ index: Int, willBeShown shown: Bool) {
         MainActor.assumeIsolated {
             _ = currentModel()

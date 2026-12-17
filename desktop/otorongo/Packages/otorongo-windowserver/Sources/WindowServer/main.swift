@@ -35,6 +35,7 @@ func usage() -> Never {
         usage: WindowServer run             [--socket PATH] [--privileged-socket PATH] [--reduce-effects 1]
                WindowServer headless        --socket PATH [--privileged-socket PATH] [--width N] [--height N]
                                             [--hz N] [--frames N] [--reduce-effects 1]
+                                            [--xwayland 0|1] [--x-display-file PATH]
                WindowServer headless        [--width N] [--height N] [--hz N] [--frames N] [--nodes N]
                                             [--assert-missed-permille N]
                WindowServer bench-metronome [--hz N] [--frames N] [--surfaces N]
@@ -48,7 +49,7 @@ var args = CommandLine.arguments.dropFirst()
 guard let mode = args.popFirst() else { usage() }
 var options: [String: Int] = [:]
 var paths: [String: String] = [:]
-let pathOptions: Set<String> = ["socket", "privileged-socket", "capture"]
+let pathOptions: Set<String> = ["socket", "privileged-socket", "capture", "x-display-file"]
 while let flag = args.popFirst() {
     guard flag.hasPrefix("--"), let v = args.popFirst() else { usage() }
     let name = String(flag.dropFirst(2))
@@ -57,7 +58,7 @@ while let flag = args.popFirst() {
     options[name] = n
 }
 let known: Set<String> = ["width", "height", "hz", "frames", "nodes", "surfaces", "warmup",
-                          "assert-missed-permille", "assert-cost-p99-us", "watch-reply", "reduce-effects"]
+                          "assert-missed-permille", "assert-cost-p99-us", "watch-reply", "reduce-effects", "xwayland"]
 for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown option --\(k)"); usage() }
 
 /// A session: serve clients until told to stop (or for `--frames` frames),
@@ -70,10 +71,17 @@ for k in options.keys where !known.contains(k) { say(2, "WindowServer: unknown o
 
 @MainActor func serve(_ kind: WlrootsSession.Kind) -> Int32 {
     let server: Server
+    // XWayland is opt-in: `--xwayland 1`, else OTO_XWAYLAND, else the
+    // `xwayland` key of the WindowServer's defaults (docs/design/FOREIGN-APPS.md §4).
+    let settings = UserDefaults(suiteName: "org.otorongo.WindowServer")
+    let xwayland = XWindowPolicy.enabled(
+        option: options["xwayland"], environment: ProcessInfo.processInfo.environment,
+        defaults: settings?.object(forKey: "xwayland") != nil ? settings?.bool(forKey: "xwayland") : nil)
     do {
         server = try Server(kind, socket: paths["socket"], privilegedSocket: paths["privileged-socket"],
                             places: DefaultsPlaces() ?? MemoryPlaces(),
-                            keyboardDefaults: UserDefaults(suiteName: "org.otorongo.WindowServer"))
+                            keyboardDefaults: settings,
+                            xwayland: xwayland, xwaylandDisplayFile: paths["x-display-file"])
     } catch {
         say(2, "WindowServer: \(error)")
         return 1

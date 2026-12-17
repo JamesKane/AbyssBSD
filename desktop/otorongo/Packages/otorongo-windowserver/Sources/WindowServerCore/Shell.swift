@@ -238,8 +238,7 @@ extension Compositor {
     package func forceQuit(app: UInt32) -> Int {
         var pids: [Int32] = []
         for t in toplevels where t.app == app {
-            let pid = unsafe Int32(tw_client_pid_of(t.xdg.pointee.resource))
-            if pid > 0, pid != getpid(), !pids.contains(pid) { pids.append(pid) }
+            if let pid = t.processToKill, !pids.contains(pid) { pids.append(pid) }
         }
         for pid in pids { kill(pid, SIGKILL) }
         forceQuits += pids.count
@@ -439,7 +438,7 @@ extension Compositor {
         for app in applicationNumbers {
             let wins = windows(ofApp: app).filter(\.mapped)
             guard let first = wins.first, shellsOwn || !isShellWindow(first) else { continue }
-            let pid = unsafe Int32(tw_client_pid_of(first.xdg.pointee.resource))
+            let pid = first.reportedPID
             unsafe tw_shell_send_application(shell, app, Self.sentAppID(first.appID ?? ""), pid > 0 ? pid : 0, hiddenApps.contains(app))
             for t in wins {
                 unsafe tw_shell_send_window(shell, app, t.id, Self.cut(t.title ?? "", to: Self.sentTitleBytes), t.minimized)
@@ -526,7 +525,9 @@ extension Compositor {
         let own = unsafe explicitMenuAddress(of: surface)
         if !own.isEmpty { return own }
         let gtk = unsafe gtkMenuAddress(of: surface)
-        return unsafe gtk.isEmpty ? kdeMenuAddress(of: surface) : gtk
+        if !gtk.isEmpty { return gtk }
+        let kde = unsafe kdeMenuAddress(of: surface)
+        return kde.isEmpty ? unsafe x11MenuAddress(of: surface) : kde
     }
 
     /// The address `surface` set through otorongo_menu_manager_v1, or "".

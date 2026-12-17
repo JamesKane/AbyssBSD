@@ -360,4 +360,6 @@ int tw_kde_appmenu_object_count(struct tw_kde_appmenu *m);
 void tw_log_silence(void);
 void tw_log_verbose(void);
 
+#include "oto_xwayland.h"
+
 #endif /* OTO_CWLROOTS_H */

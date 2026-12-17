@@ -37,7 +37,7 @@ S1 first. S2 follows S1 and can split among agents, one pane and one `tokens`/`p
 
 **P6.0b: `settings-helper`.** Root, one typed plan per request, `wheel` membership checked on every connection, the padlock the only place authentication appears (§7.5; ADE's `abyss-settings` is the behavioural spec). Over ports-shaped IPC, no bus (ADR-0005). *Recommendation:* accept. The wire is bytes with a version; every plan is a closed enum, never a command string.
 
-**P6.0c: Graphite.** A colour variant of Aqua (APPEARANCE §: the `graphite` state), not brushed metal. The gallery set has no Graphite reference. *Recommendation:* add the state to the parts that have one in 10.2 (buttons, scroll bars, pop-ups, selection), mark every part "composed" in its record, and write recipes when a capture exists (the G4 runs Tiger; a Jaguar source is still owed).
+**P6.0c: Graphite.** A colour variant of Aqua (APPEARANCE §: the `graphite` state), not brushed metal. The gallery set has no Graphite reference. *Recommendation:* add the state to the parts that have one in 10.2 (buttons, scroll bars, pop-ups, selection), mark every part "composed" in its record, and write recipes when a capture exists (the G4 runs Tiger; a Jaguar source is still owed). **Built 2026-12-17 (composed):** [refcheck/graphite-composed.md](../refcheck/graphite-composed.md); the General pop-up selects it. Not yet followed by the WindowServer, Dock and menu bar.
 
 **P6.0d: Qt menus and XWayland.** ROADMAP open question 2. *Recommendation:* both on, XWayland opt-in; restore Qt's `dbusmenu` through the existing `dbus-bridge`.
 
@@ -50,7 +50,7 @@ S1 first. S2 follows S1 and can split among agents, one pane and one `tokens`/`p
 | Item | From | Where it lands |
 |---|---|---|
 | Sheets, the Save form and the colour panel are composed, unverified (owner closed Phase 5 on this exception) | PHASE5 | When a Jaguar capture exists (installer or the PowerBook); not before. The colour wheel, picker toolbar and search field are not built |
-| Right-to-left text is laid out left to right and said once on stderr | PHASE5 P5.0g | S5 bidi |
+| Right-to-left text is laid out left to right and said once on stderr | PHASE5 P5.0g | S5 bidi. **Done (2026-12-17, unreleased working tree):** UAX #9 in-tree; see S5 below |
 | Terminal inspector and preferences | PHASE5 T5 | S5 |
 | Preview: EXIF orientation, a real-session run that opens a file, PDF | PHASE5 T7 | Later; PDF deferred by P5.0c |
 | A Services provider that returns data | PHASE5 T6 | Later |
@@ -89,8 +89,8 @@ As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green,
 - [x] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan (`SettingsHelperTests`; Date & Time and Sharing send plans)
 - [x] Greeter with PAM, and screen lock, in a real session (`tools/smoke/greeter.sh`, `tools/smoke/lock.sh`; both ok on Linux and in the jail). Open: switching to another account needs a root loginwindow; the lock has no trigger yet
 - [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench). All built (S4); the existing bench lanes (C1, C2, C6) stay within 2σ in the jail with them present, but **no bench lane yet measures an effect running** (the lanes are described in EFFECTS.md, not written)
-- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching, the `@safe`/`@unsafe` audit, the Terminal inspector and preferences. **Moved to Phase 7, not built:** `applicationDockMenu` (needs an application-to-Dock protocol) and bidi text (UAX #9)
-- [x] Foreign-app theme, icons and cursors (GTK 4 checked; GTK 3 and Qt not); Qt menus and XWayland **moved** (P6.0d: opt-in, not built); Graphite **moved** (no references)
+- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason. Done: Dock bounce, tile drag, file watching, the `@safe`/`@unsafe` audit, the Terminal inspector and preferences. **Moved to Phase 7, not built:** `applicationDockMenu` (needs an application-to-Dock protocol). Bidi text (UAX #9) was moved too, then built afterwards the same day: see S5, "Bidi"
+- [x] Foreign-app theme, icons and cursors (GTK 4 checked; GTK 3 and Qt not); Qt menus (Wayland-native since Phase 4 S7.Q) and opt-in XWayland **built** (P6.0d: see "S6b" below); Graphite **moved** (no references)
 - [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene. **Done 2026-12-17:** all tests green on Linux and in the jail, library evolution ok on both, bench within 2σ, 78 of 80 Jaguar scenes PASS. **Open:** `sysprefs-intl-1` and `-5` (recorded FAILs); all ten smokes (session, terminal-session, terminal, services, activitymonitor, textedit-files, gtkchooser, greeter, lock, systempreferences) pass on Linux and in the jail after fixes the jail found: `sethostname`'s `Int32` length, the Finder's Trash state (now always watched; the poll is 10 s), and the lock smoke's start order
 
 ### The Jaguar user's checklist (P6.0e)
@@ -216,18 +216,105 @@ run). WindowServer 245 tests.
 - **Terminal:** Inspector (⌘I; Shell, Processes, Emulation, Buffer, Display, Color, Window) and Preferences (⌘,),
   composed, no pictures checked (no scene yet); font, colour and cursor choice and foreground-process lists are
   dimmed or absent. 14 new tests.
-- **Still not done from the carry-overs:** `applicationDockMenu` (a protocol between an application and the Dock) and
-  bidi text (UAX #9: still the said-once note).
+- **Still not done from the carry-overs:** `applicationDockMenu` (a protocol between an application and the Dock).
+- **Bidi (UAX #9), built afterwards (2026-12-17):** see "S5: bidi text" below for what it covers and what it does not.
+
+### S5: bidi text (UAX #9), 2026-12-17
+
+Built from the public UAX #9 and Unicode's data only (no ICU, fribidi, GNUstep, Apple or GPL code).
+
+- **Algorithm:** `OtoTextModel/Bidi.swift`. Paragraph level (P2, P3, or forced by the paragraph style's
+  `baseWritingDirection`), explicit levels and isolates (X1-X10, depth 125), weak types (W1-W7), paired brackets (N0,
+  stack of 63, U+2329/232A equivalent to U+3008/3009), neutrals (N1, N2), implicit levels (I1, I2), line rules L1 and
+  L2, and the mirroring lookup of L4. Levels are per UTF-16 unit. Parsed as scalars and bytes, never `Character`.
+- **Data:** `BidiData.swift` is generated by `tools/unicode/gen-bidi-tables.py` from the UCD 18.0.0
+  (`DerivedBidiClass.txt` with its `@missing` defaults, `BidiBrackets.txt`, `BidiMirroring.txt`); the header carries the
+  Unicode License v3 notice (`SPDX: BSD-2-Clause AND Unicode-3.0`).
+- **Conformance:** the complete `BidiCharacterTest.txt` (91,707 cases) and `BidiTest.txt` (770,241 cases, every paragraph
+  direction in its bitset) were run once in a throwaway harness: **0 failures**, levels (with `x` for characters X9
+  removes) and visual order, L1 and L2 applied. The committed tests run deterministic samples
+  (`Tests/OtoTextModelTests/Fixtures/bidi/`, made by `tools/unicode/make-bidi-fixtures.py`: 2,080 and 2,155 cases, about
+  0.1 s). The full run is not a test (it takes about 9 s in a debug build).
+- **Shaping:** `Shaper.shape(..., direction:)` (`.leftToRight`, `.rightToLeft`, `.automatic`); `oto_font_shape_dir` passes
+  the direction to HarfBuzz, which mirrors paired characters itself (so no glyph is mirrored twice). `.automatic` runs
+  UAX #9 over the string and returns glyphs in visual order, so menus, titles and labels shaped through the default call are
+  bidi-correct too. The `Unsupported` note in `OtoText` and the said-once stderr note in `NSLayoutManager` are gone.
+- **Layout (`TextLayoutEngine`):** levels per paragraph, segments cut at level changes and shaped in their direction;
+  lines filled in logical order, then L1 (trailing white space back to the paragraph level, splitting a piece where
+  needed) and L2 per line. A right-to-left paragraph is laid out from the right (indents from the right edge; natural
+  alignment is right; `.left`/`.right` mean the screen's). Paragraphs with nothing to reorder skip all of it.
+- **Caret, selection, keys (`NSLayoutManager`, `NSTextView`):** one insertion point for each index, where a character in
+  the paragraph's direction would be inserted; hit testing uses the same points; a selection across a direction change is
+  one rectangle per contiguous stretch; Left and Right move by the screen (`visualMove`) on a line with right-to-left
+  text, and step to the neighbouring line at its end.
+- **Tests:** 14 in `OtoTextModelTests` (2 conformance samples), 5 in `OtoTextTests` (direction, mirroring once, visual order
+  from `.automatic`), 9 in `AppKitTests/BidiLayoutTests`. The whole AppKit suite (600 tests) and the text package (79) pass on
+  Linux. **FreeBSD (the jail) was not run.**
+- **Not covered, recorded:** a single caret (no second, "split" caret at a direction boundary; at a boundary the point
+  drawn is the paragraph-direction one, so the caret does not sit at the right edge of the first letter of an embedded
+  right-to-left word); selecting by dragging works through the same indices but is not tested against Cocoa; word
+  movement (Option-arrows), Home/End and `moveToBeginningOfLine` stay logical; a selection collapse by Left or Right
+  jumps to the logical end, not the visual one; Arabic words wider than a whole line are broken between characters and
+  each piece shaped alone (joining is lost); justification, right/centre tab stops, and the Tiger-era bidi controls
+  (`NSTextView`'s Writing Direction menu, `makeBaseWritingDirectionRightToLeft:`) are not built; no `text-input-v3`
+  right-to-left cursor rectangles; no Jaguar reference screen exists for bidi, so nothing here is checked against the
+  Guidebook Gallery; shaping uses the fonts' own Arabic/Hebrew coverage (DejaVu in tests) with no per-script font choice;
+  no hardware keyboard layout switching.
 
 ### S6. Foreign-app polish (2026-12-17)
 GTK theme "Otorongo-Aqua" (GTK 3 and 4 CSS, 65 images rendered from the Aqua parts), icon theme "Otorongo" (38 icons)
 and Xcursor theme "Otorongo" (18 cursors, four sizes), `tools/foreign/install.sh`, [FOREIGN-THEME.md](FOREIGN-THEME.md).
 GTK 4 was loaded in a headless compositor and looked right; GTK 3 was never loaded (not installed here); menus,
-popovers and scroll bars were not rendered; Qt is documented only. **Qt dbusmenu menus and XWayland are not built**
-(P6.0d: opt-in; moved to a later phase). Graphite is not built (P6.0c: needs references).
+popovers and scroll bars were not rendered; Qt is documented only. **Qt dbusmenu menus** were already built in Phase 4 S7.Q; **opt-in XWayland** and Qt-on-X11 menus: see "S6b". Graphite is not built (P6.0c: needs references).
 
 ### Gates run on Linux (2026-12-17)
 `tools/dev test`: every package green (the AppKit suite's `theBarDescribesValidatesSubscribesAndChooses` has a
 0.5 s deadline and failed once under load: a pre-existing flake to harden); `tools/dev check` ok; all 80 non-Tiger
 reference scenes PASS except `sysprefs-intl-1` and `-5` (recorded FAILs); greeter, lock and System Preferences
 smokes ok. A screenshot of a real session is in the README (`tools/screenshot-desktop.sh`).
+
+### S6b. Opt-in XWayland and Qt menus on X11 (P6.0d, 2026-12-17)
+
+**Qt's `com.canonical.dbusmenu` was not new work:** Phase 4 S7.Q built it (`DbusMenu`, `DbusMenuWindow`,
+`AppMenuRegistrar`, `org_kde_kwin_appmenu`, [phase4-s7-qt.md](phase4-s7-qt.md)) and it works for Qt on Wayland with KDE's
+platform integration. What was missing was Qt **without** that integration, whose registration names an X11 window
+id and no surface; under XWayland that id is real.
+
+- **XWayland, opt-in.** Off unless `WindowServer run|headless --xwayland 1`, `OTO_XWAYLAND=1`, or the `xwayland` key of
+  the `org.otorongo.WindowServer` defaults (in that order; anything but a clear yes is off). Off, no Xwayland process,
+  no X socket, no `DISPLAY` is made or handed on. On, wlroots' XWayland is **lazy** (its socket exists at once, the X
+  server starts with the first X client), behind a small C interface (`CWlroots/xwayland.c`, `oto_xwayland.h`) that keeps
+  xcb out of Swift and compiles to stubs on a wlroots built without XWayland. `XWayland.swift` holds the policy
+  (`XWindowPolicy`, pure and tested) and the objects.
+- **Through the existing paths.** A managed X window (normal, dialog, utility; splash unframed) is a `Toplevel` with a
+  server-drawn Aqua frame, shadow, cascade, focus, zoom, minimise, close light and a foreign-toplevel handle for the Dock.
+  `Toplevel` now has an xdg or an X11 backing and the ~35 `xdg` call sites go through its verbs (`setSize`,
+  `setActivated`, `sendClose`, …). Override-redirect windows and menu/tooltip/dock/desktop types are `XOverride`s: shown where
+  the client put them, in the popups band, hit-tested, never focused or listed. Surfaces are listened to only after
+  `associate`. Every configure request is answered; a managed window's place stays the WindowServer's.
+- **One application.** All X windows share Xwayland's one Wayland connection, so they are **one application**
+  ("X11", as Apple's X11.app was); per-process grouping is not built. Force Quit never names Xwayland, the WindowServer
+  or pid 1: for an X window it uses the client's `_NET_WM_PID` claim only when that is none of those.
+- **`DISPLAY`.** The WindowServer writes the name to `--x-display-file` (when on); `loginwindow` always passes
+  `$runtime/otorongo/x-display`, strips the `DISPLAY` it was started under from everything the session starts (the
+  WindowServer alone keeps it, for a nested X11 backend) and, once the WindowServer accepts, tells every later process the
+  published one (`SessionLayout.display`, read as data: digits only, no symlinks).
+- **Qt menus on X11.** WindowServer → bridge gets a new `x11` message (`ForeignMenuWire.X11Window`: its window number, the
+  X11 id, the claimed pid, the app id; a `clear` ends it). The bridge pairs it with the Registrar's registration of that X11
+  id **only when the registering connection's kernel-verified pid is the window's claimed pid**, then serves the pair as
+  any dbusmenu window; either half changing, the window clearing or the connection ending re-pairs or withdraws. The
+  window's menu address is set whenever its client names a process, so a plain X window shows no foreign menus rather than
+  another X application's.
+- **Verified.** Tests (each well under a second): `XWaylandTests` (policy; off by default; a lazy XWayland on a real headless
+  server), `X11QtBridgeTests` (canned dbusmenu replies, pairing both orders, wrong process, unregister/clear/hang-up,
+  two apps, bounds), `ForeignMenuWireX11Tests`, `XDisplayTests`. Smokes on Linux, with the real thing:
+  `tools/smoke/xwayland.sh` (xmessage gets the Aqua frame, its minimise and close lights work, off leaves no process,
+  socket, file or log line) and `tools/smoke/xwayland-qt.sh` (stock `kcalc` on Qt's xcb platform registers; its File, Edit and
+  Settings menus are served as MenuWire and choosing Science Mode through `otomenu` switches it in kcalc).
+- **Not verified / not built.** FreeBSD (neither the jail nor `Xwayland` there was tried; xcb headers must be on the
+  include path for `xwayland.c`). The menu bar and Dock were not run with an X window (the handle and address are the
+  generic ones). X keyboard focus was not exercised by key events. X clipboard and drag between X and Wayland (wlroots
+  provides them; untried). Clicking an X menu (override-redirect) was not tried. XWayland is started lazily after the
+  bridge's sender thread may exist (fork safety is documented, not argued away, in `startXWayland`). One full
+  WindowServer test run crashed once in wlroots' `surface_handle_commit` (a hiding-windows test, other agents' effects
+  work in flight); four reruns passed. The System Preferences setting for XWayland is the defaults key only; no pane yet.

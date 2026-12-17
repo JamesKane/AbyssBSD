@@ -170,6 +170,10 @@ public final class Display {
     /// bound only when asked for (`bindShell`).
     private var shellGlobal: (name: UInt32, version: UInt32)?
     private var shell: ShellClient?
+    /// Where `zwlr_foreign_toplevel_manager_v1` is, on a shell's privileged
+    /// connection; bound only when asked for (`bindForeignToplevels`).
+    var foreignToplevelGlobal: (name: UInt32, version: UInt32)?
+    var foreignToplevels: ForeignToplevelClient?
     /// Where `otorongo_workspace_v1` is; bound only when asked for
     /// (`watchApplications`).
     var workspaceGlobal: UInt32?
@@ -574,6 +578,8 @@ public final class Display {
             workspaceGlobal = name
         case "otorongo_shell_v1":
             shellGlobal = (name, cap())
+        case "zwlr_foreign_toplevel_manager_v1":
+            foreignToplevelGlobal = (name, min(version, 3))
         case "otorongo_application_v1":
             guard let a = unsafe wcBind(registry, name, wc_application_iface, cap()) else { return }
             unsafe application = unsafe a

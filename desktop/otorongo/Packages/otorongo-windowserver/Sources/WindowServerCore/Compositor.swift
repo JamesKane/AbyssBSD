@@ -64,7 +64,7 @@ package final class Compositor {
     package let places: PlaceStore
     package private(set) var layout: DisplayLayout
     /// Every live toplevel, bottom to top: the stacking order.
-    package private(set) var toplevels: [Toplevel] = []
+    package internal(set) var toplevels: [Toplevel] = []
     package private(set) var popups: [PopupSurface] = []
     /// The ordinary socket, and the privileged one: a socket of its own
     /// (mode 0600) whose clients alone are offered the shell's globals
@@ -77,6 +77,7 @@ package final class Compositor {
         didSet {
             guard let s = seat, oldValue !== s else { return }
             wireSeat(s)
+            if xwaylandWanted { unsafe startXWayland(seat: s.seat) }
             constraints = unsafe PointerConstraints(compositor: self, seat: s.seat)
             textInput = unsafe TextInputRelay(compositor: self, seat: s.seat)
         }
@@ -149,6 +150,17 @@ package final class Compositor {
     package var bridgeSink: ((Msg) -> Void)?
     var bridgeSender: BridgeSender?
 
+    // MARK: XWayland (XWayland.swift), opt-in
+
+    /// Whether this WindowServer was asked to run XWayland. Off: nothing of it exists.
+    package let xwaylandWanted: Bool
+    /// Where the X display name is written once known (for whoever launches
+    /// X clients); nil for nowhere.
+    package var xwaylandDisplayFile: String?
+    var xwayland: XWaylandHost?
+    var overrides: [XOverride] = []
+    var wlrCompositor: UnsafeMutablePointer<wlr_compositor>?
+
     // MARK: Applications (Shell.swift)
 
     var appNumbers: [OpaquePointer: UInt32] = unsafe [:]
@@ -195,7 +207,7 @@ package final class Compositor {
     private var listeners: [UnsafeMutablePointer<tw_listener>?] = unsafe []
     private var xdgDecorations: [XdgDecoration] = []
     private var kdeDecorations: [KdeDecoration] = []
-    private var lastToplevelID: UInt32 = 0
+    var lastToplevelID: UInt32 = 0
     private var cascade: Int32 = 0
 
     /// Jaguar's menu bar: 22 points across the top of the main display.
@@ -224,7 +236,8 @@ package final class Compositor {
     }
 
     package init(session: WlrootsSession, layout: DisplayLayout, stage: Stage, places: PlaceStore,
-                 socket: String?, privilegedSocket: String?) throws(CompositorError) {
+                 socket: String?, privilegedSocket: String?, xwayland: Bool = false) throws(CompositorError) {
+        xwaylandWanted = xwayland
         self.session = session
         self.layout = layout
         self.stage = stage
@@ -247,6 +260,7 @@ package final class Compositor {
         // wlr_compositor_create does not make and without which no client
         // can attach a buffer.
         guard let comp = unsafe wlr_compositor_create(display, 6, nil) else { throw .noGlobal("wl_compositor") }
+        unsafe wlrCompositor = unsafe comp
         _ = unsafe wlr_subcompositor_create(display)
         _ = unsafe wlr_shm_create_with_renderer(display, 1, session.renderer)
         _ = unsafe wlr_data_device_manager_create(display)
@@ -393,6 +407,7 @@ package final class Compositor {
     }
 
     deinit {
+        stopXWayland()
         if let s = unsafe closedMenusSource { _ = unsafe wl_event_source_remove(s) }
         if let s = unsafe listingSource { _ = unsafe wl_event_source_remove(s) }
         unsafe listingSource = nil
@@ -418,18 +433,18 @@ package final class Compositor {
     // MARK: - The windows' lives
 
     func committed(_ t: Toplevel) {
-        if unsafe t.xdg.pointee.base.pointee.initial_commit {
+        if let xdg = unsafe t.xdg, unsafe xdg.pointee.base.pointee.initial_commit {
             // xdg-shell: the first commit is answered with a configure before
             // the client may attach a buffer. Size 0×0: the client chooses.
-            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, 0, 0)
-            _ = unsafe wlr_xdg_toplevel_set_wm_capabilities(t.xdg,
+            t.setSize(0, 0)
+            _ = unsafe wlr_xdg_toplevel_set_wm_capabilities(xdg,
                 UInt32(WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE.rawValue
                        | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE.rawValue
                        | WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN.rawValue))
             answerDecoration(t)
             let u = usableArea
-            _ = unsafe wlr_xdg_toplevel_set_bounds(t.xdg, u.width, max(0, u.height - Int32(FrameMetrics.titleBarHeight)))
-            let asked = unsafe t.xdg.pointee.requested
+            _ = unsafe wlr_xdg_toplevel_set_bounds(xdg, u.width, max(0, u.height - Int32(FrameMetrics.titleBarHeight)))
+            let asked = unsafe xdg.pointee.requested
             if unsafe asked.fullscreen { setFullscreen(t, true) } else if unsafe asked.maximized { setMaximized(t, true) }
             return
         }
@@ -445,6 +460,10 @@ package final class Compositor {
         if expose != nil { exposeDismiss() }
         place(t)
         addNodes(t)
+        if t.isX11 {
+            ServerLog.say("XWayland: window mapped (\(t.appID ?? "no class")), application \(t.app), at \(t.x),\(t.y)")
+            x11Announce(t)
+        }
         publishForeign(t)
         remember(t)
         // A window that maps hidden or under the lock is not focused.
@@ -456,6 +475,7 @@ package final class Compositor {
     }
 
     func unmapped(_ t: Toplevel) {
+        x11Withdraw(t)
         dropEffect(of: t)
         if moving === t { moving = nil }
         if resizing === t { resizing = nil }
@@ -470,6 +490,8 @@ package final class Compositor {
     }
 
     func destroyed(_ t: Toplevel) {
+        // An X window ends twice (its surface, then the window): once is enough.
+        guard toplevels.contains(where: { $0 === t }) else { return }
         rememberPlace(of: t)
         if t.mapped { t.mapped = false; unmapped(t) }
         t.teardown()
@@ -544,6 +566,7 @@ package final class Compositor {
         for p in popups where p.mapped && p.rootToplevel === t { place(p) }
         updateSurfaceOutputs(t)
         relayoutSheets(of: t)
+        t.syncX11Position()
     }
 
     /// Redraw what changed of `t`'s frame and shadow, and place them.
@@ -742,7 +765,7 @@ package final class Compositor {
         resizeStartX = seat.cursorX; resizeStartY = seat.cursorY
         resizeStart = t.contentRect
         resizesStarted += 1
-        _ = unsafe wlr_xdg_toplevel_set_resizing(t.xdg, true)
+        t.setResizingState(true)
         raise(t)
     }
 
@@ -756,7 +779,7 @@ package final class Compositor {
         if resizeEdges & UInt32(WLR_EDGE_BOTTOM.rawValue) != 0 { h += dy }
         w = max(w, Self.minimumWindowWidth)
         h = max(h, Self.minimumWindowHeight)
-        _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, w, h)
+        t.setSize(w, h)
     }
 
     /// The client committed the size it managed: anchored edges stay put.
@@ -770,7 +793,7 @@ package final class Compositor {
         guard let t = resizing else { return }
         resizing = nil
         resizeEdges = 0
-        _ = unsafe wlr_xdg_toplevel_set_resizing(t.xdg, false)
+        t.setResizingState(false)
         rememberPlace(of: t)
     }
 
@@ -779,7 +802,7 @@ package final class Compositor {
     /// Zoom: the usable area of the window's display, frame included.
     package func setMaximized(_ t: Toplevel, _ on: Bool) {
         if !on && !t.maximized {
-            _ = unsafe wlr_xdg_toplevel_set_maximized(t.xdg, false)
+            t.setMaximizedState(false)
             return
         }
         if on {
@@ -788,12 +811,12 @@ package final class Compositor {
             maximizeCount += 1
         } else if let box = t.restoreBox {
             t.x = box.x; t.y = box.y
-            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            t.setSize(max(0, box.width), max(0, box.height))
             t.restoreBox = nil
         }
         t.maximized = on
         // The configure is not optional, even when the answer is no.
-        _ = unsafe wlr_xdg_toplevel_set_maximized(t.xdg, on)
+        t.setMaximizedState(on)
         relayout(t)
     }
 
@@ -806,7 +829,7 @@ package final class Compositor {
             box = Rect(x: box.x, y: box.y + th, width: box.width, height: box.height - th)
         }
         t.x = box.x; t.y = box.y
-        _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+        t.setSize(max(0, box.width), max(0, box.height))
     }
 
     /// Minimise is hide in Phase 2: the window leaves the screen, is told it
@@ -814,6 +837,7 @@ package final class Compositor {
     /// it back in Phase 4 (and `activate` does now).
     package func setMinimized(_ t: Toplevel, _ on: Bool) {
         guard t.minimized != on else { return }
+        if t.isX11 { ServerLog.say("XWayland: window \(on ? "minimised" : "restored") (\(t.appID ?? "no class"))") }
         // Seen before the flag changes: a window with no picture has nothing to fly.
         let hadPicture = t.visible || t.effect != nil
         t.minimized = on
@@ -821,8 +845,8 @@ package final class Compositor {
         // What hangs from a window goes and comes with it.
         for a in attachments where a.parent === t { if let sheet = a.sheet { setMinimized(sheet, on) } }
         listingChanged()
-        if unsafe t.xdg.pointee.base.pointee.initialized {
-            _ = unsafe wlr_xdg_toplevel_set_suspended(t.xdg, on)
+        if t.initialized {
+            t.setSuspendedState(on)
             t.suspendedSaid = on
         }
         if on {
@@ -842,7 +866,7 @@ package final class Compositor {
 
     package func setFullscreen(_ t: Toplevel, _ on: Bool) {
         if !on && !t.fullscreen {
-            _ = unsafe wlr_xdg_toplevel_set_fullscreen(t.xdg, false)
+            t.setFullscreenState(false)
             return
         }
         t.fullscreen = on
@@ -850,15 +874,15 @@ package final class Compositor {
             if t.restoreBox == nil { t.restoreBox = t.contentRect }
             let d = layout.display(for: t.windowRect) ?? DisplayBox(name: "", x: 0, y: 0, width: 0, height: 0)
             t.x = d.x; t.y = d.y
-            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, d.width, d.height)
+            t.setSize(d.width, d.height)
             if t.decorated { removeFrameNodes(t) }
         } else if let box = t.restoreBox {
             t.x = box.x; t.y = box.y
-            _ = unsafe wlr_xdg_toplevel_set_size(t.xdg, max(0, box.width), max(0, box.height))
+            t.setSize(max(0, box.width), max(0, box.height))
             t.restoreBox = nil
             if t.decorated && t.mapped { addFrameNodes(t); raise(t) }
         }
-        _ = unsafe wlr_xdg_toplevel_set_fullscreen(t.xdg, on)
+        t.setFullscreenState(on)
         relayout(t)
     }
 
@@ -886,7 +910,7 @@ package final class Compositor {
         }, unsafe ctx))
         guard let t = toplevels.first(where: { unsafe $0.xdg == d.pointee.toplevel }) else { return }
         unsafe t.xdgDecoration = unsafe d
-        if unsafe t.xdg.pointee.base.pointee.initialized { answerDecoration(t) }
+        if t.initialized { answerDecoration(t) }
     }
 
     private func xdgDecorationGone(_ deco: XdgDecoration) {
@@ -917,7 +941,7 @@ package final class Compositor {
 
     private func kdeModeChanged(_ deco: KdeDecoration) {
         guard let t = toplevels.first(where: { unsafe $0.surface == deco.decoration.pointee.surface }),
-              unsafe t.xdg.pointee.base.pointee.initialized else { return }
+              t.initialized else { return }
         answerDecoration(t)
     }
 
@@ -949,7 +973,7 @@ package final class Compositor {
         // GTK makes its first commit, and may ask to be zoomed, before it
         // asks for a server frame: a zoomed window is fitted again, with or
         // without the title bar.
-        if unsafe t.maximized && t.xdg.pointee.base.pointee.initialized { fitZoomed(t) }
+        if t.maximized && t.initialized { fitZoomed(t) }
         guard t.mapped else { return }
         if on && !t.fullscreen { addFrameNodes(t); raise(t) } else { removeFrameNodes(t) }
         relayout(t)
@@ -1126,7 +1150,7 @@ package final class Compositor {
         }
     }
 
-    private static func tell(_ root: UnsafeMutablePointer<wlr_surface>, enter: Bool,
+    static func tell(_ root: UnsafeMutablePointer<wlr_surface>, enter: Bool,
                              _ o: UnsafeMutablePointer<wlr_output>) {
         var job = unsafe OutputJob(output: o, enter: enter)
         unsafe withUnsafeMutablePointer(to: &job) { job in
@@ -1155,8 +1179,7 @@ package final class Compositor {
     /// The pids behind `client`'s windows (never our own).
     package func pid(of client: OpaquePointer?) -> Int32? {
         guard let t = toplevels.first(where: { unsafe $0.client == client }) else { return nil }
-        let pid = unsafe Int32(tw_client_pid_of(t.xdg.pointee.resource))
-        return pid > 0 && pid != getpid() ? pid : nil
+        return t.processToKill
     }
 }
 

@@ -201,6 +201,11 @@ int tc_output_failed(struct tc_client *c);
 
 bool tc_toplevel_list_bind(struct tc_client *c);
 int tc_foreign_toplevels(struct tc_client *c);
+/* wlr-foreign-toplevel-management: the Dock's list, and its set_rectangle. */
+bool tc_wlr_toplevels_bind(struct tc_client *c);
+int tc_wlr_toplevels(struct tc_client *c);
+bool tc_wlr_set_rectangle(struct tc_client *c, int index, struct tc_window *layer, int32_t x, int32_t y,
+                          int32_t w, int32_t h);
 
 /* gtk_shell1, as GTK binds it: at `version`, once. The capabilities events
  * heard, and the last one's value. */

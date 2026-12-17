@@ -51,6 +51,13 @@ public protocol NSApplicationDelegate: AnyObject {
     /// `NSApplication.reply(toOpenOrPrint:)`; one that doesn't reply is taken
     /// to have opened them.
     func application(_ sender: NSApplication, openFiles filenames: [String])
+    /// The items the application adds to its Dock tile's menu: shown above
+    /// the Dock's own (its windows, Keep in Dock, Quit), when the person
+    /// presses the tile with the other button or holds it. Called each time
+    /// the menu is asked for. Choosing an item sends its action, as a click in
+    /// any menu does. Nil, or an empty menu, adds nothing. Items need an
+    /// action; targets are looked for as in other menus.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu?
 }
 
 extension NSApplicationDelegate {
@@ -78,6 +85,7 @@ extension NSApplicationDelegate {
         }
         self.application(application, openFiles: files)
     }
+    public func applicationDockMenu(_ sender: NSApplication) -> NSMenu? { nil }
     public func application(_ sender: NSApplication, openFile filename: String) -> Bool { false }
     public func application(_ sender: NSApplication, openFiles filenames: [String]) {
         var all = true
@@ -395,6 +403,7 @@ open class NSApplication: NSResponder {
     open func finishLaunching() {
         guard !launched else { return }
         launched = true
+        _followColorVariant()
         let will = Notification(name: Self.willFinishLaunchingNotification, object: self)
         delegate?.applicationWillFinishLaunching(will)
         NotificationCenter.default.post(will)

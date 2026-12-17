@@ -415,7 +415,7 @@ package final class SurfaceScene: FrameSink {
         for i in 0..<orderCount {
             let s = unsafe Int(order[i])
             guard unsafe visible[s], unsafe (band[s] == .lock) == locked else { continue }
-            unsafe curWarp = unsafe nodeWarp[s]
+            curWarp = unsafe nodeWarp[s]
             switch unsafe kind[s] {
             case .surface:
                 if let sf = unsafe nodeSurface[s] { unsafe addTree(sf, at: nx[s], ny[s], alpha: nodeAlpha[s]) }

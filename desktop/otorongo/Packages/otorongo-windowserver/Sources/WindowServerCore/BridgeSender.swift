@@ -118,7 +118,8 @@ final class BridgeSender: Sendable {
         var done: [(window: UInt64, sequence: UInt64)] = []
         var failed = false
         for (window, want) in wanted.sorted(by: { $0.value.sequence < $1.value.sequence }) {
-            let isSet = want.message.string("op") == "set"
+            // An `x11` message is held by the bridge as a `set` is: a `clear` follows it.
+            let isSet = want.message.string("op") == "set" || want.message.string("op") == "x11"
             if isSet || told.contains(window) {
                 if failed { continue }
                 guard deliver(want.message) else { failed = true; continue }

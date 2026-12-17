@@ -44,13 +44,17 @@ While Exposé is up the pointer belongs to it: no client hears motion, buttons o
 
 ## 3. Honest limits (what is an approximation or missing)
 
-- **The Dock tile is an estimate** unless the Dock says otherwise. There is no
-  `set_minimize_target` request in `otorongo-window-v1` (the design doc lists it, the XML
-  never had it). Instead the WindowServer reads the standard foreign-toplevel
-  `set_rectangle` (ADR-0004, wired in `StandardProtocols.swift`) and otherwise aims at the
-  middle of the Dock surface's top edge (`MinimiseTarget.estimate`). **The Dock does not
-  send `set_rectangle` yet**: it has no foreign-toplevel client, and its minimised tile
-  appears only after the minimise, so it would have to publish a "next slot" hint. Not done.
+- **The Dock tile** is the Dock's own when it says: the Dock binds the standard
+  `zwlr_foreign_toplevel_manager_v1` (a shell connection only) and sends `set_rectangle`
+  for every window it can pair with the WindowServer's listing (application, title and
+  minimised state, in order; a pairing the two lists disagree about is skipped, never
+  guessed). A window not yet minimised is told the slot its minimised tile **will** take
+  (one tile more, before the Trash), so the flight's aim is already the final tile. The
+  WindowServer keeps the rectangle as an offset in the Dock's layer surface and resolves it
+  when the effect starts; a Dock that has gone, or a zero rectangle, leaves the estimate
+  (`MinimiseTarget.estimate`: the middle of the Dock surface's top edge). Not verified on a
+  real session; the tests are `DockTargets`/`DockTileRectangleTests` (Dock side) and
+  `MinimiseTargetTests` (over the wire).
 - **The genie is strips, not a mesh.** The renderer draws axis-aligned boxes only (no
   shear, no per-vertex warp), so the funnel is stair-stepped at 8 px. A smooth genie needs
   a GLES mesh pass (a later GPU renderer).

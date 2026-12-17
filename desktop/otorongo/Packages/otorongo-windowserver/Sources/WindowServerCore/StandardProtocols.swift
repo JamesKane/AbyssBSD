@@ -605,7 +605,7 @@ extension Compositor {
             }, unsafe ctx))
             unsafe h.listeners.append(tw_listen(&w.pointee.events.request_close, { ctx, _ in
                 guard let ctx = unsafe ctx, let t = unsafe Unmanaged<ForeignHandle>.fromOpaque(ctx).takeUnretainedValue().toplevel else { return }
-                unsafe wlr_xdg_toplevel_send_close(t.xdg)
+                t.sendClose()
             }, unsafe ctx))
             unsafe h.listeners.append(tw_listen(&w.pointee.events.request_minimize, { ctx, data in
                 guard let ctx = unsafe ctx, let data = unsafe data, let t = unsafe Unmanaged<ForeignHandle>.fromOpaque(ctx).takeUnretainedValue().toplevel else { return }

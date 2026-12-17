@@ -11,6 +11,14 @@
 //                       the bridge serves them as a MenuWire service under
 //                       `address(appID:pid:window:)`
 //   clear  {window}    that window is gone, or no longer exports menus
+//   x11    {window, x11-window, pid, app-id}
+//                      this window is the X11 window `x11-window`, of a client
+//                      that says it is process `pid` (XWayland, P6.0d). A Qt
+//                      application with no KDE integration registers its
+//                      menu with `com.canonical.AppMenu.Registrar` by that X
+//                      window id; the bridge pairs the two, **only when the
+//                      registering connection is that very process**. A
+//                      `clear` of the window ends it.
 //
 // A `set` may carry `kind`: "gtk" (org.gtk.Menus, the default, and what a
 // `set` with no `kind` is) or "dbusmenu" (a Qt window's
@@ -125,6 +133,42 @@ public enum ForeignMenuWire {
         // they were.
         if p.kind != .gtk { m.set("kind", bytes: Array(p.kind.rawValue.utf8)) }
         return m
+    }
+
+    /// An X11 window as the WindowServer knows it: its own number, the X
+    /// window id the client uses, the process the client claims to be
+    /// (`_NET_WM_PID`: a claim, never a fact) and its app id.
+    public struct X11Window: Equatable, Sendable {
+        public var window: UInt64
+        public var x11: UInt32
+        public var pid: Int32
+        public var appID: String
+        public init(window: UInt64, x11: UInt32, pid: Int32, appID: String = "") {
+            self.window = window; self.x11 = x11; self.pid = pid; self.appID = appID
+        }
+        /// The MenuWire name its menus are served under, once paired.
+        public var address: String { ForeignMenuWire.address(appID: appID, pid: pid, window: window) }
+    }
+
+    /// Nil when the app id is too long or the process is nobody's (below 2).
+    public static func message(x11 w: X11Window) -> Msg? {
+        guard w.appID.utf8.count <= stringBytes, w.pid > 1 else { return nil }
+        var m = Msg()
+        m.set("op", "x11")
+        m.set("window", w.window)
+        m.set("x11-window", UInt64(w.x11))
+        m.set("pid", UInt64(bitPattern: Int64(w.pid)))
+        m.set("app-id", bytes: Array(w.appID.utf8))
+        return m
+    }
+
+    /// What an `x11` message carries; nil when it isn't one, or a field is out of range or not UTF-8.
+    public static func x11Window(_ m: Msg) -> X11Window? {
+        guard m.string("op") == "x11", let window = m.uint64("window"), let x = m.uint64("x11-window"),
+              let id = UInt32(exactly: x), let pidBits = m.uint64("pid"),
+              let pid = Int32(exactly: Int64(bitPattern: pidBits)), pid > 1,
+              let appID = text(m, "app-id") else { return nil }
+        return X11Window(window: window, x11: id, pid: pid, appID: appID)
     }
 
     public static func message(clear window: UInt64) -> Msg {

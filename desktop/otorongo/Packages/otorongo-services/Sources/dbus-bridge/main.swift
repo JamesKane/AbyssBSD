@@ -80,6 +80,7 @@ if let hub = NotificationHub(server: server) {
 let registrar = AppMenuRegistrar(uniqueName: { [server] in server.uniqueName(of: $0) })
 registrar.say = say
 server.register(registrar)
+bridge.registrar = registrar
 host.onControl = { bridge.adoptControl($0) }
 // The portals and FileManager1 (PHASE4 S7): answered here, done through lsd
 // and the Finder without ever waiting for either.

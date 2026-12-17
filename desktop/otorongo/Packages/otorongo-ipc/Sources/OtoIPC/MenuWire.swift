@@ -339,6 +339,44 @@ public enum MenuWire {
         return out
     }
 
+    // MARK: the Dock's menu (`applicationDockMenu`)
+
+    /// How many items an application's Dock menu may hold, nested ones
+    /// included: it is drawn at the Dock, which has no scrolling.
+    public static let maxDockItems = 64
+
+    /// `dockmenu`'s reply: the items the application adds to its Dock tile's
+    /// menu, or none (no `menu` field). Each command's verb is the
+    /// application's own, good until the next `dockmenu`.
+    public static func dockMenuReply(_ menu: Menu?, enablement: (Command) -> Enablement) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        if let menu {
+            func count(_ menu: Menu) -> Int {
+                menu.items.reduce(0) { n, i in
+                    if case .submenu(let sub) = i { return n + 1 + count(sub) }
+                    return n + 1
+                }
+            }
+            guard count(menu) <= maxDockItems else { throw .tooLarge(count(menu)) }
+            m.set("menu", bytes: try encode(menu, enablement: enablement).pack())
+        }
+        return m
+    }
+
+    public static func decodeDockMenu(_ m: Msg) throws(MenuWireError)
+        -> (menu: Menu, enablement: [String: Enablement])? {
+        try checkOK(m)
+        guard let bytes = m.bytes("menu") else { return nil }
+        do throws(IPCError) {
+            var states: [String: Enablement] = [:]
+            let menu = try decodeMenu(Msg.unpack(bytes), into: &states)
+            return (menu, states)
+        } catch {
+            throw .ipc(error)
+        }
+    }
+
     /// The most files one "open" names, and the longest a path may be.
     public static let maxOpenFiles = 256
     public static let maxOpenPathBytes = 4096

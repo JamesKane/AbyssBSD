@@ -197,7 +197,15 @@ extension Compositor {
     /// Where `t` goes when it is minimised: the rectangle the Dock gave it
     /// (foreign-toplevel `set_rectangle`), else an estimate at the Dock.
     func minimiseTarget(for t: Toplevel) -> Rect {
-        if let r = t.minimizeTarget { return r }
+        if let a = t.minimizeAnchor {
+            // Where the Dock's surface is now, not where it was told: a Dock that has gone (or
+            // is not up yet) leaves the estimate below.
+            if let layer = a.layer, layer.mapped, layers.contains(where: { $0 === layer }) {
+                return Rect(x: layer.rect.x + a.x, y: layer.rect.y + a.y, width: a.width, height: a.height)
+            }
+        } else if let r = t.minimizeTarget {
+            return r
+        }
         let d = layout.display(for: t.windowRect) ?? layout.main ?? DisplayBox(name: "", x: 0, y: 0, width: 1, height: 1)
         let dock = layers.first { $0.isDock && $0.mapped }?.rect
         return MinimiseTarget.estimate(dock: dock, display: d.rect)
@@ -225,9 +233,11 @@ extension Compositor {
     /// The Dock says where `t`'s tile is (the surface it names is its own).
     func setMinimiseTarget(_ t: Toplevel, surface: UnsafeMutablePointer<wlr_surface>?, x: Int32, y: Int32,
                            width: Int32, height: Int32) {
-        guard width > 0, height > 0 else { t.minimizeTarget = nil; return }
+        // A zero rectangle takes it back, as the protocol says.
+        guard width > 0, height > 0 else { t.minimizeTarget = nil; t.minimizeAnchor = nil; return }
         guard let layer = layers.first(where: { unsafe $0.surface == surface }) else { return }
-        t.minimizeTarget = Rect(x: layer.rect.x + x, y: layer.rect.y + y, width: width, height: height)
+        t.minimizeTarget = nil
+        t.minimizeAnchor = MinimiseAnchor(layer: layer, x: x, y: y, width: width, height: height)
     }
 
     // MARK: - Sheets: slide down from the title bar
@@ -255,12 +265,12 @@ extension Compositor {
     func startMenuFade(_ p: PopupSurface) -> Bool {
         let ns = effectSettings.menuFade
         guard ns > 0, let node = p.node, let pic = unsafe SurfaceRecord.takePicture(of: p.surface),
-              pic.width > 0, pic.height > 0 else { return false }
+              unsafe pic.width > 0, unsafe pic.height > 0 else { return false }
         var nodes = p.shadowNodes
         nodes.append(unsafe stage.add(.texture(pic.texture), band: .popups, x: node.x, y: node.y,
-                                      width: pic.width, height: pic.height))
+                                      width: unsafe pic.width, height: unsafe pic.height))
         let now = Mono.now()
-        let f = MenuFade(nodes: nodes, texture: unsafe pic.texture, tween: Tween(from: 1, to: 0, start: now, duration: ns))
+        let f = unsafe MenuFade(nodes: nodes, texture: pic.texture, tween: Tween(from: 1, to: 0, start: now, duration: ns))
         menuFades.append(f)
         menuFadesStarted += 1
         return true
@@ -432,7 +442,7 @@ extension Compositor {
         let c = Art.canvas(Int((w * scale).rounded(.up)), Int((h * scale).rounded(.up)))
         c.scaleBy(x: scale, y: scale)
         c.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.88)
-        c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: 11, cornerHeight: 11, transform: nil))
+        unsafe c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: 11, cornerHeight: 11, transform: nil))
         c.fillPath()
         do {
             try Appearance.drawPart("window.title", state: PartState(label: text.text, parameters: ["x": Double(w / 2)]),
@@ -444,6 +454,7 @@ extension Compositor {
 
 /// A closed menu on its way out: its nodes (the shadow's pieces and the
 /// picture), and the picture's texture, which is ours to destroy.
+@safe // holds a texture it destroys itself; the pointer is used only by the compositor's frame clock
 final class MenuFade {
     let nodes: [StageNode]
     let texture: UnsafeMutablePointer<wlr_texture>
@@ -454,6 +465,7 @@ final class MenuFade {
 }
 
 /// Exposé, open (or closing).
+@safe // its slots hold stage nodes and textures it owns; used only from the compositor's frame clock
 final class Expose {
     struct Slot {
         let id: UInt32

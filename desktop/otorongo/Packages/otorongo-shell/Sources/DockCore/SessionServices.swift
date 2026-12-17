@@ -124,6 +124,23 @@ package final class SessionServices: DockServices {
         }
     }
 
+    package func dockMenu(of process: Int32, reply: @escaping @MainActor (DockApplicationMenu?) -> Void) {
+        ask({
+            // An application with no service has none to add. One that is slow
+            // is given half a second, which the person waits for.
+            guard let name = Self.service(of: process),
+                  let answer = try? MenuClient.dockMenu(name) else { return nil }
+            return DockApplicationMenu(menu: answer.menu, enablement: answer.enablement)
+        }, reply: reply)
+    }
+
+    package func chooseDockItem(_ verb: String, of process: Int32) {
+        ask({
+            if let name = Self.service(of: process) { _ = try? MenuClient.dockActivate(name, verb: verb) }
+            return true
+        }, reply: { _ in })
+    }
+
     package func quit(_ process: Int32) {
         ask({
             // An application with a service is asked, and may say no. One

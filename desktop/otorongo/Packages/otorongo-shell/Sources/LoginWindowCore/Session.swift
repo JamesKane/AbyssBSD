@@ -27,6 +27,13 @@ public struct SessionLayout: Equatable, Sendable {
     /// Where `dbus-bridge` listens: the session's D-Bus "bus" for GTK, which
     /// is a bridge and never a bus (ADR-0005, FOREIGN-APPS §3).
     public let dbusSocket: String
+    /// The X display XWayland answers on (":1"), once the WindowServer runs
+    /// one: what `DISPLAY` is for everything the session starts. Nil while
+    /// XWayland is off, and then no `DISPLAY` is given at all.
+    public var display: String?
+    /// Where the WindowServer publishes that display (`--x-display-file`),
+    /// only when it was asked to run XWayland (P6.0d, opt-in).
+    public var xDisplayFile: String { socketDir + "/x-display" }
 
     public init(runtimeDir: String) {
         self.runtimeDir = runtimeDir
@@ -45,8 +52,35 @@ public struct SessionLayout: Equatable, Sendable {
     /// server-side frames without it, and header-bar apps keep their own
     /// frames (PHASE2 P2.0c, revised by the owner 2026-11-28).
     public var sessionEnvironment: [String: String] {
-        ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket,
-         "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + dbusSocket]
+        var env = ["XDG_RUNTIME_DIR": runtimeDir, "WAYLAND_DISPLAY": waylandSocket,
+                   "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + dbusSocket]
+        if let display { env["DISPLAY"] = display }
+        return env
+    }
+
+    /// An X display name as the WindowServer writes it: ":N", or ":N.M",
+    /// digits only, one line. Anything else is not a display (the file is
+    /// ours, but what is in a file is read as data).
+    public static func parseDisplay(_ bytes: [UInt8]) -> String? {
+        var b = bytes
+        if b.last == 0x0A { b.removeLast() }
+        guard b.count >= 2, b.count <= 16, b[0] == UInt8(ascii: ":") else { return nil }
+        var digits = 0, dots = 0
+        for c in b.dropFirst() {
+            if c >= 0x30 && c <= 0x39 { digits += 1 } else if c == 0x2E && dots == 0 && digits > 0 { dots = 1 } else { return nil }
+        }
+        return b.last == 0x2E ? nil : String(decoding: b, as: UTF8.self)
+    }
+
+    /// The display published at `path`, or nil when there is none: XWayland is off.
+    public static func readDisplay(atPath path: String) -> String? {
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var buffer = [UInt8](repeating: 0, count: 32)
+        let n = unsafe buffer.withUnsafeMutableBufferPointer { unsafe read(fd, $0.baseAddress, $0.count) }
+        guard n > 0 else { return nil }
+        return parseDisplay(Array(buffer[0..<n]))
     }
 
     /// What a child is told, given whether it is a shell process. A shell

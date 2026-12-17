@@ -48,7 +48,7 @@ public final class Supervisor {
     private let bootstrapdArgv: [String]?
     private let windowServerArgv: [String]
     private let windowServerEnvironment: [String: String]
-    private let layout: SessionLayout
+    private var layout: SessionLayout
     private let components: [Running]
     private let loginItems: [String]
     private let greeter: [String]?
@@ -146,7 +146,14 @@ public final class Supervisor {
         }
         log("WindowServer started (\(windowServerArgv.first ?? "?"))")
         switch waitForWindowServer() {
-        case .ready: log("WindowServer is accepting connections")
+        case .ready:
+            log("WindowServer is accepting connections")
+            // Published only when it was asked to run XWayland; from here on every
+            // process the session starts is told where X is.
+            if let d = SessionLayout.readDisplay(atPath: layout.xDisplayFile) {
+                layout.display = d
+                log("XWayland is on: DISPLAY=\(d)")
+            }
         case .gone: return "the WindowServer exited before it accepted a connection"
         case .timedOut: return "the WindowServer did not accept a connection within \(readinessTimeout) s"
         }

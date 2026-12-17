@@ -34,6 +34,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 #include "ext-session-lock-v1-client-protocol.h"
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 
 static const struct wl_interface *const wc_compositor_iface = &wl_compositor_interface;
 static const struct wl_interface *const wc_shm_iface = &wl_shm_interface;
@@ -54,6 +55,7 @@ static const struct wl_interface *const wc_application_iface = &otorongo_applica
 static const struct wl_interface *const wc_window_manager_iface = &otorongo_window_v1_interface;
 static const struct wl_interface *const wc_workspace_iface = &otorongo_workspace_v1_interface;
 static const struct wl_interface *const wc_shell_iface = &otorongo_shell_v1_interface;
+static const struct wl_interface *const wc_foreign_toplevel_manager_iface = &zwlr_foreign_toplevel_manager_v1_interface;
 
 /* An anonymous, writable shared-memory descriptor of `size` bytes for
  * wl_shm_create_pool: memfd on Linux, shm_open(SHM_ANON) on FreeBSD.

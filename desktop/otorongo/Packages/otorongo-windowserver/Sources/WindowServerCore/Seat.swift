@@ -537,7 +537,7 @@ package final class Seat {
 
     // MARK: - Hit-testing
 
-    package enum Owner { case window(Toplevel), popup(PopupSurface), layer(LayerSurface), lock }
+    package enum Owner { case window(Toplevel), popup(PopupSurface), override(XOverride), layer(LayerSurface), lock }
 
     @safe // payload pointers belong to the surface/texture owner; a payload is unsafe-typed, so every use of the pointer is marked `unsafe`
     package enum PointerTarget {
@@ -560,6 +560,11 @@ package final class Seat {
             guard let o = p.origin else { continue }
             if let leaf = unsafe Self.leaf(of: p.surface, x - Double(o.x), y - Double(o.y)) {
                 return unsafe .surface(leaf.surface, leaf.x, leaf.y, .popup(p))
+            }
+        }
+        for o in compositor.visibleOverridesFrontToBack {
+            if let leaf = unsafe Self.leaf(of: o.surface, x - Double(o.x), y - Double(o.y)) {
+                return unsafe .surface(leaf.surface, leaf.x, leaf.y, .override(o))
             }
         }
         if let hit = layerTarget(at: x, y, in: [.overlay, .top]) { return hit }
@@ -843,7 +848,7 @@ package final class Seat {
 
     private func perform(_ b: FrameArt.Button, on t: Toplevel) {
         switch b {
-        case .close: unsafe wlr_xdg_toplevel_send_close(t.xdg)
+        case .close: t.sendClose()
         case .minimize: compositor.setMinimized(t, true)
         case .zoom: compositor.setMaximized(t, !t.maximized)
         }
@@ -877,10 +882,10 @@ package final class Seat {
         focused = t
         compositor.windowlessFront = 0
         if let old {
-            _ = unsafe wlr_xdg_toplevel_set_activated(old.xdg, false)
+            old.setActivated(false)
             compositor.refreshArt(old)
         }
-        _ = unsafe wlr_xdg_toplevel_set_activated(t.xdg, true)
+        t.setActivated(true)
         compositor.refreshArt(t)
         if windowsTakeKeyboard { keyboardLayer = nil; unsafe enterKeyboard(t.surface) }
         compositor.focusChanged()
@@ -1045,7 +1050,7 @@ package final class Seat {
             compositor.behindShell = 0
             if let old = focused {
                 focused = nil
-                _ = unsafe wlr_xdg_toplevel_set_activated(old.xdg, false)
+                old.setActivated(false)
                 compositor.refreshArt(old)
             }
             if keyboardLayer == nil, !compositor.locked { unsafe wlr_seat_keyboard_notify_clear_focus(seat) }
@@ -1109,7 +1114,7 @@ package final class Seat {
     /// `app` is in front with no window active; `t` was.
     private func leaveInFront(app: UInt32, from t: Toplevel?) {
         if let t, focused === t {
-            _ = unsafe wlr_xdg_toplevel_set_activated(t.xdg, false)
+            t.setActivated(false)
             compositor.refreshArt(t)
         }
         focused = nil

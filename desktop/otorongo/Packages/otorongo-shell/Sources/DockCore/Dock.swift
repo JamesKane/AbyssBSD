@@ -27,6 +27,17 @@ package protocol DockServices: AnyObject {
     func trash(_ files: [FilePath], reply: @escaping @MainActor (String?) -> Void)
     /// Whether there is anything in the Trash.
     func trashIsEmpty(reply: @escaping @MainActor (Bool) -> Void)
+    /// What a running application adds to its tile's menu
+    /// (`applicationDockMenu(_:)`), nil for nothing or no answer. Asked each
+    /// time the menu is.
+    func dockMenu(of process: Int32, reply: @escaping @MainActor (DockApplicationMenu?) -> Void)
+    /// Choose an item of that menu, by its verb: the application runs it.
+    func chooseDockItem(_ verb: String, of process: Int32)
+}
+
+extension DockServices {
+    package func dockMenu(of process: Int32, reply: @escaping @MainActor (DockApplicationMenu?) -> Void) { reply(nil) }
+    package func chooseDockItem(_ verb: String, of process: Int32) {}
 }
 
 /// What the Dock asks of the WindowServer.
@@ -34,6 +45,13 @@ package protocol DockServices: AnyObject {
 package protocol DockShell: AnyObject {
     func activate(app: UInt32)
     func activate(window: UInt32)
+    /// Say where foreign toplevel `id`'s tile is, in the Dock surface's
+    /// coordinates (`set_rectangle`). Nothing by default.
+    func setTile(of toplevel: UInt32, _ rectangle: DockTargets.Rectangle)
+}
+
+extension DockShell {
+    package func setTile(of toplevel: UInt32, _ rectangle: DockTargets.Rectangle) {}
 }
 
 @MainActor
@@ -59,6 +77,12 @@ package final class Dock {
     package var onKeptChange: (([String]) -> Void)?
     /// Processes already asked about, awaiting an answer.
     private var asked: Set<Int32> = []
+    /// The WindowServer's last listing, and the standard window list.
+    private var listed: [ShellApplication] = []
+    private var foreign: [ForeignToplevelInfo] = []
+    /// What each foreign toplevel was last told its tile is.
+    private var told: [UInt32: DockTargets.Rectangle] = [:]
+    private var surfaceSize = NSSize.zero
 
     package init(window: NSWindow, view: DockView, services: any DockServices, shell: any DockShell,
                  displayWidth: CGFloat) {
@@ -107,6 +131,7 @@ package final class Dock {
 
     /// The WindowServer's word on what runs.
     package func running(_ list: [ShellApplication]) {
+        listed = list
         let unknown = model.running(list)
         defer { for id in view.bouncingIdentifiers where model.tiles.contains(where: { $0.identifier == id && $0.isRunning }) { view.stopBouncing(id) } }
         asked.formIntersection(list.map(\.processID))
@@ -119,6 +144,48 @@ package final class Dock {
             }
         }
         show()
+    }
+
+    /// The standard window list changed.
+    package func foreignToplevels(_ list: [ForeignToplevelInfo]) {
+        foreign = list
+        told = told.filter { id, _ in list.contains { $0.id == id } }
+        placeTiles()
+    }
+
+    /// Tell the WindowServer where each window's tile is, or will be, for
+    /// what changed since it was last told.
+    func placeTiles() {
+        guard !foreign.isEmpty, surfaceSize.width > 0 else { return }
+        let tiles = model.tiles
+        let applications = tiles.filter { $0.kind == .application }.count
+        let others = tiles.count - applications
+        // Where a window not yet minimised will go: one tile more, before the Trash.
+        let after = DockLayout(applications: applications, others: others + 1, displayWidth: displayWidth)
+        let afterSize = surfaceSize(for: after)
+        let shellOf = DockTargets.pair(foreign: foreign, applications: listed)
+        for f in foreign {
+            guard let w = shellOf[f.id] else { continue }
+            let rectangle: DockTargets.Rectangle?
+            if let i = tiles.firstIndex(where: { $0.kind == .minimized(window: w) }) {
+                rectangle = DockTargets.rectangle(layout: view.layout, index: i, surfaceWidth: surfaceSize.width,
+                                                  surfaceHeight: surfaceSize.height)
+            } else {
+                rectangle = DockTargets.rectangle(layout: after, index: others - 1 + applications, surfaceWidth: afterSize.width,
+                                                  surfaceHeight: afterSize.height)
+            }
+            guard let rectangle, told[f.id] != rectangle else { continue }
+            told[f.id] = rectangle
+            shell.setTile(of: f.id, rectangle)
+            trace?("tile \(f.title): \(rectangle.x),\(rectangle.y) \(rectangle.width)x\(rectangle.height)")
+        }
+    }
+
+    /// The surface's size for a layout: `show()`'s own sum.
+    private func surfaceSize(for layout: DockLayout) -> NSSize {
+        let tall = max(layout.height, layout.frames.first.map { $0.minY + (largest ?? 0) } ?? 0)
+        let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
+        return NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
     }
 
     private func clicked(_ tile: DockTile) {
@@ -227,7 +294,17 @@ package final class Dock {
     }
 
     private func showMenu(_ tile: DockTile, at frame: NSRect) {
-        guard let menu = DockMenu(for: tile) else { return }
+        // A running application is asked for its own items first, which go
+        // above the Dock's. One that is slow or has none costs the menu a
+        // moment (the call is bounded), never its standard rows.
+        guard tile.isRunning, tile.processID > 0 else { return present(tile, extras: nil, at: frame) }
+        services.dockMenu(of: tile.processID) { [weak self] extras in
+            self?.present(tile, extras: extras, at: frame)
+        }
+    }
+
+    private func present(_ tile: DockTile, extras: DockApplicationMenu?, at frame: NSRect) {
+        guard let menu = DockMenu(for: tile, extras: extras) else { return }
         trace?("menu \(tile.name): " + menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
             .joined(separator: " | "))
         // The compositor flips it up, there being no room below.
@@ -244,6 +321,9 @@ package final class Dock {
         case .window(let id):
             trace?("window of \(tile.name)")
             shell.activate(window: id)
+        case .application(let verb):
+            trace?("dock item \(verb) of \(tile.name)")
+            if tile.processID > 0 { services.chooseDockItem(verb, of: tile.processID) }
         case .open:
             clicked(tile)
         case .quit:
@@ -273,6 +353,8 @@ package final class Dock {
         let wide = min(displayWidth, layout.width + 2 * layout.spread(largest: largest ?? 0))
         let size = NSSize(width: max(layout.width, wide), height: tall + DockView.labelRoom)
         if window.frame.size != size { window.setContentSize(size) }
+        surfaceSize = size
+        defer { placeTiles() }
         window._layerInputRect = view.inputRect
         let line = "tiles " + tiles.map { tile in
             if case .minimized = tile.kind { return "[\(tile.name)]" }
