@@ -626,6 +626,54 @@ const BOOT_CASES: &[BootCase] = &[
         devices: &["edu"],
     },
     BootCase {
+        name: "x86_64-kld-reboot",
+        vmm: Vmm::Qemu,
+        arch: Arch::X86_64,
+        el2: false,
+        iommu: false,
+        warm_reset: true,
+        // tests/user/kld.c's `zfs_reboot`: the first boot makes a pool on a disk, mounts a
+        // dataset, writes, and calls reboot(2); the second imports the pool as it was left.
+        cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
+                  abyss.test.user=kld abyss.test.zfs_reboot=1",
+        pass_status: 33,
+        expect: &[
+            "kld: rebooting with a dataset mounted",
+            "kld: a reboot with a dataset mounted left a pool that imports clean",
+        ],
+        expect_saved: Some("kld: rebooting with a dataset mounted"),
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
+    BootCase {
+        name: "aarch64-kld-reboot",
+        vmm: Vmm::Qemu,
+        arch: Arch::Aarch64,
+        el2: false,
+        iommu: false,
+        warm_reset: true,
+        // tests/user/kld.c's `zfs_reboot`: the first boot makes a pool on a disk, mounts a
+        // dataset, writes, and calls reboot(2); the second imports the pool as it was left.
+        cmdline: "abyss.verifier abyss.test.only=kernel::tests::user_memory::user_test_programs_pass \
+                  abyss.test.user=kld abyss.test.zfs_reboot=1",
+        pass_status: 0,
+        expect: &[
+            "kld: rebooting with a dataset mounted",
+            "kld: a reboot with a dataset mounted left a pool that imports clean",
+        ],
+        expect_saved: Some("kld: rebooting with a dataset mounted"),
+        lowmem: false,
+        audio: false,
+        audio_file: false,
+        cpu: None,
+        smbios_system: None,
+        devices: &[],
+    },
+    BootCase {
         name: "x86_64-kld-lowmem",
         vmm: Vmm::Qemu,
         arch: Arch::X86_64,
@@ -2228,6 +2276,17 @@ fn boot(
     }
     if case.cmdline.contains("abyss.test.zfs_disks=1") {
         zfs_disks(case, &disk, &mut devices)?;
+    }
+    // The reboot case's disk, which both boots of its one machine see (`zfs_reboot` in kld.c).
+    if case.cmdline.contains("abyss.test.zfs_reboot=1") {
+        let img = disk.with_file_name(format!("zfs-reboot-{}.img", case.name));
+        std::fs::File::create(&img)?.set_len(ZFS_BLANK_DISK)?;
+        devices.extend([
+            "-drive".into(),
+            format!("if=none,id=zfsreboot,format=raw,file={}", img.display()),
+            "-device".into(),
+            "virtio-blk-pci,drive=zfsreboot".into(),
+        ]);
     }
     // The low-memory cases' disk, sparse.
     if case.lowmem {

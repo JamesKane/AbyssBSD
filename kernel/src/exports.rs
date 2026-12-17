@@ -248,6 +248,9 @@ pub(crate) fn keep() {
         witness_vec_fence,
         witness_vec_acl_entry,
     );
+    // What the modules' inlined atomics read (`hal::atomic::cas`, `fetch_add_acquire`).
+    #[cfg(target_arch = "aarch64")]
+    export::keep!(&raw const hal::atomic::LSE);
     // The Sky1 display's.
     #[cfg(target_arch = "aarch64")]
     export::keep!(

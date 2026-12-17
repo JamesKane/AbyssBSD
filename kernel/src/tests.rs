@@ -74,7 +74,11 @@ fn watchdog_reset_first_boot(s: &sched::Sleepable) -> ! {
 pub(crate) fn run(_s: &sched::Sleepable) -> ! {
     if crate::boot::flag("abyss.test.warm_reset") {
         let log = crate::boot::info().log.get().expect("log ring");
-        if log.recovered == 0 {
+        // The case that reboots with a file system mounted (`tests/user/kld.c`, `zfs_reboot`)
+        // runs its tests in the first boot too: its program reboots itself, as `reboot(2)` does.
+        if log.recovered == 0 && crate::boot::flag("abyss.test.zfs_reboot") {
+            kprintln!("logring: first boot marker, boot {}", log.boots);
+        } else if log.recovered == 0 {
             kprintln!("logring: first boot marker, boot {}", log.boots);
             if crate::boot::flag("abyss.test.watchdog_reset") {
                 watchdog_reset_first_boot(_s);

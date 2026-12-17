@@ -212,8 +212,9 @@ pub fn spin_hint() {
 pub mod atomic {
     use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    /// Whether every CPU has FEAT_LSE.
-    static LSE: AtomicBool = AtomicBool::new(false);
+    /// Whether every CPU has FEAT_LSE. Public only so the kernel can export it: a module's
+    /// inlined atomics read it (`kernel/src/exports.rs`).
+    pub static LSE: AtomicBool = AtomicBool::new(false);
 
     /// Records whether this CPU has FEAT_LSE: used only if the boot CPU
     /// has it and no later CPU lacks it. Called by the architecture as

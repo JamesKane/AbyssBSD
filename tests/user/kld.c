@@ -55,6 +55,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/reboot.h>
 
 /* SHA-256 (libmd), for files read from ZFS pools: the sysroot has no libmd. */
 #include "lib/sha256c.c"
@@ -5662,6 +5663,69 @@ securelevel(void)
 	printf("kld: securelevel refused\n");
 }
 
+/*
+ * A reboot with a dataset mounted (docs/ZFS-Z2.md §1 exit 5), in two boots of one case: the
+ * first makes a pool on the case's disk, mounts a dataset, writes (a file synced, one not, one
+ * held open and written to) and calls reboot(2), which unmounts what is mounted and resets; the
+ * second finds the pool, imports it as it is (no force: the first boot never exported it),
+ * reads what was written, and scrubs it clean.
+ */
+static int
+zfs_reboot(void)
+{
+	static char out[8192];
+	char *list[] = { __DECONST(char *, "/rescue/zpool"), __DECONST(char *, "import"),
+	    __DECONST(char *, "-d"), __DECONST(char *, "/dev"), NULL };
+	char disk[16], command[256];
+	int id, fd;
+
+	CHECK(find_disk(192 << 20, disk, sizeof(disk)), "no disk for the reboot case");
+	id = kldload(MODULE);
+	CHECK(id > 0, "%s", strerror(errno));
+	if (id <= 0)
+		return (1);
+	CHECK(shell("/rescue/mkdir /tmp/zreboot") == 0, "mkdir");
+	(void)run(list, out, sizeof(out));
+	if (strstr(out, "abzreboot") == NULL) {
+		snprintf(command, sizeof(command),
+		    "/rescue/zpool create -m none abzreboot /dev/%s", disk);
+		CHECK(shell(command) == 0, "create");
+		CHECK(shell("/rescue/zfs create -o mountpoint=legacy abzreboot/r && "
+		    "/rescue/mount -t zfs abzreboot/r /tmp/zreboot") == 0, "mount");
+		CHECK(shell("echo synced > /tmp/zreboot/synced && /rescue/sync && "
+		    "echo unsynced > /tmp/zreboot/unsynced && /rescue/mkdir /tmp/zreboot/d && "
+		    "echo inside > /tmp/zreboot/d/f") == 0, "write");
+		fd = open("/tmp/zreboot/open", O_RDWR | O_CREAT, 0644);
+		CHECK(fd >= 0 && write(fd, "held", 4) == 4, "%s", strerror(errno));
+		printf("kld: rebooting with a dataset mounted\n");
+		fflush(stdout);
+		reboot(0);
+		CHECK(0, "reboot returned: %s", strerror(errno));
+		return (1);
+	}
+	/* The second boot: the pool as the first left it, imported without force. */
+	ZPOOL("import", "-N", "-ocachefile=none", "abzreboot", NULL, NULL);
+	CHECK(shell("/rescue/mount -t zfs abzreboot/r /tmp/zreboot") == 0, "mount");
+	CHECK(shell("/rescue/test \"$(/rescue/cat /tmp/zreboot/synced)\" = synced && "
+	    "/rescue/test \"$(/rescue/cat /tmp/zreboot/unsynced)\" = unsynced && "
+	    "/rescue/test \"$(/rescue/cat /tmp/zreboot/d/f)\" = inside && "
+	    "/rescue/test \"$(/rescue/cat /tmp/zreboot/open)\" = held") == 0,
+	    "what the first boot wrote");
+	CHECK(shell("/rescue/umount /tmp/zreboot") == 0, "unmount");
+	CHECK(shell("/rescue/zpool scrub -w abzreboot") == 0, "scrub");
+	{
+		char *status[] = { __DECONST(char *, "/rescue/zpool"),
+		    __DECONST(char *, "status"), __DECONST(char *, "abzreboot"), NULL };
+
+		(void)run(status, out, sizeof(out));
+		CHECK(strstr(out, "with 0 errors") != NULL, "scrub result: %s", out);
+	}
+	ZPOOL("export", "abzreboot", NULL, NULL, NULL, NULL);
+	CHECK(kldunload(id) == 0, "%s", strerror(errno));
+	printf("kld: a reboot with a dataset mounted left a pool that imports clean\n");
+	return (0);
+}
+
 int
 main(void)
 {
@@ -5670,6 +5734,12 @@ main(void)
 
 	if (access(DIR MODULE ".ko", F_OK) != 0)
 		return (0);
+	{
+		char value[8];
+
+		if (kenv(KENV_GET, "abyss.test.zfs_reboot", value, sizeof(value)) > 0)
+			return (zfs_reboot());
+	}
 
 	refusals();
 	unprivileged(-1);
