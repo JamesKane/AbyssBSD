@@ -1948,7 +1948,7 @@ fn shell(
     let verdict = match result {
         Err(e) => Err(e.to_string()),
         Ok(()) if !exited => Err("the machine did not power off after `exit`".into()),
-        Ok(()) if ufs_root && !console.contains("from UFS2 on disk") => {
+        Ok(()) if ufs_root && !console.contains(" from UFS2 on ") => {
             Err("the kernel did not come from UFS2".into())
         }
         Ok(()) if ufs_root && !console.contains("Trying to mount root from ufs:") => {

@@ -5,6 +5,9 @@
  * mapping only once it is writable (at mmap or mprotect); a shared file mapping never; a POSIX
  * shared memory object by its size (ftruncate), until it is shrunk or closed; a System V
  * segment by its size, until it is removed. Exits 0 when every figure is the one FreeBSD 15.1 gives.
+ *
+ * The count is the whole system's, so a process that starts or exits meanwhile moves it: the
+ * figures are taken again, up to ten times, until one pass has them all right.
  */
 
 #include <sys/param.h>
@@ -48,8 +51,9 @@ expect(const char *what, long base, long kib)
 
 #define	SHOW(what, kib) expect(what, base, kib)
 
-int
-main(void)
+/* One pass over every figure. */
+static void
+pass(void)
 {
 	long base = reserved();
 	char path[] = "/tmp/swapres.XXXXXX";
@@ -112,8 +116,20 @@ main(void)
 	shmdt(q);
 	shmctl(id, IPC_RMID, NULL);
 	SHOW("  removed", 0);
-	(void)q;
-	if (!failed)
-		printf("swapres: ok\n");
-	return (failed);
+}
+
+int
+main(void)
+{
+	for (int i = 1; i <= 10; i++) {
+		failed = 0;
+		pass();
+		if (!failed) {
+			printf("swapres: ok (pass %d)\n", i);
+			return (0);
+		}
+		printf("swapres: pass %d had wrong figures\n", i);
+		sleep(1);
+	}
+	return (1);
 }

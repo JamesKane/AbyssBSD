@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Differential tests of command output (docs/BUILD-AND-TEST.md §4):
-//! the same scenario on AbyssBSD and on FreeBSD 15.1, its output
+//! the same scenario on AbyssBSD and on FreeBSD 15.2, its output
 //! normalized the same way, compared line for line.
 //!
 //! A scenario is a shell script, `tests/diff/scenarios/NAME.sh`, that sets
@@ -14,7 +14,7 @@
 //! inside each guest, with FreeBSD's own `awk`. Helper programs
 //! (`tests/diff/helpers/*.c`) are built static once and run on both.
 //!
-//! `cargo xtask --remote freebsd-diff` runs the scenarios on FreeBSD 15.1
+//! `cargo xtask --remote freebsd-diff` runs the scenarios on FreeBSD 15.2
 //! (its release image, as the installer leaves it, from `rc.local`) and
 //! records their normalized outputs in `tests/corpus/freebsd/diff/ARCH/`.
 //! The shell cases run them on AbyssBSD from the boot shell ([`DIFF`]),
@@ -225,7 +225,7 @@ pub(crate) fn verdict(arch: Arch, console: &str) -> Result<usize> {
 }
 
 /// `cargo xtask --remote freebsd-diff [--arch A] [--scenario N,...]`:
-/// boots FreeBSD 15.1's release image (bhyve on amd64, QEMU on arm64)
+/// boots FreeBSD 15.2's release image (bhyve on amd64, QEMU on arm64)
 /// with the scenarios in its root and an `rc.local` that runs them, and
 /// writes each one's normalized output to `tests/corpus/freebsd/diff/`
 /// in the mirror on the server (copy them back from there).

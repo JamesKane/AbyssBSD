@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! kyua's suite in bhyve, per test case (docs/MULTIUSER.md §14, ADR-0016's
 //! kyua target). `cargo xtask --remote kyua-baseline` records FreeBSD
-//! 15.1's own results; `cargo xtask --remote kyua` runs the same suite on
+//! 15.2's own results; `cargo xtask --remote kyua` runs the same suite on
 //! AbyssBSD and holds its results to those. Not under QEMU: emulated, the
 //! suite takes days, and its timing-sensitive tests measure the emulator.
 //! arm64's runs are on the Orange Pi 6 Plus.
@@ -225,6 +225,26 @@ const ABYSS_FAIL: &str = "ABYSS-TEST-RESULT: FAIL";
 
 /// How many times the guest may go down before the run is given up.
 const MAX_BOOTS: u32 = 20;
+
+/// A file under `~/abyss/kyua` that asks a run to stop: the machine is
+/// wanted for something else. The directory it was in is forgotten, so
+/// `--resume` runs that one again and then the rest.
+const STOP: &str = "stop";
+
+/// Forgets the directories that were running when the harness stopped the
+/// guest, in its results `dir`: the next boot would take them for crashed.
+fn forget_started(dir: &Path) -> Result<()> {
+    for e in fs::read_dir(dir)? {
+        let mark = e?.path();
+        if mark.extension().is_some_and(|x| x == "started") {
+            for part in ["db", "out", "tmp", "failed", "started"] {
+                let file = mark.with_extension(part);
+                crate::perf::doas(&["rm", "-f", &file.to_string_lossy()])?;
+            }
+        }
+    }
+    Ok(())
+}
 
 /// The system a run is of.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -490,6 +510,8 @@ fn run(
         })?;
     }
 
+    let stop = home().join("abyss/kyua").join(STOP);
+    let _ = fs::remove_file(&stop);
     let started = Instant::now();
     // Console logs from earlier boots are kept.
     let first = (1..)
@@ -519,7 +541,13 @@ fn run(
             6 * 3600
         });
         let mut panicked = false;
+        let mut stopped = false;
         loop {
+            // The guest says something every 30 s at least.
+            if stop.exists() {
+                stopped = true;
+                break;
+            }
             match session.expect_any(&[DONE, ABYSS_PANIC, ABYSS_TRAP, ABYSS_FAIL, "\n"], quiet) {
                 Ok(0) => {
                     done = true;
@@ -558,8 +586,18 @@ fn run(
         // guest's own mark decides.
         crate::perf::mounted_root(&disk, &mnt, |root| {
             done = results(root).join("end").exists();
+            if stopped && !done {
+                forget_started(&results(root))?;
+            }
             Ok(())
         })?;
+        if stopped && !done {
+            return Err(format!(
+                "kyua: stopped, as {} asks; --resume carries on",
+                stop.display()
+            )
+            .into());
+        }
     }
     if !done {
         return Err(format!("kyua: not done after {MAX_BOOTS} boots").into());

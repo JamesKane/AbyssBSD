@@ -11,6 +11,11 @@
  * Built dynamic, all of it is checked; built static, rtld is absent, so
  * only the auxiliary vector is.
  *
+ * Stock FreeBSD 15.2 cannot walk through its own trampoline: its call
+ * frame information names registers above 32, which 15.2's libunwind
+ * refuses ("reg too big"; FreeBSD's main branch fixed it in ff3877b6a4).
+ * That one failure is reported but allowed there, and nowhere else.
+ *
  * Exits 0 on success; prints what failed otherwise.
  */
 
@@ -53,6 +58,18 @@ each_object(struct dl_phdr_info *info, size_t size __unused, void *arg __unused)
 		if (info->dlpi_phdr[i].p_type == PT_GNU_EH_FRAME)
 			vdso_eh_frame = 1;
 	return (0);
+}
+
+/* A FreeBSD 15.2 kernel, not AbyssBSD, which reports 15.2 too. */
+static int
+stock_152(void)
+{
+	char ident[64] = "";
+	size_t len = sizeof(ident) - 1;
+
+	return (getosreldate() / 1000 == 1502 &&
+	    sysctlbyname("kern.ident", ident, &len, NULL, 0) == 0 &&
+	    strcmp(ident, "ABYSSBSD") != 0);
 }
 
 #define FRAMES	32
@@ -148,7 +165,9 @@ main(void)
 		    frames[i] < (uintptr_t)interrupted + 64)
 			reached = 1;
 	}
-	if (!through_trampoline)
+	if (!through_trampoline && stock_152())
+		printf("kpreload: stock 15.2's unwinder refuses its trampoline\n");
+	else if (!through_trampoline)
 		fail("the unwinder does not see the trampoline's frame");
 	else if (!reached)
 		fail("the unwinder does not reach the interrupted code");

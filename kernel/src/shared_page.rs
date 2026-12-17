@@ -564,7 +564,11 @@ fn write_sigcode(head: &mut [u8]) -> usize {
     // The trampoline starts with `rsp` at the signal frame, which is the
     // CFA, and the interrupted registers are in the frame's context. The
     // CFA stays there once the fake return address is pushed. FreeBSD
-    // 15.1's order and set of registers.
+    // 15.1's order and set of registers: 15.2 adds the flags, the
+    // segment selectors, and their bases (DWARF registers 49 to 59), but
+    // its own unwinder refuses numbers above 32 and stops at the frame
+    // (FreeBSD's main branch raised the limit in ff3877b6a4). They can
+    // follow once the base system's unwinder takes them.
     let mut fde = Cfa::new(-8);
     fde.def_cfa(RSP, 0);
     let saved = [

@@ -16,8 +16,11 @@
  *   hold GEOM's provider entries (unit -1, an id);
  * - the routing table's NET_RT_FLAGS dump with RTF_GATEWAY, as fastfetch
  *   finds the default route's interface: a default route through
- *   127.0.0.1 (added for the test, unless there is one) comes back with
- *   its interface's sockaddr_dl (RTA_IFP) and source address (RTA_IFA).
+ *   127.0.0.2 (added for the test, unless there is one) comes back with
+ *   its interface's sockaddr_dl (RTA_IFP) and source address (RTA_IFA);
+ * - and a route added through an address of this host's, 127.0.0.1, is no
+ *   gateway route (fill_addrinfo in sys/net/rtsock.c): the reply says so,
+ *   and that dump leaves it out.
  *
  * Runs on FreeBSD too (as root, with lo0 configured as rc.d/netif does).
  *
@@ -225,14 +228,18 @@ devstats(void)
 	return (0);
 }
 
-/* RTM_ADD or RTM_DELETE of 0.0.0.0/0 through 127.0.0.1. */
+/*
+ * RTM_ADD or RTM_DELETE of dst/mask through gw. *flags, if not NULL, gets
+ * the reply's.
+ */
 static int
-default_route(int type)
+route(int type, in_addr_t dst, in_addr_t mask, in_addr_t gw, int *flags)
 {
 	struct {
 		struct rt_msghdr h;
 		struct sockaddr_in dst, gw, mask;
 	} m;
+	static int seq;
 	int s, r;
 
 	memset(&m, 0, sizeof(m));
@@ -241,16 +248,72 @@ default_route(int type)
 	m.h.rtm_type = type;
 	m.h.rtm_flags = RTF_UP | RTF_GATEWAY | RTF_STATIC;
 	m.h.rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
-	m.h.rtm_seq = 1;
+	/* An earlier request's reply may reach this socket too (a netisr). */
+	m.h.rtm_seq = ++seq;
 	m.dst.sin_len = m.gw.sin_len = m.mask.sin_len = sizeof(m.dst);
 	m.dst.sin_family = m.gw.sin_family = m.mask.sin_family = AF_INET;
-	m.gw.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	m.dst.sin_addr.s_addr = htonl(dst);
+	m.gw.sin_addr.s_addr = htonl(gw);
+	m.mask.sin_addr.s_addr = htonl(mask);
 	s = socket(PF_ROUTE, SOCK_RAW, AF_INET);
 	if (s < 0)
 		return (errno);
 	r = write(s, &m, sizeof(m)) == (ssize_t)sizeof(m) ? 0 : errno;
+	while (r == 0 && flags != NULL) {
+		union {
+			struct rt_msghdr h;
+			char b[1024];
+		} a;
+
+		if (read(s, &a, sizeof(a)) < (ssize_t)sizeof(a.h))
+			r = errno != 0 ? errno : EIO;
+		else if (a.h.rtm_pid == getpid() && a.h.rtm_seq == seq) {
+			*flags = a.h.rtm_flags;
+			break;
+		}
+	}
 	close(s);
 	return (r);
+}
+
+/* A route in TEST-NET-2 through 127.0.0.1 is not among the gateway routes. */
+static int
+own_address_route(void)
+{
+	const in_addr_t dst = 0xc6336400, mask = 0xffffff00;	/* 198.51.100.0/24 */
+	int mib[6] = { CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_GATEWAY };
+	char *b, *at;
+	size_t sz = 0;
+	int e, flags = 0, listed = 0;
+
+	e = route(RTM_ADD, dst, mask, INADDR_LOOPBACK, &flags);
+	if (e != 0)
+		FAIL("adding a route through 127.0.0.1: errno %d", e);
+	if (sysctl(mib, 6, NULL, &sz, NULL, 0) != 0)
+		FAIL("NET_RT_FLAGS size: errno %d", errno);
+	sz += 4096;
+	b = malloc(sz);
+	if (b == NULL || sysctl(mib, 6, b, &sz, NULL, 0) != 0)
+		FAIL("NET_RT_FLAGS read: errno %d", errno);
+	for (at = b; at < b + sz;
+	    at += ((struct rt_msghdr *)(void *)at)->rtm_msglen) {
+		struct rt_msghdr *h = (struct rt_msghdr *)(void *)at;
+
+		if (h->rtm_msglen == 0)
+			FAIL("a record of length 0");
+		if (((struct sockaddr_in *)(void *)(h + 1))->sin_addr.s_addr ==
+		    htonl(dst))
+			listed = 1;
+	}
+	free(b);
+	e = route(RTM_DELETE, dst, mask, INADDR_LOOPBACK, NULL);
+	if (e != 0)
+		FAIL("deleting the route through 127.0.0.1: errno %d", e);
+	if ((flags & (RTF_GATEWAY | RTF_STATIC | RTF_DONE)) !=
+	    (RTF_STATIC | RTF_DONE) || listed)
+		FAIL("a route through 127.0.0.1: flags %#x, %sin the gateway dump",
+		    flags, listed ? "" : "not ");
+	return (0);
 }
 
 #define	SA_ROUND(n) ((n) > 0 ? (1 + (((n) - 1) | (sizeof(long) - 1))) : sizeof(long))
@@ -264,7 +327,7 @@ routes(void)
 	size_t sz = 0;
 	int added, found = 0;
 
-	added = default_route(RTM_ADD);
+	added = route(RTM_ADD, INADDR_ANY, INADDR_ANY, INADDR_LOOPBACK + 1, NULL);
 	if (added != 0 && added != EEXIST)
 		FAIL("adding a default route: errno %d", added);
 	if (sysctl(mib, 6, NULL, &sz, NULL, 0) != 0 || sz == 0)
@@ -305,7 +368,8 @@ routes(void)
 		found = 1;
 	}
 	if (added == 0)
-		(void)default_route(RTM_DELETE);
+		(void)route(RTM_DELETE, INADDR_ANY, INADDR_ANY,
+		    INADDR_LOOPBACK + 1, NULL);
 	if (!found || ifname[0] == '\0' || src.s_addr == 0)
 		FAIL("default route: found %d, interface \"%s\", source %s",
 		    found, ifname, inet_ntoa(src));
@@ -329,7 +393,7 @@ main(void)
 		return (1);
 	if (devstats() != 0)
 		return (1);
-	if (routes() != 0)
+	if (routes() != 0 || own_address_route() != 0)
 		return (1);
 	return (0);
 }
