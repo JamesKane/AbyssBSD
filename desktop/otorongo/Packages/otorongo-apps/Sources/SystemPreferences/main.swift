@@ -4,7 +4,8 @@
 
 import AppKit
 import SystemPreferencesCore
+import SystemPreferencesPanes
 
-let delegate = SystemPreferencesAppDelegate()
+let delegate = SystemPreferencesAppDelegate(registry: StandardPanes.registry())
 NSApplication.shared.delegate = delegate
 NSApplication.shared.run()

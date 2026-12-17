@@ -12,6 +12,7 @@
 import Foundation
 import PrefPaneKit
 import SystemPreferencesCore
+import SystemPreferencesPanes
 
 @MainActor final class Scene: NSObject, NSApplicationDelegate {
     let name: String
@@ -19,7 +20,7 @@ import SystemPreferencesCore
     init(_ name: String) { self.name = name }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let c = SystemPreferencesWindowController()
+        let c = SystemPreferencesWindowController(registry: StandardPanes.registry(store: PreferenceStore(suiteName: "com.otorongo.prefsscene")))
         controller = c
         if name != "showall" { c.select(name) }
         c.window?.setFrameOrigin(NSPoint(x: 14, y: 0))
