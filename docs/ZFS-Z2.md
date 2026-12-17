@@ -1098,3 +1098,9 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   `No such file or directory` is the kyua baseline of 15.2 (B4 of BASELINE-15.2.md, not recorded
   yet), reached only because `ABYSS_DIFF` narrowed the run. Step 10 is done; next is the OpenZFS
   2.4.4 import (BASELINE-15.2.md §4), then step 11.
+  Full runs without the narrowing (`--quick`, every scenario, on the build server, 2026-12-17): the `zfs`
+  scenario matches FreeBSD's recording on x86_64 and aarch64. Three other scenarios differ on both:
+  `fstat` and `procstat` (the recordings are FreeBSD 15.1's: `AT_OSRELDATE` 1501000 against
+  1502000, and the helper's size) and `sound`; they are B4's re-recording of the differential
+  runs (BASELINE-15.2.md), not ZFS's. Without `--quick` the run ends in the missing 15.2 kyua
+  baseline, also B4's.
