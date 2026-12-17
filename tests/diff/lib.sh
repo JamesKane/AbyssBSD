@@ -10,6 +10,10 @@
 #                        state is set up
 #   waitfor PID WCHAN    waits (up to 30 s) until PID's first thread
 #                        sleeps on WCHAN, or is stopped (T) or a zombie (Z)
+#   home JAIL IF...      takes the interfaces back from the jail, before it
+#                        goes: on FreeBSD a jail with a connection in
+#                        TIME_WAIT keeps them a minute longer, and the next
+#                        scenario's would get other names
 #   show CMD...          runs CMD, its output going to the normalizer
 #                        (everything a scenario prints does)
 
@@ -56,6 +60,14 @@ waitfor() {
 			return 1
 		fi
 		sleep 0.1
+	done
+}
+
+home() {
+	_jail=$1
+	shift
+	for _if in "$@"; do
+		ifconfig "$_if" -vnet "$_jail"
 	done
 }
 

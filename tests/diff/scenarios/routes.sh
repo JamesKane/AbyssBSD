@@ -51,5 +51,7 @@ show jexec r1 route -n get 10.24.0.1
 jexec r1 $rtreq add -g 10.50.0.0/16 10.99.0.1 > /dev/null
 show jexec r1 ping -q -c 1 -t 5 10.50.0.5 | grep transmitted
 
+home r1 $a
+home r2 $b
 jail -r r1 r2
-ifconfig $a destroy 2> /dev/null
+ifconfig $a destroy

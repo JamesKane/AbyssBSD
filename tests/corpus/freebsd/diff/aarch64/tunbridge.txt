@@ -13,9 +13,9 @@ maxage 20 holdcnt 6 proto rstp maxaddr 2000 timeout 1200
 root id <mac> priority 32768 ifcost 0 port 0
 bridge flags=0<>
 member: epair1a flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
-port 4 priority 128 path cost 2000 vlan protocol 802.1q
+port <n> priority 128 path cost 2000 vlan protocol 802.1q
 member: epair0a flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
-port 2 priority 128 path cost 2000 vlan protocol 802.1q
+port <n> priority 128 path cost 2000 vlan protocol 802.1q
 groups: bridge
 nd6 options=9<PERFORMNUD,IFDISABLED>
 (exit 0)
@@ -55,9 +55,9 @@ maxage 20 holdcnt 6 proto rstp maxaddr 100 timeout 600
 root id <mac> priority 32768 ifcost 0 port 0
 bridge flags=0<>
 member: epair0a flags=143<LEARNING,DISCOVER,AUTOEDGE,AUTOPTP>
-port 2 priority 128 path cost 2000 vlan protocol 802.1q
+port <n> priority 128 path cost 2000 vlan protocol 802.1q
 member: epair1a flags=943<LEARNING,DISCOVER,PRIVATE,AUTOEDGE,AUTOPTP>
-ifmaxaddr 5 port 4 priority 128 path cost 2000 vlan protocol 802.1q
+ifmaxaddr 5 port <n> priority 128 path cost 2000 vlan protocol 802.1q
 groups: bridge
 nd6 options=9<PERFORMNUD,IFDISABLED>
 (exit 0)
@@ -104,10 +104,10 @@ Routing tables
 
 Internet:
 Destination Gateway Flags Netif Expire
-10.96.0.1 link#7 UHS lo0
-10.96.0.2 link#9 UH tun0
-10.97.0.0/24 link#3 U epair0b
-10.97.0.1 link#7 UHS lo0
+10.96.0.1 link#<n> UHS lo0
+10.96.0.2 link#<n> UH tun0
+10.97.0.0/24 link#<n> U epair0b
+10.97.0.1 link#<n> UHS lo0
 (exit 0)
 $ sysctl net.link.tun net.link.tap
 net.link.tun.devfs_cloning: 1
