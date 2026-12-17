@@ -23,6 +23,7 @@
 #define OTO_PLATFORM_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <spawn.h>
 
 /* ------------------------------------------------------------- process */
@@ -211,5 +212,34 @@ int oto_copy_xattrs(const char *from, const char *to);
 /* Give `to` the access list of `from` where it says more than the mode does:
  * after the mode is set. Not for a link. 0, or an errno value. */
 int oto_copy_acl(const char *from, const char *to, int is_directory);
+
+/* ----------------------------------------------------------- processes */
+
+/* What Activity Monitor shows of one process (PHASE5 T7). */
+typedef struct {
+    int32_t pid, ppid, pgid;
+    uint32_t uid, saved_uid;
+    char state;                 /* 'R' running, 'S' sleeping, 'D' disk wait, 'T' stopped, 'Z' zombie, 'I' idle */
+    char name[64];              /* the command's name, NUL-ended */
+    uint64_t cpu_ms;            /* CPU time used so far, in milliseconds */
+    uint64_t virtual_bytes;
+    uint64_t resident_bytes;
+    double cpu_fraction;        /* the system's own figure for recent use, 0...ncpu: top's WCPU on FreeBSD,
+                                   the lifetime average on Linux */
+} oto_process;
+
+/* The processes there are, up to `max`: how many were stored, or -1. Linux
+ * reads /proc; FreeBSD asks sysctl(kern.proc.proc). */
+long oto_process_list(oto_process *out, size_t max);
+/* Physical memory in bytes, or 0. */
+uint64_t oto_physical_memory(void);
+/* The name of user `uid`, or its number when it has none. */
+void oto_user_name(uint32_t uid, char *buf, size_t len);
+/* Linux's /proc/<pid>/stat and status read as bytes (the parser alone, so
+ * that fixtures test it on every system): 0 when stored, -1 when they are
+ * not what they should be. `uptime_ms` and `ticks_per_second` turn the
+ * start time into a lifetime average of CPU use. */
+int oto_parse_proc(const char *stat, size_t stat_len, const char *status, size_t status_len,
+                   uint64_t uptime_ms, long ticks_per_second, long page_size, oto_process *out);
 
 #endif /* OTO_PLATFORM_H */

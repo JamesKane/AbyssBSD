@@ -391,7 +391,17 @@ open class NSScrollView: NSView {
             c.setLineWidth(1)
             c.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
         default:
-            drawPart("listview.frame", in: bounds, flipped: true, context: c)
+            // A list with a header has no line of its own above it: the header's
+            // top edge is the frame's (`tasks-1`). The frame is drawn one row
+            // higher, the row clipped away.
+            var r = bounds
+            if headerHeight > 0 {
+                c.saveGState()
+                c.clip(to: bounds)
+                r = NSRect(x: bounds.minX, y: bounds.minY - 1, width: bounds.width, height: bounds.height + 1)
+            }
+            drawPart("listview.frame", in: r, flipped: true, context: c)
+            if headerHeight > 0 { c.restoreGState() }
         }
     }
 }

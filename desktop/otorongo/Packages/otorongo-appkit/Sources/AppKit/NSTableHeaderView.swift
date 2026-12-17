@@ -96,10 +96,21 @@ open class NSTableHeaderView: NSView {
 /// The box above the vertical scroller, beside the header (tasks-1).
 final class _NSTableCornerView: NSView {
     override var isFlipped: Bool { true }
+    /// The stacked-lines pyramid of Process Listing's corner (`tasks-1`): a
+    /// column chooser's button in the reference, here only drawn.
+    var showsGlyph = false { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         drawPart("listheader.corner", in: bounds, flipped: true, context: c)
+        guard showsGlyph else { return }
+        c.setFillColor(NSColor.black.cgColor)
+        // Rows 3, 5, 7, 9 and 11 of the header, 1, 3, 5, 7 and 9 wide, about the middle.
+        let mid = (bounds.width / 2).rounded(.down)
+        for i in 0..<5 {
+            let w = CGFloat(2 * i + 1)
+            c.fill(CGRect(x: mid - CGFloat(i), y: 3 + CGFloat(2 * i), width: w, height: 1))
+        }
     }
 }
 

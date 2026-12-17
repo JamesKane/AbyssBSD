@@ -3,6 +3,17 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (newest): T7a, Activity Monitor ("Process Listing"), is built, uncommitted.**
+Platform process reads (`oto_process.c`, `Processes.swift`; Linux /proc as bytes, FreeBSD sysctl),
+`ActivityMonitorCore` (sampler, window, menus, signals), the `ActivityMonitor` app, `oto-activityscene`,
+`tools/make-activitymonitor-app.sh`, 14 new tests; Linux and jail green. AppKit gained the disclosure
+bezel, a table corner glyph, `selectionLeavesGapBelow`, and a headered list's frame without a top line.
+**Refcheck `activitymonitor-tasks-1/2/3` still FAIL (0.3 % of pixels).** Open: the More-Info (open)
+disclosure glyph (tasks-2 is now its reference; fix the theme part and its record), the grip (two
+2-px bars, not one line), the header's right end (x517), the stepper/field edges (row 380), the
+tab's left cap (x191). No record is written until these pass or are accepted via a part record.
+Not done: idle-CPU check in the jail with `top`, PHASE5 §9/§10 edits. **Preview (T7b) not started.**
+
 **Update 2026-12-17 (latest): Phase 5 T6, Services, is built, uncommitted.** ([PHASE5 §10](PHASE5.md), "T6"):
 `lsd` reads `NSServices`; `ServiceWire` is one more method on every app's `menus.*` service;
 AppKit has the Services menu, `validRequestor` and the requestor protocol; TextEdit provides

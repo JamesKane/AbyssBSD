@@ -354,3 +354,53 @@ private let SOCK_STREAM_VALUE = SOCK_STREAM
         #expect(mounts.allSatisfy { $0.first == UInt8(ascii: "/") && !$0.contains(0) })
     }
 }
+
+@Suite struct ProcessListTests {
+    private func parse(_ stat: String, uid: String = "1000\t1000\t1001\t1000", uptime: UInt64 = 0) -> ProcessRecord? {
+        Platform.parseProc(stat: Array(stat.utf8), status: Array("Name:\tx\nUmask:\t0022\nUid:\t\(uid)\nGid:\t1\t1\t1\t1\n".utf8),
+                           uptimeMilliseconds: uptime, ticksPerSecond: 100, pageSize: 4096)
+    }
+    // pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime
+    // cutime cstime priority nice threads itrealvalue starttime vsize rss
+    private let fields = "S 1 171 171 0 -1 4194560 100 0 0 0 300 200 0 0 20 0 1 0 1000 54740000 2735"
+
+    @Test func aLinuxStatLineIsRead() throws {
+        let p = try #require(parse("171 (Window Manager) \(fields) 18446744073709551615 0 0", uptime: 20_000))
+        #expect(p.pid == 171 && p.parent == 1 && p.group == 171)
+        #expect(p.name == "Window Manager" && p.state == .sleeping)
+        #expect(p.user == 1000 && p.savedUser == 1001)
+        #expect(p.cpuMilliseconds == 5000, "300 + 200 ticks at 100 a second")
+        #expect(p.virtualBytes == 54_740_000 && p.residentBytes == 2735 * 4096)
+        // Up 20 s, started at tick 1000 (10 s): 5 s of CPU in 10 s.
+        #expect(abs(p.cpuFraction - 0.5) < 1e-9)
+    }
+
+    @Test func aNameWithParenthesesAndSpacesIsKeptWhole() throws {
+        let p = try #require(parse("42 (a) b) (c) \(fields)"))
+        #expect(p.name == "a) b) (c")
+        #expect(p.pid == 42 && p.state == .sleeping && p.parent == 1)
+    }
+
+    @Test func aLongNameIsCutNotOverrun() throws {
+        let p = try #require(parse("7 (\(String(repeating: "n", count: 200))) \(fields)"))
+        #expect(p.name.utf8.count == 63)
+    }
+
+    @Test func whatIsNotAStatLineIsRefused() {
+        #expect(parse("") == nil)
+        #expect(parse("12 no parentheses at all") == nil)
+        #expect(parse("12 (x) S 1 2") == nil, "too few fields")
+        #expect(parse("x (y) \(fields)") == nil, "no pid")
+        #expect(parse("1 (x) \(fields)", uid: "nope") == nil)
+    }
+
+    @Test func theProcessesIncludeThisOne() throws {
+        let all = try #require(Platform.processes())
+        let me = try #require(all.first { $0.pid == getpid() })
+        #expect(me.user == getuid() && me.parent == getppid())
+        #expect(me.residentBytes > 0 && me.virtualBytes >= me.residentBytes)
+        #expect(!me.name.isEmpty)
+        #expect(Platform.physicalMemory() > me.residentBytes)
+        #expect(!Platform.userName(getuid()).isEmpty)
+    }
+}

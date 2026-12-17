@@ -17,6 +17,8 @@ let package = Package(
         .executable(name: "oto-terminalscene", targets: ["oto-terminalscene"]),
         .executable(name: "oto-terminalsmoke", targets: ["oto-terminalsmoke"]),
         .executable(name: "oto-servicessmoke", targets: ["oto-servicessmoke"]),
+        .executable(name: "ActivityMonitor", targets: ["ActivityMonitor"]),
+        .executable(name: "oto-activityscene", targets: ["oto-activityscene"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
         .executable(name: "oto-texteditscene", targets: ["oto-texteditscene"]),
     ],
@@ -44,6 +46,25 @@ let package = Package(
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "oto-terminalsmoke", dependencies: [
             "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Activity Monitor (PHASE5 T7): Jaguar's Process Listing.
+        .target(name: "ActivityMonitorCore", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .executableTarget(name: "ActivityMonitor", dependencies: [
+            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // Its window as a picture, for the reference check.
+        .executableTarget(name: "oto-activityscene", dependencies: [
+            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.strictMemorySafety(), .treatWarning("StrictMemorySafety", as: .error),
+                           .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        .testTarget(name: "ActivityMonitorCoreTests", dependencies: [
+            "ActivityMonitorCore", .product(name: "AppKit", package: "otorongo-appkit"),
+            .product(name: "OtoPlatform", package: "otorongo-platform"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         // A requestor in a real session: chooses a service through the Services
         // menu (PHASE5 T6). A development tool, not part of the product.

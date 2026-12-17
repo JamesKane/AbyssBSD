@@ -215,6 +215,11 @@ open class NSTableView: NSControl, NSDraggingSource {
     /// What a scroll view puts above its vertical scroller, beside the
     /// header. With none, the header goes on over the scroller's column, as
     /// the Finder's does (filemanager-3).
+    /// Draw the pyramid of lines Process Listing's corner shows, on the
+    /// default corner view.
+    @_spi(Otorongo) open var showsCornerGlyph = false {
+        didSet { (cornerView as? _NSTableCornerView)?.showsGlyph = showsCornerGlyph }
+    }
     open var cornerView: NSView? {
         didSet { if cornerView !== oldValue { enclosingScrollView?.tile() } }
     }
@@ -1020,8 +1025,14 @@ open class NSTableView: NSControl, NSDraggingSource {
         _drawDrop(c)
     }
 
+    /// The selection stands on its row's top and stops a pixel short of the
+    /// next row's, as Process Listing's does (`tasks-2`: 17 of 18), instead of
+    /// lying a pixel below its row as `display-1`'s does.
+    @_spi(Otorongo) open var selectionLeavesGapBelow = false { didSet { needsDisplay = true } }
+
     private func selectionRect(_ row: Int) -> NSRect {
         var r = rect(ofRow: row)
+        if selectionLeavesGapBelow { r.size.height -= 1; return r }
         if row == 0 { r.size.height += 1 } else { r.origin.y += 1 }
         return r
     }

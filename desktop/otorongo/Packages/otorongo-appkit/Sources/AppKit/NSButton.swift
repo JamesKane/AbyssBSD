@@ -102,6 +102,8 @@ open class NSButtonCell: NSActionCell {
     static let bezelHeight: CGFloat = 23
     static let boxSize: CGFloat = 18
     static let titleGap: CGFloat = 4
+    static let disclosureSize: CGFloat = 11
+    static let disclosureGap: CGFloat = 3
 
     open override var cellSize: NSSize {
         let f = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -145,6 +147,15 @@ open class NSButtonCell: NSActionCell {
             drawPart(isRadio ? "radio" : "checkbox", state: PartState(drawState), in: boxRect(cellFrame),
                      flipped: flipped, context: c)
             drawTitle(in: cellFrame, x: cellFrame.minX + Self.boxSize + Self.titleGap, flipped: flipped, context: c)
+            return
+        }
+        if bezelStyle == .disclosure {
+            // The triangle of a panel's "More Info" (the `disclosure` part, on
+            // when open), then the title; no bezel.
+            let box = NSRect(x: cellFrame.minX, y: cellFrame.minY + ((cellFrame.height - Self.disclosureSize) / 2).rounded(.down),
+                             width: Self.disclosureSize, height: Self.disclosureSize)
+            drawPart("disclosure", state: PartState(state == .on ? [.on] : []), in: box, flipped: flipped, context: c)
+            drawTitle(in: cellFrame, x: cellFrame.minX + Self.disclosureSize + Self.disclosureGap, flipped: flipped, context: c)
             return
         }
         guard isBordered else {
