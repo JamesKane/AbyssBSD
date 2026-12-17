@@ -78,6 +78,10 @@ tools/gen-protocols.sh                  # regenerate Wayland protocol code from 
 | [docs/HANDOFF.md](docs/HANDOFF.md) | where the work stands, what waits on the owner, how to resume |
 | [docs/PHASE3.md](docs/PHASE3.md) | Phase 3: the AppKit plan, findings and exit checklist |
 | [samples/TWO-SDK.md](samples/TWO-SDK.md) | the two-SDK test: building the sample on a Mac |
+| [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | the desktop for someone who used Jaguar: login, menu bar, Dock, Finder, System Preferences, Exposé, lock, installing and building apps |
+| [docs/COMING-FROM-COCOA.md](docs/COMING-FROM-COCOA.md) | for a Mac developer: what differs in the source, how to build and run, what is not there, the same source on a Mac |
+| [docs/API-COVERAGE.md](docs/API-COVERAGE.md) | the public classes and members, generated from the source by `tools/docs/api-coverage.py`, and what is absent |
+| [docs/man/](docs/man/README.md) | `otorongo-bundle(1)`, `open(1)`, `otorongo-session(8)` |
 | [docs/spikes/](docs/spikes/README.md) | Phase 0 spike results |
 | [docs/decisions/system-font.md](docs/decisions/system-font.md) | the system font study (Noto Sans, DejaVu Sans Mono) |
 | [refcheck/README.md](refcheck/README.md) | how screens and parts are checked against the references |

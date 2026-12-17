@@ -1,0 +1,97 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd December 17, 2026
+.Dt OPEN 1
+.Os Otorongo
+.Sh NAME
+.Nm open
+.Nd start an application, open a document, or show a folder
+.Sh SYNOPSIS
+.Nm
+.Ar Some.app
+.Op Ar file ...
+.Nm
+.Fl a Ar name
+.Op Ar file ...
+.Nm
+.Fl b Ar identifier
+.Op Ar file ...
+.Nm
+.Ar file | folder ...
+.Sh DESCRIPTION
+The
+.Nm
+command asks
+.Nm lsd ,
+the session's launcher, to start an application, as the Finder and the Dock do.
+It must run inside a session: it finds the launcher through the session's name service, and fails if there is none.
+Relative paths are made absolute from the current directory.
+.Pp
+.Bl -tag -width Ds
+.It Nm Ar Some.app Op Ar file ...
+Launch the bundle at that path, passing the files.
+.It Nm Fl a Ar name Op Ar file ...
+Launch the application whose display name is
+.Ar name .
+.It Nm Fl b Ar identifier Op Ar file ...
+Launch the application whose
+.Dv CFBundleIdentifier
+is
+.Ar identifier .
+.It Nm Ar file | folder ...
+Each argument that is not an application is opened where it belongs.
+A folder is shown in the Finder (all the folders in one request).
+A regular file is opened with the application that
+.Nm lsd
+finds for its type, which it takes from the
+.Dv CFBundleDocumentTypes
+that applications declare (see
+.Xr otorongo-bundle 1 ) .
+Anything else (a pipe, a device) is refused, because opening one could wait forever.
+.El
+.Pp
+Applications are found in the directories of
+.Ev OTO_APPLICATION_DIRS .
+.Nm lsd
+looks again when asked to launch, so an application made a moment ago is found.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev OTO_APPLICATION_DIRS
+Read by
+.Nm lsd ,
+not by
+.Nm :
+a colon-separated list of directories searched for
+.Pa .app
+bundles.
+Default:
+.Pa ~/Applications:/usr/local/Applications:/Applications:/System/Applications .
+.Xr otorongo-session 8
+sets it to
+.Pa $HOME/Applications:$PREFIX/Applications
+unless it is already set.
+.El
+.Sh EXIT STATUS
+.Bl -tag -width Ds
+.It 0
+Done.
+.It 1
+The launch or open failed (no such application, nothing opens the file, the Finder is not running, a path does not exist).
+The reason is printed to standard error, prefixed with
+.Ql open: .
+.It 2
+Usage error.
+.El
+.Sh EXAMPLES
+.Bd -literal -offset indent
+open /usr/local/Applications/TextEdit.app notes.txt
+open -a Terminal
+open -b com.otorongo.textedit report.rtf
+open ~/Documents
+.Ed
+.Sh SEE ALSO
+.Xr otorongo-bundle 1 ,
+.Xr otorongo-session 8
+.Sh BUGS
+Only the forms above exist.
+There are no flags for waiting, for a new instance, for the URL schemes, or for reading standard input.

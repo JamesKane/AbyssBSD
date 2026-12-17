@@ -1,0 +1,261 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd December 17, 2026
+.Dt OTORONGO-BUNDLE 1
+.Os Otorongo
+.Sh NAME
+.Nm otorongo-bundle
+.Nd make an application bundle from a SwiftPM product
+.Sh SYNOPSIS
+.Nm
+.Fl \-build\-dir Ar dir
+.Fl \-product Ar name
+.Fl \-identifier Ar id
+.Op Fl \-name Ar name
+.Op Fl \-version Ar version
+.Op Fl \-principal\-class Ar class
+.Op Fl \-document\-type Ar spec
+.Op Fl \-icon\-file Ar file
+.Op Fl \-resources Ar dir
+.Op Fl \-info\-plist Ar plist
+.Op Fl \-output Ar dir
+.Op Fl \-link\-resources\-into Ar dir
+.Op Fl \-platform Ar name
+.Op Fl \-print\-executable
+.Nm
+.Fl \-executable Ar path
+.Op Fl \-build\-dir Ar dir
+.Fl \-identifier Ar id
+.Op Fl \-name Ar name
+.Op Ar options ...
+.Nm
+.Fl h | Fl \-help
+.Sh DESCRIPTION
+The
+.Nm
+tool turns a built Swift program into
+.Pa Name.app ,
+an application bundle that
+.Nm lsd ,
+the Finder, the Dock and
+.Xr open 1
+all understand.
+Run
+.Xr swift 1
+.Cm build
+first; the tool copies what was built and writes the property list.
+.Pp
+The bundle it makes is:
+.Bd -literal -offset indent
+Name.app/
+  Contents/
+    Info.plist
+    PkgInfo                 "APPL????"
+    <platform>/Exe          the executable
+    Resources/              --resources, and the package's resource bundles
+.Ed
+.Pp
+.Pa <platform>
+is
+.Pa FreeBSD
+on FreeBSD and
+.Pa Linux
+on Linux, not Apple's
+.Pa MacOS :
+the toolchain's Foundation finds the bundle's
+.Pa Info.plist
+and resources only from there (ADR-0006).
+.Nm lsd
+also accepts
+.Pa Contents/MacOS ,
+which is meant for scripts.
+.Pp
+An existing
+.Pa Name.app
+in the output directory is replaced.
+.Pp
+The program is named in one of two ways.
+.Bl -tag -width Ds
+.It Fl \-build\-dir Ar dir Fl \-product Ar name
+The executable is
+.Ar dir Ns / Ns Ar name .
+Usually
+.Ar dir
+is
+.Pa .build/release .
+The resource bundles that SwiftPM put beside it
+.Po
+.Pa Package_Target.bundle
+on FreeBSD,
+.Pa Package_Target.resources
+on Linux
+.Pc
+are copied into
+.Pa Contents/Resources ,
+where
+.Va Bundle.module
+finds them.
+.It Fl \-executable Ar path
+A program from anywhere.
+Resource bundles are taken only if
+.Fl \-build\-dir
+is also given.
+.El
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl \-identifier Ar id
+Required.
+The reverse-DNS
+.Dv CFBundleIdentifier ,
+for example
+.Ql org.example.Tally .
+.It Fl \-name Ar name
+The bundle's name:
+.Pa Name.app
+and
+.Dv CFBundleName .
+It defaults to the product.
+It may not contain a slash.
+.Dv CFBundleExecutable
+is the program's own file name, which differs from
+.Ar name
+when the two differ.
+.It Fl \-version Ar version
+Written as
+.Dv CFBundleShortVersionString
+and
+.Dv CFBundleVersion .
+Default
+.Ql 1.0 .
+.It Fl \-principal\-class Ar class
+.Dv NSPrincipalClass .
+Default
+.Ql NSApplication .
+.It Fl \-document\-type Ar spec
+A
+.Dv CFBundleDocumentTypes
+entry, which
+.Nm lsd
+reads to open files with the application.
+It may be given more than once.
+.Ar spec
+is a list of
+.Ql key=value
+fields separated by semicolons:
+.Bd -literal -offset indent
+name=Tally file;ext=tally,tl;role=Editor;uti=org.example.tally;mime=text/x-tally
+.Ed
+.Pp
+.Cm name
+is required, and so is at least one of
+.Cm ext ,
+.Cm uti
+or
+.Cm mime ;
+the last three take comma-separated lists.
+.Cm role
+is
+.Ql Editor ,
+.Ql Viewer
+(the default),
+.Ql Shell
+or
+.Ql None .
+Any other key or role is an error.
+.It Fl \-icon\-file Ar file
+.Dv CFBundleIconFile :
+a file name (no slash) in
+.Pa Contents/Resources ,
+which
+.Fl \-resources
+or a resource bundle must supply.
+.It Fl \-resources Ar dir
+A folder whose contents become
+.Pa Contents/Resources .
+.It Fl \-info\-plist Ar plist
+A property list the bundle's keys start from.
+The tool fills the keys the template leaves out, and always sets
+.Dv CFBundleName ,
+.Dv CFBundleExecutable
+and
+.Dv CFBundleIdentifier
+itself.
+Document types given with
+.Fl \-document\-type
+are added to the template's.
+.It Fl \-output Ar dir
+Where
+.Pa Name.app
+is made.
+Default: the current directory.
+.It Fl \-link\-resources\-into Ar dir
+Keep one copy of each resource bundle in
+.Ar dir
+(copied there if it lacks them) and put relative symbolic links to it in the bundle.
+A staged install uses this so that its applications share one copy.
+.It Fl \-platform Ar name
+The directory under
+.Pa Contents
+that holds the executable.
+Default: the host's.
+.It Fl \-print\-executable
+Print the path of the bundle's executable instead of the bundle's.
+.It Fl h , Fl \-help
+Print the usage and exit.
+.El
+.Pp
+Besides the keys above, every Info.plist gets
+.Dv CFBundleInfoDictionaryVersion ,
+.Dv CFBundlePackageType Pq Ql APPL ,
+.Dv CFBundleSignature ,
+.Dv CFBundleDevelopmentRegion ,
+and
+.Dv OTOArchitectures
+(the ISA the program was built for:
+.Ql amd64
+or
+.Ql aarch64 ) ,
+unless a template gives them.
+The file is written as an XML property list.
+.Sh EXIT STATUS
+.Ex -std
+The error is printed to standard error, prefixed with
+.Ql otorongo-bundle: .
+On success the bundle's path (or, with
+.Fl \-print\-executable ,
+its executable's) is printed to standard output.
+.Sh EXAMPLES
+Build a product and bundle it in the current directory:
+.Bd -literal -offset indent
+swift build -c release --product Tally
+otorongo-bundle --build-dir .build/release --product Tally \e
+    --identifier org.example.Tally \e
+    --document-type 'name=Tally file;ext=tally;role=Editor'
+.Ed
+.Pp
+Run it from a session, by name or by path:
+.Bd -literal -offset indent
+open ./Tally.app
+.Ed
+.Pp
+Run it without a session's launcher, from a terminal inside the session:
+.Bd -literal -offset indent
+$(otorongo-bundle --build-dir .build/release --product Tally \e
+    --identifier org.example.Tally --print-executable)
+.Ed
+.Sh SEE ALSO
+.Xr open 1 ,
+.Xr otorongo-session 8
+.Pp
+.Pa docs/COMING-FROM-COCOA.md ,
+.Pa docs/adr/0006-app-bundles-and-plists.md
+.Sh STANDARDS
+The bundle layout follows Apple's, with the executable's directory renamed for the platform (ADR-0006).
+.Sh BUGS
+The flags may grow: this page describes the command-line interface as of December 2026, and
+.Fl h
+prints the current one.
+The tool does not sign, does not make a fat bundle for two ISAs, and does not read
+.Pa Info.plist
+keys beyond those above from the command line (use
+.Fl \-info\-plist ) .
