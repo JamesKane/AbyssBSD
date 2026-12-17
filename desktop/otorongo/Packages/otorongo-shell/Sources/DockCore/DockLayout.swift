@@ -173,3 +173,22 @@ package struct DockLayout: Equatable, Sendable {
         return frames.firstIndex { x >= $0.minX && x < $0.maxX && y < max(height, $0.maxY) }
     }
 }
+
+
+/// The hop of a tile whose application is starting (PHASE6 S5): it jumps and lands again and again until the
+/// application is up, or `giveUp` seconds pass. Composed from memory of the behaviour, not from a reference.
+package enum DockBounce {
+    /// One hop, up and down.
+    package static let period = 0.7
+    /// The highest the tile rises, in points; the surface above the shelf is `DockView.labelRoom` high.
+    package static let height: CGFloat = 20
+    package static let giveUp = 12.0
+
+    /// How far up the tile is `elapsed` seconds after the bounce began: 0 once it has given up.
+    package static func offset(after elapsed: TimeInterval) -> CGFloat {
+        guard elapsed >= 0, elapsed < giveUp else { return 0 }
+        let phase = elapsed.truncatingRemainder(dividingBy: period) / period      // 0 ..< 1 through a hop
+        // A parabola: up fast, hanging at the top, down and landed.
+        return height * CGFloat(4 * phase * (1 - phase))
+    }
+}

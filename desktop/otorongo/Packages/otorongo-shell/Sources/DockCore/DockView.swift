@@ -85,6 +85,41 @@ package final class DockView: NSView {
     private var holding: Timer?
     /// The tile pressed, until the button comes up.
     private var pressed: Int?
+    /// Applications being started, by the identifier of the tile, and when each began to bounce.
+    private var bouncing: [String: Date] = [:]
+    private var bounceTimer: Timer?
+    /// How often a bouncing tile is drawn again.
+    package static let bounceFrame = 1.0 / 30
+    /// A line for each bounce begun and ended (the smoke run).
+    package var onBounce: (String) -> Void = { _ in }
+
+    package func startBouncing(_ identifier: String) {
+        guard !identifier.isEmpty, bouncing[identifier] == nil else { return }
+        bouncing[identifier] = Date()
+        onBounce("bounce \(identifier)")
+        guard bounceTimer == nil else { return }
+        // `Timer(fire:interval:repeats:)` on the run loop, as the hold for a menu is (see below).
+        let t = Timer(fire: Date(timeIntervalSinceNow: Self.bounceFrame), interval: Self.bounceFrame, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.bounceTick() }
+        }
+        RunLoop.current.add(t, forMode: .common)
+        bounceTimer = t
+    }
+
+    package func stopBouncing(_ identifier: String) {
+        guard bouncing.removeValue(forKey: identifier) != nil else { return }
+        onBounce("bounce ends \(identifier)")
+        needsDisplay = true
+        if bouncing.isEmpty { bounceTimer?.invalidate(); bounceTimer = nil }
+    }
+
+    package var bouncingIdentifiers: Set<String> { Set(bouncing.keys) }
+
+    private func bounceTick() {
+        let now = Date()
+        for (id, began) in bouncing where now.timeIntervalSince(began) >= DockBounce.giveUp { stopBouncing(id) }
+        needsDisplay = true
+    }
     /// Icons already read, by what names them.
     private var icons: [String: NSImage] = [:]
     /// Each icon drawn once at each size in pixels it is shown at: a theme's
@@ -274,11 +309,13 @@ package final class DockView: NSView {
         separator.parameters = ["x": Double(m.separatorX - m.minX)]
         try? Appearance.drawPart("dock.separator", state: separator, in: shelf, context: c)
         let inset = (DockLayout.iconInset * layout.tile / DockLayout.largestTile).rounded()
+        let now = Date()
         for (i, (tile, rest)) in zip(tiles, m.frames).enumerated() {
             let frame = rest.offsetBy(dx: across, dy: 0)
             if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
             let grown = frame.width != layout.tile
-            let box = frame.insetBy(dx: inset * frame.width / layout.tile, dy: inset * frame.width / layout.tile)
+            var box = frame.insetBy(dx: inset * frame.width / layout.tile, dy: inset * frame.width / layout.tile)
+            if let began = bouncing[tile.identifier] { box = box.offsetBy(dx: 0, dy: DockBounce.offset(after: now.timeIntervalSince(began))) }
             // The context says how many pixels a point is.
             // A tile that is growing takes the bitmap of the largest size,
             // scaled: one for every size on the way would be drawn each move.

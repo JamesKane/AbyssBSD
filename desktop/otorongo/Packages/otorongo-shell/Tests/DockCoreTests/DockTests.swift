@@ -280,9 +280,11 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         #expect(window.frame.width == dock.layout.width, "magnification off: the surface is as wide as the shelf")
         click(0, of: dock, in: window)
         #expect(services.launched == ["draw"] && shell.activated.isEmpty)
+        #expect(view.bouncingIdentifiers == ["draw"] && lines.contains("bounce draw"), "it hops while it starts")
         dock.running([running(7, pid: 10)])
         dock.running([running(7, pid: 10)])
         #expect(services.identified == [10], "asked once")
+        #expect(view.bouncingIdentifiers.isEmpty && lines.contains("bounce ends draw"), "and lands when it is up")
         click(0, of: dock, in: window)
         #expect(services.launched == ["draw"] && shell.activated == [7] && services.reopened == [10])
         click(1, of: dock, in: window)
@@ -510,3 +512,19 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
     }
 }
 
+
+@Suite struct DockBounceTests {
+    @Test func theTileHopsAndLandsAndGivesUp() {
+        #expect(DockBounce.offset(after: 0) == 0)
+        #expect(DockBounce.offset(after: DockBounce.period / 2) == DockBounce.height)
+        #expect(abs(DockBounce.offset(after: DockBounce.period)) < 0.001)         // landed, and about to hop again
+        #expect(DockBounce.offset(after: DockBounce.period * 1.5) == DockBounce.height)
+        #expect(DockBounce.offset(after: DockBounce.giveUp) == 0)
+        #expect(DockBounce.offset(after: -1) == 0)
+    }
+
+    @MainActor @Test func itNeverRisesAboveTheRoomTheSurfaceHas() {
+        #expect(DockBounce.height + 4 <= DockView.labelRoom)
+        for i in 0 ..< 200 { #expect(DockBounce.offset(after: Double(i) * 0.05) <= DockBounce.height) }
+    }
+}

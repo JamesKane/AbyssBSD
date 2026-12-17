@@ -79,6 +79,7 @@ package final class Dock {
         window._onPointerExit = { [weak view] in view?.pointerLeft() }
         window._onPointerEnter = { [weak view] location in view?.pointerCame(to: location) }
         view.onMenu = { [weak self] tile, frame in self?.showMenu(tile, at: frame) }
+        view.onBounce = { [weak self] line in self?.trace?(line) }
         show()
     }
 
@@ -106,6 +107,7 @@ package final class Dock {
     /// The WindowServer's word on what runs.
     package func running(_ list: [ShellApplication]) {
         let unknown = model.running(list)
+        defer { for id in view.bouncingIdentifiers where model.tiles.contains(where: { $0.identifier == id && $0.isRunning }) { view.stopBouncing(id) } }
         asked.formIntersection(list.map(\.processID))
         for process in unknown where asked.insert(process).inserted {
             services.identify(process) { [weak self] app in
@@ -136,8 +138,13 @@ package final class Dock {
             services.reopen(tile.processID)
         } else if !tile.identifier.isEmpty {
             trace?("launch \(tile.name)")
+            let identifier = tile.identifier
+            view.startBouncing(identifier)
             services.launch(tile.identifier) { [weak self] why in
-                if let why { self?.trace?("launch failed: \(why)") }
+                if let why {
+                    self?.trace?("launch failed: \(why)")
+                    self?.view.stopBouncing(identifier)
+                }
             }
         }
     }
