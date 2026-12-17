@@ -178,3 +178,42 @@ import Testing
     }
 }
 
+
+@Suite struct ServicesDeclarationTests {
+    @Test func nsServicesIsReadAndBounded() {
+        let tree = Tree()
+        let path = tree.bundle("Applications/Edit.app", identifier: "a.edit", extra: """
+            <key>NSServices</key><array>
+              <dict><key>NSMenuItem</key><dict><key>default</key><string>Edit/Open Selection</string></dict>
+                    <key>NSMessage</key><string>openSelection</string>
+                    <key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+                    <key>NSReturnTypes</key><array><string>public.utf8-plain-text</string></array>
+                    <key>NSKeyEquivalent</key><dict><key>default</key><string>E</string></dict>
+                    <key>NSTimeout</key><integer>1500</integer></dict>
+              <dict><key>NSMessage</key><string>noTitle</string></dict>
+              <dict><key>NSMenuItem</key><string>Plain</string><key>NSMessage</key><string>plain</string></dict>
+            </array>
+            """)
+        let app = Application.bundle(at: path)
+        #expect(app?.services.count == 2)
+        #expect(app?.services.first == .init(application: "a.edit", title: "Edit/Open Selection",
+                                              message: "openSelection", sendTypes: ["public.utf8-plain-text"],
+                                              returnTypes: ["public.utf8-plain-text"], keyEquivalent: "E",
+                                              userData: "", timeout: 1500))
+        #expect(app?.services.last?.sendTypes == [])
+    }
+
+    @Test func lsdListsEveryServiceOfEveryApplication() throws {
+        let tree = Tree()
+        tree.bundle("Applications/A.app", identifier: "a.one", extra: """
+            <key>NSServices</key><array><dict><key>NSMenuItem</key><string>One</string>
+            <key>NSMessage</key><string>one</string></dict></array>
+            """)
+        tree.bundle("Applications/B.app", identifier: "a.two")
+        var service = LaunchService(index: tree.index, launcher: Launcher(home: "/"))
+        let reply = service.reply(to: try LaunchWire.encode(.services(offset: 0)))
+        #expect(reply.bool("ok") == true)
+        #expect(reply.bytes("svc0") != nil)
+        #expect(reply.bytes("svc1") == nil)
+    }
+}

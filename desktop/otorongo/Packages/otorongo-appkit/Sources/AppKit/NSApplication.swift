@@ -168,6 +168,7 @@ open class NSApplication: NSResponder {
     }
 
     var _menuExport: MenuExport?
+    lazy var _services = ServicesState()
 
     /// Offer the application's service, once, and tell the system where.
     func _publishService() {

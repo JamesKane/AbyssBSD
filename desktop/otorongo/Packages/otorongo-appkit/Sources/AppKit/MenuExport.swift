@@ -187,6 +187,12 @@ final class MenuExport: MenuProvider {
         MainActor.assumeIsolated { app._open(files.map { URL(fileURLWithPath: $0) }) }
     }
 
+    nonisolated func applicationService(_ request: ServiceWire.Request) -> ServiceWire.Result {
+        // In the request, as `applicationOpen` is: the sender waits for the
+        // provider and takes its pasteboard back.
+        MainActor.assumeIsolated { app._provideService(request) }
+    }
+
     nonisolated func applicationReopen() -> CommandResult {
         MainActor.assumeIsolated {
             _onNextLoopTurn { [app] in app._reopen() }

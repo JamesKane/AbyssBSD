@@ -47,3 +47,21 @@ import TerminalEngine
         #expect(titles == ["Terminal", "Shell", "Edit", "Scrollback", "Window", "Help"])
     }
 }
+
+@MainActor
+@Suite struct ServicesTests {
+    @Test func theViewSendsItsSelectionAndTakesTextForTheShell() {
+        let c = TerminalWindowController()
+        let view = c.terminalView
+        c.session.display(Array("hello\r\n".utf8))
+        #expect(view.validRequestor(forSendType: .string, returnType: nil) == nil, "nothing is selected")
+        view.selectAll(nil)
+        #expect(view.validRequestor(forSendType: .string, returnType: nil) as AnyObject? === view)
+        #expect(view.validRequestor(forSendType: .init("x.y"), returnType: nil) == nil)
+        let board = NSPasteboard(name: .init("test.terminal.services"))
+        _ = board.clearContents()
+        #expect(view.writeSelection(to: board, types: [.string]))
+        #expect(board.string(forType: .string)?.hasPrefix("hello") == true)
+        #expect(!view.writeSelection(to: board, types: [.init("x.y")]))
+    }
+}

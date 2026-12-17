@@ -38,6 +38,12 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>CFBundleTypeExtensions</key><array><string>txt</string><string>text</string></array>
 <key>CFBundleTypeRole</key><string>Editor</string></dict>
 </array>
+<key>NSServices</key><array>
+<dict><key>NSMenuItem</key><dict><key>default</key><string>TextEdit/New Window Containing Selection</string></dict>
+<key>NSMessage</key><string>newWindowContainingSelection</string>
+<key>NSSendTypes</key><array><string>public.utf8-plain-text</string></array>
+<key>NSTimeout</key><integer>5000</integer></dict>
+</array>
 </dict></plist>
 PLIST
 echo "$app/Contents/$platform/TextEdit"

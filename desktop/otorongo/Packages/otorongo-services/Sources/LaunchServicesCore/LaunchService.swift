@@ -59,6 +59,13 @@ package struct LaunchService: Sendable {
             } catch {
                 return LaunchWire.refusal("\(error)")
             }
+        case .services(let offset):
+            if offset == 0 { index.scan() }
+            do throws(IPCError) {
+                return try LaunchWire.serviceList(index.applications.flatMap(\.services), from: offset)
+            } catch {
+                return LaunchWire.refusal("\(error)")
+            }
         case .identify(let pid):
             var mayScan = true
             guard let app = application(runningAs: pid, scanning: &mayScan) else { return LaunchWire.refusal("no application is known by it") }

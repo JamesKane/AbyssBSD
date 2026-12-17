@@ -11,6 +11,7 @@
 // launched when there is nothing else: a script needs no `Bundle.main`.
 
 import Foundation
+@_spi(Otorongo) import OtoIPC
 
 package struct Application: Equatable, Sendable {
     package enum Program: Equatable, Sendable {
@@ -34,6 +35,8 @@ package struct Application: Equatable, Sendable {
     /// extensions.
     package var documentTypes: Set<String> = []
     package var documentExtensions: Set<String> = []
+    /// What `NSServices` says it provides.
+    package var services: [LaunchWire.Service] = []
 
     /// The most types and extensions read from one application.
     private static let maxDocumentTypes = 512
@@ -73,7 +76,35 @@ package struct Application: Equatable, Sendable {
             app.documentExtensions.formUnion(extensions.map { $0.lowercased() }.filter { $0 != "*" && !$0.isEmpty })
             app.documentTypes.formUnion((kind["CFBundleTypeMIMETypes"] as? [String] ?? []).prefix(maxDocumentTypes))
         }
+        app.services = services(in: plist["NSServices"], application: app.identifier)
         return app
+    }
+
+    /// The services an `NSServices` array declares (Cocoa's keys): entries
+    /// without a menu title or a message are skipped, and every count and
+    /// length is bounded.
+    static func services(in value: Any?, application: String) -> [LaunchWire.Service] {
+        guard !application.isEmpty, let entries = value as? [[String: Any]] else { return [] }
+        func text(_ any: Any?) -> String? {
+            // "NSMenuItem" and "NSKeyEquivalent" are `{default = …}` dictionaries.
+            let s = (any as? [String: Any])?["default"] as? String ?? any as? String
+            guard let s, !s.isEmpty, s.utf8.count <= LaunchWire.maxServiceText, !s.utf8.contains(0) else { return nil }
+            return s
+        }
+        func types(_ any: Any?) -> [String] {
+            ((any as? [String]) ?? []).filter { !$0.isEmpty && $0.utf8.count <= LaunchWire.maxServiceText && !$0.utf8.contains(0) }
+                .prefix(LaunchWire.maxServiceTypes).map { $0 }
+        }
+        var out: [LaunchWire.Service] = []
+        for entry in entries.prefix(LaunchWire.maxServicesPerApplication) {
+            guard let title = text(entry["NSMenuItem"]), let message = text(entry["NSMessage"]) else { continue }
+            let timeout = (entry["NSTimeout"] as? Int).map { min(max($0, 0), 600_000) } ?? 0
+            out.append(LaunchWire.Service(application: application, title: title, message: message,
+                                          sendTypes: types(entry["NSSendTypes"]), returnTypes: types(entry["NSReturnTypes"]),
+                                          keyEquivalent: text(entry["NSKeyEquivalent"]) ?? "",
+                                          userData: text(entry["NSUserData"]) ?? "", timeout: timeout))
+        }
+        return out
     }
 
     /// The application of the desktop entry at `path`, if it is one a person

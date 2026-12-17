@@ -73,6 +73,8 @@ public enum LaunchWire {
         /// Which application opens the file at this path.
         case handler(String)
         case list(offset: Int)
+        /// Every service an application declares (`NSServices`), from one "offset" on.
+        case services(offset: Int)
         /// Which application opens URLs of this scheme (lower case).
         case scheme(String)
     }
@@ -90,6 +92,39 @@ public enum LaunchWire {
             self.icon = icon; self.isAccessory = isAccessory
         }
     }
+
+    /// One service an application provides: an `NSServices` entry of its
+    /// `Info.plist`.
+    public struct Service: Equatable, Sendable {
+        /// The providing application's identifier.
+        public var application: String
+        /// What the menu item says: `NSMenuItem`'s `default`, which may be
+        /// `Submenu/Item`.
+        public var title: String
+        /// `NSMessage`: what the provider is asked to do.
+        public var message: String
+        public var sendTypes: [String]
+        public var returnTypes: [String]
+        public var keyEquivalent: String
+        public var userData: String
+        /// `NSTimeout`, in milliseconds; 0 for the default.
+        public var timeout: Int
+
+        public init(application: String, title: String, message: String, sendTypes: [String] = [],
+                    returnTypes: [String] = [], keyEquivalent: String = "", userData: String = "", timeout: Int = 0) {
+            self.application = application; self.title = title; self.message = message
+            self.sendTypes = sendTypes; self.returnTypes = returnTypes; self.keyEquivalent = keyEquivalent
+            self.userData = userData; self.timeout = timeout
+        }
+    }
+
+    /// Most services one application declares, types one service names, and the
+    /// longest a name or title may be.
+    public static let maxServicesPerApplication = 32
+    public static let maxServiceTypes = 16
+    public static let maxServiceText = 256
+    /// More services than a "services" ever goes through.
+    public static let maxServices = 4096
 
     // MARK: - Requests
 
@@ -111,6 +146,9 @@ public enum LaunchWire {
             m.set("scheme", try checkedScheme(scheme))
         case .list(let offset):
             m.set("method", "list")
+            m.set("offset", UInt64(max(offset, 0)))
+        case .services(let offset):
+            m.set("method", "services")
             m.set("offset", UInt64(max(offset, 0)))
         case .find(let target):
             m.set("method", "find")
@@ -148,6 +186,12 @@ public enum LaunchWire {
         if m.string("method") == "scheme" {
             guard let scheme = m.string("scheme") else { throw .malformed("a request about no scheme") }
             return .scheme(try checkedScheme(scheme))
+        }
+        if m.string("method") == "services" {
+            guard let offset = m.uint64("offset"), offset <= UInt64(maxServices) else {
+                throw .malformed("a list from nowhere")
+            }
+            return .services(offset: Int(offset))
         }
         if m.string("method") == "list" {
             guard let offset = m.uint64("offset"), offset <= UInt64(maxApplications) else {
@@ -258,6 +302,44 @@ public enum LaunchWire {
         return m
     }
 
+    /// The reply to "services": `services` from `offset`, until the reply is full.
+    public static func serviceList(_ services: [Service], from offset: Int) throws(IPCError) -> Msg {
+        var m = Msg()
+        m.set("ok", true)
+        var used = 0, count = 0
+        for service in services.prefix(maxServices).dropFirst(offset) {
+            let packed = try pack(service).pack()
+            if used > 0, used + packed.count > maxIdentifiedBytes { break }
+            used += packed.count
+            m.set("svc\(count)", bytes: packed)
+            count += 1
+        }
+        m.set("more", offset + count < min(services.count, maxServices))
+        return m
+    }
+
+    private static func pack(_ s: Service) -> Msg {
+        var m = Msg()
+        m.set("application", s.application)
+        m.set("title", s.title)
+        m.set("message", s.message)
+        m.set("send", s.sendTypes.joined(separator: "\n"))
+        m.set("return", s.returnTypes.joined(separator: "\n"))
+        m.set("key", s.keyEquivalent)
+        m.set("userdata", s.userData)
+        m.set("timeout", UInt64(max(s.timeout, 0)))
+        return m
+    }
+
+    private static func service(_ m: Msg) -> Service? {
+        guard let application = m.string("application"), let title = m.string("title"),
+              let message = m.string("message") else { return nil }
+        func types(_ f: String) -> [String] { (m.string(f) ?? "").split(separator: "\n").map(String.init) }
+        return Service(application: application, title: title, message: message, sendTypes: types("send"),
+                       returnTypes: types("return"), keyEquivalent: m.string("key") ?? "",
+                       userData: m.string("userdata") ?? "", timeout: Int(m.uint64("timeout") ?? 0))
+    }
+
     // MARK: - Calling
 
     public enum Failure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -343,6 +425,24 @@ public enum LaunchWire {
                 let one: Msg
                 do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
                 all.append(try application(one))
+                count += 1
+            }
+            more = reply.bool("more") == true && count > 0
+        }
+        return all
+    }
+
+    /// Every service every application declares.
+    public static func services(timeout: Double = timeout) throws(Failure) -> [Service] {
+        var all: [Service] = []
+        var more = true
+        while more, all.count < maxServices {
+            let reply = try call(.services(offset: all.count), timeout: timeout)
+            var count = 0
+            while let bytes = reply.bytes("svc\(count)") {
+                let one: Msg
+                do { one = try Msg.unpack(bytes) } catch { throw .unreachable(error) }
+                if let s = service(one) { all.append(s) }
                 count += 1
             }
             more = reply.bool("more") == true && count > 0

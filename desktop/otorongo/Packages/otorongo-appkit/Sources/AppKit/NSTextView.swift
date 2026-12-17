@@ -43,7 +43,7 @@ enum _TextInputLimits { static let maxBytes = 4000 }
 
 @Responder
 @MainActor
-open class NSTextView: NSText, NSMenuItemValidation {
+open class NSTextView: NSText, NSMenuItemValidation, NSServicesMenuRequestor {
     public static let didChangeSelectionNotification = Notification.Name("NSTextViewDidChangeSelectionNotification")
 
     // MARK: The text network
@@ -1075,6 +1075,29 @@ open class NSTextView: NSText, NSMenuItemValidation {
         let text = (s.string as NSString).substring(with: _selection)
         NSPasteboard.general.clearContents()
         _ = NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: Services
+
+    /// This view, for the plain text it can give from its selection and take
+    /// back into it (editable views only).
+    open override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                                      returnType: NSPasteboard.PasteboardType?) -> Any? {
+        let text = NSPasteboard.PasteboardType.string
+        let sends = sendType == nil || (sendType == text && _selection.length > 0)
+        let returns = returnType == nil || (returnType == text && isEditable)
+        return sends && returns ? self : super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    open func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.string), _selection.length > 0, let s = textStorage else { return false }
+        return pboard.setString((s.string as NSString).substring(with: _selection), forType: .string)
+    }
+
+    open func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard isEditable, let text = pboard.string(forType: .string) else { return false }
+        replace(_selection, with: NSAttributedString(string: text), actionName: "Services")
+        return true
     }
 
     @IBAction open func cut(_ sender: Any?) {

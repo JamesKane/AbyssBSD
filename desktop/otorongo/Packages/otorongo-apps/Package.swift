@@ -16,6 +16,7 @@ let package = Package(
         .executable(name: "Terminal", targets: ["Terminal"]),
         .executable(name: "oto-terminalscene", targets: ["oto-terminalscene"]),
         .executable(name: "oto-terminalsmoke", targets: ["oto-terminalsmoke"]),
+        .executable(name: "oto-servicessmoke", targets: ["oto-servicessmoke"]),
         .library(name: "TextEditCore", targets: ["TextEditCore"]),
         .executable(name: "oto-texteditscene", targets: ["oto-texteditscene"]),
     ],
@@ -43,6 +44,11 @@ let package = Package(
                            .unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .executableTarget(name: "oto-terminalsmoke", dependencies: [
             "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),
+        ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
+        // A requestor in a real session: chooses a service through the Services
+        // menu (PHASE5 T6). A development tool, not part of the product.
+        .executableTarget(name: "oto-servicessmoke", dependencies: [
+            .product(name: "AppKit", package: "otorongo-appkit"),
         ], swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-cross-import-overlays"])]),
         .testTarget(name: "TerminalCoreTests", dependencies: [
             "TerminalCore", "TerminalEngine", .product(name: "AppKit", package: "otorongo-appkit"),

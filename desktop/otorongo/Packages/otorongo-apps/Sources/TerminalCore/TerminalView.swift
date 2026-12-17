@@ -19,7 +19,7 @@ import TerminalEngine
 
 @MainActor
 @Responder
-public final class TerminalView: NSView, NSMenuItemValidation {
+public final class TerminalView: NSView, NSMenuItemValidation, NSServicesMenuRequestor {
     public static let leftMargin: CGFloat = 5, rightMargin: CGFloat = 3, verticalMargin: CGFloat = 3
 
     public let session: TerminalSession
@@ -290,6 +290,28 @@ public final class TerminalView: NSView, NSMenuItemValidation {
             if i < b.line && !wraps { out += "\n" }
         }
         return out
+    }
+
+    // MARK: Services
+
+    /// This view for the selection it can give as text, and for text it can
+    /// take as typed (a running shell).
+    public override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                                        returnType: NSPasteboard.PasteboardType?) -> Any? {
+        let sends = sendType == nil || (sendType == .string && selectedText?.isEmpty == false)
+        let returns = returnType == nil || (returnType == .string && session.isRunning)
+        return sends && returns ? self : super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    public func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.string), let text = selectedText, !text.isEmpty else { return false }
+        return pboard.setString(text, forType: .string)
+    }
+
+    public func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard session.isRunning, let text = pboard.string(forType: .string), !text.isEmpty else { return false }
+        session.send(Paste.bytes(text, bracketed: session.screen.bracketedPaste))
+        return true
     }
 
     // MARK: Actions

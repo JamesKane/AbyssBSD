@@ -9,7 +9,7 @@ import Foundation
 
 @MainActor
 @Responder
-public final class TextEditAppDelegate: NSObject, NSApplicationDelegate {
+public final class TextEditAppDelegate: NSObject, NSApplicationDelegate, NSServicesProviding {
     public let controller: NSDocumentController
 
     public init(controller: NSDocumentController = .shared) {
@@ -25,6 +25,7 @@ public final class TextEditAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = TextEditMenus.makeMainMenu()
+        NSApp.servicesProvider = self
         if controller.documents.isEmpty { controller.openUntitledDocumentAndDisplay(true) }
     }
 
@@ -48,6 +49,44 @@ public final class TextEditAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
         return .terminateLater
+    }
+
+    // MARK: Services provided (NSServices in the bundle's Info.plist)
+
+    /// The `NSMessage` of "New Window Containing Selection".
+    public static let newWindowMessage = "newWindowContainingSelection"
+
+    public func performService(_ message: String, pasteboard: NSPasteboard, userData: String) throws {
+        switch message {
+        case Self.newWindowMessage:
+            guard let text = pasteboard.string(forType: .string), !text.isEmpty else {
+                throw NSServiceError("There is no text to put in a window.")
+            }
+            guard let document = controller.openUntitledDocumentAndDisplay(true) as? TextEditDocument else {
+                throw NSServiceError("A window couldn\u{2019}t be made.")
+            }
+            document.textStorage.setAttributedString(NSAttributedString(
+                string: text, attributes: TextEditDocument.defaultAttributes(rich: document.isRichText)))
+            document.updateChangeCount(.changeDone)
+            NSApp.activate()
+            Self.trace("service \(message): \(text.count) characters, \(controller.documents.count) documents")
+        default:
+            throw NSServiceError("TextEdit does not provide \(message).")
+        }
+    }
+
+    /// A line appended to the file `OTO_TEXTEDIT_TRACE` names, when it names one:
+    /// how a smoke script sees what the application did, which it can't ask
+    /// the menus (there is no window list yet).
+    static func trace(_ line: String) {
+        guard let path = ProcessInfo.processInfo.environment["OTO_TEXTEDIT_TRACE"],
+              let handle = FileHandle(forWritingAtPath: path) ?? {
+                  FileManager.default.createFile(atPath: path, contents: nil)
+                  return FileHandle(forWritingAtPath: path)
+              }() else { return }
+        handle.seekToEndOfFile()
+        handle.write(Data((line + "\n").utf8))
+        try? handle.close()
     }
 
     // MARK: Actions the menu sends to the application

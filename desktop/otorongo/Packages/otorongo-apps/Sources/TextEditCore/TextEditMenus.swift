@@ -40,6 +40,12 @@ public enum TextEditMenus {
         let m = NSMenu(title: name)
         item(m, "About \(name)", "orderFrontStandardAboutPanel:")
         m.addItem(NSMenuItem.separator())
+        // Where Jaguar has it: after Preferences, before Hide.
+        let services = item(m, "Services", nil)
+        let servicesMenu = NSMenu(title: "Services")
+        services.submenu = servicesMenu
+        NSApp.servicesMenu = servicesMenu
+        m.addItem(NSMenuItem.separator())
         item(m, "Hide \(name)", "hide:", "h")
         item(m, "Hide Others", "hideOtherApplications:", "h", [.command, .option])
         item(m, "Show All", "unhideAllApplications:")

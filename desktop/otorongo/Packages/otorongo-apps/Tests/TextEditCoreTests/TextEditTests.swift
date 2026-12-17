@@ -178,3 +178,34 @@ import Testing
     i.tag = tag
     return i
 }
+
+@MainActor @Suite struct ServicesProvidedTests {
+    @Test func newWindowContainingSelectionOpensADocumentWithTheText() throws {
+        let (c, delegate) = controller()
+        let board = NSPasteboard(name: .init("test.textedit.services"))
+        _ = board.clearContents()
+        _ = board.setString("from elsewhere", forType: .string)
+        try delegate.performService(TextEditAppDelegate.newWindowMessage, pasteboard: board, userData: "")
+        let doc = try #require(c.documents.last as? TextEditDocument)
+        #expect(doc.textStorage.string == "from elsewhere")
+        #expect(doc.isRichText)
+    }
+
+    @Test func noTextOrAnotherMessageIsRefusedWithAReason() {
+        let (c, delegate) = controller()
+        let board = NSPasteboard(name: .init("test.textedit.services.none"))
+        _ = board.clearContents()
+        #expect(throws: NSServiceError.self) {
+            try delegate.performService(TextEditAppDelegate.newWindowMessage, pasteboard: board, userData: "")
+        }
+        #expect(throws: NSServiceError.self) { try delegate.performService("other", pasteboard: board, userData: "") }
+        #expect(c.documents.isEmpty)
+    }
+
+    @Test func theAppMenuHoldsTheServicesMenu() {
+        _ = controller()
+        let menu = TextEditMenus.app("TextEdit")
+        let item = menu.items.first { $0.title == "Services" }
+        #expect(item?.submenu === NSApp.servicesMenu)
+    }
+}

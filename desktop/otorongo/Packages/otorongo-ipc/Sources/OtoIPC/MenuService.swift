@@ -51,6 +51,10 @@ public protocol MenuProvider: AnyObject {
     /// long (a modal loop, say) keeps its sender waiting until the sender's
     /// own timeout.
     func applicationOpen(_ files: [String]) -> CommandResult
+    /// Run a service the application provides (`NSServices`): what the sender
+    /// put on its pasteboard is `request.items`, and what the result carries
+    /// goes back to it. Runs inside the request, like `applicationOpen`.
+    func applicationService(_ request: ServiceWire.Request) -> ServiceWire.Result
     /// The menu at `index` of the vocabulary's menus is about to be shown,
     /// or has been put away. An application that fills a menu as it opens
     /// does it now, and says `changed`.
@@ -61,6 +65,9 @@ extension MenuProvider {
     public func applicationQuit() -> CommandResult { .refused("this application takes no quit request") }
     public func applicationReopen() -> CommandResult { .refused("this application takes no reopen request") }
     public func applicationOpen(_ files: [String]) -> CommandResult { .refused("this application opens no files") }
+    public func applicationService(_ request: ServiceWire.Request) -> ServiceWire.Result {
+        .refused("this application provides no services")
+    }
     public func menu(_ index: Int, willBeShown shown: Bool) {}
 }
 
@@ -223,6 +230,12 @@ public final class MenuService {
         case "open":
             do throws(IPCError) {
                 return MenuWire.resultReply(p.applicationOpen(try MenuWire.openFiles(request)))
+            } catch {
+                return MenuWire.errorReply("\(error)")
+            }
+        case "service":
+            do throws(IPCError) {
+                return try ServiceWire.reply(p.applicationService(try ServiceWire.decodeRequest(request)))
             } catch {
                 return MenuWire.errorReply("\(error)")
             }

@@ -260,7 +260,10 @@ the jail. Added for this phase:
   copy and paste work; its window passes `commandprompt` (T5, 2026-12-17: the shell in a
   real session on Linux and FreeBSD, `vi` and `top` by the smoke, copy and paste in
   tests; the inspector and preferences are not built)
-- [ ] **A Services round trip** works from one application to another
+- [x] **A Services round trip** works from one application to another (T6, 2026-12-17:
+  Terminal-style selection → TextEdit's "New Window Containing Selection", TextEdit started
+  by `lsd` on demand, by `tools/smoke/services.sh` in a real session on Linux and FreeBSD;
+  the return path is built and unit-tested, with no provider in the tree that uses it)
 - [ ] Open and Save panels used by TextEdit, and by a GTK app through the
   portal; sheets for Save changes? and Save
 - [ ] Column view in the Finder
@@ -672,3 +675,51 @@ Built in `otorongo-apps` (`TerminalEngine`, `TerminalCore`, `Terminal`,
   `otorongo-apps` 9 + 23 + 12, and the smoke (`vi` and `top` on nvi and FreeBSD's
   top) all green. The benches were not run (the frame path did not change).
 
+### T6. Services (2026-12-17)
+
+In `otorongo-ipc`, `otorongo-services` (lsd), `otorongo-appkit` and `otorongo-apps`;
+**not committed** when written.
+
+- **P5.0e, as ruled:** TextEdit is the first provider; no Stickies.
+- **Registry.** `lsd` reads `NSServices` from each bundle's `Info.plist` next to
+  `CFBundleDocumentTypes` (menu title, message, send and return types, key equivalent,
+  user data, timeout; every count and length bounded) and answers a paged `services`
+  request (`LaunchWire.services()`). `lsd` only lists and launches: it serves one client
+  at a time, so nobody waits inside it for a provider.
+- **Transport.** `ServiceWire` adds one method, `service`, to the `menus.<bundle>.<pid>`
+  service every application already has (`MenuProvider.applicationService`), answered on
+  AppKit's run loop as `open` is. The items on the pasteboard travel *in* the request and
+  the reply (named pasteboards are private to a process here), capped at 40 KiB together
+  (one record); bigger is refused, not cut. A provider that is not running is started
+  through `lsd` (`LaunchWire.launch`) and then waited for up to 5 s (a bounded 20 ms poll
+  of `Bootstrap.list`: **a per-process name cannot be looked up before it has checked in**,
+  so on-demand start through `bootstrapd` (S4.4) does not apply to `menus.*` names).
+- **AppKit.** `NSApp.servicesMenu` (filled as it opens from a registry kept 10 s, asked
+  for 0.5 s at most; `Edit/Make Shout` gives a submenu), `validRequestor(forSendType:returnType:)`
+  on `NSResponder` (an item is enabled when some responder in the chain takes its types),
+  `NSServicesMenuRequestor` (`writeSelection(to:types:)`, `readSelection(from:)`),
+  `registerServicesMenuSendTypes`, `NSApp.servicesProvider`. `NSTextView` and
+  `TerminalView` are requestors for plain text. Spellings were type-checked against Apple's
+  SDK on the Mac Studio. **Different on purpose:** a provider conforms to
+  `NSServicesProviding.performService(_:pasteboard:userData:)` and is asked for the message,
+  not found by selector (no Objective-C runtime here, ADR-0003), and errors are thrown
+  (`NSServiceError`), not an `AutoreleasingUnsafeMutablePointer`.
+  Legacy `NSStringPboardType` reads as the string type.
+- **TextEdit** provides "TextEdit/New Window Containing Selection"
+  (`tools/make-textedit-app.sh` declares it); both apps' application menus gained a
+  Services submenu after About.
+- **Tests:** `ServiceWireTests` (6), `ServicesDeclarationTests` (2), AppKit `ServicesTests`
+  (8, with the registry and carrier as the tests' own), TextEdit (3), Terminal (1). **Smoke:**
+  `tools/smoke/services.sh` runs a requestor (`oto-servicessmoke`) in a real headless
+  session: it chooses the item in its Services menu, `lsd` starts TextEdit, TextEdit makes a
+  second document holding the text (seen through `OTO_TEXTEDIT_TRACE`, since the Window menu
+  does not list documents yet). Green on Linux and in the jail.
+- **Not done:** the NSPerformService function, `NSUpdateDynamicServices`, key equivalents of
+  services, service-type filtering beyond the registered types, an alert for a failed
+  service (the error is kept: `_lastServiceError`), Services in the Finder's menu, a
+  provider that returns data (the path is tested with a fake, not through a process).
+  **No reference screen:** the submenu uses the existing menu parts; a composed record
+  for the Services menu is still to write with the other composed screens.
+- **Seen on the way:** `LaunchServicesBackendTests.lsdThatIsNotThereOrHangsUpFailsTheStep`
+  (dbus-bridge tests) failed once in one full run and passed in seven others; not caused by
+  this work, not chased.

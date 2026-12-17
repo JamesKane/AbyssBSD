@@ -23,6 +23,17 @@ open class NSResponder: NSObject, ActionTarget {
     /// The root of every responder's action table.
     @MainActor open class var _otoActions: [Selector: ActionMethod] { [:] }
 
+    // MARK: Services
+
+    /// The object that can send `sendType` and take `returnType` for a
+    /// service (NSServices.swift): a responder that is a requestor says
+    /// itself, the others ask the next one. Nil types mean none sent, or
+    /// none taken back.
+    open func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?,
+                             returnType: NSPasteboard.PasteboardType?) -> Any? {
+        nextResponder?.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
     // MARK: First responder
 
     open var acceptsFirstResponder: Bool { false }

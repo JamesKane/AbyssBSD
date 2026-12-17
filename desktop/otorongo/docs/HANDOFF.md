@@ -3,6 +3,14 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (latest): Phase 5 T6, Services, is built, uncommitted.** ([PHASE5 §10](PHASE5.md), "T6"):
+`lsd` reads `NSServices`; `ServiceWire` is one more method on every app's `menus.*` service;
+AppKit has the Services menu, `validRequestor` and the requestor protocol; TextEdit provides
+"New Window Containing Selection" and Terminal/TextEdit text views are requestors.
+`tools/smoke/services.sh` is the round trip in a real session (Linux and jail, both ok); the
+tests are green on both. **Next: T7** (see PHASE5 §2). Open: the composed record for the
+Services menu, and a provider that returns data.
+
 **Update 2026-12-17 (later): Phase 5 T5, Terminal, is built.** ([PHASE5 §10](PHASE5.md), "T5"):
 ADE's Swift emulator core brought across as `TerminalEngine` (xterm subset, bytes in),
 `TerminalSession` (pty, read source, replies, resize, kill on close), `TerminalView`
