@@ -11,6 +11,7 @@ let package = Package(
         .executable(name: "otorongo-refcheck", targets: ["refcheck"]),
         .executable(name: "svg2dl", targets: ["svg2dl"]),
         .executable(name: "otorongo-bundle", targets: ["otorongo-bundle"]),
+        .executable(name: "otorongo-foreign", targets: ["otorongo-foreign"]),
     ],
     dependencies: [
         .package(path: "../otorongo-coregraphics"),
@@ -34,6 +35,12 @@ let package = Package(
         // Application bundles from SwiftPM products (PHASE3 P3.8).
         .target(name: "BundleCore"),
         .executableTarget(name: "otorongo-bundle", dependencies: ["BundleCore"]),
+        // The GTK theme images, icon theme and Xcursor theme from Aqua's parts (S6).
+        .executableTarget(name: "otorongo-foreign", dependencies: [
+            .product(name: "CoreGraphics", package: "otorongo-coregraphics"),
+            .product(name: "Appearance", package: "otorongo-appearance"),
+            .product(name: "ForeignTheme", package: "otorongo-appearance"),
+        ]),
         .testTarget(name: "SVGImportTests", dependencies: ["SVGImport"]),
         .testTarget(name: "BundleTests", dependencies: ["BundleCore"]),
         .testTarget(name: "RefCheckTests", dependencies: ["RefCheckCore"],
