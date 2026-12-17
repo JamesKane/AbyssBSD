@@ -373,6 +373,13 @@ impl Filter for ProcFilter {
             child
         });
         p.klist.add(kn);
+        // Reaped since it was looked up: what is added now may have
+        // missed `NOTE_REAP`, and nothing more comes. (FreeBSD holds the
+        // process's lock from the lookup on.)
+        if p.reaped.load(Ordering::SeqCst) {
+            p.klist.remove(kn);
+            return Err(Errno::ESRCH);
+        }
         // Already exiting: its exit is reported now.
         if p.has_exited() {
             kn.trigger(|n| {
@@ -464,10 +471,17 @@ pub(crate) fn proc_execed(p: &Process) {
     p.klist.knote(u64::from(NOTE_EXEC));
 }
 
-/// `NOTE_EXIT` for `p`, once its status is set (`exit1`), and for its
-/// process descriptor (`procdesc_exit`), whose pollers see it hang up.
+/// `NOTE_EXIT` for `p`, once its status is set (`exit1`).
 pub(crate) fn proc_exited(p: &Process) {
     p.klist.knote(u64::from(NOTE_EXIT));
+}
+
+/// The exit of `p`, now a zombie, for its process descriptor
+/// (`procdesc_exit`): its knotes, its pollers, which see it hang up, and
+/// `pdwait`. Not before: `pdwait` reports a zombie's exit, and one that
+/// looked between the wakeup and the change would sleep for good.
+/// (FreeBSD holds the process's lock over both.)
+pub(crate) fn procdesc_exited(p: &Process) {
     p.pd_sel.notify(u64::from(NOTE_EXIT | NOTE_PDSIGCHLD));
     p.pd_changed();
 }
@@ -481,6 +495,8 @@ pub(crate) fn proc_jobstate(p: &Process) {
 
 /// `NOTE_REAP` for `p`, reaped (`proc_reap`); nothing more comes.
 pub(crate) fn proc_reaped(p: &Process) {
+    // Before the notes are told: one added later sees it.
+    p.reaped.store(true, Ordering::SeqCst);
     p.klist.knote(u64::from(NOTE_REAP));
     p.klist.clear();
     p.pd_sel.knote(u64::from(NOTE_REAP));
@@ -580,7 +596,7 @@ impl Filter for ProcdescFilter {
         // The check after registration: an exit already happened, or a
         // stop is there to report.
         let event = if hint == 0 {
-            if p.has_exited() {
+            if p.is_zombie() {
                 NOTE_EXIT | NOTE_PDSIGCHLD
             } else if p.is_stopped() {
                 NOTE_PDSIGCHLD

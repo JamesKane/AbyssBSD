@@ -8,7 +8,8 @@
  * (a first of 16 KiB, then a page) are counted when it is made, the first falling back to a
  * page when the limit is short; a write that would grow one past the limit goes on with the
  * buffer it has; a limit of 0 means none. A second UMTX_SHM_CREAT past the limit is ENOMEM,
- * and destroying the first gives it back. getrlimitusage reads each count.
+ * and destroying the first gives it back. getrlimitusage reads each count. RLIMIT_CPU's soft
+ * limit sends SIGXCPU once the time used passes it, at the next of the checks made each second.
  *
  * Exits 0 on success; prints what failed otherwise.
  */
@@ -24,6 +25,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +133,29 @@ umtx(void)
 	CHECK(usage(RLIMIT_UMTXP) == 0, "after destroy: %ld", usage(RLIMIT_UMTXP));
 }
 
+static void
+cputime(void)
+{
+	struct rlimit rl = { 1, RLIM_INFINITY };
+	struct rusage ru;
+	double used;
+	int status;
+	pid_t c = fork();
+
+	if (c == 0) {
+		if (setrlimit(RLIMIT_CPU, &rl) != 0)
+			_exit(1);
+		for (;;)
+			;
+	}
+	if (wait4(c, &status, 0, &ru) != c)
+		printf("ulimits: wait4: %s\n", strerror(errno));
+	used = (double)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) +
+	    (double)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1e6;
+	CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGXCPU, "status %#x", status);
+	CHECK(used >= 1 && used < 2.5, "killed after %.2f s of a 1 s limit", used);
+}
+
 int
 main(void)
 {
@@ -147,6 +172,7 @@ main(void)
 		sockets();
 		pipes();
 		umtx();
+		cputime();
 		fflush(stdout);
 		_exit(failed);
 	}

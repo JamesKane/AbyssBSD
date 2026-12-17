@@ -81,21 +81,23 @@ impl WaitQueue {
     /// Sleeps until `done` returns true, or until the thread is interrupted
     /// ([`Thread::interrupt`]; at once if it already is). `done` runs as in
     /// [`WaitQueue::wait_until`]. Before sleeping, `done` wins if both
-    /// hold; once the thread has slept, an interruption wins, as FreeBSD's
-    /// interruptible sleeps report a signal that came during the sleep even
-    /// if the awaited event came too (a parent sees `SIGCHLD` interrupt its
-    /// `wait4`).
+    /// hold. Once the thread has slept, whichever ended the sleep does: an
+    /// interruption even if the awaited event came right after it (a parent
+    /// sees `SIGCHLD` interrupt its `wait4`), and a wakeup even if a signal
+    /// came before the thread ran (an `open` of a FIFO that has its other
+    /// side succeeds), as FreeBSD's `sleepq_abort` leaves alone a thread no
+    /// longer on a sleep queue.
     pub fn wait_until_interruptible(
         &self,
         _s: &crate::Sleepable,
         mut done: impl FnMut() -> bool,
     ) -> Result<(), Interrupted> {
         let me = crate::current_ref();
-        let mut slept = false;
+        let mut aborted = false;
         loop {
             let irq = hal::irq::disable();
             let mut q = self.waiters.lock();
-            if slept && me.is_interrupted() {
+            if aborted && me.is_interrupted() {
                 drop(q);
                 hal::irq::restore(irq);
                 return Err(Interrupted);
@@ -127,7 +129,7 @@ impl WaitQueue {
             } else {
                 drop(q);
                 crate::switch_away();
-                slept = true;
+                aborted = me.aborted.swap(false, Ordering::SeqCst);
             }
             // Whoever woke us unqueued us. An interrupt may still hold our
             // `wchan`: wait for it before the queue can go away.

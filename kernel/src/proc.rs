@@ -599,12 +599,15 @@ fn cpu_watch(_: &Sleepable, _: usize) {
             continue;
         }
         any = true;
-        let used = crate::time::ticks_to_ns(p.runtime()) / 1_000_000_000;
-        if used <= lim {
+        // To the nanosecond: whole seconds would let it run on for
+        // another one.
+        let used = crate::time::ticks_to_ns(p.runtime());
+        let ns = |secs: u64| secs.saturating_mul(1_000_000_000);
+        if used <= ns(lim) {
             continue;
         }
         let max = p.limits.lock()[rlimit::CPU as usize].rlim_max;
-        let sig = if used >= max {
+        let sig = if used >= ns(max) {
             kprintln!(
                 "pid {} ({}), jid {}, uid {}: exceeded maximum CPU limit",
                 p.pid,
@@ -754,6 +757,8 @@ pub(crate) struct Process {
     pub(crate) klist: event::Notify,
     /// Pollers and knotes of its process descriptor (`pd_selinfo`).
     pub(crate) pd_sel: event::Notify,
+    /// It was reaped: no more events for `klist`.
+    pub(crate) reaped: AtomicBool,
     /// The pid of the child it forked last (`pd_last_child`).
     last_child: AtomicI32,
     /// Its interval and POSIX timers, made on first use (`p_itimers`).
@@ -1283,6 +1288,7 @@ impl Process {
                 zref: AtomicU32::new(zref::PARENT | zref::NEEDPARENT),
                 klist: event::Notify::new(),
                 pd_sel: event::Notify::new(),
+                reaped: AtomicBool::new(false),
                 last_child: AtomicI32::new(0),
                 timers: sync::Once::new(),
                 aio: SpinLock::new(None),
@@ -2912,6 +2918,8 @@ impl Process {
         let mut death_signals: Vec<(Arc<Self>, u32)> = Vec::new();
         // Processes this one traced, to let go once the tree is unlocked.
         let mut untraced: Vec<Arc<Self>> = Vec::new();
+        // Whether init has a child it did not have before.
+        let mut init_news = false;
         let told = {
             let mut tree = TREE.lock();
             self.zombie.store(true, Ordering::Release);
@@ -2939,6 +2947,7 @@ impl Process {
                 }
             }
             if let Some(orphans) = tree.children.remove(&self.pid) {
+                init_news = !orphans.is_empty();
                 for o in orphans {
                     if o.is_traced() {
                         let to = real_parent(&tree, &o);
@@ -2990,6 +2999,7 @@ impl Process {
                     (Some(init), Some(me)) => {
                         tree.parent.insert(self.pid, init.pid);
                         tree.children.entry(init.pid).or_default().push(me);
+                        init_news = true;
                     }
                     _ => {
                         tree.parent.remove(&self.pid);
@@ -2998,6 +3008,7 @@ impl Process {
             }
             told
         };
+        crate::event::procdesc_exited(self);
         // The vfork parent goes on once this is a zombie, as FreeBSD's
         // wakes it under its lock with the state set: a `waitpid` with
         // `WNOHANG` right after finds it (`posix_spawn` reaps a child that
@@ -3009,7 +3020,9 @@ impl Process {
             p.child_gen.fetch_add(1, Ordering::AcqRel);
             p.child_wait.wake_all();
         }
-        if let Some(init) = find(INIT) {
+        // Only with news: init's own child would otherwise end its wait
+        // before its `SIGCHLD` does.
+        if init_news && let Some(init) = find(INIT) {
             init.child_changed();
         }
         // A process it traced forgets its debugger, and is killed

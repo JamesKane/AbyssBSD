@@ -1,0 +1,208 @@
+/*-
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * exitrace: checks waits whose event comes just as they begin, many times
+ * over. pdwait(2) for a child that is exiting; NOTE_REAP (`pwait -r`) for a
+ * process being reaped, which is reported or fails with ESRCH; and open(2)
+ * of a FIFO whose other side opens it and sends a signal at once: the open
+ * succeeded before the signal came, so it does not fail with EINTR.
+ *
+ * Runs on FreeBSD too. Exits 0 on success; prints what failed otherwise.
+ */
+
+#include <sys/types.h>
+#include <sys/event.h>
+#include <sys/procdesc.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+#include <err.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define ROUNDS 2000
+/* Seconds a wait may take before it counts as lost. */
+#define LOST 10
+
+static const char *doing;
+static volatile sig_atomic_t round_now;
+
+static void
+lost(int sig __unused)
+{
+	char buf[96];
+	int n = snprintf(buf, sizeof(buf),
+	    "exitrace: FAIL: %s never ended, round %d\n", doing, (int)round_now);
+
+	(void)write(STDOUT_FILENO, buf, (size_t)n);
+	_exit(1);
+}
+
+static void
+pdwaits(void)
+{
+	int fd, status;
+	pid_t pid;
+
+	doing = "pdwait";
+	for (int i = 0; i < ROUNDS; i++) {
+		round_now = i;
+		if ((pid = pdfork(&fd, PD_CLOEXEC)) == -1)
+			err(1, "pdfork");
+		if (pid == 0)
+			_exit(7);
+		alarm(LOST);
+		if (pdwait(fd, &status, WEXITED, NULL, NULL) != 0)
+			err(1, "pdwait");
+		alarm(0);
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != 7)
+			errx(1, "pdwait: status %#x", status);
+		close(fd);
+	}
+}
+
+/* Watches each pid it is sent until the process is reaped. */
+static void
+watcher(int in, int out)
+{
+	struct timespec limit = { LOST, 0 };
+	struct kevent kev;
+	int kq, n;
+	pid_t pid;
+	char ok;
+
+	if ((kq = kqueue()) == -1)
+		err(1, "kqueue");
+	while (read(in, &pid, sizeof(pid)) == (ssize_t)sizeof(pid)) {
+		EV_SET(&kev, pid, EVFILT_PROC, EV_ADD, NOTE_REAP, 0, NULL);
+		ok = 1;
+		if (kevent(kq, &kev, 1, NULL, 0, NULL) == -1) {
+			if (errno != ESRCH)
+				err(1, "kevent");
+		} else {
+			do {
+				n = kevent(kq, NULL, 0, &kev, 1, &limit);
+			} while (n == 1 && (kev.fflags & NOTE_REAP) == 0);
+			if (n != 1)
+				ok = 0;
+		}
+		if (write(out, &ok, 1) != 1)
+			err(1, "write");
+	}
+	_exit(0);
+}
+
+static void
+reaps(void)
+{
+	int to[2], from[2], status;
+	pid_t pid, w;
+	char ok;
+
+	doing = "NOTE_REAP";
+	if (pipe(to) == -1 || pipe(from) == -1)
+		err(1, "pipe");
+	if ((w = fork()) == -1)
+		err(1, "fork");
+	if (w == 0) {
+		close(to[1]);
+		close(from[0]);
+		watcher(to[0], from[1]);
+	}
+	close(to[0]);
+	close(from[1]);
+	for (int i = 0; i < ROUNDS; i++) {
+		round_now = i;
+		if ((pid = fork()) == -1)
+			err(1, "fork");
+		if (pid == 0)
+			_exit(0);
+		if (write(to[1], &pid, sizeof(pid)) != (ssize_t)sizeof(pid))
+			err(1, "write");
+		/* Moves the reap over the time the watch takes to be set. */
+		for (volatile int spin = (i % 64) * 200; spin > 0; spin--)
+			;
+		if (waitpid(pid, &status, 0) != pid)
+			err(1, "waitpid");
+		if (read(from[0], &ok, 1) != 1)
+			errx(1, "the watcher is gone");
+		if (!ok) {
+			printf("exitrace: FAIL: NOTE_REAP never came, round %d\n", i);
+			exit(1);
+		}
+	}
+	close(to[1]);
+	waitpid(w, &status, 0);
+}
+
+static void
+caught(int sig __unused)
+{
+}
+
+static void
+fifos(void)
+{
+	struct sigaction sa;
+	char path[] = "/tmp/exitrace.XXXXXX", fifo[64];
+	int fd, status;
+	pid_t parent = getpid(), pid;
+
+	doing = "open of a FIFO";
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = caught;
+	sigaction(SIGUSR1, &sa, NULL);
+	if (mkdtemp(path) == NULL)
+		err(1, "mkdtemp");
+	snprintf(fifo, sizeof(fifo), "%s/fifo", path);
+	if (mkfifo(fifo, 0600) == -1)
+		err(1, "mkfifo");
+	for (int i = 0; i < ROUNDS; i++) {
+		round_now = i;
+		if ((pid = fork()) == -1)
+			err(1, "fork");
+		if (pid == 0) {
+			if ((fd = open(fifo, O_WRONLY)) == -1)
+				err(1, "open for writing");
+			kill(parent, SIGUSR1);
+			_exit(0);
+		}
+		alarm(LOST);
+		if ((fd = open(fifo, O_RDONLY)) == -1) {
+			printf("exitrace: FAIL: open for reading: %s, round %d\n",
+			    strerror(errno), i);
+			kill(pid, SIGKILL);
+			unlink(fifo);
+			rmdir(path);
+			exit(1);
+		}
+		while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
+			;
+		alarm(0);
+		close(fd);
+	}
+	unlink(fifo);
+	rmdir(path);
+}
+
+int
+main(int argc, char *argv[])
+{
+	const char *only = argc > 1 ? argv[1] : NULL;
+
+	signal(SIGALRM, lost);
+	setvbuf(stdout, NULL, _IONBF, 0);
+	if (only == NULL || strcmp(only, "pdwait") == 0)
+		pdwaits();
+	if (only == NULL || strcmp(only, "reap") == 0)
+		reaps();
+	if (only == NULL || strcmp(only, "fifo") == 0)
+		fifos();
+	printf("exitrace: ok\n");
+	return (0);
+}
