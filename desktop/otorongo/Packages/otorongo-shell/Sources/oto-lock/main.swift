@@ -84,7 +84,7 @@ final class Locker: SessionLockDelegate, LockWindowDelegate, @unchecked Sendable
         DispatchQueue.global().async {
             let answer: LockModel.Answer
             if let fake { answer = password == fake ? .accepted : .rejected } else {
-                switch PAM.authenticate(service: "login", user: name, password: password) {
+                switch PAM.authenticate(service: PAM.defaultService(), user: name, password: password) {
                 case .accepted: answer = .accepted
                 case .rejected: answer = .rejected
                 case .unavailable(let why): answer = .unavailable(why)

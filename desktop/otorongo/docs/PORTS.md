@@ -68,10 +68,9 @@ compiling and linking `import AppKit` and an `@Responder` class with `swiftc` ag
 - **Not run.** Neither rc script was started (no root in the jail, no display); `sh -n`-level only. How a daemon started by
   `rc` obtains a seat on a VT is exactly what PHASE2 P2.0b (the metal run, Phase 7 S8) has to show.
 
-**Open item (PAM).** `etc/pam.d/otorongo.sample` is installed (copied to `etc/pam.d/otorongo` if absent), but today nothing
-reads it: `GreeterController` defaults to service `login` (`oto-greeter` names none) and `oto-lock` hard-codes `"login"`
-(`Packages/otorongo-shell/Sources/oto-lock/main.swift:87`), so `/etc/pam.d/login` applies. Switching both to `otorongo`
-is a behaviour change in `otorongo-shell`, left to its owner.
+**PAM.** The login window and the lock screen ask the service `PAM.defaultService()`: `otorongo` when `/etc/pam.d/otorongo` or
+`/usr/local/etc/pam.d/otorongo` exists (the port copies its sample to the latter), else `login`; `OTO_PAM_SERVICE` names one
+outright. Not yet tried against a real PAM stack with the port installed (the metal run).
 
 ## 3. Building
 

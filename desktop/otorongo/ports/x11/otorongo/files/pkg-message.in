@@ -14,8 +14,8 @@ System Preferences changes system-wide settings through a root helper:
 
     sysrc otorongo_settings_helper_enable=YES
 
-PAM: a service file %%PREFIX%%/etc/pam.d/otorongo is installed if there is none, but the login window and the lock screen
-still ask the service "login" (/etc/pam.d/login); they will use "otorongo" once they are switched.
+PAM: the login window and the lock screen ask the service "otorongo" (%%PREFIX%%/etc/pam.d/otorongo, copied from the sample
+if there is none); without that file they fall back to "login". OTO_PAM_SERVICE names another.
 EOM
 }
 ]

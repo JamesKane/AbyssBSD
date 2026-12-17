@@ -12,7 +12,7 @@ import Foundation
 /// PAM, as the login window's authenticator.
 public struct PAMAuthenticator: Authenticator {
     public var service: String
-    public init(service: String = "login") { self.service = service }
+    public init(service: String? = nil) { self.service = service ?? PAM.defaultService() }
     public func authenticate(user: String, password: String) -> AuthResult {
         switch PAM.authenticate(service: service, user: user, password: password) {
         case .accepted: .accepted

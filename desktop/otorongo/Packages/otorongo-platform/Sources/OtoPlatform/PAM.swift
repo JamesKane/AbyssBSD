@@ -5,6 +5,7 @@
 // `unavailable` and nothing else changes.
 
 internal import COtoPlatform
+import Foundation
 
 @_spi(Otorongo)
 public enum PAM {
@@ -12,6 +13,16 @@ public enum PAM {
         case accepted
         case rejected
         case unavailable(String)
+    }
+
+    /// The PAM service the login window and the lock screen ask: `otorongo` (the file the ports install in
+    /// `PREFIX/etc/pam.d`) when one of `directories` has it, else `login`, so a machine without the port's file
+    /// still works. `OTO_PAM_SERVICE` names one outright.
+    public static func defaultService(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                      directories: [String] = ["/etc/pam.d", "/usr/local/etc/pam.d"]) -> String {
+        if let named = environment["OTO_PAM_SERVICE"], !named.isEmpty, !named.contains("/") { return named }
+        for dir in directories where FileManager.default.fileExists(atPath: dir + "/otorongo") { return "otorongo" }
+        return "login"
     }
 
     /// Whether `service` (a file in `/etc/pam.d`) lets `user` in with `password`. Blocks, and a refusal may take a
