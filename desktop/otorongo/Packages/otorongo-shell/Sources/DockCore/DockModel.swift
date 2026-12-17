@@ -81,6 +81,18 @@ package struct DockModel: Equatable, Sendable {
         }
     }
 
+    /// Move a kept application to place `index` among those kept (a drag in the Dock). The Finder stays first, and
+    /// nothing goes before it. False when nothing moved.
+    @discardableResult
+    package mutating func move(_ identifier: String, toKeptIndex index: Int) -> Bool {
+        guard identifier != finderIdentifier, let from = kept.firstIndex(where: { $0.identifier == identifier }) else { return false }
+        let floor = kept.first?.identifier == finderIdentifier ? 1 : 0
+        let to = min(max(index, floor), kept.count - 1)
+        guard to != from else { return false }
+        kept.insert(kept.remove(at: from), at: to)
+        return true
+    }
+
     /// The running applications changed. The processes still to be asked
     /// about are returned.
     package mutating func running(_ list: [ShellApplication]) -> [Int32] {

@@ -528,3 +528,35 @@ private func said(_ model: DockModel) -> [String] { model.tiles.map { $0.name + 
         for i in 0 ..< 200 { #expect(DockBounce.offset(after: Double(i) * 0.05) <= DockBounce.height) }
     }
 }
+
+@Suite struct DockMoveTests {
+    private func model() -> DockModel {
+        DockModel(kept: [DockApplication(identifier: finderIdentifier, name: "Finder"),
+                         DockApplication(identifier: "a", name: "A"), DockApplication(identifier: "b", name: "B"),
+                         DockApplication(identifier: "c", name: "C")])
+    }
+
+    @Test func aKeptApplicationMovesToAnotherPlaceAndTheFinderStaysFirst() {
+        var m = model()
+        let r1 = m.move("c", toKeptIndex: 1)
+        #expect(r1)
+        #expect(m.kept.map(\.identifier) == [finderIdentifier, "c", "a", "b"])
+        let r2 = m.move("a", toKeptIndex: 99)
+        #expect(r2)
+        #expect(m.kept.map(\.identifier) == [finderIdentifier, "c", "b", "a"])
+        let r3 = m.move("b", toKeptIndex: 0)
+        #expect(r3)                 // not before the Finder
+        #expect(m.kept.map(\.identifier) == [finderIdentifier, "b", "c", "a"])
+    }
+
+    @Test func theFinderCannotBeMovedAndNothingChangesWhenNothingMoves() {
+        var m = model()
+        let r4 = m.move(finderIdentifier, toKeptIndex: 2)
+        #expect(!r4)
+        let r5 = m.move("a", toKeptIndex: 1)
+        #expect(!r5)
+        let r6 = m.move("not kept", toKeptIndex: 1)
+        #expect(!r6)
+        #expect(m.kept.map(\.identifier) == [finderIdentifier, "a", "b", "c"])
+    }
+}

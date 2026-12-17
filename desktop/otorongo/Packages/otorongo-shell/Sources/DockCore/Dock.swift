@@ -69,6 +69,7 @@ package final class Dock {
         self.displayWidth = displayWidth
         view.onThrownAway = { [weak self] files in self?.thrownAway(files) }
         view.onClick = { [weak self] tile in self?.clicked(tile) }
+        view.onMove = { [weak self] identifier, over in self?.moved(identifier, overTile: over) }
         view.onMagnify = { [weak self, weak window, weak view] in
             guard let view else { return }
             window?._layerInputRect = view.inputRect
@@ -147,6 +148,17 @@ package final class Dock {
                 }
             }
         }
+    }
+
+    /// A kept application was let go over tile `index`: it takes that tile's place among those kept.
+    func moved(_ identifier: String, overTile index: Int) {
+        let tiles = model.tiles
+        guard index < tiles.count, tiles[index].kind == .application, tiles[index].isKept,
+              let to = model.kept.firstIndex(where: { $0.identifier == tiles[index].identifier }),
+              model.move(identifier, toKeptIndex: to) else { return }
+        trace?("move \(identifier) to \(to)")
+        show()
+        onKeptChange?(model.kept.map(\.identifier))
     }
 
     /// Files were let go on the Trash.

@@ -85,6 +85,13 @@ package final class DockView: NSView {
     private var holding: Timer?
     /// The tile pressed, until the button comes up.
     private var pressed: Int?
+    /// Where the button went down, and the tile being dragged to a new place with where its centre is now.
+    private var pressedAt: CGFloat = 0
+    private var dragged: (tile: Int, x: CGFloat)?
+    /// How far the pointer goes before a press is a drag.
+    package static let dragSlop: CGFloat = 6
+    /// A kept application was dragged to the place of another: its identifier and the tile index it was let go on.
+    package var onMove: ((String, Int) -> Void)?
     /// Applications being started, by the identifier of the tile, and when each began to bounce.
     private var bouncing: [String: Date] = [:]
     private var bounceTimer: Timer?
@@ -184,7 +191,20 @@ package final class DockView: NSView {
 
     package override func mouseMoved(with event: NSEvent) { follow(event) }
 
-    package override func mouseDragged(with event: NSEvent) { follow(event) }
+    package override func mouseDragged(with event: NSEvent) {
+        follow(event)
+        let x = convert(event.locationInWindow, from: nil).x - origin
+        if dragged == nil, let i = pressed, i < tiles.count, tiles[i].kind == .application, tiles[i].isKept,
+           tiles[i].identifier != finderIdentifier, abs(x - pressedAt) > Self.dragSlop {
+            // A drag, not a click: no menu, and no click when it comes up.
+            dragged = (i, x)
+            holding?.invalidate(); holding = nil
+        }
+        if let d = dragged {
+            dragged = (d.tile, x)
+            needsDisplay = true
+        }
+    }
 
     /// The pointer left the Dock.
     package func pointerLeft() {
@@ -203,6 +223,7 @@ package final class DockView: NSView {
     package override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { return rightMouseDown(with: event) }
         pressed = tile(at: event)
+        pressedAt = convert(event.locationInWindow, from: nil).x - origin
         needsDisplay = true
         holding?.invalidate()
         guard pressed != nil else { return }
@@ -241,6 +262,12 @@ package final class DockView: NSView {
         let was = pressed
         pressed = nil
         needsDisplay = true
+        if let d = dragged {
+            dragged = nil
+            // Let go on a tile: the dragged one takes its place.
+            if let over = tile(at: event), over != d.tile { onMove?(tiles[d.tile].identifier, over) }
+            return
+        }
         // Only a button that comes up on the tile it went down on.
         if let was, tile(at: event) == was { onClick?(tiles[was]) }
     }
@@ -315,6 +342,7 @@ package final class DockView: NSView {
             if chosen == i { try? Appearance.drawPart("dock.chosen", in: frame, context: c) }
             let grown = frame.width != layout.tile
             var box = frame.insetBy(dx: inset * frame.width / layout.tile, dy: inset * frame.width / layout.tile)
+            if let d = dragged, d.tile == i { box = box.offsetBy(dx: d.x - frame.midX, dy: 6) }
             if let began = bouncing[tile.identifier] { box = box.offsetBy(dx: 0, dy: DockBounce.offset(after: now.timeIntervalSince(began))) }
             // The context says how many pixels a point is.
             // A tile that is growing takes the bitmap of the largest size,
