@@ -3,6 +3,9 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (very newest): Phase 6 is drafted** in [PHASE6.md](PHASE6.md) (System Preferences first; the five Phase 5
+carry-overs ride along). §3's decisions (P6.0a to e) wait for the owner's ruling; then S1.
+
 **Update 2026-12-17 (newest of all): Phase 5 is complete.** Every §9 box in PHASE5 is ticked. Gates run on Linux and in
 the jail: tests (none near a second), `tools/dev check`, seven smokes, library evolution (the script now builds `CGJPEG`),
 jail bench C1-C6, and 52 Jaguar scenes. P5.0i riders other than Force Quit moved to Phase 6 (Dock bounce and tile drag,

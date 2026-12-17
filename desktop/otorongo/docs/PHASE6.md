@@ -1,0 +1,98 @@
+# Phase 6: settings and polish
+
+- Status: **Draft, 2026-12-17. Scope chosen by the owner (System Preferences first; the Phase 5 carry-overs ride along). Decisions in §3 are recommendations awaiting a ruling.**
+- Date: 2026-12-17
+- Roadmap entry: [ROADMAP.md](ROADMAP.md) Phase 6
+- Depends on: [PHASE5](PHASE5.md) (closed 2026-12-17), [PHASE4](PHASE4.md) (shell),
+  [WINDOWSERVER-AND-SHELL §7](design/WINDOWSERVER-AND-SHELL.md),
+  [APPEARANCE](design/APPEARANCE.md), [FOREIGN-APPS](design/FOREIGN-APPS.md)
+
+**Evidence marks** as in PHASE4: **[V]** checked by reading or searching the tree, **[R]** reported in another doc and not re-checked, **[I]** inferred. Nothing here was established by running it.
+
+## 1. Goal
+
+The roadmap's exit: **a Jaguar user's checklist (written in §9, as S7's first job) passes on both ISAs.** The phase gives the session its settings (System Preferences and its panes, with `settings-helper` for what is system-wide), its front door (the greeter with PAM, and screen lock) and its polish (genie, sheet slide, Dock effects, Exposé, Graphite, foreign-app theme, icons and cursors, Qt menus and XWayland if accepted).
+
+Every new screen passes its reference check, or takes the [REFERENCE-SCREENS §5](REFERENCE-SCREENS.md) route with its own record. The Jaguar line is visual only: features are unlimited, styles stop at Aqua (Blue, and Graphite as a colour variant). Later themes by big-cat version (Tiger and on) are a later release's work, not this phase's.
+
+## 2. Scope and size
+
+| Stage | Contents | Ends when | Size [I] |
+|---|---|---|---|
+| **S1. Preferences framework** | `NSPreferencePane`-shaped base (ObjC-ready), the System Preferences shell (toolbar, Show All grid, pane loading, padlock), `settings-helper` skeleton with the typed-plan wire and the `wheel` check | System Preferences opens, lists the panes and loads one; the helper refuses a non-`wheel` caller (tested on bytes) | M |
+| **S2. Panes** | One pane per sub-step, reference scene first: Appearance, Dock, Displays, Keyboard, Mouse, Sound, Energy Saver, Date & Time, International, Login Items, Accounts, Screen Effects, Network, Sharing, Software Update, Startup Disk | Each pane passes its scene (or its composed record) and its change reaches the system, through the helper where system-wide | XL |
+| **S3. Greeter, PAM, lock** | `loginwindow` greeter on its own VT, PAM through a C shim, session start; screen lock by `ext_session_lock` with a Jaguar-style prompt | A real session logs in through the greeter, locks, unlocks (smoke on Linux and the jail) | L |
+| **S4. Effects and Exposé** | Genie and scale minimise, sheet slide, Dock magnification and bounce, menu fade, Exposé from ADE's Ebb, all within frame budgets | New bench lanes in the jail within 2σ; Exposé shows, picks and returns | L |
+| **S5. Carry-overs** | Dock launch bounce, tile dragging, `applicationDockMenu`; file watching in place of the Finder's 2 s poll; the `@safe`/`@unsafe` audit of 58 types; bidi (UAX #9); Terminal inspector and preferences | Each item is built and tested, or recorded as moved again with the reason | M |
+| **S6. Foreign-app polish** | GTK theme, icons and cursors; Qt dbusmenu menus and opt-in XWayland if P6.0d accepts | A GTK and a Qt app look and behave as Jaguar neighbours (references: composed) | M |
+| **S7. Exit** | The checklist (§9), run on Linux and in the jail; the final gates | §9 ticked | S |
+
+S1 first. S2 follows S1 and can split among agents, one pane and one `tokens`/`parts` file each (CLAUDE.md, parallel agents). S3 needs the helper from S1 (accounts) and Login Items from S2. S4 is WindowServer work and owns the jail bench. S5 is independent and parallel from the start; the audit is a background task for an idle agent.
+
+**Out (later):** Spotlight (after 1.0), Fast User Switching (candidate), IME and CJK composition, printing, a GPU backend, AppleScript, spell checking, per-big-cat-version themes (Tiger first; seeded by `refcheck/scenes/tiger-*.plist`), the personality foundation (Phase 8). Hardware and the Mac halves of Phases 2 and 3 stay the owner's ([HANDOFF §2](HANDOFF.md)).
+
+## 3. Decisions wanted
+
+**P6.0a: the pane model.** One `.prefPane` bundle per pane, run out of process because panes are code (§7.5). Options: that, or panes as views inside one app. *Recommendation:* out of process, with a small ObjC-ready `NSPreferencePane`-shaped base (`mainView`, `assignMainView`, `willSelect`, `didSelect`, `willUnselect`, `didUnselect`) so a Mac pane's shape carries over (ADR-0003); the shell hosts the pane's window contents through the existing window and drag-and-drop protocols, and starts with panes in the shell process if that is much smaller, recording the move out as a leftover.
+
+**P6.0b: `settings-helper`.** Root, one typed plan per request, `wheel` membership checked on every connection, the padlock the only place authentication appears (§7.5; ADE's `abyss-settings` is the behavioural spec). Over ports-shaped IPC, no bus (ADR-0005). *Recommendation:* accept. The wire is bytes with a version; every plan is a closed enum, never a command string.
+
+**P6.0c: Graphite.** A colour variant of Aqua (APPEARANCE §: the `graphite` state), not brushed metal. The gallery set has no Graphite reference. *Recommendation:* add the state to the parts that have one in 10.2 (buttons, scroll bars, pop-ups, selection), mark every part "composed" in its record, and write recipes when a capture exists (the G4 runs Tiger; a Jaguar source is still owed).
+
+**P6.0d: Qt menus and XWayland.** ROADMAP open question 2. *Recommendation:* both on, XWayland opt-in; restore Qt's `dbusmenu` through the existing `dbus-bridge`.
+
+**P6.0e: the checklist.** *Recommendation:* write it in §9 before S2 is far along, from the 10.2 user's first hour: log in, set Appearance, Dock and Date & Time, lock and unlock, minimise to the Dock, Exposé, open a GTK and a Qt app, quit and log out.
+
+**P6.0f: carry-over scope** (decided by the owner 2026-12-17): all five S5 items ride along.
+
+## 4. Inherited debt
+
+| Item | From | Where it lands |
+|---|---|---|
+| Sheets, the Save form and the colour panel are composed, unverified (owner closed Phase 5 on this exception) | PHASE5 | When a Jaguar capture exists (installer or the PowerBook); not before. The colour wheel, picker toolbar and search field are not built |
+| Right-to-left text is laid out left to right and said once on stderr | PHASE5 P5.0g | S5 bidi |
+| Terminal inspector and preferences | PHASE5 T5 | S5 |
+| Preview: EXIF orientation, a real-session run that opens a file, PDF | PHASE5 T7 | Later; PDF deferred by P5.0c |
+| A Services provider that returns data | PHASE5 T6 | Later |
+| Mac Studio two-SDK behaviour checks; the Mac halves of Phases 2 and 3 | HANDOFF §2 | The owner |
+| `applicationDockMenu`, tile dragging, launch bounce, file watching, `@safe` audit, spatial windows (D14) | PHASE5 P5.0i | S5 (spatial windows still wait for a reference) |
+
+## 5. References per screen
+
+The gallery set ([REFERENCE-SCREENS](REFERENCE-SCREENS.md); `~/.cache/otorongo/reference/macosx102/`) has these for Phase 6: `appearance`, `display`, `keyboard`, `power`, `timedate`, `international`, `mouse`, `accessibility`, `login`, `screensaver`, `font`, `copying`, `volume`, `shutdownwindow`, `menu`. Control scenes for four of them already pass (§2 S2 notes). Screens with no reference (Dock pane, Sound, Network, Sharing, Software Update, Startup Disk, Accounts, Login Items, the greeter's variants, Exposé, Graphite) are composed from verified parts with a record each, REFERENCE-SCREENS §5. Tiger captures (`~/.cache/otorongo/reference/tiger-104/`) are not Jaguar references.
+
+## 6. Where the code comes from
+
+- Panes and the shell: AppKit as built in Phases 3 to 5 (toolbar, tab view, stepper, progress, panels). ADE's Rust `aqua` is a behavioural spec for Preferences, never code.
+- Exposé: ADE's Ebb, by behaviour (SALVAGE.md); the Swift tree at `e329b0c2^`.
+- The helper: ADE's `abyss-settings` as a spec.
+- PAM: system API through a small C shim in `otorongo-platform`. Never consult GPL code.
+
+## 7. Rules for the work
+
+As CLAUDE.md. In particular: tests under a second, Linux and FreeBSD both green, the bench only in the jail and only one agent in the jail at a time, parallel agents each with their own files, a private theme copy and `--scratch-path`, and nothing pushed without the owner's yes.
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Panes that touch the system need root, and a mistake there is worse than a wrong pixel | The helper takes closed typed plans, checks `wheel` on every connection, and is tested on bytes; no pane runs a shell command |
+| PAM and a VT greeter cannot be driven by a test in a second | The wire and the state machine are tested on bytes; one real-session smoke, its time measured in the jail |
+| Effects blow the frame budgets | New bench lanes with the 2σ gate before an effect is on by default; effects are compositor parameters (APPEARANCE) |
+| Panes without references drift from Jaguar | Composed records, and the §5 capture route when a Jaguar source exists |
+| Phase size: S2 alone is large | Panes ship one at a time with their own exits; the order puts those with references first; later panes can slip to a Phase 6.1 |
+
+## 9. Exit checklist (to be ticked)
+
+- [ ] The Jaguar user's checklist is written here (P6.0e) and passes in a real session on Linux and in the jail
+- [ ] System Preferences opens, lists the panes and loads each; every pane in §2 S2 is built or recorded as moved
+- [ ] `settings-helper` refuses a caller outside `wheel`; each system-wide change goes through a typed plan
+- [ ] Greeter with PAM, and screen lock, in a real session
+- [ ] Genie, sheet slide, Dock effects and Exposé within their frame budgets (jail bench)
+- [ ] The five Phase 5 carry-overs built, or recorded as moved with the reason
+- [ ] Foreign-app theme, icons and cursors; Qt menus and XWayland as P6.0d decides
+- [ ] Every package's tests on Linux and FreeBSD, each under a second; the smokes; the jail bench; library evolution; every reference scene
+
+## 10. Progress
+
+(Not started. Next: the owner's rulings on §3, then S1.)
