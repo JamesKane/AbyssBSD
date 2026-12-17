@@ -6047,7 +6047,7 @@ ktest! {
         let c = pcm[0].config();
         kprintln!("uaudio: {}: <{}> {}", pcm[0].nameunit(), c.desc, c.status);
         assert!(c.status.starts_with("on uaudio"), "{}", c.status);
-        assert!(c.play, "plays");
+        assert!(c.play > 0, "plays");
     }
 }
 

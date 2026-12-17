@@ -1,5 +1,5 @@
 kldload: can't load snd_hda: module already loaded or in kernel
-    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm0: <Dummy Audio Device> on nexus0 (play/rec)
+    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     eq                  =     eq_preamp           =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm0: <Dummy Audio Device> on nexus0 (play/rec)
 pcm0
 Dummy Audio Device
 on nexus0
@@ -10,6 +10,8 @@ INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
 0
 1
 0
+0
++0.0dB
 s16le:2.0
 48000
 1
@@ -27,8 +29,10 @@ s16le:2.0
 2
 s16le,s24le,s32le
 ---
-    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         =     dsp0.play.0
+    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     eq                  =     eq_preamp           =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         =     dsp0.play.0
+        name                =         parentchan          =         unit                =         caps                =         latency             =         rate                =         format              =         pid                 =         proc                =         interrupts          =         xruns               =         feedcount           =         volume              =         hwbuf.format        =         hwbuf.rate          =         hwbuf.size_bytes    =         hwbuf.size_frames   =         hwbuf.blksz         =         hwbuf.blkcnt        =         hwbuf.free          =         hwbuf.ready         =         swbuf.format        =         swbuf.rate          =         swbuf.size_bytes    =         swbuf.size_frames   =         swbuf.blksz         =         swbuf.blkcnt        =         swbuf.free          =         swbuf.ready         =         feederchain         =     dsp0.play.1
         name                =         parentchan          =         unit                =         caps                =         latency             =         rate                =         format              =         pid                 =         proc                =         interrupts          =         xruns               =         feedcount           =         volume              =         hwbuf.format        =         hwbuf.rate          =         hwbuf.size_bytes    =         hwbuf.size_frames   =         hwbuf.blksz         =         hwbuf.blkcnt        =         hwbuf.free          =         hwbuf.ready         =         swbuf.format        =         swbuf.rate          =         swbuf.size_bytes    =         swbuf.size_frames   =         swbuf.blksz         =         swbuf.blkcnt        =         swbuf.free          =         swbuf.ready         =         feederchain         =     dsp0.record.0
+        name                =         parentchan          =         unit                =         caps                =         latency             =         rate                =         format              =         pid                 =         proc                =         interrupts          =         xruns               =         feedcount           =         volume              =         hwbuf.format        =         hwbuf.rate          =         hwbuf.size_bytes    =         hwbuf.size_frames   =         hwbuf.blksz         =         hwbuf.blkcnt        =         hwbuf.free          =         hwbuf.ready         =         swbuf.format        =         swbuf.rate          =         swbuf.size_bytes    =         swbuf.size_frames   =         swbuf.blksz         =         swbuf.blkcnt        =         swbuf.free          =         swbuf.ready         =         feederchain         =     dsp0.record.1
         name                =         parentchan          =         unit                =         caps                =         latency             =         rate                =         format              =         pid                 =         proc                =         interrupts          =         xruns               =         feedcount           =         volume              =         hwbuf.format        =         hwbuf.rate          =         hwbuf.size_bytes    =         hwbuf.size_frames   =         hwbuf.blksz         =         hwbuf.blkcnt        =         hwbuf.free          =         hwbuf.ready         =         swbuf.format        =         swbuf.rate          =         swbuf.size_bytes    =         swbuf.size_frames   =         swbuf.blksz         =         swbuf.blkcnt        =         swbuf.free          =         swbuf.ready         =         feederchain         = pcm0: <Dummy Audio Device> on nexus0 (play/rec)
 pcm0
 Dummy Audio Device
@@ -40,6 +44,8 @@ INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
 0
 1
 0
+0
++0.0dB
 s16le:2.0
 48000
 1
@@ -86,9 +92,69 @@ s16le:2.0
 8192
 0
 [vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]
-dsp0.record.0
+dsp0.play.1
 
 1
+MMAP,OUTPUT,REALTIME,TRIGGER
+2
+48000
+s16le:2.0
+-1
+<UNUSED>
+0
+0
+0
+0.45:0.45
+s16le:2.0
+48000
+2048
+512
+1024
+2
+2048
+0
+s16le:2.0
+48000
+8192
+2048
+1024
+8
+8192
+0
+[vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]
+dsp0.record.0
+
+2
+INPUT,MMAP,REALTIME,TRIGGER
+2
+48000
+s16le:2.0
+-1
+<UNUSED>
+0
+0
+0
+0.45:0.45
+s16le:2.0
+48000
+2048
+512
+1024
+2
+2048
+0
+s16le:2.0
+48000
+32768
+8192
+256
+128
+32768
+0
+[hardware -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> vchans]
+dsp0.record.1
+
+3
 INPUT,MMAP,REALTIME,TRIGGER
 2
 48000
@@ -122,6 +188,8 @@ usage: sndctl [--libxo] [-f device] [-hov] [control[=value] ...]
 ---
 pcm0:mixer: <Dummy Audio Device> on nexus0 (play/rec) (default)
     vol       = 0.40:0.40     pbk
+    bass      = 0.50:0.50     pbk
+    treble    = 0.50:0.50     pbk
     pcm       = 0.75:0.75     pbk
     rec       = 0.75:0.75     rec src
 pcm0:mixer: rec

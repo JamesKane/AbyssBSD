@@ -83,6 +83,9 @@ fn mixer(pcm: &Arc<Pcm>, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
     }
     let mut m = pcm.mixer.lock();
     let v = geti(arg, 0) as u32;
+    // A control the mixer lacks: a read is `ENXIO`, a write `mixer_set`'s `EINVAL` (15.2; 15.1
+    // made both `ENXIO`).
+    let lacks = if inp { Errno::EINVAL } else { Errno::ENXIO };
     let r: Result<u32, Errno> = match n as u32 {
         sc::SOUND_MIXER_DEVMASK if out && !inp => Ok(m.devmask()),
         sc::SOUND_MIXER_RECMASK if out && !inp => Ok(m.recmask()),
@@ -92,7 +95,7 @@ fn mixer(pcm: &Arc<Pcm>, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
         sc::SOUND_MIXER_RECSRC => Ok(m.recsrc()),
         sc::SOUND_MIXER_MUTE if inp => Ok(m.set_mute(v)),
         sc::SOUND_MIXER_MUTE => Ok(m.mute()),
-        sc::SOUND_MIXER_ENHANCE | sc::SOUND_MIXER_LOUD => Err(Errno::ENXIO),
+        sc::SOUND_MIXER_ENHANCE | sc::SOUND_MIXER_LOUD => Err(lacks),
         d if d < sc::SOUND_MIXER_NRDEVICES => {
             if inp {
                 m.set(n, Level::decode(v)).map(Level::encode)
@@ -100,7 +103,7 @@ fn mixer(pcm: &Arc<Pcm>, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
                 m.get(n).map(Level::encode)
             }
         }
-        _ => Err(Errno::ENXIO),
+        _ => Err(lacks),
     };
     // What the driver is told, read while the lock is held.
     let told = if inp && r.is_ok() {
@@ -133,15 +136,33 @@ fn mixer(pcm: &Arc<Pcm>, req: u32, arg: &mut [u8]) -> Result<(), Errno> {
     Ok(())
 }
 
+/// A device's engines (`channels.pcm`): its hardware channels each way, and the virtual
+/// channels its opens have.
+fn engines(p: &Pcm) -> usize {
+    let c = p.config();
+    usize::from(c.play)
+        + usize::from(c.rec)
+        + p.channels().iter().map(|d| d.directions()).sum::<usize>()
+}
+
 fn audioinfo(pcm: &Pcm, arg: &mut [u8], engine: bool) {
     let cfg = pcm.config();
     let u = cfg.unit as i32;
     let o = |f: usize| f;
-    puti(
-        arg,
-        o(offset_of!(sc::OssAudioinfo, dev)),
-        if engine { u + 1 } else { u },
-    );
+    // An engine's number is its place in the list of every device's channels, by unit: a
+    // device's hardware play channels come first, then its virtual play channels
+    // (`dsp_oss_engineinfo`'s `nchan`).
+    let dev = if engine {
+        let before: usize = registry::all()
+            .iter()
+            .filter(|p| p.config().unit < cfg.unit)
+            .map(|p| engines(p))
+            .sum();
+        (before + usize::from(cfg.play)) as i32
+    } else {
+        u
+    };
+    puti(arg, o(offset_of!(sc::OssAudioinfo, dev)), dev);
     let name = if engine {
         alloc::format!("dsp{}.virtual_play.0", cfg.unit)
     } else {
@@ -154,10 +175,10 @@ fn audioinfo(pcm: &Pcm, arg: &mut [u8], engine: bool) {
         sc::PCM_CAP_OUTPUT | common
     } else {
         let mut c = common;
-        if cfg.play {
+        if cfg.play > 0 {
             c |= sc::PCM_CAP_OUTPUT;
         }
-        if cfg.rec {
+        if cfg.rec > 0 {
             c |= sc::PCM_CAP_INPUT;
         }
         c
@@ -236,9 +257,7 @@ fn info(node: Node, req: u32, arg: &mut [u8]) -> Option<Result<(), Errno>> {
             puti(
                 arg,
                 offset_of!(sc::OssSysinfo, numaudioengines),
-                devs.iter()
-                    .map(|p| 2 + p.channels().iter().map(|d| d.directions()).sum::<usize>())
-                    .sum::<usize>() as i32,
+                devs.iter().map(|p| engines(p)).sum::<usize>() as i32,
             );
             puts(arg, offset_of!(sc::OssSysinfo, license), 16, "BSD");
             Ok(())

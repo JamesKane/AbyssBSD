@@ -17,7 +17,8 @@ use crate::pcm::Pcm;
 /// What the kernel does when a device appears or goes: its nodes, sysctls, and events.
 pub trait Observer: Send + Sync {
     fn added(&self, s: &Sleepable, p: &Arc<Pcm>);
-    fn removed(&self, s: &Sleepable, p: &Arc<Pcm>);
+    /// `was_default`: it was the default unit, which has moved on.
+    fn removed(&self, s: &Sleepable, p: &Arc<Pcm>, was_default: bool);
 }
 
 static OBSERVER: Once<&'static dyn Observer> = Once::new();
@@ -75,10 +76,10 @@ pub fn remove(s: &Sleepable, p: &Arc<Pcm>) {
     }
     // No cycle runs for it again: whoever waits for one must look again.
     p.wake_all_channels();
-    detach_default(p);
+    let was_default = detach_default(p);
     crate::native::device_removed(p);
     if let Some(o) = OBSERVER.get() {
-        o.removed(s, p);
+        o.removed(s, p, was_default);
     }
 }
 
@@ -118,10 +119,10 @@ fn best_unit(old: i32) -> i32 {
     for p in DEVICES.lock().iter() {
         let c = p.config();
         let mut prio = 0;
-        if !c.play {
+        if c.play == 0 {
             prio -= 10;
         }
-        if !c.rec {
+        if c.rec == 0 {
             prio -= 2;
         }
         let unit = i32::try_from(c.unit).unwrap_or(i32::MAX);
@@ -154,16 +155,18 @@ pub(crate) fn attach_default(p: &Arc<Pcm>) {
     }
 }
 
-/// What `pcm_unregister` does when `p` goes away.
-pub(crate) fn detach_default(p: &Arc<Pcm>) {
+/// What `pcm_unregister` does when `p` goes away; true if it was the default.
+pub(crate) fn detach_default(p: &Arc<Pcm>) -> bool {
     let unit = i32::try_from(p.config().unit).unwrap_or(i32::MAX);
-    if DEFAULT_UNIT.load(Ordering::Relaxed) == unit {
+    let was = DEFAULT_UNIT.load(Ordering::Relaxed) == unit;
+    if was {
         DEFAULT_UNIT.store(best_unit(-1), Ordering::Relaxed);
         if DEFAULT_AUTO.load(Ordering::Relaxed) == 0 {
             DEFAULT_AUTO.store(1, Ordering::Relaxed);
         }
         crate::native::default_changed();
     }
+    was
 }
 
 /// `hw.snd.default_auto`.

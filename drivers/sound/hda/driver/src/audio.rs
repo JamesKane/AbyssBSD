@@ -518,8 +518,8 @@ impl Driver for HdaPcm {
             unit: cx.unit(),
             desc,
             status: alloc::format!("on hdaa{}", seed.hdaa_unit),
-            play: play.is_some(),
-            rec: rec.is_some(),
+            play: u8::from(play.is_some()),
+            rec: u8::from(rec.is_some()),
             hw: HwSpec {
                 min_rate: 1,
                 max_rate: 2_016_000,

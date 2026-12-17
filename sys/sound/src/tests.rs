@@ -32,8 +32,8 @@ fn device_at(unit: u32, mix_rate: u32) -> Arc<Pcm> {
         unit,
         desc: String::from("Dummy Audio Device"),
         status: String::from("on nexus0"),
-        play: true,
-        rec: true,
+        play: 1,
+        rec: 1,
         hw: HwSpec {
             min_rate: 1,
             max_rate: 2_016_000,
@@ -280,10 +280,12 @@ fn mixer_matches_the_recording() {
         let mut a = v.to_ne_bytes();
         ioctl::mixer_node(&p, req, &mut a).map(|()| u32::from_ne_bytes(a))
     };
-    assert_eq!(m(sc::SOUND_MIXER_READ_DEVMASK, 0), Ok(0x811));
+    // Bass and treble on every mixer (15.2).
+    assert_eq!(m(sc::SOUND_MIXER_READ_DEVMASK, 0), Ok(0x817));
     assert_eq!(m(sc::mixer_read(sc::SOUND_MIXER_PCM), 0), Ok(0x4b4b));
+    assert_eq!(m(sc::mixer_read(sc::SOUND_MIXER_BASS), 0), Ok(0x3232));
     assert_eq!(
-        m(sc::mixer_read(sc::SOUND_MIXER_BASS), 0),
+        m(sc::mixer_read(sc::SOUND_MIXER_SYNTH), 0),
         Err(Errno::ENXIO)
     );
     assert_eq!(
@@ -639,7 +641,7 @@ mod native {
         let base = dev(0);
         let play_only = Pcm::new(PcmConfig {
             unit: 90,
-            rec: false,
+            rec: 0,
             ..config_of(&base)
         });
         let both = Pcm::new(PcmConfig {

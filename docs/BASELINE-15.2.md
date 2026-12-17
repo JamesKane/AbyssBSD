@@ -180,7 +180,7 @@ kernel only after the switch, both test bugs: `jailnet` passed an `int` where it
 reads a `size_t` (garbage on arm64), and `setid`'s race found no window when every program of the
 boot tier shares one CPU.
 
-Left for B3's exit (`pdfork`, `sound` and `kpreload` pass on stock 15.1, not on 15.2):
+Left for B3's exit (`pdfork`, `sound` and `kpreload` passed on stock 15.1, not on 15.2):
 
 - ~~`pdfork`~~ **done**: 15.2's process descriptors hold a zombie by references
   (`p_zombieref`): unless `PD_NOWAITPID` (or `kern.pdfork_implicit_nowaitpid`), the parent gets
@@ -193,7 +193,17 @@ Left for B3's exit (`pdfork`, `sound` and `kpreload` pass on stock 15.1, not on 
   `sys/kern/{pdwait,pdrfork,procdesc,ptrace_test,reaper,waitpid_nohang,pdeathsig}` and
   `sys/capsicum` pass on amd64, except the `pdopenpid`/`pddupfd` cases (B6) and the known
   timing case `ptrace__PT_KILL_competing_stop`.
-- `sound`: the mixer's device masks and `SNDST_DSPS_PCHAN` under bhyve's audio device.
+- ~~`sound`~~ **done**: the failures were `snd_dummy` answering as 15.2's does. Stock 15.2's sound
+  behavior was recorded again (`freebsd-record --sound`; the differences are listed in
+  `tests/corpus/freebsd/sound/README.md`) and ours now matches. Every mixer has bass and treble.
+  A write to a control the mixer lacks fails `EINVAL`. `dev.pcm.N.eq` and `eq_preamp` replace
+  `buffersize`, and `hw.snd.vpc_mixer_bypass` is gone. `snd_dummy` has two hardware channels
+  each way, and engines are numbered by them. `devd` hears `SND CONN` for a new default unit
+  (`pcm_hotswap`). The `hw.snd` descriptions are 15.2's text now (several were never
+  FreeBSD's). 15.2's own `sys/sound` tests pass (12 of 12), and the recorder's `soundreq` and
+  `soundflow` give 15.2's output on our kernel. Left: the software equalizer itself
+  (`feeder_eq`). `dev.pcm.N.eq` stays 0 and refuses 1; 15.1 had it too, behind a hint we never
+  honored.
 - `kpreload` (amd64, dynamic): 15.2's unwinder cannot step through stock 15.2's signal
   trampoline.
 - `sysinfo`: the default route through 127.0.0.1 that the test adds is missing from the

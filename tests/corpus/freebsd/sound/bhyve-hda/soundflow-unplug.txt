@@ -14,6 +14,8 @@ soundflow: done
 --- devctl
 !system=DEVFS subsystem=CDEV type=CREATE cdev=dsp0
 !system=DEVFS subsystem=CDEV type=CREATE cdev=mixer0
+!system=SND subsystem=CONN type=IN cdev=dsp0
+!system=SND subsystem=CONN type=OUT cdev=dsp0
 !system=DEVFS subsystem=CDEV type=CREATE cdev=dsp.dummy
 !system=DEVFS subsystem=CDEV type=CREATE cdev=midi0.0
 +pcm0 at   on nexus0

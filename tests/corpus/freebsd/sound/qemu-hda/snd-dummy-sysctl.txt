@@ -3,7 +3,6 @@ hw.snd.verbose: 0
 hw.snd.vchans_enable: 1
 hw.snd.default_unit: 0
 hw.snd.default_auto: 1
-hw.snd.vpc_mixer_bypass: 1
 hw.snd.feeder_rate_quality: 1
 hw.snd.feeder_rate_round: 25
 hw.snd.feeder_rate_max: 2016000
@@ -26,9 +25,10 @@ hw.snd.latency: 2
 hw.snd.report_soft_matrix: 1
 hw.snd.report_soft_formats: 1
 ---
+dev.pcm.1.eq_preamp: +0.0dB
+dev.pcm.1.eq: 0
 dev.pcm.1.mode: 7
 dev.pcm.1.bitperfect: 0
-dev.pcm.1.buffersize: 2048
 dev.pcm.1.rec.vchanformat: s16le:2.0
 dev.pcm.1.rec.vchanrate: 48000
 dev.pcm.1.rec.vchanmode: fixed
@@ -43,9 +43,10 @@ dev.pcm.1.%pnpinfo:
 dev.pcm.1.%location: 
 dev.pcm.1.%driver: pcm
 dev.pcm.1.%desc: Dummy Audio Device
+dev.pcm.0.eq_preamp: +0.0dB
+dev.pcm.0.eq: 0
 dev.pcm.0.mode: 7
 dev.pcm.0.bitperfect: 0
-dev.pcm.0.buffersize: 65536
 dev.pcm.0.rec.vchanformat: s16le:2.0
 dev.pcm.0.rec.vchanrate: 48000
 dev.pcm.0.rec.vchanmode: fixed
@@ -63,9 +64,10 @@ dev.pcm.0.%desc: Generic (0x1af40022) (Analog)
 dev.pcm.%parent: 
 ---
 dev.pcm.0: 
+dev.pcm.0.eq_preamp: Bass/Treble Equalizer Preamp (-/+ 9.0dB , 1.0dB step)
+dev.pcm.0.eq: Bass/Treble Equalizer (0=disable, 1=enable)
 dev.pcm.0.mode: mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than one mode is supported)
 dev.pcm.0.bitperfect: bit-perfect playback/recording (0=disable, 1=enable)
-dev.pcm.0.buffersize: allocated buffer size
 dev.pcm.0.rec: recording channels node
 dev.pcm.0.rec.vchanformat: virtual channel mixing format
 dev.pcm.0.rec.vchanrate: virtual channel mixing speed/rate

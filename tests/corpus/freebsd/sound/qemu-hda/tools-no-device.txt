@@ -1,10 +1,12 @@
 pcm0:mixer: <Generic (0x1af40022) (Analog)> on hdaa0 (play/rec) (default)
     vol       = 0.86:0.86     pbk
+    bass      = 0.50:0.50     pbk
+    treble    = 0.50:0.50     pbk
     pcm       = 1.00:1.00     pbk
     line      = 1.00:1.00     rec src
     rec       = 1.00:1.00     pbk
 status 0
-    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm0: <Generic (0x1af40022) (Analog)> on hdaa0 (play/rec)
+    name                =     desc                =     status              =     devnode             =     from_user           =     unit                =     caps                =     bitperfect          =     autoconv            =     realtime            =     eq                  =     eq_preamp           =     play.format         =     play.rate           =     play.vchans         =     play.min_rate       =     play.max_rate       =     play.min_chans      =     play.max_chans      =     play.formats        =     rec.rate            =     rec.format          =     rec.vchans          =     rec.min_rate        =     rec.max_rate        =     rec.min_chans       =     rec.max_chans       =     rec.formats         = pcm0: <Generic (0x1af40022) (Analog)> on hdaa0 (play/rec)
 pcm0
 Generic (0x1af40022) (Analog)
 on hdaa0
@@ -15,6 +17,8 @@ INPUT,MMAP,OUTPUT,REALTIME,TRIGGER
 0
 1
 0
+0
++0.0dB
 s16le:2.0
 48000
 1

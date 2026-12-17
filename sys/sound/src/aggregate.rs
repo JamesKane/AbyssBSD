@@ -138,8 +138,8 @@ pub(crate) fn assemble(members: Vec<Arc<Pcm>>, unit: u32) -> Result<Arc<Pcm>, Er
     if total > usize::from(::pcm::MAX_CHANNELS) {
         return Err(Errno::EINVAL);
     }
-    let play = members.iter().all(|m| m.config().play);
-    let rec = members.iter().all(|m| m.config().rec);
+    let play = members.iter().all(|m| m.config().play > 0);
+    let rec = members.iter().all(|m| m.config().rec > 0);
     if !play && !rec {
         return Err(Errno::EINVAL);
     }
@@ -171,8 +171,8 @@ pub(crate) fn assemble(members: Vec<Arc<Pcm>>, unit: u32) -> Result<Arc<Pcm>, Er
         unit,
         desc: alloc::format!("aggregate of {}", names.join(", ")),
         status: String::from("on nexus0"),
-        play,
-        rec,
+        play: u8::from(play),
+        rec: u8::from(rec),
         hw: HwSpec {
             min_rate: rate,
             max_rate: rate,

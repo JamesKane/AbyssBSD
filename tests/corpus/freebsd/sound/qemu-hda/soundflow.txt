@@ -107,8 +107,8 @@ dsps (NVLIST ARRAY): 2
     nameunit (STRING): [pcm1]
     devnode (STRING): [dsp1]
     desc (STRING): [Dummy Audio Device]
-    pchan (NUMBER): 1 (1) (0x1)
-    rchan (NUMBER): 1 (1) (0x1)
+    pchan (NUMBER): 2 (2) (0x2)
+    rchan (NUMBER): 2 (2) (0x2)
     pminrate (NUMBER): 1 (1) (0x1)
     pmaxrate (NUMBER): 2016000 (2016000) (0x1ec300)
     pfmts (NUMBER): 69648 (69648) (0x11010)
@@ -137,7 +137,7 @@ dsps (NVLIST ARRAY): 2
         rvchan (BOOL): TRUE
         rvchanrate (NUMBER): 48000 (48000) (0xbb80)
         rvchanformat (NUMBER): 2097168 (2097168) (0x200010)
-        channel_info (NVLIST ARRAY): 2
+        channel_info (NVLIST ARRAY): 4
             name (STRING): [dsp1.play.0]
             parentchan (STRING): []
             unit (NUMBER): 0 (0) (0x0)
@@ -168,9 +168,69 @@ dsps (NVLIST ARRAY): 2
             swbuf_ready (NUMBER): 0 (0) (0x0)
             feederchain (STRING): [[vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]]
             ,
-            name (STRING): [dsp1.record.0]
+            name (STRING): [dsp1.play.1]
             parentchan (STRING): []
             unit (NUMBER): 1 (1) (0x1)
+            caps (NUMBER): 143872 (143872) (0x23200)
+            latency (NUMBER): 2 (2) (0x2)
+            rate (NUMBER): 48000 (48000) (0xbb80)
+            format (NUMBER): 2097168 (2097168) (0x200010)
+            pid (NUMBER): 18446744073709551615 (-1) (0xffffffffffffffff)
+            comm (STRING): [<UNUSED>]
+            interrupts (NUMBER): 0 (0) (0x0)
+            feedcount (NUMBER): 0 (0) (0x0)
+            xruns (NUMBER): 0 (0) (0x0)
+            left_volume (NUMBER): 45 (45) (0x2d)
+            right_volume (NUMBER): 45 (45) (0x2d)
+            hwbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            hwbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            hwbuf_size (NUMBER): 2048 (2048) (0x800)
+            hwbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            hwbuf_blkcnt (NUMBER): 2 (2) (0x2)
+            hwbuf_free (NUMBER): 2048 (2048) (0x800)
+            hwbuf_ready (NUMBER): 0 (0) (0x0)
+            swbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            swbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            swbuf_size (NUMBER): 8192 (8192) (0x2000)
+            swbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            swbuf_blkcnt (NUMBER): 8 (8) (0x8)
+            swbuf_free (NUMBER): 8192 (8192) (0x2000)
+            swbuf_ready (NUMBER): 0 (0) (0x0)
+            feederchain (STRING): [[vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]]
+            ,
+            name (STRING): [dsp1.record.0]
+            parentchan (STRING): []
+            unit (NUMBER): 2 (2) (0x2)
+            caps (NUMBER): 78336 (78336) (0x13200)
+            latency (NUMBER): 2 (2) (0x2)
+            rate (NUMBER): 48000 (48000) (0xbb80)
+            format (NUMBER): 2097168 (2097168) (0x200010)
+            pid (NUMBER): 18446744073709551615 (-1) (0xffffffffffffffff)
+            comm (STRING): [<UNUSED>]
+            interrupts (NUMBER): 0 (0) (0x0)
+            feedcount (NUMBER): 0 (0) (0x0)
+            xruns (NUMBER): 0 (0) (0x0)
+            left_volume (NUMBER): 45 (45) (0x2d)
+            right_volume (NUMBER): 45 (45) (0x2d)
+            hwbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            hwbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            hwbuf_size (NUMBER): 2048 (2048) (0x800)
+            hwbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            hwbuf_blkcnt (NUMBER): 2 (2) (0x2)
+            hwbuf_free (NUMBER): 2048 (2048) (0x800)
+            hwbuf_ready (NUMBER): 0 (0) (0x0)
+            swbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            swbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            swbuf_size (NUMBER): 32768 (32768) (0x8000)
+            swbuf_blksz (NUMBER): 256 (256) (0x100)
+            swbuf_blkcnt (NUMBER): 128 (128) (0x80)
+            swbuf_free (NUMBER): 32768 (32768) (0x8000)
+            swbuf_ready (NUMBER): 0 (0) (0x0)
+            feederchain (STRING): [[hardware -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> vchans]]
+            ,
+            name (STRING): [dsp1.record.1]
+            parentchan (STRING): []
+            unit (NUMBER): 3 (3) (0x3)
             caps (NUMBER): 78336 (78336) (0x13200)
             latency (NUMBER): 2 (2) (0x2)
             rate (NUMBER): 48000 (48000) (0xbb80)
@@ -310,8 +370,8 @@ dsps (NVLIST ARRAY): 3
     nameunit (STRING): [pcm1]
     devnode (STRING): [dsp1]
     desc (STRING): [Dummy Audio Device]
-    pchan (NUMBER): 1 (1) (0x1)
-    rchan (NUMBER): 1 (1) (0x1)
+    pchan (NUMBER): 2 (2) (0x2)
+    rchan (NUMBER): 2 (2) (0x2)
     pminrate (NUMBER): 1 (1) (0x1)
     pmaxrate (NUMBER): 2016000 (2016000) (0x1ec300)
     pfmts (NUMBER): 69648 (69648) (0x11010)
@@ -340,7 +400,7 @@ dsps (NVLIST ARRAY): 3
         rvchan (BOOL): TRUE
         rvchanrate (NUMBER): 48000 (48000) (0xbb80)
         rvchanformat (NUMBER): 2097168 (2097168) (0x200010)
-        channel_info (NVLIST ARRAY): 2
+        channel_info (NVLIST ARRAY): 4
             name (STRING): [dsp1.play.0]
             parentchan (STRING): []
             unit (NUMBER): 0 (0) (0x0)
@@ -371,9 +431,69 @@ dsps (NVLIST ARRAY): 3
             swbuf_ready (NUMBER): 0 (0) (0x0)
             feederchain (STRING): [[vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]]
             ,
-            name (STRING): [dsp1.record.0]
+            name (STRING): [dsp1.play.1]
             parentchan (STRING): []
             unit (NUMBER): 1 (1) (0x1)
+            caps (NUMBER): 143872 (143872) (0x23200)
+            latency (NUMBER): 2 (2) (0x2)
+            rate (NUMBER): 48000 (48000) (0xbb80)
+            format (NUMBER): 2097168 (2097168) (0x200010)
+            pid (NUMBER): 18446744073709551615 (-1) (0xffffffffffffffff)
+            comm (STRING): [<UNUSED>]
+            interrupts (NUMBER): 0 (0) (0x0)
+            feedcount (NUMBER): 0 (0) (0x0)
+            xruns (NUMBER): 0 (0) (0x0)
+            left_volume (NUMBER): 45 (45) (0x2d)
+            right_volume (NUMBER): 45 (45) (0x2d)
+            hwbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            hwbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            hwbuf_size (NUMBER): 2048 (2048) (0x800)
+            hwbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            hwbuf_blkcnt (NUMBER): 2 (2) (0x2)
+            hwbuf_free (NUMBER): 2048 (2048) (0x800)
+            hwbuf_ready (NUMBER): 0 (0) (0x0)
+            swbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            swbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            swbuf_size (NUMBER): 8192 (8192) (0x2000)
+            swbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            swbuf_blkcnt (NUMBER): 8 (8) (0x8)
+            swbuf_free (NUMBER): 8192 (8192) (0x2000)
+            swbuf_ready (NUMBER): 0 (0) (0x0)
+            feederchain (STRING): [[vchans -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> hardware]]
+            ,
+            name (STRING): [dsp1.record.0]
+            parentchan (STRING): []
+            unit (NUMBER): 2 (2) (0x2)
+            caps (NUMBER): 78336 (78336) (0x13200)
+            latency (NUMBER): 2 (2) (0x2)
+            rate (NUMBER): 48000 (48000) (0xbb80)
+            format (NUMBER): 2097168 (2097168) (0x200010)
+            pid (NUMBER): 18446744073709551615 (-1) (0xffffffffffffffff)
+            comm (STRING): [<UNUSED>]
+            interrupts (NUMBER): 0 (0) (0x0)
+            feedcount (NUMBER): 0 (0) (0x0)
+            xruns (NUMBER): 0 (0) (0x0)
+            left_volume (NUMBER): 45 (45) (0x2d)
+            right_volume (NUMBER): 45 (45) (0x2d)
+            hwbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            hwbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            hwbuf_size (NUMBER): 2048 (2048) (0x800)
+            hwbuf_blksz (NUMBER): 1024 (1024) (0x400)
+            hwbuf_blkcnt (NUMBER): 2 (2) (0x2)
+            hwbuf_free (NUMBER): 2048 (2048) (0x800)
+            hwbuf_ready (NUMBER): 0 (0) (0x0)
+            swbuf_format (NUMBER): 2097168 (2097168) (0x200010)
+            swbuf_rate (NUMBER): 48000 (48000) (0xbb80)
+            swbuf_size (NUMBER): 32768 (32768) (0x8000)
+            swbuf_blksz (NUMBER): 256 (256) (0x100)
+            swbuf_blkcnt (NUMBER): 128 (128) (0x80)
+            swbuf_free (NUMBER): 32768 (32768) (0x8000)
+            swbuf_ready (NUMBER): 0 (0) (0x0)
+            feederchain (STRING): [[hardware -> feeder_root(s16le:2.0) -> feeder_volume(s16le:2.0) -> vchans]]
+            ,
+            name (STRING): [dsp1.record.1]
+            parentchan (STRING): []
+            unit (NUMBER): 3 (3) (0x3)
             caps (NUMBER): 78336 (78336) (0x13200)
             latency (NUMBER): 2 (2) (0x2)
             rate (NUMBER): 48000 (48000) (0xbb80)
