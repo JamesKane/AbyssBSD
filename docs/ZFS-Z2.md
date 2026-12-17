@@ -1126,3 +1126,48 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
   the test of a 15.1 pool on 2.4.4 that BASELINE §4 asks to keep. `cargo xtask check`'s policy
   step still lists eight files whose unsafe code changed since its review (step 11's review is what
   clears them).
+- **Step 11, the exit** (2026-12-17). Against OpenZFS 2.4.4 (B5), release builds included.
+  1. `pjdfstest` on a ZFS mount (`cargo xtask --remote pjdfstest`, both architectures): 230 scripts,
+     11,417 tests, FreeBSD 15.2's baseline line for line; tmpfs, UFS and UFS with NFSv4 access
+     control lists as before.
+  2. `fsx` as FreeBSD's recorded run: the four seeds in every `kld` case (both architectures, debug
+     and release), the small-memory cases under hogs; and by hand `-N 1000000 -S 6` under memory
+     pressure on emulated aarch64 (`ABYSS_BOOT_EXTRA=abyss.test.zfs_fsx_long=1
+     ABYSS_BOOT_SECS=6000`, case `aarch64-kld-lowmem`): 2,901 s, 177,194 pages filled, passed.
+  3. Pools exchanged with FreeBSD 15.2 (the build server): the pools we made (`exchange.sh disk`,
+     `file` and `gzip`) import there, mount, list as we do, take a file, scrub clean, and the gzip
+     pool's send is the sum of its own copy. The other way: the images of FreeBSD 15.1 imported,
+     scrubbed and exported by 15.2 (`ABYSS_ZFS_CORPUS`) pass the `kld` case on both architectures,
+     and 15.2's own capture of the same sections (`capture-z2.sh`, 2.4.4) imports as well; the
+     corpus itself stays 15.1's, whose pools are what the test of an older pool uses.
+  4. The `zfs` differential scenario, recorded on 15.2, passes on both architectures
+     (`ABYSS_DIFF=zfs`, `x86_64-shell` and `aarch64-shell`, `--quick`).
+  5. Module lifetime: the `kld` cases' loop, the forced unmount and the reboot cases
+     (`x86_64-kld-reboot`, `aarch64-kld-reboot`) pass.
+  6. Stack high-water marks, debug kernels: at most 10,768 bytes on x86_64 and 11,408 on aarch64 of
+     16,384, both an `ioctl` (the rule is 12,288); the vnode operations are far below.
+  7. Speed, recorded and not gated (`tests/zfs/speed.h`, the same function in the guest and, through
+     `speed-main.c`, on FreeBSD 15.2; 32 MiB sequential, 2,000 files of 4 KiB, a 128 MiB pool of
+     the same defaults). AbyssBSD on x86_64 under KVM on a virtio disk: sequential write and
+     `fsync` 440 to 510 ms, cached read 15 ms, 2,000 creates 9.2 to 9.6 s, their reads 36 to 40
+     ms, their removal 8.9 to 9.0 s. FreeBSD 15.2 on the build server over memory: 25 ms, 2 ms,
+     270 to 300 ms, 34 to 38 ms, 370 to 410 ms. The first is not comparable (a disk against
+     memory); the small files are: 30 times FreeBSD's for creating and removing, and only for data
+     that does not compress (compressible blocks took 0.2 s for 2,000), so a block's allocation
+     or its throttle, not the vnode layer, is where to look; this is Z5's (speed) first lead.
+     aarch64, emulated: 1.7 s, 95 ms, 34.6 s, 268 ms, 33.1 s.
+  8. The `unsafe` review of the eight files steps 10 and B5 changed (`UNSAFE-REVIEW.md`): five
+     defects fixed (a resumed file system lost its mount options; four operations read a null
+     attribute handle after a failed re-read; a leaked access list in `owner_to`; an unchecked
+     on-disk access list size; encryption stubs left their outputs unset), tested, the first by a
+     check in `zfs_rollback` that fails without the fix; one open (`prune::renamed`, a last
+     reference dropped on the sync thread).
+  9. The link map (`llvm-objdump` of the release `zfs.ko`, both architectures): of §5.9's names
+     only `seq_printf` (called by the five statistics `show` functions, never installed),
+     `abd_free_linear_page` (called by `abd_free`; nothing makes a page-backed buffer) and, on
+     aarch64, `zfs_sha256_block_armv8` and `_neon` (behind `tf_sha256_*`, selected only where
+     `zfs_sha256_available()`, which is 0) have a caller; the BLAKE3 vector routines, the
+     direct-input routines and `zfs_acl_xform` have none. Classing stands.
+  Also fixed on the way: the open EBUSY of §12 (an export of a read-only pool just after an
+  unmount): `end()` now waits for the buffer eviction queue (`dmu_buf_user_evict_wait`), where
+  FreeBSD has the race too.
