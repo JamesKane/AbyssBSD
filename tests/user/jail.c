@@ -9,7 +9,9 @@
  * rooted and working at its path, sees itself as jailed, sees only the
  * jail's processes, has a hostname of the jail's own, may not lower its
  * securelevel or make jails below it, and keeps its jail alive; once it
- * exits, a jail that does not persist is gone. jail_remove(2) ends one
+ * exits, a jail that does not persist is gone. Its root stops ".." even for a
+ * process whose own root is now below it, as chroot(2) leaves the working
+ * directory where it was. jail_remove(2) ends one
  * that does, and the processes in it.
  *
  * Links with: -ljail
@@ -202,6 +204,25 @@ inside(int jid)
 	    strerror(errno));
 }
 
+/* In the jail, at its root: no way out of it by "..". */
+static void
+confined(void)
+{
+	struct stat top, sb;
+	int i;
+
+	CHECK(chdir("/") == 0 && stat(".", &top) == 0, "%s", strerror(errno));
+	CHECK(mkdir("/sub", 0755) == 0, "%s", strerror(errno));
+	CHECK(chroot("/sub") == 0, "%s", strerror(errno));
+	for (i = 0; i < 3; i++) {
+		CHECK(chdir("..") == 0 && stat(".", &sb) == 0, "%s",
+		    strerror(errno));
+		CHECK(sb.st_dev == top.st_dev && sb.st_ino == top.st_ino,
+		    "above the jail's root, step %d", i);
+	}
+	CHECK(rmdir("sub") == 0, "%s", strerror(errno));
+}
+
 int
 main(void)
 {
@@ -264,6 +285,7 @@ main(void)
 			_exit(1);
 		}
 		inside(jid);
+		confined();
 		fflush(stdout);
 		_exit(failed);
 	}

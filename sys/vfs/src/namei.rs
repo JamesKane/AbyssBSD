@@ -70,6 +70,15 @@ pub struct Lookup<'a> {
     pub cred: &'a Cred,
 }
 
+/// Whether a directory is the root of the jail a credential is in, or of
+/// one around that jail; the kernel's, which knows the jails.
+static JAIL_ROOT: sync::Once<fn(&Cred, &Arc<Vnode>) -> bool> = sync::Once::new();
+
+/// Sets how lookups tell a jail's root.
+pub fn set_jail_root(is: fn(&Cred, &Arc<Vnode>) -> bool) {
+    let _ = JAIL_ROOT.set(is);
+}
+
 /// What a lookup found.
 #[derive(Debug)]
 pub enum Found {
@@ -300,16 +309,25 @@ impl Namespace {
         Err(Errno::ELOOP)
     }
 
-    /// `v/..`: `v` itself at `root` or the namespace's root.
+    /// Whether `..` goes no further than `v` for lookup `l`: the process's
+    /// root, the namespace's, or the root of a jail the process is in,
+    /// which `chroot` may have put above the process's own
+    /// (`vfs_lookup_isroot`).
+    fn is_root(&self, l: &Lookup<'_>, v: &Arc<Vnode>) -> bool {
+        Arc::ptr_eq(v, l.root)
+            || Arc::ptr_eq(v, &self.root)
+            || JAIL_ROOT.get().is_some_and(|is| is(l.cred, v))
+    }
+
+    /// `v/..`: `v` itself at a root, which `is_root` tells.
     fn parent(
-        &self,
         s: &Sleepable,
         v: &Arc<Vnode>,
-        root: &Arc<Vnode>,
+        is_root: impl Fn(&Arc<Vnode>) -> bool,
     ) -> Result<Arc<Vnode>, Errno> {
         let mut v = Arc::clone(v);
         loop {
-            if Arc::ptr_eq(&v, root) || Arc::ptr_eq(&v, &self.root) {
+            if is_root(&v) {
                 return Ok(v);
             }
             if !v.is_mount_root() {
@@ -320,6 +338,16 @@ impl Namespace {
                 Some(c) => v = c,
                 None => return Ok(v),
             }
+        }
+        // A directory renamed below a nullfs, out of what is mounted: its
+        // lower one may be at a root, whose parent the layer must not show
+        // (`null_lookup`).
+        let mut below = v.lower();
+        while let Some(b) = below {
+            if b.is_mount_root() || is_root(b) {
+                return Err(Errno::ENOENT);
+            }
+            below = b.lower();
         }
         if let Some((p, _)) = v.named()
             && p.mount().id == v.mount().id
@@ -516,7 +544,7 @@ impl Namespace {
             let next = match name {
                 b"." => Arc::clone(&cur),
                 b".." if l.beneath => above.pop().ok_or(Errno::ENOTCAPABLE)?,
-                b".." => self.parent(s, &cur, l.root)?,
+                b".." => Self::parent(s, &cur, |v| self.is_root(l, v))?,
                 _ => match Self::child_in(s, &cur, name, c.more || !l.create, carried) {
                     Ok(v) => {
                         let v = Self::cover(s, v)?;
@@ -598,7 +626,9 @@ impl Namespace {
             if Arc::ptr_eq(&v, root) || Arc::ptr_eq(&v, &self.root) {
                 break;
             }
-            let p = self.parent(s, &v, root)?;
+            let p = Self::parent(s, &v, |v| {
+                Arc::ptr_eq(v, root) || Arc::ptr_eq(v, &self.root)
+            })?;
             if Arc::ptr_eq(&p, &v) {
                 break;
             }

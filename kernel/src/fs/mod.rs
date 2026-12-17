@@ -212,6 +212,7 @@ fn mount_root(s: &Sleepable) -> (Arc<Mount>, Option<Arc<storage::Disk>>) {
 /// disk is found and before any process starts.
 pub(crate) fn init() {
     vfs::set_clock(now);
+    vfs::namei::set_jail_root(crate::prison::is_root_for);
     // SAFETY: boot runs in the first kernel thread, which may sleep.
     let s = unsafe { Sleepable::assume() };
     let (root, root_disk) = mount_root(&s);
