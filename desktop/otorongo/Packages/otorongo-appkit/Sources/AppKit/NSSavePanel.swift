@@ -37,7 +37,8 @@ open class NSSavePanel: NSPanel, NSBrowserDelegate {
         get { _directory }
         set { if let u = newValue { _directory = u.standardizedFileURL; if isLaidOut { reloadBrowser() } } }
     }
-    var _directory = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    /// Where a panel starts: the home folder, `$HOME` when it is set (NSHomeDirectory on Linux ignores it).
+    var _directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory(), isDirectory: true)
 
     open var allowedFileTypes: [String]? { didSet { if isLaidOut { reloadBrowser() } } }
     open var allowsOtherFileTypes = false
@@ -139,6 +140,8 @@ open class NSSavePanel: NSPanel, NSBrowserDelegate {
         if isExpanded {
             place(_browser, 27, 90, 396, 190)
         }
+        // The name is what is typed first, and is selected so that typing replaces it.
+        initialFirstResponder = _field
     }
 
     // MARK: Folder and browser
@@ -261,7 +264,11 @@ open class NSSavePanel: NSPanel, NSBrowserDelegate {
         let name = _field.stringValue
         guard !name.isEmpty else { return nil }
         let base = (name as NSString).isAbsolutePath ? URL(fileURLWithPath: name) : _directory.appendingPathComponent(name)
-        if let t = allowedFileTypes?.first, !allowsOtherFileTypes, base.pathExtension.isEmpty { return base.appendingPathExtension(t) }
+        // A name whose extension the types don't allow gets the first type's after it ("note.txt.rtf").
+        if let types = allowedFileTypes, let t = types.first, !allowsOtherFileTypes,
+           !types.contains(where: { $0.caseInsensitiveCompare(base.pathExtension) == .orderedSame }) {
+            return base.appendingPathExtension(t)
+        }
         return base
     }
 

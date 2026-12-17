@@ -64,6 +64,7 @@ public final class TextEditDocument: NSDocument, NSMenuItemValidation {
     }
 
     public override func data(ofType typeName: String) throws -> Data {
+        TextEditAppDelegate.trace("write \(typeName) \(textStorage.length)")
         if typeName == Self.rtfType {
             guard let d = textStorage.rtf(from: NSRange(location: 0, length: textStorage.length)) else {
                 throw CocoaError(.fileWriteUnknown)
@@ -71,6 +72,21 @@ public final class TextEditDocument: NSDocument, NSMenuItemValidation {
             return d
         }
         return PlainText.encode(textStorage.string)
+    }
+
+    public override func canClose(then done: @escaping (Bool) -> Void) {
+        TextEditAppDelegate.trace("close \(displayName) edited=\(isDocumentEdited)")
+        super.canClose(then: { ok in TextEditAppDelegate.trace("close answered \(ok)"); done(ok) })
+    }
+
+    public override func read(from url: URL, ofType typeName: String) throws {
+        try super.read(from: url, ofType: typeName)
+        TextEditAppDelegate.trace("read \(url.path) \(typeName) \(textStorage.length)")
+    }
+
+    public override func write(to url: URL, ofType typeName: String) throws {
+        do { try super.write(to: url, ofType: typeName); TextEditAppDelegate.trace("wrote \(url.path)") }
+        catch { TextEditAppDelegate.trace("write to \(url.path) failed: \(error)"); throw error }
     }
 
     // MARK: Rich and plain

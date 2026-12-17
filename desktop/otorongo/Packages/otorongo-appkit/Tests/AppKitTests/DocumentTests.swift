@@ -166,4 +166,47 @@ final class DocumentTests {
         doc.revertToSaved(nil)
         #expect(doc.text == "one" && !doc.isDocumentEdited)
     }
+
+    /// A real run loop ends the undo group of each event, and a document's manager comes through
+    /// the window's delegate: typing must make the document edited (found by a real session).
+    @Test func anEventEndsTheDocumentsUndoGroupSoTypingMakesItEdited() {
+        _ = freshApp()
+        let app = NSApplication.shared
+        let doc = newController().openUntitledDocumentAndDisplay(true) as! TextDoc
+        let w = doc.windowControllers[0].window!
+        w.makeKeyAndOrderFront(nil)
+        let old = doc.text
+        doc.undoManager?.registerUndo(withTarget: doc) { $0.text = old }     // no explicit group: the event's
+        #expect(!doc.isDocumentEdited)
+        app.sendEvent(NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+        #expect(doc.isDocumentEdited)
+    }
+
+    /// File ▸ New and Open… have no target: the shared document controller is on the chain.
+    @Test func theDocumentActionsReachTheSharedControllerThroughTheChain() {
+        _ = freshApp()
+        let app = NSApplication.shared
+        #expect(app.target(forAction: Selector("openDocument:"), to: nil, from: nil) as AnyObject === NSDocumentController.shared)
+        #expect(app.target(forAction: Selector("newDocument:"), to: nil, from: nil) as AnyObject === NSDocumentController.shared)
+    }
+
+    @Test func aNameWhoseExtensionIsNotAllowedGetsTheAllowedOneAfterIt() throws {
+        _ = freshApp()
+        let p = NSSavePanel()
+        p.allowedFileTypes = ["rtf"]
+        p.directoryURL = dir
+        p._layout()
+        p.nameFieldStringValue = "note.txt"
+        #expect(p.proposedURL()?.lastPathComponent == "note.txt.rtf")
+        p.nameFieldStringValue = "note.RTF"
+        #expect(p.proposedURL()?.lastPathComponent == "note.RTF")
+        p.nameFieldStringValue = "note"
+        #expect(p.proposedURL()?.lastPathComponent == "note.rtf")
+        p.allowsOtherFileTypes = true
+        p.nameFieldStringValue = "note.txt"
+        #expect(p.proposedURL()?.lastPathComponent == "note.txt")
+        // The name is what is typed first.
+        #expect(p.initialFirstResponder === p._field)
+    }
 }

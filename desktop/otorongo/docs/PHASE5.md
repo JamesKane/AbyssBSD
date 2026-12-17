@@ -264,8 +264,9 @@ the jail. Added for this phase:
   Terminal-style selection → TextEdit's "New Window Containing Selection", TextEdit started
   by `lsd` on demand, by `tools/smoke/services.sh` in a real session on Linux and FreeBSD;
   the return path is built and unit-tested, with no provider in the tree that uses it)
-- [ ] Open and Save panels used by TextEdit, and by a GTK app through the
-  portal; sheets for Save changes? and Save
+- [x] Open and Save panels used by TextEdit, and by a GTK app through the
+  portal; sheets for Save changes? and Save (2026-12-17: `tools/smoke/textedit-files.sh`, a real
+  session on Linux and FreeBSD: Save sheet, Open panel, Save-changes sheet; `gtkchooser.sh`)
 - [ ] Column view in the Finder
 - [x] Preview and Activity Monitor as P5.0c and P5.0d decide
 - [ ] Every package's tests on Linux and FreeBSD, each under a second; the
@@ -751,3 +752,23 @@ In `otorongo-platform`, `otorongo-coregraphics`, `otorongo-appkit`, `otorongo-ap
   frame line above its header.
 - **Checks:** Linux and jail green; `tools/smoke/activitymonitor.sh` (both apps idle in a
   headless session, no spinning core) ok on both.
+
+### T3, real-session pass (2026-12-17)
+
+`tools/smoke/textedit-files.sh` drives TextEdit through the virtual keyboard in a headless
+session: type, Command-S (the Save sheet, a name, Return), Command-O (the Open panel, a path in
+Go to:, Return), edit, Command-W (the "Do you want to save the changes?" sheet, Return). It found
+four faults the unit tests could not, all fixed:
+
+- **The document controller was not on the responder chain**, so File ▸ New and Open… did
+  nothing from a menu; `NSDocumentController` is `@Responder` and last in `responderChainForActions`.
+- **A document's undo groups never closed in a real run loop** (`sendEvent` closed only the
+  window's own manager, not the document's through the delegate), so typing never made a document
+  edited and closing never asked. `_undoManagerIfMade` now asks the delegate first.
+- **The Save sheet's name field was not first responder**; it is, with its text selected.
+- **A name with an extension the types do not allow** now gets the first type after it
+  (`note.txt` becomes `note.txt.rtf`, as on a Mac), where only an empty extension did before.
+
+Also: a panel starts in `$HOME` when set (`NSHomeDirectory` on Linux ignores it, which made a
+smoke write into the real home). TextEdit traces `read`, `wrote` and `close` lines to
+`OTO_TEXTEDIT_TRACE`. Sheets, the Save form and the colour panel still have no reference.

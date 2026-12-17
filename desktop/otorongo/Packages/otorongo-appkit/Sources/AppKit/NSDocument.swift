@@ -319,6 +319,7 @@ open class NSWindowController: NSResponder, NSWindowDelegate {
 // MARK: - NSDocumentController
 
 @MainActor
+@Responder
 open class NSDocumentController: NSResponder {
     public static let shared = NSDocumentController()
 

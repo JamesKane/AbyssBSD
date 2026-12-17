@@ -78,7 +78,7 @@ public final class TextEditAppDelegate: NSObject, NSApplicationDelegate, NSServi
     /// A line appended to the file `OTO_TEXTEDIT_TRACE` names, when it names one:
     /// how a smoke script sees what the application did, which it can't ask
     /// the menus (there is no window list yet).
-    static func trace(_ line: String) {
+    public static func trace(_ line: String) {
         guard let path = ProcessInfo.processInfo.environment["OTO_TEXTEDIT_TRACE"],
               let handle = FileHandle(forWritingAtPath: path) ?? {
                   FileManager.default.createFile(atPath: path, contents: nil)

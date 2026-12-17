@@ -106,7 +106,10 @@ func sampleMenu(_ t: MenuTarget) -> NSMenu {
         #expect(item.isEnabled)
         NSApp.delegate = nil
         menu.update()
-        #expect(!item.isEnabled)
+        #expect(item.isEnabled, "the shared document controller is last on the chain and has New")
+        let nowhere = menu.addItem(withTitle: "Nowhere", action: "frobnicate:", keyEquivalent: "")
+        menu.update()
+        #expect(!nowhere.isEnabled)
 
         // Without auto-enabling, an item keeps what it was told.
         menu.autoenablesItems = false

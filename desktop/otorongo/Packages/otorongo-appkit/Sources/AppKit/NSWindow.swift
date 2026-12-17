@@ -192,8 +192,9 @@ open class NSWindow: NSResponder {
         if ownUndoManager == nil { ownUndoManager = UndoManager() }
         return ownUndoManager
     }
-    /// The one made already, without making it (the run loop closes its event group).
-    var _undoManagerIfMade: UndoManager? { ownUndoManager }
+    /// The delegate's, or the one made already, without making one (the run loop closes its event
+    /// group: a document's manager comes through the delegate, and its groups close here too).
+    var _undoManagerIfMade: UndoManager? { delegate?.windowWillReturnUndoManager(self) ?? ownUndoManager }
     public private(set) var windowNumber = 0
     /// Whether the window is on screen: ordered in, and its app not hidden
     /// by the system. That a hidden app's windows aren't visible is

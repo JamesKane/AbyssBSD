@@ -3,6 +3,12 @@
 Read this first when resuming, then [CLAUDE.md](../CLAUDE.md) (rules and
 working practices) and the phase plans it points to.
 
+**Update 2026-12-17 (newest): Open/Save panels and sheets pass a real session.** `tools/smoke/textedit-files.sh`
+(Save sheet, Open panel, Save-changes sheet through the virtual keyboard) is ok on Linux and in the jail, and
+found four real faults (no document controller on the responder chain; a document's undo groups never closed
+per event; the Save name field not first responder; extension rule), fixed with tests. Details: PHASE5 §10,
+"T3, real-session pass". Still unverified against a reference: sheets, the Save form, the colour panel (G4).
+
 **Update 2026-12-17 (newest): T7b, Preview, is built and committed with its decoders.**
 `CGImage.decode` (CoreGraphics, `ImageDecoding.swift`) sniffs PNG (cairo), JPEG (libjpeg-turbo through
 `CGJPEG`, new jail package `jpeg-turbo`), GIF and TIFF (Swift, from bytes; TIFF: raw, PackBits, LZW with

@@ -809,6 +809,8 @@ open class NSApplication: NSResponder {
         if mainWindow !== keyWindow { walk(mainWindow) }
         out.append(self)
         if let d = delegate { out.append(d) }
+        // New, Open… and the rest of the document actions, as in Cocoa, where the shared controller is in the chain.
+        if !out.contains(where: { $0 === NSDocumentController.shared }) { out.append(NSDocumentController.shared) }
         return out
     }
 }
