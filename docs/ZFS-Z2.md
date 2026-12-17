@@ -1138,8 +1138,9 @@ teardown locks; zlib's headers; exit cases for what pjdfstest does not cover (ex
      `file` and `gzip`) import there, mount, list as we do, take a file, scrub clean, and the gzip
      pool's send is the sum of its own copy. The other way: the images of FreeBSD 15.1 imported,
      scrubbed and exported by 15.2 (`ABYSS_ZFS_CORPUS`) pass the `kld` case on both architectures,
-     and 15.2's own capture of the same sections (`capture-z2.sh`, 2.4.4) imports as well; the
-     corpus itself stays 15.1's, whose pools are what the test of an older pool uses.
+     the corpus itself stays 15.1's, whose pools are what the test of an older pool uses (a 15.2
+     capture, `capture-z2.sh` on the server, was made too, but its random contents and times are
+     not what the `kld` expectations hold, so it was not adopted).
   4. The `zfs` differential scenario, recorded on 15.2, passes on both architectures
      (`ABYSS_DIFF=zfs`, `x86_64-shell` and `aarch64-shell`, `--quick`).
   5. Module lifetime: the `kld` cases' loop, the forced unmount and the reboot cases
