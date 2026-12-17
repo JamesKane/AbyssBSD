@@ -497,7 +497,8 @@ doing. On amd64 an NMI makes the kernel print that CPU's backtrace and go on: fo
 `doas bhyvectl --vm=abyss-<pid> --inject-nmi --cpu=N` for each vCPU (`ls /dev/vmm` names the
 VM; QEMU's monitor has `nmi`). `--only bin,sys/kern` runs those directories alone (each prefix matches itself and
 everything under it; a test program or a case runs on its own), and `--resume` continues a run
-that was stopped. The results go to `~/abyss/kyua/abyss-x86_64-bhyve.txt`, kyua's verbose
+that was stopped. A file `~/abyss/kyua/stop` on the server stops a run within half a
+minute, for when the machine is wanted; the directory it was in is run again. The results go to `~/abyss/kyua/abyss-x86_64-bhyve.txt`, kyua's verbose
 report of each directory's failures to `abyss-x86_64-bhyve/failed/`, and the comparison with
 FreeBSD's to `abyss-x86_64-bhyve-compare.txt`. For each of ADR-0016's four areas (`sys/kern`,
 `lib/libc`, `bin`, `usr.bin`) it counts the cases FreeBSD passes and how many of them AbyssBSD

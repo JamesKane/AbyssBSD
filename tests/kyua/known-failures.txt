@@ -1,6 +1,6 @@
 # FreeBSD test cases whose results may differ under AbyssBSD for now
 # (cargo xtask kyua and the boot tier's shell cases compare the rest with
-# freebsd/freebsd-15.1-RELEASE-x86_64-bhyve.txt). One per line, with why
+# freebsd/freebsd-15.2-RELEASE-x86_64-bhyve.txt). One per line, with why
 # and until when.
 # A reason starting `timing:` takes the case out of the comparison: what it
 # ends as depends on timing, not on what it tests, so it says nothing.
